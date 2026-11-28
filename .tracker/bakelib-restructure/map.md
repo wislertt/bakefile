@@ -21,6 +21,7 @@ A spec for the restructured bakelib, ready to hand off as implementation tickets
 - [Split GitHubActionsTools](issues/03-split-github-actions.md): `GitHubActionsSpace`, `RenovateSpace` and `SecurityGitHubActionsSpace`, no bundle; jactionlint defaults to pedantic; four kinds of reusable Bakebook (Space on `BaseSpace`, Utils, Vars, Env Bakebook) and bakelib drops `BakebookMixin`.
 - [Library and service Space names](issues/04-role-space-names.md): `Base` marks a class incomplete on its own; `BaseLibSpace` stays and goes public; service splits into `BaseServiceUtils` and `BaseVersionedServiceSpace` (`bd(version)`); version sources must agree by default through `_get_version_sources()`.
 - [Which new Spaces bakelib will ship](issues/05-new-spaces-in-bakelib.md): nothing moves now; in the spec are `TrivySpace`, `MintlifySpace`, `BaseNodeSpace` with `BunSpace`/`NpmSpace`, and `FactorySpace` (v1: steering files via a local-markdown tracker slot, independent of GitHub Actions); Terraform, Docker, cloud-provider and Helm get layout room only.
+- [Orchestrator Space: what it is and where it goes](issues/07-orchestrator-space.md): a bakelib `MetaBakebook` (Utils by behaviour, ADR 0010 name exception) runs `bake foreach [flags] <command>` across declared child bakefiles in separate processes, parallel by default; independent of `EnvBakebooks`; the future Terraform Space builds on it.
 
 ## Not yet specified
 

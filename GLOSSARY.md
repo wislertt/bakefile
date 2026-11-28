@@ -44,6 +44,10 @@ _Avoid_: environment variables, Python environment (for this word)
 A Bakebook bound to one Env; an `EnvBakebooks` holds one per Env and picks which one runs. Class names end in `EnvBakebook`.
 _Avoid_: environment family, Env mixin
 
+**MetaBakebook**:
+A Bakebook that runs commands in the Bakebooks of the `bakefile.py` files it declares below it, each in its own `bake` process, never importing them. Unlike `EnvBakebooks`, which picks one Bakebook inside one file, a MetaBakebook spans files.
+_Avoid_: orchestrator (a factory part), workspace, monorepo, collection, member, child bakefile
+
 A reusable Bakebook that fits none of Space, Utils, Vars or Env Bakebook ends in `Bakebook`.
 
 **`Base` prefix**:

@@ -22,3 +22,7 @@ Also decide:
 - Whether `Factory` becomes a class-name suffix and a named sub-kind of Space (the user's preference, expecting many `XxxFactory` classes). That reopens "no sub-kinds" from [Baseline](01-baseline-decisions.md) and needs an amendment to ADR 0010; it pays off mainly if slot Spaces win.
 - Glossary entries for **factory task** and **factory slot**.
 - How a language Space contributes setup steps to a factory task's workflow; the same problem as stack jobs in the zerv flow's `ci.yml` ([Zerv flow Space](08-zerv-flow-space.md)).
+
+## Comments
+
+- 2026-11-28: from [Orchestrator Space](07-orchestrator-space.md): the multi-project runner is named `MetaBakebook`, so "orchestrator" stays free for the factory slot.

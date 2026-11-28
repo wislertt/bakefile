@@ -24,3 +24,4 @@ To decide:
 ## Comments
 
 - 2026-11-28: from [Which new Spaces bakelib will ship](05-new-spaces-in-bakelib.md): place `TrivySpace`, `MintlifySpace`, `BaseNodeSpace`/`BunSpace`/`NpmSpace` and `FactorySpace` (with its slot variants, per [Factory slots](10-factory-slots.md)); leave room for Terraform, Docker, cloud-provider Spaces and Helm without building them. No separate steering files Space.
+- 2026-11-28: from [Orchestrator Space](07-orchestrator-space.md): place `MetaBakebook` (a Utils by behaviour, named as an ADR 0010 exception) among the non-Space kinds; the future Terraform Space builds on it.
