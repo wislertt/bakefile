@@ -15,9 +15,10 @@ from importlib.resources import files
 from pathlib import Path, PurePosixPath
 
 from bake.cli.common.context import context
-from bakelib.space.base import OXFMT_SUFFIXES, BaseSpace
-from bakelib.space.utils import Fetch
-from bakelib.space.utils.gitignore import Upstream
+from bakelib.spaces.base import BaseSpace
+from bakelib.spaces.base._lint import OXFMT_SUFFIXES
+from bakelib.utils import Fetch
+from bakelib.utils.gitignore import Upstream
 
 from .engine import LOCK_FILE, ManagedFile, load_templates
 

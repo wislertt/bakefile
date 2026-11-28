@@ -14,7 +14,7 @@ HEADER = 'managed by bakefile; edit only the parts marked "editable"'
 
 KIT_SPACES = """
 from bakelib.managed_content import ManagedFile
-from bakelib.space.base import BaseSpace
+from bakelib.spaces.base import BaseSpace
 
 
 class KitSpace(BaseSpace):
@@ -33,7 +33,7 @@ TOOL_SPACES = """
 from abc import abstractmethod
 
 from bakelib.managed_content import ManagedFile
-from bakelib.space.base import BaseSpace
+from bakelib.spaces.base import BaseSpace
 
 
 class ToolSpace(BaseSpace):
@@ -283,7 +283,7 @@ FLAKY_SPACES = """
 from pathlib import Path
 
 from bakelib.managed_content import ManagedFile
-from bakelib.space.base import BaseSpace
+from bakelib.spaces.base import BaseSpace
 
 
 class FlakySpace(BaseSpace):

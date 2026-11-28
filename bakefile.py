@@ -19,7 +19,7 @@ from bake import (
 )
 from bakelib import FnoxSpace, PythonLibSpace, ZervGitHubActionsTools, params
 from bakelib.managed_content import ManagedFile
-from bakelib.space.github import ACTIONS_UP_MIN_AGE_DAYS
+from bakelib.spaces.github_actions.space import ACTIONS_UP_MIN_AGE_DAYS
 from scripts.locked_pins import (
     PYPROJECT_PATH,
     UV_LOCK_PATH,
@@ -48,9 +48,13 @@ class MyBakebook(ZervGitHubActionsTools, PythonLibSpace, FnoxSpace):
     def _get_managed_files(self) -> dict[str, ManagedFile]:
         return {
             **super()._get_managed_files(),
-            ".github/workflows/test.yml": ManagedFile("bakelib.space", "test.yml"),
-            ".github/workflows/pre-commit.yml": ManagedFile("bakelib.space", "pre-commit.yml"),
-            ".github/workflows/publish.yml": ManagedFile("bakelib.space", "publish.yml"),
+            ".github/workflows/test.yml": ManagedFile("bakelib.spaces.github_actions", "test.yml"),
+            ".github/workflows/pre-commit.yml": ManagedFile(
+                "bakelib.spaces.github_actions", "pre-commit.yml"
+            ),
+            ".github/workflows/publish.yml": ManagedFile(
+                "bakelib.spaces.github_actions", "publish.yml"
+            ),
         }
 
     def test(self, durations: params.DurationsOption = None) -> None:

@@ -1,5 +1,5 @@
-from bakelib.environ import BaseEnv, EnvBakebook
-from bakelib.environ.bakebook import DevEnvMixin, ProdEnvMixin, StagingEnvMixin
+from bakelib.bakebooks.environ import BaseEnv, EnvBakebook
+from bakelib.bakebooks.environ.bakebook import DevEnvMixin, ProdEnvMixin, StagingEnvMixin
 
 
 class DevEnvBB(DevEnvMixin, EnvBakebook[BaseEnv]):

@@ -112,10 +112,10 @@ bake test-all
 
 ```bash
 # Run specific unit test file
-uv run pytest tests/unit/bakelib/space/test_space_base.py -v
+uv run pytest tests/unit/bakelib/spaces/base/test_base_space.py -v
 
 # Run specific unit test
-uv run pytest tests/unit/bakelib/space/test_space_base.py::test_recipe_with_bakebook_succeeds -v
+uv run pytest tests/unit/bakelib/spaces/base/test_base_space.py::test_recipe_with_bakebook_succeeds -v
 
 # Run all unit tests in a directory
 uv run pytest tests/unit/bakelib/ -v
@@ -149,7 +149,7 @@ uv run pytest tests/unit/path/to/modified_file.py -v
 uv run pytest tests/unit/path/to/file.py::test_specific_function -v
 
 # Run all tests in a module
-uv run pytest tests/unit/bakelib/space/ -v
+uv run pytest tests/unit/bakelib/spaces/ -v
 ```
 
 **Before committing:**
@@ -164,7 +164,7 @@ bake lint
 
 ### Managed Content Templates
 
-Every template in a `managed/` folder anywhere under `src/` has an expected output in `tests/unit/bakelib/managed_content/expected/`, at the template's path relative to `src/` plus an `.expected` suffix (so formatters and config discovery ignore it). For example, `src/bakelib/space/managed/oxfmt-config.ts` maps to `expected/bakelib/space/managed/oxfmt-config.ts.expected`. Its content is the file as `bake mc sync` writes it from the Space defaults. A child Space that changes a parent's template (`insert`, `set_default`) gets its own expected file, `<template>@<Space>.expected`. Python modules in `managed/` hold template strings and need no expected file. Beside it, `<template>.blocks.expected` lists the template's editable block names, one per line. Block names are the keys in `bake.lock`, so a rename drops every repo's edits to that block; the snapshot makes a rename fail until it is accepted in review. After adding or changing a template, rewrite the expected files and snapshots and review their diff:
+Every template in a `managed/` folder anywhere under `src/` has an expected output in `tests/unit/bakelib/managed_content/expected/`, at the template's path relative to `src/` plus an `.expected` suffix (so formatters and config discovery ignore it). For example, `src/bakelib/spaces/base/managed/oxfmt-config.ts` maps to `expected/bakelib/spaces/base/managed/oxfmt-config.ts.expected`. Its content is the file as `bake mc sync` writes it from the Space defaults. A child Space that changes a parent's template (`insert`, `set_default`) gets its own expected file, `<template>@<Space>.expected`. Python modules in `managed/` hold template strings and need no expected file. Beside it, `<template>.blocks.expected` lists the template's editable block names, one per line. Block names are the keys in `bake.lock`, so a rename drops every repo's edits to that block; the snapshot makes a rename fail until it is accepted in review. After adding or changing a template, rewrite the expected files and snapshots and review their diff:
 
 ```bash
 BAKE_UPDATE_EXPECTED=1 uv run pytest tests/unit/bakelib/managed_content/test_templates.py

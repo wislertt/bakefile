@@ -3,7 +3,7 @@ from pathlib import Path
 import pytest
 
 from bakelib.managed_content.testing import TemplateCase, TemplateSuite
-from bakelib.space.utils.gitignore import Upstream
+from bakelib.utils.gitignore import Upstream
 
 SNAPSHOT_DIR = Path(__file__).parent / "github_gitignore"
 # templates downloaded once from github/gitignore at this commit, so the expected .gitignore is real
@@ -20,16 +20,16 @@ SUITE = TemplateSuite(
     gitignore_upstream=GITHUB_GITIGNORE_SNAPSHOT,
     # kept for the Space that will write the GitHub Actions workflows
     unused=[
-        "bakelib/space/managed/pre-commit.yml",
-        "bakelib/space/managed/publish.yml",
-        "bakelib/space/managed/test.yml",
+        "bakelib/spaces/github_actions/managed/pre-commit.yml",
+        "bakelib/spaces/github_actions/managed/publish.yml",
+        "bakelib/spaces/github_actions/managed/test.yml",
     ],
 )
 CASES = SUITE.cases()
 
 
 def test_templates_are_found() -> None:
-    assert "bakelib/space/managed/oxfmt-config.ts" in {case.template for case in CASES}
+    assert "bakelib/spaces/base/managed/oxfmt-config.ts" in {case.template for case in CASES}
 
 
 def test_every_template_in_a_managed_folder_is_written_by_a_space() -> None:

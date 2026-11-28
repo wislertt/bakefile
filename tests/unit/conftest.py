@@ -3,7 +3,7 @@ import keyring.backend
 import pytest
 
 from bakelib.managed_content.testing import STAND_IN_GITIGNORE
-from bakelib.space.base import BaseSpace
+from bakelib.spaces.base import BaseSpace
 
 
 class _InMemoryKeyring(keyring.backend.KeyringBackend):
@@ -40,4 +40,4 @@ def offline_gitignore_templates(monkeypatch: pytest.MonkeyPatch) -> None:
 @pytest.fixture(autouse=True)
 def no_local_mise_tools(monkeypatch: pytest.MonkeyPatch) -> None:
     # Migrations check the real mise config otherwise, so lint results would depend on the repo
-    monkeypatch.setattr("bakelib.space.github.local_mise_tools", lambda _ctx: set())
+    monkeypatch.setattr("bakelib.spaces.github_actions.space.local_mise_tools", lambda _ctx: set())

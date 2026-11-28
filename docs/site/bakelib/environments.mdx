@@ -6,7 +6,7 @@ description: EnvBakebook and environment mixins give each environment (dev, stag
 For projects with multiple environments (dev, staging, prod), use environment mixins:
 
 ```python
-from bakelib.environ import (
+from bakelib import (
     BaseEnv,
     DevEnvMixin,
     EnvBakebook,
@@ -45,7 +45,7 @@ bake deploy             # Defaults to dev (lowest priority)
 Create custom environments by inheriting from `BaseEnv`:
 
 ```python
-from bakelib.environ import BaseEnv, EnvBakebook
+from bakelib import BaseEnv, EnvBakebook
 
 
 class MyEnv(BaseEnv):

@@ -40,7 +40,7 @@ In a managed workflow the `name`, `on`, job headers and steps are fixed. Each `r
 
 The ci and cd workflows fix their triggers and permissions. Under `# (editable) versioning and release` sit the zerv versioning and release jobs; `# (editable) jobs` starts empty, for the jobs your repo runs on top, such as calls to the test, pre-commit and publish workflows. No Space fills it.
 
-`PythonSpace` and `PythonLibSpace` know nothing of GitHub Actions: they write no workflow. bakelib still ships Python workflow templates in `bakelib.space`'s `managed/` folder, for a later Space to write: `test.yml` (the OS matrix and Python versions are inline editable blocks), `pre-commit.yml` (runs the pre-commit hooks and `bake lint --slow`) and `publish.yml` (runs `bake publish` with the called version). A repo that wants them now declares them itself, as the bakefile repo's own `bakefile.py` does:
+`PythonSpace` and `PythonLibSpace` know nothing of GitHub Actions: they write no workflow. bakelib still ships Python workflow templates in `bakelib.spaces.github_actions`'s `managed/` folder, for a later Space to write: `test.yml` (the OS matrix and Python versions are inline editable blocks), `pre-commit.yml` (runs the pre-commit hooks and `bake lint --slow`) and `publish.yml` (runs `bake publish` with the called version). A repo that wants them now declares them itself, as the bakefile repo's own `bakefile.py` does:
 
 ```python
 from bakelib import PythonLibSpace, ZervGitHubActionsTools
@@ -53,9 +53,9 @@ class MyBakebook(ZervGitHubActionsTools, PythonLibSpace):
     def _get_managed_files(self) -> dict[str, ManagedFile]:
         return {
             **super()._get_managed_files(),
-            ".github/workflows/test.yml": ManagedFile("bakelib.space", "test.yml"),
-            ".github/workflows/pre-commit.yml": ManagedFile("bakelib.space", "pre-commit.yml"),
-            ".github/workflows/publish.yml": ManagedFile("bakelib.space", "publish.yml"),
+            ".github/workflows/test.yml": ManagedFile("bakelib.spaces.github_actions", "test.yml"),
+            ".github/workflows/pre-commit.yml": ManagedFile("bakelib.spaces.github_actions", "pre-commit.yml"),
+            ".github/workflows/publish.yml": ManagedFile("bakelib.spaces.github_actions", "publish.yml"),
         }
 ```
 
@@ -119,7 +119,7 @@ version = 1
 revision = 1
 
 [managed-content.".github/renovate.json5"]
-template = "bakelib.space:renovate.json5"
+template = "bakelib.spaces.misc:renovate.json5"
 hash = "sha256:<64 hex>"
 editable.rules = "    automerge: true,\n"
 ```
@@ -331,7 +331,7 @@ class CompanySpace(BaseSpace):
 
 The template lives at `<package>/managed/<name>` and is read through `importlib.resources`, so ship the `managed/` folder as package data. Bake reads the editable block and bakefile value names from the template text; give each value's text in `_get_managed_values()`.
 
-`bake.lock` names the template `<package>:<name>` exactly as declared (`bakelib.space:ci.yml`), so the lock is the same on every machine. When a file drifted and its template changed too, the hint looks up which distribution ships the package and names it.
+`bake.lock` names the template `<package>:<name>` exactly as declared (`bakelib.spaces.github_actions:ci.yml`), so the lock is the same on every machine. When a file drifted and its template changed too, the hint looks up which distribution ships the package and names it.
 
 A template may also be a Python string: `ManagedFile.from_text(CI_TEMPLATE, package=__package__, name="ci.yml")`. It renders exactly like the same text in a file, and its key in `bake.lock` is still `<package>:<name>`. Give both `package` and `name` or neither; with neither, the template is [the repo's own](#your-own-files). Files are the norm for a parent template, since the editor checks them and a review shows the output's shape; strings suit the small snippets a child inserts. Keep such strings in Python modules next to the templates in `managed/`; `TemplateSuite` does not count them as templates.
 
@@ -413,7 +413,7 @@ Most values ignore it. A value whose text comes from the network reads the commi
 ```python
 from pathlib import Path
 
-from bakelib.space import Fetch
+from bakelib.utils import Fetch
 
 
 def _get_managed_values(self, fetch: Fetch) -> dict[str, str]:

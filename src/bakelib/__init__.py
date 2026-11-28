@@ -1,6 +1,6 @@
 from bake.cli.utils.version import _get_version
 from bakelib import _params as params
-from bakelib.environ import (
+from bakelib.bakebooks.environ import (
     BaseEnv,
     DevEnvMixin,
     EnvBakebook,
@@ -10,16 +10,11 @@ from bakelib.environ import (
     StagingEnvMixin,
     get_bakebook,
 )
-from bakelib.space import SubmodulesUtils
-from bakelib.space.base import BaseSpace
-from bakelib.space.fnox import FnoxSpace
-from bakelib.space.github import GitHubActionsTools, ZervGitHubActionsTools
-from bakelib.space.migration import Migration
-from bakelib.space.python import PythonSpace
-from bakelib.space.python_lib import PythonLibSpace
-from bakelib.space.rust import RustSpace
-from bakelib.space.rust_lib import RustLibSpace
-from bakelib.space.service import BaseServiceSpace
+from bakelib.spaces.base import BaseSpace, Migration
+from bakelib.spaces.github_actions import GitHubActionsTools, ZervGitHubActionsTools
+from bakelib.spaces.misc import BaseServiceSpace, FnoxSpace, SubmodulesUtils
+from bakelib.spaces.python import PythonLibSpace, PythonSpace
+from bakelib.spaces.rust import RustLibSpace, RustSpace
 from bakelib.utils import suppress
 
 __version__ = _get_version()

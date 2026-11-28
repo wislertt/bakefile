@@ -11,13 +11,12 @@ RESOLVE_TEMPLATES = textwrap.dedent(
     """
     import sys
     import bakelib
-    import bakelib.space
 
     assert bakelib.__file__.startswith(sys.argv[1]), bakelib.__file__
-    from bakelib.space.base import BaseSpace
+    from bakelib.spaces.base import BaseSpace
 
-    for name in bakelib.space.__all__:
-        space_cls = getattr(bakelib.space, name)
+    for name in bakelib.__all__:
+        space_cls = getattr(bakelib, name)
         if isinstance(space_cls, type) and issubclass(space_cls, BaseSpace):
             for path, managed_file in space_cls.__new__(space_cls)._get_managed_files().items():
                 assert managed_file.read_template(), path

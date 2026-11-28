@@ -139,7 +139,9 @@ def test_no_pins_means_no_actions_up_run(tmp_path, actions_up):
     assert actions_up.calls == []
 
 
-SHIPPED_TEMPLATES = Path(__file__).parents[3] / "src" / "bakelib" / "space" / "managed"
+SHIPPED_TEMPLATES = (
+    Path(__file__).parents[3] / "src" / "bakelib" / "spaces" / "github_actions" / "managed"
+)
 ANY_SHA = re.compile(r"@(\{% editable \w+ %\})?[0-9a-f]{40} ")
 
 

@@ -1,3 +1,7 @@
+from typing import Annotated
+
+import typer
+
 from bake._params import (
     BakeLogVerbosityField,
     FastBoolOption,
@@ -8,12 +12,16 @@ from bake._params import (
     fast_option,
     slow_option,
 )
-from bakelib.space.params import (
-    DeployVersionOption,
-    DurationsOption,
-    PublishTokenOption,
-    PublishVersionOption,
-)
+
+PublishTokenOption = Annotated[str | None, typer.Option(help="Publish token")]
+PublishVersionOption = Annotated[str | None, typer.Option(help="Version to publish")]
+
+DeployVersionOption = Annotated[str | None, typer.Option(help="Version to deploy")]
+
+DurationsOption = Annotated[
+    int | None,
+    typer.Option("-d", "--durations", help="Show N slowest tests (0 for all)"),
+]
 
 __all__ = [
     "BakeLogVerbosityField",
