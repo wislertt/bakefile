@@ -15,7 +15,7 @@ on:
             python_version:
                 required: false
                 type: string
-                description: "Python version"
+                description: "Python version; the repository's .python-version when empty"
             allow_fail:
                 required: false
                 type: boolean
@@ -43,6 +43,7 @@ jobs:
               uses: actions/checkout@{% editable publish_checkout %}3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1{% endeditable %}
 
             - name: set-python-version
+              if: ${{ inputs.python_version != '' }}
               env:
                   PYTHON_VERSION: ${{ inputs.python_version }}
               run: echo "$PYTHON_VERSION" > .python-version

@@ -63,7 +63,6 @@ jobs:
         uses: $/.github/workflows/publish.yml
         with:
             version: ${{ fromJson(needs.zerv-versioning.outputs.versions).pep440 }}
-            python_version: "3.15"
             registry: pypi
         # repository secrets; to use an environment, edit this job and drop the ignore
         # jactionlint ignore=secrets-outside-env

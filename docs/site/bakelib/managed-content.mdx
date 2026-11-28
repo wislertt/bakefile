@@ -74,11 +74,11 @@ Each editable block carries a visible `(editable)` comment, so you can see where
 
 Your stack Spaces add their jobs by name, without knowing the flow exists. Each Space adds **flow job** names in `_get_github_actions_jobs()`, which `BaseSpace` starts empty, and the flow writes the jobs it knows:
 
-| Flow job            | Added by         | ci job                                         | cd job         | Writes                            |
-| ------------------- | ---------------- | ---------------------------------------------- | -------------- | --------------------------------- |
-| `python-test`       | `PythonSpace`    | `test`                                         | `test`         | `.github/workflows/test.yml`       |
-| `python-pre-commit` | `PythonSpace`    | `pre-commit`                                   | `pre-commit`   | `.github/workflows/pre-commit.yml` |
-| `pypi-publish`      | `PythonLibSpace` | `publish-test-pypi` (on the `pre-release` label) | `publish-pypi` | `.github/workflows/publish.yml`    |
+| Flow job            | Added by         | ci job       | cd job         | Writes                             |
+| ------------------- | ---------------- | ------------ | -------------- | ---------------------------------- |
+| `python-test`       | `PythonSpace`    | `test`       | `test`         | `.github/workflows/test.yml`       |
+| `python-pre-commit` | `PythonSpace`    | `pre-commit` | `pre-commit`   | `.github/workflows/pre-commit.yml` |
+| `pypi-publish`      | `PythonLibSpace` | none         | `publish-pypi` | `.github/workflows/publish.yml`    |
 
 The jobs land in this order whatever the order of your Bakebook's bases, so `class MyBakebook(ZervFlowGitHubActionsSpace, PythonLibSpace)` is all a Python library needs. An app on `PythonSpace` gets no publish job and no `publish.yml`. Each job is one editable block under `# (editable) <name> flow job`, so you can tune it (its inputs, its secrets) and keep the change across syncs. Jobs that pass repository secrets carry `# jactionlint ignore=secrets-outside-env`; when you move a job's secrets to an environment, drop the ignore in its block. Without `ZervFlowGitHubActionsSpace` the names do nothing. A name the flow does not know, such as a typo in an override, stops `bake mc sync` with exit 2 and nothing written.
 
@@ -92,7 +92,7 @@ class MyBakebook(ZervFlowGitHubActionsSpace, PythonLibSpace):
         return super()._get_github_actions_jobs() - {"python-test"}
 ```
 
-Your own jobs go in the block under `# (editable) more jobs below` at the end of each workflow, as the bakefile repo's extra `publish-test-pypi` job on main does. Rust and Node have no flow jobs yet: write their jobs there meanwhile. In `test.yml` the OS matrix and Python versions are inline editable blocks, `pre-commit.yml` runs the pre-commit hooks and `bake lint --slow`, and `publish.yml` runs `bake publish` with the called version; an integration test job, if your repo has one, goes in the test workflow's trailing block.
+Your own jobs go in the block under `# (editable) more jobs below` at the end of each workflow, as the bakefile repo's extra `publish-test-pypi` jobs do (in ci on the `pre-release` label, and in cd on main). `publish.yml` uses the repository's `.python-version` unless the calling job passes `python_version`. Rust and Node have no flow jobs yet: write their jobs there meanwhile. In `test.yml` the OS matrix and Python versions are inline editable blocks, `pre-commit.yml` runs the pre-commit hooks and `bake lint --slow`, and `publish.yml` runs `bake publish` with the called version; an integration test job, if your repo has one, goes in the test workflow's trailing block.
 
 A repo upgrading from a bakelib whose ci and cd workflows had an editable `# (editable) jobs` block loses that block's content on its next sync, with a note; git keeps it. Copy back what the flow jobs do not cover into the `more jobs below` block.
 

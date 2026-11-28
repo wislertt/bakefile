@@ -101,26 +101,25 @@ class TestZervFlowJobs:
 
         assert _workflows(files) >= REUSABLE
 
-    @pytest.mark.parametrize("path", [CI, CD])
-    def test_jobs_are_inserted_in_catalog_order(self, tmp_path: Path, path: str) -> None:
-        text = _sync(LibFlowLast, tmp_path)[path]
+    def test_jobs_are_inserted_in_catalog_order(self, tmp_path: Path) -> None:
+        text = _sync(LibFlowLast, tmp_path)[CD]
 
         test = text.index("uses: $/.github/workflows/test.yml")
         pre_commit = text.index("uses: $/.github/workflows/pre-commit.yml")
         publish = text.index("uses: $/.github/workflows/publish.yml")
         assert test < pre_commit < publish < text.index("# (editable) more jobs below")
 
-    def test_ci_publishes_to_test_pypi_on_the_pre_release_label(self, tmp_path: Path) -> None:
+    def test_ci_does_not_publish(self, tmp_path: Path) -> None:
         text = _sync(LibFlowFirst, tmp_path)[CI]
 
-        assert "    publish-test-pypi:\n" in text
-        assert "needs.check-pre-release.outputs.has_label == 'true'" in text
+        assert "publish" not in text
 
     def test_cd_publishes_to_pypi(self, tmp_path: Path) -> None:
         text = _sync(LibFlowFirst, tmp_path)[CD]
 
         assert "    publish-pypi:\n" in text
         assert "registry: pypi\n" in text
+        assert "python_version" not in text
 
     def test_app_gets_no_publish_workflow(self, tmp_path: Path) -> None:
         files = _sync(AppFlow, tmp_path)

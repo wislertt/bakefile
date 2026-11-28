@@ -27,8 +27,10 @@ class ZervFlowGitHubActionsSpace(GitHubActionsSpace):
         for name, job in FLOW_JOBS.items():
             if name not in wanted:
                 continue
-            files[CI] = files[CI].insert("space_jobs", job.ci)
-            files[CD] = files[CD].insert("space_jobs", job.cd)
+            if job.ci:
+                files[CI] = files[CI].insert("space_jobs", job.ci)
+            if job.cd:
+                files[CD] = files[CD].insert("space_jobs", job.cd)
             for path, template in job.workflows.items():
                 files[path] = ManagedFile(__package__, template)
         return files
