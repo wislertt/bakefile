@@ -11,7 +11,7 @@ pip install "bakefile[lib]"
 
 bakelib is optional. bakefile works without it, and you can write your own Bakebook classes if you prefer different conventions.
 
-A **Space** is a Bakebook preconfigured for a project type. Spaces share a common base and compose through inheritance: `BaseSpace` holds the shared tasks (lint, clean, setup-dev, tools, update, version), then `PythonSpace` and `RustSpace` add language-specific lint, test, and tool setup, and `PythonLibSpace` and `RustLibSpace` add publishing on top. `GitHubActionsSpace`, `RenovateSpace`, `BaseServiceSpace`, and `SubmodulesSpace` extend `BaseSpace` directly; `SecurityGitHubActionsSpace` and `ZervFlowGitHubActionsSpace` build on `GitHubActionsSpace`. A repo lists the ones it wants.
+A **Space** is a Bakebook preconfigured for a project type. Spaces share a common base and compose through inheritance: `BaseSpace` holds the shared tasks (lint, clean, setup-dev, tools, update, version), then `PythonSpace` and `RustSpace` add language-specific lint, test, and tool setup, and `PythonLibSpace` and `RustLibSpace` add publishing on top. `BaseNodeSpace` does the same for Node, and `BunSpace` and `NpmSpace` name its package manager. `GitHubActionsSpace`, `RenovateSpace`, `BaseServiceSpace`, `SubmodulesSpace`, and `TrivySpace` extend `BaseSpace` directly; `SecurityGitHubActionsSpace` and `ZervFlowGitHubActionsSpace` build on `GitHubActionsSpace`. A repo lists the ones it wants.
 
 How these helpers earn their keep across real repos: [bakefile in practice: the supporting cast](https://wisl.dev/blog/bakefile-supporting-cast/).
 
@@ -21,12 +21,14 @@ How these helpers earn their keep across real repos: [bakefile in practice: the 
 - `RustSpace` - Rust lint, tool setup, and update (cargo sort and fmt; clippy with `bake lint -s`; rustup, cargo)
 - `PythonLibSpace` - `PythonSpace` plus `publish` (PyPI / TestPyPI): manages the publish workflow
 - `RustLibSpace` - `RustSpace` plus `publish` (crates.io)
+- `BunSpace`, `NpmSpace` - Node repos on `BaseNodeSpace`: setup, lint, test and build through the repo's `package.json` scripts with an explicit package manager ([Node Spaces](/bakelib/node))
 - `GitHubActionsSpace` - GitHub Actions linting and updates; manages no files. Lint runs jactionlint with shellcheck, and `bake lint -s` adds its online checks. `jactionlint_profile` defaults to `pedantic`, the strictest profile, which every workflow bakelib writes passes; set it to `default` (actionlint and zizmor's regular audits), `correctness` (actionlint's checks only), or `None` to use the `profile` of `.github/jactionlint.yaml`. Runner labels in those workflows are fixed versions (`ubuntu-24.04`) inside editable `runs-on` blocks, so Renovate can bump them. Its `remove-actionlint` Migration removes `actionlint` from the project's mise config
 - `SecurityGitHubActionsSpace` - `GitHubActionsSpace` plus the security workflow (trivy and gitleaks) ([Managed content](/bakelib/managed-content))
 - `ZervFlowGitHubActionsSpace` - `GitHubActionsSpace` for repos that version with zerv: manages `.releaserc.mjs`, the semantic pull request workflow and the ci and cd workflows ([Managed content](/bakelib/managed-content))
 - `RenovateSpace` - manages `.github/renovate.json5`
 - `BaseServiceSpace` - build / deploy / destroy hooks to override
 - `SubmodulesSpace` - sync git submodules
+- `TrivySpace` - local trivy scan with `bake scan`, kept out of `lint` ([TrivySpace](#trivyspace))
 - `FnoxSpace` - age key setup for dev, fnox-backed secret cache ([Secrets](/bakelib/secrets))
 
 ## PythonSpace
@@ -51,6 +53,23 @@ Available commands:
 - `bake tools` - List development tools
 - `bake update` - Upgrade dependencies (includes uv lock --upgrade)
 - ...and more (run `bake --help`)
+
+## TrivySpace
+
+`TrivySpace` adds trivy through mise and a `scan` command that runs `trivy fs --exit-code 1 .`, which checks the project's dependencies for known vulnerabilities and its files for secrets:
+
+```python
+from bakelib import PythonSpace, TrivySpace
+
+
+class MyBakebook(PythonSpace, TrivySpace):
+    pass
+
+
+bakebook = MyBakebook()
+```
+
+`bake scan` is not part of `bake lint`, not even `bake lint -s`: trivy downloads its vulnerability database and is slow. It is independent of `SecurityGitHubActionsSpace`, which runs trivy in CI through its managed security workflow; take either or both. To change the scan, override `_trivy_scan()`.
 
 ## Creating custom spaces
 
