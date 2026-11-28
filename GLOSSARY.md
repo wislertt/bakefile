@@ -72,6 +72,10 @@ _Avoid_: `bakefile` (bare)
 **bakelib**:
 The optional library of prebuilt Spaces and utilities, installed with the `lib` extra. An extension built on `bake`; `bake` never imports it.
 
+**Stray lockfile**:
+A lockfile of a package manager other than the one a Node Space names (a `package-lock.json` in a `BunSpace` repo). `bake lint` fails on it; the Space never picks its package manager from the lockfiles it finds.
+_Avoid_: lockfile detection
+
 ## Managed content
 
 **Managed content**:
