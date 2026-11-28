@@ -24,15 +24,15 @@ from .engine import LOCK_FILE, ManagedFile, load_templates
 
 
 @cache
-def _oxfmt_executable() -> str:
+def _mise_executable(name: str) -> str:
     # a mise shim (as on Windows CI) picks the version from cwd; the temp project has no mise config
     mise = shutil.which("mise")
     if mise is None:
-        return "oxfmt"
-    result = subprocess.run([mise, "which", "oxfmt"], capture_output=True, text=True, check=False)
+        return name
+    result = subprocess.run([mise, "which", name], capture_output=True, text=True, check=False)
     path = result.stdout.strip()
     if result.returncode != 0 or not path:
-        return "oxfmt"
+        return name
     if os.name == "nt":
         # npm's .bin/oxfmt is a sh script; CreateProcess needs its oxfmt.cmd sibling
         for ext in os.environ.get("PATHEXT", ".EXE;.CMD;.BAT").split(os.pathsep):
@@ -157,7 +157,7 @@ class TemplateSuite:
         if PurePosixPath(case.path).suffix.removeprefix(".") in OXFMT_SUFFIXES:
             # the Space's own oxfmt.config.ts is in the project, so oxfmt runs with it
             result = subprocess.run(
-                [_oxfmt_executable(), "--check", case.path],
+                [_mise_executable("oxfmt"), "--check", case.path],
                 cwd=project_dir,
                 capture_output=True,
                 text=True,
@@ -169,6 +169,24 @@ class TemplateSuite:
         if self._sync(case, project_dir) != written:
             raise AssertionError(f"{case}: a second sync changed the project")
         self._assert_reads_back_to_defaults(case, project_dir)
+
+    def assert_passes_jactionlint(
+        self, case: TemplateCase, project_dir: Path, profile: str = "pedantic"
+    ) -> None:
+        self._sync(case, project_dir)
+        # --strict-exit fails on warn and info findings too, which pedantic mostly reports
+        jactionlint = _mise_executable("jactionlint")
+        flags = ["--profile", profile, "--strict-exit", "--no-color", "--no-hints"]
+        result = subprocess.run(
+            [jactionlint, *flags, case.path],
+            cwd=project_dir,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        if result.returncode != 0:
+            output = result.stdout + result.stderr
+            raise AssertionError(f"{case}: jactionlint --profile {profile} failed\n{output}")
 
     def _assert_reads_back_to_defaults(self, case: TemplateCase, project_dir: Path) -> None:
         # a template whose defaults split differently on reading would corrupt hand edits on sync

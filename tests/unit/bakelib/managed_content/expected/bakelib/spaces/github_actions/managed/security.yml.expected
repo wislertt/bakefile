@@ -17,7 +17,8 @@ concurrency:
 
 jobs:
     trivy-scan:
-        runs-on: ubuntu-latest # (editable)
+        name: trivy-scan
+        runs-on: ubuntu-24.04 # (editable)
         timeout-minutes: 10 # (editable)
         steps:
             - name: checkout
@@ -36,7 +37,7 @@ jobs:
 
     gitleaks:
         name: gitleaks
-        runs-on: ubuntu-latest # (editable)
+        runs-on: ubuntu-24.04 # (editable)
         timeout-minutes: 10 # (editable)
         steps:
             - name: checkout

@@ -22,8 +22,9 @@ class RemoveActionlint(Migration):
 
 
 class GitHubActionsSpace(BaseSpace, CiVars):
-    # default is actionlint plus zizmor's regular audits; None lets .github/jactionlint.yaml decide
-    jactionlint_profile: ClassVar[Literal["correctness", "default", "pedantic"] | None] = "default"
+    # pedantic is the strictest profile, which every bakelib workflow template passes;
+    # None lets .github/jactionlint.yaml decide
+    jactionlint_profile: ClassVar[Literal["correctness", "default", "pedantic"] | None] = "pedantic"
 
     def _get_mise_tools(self) -> set[str]:
         return super()._get_mise_tools() | {"jactionlint", "npm:actions-up", "shellcheck"}

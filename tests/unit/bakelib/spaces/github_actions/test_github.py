@@ -47,7 +47,7 @@ class TestGitHubActionsSpace:
         with mock_ctx:
             github_actions_space.lint()
         captured = capsys.readouterr()
-        assert "jactionlint --profile default\n" in captured.err
+        assert "jactionlint --profile pedantic\n" in captured.err
         assert "--online" not in captured.err
 
     def test_lint_slow_runs_jactionlint_online(
@@ -57,7 +57,7 @@ class TestGitHubActionsSpace:
         with mock_ctx:
             github_actions_space.lint(slow=1)
         captured = capsys.readouterr()
-        assert "jactionlint --profile default --online" in captured.err
+        assert "jactionlint --profile pedantic --online" in captured.err
 
     def test_lint_leaves_profile_to_config_when_unset(
         self, mock_ctx: Context, capsys: pytest.CaptureFixture
