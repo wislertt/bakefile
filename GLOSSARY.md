@@ -138,6 +138,10 @@ _Avoid_: stack job, space job, CI job (bare)
 The version a Space reads from git through zerv, with its `_version_schema`, when it has no version file of its own (`PythonSpace` reads `pyproject.toml`, `RustSpace` reads `Cargo.toml`). Before any tag is reachable, as in a new repo or a shallow CI clone, it counts from `0.0.0`. Outside a git repo there is none, and reading it fails.
 _Avoid_: tag version, default version
 
+**Version source**:
+A file a Space reads its version from, declared through `_get_version_sources()` (`pyproject.toml` for `PythonSpace`, `Cargo.toml` for `RustSpace`). When a Space composes several, all must agree or reading the version fails; the **Git version** is used only when there is none, and never takes part in the check.
+_Avoid_: version provider, version file (as a term)
+
 ## Migrations
 
 **Migration**:
