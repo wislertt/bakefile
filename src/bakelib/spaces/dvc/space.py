@@ -31,6 +31,14 @@ from bakelib.spaces.base import BaseSpace
 from ._report import _emit_report, _remedies
 
 DVC_GROUP = "dvc"
+DVC_PUSH_HOOK = """\
+- id: dvc-push
+  name: bake dvc push
+  entry: bake dvc push
+  language: system
+  pass_filenames: false
+  stages: [pre-push]
+"""
 
 
 def _extras_for_url(url: str) -> tuple[str, ...]:
@@ -85,10 +93,10 @@ class DvcSpace(SecretUtils[str | None], BaseSpace):
 
     setup-dev converges `.dvc/config` to the remote attrs, probes the
     remote (fail-fast on bad url/creds) and installs both git hook
-    stages. The consuming repo still provides:
+    stages. With managed content on, it adds a ``dvc-push`` local hook
+    at the pre-push stage to ``.pre-commit-config.yaml``. The consuming
+    repo still provides:
 
-    - ``.pre-commit-config.yaml``: a ``dvc push`` local hook at the
-      pre-push stage (the install is done here, the hook entry is not)
     - a scheduled ``bake dvc gc --cloud`` run in CI (checkout with full
       history; the ``dvc_secret_keys`` as repo secrets exposed as env)
 
@@ -99,6 +107,9 @@ class DvcSpace(SecretUtils[str | None], BaseSpace):
       machine still holds locally. Extra runs cost workflow minutes,
       nothing else.
     """
+
+    def _get_pre_commit_hooks(self) -> dict[str, str]:
+        return {**super()._get_pre_commit_hooks(), "dvc-push": DVC_PUSH_HOOK}
 
     def _get_mise_tools(self) -> set[str]:
         extras = ",".join(_extras_for_url(self.dvc_remote_url))

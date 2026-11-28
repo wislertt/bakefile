@@ -15,18 +15,19 @@ from bakelib.managed_content import (
 from bakelib.utils import Fetch
 from bakelib.utils.gitignore import render_lines, stack_section
 
-from ._gitignore import _GitignoreSpace
+from ._pre_commit import _PreCommitSpace
 
 MANAGED_CONTENT_GROUP = "managed-content"
 
 
-class _ManagedContentSpace(_GitignoreSpace):
+class _ManagedContentSpace(_PreCommitSpace):
     bake_manage_content: bool = False
 
     def _get_managed_files(self) -> dict[str, ManagedFile]:
         return {
             ".gitignore": ManagedFile(__package__, "gitignore"),
             "oxfmt.config.ts": ManagedFile(__package__, "oxfmt-config.ts"),
+            ".pre-commit-config.yaml": self._pre_commit_config(),
         }
 
     def _get_managed_values(self, fetch: Fetch) -> dict[str, str]:
