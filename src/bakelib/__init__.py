@@ -27,7 +27,9 @@ from bakelib.spaces.misc import (
     MintlifySpace,
     RenovateSpace,
     SubmodulesSpace,
+    TrivySpace,
 )
+from bakelib.spaces.node import BaseNodeSpace, BunSpace, NpmSpace
 from bakelib.spaces.python import PythonLibSpace, PythonSpace
 from bakelib.spaces.rust import RustLibSpace, RustSpace
 from bakelib.utils import suppress
@@ -37,8 +39,10 @@ __version__ = _get_version()
 __all__ = [
     "BaseEnv",
     "BaseLibSpace",
+    "BaseNodeSpace",
     "BaseServiceSpace",
     "BaseSpace",
+    "BunSpace",
     "CiVars",
     "CleanUtils",
     "DevEnvBakebook",
@@ -52,6 +56,7 @@ __all__ = [
     "MediaDvcSpace",
     "Migration",
     "MintlifySpace",
+    "NpmSpace",
     "ProdEnvBakebook",
     "PythonLibSpace",
     "PythonSpace",
@@ -62,6 +67,7 @@ __all__ = [
     "SecurityGitHubActionsSpace",
     "StagingEnvBakebook",
     "SubmodulesSpace",
+    "TrivySpace",
     "ZervFlowGitHubActionsSpace",
     "__version__",
     "get_bakebook",
