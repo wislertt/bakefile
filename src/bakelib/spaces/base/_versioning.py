@@ -19,9 +19,12 @@ def _git(*args: str) -> str:
 
 
 # No tag (new repo, or a shallow clone that cut history above it): count from 0.0.0.
-def _untagged_flow(schema: zerv.StandardSchema) -> str:
+def _untagged_flow(
+    schema: zerv.StandardSchema, output_format: zerv.OutputFormat | None = None
+) -> str:
     dirty = bool(_git("status", "--porcelain"))
     return zerv.flow(
+        output_format=output_format,
         # zerv's Python Source type omits "none", which its CLI accepts.
         source="none",  # ty: ignore[invalid-argument-type]
         schema=schema,
@@ -68,7 +71,6 @@ class _VersioningSpace(_CoreSpace):
         return {}
 
     # Sources must agree; git is the fallback only when there are none.
-    # Setter no-ops as a cooperative-super terminal.
     def _get_version(self) -> str:
         sources = self._get_version_sources()
         if not sources:
@@ -76,11 +78,16 @@ class _VersioningSpace(_CoreSpace):
         return _agreed_version({name: read() for name, read in sources.items()})
 
     def _get_git_version(self) -> str:
+        return self._git_flow(self._version_schema)
+
+    def _git_flow(
+        self, schema: zerv.StandardSchema, output_format: zerv.OutputFormat | None = None
+    ) -> str:
         try:
-            return zerv.flow(schema=self._version_schema)
+            return zerv.flow(schema=schema, output_format=output_format)
         except RuntimeError as e:
             if _NO_REACHABLE_TAG in str(e):
-                return _untagged_flow(self._version_schema)
+                return _untagged_flow(schema, output_format)
             if _NOT_A_GIT_REPO not in str(e):
                 raise
             raise RuntimeError(
@@ -88,12 +95,11 @@ class _VersioningSpace(_CoreSpace):
                 "Run inside a git repository or override _get_version()."
             ) from e
 
+    # No-op terminal for cooperative super() calls.
     def _set_version(self, value: str) -> None:
         pass
 
     # Explicit source list, never super(): the base getter is git, not a source.
-    # Default normalizes to semver so raw format variants compare equal.
-    # Returns first source's raw value: tuple order picks the returned format.
     def _get_consistent_version(
         self,
         sources: tuple[type["_VersioningSpace"], ...],
@@ -128,7 +134,7 @@ class _VersioningSpace(_CoreSpace):
         return (
             zerv.render(version=version, output_format=version_format)
             if version
-            else zerv.flow(schema=effective_schema, output_format=version_format)
+            else self._git_flow(effective_schema, output_format=version_format)
         )
 
     @contextmanager
