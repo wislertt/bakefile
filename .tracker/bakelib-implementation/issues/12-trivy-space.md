@@ -15,4 +15,4 @@ Spec: [bakelib restructure](../spec.md). Decided in: [Which new Spaces bakelib w
 
 ## Comments
 
-- 2026-11-28: `TrivySpace` lives in `spaces/misc/trivy.py`; `scan` runs `trivy fs --exit-code 1 .` through the overridable `_trivy_scan()`, with trivy in mise and in the required CLI tools. Docs are a list entry plus a `## TrivySpace` section in `docs/site/bakelib/spaces.mdx` (tickets 13 and 14 will likely add theirs beside it). No glossary entry: individual Spaces are not glossary terms. No README change: neither the root README nor `src/bake/bakebook/README.md` lists bakelib Spaces.
+- 2026-11-28: `TrivySpace` lives in `spaces/misc/trivy.py`; `scan` runs `trivy fs --exit-code 1 .` through the overridable `_trivy_scan()`, with trivy in mise and in the required CLI tools. Docs are a list entry plus a `## TrivySpace` section in `docs/site/bakelib/spaces.mdx` (small enough not to need its own page, unlike the Node Spaces' `node.mdx`). No glossary entry: individual Spaces are not glossary terms. No README change: neither the root README nor `src/bake/bakebook/README.md` lists bakelib Spaces.
