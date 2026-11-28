@@ -44,18 +44,20 @@ jobs:
                   "${{ fromJson(needs.zerv-versioning.outputs.versions).v_major_minor }}"
                 ]
 
-    # (editable) jobs
+    # (editable) python-test flow job
     test:
         uses: $/.github/workflows/test.yml
-        # repository secrets until the publish and scan jobs move to environments
+        # repository secrets; to use an environment, edit this job and drop the ignore
         # jactionlint ignore=secrets-outside-env
         secrets:
             SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
             CODECOV_TOKEN: ${{ secrets.CODECOV_TOKEN }}
 
+    # (editable) python-pre-commit flow job
     pre-commit:
         uses: $/.github/workflows/pre-commit.yml
 
+    # (editable) pypi-publish flow job
     publish-pypi:
         needs: zerv-versioning
         uses: $/.github/workflows/publish.yml
@@ -63,11 +65,12 @@ jobs:
             version: ${{ fromJson(needs.zerv-versioning.outputs.versions).pep440 }}
             python_version: "3.15"
             registry: pypi
-        # repository secrets until the publish and scan jobs move to environments
+        # repository secrets; to use an environment, edit this job and drop the ignore
         # jactionlint ignore=secrets-outside-env
         secrets:
             PYPI_API_TOKEN: ${{ secrets.PYPI_API_TOKEN }}
 
+    # (editable) more jobs below
     publish-test-pypi:
         needs: zerv-versioning
         uses: $/.github/workflows/publish.yml
@@ -80,5 +83,3 @@ jobs:
         # jactionlint ignore=secrets-outside-env
         secrets:
             PYPI_API_TOKEN: ${{ secrets.TEST_PYPI_API_TOKEN }}
-
-    # (editable) more jobs below

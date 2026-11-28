@@ -1626,7 +1626,6 @@ class TestZervFlowGitHubActionsSpace:
 
 CI_PATH = ".github/workflows/ci.yml"
 CD_PATH = ".github/workflows/cd.yml"
-SPACE_JOBS_MARKER = "    # (editable) jobs\n"
 TEST_JOB = (
     "    test:\n"
     "        uses: ./.github/workflows/test.yml\n"
@@ -1635,23 +1634,18 @@ TEST_JOB = (
 )
 
 
-class ZervPythonLibSpace(ZervFlowGitHubActionsSpace, PythonLibSpace):
-    bake_manage_content: bool = True
-
-
 class TestCiCdWorkflows:
-    @pytest.mark.parametrize("space", [ManagedZervSpace, ZervPythonLibSpace])
     @pytest.mark.parametrize("path", [CI_PATH, CD_PATH])
     def test_writes_zerv_jobs_and_an_empty_jobs_block(
-        self, ctx: Context, project: Path, space: type[BaseSpace], path: str
+        self, ctx: Context, project: Path, path: str
     ) -> None:
         with ctx:
-            space().managed_content_sync()
+            ManagedZervSpace().managed_content_sync()
 
         written = (project / path).read_text()
         assert "    # (editable) versioning and release\n" in written
         assert "wislertt/zerv/.github/workflows/shared-zerv-versioning.yml@" in written
-        assert written.endswith(f"{SPACE_JOBS_MARKER}\n{REPO_JOBS_MARKER}")
+        assert written.endswith(f"\n\n{REPO_JOBS_MARKER}")
         assert "editable" not in _lock_entry(project, path)
 
     @pytest.mark.parametrize("path", [CI_PATH, CD_PATH])
@@ -1659,12 +1653,12 @@ class TestCiCdWorkflows:
         workflow = project / path
         with ctx:
             ManagedZervSpace().managed_content_sync()
-            edited = workflow.read_text().replace(SPACE_JOBS_MARKER, SPACE_JOBS_MARKER + TEST_JOB)
+            edited = workflow.read_text() + TEST_JOB
             workflow.write_text(edited)
             ManagedZervSpace().managed_content_sync()
 
         assert workflow.read_text() == edited
-        assert _lock_entry(project, path)["editable"] == {"space_jobs": TEST_JOB}
+        assert _lock_entry(project, path)["editable"] == {"jobs": TEST_JOB}
 
     @pytest.mark.parametrize("path", [CI_PATH, CD_PATH])
     def test_pin_bump_in_the_zerv_jobs_survives_sync(

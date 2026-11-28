@@ -1,0 +1,7 @@
+pre_commit_runs_on
+pre_commit_timeout
+pre_commit_checkout
+pre_commit_mise
+pre_commit_cache
+pre_commit_steps
+jobs

@@ -129,7 +129,7 @@ The versioning and release flow where zerv versions every pull request, semantic
 _Avoid_: release flow, CI/CD (bare)
 
 **Flow job**:
-A named job a CI flow knows how to add to its workflows; a Space asks for it by name, and the flow decides what the job looks like.
+A named job a CI flow knows how to add to its workflows; a Space asks for it by name in `_get_github_actions_jobs()`, and the flow's catalog decides what the job looks like and which reusable workflows it writes (`python-test`, `python-pre-commit`, `pypi-publish`).
 _Avoid_: stack job, space job, CI job (bare)
 
 ## Versioning
