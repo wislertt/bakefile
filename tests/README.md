@@ -13,7 +13,11 @@ tests/
 │   │   ├── manage/
 │   │   └── ui/
 │   └── bakelib/      # Bakelib tests
-│       └── space/
+│       ├── bakebooks/
+│       ├── factories/
+│       ├── managed_content/
+│       ├── spaces/
+│       └── utils/
 ├── integration/      # Slow integration tests
 │   ├── examples/     # Tests against @examples/
 │   └── fixtures/     # Tests using temp fixture folders
