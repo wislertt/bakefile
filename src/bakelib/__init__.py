@@ -24,6 +24,7 @@ from bakelib.spaces.lib import BaseLibSpace
 from bakelib.spaces.misc import (
     BaseVersionedServiceSpace,
     FnoxSpace,
+    MintlifySpace,
     RenovateSpace,
     SubmodulesSpace,
     TrivySpace,
@@ -55,6 +56,7 @@ __all__ = [
     "ManagedFile",
     "MediaDvcSpace",
     "Migration",
+    "MintlifySpace",
     "NpmSpace",
     "ProdEnvBakebook",
     "PythonLibSpace",
