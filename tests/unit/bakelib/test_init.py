@@ -20,6 +20,8 @@ EXPORTS = {
     "GitHubActionsSpace",
     "ManagedFile",
     "MediaDvcSpace",
+    "MetaBakebook",
+    "MetaChild",
     "Migration",
     "ProdEnvBakebook",
     "PythonLibSpace",
