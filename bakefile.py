@@ -21,6 +21,7 @@ from bakelib import (
     BaseFactory,
     FnoxSpace,
     LocalMarkdownTrackerFactory,
+    MintlifySpace,
     PythonLibSpace,
     RenovateSpace,
     SecurityGitHubActionsSpace,
@@ -49,6 +50,7 @@ class MyBakebook(
     RenovateSpace,
     PythonLibSpace,
     FnoxSpace,
+    MintlifySpace,
     LocalMarkdownTrackerFactory,
     BaseFactory,
 ):
@@ -80,7 +82,6 @@ class MyBakebook(
     def _get_mise_tools(self) -> set[str]:
         mise_tools = super()._get_mise_tools()
         mise_tools.remove("pipx:bakefile[extras=locked]")
-        mise_tools.add("npm:mintlify")
         return mise_tools
 
     def _update_project(self) -> None:
@@ -182,14 +183,6 @@ class MyBakebook(
         with self._version_bump_context(new_version):
             editable_flag = "-e " if editable else ""
             self.ctx.run(f"uv tool install {editable_flag}.[lib] --reinstall --force")
-
-    @command()
-    def docs(self):
-        self.ctx.run("mintlify dev", cwd=Path("docs/site"))
-
-    @command()
-    def docs_check(self):
-        self.ctx.run("mintlify broken-links", cwd=Path("docs/site"))
 
 
 bakebook = MyBakebook()
