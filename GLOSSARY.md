@@ -62,6 +62,10 @@ A reusable Bakebook that fits none of Space, Utils, Vars or Env Bakebook ends in
 Marks a reusable Bakebook that does not work on its own: it gives structure (stubs, abstract parts) and the user must add something before it is useful, such as `BaseSpace`, `BaseLibSpace` or `BaseServiceUtils`. Applies to any kind. A class complete as it is has no `Base`, even when others build on it.
 _Avoid_: `Base` for the root of a family that already works on its own
 
+**Excluded command**:
+An inherited command a Bakebook drops by listing its method name (`test_all`, not `test-all`) in `__exclude_command_methods__`. An entry that names no command method fails at load. A repo without tests excludes `test`, `test_all` and `test_integration`, and `assert-setup-dev` skips its test step.
+_Avoid_: stub (an empty override kept only to satisfy a caller), disabled command
+
 **`bake` CLI**:
 The command that loads a `bakefile.py` and runs its Bakebook commands.
 

@@ -2,16 +2,19 @@ import os
 import shutil
 from contextlib import nullcontext, suppress
 from pathlib import Path
+from typing import ClassVar
 from unittest.mock import MagicMock, PropertyMock, patch
 
 import orjson
 import pytest
 import typer
 import zerv
+from typer.testing import CliRunner
 
 from bake import Context, context
 from bake.ui import run
 from bake.ui.logger import strip_ansi
+from bake.utils.exceptions import BakebookError
 from bake.utils.settings import PlatformType, bake_settings
 from bakelib.spaces.base import BaseSpace
 from bakelib.spaces.base._migrations import RemovePrettierConfig
@@ -382,19 +385,6 @@ class TestAssertWhichPath:
             result = base_space._assert_which_path("test", path_prefixes)
             assert result is True
 
-    def test_assert_which_path_returns_false_when_path_does_not_match(
-        self, mock_ctx: Context
-    ) -> None:
-        base_space = MinimalTestSpace()
-        path_prefixes = {Path("/usr/bin")}
-        with (
-            mock_ctx,
-            patch("bakelib.spaces.base._tools.shutil.which", return_value="/wrong/path/test"),
-        ):
-            mock_ctx.dry_run = False
-            result = base_space._assert_which_path("test", path_prefixes)
-            assert result is False
-
     def test_assert_which_path_returns_false_when_tool_not_found(self, mock_ctx: Context) -> None:
         base_space = MinimalTestSpace()
         with mock_ctx, patch("bakelib.spaces.base._tools.shutil.which", return_value=None):
@@ -455,6 +445,85 @@ class TestAssertSetupDev:
                 base_space.assert_setup_dev(fast=2)
                 mock_lint.assert_not_called()
                 mock_test.assert_not_called()
+
+
+class NoTestsSpace(MinimalTestSpace):
+    __exclude_command_methods__: ClassVar[list[str]] = ["test", "test_all", "test_integration"]
+
+
+class TestNoTestsByExclusion:
+    def test_excluded_test_commands_do_not_show(self) -> None:
+        result = CliRunner().invoke(NoTestsSpace()._app, ["--help"])
+
+        assert result.exit_code == 0
+        assert "assert-setup-dev" in result.output
+        assert "test-all" not in result.output
+        assert "test-integration" not in result.output
+        assert " test " not in result.output
+
+    def test_assert_setup_dev_skips_tests_without_a_stub(
+        self, mock_ctx: Context, capsys: pytest.CaptureFixture
+    ) -> None:
+        space = NoTestsSpace()
+
+        with mock_ctx, patch.object(type(space), "lint") as mock_lint:
+            space.assert_setup_dev(fast=0)
+
+        mock_lint.assert_called_once_with(slow=1)
+        err = strip_ansi(capsys.readouterr().err)
+        assert "Skipping tests" in err
+        assert "not available" not in err
+
+    def test_command_name_in_exclude_list_fails_at_load(self) -> None:
+        class TypoSpace(MinimalTestSpace):
+            __exclude_command_methods__: ClassVar[list[str]] = ["test_all", "test-integration"]
+
+        with pytest.raises(BakebookError, match="'test-integration'"):
+            TypoSpace()
+
+
+class TestAssertToolsMissing:
+    def test_reports_every_missing_tool_then_exits_non_zero(
+        self, mock_ctx: Context, capsys: pytest.CaptureFixture
+    ) -> None:
+        space = MinimalTestSpace()
+        tools = {"present": None, "gone-a": None, "gone-b": {Path("/opt/x")}}
+
+        def fake_which(name: str) -> str | None:
+            return "/usr/bin/present" if name == "present" else None
+
+        with (
+            mock_ctx,
+            patch.object(type(space), "_get_required_cli_tools", return_value=tools),
+            patch("bakelib.spaces.base._tools.shutil.which", side_effect=fake_which),
+            pytest.raises(typer.Exit) as exc_info,
+        ):
+            mock_ctx.dry_run = False
+            space.assert_setup_dev(fast=2)
+
+        assert exc_info.value.exit_code == 1
+        err = strip_ansi(capsys.readouterr().err)
+        assert "gone-a: not found in PATH" in err
+        assert "gone-b: not found in PATH" in err
+        assert "Missing tools: gone-a, gone-b" in err
+
+    def test_tool_in_unexpected_location_only_warns(
+        self, mock_ctx: Context, capsys: pytest.CaptureFixture
+    ) -> None:
+        space = MinimalTestSpace()
+        tools = {"elsewhere": {Path("/opt/x")}}
+
+        with (
+            mock_ctx,
+            patch.object(type(space), "_get_required_cli_tools", return_value=tools),
+            patch("bakelib.spaces.base._tools.shutil.which", return_value="/usr/bin/elsewhere"),
+        ):
+            mock_ctx.dry_run = False
+            space.assert_setup_dev(fast=2)
+
+        err = strip_ansi(capsys.readouterr().err)
+        assert "elsewhere: unexpected location" in err
+        assert "Missing tools" not in err
 
 
 class TestSetupDev:

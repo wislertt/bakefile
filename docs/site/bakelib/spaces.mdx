@@ -161,6 +161,22 @@ bakebook = MySpace()
 - `version()` - Show the project version (see [Version](#version))
 - ...and more
 
+`bake assert-setup-dev` checks the setup: every required tool must be on `PATH` (it lists all missing tools, then fails; a tool found outside its expected location only warns), then it runs `lint` and `test`.
+
+A repo without tests excludes the test commands instead of writing an empty `test` stub; `assert-setup-dev` then skips its test step:
+
+```python
+from typing import ClassVar
+
+from bakelib import BaseSpace
+
+
+class MySpace(BaseSpace):
+    __exclude_command_methods__: ClassVar[list[str]] = ["test", "test_all", "test_integration"]
+```
+
+Entries are method names (`test_all`), not command names (`test-all`); an entry that matches no command fails when the bakefile loads.
+
 Every Space inherits the `remove-prettier-config` Migration from `BaseSpace`: it deletes the prettier config files (`.prettierrc*`, `prettier.config.*`) that oxfmt replaced, now that bakelib manages `oxfmt.config.ts`. It keeps `.prettierignore`, which oxfmt still reads.
 
 A custom Space is a Bakebook like any other - publish it as a package to share it across projects. See [Reuse tasks across projects](/concepts/sharing-tasks).
