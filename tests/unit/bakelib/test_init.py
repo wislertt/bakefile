@@ -7,8 +7,10 @@ import pytest
 EXPORTS = {
     "BaseEnv",
     "BaseLibSpace",
+    "BaseNodeSpace",
     "BaseServiceSpace",
     "BaseSpace",
+    "BunSpace",
     "CiVars",
     "CleanUtils",
     "DevEnvBakebook",
@@ -21,6 +23,7 @@ EXPORTS = {
     "ManagedFile",
     "MediaDvcSpace",
     "Migration",
+    "NpmSpace",
     "ProdEnvBakebook",
     "PythonLibSpace",
     "PythonSpace",
