@@ -167,14 +167,21 @@ class _ToolsSpace(_LintSpace):
                 return True
 
         console.warning(f"{tool_name}: unexpected location (got {actual_path})")
-        return False
+        return True
 
     def _assert_tools(self):
         tools = self._get_required_cli_tools()
         if tools:
             console.start("Asserting required CLI tools")
-        for tool_name, tool_paths in tools.items():
-            self._assert_which_path(tool_name, tool_paths)
+        missing = [
+            tool_name
+            for tool_name, tool_paths in tools.items()
+            if not self._assert_which_path(tool_name, tool_paths)
+        ]
+        if missing:
+            console.error(f"Missing tools: {', '.join(missing)}")
+            console.echo("Run `bake setup-dev` to install them.", stderr=True)
+            raise typer.Exit(1)
 
     @command(help="List development tools")
     def tools(
@@ -206,8 +213,11 @@ class _ToolsSpace(_LintSpace):
             console.start("Linting")
             self.lint(slow=1)  # top lint level: raise it when lint gains a level
         if fast < 1:
-            console.start("Testing")
-            self.test()
+            if "test" in type(self).__exclude_command_methods__:
+                console.info("Skipping tests: `test` is excluded")
+            else:
+                console.start("Testing")
+                self.test()
 
     def _update_platform_tools(self, platform: PlatformType) -> None:
         _ = platform

@@ -111,6 +111,21 @@ bakebook = MyBakebook()
 - Use `@command(name="custom")` for custom command names
 - Undecorated methods remain as helper methods (not exposed as commands)
 
+**Excluding inherited commands:**
+
+A subclass drops inherited commands by listing their method names (not command names) in `__exclude_command_methods__`. The list replaces the parent's; extend it with `[*Parent.__exclude_command_methods__, ...]`. An entry that matches no command method fails at load with a `BakebookError` naming it, so a typo such as `test-all` for `test_all` cannot leave the command showing.
+
+```python
+from typing import ClassVar
+
+from bakelib import BaseSpace
+
+
+class MySpace(BaseSpace):
+    # No tests in this repo: the test commands disappear and assert-setup-dev skips its test step
+    __exclude_command_methods__: ClassVar[list[str]] = ["test", "test_all", "test_integration"]
+```
+
 **Hybrid API:**
 
 Both standalone functions and class methods work:

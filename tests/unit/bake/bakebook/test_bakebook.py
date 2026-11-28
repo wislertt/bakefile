@@ -13,7 +13,7 @@ from pydantic_settings import SettingsConfigDict
 from bake import Bakebook, Context, command, parse_bake_log, serialize_bake_log
 from bake.bakebook.bakebook import CommandKwargs, GroupKwargs
 from bake.utils.constants import BAKE_COMMAND_KWARGS, DEFAULT_BAKE_LOG
-from bake.utils.exceptions import ContextNotAvailableError
+from bake.utils.exceptions import BakebookError, ContextNotAvailableError
 from tests.unit.bake.bakebook.utils import (
     ExpectedCommand,
     assert_commands,
@@ -615,3 +615,44 @@ class TestExcludeCommandMethods:
             },
             msg="Child manually extends parent's exclusions (test, debug, deploy)",
         )
+
+    def test_entry_matching_no_command_method_fails_at_load_naming_it(self) -> None:
+        class ParentBakebook(Bakebook):
+            @command()
+            def test_all(self):
+                return "testing"
+
+            def helper(self):
+                return "helping"
+
+        class ChildBakebook(ParentBakebook):
+            __exclude_command_methods__: ClassVar[list[str]] = ["test_all", "test-all", "helper"]
+
+        with pytest.raises(BakebookError) as exc_info:
+            ChildBakebook()
+
+        message = str(exc_info.value)
+        assert "'test-all'" in message
+        assert "'helper'" in message
+        assert "'test_all'" not in message
+
+    def test_typo_in_exclude_list_fails_bake_with_the_entry_named(
+        self, tmp_path: Path, run_cli: RunCli
+    ) -> None:
+        (tmp_path / "bakefile.py").write_text(
+            "from typing import ClassVar\n\n"
+            "from bake import Bakebook, command\n\n\n"
+            "class Book(Bakebook):\n"
+            '    __exclude_command_methods__: ClassVar[list[str]] = ["test-all"]\n\n'
+            "    @command()\n"
+            "    def test_all(self) -> None:\n"
+            '        print("ran")\n\n\n'
+            "bakebook = Book()\n"
+        )
+
+        captured = run_cli(command=CMD_BAKE, dir_path=tmp_path, args=["test-all"])
+
+        assert captured.exit_code == 1
+        assert "'test-all'" in captured.err
+        assert "matches no command method" in captured.err
+        assert "ran" not in captured.out
