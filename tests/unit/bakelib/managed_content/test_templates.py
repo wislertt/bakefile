@@ -2,6 +2,7 @@ from pathlib import Path
 
 import pytest
 
+from bakelib.factories import BaseFactory, GlossaryContext
 from bakelib.managed_content.testing import TemplateCase, TemplateSuite
 from bakelib.spaces.dvc import DvcSpace
 from bakelib.spaces.github_actions import ZervFlowGitHubActionsSpace
@@ -23,13 +24,28 @@ class ZervFlowPythonSpace(ZervFlowGitHubActionsSpace, PythonSpace): ...
 class ZervFlowPythonLibSpace(ZervFlowPythonSpace, PythonLibSpace): ...
 
 
+class TwoGlossaryContextsFactory(BaseFactory):
+    def _get_glossary_contexts(self) -> dict[str, GlossaryContext]:
+        topics = tuple(self._get_glossary_topics().values())
+        return {
+            "ordering": GlossaryContext(
+                "Ordering", "src/ordering/GLOSSARY.md", "Receives and tracks orders.", topics
+            ),
+            "billing": GlossaryContext("Billing", "src/billing/GLOSSARY.md"),
+        }
+
+
 SUITE = TemplateSuite(
     packages=["bake", "bakelib"],
     expected_dir=Path(__file__).parent / "expected",
     gitignore_upstream=GITHUB_GITIGNORE_SNAPSHOT,
-    space_attrs={DvcSpace: {"dvc_remote_name": "origin", "dvc_remote_url": "s3://bucket"}},
-    # each set of flow jobs that renders differently
-    spaces=[ZervFlowPythonSpace, ZervFlowPythonLibSpace],
+    space_attrs={
+        DvcSpace: {"dvc_remote_name": "origin", "dvc_remote_url": "s3://bucket"},
+        # fills the tracker slot, so BaseFactory renders its own templates alone
+        BaseFactory: {"factory_slot": "tracker"},
+    },
+    # each set of flow jobs that renders differently, and a glossary with two contexts
+    spaces=[ZervFlowPythonSpace, ZervFlowPythonLibSpace, TwoGlossaryContextsFactory],
 )
 CASES = SUITE.cases()
 WORKFLOW_CASES = [case for case in CASES if case.path.startswith(".github/workflows/")]

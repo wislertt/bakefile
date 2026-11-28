@@ -406,6 +406,39 @@ def test_stale_expected_file_of_a_gone_combination_fails(
         kit.suite.assert_no_stale_expected()
 
 
+TWO_PATH_SPACES = """
+from bakelib.managed_content import ManagedFile
+
+from . import KitSpace
+
+
+class TwoPathKitSpace(KitSpace):
+    def _get_managed_files(self) -> dict[str, ManagedFile]:
+        kit = ManagedFile(__package__, "kit.yml")
+        return {
+            **super()._get_managed_files(),
+            "a/kit.yml": kit.insert("extra_jobs", "a: 1\\n"),
+            "b/kit.yml": kit.insert("extra_jobs", "b: 2\\n"),
+        }
+"""
+
+
+def test_one_space_writing_a_template_at_two_paths_gets_an_expected_file_per_path(
+    make_kit, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    kit = make_kit(kit_yml=KIT_WITH_HOOK)
+    (kit.package_dir / "two_paths.py").write_text(textwrap.dedent(TWO_PATH_SPACES))
+
+    _write_expected(kit, tmp_path, monkeypatch)
+
+    managed = kit.expected_dir / kit.name / "managed"
+    assert "    a: 1\n" in (managed / "kit.yml@TwoPathKitSpace@a-kit.yml.expected").read_text()
+    assert "    b: 2\n" in (managed / "kit.yml@TwoPathKitSpace@b-kit.yml.expected").read_text()
+    kit.suite.assert_no_stale_expected()
+    for case in kit.suite.cases():
+        kit.suite.assert_renders(case, kit.project(tmp_path))
+
+
 @pytest.fixture
 def oxfmt_lookup(monkeypatch: pytest.MonkeyPatch):
     testing._mise_executable.cache_clear()

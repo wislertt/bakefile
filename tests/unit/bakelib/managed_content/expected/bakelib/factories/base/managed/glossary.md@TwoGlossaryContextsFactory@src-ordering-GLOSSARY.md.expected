@@ -1,0 +1,39 @@
+<!-- managed by bakefile; edit only the parts marked "editable" -->
+
+# Ordering
+
+Receives and tracks orders.
+
+## Language
+
+<!-- This repo's own terms go here, in the same format as the shared ones below. -->
+
+## Shared language
+
+<!-- Rendered by bakefile, do not edit by hand. To change a term for this repo, override `_get_glossary_topics()` in bakefile.py; for every repo, change it in the package that owns it. -->
+
+### Factory
+
+**Factory**:
+The automated pipeline that turns **Tickets** into merged pull requests through agent runs with no human driving, built from swappable parts such as the ticket tracker, git host, runner and orchestrator.
+_Avoid_: software factory (in names), agent pipeline
+
+**Spec**:
+The agreed description of one feature (problem, solution, user stories and decisions) that its implementation **Tickets** are cut from.
+_Avoid_: PRD, design doc, plan
+
+**Ticket**:
+One piece of work in the tracker, with a status and the **Tickets** that block it: an implementation ticket cut from a **Spec**, or a **Decision ticket**.
+_Avoid_: task, story, card; issue, except for a GitHub issue that holds one
+
+**Map**:
+The parent of a planning effort: its destination, the decisions so far, the fog still ahead and its **Decision tickets**.
+_Avoid_: plan, roadmap
+
+**Decision ticket**:
+A **Ticket** on a **Map** that records one decision when resolved, as opposed to an implementation **Ticket** cut from a **Spec**.
+_Avoid_: sub-ticket, sub-issue
+
+**Frontier**:
+The open **Tickets** that no open **Ticket** blocks and no one has claimed, so they can be worked next.
+_Avoid_: backlog, queue
