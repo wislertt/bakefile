@@ -41,9 +41,34 @@ template = "bakelib.spaces.base:gitignore"
 hash = "sha256:44b13845ace36fb72099851adafdbb1c28f1518caf3d1534068be5514510c233"
 editable.repo = "### Claude Code ###\n# Internal tracking cache\n.claude/tsc-cache/\n\n.playwright-mcp\n*.local.toml\n.scratch\n\n# bakelib's lib package, not a build folder\n!src/bakelib/spaces/lib/\n!tests/unit/bakelib/spaces/lib/\n"
 
+[managed-content.".pre-commit-config.yaml"]
+template = "bakelib.spaces.base:pre-commit-config.yaml"
+hash = "sha256:2475372ff7a29a4ce2365c840c4b4bd981c05a20e1b9c6661e8eda82e501a640"
+editable.check_yaml = "            # managed-content templates hold tags, so they are not valid YAML\n            exclude: /managed/\n"
+
 [managed-content.".releaserc.mjs"]
 template = "bakelib.spaces.github_actions:releaserc.mjs"
 hash = "sha256:0d0acfbdae43dfce17d682b5209107dff46bc4a591c3a06cbab6ef25d86f8650"
+
+[managed-content."AGENTS.md"]
+template = "bakelib.factories.tracker:local-markdown-agents.md"
+hash = "sha256:a8297d1242fb4ecbba761e5ade47170ebfff6e66eaaa8a594795f695557204b0"
+editable.issue_tracker = "Local markdown under `.tracker/` (committed), never `.scratch/`; GitHub Issues on `wislertt/bakefile` only when I ask for it. See `docs/agents/issue-tracker.md`.\n"
+editable.repo = "# AGENTS.md\n\n**bakefile** is a Python task runner (Make/Justfile alternative) that uses OOP for task reuse, and manages tasks for any project type. Two CLIs: `bake` runs tasks from `bakefile.py`; `bakefile` manages bakefile.py files and their environments.\n\n## Read before working\n\n- Before adding or editing code: `CODING_STANDARDS.md` (coding standards, including test conventions).\n- Vocabulary: `GLOSSARY.md`. Why things are the way they are: `docs/adr/`.\n- Architecture and load flow: `docs/reference/architecture.md`.\n- Bakebook class, commands, env vars, context: `src/bake/bakebook/README.md`. Console output helpers: `src/bake/ui/README.md`. Logging config: `src/bake/ui/logger/README.md`.\n- GitHub Actions caching: `CONTRIBUTING.md`.\n- When something fails or behaves oddly: `docs/troubleshooting/`.\n- Before writing tests: `tests/README.md`.\n- Commands: `bake --help` (`bake lint`, `bake test`, `bake test-integration`).\n\n## Working rules\n\n- Run targeted tests (`uv run pytest <path>::<test> -v`) during development. The full suite takes about 80 seconds; the developer runs `bake test` before committing.\n- Write no docstrings, not even placeholders; the developer adds them where needed.\n- Do not commit automatically.\n- When working from a task list, do exactly the task named (e.g. \"1.1\") and stop for review.\n\n## Trying a Space for real (`bakebook2` pattern)\n\nUnit tests mock commands; real UX needs a real `bake` run. Add a temporary second bakebook at the bottom of `bakefile.py`, a subclass of the Space under test that exposes its private steps:\n\n```python\n# TEMP: try <Space> for real (remove after evaluation)\nclass Trybook(SomeSpace[str | None]):\n    @command(name=\"foo-setup\", help=\"Run only the foo part of setup-dev\")\n    def foo_setup(self) -> None:\n        self._ensure_foo()\n\n\nbakebook2 = Trybook()\n```\n\nRun it with `bake -b bakebook2 foo-setup` (or any `bakebook2` command, e.g. `bake -b bakebook2 setup-dev -ff`). Remove the TEMP block after evaluation.\n"
+
+[managed-content."docs/agents/domain.md"]
+template = "bakelib.factories.tracker:local-markdown-domain.md"
+hash = "sha256:8493bc103727db48ea69e18ecbf89937151d917251ff4d36db362375a367c7a8"
+
+[managed-content."docs/agents/issue-tracker.md"]
+template = "bakelib.factories.tracker:local-markdown-issue-tracker.md"
+hash = "sha256:f3d33c8256ad4626b6105b91f306756afad67b156b0eebb9de73a7bc6087866f"
+editable.github_setup = "Use the `gh` CLI. Before the first `gh issue create` of a session, check the target with `gh repo view --json nameWithOwner` and confirm it is `wislertt/bakefile`. Before applying a triage or `wayfinder:` label, create it with `gh label create` if it is missing, after asking the user.\n"
+editable.intro = "Specs and tickets live as markdown files in `.tracker/`, committed to git. Use GitHub Issues on `wislertt/bakefile` only when the user explicitly asks for a GitHub issue.\n"
+
+[managed-content."docs/agents/triage-labels.md"]
+template = "bakelib.factories.tracker:local-markdown-triage-labels.md"
+hash = "sha256:bf46fc50948e620e6c01108791da7f031c0c05eab5ac6e185c357249ab747562"
 
 [managed-content."oxfmt.config.ts"]
 template = "bakelib.spaces.base:oxfmt-config.ts"

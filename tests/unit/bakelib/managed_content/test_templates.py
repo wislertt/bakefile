@@ -4,6 +4,7 @@ import pytest
 
 from bakelib.managed_content import ManagedFile
 from bakelib.managed_content.testing import TemplateCase, TemplateSuite
+from bakelib.spaces.dvc import DvcSpace
 from bakelib.spaces.github_actions import GitHubActionsSpace
 from bakelib.utils.gitignore import Upstream
 
@@ -26,6 +27,7 @@ SUITE = TemplateSuite(
         "bakelib/spaces/github_actions/managed/publish.yml",
         "bakelib/spaces/github_actions/managed/test.yml",
     ],
+    space_attrs={DvcSpace: {"dvc_remote_name": "origin", "dvc_remote_url": "s3://bucket"}},
 )
 CASES = SUITE.cases()
 REUSABLE_WORKFLOWS = ["test.yml", "pre-commit.yml", "publish.yml"]
