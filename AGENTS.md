@@ -1,3 +1,5 @@
+<!-- managed by bakefile; edit only the parts marked "editable" -->
+
 # AGENTS.md
 
 **bakefile** is a Python task runner (Make/Justfile alternative) that uses OOP for task reuse, and manages tasks for any project type. Two CLIs: `bake` runs tasks from `bakefile.py`; `bakefile` manages bakefile.py files and their environments.

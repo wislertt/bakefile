@@ -1,3 +1,5 @@
+<!-- managed by bakefile; edit only the parts marked "editable" -->
+
 # Issue tracker: local markdown in `.tracker/`, GitHub on request
 
 Specs and tickets live as markdown files in `.tracker/`, committed to git. Use GitHub Issues on `wislertt/bakefile` only when the user explicitly asks for a GitHub issue.
