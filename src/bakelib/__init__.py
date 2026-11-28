@@ -12,6 +12,7 @@ from bakelib.bakebooks.environ import (
 )
 from bakelib.bakebooks.misc import CiVars, CleanUtils
 from bakelib.bakebooks.secret import SecretUtils
+from bakelib.factories import BaseFactory, LocalMarkdownTrackerFactory
 from bakelib.managed_content import ManagedFile
 from bakelib.spaces.base import BaseSpace, Migration
 from bakelib.spaces.dvc import DvcSpace, MediaDvcSpace
@@ -30,6 +31,7 @@ __version__ = _get_version()
 
 __all__ = [
     "BaseEnv",
+    "BaseFactory",
     "BaseLibSpace",
     "BaseServiceSpace",
     "BaseSpace",
@@ -42,6 +44,7 @@ __all__ = [
     "FnoxSpace",
     "GcpLandingZoneEnv",
     "GitHubActionsSpace",
+    "LocalMarkdownTrackerFactory",
     "ManagedFile",
     "MediaDvcSpace",
     "Migration",

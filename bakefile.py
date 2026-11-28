@@ -18,7 +18,9 @@ from bake import (
     spawn_env,
 )
 from bakelib import (
+    BaseFactory,
     FnoxSpace,
+    LocalMarkdownTrackerFactory,
     PythonLibSpace,
     RenovateSpace,
     SecurityGitHubActionsSpace,
@@ -47,6 +49,8 @@ class MyBakebook(
     RenovateSpace,
     PythonLibSpace,
     FnoxSpace,
+    LocalMarkdownTrackerFactory,
+    BaseFactory,
 ):
     bake_manage_content: bool = True
     bake_log: str = DEFAULT_BAKE_LOG

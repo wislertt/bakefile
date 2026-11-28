@@ -1,0 +1,48 @@
+---
+title: Factories
+description: Set up the files an agent pipeline needs to work in a repo, by composing a Factory from one variant per slot.
+---
+
+A **Factory** is the automated pipeline that turns tickets into merged pull requests through agent runs. It is built from swappable parts called **factory slots** (ticket tracker, git host, runner, orchestrator, observability, harness and model). Setting one up in a repo starts with the files that tell agents how the repo works.
+
+bakelib builds a Factory the way it builds any Bakebook: by listing bases. `BaseFactory` is the core, and each slot is filled by listing exactly one variant class for it. Both are Spaces (built on `BaseSpace`), but their names end in `Factory`. Variants are named `<Variant><Slot>Factory`.
+
+```python
+from bakelib import BaseFactory, LocalMarkdownTrackerFactory, PythonLibSpace
+
+
+class MyBakebook(PythonLibSpace, LocalMarkdownTrackerFactory, BaseFactory):
+    bake_manage_content: bool = True
+
+
+bakebook = MyBakebook()
+```
+
+A Factory needs no CI Space: it works the same with or without `GitHubActionsSpace`.
+
+## Slots are filled exactly once
+
+`BaseFactory` checks each required slot when `bakefile.py` loads. v1 requires the tracker slot. With no tracker variant in the bases, or with two, loading fails and names the slot and the classes involved:
+
+```
+MyBakebook: the tracker factory slot is empty; add one tracker variant to its bases, such as LocalMarkdownTrackerFactory
+```
+
+A subclass of a variant fills the same slot, so `class MyTrackerFactory(LocalMarkdownTrackerFactory)` counts once.
+
+## LocalMarkdownTrackerFactory
+
+The tracker variant for tickets kept as markdown files in `.tracker/`, committed to git, with GitHub Issues used only on request. It renders these files as [managed content](/bakelib/managed-content), so turn `bake_manage_content` on:
+
+- `AGENTS.md`: the repo's own instructions in the editable block `repo`, then an "Agent skills" section with editable blocks `issue_tracker`, `triage_labels` and `domain_docs`
+- `docs/agents/issue-tracker.md`: the tracker conventions; editable blocks `intro`, `conventions`, `github_setup` and `prs_as_requests`
+- `docs/agents/triage-labels.md`: the triage role to label table; editable block `labels`
+- `docs/agents/domain.md`: how agents read `GLOSSARY.md` and `docs/adr/`; editable block `read_first`
+
+Put repo-specific text (the GitHub repo name, extra conventions, your own label strings) in those blocks; `bake mc sync` keeps it.
+
+`bake mc sync` (and so `bake setup-dev` and `bake update`) also links `.claude/CLAUDE.md` to `AGENTS.md`, so Claude Code reads the same file. If `.claude/CLAUDE.md` exists and is not that link, sync fails; `bake mc sync --force` replaces it.
+
+### Taking over existing files
+
+A repo that already has these files without the managed header gets an error on the first sync. A file that equals the template defaults is taken over silently. For the others, keep a copy, run `bake mc sync --force`, then paste your text back into the editable blocks and run `bake mc sync` again: the lock records your blocks.
