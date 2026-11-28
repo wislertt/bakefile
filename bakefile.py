@@ -17,7 +17,14 @@ from bake import (
     console,
     spawn_env,
 )
-from bakelib import FnoxSpace, PythonLibSpace, ZervGitHubActionsTools, params
+from bakelib import (
+    FnoxSpace,
+    PythonLibSpace,
+    RenovateSpace,
+    SecurityGitHubActionsSpace,
+    ZervFlowGitHubActionsSpace,
+    params,
+)
 from bakelib.managed_content import ManagedFile
 from bakelib.spaces.github_actions.space import ACTIONS_UP_MIN_AGE_DAYS
 from scripts.locked_pins import (
@@ -34,7 +41,13 @@ from scripts.template_pins import bump_template_pins
 logger = logging.getLogger(__name__)
 
 
-class MyBakebook(ZervGitHubActionsTools, PythonLibSpace, FnoxSpace):
+class MyBakebook(
+    ZervFlowGitHubActionsSpace,
+    SecurityGitHubActionsSpace,
+    RenovateSpace,
+    PythonLibSpace,
+    FnoxSpace,
+):
     bake_manage_content: bool = True
     bake_log: str = DEFAULT_BAKE_LOG
     bake_log_verbosity: params.BakeLogVerbosityField = 3

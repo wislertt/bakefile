@@ -3,7 +3,7 @@ from typing import Any, ClassVar, Generic, TypeVar
 from pydantic.fields import FieldInfo
 from pydantic_settings import BaseSettings, PydanticBaseSettingsSource
 
-from bake.bakebook.bakebook import Bakebook, BakebookMixin
+from bake.bakebook.bakebook import Bakebook
 from bakelib.bakebooks.environ.base import BaseEnv
 
 E = TypeVar("E", bound=BaseEnv)
@@ -80,13 +80,13 @@ class EnvBakebook(Bakebook, Generic[E]):
         )
 
 
-class DevEnvMixin(BakebookMixin):
+class DevEnvBakebook(Bakebook):
     env: BaseEnv = BaseEnv("dev")
 
 
-class StagingEnvMixin(BakebookMixin):
+class StagingEnvBakebook(Bakebook):
     env: BaseEnv = BaseEnv("staging")
 
 
-class ProdEnvMixin(BakebookMixin):
+class ProdEnvBakebook(Bakebook):
     env: BaseEnv = BaseEnv("prod")

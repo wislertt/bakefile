@@ -21,7 +21,12 @@ from bakelib.managed_content import ManagedContentError, ManagedFile
 from bakelib.managed_content.engine import _distribution
 from bakelib.refreshable_cache.fnox import FNOX_LOCAL_FILE, _ensure_gitignored
 from bakelib.spaces.base import BaseSpace
-from bakelib.spaces.github_actions.space import GitHubActionsTools, ZervGitHubActionsTools
+from bakelib.spaces.github_actions import (
+    GitHubActionsSpace,
+    SecurityGitHubActionsSpace,
+    ZervFlowGitHubActionsSpace,
+)
+from bakelib.spaces.misc import RenovateSpace
 from bakelib.spaces.python.lib import PythonLibSpace
 from bakelib.spaces.python.space import PythonSpace
 from bakelib.spaces.rust.space import RustSpace
@@ -1562,22 +1567,22 @@ class TestFnoxGitignore:
 
 
 class TestRenovateConfig:
-    def test_github_actions_tools_writes_renovate_config_keeping_repo_rules(
+    def test_renovate_space_writes_renovate_config_keeping_repo_rules(
         self, ctx: Context, project: Path
     ) -> None:
-        class GitHubSpace(GitHubActionsTools):
+        class ManagedRenovateSpace(RenovateSpace):
             bake_manage_content: bool = True
 
         renovate = project / ".github" / "renovate.json5"
         with ctx:
-            GitHubSpace().managed_content_sync()
+            ManagedRenovateSpace().managed_content_sync()
             written = renovate.read_text()
             edited = written.replace(
                 "    // (editable)\n",
                 "    // (editable)\n    automerge: true,\n",
             )
             renovate.write_text(edited)
-            GitHubSpace().managed_content_sync()
+            ManagedRenovateSpace().managed_content_sync()
 
         assert written == (
             f"// {HEADER}\n{{\n"
@@ -1598,11 +1603,11 @@ SEMANTIC_PR_WORKFLOW = (
 SEMANTIC_PR_PATH = ".github/workflows/semantic-pull-request.yml"
 
 
-class ManagedZervSpace(ZervGitHubActionsTools):
+class ManagedZervSpace(ZervFlowGitHubActionsSpace):
     bake_manage_content: bool = True
 
 
-class TestZervGitHubActionsTools:
+class TestZervFlowGitHubActionsSpace:
     def test_writes_releaserc_as_a_whole_fixed_file(self, ctx: Context, project: Path) -> None:
         with ctx:
             ManagedZervSpace().managed_content_sync()
@@ -1629,7 +1634,7 @@ TEST_JOB = (
 )
 
 
-class ZervPythonLibSpace(ZervGitHubActionsTools, PythonLibSpace):
+class ZervPythonLibSpace(ZervFlowGitHubActionsSpace, PythonLibSpace):
     bake_manage_content: bool = True
 
 
@@ -1675,8 +1680,48 @@ class TestCiCdWorkflows:
         assert set(_lock_entry(project, path)["editable"]) == {"versioning"}
 
 
-class ManagedGitHubSpace(GitHubActionsTools):
+class ManagedSecuritySpace(SecurityGitHubActionsSpace):
     bake_manage_content: bool = True
+
+
+class ManagedGitHubActionsSpace(GitHubActionsSpace):
+    bake_manage_content: bool = True
+
+
+class ManagedRenovateOnlySpace(RenovateSpace):
+    bake_manage_content: bool = True
+
+
+BASE_FILES = {".gitignore", "oxfmt.config.ts"}
+
+
+class TestGitHubActionsSplit:
+    @pytest.mark.parametrize(
+        ("space", "files"),
+        [
+            pytest.param(ManagedGitHubActionsSpace, set(), id="github-actions"),
+            pytest.param(ManagedRenovateOnlySpace, {".github/renovate.json5"}, id="renovate"),
+            pytest.param(ManagedSecuritySpace, {".github/workflows/security.yml"}, id="security"),
+            pytest.param(
+                ManagedZervSpace,
+                {
+                    ".releaserc.mjs",
+                    ".github/workflows/semantic-pull-request.yml",
+                    ".github/workflows/ci.yml",
+                    ".github/workflows/cd.yml",
+                },
+                id="zerv-flow",
+            ),
+        ],
+    )
+    def test_each_space_manages_only_its_own_files(
+        self, ctx: Context, project: Path, space: type[BaseSpace], files: set[str]
+    ) -> None:
+        with ctx:
+            space().managed_content_sync()
+
+        lock = tomllib.loads((project / "bake.lock").read_text())
+        assert set(lock["managed-content"]) == BASE_FILES | files
 
 
 class ManagedPythonSpace(PythonSpace):
@@ -1706,7 +1751,7 @@ class RepoWorkflowsSpace(ManagedPythonLibSpace):
 PINNED_SHA = re.compile(r"@[0-9a-f]{40}\b")
 REPO_JOBS_MARKER = "    # (editable) more jobs below\n"
 WORKFLOWS = [
-    pytest.param(ManagedGitHubSpace, SECURITY_PATH, id="security"),
+    pytest.param(ManagedSecuritySpace, SECURITY_PATH, id="security"),
     pytest.param(RepoWorkflowsSpace, PRE_COMMIT_PATH, id="pre-commit"),
     pytest.param(RepoWorkflowsSpace, PUBLISH_PATH, id="publish"),
     pytest.param(RepoWorkflowsSpace, TEST_PATH, id="test"),
@@ -1733,7 +1778,7 @@ class TestWorkflows:
         self, ctx: Context, project: Path
     ) -> None:
         with ctx:
-            ManagedGitHubSpace().managed_content_sync()
+            ManagedSecuritySpace().managed_content_sync()
 
         written = (project / SECURITY_PATH).read_text()
         assert written.startswith(f"# {HEADER}\nname: security\non:\n    # (editable)\n    push:\n")
@@ -1765,7 +1810,7 @@ class TestWorkflows:
     def test_company_space_inserts_trivy_inputs_and_a_job_at_the_security_hooks(
         self, ctx: Context, project: Path
     ) -> None:
-        class CompanySpace(ManagedGitHubSpace):
+        class CompanySpace(ManagedSecuritySpace):
             def _get_managed_files(self) -> dict[str, ManagedFile]:
                 files = super()._get_managed_files()
                 files[SECURITY_PATH] = (
@@ -1797,7 +1842,7 @@ class TestWorkflows:
     def test_company_space_inserts_gitleaks_env_and_repo_edits_permissions(
         self, ctx: Context, project: Path
     ) -> None:
-        class CompanySpace(ManagedGitHubSpace):
+        class CompanySpace(ManagedSecuritySpace):
             def _get_managed_files(self) -> dict[str, ManagedFile]:
                 files = super()._get_managed_files()
                 files[SECURITY_PATH] = files[SECURITY_PATH].insert(

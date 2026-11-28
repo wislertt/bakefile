@@ -3,8 +3,7 @@ from pathlib import Path
 from typing import ClassVar, Literal
 
 from bake import Context
-from bakelib.bakebooks.misc import GitHubActionsEnvVars
-from bakelib.managed_content import ManagedFile
+from bakelib.bakebooks.misc import CiVars
 from bakelib.spaces.base import BaseSpace, Migration
 from bakelib.utils._mise import local_mise_tools
 
@@ -22,7 +21,7 @@ class RemoveActionlint(Migration):
         ctx.run("mise unuse actionlint")
 
 
-class GitHubActionsTools(GitHubActionsEnvVars, BaseSpace):
+class GitHubActionsSpace(BaseSpace, CiVars):
     # default is actionlint plus zizmor's regular audits; None lets .github/jactionlint.yaml decide
     jactionlint_profile: ClassVar[Literal["correctness", "default", "pedantic"] | None] = "default"
 
@@ -53,13 +52,6 @@ class GitHubActionsTools(GitHubActionsEnvVars, BaseSpace):
         profile = ["--profile", self.jactionlint_profile] if self.jactionlint_profile else []
         self.ctx.run(" ".join(["jactionlint", *profile, *flags]))
 
-    def _get_managed_files(self) -> dict[str, ManagedFile]:
-        return {
-            **super()._get_managed_files(),
-            ".github/renovate.json5": ManagedFile("bakelib.spaces.misc", "renovate.json5"),
-            ".github/workflows/security.yml": ManagedFile(__package__, "security.yml"),
-        }
-
     def _actions_up(self):
         # Separate method for overriding - subclasses can customize the command
         self.ctx.run(f"actions-up --yes --min-age {ACTIONS_UP_MIN_AGE_DAYS}")
@@ -67,16 +59,3 @@ class GitHubActionsTools(GitHubActionsEnvVars, BaseSpace):
     def _update_project(self) -> None:
         super()._update_project()
         self._actions_up()
-
-
-class ZervGitHubActionsTools(GitHubActionsTools):
-    def _get_managed_files(self) -> dict[str, ManagedFile]:
-        return {
-            **super()._get_managed_files(),
-            ".releaserc.mjs": ManagedFile(__package__, "releaserc.mjs"),
-            ".github/workflows/semantic-pull-request.yml": ManagedFile(
-                __package__, "semantic-pull-request.yml"
-            ),
-            ".github/workflows/ci.yml": ManagedFile(__package__, "ci.yml"),
-            ".github/workflows/cd.yml": ManagedFile(__package__, "cd.yml"),
-        }

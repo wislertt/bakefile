@@ -1,5 +1,6 @@
 from .fnox import FnoxSpace
+from .renovate import RenovateSpace
 from .service import BaseServiceSpace
-from .submodules import SubmodulesUtils
+from .submodules import SubmodulesSpace
 
-__all__ = ["BaseServiceSpace", "FnoxSpace", "SubmodulesUtils"]
+__all__ = ["BaseServiceSpace", "FnoxSpace", "RenovateSpace", "SubmodulesSpace"]

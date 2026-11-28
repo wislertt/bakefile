@@ -6,7 +6,7 @@ from bake import command
 from bakelib.spaces.base import BaseSpace
 
 
-class SubmodulesUtils(BaseSpace):
+class SubmodulesSpace(BaseSpace):
     def _sync_submodules(self, frozen: bool = False) -> None:
         remote_flag = "" if frozen else " --remote"
         self.ctx.run(f"git submodule update --init --recursive{remote_flag}")

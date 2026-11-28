@@ -17,7 +17,7 @@ from bake.ui.logger import strip_ansi
 from bake.utils.settings import bake_settings
 from bakelib import (
     BaseSpace,
-    GitHubActionsTools,
+    GitHubActionsSpace,
     Migration,
     PythonSpace,
 )
@@ -516,7 +516,7 @@ BAKELIB_SPACES = _bakelib_spaces()
 
 
 def test_bakelib_spaces_are_found() -> None:
-    assert {BaseSpace, PythonSpace, GitHubActionsTools} <= set(BAKELIB_SPACES)
+    assert {BaseSpace, PythonSpace, GitHubActionsSpace} <= set(BAKELIB_SPACES)
 
 
 @pytest.mark.parametrize("space_cls", BAKELIB_SPACES, ids=lambda cls: cls.__name__)

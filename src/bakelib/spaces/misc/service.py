@@ -1,9 +1,9 @@
-from bake import BakebookMixin, command, console
+from bake import Bakebook, command, console
 from bakelib.spaces.base import BaseSpace
 from bakelib.spaces.base._core import command_not_available
 
 
-class ServiceSpaceMixin(BakebookMixin):
+class ServiceSpaceMixin(Bakebook):
     service_name: str | None = None
 
     @command(help="Build the service")

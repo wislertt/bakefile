@@ -10,10 +10,10 @@ A Space can declare **managed files**: files it renders from a template that shi
 Managed content is a beta and is off by default. Set `bake_manage_content` on your Bakebook in `bakefile.py`:
 
 ```python
-from bakelib import PythonSpace, ZervGitHubActionsTools
+from bakelib import PythonSpace, ZervFlowGitHubActionsSpace
 
 
-class MyBakebook(ZervGitHubActionsTools, PythonSpace):
+class MyBakebook(ZervFlowGitHubActionsSpace, PythonSpace):
     bake_manage_content: bool = True
 
 
@@ -30,11 +30,13 @@ With the toggle off, nothing is written or checked, no `bake.lock` is created an
 
 ## What each Space manages
 
-| Space                    | Managed file                                                                                                                              |
-| ------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------- |
-| `BaseSpace` (all Spaces) | `oxfmt.config.ts` (the shared formatter style, with an editable `ignorePatterns` block), `.gitignore`                                     |
-| `GitHubActionsTools`     | `.github/renovate.json5`, `.github/workflows/security.yml` (trivy and gitleaks)                                                           |
-| `ZervGitHubActionsTools` | `.releaserc.mjs`, `.github/workflows/semantic-pull-request.yml`, `.github/workflows/ci.yml` and `.github/workflows/cd.yml` (zerv release) |
+| Space                        | Managed file                                                                                                                              |
+| ---------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
+| `BaseSpace` (all Spaces)     | `oxfmt.config.ts` (the shared formatter style, with an editable `ignorePatterns` block), `.gitignore`                                     |
+| `GitHubActionsSpace`         | nothing (workflow linting only)                                                                                                           |
+| `RenovateSpace`              | `.github/renovate.json5`                                                                                                                  |
+| `SecurityGitHubActionsSpace` | `.github/workflows/security.yml` (trivy and gitleaks)                                                                                     |
+| `ZervFlowGitHubActionsSpace` | `.releaserc.mjs`, `.github/workflows/semantic-pull-request.yml`, `.github/workflows/ci.yml` and `.github/workflows/cd.yml` (zerv release) |
 
 In a managed workflow the `name`, `on`, job headers and steps are fixed. Each `runs-on` and `timeout-minutes` is an inline editable block, marked by a trailing `# (editable)`, and each pinned action is one too, marked by `# (editable) pin` on the line above its `uses:`, so a Renovate or `actions-up` pin bump and your own runner are kept. In the pre-commit, publish and semantic-pull-request workflows the job's steps end in an editable block for steps only your repo needs, under `# (editable) more steps below`. Each file ends with an editable block for jobs only your repo needs, under `# (editable) more jobs below`. The workflows grant only read access to their jobs and add write scopes per job where a job needs them, and each sets a `concurrency:` group (cd queues its runs instead of cancelling one mid-release). In the security workflow the triggers, schedule included, are one editable block, and so is the workflow's `permissions:` key with its scopes (`contents: read` by default; empty the block to use the repo's default token permissions, or write `permissions: read-all`). The trivy inputs end in an editable block for more inputs, and the gitleaks-action `env` in one for more variables, such as `GITLEAKS_LICENSE`, which gitleaks-action needs in a repo an organization owns. It also marks three [template hooks](#template-hooks) for company Spaces: `trivy_inputs` (more trivy-action inputs), `gitleaks_env_vars` (more gitleaks-action env) and `extra_jobs` (jobs above the trailing block).
 
@@ -43,11 +45,11 @@ The ci and cd workflows fix their triggers and permissions. Under `# (editable) 
 `PythonSpace` and `PythonLibSpace` know nothing of GitHub Actions: they write no workflow. bakelib still ships Python workflow templates in `bakelib.spaces.github_actions`'s `managed/` folder, for a later Space to write: `test.yml` (the OS matrix and Python versions are inline editable blocks), `pre-commit.yml` (runs the pre-commit hooks and `bake lint --slow`) and `publish.yml` (runs `bake publish` with the called version). A repo that wants them now declares them itself, as the bakefile repo's own `bakefile.py` does:
 
 ```python
-from bakelib import PythonLibSpace, ZervGitHubActionsTools
+from bakelib import PythonLibSpace, ZervFlowGitHubActionsSpace
 from bakelib.managed_content import ManagedFile
 
 
-class MyBakebook(ZervGitHubActionsTools, PythonLibSpace):
+class MyBakebook(ZervFlowGitHubActionsSpace, PythonLibSpace):
     bake_manage_content: bool = True
 
     def _get_managed_files(self) -> dict[str, ManagedFile]:
@@ -163,12 +165,12 @@ Managed files come from the `_get_managed_files()` hook, a dict from project pat
 Drop a file (bake deletes it on the next sync):
 
 ```python
-class MyBakebook(GitHubActionsTools, PythonSpace):
+class MyBakebook(ZervFlowGitHubActionsSpace, PythonSpace):
     bake_manage_content: bool = True
 
     def _get_managed_files(self):
         files = super()._get_managed_files()
-        del files[".github/renovate.json5"]
+        del files[".github/workflows/semantic-pull-request.yml"]
         return files
 ```
 
@@ -290,7 +292,7 @@ To let a repo opt out of an insert, offer a switch, as `audit_job` above; there 
 When a repo must own text outside the editable blocks, detach the file in its own bakebook: return its entry from `_get_managed_files()` with `.detach()`.
 
 ```python
-class MyBakebook(GitHubActionsTools, PythonSpace):
+class MyBakebook(SecurityGitHubActionsSpace, PythonSpace):
     bake_manage_content: bool = True
 
     def _get_managed_files(self):

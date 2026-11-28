@@ -349,3 +349,7 @@ __marimo__/
 .playwright-mcp
 *.local.toml
 .scratch
+
+# bakelib's lib package, not a build folder
+!src/bakelib/spaces/lib/
+!tests/unit/bakelib/spaces/lib/

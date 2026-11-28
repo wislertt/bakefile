@@ -38,8 +38,8 @@ editable.jobs = "    test-integration:\n        strategy:\n            fail-fast
 
 [managed-content.".gitignore"]
 template = "bakelib.spaces.base:gitignore"
-hash = "sha256:c5e123144fad2399b7221c6e65510b5e575c846fce3e6f5d2eb1d437e4c82295"
-editable.repo = "### Claude Code ###\n# Internal tracking cache\n.claude/tsc-cache/\n\n.playwright-mcp\n*.local.toml\n.scratch\n"
+hash = "sha256:44b13845ace36fb72099851adafdbb1c28f1518caf3d1534068be5514510c233"
+editable.repo = "### Claude Code ###\n# Internal tracking cache\n.claude/tsc-cache/\n\n.playwright-mcp\n*.local.toml\n.scratch\n\n# bakelib's lib package, not a build folder\n!src/bakelib/spaces/lib/\n!tests/unit/bakelib/spaces/lib/\n"
 
 [managed-content.".releaserc.mjs"]
 template = "bakelib.spaces.github_actions:releaserc.mjs"

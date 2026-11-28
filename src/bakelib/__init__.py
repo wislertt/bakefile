@@ -2,17 +2,26 @@ from bake.cli.utils.version import _get_version
 from bakelib import _params as params
 from bakelib.bakebooks.environ import (
     BaseEnv,
-    DevEnvMixin,
+    DevEnvBakebook,
     EnvBakebook,
     EnvBakebooks,
     GcpLandingZoneEnv,
-    ProdEnvMixin,
-    StagingEnvMixin,
+    ProdEnvBakebook,
+    StagingEnvBakebook,
     get_bakebook,
 )
+from bakelib.bakebooks.misc import CiVars, CleanUtils
+from bakelib.bakebooks.secret import SecretUtils
+from bakelib.managed_content import ManagedFile
 from bakelib.spaces.base import BaseSpace, Migration
-from bakelib.spaces.github_actions import GitHubActionsTools, ZervGitHubActionsTools
-from bakelib.spaces.misc import BaseServiceSpace, FnoxSpace, SubmodulesUtils
+from bakelib.spaces.dvc import DvcSpace, MediaDvcSpace
+from bakelib.spaces.github_actions import (
+    GitHubActionsSpace,
+    SecurityGitHubActionsSpace,
+    ZervFlowGitHubActionsSpace,
+)
+from bakelib.spaces.lib import BaseLibSpace
+from bakelib.spaces.misc import BaseServiceSpace, FnoxSpace, RenovateSpace, SubmodulesSpace
 from bakelib.spaces.python import PythonLibSpace, PythonSpace
 from bakelib.spaces.rust import RustLibSpace, RustSpace
 from bakelib.utils import suppress
@@ -21,23 +30,32 @@ __version__ = _get_version()
 
 __all__ = [
     "BaseEnv",
+    "BaseLibSpace",
     "BaseServiceSpace",
     "BaseSpace",
-    "DevEnvMixin",
+    "CiVars",
+    "CleanUtils",
+    "DevEnvBakebook",
+    "DvcSpace",
     "EnvBakebook",
     "EnvBakebooks",
     "FnoxSpace",
     "GcpLandingZoneEnv",
-    "GitHubActionsTools",
+    "GitHubActionsSpace",
+    "ManagedFile",
+    "MediaDvcSpace",
     "Migration",
-    "ProdEnvMixin",
+    "ProdEnvBakebook",
     "PythonLibSpace",
     "PythonSpace",
+    "RenovateSpace",
     "RustLibSpace",
     "RustSpace",
-    "StagingEnvMixin",
-    "SubmodulesUtils",
-    "ZervGitHubActionsTools",
+    "SecretUtils",
+    "SecurityGitHubActionsSpace",
+    "StagingEnvBakebook",
+    "SubmodulesSpace",
+    "ZervFlowGitHubActionsSpace",
     "__version__",
     "get_bakebook",
     "params",

@@ -1,4 +1,4 @@
+from .ci import CiVars
 from .clean import CleanUtils
-from .env_vars import GitHubActionsEnvVars
 
-__all__ = ["CleanUtils", "GitHubActionsEnvVars"]
+__all__ = ["CiVars", "CleanUtils"]

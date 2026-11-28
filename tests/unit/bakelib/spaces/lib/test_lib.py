@@ -7,7 +7,6 @@ import typer
 
 from bake import Context
 from bake.ui.logger import strip_ansi
-from bakelib.spaces.lib.publisher import Publisher
 from bakelib.refreshable_cache import (
     ChainedCache,
     FetchFn,
@@ -17,6 +16,7 @@ from bakelib.refreshable_cache import (
     RefreshableCache,
 )
 from bakelib.spaces.base import BaseSpace
+from bakelib.spaces.lib.publisher import Publisher
 from bakelib.spaces.lib.space import (
     BaseLibSpace,
     PublishResult,
