@@ -830,6 +830,7 @@ class TestHookComposition:
         lock = tomllib.loads((project / "bake.lock").read_text())
         assert sorted(lock["managed-content"]) == [
             ".gitignore",
+            ".pre-commit-config.yaml",
             "left.ts",
             "oxfmt.config.ts",
             "right.ts",
@@ -1692,7 +1693,7 @@ class ManagedRenovateOnlySpace(RenovateSpace):
     bake_manage_content: bool = True
 
 
-BASE_FILES = {".gitignore", "oxfmt.config.ts"}
+BASE_FILES = {".gitignore", ".pre-commit-config.yaml", "oxfmt.config.ts"}
 
 
 class TestGitHubActionsSplit:

@@ -3,6 +3,7 @@ from pathlib import Path
 import pytest
 
 from bakelib.managed_content.testing import TemplateCase, TemplateSuite
+from bakelib.spaces.dvc import DvcSpace
 from bakelib.utils.gitignore import Upstream
 
 SNAPSHOT_DIR = Path(__file__).parent / "github_gitignore"
@@ -24,6 +25,7 @@ SUITE = TemplateSuite(
         "bakelib/spaces/github_actions/managed/publish.yml",
         "bakelib/spaces/github_actions/managed/test.yml",
     ],
+    space_attrs={DvcSpace: {"dvc_remote_name": "origin", "dvc_remote_url": "s3://bucket"}},
 )
 CASES = SUITE.cases()
 

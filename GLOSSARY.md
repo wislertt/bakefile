@@ -94,6 +94,10 @@ _Avoid_: hole, editable (as a noun), region, managed block
 A spot in a template that bake fills with text the Space gives in one mapping that child Spaces extend, rewritten on every write.
 _Avoid_: slot, placeholder, variable (bare)
 
+**Pre-commit hook**:
+A check pre-commit runs at a git stage, listed in the `.pre-commit-config.yaml` `BaseSpace` manages; Spaces add their own local ones through `_get_pre_commit_hooks()` (`DvcSpace` adds `dvc-push`).
+_Avoid_: hook (bare), git hook (the script `pre-commit install` writes)
+
 **`bake.lock`**:
 The file at a project's root that records which managed files bake wrote and the editable blocks the project changed.
 _Avoid_: lock (bare), lockfile, manifest, state file

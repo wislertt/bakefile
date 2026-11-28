@@ -282,4 +282,28 @@ self.ctx.verbosity  # 0=silent, 1=WARNING, 2=INFO, 3=DEBUG
 self.ctx.invocation_dir
 ```
 
+### Hooks bakelib Spaces extend
+
+bakelib's `BaseSpace` gathers what a project needs through methods each Space extends with `super()`, so the order of bases does not matter:
+
+| Method                       | Returns                              | Example                                                     |
+| ---------------------------- | ------------------------------------ | ----------------------------------------------------------- |
+| `_get_mise_tools()`          | mise tool specs                      | `DvcSpace` adds `pipx:dvc`                                  |
+| `_get_gitignore_templates()` | github/gitignore template paths      | `RustSpace` adds `Rust`                                     |
+| `_get_gitignore_lines()`     | `.gitignore` patterns                | `RustSpace` adds `rust-project.json`                        |
+| `_get_pre_commit_hooks()`    | hook id to the hook's YAML list item | `DvcSpace` adds `dvc-push` to the managed pre-commit config |
+| `_get_managed_files()`       | project path to `ManagedFile`        | `RenovateSpace` adds `.github/renovate.json5`               |
+
+```python
+from bakelib import BaseSpace
+
+
+class TypecheckSpace(BaseSpace):
+    def _get_pre_commit_hooks(self) -> dict[str, str]:
+        hook = "- id: typecheck\n  name: typecheck\n  entry: bake typecheck\n  language: system\n  pass_filenames: false\n"
+        return {**super()._get_pre_commit_hooks(), "typecheck": hook}
+```
+
+See `docs/site/bakelib/managed-content.mdx` for the managed `.pre-commit-config.yaml`.
+
 ---

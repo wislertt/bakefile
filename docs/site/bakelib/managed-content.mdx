@@ -32,7 +32,8 @@ With the toggle off, nothing is written or checked, no `bake.lock` is created an
 
 | Space                        | Managed file                                                                                                                              |
 | ---------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
-| `BaseSpace` (all Spaces)     | `oxfmt.config.ts` (the shared formatter style, with an editable `ignorePatterns` block), `.gitignore`                                     |
+| `BaseSpace` (all Spaces)     | `oxfmt.config.ts` (the shared formatter style, with an editable `ignorePatterns` block), `.gitignore`, `.pre-commit-config.yaml`          |
+| `DvcSpace`                   | adds a `dvc-push` hook to `.pre-commit-config.yaml`                                                                                       |
 | `GitHubActionsSpace`         | nothing (workflow linting only)                                                                                                           |
 | `RenovateSpace`              | `.github/renovate.json5`                                                                                                                  |
 | `SecurityGitHubActionsSpace` | `.github/workflows/security.yml` (trivy and gitleaks)                                                                                     |
@@ -205,6 +206,19 @@ Bake fetches the templates from GitHub when the section has to change, and the c
 | Pick up upstream fixes | `bake update` or `bake mc sync --refresh` | fetched from the latest `main` | yes |
 
 The section's first lines name the github/gitignore commit and the templates, and say to override `_get_gitignore_templates()` in `bakefile.py` to change them; its last line holds a digest of the whole section, so a hand edit anywhere in it, those first lines included, is drift and sync puts the upstream text back. A template github/gitignore does not have, or a failed download, exits 2 with nothing written; if the template was added upstream after the section's commit, run `bake mc sync --refresh`. Bake reads the section only from above the editable block. The section is a [value from the network](#values-from-the-network).
+
+The `.pre-commit-config.yaml` runs the [pre-commit-hooks](https://github.com/pre-commit/pre-commit-hooks) checks (trailing-whitespace, end-of-file-fixer, check-yaml, check-added-large-files), [gitleaks](https://github.com/gitleaks/gitleaks), and a local `lint` hook running `bake lint`. Each `rev` is an inline editable block, so a Renovate or `pre-commit autoupdate` bump is kept, and so is the `--maxkb` limit. Options for check-yaml, such as an `exclude:` pattern, go in the editable block under `# (editable) check-yaml options`. The file ends in an editable block under `# (editable) repo hooks, or more repos below`: write more local hooks there at the indentation of the `lint` hook, or more `- repo:` entries at the indentation of the others. `bake setup-dev` runs `pre-commit install` whether managed content is on or off.
+
+Spaces add local hooks after `lint` through the `_get_pre_commit_hooks()` hook, a dict from hook id to the hook's YAML list item, the way they add gitignore templates. `DvcSpace` adds `dvc-push`, which runs `bake dvc push` at the pre-push stage. Bake writes the hooks sorted by id, so the order you compose Spaces in does not change the file, and each is an editable block named `hook_<id>` (dashes become underscores) under `# (editable) <id> hook`, so your edits to it are kept:
+
+```python
+class TypecheckSpace(BaseSpace):
+    def _get_pre_commit_hooks(self) -> dict[str, str]:
+        hook = "- id: typecheck\n  name: typecheck\n  entry: bake typecheck\n  language: system\n  pass_filenames: false\n"
+        return {**super()._get_pre_commit_hooks(), "typecheck": hook}
+```
+
+Drop a Space's hook by removing its id from `super()._get_pre_commit_hooks()`.
 
 To replace a parent's file whole, map its path to your own `ManagedFile`. You then stop getting the parent's upgrades for that file.
 
@@ -450,6 +464,6 @@ Bake fails at load, before writing anything, on a malformed or near-miss tag (`{
 
 ### Testing templates
 
-`bakelib.managed_content.testing.TemplateSuite` renders every combination your Spaces produce into an empty project: each template as its declaring Space writes it, and each child Space's changed version as that child writes it (expected file `<template>@<Space>.expected`), so a child's inserts are checked like a parent's template. It checks each against an expected file, runs `oxfmt --check` with the shared config, rejects trailing whitespace, reads it back to exactly its defaults and checks a second sync changes nothing. It also compares each template's editable block names with a snapshot next to its expected file: block names are the keys in `bake.lock`, so renaming a block drops every repo's edits to it, and the snapshot makes a rename fail until it is accepted in review. Copy `tests/unit/bakelib/managed_content/test_templates.py` from the bakefile repo and point it at your packages and expected folder. A template in a `managed/` folder that no Space writes fails the suite; list one you ship on purpose for later in `unused=["<package>/managed/<name>"]`.
+`bakelib.managed_content.testing.TemplateSuite` renders every combination your Spaces produce into an empty project: each template as its declaring Space writes it, and each child Space's changed version as that child writes it (expected file `<template>@<Space>.expected`), so a child's inserts are checked like a parent's template. It checks each against an expected file, runs `oxfmt --check` with the shared config, rejects trailing whitespace, reads it back to exactly its defaults and checks a second sync changes nothing. It also compares each template's editable block names with a snapshot next to its expected file: block names are the keys in `bake.lock`, so renaming a block drops every repo's edits to it, and the snapshot makes a rename fail until it is accepted in review. Copy `tests/unit/bakelib/managed_content/test_templates.py` from the bakefile repo and point it at your packages and expected folder. A template in a `managed/` folder that no Space writes fails the suite; list one you ship on purpose for later in `unused=["<package>/managed/<name>"]`. A Space that checks class attributes when it is constructed, as `DvcSpace` checks its remote, gets them through `space_attrs={DvcSpace: {"dvc_remote_name": "origin", "dvc_remote_url": "s3://bucket"}}`, which applies to that Space and its subclasses.
 
 The suite keeps the `.gitignore` stack section offline: it renders each github/gitignore template as one line naming it, unless you pass `gitignore_upstream`, an `Upstream` that returns the template text, for example from a snapshot kept next to the tests. If your Spaces add their own values from the network, give the upstream a hook on the Space and stub it in your tests.

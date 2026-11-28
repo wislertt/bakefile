@@ -8,7 +8,7 @@ import shutil
 import subprocess
 import tomllib
 from collections import defaultdict
-from collections.abc import Collection, Generator, Sequence
+from collections.abc import Collection, Generator, Mapping, Sequence
 from dataclasses import dataclass
 from functools import cache, cached_property
 from importlib.resources import files
@@ -76,11 +76,13 @@ class TemplateSuite:
         expected_dir: Path,
         gitignore_upstream: Upstream = STAND_IN_GITIGNORE,
         unused: Collection[str] = (),
+        space_attrs: Mapping[type[BaseSpace], Mapping[str, object]] | None = None,
     ) -> None:
         self.packages = tuple(packages)
         self.expected_dir = expected_dir
         self.gitignore_upstream = gitignore_upstream
         self.unused = frozenset(unused)
+        self.space_attrs = dict(space_attrs or {})
 
     def cases(self) -> list[TemplateCase]:
         return sorted(self._cases, key=str)
@@ -241,7 +243,14 @@ class TemplateSuite:
 
     @contextlib.contextmanager
     def _space_in(self, case: TemplateCase, project_dir: Path) -> Generator[BaseSpace]:
-        space = _offline(case.space, self.gitignore_upstream)(bake_manage_content=True)
+        attrs = {
+            name: value
+            for base, base_attrs in self.space_attrs.items()
+            if issubclass(case.space, base)
+            for name, value in base_attrs.items()
+        }
+        offline = _offline(case.space, self.gitignore_upstream, tuple(sorted(attrs.items())))
+        space = offline(bake_manage_content=True)
         with contextlib.chdir(project_dir), context(chdir=project_dir, dry_run=False):
             yield space
 
@@ -277,8 +286,11 @@ def _concrete(space_cls: type[BaseSpace]) -> type[BaseSpace]:
 
 
 @cache
-def _offline(space_cls: type[BaseSpace], gitignore_upstream: Upstream) -> type[BaseSpace]:
-    stubs = {"_get_gitignore_upstream": lambda _self: gitignore_upstream}
+def _offline(
+    space_cls: type[BaseSpace], gitignore_upstream: Upstream, attrs: tuple[tuple[str, object], ...]
+) -> type[BaseSpace]:
+    # class attributes a Space checks when it is constructed, such as DvcSpace's remote
+    stubs = {"_get_gitignore_upstream": lambda _self: gitignore_upstream, **dict(attrs)}
     return type(f"Offline{space_cls.__name__}", (_concrete(space_cls),), stubs)
 
 
