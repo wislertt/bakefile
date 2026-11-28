@@ -34,7 +34,7 @@ _Avoid_: `FactorySpace`, `...TrackerSpace` for a slot variant
 
 **Utils**:
 A reusable Bakebook not built on `BaseSpace` that adds one capability (commands or an API, such as clean or secrets) to any Bakebook. Class names end in `Utils`.
-_Avoid_: helper, Tools, Mixin; Utils for plain functions
+_Avoid_: helper, Tools, Mixin; a class named `...Utils` that holds only plain functions (the lowercase package `bakelib.utils` holding plain functions is fine)
 
 **Vars**:
 A reusable Bakebook that holds variables only, with no commands or hooks. Class names end in `Vars`.
