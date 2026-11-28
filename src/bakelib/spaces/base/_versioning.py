@@ -38,6 +38,16 @@ def _semver_normalize(value: str) -> str:
     return zerv.render(version=value, output_format="semver")
 
 
+# Normalized so pep440 1.0.0a1 and semver 1.0.0-alpha.1 agree; returns the first raw value.
+def _agreed_version(
+    values: dict[str, str], *, normalize: Callable[[str], str] = _semver_normalize
+) -> str:
+    if len({normalize(value) for value in values.values()}) > 1:
+        listed = ", ".join(f"{name}: {value}" for name, value in values.items())
+        raise ValueError(f"Version mismatch: {listed}")
+    return next(iter(values.values()))
+
+
 class _VersioningSpace(_CoreSpace):
     _version_schema: zerv.StandardSchema = "standard-base-prerelease-post-dev"
 
@@ -53,8 +63,19 @@ class _VersioningSpace(_CoreSpace):
     def _version(self, value: str) -> None:
         self._set_version(value)
 
-    # Read-only git default; setter no-ops as a cooperative-super terminal.
+    # Cooperative: put your own entry first so the first source in the MRO leads.
+    def _get_version_sources(self) -> dict[str, Callable[[], str]]:
+        return {}
+
+    # Sources must agree; git is the fallback only when there are none.
+    # Setter no-ops as a cooperative-super terminal.
     def _get_version(self) -> str:
+        sources = self._get_version_sources()
+        if not sources:
+            return self._get_git_version()
+        return _agreed_version({name: read() for name, read in sources.items()})
+
+    def _get_git_version(self) -> str:
         try:
             return zerv.flow(schema=self._version_schema)
         except RuntimeError as e:
@@ -79,14 +100,10 @@ class _VersioningSpace(_CoreSpace):
         *,
         normalize: Callable[[str], str] = _semver_normalize,
     ) -> str:
-        values = [source._get_version(self) for source in sources]
-        if not values:
+        if not sources:
             self._method_not_available("_version")
-        keys = [normalize(value) for value in values]
-        if len(set(keys)) > 1:
-            names = [source.__name__ for source in sources]
-            raise ValueError(f"Version mismatch: {dict(zip(names, values, strict=True))}")
-        return values[0]
+        values = {source.__name__: source._get_version(self) for source in sources}
+        return _agreed_version(values, normalize=normalize)
 
     @command(help="Show or set current version")
     def version(

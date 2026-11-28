@@ -185,9 +185,26 @@ A custom Space is a Bakebook like any other - publish it as a package to share i
 
 `bake version` works in any git repo. A Space with no version file reads the version from git through [zerv](https://github.com/wislertt/zerv), using its `_version_schema` (default `standard-base-prerelease-post-dev`). Before any tag is reachable, as in a new repo or a shallow CI clone, the version counts from `0.0.0` (for example `0.0.1-alpha.14467.post.3`). Outside a git repo, `bake version` fails and says so.
 
-`PythonSpace` reads `pyproject.toml` and `RustSpace` reads `Cargo.toml` instead. `bake version <value>` writes the value to those files; with only the git version it does nothing, since there is no file to write.
+`PythonSpace` reads `pyproject.toml` and `RustSpace` reads `Cargo.toml` instead. A Space that composes both (`class MySpace(RustSpace, PythonSpace)`) reads both files, and they must agree: `bake version` fails on a mismatch, naming each file and its version. Format variants agree (`1.2.3a1` in `pyproject.toml` and `1.2.3-alpha.1` in `Cargo.toml`); the version is shown in the format of the first base. `bake version <value>` writes the value to every file; with only the git version it does nothing, since there is no file to write.
 
-To read the version from somewhere else, override `_get_version()` (and `_set_version()` to write it):
+To add a version source of your own, extend `_get_version_sources()`, putting your entry first and spreading `super()` after it so the other sources stay checked:
+
+```python
+from collections.abc import Callable
+from pathlib import Path
+
+from bakelib import PythonSpace
+
+
+class MySpace(PythonSpace):
+    def _get_version_sources(self) -> dict[str, Callable[[], str]]:
+        return {"VERSION": self._read_version_file, **super()._get_version_sources()}
+
+    def _read_version_file(self) -> str:
+        return Path("VERSION").read_text().strip()
+```
+
+To replace how the version is read altogether, override `_get_version()` (and `_set_version()` to write it):
 
 ```python
 from pathlib import Path
