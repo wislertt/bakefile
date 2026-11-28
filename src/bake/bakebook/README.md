@@ -199,7 +199,14 @@ bake foreach -j 1 --exclude 'services/legacy' lint --fix
 
 ### Space Version (bakelib)
 
-`BaseSpace` backs `bake version` with `_get_version()` and `_set_version()`. The default `_get_version()` reads git through zerv with the Space's `_version_schema`; with no reachable tag (new repo, shallow CI clone) it counts from `0.0.0`, and outside a git repo it raises. `_set_version()` is a no-op terminal: overrides call `super()._set_version(value)` and then write their own file. `PythonSpace` (`pyproject.toml`) and `RustSpace` (`Cargo.toml`) override both, so git is used only when no Space reads a version file. User docs: `docs/site/bakelib/spaces.mdx` (Version).
+`BaseSpace` backs `bake version` with `_get_version()` and `_set_version()`. The default `_get_version()` reads every version source from the cooperative hook `_get_version_sources()`, a dict of source name to reader. Each Space puts its own entry first and spreads `super()` after it, like `_get_mise_tools`: `PythonSpace` adds `pyproject.toml`, `RustSpace` adds `Cargo.toml`.
+
+```python
+def _get_version_sources(self) -> dict[str, Callable[[], str]]:
+    return {"VERSION": self._read_version_file, **super()._get_version_sources()}
+```
+
+All sources must agree after semver normalization (`1.2.3a1` and `1.2.3-alpha.1` agree); on a mismatch it raises `ValueError` naming each source and its value. When they agree it returns the raw value of the first source in the MRO. With no source it reads git through zerv with the Space's `_version_schema` (never a voter); with no reachable tag (new repo, shallow CI clone) it counts from `0.0.0`, and outside a git repo it raises. `_set_version()` is a no-op terminal: overrides call `super()._set_version(value)` and then write their own file, so a composed Space writes every source. `_get_consistent_version(sources)` remains for an explicit class list but is no longer needed for Python plus Rust. User docs: `docs/site/bakelib/spaces.mdx` (Version).
 
 ### Bakebook Class API
 
