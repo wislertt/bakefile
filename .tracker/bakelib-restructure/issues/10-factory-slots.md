@@ -26,3 +26,4 @@ Also decide:
 ## Comments
 
 - 2026-11-28: from [Orchestrator Space](07-orchestrator-space.md): the multi-project runner is named `MetaBakebook`, so "orchestrator" stays free for the factory slot.
+- 2026-11-28: from [Zerv flow Space](08-zerv-flow-space.md): stack jobs reach the zerv flow as flow job names on `_get_github_actions_jobs()`, resolved by the flow's catalog. Factory tasks do not share that mechanism; how a language Space contributes setup steps stays here.

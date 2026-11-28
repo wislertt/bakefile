@@ -102,6 +102,16 @@ _Avoid_: unmanaged file, ejected file
 A difference between the managed content on disk and what its Spaces would write now.
 _Avoid_: out of sync, stale
 
+## CI
+
+**Zerv flow**:
+The versioning and release flow where zerv versions every pull request, semantic-release cuts `vX.Y.Z` on the main branch from conventional commits, and zerv adds the `vMAJOR` and `vMAJOR.MINOR` tags.
+_Avoid_: release flow, CI/CD (bare)
+
+**Flow job**:
+A named job a CI flow knows how to add to its workflows; a Space asks for it by name, and the flow decides what the job looks like.
+_Avoid_: stack job, space job, CI job (bare)
+
 ## Migrations
 
 **Migration**:
