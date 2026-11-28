@@ -168,3 +168,15 @@ _Avoid_: plugin, adapter, component, provider
 **Factory task**:
 One kind of agent run a Factory starts on a ticket or pull request, such as implement or review.
 _Avoid_: task (a bake command), job, agent workflow
+
+**Shared language**:
+The glossary terms a **Factory** renders into a project from code, so every project using it carries the same definitions; the project's own terms sit beside them.
+_Avoid_: common terms, managed glossary, global glossary
+
+**Glossary context**:
+One `GLOSSARY.md` in a project, covering one domain; a project with several lists them in `GLOSSARY-MAP.md`.
+_Avoid_: glossary file, domain (for the file)
+
+**Glossary topic**:
+A named set of **Shared language** terms, shown as one subheading in each **Glossary context** that includes it.
+_Avoid_: glossary group, section, category

@@ -17,6 +17,7 @@ Known slices so far:
 - Making the workflow templates pass jactionlint pedantic before the default flips ([Split GitHubActionsTools](03-split-github-actions.md)).
 - The `_get_version_sources()` consistency check ([Library and service Space names](04-role-space-names.md)).
 - `ZervFlowGitHubActionsSpace` and `_get_github_actions_jobs()` ([Zerv flow Space](08-zerv-flow-space.md)).
+- The Factory glossary: `GlossaryContext`, `GlossaryTopic`, `GlossaryTerm`, the two hooks, managed `GLOSSARY.md` and `GLOSSARY-MAP.md` ([Shared glossary terms from Spaces](11-shared-glossary-terms.md)); needs `BaseFactory`.
 - New Spaces: `TrivySpace`, `MintlifySpace`, the Node Spaces, `BaseFactory` with `LocalMarkdownTrackerFactory`, `MetaBakebook`.
 
 To decide: whether the layout move goes first (every later slice then lands in its final home) or last, which slices can run in parallel, and where the slices stop for one release.
