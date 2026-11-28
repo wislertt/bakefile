@@ -87,6 +87,19 @@ def test_create_empty_subclass() -> None:
     assert "_app" not in bakebook.model_dump()
 
 
+def test_construction_does_not_evaluate_properties() -> None:
+    calls: list[str] = []
+
+    class MyBakebook(Bakebook):
+        @property
+        def _expensive(self) -> str:
+            calls.append("evaluated")
+            return "value"
+
+    MyBakebook()
+    assert calls == []
+
+
 @pytest.mark.parametrize(
     "env_vars,init_kwargs,expected_url,expected_debug",
     [

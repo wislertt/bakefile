@@ -4,7 +4,8 @@ import warnings
 from collections.abc import Callable
 from contextvars import ContextVar
 from dataclasses import dataclass
-from inspect import get_annotations
+from functools import cached_property
+from inspect import get_annotations, getattr_static
 from typing import Annotated, Any, ClassVar
 
 import typer
@@ -465,6 +466,8 @@ class Bakebook(BaseSettings):
 
     def _get_bound_method(self, name: str) -> CommandFunction | None:
         """Get a bound method, static method, or class method by name."""
+        if isinstance(getattr_static(self, name, None), (property, cached_property)):
+            return None
         try:
             with warnings.catch_warnings():
                 warnings.filterwarnings(
