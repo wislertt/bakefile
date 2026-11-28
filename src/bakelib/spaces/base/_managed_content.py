@@ -29,6 +29,9 @@ class _ManagedContentSpace(_GitignoreSpace):
             "oxfmt.config.ts": ManagedFile(__package__, "oxfmt-config.ts"),
         }
 
+    def _get_github_actions_jobs(self) -> set[str]:
+        return set()
+
     def _get_managed_values(self, fetch: Fetch) -> dict[str, str]:
         gitignore = self._get_managed_files().get(".gitignore")
         if gitignore is None or gitignore.detached:

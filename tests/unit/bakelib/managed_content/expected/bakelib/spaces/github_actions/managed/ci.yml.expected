@@ -45,6 +45,4 @@ jobs:
         with:
             tags: '["${{ fromJson(needs.zerv-versioning.outputs.versions).v_semver }}"]'
 
-    # (editable) jobs
-
     # (editable) more jobs below

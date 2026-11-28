@@ -45,10 +45,7 @@ jobs:
                 ]
 {% endeditable %}
 
-    # (editable) jobs
-{% editable space_jobs %}
-{% endeditable %}
-
+    {% hook space_jobs %}
     # (editable) more jobs below
 {% editable jobs %}
 {% endeditable %}

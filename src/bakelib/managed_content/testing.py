@@ -76,8 +76,11 @@ class TemplateSuite:
         expected_dir: Path,
         gitignore_upstream: Upstream = STAND_IN_GITIGNORE,
         unused: Collection[str] = (),
+        spaces: Sequence[type[BaseSpace]] = (),
     ) -> None:
         self.packages = tuple(packages)
+        # combinations of the packages' Spaces, such as a flow with a stack, render as well
+        self.spaces = tuple(spaces)
         self.expected_dir = expected_dir
         self.gitignore_upstream = gitignore_upstream
         self.unused = frozenset(unused)
@@ -234,7 +237,7 @@ class TemplateSuite:
                 and space_cls.__module__.split(".")[0] in self.packages
             ):
                 found.append(space_cls)
-        return found
+        return found + [space_cls for space_cls in self.spaces if space_cls not in found]
 
     def _template_path(self, managed_file: ManagedFile) -> str | None:
         if not managed_file.package or managed_file.package.split(".")[0] not in self.packages:

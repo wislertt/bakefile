@@ -10,6 +10,9 @@ from .space import PythonSpace
 
 
 class PythonLibSpace(PythonSpace, BaseLibSpace):
+    def _get_github_actions_jobs(self) -> set[str]:
+        return super()._get_github_actions_jobs() | {"pypi-publish"}
+
     def get_publish_registries(self) -> set[str]:
         return set(PyPIPublisher.valid_registries)
 

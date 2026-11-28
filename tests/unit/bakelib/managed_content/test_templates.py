@@ -2,9 +2,9 @@ from pathlib import Path
 
 import pytest
 
-from bakelib.managed_content import ManagedFile
 from bakelib.managed_content.testing import TemplateCase, TemplateSuite
-from bakelib.spaces.github_actions import GitHubActionsSpace
+from bakelib.spaces.github_actions import ZervFlowGitHubActionsSpace
+from bakelib.spaces.python import PythonLibSpace, PythonSpace
 from bakelib.utils.gitignore import Upstream
 
 SNAPSHOT_DIR = Path(__file__).parent / "github_gitignore"
@@ -16,42 +16,21 @@ GITHUB_GITIGNORE_SNAPSHOT = Upstream(
 )
 
 
+class ZervFlowPythonSpace(ZervFlowGitHubActionsSpace, PythonSpace): ...
+
+
+class ZervFlowPythonLibSpace(ZervFlowPythonSpace, PythonLibSpace): ...
+
+
 SUITE = TemplateSuite(
     packages=["bake", "bakelib"],
     expected_dir=Path(__file__).parent / "expected",
     gitignore_upstream=GITHUB_GITIGNORE_SNAPSHOT,
-    # kept for the Space that will write the GitHub Actions workflows
-    unused=[
-        "bakelib/spaces/github_actions/managed/pre-commit.yml",
-        "bakelib/spaces/github_actions/managed/publish.yml",
-        "bakelib/spaces/github_actions/managed/test.yml",
-    ],
+    # each set of flow jobs that renders differently
+    spaces=[ZervFlowPythonSpace, ZervFlowPythonLibSpace],
 )
 CASES = SUITE.cases()
-REUSABLE_WORKFLOWS = ["test.yml", "pre-commit.yml", "publish.yml"]
-
-
-class ReusableWorkflowsSpace(GitHubActionsSpace):
-    # no bakelib Space writes these yet, so this one renders them for the pedantic check
-    def _get_managed_files(self) -> dict[str, ManagedFile]:
-        return {
-            **super()._get_managed_files(),
-            **{
-                f".github/workflows/{name}": ManagedFile("bakelib.spaces.github_actions", name)
-                for name in REUSABLE_WORKFLOWS
-            },
-        }
-
-
-WORKFLOW_CASES = [case for case in CASES if case.path.startswith(".github/workflows/")] + [
-    TemplateCase(
-        template=f"bakelib/spaces/github_actions/managed/{name}",
-        path=f".github/workflows/{name}",
-        space=ReusableWorkflowsSpace,
-        managed_file=ManagedFile("bakelib.spaces.github_actions", name),
-    )
-    for name in REUSABLE_WORKFLOWS
-]
+WORKFLOW_CASES = [case for case in CASES if case.path.startswith(".github/workflows/")]
 
 
 def test_templates_are_found() -> None:
