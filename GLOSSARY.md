@@ -28,6 +28,10 @@ _Avoid_: recipe, task class, bake book
 A reusable Bakebook built on `BaseSpace`, so it carries the project lifecycle commands (setup-dev, lint, test, update), for one concern or project type (Python library, DVC, fnox), including one that only manages files. Class names end in `Space`.
 _Avoid_: recipe, template, plugin, Tools, Mixin (as class-name suffixes)
 
+**`Factory` suffix**:
+Marks a Space that sets up part of a Factory: its core (`BaseFactory`) or the Space that fills one factory slot with one variant (`LocalMarkdownTrackerFactory`). Such a class is still a Space, but ends in `Factory` instead of `Space`.
+_Avoid_: `FactorySpace`, `...TrackerSpace` for a slot variant
+
 **Utils**:
 A reusable Bakebook not built on `BaseSpace` that adds one capability (commands or an API, such as clean or secrets) to any Bakebook. Class names end in `Utils`.
 _Avoid_: helper, Tools, Mixin; Utils for plain functions
@@ -156,3 +160,11 @@ _Avoid_: root secret, seed credential
 **Factory**:
 The automated pipeline that turns tickets into merged pull requests through agent runs with no human driving, built from swappable parts such as the ticket tracker, git host, runner and orchestrator. Setting one up in a project starts with the files that tell agents how the project works.
 _Avoid_: software factory (in names), agent pipeline, orchestrator (one part of a factory)
+
+**Factory slot**:
+One swappable part of a Factory (ticket tracker, git host, runner, orchestrator, observability, harness and model), filled in a project by exactly one variant.
+_Avoid_: plugin, adapter, component, provider
+
+**Factory task**:
+One kind of agent run a Factory starts on a ticket or pull request, such as implement or review.
+_Avoid_: task (a bake command), job, agent workflow

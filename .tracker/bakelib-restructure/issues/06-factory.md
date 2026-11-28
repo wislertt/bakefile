@@ -41,3 +41,4 @@ Naming: "task" already means a bake command (`CliTask`), so use **factory task**
 ## Comments
 
 - 2026-11-28: revised by [Which new Spaces bakelib will ship](05-new-spaces-in-bakelib.md): the steering files are part of `FactorySpace` (its v1), not a separate `AgentDocsSpace`; `FactorySpace` is independent of GitHub Actions, which is one orchestrator variant rather than the orchestrator. How slot variants plug in moved to [Factory slots](10-factory-slots.md).
+- 2026-11-28: [Factory slots](10-factory-slots.md): slots are filled by inheriting one `...Factory` variant per slot; the core is `BaseFactory`.

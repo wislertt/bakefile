@@ -2,7 +2,7 @@
 
 Type: prototype
 
-Status: open
+Status: resolved
 
 Blocked by: None
 
@@ -22,6 +22,21 @@ Also decide:
 - Whether `Factory` becomes a class-name suffix and a named sub-kind of Space (the user's preference, expecting many `XxxFactory` classes). That reopens "no sub-kinds" from [Baseline](01-baseline-decisions.md) and needs an amendment to ADR 0010; it pays off mainly if slot Spaces win.
 - Glossary entries for **factory task** and **factory slot**.
 - How a language Space contributes setup steps to a factory task's workflow; the same problem as stack jobs in the zerv flow's `ci.yml` ([Zerv flow Space](08-zerv-flow-space.md)).
+
+## Answer
+
+Resolved with a prototype (2026-11-28): `src/bakelib/space/PROTOTYPE_factory_slots.py` on the throwaway branch `prototype/factory-slots` (local, never merged), both mechanisms with the tracker slot (local markdown plus a fake Jira), a GitHub Actions orchestrator and a Python Space feeding task setup steps. Run it with `uv run python src/bakelib/space/PROTOTYPE_factory_slots.py`.
+
+**Slot variants plug in through inheritance.** Each variant is one class the user lists as a base, one per slot: `class MyBakebook(PythonLibSpace, LocalMarkdownTrackerFactory, BaseFactory)`. bakelib ships one class per variant and no pre-built combinations, so classes do not multiply in bakelib. Same pattern as `BaseNodeSpace` plus `BunSpace` or `NpmSpace` ([Which new Spaces bakelib will ship](05-new-spaces-in-bakelib.md)).
+
+- Why not slot objects as fields: a variant cannot add bake commands (a GitHub tracker's labels command), and a GitHub Actions orchestrator needs both the field and `GitHubActionsSpace` mixed in; forgetting the Space still renders the workflow, with no actionlint and no error. Fields also become pydantic settings, overridable from env (inference, not prototyped).
+- Cost of inheritance, seen in the prototype: two tracker variants merge silently (files from one, tools and commands from the other), and a missing one fails only at render. So `BaseFactory` checks that each required slot is filled exactly once.
+
+**`Factory` is a named sub-kind of Space, with its own suffix.** A class that is the core of a factory or fills one slot with one variant is built on `BaseSpace` and ends in `Factory`: `BaseFactory` (core; `Base` because it does nothing until a tracker is mixed in), `LocalMarkdownTrackerFactory`, later `GitHubIssuesTrackerFactory`, `GitHubActionsOrchestratorFactory(GitHubActionsSpace, ...)`. Variant names read `<Variant><Slot>Factory`. Replaces `FactorySpace`. Amends "no sub-kinds" from [Baseline](01-baseline-decisions.md); recorded in ADR 0010.
+
+**Language Spaces feed factory tasks through a `BaseSpace` hook**, `_get_factory_task_setup_steps()`: a stack Space returns its setup steps (`setup-uv`, `uv sync`) and the orchestrator variant writes them into each task's workflow. Independent of the slot mechanism; parallel to, not shared with, `_get_github_actions_jobs()` in the zerv flow.
+
+**Glossary:** `Factory` suffix, **factory slot** and **factory task** added to `GLOSSARY.md`.
 
 ## Comments
 

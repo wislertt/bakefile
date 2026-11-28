@@ -23,6 +23,7 @@ A spec for the restructured bakelib, ready to hand off as implementation tickets
 - [Which new Spaces bakelib will ship](issues/05-new-spaces-in-bakelib.md): nothing moves now; in the spec are `TrivySpace`, `MintlifySpace`, `BaseNodeSpace` with `BunSpace`/`NpmSpace`, and `FactorySpace` (v1: steering files via a local-markdown tracker slot, independent of GitHub Actions); Terraform, Docker, cloud-provider and Helm get layout room only.
 - [Orchestrator Space: what it is and where it goes](issues/07-orchestrator-space.md): a bakelib `MetaBakebook` (Utils by behaviour, ADR 0010 name exception) runs `bake foreach [flags] <command>` across declared child bakefiles in separate processes, parallel by default; independent of `EnvBakebooks`; the future Terraform Space builds on it.
 - [Zerv flow Space](issues/08-zerv-flow-space.md): `ZervFlowGitHubActionsSpace` owns `ci.yml`, `cd.yml`, `semantic-pull-request.yml` and `.releaserc.mjs`; stack Spaces add flow job names through `_get_github_actions_jobs()` on `BaseSpace`, and the flow's catalog inserts each job (one editable block) at a `space_jobs` template hook; v1 catalog is Python only.
+- [Factory slots: how variants plug in](issues/10-factory-slots.md): one variant class per slot, mixed in by inheritance and checked exactly-once by `BaseFactory` (was `FactorySpace`); `Factory` becomes a named sub-kind and suffix (`LocalMarkdownTrackerFactory`), amending ADR 0010; language Spaces feed task setup through `_get_factory_task_setup_steps()`.
 
 ## Not yet specified
 

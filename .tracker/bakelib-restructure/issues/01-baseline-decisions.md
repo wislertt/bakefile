@@ -24,3 +24,4 @@ Fact found on the way: a template's key in `bake.lock` (`bakelib.space:ci.yml`) 
 ## Comments
 
 - 2026-11-28: [Split GitHubActionsTools](03-split-github-actions.md) narrows "Space" to Bakebooks built on `BaseSpace` and adds the Utils, Vars and Env Bakebook kinds. "Every Bakebook mixin is a Space" and "Utils means plain functions only" no longer hold: `CleanUtils` and `SecretUtils` keep their names.
+- 2026-11-28: [Factory slots](10-factory-slots.md) adds one named sub-kind: classes making up a factory end in `Factory` (`BaseFactory`, `LocalMarkdownTrackerFactory`). "No sub-kinds" holds for every other Space. ADR 0010 amended.

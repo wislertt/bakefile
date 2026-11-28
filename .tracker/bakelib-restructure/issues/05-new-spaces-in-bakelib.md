@@ -25,6 +25,7 @@ Not decided here: the multi-project orchestrator ([Orchestrator Space](07-orches
 ## Comments
 
 - 2026-11-28: from [Library and service Space names](04-role-space-names.md): a Docker Space would build on `BaseVersionedServiceSpace` (`bd(version)` resolved once), and a Terraform Space on `BaseServiceUtils`.
+- 2026-11-28: [Factory slots](10-factory-slots.md): `FactorySpace` becomes `BaseFactory`, and the v1 tracker variant is `LocalMarkdownTrackerFactory`, mixed in by inheritance. The `GitHubActionsFactorySpace` combination is not shipped; the orchestrator variant is `GitHubActionsOrchestratorFactory`.
 
 ## Answer
 
