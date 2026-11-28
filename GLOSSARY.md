@@ -46,6 +46,10 @@ _Avoid_: environment family, Env mixin
 
 A reusable Bakebook that fits none of Space, Utils, Vars or Env Bakebook ends in `Bakebook`.
 
+**`Base` prefix**:
+Marks a reusable Bakebook that does not work on its own: it gives structure (stubs, abstract parts) and the user must add something before it is useful, such as `BaseSpace`, `BaseLibSpace` or `BaseServiceUtils`. Applies to any kind. A class complete as it is has no `Base`, even when others build on it.
+_Avoid_: `Base` for the root of a family that already works on its own
+
 **`bake` CLI**:
 The command that loads a `bakefile.py` and runs its Bakebook commands.
 

@@ -58,3 +58,7 @@ Anything that fits none of these ends in `Bakebook`. "Env" in a name means deplo
 | `DevEnvMixin`, `StagingEnvMixin`, `ProdEnvMixin` | `DevEnvBakebook`, `StagingEnvBakebook`, `ProdEnvBakebook`                                                                                              |
 
 **bakelib stops using `BakebookMixin`.** It was a workaround for [pydantic/pydantic#11700](https://github.com/pydantic/pydantic/issues/11700), which `Bakebook.__init_subclass__` now patches (`_remerge_private_attributes_mro`); a fields-only `Bakebook` subclass composed with `PythonSpace` resolved `CI=true` in both base orders. `BakebookMixin` stays in bake core for users. Plain functions now in `bakelib.utils` need a package name that does not say Utils; [Package layout](09-package-layout.md) picks it.
+
+## Comments
+
+- 2026-11-28: [Library and service Space names](04-role-space-names.md) named the service Utils `BaseServiceUtils` (not `ServiceUtils`) and added `BaseVersionedServiceSpace` for services with a versioned artifact.

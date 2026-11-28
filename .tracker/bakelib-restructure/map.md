@@ -19,6 +19,7 @@ A spec for the restructured bakelib, ready to hand off as implementation tickets
 - [Factory bakebook: what it would look like, and whether it is a Space](issues/06-factory.md): a `FactorySpace` built on slot Spaces (GitHub Actions as orchestrator, runner image, tracker kind, secrets), with factory tasks as a new extensible object and the agent steering files as its own parent Space.
 - [Slim BaseSpace](issues/02-slim-basespace.md): nothing leaves BaseSpace; "no tests" is declared by exclusion alone, `assert-setup-dev` fails on missing tools, version defaults to git via zerv, and BaseSpace manages `.pre-commit-config.yaml`.
 - [Split GitHubActionsTools](issues/03-split-github-actions.md): `GitHubActionsSpace`, `RenovateSpace` and `SecurityGitHubActionsSpace`, no bundle; jactionlint defaults to pedantic; four kinds of reusable Bakebook (Space on `BaseSpace`, Utils, Vars, Env Bakebook) and bakelib drops `BakebookMixin`.
+- [Library and service Space names](issues/04-role-space-names.md): `Base` marks a class incomplete on its own; `BaseLibSpace` stays and goes public; service splits into `BaseServiceUtils` and `BaseVersionedServiceSpace` (`bd(version)`); version sources must agree by default through `_get_version_sources()`.
 
 ## Not yet specified
 
@@ -26,7 +27,7 @@ A spec for the restructured bakelib, ready to hand off as implementation tickets
 - How stack Spaces plug their CI jobs (`test.yml`, `pre-commit.yml`, `publish.yml`, today unwired) into a CI flow's `ci.yml`; likely graduates from the zerv flow ticket.
 - Docs updates: the docs site's bakelib Spaces pages, `src/bake/bakebook/README.md`, glossary entries for each new Space.
 - content-factory carries an old copy of the DVC Space; converging it back onto bakelib's.
-- Implementation slicing: the order to land the renames and moves. The git version default from [Slim BaseSpace](issues/02-slim-basespace.md) is its own slice, and so is making the workflow templates pass jactionlint pedantic before the default flips ([Split GitHubActionsTools](issues/03-split-github-actions.md)).
+- Implementation slicing: the order to land the renames and moves. The git version default from [Slim BaseSpace](issues/02-slim-basespace.md) is its own slice, and so is making the workflow templates pass jactionlint pedantic before the default flips ([Split GitHubActionsTools](issues/03-split-github-actions.md)), and so is the `_get_version_sources()` consistency check ([Library and service Space names](issues/04-role-space-names.md)).
 
 ## Out of scope
 

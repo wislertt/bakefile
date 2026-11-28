@@ -21,3 +21,7 @@ Candidates from the [repo survey](../research/repo-survey.md):
 Constraint: bakelib is public and company code is not. Anything generic is written fresh, never copied. Whether even the generic ideas can go public is the user's or their lead's call.
 
 Not decided here: the multi-project orchestrator ([Orchestrator Space](07-orchestrator-space.md)) and the factory Space's shape ([Factory bakebook](06-factory.md), already settled).
+
+## Comments
+
+- 2026-11-28: from [Library and service Space names](04-role-space-names.md): a Docker Space would build on `BaseVersionedServiceSpace` (`bd(version)` resolved once), and a Terraform Space on `BaseServiceUtils`.
