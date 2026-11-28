@@ -1,0 +1,18 @@
+---
+status: accepted
+---
+
+# Four kinds of reusable Bakebook, told apart by suffix
+
+bakelib ships reusable Bakebooks that a `bakefile.py` lists as bases, and their names had drifted (`Space`, `Tools`, `Utils`, `Mixin` for the same kind of class). Each class now belongs to one of four kinds, and its suffix says which: a **Space** (`...Space`) is built on `BaseSpace` and so carries the lifecycle commands (setup-dev, lint, test, update); a **Utils** (`...Utils`) adds one capability to any Bakebook without `BaseSpace` (`CleanUtils`, `SecretUtils`); a **Vars** (`...Vars`) holds variables only (`CiVars`); an **Env Bakebook** (`...EnvBakebook`) is bound to one deployment environment, and `EnvBakebooks` picks which one runs. A class that fits none of these ends in `Bakebook`. "Env" in a class name means deployment environment only.
+
+The line between Space and the rest is `BaseSpace`, not whether a class has commands, because projects take the non-Space kinds à la carte: a company Terraform book composes the service contract, clean and secrets on bare `Bakebook`, and a sub-project may need CI detection without lint or versioning.
+
+bakelib no longer uses `BakebookMixin`. It worked around [pydantic/pydantic#11700](https://github.com/pydantic/pydantic/issues/11700), which `Bakebook` now patches itself, so a fields-only `Bakebook` subclass composes in any base order. It stays in bake core for users.
+
+## Considered Options
+
+- **Every reusable Bakebook is a Space** (the first restructure decision). Rejected: a two-field class or a capability used without `BaseSpace` is not a project concern, and calling it a Space hid that it lacks the lifecycle commands.
+- **Utils means plain functions only, building blocks have no suffix** (`Clean`, `Secret`). Rejected: a bare name reads like a data class, and a suffix keeps every base in a class line identifiable. Plain functions take a package name that does not say Utils.
+- **`EnvVars` for the variables kind.** Rejected: every Bakebook field already reads environment variables, and "Env" also names deployment environments.
+- **`Stage`, `Deployment`, `Target` or `Variant` for the Env Bakebook kind.** Rejected: "staging" is a stage, the book does more than deploy, "target" means a task in a Make alternative, and "variant" says nothing on its own. `EnvBakebook` pairs with the existing `EnvBakebooks`.

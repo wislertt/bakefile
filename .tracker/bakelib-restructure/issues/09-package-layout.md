@@ -19,3 +19,4 @@ To decide:
 - A home for per-Space extensible objects (`ManagedFile`, `Migration`, factory tasks).
 - `FactorySpace` on top of slot Spaces (orchestrator, runner image, tracker kind, secrets), and the agent steering files Space as its parent.
 - Which names `bakelib` exports at the top level.
+- Homes for the non-Space kinds from [Split GitHubActionsTools](03-split-github-actions.md) (Utils, Vars, Env Bakebook), and a new name for the plain-function package now called `bakelib.utils`, since Utils now names a kind of Bakebook.

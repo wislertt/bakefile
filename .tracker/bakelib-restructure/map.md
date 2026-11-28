@@ -17,6 +17,8 @@ A spec for the restructured bakelib, ready to hand off as implementation tickets
 
 - [Baseline: naming, compatibility, BaseSpace split](issues/01-baseline-decisions.md): every Bakebook mixin is a Space with the `Space` suffix and no sub-kinds; renames break immediately; `BaseSpace` stays one public class split internally by concern; non-Space concepts leave `space/` into grouped packages.
 - [Factory bakebook: what it would look like, and whether it is a Space](issues/06-factory.md): a `FactorySpace` built on slot Spaces (GitHub Actions as orchestrator, runner image, tracker kind, secrets), with factory tasks as a new extensible object and the agent steering files as its own parent Space.
+- [Slim BaseSpace](issues/02-slim-basespace.md): nothing leaves BaseSpace; "no tests" is declared by exclusion alone, `assert-setup-dev` fails on missing tools, version defaults to git via zerv, and BaseSpace manages `.pre-commit-config.yaml`.
+- [Split GitHubActionsTools](issues/03-split-github-actions.md): `GitHubActionsSpace`, `RenovateSpace` and `SecurityGitHubActionsSpace`, no bundle; jactionlint defaults to pedantic; four kinds of reusable Bakebook (Space on `BaseSpace`, Utils, Vars, Env Bakebook) and bakelib drops `BakebookMixin`.
 
 ## Not yet specified
 
@@ -24,8 +26,7 @@ A spec for the restructured bakelib, ready to hand off as implementation tickets
 - How stack Spaces plug their CI jobs (`test.yml`, `pre-commit.yml`, `publish.yml`, today unwired) into a CI flow's `ci.yml`; likely graduates from the zerv flow ticket.
 - Docs updates: the docs site's bakelib Spaces pages, `src/bake/bakebook/README.md`, glossary entries for each new Space.
 - content-factory carries an old copy of the DVC Space; converging it back onto bakelib's.
-- A "no tests" project (agent-home, xbrain, Terraform repos): may be fully answered by the BaseSpace ticket, or need a preset.
-- Implementation slicing: the order to land the renames and moves.
+- Implementation slicing: the order to land the renames and moves. The git version default from [Slim BaseSpace](issues/02-slim-basespace.md) is its own slice, and so is making the workflow templates pass jactionlint pedantic before the default flips ([Split GitHubActionsTools](issues/03-split-github-actions.md)).
 
 ## Out of scope
 

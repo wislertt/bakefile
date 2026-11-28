@@ -20,3 +20,7 @@ Resolved in the first grilling session (2026-11-28).
 - **Non-Space concepts leave `space/`**: `Migration`, `Fetch` and the gitignore rendering, `space/params.py` (merges into `bakelib/_params.py`), the brew and mise helpers (private to `BaseSpace`). They go into grouped packages, not a flat `bakelib/*`; the grouping is decided in [Package layout](09-package-layout.md).
 
 Fact found on the way: a template's key in `bake.lock` (`bakelib.space:ci.yml`) is provenance only and lock entries match by path (ADR 0006), so moving templates only rewrites `template =` lines on the next lock.
+
+## Comments
+
+- 2026-11-28: [Split GitHubActionsTools](03-split-github-actions.md) narrows "Space" to Bakebooks built on `BaseSpace` and adds the Utils, Vars and Env Bakebook kinds. "Every Bakebook mixin is a Space" and "Utils means plain functions only" no longer hold: `CleanUtils` and `SecretUtils` keep their names.

@@ -25,8 +25,26 @@ A class that holds commands and variables, so tasks can be composed, inherited a
 _Avoid_: recipe, task class, bake book
 
 **Space**:
-A reusable Bakebook mixin that gives a project a set of commands for one concern or project type (Python library, DVC, fnox). Every such mixin bakelib ships is a Space, including one that only manages files.
-_Avoid_: recipe, template, plugin, Tools, Utils, Mixin (as class-name suffixes)
+A reusable Bakebook built on `BaseSpace`, so it carries the project lifecycle commands (setup-dev, lint, test, update), for one concern or project type (Python library, DVC, fnox), including one that only manages files. Class names end in `Space`.
+_Avoid_: recipe, template, plugin, Tools, Mixin (as class-name suffixes)
+
+**Utils**:
+A reusable Bakebook not built on `BaseSpace` that adds one capability (commands or an API, such as clean or secrets) to any Bakebook. Class names end in `Utils`.
+_Avoid_: helper, Tools, Mixin; Utils for plain functions
+
+**Vars**:
+A reusable Bakebook that holds variables only, with no commands or hooks. Class names end in `Vars`.
+_Avoid_: EnvVars, Settings, Mixin
+
+**Env**:
+A deployment environment a project runs against, such as dev, staging or prod.
+_Avoid_: environment variables, Python environment (for this word)
+
+**Env Bakebook**:
+A Bakebook bound to one Env; an `EnvBakebooks` holds one per Env and picks which one runs. Class names end in `EnvBakebook`.
+_Avoid_: environment family, Env mixin
+
+A reusable Bakebook that fits none of Space, Utils, Vars or Env Bakebook ends in `Bakebook`.
 
 **`bake` CLI**:
 The command that loads a `bakefile.py` and runs its Bakebook commands.
