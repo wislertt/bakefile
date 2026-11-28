@@ -345,6 +345,75 @@ class TestSequentialCliTaskRunner:
 
         assert exc.value.exit_code == 1
 
+    def test_fail_fast_starts_no_task_after_a_failure(
+        self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
+    ) -> None:
+        calls: list[str] = []
+
+        def _run(cmd, **_kwargs):
+            calls.append(cmd[0])
+            return _result(returncode=int(cmd[0] == "b"), args=cmd)
+
+        monkeypatch.setattr(rc, "run", _run)
+        runner = SequentialCliTaskRunner([_task("a"), _task("b"), _task("c")], fail_fast=True)
+
+        with pytest.raises(typer.Exit):
+            runner.run()
+
+        assert calls == ["a", "b"]
+        assert "1 skipped" in strip_ansi(capsys.readouterr().err)
+
+    def test_without_fail_fast_runs_every_task(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        calls: list[str] = []
+
+        def _run(cmd, **_kwargs):
+            calls.append(cmd[0])
+            return _result(returncode=1, args=cmd)
+
+        monkeypatch.setattr(rc, "run", _run)
+
+        with pytest.raises(typer.Exit):
+            SequentialCliTaskRunner([_task("a"), _task("b")]).run()
+
+        assert calls == ["a", "b"]
+
+
+class TestParallelFailFast:
+    def test_fail_fast_starts_no_task_after_a_failure(
+        self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
+    ) -> None:
+        calls: list[str] = []
+
+        def _run(cmd, **_kwargs):
+            calls.append(cmd[0])
+            return _result(returncode=int(cmd[0] == "a"), args=cmd)
+
+        monkeypatch.setattr(rc, "run", _run)
+        runner = ParallelCliTaskRunner(
+            [_task("a"), _task("b"), _task("c")], max_workers=1, fail_fast=True
+        )
+
+        with pytest.raises(typer.Exit):
+            runner.run()
+
+        assert calls == ["a"]
+        assert [c.task.name for c in runner.completed] == ["a"]
+        assert "2 skipped" in strip_ansi(capsys.readouterr().err)
+
+    def test_without_fail_fast_runs_every_task(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        calls: list[str] = []
+
+        def _run(cmd, **_kwargs):
+            calls.append(cmd[0])
+            return _result(returncode=1, args=cmd)
+
+        monkeypatch.setattr(rc, "run", _run)
+
+        with pytest.raises(typer.Exit):
+            ParallelCliTaskRunner([_task("a"), _task("b")], max_workers=1).run()
+
+        assert sorted(calls) == ["a", "b"]
+
 
 class TestReportTask:
     def test_success_prints_name(self, capsys: pytest.CaptureFixture) -> None:

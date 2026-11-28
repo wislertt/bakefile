@@ -1,0 +1,75 @@
+---
+title: MetaBakebook
+description: MetaBakebook runs one bake command in each child bakefile.py of a monorepo, each in its own bake process.
+---
+
+A monorepo often has one `bakefile.py` per project below a root `bakefile.py`. `MetaBakebook` lets the root declare those children and run any command across them with `bake foreach`. Each child runs in its own `bake` process with its own Bakebook (bake never merges bakefiles), and the root never imports them.
+
+```python
+from bakelib import MetaBakebook, MetaChild
+
+bakebook = MetaBakebook(
+    meta_children=[
+        "services/*",
+        MetaChild("infra", env={"ENV": "dev"}),
+    ]
+)
+```
+
+```bash
+bake foreach lint                       # bake lint in every child, in parallel
+bake foreach test -k smoke              # everything after the command goes to the child
+bake foreach -j 1 setup-dev             # one child at a time, in declared order
+bake foreach --include 'services/*' --exclude '*/legacy' update
+bake foreach --keep-going lint          # start the remaining children after a failure
+```
+
+## Children
+
+`meta_children` lists paths relative to the root `bakefile.py`, globs allowed:
+
+- A folder is a child when it holds a `bakefile.py`; a glob skips matched folders without one.
+- A path to a `.py` file runs that file (`bake -C <folder> -f <file>`).
+- `MetaChild(path, env={...})` sets environment variables for that child's process (every match, for a glob). The child's own [Env Bakebooks](/bakelib/environments) resolve them, so `MetaChild("infra", env={"ENV": "dev"})` runs the dev Bakebook of `infra/bakefile.py`.
+- An entry that matches no `bakefile.py` fails the run, and a child declared twice runs once.
+
+A child can be a `MetaBakebook` itself, so `bake foreach` nests.
+
+## bake foreach
+
+`bake foreach [flags] <command> [args]` runs `bake -C <child> <command> [args]` for each child. Its own flags end at the first plain word, so no `--` is needed and the child's flags never clash with them:
+
+- `--include <glob>`, `--exclude <glob>`: run only, or skip, children whose path matches; repeatable. A pattern that matches no child fails the run.
+- `-j N`, `--jobs N`: how many children run at once. Children run in parallel by default; `-j 1` runs them one at a time with live output.
+- `--keep-going`: without it, no child starts after one fails; children already running finish.
+
+A child that lacks the command fails like any other failure. The run ends with a summary and exits non-zero when any child failed.
+
+To make a root run its children in order by default (Terraform layers, for example), set `meta_jobs` in a subclass:
+
+```python
+from bakelib import MetaBakebook
+
+
+class LayersBakebook(MetaBakebook):
+    meta_jobs: int | None = 1
+
+
+bakebook = LayersBakebook(meta_children=["network", "cluster", "apps"])
+```
+
+## With a root Space
+
+A root that has its own commands mixes `MetaBakebook` into its Space:
+
+```python
+from bakelib import MetaBakebook, PythonSpace
+
+
+class RootSpace(PythonSpace, MetaBakebook): ...
+
+
+bakebook = RootSpace(meta_children=["packages/*"])
+```
+
+`bake lint` lints the root project; `bake foreach lint` lints every child.

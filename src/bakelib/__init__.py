@@ -10,6 +10,7 @@ from bakelib.bakebooks.environ import (
     StagingEnvBakebook,
     get_bakebook,
 )
+from bakelib.bakebooks.meta import MetaBakebook, MetaChild
 from bakelib.bakebooks.misc import BaseServiceUtils, CiVars, CleanUtils
 from bakelib.bakebooks.secret import SecretUtils
 from bakelib.managed_content import ManagedFile
@@ -55,6 +56,8 @@ __all__ = [
     "GitHubActionsSpace",
     "ManagedFile",
     "MediaDvcSpace",
+    "MetaBakebook",
+    "MetaChild",
     "Migration",
     "MintlifySpace",
     "NpmSpace",

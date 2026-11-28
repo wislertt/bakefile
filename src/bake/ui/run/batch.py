@@ -1,4 +1,5 @@
 import os
+import threading
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass
 from pathlib import Path
@@ -58,9 +59,11 @@ class CliTaskRunner:
         dry_run: bool = False,
         show_count: bool = False,
         show_summary: bool = True,
+        fail_fast: bool = False,
     ) -> None:
         self.tasks = tasks
         self.dry_run = dry_run
+        self.fail_fast = fail_fast
         self.show_count = show_count
         self.show_summary = show_summary
         self.completed: list[CompletedCliTask] = []
@@ -100,6 +103,8 @@ class CliTaskRunner:
             tally = f"[green]{passed} passed[/green], [red]:x: {failed} failed[/red]"
         else:
             tally = f"[green]{passed} passed[/green]"
+        if skipped := len(self.tasks) - len(self.completed):
+            tally += f", [yellow]{skipped} skipped[/yellow]"
         title = f"Summary: {tally}"
         with console.block(
             title, line_style=console.BOLD_BLUE, title_mode="framed", end_title=False
@@ -135,8 +140,15 @@ class ParallelCliTaskRunner(CliTaskRunner):
         show_success_output: bool = False,
         show_count: bool = False,
         show_summary: bool = True,
+        fail_fast: bool = False,
     ) -> None:
-        super().__init__(tasks, dry_run=dry_run, show_count=show_count, show_summary=show_summary)
+        super().__init__(
+            tasks,
+            dry_run=dry_run,
+            show_count=show_count,
+            show_summary=show_summary,
+            fail_fast=fail_fast,
+        )
         self.max_workers = max_workers
         self.show_fail_output = show_fail_output
         self.show_success_output = show_success_output
@@ -164,7 +176,11 @@ class ParallelCliTaskRunner(CliTaskRunner):
             return
         workers = min(self.max_workers or (os.cpu_count() or 4), len(self.tasks))
 
-        def _run(task: CliTask) -> StrOrNoneCompletedProcess:
+        stop = threading.Event()
+
+        def _run(task: CliTask) -> StrOrNoneCompletedProcess | None:
+            if stop.is_set():
+                return None
             self.begin(task)  # START fires when a worker actually picks up the task
             # Concurrency-safe: stream off (no interleave), check off (siblings survive).
             return run(
@@ -183,6 +199,10 @@ class ParallelCliTaskRunner(CliTaskRunner):
             for future in as_completed(futures):
                 task = futures[future]
                 result = future.result()
+                if result is None:
+                    continue
+                if self.fail_fast and result.returncode:
+                    stop.set()
                 self.completed.append(CompletedCliTask(task=task, result=result))
                 self._report_task(task, result)
         self.completed.sort(key=lambda i: self._pos[id(i.task)])
@@ -206,3 +226,5 @@ class SequentialCliTaskRunner(CliTaskRunner):
             )
             self.completed.append(CompletedCliTask(task=task, result=result))
             self._report_task(task, result)
+            if self.fail_fast and result.returncode:
+                break

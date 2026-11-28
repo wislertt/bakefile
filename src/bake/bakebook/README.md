@@ -160,6 +160,20 @@ bake -f custom_tasks.py test
 bake -b my_tasks build
 ```
 
+### Running Commands Across bakefile.py Files
+
+One run of `bake` loads one `bakefile.py` (ADR 0005). To run a command in several, a root `bakefile.py` uses bakelib's `MetaBakebook`, which declares the children and starts one `bake -C <child>` process per child through `ParallelCliTaskRunner` or `SequentialCliTaskRunner` (both take `fail_fast=True` to start no task after a failure). User docs: `docs/site/bakelib/meta-bakebook.mdx`.
+
+```python
+from bakelib import MetaBakebook, MetaChild
+
+bakebook = MetaBakebook(meta_children=["services/*", MetaChild("infra", env={"ENV": "dev"})])
+```
+
+```bash
+bake foreach -j 1 --exclude 'services/legacy' lint --fix
+```
+
 ### Bakebook Evolution
 
 | Phase        | bakebook Type    | Description                        |
