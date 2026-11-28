@@ -7,8 +7,11 @@ import pytest
 EXPORTS = {
     "BaseEnv",
     "BaseLibSpace",
-    "BaseServiceSpace",
+    "BaseNodeSpace",
+    "BaseServiceUtils",
     "BaseSpace",
+    "BaseVersionedServiceSpace",
+    "BunSpace",
     "CiVars",
     "CleanUtils",
     "DevEnvBakebook",
@@ -23,6 +26,8 @@ EXPORTS = {
     "MetaBakebook",
     "MetaChild",
     "Migration",
+    "MintlifySpace",
+    "NpmSpace",
     "ProdEnvBakebook",
     "PythonLibSpace",
     "PythonSpace",
@@ -33,6 +38,7 @@ EXPORTS = {
     "SecurityGitHubActionsSpace",
     "StagingEnvBakebook",
     "SubmodulesSpace",
+    "TrivySpace",
     "ZervFlowGitHubActionsSpace",
     "__version__",
     "get_bakebook",
@@ -48,6 +54,8 @@ RENAMED = [
     "DevEnvMixin",
     "StagingEnvMixin",
     "ProdEnvMixin",
+    "ServiceSpaceMixin",
+    "BaseServiceSpace",
 ]
 
 

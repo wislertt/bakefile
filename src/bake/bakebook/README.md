@@ -297,3 +297,34 @@ self.ctx.invocation_dir
 ```
 
 ---
+
+### Service commands (bakelib)
+
+A Bakebook that builds and deploys something takes its service commands from bakelib, picking the class by whether a version flows through `bd`:
+
+- `BaseServiceUtils`, on bare `Bakebook`, for infra with no artifact (Terraform): `service_name`, `build`, `deploy`, `assert-deploy` and `destroy` stubs to override, and `bd`, which runs `build` then `deploy`.
+- `BaseVersionedServiceSpace`, on `BaseServiceUtils` and `BaseSpace`, for a service that ships an artifact (a Docker image): `build`, `deploy` and `bd` take `--version`. `bd` resolves the version once (the zerv flow version when not given) and passes the same value to `build` and `deploy`.
+
+```python
+from bake import console
+from bakelib import BaseVersionedServiceSpace, params
+
+
+class ApiSpace(BaseVersionedServiceSpace):
+    service_name: str | None = "api"
+
+    def build(self, version: params.BuildVersionOption = None) -> None:
+        self.ctx.run(f"docker build -t api:{version} .")
+
+    def deploy(self, version: params.DeployVersionOption = None) -> None:
+        console.echo(f"Deploying api:{version}")
+```
+
+`bd` only computes and passes the version; it never writes it into manifests (`pyproject.toml`, `Cargo.toml`). A Space whose artifact reads them, such as a wheel built into an image, wraps its own `build` in the version bump context:
+
+```python
+class WheelApiSpace(PythonSpace, BaseVersionedServiceSpace):
+    def build(self, version: params.BuildVersionOption = None) -> None:
+        with self._version_bump_context(version):
+            self.ctx.run(f"docker build -t api:{version} .")
+```

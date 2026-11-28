@@ -11,7 +11,7 @@ from bakelib.bakebooks.environ import (
     get_bakebook,
 )
 from bakelib.bakebooks.meta import MetaBakebook, MetaChild
-from bakelib.bakebooks.misc import CiVars, CleanUtils
+from bakelib.bakebooks.misc import BaseServiceUtils, CiVars, CleanUtils
 from bakelib.bakebooks.secret import SecretUtils
 from bakelib.managed_content import ManagedFile
 from bakelib.spaces.base import BaseSpace, Migration
@@ -22,7 +22,15 @@ from bakelib.spaces.github_actions import (
     ZervFlowGitHubActionsSpace,
 )
 from bakelib.spaces.lib import BaseLibSpace
-from bakelib.spaces.misc import BaseServiceSpace, FnoxSpace, RenovateSpace, SubmodulesSpace
+from bakelib.spaces.misc import (
+    BaseVersionedServiceSpace,
+    FnoxSpace,
+    MintlifySpace,
+    RenovateSpace,
+    SubmodulesSpace,
+    TrivySpace,
+)
+from bakelib.spaces.node import BaseNodeSpace, BunSpace, NpmSpace
 from bakelib.spaces.python import PythonLibSpace, PythonSpace
 from bakelib.spaces.rust import RustLibSpace, RustSpace
 from bakelib.utils import suppress
@@ -32,8 +40,11 @@ __version__ = _get_version()
 __all__ = [
     "BaseEnv",
     "BaseLibSpace",
-    "BaseServiceSpace",
+    "BaseNodeSpace",
+    "BaseServiceUtils",
     "BaseSpace",
+    "BaseVersionedServiceSpace",
+    "BunSpace",
     "CiVars",
     "CleanUtils",
     "DevEnvBakebook",
@@ -48,6 +59,8 @@ __all__ = [
     "MetaBakebook",
     "MetaChild",
     "Migration",
+    "MintlifySpace",
+    "NpmSpace",
     "ProdEnvBakebook",
     "PythonLibSpace",
     "PythonSpace",
@@ -58,6 +71,7 @@ __all__ = [
     "SecurityGitHubActionsSpace",
     "StagingEnvBakebook",
     "SubmodulesSpace",
+    "TrivySpace",
     "ZervFlowGitHubActionsSpace",
     "__version__",
     "get_bakebook",

@@ -1,6 +1,6 @@
 # Docs
 
-This directory is the [Mintlify](https://mintlify.com) site published at [bakefile.wisl.dev](https://bakefile.wisl.dev). Check broken links with `bake docs-check`.
+This directory is the [Mintlify](https://mintlify.com) site published at [bakefile.wisl.dev](https://bakefile.wisl.dev). `MintlifySpace` adds `bake docs` (dev server) and `bake docs-check` (broken links, also run by `bake lint`).
 
 ## Agent surfaces
 

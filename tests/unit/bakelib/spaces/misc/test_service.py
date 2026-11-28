@@ -1,89 +1,104 @@
+from unittest.mock import MagicMock, patch
+
 import pytest
 import typer
+from typer.testing import CliRunner, Result
 
-from bake import Context, params
-from bakelib.spaces.misc.service import BaseServiceSpace
-
-
-class ConcreteServiceSpace(BaseServiceSpace):
-    service_name: str | None = "test-service"
+from bake.cli.common.context import context
+from bake.ui.logger import strip_ansi
+from bakelib import BaseVersionedServiceSpace
 
 
-class FastBuildServiceSpace(BaseServiceSpace):
-    service_name: str | None = "fast-service"
-
-    def build(self, fast: params.FastOption = 0) -> None:
-        _ = fast
+def _invoke(space: BaseVersionedServiceSpace, args: list[str]) -> Result:
+    return CliRunner().invoke(space._app, args, obj=context().obj)
 
 
-class TestServiceSpaceInit:
-    def test_init_with_service_name(self) -> None:
-        space = ConcreteServiceSpace()
-        assert space.service_name == "test-service"
+FLOW_VERSION = "1.3.0-alpha.2"
 
 
-class TestBuildCommand:
-    def test_build_command_exits_with_code_1(self, mock_ctx: Context) -> None:
-        space = ConcreteServiceSpace()
-        with mock_ctx:
-            with pytest.raises(typer.Exit) as exc_info:
-                space.build()
-            assert exc_info.value.exit_code == 1
+class DockerSpace(BaseVersionedServiceSpace):
+    service_name: str | None = "api"
+    calls: list[tuple[str, str | None]]
+
+    def build(self, version: str | None = None) -> None:
+        self.calls.append(("build", version))
+
+    def deploy(self, version: str | None = None) -> None:
+        self.calls.append(("deploy", version))
 
 
-class TestBuildWithFastOverride:
-    def test_child_can_add_fast_option(self, mock_ctx: Context) -> None:
-        space = FastBuildServiceSpace()
-        with mock_ctx:
-            space.build(fast=1)  # no error, fast accepted
-
-    def test_child_build_defaults_fast_to_zero(self, mock_ctx: Context) -> None:
-        space = FastBuildServiceSpace()
-        with mock_ctx:
-            space.build()  # fast defaults to 0
+class FailingBuildSpace(DockerSpace):
+    def build(self, version: str | None = None) -> None:
+        self.calls.append(("build", version))
+        raise typer.Exit(1)
 
 
-class TestDeployCommand:
-    def test_deploy_command_exits_with_code_1(self, mock_ctx: Context) -> None:
-        space = ConcreteServiceSpace()
-        with mock_ctx:
-            with pytest.raises(typer.Exit) as exc_info:
-                space.deploy()
-            assert exc_info.value.exit_code == 1
+class ManifestDockerSpace(DockerSpace):
+    manifest_writes: list[str]
+
+    def _get_version(self) -> str:
+        return "0.1.0"
+
+    def _set_version(self, value: str) -> None:
+        self.manifest_writes.append(value)
 
 
-class TestDestroyCommand:
-    def test_destroy_command_exits_with_code_1(self, mock_ctx: Context) -> None:
-        space = ConcreteServiceSpace()
-        with mock_ctx:
-            with pytest.raises(typer.Exit) as exc_info:
-                space.destroy()
-            assert exc_info.value.exit_code == 1
+@pytest.fixture
+def zerv_flow():
+    with patch("zerv.flow", return_value=FLOW_VERSION) as flow:
+        yield flow
 
 
-class TestAssertDeployCommand:
-    def test_assert_deploy_command_exits_with_code_1(self, mock_ctx: Context) -> None:
-        space = ConcreteServiceSpace()
-        with mock_ctx:
-            with pytest.raises(typer.Exit) as exc_info:
-                space.assert_deploy()
-            assert exc_info.value.exit_code == 1
+class TestStubs:
+    @pytest.mark.parametrize("args", [["build"], ["deploy", "--version", "1.0.0"]])
+    def test_stub_reports_not_available_and_exits_1(self, args: list[str]) -> None:
+        result = _invoke(BaseVersionedServiceSpace(), args)
+
+        assert result.exit_code == 1
+        assert f"Command '{args[0]}' is not available" in strip_ansi(result.output)
 
 
-class TrackingServiceSpace(BaseServiceSpace):
-    service_name: str | None = "tracking-service"
-    called: list[str]
+class TestBd:
+    def test_given_version_is_passed_to_build_and_deploy(self, zerv_flow: MagicMock) -> None:
+        space = DockerSpace(calls=[])
 
-    def build(self) -> None:
-        self.called.append("build")
+        result = _invoke(space, ["bd", "--version", "2.0.0"])
 
-    def deploy(self) -> None:
-        self.called.append("deploy")
+        assert result.exit_code == 0
+        assert space.calls == [("build", "2.0.0"), ("deploy", "2.0.0")]
+        zerv_flow.assert_not_called()
 
+    def test_without_version_resolves_once_with_zerv(self, zerv_flow: MagicMock) -> None:
+        space = DockerSpace(calls=[])
 
-class TestBdCommand:
-    def test_bd_calls_build_then_deploy(self, mock_ctx: Context) -> None:
-        space = TrackingServiceSpace(called=[])
-        with mock_ctx:
-            space.bd()
-        assert space.called == ["build", "deploy"]
+        result = _invoke(space, ["bd"])
+
+        assert result.exit_code == 0
+        assert space.calls == [("build", FLOW_VERSION), ("deploy", FLOW_VERSION)]
+        assert zerv_flow.call_count == 1
+
+    @pytest.mark.usefixtures("zerv_flow")
+    def test_echoes_the_resolved_version_in_each_step(self) -> None:
+        result = _invoke(DockerSpace(calls=[]), ["bd"])
+
+        output = strip_ansi(result.output)
+        assert f" build --version {FLOW_VERSION}" in output
+        assert f" deploy --version {FLOW_VERSION}" in output
+
+    @pytest.mark.usefixtures("zerv_flow")
+    def test_build_failure_stops_deploy(self) -> None:
+        space = FailingBuildSpace(calls=[])
+
+        result = _invoke(space, ["bd", "--version", "2.0.0"])
+
+        assert result.exit_code == 1
+        assert space.calls == [("build", "2.0.0")]
+
+    @pytest.mark.usefixtures("zerv_flow")
+    def test_writes_no_manifest(self) -> None:
+        space = ManifestDockerSpace(calls=[], manifest_writes=[])
+
+        result = _invoke(space, ["bd"])
+
+        assert result.exit_code == 0
+        assert space.manifest_writes == []
