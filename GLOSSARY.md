@@ -25,8 +25,8 @@ A class that holds commands and variables, so tasks can be composed, inherited a
 _Avoid_: recipe, task class, bake book
 
 **Space**:
-A reusable Bakebook mixin that gives a project a set of commands for one concern or project type (Python library, DVC, fnox).
-_Avoid_: recipe, template, plugin
+A reusable Bakebook mixin that gives a project a set of commands for one concern or project type (Python library, DVC, fnox). Every such mixin bakelib ships is a Space, including one that only manages files.
+_Avoid_: recipe, template, plugin, Tools, Utils, Mixin (as class-name suffixes)
 
 **`bake` CLI**:
 The command that loads a `bakefile.py` and runs its Bakebook commands.

@@ -1,0 +1,21 @@
+# 09: Package layout
+
+Type: grilling
+
+Status: open
+
+Blocked by: 02, 03, 04, 05, 06, 07, 08
+
+## Question
+
+Where does every module, Space and template live in the new bakelib?
+
+To decide:
+
+- Grouping for Spaces (one subpackage per Space, with its templates and Migrations next to it?) and for non-Space packages (`managed_content`, `migration`, `environ`, `publisher`, `refreshable_cache`, `utils`): grouped, not flat.
+- Package name: `bakelib.space` or `bakelib.spaces`.
+- Where the future Spaces from tickets 05, 06 and 07 go.
+- Constraint: room for a second CI host (GitLab CI and the like) as a sibling of the GitHub Actions Spaces, without building it.
+- A home for per-Space extensible objects (`ManagedFile`, `Migration`, factory tasks).
+- `FactorySpace` on top of slot Spaces (orchestrator, runner image, tracker kind, secrets), and the agent steering files Space as its parent.
+- Which names `bakelib` exports at the top level.

@@ -1,0 +1,32 @@
+# Map: bakelib restructure
+
+## Destination
+
+A spec for the restructured bakelib, ready to hand off as implementation tickets: the package layout, every Space's new name and what it owns, which templates belong to which Space, and where future Spaces go (Node, Terraform, Docker, Trivy, an orchestrator, an agent steering files Space, and a factory Space with its factory tasks), so the layout fits them before they are built.
+
+## Notes
+
+- Domain: bakelib, the library of prebuilt Spaces (`src/bakelib/`). Vocabulary in `GLOSSARY.md`, decisions in `docs/adr/`.
+- Grilling tickets: call the Skill tool for "grilling" and "domain-modeling".
+- Evidence on how the repos using bakelib use it: [repo survey](research/repo-survey.md). Read it before any ticket instead of re-surveying.
+- This repo is public. Company repo details stay in the private agent-home wiki page `wiki/00-gtd/01-action-support/bakelib-restructure/1-raw/research/work-repo-survey.md`; write only generic patterns here, and never copy company code into bakelib.
+- Renames break immediately: no deprecated aliases, keep maintenance minimal.
+- Planning only: produce decisions, not code.
+
+## Decisions so far
+
+- [Baseline: naming, compatibility, BaseSpace split](issues/01-baseline-decisions.md): every Bakebook mixin is a Space with the `Space` suffix and no sub-kinds; renames break immediately; `BaseSpace` stays one public class split internally by concern; non-Space concepts leave `space/` into grouped packages.
+- [Factory bakebook: what it would look like, and whether it is a Space](issues/06-factory.md): a `FactorySpace` built on slot Spaces (GitHub Actions as orchestrator, runner image, tracker kind, secrets), with factory tasks as a new extensible object and the agent steering files as its own parent Space.
+
+## Not yet specified
+
+- Upgrade path for downstream repos: company repos are pinned at older versions and carry their own private Space layer, which will need renaming to the new conventions.
+- How stack Spaces plug their CI jobs (`test.yml`, `pre-commit.yml`, `publish.yml`, today unwired) into a CI flow's `ci.yml`; likely graduates from the zerv flow ticket.
+- Docs updates: the docs site's bakelib Spaces pages, `src/bake/bakebook/README.md`, glossary entries for each new Space.
+- content-factory carries an old copy of the DVC Space; converging it back onto bakelib's.
+- A "no tests" project (agent-home, xbrain, Terraform repos): may be fully answered by the BaseSpace ticket, or need a preset.
+- Implementation slicing: the order to land the renames and moves.
+
+## Out of scope
+
+- Building support for a second CI host (GitLab CI, Azure Pipelines, Bitbucket). None of the surveyed repos uses one. The layout must still leave room for it; that constraint lives in [Package layout](issues/09-package-layout.md).
