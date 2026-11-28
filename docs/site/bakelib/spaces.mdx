@@ -11,7 +11,7 @@ pip install "bakefile[lib]"
 
 bakelib is optional. bakefile works without it, and you can write your own Bakebook classes if you prefer different conventions.
 
-A **Space** is a Bakebook preconfigured for a project type. Spaces share a common base and compose through inheritance: `BaseSpace` holds the shared tasks (lint, clean, setup-dev, tools, update, version), then `PythonSpace` and `RustSpace` add language-specific lint, test, and tool setup, and `PythonLibSpace` and `RustLibSpace` add publishing on top. `GitHubActionsSpace`, `RenovateSpace`, `BaseServiceSpace`, and `SubmodulesSpace` extend `BaseSpace` directly; `SecurityGitHubActionsSpace` and `ZervFlowGitHubActionsSpace` build on `GitHubActionsSpace`. A repo lists the ones it wants.
+A **Space** is a Bakebook preconfigured for a project type. Spaces share a common base and compose through inheritance: `BaseSpace` holds the shared tasks (lint, clean, setup-dev, tools, update, version), then `PythonSpace` and `RustSpace` add language-specific lint, test, and tool setup, and `PythonLibSpace` and `RustLibSpace` add publishing on top. `GitHubActionsSpace`, `RenovateSpace`, `BaseVersionedServiceSpace`, and `SubmodulesSpace` extend `BaseSpace` directly; `SecurityGitHubActionsSpace` and `ZervFlowGitHubActionsSpace` build on `GitHubActionsSpace`. A repo lists the ones it wants.
 
 How these helpers earn their keep across real repos: [bakefile in practice: the supporting cast](https://wisl.dev/blog/bakefile-supporting-cast/).
 
@@ -25,7 +25,7 @@ How these helpers earn their keep across real repos: [bakefile in practice: the 
 - `SecurityGitHubActionsSpace` - `GitHubActionsSpace` plus the security workflow (trivy and gitleaks) ([Managed content](/bakelib/managed-content))
 - `ZervFlowGitHubActionsSpace` - `GitHubActionsSpace` for repos that version with zerv: manages `.releaserc.mjs`, the semantic pull request workflow and the ci and cd workflows ([Managed content](/bakelib/managed-content))
 - `RenovateSpace` - manages `.github/renovate.json5`
-- `BaseServiceSpace` - build / deploy / destroy hooks to override
+- `BaseVersionedServiceSpace` - service commands with one version for `build` and `deploy` ([Services](#services))
 - `SubmodulesSpace` - sync git submodules
 - `FnoxSpace` - age key setup for dev, fnox-backed secret cache ([Secrets](/bakelib/secrets))
 
@@ -51,6 +51,48 @@ Available commands:
 - `bake tools` - List development tools
 - `bake update` - Upgrade dependencies (includes uv lock --upgrade)
 - ...and more (run `bake --help`)
+
+## Services
+
+bakelib has two bases for something you build and deploy, split by whether a version flows through `bd`. Override the commands you need; the rest report that they are not available.
+
+`BaseServiceUtils` is a Utils, not a Space: it adds `build`, `deploy`, `assert-deploy`, `destroy` and `bd` (build, then deploy) to any Bakebook, with a `service_name` field. Use it for infra with no artifact, such as Terraform, where a version means nothing:
+
+```python
+from bake import Bakebook
+from bakelib import BaseServiceUtils
+
+
+class Infra(BaseServiceUtils, Bakebook):
+    service_name: str | None = "network"
+
+    def deploy(self) -> None:
+        self.ctx.run("terraform apply")
+
+
+bakebook = Infra()
+```
+
+`BaseVersionedServiceSpace` is a Space for a service that ships an artifact, such as a Docker image. `build`, `deploy` and `bd` take `--version`; `bd` resolves the version once (the zerv flow version when not given) and passes the same value to both steps, so the image you build is the one you deploy:
+
+```python
+from bakelib import BaseVersionedServiceSpace, params
+
+
+class Api(BaseVersionedServiceSpace):
+    service_name: str | None = "api"
+
+    def build(self, version: params.BuildVersionOption = None) -> None:
+        self.ctx.run(f"docker build -t api:{version} .")
+
+    def deploy(self, version: params.DeployVersionOption = None) -> None:
+        self.ctx.run(f"docker push api:{version}")
+
+
+bakebook = Api()
+```
+
+`bake bd` writes no version into `pyproject.toml` or `Cargo.toml`. If the artifact reads it (a wheel built into the image), wrap your own `build` in `self._version_bump_context(version)`.
 
 ## Creating custom spaces
 

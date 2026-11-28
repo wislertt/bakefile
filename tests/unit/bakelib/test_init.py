@@ -7,8 +7,9 @@ import pytest
 EXPORTS = {
     "BaseEnv",
     "BaseLibSpace",
-    "BaseServiceSpace",
+    "BaseServiceUtils",
     "BaseSpace",
+    "BaseVersionedServiceSpace",
     "CiVars",
     "CleanUtils",
     "DevEnvBakebook",
@@ -46,6 +47,8 @@ RENAMED = [
     "DevEnvMixin",
     "StagingEnvMixin",
     "ProdEnvMixin",
+    "ServiceSpaceMixin",
+    "BaseServiceSpace",
 ]
 
 

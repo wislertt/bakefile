@@ -52,6 +52,10 @@ _Avoid_: environment family, Env mixin
 A Bakebook that runs commands in the Bakebooks of the `bakefile.py` files it declares below it, each in its own `bake` process, never importing them. Unlike `EnvBakebooks`, which picks one Bakebook inside one file, a MetaBakebook spans files.
 _Avoid_: orchestrator (a factory part), workspace, monorepo, collection, member, child bakefile
 
+**Service**:
+Something a project builds and deploys instead of publishing, such as infra or a container image. `BaseServiceUtils` gives any Bakebook the service commands (`build`, `deploy`, `assert-deploy`, `destroy`, `bd`); `BaseVersionedServiceSpace` adds one version, resolved once in `bd` and passed to both `build` and `deploy`, for a service that ships an artifact.
+_Avoid_: ServiceSpaceMixin, `BaseServiceSpace`, app
+
 A reusable Bakebook that fits none of Space, Utils, Vars or Env Bakebook ends in `Bakebook`.
 
 **`Base` prefix**:

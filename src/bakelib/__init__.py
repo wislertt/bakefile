@@ -10,7 +10,7 @@ from bakelib.bakebooks.environ import (
     StagingEnvBakebook,
     get_bakebook,
 )
-from bakelib.bakebooks.misc import CiVars, CleanUtils
+from bakelib.bakebooks.misc import BaseServiceUtils, CiVars, CleanUtils
 from bakelib.bakebooks.secret import SecretUtils
 from bakelib.managed_content import ManagedFile
 from bakelib.spaces.base import BaseSpace, Migration
@@ -21,7 +21,12 @@ from bakelib.spaces.github_actions import (
     ZervFlowGitHubActionsSpace,
 )
 from bakelib.spaces.lib import BaseLibSpace
-from bakelib.spaces.misc import BaseServiceSpace, FnoxSpace, RenovateSpace, SubmodulesSpace
+from bakelib.spaces.misc import (
+    BaseVersionedServiceSpace,
+    FnoxSpace,
+    RenovateSpace,
+    SubmodulesSpace,
+)
 from bakelib.spaces.python import PythonLibSpace, PythonSpace
 from bakelib.spaces.rust import RustLibSpace, RustSpace
 from bakelib.utils import suppress
@@ -31,8 +36,9 @@ __version__ = _get_version()
 __all__ = [
     "BaseEnv",
     "BaseLibSpace",
-    "BaseServiceSpace",
+    "BaseServiceUtils",
     "BaseSpace",
+    "BaseVersionedServiceSpace",
     "CiVars",
     "CleanUtils",
     "DevEnvBakebook",
