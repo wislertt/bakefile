@@ -63,23 +63,8 @@ class TestBareBaseSpace:
         with pytest.raises(NotImplementedError, match="BaseSpace must implement _package_name"):
             _ = base_space._package_name
 
-    def test_version_getter_raises_not_implemented(self) -> None:
-        base_space = BaseSpace()
-        with pytest.raises(NotImplementedError, match="BaseSpace must implement _version"):
-            _ = base_space._version
-
     def test_version_setter_is_noop_terminal(self) -> None:
         BaseSpace()._version = "1.0.0"  # base setter no-ops, must not raise
-
-    def test_version_getter_raises_when_subclass_missing_override(self) -> None:
-        class VersionlessSpace(BaseSpace):
-            @property
-            def _package_name(self) -> str:
-                return "no-version-pkg"
-
-        space = VersionlessSpace()
-        with pytest.raises(NotImplementedError, match="VersionlessSpace must implement _version"):
-            _ = space._version
 
     def test_setter_inherited_noop_keeps_space_assignable(self) -> None:
         # Why base setter no-ops (not NIE): a getter-only Space inherits it and

@@ -75,11 +75,31 @@ bakebook = MySpace()
 - `setup_dev()` - Setup development environment
 - `tools()` - List development tools
 - `update()` - Upgrade dependencies
+- `version()` - Show the project version (see [Version](#version))
 - ...and more
 
 Every Space inherits the `remove-prettier-config` Migration from `BaseSpace`: it deletes the prettier config files (`.prettierrc*`, `prettier.config.*`) that oxfmt replaced, now that bakelib manages `oxfmt.config.ts`. It keeps `.prettierignore`, which oxfmt still reads.
 
 A custom Space is a Bakebook like any other - publish it as a package to share it across projects. See [Reuse tasks across projects](/concepts/sharing-tasks).
+
+## Version
+
+`bake version` works in any git repo. A Space with no version file reads the version from git through [zerv](https://github.com/wislertt/zerv), using its `_version_schema` (default `standard-base-prerelease-post-dev`). Before any tag is reachable, as in a new repo or a shallow CI clone, the version counts from `0.0.0` (for example `0.0.1-alpha.14467.post.3`). Outside a git repo, `bake version` fails and says so.
+
+`PythonSpace` reads `pyproject.toml` and `RustSpace` reads `Cargo.toml` instead. `bake version <value>` writes the value to those files; with only the git version it does nothing, since there is no file to write.
+
+To read the version from somewhere else, override `_get_version()` (and `_set_version()` to write it):
+
+```python
+from pathlib import Path
+
+from bakelib import BaseSpace
+
+
+class MySpace(BaseSpace):
+    def _get_version(self) -> str:
+        return Path("VERSION").read_text().strip()
+```
 
 ## Migrations
 

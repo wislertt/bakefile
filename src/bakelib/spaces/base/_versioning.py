@@ -1,3 +1,4 @@
+import subprocess
 from collections.abc import Callable
 from contextlib import contextmanager
 from typing import Annotated
@@ -8,6 +9,29 @@ import zerv
 from bake import command, console
 
 from ._core import _CoreSpace
+
+_NOT_A_GIT_REPO = "Not in a git repository"
+_NO_REACHABLE_TAG = "No version tags are reachable from HEAD"
+
+
+def _git(*args: str) -> str:
+    return subprocess.run(["git", *args], capture_output=True, text=True, check=True).stdout.strip()
+
+
+# No tag (new repo, or a shallow clone that cut history above it): count from 0.0.0.
+def _untagged_flow(schema: zerv.StandardSchema) -> str:
+    dirty = bool(_git("status", "--porcelain"))
+    return zerv.flow(
+        # zerv's Python Source type omits "none", which its CLI accepts.
+        source="none",  # ty: ignore[invalid-argument-type]
+        schema=schema,
+        tag_version="0.0.0",
+        distance=int(_git("rev-list", "--count", "HEAD")),
+        bumped_branch=_git("branch", "--show-current") or None,
+        bumped_commit_hash=_git("rev-parse", "HEAD"),
+        dirty=dirty or None,
+        no_dirty=not dirty or None,
+    )
 
 
 def _semver_normalize(value: str) -> str:
@@ -29,15 +53,24 @@ class _VersioningSpace(_CoreSpace):
     def _version(self, value: str) -> None:
         self._set_version(value)
 
-    # Asymmetric by design: getter raises NIE (base has no version source, so
-    # reaching it is a bug), setter no-ops as a cooperative-super terminal.
+    # Read-only git default; setter no-ops as a cooperative-super terminal.
     def _get_version(self) -> str:
-        self._method_not_available("_version")
+        try:
+            return zerv.flow(schema=self._version_schema)
+        except RuntimeError as e:
+            if _NO_REACHABLE_TAG in str(e):
+                return _untagged_flow(self._version_schema)
+            if _NOT_A_GIT_REPO not in str(e):
+                raise
+            raise RuntimeError(
+                f"{self.__class__.__name__} has no version: not in a git repository. "
+                "Run inside a git repository or override _get_version()."
+            ) from e
 
     def _set_version(self, value: str) -> None:
         pass
 
-    # Explicit source list, never super(): base has no getter value (NIE above).
+    # Explicit source list, never super(): the base getter is git, not a source.
     # Default normalizes to semver so raw format variants compare equal.
     # Returns first source's raw value: tuple order picks the returned format.
     def _get_consistent_version(

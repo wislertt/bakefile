@@ -116,6 +116,12 @@ _Avoid_: release flow, CI/CD (bare)
 A named job a CI flow knows how to add to its workflows; a Space asks for it by name, and the flow decides what the job looks like.
 _Avoid_: stack job, space job, CI job (bare)
 
+## Versioning
+
+**Git version**:
+The version a Space reads from git through zerv, with its `_version_schema`, when it has no version file of its own (`PythonSpace` reads `pyproject.toml`, `RustSpace` reads `Cargo.toml`). Before any tag is reachable, as in a new repo or a shallow CI clone, it counts from `0.0.0`. Outside a git repo there is none, and reading it fails.
+_Avoid_: tag version, default version
+
 ## Migrations
 
 **Migration**:

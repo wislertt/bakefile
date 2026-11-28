@@ -168,6 +168,10 @@ bake -b my_tasks build
 | v1 (past)    | `typer.Typer`    | Commands only                      |
 | v2 (current) | `Bakebook` class | OOP with commands + env validation |
 
+### Space Version (bakelib)
+
+`BaseSpace` backs `bake version` with `_get_version()` and `_set_version()`. The default `_get_version()` reads git through zerv with the Space's `_version_schema`; with no reachable tag (new repo, shallow CI clone) it counts from `0.0.0`, and outside a git repo it raises. `_set_version()` is a no-op terminal: overrides call `super()._set_version(value)` and then write their own file. `PythonSpace` (`pyproject.toml`) and `RustSpace` (`Cargo.toml`) override both, so git is used only when no Space reads a version file. User docs: `docs/site/bakelib/spaces.mdx` (Version).
+
 ### Bakebook Class API
 
 The `Bakebook` class combines Pydantic's `BaseSettings` with Typer's CLI functionality.
