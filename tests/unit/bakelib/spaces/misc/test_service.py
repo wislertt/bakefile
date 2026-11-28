@@ -1,4 +1,3 @@
-from collections.abc import Callable
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -20,10 +19,6 @@ FLOW_VERSION = "1.3.0-alpha.2"
 class DockerSpace(BaseVersionedServiceSpace):
     service_name: str | None = "api"
     calls: list[tuple[str, str | None]]
-
-    # Bakebook construction reads every property, _version included; keep that off zerv.
-    def _get_version_sources(self) -> dict[str, Callable[[], str]]:
-        return {"manifest": lambda: "0.1.0"}
 
     def build(self, version: str | None = None) -> None:
         self.calls.append(("build", version))
