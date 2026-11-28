@@ -21,7 +21,13 @@ from bakelib.spaces.github_actions import (
     ZervFlowGitHubActionsSpace,
 )
 from bakelib.spaces.lib import BaseLibSpace
-from bakelib.spaces.misc import BaseServiceSpace, FnoxSpace, RenovateSpace, SubmodulesSpace
+from bakelib.spaces.misc import (
+    BaseServiceSpace,
+    FnoxSpace,
+    MintlifySpace,
+    RenovateSpace,
+    SubmodulesSpace,
+)
 from bakelib.spaces.python import PythonLibSpace, PythonSpace
 from bakelib.spaces.rust import RustLibSpace, RustSpace
 from bakelib.utils import suppress
@@ -45,6 +51,7 @@ __all__ = [
     "ManagedFile",
     "MediaDvcSpace",
     "Migration",
+    "MintlifySpace",
     "ProdEnvBakebook",
     "PythonLibSpace",
     "PythonSpace",

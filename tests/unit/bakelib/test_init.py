@@ -21,6 +21,7 @@ EXPORTS = {
     "ManagedFile",
     "MediaDvcSpace",
     "Migration",
+    "MintlifySpace",
     "ProdEnvBakebook",
     "PythonLibSpace",
     "PythonSpace",

@@ -11,7 +11,7 @@ pip install "bakefile[lib]"
 
 bakelib is optional. bakefile works without it, and you can write your own Bakebook classes if you prefer different conventions.
 
-A **Space** is a Bakebook preconfigured for a project type. Spaces share a common base and compose through inheritance: `BaseSpace` holds the shared tasks (lint, clean, setup-dev, tools, update, version), then `PythonSpace` and `RustSpace` add language-specific lint, test, and tool setup, and `PythonLibSpace` and `RustLibSpace` add publishing on top. `GitHubActionsSpace`, `RenovateSpace`, `BaseServiceSpace`, and `SubmodulesSpace` extend `BaseSpace` directly; `SecurityGitHubActionsSpace` and `ZervFlowGitHubActionsSpace` build on `GitHubActionsSpace`. A repo lists the ones it wants.
+A **Space** is a Bakebook preconfigured for a project type. Spaces share a common base and compose through inheritance: `BaseSpace` holds the shared tasks (lint, clean, setup-dev, tools, update, version), then `PythonSpace` and `RustSpace` add language-specific lint, test, and tool setup, and `PythonLibSpace` and `RustLibSpace` add publishing on top. `GitHubActionsSpace`, `RenovateSpace`, `MintlifySpace`, `BaseServiceSpace`, and `SubmodulesSpace` extend `BaseSpace` directly; `SecurityGitHubActionsSpace` and `ZervFlowGitHubActionsSpace` build on `GitHubActionsSpace`. A repo lists the ones it wants.
 
 How these helpers earn their keep across real repos: [bakefile in practice: the supporting cast](https://wisl.dev/blog/bakefile-supporting-cast/).
 
@@ -25,6 +25,7 @@ How these helpers earn their keep across real repos: [bakefile in practice: the 
 - `SecurityGitHubActionsSpace` - `GitHubActionsSpace` plus the security workflow (trivy and gitleaks) ([Managed content](/bakelib/managed-content))
 - `ZervFlowGitHubActionsSpace` - `GitHubActionsSpace` for repos that version with zerv: manages `.releaserc.mjs`, the semantic pull request workflow and the ci and cd workflows ([Managed content](/bakelib/managed-content))
 - `RenovateSpace` - manages `.github/renovate.json5`
+- `MintlifySpace` - Mintlify docs commands: `docs` and `docs-check`, which `bake lint` runs ([MintlifySpace](#mintlifyspace))
 - `BaseServiceSpace` - build / deploy / destroy hooks to override
 - `SubmodulesSpace` - sync git submodules
 - `FnoxSpace` - age key setup for dev, fnox-backed secret cache ([Secrets](/bakelib/secrets))
@@ -51,6 +52,27 @@ Available commands:
 - `bake tools` - List development tools
 - `bake update` - Upgrade dependencies (includes uv lock --upgrade)
 - ...and more (run `bake --help`)
+
+## MintlifySpace
+
+`MintlifySpace` runs the [Mintlify CLI](https://www.mintlify.com/docs/cli) for a docs site kept in the repo:
+
+```python
+from bakelib import MintlifySpace, PythonSpace
+
+
+class MyBakebook(PythonSpace, MintlifySpace): ...
+
+
+bakebook = MyBakebook()
+```
+
+Available commands:
+
+- `bake docs` - Run the docs dev server (`mint dev`)
+- `bake docs-check` - Check the docs for broken links (`mint broken-links`); `bake lint` runs it too
+
+It installs the CLI through mise as the `mint` npm package. The site lives in `docs/site` by default; set `mintlify_docs_dir` to move it. The Space manages no site content: `docs.json`, the pages and `.mintignore` stay yours.
 
 ## Creating custom spaces
 
