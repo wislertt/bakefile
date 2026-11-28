@@ -5,7 +5,7 @@ on:
         types: [opened, edited, synchronize, reopened]
 
 permissions:
-    pull-requests: read
+    pull-requests: read # read the pull request title
 
 concurrency:
     group: semantic-pull-request-${{ github.event.pull_request.number || github.ref }}
@@ -14,7 +14,7 @@ concurrency:
 jobs:
     semantic-pull-request:
         name: semantic-pull-request
-        runs-on: {% editable semantic_pull_request_runs_on %}ubuntu-latest{% endeditable %} # (editable)
+        runs-on: {% editable semantic_pull_request_runs_on %}ubuntu-24.04{% endeditable %} # (editable)
         timeout-minutes: {% editable semantic_pull_request_timeout %}5{% endeditable %} # (editable)
         steps:
             - name: validate-pr-title

@@ -69,7 +69,7 @@ They are then managed like any other file: locked in `bake.lock`, with the same 
     # (editable) more jobs below
     cargo-audit:
         name: cargo-audit
-        runs-on: ubuntu-latest
+        runs-on: ubuntu-24.04
         steps:
             - name: checkout
               uses: actions/checkout@<sha> # <version>
@@ -78,6 +78,7 @@ They are then managed like any other file: locked in `bake.lock`, with the same 
               uses: jdx/mise-action@<sha> # <version>
 
             - name: run-cargo-audit
+              shell: bash
               run: cargo audit
 ```
 
@@ -246,7 +247,7 @@ Take a parent `PlatformSpace` whose `ci.yml` template marks a hook and an inline
 ```yaml
 jobs:
     build:
-        runs-on: {% editable build_runs_on %}ubuntu-latest{% endeditable %} # (editable)
+        runs-on: {% editable build_runs_on %}ubuntu-24.04{% endeditable %} # (editable)
         steps:
             - run: make build
 
@@ -263,7 +264,7 @@ CI = ".github/workflows/ci.yml"
 
 AUDIT_JOB = """\
 audit:
-    runs-on: {% editable audit_runs_on %}ubuntu-latest{% endeditable %} # (editable)
+    runs-on: {% editable audit_runs_on %}ubuntu-24.04{% endeditable %} # (editable)
     steps:
         - run: make audit
 
