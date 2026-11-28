@@ -4,7 +4,7 @@ Type: grilling
 
 Status: open
 
-Blocked by: 02, 03, 04, 05, 06, 07, 08
+Blocked by: 02, 03, 04, 05, 06, 07, 08, 10
 
 ## Question
 
@@ -20,3 +20,7 @@ To decide:
 - `FactorySpace` on top of slot Spaces (orchestrator, runner image, tracker kind, secrets), and the agent steering files Space as its parent.
 - Which names `bakelib` exports at the top level.
 - Homes for the non-Space kinds from [Split GitHubActionsTools](03-split-github-actions.md) (Utils, Vars, Env Bakebook), and a new name for the plain-function package now called `bakelib.utils`, since Utils now names a kind of Bakebook.
+
+## Comments
+
+- 2026-11-28: from [Which new Spaces bakelib will ship](05-new-spaces-in-bakelib.md): place `TrivySpace`, `MintlifySpace`, `BaseNodeSpace`/`BunSpace`/`NpmSpace` and `FactorySpace` (with its slot variants, per [Factory slots](10-factory-slots.md)); leave room for Terraform, Docker, cloud-provider Spaces and Helm without building them. No separate steering files Space.

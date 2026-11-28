@@ -37,3 +37,7 @@ Structural consequences for the layout:
 4. **Tasks are per stack**: a task's workflow installs the project's toolchain, so the language Space must contribute its setup steps to each task, the same plug-in problem as stack jobs in the zerv flow's `ci.yml` ([Zerv flow Space](08-zerv-flow-space.md)).
 
 Naming: "task" already means a bake command (`CliTask`), so use **factory task**; "orchestrator" is the factory's term for what starts runs, so [Orchestrator Space](07-orchestrator-space.md) needs another name; "Factory" is reserved by agent-home's glossary for the pipeline, which matches `FactorySpace`.
+
+## Comments
+
+- 2026-11-28: revised by [Which new Spaces bakelib will ship](05-new-spaces-in-bakelib.md): the steering files are part of `FactorySpace` (its v1), not a separate `AgentDocsSpace`; `FactorySpace` is independent of GitHub Actions, which is one orchestrator variant rather than the orchestrator. How slot variants plug in moved to [Factory slots](10-factory-slots.md).

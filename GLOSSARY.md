@@ -136,3 +136,9 @@ _Avoid_: secret store, vault (the vault is the registry that wires caches to fet
 **Bootstrap secret**:
 A tracked secret that a provider needs before it can fetch any other secret (for example a vault access token).
 _Avoid_: root secret, seed credential
+
+## Factories
+
+**Factory**:
+The automated pipeline that turns tickets into merged pull requests through agent runs with no human driving, built from swappable parts such as the ticket tracker, git host, runner and orchestrator. Setting one up in a project starts with the files that tell agents how the project works.
+_Avoid_: software factory (in names), agent pipeline, orchestrator (one part of a factory)
