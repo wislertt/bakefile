@@ -26,11 +26,11 @@ A spec for the restructured bakelib, ready to hand off as implementation tickets
 - [Factory slots: how variants plug in](issues/10-factory-slots.md): one variant class per slot, mixed in by inheritance and checked exactly-once by `BaseFactory` (was `FactorySpace`); `Factory` becomes a named sub-kind and suffix (`LocalMarkdownTrackerFactory`), amending ADR 0010; language Spaces feed task setup through `_get_factory_task_setup_steps()`.
 - [Package layout](issues/09-package-layout.md): by kind (`spaces`, `factories`, `bakebooks`), then one subpackage per topic with its templates, small Spaces in `misc/`; `bakelib.utils` keeps plain functions, `publisher` dissolves into the lib, Python and Rust groups; future Spaces and a second CI host get sibling groups.
 - [Shared glossary terms from Spaces](issues/11-shared-glossary-terms.md): `BaseFactory` renders shared language from code into a tree of map, context (`GlossaryContext`, one managed `GLOSSARY.md` each), topic (`GlossaryTopic`) and term (`GlossaryTerm`); `_get_glossary_topics()` is the catalogue, `_get_glossary_contexts()` places topics per file; the shared section is a re-rendered value, changed through a `bakefile.py` override or upstream.
+- [Implementation slicing](issues/12-implementation-slicing.md): 14 slices on the integration branch `refactor/bakelib-restructure`, merged into `main` once as a patch release; layout and renames first, then mostly parallel; docs ship with each slice; release gate is CI, real `bakebook2` runs, dogfooding and two downstream repos.
 
 ## Not yet specified
 
 - Upgrade path for downstream repos: company repos are pinned at older versions and carry their own private Space layer, which will need renaming to the new conventions. Moving their hand-written zerv flow onto `ZervFlowGitHubActionsSpace` (org reusable workflow calls go in the `jobs` block) is part of it ([Zerv flow Space](issues/08-zerv-flow-space.md)). So is the one-time `mc sync --force` takeover of each existing `GLOSSARY.md` a Factory manages, with its terms pasted back into the editable block ([Shared glossary terms from Spaces](issues/11-shared-glossary-terms.md)).
-- Docs updates: the docs site's bakelib Spaces pages, `src/bake/bakebook/README.md`, glossary entries for each new Space.
 - content-factory carries an old copy of the DVC Space; converging it back onto bakelib's.
 
 ## Out of scope
