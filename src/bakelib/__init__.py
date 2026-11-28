@@ -21,7 +21,13 @@ from bakelib.spaces.github_actions import (
     ZervFlowGitHubActionsSpace,
 )
 from bakelib.spaces.lib import BaseLibSpace
-from bakelib.spaces.misc import BaseServiceSpace, FnoxSpace, RenovateSpace, SubmodulesSpace
+from bakelib.spaces.misc import (
+    BaseServiceSpace,
+    FnoxSpace,
+    RenovateSpace,
+    SubmodulesSpace,
+    TrivySpace,
+)
 from bakelib.spaces.python import PythonLibSpace, PythonSpace
 from bakelib.spaces.rust import RustLibSpace, RustSpace
 from bakelib.utils import suppress
@@ -55,6 +61,7 @@ __all__ = [
     "SecurityGitHubActionsSpace",
     "StagingEnvBakebook",
     "SubmodulesSpace",
+    "TrivySpace",
     "ZervFlowGitHubActionsSpace",
     "__version__",
     "get_bakebook",
