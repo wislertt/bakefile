@@ -251,6 +251,7 @@ One restructure of bakelib, landed on the integration branch `refactor/bakelib-r
 
 ## Out of Scope
 
+- The shared glossary rendered by `BaseFactory` (user stories 90 to 96, the glossary decisions under Implementation Decisions, ticket 11): moved to a later spec on 2026-11-29. See [factory-shared-glossary/notes.md](../factory-shared-glossary/notes.md).
 - Building Terraform, Terragrunt, Docker, cloud-provider or Helm Spaces (layout room only, and only with the lead's OK).
 - Org-specific Spaces (env pins, network checkers) and single-repo patterns (shell lint, markdown lint, Vercel, Lighthouse, `serve`).
 - A second CI host (GitLab CI, Azure Pipelines, Bitbucket) and any abstract CI base.

@@ -37,7 +37,7 @@ The tracker variant for tickets kept as markdown files in `.tracker/`, committed
 - `AGENTS.md`: the repo's own instructions in the editable block `repo`, then an "Agent skills" section with editable blocks `issue_tracker`, `triage_labels` and `domain_docs`
 - `docs/agents/issue-tracker.md`: the tracker conventions; editable blocks `intro`, `conventions`, `github_setup` and `prs_as_requests`
 - `docs/agents/triage-labels.md`: the triage role to label table; editable block `labels`
-- `docs/agents/domain.md`: how agents read `GLOSSARY.md` and `docs/adr/`, and where glossary terms go; editable block `read_first`
+- `docs/agents/domain.md`: how agents read `GLOSSARY.md` and `docs/adr/`; editable block `read_first`
 
 Put repo-specific text (the GitHub repo name, extra conventions, your own label strings) in those blocks; `bake mc sync` keeps it.
 
@@ -46,71 +46,3 @@ Put repo-specific text (the GitHub repo name, extra conventions, your own label 
 ### Taking over existing files
 
 A repo that already has these files without the managed header gets an error on the first sync. A file that equals the template defaults is taken over silently. For the others, keep a copy, run `bake mc sync --force`, then paste your text back into the editable blocks and run `bake mc sync` again: the lock records your blocks.
-
-## Shared glossary
-
-`BaseFactory` renders the repo's `GLOSSARY.md` as [managed content](/bakelib/managed-content), so every repo using a Factory carries the same definitions of the words the Factory brings (Factory, Spec, Ticket, Map, Decision ticket, Frontier). Each glossary has:
-
-- the title and description, from Python
-- a "Language" section whose content is the editable block `terms`: the repo's own terms, where the `/domain-modeling` skill writes
-- a "Shared language" section, one subheading per **glossary topic**, rendered from code on every sync
-
-A hand edit of the "Shared language" section is reported as drift by `bake lint` and reverted by `bake mc sync`. `docs/agents/domain.md` tells agents the same.
-
-### Changing a shared term
-
-Two routes, both named in a comment under the "Shared language" heading:
-
-- For this repo now: override `_get_glossary_topics()` in `bakefile.py`. `with_term` replaces a term of the same name or appends a new one; `without_term` drops one.
-- For every repo: change the term in the package that owns it (bakelib for the Factory topic, your company package for its own topics) and release it.
-
-```python
-from bakelib import BaseFactory, LocalMarkdownTrackerFactory, PythonLibSpace
-from bakelib.factories import GlossaryTerm, GlossaryTopic
-
-
-class MyBakebook(PythonLibSpace, LocalMarkdownTrackerFactory, BaseFactory):
-    bake_manage_content: bool = True
-
-    def _get_glossary_topics(self) -> dict[str, GlossaryTopic]:
-        topics = super()._get_glossary_topics()
-        # TODO: upstream this wording, then delete the override
-        spec = GlossaryTerm("Spec", "The agreed description of one feature.", "PRD")
-        return {**topics, "Factory": topics["Factory"].with_term(spec)}
-```
-
-A company Factory adds its own topics the same way, by returning more entries from `_get_glossary_topics()` after `super()`.
-
-### Glossary contexts
-
-`_get_glossary_contexts()` decides where topics appear. By default there is one context, `GLOSSARY.md` at the root, holding every topic `_get_glossary_topics()` returns, so a topic a subclass adds lands there with no further setup. Override it to set the title and description, or to split the repo into several glossaries:
-
-```python
-from bakelib.factories import GlossaryContext
-
-
-class MyBakebook(PythonLibSpace, LocalMarkdownTrackerFactory, BaseFactory):
-    bake_manage_content: bool = True
-
-    def _get_glossary_contexts(self) -> dict[str, GlossaryContext]:
-        factory = self._get_glossary_topics()["Factory"]
-        return {
-            "ordering": GlossaryContext(
-                name="Ordering",
-                path="src/ordering/GLOSSARY.md",
-                description="Receives and tracks orders.",
-                topics=(factory,),
-            ),
-            "billing": GlossaryContext(
-                name="Billing", path="src/billing/GLOSSARY.md", description="Sends invoices."
-            ),
-        }
-```
-
-Each context is its own managed file. Contexts may share topics, differ, or hold none; a topic placed in no context is fine. Two contexts at one path fail when `bakefile.py` loads.
-
-With two or more contexts, `bake mc sync` also writes `GLOSSARY-MAP.md` at the root: the list of contexts, then a "Relationships" section that is the editable block `relationships`. Going back to one context deletes the map on the next sync.
-
-### Taking over an existing glossary
-
-An existing `GLOSSARY.md` has no managed header. Keep a copy, run `bake mc sync --force`, paste your terms (everything under your `## Language` heading) into the `terms` block, and run `bake mc sync` again.

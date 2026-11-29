@@ -7,9 +7,9 @@ import pkgutil
 import shutil
 import subprocess
 import tomllib
-from collections import Counter, defaultdict
+from collections import defaultdict
 from collections.abc import Collection, Generator, Mapping, Sequence
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from functools import cache, cached_property
 from importlib.resources import files
 from pathlib import Path, PurePosixPath
@@ -58,15 +58,12 @@ class TemplateCase:
     path: str
     space: type[BaseSpace]
     managed_file: ManagedFile
-    # set when the Space writes this template at several paths, each with its own expected file
-    per_path: bool = False
 
     @property
     def expected_name(self) -> str:
-        if self.managed_file.edited_text is None and not self.per_path:
+        if self.managed_file.edited_text is None:
             return self.template
-        name = f"{self.template}@{self.space.__name__}"
-        return f"{name}@{self.path.replace('/', '-')}" if self.per_path else name
+        return f"{self.template}@{self.space.__name__}"
 
     def __str__(self) -> str:
         return f"{self.expected_name}->{self.path}"
@@ -216,17 +213,12 @@ class TemplateSuite:
             for path, managed_file in _managed_files_of(space_cls).items():
                 if (template := self._template_path(managed_file)) is not None:
                     declared[(template, path, managed_file)].add(space_cls)
-        cases = [
+        return [
             TemplateCase(template=template, path=path, space=owner, managed_file=managed_file)
             for (template, path, managed_file), spaces in declared.items()
             for owner in spaces
             # subclasses inherit the combination, so render through the Space that makes it
             if not any(other is not owner and issubclass(owner, other) for other in spaces)
-        ]
-        names = Counter(case.expected_name for case in cases)
-        return [
-            replace(case, per_path=True) if names[case.expected_name] > 1 else case
-            for case in cases
         ]
 
     @cached_property

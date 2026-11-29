@@ -39,10 +39,6 @@ Multi-context repo (presence of `GLOSSARY-MAP.md` at the root):
         └── docs/adr/
 ```
 
-## Where glossary terms go
-
-Each `GLOSSARY.md` is managed by bakefile. Write this repo's own terms only inside its editable `terms` block, under "Language". Never edit the "Shared language" section by hand: bakefile renders it from code, so `bake lint` reports the edit as drift and `bake mc sync` reverts it. To change a shared term for this repo, override `_get_glossary_topics()` in `bakefile.py`; for every repo, change it in the package that owns it.
-
 ## Use the glossary's vocabulary
 
 When your output names a domain concept (in an issue title, a refactor proposal, a hypothesis, a test name), use the term as defined in `GLOSSARY.md`. Don't drift to synonyms the glossary explicitly avoids.

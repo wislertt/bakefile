@@ -1,7 +1,6 @@
 import logging
 import os
 from collections.abc import Mapping
-from dataclasses import replace
 from pathlib import Path
 from textwrap import dedent
 from typing import Annotated, ClassVar
@@ -29,7 +28,6 @@ from bakelib import (
     ZervFlowGitHubActionsSpace,
     params,
 )
-from bakelib.factories import GlossaryContext
 from bakelib.spaces.github_actions.space import ACTIONS_UP_MIN_AGE_DAYS
 from scripts.locked_pins import (
     PYPROJECT_PATH,
@@ -67,18 +65,6 @@ class MyBakebook(
 
     def test(self, durations: params.DurationsOption = None) -> None:
         self._test(tests_paths="tests/unit/", parallel=True, durations=durations)
-
-    def _get_glossary_contexts(self) -> dict[str, GlossaryContext]:
-        contexts = super()._get_glossary_contexts()
-        description = (
-            "A Python task runner (Make/Justfile alternative) where tasks are methods on "
-            "reusable, composable classes, so task logic can be inherited and shared across "
-            "projects."
-        )
-        return {
-            name: replace(context, name="bakefile", description=description)
-            for name, context in contexts.items()
-        }
 
     def _get_mise_tools(self) -> set[str]:
         mise_tools = super()._get_mise_tools()
