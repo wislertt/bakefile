@@ -29,7 +29,7 @@ hash = "sha256:0ade6f15bca4ddbbf1813f83b466a535a0da449f5e7756951a82b7939cf9b5ce"
 
 [managed-content.".github/workflows/semantic-pull-request.yml"]
 template = "bakelib.spaces.github_actions:semantic-pull-request.yml"
-hash = "sha256:106e57f13de8194d56fe517d76fec766e3b80a938eaf65669b196d93158e56d2"
+hash = "sha256:79798ca7db43a68e3f3bc2135ce2917fb11a70c79d53eef3bc81d6b7a559837e"
 
 [managed-content.".github/workflows/test.yml"]
 template = "bakelib.spaces.github_actions:test.yml"
