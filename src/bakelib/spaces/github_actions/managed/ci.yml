@@ -46,7 +46,10 @@ jobs:
             tags: '["${{ fromJson(needs.zerv-versioning.outputs.versions).v_semver }}"]'
 {% endeditable %}
 
-    {% hook space_jobs %}
+    # (editable) jobs
+{% editable space_jobs %}
+{% endeditable %}
+
     # (editable) more jobs below
 {% editable jobs %}
 {% endeditable %}

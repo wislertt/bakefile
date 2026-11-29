@@ -44,4 +44,6 @@ jobs:
                   "${{ fromJson(needs.zerv-versioning.outputs.versions).v_major_minor }}"
                 ]
 
+    # (editable) jobs
+
     # (editable) more jobs below

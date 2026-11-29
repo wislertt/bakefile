@@ -31,9 +31,6 @@ class _ManagedContentSpace(_PreCommitSpace):
             ".pre-commit-config.yaml": self._pre_commit_config(),
         }
 
-    def _get_github_actions_jobs(self) -> set[str]:
-        return set()
-
     def _get_managed_values(self, fetch: Fetch) -> dict[str, str]:
         gitignore = self._get_managed_files().get(GITIGNORE)
         if gitignore is None or gitignore.detached:

@@ -2,10 +2,10 @@ from pathlib import Path
 
 import pytest
 
+from bakelib.managed_content import ManagedFile
 from bakelib.managed_content.testing import TemplateCase, TemplateSuite
 from bakelib.spaces.dvc import DvcSpace
-from bakelib.spaces.github_actions import ZervFlowGitHubActionsSpace
-from bakelib.spaces.python import PythonLibSpace, PythonSpace
+from bakelib.spaces.github_actions import GitHubActionsSpace
 from bakelib.utils.gitignore import Upstream
 
 SNAPSHOT_DIR = Path(__file__).parent / "github_gitignore"
@@ -17,10 +17,16 @@ GITHUB_GITIGNORE_SNAPSHOT = Upstream(
 )
 
 
-class ZervFlowPythonSpace(ZervFlowGitHubActionsSpace, PythonSpace): ...
-
-
-class ZervFlowPythonLibSpace(ZervFlowPythonSpace, PythonLibSpace): ...
+class ReusableWorkflowsSpace(GitHubActionsSpace):
+    # no bakelib Space writes these yet; a repo adds them itself, as bakefile.py does
+    def _get_managed_files(self) -> dict[str, ManagedFile]:
+        return {
+            **super()._get_managed_files(),
+            **{
+                f".github/workflows/{name}": ManagedFile("bakelib.spaces.github_actions", name)
+                for name in ("test.yml", "pre-commit.yml", "publish.yml")
+            },
+        }
 
 
 SUITE = TemplateSuite(
@@ -28,8 +34,7 @@ SUITE = TemplateSuite(
     expected_dir=Path(__file__).parent / "expected",
     gitignore_upstream=GITHUB_GITIGNORE_SNAPSHOT,
     space_attrs={DvcSpace: {"dvc_remote_name": "origin", "dvc_remote_url": "s3://bucket"}},
-    # each set of flow jobs that renders differently
-    spaces=[ZervFlowPythonSpace, ZervFlowPythonLibSpace],
+    spaces=[ReusableWorkflowsSpace],
 )
 CASES = SUITE.cases()
 WORKFLOW_CASES = [case for case in CASES if case.path.startswith(".github/workflows/")]
