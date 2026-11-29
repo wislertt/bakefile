@@ -2,7 +2,7 @@
 
 Status: needs-triage
 
-Moved out of the [bakelib restructure](../bakelib-implementation/spec.md) on 2026-11-29: the glossary needs its own design pass before it ships. The first build (ticket 11 of that spec) is reverted; its code is commit `0d938eb` (with the relock `75d76bd`) on `refactor/bakelib-restructure`, as evidence for the next attempt.
+Moved out of the [bakelib restructure](../bakelib-implementation/spec.md) on 2026-11-29: the glossary needs its own design pass before it ships. It builds on [factory.md](factory.md), which was moved out the same day, so `BaseFactory` lands first. The first build (ticket 11 of that spec) is reverted; its code is commit `0d938eb` (with the relock `75d76bd`) on `refactor/bakelib-restructure`, as evidence for the next attempt.
 
 ## What it was
 

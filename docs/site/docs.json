@@ -127,7 +127,6 @@
                 "pages": [
                     "bakelib/spaces",
                     "bakelib/node",
-                    "bakelib/factories",
                     "bakelib/environments",
                     "bakelib/cache",
                     "bakelib/secrets",

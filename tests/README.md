@@ -14,7 +14,6 @@ tests/
 │   │   └── ui/
 │   └── bakelib/      # Bakelib tests
 │       ├── bakebooks/
-│       ├── factories/
 │       ├── managed_content/
 │       ├── spaces/
 │       └── utils/

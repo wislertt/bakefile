@@ -6,7 +6,6 @@ import pytest
 
 EXPORTS = {
     "BaseEnv",
-    "BaseFactory",
     "BaseLibSpace",
     "BaseNodeSpace",
     "BaseServiceUtils",
@@ -22,7 +21,6 @@ EXPORTS = {
     "FnoxSpace",
     "GcpLandingZoneEnv",
     "GitHubActionsSpace",
-    "LocalMarkdownTrackerFactory",
     "ManagedFile",
     "MediaDvcSpace",
     "MetaBakebook",

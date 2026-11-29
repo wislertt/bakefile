@@ -1,6 +1,6 @@
 # 10: BaseFactory and LocalMarkdownTrackerFactory
 
-Status: resolved
+Status: wontfix
 
 Blocked by: 02
 
@@ -23,3 +23,4 @@ Spec: [bakelib restructure](../spec.md). Decided in: [Factory slots](../../bakel
 - 2026-11-28: The slot check runs in `BaseFactory.__init__`, not `model_post_init`: pydantic wraps `model_post_init` per class (private attributes), so a variant listed before `BaseFactory` skipped it. `DvcSpace.model_post_init` may have the same gap; not checked here.
 - 2026-11-28: For ticket 11: `BaseFactory` alone cannot be constructed, and `TemplateSuite` renders each template through the class that declares it (`case.space(bake_manage_content=True)`). If `BaseFactory` declares `GLOSSARY.md`, the suite needs a way round the slot check (for example a test variant, or rendering through a composed class). `docs/agents/domain.md` is `local-markdown-domain.md` with one editable block `read_first`; add the shared-language note to its fixed text.
 - 2026-11-28: The `.claude/CLAUDE.md` link is made in `_run_managed_sync` (so `mc sync`, `setup-dev`, `post-update`), relative `../AGENTS.md`; a non-link file there fails with exit 2 unless `--force`. `bake lint` does not check the link.
+- 2026-11-29: Moved out of this spec by the maintainer: factories are a big feature and get their own spec. The code (a723b38) is reverted on the integration branch; bakefile's own steering files are hand-written again. Scope, where it goes and the lessons learned are in [backlog/factory.md](../../backlog/factory.md).
