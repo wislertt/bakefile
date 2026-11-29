@@ -8,6 +8,7 @@ import pytest
 import zerv
 from typer.testing import CliRunner, Result
 
+from bake.ui.logger import strip_ansi
 from bakelib import BaseLibSpace, BaseSpace, PythonSpace, RustSpace
 from bakelib.spaces.lib.publisher import Publisher
 
@@ -62,7 +63,7 @@ class TestGitVersionDefault:
             result = runner.invoke(ContextSchemaSpace()._app, ["version"])
 
         assert result.exit_code == 0, result.output
-        assert result.output.strip() == (
+        assert strip_ansi(result.output).strip() == (
             "1.2.1-alpha.1.post.2 (standard-base-prerelease-post-dev-context)"
         )
 
@@ -112,7 +113,7 @@ class TestGitVersionDefault:
             result = runner.invoke(PlainSpace()._app, ["version"])
 
         assert result.exit_code == 0, result.output
-        assert result.output.strip() == expected
+        assert strip_ansi(result.output).strip() == expected
 
     def test_stack_space_version_source_wins_over_git(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -124,7 +125,7 @@ class TestGitVersionDefault:
             result = runner.invoke(RustSpace()._app, ["version"])
 
         assert result.exit_code == 0, result.output
-        assert result.output.strip() == "3.4.5"
+        assert strip_ansi(result.output).strip() == "3.4.5"
 
 
 class RustFirstSpace(RustSpace, PythonSpace):
@@ -171,7 +172,7 @@ class TestVersionSourcesInBothBaseOrders:
         result = _invoke_version(space_cls(), pyproject="1.2.3a1")
 
         assert result.exit_code == 0, result.output
-        assert result.output.strip() in {"1.2.3-alpha.1", "1.2.3a1"}
+        assert strip_ansi(result.output).strip() in {"1.2.3-alpha.1", "1.2.3a1"}
 
     def test_disagreeing_sources_fail_naming_each_source_and_value(
         self, space_cls: type[BaseSpace], in_tmp: Path
@@ -193,13 +194,16 @@ class TestVersionSources:
         result = _invoke_version(PythonSpace(), pyproject="4.5.6")
 
         assert result.exit_code == 0, result.output
-        assert result.output.strip() == "4.5.6"
+        assert strip_ansi(result.output).strip() == "4.5.6"
 
     def test_no_source_falls_back_to_git(self) -> None:
         result = _invoke_version(PlainSpace())
 
         assert result.exit_code == 0, result.output
-        assert result.output.strip() == "1.2.1-alpha.1.post.2 (standard-base-prerelease-post-dev)"
+        assert (
+            strip_ansi(result.output).strip()
+            == "1.2.1-alpha.1.post.2 (standard-base-prerelease-post-dev)"
+        )
 
     def test_first_source_in_the_mro_gives_the_version_format(self, in_tmp: Path) -> None:
         _write_cargo_toml(in_tmp, "1.2.3-alpha.1")
@@ -207,8 +211,8 @@ class TestVersionSources:
         rust_first = _invoke_version(RustFirstSpace(), pyproject="1.2.3a1")
         python_first = _invoke_version(PythonFirstSpace(), pyproject="1.2.3a1")
 
-        assert rust_first.output.strip() == "1.2.3-alpha.1"
-        assert python_first.output.strip() == "1.2.3a1"
+        assert strip_ansi(rust_first.output).strip() == "1.2.3-alpha.1"
+        assert strip_ansi(python_first.output).strip() == "1.2.3a1"
 
     def test_rust_python_lib_space_agrees_with_no_override(self, in_tmp: Path) -> None:
         _write_cargo_toml(in_tmp, "0.8.40")
@@ -217,5 +221,5 @@ class TestVersionSources:
         mismatch = _invoke_version(RustPythonLibSpace(), pyproject="0.8.41")
 
         assert agreed.exit_code == 0, agreed.output
-        assert agreed.output.strip() == "0.8.40"
+        assert strip_ansi(agreed.output).strip() == "0.8.40"
         assert isinstance(mismatch.exception, ValueError)
