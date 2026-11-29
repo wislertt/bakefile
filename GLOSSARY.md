@@ -49,8 +49,12 @@ A Bakebook bound to one Env; an `EnvBakebooks` holds one per Env and picks which
 _Avoid_: environment family, Env mixin
 
 **MetaBakebook**:
-A Bakebook that runs commands in the Bakebooks of the `bakefile.py` files it declares below it, each in its own `bake` process, never importing them. Unlike `EnvBakebooks`, which picks one Bakebook inside one file, a MetaBakebook spans files.
+A Bakebook that runs commands in the **SubBakebooks** it declares below it, each in its own `bake` process, never importing them. Unlike `EnvBakebooks`, which picks one Bakebook inside one file, a MetaBakebook spans files.
 _Avoid_: orchestrator (a factory part), workspace, monorepo, collection, member, child bakefile
+
+**SubBakebook**:
+The Bakebook of a `bakefile.py` below a MetaBakebook, which `bake foreach` runs in its own `bake -C <dir>` process, never importing it. In code, `SubBakebook(path, env)` declares one or more by directory, glob or `.py` path, with optional env vars; it is not a Bakebook class. Written sub-Bakebook in running prose.
+_Avoid_: child bakefile, child, member, workspace, subproject
 
 **Service**:
 Something a project builds and deploys instead of publishing, such as infra or a container image. `BaseServiceUtils` gives any Bakebook the service commands (`build`, `deploy`, `assert-deploy`, `destroy`, `bd`); `BaseVersionedServiceSpace` adds one version, resolved once in `bd` and passed to both `build` and `deploy`, for a service that ships an artifact.

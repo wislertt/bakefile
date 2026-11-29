@@ -1,3 +1,3 @@
-from .bakebook import MetaBakebook, MetaChild
+from .bakebook import MetaBakebook, SubBakebook
 
-__all__ = ["MetaBakebook", "MetaChild"]
+__all__ = ["MetaBakebook", "SubBakebook"]

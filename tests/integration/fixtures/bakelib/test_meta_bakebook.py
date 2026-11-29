@@ -7,12 +7,12 @@ import pytest
 from bake.ui import run
 
 ROOT_BAKEFILE = """
-from bakelib import MetaBakebook, MetaChild
+from bakelib import MetaBakebook, SubBakebook
 
-bakebook = MetaBakebook(meta_children=[MetaChild("a", env={"GREETING": "from-root"}), "b"])
+bakebook = MetaBakebook(sub_bakebooks=[SubBakebook("a", env={"GREETING": "from-root"}), "b"])
 """
 
-CHILD_BAKEFILE = """
+SUB_BAKEFILE = """
 import json
 import os
 import time
@@ -21,7 +21,7 @@ from pathlib import Path
 from bake import Bakebook, command
 
 
-class ChildBakebook(Bakebook):
+class LeafBakebook(Bakebook):
     @command()
     def stamp(self, note: str = "") -> None:
         start = time.time()
@@ -36,7 +36,7 @@ class ChildBakebook(Bakebook):
             raise SystemExit(3)
 {extra}
 
-bakebook = ChildBakebook()
+bakebook = LeafBakebook()
 """
 
 ONLY_A = """
@@ -52,7 +52,7 @@ def monorepo(tmp_path: Path, isolate_virtual_env: None) -> Path:
     (tmp_path / "bakefile.py").write_text(textwrap.dedent(ROOT_BAKEFILE))
     for name, extra in [("a", ONLY_A), ("b", "")]:
         (tmp_path / name).mkdir()
-        (tmp_path / name / "bakefile.py").write_text(CHILD_BAKEFILE.replace("{extra}", extra))
+        (tmp_path / name / "bakefile.py").write_text(SUB_BAKEFILE.replace("{extra}", extra))
     return tmp_path
 
 
@@ -60,38 +60,38 @@ def bake(root: Path, *args: str) -> int:
     return run(["bake", *args], cwd=root, check=False, capture_output=True).returncode
 
 
-def stamp(root: Path, child: str) -> dict:
-    return json.loads((root / child / "stamp.json").read_text())
+def stamp(root: Path, sub: str) -> dict:
+    return json.loads((root / sub / "stamp.json").read_text())
 
 
 def overlaps(first: dict, second: dict) -> bool:
     return first["start"] < second["end"] and second["start"] < first["end"]
 
 
-def test_foreach_runs_each_child_in_its_own_bake_process(monorepo: Path) -> None:
-    # Parallel by default, forwarding args and per-child env vars
+def test_foreach_runs_each_sub_bakebook_in_its_own_bake_process(monorepo: Path) -> None:
+    # Parallel by default, forwarding args and per-SubBakebook env vars
     assert bake(monorepo, "foreach", "stamp", "--note", "hi") == 0
     a, b = stamp(monorepo, "a"), stamp(monorepo, "b")
     assert overlaps(a, b)
     assert (a["greeting"], b["greeting"]) == ("from-root", None)
     assert a["note"] == b["note"] == "hi"
 
-    # -j 1 runs one child at a time
-    assert bake(monorepo, "foreach", "-j", "1", "stamp") == 0
+    # -c 1 runs one SubBakebook at a time
+    assert bake(monorepo, "foreach", "-c", "1", "stamp") == 0
     assert not overlaps(stamp(monorepo, "a"), stamp(monorepo, "b"))
 
-    # --include / --exclude pick children by path
+    # --include / --exclude pick SubBakebooks by path
     (monorepo / "a" / "stamp.json").unlink()
     (monorepo / "b" / "stamp.json").unlink()
     assert bake(monorepo, "foreach", "--include", "*", "--exclude", "b", "stamp") == 0
     assert (monorepo / "a" / "stamp.json").exists()
     assert not (monorepo / "b" / "stamp.json").exists()
 
-    # A child missing the command fails like any failure
+    # A SubBakebook missing the command fails like any failure
     assert bake(monorepo, "foreach", "only-a") != 0
 
-    # Without --keep-going no child starts after a failure
+    # Without --keep-going no SubBakebook starts after a failure
     (monorepo / "a" / "fail").touch()
-    assert bake(monorepo, "foreach", "-j", "1", "boom") != 0
+    assert bake(monorepo, "foreach", "-c", "1", "boom") != 0
     assert (monorepo / "a" / "boom.txt").exists()
     assert not (monorepo / "b" / "boom.txt").exists()

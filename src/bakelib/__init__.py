@@ -10,7 +10,7 @@ from bakelib.bakebooks.environ import (
     StagingEnvBakebook,
     get_bakebook,
 )
-from bakelib.bakebooks.meta import MetaBakebook, MetaChild
+from bakelib.bakebooks.meta import MetaBakebook, SubBakebook
 from bakelib.bakebooks.misc import BaseServiceUtils, CiVars, CleanUtils
 from bakelib.bakebooks.secret import SecretUtils
 from bakelib.factories import BaseFactory, LocalMarkdownTrackerFactory
@@ -60,7 +60,6 @@ __all__ = [
     "ManagedFile",
     "MediaDvcSpace",
     "MetaBakebook",
-    "MetaChild",
     "Migration",
     "MintlifySpace",
     "NpmSpace",
@@ -73,6 +72,7 @@ __all__ = [
     "SecretUtils",
     "SecurityGitHubActionsSpace",
     "StagingEnvBakebook",
+    "SubBakebook",
     "SubmodulesSpace",
     "TrivySpace",
     "ZervFlowGitHubActionsSpace",

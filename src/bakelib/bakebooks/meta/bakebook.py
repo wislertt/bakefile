@@ -20,7 +20,7 @@ from bake.utils.constants import DEFAULT_FILE_NAME
 
 
 @dataclass(frozen=True)
-class MetaChild:
+class SubBakebook:
     path: str
     env: dict[str, str] = field(default_factory=dict)
 
@@ -37,7 +37,7 @@ def _find_bakefiles(pattern: str) -> list[Path]:
     return found
 
 
-def _child_name(bakefile: Path) -> str:
+def _sub_bakebook_name(bakefile: Path) -> str:
     if bakefile.name == DEFAULT_FILE_NAME:
         return bakefile.parent.as_posix()
     return bakefile.as_posix()
@@ -56,24 +56,24 @@ def _fail(message: str) -> typer.Exit:
 
 
 class MetaBakebook(Bakebook):
-    meta_children: Annotated[list[str | MetaChild], Field(default_factory=list)]
-    meta_jobs: int | None = None
+    sub_bakebooks: Annotated[list[str | SubBakebook], Field(default_factory=list)]
+    foreach_concurrency: int | None = None
 
     def _get_tasks(self, args: list[str]) -> list[CliTask]:
         tasks: dict[str, CliTask] = {}
-        for entry in self.meta_children:
-            child = entry if isinstance(entry, MetaChild) else MetaChild(entry)
-            bakefiles = _find_bakefiles(child.path)
+        for entry in self.sub_bakebooks:
+            sub = entry if isinstance(entry, SubBakebook) else SubBakebook(entry)
+            bakefiles = _find_bakefiles(sub.path)
             if not bakefiles:
-                raise _fail(f"MetaBakebook child {child.path!r} matches no bakefile.py")
+                raise _fail(f"SubBakebook {sub.path!r} matches no bakefile.py")
             for bakefile in bakefiles:
-                name = _child_name(bakefile)
+                name = _sub_bakebook_name(bakefile)
                 tasks.setdefault(
                     name,
                     CliTask(
                         name=name,
                         command=[*_bake_args(bakefile), *args],
-                        env={**spawn_env(), **child.env},
+                        env={**spawn_env(), **sub.env},
                     ),
                 )
         return list(tasks.values())
@@ -83,13 +83,13 @@ class MetaBakebook(Bakebook):
     ) -> list[CliTask]:
         for pattern in [*include, *exclude]:
             if not any(fnmatchcase(task.name, pattern) for task in tasks):
-                raise _fail(f"Filter {pattern!r} matches no child")
+                raise _fail(f"Filter {pattern!r} matches no SubBakebook")
         if include:
             tasks = [t for t in tasks if any(fnmatchcase(t.name, p) for p in include)]
         return [t for t in tasks if not any(fnmatchcase(t.name, p) for p in exclude)]
 
     @command(
-        help="Run a bake command in each child bakefile.py, each in its own bake process",
+        help="Run a bake command in each SubBakebook, each in its own bake process",
         context_settings={"allow_interspersed_args": False},
     )
     def foreach(
@@ -98,29 +98,31 @@ class MetaBakebook(Bakebook):
             list[str],
             typer.Argument(
                 metavar="COMMAND [ARGS]...",
-                help="Command and arguments passed to each child; loop flags go before it",
+                help="Command and arguments passed to each SubBakebook; foreach flags go before it",
             ),
         ],
         include: Annotated[
             list[str] | None,
-            typer.Option("--include", help="Run only children whose path matches this glob"),
+            typer.Option("--include", help="Run only SubBakebooks whose path matches this glob"),
         ] = None,
         exclude: Annotated[
             list[str] | None,
-            typer.Option("--exclude", help="Skip children whose path matches this glob"),
+            typer.Option("--exclude", help="Skip SubBakebooks whose path matches this glob"),
         ] = None,
-        jobs: Annotated[
+        concurrency: Annotated[
             int | None,
-            typer.Option("--jobs", "-j", min=1, help="Children run at once (1 runs them in order)"),
+            typer.Option(
+                "--concurrency", "-c", min=1, help="SubBakebooks run at once (1 runs them in order)"
+            ),
         ] = None,
         keep_going: Annotated[
             bool,
-            typer.Option("--keep-going", help="Start the remaining children after a failure"),
+            typer.Option("--keep-going", help="Start the remaining SubBakebooks after a failure"),
         ] = False,
     ) -> None:
         tasks = self._filter_tasks(self._get_tasks(args), include or [], exclude or [])
-        jobs = jobs if jobs is not None else self.meta_jobs
-        if jobs == 1:
+        concurrency = concurrency if concurrency is not None else self.foreach_concurrency
+        if concurrency == 1:
             runner = SequentialCliTaskRunner(
                 tasks, dry_run=self.ctx.dry_run, show_count=True, fail_fast=not keep_going
             )
@@ -128,7 +130,7 @@ class MetaBakebook(Bakebook):
             runner = ParallelCliTaskRunner(
                 tasks,
                 dry_run=self.ctx.dry_run,
-                max_workers=jobs,
+                max_workers=concurrency,
                 show_count=True,
                 fail_fast=not keep_going,
             )

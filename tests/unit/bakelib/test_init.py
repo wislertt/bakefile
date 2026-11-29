@@ -26,7 +26,7 @@ EXPORTS = {
     "ManagedFile",
     "MediaDvcSpace",
     "MetaBakebook",
-    "MetaChild",
+    "SubBakebook",
     "Migration",
     "MintlifySpace",
     "NpmSpace",

@@ -7,7 +7,7 @@ from typer.testing import CliRunner, Result
 
 from bake import CliTask, Context, context
 from bakelib import BaseSpace, MetaBakebook
-from bakelib.bakebooks.meta import MetaChild
+from bakelib.bakebooks.meta import SubBakebook
 
 
 class FakeRunner:
@@ -36,9 +36,9 @@ def runners(monkeypatch: pytest.MonkeyPatch) -> dict[str, list[FakeRunner]]:
 
 @pytest.fixture
 def project(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    for child in ["apps/web", "apps/api", "infra"]:
-        (tmp_path / child).mkdir(parents=True)
-        (tmp_path / child / "bakefile.py").write_text("")
+    for sub in ["apps/web", "apps/api", "infra"]:
+        (tmp_path / sub).mkdir(parents=True)
+        (tmp_path / sub / "bakefile.py").write_text("")
     (tmp_path / "apps" / "README.md").write_text("")
     monkeypatch.chdir(tmp_path)
     return tmp_path
@@ -58,10 +58,10 @@ def commands(runner: FakeRunner) -> list[list[str]]:
 
 @pytest.mark.usefixtures("project")
 class TestForeachForwarding:
-    def test_forwards_command_and_args_to_each_child_in_parallel(
+    def test_forwards_command_and_args_to_each_sub_bakebook_in_parallel(
         self, runners: dict[str, list[FakeRunner]]
     ) -> None:
-        bakebook = MetaBakebook(meta_children=["apps/web", "infra"])
+        bakebook = MetaBakebook(sub_bakebooks=["apps/web", "infra"])
 
         result = invoke(bakebook, ["foreach", "lint", "--fix", "-v"])
 
@@ -74,20 +74,20 @@ class TestForeachForwarding:
         assert runners["sequential"] == []
 
     def test_flags_end_at_the_first_plain_word(self, runners: dict[str, list[FakeRunner]]) -> None:
-        bakebook = MetaBakebook(meta_children=["infra"])
+        bakebook = MetaBakebook(sub_bakebooks=["infra"])
 
-        result = invoke(bakebook, ["foreach", "-j", "2", "test", "-j", "4", "--keep-going"])
+        result = invoke(bakebook, ["foreach", "-c", "2", "test", "-c", "4", "--keep-going"])
 
         assert result.exit_code == 0, result.output
         (runner,) = runners["parallel"]
-        assert commands(runner) == [["bake", "-C", "infra", "test", "-j", "4", "--keep-going"]]
+        assert commands(runner) == [["bake", "-C", "infra", "test", "-c", "4", "--keep-going"]]
         assert runner.kwargs["max_workers"] == 2
         assert runner.kwargs["fail_fast"] is True
 
     def test_unknown_flag_before_the_command_is_an_error(
         self, runners: dict[str, list[FakeRunner]]
     ) -> None:
-        bakebook = MetaBakebook(meta_children=["infra"])
+        bakebook = MetaBakebook(sub_bakebooks=["infra"])
 
         result = invoke(bakebook, ["foreach", "--fix", "lint"])
 
@@ -95,15 +95,17 @@ class TestForeachForwarding:
         assert runners["parallel"] == []
 
     def test_missing_command_is_an_error(self, runners: dict[str, list[FakeRunner]]) -> None:
-        result = invoke(MetaBakebook(meta_children=["infra"]), ["foreach"])
+        result = invoke(MetaBakebook(sub_bakebooks=["infra"]), ["foreach"])
 
         assert result.exit_code != 0
         assert runners["parallel"] == []
 
-    def test_child_gets_its_env_vars_and_a_cleared_virtual_env(
+    def test_sub_bakebook_gets_its_env_vars_and_a_cleared_virtual_env(
         self, runners: dict[str, list[FakeRunner]]
     ) -> None:
-        bakebook = MetaBakebook(meta_children=[MetaChild("infra", env={"ENV": "dev"}), "apps/web"])
+        bakebook = MetaBakebook(
+            sub_bakebooks=[SubBakebook("infra", env={"ENV": "dev"}), "apps/web"]
+        )
 
         invoke(bakebook, ["foreach", "deploy"])
 
@@ -113,11 +115,11 @@ class TestForeachForwarding:
             {"VIRTUAL_ENV": ""},
         ]
 
-    def test_bakefile_path_child_runs_that_file(
+    def test_bakefile_path_sub_bakebook_runs_that_file(
         self, project: Path, runners: dict[str, list[FakeRunner]]
     ) -> None:
         (project / "infra" / "tasks.py").write_text("")
-        bakebook = MetaBakebook(meta_children=["infra/tasks.py"])
+        bakebook = MetaBakebook(sub_bakebooks=["infra/tasks.py"])
 
         invoke(bakebook, ["foreach", "lint"])
 
@@ -126,11 +128,11 @@ class TestForeachForwarding:
 
 
 @pytest.mark.usefixtures("project")
-class TestChildren:
+class TestSubBakebooks:
     def test_glob_takes_folders_holding_a_bakefile_in_sorted_order(
         self, runners: dict[str, list[FakeRunner]]
     ) -> None:
-        bakebook = MetaBakebook(meta_children=["apps/*", MetaChild("infra", env={"ENV": "dev"})])
+        bakebook = MetaBakebook(sub_bakebooks=["apps/*", SubBakebook("infra", env={"ENV": "dev"})])
 
         invoke(bakebook, ["foreach", "lint"])
 
@@ -140,15 +142,17 @@ class TestChildren:
     def test_glob_entry_env_applies_to_every_match(
         self, runners: dict[str, list[FakeRunner]]
     ) -> None:
-        bakebook = MetaBakebook(meta_children=[MetaChild("apps/*", env={"ENV": "dev"})])
+        bakebook = MetaBakebook(sub_bakebooks=[SubBakebook("apps/*", env={"ENV": "dev"})])
 
         invoke(bakebook, ["foreach", "lint"])
 
         (runner,) = runners["parallel"]
         assert [task.env for task in runner.tasks] == [{"VIRTUAL_ENV": "", "ENV": "dev"}] * 2
 
-    def test_child_declared_twice_runs_once(self, runners: dict[str, list[FakeRunner]]) -> None:
-        bakebook = MetaBakebook(meta_children=["apps/*", "apps/web"])
+    def test_sub_bakebook_declared_twice_runs_once(
+        self, runners: dict[str, list[FakeRunner]]
+    ) -> None:
+        bakebook = MetaBakebook(sub_bakebooks=["apps/*", "apps/web"])
 
         invoke(bakebook, ["foreach", "lint"])
 
@@ -159,7 +163,7 @@ class TestChildren:
     def test_entry_matching_no_bakefile_fails(
         self, runners: dict[str, list[FakeRunner]], entry: str
     ) -> None:
-        result = invoke(MetaBakebook(meta_children=[entry]), ["foreach", "lint"])
+        result = invoke(MetaBakebook(sub_bakebooks=[entry]), ["foreach", "lint"])
 
         assert result.exit_code == 1
         assert entry in result.output
@@ -168,10 +172,10 @@ class TestChildren:
 
 @pytest.mark.usefixtures("project")
 class TestFilters:
-    def test_include_and_exclude_filter_child_paths(
+    def test_include_and_exclude_filter_sub_bakebook_paths(
         self, runners: dict[str, list[FakeRunner]]
     ) -> None:
-        bakebook = MetaBakebook(meta_children=["apps/*", "infra"])
+        bakebook = MetaBakebook(sub_bakebooks=["apps/*", "infra"])
 
         invoke(
             bakebook,
@@ -181,10 +185,10 @@ class TestFilters:
         (runner,) = runners["parallel"]
         assert [task.name for task in runner.tasks] == ["apps/api", "infra"]
 
-    def test_filter_pattern_matching_no_child_fails(
+    def test_filter_pattern_matching_no_sub_bakebook_fails(
         self, runners: dict[str, list[FakeRunner]]
     ) -> None:
-        bakebook = MetaBakebook(meta_children=["apps/*"])
+        bakebook = MetaBakebook(sub_bakebooks=["apps/*"])
 
         result = invoke(bakebook, ["foreach", "--exclude", "infra", "lint"])
 
@@ -195,32 +199,36 @@ class TestFilters:
 
 @pytest.mark.usefixtures("project")
 class TestRunner:
-    def test_j1_runs_children_one_at_a_time(self, runners: dict[str, list[FakeRunner]]) -> None:
-        invoke(MetaBakebook(meta_children=["apps/*"]), ["foreach", "-j", "1", "lint"])
+    def test_concurrency_1_runs_sub_bakebooks_one_at_a_time(
+        self, runners: dict[str, list[FakeRunner]]
+    ) -> None:
+        invoke(MetaBakebook(sub_bakebooks=["apps/*"]), ["foreach", "--concurrency", "1", "lint"])
 
         assert runners["parallel"] == []
         (runner,) = runners["sequential"]
         assert runner.kwargs["fail_fast"] is True
 
-    def test_subclass_sets_the_default_jobs(self, runners: dict[str, list[FakeRunner]]) -> None:
+    def test_subclass_sets_the_default_concurrency(
+        self, runners: dict[str, list[FakeRunner]]
+    ) -> None:
         class LayersBakebook(MetaBakebook):
-            meta_jobs: int | None = 1
+            foreach_concurrency: int | None = 1
 
-        invoke(LayersBakebook(meta_children=["apps/*"]), ["foreach", "lint"])
-        invoke(LayersBakebook(meta_children=["apps/*"]), ["foreach", "-j", "3", "lint"])
+        invoke(LayersBakebook(sub_bakebooks=["apps/*"]), ["foreach", "lint"])
+        invoke(LayersBakebook(sub_bakebooks=["apps/*"]), ["foreach", "-c", "3", "lint"])
 
         assert len(runners["sequential"]) == 1
         (runner,) = runners["parallel"]
         assert runner.kwargs["max_workers"] == 3
 
     def test_keep_going_turns_off_fail_fast(self, runners: dict[str, list[FakeRunner]]) -> None:
-        invoke(MetaBakebook(meta_children=["apps/*"]), ["foreach", "--keep-going", "lint"])
+        invoke(MetaBakebook(sub_bakebooks=["apps/*"]), ["foreach", "--keep-going", "lint"])
 
         (runner,) = runners["parallel"]
         assert runner.kwargs["fail_fast"] is False
 
     def test_dry_run_reaches_the_runner(self, runners: dict[str, list[FakeRunner]]) -> None:
-        bakebook = MetaBakebook(meta_children=["apps/*"])
+        bakebook = MetaBakebook(sub_bakebooks=["apps/*"])
 
         invoke(bakebook, ["foreach", "lint"], ctx=context(dry_run=True))
 
@@ -231,7 +239,7 @@ class TestRunner:
         class RootSpace(BaseSpace, MetaBakebook):
             pass
 
-        result = invoke(RootSpace(meta_children=["infra"]), ["foreach", "lint"])
+        result = invoke(RootSpace(sub_bakebooks=["infra"]), ["foreach", "lint"])
 
         assert result.exit_code == 0, result.output
         (runner,) = runners["parallel"]
