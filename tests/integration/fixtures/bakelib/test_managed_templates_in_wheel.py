@@ -9,6 +9,7 @@ REPO_ROOT = Path(__file__).parents[4]
 # Runs against the wheel only: it goes first on sys.path, ahead of the editable install
 RESOLVE_TEMPLATES = textwrap.dedent(
     """
+    import inspect
     import sys
     import bakelib
 
@@ -17,7 +18,11 @@ RESOLVE_TEMPLATES = textwrap.dedent(
 
     for name in bakelib.__all__:
         space_cls = getattr(bakelib, name)
-        if isinstance(space_cls, type) and issubclass(space_cls, BaseSpace):
+        if (
+            isinstance(space_cls, type)
+            and issubclass(space_cls, BaseSpace)
+            and not inspect.isabstract(space_cls)
+        ):
             for path, managed_file in space_cls.__new__(space_cls)._get_managed_files().items():
                 assert managed_file.read_template(), path
                 print(path)

@@ -80,10 +80,10 @@ def test_foreach_runs_each_sub_bakebook_in_its_own_bake_process(monorepo: Path) 
     assert bake(monorepo, "foreach", "-c", "1", "stamp") == 0
     assert not overlaps(stamp(monorepo, "a"), stamp(monorepo, "b"))
 
-    # --include / --exclude pick SubBakebooks by path
+    # --include / --exclude pick SubBakebooks by path (=* dodges Windows arg expansion)
     (monorepo / "a" / "stamp.json").unlink()
     (monorepo / "b" / "stamp.json").unlink()
-    assert bake(monorepo, "foreach", "--include", "*", "--exclude", "b", "stamp") == 0
+    assert bake(monorepo, "foreach", "--include=*", "--exclude", "b", "stamp") == 0
     assert (monorepo / "a" / "stamp.json").exists()
     assert not (monorepo / "b" / "stamp.json").exists()
 

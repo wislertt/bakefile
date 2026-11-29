@@ -56,7 +56,7 @@ class _VersioningSpace(_CoreSpace):
 
     @property
     def _package_name(self) -> str:
-        self._method_not_available("_package_name")
+        return self._method_not_available("_package_name")
 
     @property
     def _version(self) -> str:
