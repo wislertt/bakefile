@@ -170,6 +170,22 @@ class TestBaseLibSpace:
             space._handle_publish_result(result)
         assert exc_info.value.exit_code == 1
 
+    def test_handle_publish_result_prints_the_failed_output(
+        self, mock_ctx: Context, capsys: pytest.CaptureFixture
+    ) -> None:
+        space = MinimalTestLibSpace()
+        mock_ctx.dry_run = False
+        error_result = subprocess.CompletedProcess(
+            args=["publish"], returncode=2, stdout="Uploading", stderr="Unexpected error"
+        )
+        result = PublishResult(result=error_result, status=PublishStatus.ERROR)
+
+        with pytest.raises(typer.Exit), mock_ctx:
+            space._handle_publish_result(result)
+        output = strip_ansi(capsys.readouterr().err)
+        assert "stdout: Uploading" in output
+        assert "stderr: Unexpected error" in output
+
     def test_handle_publish_result_returns_early_on_dry_run(self, mock_ctx: Context) -> None:
         space = MinimalTestLibSpace()
         # mock_ctx.dry_run is True by default, should return early without error

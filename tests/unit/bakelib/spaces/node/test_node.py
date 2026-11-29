@@ -5,7 +5,7 @@ import pytest
 
 from bake import Context
 from bake.ui.logger import strip_ansi
-from bakelib.spaces.node import BunSpace, NpmSpace
+from bakelib.spaces.node import BaseNodeSpace, BunSpace, NpmSpace
 from tests.utils.cli import exit_code
 
 
@@ -162,3 +162,8 @@ def test_lint_passes_with_its_own_lockfile(
     (project / own).write_text("")
     with mock_ctx:
         assert exit_code(lambda: space_cls().lint()) == 0
+
+
+def test_base_node_space_requires_a_package_manager() -> None:
+    with pytest.raises(NotImplementedError, match="BaseNodeSpace must implement _package_manager"):
+        BaseNodeSpace()._package_manager()

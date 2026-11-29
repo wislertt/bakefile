@@ -266,6 +266,14 @@ def test_unformatted_template_fails_oxfmt(make_kit, tmp_path: Path) -> None:
         kit.suite.assert_clean_and_stable(case, kit.project(tmp_path))
 
 
+def test_invalid_workflow_fails_jactionlint(make_kit, tmp_path: Path) -> None:
+    kit = make_kit(kit_yml="name: kit\n")
+    (case,) = [c for c in kit.suite.cases() if c.path == "kit.yml"]
+
+    with pytest.raises(AssertionError, match="jactionlint --profile pedantic failed"):
+        kit.suite.assert_passes_jactionlint(case, kit.project(tmp_path))
+
+
 def test_template_whose_defaults_do_not_read_back_fails(make_kit, tmp_path: Path) -> None:
     # the first block's default holds the fixed line after it, so reading splits it differently
     kit = make_kit(

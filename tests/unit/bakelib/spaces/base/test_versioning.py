@@ -81,6 +81,14 @@ class TestGitVersionDefault:
         assert "not in a git repository" in message
         assert "_get_version()" in message
 
+    def test_version_reraises_other_zerv_errors(self) -> None:
+        other = RuntimeError("zerv command failed: Error: something else\n")
+        with patch("bakelib.spaces.base._versioning.zerv.flow", side_effect=other):
+            result = runner.invoke(PlainSpace()._app, ["version"])
+
+        assert result.exit_code != 0
+        assert result.exception is other
+
     @pytest.mark.parametrize(
         ("count", "branch", "status", "expected"),
         [

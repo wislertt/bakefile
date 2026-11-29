@@ -183,7 +183,7 @@ class ParallelCliTaskRunner(CliTaskRunner):
                 return None
             self.begin(task)  # START fires when a worker actually picks up the task
             # Concurrency-safe: stream off (no interleave), check off (siblings survive).
-            return run(
+            result = run(
                 task.command,
                 cwd=task.cwd,
                 dry_run=self.dry_run,
@@ -193,6 +193,10 @@ class ParallelCliTaskRunner(CliTaskRunner):
                 check=False,
                 echo=task.echo,
             )
+            # set here, not in the consumer loop, so this worker cannot pick up the next task first
+            if self.fail_fast and result.returncode:
+                stop.set()
+            return result
 
         with ThreadPoolExecutor(max_workers=workers) as executor:
             futures = {executor.submit(_run, task): task for task in self.tasks}
@@ -201,8 +205,6 @@ class ParallelCliTaskRunner(CliTaskRunner):
                 result = future.result()
                 if result is None:
                     continue
-                if self.fail_fast and result.returncode:
-                    stop.set()
                 self.completed.append(CompletedCliTask(task=task, result=result))
                 self._report_task(task, result)
         self.completed.sort(key=lambda i: self._pos[id(i.task)])
