@@ -18,6 +18,7 @@ from bakelib.utils.gitignore import render_lines, stack_section
 from ._pre_commit import _PreCommitSpace
 
 MANAGED_CONTENT_GROUP = "managed-content"
+GITIGNORE = ".gitignore"
 
 
 class _ManagedContentSpace(_PreCommitSpace):
@@ -25,7 +26,7 @@ class _ManagedContentSpace(_PreCommitSpace):
 
     def _get_managed_files(self) -> dict[str, ManagedFile]:
         return {
-            ".gitignore": ManagedFile(__package__, "gitignore"),
+            GITIGNORE: ManagedFile(__package__, "gitignore"),
             "oxfmt.config.ts": ManagedFile(__package__, "oxfmt-config.ts"),
             ".pre-commit-config.yaml": self._pre_commit_config(),
         }
@@ -34,13 +35,13 @@ class _ManagedContentSpace(_PreCommitSpace):
         return set()
 
     def _get_managed_values(self, fetch: Fetch) -> dict[str, str]:
-        gitignore = self._get_managed_files().get(".gitignore")
+        gitignore = self._get_managed_files().get(GITIGNORE)
         if gitignore is None or gitignore.detached:
             # nothing renders the section, so it must not fetch
             fetch = Fetch.NEVER
         return {
             "gitignore_stack_section": stack_section(
-                read_file(Path.cwd(), ".gitignore"),
+                read_file(Path.cwd(), GITIGNORE),
                 self._get_gitignore_templates(),
                 fetch,
                 self._get_gitignore_upstream(),

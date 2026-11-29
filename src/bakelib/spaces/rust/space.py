@@ -14,6 +14,7 @@ from bake import Context, StrOrNoneCompletedProcess, console, style
 from bakelib.spaces.base import BaseSpace
 
 _RUSTUP_ERROR_66 = "os error 66"
+CARGO_TOML = "Cargo.toml"
 
 
 def check_rust_version_matches_stable(ctx: Context):
@@ -203,7 +204,7 @@ class RustSpace(BaseSpace):
         check_rust_version_matches_stable(self.ctx)
 
     def _get_cargo(self) -> dict[str, Any]:
-        cargo_toml = Path("Cargo.toml")
+        cargo_toml = Path(CARGO_TOML)
         return tomllib.loads(cargo_toml.read_text())
 
     def _get_version_from_cargo_toml(self) -> str:
@@ -217,7 +218,7 @@ class RustSpace(BaseSpace):
         return self._get_package_name_from_cargo_toml()
 
     def _get_version_sources(self) -> dict[str, Callable[[], str]]:
-        return {"Cargo.toml": self._get_version_from_cargo_toml, **super()._get_version_sources()}
+        return {CARGO_TOML: self._get_version_from_cargo_toml, **super()._get_version_sources()}
 
     def _set_version(self, value: str) -> None:
         super()._set_version(value)
@@ -225,7 +226,7 @@ class RustSpace(BaseSpace):
 
     def _set_version_in_cargo_toml(self, version: str) -> None:
         version = zerv.render(version=version, output_format="semver")
-        cargo_toml = Path("Cargo.toml")
+        cargo_toml = Path(CARGO_TOML)
         original_version = self._get_version_from_cargo_toml()
         content = cargo_toml.read_text()
         content = re.sub(
