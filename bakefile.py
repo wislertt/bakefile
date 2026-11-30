@@ -175,6 +175,14 @@ class MyBakebook(
         tasks = demo_tasks(simple="bake update -ff", python_package="bake update -ff")
         ParallelCliTaskRunner(tasks, dry_run=True).run()
 
+    @command(name="run", group_name=DEMO, help="A shell command of ctx.run that passes")
+    def demo_run(self) -> None:
+        self.ctx.run("echo resolving; sleep 0.3; echo built")
+
+    @command(name="run-fail", group_name=DEMO, help="A shell command of ctx.run that fails")
+    def demo_run_fail(self) -> None:
+        self.ctx.run(DEMO_FAILING)
+
     @command()
     def uvx_install_bake_local(
         self,
