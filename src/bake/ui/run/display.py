@@ -1,0 +1,124 @@
+from collections.abc import Sequence
+from dataclasses import dataclass, field
+
+from rich.text import Text
+
+from bake.ui.look import MARKS, Marks, format_duration, gutter_block, result_line, start_line
+
+__all__ = ["BatchDisplay", "Entry", "EntryEnded", "EntryStarted", "EntryWrote", "Event"]
+
+
+@dataclass(frozen=True, slots=True)
+class Entry:
+    name: str
+    command: str
+
+
+@dataclass(frozen=True, slots=True)
+class EntryStarted:
+    name: str
+    at: float
+
+
+@dataclass(frozen=True, slots=True)
+class EntryWrote:
+    name: str
+    line: str
+
+
+@dataclass(frozen=True, slots=True)
+class EntryEnded:
+    name: str
+    exit_code: int
+    at: float
+
+
+Event = EntryStarted | EntryWrote | EntryEnded
+
+
+@dataclass(slots=True)
+class _State:
+    entry: Entry
+    started_at: float | None = None
+    ended_at: float | None = None
+    exit_code: int | None = None
+    lines: list[str] = field(default_factory=list)
+
+
+class BatchDisplay:
+    # Times are seconds since the batch started, stamped by the runner: no clock, no threads.
+    def __init__(
+        self,
+        entries: Sequence[Entry],
+        *,
+        show_success_output: bool = False,
+        show_fail_output: bool = True,
+        marks: Marks = MARKS,
+    ) -> None:
+        self.show_success_output = show_success_output
+        self.show_fail_output = show_fail_output
+        self.marks = marks
+        self._states = {entry.name: _State(entry) for entry in entries}
+        self._name_width = max((len(entry.name) for entry in entries), default=0)
+
+    def apply(self, event: Event) -> list[Text]:
+        state = self._states[event.name]
+        match event:
+            case EntryStarted(at=at):
+                state.started_at = at
+                return []
+            case EntryWrote(line=line):
+                state.lines.append(line)
+                return []
+            case EntryEnded(exit_code=exit_code, at=at):
+                state.ended_at, state.exit_code = at, exit_code
+                lines = [self._result_line(state)]
+                if self._shows_output(state):
+                    lines += gutter_block(state.lines, marks=self.marks)
+                return lines
+
+    def summary(self, now: float) -> list[Text]:
+        states = list(self._states.values())
+        failed = [s for s in states if s.exit_code not in (None, 0)]
+        passed = sum(1 for s in states if s.exit_code == 0)
+        skipped = sum(1 for s in states if s.started_at is None)
+        line = Text()
+        line.append(f"{passed} passed", style="green")
+        if failed:
+            line.append(", ")
+            line.append(f"{len(failed)} failed", style="red")
+        if skipped:
+            line.append(", ")
+            line.append(f"{skipped} skipped", style="yellow")
+        line.append(f" in {format_duration(now)}", style="dim")
+        lines = [Text(), line]
+        for state in failed:
+            row = Text("  ")
+            row.append(self.marks.fail, style="red")
+            row.append(" ")
+            row.append(state.entry.name, style="bold")
+            row.append(f" (exit {state.exit_code})", style="dim")
+            lines.append(row)
+        return lines
+
+    def dry_run(self) -> list[Text]:
+        return [
+            start_line(s.entry.name, s.entry.command, name_width=self._name_width, marks=self.marks)
+            for s in self._states.values()
+        ]
+
+    def _shows_output(self, state: _State) -> bool:
+        if not state.lines:
+            return False
+        return self.show_fail_output if state.exit_code else self.show_success_output
+
+    def _result_line(self, state: _State) -> Text:
+        assert state.started_at is not None and state.ended_at is not None
+        assert state.exit_code is not None
+        return result_line(
+            state.entry.name,
+            state.exit_code,
+            state.ended_at - state.started_at,
+            name_width=self._name_width,
+            marks=self.marks,
+        )

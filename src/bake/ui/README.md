@@ -85,6 +85,53 @@ with console.block("Running tests"):
 - `success(message: str)`, `warning(message: str)`, `error(message: str)` - strings only
 - `info(message: Any)` - accepts any object type
 
+## Batch display
+
+`ParallelCliTaskRunner` and `SequentialCliTaskRunner` (`bake/ui/run/batch.py`) run a list of `CliTask`s; `MetaBakebook.foreach` is built on them. A parallel batch prints, on a terminal and piped alike:
+
+```
+✓ examples/simple          0.8s
+✗ examples/python-package  exit 3  0.4s
+  │ out
+  │ boom
+✓ examples/docs            2.1s
+
+2 passed, 1 failed in 2.4s
+  ✗ examples/python-package (exit 3)
+```
+
+- No start lines. One result line per entry when it ends, names padded to the longest one.
+- A parallel entry's output is read line by line while it runs, stderr merged into stdout (`run_lines` in `bake/ui/run/main.py`), and kept. A failed entry's output follows its result line at once under a `│` gutter, in written order. On a terminal a long line wraps with the gutter repeated; piped it goes out whole.
+- The summary counts passed, failed and skipped (never started after a fail-fast stop), then lists the failed names only.
+- `--dry-run` prints `● name  $ command` per entry and no summary.
+- A sequential batch streams each entry's raw output (not captured) and ends in the same summary.
+
+Runner options:
+
+| Option                | Runner   | Effect                                                         |
+| --------------------- | -------- | -------------------------------------------------------------- |
+| `dry_run`             | both     | print the start lines only, run nothing                        |
+| `fail_fast`           | both     | start no entry after a failure; running ones finish            |
+| `show_summary`        | both     | `False` drops the summary; a failure still exits 1             |
+| `max_workers`         | parallel | entries run at once (default: CPU count, capped at batch size) |
+| `show_fail_output`    | parallel | `False` keeps a failure to its one line                        |
+| `show_success_output` | parallel | print a passing entry's output like a failed one's             |
+
+The runners own processes, threads, fail-fast and the exit code; they send events (`EntryStarted`, `EntryWrote`, `EntryEnded`, times in seconds since the batch started) to `BatchDisplay` (`bake/ui/run/display.py`), which decides what is printed.
+
+### Shared look (`bake/ui/look.py`)
+
+Pieces the batch display and the console helpers share:
+
+- `MARKS`: one mark per meaning, `ASCII_MARKS` when the console's encoding has no Unicode (`supports_unicode()`, the rule `console.ARROW` follows): `┌`/`└` (`/`/`\`) a section opens or closes, `●` (`*`) an entry starts, `✓`/`✗` (`+`/`x`) a result, `!` a warning, `❯` (`>`) a shell command, `│` (`|`) gutter of captured output.
+- `format_duration(seconds)`: `0.8s`, `1m05s`.
+- `result_line(name, exit_code, seconds, name_width=...)`: `✓ name  time` or `✗ name  exit N  time`.
+- `start_line(name, command, name_width=...)`: `● name  $ command`.
+- `gutter_block(lines)`: captured output under ` │`; `GutterLine` wraps on a terminal and goes out whole otherwise.
+- `print_lines(console, lines)`: prints them, with every style dropped on a no-colour console.
+
+Names are bold; commands, times and the ` in Ns` of the summary are dimmed; `exit N` is red; summary counts are green, red and yellow.
+
 ### Respect NO_COLOR Environment Variable
 
 Single gate: `bake_settings.colors_enabled()` in `bake/utils/settings.py`.

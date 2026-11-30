@@ -11,6 +11,9 @@ import zerv
 from bake import (
     DEFAULT_BAKE_LOG,
     DEFAULT_BAKE_LOG_PRETTY,
+    CliTask,
+    GroupKwargs,
+    ParallelCliTaskRunner,
     command,
     console,
 )
@@ -39,6 +42,18 @@ from scripts.locked_pins import (
 )
 
 logger = logging.getLogger(__name__)
+
+DEMO = "console-demo"
+DEMO_FAILING = (
+    "echo out; sleep 0.3; echo 'warning: lockfile is stale' >&2; sleep 0.2;"
+    " echo 'out again'; echo 'error: boom (from stderr)' >&2; exit 3"
+)
+
+
+def demo_tasks(**scripts: str) -> list[CliTask]:
+    return [
+        CliTask(f"examples/{name.replace('_', '-')}", script) for name, script in scripts.items()
+    ]
 
 
 class MyBakebook(
@@ -135,6 +150,30 @@ class MyBakebook(
 
     def _update_examples(self) -> None:
         self._foreach(["update", "-ff"], keep_going=True)
+
+    def get_group_kwargs(self) -> dict[str, GroupKwargs]:
+        return {**super().get_group_kwargs(), DEMO: GroupKwargs(help="Play each console look")}
+
+    @command(name="batch", group_name=DEMO, help="A parallel batch, all entries pass")
+    def demo_batch(self) -> None:
+        ParallelCliTaskRunner(
+            demo_tasks(
+                simple="sleep 0.4; echo done",
+                python_package="echo resolving; sleep 1.2; echo built",
+                docs="sleep 0.8",
+            )
+        ).run()
+
+    @command(name="batch-fail", group_name=DEMO, help="A parallel batch, one entry fails")
+    def demo_batch_fail(self) -> None:
+        ParallelCliTaskRunner(
+            demo_tasks(simple="sleep 0.4", python_package=DEMO_FAILING, docs="sleep 1.5")
+        ).run()
+
+    @command(name="dry-run", group_name=DEMO, help="A batch under --dry-run")
+    def demo_dry_run(self) -> None:
+        tasks = demo_tasks(simple="bake update -ff", python_package="bake update -ff")
+        ParallelCliTaskRunner(tasks, dry_run=True).run()
 
     @command()
     def uvx_install_bake_local(

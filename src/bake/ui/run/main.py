@@ -492,6 +492,38 @@ def run(
     return result
 
 
+def run_lines(
+    cmd: CmdType,
+    *,
+    on_line: Callable[[str], None],
+    cwd: Path | str | None = None,
+    env: SubprocessEnv | None = None,
+) -> int:
+    cmd, shell = _use_sh_on_windows(cmd=cmd, shell=_detect_shell(cmd=cmd, shell=None))
+    logger.debug(f"[run_lines] {_format_cmd_str(cmd)}", extra={"cwd": cwd})
+    with _subprocess_create_lock:
+        proc = subprocess.Popen(
+            cmd,
+            cwd=cwd,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            shell=shell,
+            env=_prepare_subprocess_env(env),
+            start_new_session=True,
+        )
+    assert proc.stdout is not None
+    try:
+        for raw in proc.stdout:
+            on_line(raw.decode("utf-8", errors="replace").rstrip("\n").removesuffix("\r"))
+        return proc.wait()
+    except BaseException:
+        _kill_process_tree(proc)
+        proc.wait()
+        raise
+    finally:
+        proc.stdout.close()
+
+
 def _validate_params(stream: bool, capture_output: bool) -> None:
     if stream is False and capture_output is False:
         raise ValueError("At least one of `stream` or `capture_output` must be True")

@@ -101,15 +101,11 @@ class MetaBakebook(Bakebook):
         concurrency = concurrency if concurrency is not None else self.foreach_concurrency
         if concurrency == 1:
             runner = SequentialCliTaskRunner(
-                tasks, dry_run=self.ctx.dry_run, show_count=True, fail_fast=not keep_going
+                tasks, dry_run=self.ctx.dry_run, fail_fast=not keep_going
             )
         else:
             runner = ParallelCliTaskRunner(
-                tasks,
-                dry_run=self.ctx.dry_run,
-                max_workers=concurrency,
-                show_count=True,
-                fail_fast=not keep_going,
+                tasks, dry_run=self.ctx.dry_run, max_workers=concurrency, fail_fast=not keep_going
             )
         runner.run()
 
