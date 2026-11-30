@@ -11,28 +11,27 @@ Coding rules live in `CODING_STANDARDS.md`.
 ```python
 from bake.ui import console
 
-# Success messages (green, stderr)
-console.success("Operation completed")
+console.success("Lint passed")  # ✓ Lint passed (green mark)
+console.info("Using Python 3.15")  # Using Python 3.15 (blue)
+console.info("Using Python 3.15", label="NOTE")  # NOTE Using Python 3.15
+console.start("Running uv sync")  # ┌ Running uv sync
+console.end("Running uv sync")  # └ Running uv sync (no claim of success)
+console.warning("lockfile is stale")  # ! lockfile is stale (yellow)
+console.error("Command failed")  # ✗ Command failed (red mark)
+
+# Your own label, label style and emoji
+console.prefix("Deployed v1.2", label="DEPLOY", label_style="bold magenta")
+
+# Command echo (arrow is chrome, command text always plain)
+console.cmd("bake build")  # ❯ bake build
+console.cmd(cmd_str, arrow_style="bold red")  # e.g. echo a failed command
 
 # Echo messages (plain, stdout, accepts any type)
 console.echo("Processing data")
 console.echo({"key": "value"})  # prints dict
-console.echo(42)  # prints number
-
-# Warning messages (yellow, stderr)
-console.warning("File not found")
-
-# Error messages (red, stderr)
-console.error("Failed to connect")
-
-# Custom labeled line (when built-in labels don't fit)
-# label is required — use info() for the default INFO label
-console.prefix("Deployed", label="DEPLOY", label_style="bold magenta")
-
-# Command echo (arrow is chrome, command text always plain)
-console.cmd("bake build")
-console.cmd(cmd_str, arrow_style="bold red")  # e.g. echo a failed command
 ```
+
+The marks come from `MARKS` in `bake/ui/look.py` (see Shared look below), so a helper and a batch result look the same. No emoji and no built-in words (`SUCCESS`, `INFO`, ...). In GitHub Actions, `warning` and `error` print the `::warning::` / `::error::` annotations instead.
 
 **Rich Markup in Messages:**
 
@@ -51,8 +50,8 @@ console.info(f"Run [code]bakefile init --inline[/code] to create one")
 
 **Markup kwarg scope (labeled helpers):**
 
-- Rich print kwargs (`style`, `emoji`, `markup`, `highlight`, ...) apply to the **message only** — the label chrome is a `Text` object and never affected. Chrome styling uses its own params (`label_style` on `prefix`, `arrow_style` on `cmd`) so rich kwargs are never shadowed
-- `console.success("tests[unit] passed", markup=False)` keeps the green label, prints message literally
+- Rich print kwargs (`style`, `emoji`, `markup`, `highlight`, ...) apply to the **message only** — the mark or label is a `Text` object and never affected. Chrome styling uses its own params (`label_style` on `prefix`, `arrow_style` on `cmd`) so rich kwargs are never shadowed
+- `console.success("tests[unit] passed", markup=False)` keeps the green mark, prints message literally
 - With markup on (default), rich parses the message: `[unit]`-style tags are consumed, stray `[/tag]` raises `MarkupError`
 - For message text that may contain brackets (paths, globs, subprocess output), pass `markup=False`
 
@@ -67,18 +66,27 @@ This keeps `bake my-task | grep value` clean: data on stdout, progress noise on 
 
 - Prefer `block()` context manager — exception-safe (closing line printed in `finally`)
 - Avoid `start()`/`end()` pairs — easy to forget the matching `end()`, no guard
-- `line()`/`thin_line()` for manual separators
+- No rules anywhere: `line()` prints a blank line, `thin_line()` prints nothing. `block()` accepts its old frame options (`line_style`, `title_mode`, `start_label`, `end_label`, `end_title`, `outer_line_char`, `inner_line_char`) and ignores them
 
 ```python
 with console.block("Running tests"):
     bakebook.ctx.run("pytest")
 ```
 
+```
+┌ Running tests
+...
+└ Running tests
+```
+
+`script_block(title, script)` prints `┌ title`, the script raw (no gutter, indent, markup or wrapping), then a blank line, so it copies cleanly from its first line to its last.
+
 **Plain (no-color) output:**
 
-- Any console function accepts `no_color=True` to emit zero ANSI codes (labels get `[INFO]`-style brackets)
+- Any console function accepts `no_color=True` to emit zero ANSI codes; `NO_COLOR` does the same for the default consoles
+- The marks stay; only the ANSI codes go. A caller's own label gets brackets (`[DEPLOY] msg`)
 - Use for machine-parseable output: `console.echo(value, no_color=True)`
-- Emoji glyphs (✅ ⚠️ ❌) still render — they are unicode, not ANSI
+- Without Unicode (the console's encoding, `supports_unicode()`), the marks fall back to `ASCII_MARKS`
 
 **Type hints:**
 
