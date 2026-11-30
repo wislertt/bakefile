@@ -2,6 +2,7 @@
 name: cd
 
 on:
+    # (editable)
     push:
         branches:
             - main
@@ -15,13 +16,16 @@ concurrency:
     cancel-in-progress: false
 
 jobs:
-    # (editable) versioning and release
+    # ====================================================
+    # Versioning
+    # ====================================================
     semantic-release:
         name: semantic-release
         permissions:
-            contents: write
-            issues: write
-            pull-requests: write
+            contents: write # push the release tag and the GitHub release
+            issues: write # comment on the issues a release resolves
+            pull-requests: write # comment on the pull requests a release includes
+        # (editable) pin
         uses: wislertt/zerv/.github/workflows/shared-semantic-release.yml@348c40b7e38f9ac640b85919de2d45c7077f6507 # v0.8.42
         with:
             allowed_workflow_dispatch_branches: '["main"]'
@@ -29,13 +33,15 @@ jobs:
 
     zerv-versioning:
         needs: semantic-release
-        if: needs.semantic-release.outputs.is_valid_semantic_release == 'true'
+        if: ${{ needs.semantic-release.outputs.is_valid_semantic_release == 'true' }}
+        # (editable) pin
         uses: wislertt/zerv/.github/workflows/shared-zerv-versioning.yml@348c40b7e38f9ac640b85919de2d45c7077f6507 # v0.8.42
 
     create-version-prefix-tags:
         needs: zerv-versioning
         permissions:
-            contents: write
+            contents: write # push the version prefix tags
+        # (editable) pin
         uses: wislertt/zerv/.github/workflows/shared-create-tags.yml@348c40b7e38f9ac640b85919de2d45c7077f6507 # v0.8.42
         with:
             tags: >-
@@ -44,35 +50,47 @@ jobs:
                   "${{ fromJson(needs.zerv-versioning.outputs.versions).v_major_minor }}"
                 ]
 
-    # (editable) jobs
+    # (editable) more jobs below
+
+    # ====================================================
+    # Checks
+    # ====================================================
     test:
-        uses: ./.github/workflows/test.yml
+        uses: $/.github/workflows/test.yml
+        # repository secrets; to use an environment, take this job over in the section's block and drop the ignore
+        # jactionlint ignore=secrets-outside-env
         secrets:
             SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
             CODECOV_TOKEN: ${{ secrets.CODECOV_TOKEN }}
 
     pre-commit:
-        uses: ./.github/workflows/pre-commit.yml
+        uses: $/.github/workflows/pre-commit.yml
 
+    # (editable) more jobs below
+
+    # ====================================================
+    # Deployment without environment
+    # ====================================================
     publish-pypi:
         needs: zerv-versioning
-        uses: ./.github/workflows/publish.yml
+        uses: $/.github/workflows/publish.yml
         with:
             version: ${{ fromJson(needs.zerv-versioning.outputs.versions).pep440 }}
-            python_version: "3.15"
             registry: pypi
+        # repository secrets; to use an environment, take this job over in the section's block and drop the ignore
+        # jactionlint ignore=secrets-outside-env
         secrets:
             PYPI_API_TOKEN: ${{ secrets.PYPI_API_TOKEN }}
 
+    # (editable) more jobs below
     publish-test-pypi:
         needs: zerv-versioning
-        uses: ./.github/workflows/publish.yml
+        uses: $/.github/workflows/publish.yml
         with:
             version: ${{ fromJson(needs.zerv-versioning.outputs.versions).pep440 }}
-            python_version: "3.15"
             registry: test-pypi
             allow_fail: true # test-pypi is unreliable
+        # repository secrets; to use an environment, edit this job and drop the ignore
+        # jactionlint ignore=secrets-outside-env
         secrets:
             PYPI_API_TOKEN: ${{ secrets.TEST_PYPI_API_TOKEN }}
-
-    # (editable) more jobs below

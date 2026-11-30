@@ -18,7 +18,7 @@ from bakelib.refreshable_cache.fnox import (
     _project_root,
     run_fnox,
 )
-from bakelib.space.fnox import FnoxSpace
+from bakelib.spaces.misc.fnox import FnoxSpace
 
 
 def _real_bin(name: str) -> str | None:

@@ -32,9 +32,9 @@ def test_bake_does_not_import_bakelib() -> None:
     ("source", "expected"),
     [
         ("import bakelib", True),
-        ("import bakelib.space", True),
+        ("import bakelib.spaces", True),
         ("from bakelib import Space", True),
-        ("from bakelib.space.base import BaseSpace", True),
+        ("from bakelib.spaces.base import BaseSpace", True),
         ("from . import bakelib", False),
         ("import bake", False),
         ('LOG = "warning,bake=debug,bakelib=debug"', False),

@@ -1,0 +1,45 @@
+import re
+
+import orjson
+
+from bake import Context
+
+# mirrors mise's tool-arg grammar (src/cli/args/tool_arg.rs parse_input)
+_MISE_TOOL_SPEC = re.compile(
+    r"^(?P<name>(?:[^:@\[]+:)?(?:@[^@\[]+)?[^@\[]*)"
+    r"(?:\[(?P<options>[^\]]*)\])?"
+    r"(?:@(?P<version>.*))?$"
+)
+
+
+def setup_mise(ctx: Context) -> None:
+    ctx.run("brew install mise")
+
+
+def install_mise_tools(ctx: Context) -> None:
+    ctx.run("mise install")
+    ctx.run("mise doctor")
+    ctx.run("mise list --local")
+    ctx.run("mise upgrade")
+
+
+def _strip_mise_options(tool: str) -> str:
+    # mise list keys are bare ids: no [options], no @version
+    match = _MISE_TOOL_SPEC.match(tool)
+    return match["name"] if match is not None else tool
+
+
+def local_mise_tools(ctx: Context) -> set[str]:
+    # read-only: run even in dry-run so a preview sees the real tools
+    result = ctx.run(
+        "mise list --local --current --json",
+        stream=False,
+        echo=False,
+        capture_output=True,
+        clean_capture_output=False,  # parsed as JSON below
+        dry_run=False,
+        check=False,
+    )
+    if not result or not result.stdout:
+        return set()
+    return {_strip_mise_options(tool) for tool in orjson.loads(result.stdout)}

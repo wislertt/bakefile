@@ -4,7 +4,8 @@ import warnings
 from collections.abc import Callable
 from contextvars import ContextVar
 from dataclasses import dataclass
-from inspect import get_annotations
+from functools import cached_property
+from inspect import get_annotations, getattr_static
 from typing import Annotated, Any, ClassVar
 
 import typer
@@ -24,6 +25,7 @@ from bake.utils.constants import (
     DEFAULT_BAKE_LOG_VERBOSITY,
 )
 from bake.utils.exceptions import (
+    BakebookError,
     CommandConflictError,
     ContextNotAvailableError,
 )
@@ -464,6 +466,8 @@ class Bakebook(BaseSettings):
 
     def _get_bound_method(self, name: str) -> CommandFunction | None:
         """Get a bound method, static method, or class method by name."""
+        if isinstance(getattr_static(self, name, None), (property, cached_property)):
+            return None
         try:
             with warnings.catch_warnings():
                 warnings.filterwarnings(
@@ -483,17 +487,33 @@ class Bakebook(BaseSettings):
         excluded = set(self.__class__.__exclude_command_methods__)
         logger.debug("Excluding %d methods: %s", len(excluded), excluded)
 
+        to_register: list[tuple[CommandFunction, CommandKwargs]] = []
+        matched: set[str] = set()
         for name in dir(self):
-            if name in excluded:
-                continue
-
             bound_method = self._get_bound_method(name)
             if bound_method is None:
                 continue
 
             cmd_kwargs = self._get_command_kwargs(bound_method)
-            if cmd_kwargs:
-                self._register_command(bound_method, cmd_kwargs)
+            if not cmd_kwargs:
+                continue
+            if name in excluded:
+                matched.add(name)
+                continue
+            to_register.append((bound_method, cmd_kwargs))
+
+        unmatched = [
+            name for name in self.__class__.__exclude_command_methods__ if name not in matched
+        ]
+        if unmatched:
+            entries = ", ".join(repr(name) for name in unmatched)
+            raise BakebookError(
+                f"{self.__class__.__name__}.__exclude_command_methods__: {entries} matches no "
+                "command method (list method names like test_all, not command names like test-all)"
+            )
+
+        for bound_method, cmd_kwargs in to_register:
+            self._register_command(bound_method, cmd_kwargs)
 
     def _register_command(self, method: CommandFunction, cmd_kwargs: CommandKwargs) -> None:
         cmd_name = cmd_kwargs.name or get_command_name(method.__name__)

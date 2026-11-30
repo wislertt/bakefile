@@ -126,10 +126,12 @@
                 "group": "bakelib",
                 "pages": [
                     "bakelib/spaces",
+                    "bakelib/node",
                     "bakelib/environments",
                     "bakelib/cache",
                     "bakelib/secrets",
-                    "bakelib/managed-content"
+                    "bakelib/managed-content",
+                    "bakelib/meta-bakebook"
                 ]
             },
             {

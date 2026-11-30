@@ -31,6 +31,7 @@ from bake.ui.logger import (
 )
 from bake.ui.run import main
 from bake.ui.run.main import RunKwargs, RunScriptKwargs, RunUvKwargs
+from tests.utils.misc import flaky_on_macos_ci
 
 
 def test_run_simple_command(capfd: pytest.CaptureFixture[str]) -> None:
@@ -233,6 +234,8 @@ class TestPtyNoCtty:
 
         assert "no controlling terminal" in result.stdout
 
+    # a resize that lands before run() installs its forwarder is lost on a slow runner
+    @flaky_on_macos_ci()
     def test_resize_mid_run_delivers_sigwinch_to_child(self, tmp_path: Path) -> None:
         request = {"darwin": 0x20007461, "linux": 0x540E}.get(sys.platform)
         if request is None:

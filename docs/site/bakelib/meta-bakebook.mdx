@@ -1,0 +1,75 @@
+---
+title: MetaBakebook
+description: MetaBakebook runs one bake command in each SubBakebook of a monorepo, each in its own bake process.
+---
+
+A monorepo often has one `bakefile.py` per project below a root `bakefile.py`. `MetaBakebook` lets the root declare those SubBakebooks and run any command across them with `bake foreach`. Each SubBakebook runs in its own `bake` process with its own Bakebook (bake never merges bakefiles), and the root never imports them.
+
+```python
+from bakelib import MetaBakebook, SubBakebook
+
+bakebook = MetaBakebook(
+    sub_bakebooks=[
+        "services/*",
+        SubBakebook("infra", env={"ENV": "dev"}),
+    ]
+)
+```
+
+```bash
+bake foreach lint                       # bake lint in every SubBakebook, in parallel
+bake foreach test -k smoke              # everything after the command goes to the SubBakebook
+bake foreach -c 1 setup-dev             # one SubBakebook at a time, in declared order
+bake foreach --include 'services/*' --exclude '*/legacy' update
+bake foreach --keep-going lint          # start the remaining SubBakebooks after a failure
+```
+
+## SubBakebooks
+
+`sub_bakebooks` lists paths relative to the root `bakefile.py`, globs allowed:
+
+- A folder is a SubBakebook when it holds a `bakefile.py`; a glob skips matched folders without one.
+- A path to a `.py` file runs that file (`bake -C <folder> -f <file>`).
+- `SubBakebook(path, env={...})` sets environment variables for that SubBakebook's process (every match, for a glob). The SubBakebook's own [Env Bakebooks](/bakelib/environments) resolve them, so `SubBakebook("infra", env={"ENV": "dev"})` runs the dev Bakebook of `infra/bakefile.py`.
+- An entry that matches no `bakefile.py` fails the run, and a SubBakebook declared twice runs once.
+
+A SubBakebook can be a `MetaBakebook` itself, so `bake foreach` nests.
+
+## bake foreach
+
+`bake foreach [flags] <command> [args]` runs `bake -C <dir> <command> [args]` for each SubBakebook. Its own flags end at the first plain word, so no `--` is needed and the SubBakebook's flags never clash with them:
+
+- `--include <glob>`, `--exclude <glob>`: run only, or skip, SubBakebooks whose path matches; repeatable. A pattern that matches no SubBakebook fails the run.
+- `-c N`, `--concurrency N`: how many SubBakebooks run at once. They run in parallel by default; `-c 1` runs them one at a time with live output.
+- `--keep-going`: without it, no SubBakebook starts after one fails; those already running finish.
+
+A SubBakebook that lacks the command fails like any other failure. The run ends with a summary and exits non-zero when any SubBakebook failed.
+
+To make a root run its SubBakebooks in order by default (Terraform layers, for example), set `foreach_concurrency` in a subclass:
+
+```python
+from bakelib import MetaBakebook
+
+
+class LayersBakebook(MetaBakebook):
+    foreach_concurrency: int | None = 1
+
+
+bakebook = LayersBakebook(sub_bakebooks=["network", "cluster", "apps"])
+```
+
+## With a root Space
+
+A root that has its own commands mixes `MetaBakebook` into its Space:
+
+```python
+from bakelib import MetaBakebook, PythonSpace
+
+
+class RootSpace(PythonSpace, MetaBakebook): ...
+
+
+bakebook = RootSpace(sub_bakebooks=["packages/*"])
+```
+
+`bake lint` lints the root project; `bake foreach lint` lints every SubBakebook.
