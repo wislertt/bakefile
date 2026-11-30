@@ -122,7 +122,7 @@ What is printed, the same on a terminal and piped:
 ```
 
 - No start lines. One result line per entry when it ends, names padded to the longest one.
-- A parallel entry's output is read line by line while it runs, stderr merged into stdout (`run_lines` in `bake/ui/run/main.py`), and kept. A failed entry's output follows its result line at once under a `│` gutter, in written order. On a terminal a long line wraps with the gutter repeated; piped it goes out whole.
+- A parallel entry's output is read line by line while it runs, stderr merged into stdout (`run_lines` in `bake/ui/run/main.py`), and kept. A failed entry's output follows its result line at once under a `│` gutter, in written order. On an interactive terminal a long line wraps with the gutter repeated; piped or in CI (GitHub Actions forces a terminal but is not interactive) it goes out whole.
 - The summary counts passed, failed and skipped (never started after a fail-fast stop), then lists the failed names only.
 - `--dry-run` prints `● name  $ command` per entry and no summary.
 - A sequential batch prints `● name  $ command` before each entry and its result line after; the entry's raw output goes straight to the terminal in between (not captured, not changed, so prompts, colours and progress bars still work, and a failure is not printed twice). Then the same summary.
@@ -137,14 +137,14 @@ Runner options:
 
 | Option                | Runner   | Effect                                                         |
 | --------------------- | -------- | -------------------------------------------------------------- |
-| `dry_run`             | both     | print the start lines only, run nothing                        |
+| `dry_run`             | both     | print one `●` start line per entry, run nothing, no summary    |
 | `fail_fast`           | both     | start no entry after a failure; running ones finish            |
 | `show_summary`        | both     | `False` drops the summary; a failure still exits 1             |
 | `max_workers`         | parallel | entries run at once (default: CPU count, capped at batch size) |
 | `show_fail_output`    | parallel | `False` keeps a failure to its one line                        |
 | `show_success_output` | parallel | print a passing entry's output like a failed one's             |
 
-The runners own processes, threads, fail-fast and the exit code; they send events (`EntryStarted`, `EntryWrote`, `EntryEnded`, times in seconds since the batch started) to `BatchDisplay` (`bake/ui/run/display.py`), which decides what is printed (`apply`, `summary`, `dry_run`) and what the live lines are (`frame(width, height, now)`). The runner draws `frame` with Rich `Live` only on an interactive console.
+The runners own processes, threads, fail-fast and the exit code; they send events (`EntryStarted`, `EntryWrote`, `EntryEnded`, keyed by the entry's index so names may repeat, times in seconds since the batch started) to `BatchDisplay` (`bake/ui/run/display.py`), which decides what is printed (`apply`, `summary`, `dry_run`) and what the live lines are (`frame(width, height, now)`). The runner draws `frame` with Rich `Live` only on an interactive console.
 
 ### Shared look (`bake/ui/look.py`)
 
@@ -154,7 +154,7 @@ Pieces the batch display and the console helpers share:
 - `format_duration(seconds)`: `0.8s`, `1m05s`.
 - `result_line(name, exit_code, seconds, name_width=...)`: `✓ name  time` or `✗ name  exit N  time`.
 - `start_line(name, command, name_width=...)`: `● name  $ command`.
-- `gutter_block(lines)`: captured output under ` │`; `GutterLine` wraps on a terminal and goes out whole otherwise.
+- `gutter_block(lines)`: captured output under ` │`; `GutterLine` wraps on an interactive terminal and goes out whole otherwise.
 - `print_lines(console, lines)`: prints them, with every style dropped on a no-colour console.
 
 Names are bold; commands, times and the ` in Ns` of the summary are dimmed; `exit N` is red; summary counts are green, red and yellow.
@@ -169,8 +169,8 @@ the live env read keeps runtime changes working.
 
 The console module applies the gate at console construction:
 
-- Colors enabled: Labels show as "SUCCESS", "WARNING", "ERROR"
-- NO_COLOR set (non-empty, per no-color.org): Labels show as "[SUCCESS]", "[WARNING]", "[ERROR]"
+- Colors enabled: marks (`✓`, `!`, `✗`, ...) and a `prefix` label are coloured
+- NO_COLOR set (non-empty, per no-color.org): marks stay as they are, without colour or bold; only a label you pass yourself (`prefix`, `info(label=...)`) gets brackets, e.g. `[DEPLOY]`
 - Empty string counts as unset
 
 Child processes: `run()` forwards the decision via `FORCE_COLOR` /
