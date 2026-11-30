@@ -281,6 +281,10 @@ class TestRunRustupUpdate:
         monkeypatch.setattr(Path, "exists", mock_exists)
         # Mock shutil.rmtree to prevent actual deletion
         monkeypatch.setattr("shutil.rmtree", mock_rmtree)
+        # undo the autouse no_rustup_temp_cleanup stub: this test runs the real cleanup
+        monkeypatch.setattr(
+            "bakelib.spaces.rust.space._cleanup_rustup_temp_dirs", _cleanup_rustup_temp_dirs
+        )
 
         _cleanup_rustup_temp(retry_state=mock.MagicMock())
 
@@ -306,6 +310,10 @@ class TestRunRustupUpdate:
         monkeypatch.setattr(Path, "exists", mock_exists)
         # Mock shutil.rmtree to prevent actual deletion
         monkeypatch.setattr("shutil.rmtree", mock_rmtree)
+        # undo the autouse no_rustup_temp_cleanup stub: this test runs the real cleanup
+        monkeypatch.setattr(
+            "bakelib.spaces.rust.space._cleanup_rustup_temp_dirs", _cleanup_rustup_temp_dirs
+        )
 
         _cleanup_rustup_temp(retry_state=mock.MagicMock())
 

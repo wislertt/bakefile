@@ -41,3 +41,9 @@ def offline_gitignore_templates(monkeypatch: pytest.MonkeyPatch) -> None:
 def no_local_mise_tools(monkeypatch: pytest.MonkeyPatch) -> None:
     # Migrations check the real mise config otherwise, so lint results would depend on the repo
     monkeypatch.setattr("bakelib.spaces.github_actions.space.local_mise_tools", lambda _ctx: set())
+
+
+@pytest.fixture(autouse=True)
+def no_rustup_temp_cleanup(monkeypatch: pytest.MonkeyPatch) -> None:
+    # the cleanup rmtrees the real ~/.rustup/tmp and downloads; xdist workers race on them
+    monkeypatch.setattr("bakelib.spaces.rust.space._cleanup_rustup_temp_dirs", lambda: None)
