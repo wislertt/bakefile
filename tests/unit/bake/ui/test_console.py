@@ -15,8 +15,14 @@ from bake.ui.look import ASCII_MARKS
 def colour_err(monkeypatch: pytest.MonkeyPatch) -> io.StringIO:
     buf = io.StringIO()
     # no_color=False overrides the NO_COLOR the autouse disable_colors fixture sets.
+    # Rich's auto-detected legacy Windows mode trims the width by one when a height (LINES) is set.
     tty = console.Console(
-        file=buf, force_terminal=True, color_system="truecolor", no_color=False, width=60
+        file=buf,
+        force_terminal=True,
+        color_system="truecolor",
+        no_color=False,
+        width=60,
+        legacy_windows=False,
     )
     monkeypatch.setattr(console, "err", tty)
     return buf
