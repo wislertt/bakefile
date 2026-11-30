@@ -73,3 +73,23 @@ bakebook = RootSpace(sub_bakebooks=["packages/*"])
 ```
 
 `bake lint` lints the root project; `bake foreach lint` lints every SubBakebook.
+
+## From your own command
+
+`bake foreach` is a thin wrapper around the protected step `_foreach(args, *, include=None, exclude=None, concurrency=None, keep_going=False)`, so any command of a subclass can run a batch over the SubBakebooks without parsing CLI flags. It behaves exactly as `bake foreach` with the same options: it honours `--dry-run` and uses `foreach_concurrency` when `concurrency` is not given.
+
+```python
+from bake import command
+from bakelib import MetaBakebook, PythonSpace
+
+
+class RootSpace(PythonSpace, MetaBakebook):
+    @command(help="Update every SubBakebook except the legacy one")
+    def update_services(self) -> None:
+        self._foreach(["update"], exclude=["services/legacy"], keep_going=True)
+
+
+bakebook = RootSpace(sub_bakebooks=["services/*"])
+```
+
+`bake update-services` tries every SubBakebook and exits non-zero when any failed, as `bake foreach --exclude services/legacy --keep-going update` would. A step override can call it too: bakefile's own `bakefile.py` updates its `examples/*` during `bake update` with `self._foreach(["update", "-ff"], keep_going=True)`.
