@@ -92,6 +92,7 @@ class TemplateSuite:
 
     def assert_all_templates_declared(self) -> None:
         declared = {case.template for case in self._cases if case.managed_file.text is None}
+        declared |= self._read_templates
         on_disk = self._templates_on_disk()
         # Python modules in managed/ hold template strings, they are not templates themselves
         on_disk -= {t for t in on_disk - declared if t.endswith(".py")}
@@ -222,6 +223,16 @@ class TemplateSuite:
         ]
 
     @cached_property
+    def _read_templates(self) -> set[str]:
+        return {
+            template
+            for space_cls in self._spaces
+            for managed_file in _bare(space_cls)._get_read_templates()
+            if managed_file.text is None
+            and (template := self._template_path(managed_file)) is not None
+        }
+
+    @cached_property
     def _spaces(self) -> list[type[BaseSpace]]:
         for package in self.packages:
             for module in pkgutil.walk_packages(_package_dirs(package), f"{package}."):
@@ -315,7 +326,7 @@ def _offline(
     return type(f"Offline{space_cls.__name__}", (_concrete(space_cls),), stubs)
 
 
-def _managed_files_of(space_cls: type[BaseSpace]) -> dict[str, ManagedFile]:
+def _bare(space_cls: type[BaseSpace]) -> BaseSpace:
     concrete = _concrete(space_cls)
     # skips construction, where some Spaces validate fields; a child's switch reads its default
     space = concrete.__new__(concrete)
@@ -324,4 +335,8 @@ def _managed_files_of(space_cls: type[BaseSpace]) -> dict[str, ManagedFile]:
         for name, info in concrete.model_fields.items()
     }
     object.__setattr__(space, "__dict__", defaults)
-    return space._get_managed_files()
+    return space
+
+
+def _managed_files_of(space_cls: type[BaseSpace]) -> dict[str, ManagedFile]:
+    return _bare(space_cls)._get_managed_files()

@@ -1,6 +1,6 @@
 from collections.abc import Generator, Mapping
 from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 import typer
@@ -9,6 +9,7 @@ from bake.ui import console
 
 from .engine import (
     LOCK_FILE,
+    BlockCheck,
     ManagedContentError,
     ManagedFile,
     Plan,
@@ -48,6 +49,7 @@ class ManagedContent:
     root: Path
     managed_files: Mapping[str, ManagedFile]
     values: Mapping[str, object]
+    checks: Mapping[str, BlockCheck] = field(default_factory=dict)
 
     def lock(self, *, dry_run: bool, rebuild: bool = False) -> None:
         with exit_on_error():
@@ -104,7 +106,7 @@ class ManagedContent:
         with exit_on_error():
             templates = load_templates(self.managed_files, self.values)
             locked, notes = drop_detached(read_lock(self.root), self.managed_files)
-            plan = plan_sync(self.root, templates, locked, force=force)
+            plan = plan_sync(self.root, templates, locked, force=force, checks=self.checks)
             plan.notes[:0] = notes
         _report_errors(plan)
         return plan

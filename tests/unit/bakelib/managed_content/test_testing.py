@@ -45,6 +45,17 @@ class ToolSpace(BaseSpace):
 """
 
 
+READER_SPACES = """
+from bakelib.managed_content import ManagedFile
+from bakelib.spaces.base import BaseSpace
+
+
+class ReaderSpace(BaseSpace):
+    def _get_read_templates(self) -> list[ManagedFile]:
+        return [*super()._get_read_templates(), ManagedFile(__package__, "snippet.yml")]
+"""
+
+
 @dataclass
 class Kit:
     name: str
@@ -144,6 +155,16 @@ def test_template_no_space_writes_fails(make_kit) -> None:
 
     with pytest.raises(AssertionError, match=r"tools/managed/orphan\.yml: no Space writes it"):
         kit.suite.assert_all_templates_declared()
+
+
+def test_template_a_space_reads_into_another_file_counts_as_written(make_kit) -> None:
+    kit = make_kit()
+    reader_dir = kit.package_dir / "reader"
+    (reader_dir / "managed").mkdir(parents=True)
+    (reader_dir / "__init__.py").write_text(textwrap.dedent(READER_SPACES))
+    (reader_dir / "managed" / "snippet.yml").write_text("x: 1\n")
+
+    kit.suite.assert_all_templates_declared()
 
 
 def test_template_listed_as_unused_may_stay_without_a_space(make_kit) -> None:

@@ -4,8 +4,9 @@ import pytest
 
 from bakelib.managed_content import ManagedFile
 from bakelib.managed_content.testing import TemplateCase, TemplateSuite
+from bakelib.spaces import github_actions
 from bakelib.spaces.dvc import DvcSpace
-from bakelib.spaces.github_actions import GitHubActionsSpace
+from bakelib.spaces.github_actions import ZERV_MINIMAL, ZervFlowGitHubActionsSpace, ZervFlowJobs
 from bakelib.utils.gitignore import Upstream
 
 SNAPSHOT_DIR = Path(__file__).parent / "github_gitignore"
@@ -17,16 +18,26 @@ GITHUB_GITIGNORE_SNAPSHOT = Upstream(
 )
 
 
-class ReusableWorkflowsSpace(GitHubActionsSpace):
-    # no bakelib Space writes these yet; a repo adds them itself, as bakefile.py does
-    def _get_managed_files(self) -> dict[str, ManagedFile]:
-        return {
-            **super()._get_managed_files(),
-            **{
-                f".github/workflows/{name}": ManagedFile("bakelib.spaces.github_actions", name)
-                for name in ("test.yml", "pre-commit.yml", "publish.yml")
-            },
-        }
+class ReusableWorkflowsSpace(ZervFlowGitHubActionsSpace):
+    # no bakelib Space declares jobs that call these; a repo adds them itself, as bakefile.py does
+    def _get_zerv_flow_jobs(self) -> ZervFlowJobs:
+        jobs = super()._get_zerv_flow_jobs()
+        for name in ("test.yml", "pre-commit.yml", "publish.yml"):
+            jobs.workflows[f".github/workflows/{name}"] = ManagedFile(github_actions.__name__, name)
+        return jobs
+
+
+class ZervFlowMinimalSpace(ZervFlowGitHubActionsSpace):
+    def _get_zerv_versioning(self) -> ManagedFile:
+        return ZERV_MINIMAL
+
+
+class ZervFlowGatesSpace(ZervFlowGitHubActionsSpace):
+    def _get_zerv_flow_jobs(self) -> ZervFlowJobs:
+        jobs = super()._get_zerv_flow_jobs()
+        jobs.ci.deploy_env.shown = True
+        jobs.ci.deploy.shown = True
+        return jobs
 
 
 SUITE = TemplateSuite(
@@ -34,7 +45,7 @@ SUITE = TemplateSuite(
     expected_dir=Path(__file__).parent / "expected",
     gitignore_upstream=GITHUB_GITIGNORE_SNAPSHOT,
     space_attrs={DvcSpace: {"dvc_remote_name": "origin", "dvc_remote_url": "s3://bucket"}},
-    spaces=[ReusableWorkflowsSpace],
+    spaces=[ReusableWorkflowsSpace, ZervFlowMinimalSpace, ZervFlowGatesSpace],
 )
 CASES = SUITE.cases()
 WORKFLOW_CASES = [case for case in CASES if case.path.startswith(".github/workflows/")]

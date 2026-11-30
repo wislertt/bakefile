@@ -15,6 +15,9 @@ concurrency:
     cancel-in-progress: false
 
 jobs:
+    # ====================================================
+    # Versioning and Release
+    # ====================================================
     # (editable) versioning and release
     semantic-release:
         name: semantic-release
@@ -43,7 +46,3 @@ jobs:
                   "${{ fromJson(needs.zerv-versioning.outputs.versions).v_major }}",
                   "${{ fromJson(needs.zerv-versioning.outputs.versions).v_major_minor }}"
                 ]
-
-    # (editable) jobs
-
-    # (editable) more jobs below

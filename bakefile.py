@@ -27,6 +27,7 @@ from bakelib import (
     params,
 )
 from bakelib.managed_content import ManagedFile
+from bakelib.spaces.github_actions import ZervFlowJobs
 from bakelib.spaces.github_actions.space import ACTIONS_UP_MIN_AGE_DAYS
 from scripts.locked_pins import (
     PYPROJECT_PATH,
@@ -40,6 +41,28 @@ from scripts.locked_pins import (
 from scripts.template_pins import bump_template_pins
 
 logger = logging.getLogger(__name__)
+
+WORKFLOWS_PACKAGE = "bakelib.spaces.github_actions"
+TEST_JOB = """\
+uses: $/.github/workflows/test.yml
+# repository secrets; to use an environment, edit this job and drop the ignore
+# jactionlint ignore=secrets-outside-env
+secrets:
+    SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+    CODECOV_TOKEN: ${{ secrets.CODECOV_TOKEN }}
+"""
+PRE_COMMIT_JOB = "uses: $/.github/workflows/pre-commit.yml\n"
+PUBLISH_PYPI_JOB = """\
+needs: zerv-versioning
+uses: $/.github/workflows/publish.yml
+with:
+    version: ${{ fromJson(needs.zerv-versioning.outputs.versions).pep440 }}
+    registry: pypi
+# repository secrets; to use an environment, edit this job and drop the ignore
+# jactionlint ignore=secrets-outside-env
+secrets:
+    PYPI_API_TOKEN: ${{ secrets.PYPI_API_TOKEN }}
+"""
 
 
 class MyBakebook(
@@ -60,17 +83,17 @@ class MyBakebook(
         "FNOX_BWS_ACCESS_TOKEN": "Bitwarden access token",
     }
 
-    def _get_managed_files(self) -> dict[str, ManagedFile]:
-        return {
-            **super()._get_managed_files(),
-            ".github/workflows/test.yml": ManagedFile("bakelib.spaces.github_actions", "test.yml"),
-            ".github/workflows/pre-commit.yml": ManagedFile(
-                "bakelib.spaces.github_actions", "pre-commit.yml"
-            ),
-            ".github/workflows/publish.yml": ManagedFile(
-                "bakelib.spaces.github_actions", "publish.yml"
-            ),
-        }
+    def _get_zerv_flow_jobs(self) -> ZervFlowJobs:
+        jobs = super()._get_zerv_flow_jobs()
+        for workflow in (jobs.ci, jobs.cd):
+            workflow.test_and_lint.jobs["test"] = TEST_JOB
+            workflow.test_and_lint.jobs["pre-commit"] = PRE_COMMIT_JOB
+        jobs.cd.deploy.jobs["publish-pypi"] = PUBLISH_PYPI_JOB
+        for name in ("test.yml", "pre-commit.yml", "publish.yml"):
+            jobs.workflows[f".github/workflows/{name}"] = ManagedFile(WORKFLOWS_PACKAGE, name)
+        # the test-PyPI jobs are hand-written in the deploy blocks
+        jobs.ci.deploy.shown = True
+        return jobs
 
     def test(self, durations: params.DurationsOption = None) -> None:
         self._test(tests_paths="tests/unit/", parallel=True, durations=durations)

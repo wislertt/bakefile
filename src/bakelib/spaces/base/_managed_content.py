@@ -31,6 +31,9 @@ class _ManagedContentSpace(_PreCommitSpace):
             ".pre-commit-config.yaml": self._pre_commit_config(),
         }
 
+    def _get_read_templates(self) -> list[ManagedFile]:
+        return []
+
     def _get_managed_values(self, fetch: Fetch) -> dict[str, str]:
         gitignore = self._get_managed_files().get(GITIGNORE)
         if gitignore is None or gitignore.detached:

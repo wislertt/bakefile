@@ -14,6 +14,9 @@ concurrency:
     cancel-in-progress: false
 
 jobs:
+    # ====================================================
+    # Versioning and Release
+    # ====================================================
     # (editable) versioning and release
 {% editable versioning %}
     semantic-release:
@@ -44,11 +47,4 @@ jobs:
                   "${{ fromJson(needs.zerv-versioning.outputs.versions).v_major_minor }}"
                 ]
 {% endeditable %}
-
-    # (editable) jobs
-{% editable space_jobs %}
-{% endeditable %}
-
-    # (editable) more jobs below
-{% editable jobs %}
-{% endeditable %}
+    {% hook zerv_flow_sections %}
