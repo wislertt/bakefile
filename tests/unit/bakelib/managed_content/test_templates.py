@@ -50,8 +50,8 @@ class ZervFlowGatesSpace(ZervFlowGitHubActionsSpace):
     zerv_flow = ZervFlowJobs(
         ci=ZervFlowWorkflow(
             versioning=ZERV_CI_VERSIONING,
-            deploy_env=[ZERV_CHECK_DEPLOY_ENV_LABELS],
-            deploy=[ZERV_CHECK_DEPLOY_LABEL],
+            deploy_with_env=[ZERV_CHECK_DEPLOY_ENV_LABELS],
+            deploy_without_env=[ZERV_CHECK_DEPLOY_LABEL],
         ),
         cd=ZervFlowWorkflow(versioning=ZERV_CD_VERSIONING),
     )
@@ -78,7 +78,7 @@ class ZervFlowStepsSpace(ZervFlowGitHubActionsSpace):
     zerv_flow = ZervFlowJobs(
         ci=ZervFlowWorkflow(
             versioning=ZERV_CI_VERSIONING,
-            test_and_lint=[ZervFlowJob("build", STEPS_JOB)],
+            checks=[ZervFlowJob("build", STEPS_JOB)],
             extra=ZervFlowSection(shown=True),
         ),
         cd=ZervFlowWorkflow(versioning=ZERV_CD_VERSIONING),

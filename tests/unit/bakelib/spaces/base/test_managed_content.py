@@ -1652,7 +1652,7 @@ class TestCiCdWorkflows:
             ManagedZervSpace().managed_content_sync()
 
         written = (project / path).read_text()
-        assert "    # Versioning and Release\n" in written
+        assert "    # Versioning\n" in written
         assert (
             "        # (editable) pin\n"
             "        uses: wislertt/zerv/.github/workflows/shared-zerv-versioning.yml@"

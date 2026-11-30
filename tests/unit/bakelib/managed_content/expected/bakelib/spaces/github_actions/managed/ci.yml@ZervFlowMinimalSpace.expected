@@ -15,7 +15,7 @@ concurrency:
 
 jobs:
     # ====================================================
-    # Versioning and Release
+    # Versioning
     # ====================================================
     zerv-versioning:
         name: zerv-versioning

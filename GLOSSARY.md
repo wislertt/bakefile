@@ -136,6 +136,18 @@ _Avoid_: release flow, CI/CD (bare)
 A named job in the ordered list of one section of the zerv flow's ci or cd workflow. It is declared in a kind of flow, one `ZervFlowJobs` value that the repo's bakebook or a company Space picks with the `zerv_flow` class attribute (one bakelib ships, such as the Python library kind, or one it writes), or on top of the picked kind in the flow Space's hook, where a subclass places, replaces or drops it by its name. Its Space owns it: sync rewrites it as fixed text on every run, and only the ref of each pinned `uses:` is the repo's to edit. A job the repo writes by hand in a section's editable block is the repo's own and is not a zerv flow job. Stack Spaces declare none.
 _Avoid_: flow job (bare), stack job, space job, CI job (bare)
 
+**Zerv flow section**:
+One of the five ordered groups of jobs in the zerv flow's ci or cd workflow: Versioning, Checks, **Deployment with environment**, **Deployment without environment** and Extra. Checks holds the jobs that must pass before anything is deployed.
+_Avoid_: stage, group, Test and Lint, Versioning and Release, verification
+
+**Deployment with environment**:
+A deployment into an **Env**, which holds one version at a time, so the new version replaces the one running there.
+_Avoid_: environment deployment, deployment (bare)
+
+**Deployment without environment**:
+A deployment that targets no **Env**: each version lands beside the earlier ones and replaces nothing. Publishing a package is one form of it.
+_Avoid_: publish (as the general word), environment-less deployment, no-env deployment, deployment (bare)
+
 ## Versioning
 
 **Git version**:

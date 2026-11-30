@@ -47,10 +47,10 @@ STEPS_KEY = re.compile(r"steps:\s*(?:#.*)?")
 TEMPLATE_TAG = re.compile(r"\{%|\{\{-?\s*bakefile\b")
 ONCE_PER_WORKFLOW = "a job name appears once per workflow, remove one of the two"
 SECTION_TITLES = {
-    "versioning": "Versioning and Release",
-    "test_and_lint": "Test and Lint",
-    "deploy_env": "Deployment with environment",
-    "deploy": "Deployment without environment",
+    "versioning": "Versioning",
+    "checks": "Checks",
+    "deploy_with_env": "Deployment with environment",
+    "deploy_without_env": "Deployment without environment",
     "extra": "Extra",
 }
 
@@ -97,20 +97,20 @@ def _as_section(content: ZervFlowSectionContent | None, name: str) -> ZervFlowSe
 @dataclass(init=False)
 class ZervFlowWorkflow:
     versioning: ZervFlowSection
-    test_and_lint: ZervFlowSection
-    deploy_env: ZervFlowSection
-    deploy: ZervFlowSection
+    checks: ZervFlowSection
+    deploy_with_env: ZervFlowSection
+    deploy_without_env: ZervFlowSection
     extra: ZervFlowSection
 
     def __init__(
         self,
         versioning: ZervFlowSectionContent | None = None,
-        test_and_lint: ZervFlowSectionContent | None = None,
-        deploy_env: ZervFlowSectionContent | None = None,
-        deploy: ZervFlowSectionContent | None = None,
+        checks: ZervFlowSectionContent | None = None,
+        deploy_with_env: ZervFlowSectionContent | None = None,
+        deploy_without_env: ZervFlowSectionContent | None = None,
         extra: ZervFlowSectionContent | None = None,
     ) -> None:
-        contents = (versioning, test_and_lint, deploy_env, deploy, extra)
+        contents = (versioning, checks, deploy_with_env, deploy_without_env, extra)
         for section_field, content in zip(fields(self), contents, strict=True):
             setattr(self, section_field.name, content)
 
@@ -200,16 +200,16 @@ ZERV_PYTHON_LIB_WORKFLOWS = {
     ".github/workflows/publish.yml": ManagedFile(__package__, "publish.yml"),
 }
 ZERV_FLOW_PYTHON = ZervFlowJobs(
-    ci=ZervFlowWorkflow(versioning=ZERV_CI_VERSIONING, test_and_lint=_PYTHON_CHECKS),
-    cd=ZervFlowWorkflow(versioning=ZERV_CD_VERSIONING, test_and_lint=_PYTHON_CHECKS),
+    ci=ZervFlowWorkflow(versioning=ZERV_CI_VERSIONING, checks=_PYTHON_CHECKS),
+    cd=ZervFlowWorkflow(versioning=ZERV_CD_VERSIONING, checks=_PYTHON_CHECKS),
     workflows=ZERV_PYTHON_WORKFLOWS,
 )
 ZERV_FLOW_PYTHON_LIB = ZervFlowJobs(
-    ci=ZervFlowWorkflow(versioning=ZERV_CI_VERSIONING, test_and_lint=_PYTHON_CHECKS),
+    ci=ZervFlowWorkflow(versioning=ZERV_CI_VERSIONING, checks=_PYTHON_CHECKS),
     cd=ZervFlowWorkflow(
         versioning=ZERV_CD_VERSIONING,
-        test_and_lint=_PYTHON_CHECKS,
-        deploy=[ZERV_PUBLISH_PYPI],
+        checks=_PYTHON_CHECKS,
+        deploy_without_env=[ZERV_PUBLISH_PYPI],
     ),
     workflows=ZERV_PYTHON_LIB_WORKFLOWS,
 )

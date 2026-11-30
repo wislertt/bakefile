@@ -68,19 +68,19 @@ They are then managed like any other file: locked in `bake.lock`, with the same 
 
 `ZervFlowGitHubActionsSpace` writes the [zerv](https://github.com/wislertt/zerv) flow: `ci.yml` versions every pull request with zerv, `cd.yml` has semantic-release cut `vX.Y.Z` on main and zerv add the `vMAJOR` and `vMAJOR.MINOR` tags, `semantic-pull-request.yml` checks pull request titles, and `.releaserc.mjs` configures semantic-release. The ci and cd workflows fix their `permissions:` and `concurrency:`, hold their triggers in one editable block, and their jobs come in sections, always in this order:
 
-| Section                        | Editable block  | Shown                       |
-| ------------------------------ | --------------- | --------------------------- |
-| Versioning and Release         | `versioning`    | by default                  |
-| Test and Lint                  | `test_and_lint` | with jobs, or when `shown`  |
-| Deployment with environment    | `deploy_env`    | with jobs, or when `shown`  |
-| Deployment without environment | `deploy`        | with jobs, or when `shown`  |
-| Extra                          | `extra`         | with jobs, or when `shown`  |
+| Section                        | Editable block       | Shown                      |
+| ------------------------------ | -------------------- | -------------------------- |
+| Versioning                     | `versioning`         | by default                 |
+| Checks                         | `checks`             | with jobs, or when `shown` |
+| Deployment with environment    | `deploy_with_env`    | with jobs, or when `shown` |
+| Deployment without environment | `deploy_without_env` | with jobs, or when `shown` |
+| Extra                          | `extra`              | with jobs, or when `shown` |
 
 Each section is a ruler banner with its title, its declared jobs as fixed text in list order, then `# (editable) more jobs below` and one editable block, empty by default, for the jobs only your repo needs. A shown section with no declared jobs is the banner, the marker and the block:
 
 ```yaml
     # ====================================================
-    # Test and Lint
+    # Checks
     # ====================================================
     lint:
         # (editable) pin
@@ -137,7 +137,7 @@ class CompanySpace(ZervFlowGitHubActionsSpace):
 
 Write the text as it stands in the file, indented four spaces under `on:`.
 
-**A kind of flow as one value.** A kind of flow (a Python library, a company service) is one `ZervFlowJobs` value that you read top to bottom, and a bakebook or a company Space picks it with one class attribute, `zerv_flow`. `ZervFlowJobs`, `ZervFlowWorkflow`, `ZervFlowSection` and `ZervFlowJob` are exported from `bakelib.spaces.github_actions`. `ci` and `cd` are each a `ZervFlowWorkflow` with one section per keyword (`versioning`, `test_and_lint`, `deploy_env`, `deploy`, `extra`), and `workflows` maps a project path to the `ManagedFile` of a reusable workflow your jobs call. Every part is optional, and a section is written as a plain list or tuple of jobs (or as a `ZervFlowSection` when you also set `shown`). A `ZervFlowJob` is a name and the job's YAML text, the body under the job's key, written at column 0; the flow writes the key and indents the body. A section renders its jobs in list order. The jobs refer to zerv directly, such as `needs: zerv-versioning` and `${{ fromJson(needs.zerv-versioning.outputs.versions).pep440 }}`.
+**A kind of flow as one value.** A kind of flow (a Python library, a company service) is one `ZervFlowJobs` value that you read top to bottom, and a bakebook or a company Space picks it with one class attribute, `zerv_flow`. `ZervFlowJobs`, `ZervFlowWorkflow`, `ZervFlowSection` and `ZervFlowJob` are exported from `bakelib.spaces.github_actions`. `ci` and `cd` are each a `ZervFlowWorkflow` with one section per keyword (`versioning`, `checks`, `deploy_with_env`, `deploy_without_env`, `extra`), and `workflows` maps a project path to the `ManagedFile` of a reusable workflow your jobs call. Every part is optional, and a section is written as a plain list or tuple of jobs (or as a `ZervFlowSection` when you also set `shown`). A `ZervFlowJob` is a name and the job's YAML text, the body under the job's key, written at column 0; the flow writes the key and indents the body. A section renders its jobs in list order. The jobs refer to zerv directly, such as `needs: zerv-versioning` and `${{ fromJson(needs.zerv-versioning.outputs.versions).pep440 }}`.
 
 ```python
 from bakelib import PythonLibSpace, ZervFlowGitHubActionsSpace
@@ -151,10 +151,10 @@ class MyBakebook(ZervFlowGitHubActionsSpace, PythonLibSpace):
 
 **Shipped kinds and jobs.** A Python repo picks one of two kinds bakelib ships and writes no job text. Both are exported from `bakelib.spaces.github_actions`, with the jobs they are built from and the reusable workflow files those jobs call:
 
-| Kind                   | On top of `ZERV_FLOW_BASE`                                                                       | `workflows`                 |
-| ---------------------- | ------------------------------------------------------------------------------------------------ | --------------------------- |
-| `ZERV_FLOW_PYTHON`     | `ZERV_TEST` and `ZERV_PRE_COMMIT` in Test and Lint of ci and cd                                  | `ZERV_PYTHON_WORKFLOWS`     |
-| `ZERV_FLOW_PYTHON_LIB` | the same, plus `ZERV_PUBLISH_PYPI` in Deployment without environment of cd                       | `ZERV_PYTHON_LIB_WORKFLOWS` |
+| Kind                   | On top of `ZERV_FLOW_BASE`                                                 | `workflows`                 |
+| ---------------------- | -------------------------------------------------------------------------- | --------------------------- |
+| `ZERV_FLOW_PYTHON`     | `ZERV_TEST` and `ZERV_PRE_COMMIT` in Checks of ci and cd                   | `ZERV_PYTHON_WORKFLOWS`     |
+| `ZERV_FLOW_PYTHON_LIB` | the same, plus `ZERV_PUBLISH_PYPI` in Deployment without environment of cd | `ZERV_PYTHON_LIB_WORKFLOWS` |
 
 | Job                 | Name           | Calls                                                                                       |
 | ------------------- | -------------- | ------------------------------------------------------------------------------------------- |
@@ -193,13 +193,13 @@ def deploy(target: str) -> ZervFlowJob:
 COMPANY_SERVICE = ZervFlowJobs(
     ci=ZervFlowWorkflow(
         versioning=ZERV_CI_VERSIONING,
-        test_and_lint=COMPANY_CHECKS,
-        deploy_env=[ZERV_CHECK_DEPLOY_ENV_LABELS, deploy("staging")],
+        checks=COMPANY_CHECKS,
+        deploy_with_env=[ZERV_CHECK_DEPLOY_ENV_LABELS, deploy("staging")],
     ),
     cd=ZervFlowWorkflow(
         versioning=ZERV_CD_VERSIONING,
-        test_and_lint=COMPANY_CHECKS,
-        deploy_env=[deploy("production")],
+        checks=COMPANY_CHECKS,
+        deploy_with_env=[deploy("production")],
     ),
     workflows=ZERV_PYTHON_WORKFLOWS,
 )
@@ -211,7 +211,7 @@ class CompanyServiceSpace(ZervFlowGitHubActionsSpace):
 
 - **The default.** A bakebook that sets nothing gets `ZERV_FLOW_BASE`, also exported: the two default versioning sets, no other job and no reusable workflow. The shipped kinds cost nothing until you pick one.
 - **Reusable workflows.** `workflows` lists the files your jobs call. Take bakelib's from `ZERV_PYTHON_WORKFLOWS` or `ZERV_PYTHON_LIB_WORKFLOWS`, and add your own with `{**ZERV_PYTHON_WORKFLOWS, ".github/workflows/docs.yml": ManagedFile(...)}`. A kind stores its own copy of the dict.
-- **A kind states its versioning set.** A workflow written without `versioning=` has an empty Versioning and Release section, so name the set, as above.
+- **A kind states its versioning set.** A workflow written without `versioning=` has an empty Versioning section, so name the set, as above.
 - **Shared pieces.** Kinds are built from job values and lists of jobs, such as `COMPANY_CHECKS` above, so two kinds reuse the same jobs. A job that needs arguments comes from a function that returns a `ZervFlowJob`, such as `deploy()` above, so the kind still reads as one value.
 - **A company Space.** A company Space sets `zerv_flow` for every repo that composes it, and a repo's own `zerv_flow` wins over its Space's. The order of your bakebook's bases does not change the output.
 
@@ -224,9 +224,9 @@ class MyBakebook(ZervFlowGitHubActionsSpace, PythonLibSpace):
 
     def _get_zerv_flow_jobs(self) -> ZervFlowJobs:
         jobs = super()._get_zerv_flow_jobs()
-        jobs.ci.test_and_lint.jobs.append(ZervFlowJob("docs", DOCS_JOB))
+        jobs.ci.checks.jobs.append(ZervFlowJob("docs", DOCS_JOB))
         # the gate a test-PyPI job written in ci's block needs
-        jobs.ci.deploy.jobs.insert(0, ZERV_CHECK_DEPLOY_LABEL)
+        jobs.ci.deploy_without_env.jobs.insert(0, ZERV_CHECK_DEPLOY_LABEL)
         jobs.ci.extra.shown = True
         return jobs
 ```
@@ -234,7 +234,7 @@ class MyBakebook(ZervFlowGitHubActionsSpace, PythonLibSpace):
 Every change to a section is ordinary list use: `append`, `insert`, `extend`, `del`, item assignment and `clear`. The one method a section adds is `index(name)`, the position of the job with that name, so a subclass places a job next to one of its parent's, replaces a job where it stands, or drops it:
 
 ```python
-section = jobs.ci.test_and_lint
+section = jobs.ci.checks
 section.jobs.insert(0, ZervFlowJob("first", FIRST_JOB))
 section.jobs.insert(section.index("pre-commit"), ZervFlowJob("docs", DOCS_JOB))
 section.jobs[section.index("test")] = ZervFlowJob("test", OTHER_TEST_JOB)
@@ -245,7 +245,7 @@ del section.jobs[section.index("pre-commit")]
 
 A job name appears once per workflow. A name twice in one section's list fails, naming the section and the job, and the same name declared in two sections of one workflow fails, naming both sections. See "Job names" below for jobs you write in a block.
 
-**Versioning sets.** Versioning and Release is a section like the others, and its jobs are ordinary jobs. bakelib exports three sets from `bakelib.spaces.github_actions`, each a tuple of jobs in render order:
+**Versioning sets.** Versioning is a section like the others, and its jobs are ordinary jobs. bakelib exports three sets from `bakelib.spaces.github_actions`, each a tuple of jobs in render order:
 
 | Set                          | Jobs                                                                | Used by      |
 | ---------------------------- | ------------------------------------------------------------------- | ------------ |
@@ -281,7 +281,7 @@ The flow adds no gate on its own, in ci or in cd: whoever declares a ci deploy j
 ```python
 ci = ZervFlowWorkflow(
     versioning=ZERV_CI_VERSIONING,
-    deploy=[ZERV_CHECK_DEPLOY_LABEL, ZervFlowJob("publish-test-pypi", PUBLISH_TEST_PYPI_JOB)],
+    deploy_without_env=[ZERV_CHECK_DEPLOY_LABEL, ZervFlowJob("publish-test-pypi", PUBLISH_TEST_PYPI_JOB)],
 )
 ```
 
@@ -311,7 +311,7 @@ from bakelib.spaces.github_actions import read_zerv_flow_jobs
 COMPANY_CI_VERSIONING = read_zerv_flow_jobs(Path(__file__).parent / "zerv_flow_jobs" / "ci-versioning.yml")
 ```
 
-**Hidden sections and `shown`.** A section with no jobs in a workflow is left out of that workflow's file, except Versioning and Release, which is shown by default. Set `shown` on it, in a kind (`ZervFlowWorkflow(extra=ZervFlowSection(shown=True))`) or in the hook (`jobs.ci.extra.shown = True`), to get its banner and an empty block for your first job there; `ci` and `cd` are separate, so a section can show in one workflow only.
+**Hidden sections and `shown`.** A section with no jobs in a workflow is left out of that workflow's file, except Versioning, which is shown by default. Set `shown` on it, in a kind (`ZervFlowWorkflow(extra=ZervFlowSection(shown=True))`) or in the hook (`jobs.ci.extra.shown = True`), to get its banner and an empty block for your first job there; `ci` and `cd` are separate, so a section can show in one workflow only.
 
 **One owner per job.** Every job in ci and cd has one owner:
 
@@ -342,7 +342,7 @@ The bumper is exported as `bump_action_pins(paths, min_age_days)` from `bakelib.
 ```python
 def _get_zerv_flow_jobs(self) -> ZervFlowJobs:
     jobs = super()._get_zerv_flow_jobs()
-    section = jobs.ci.test_and_lint
+    section = jobs.ci.checks
     del section.jobs[section.index("lint")]
     section.shown = True
     return jobs

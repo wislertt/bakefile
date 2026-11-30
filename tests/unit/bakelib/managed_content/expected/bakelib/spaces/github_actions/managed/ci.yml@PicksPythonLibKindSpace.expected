@@ -15,7 +15,7 @@ concurrency:
 
 jobs:
     # ====================================================
-    # Versioning and Release
+    # Versioning
     # ====================================================
     check-pre-release:
         name: check-pre-release
@@ -54,7 +54,7 @@ jobs:
     # (editable) more jobs below
 
     # ====================================================
-    # Test and Lint
+    # Checks
     # ====================================================
     test:
         uses: $/.github/workflows/test.yml

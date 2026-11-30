@@ -4,6 +4,6 @@ pin_zerv_versioning_wislertt_zerv
 pin_tag_pre_release_wislertt_zerv
 versioning
 pin_check_deploy_env_labels_wislertt_zerv
-deploy_env
+deploy_with_env
 pin_check_deploy_label_wislertt_zerv
-deploy
+deploy_without_env

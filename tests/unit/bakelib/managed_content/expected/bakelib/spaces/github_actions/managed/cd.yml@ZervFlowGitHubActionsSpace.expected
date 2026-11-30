@@ -17,7 +17,7 @@ concurrency:
 
 jobs:
     # ====================================================
-    # Versioning and Release
+    # Versioning
     # ====================================================
     semantic-release:
         name: semantic-release

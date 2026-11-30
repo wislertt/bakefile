@@ -3,5 +3,5 @@ pin_semantic_release_wislertt_zerv
 pin_zerv_versioning_wislertt_zerv
 pin_create_version_prefix_tags_wislertt_zerv
 versioning
-test_and_lint
-deploy
+checks
+deploy_without_env

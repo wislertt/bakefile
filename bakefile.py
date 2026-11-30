@@ -73,7 +73,7 @@ class MyBakebook(
     def _get_zerv_flow_jobs(self) -> ZervFlowJobs:
         jobs = super()._get_zerv_flow_jobs()
         # ci declares no job here; the section holds the hand-written test-PyPI job
-        jobs.ci.deploy.shown = True
+        jobs.ci.deploy_without_env.shown = True
         return jobs
 
     def _update_project(self) -> None:

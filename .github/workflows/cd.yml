@@ -17,7 +17,7 @@ concurrency:
 
 jobs:
     # ====================================================
-    # Versioning and Release
+    # Versioning
     # ====================================================
     semantic-release:
         name: semantic-release
@@ -53,7 +53,7 @@ jobs:
     # (editable) more jobs below
 
     # ====================================================
-    # Test and Lint
+    # Checks
     # ====================================================
     test:
         uses: $/.github/workflows/test.yml

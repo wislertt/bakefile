@@ -45,10 +45,10 @@ SEMANTIC_PR_WORKFLOW = ".github/workflows/semantic-pull-request.yml"
 RULE = "    # ====================================================\n"
 MORE_JOBS = "    # (editable) more jobs below\n"
 PIN = "        # (editable) pin\n"
-VERSIONING_BANNER = f"{RULE}    # Versioning and Release\n{RULE}"
-TEST_AND_LINT_BANNER = f"{RULE}    # Test and Lint\n{RULE}"
+VERSIONING_BANNER = f"{RULE}    # Versioning\n{RULE}"
+CHECKS_BANNER = f"{RULE}    # Checks\n{RULE}"
 TEST_AND_LINT = (
-    f"\n{TEST_AND_LINT_BANNER}"
+    f"\n{CHECKS_BANNER}"
     "    test:\n"
     "        uses: ./.github/workflows/test.yml\n"
     "\n"
@@ -88,8 +88,8 @@ class PythonJobs(ZervFlowGitHubActionsSpace):
     def _get_zerv_flow_jobs(self) -> ZervFlowJobs:
         jobs = super()._get_zerv_flow_jobs()
         for workflow in (jobs.ci, jobs.cd):
-            workflow.test_and_lint.jobs.append(ZervFlowJob("test", TEST_JOB))
-            workflow.test_and_lint.jobs.append(ZervFlowJob("pre-commit", PRE_COMMIT_JOB))
+            workflow.checks.jobs.append(ZervFlowJob("test", TEST_JOB))
+            workflow.checks.jobs.append(ZervFlowJob("pre-commit", PRE_COMMIT_JOB))
         for path in (TEST_WORKFLOW, PRE_COMMIT_WORKFLOW):
             jobs.workflows[path] = ManagedFile(github_actions.__name__, path.rsplit("/", 1)[-1])
         return jobs
@@ -98,7 +98,7 @@ class PythonJobs(ZervFlowGitHubActionsSpace):
 class PublishJobs(PythonJobs):
     def _get_zerv_flow_jobs(self) -> ZervFlowJobs:
         jobs = super()._get_zerv_flow_jobs()
-        jobs.cd.deploy.jobs.append(ZervFlowJob("publish-pypi", PUBLISH_PYPI_JOB))
+        jobs.cd.deploy_without_env.jobs.append(ZervFlowJob("publish-pypi", PUBLISH_PYPI_JOB))
         jobs.workflows[PUBLISH_WORKFLOW] = ManagedFile(github_actions.__name__, "publish.yml")
         return jobs
 
@@ -138,7 +138,7 @@ class CompanySpace(PythonJobs):
     def _get_zerv_flow_jobs(self) -> ZervFlowJobs:
         jobs = super()._get_zerv_flow_jobs()
         for workflow in (jobs.ci, jobs.cd):
-            section = workflow.test_and_lint
+            section = workflow.checks
             section.jobs[section.index("pre-commit")] = ZervFlowJob(
                 "pre-commit", COMPANY_PRE_COMMIT
             )
@@ -155,7 +155,7 @@ class PlacesJobs(FlowFirst):
     def _get_zerv_flow_jobs(self) -> ZervFlowJobs:
         jobs = super()._get_zerv_flow_jobs()
         for workflow in (jobs.ci, jobs.cd):
-            section = workflow.test_and_lint
+            section = workflow.checks
             section.jobs.insert(0, ZervFlowJob("first", "uses: company/first.yml@v1\n"))
             section.jobs.append(ZervFlowJob("last", "uses: company/last.yml@v1\n"))
             section.jobs.insert(
@@ -169,7 +169,7 @@ class ReplacesTest(FlowFirst):
     def _get_zerv_flow_jobs(self) -> ZervFlowJobs:
         jobs = super()._get_zerv_flow_jobs()
         for workflow in (jobs.ci, jobs.cd):
-            section = workflow.test_and_lint
+            section = workflow.checks
             section.jobs[section.index("test")] = ZervFlowJob("test", "uses: company/test.yml@v1\n")
         return jobs
 
@@ -178,7 +178,7 @@ class DropsTest(FlowFirst):
     def _get_zerv_flow_jobs(self) -> ZervFlowJobs:
         jobs = super()._get_zerv_flow_jobs()
         for workflow in (jobs.ci, jobs.cd):
-            del workflow.test_and_lint.jobs[workflow.test_and_lint.index("test")]
+            del workflow.checks.jobs[workflow.checks.index("test")]
         del jobs.workflows[TEST_WORKFLOW]
         return jobs
 
@@ -186,7 +186,7 @@ class DropsTest(FlowFirst):
 class AnchorsOnMissingJob(FlowFirst):
     def _get_zerv_flow_jobs(self) -> ZervFlowJobs:
         jobs = super()._get_zerv_flow_jobs()
-        section = jobs.ci.test_and_lint
+        section = jobs.ci.checks
         section.jobs.insert(section.index("renamed"), ZervFlowJob("mine", "uses: a.yml\n"))
         return jobs
 
@@ -194,7 +194,7 @@ class AnchorsOnMissingJob(FlowFirst):
 class TwiceInOneSection(FlowFirst):
     def _get_zerv_flow_jobs(self) -> ZervFlowJobs:
         jobs = super()._get_zerv_flow_jobs()
-        jobs.cd.test_and_lint.jobs.append(ZervFlowJob("test", "uses: company/other.yml@v1\n"))
+        jobs.cd.checks.jobs.append(ZervFlowJob("test", "uses: company/other.yml@v1\n"))
         return jobs
 
 
@@ -264,8 +264,8 @@ class AssignsOneSectionTwice(FlowOnly):
         jobs = super()._get_zerv_flow_jobs()
         section = ZervFlowSection([ZervFlowJob("mine", "uses: a.yml\n")])
         jobs.ci.extra = section
-        jobs.cd.deploy = section
-        jobs.cd.deploy.jobs.append(ZervFlowJob("cd-only", "uses: a.yml\n"))
+        jobs.cd.deploy_without_env = section
+        jobs.cd.deploy_without_env.jobs.append(ZervFlowJob("cd-only", "uses: a.yml\n"))
         return jobs
 
 
@@ -344,14 +344,16 @@ class ClashesWithVersioning(FlowOnly):
 class ClashesWithCompanyVersioning(CompanyVersioning):
     def _get_zerv_flow_jobs(self) -> ZervFlowJobs:
         jobs = super()._get_zerv_flow_jobs()
-        jobs.ci.deploy.jobs.append(ZervFlowJob("affected-projects", "uses: company/other.yml@v1\n"))
+        jobs.ci.deploy_without_env.jobs.append(
+            ZervFlowJob("affected-projects", "uses: company/other.yml@v1\n")
+        )
         return jobs
 
 
 class ClashesWithCdVersioning(FlowOnly):
     def _get_zerv_flow_jobs(self) -> ZervFlowJobs:
         jobs = super()._get_zerv_flow_jobs()
-        jobs.cd.test_and_lint.jobs.append(
+        jobs.cd.checks.jobs.append(
             ZervFlowJob("semantic-release", "uses: company/release.yml@v1\n")
         )
         return jobs
@@ -407,7 +409,7 @@ class TestSections:
         assert text.endswith(f"{last}\n{MORE_JOBS}")
 
     @pytest.mark.parametrize("path", [CI, CD])
-    def test_jobs_declared_through_the_hook_render_under_test_and_lint(
+    def test_jobs_declared_through_the_hook_render_under_checks(
         self, tmp_path: Path, path: str
     ) -> None:
         text = _sync(FlowFirst, tmp_path)[path]
@@ -479,7 +481,7 @@ class TestDeclaringJobs:
         text = _sync(PlacesJobs, tmp_path)[path]
 
         assert text.endswith(
-            f"{TEST_AND_LINT_BANNER}"
+            f"{CHECKS_BANNER}"
             "    first:\n"
             f"{PIN}"
             "        uses: company/first.yml@v1\n"
@@ -505,7 +507,7 @@ class TestDeclaringJobs:
         text = _sync(ReplacesTest, tmp_path)[path]
 
         assert text.endswith(
-            f"{TEST_AND_LINT_BANNER}"
+            f"{CHECKS_BANNER}"
             "    test:\n"
             f"{PIN}"
             "        uses: company/test.yml@v1\n"
@@ -521,7 +523,7 @@ class TestDeclaringJobs:
         err = _sync_error(AnchorsOnMissingJob, tmp_path, capsys)
 
         assert "'renamed'" in err
-        assert "'test_and_lint'" in err
+        assert "'checks'" in err
         assert list(tmp_path.iterdir()) == []
 
     def test_a_job_twice_in_one_section_fails_naming_the_section_and_the_job(
@@ -530,7 +532,7 @@ class TestDeclaringJobs:
         err = _sync_error(TwiceInOneSection, tmp_path, capsys)
 
         assert "'test'" in err
-        assert "twice in section 'test_and_lint'" in err
+        assert "twice in section 'checks'" in err
         assert list(tmp_path.iterdir()) == []
 
     @pytest.mark.parametrize(
@@ -610,7 +612,7 @@ class TestDeclaringJobs:
         err = _sync_error(Clash, tmp_path, capsys)
 
         assert "'test'" in err
-        assert "test_and_lint" in err
+        assert "checks" in err
         assert "extra" in err
         assert list(tmp_path.iterdir()) == []
 
@@ -705,8 +707,8 @@ class TestVersioning:
         ("space_cls", "job", "section"),
         [
             (ClashesWithVersioning, "tag-pre-release", "extra"),
-            (ClashesWithCompanyVersioning, "affected-projects", "deploy"),
-            (ClashesWithCdVersioning, "semantic-release", "test_and_lint"),
+            (ClashesWithCompanyVersioning, "affected-projects", "deploy_without_env"),
+            (ClashesWithCdVersioning, "semantic-release", "checks"),
         ],
     )
     def test_a_job_named_like_a_versioning_job_fails_naming_both(
@@ -728,10 +730,10 @@ class DeploysEverywhere(FlowOnly):
     def _get_zerv_flow_jobs(self) -> ZervFlowJobs:
         jobs = super()._get_zerv_flow_jobs()
         for workflow in (jobs.ci, jobs.cd):
-            workflow.deploy_env.jobs.append(
+            workflow.deploy_with_env.jobs.append(
                 ZervFlowJob("deploy-app", "uses: company/deploy-app.yml@v1\n")
             )
-            workflow.deploy.jobs.append(
+            workflow.deploy_without_env.jobs.append(
                 ZervFlowJob("deploy-docs", "uses: company/deploy-docs.yml@v1\n")
             )
         return jobs
@@ -740,29 +742,29 @@ class DeploysEverywhere(FlowOnly):
 class GatedCiDeploys(DeploysEverywhere):
     def _get_zerv_flow_jobs(self) -> ZervFlowJobs:
         jobs = super()._get_zerv_flow_jobs()
-        jobs.ci.deploy_env.jobs.insert(0, ZERV_CHECK_DEPLOY_ENV_LABELS)
-        jobs.ci.deploy.jobs.insert(0, ZERV_CHECK_DEPLOY_LABEL)
+        jobs.ci.deploy_with_env.jobs.insert(0, ZERV_CHECK_DEPLOY_ENV_LABELS)
+        jobs.ci.deploy_without_env.jobs.insert(0, ZERV_CHECK_DEPLOY_LABEL)
         return jobs
 
 
 class ShowsCiDeploy(FlowOnly):
     def _get_zerv_flow_jobs(self) -> ZervFlowJobs:
         jobs = super()._get_zerv_flow_jobs()
-        jobs.ci.deploy.shown = True
+        jobs.ci.deploy_without_env.shown = True
         return jobs
 
 
 class DeclaresCiDeployGate(FlowOnly):
     def _get_zerv_flow_jobs(self) -> ZervFlowJobs:
         jobs = super()._get_zerv_flow_jobs()
-        jobs.ci.deploy.jobs.append(ZERV_CHECK_DEPLOY_LABEL)
+        jobs.ci.deploy_without_env.jobs.append(ZERV_CHECK_DEPLOY_LABEL)
         return jobs
 
 
 class ReplacesGate(DeclaresCiDeployGate):
     def _get_zerv_flow_jobs(self) -> ZervFlowJobs:
         jobs = super()._get_zerv_flow_jobs()
-        section = jobs.ci.deploy
+        section = jobs.ci.deploy_without_env
         section.jobs[section.index(ZERV_CHECK_DEPLOY_LABEL.name)] = ZervFlowJob(
             ZERV_CHECK_DEPLOY_LABEL.name, "uses: company/gate.yml@v1\n"
         )
@@ -772,24 +774,28 @@ class ReplacesGate(DeclaresCiDeployGate):
 class ClashesWithOwnGate(DeclaresCiDeployGate):
     def _get_zerv_flow_jobs(self) -> ZervFlowJobs:
         jobs = super()._get_zerv_flow_jobs()
-        jobs.ci.deploy.jobs.append(ZervFlowJob("check-deploy-label", "uses: company/gate.yml@v1\n"))
+        jobs.ci.deploy_without_env.jobs.append(
+            ZervFlowJob("check-deploy-label", "uses: company/gate.yml@v1\n")
+        )
         return jobs
 
 
 class ClashesWithLaterGate(FlowOnly):
     def _get_zerv_flow_jobs(self) -> ZervFlowJobs:
         jobs = super()._get_zerv_flow_jobs()
-        jobs.ci.test_and_lint.jobs.append(
+        jobs.ci.checks.jobs.append(
             ZervFlowJob("check-deploy-env-labels", "uses: company/gate.yml@v1\n")
         )
-        jobs.ci.deploy_env.jobs.append(ZERV_CHECK_DEPLOY_ENV_LABELS)
+        jobs.ci.deploy_with_env.jobs.append(ZERV_CHECK_DEPLOY_ENV_LABELS)
         return jobs
 
 
 class SameNameAsGateInCd(GatedCiDeploys):
     def _get_zerv_flow_jobs(self) -> ZervFlowJobs:
         jobs = super()._get_zerv_flow_jobs()
-        jobs.cd.deploy.jobs.append(ZervFlowJob("check-deploy-label", "uses: company/gate.yml@v1\n"))
+        jobs.cd.deploy_without_env.jobs.append(
+            ZervFlowJob("check-deploy-label", "uses: company/gate.yml@v1\n")
+        )
         return jobs
 
 
@@ -858,11 +864,11 @@ class TestGates:
     @pytest.mark.parametrize(
         ("space_cls", "job", "places"),
         [
-            (ClashesWithOwnGate, "check-deploy-label", ("twice in section 'deploy'",)),
+            (ClashesWithOwnGate, "check-deploy-label", ("twice in section 'deploy_without_env'",)),
             (
                 ClashesWithLaterGate,
                 "check-deploy-env-labels",
-                ("'test_and_lint'", "'deploy_env'"),
+                ("'checks'", "'deploy_with_env'"),
             ),
         ],
     )
@@ -894,7 +900,7 @@ class TestGates:
 class DeclaresLint(ShowsCiDeploy):
     def _get_zerv_flow_jobs(self) -> ZervFlowJobs:
         jobs = super()._get_zerv_flow_jobs()
-        jobs.ci.test_and_lint.jobs.append(ZervFlowJob("lint", "uses: company/lint.yml@v1\n"))
+        jobs.ci.checks.jobs.append(ZervFlowJob("lint", "uses: company/lint.yml@v1\n"))
         return jobs
 
 
@@ -915,8 +921,8 @@ class TestEditedBlocks:
         err = _sync_error(DeclaresLint, tmp_path, capsys)
 
         assert "'lint'" in err
-        assert "'test_and_lint'" in err
-        assert "'deploy'" in err
+        assert "'checks'" in err
+        assert "'deploy_without_env'" in err
 
     def test_a_declared_job_named_like_a_job_added_to_the_versioning_block_fails(
         self, tmp_path: Path, capsys: pytest.CaptureFixture
@@ -928,7 +934,7 @@ class TestEditedBlocks:
 
         assert "'deploy-docs'" in err
         assert "'versioning'" in err
-        assert "'deploy'" in err
+        assert "'deploy_without_env'" in err
 
 
 class TestUpgrade:
@@ -991,7 +997,7 @@ class DeclaresLintJob(FlowOnly):
 
     def _get_zerv_flow_jobs(self) -> ZervFlowJobs:
         jobs = super()._get_zerv_flow_jobs()
-        jobs.ci.test_and_lint.jobs.append(ZervFlowJob("lint", self.lint_job))
+        jobs.ci.checks.jobs.append(ZervFlowJob("lint", self.lint_job))
         return jobs
 
 
@@ -1002,9 +1008,9 @@ class DeclaresLintOnFirstCall(FlowOnly):
         jobs = super()._get_zerv_flow_jobs()
         self.calls.append(1)
         if len(self.calls) == 1:
-            jobs.ci.test_and_lint.jobs.append(ZervFlowJob("lint", DeclaresLintJob.lint_job))
+            jobs.ci.checks.jobs.append(ZervFlowJob("lint", DeclaresLintJob.lint_job))
         else:
-            jobs.ci.test_and_lint.shown = True
+            jobs.ci.checks.shown = True
         return jobs
 
 
@@ -1021,7 +1027,7 @@ class MovedLintJob(DeclaresLintJob):
 class TakesLintOver(DeclaresLintJob):
     def _get_zerv_flow_jobs(self) -> ZervFlowJobs:
         jobs = super()._get_zerv_flow_jobs()
-        section = jobs.ci.test_and_lint
+        section = jobs.ci.checks
         del section.jobs[section.index("lint")]
         section.shown = True
         return jobs
@@ -1118,7 +1124,7 @@ class TestOneOwnerPerJob:
         text = _sync(ChangedLintJob, tmp_path)[CI]
 
         assert text.endswith(
-            f"{TEST_AND_LINT_BANNER}"
+            f"{CHECKS_BANNER}"
             "    lint:\n"
             f"{PIN}"
             "        uses: company/workflows/.github/workflows/lint.yml@v2\n"
@@ -1126,7 +1132,7 @@ class TestOneOwnerPerJob:
             "            strict: true\n"
             f"\n{MORE_JOBS}{OWN_JOB}"
         )
-        assert _lock(tmp_path, CI)["editable"] == {LINT_PIN: "v2", "test_and_lint": OWN_JOB}
+        assert _lock(tmp_path, CI)["editable"] == {LINT_PIN: "v2", "checks": OWN_JOB}
 
     def test_a_job_moved_to_another_repository_drops_the_stored_pin_with_a_note(
         self, tmp_path: Path, capsys: pytest.CaptureFixture
@@ -1141,7 +1147,7 @@ class TestOneOwnerPerJob:
         assert f"{CI}: editable block {LINT_PIN!r} is no longer in the template" in strip_ansi(
             capsys.readouterr().err
         )
-        assert _lock(tmp_path, CI)["editable"] == {"test_and_lint": OWN_JOB}
+        assert _lock(tmp_path, CI)["editable"] == {"checks": OWN_JOB}
 
     def test_every_pinned_call_gets_a_marker_and_its_own_block(self, tmp_path: Path) -> None:
         text = _sync(DeclaresStepsJob, tmp_path)[CI]
@@ -1259,7 +1265,7 @@ class TestOneOwnerPerJob:
 
         err = _sync_error(Clash, tmp_path, capsys)
 
-        assert "'test_and_lint'" in err
+        assert "'checks'" in err
         assert "'extra'" in err
         assert "bake.lock" not in err
 
@@ -1274,8 +1280,8 @@ class TestOneOwnerPerJob:
         err = _sync_error(DeclaresLintJob, tmp_path, capsys)
 
         assert "'lint'" in err
-        assert "block 'test_and_lint'" in err
-        assert "section 'test_and_lint'" in err
+        assert "block 'checks'" in err
+        assert "section 'checks'" in err
         assert "remove one of the two" in err
 
     def test_a_hook_that_changes_between_calls_cannot_split_the_check_from_the_render(
@@ -1289,7 +1295,7 @@ class TestOneOwnerPerJob:
 
         err = _sync_error(DeclaresLintOnFirstCall, tmp_path, capsys)
 
-        assert "job 'lint' is written in the editable block 'test_and_lint'" in err
+        assert "job 'lint' is written in the editable block 'checks'" in err
 
     @pytest.mark.parametrize("key", ['"lint"', "'lint'", "lint ", '"lint" '])
     def test_a_quoted_or_spaced_job_key_in_a_block_still_counts_as_that_job(
@@ -1302,7 +1308,7 @@ class TestOneOwnerPerJob:
 
         err = _sync_error(DeclaresLintJob, tmp_path, capsys)
 
-        assert "job 'lint' is written in the editable block 'test_and_lint'" in err
+        assert "job 'lint' is written in the editable block 'checks'" in err
 
     def test_a_job_written_in_two_blocks_fails_naming_both_blocks(
         self, tmp_path: Path, capsys: pytest.CaptureFixture
@@ -1319,7 +1325,7 @@ class TestOneOwnerPerJob:
 
         assert "'docs'" in err
         assert "'versioning'" in err
-        assert "'deploy'" in err
+        assert "'deploy_without_env'" in err
         assert "remove one of the two" in err
 
     def test_a_repo_takes_a_declared_job_over_by_dropping_it_and_writing_it_in_the_block(
@@ -1329,16 +1335,13 @@ class TestOneOwnerPerJob:
         _sync(DeclaresLintJob, tmp_path)
         workflow = tmp_path / CI
         workflow.write_text(
-            workflow.read_text().split(TEST_AND_LINT_BANNER)[0]
-            + TEST_AND_LINT_BANNER
-            + MORE_JOBS
-            + own
+            workflow.read_text().split(CHECKS_BANNER)[0] + CHECKS_BANNER + MORE_JOBS + own
         )
 
         text = _sync(TakesLintOver, tmp_path)[CI]
 
-        assert text.endswith(f"{TEST_AND_LINT_BANNER}{MORE_JOBS}{own}")
-        assert _lock(tmp_path, CI)["editable"] == {"test_and_lint": own}
+        assert text.endswith(f"{CHECKS_BANNER}{MORE_JOBS}{own}")
+        assert _lock(tmp_path, CI)["editable"] == {"checks": own}
         assert _sync(TakesLintOver, tmp_path)[CI] == text
 
 
@@ -1354,22 +1357,22 @@ def _deploy_job(target: str) -> ZervFlowJob:
 
 PYTHON_CHECKS = [ZervFlowJob("test", TEST_JOB), ZervFlowJob("pre-commit", PRE_COMMIT_JOB)]
 PYTHON_LIB = ZervFlowJobs(
-    ci=ZervFlowWorkflow(versioning=ZERV_CI_VERSIONING, test_and_lint=PYTHON_CHECKS),
+    ci=ZervFlowWorkflow(versioning=ZERV_CI_VERSIONING, checks=PYTHON_CHECKS),
     cd=ZervFlowWorkflow(
         versioning=ZERV_CD_VERSIONING,
-        test_and_lint=PYTHON_CHECKS,
-        deploy=[ZervFlowJob("publish-pypi", PUBLISH_PYPI_JOB)],
+        checks=PYTHON_CHECKS,
+        deploy_without_env=[ZervFlowJob("publish-pypi", PUBLISH_PYPI_JOB)],
     ),
     workflows=_reusable(TEST_WORKFLOW, PRE_COMMIT_WORKFLOW, PUBLISH_WORKFLOW),
 )
 COMPANY_SERVICE = ZervFlowJobs(
     ci=ZervFlowWorkflow(
         versioning=ZERV_CI_VERSIONING_MINIMAL,
-        deploy_env=(ZERV_CHECK_DEPLOY_ENV_LABELS, _deploy_job("staging")),
+        deploy_with_env=(ZERV_CHECK_DEPLOY_ENV_LABELS, _deploy_job("staging")),
     ),
     cd=ZervFlowWorkflow(
         versioning=ZERV_CD_VERSIONING,
-        deploy_env=ZervFlowSection([_deploy_job("production")]),
+        deploy_with_env=ZervFlowSection([_deploy_job("production")]),
     ),
 )
 NO_VERSIONING_SET = ZervFlowJobs(ci=ZervFlowWorkflow(extra=[AFFECTED_PROJECTS]))
@@ -1390,8 +1393,8 @@ class AddsOnTopOfPythonLib(ZervFlowGitHubActionsSpace):
 
     def _get_zerv_flow_jobs(self) -> ZervFlowJobs:
         jobs = super()._get_zerv_flow_jobs()
-        jobs.ci.test_and_lint.jobs.append(ZervFlowJob("lint-docs", "uses: company/docs.yml@v1\n"))
-        del jobs.cd.deploy.jobs[jobs.cd.deploy.index("publish-pypi")]
+        jobs.ci.checks.jobs.append(ZervFlowJob("lint-docs", "uses: company/docs.yml@v1\n"))
+        del jobs.cd.deploy_without_env.jobs[jobs.cd.deploy_without_env.index("publish-pypi")]
         del jobs.workflows[PUBLISH_WORKFLOW]
         return jobs
 
@@ -1559,7 +1562,7 @@ SHIPPED_TEST = (
     "            CODECOV_TOKEN: ${{ secrets.CODECOV_TOKEN }}\n"
 )
 SHIPPED_PRE_COMMIT = "    pre-commit:\n        uses: $/.github/workflows/pre-commit.yml\n"
-SHIPPED_TEST_AND_LINT = f"\n{TEST_AND_LINT_BANNER}{SHIPPED_TEST}\n{SHIPPED_PRE_COMMIT}\n{MORE_JOBS}"
+SHIPPED_TEST_AND_LINT = f"\n{CHECKS_BANNER}{SHIPPED_TEST}\n{SHIPPED_PRE_COMMIT}\n{MORE_JOBS}"
 SHIPPED_PUBLISH_PYPI = (
     "    publish-pypi:\n"
     "        needs: zerv-versioning\n"
@@ -1576,11 +1579,11 @@ FLOW_WORKFLOWS = {CI, CD, SEMANTIC_PR_WORKFLOW}
 CALLED = "\non:\n    workflow_call:\n"
 COMPANY_TEST = ZervFlowJob("test", "uses: company/workflows/.github/workflows/test.yml@v1\n")
 COMPANY_LIB = ZervFlowJobs(
-    ci=ZervFlowWorkflow(versioning=ZERV_CI_VERSIONING_MINIMAL, test_and_lint=[ZERV_PRE_COMMIT]),
+    ci=ZervFlowWorkflow(versioning=ZERV_CI_VERSIONING_MINIMAL, checks=[ZERV_PRE_COMMIT]),
     cd=ZervFlowWorkflow(
         versioning=ZERV_CD_VERSIONING,
-        test_and_lint=[ZERV_PRE_COMMIT, ZERV_TEST],
-        deploy=[ZERV_PUBLISH_PYPI],
+        checks=[ZERV_PRE_COMMIT, ZERV_TEST],
+        deploy_without_env=[ZERV_PUBLISH_PYPI],
     ),
     workflows=ZERV_PYTHON_LIB_WORKFLOWS,
 )
@@ -1599,9 +1602,9 @@ class PicksShippedPythonLib(PythonLibSpace, ZervFlowGitHubActionsSpace):
 class ChangesShippedPythonLib(PicksShippedPythonLib):
     def _get_zerv_flow_jobs(self) -> ZervFlowJobs:
         jobs = super()._get_zerv_flow_jobs()
-        jobs.ci.deploy.jobs.insert(0, ZERV_CHECK_DEPLOY_LABEL)
+        jobs.ci.deploy_without_env.jobs.insert(0, ZERV_CHECK_DEPLOY_LABEL)
         for workflow in (jobs.ci, jobs.cd):
-            checks = workflow.test_and_lint
+            checks = workflow.checks
             del checks.jobs[checks.index("pre-commit")]
             checks.jobs[checks.index("test")] = COMPANY_TEST
         for path in ZERV_PYTHON_WORKFLOWS:
@@ -1656,7 +1659,7 @@ class TestShippedPythonKinds:
     ) -> None:
         files = _sync(PicksShippedPythonLib, tmp_path)
 
-        shipped = files[path].split(TEST_AND_LINT_BANNER)[1]
+        shipped = files[path].split(CHECKS_BANNER)[1]
 
         assert "(editable) pin" not in shipped
 
@@ -1666,7 +1669,7 @@ class TestShippedPythonKinds:
         files = _sync(ChangesShippedPythonLib, tmp_path)
 
         company_test = (
-            f"\n{TEST_AND_LINT_BANNER}"
+            f"\n{CHECKS_BANNER}"
             "    test:\n"
             f"{PIN}"
             "        uses: company/workflows/.github/workflows/test.yml@v1\n"
@@ -1710,10 +1713,9 @@ class TestShippedPythonKinds:
     ) -> None:
         files = _sync(PicksCompanyLib, tmp_path)
 
-        assert files[CI].endswith(f"\n{TEST_AND_LINT_BANNER}{SHIPPED_PRE_COMMIT}\n{MORE_JOBS}")
+        assert files[CI].endswith(f"\n{CHECKS_BANNER}{SHIPPED_PRE_COMMIT}\n{MORE_JOBS}")
         assert files[CD].endswith(
-            f"\n{TEST_AND_LINT_BANNER}{SHIPPED_PRE_COMMIT}\n{SHIPPED_TEST}\n{MORE_JOBS}"
-            + SHIPPED_DEPLOY
+            f"\n{CHECKS_BANNER}{SHIPPED_PRE_COMMIT}\n{SHIPPED_TEST}\n{MORE_JOBS}" + SHIPPED_DEPLOY
         )
         assert _workflows(files) == FLOW_WORKFLOWS | {
             TEST_WORKFLOW,
@@ -1727,7 +1729,7 @@ class TestShippedPythonKinds:
         files = _sync(FlowWithPythonLib, tmp_path)
 
         assert _workflows(files) == FLOW_WORKFLOWS
-        assert "Test and Lint" not in files[CI] + files[CD]
+        assert "Checks" not in files[CI] + files[CD]
 
 
 EVENTS_MARKER = "on:\n    # (editable)\n"
