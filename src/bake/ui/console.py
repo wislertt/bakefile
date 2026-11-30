@@ -7,7 +7,6 @@ import rich.style
 from rich.console import Console as RichConsole
 from rich.console import JustifyMethod, OverflowMethod
 from rich.emoji import Emoji
-from rich.rule import Rule
 from rich.text import Text
 from typing_extensions import TypedDict, Unpack
 
@@ -37,8 +36,6 @@ _LEGACY_WINDOWS_DEFAULT = (
 )
 
 ARROW = MARKS.cmd
-
-BLOCK_WIDTH = 70
 
 __all__ = [
     "block",
@@ -178,11 +175,44 @@ def prefix(
     **kwargs: Unpack[PrintKwargs],
 ) -> None:
     console = _get_console(stderr, no_color=no_color)
-    if no_color:
-        kwargs.setdefault("highlight", False)
-        kwargs.setdefault("markup", False)
     label_text = _get_prefix(console, emoji_code=emoji_code, label=label, label_style=label_style)
-    console.print(label_text, message, **kwargs)
+    _print_message(console, [label_text], message, no_color=no_color, **kwargs)
+
+
+def _print_message(
+    console: Console,
+    chrome: list[Text],
+    message: Any,
+    *,
+    no_color: bool,
+    message_style: str | None = None,
+    **kwargs: Unpack[PrintKwargs],
+) -> None:
+    # The highlighter would recolour numbers and paths inside a one-colour line.
+    kwargs.setdefault("highlight", False)
+    if no_color:
+        kwargs.setdefault("markup", False)
+    if message_style and not console.no_color:
+        kwargs.setdefault("style", message_style)
+    console.print(*chrome, message, **kwargs)
+
+
+def _marked(
+    message: Any,
+    *,
+    mark: str,
+    mark_style: str,
+    stderr: bool,
+    no_color: bool,
+    message_style: str | None = None,
+    **kwargs: Unpack[PrintKwargs],
+) -> None:
+    console = _get_console(stderr, no_color=no_color)
+    # Text bypasses rich markup/highlight kwargs; a no-colour console still renders bold.
+    mark_text = Text(mark, style="" if console.no_color else mark_style)
+    _print_message(
+        console, [mark_text], message, no_color=no_color, message_style=message_style, **kwargs
+    )
 
 
 def success(
@@ -192,34 +222,24 @@ def success(
     no_color: bool = False,
     **kwargs: Unpack[PrintKwargs],
 ) -> None:
-    prefix(
-        message,
-        emoji_code=":white_check_mark:",
-        label="SUCCESS",
-        label_style=BOLD_GREEN,
-        stderr=stderr,
-        no_color=no_color,
-        **kwargs,
+    _marked(
+        message, mark=MARKS.ok, mark_style=BOLD_GREEN, stderr=stderr, no_color=no_color, **kwargs
     )
 
 
 def info(
     message: str,
     *,
-    label: str = "INFO",
+    label: str = "",
     stderr: bool = True,
     no_color: bool = False,
     **kwargs: Unpack[PrintKwargs],
 ) -> None:
-    prefix(
-        message,
-        emoji_code=None,
-        label=label,
-        label_style=BLUE,
-        stderr=stderr,
-        no_color=no_color,
-        **kwargs,
-    )
+    if label:
+        prefix(message, label=label, label_style=BLUE, stderr=stderr, no_color=no_color, **kwargs)
+        return
+    console = _get_console(stderr, no_color=no_color)
+    _print_message(console, [], message, no_color=no_color, message_style=BLUE, **kwargs)
 
 
 def start(
@@ -229,7 +249,7 @@ def start(
     no_color: bool = False,
     **kwargs: Unpack[PrintKwargs],
 ) -> None:
-    info(f"{message}...", label="START", stderr=stderr, no_color=no_color, **kwargs)
+    _marked(message, mark=MARKS.open, mark_style=BLUE, stderr=stderr, no_color=no_color, **kwargs)
 
 
 def end(
@@ -239,7 +259,7 @@ def end(
     no_color: bool = False,
     **kwargs: Unpack[PrintKwargs],
 ) -> None:
-    info(message, label="END", stderr=stderr, no_color=no_color, **kwargs)
+    _marked(message, mark=MARKS.close, mark_style=BLUE, stderr=stderr, no_color=no_color, **kwargs)
 
 
 def echo(
@@ -257,18 +277,9 @@ def cmd(
     no_color: bool = False,
     **kwargs: Unpack[PrintKwargs],
 ) -> None:
-    text_arrow_style = "" if no_color else arrow_style
     console = _get_console(stderr, no_color=no_color)
-    console.print(Text(ARROW, style=text_arrow_style), Text(cmd_str), **kwargs)
-
-
-def _block_width(console: Console) -> int:
-    return min(BLOCK_WIDTH, console.size.width)
-
-
-def _get_block_label(label: str, no_color: bool) -> str:
-    # Labels are color-only markup; plain consoles strip color, so skip wrapping there.
-    return label if no_color else f"[{BLUE}]{label}[/{BLUE}]"
+    text_arrow_style = "" if console.no_color else arrow_style
+    console.print(Text(MARKS.cmd, style=text_arrow_style), Text(cmd_str), **kwargs)
 
 
 def line(
@@ -279,10 +290,9 @@ def line(
     stderr: bool = True,
     no_color: bool = False,
 ) -> None:
-    console = _get_console(stderr, no_color=no_color)
-    # Match prefix/cmd: no_color drops styles (plain consoles still render bold).
-    rule_style = "" if no_color else style
-    console.print(Rule(text, characters=char, style=rule_style), width=_block_width(console))
+    # Rules are gone from the look; the arguments stay so callers keep working.
+    del text, char, style
+    _get_console(stderr, no_color=no_color).print()
 
 
 def thin_line(
@@ -293,7 +303,20 @@ def thin_line(
     stderr: bool = True,
     no_color: bool = False,
 ) -> None:
-    line(text, char=char, style=style, stderr=stderr, no_color=no_color)
+    del text, char, style, stderr, no_color
+
+
+def _section_line(mark: str, title: str, *, title_style: str, stderr: bool, no_color: bool) -> None:
+    console = _get_console(stderr, no_color=no_color)
+    title_text = Text(title) if no_color else Text.from_markup(title, style=title_style)
+    if console.no_color:
+        # A no-colour console still renders bold, so it gets no style at all.
+        title_text = Text(title_text.plain)
+    console.print(
+        Text(mark, style="" if console.no_color else BLUE),
+        title_text,
+        highlight=False,
+    )
 
 
 @contextmanager
@@ -311,28 +334,14 @@ def block(
     stderr: bool = True,
     no_color: bool = False,
 ):
-    console = _get_console(stderr, no_color=no_color)
-    # Same no_color rule as line/prefix/cmd: skip markup so output has zero ANSI.
-    styled_title = title if no_color else f"[{title_style}]{title}[/{title_style}]"
-    start = (
-        f"{_get_block_label(start_label, no_color)} {styled_title}" if start_label else styled_title
-    )
-    if end_title:
-        end = (
-            f"{_get_block_label(end_label, no_color)} {styled_title}" if end_label else styled_title
-        )
-    else:
-        end = ""
-    if title_mode == "inline":
-        line(start, char=outer_line_char, style=line_style, stderr=stderr, no_color=no_color)
-    else:  # framed
-        line(char=outer_line_char, style=line_style, stderr=stderr, no_color=no_color)
-        console.print(start)
-        line(char=inner_line_char, style=line_style, stderr=stderr, no_color=no_color)
+    # Frame options are accepted for compatibility and ignored: a block has no rules.
+    del line_style, title_mode, start_label, end_label, end_title
+    del outer_line_char, inner_line_char
+    _section_line(MARKS.open, title, title_style=title_style, stderr=stderr, no_color=no_color)
     try:
         yield
     finally:
-        line(end, char=outer_line_char, style=line_style, stderr=stderr, no_color=no_color)
+        _section_line(MARKS.close, title, title_style=title_style, stderr=stderr, no_color=no_color)
 
 
 def script_block(
@@ -352,14 +361,18 @@ def script_block(
     if error:
         formatted = textwrap.dedent(script)
 
-    if no_color:
-        kwargs.setdefault("highlight", False)
-        kwargs.setdefault("markup", False)
-    print_kwargs: PrintKwargs = {"highlight": False}
+    # The script must copy cleanly: no markup, emoji, highlight or wrapping touches it.
+    print_kwargs: PrintKwargs = {
+        "highlight": False,
+        "markup": False,
+        "emoji": False,
+        "soft_wrap": True,
+    }
     print_kwargs.update(kwargs)
-    with block(title, end_title=False, stderr=stderr, no_color=no_color):
-        console = _get_console(stderr, no_color=no_color)
-        console.print(formatted, **print_kwargs)
+    _section_line(MARKS.open, title, title_style="bold", stderr=stderr, no_color=no_color)
+    console = _get_console(stderr, no_color=no_color)
+    console.print(formatted.strip("\n"), **print_kwargs)
+    console.print()
 
 
 def warning(
@@ -372,16 +385,16 @@ def warning(
     if bake_settings.github_actions:
         console = _get_console(stderr, no_color=no_color)
         console.print(f"::warning::{message}", **kwargs)
-    else:
-        prefix(
-            message,
-            emoji_code=":warning-emoji: ",
-            label="WARNING",
-            label_style="bold yellow",
-            stderr=stderr,
-            no_color=no_color,
-            **kwargs,
-        )
+        return
+    _marked(
+        message,
+        mark=MARKS.warn,
+        mark_style="bold yellow",
+        message_style="yellow",
+        stderr=stderr,
+        no_color=no_color,
+        **kwargs,
+    )
 
 
 def error(
@@ -394,16 +407,10 @@ def error(
     if bake_settings.github_actions:
         console = _get_console(stderr, no_color=no_color)
         console.print(f"::error::{message}", **kwargs)
-    else:
-        prefix(
-            message,
-            emoji_code=":x:",
-            label="ERROR",
-            label_style="bold red",
-            stderr=stderr,
-            no_color=no_color,
-            **kwargs,
-        )
+        return
+    _marked(
+        message, mark=MARKS.fail, mark_style="bold red", stderr=stderr, no_color=no_color, **kwargs
+    )
 
 
 def flush() -> None:

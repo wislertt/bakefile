@@ -14,6 +14,7 @@ from bake import (
     CliTask,
     GroupKwargs,
     ParallelCliTaskRunner,
+    SequentialCliTaskRunner,
     command,
     console,
 )
@@ -182,10 +183,59 @@ class MyBakebook(
         tasks[7] = CliTask(tasks[7].name, "echo resolving; sleep 4; echo built")
         ParallelCliTaskRunner(tasks, max_workers=12).run()
 
+    @command(name="sequential", group_name=DEMO, help="A sequential batch, one entry fails")
+    def demo_sequential(self) -> None:
+        SequentialCliTaskRunner(
+            demo_tasks(
+                simple="printf '\\033[32mgreen\\033[0m raw output\\n'; sleep 0.3; echo done",
+                python_package=DEMO_FAILING,
+                docs="for i in 1 2 3; do printf '\\rprogress %s/3' $i; sleep 0.2; done; echo",
+            )
+        ).run()
+
     @command(name="dry-run", group_name=DEMO, help="A batch under --dry-run")
     def demo_dry_run(self) -> None:
         tasks = demo_tasks(simple="bake update -ff", python_package="bake update -ff")
         ParallelCliTaskRunner(tasks, dry_run=True).run()
+
+    @command(name="helpers", group_name=DEMO, help="Every console helper, colour on then off")
+    def demo_helpers(self) -> None:
+        for no_color in (False, True):
+            console.echo(f"no_color={no_color}", highlight=False, no_color=no_color)
+            console.success("Lint passed", no_color=no_color)
+            console.info("Using Python 3.15", no_color=no_color)
+            console.info("Using Python 3.15", label="NOTE", no_color=no_color)
+            console.start("Running uv sync", no_color=no_color)
+            console.end("Running uv sync", no_color=no_color)
+            console.warning("lockfile is stale", no_color=no_color)
+            console.error("Command failed", no_color=no_color)
+            console.prefix("Deployed v1.2", label="DEPLOY", no_color=no_color)
+            console.cmd("uv sync", no_color=no_color)
+            with console.block("Running tests", no_color=no_color):
+                console.echo("tests run here", stderr=True, no_color=no_color)
+            console.line(no_color=no_color)
+            console.thin_line(no_color=no_color)
+
+    @command(name="script", group_name=DEMO, help="A script block, copyable line by line")
+    def demo_script(self) -> None:
+        console.script_block(
+            "Script: deploy",
+            """
+            set -euo pipefail
+            if [ -n "${CI:-}" ]; then
+                uv build
+            fi
+            uv publish --index "[pypi]"
+            """,
+        )
+
+    @command(name="run", group_name=DEMO, help="A shell command of ctx.run that passes")
+    def demo_run(self) -> None:
+        self.ctx.run("echo resolving; sleep 0.3; echo built")
+
+    @command(name="run-fail", group_name=DEMO, help="A shell command of ctx.run that fails")
+    def demo_run_fail(self) -> None:
+        self.ctx.run(DEMO_FAILING)
 
     @command()
     def uvx_install_bake_local(

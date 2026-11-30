@@ -319,15 +319,52 @@ class TestSequential:
         assert [c["cwd"] for c in calls] == ["cwd0", "cwd1", "cwd2"]
         assert all(c["stream"] and not c["capture_output"] and not c["check"] for c in calls)
 
-    def test_forwards_env_and_echo(self, monkeypatch: pytest.MonkeyPatch) -> None:
+    def test_forwards_env(self, monkeypatch: pytest.MonkeyPatch) -> None:
         calls = fake_sequential_run(monkeypatch)
 
-        SequentialCliTaskRunner(
-            [CliTask(name="t", command=["c"], env={"VIRTUAL_ENV": ""}, echo=False)]
-        ).run()
+        SequentialCliTaskRunner([CliTask(name="t", command=["c"], env={"VIRTUAL_ENV": ""})]).run()
 
         assert calls[0]["env"] == {"VIRTUAL_ENV": ""}
-        assert calls[0]["echo"] is False
+
+    def test_frames_each_entry_with_a_start_line_and_a_result_line(
+        self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
+    ) -> None:
+        calls = fake_sequential_run(monkeypatch)
+        tasks = [CliTask("examples/a", ["a", "lint"]), CliTask("b", "b test -x")]
+
+        SequentialCliTaskRunner(tasks, show_summary=False).run()
+
+        lines = printed(capsys)
+        assert lines[0] == "● examples/a  $ a lint"
+        assert re.fullmatch(rf"✓ examples/a  {TIME}", lines[1])
+        assert lines[2] == "● b           $ b test -x"
+        assert re.fullmatch(rf"✓ b           {TIME}", lines[3])
+        assert len(lines) == 4
+        assert all(c["echo"] is False for c in calls)
+
+    def test_failed_entry_gets_an_exit_code_and_no_replayed_output(
+        self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
+    ) -> None:
+        fake_sequential_run(monkeypatch, failing={"b"})
+
+        with pytest.raises(typer.Exit):
+            SequentialCliTaskRunner([task("b")], show_summary=False).run()
+
+        lines = printed(capsys)
+        assert lines[0] == "● b  $ b"
+        assert re.fullmatch(rf"✗ b  exit 1  {TIME}", lines[1])
+        assert len(lines) == 2
+
+    def test_prints_no_old_status_lines(
+        self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
+    ) -> None:
+        fake_sequential_run(monkeypatch, failing={"b"})
+
+        with pytest.raises(typer.Exit):
+            SequentialCliTaskRunner([task("a"), task("b")]).run()
+
+        out = "\n".join(printed(capsys))
+        assert not any(old in out for old in ("[START]", "[SUCCESS]", "[ERROR]", "Running", "─"))
 
     def test_takes_the_new_summary(
         self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
