@@ -20,4 +20,5 @@ Spec: [zerv flow jobs and sections](../spec.md).
 - The gates are Python strings in `zerv_flow.py` (`ZERV_GATES`), so `bake update`'s pin bump covers them (it scans `.py` templates as well as `.yml`). Each asks for `pull-requests: read`, as the pre-release check does, since zerv's label workflows live-fetch the labels.
 - A gate renders whenever its section renders, including a `shown` section with no jobs. The clash error names a gate's place as `<section> (gate)`; a gate name is free in cd.
 - bakefile's ci `deploy` block was already edited, so the gate was added to it by hand; `publish-test-pypi` now uses `has_label` of `check-deploy-label`.
+- Reverted later: bakefile's test-PyPI job is back on the `pre-release` label through `check-pre-release`, and its ci has no `check-deploy-label` job.
 - The template suite adds `ZervFlowGatesSpace` (both ci deployment sections shown) for the gates' expected file and pedantic jactionlint.

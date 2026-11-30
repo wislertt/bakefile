@@ -237,7 +237,7 @@ One model for every job, written as a value I can read.
 
 - No Migration: bakefile is the only repo whose ci and cd are managed, and it moves by hand in the change that moves the layout. The plan lists the steps, which were checked on the engine.
 - bakefile's bakebook declares its flow as one value and keeps `publish-test-pypi` in the `deploy` blocks of ci and cd.
-- With the shipped kinds, bakefile's bakebook picks the Python library kind and its hook only adds the `deploy` label gate to ci. Its three job strings, its list of reusable workflow files and the imports only they used go. Its rendered ci and cd change only in the reworded secrets comment of `test` and `publish-pypi`; `bake.lock` keeps its blocks.
+- With the shipped kinds, bakefile's bakebook picks the Python library kind and its hook only sets `shown` on ci's Deployment without environment section, which holds its hand-written test-PyPI job. That job runs on the `pre-release` label through `check-pre-release`, as it did before the flow. Its three job strings, its list of reusable workflow files and the imports only they used go. Its rendered ci and cd change only in the reworded secrets comment of `test` and `publish-pypi`; `bake.lock` keeps its blocks.
 
 ### Glossary, docs and ADRs
 
