@@ -2,7 +2,7 @@
 
 Status: ready-for-agent
 
-Written 2026-11-30, after the first build (tickets 01 to 05) was checked against the 15 local zerv repos. [The spec](spec.md) was rewritten the same day and is the target; this plan holds the evidence, the rejected options, the design detail and the work order. Tickets: [06](issues/06-every-section-holds-jobs.md), [07](issues/07-a-kind-of-flow-as-one-value.md), [08](issues/08-one-owner-per-job.md), [09](issues/09-editable-triggers.md), [10](issues/10-pin-sources.md). ADR to edit in place: [0011](../../docs/adr/0011-zerv-flow-jobs-declared-per-workflow-and-section.md).
+Written 2026-11-30, after the first build (tickets 01 to 05) was checked against the 15 local zerv repos. [The spec](spec.md) was rewritten the same day and is the target; this plan holds the evidence, the rejected options, the design detail and the work order. Tickets: [06](issues/06-every-section-holds-jobs.md), [07](issues/07-a-kind-of-flow-as-one-value.md), [08](issues/08-one-owner-per-job.md), [09](issues/09-editable-triggers.md), [10](issues/10-pin-sources.md). ADR to edit in place: [0011](../../../docs/adr/0011-zerv-flow-jobs-declared-per-workflow-and-section.md).
 
 ## How to proceed
 

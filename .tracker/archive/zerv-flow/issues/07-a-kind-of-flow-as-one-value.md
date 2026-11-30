@@ -4,7 +4,7 @@ Status: resolved
 
 Blocked by: 06
 
-Spec: [zerv flow jobs and sections](../spec.md), stories 16 to 28 and 56. Plan: [zerv flow rework](../plan.md), decision 8 and its section "A kind of flow". ADR: [0011](../../../docs/adr/0011-zerv-flow-jobs-declared-per-workflow-and-section.md).
+Spec: [zerv flow jobs and sections](../spec.md), stories 16 to 28 and 56. Plan: [zerv flow rework](../plan.md), decision 8 and its section "A kind of flow". ADR: [0011](../../../../docs/adr/0011-zerv-flow-jobs-declared-per-workflow-and-section.md).
 
 **What to build:** a kind of flow (a Python library, a company service) is one `ZervFlowJobs` value a reader takes in top to bottom, and a repo picks it with one class attribute. A change on top stays ordinary list use in the hook. Rendered output does not change in this ticket.
 

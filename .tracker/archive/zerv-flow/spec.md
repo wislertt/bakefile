@@ -8,7 +8,7 @@ Rewritten on 2026-11-30 after a review of the first build (tickets 01 to 05, res
 
 Extended on 2026-11-30, after tickets 06 to 10 were resolved (on `zerv-flow` at 2b9dde0): bakelib now ships the Python jobs and two Python kinds. This reverses the first Out of Scope item of the rewrite and takes the backlog note on zerv flow stack jobs (deleted in ticket 12). Stories 61 to 72 and the sections named "Shipped Python jobs and kinds" are the addition, built by tickets 11 and 12.
 
-First decided in a grilling session on 2026-11-29. ADR: [0011](../../docs/adr/0011-zerv-flow-jobs-declared-per-workflow-and-section.md). Replaces the flow jobs of [bakelib-implementation ticket 09](../bakelib-implementation/issues/09-zerv-flow.md).
+First decided in a grilling session on 2026-11-29. ADR: [0011](../../../docs/adr/0011-zerv-flow-jobs-declared-per-workflow-and-section.md). Replaces the flow jobs of [bakelib-implementation ticket 09](../bakelib-implementation/issues/09-zerv-flow.md).
 
 ## Problem Statement
 

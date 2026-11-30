@@ -38,7 +38,7 @@ Resolved in a grilling session (2026-11-28). The split also settled what "Space"
 - **Workflow and tool stay separate.** `SecurityGitHubActionsSpace` (trivy-action in CI) and a Trivy Space (local CLI, see [New Spaces](05-new-spaces-in-bakelib.md)) do not depend on each other.
 - **`jactionlint_profile` defaults to `"pedantic"`**, as dotfiles uses. Its own implementation slice: first every bakelib workflow template passes pedantic (67 findings across the 7 templates today: `require-shell`, `mutable-runner-label`, `undocumented-permissions`, `template-injection`, `self-repository`, `secrets-outside-env` and others). Runner labels become fixed (`ubuntu-24.04`) inside the existing editable `runs-on` blocks, for Renovate to bump; no managed `jactionlint.yaml`.
 
-**Four kinds of reusable Bakebook** (glossary updated, [ADR 0010](../../../docs/adr/0010-four-kinds-of-reusable-bakebook.md)). This replaces two baseline rules from [Baseline](01-baseline-decisions.md): "every Bakebook mixin is a Space" and "Utils means plain functions only".
+**Four kinds of reusable Bakebook** (glossary updated, [ADR 0010](../../../../docs/adr/0010-four-kinds-of-reusable-bakebook.md)). This replaces two baseline rules from [Baseline](01-baseline-decisions.md): "every Bakebook mixin is a Space" and "Utils means plain functions only".
 
 | Kind         | Suffix        | Built on    | What it is                                                                 |
 | ------------ | ------------- | ----------- | -------------------------------------------------------------------------- |

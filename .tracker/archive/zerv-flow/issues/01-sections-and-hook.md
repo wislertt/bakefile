@@ -4,7 +4,7 @@ Status: resolved
 
 Blocked by: None (can start immediately)
 
-Spec: [zerv flow jobs and sections](../spec.md). ADR: [0011](../../../docs/adr/0011-zerv-flow-jobs-declared-per-workflow-and-section.md).
+Spec: [zerv flow jobs and sections](../spec.md). ADR: [0011](../../../../docs/adr/0011-zerv-flow-jobs-declared-per-workflow-and-section.md).
 
 **What to build:** a Python repo adds `ZervFlowGitHubActionsSpace` and its ci and cd workflows come out in banner-headed sections, with `test` and `pre-commit` under Test and Lint, declared by `PythonSpace` through the new hook. This is the tracer bullet: the types, the hook, section rendering and bakefile's own repo moving over.
 

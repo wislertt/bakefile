@@ -17,7 +17,7 @@ Evidence (2026-11-28): the user's repo glossaries share almost nothing today (on
 To grill:
 
 - The domain-modeling skill edits `GLOSSARY.md` anywhere, so edits outside the editable block show as drift.
-- Existing glossaries are headerless, so taking one over needs `mc sync --force` ([ADR 0009](../../../docs/adr/0009-no-adoption-of-headerless-files.md)).
+- Existing glossaries are headerless, so taking one over needs `mc sync --force` ([ADR 0009](../../../../docs/adr/0009-no-adoption-of-headerless-files.md)).
 - The skill defines the glossary as domain language; workflow terms (Ticket, Map) may belong to the skills, not each repo's glossary.
 
 ## Answer

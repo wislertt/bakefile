@@ -4,7 +4,7 @@ Status: resolved
 
 Blocked by: 05
 
-Spec: [zerv flow jobs and sections](../spec.md), stories 4, 7 to 15, 29 to 38 and 51. Plan: [zerv flow rework](../plan.md), decisions 1, 4, 6 and 7, and its sections "Types and the hook" and "Shipped jobs". ADR: [0011](../../../docs/adr/0011-zerv-flow-jobs-declared-per-workflow-and-section.md).
+Spec: [zerv flow jobs and sections](../spec.md), stories 4, 7 to 15, 29 to 38 and 51. Plan: [zerv flow rework](../plan.md), decisions 1, 4, 6 and 7, and its sections "Types and the hook" and "Shipped jobs". ADR: [0011](../../../../docs/adr/0011-zerv-flow-jobs-declared-per-workflow-and-section.md).
 
 **What to build:** one mechanism for every job. A section's jobs are an ordered list of named jobs, versioning becomes a section like the other four, the gates become exported jobs a declarer adds, and the side structures go. The layout does not change in this ticket: a section is still its banner, its `# (editable) <title>` marker and one block whose default is the section's jobs, so every rendered file stays the same byte for byte.
 

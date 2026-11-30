@@ -4,7 +4,7 @@ Status: resolved
 
 Blocked by: 07
 
-Spec: [zerv flow jobs and sections](../spec.md), stories 39 to 47, 57 and 60. Plan: [zerv flow rework](../plan.md), decisions 2 and 3, and its sections "Rendering", "Pins", "Job names" and "bakefile's own repo". ADR: [0011](../../../docs/adr/0011-zerv-flow-jobs-declared-per-workflow-and-section.md).
+Spec: [zerv flow jobs and sections](../spec.md), stories 39 to 47, 57 and 60. Plan: [zerv flow rework](../plan.md), decisions 2 and 3, and its sections "Rendering", "Pins", "Job names" and "bakefile's own repo". ADR: [0011](../../../../docs/adr/0011-zerv-flow-jobs-declared-per-workflow-and-section.md).
 
 **What to build:** a declared job is fixed text that follows its Space on every sync, and a section's editable block holds only the repo's own jobs. A pin bump or an own job no longer stops a section following its Spaces. The plan's "Why" section has the evidence, and its two checks become tests here.
 

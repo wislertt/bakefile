@@ -4,7 +4,7 @@ Status: resolved
 
 Blocked by: 03, 04
 
-Spec: [zerv flow jobs and sections](../spec.md). ADR: [0011](../../../docs/adr/0011-zerv-flow-jobs-declared-per-workflow-and-section.md).
+Spec: [zerv flow jobs and sections](../spec.md). ADR: [0011](../../../../docs/adr/0011-zerv-flow-jobs-declared-per-workflow-and-section.md).
 
 **What to build:** stack Spaces know nothing about GitHub or the zerv flow. `PythonSpace` and `PythonLibSpace` stop declaring jobs, and `_get_zerv_flow_jobs()` lives on `ZervFlowGitHubActionsSpace`. bakefile's own bakebook declares its jobs itself through the hook. Sections, banners, `shown`, the clash check, versioning shapes, gates and `ZervFlowJobs.workflows` stay as built.
 
