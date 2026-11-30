@@ -35,7 +35,7 @@ defaults:
 jobs:
     publish:
         name: publish
-        runs-on: {% editable publish_runs_on %}ubuntu-24.04{% endeditable %} # (editable)
+        runs-on: {% editable publish_runs_on %}ubuntu-latest{% endeditable %} # (editable)
         timeout-minutes: {% editable publish_timeout %}15{% endeditable %} # (editable)
         steps:
             - name: checkout

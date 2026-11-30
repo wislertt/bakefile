@@ -176,12 +176,18 @@ class TemplateSuite:
         self._assert_reads_back_to_defaults(case, project_dir)
 
     def assert_passes_jactionlint(
-        self, case: TemplateCase, project_dir: Path, profile: str = "pedantic"
+        self,
+        case: TemplateCase,
+        project_dir: Path,
+        profile: str = "pedantic",
+        config_file: Path | None = None,
     ) -> None:
         self._sync(case, project_dir)
         # --strict-exit fails on warn and info findings too, which pedantic mostly reports
         jactionlint = _mise_executable("jactionlint")
         flags = ["--profile", profile, "--strict-exit", "--no-color", "--no-hints"]
+        if config_file is not None:
+            flags += ["--config-file", str(config_file)]
         result = subprocess.run(
             [jactionlint, *flags, case.path],
             cwd=project_dir,
@@ -315,7 +321,7 @@ def _offline(
     return type(f"Offline{space_cls.__name__}", (_concrete(space_cls),), stubs)
 
 
-def _managed_files_of(space_cls: type[BaseSpace]) -> dict[str, ManagedFile]:
+def _bare(space_cls: type[BaseSpace]) -> BaseSpace:
     concrete = _concrete(space_cls)
     # skips construction, where some Spaces validate fields; a child's switch reads its default
     space = concrete.__new__(concrete)
@@ -324,4 +330,8 @@ def _managed_files_of(space_cls: type[BaseSpace]) -> dict[str, ManagedFile]:
         for name, info in concrete.model_fields.items()
     }
     object.__setattr__(space, "__dict__", defaults)
-    return space._get_managed_files()
+    return space
+
+
+def _managed_files_of(space_cls: type[BaseSpace]) -> dict[str, ManagedFile]:
+    return _bare(space_cls)._get_managed_files()

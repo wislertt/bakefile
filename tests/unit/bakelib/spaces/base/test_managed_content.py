@@ -20,6 +20,7 @@ from bake.ui.logger import strip_ansi
 from bakelib.managed_content import ManagedContentError, ManagedFile
 from bakelib.managed_content.engine import _distribution
 from bakelib.refreshable_cache.fnox import FNOX_LOCAL_FILE, _ensure_gitignored
+from bakelib.spaces import github_actions
 from bakelib.spaces.base import BaseSpace
 from bakelib.spaces.github_actions import (
     GitHubActionsSpace,
@@ -1302,9 +1303,10 @@ class TestEditableUpgrade:
 
         assert ci.read_text() == BLOCKS_V2
         assert "editable" not in _lock_entry(project, "ci.yml")
-        assert "ci.yml: editable block 'extra' is no longer in the template" in strip_ansi(
-            capsys.readouterr().err
-        )
+        assert (
+            "ci.yml: editable block 'extra' is no longer in the template, its content is dropped "
+            "(git diff shows it)"
+        ) in strip_ansi(capsys.readouterr().err)
 
     def test_multi_line_block_that_becomes_inline_starts_from_its_default_with_a_note(
         self, ctx: Context, project: Path, capsys: pytest.CaptureFixture, make_template
@@ -1626,45 +1628,51 @@ class TestZervFlowGitHubActionsSpace:
 
 CI_PATH = ".github/workflows/ci.yml"
 CD_PATH = ".github/workflows/cd.yml"
-SPACE_JOBS_MARKER = "    # (editable) jobs\n"
-TEST_JOB = (
-    "    test:\n"
-    "        uses: ./.github/workflows/test.yml\n"
-    "        secrets:\n"
-    "            SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}\n"
-)
-
-
-class ZervPythonLibSpace(ZervFlowGitHubActionsSpace, PythonLibSpace):
-    bake_manage_content: bool = True
+HAND_WRITTEN_JOB = "    monorepo-projects:\n        uses: ./.github/workflows/affected.yml\n"
+ZERV_PIN_BLOCKS = {
+    CI_PATH: {
+        "pin_check_pre_release_wislertt_zerv",
+        "pin_zerv_versioning_wislertt_zerv",
+        "pin_tag_pre_release_wislertt_zerv",
+    },
+    CD_PATH: {
+        "pin_semantic_release_wislertt_zerv",
+        "pin_zerv_versioning_wislertt_zerv",
+        "pin_create_version_prefix_tags_wislertt_zerv",
+    },
+}
 
 
 class TestCiCdWorkflows:
-    @pytest.mark.parametrize("space", [ManagedZervSpace, ZervPythonLibSpace])
     @pytest.mark.parametrize("path", [CI_PATH, CD_PATH])
-    def test_writes_zerv_jobs_and_an_empty_jobs_block(
-        self, ctx: Context, project: Path, space: type[BaseSpace], path: str
+    def test_writes_zerv_jobs_under_the_versioning_banner(
+        self, ctx: Context, project: Path, path: str
     ) -> None:
         with ctx:
-            space().managed_content_sync()
+            ManagedZervSpace().managed_content_sync()
 
         written = (project / path).read_text()
-        assert "    # (editable) versioning and release\n" in written
-        assert "wislertt/zerv/.github/workflows/shared-zerv-versioning.yml@" in written
-        assert written.endswith(f"{SPACE_JOBS_MARKER}\n{REPO_JOBS_MARKER}")
+        assert "    # Versioning\n" in written
+        assert (
+            "        # (editable) pin\n"
+            "        uses: wislertt/zerv/.github/workflows/shared-zerv-versioning.yml@"
+        ) in written
+        assert written.endswith("\n\n    # (editable) more jobs below\n")
         assert "editable" not in _lock_entry(project, path)
 
     @pytest.mark.parametrize("path", [CI_PATH, CD_PATH])
-    def test_jobs_filled_in_by_hand_are_kept(self, ctx: Context, project: Path, path: str) -> None:
+    def test_a_hand_written_job_in_the_versioning_block_is_kept(
+        self, ctx: Context, project: Path, path: str
+    ) -> None:
         workflow = project / path
         with ctx:
             ManagedZervSpace().managed_content_sync()
-            edited = workflow.read_text().replace(SPACE_JOBS_MARKER, SPACE_JOBS_MARKER + TEST_JOB)
+            edited = workflow.read_text() + HAND_WRITTEN_JOB
             workflow.write_text(edited)
             ManagedZervSpace().managed_content_sync()
 
         assert workflow.read_text() == edited
-        assert _lock_entry(project, path)["editable"] == {"space_jobs": TEST_JOB}
+        assert _lock_entry(project, path)["editable"] == {"versioning": HAND_WRITTEN_JOB}
 
     @pytest.mark.parametrize("path", [CI_PATH, CD_PATH])
     def test_pin_bump_in_the_zerv_jobs_survives_sync(
@@ -1678,7 +1686,7 @@ class TestCiCdWorkflows:
             ManagedZervSpace().managed_content_sync()
 
         assert workflow.read_text() == bumped
-        assert set(_lock_entry(project, path)["editable"]) == {"versioning"}
+        assert set(_lock_entry(project, path)["editable"]) == ZERV_PIN_BLOCKS[path]
 
 
 class ManagedSecuritySpace(SecurityGitHubActionsSpace):
@@ -1743,9 +1751,10 @@ class RepoWorkflowsSpace(ManagedPythonLibSpace):
     def _get_managed_files(self) -> dict[str, ManagedFile]:
         return {
             **super()._get_managed_files(),
-            TEST_PATH: ManagedFile("bakelib.spaces.github_actions", "test.yml"),
-            PRE_COMMIT_PATH: ManagedFile("bakelib.spaces.github_actions", "pre-commit.yml"),
-            PUBLISH_PATH: ManagedFile("bakelib.spaces.github_actions", "publish.yml"),
+            **{
+                path: ManagedFile(github_actions.__name__, path.rsplit("/", 1)[-1])
+                for path in (TEST_PATH, PRE_COMMIT_PATH, PUBLISH_PATH)
+            },
         }
 
 
@@ -1786,14 +1795,14 @@ class TestWorkflows:
         assert (
             "    trivy-scan:\n"
             "        name: trivy-scan\n"
-            "        runs-on: ubuntu-24.04 # (editable)\n"
+            "        runs-on: ubuntu-latest # (editable)\n"
             "        timeout-minutes: 10 # (editable)\n"
             "        steps:\n"
         ) in written
         assert (
             "    gitleaks:\n"
             "        name: gitleaks\n"
-            "        runs-on: ubuntu-24.04 # (editable)\n"
+            "        runs-on: ubuntu-latest # (editable)\n"
             "        timeout-minutes: 10 # (editable)\n"
             "        steps:\n"
         ) in written
@@ -1900,7 +1909,7 @@ class TestWorkflows:
             "permissions:\n    contents: read\n\n"
             "defaults:\n    run:\n        shell: bash\n\njobs:\n"
             "    pre-commit:\n        name: pre-commit\n"
-            "        runs-on: ubuntu-24.04 # (editable)\n"
+            "        runs-on: ubuntu-latest # (editable)\n"
             "        timeout-minutes: 30 # (editable)\n"
             "        steps:\n"
         )
@@ -1921,7 +1930,7 @@ class TestWorkflows:
         assert (
             "    publish:\n"
             "        name: publish\n"
-            "        runs-on: ubuntu-24.04 # (editable)\n"
+            "        runs-on: ubuntu-latest # (editable)\n"
             "        timeout-minutes: 15 # (editable)\n"
             "        steps:\n"
         ) in written

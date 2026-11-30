@@ -2,6 +2,7 @@
 name: ci
 
 on:
+    # (editable)
     pull_request:
         types: [opened, synchronize, reopened]
 
@@ -13,12 +14,15 @@ concurrency:
     cancel-in-progress: true
 
 jobs:
-    # (editable) versioning and release
+    # ====================================================
+    # Versioning
+    # ====================================================
     check-pre-release:
         name: check-pre-release
         permissions:
             contents: read
             pull-requests: read # read the pre-release label of the pull request
+        # (editable) pin
         uses: wislertt/zerv/.github/workflows/shared-check-pr-label-and-branch.yml@348c40b7e38f9ac640b85919de2d45c7077f6507 # v0.8.42
         with:
             target_label: "pre-release"
@@ -28,6 +32,7 @@ jobs:
     zerv-versioning:
         name: zerv-versioning
         needs: check-pre-release
+        # (editable) pin
         uses: wislertt/zerv/.github/workflows/shared-zerv-versioning.yml@348c40b7e38f9ac640b85919de2d45c7077f6507 # v0.8.42
         with:
             schema: >-
@@ -41,14 +46,19 @@ jobs:
         if: ${{ needs.check-pre-release.outputs.is_valid == 'true' }}
         permissions:
             contents: write # push the pre-release tag
+        # (editable) pin
         uses: wislertt/zerv/.github/workflows/shared-create-tags.yml@348c40b7e38f9ac640b85919de2d45c7077f6507 # v0.8.42
         with:
             tags: '["${{ fromJson(needs.zerv-versioning.outputs.versions).v_semver }}"]'
 
-    # (editable) jobs
+    # (editable) more jobs below
+
+    # ====================================================
+    # Checks
+    # ====================================================
     test:
         uses: $/.github/workflows/test.yml
-        # repository secrets until the publish and scan jobs move to environments
+        # repository secrets; to use an environment, take this job over in the section's block and drop the ignore
         # jactionlint ignore=secrets-outside-env
         secrets:
             SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
@@ -57,18 +67,21 @@ jobs:
     pre-commit:
         uses: $/.github/workflows/pre-commit.yml
 
+    # (editable) more jobs below
+
+    # ====================================================
+    # Deployment without environment
+    # ====================================================
+    # (editable) more jobs below
     publish-test-pypi:
         if: ${{ needs.check-pre-release.outputs.has_label == 'true' }}
         needs: [zerv-versioning, check-pre-release]
         uses: $/.github/workflows/publish.yml
         with:
             version: ${{ fromJson(needs.zerv-versioning.outputs.versions).pep440 }}
-            python_version: "3.15"
             registry: test-pypi
             allow_fail: true # test-pypi is unreliable
-        # repository secrets until the publish and scan jobs move to environments
+        # repository secrets; to use an environment, edit this job and drop the ignore
         # jactionlint ignore=secrets-outside-env
         secrets:
             PYPI_API_TOKEN: ${{ secrets.TEST_PYPI_API_TOKEN }}
-
-    # (editable) more jobs below

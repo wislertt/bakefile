@@ -1,0 +1,25 @@
+# managed by bakefile; edit only the parts marked "editable"
+name: ci
+
+on:
+    # (editable)
+    pull_request:
+        types: [opened, synchronize, reopened]
+
+permissions:
+    contents: read
+
+concurrency:
+    group: ci-caller-${{ github.event.pull_request.number || github.ref }}
+    cancel-in-progress: true
+
+jobs:
+    # ====================================================
+    # Versioning
+    # ====================================================
+    zerv-versioning:
+        name: zerv-versioning
+        # (editable) pin
+        uses: wislertt/zerv/.github/workflows/shared-zerv-versioning.yml@348c40b7e38f9ac640b85919de2d45c7077f6507 # v0.8.42
+
+    # (editable) more jobs below

@@ -929,7 +929,10 @@ class TestStripMiseOptions:
             ("pipx:bakefile[extras=locked]", "pipx:bakefile"),
             ("pipx:psf/black[extras=jupyter]@latest", "pipx:psf/black"),
             ("pipx:bakefile[extras=locked]@0.5.0", "pipx:bakefile"),
-            ("ubi:BurntSushi/ripgrep[exe=rg,match=musl]@1.0.0", "ubi:BurntSushi/ripgrep"),
+            (
+                "github:BurntSushi/ripgrep[bin=rg,asset_pattern=*musl*]@1.0.0",
+                "github:BurntSushi/ripgrep",
+            ),
             ("go:github.com/foo/bar@v1.2.3", "go:github.com/foo/bar"),
             ("aqua:BurntSushi/ripgrep@14.0.3", "aqua:BurntSushi/ripgrep"),
             ("http:https://example.com/my-tool.tar.gz", "http:https://example.com/my-tool.tar.gz"),
@@ -959,7 +962,7 @@ REAL_MISE_TOOLS = {
     "pipx:bakefile[extras=locked]": "0.5.0",
     "pipx:psf/black[extras=jupyter]": "24.0.0",
     "npm:@antfu/ni": "1.0.0",
-    "ubi:BurntSushi/ripgrep[exe=rg]": "14.0.3",
+    "github:BurntSushi/ripgrep[bin=rg]": "14.0.3",
     "aqua:BurntSushi/ripgrep": "14.0.3",
     "cargo:some-tool": "1.0.0",
 }

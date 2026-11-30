@@ -37,3 +37,7 @@ Action pins (`owner/repo@<sha> # <tag>`) are found by pattern in every template 
 ## Amendment, 2026-11-27: `from_text`
 
 A template given as a string goes through `ManagedFile.from_text(text, package=..., name=...)`; the constructor no longer takes `text=`, so it always reads a file. Give `package` and `name` together, for a Space's string template, or neither, for a repo's own template, keyed `repo:<path>`. Keys are `<package>:<name>` as declared (ADR 0006, amendment 2026-11-27).
+
+## Note, 2026-11-30: zerv flow job names
+
+The zerv flow (ADR 0011) follows the rule above for the jobs a Space declares: a job name declared twice in one workflow raises at the Space's own call, in `_get_managed_files()`, before anything is read or written. Its first build checked every clash on the blocks at sync. Only a job the repo wrote by hand in an editable block is checked in the sync plan now, since no Space call knows it.

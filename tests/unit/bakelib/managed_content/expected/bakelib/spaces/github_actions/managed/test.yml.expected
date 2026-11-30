@@ -35,7 +35,7 @@ jobs:
         strategy:
             fail-fast: false
             matrix:
-                os: [ubuntu-24.04, windows-2025, macos-26] # (editable)
+                os: [ubuntu-latest, windows-latest, macos-latest] # (editable)
                 python-version: ${{ fromJson(inputs.python_versions) }}
         runs-on: ${{ matrix.os }} # (editable)
         timeout-minutes: 30 # (editable)
