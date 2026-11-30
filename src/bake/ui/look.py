@@ -21,6 +21,7 @@ __all__ = [
     "start_line",
     "supports_unicode",
     "to_plain",
+    "unstyled",
 ]
 
 
@@ -110,8 +111,8 @@ def start_line(name: str, command: str, *, name_width: int = 0, marks: Marks = M
 
 
 class GutterLine(Text):
-    # One captured output line under a `│` gutter: wraps with the gutter repeated on a
-    # terminal, goes out whole otherwise so CI logs and files keep the line intact.
+    # One captured output line under a `│` gutter: wraps with the gutter repeated on an
+    # interactive terminal, goes out whole otherwise so CI logs and files keep the line intact.
     def __init__(self, raw: str, *, marks: Marks = MARKS, styled: bool = True) -> None:
         super().__init__("  ")
         body = Text.from_ansi(raw.rsplit("\r", 1)[-1])
@@ -122,12 +123,15 @@ class GutterLine(Text):
         self._marks = marks
         self._prefix_len = 3 + len(marks.gutter)
 
+    def plain_copy(self) -> "GutterLine":
+        return GutterLine(self._raw, marks=self._marks, styled=False)
+
     def __rich__(self) -> "_GutterRender":
         # console.print joins Text objects into one before rendering; this keeps the line apart.
         return _GutterRender(self)
 
     def __rich_console__(self, console: Console, options: ConsoleOptions) -> Iterable[Segment]:
-        if not console.is_terminal:
+        if not console.is_interactive:
             yield from self.render(console)
             yield Segment.line()
             return
@@ -150,10 +154,14 @@ def gutter_block(lines: list[str], *, marks: Marks = MARKS) -> list[Text]:
     return [GutterLine(line, marks=marks) for line in lines]
 
 
+def unstyled(console: Console, style: str) -> str:
+    # A no-colour console still renders bold and dim, so it gets no style at all.
+    return "" if console.no_color else style
+
+
 def to_plain(line: Text) -> Text:
-    # A no-colour console still renders bold and dim, so drop every style.
     if isinstance(line, GutterLine):
-        return GutterLine(line._raw, marks=line._marks, styled=False)
+        return line.plain_copy()
     return Text(line.plain)
 
 
