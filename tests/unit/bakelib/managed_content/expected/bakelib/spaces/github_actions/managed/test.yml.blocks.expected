@@ -1,0 +1,11 @@
+test_python_versions
+test_target_python_version
+test_os
+test_runs_on
+test_timeout
+test_checkout
+test_mise
+test_cache
+test_codecov
+test_sonarqube
+jobs

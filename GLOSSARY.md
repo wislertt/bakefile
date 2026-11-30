@@ -25,8 +25,50 @@ A class that holds commands and variables, so tasks can be composed, inherited a
 _Avoid_: recipe, task class, bake book
 
 **Space**:
-A reusable Bakebook mixin that gives a project a set of commands for one concern or project type (Python library, DVC, fnox).
-_Avoid_: recipe, template, plugin
+A reusable Bakebook built on `BaseSpace`, so it carries the project lifecycle commands (setup-dev, lint, test, update), for one concern or project type (Python library, DVC, fnox), including one that only manages files. Class names end in `Space`.
+_Avoid_: recipe, template, plugin, Tools, Mixin (as class-name suffixes)
+
+**`Factory` suffix**:
+Marks a Space that sets up part of a Factory: its core (`BaseFactory`) or the Space that fills one factory slot with one variant (`LocalMarkdownTrackerFactory`). Such a class is still a Space, but ends in `Factory` instead of `Space`.
+_Avoid_: `FactorySpace`, `...TrackerSpace` for a slot variant
+
+**Utils**:
+A reusable Bakebook not built on `BaseSpace` that adds one capability (commands or an API, such as clean or secrets) to any Bakebook. Class names end in `Utils`.
+_Avoid_: helper, Tools, Mixin; a class named `...Utils` that holds only plain functions (the lowercase package `bakelib.utils` holding plain functions is fine)
+
+**Vars**:
+A reusable Bakebook that holds variables only, with no commands or hooks. Class names end in `Vars`.
+_Avoid_: EnvVars, Settings, Mixin
+
+**Env**:
+A deployment environment a project runs against, such as dev, staging or prod.
+_Avoid_: environment variables, Python environment (for this word)
+
+**Env Bakebook**:
+A Bakebook bound to one Env; an `EnvBakebooks` holds one per Env and picks which one runs. Class names end in `EnvBakebook`.
+_Avoid_: environment family, Env mixin
+
+**MetaBakebook**:
+A Bakebook that runs commands in the **SubBakebooks** it declares below it, each in its own `bake` process, never importing them. Unlike `EnvBakebooks`, which picks one Bakebook inside one file, a MetaBakebook spans files.
+_Avoid_: orchestrator (a factory part), workspace, monorepo, collection, member, child bakefile
+
+**SubBakebook**:
+The Bakebook of a `bakefile.py` below a MetaBakebook, which `bake foreach` runs in its own `bake -C <dir>` process, never importing it. In code, `SubBakebook(path, env)` declares one or more by directory, glob or `.py` path, with optional env vars; it is not a Bakebook class. Written sub-Bakebook in running prose.
+_Avoid_: child bakefile, child, member, workspace, subproject
+
+**Service**:
+Something a project builds and deploys instead of publishing, such as infra or a container image. `BaseServiceUtils` gives any Bakebook the service commands (`build`, `deploy`, `assert-deploy`, `destroy`, `bd`); `BaseVersionedServiceSpace` adds one version, resolved once in `bd` and passed to both `build` and `deploy`, for a service that ships an artifact.
+_Avoid_: ServiceSpaceMixin, `BaseServiceSpace`, app
+
+A reusable Bakebook that fits none of Space, Utils, Vars or Env Bakebook ends in `Bakebook`.
+
+**`Base` prefix**:
+Marks a reusable Bakebook that does not work on its own: it gives structure (stubs, abstract parts) and the user must add something before it is useful, such as `BaseSpace`, `BaseLibSpace` or `BaseServiceUtils`. Applies to any kind. A class complete as it is has no `Base`, even when others build on it.
+_Avoid_: `Base` for the root of a family that already works on its own
+
+**Excluded command**:
+An inherited command a Bakebook drops by listing its method name (`test_all`, not `test-all`) in `__exclude_command_methods__`. An entry that names no command method fails at load. A repo without tests excludes `test`, `test_all` and `test_integration`, and `assert-setup-dev` skips its test step.
+_Avoid_: stub (an empty override kept only to satisfy a caller), disabled command
 
 **`bake` CLI**:
 The command that loads a `bakefile.py` and runs its Bakebook commands.
@@ -37,6 +79,10 @@ _Avoid_: `bakefile` (bare)
 
 **bakelib**:
 The optional library of prebuilt Spaces and utilities, installed with the `lib` extra. An extension built on `bake`; `bake` never imports it.
+
+**Stray lockfile**:
+A lockfile of a package manager other than the one a Node Space names (a `package-lock.json` in a `BunSpace` repo). `bake lint` fails on it; the Space never picks its package manager from the lockfiles it finds.
+_Avoid_: lockfile detection
 
 ## Managed content
 
@@ -64,6 +110,10 @@ _Avoid_: hole, editable (as a noun), region, managed block
 A spot in a template that bake fills with text the Space gives in one mapping that child Spaces extend, rewritten on every write.
 _Avoid_: slot, placeholder, variable (bare)
 
+**Pre-commit hook**:
+A check pre-commit runs at a git stage, listed in the `.pre-commit-config.yaml` `BaseSpace` manages; Spaces add their own local ones through `_get_pre_commit_hooks()` (`DvcSpace` adds `dvc-push`).
+_Avoid_: hook (bare), git hook (the script `pre-commit install` writes)
+
 **`bake.lock`**:
 The file at a project's root that records which managed files bake wrote and the editable blocks the project changed.
 _Avoid_: lock (bare), lockfile, manifest, state file
@@ -75,6 +125,38 @@ _Avoid_: unmanaged file, ejected file
 **Drift**:
 A difference between the managed content on disk and what its Spaces would write now.
 _Avoid_: out of sync, stale
+
+## CI
+
+**Zerv flow**:
+The versioning and release flow where zerv versions every pull request, semantic-release cuts `vX.Y.Z` on the main branch from conventional commits, and zerv adds the `vMAJOR` and `vMAJOR.MINOR` tags.
+_Avoid_: release flow, CI/CD (bare)
+
+**Zerv flow job**:
+A named job in the ordered list of one section of the zerv flow's ci or cd workflow. It is declared in a kind of flow, one `ZervFlowJobs` value that the repo's bakebook or a company Space picks with the `zerv_flow` class attribute (one bakelib ships, such as the Python library kind, or one it writes), or on top of the picked kind in the flow Space's hook, where a subclass places, replaces or drops it by its name. Its Space owns it: sync rewrites it as fixed text on every run, and only the ref of each pinned `uses:` is the repo's to edit. A job the repo writes by hand in a section's editable block is the repo's own and is not a zerv flow job. Stack Spaces declare none.
+_Avoid_: flow job (bare), stack job, space job, CI job (bare)
+
+**Zerv flow section**:
+One of the five ordered groups of jobs in the zerv flow's ci or cd workflow: Versioning, Checks, **Deployment with environment**, **Deployment without environment** and Extra. Checks holds the jobs that must pass before anything is deployed.
+_Avoid_: stage, group, Test and Lint, Versioning and Release, verification
+
+**Deployment with environment**:
+A deployment into an **Env**, which holds one version at a time, so the new version replaces the one running there.
+_Avoid_: environment deployment, deployment (bare)
+
+**Deployment without environment**:
+A deployment that targets no **Env**: each version lands beside the earlier ones and replaces nothing. Publishing a package is one form of it.
+_Avoid_: publish (as the general word), environment-less deployment, no-env deployment, deployment (bare)
+
+## Versioning
+
+**Git version**:
+The version a Space reads from git through zerv, with its `_version_schema`, when it has no version file of its own (`PythonSpace` reads `pyproject.toml`, `RustSpace` reads `Cargo.toml`). Before any tag is reachable, as in a new repo or a shallow CI clone, it counts from `0.0.0`. Outside a git repo there is none, and reading it fails.
+_Avoid_: tag version, default version
+
+**Version source**:
+A file a Space reads its version from, declared through `_get_version_sources()` (`pyproject.toml` for `PythonSpace`, `Cargo.toml` for `RustSpace`). When a Space composes several, all must agree or reading the version fails; the **Git version** is used only when there is none, and never takes part in the check.
+_Avoid_: version provider, version file (as a term)
 
 ## Migrations
 
@@ -114,3 +196,29 @@ _Avoid_: secret store, vault (the vault is the registry that wires caches to fet
 **Bootstrap secret**:
 A tracked secret that a provider needs before it can fetch any other secret (for example a vault access token).
 _Avoid_: root secret, seed credential
+
+## Factories
+
+**Factory**:
+The automated pipeline that turns tickets into merged pull requests through agent runs with no human driving, built from swappable parts such as the ticket tracker, git host, runner and orchestrator. Setting one up in a project starts with the files that tell agents how the project works.
+_Avoid_: software factory (in names), agent pipeline, orchestrator (one part of a factory)
+
+**Factory slot**:
+One swappable part of a Factory (ticket tracker, git host, runner, orchestrator, observability, harness and model), filled in a project by exactly one variant.
+_Avoid_: plugin, adapter, component, provider
+
+**Factory task**:
+One kind of agent run a Factory starts on a ticket or pull request, such as implement or review.
+_Avoid_: task (a bake command), job, agent workflow
+
+**Shared language**:
+The glossary terms a **Factory** renders into a project from code, so every project using it carries the same definitions; the project's own terms sit beside them.
+_Avoid_: common terms, managed glossary, global glossary
+
+**Glossary context**:
+One `GLOSSARY.md` in a project, covering one domain; a project with several lists them in `GLOSSARY-MAP.md`.
+_Avoid_: glossary file, domain (for the file)
+
+**Glossary topic**:
+A named set of **Shared language** terms, shown as one subheading in each **Glossary context** that includes it.
+_Avoid_: glossary group, section, category

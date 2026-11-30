@@ -1,0 +1,260 @@
+from pathlib import Path
+from unittest.mock import patch
+
+import pytest
+import typer
+
+from bake import Context
+from bake.ui.logger import strip_ansi
+from bakelib.spaces.base import BaseSpace
+from bakelib.spaces.python.space import PythonSpace
+
+
+def test_python_space_is_base_space() -> None:
+    assert issubclass(PythonSpace, BaseSpace)
+
+
+class TestPythonSpace:
+    def test_lint_runs_all_commands(self, mock_ctx: Context, capsys: pytest.CaptureFixture) -> None:
+        python_space = PythonSpace()
+        with mock_ctx:
+            python_space.lint()
+        captured = capsys.readouterr()
+        assert "toml-sort" in captured.err
+        assert "ruff format" in captured.err
+        assert "ruff check" in captured.err
+        assert "ty check" in captured.err
+        assert "deptry" in captured.err
+
+    def test_runs_pytest_with_coverage(
+        self, mock_ctx: Context, capsys: pytest.CaptureFixture
+    ) -> None:
+        python_space = PythonSpace()
+        with mock_ctx:
+            python_space.test()
+        captured = capsys.readouterr()
+        capture_err = strip_ansi(captured.err)
+        assert "pytest" in capture_err
+        assert "--cov=src" in capture_err
+        assert "--cov-report=html" in capture_err
+
+    def test_setup_dev_runs_uv_sync(self, mock_ctx: Context, capsys: pytest.CaptureFixture) -> None:
+        python_space = PythonSpace()
+        with mock_ctx:
+            python_space.setup_dev()
+        captured = capsys.readouterr()
+        capture_err = strip_ansi(captured.err)
+        assert "uv sync" in capture_err
+        assert "--all-extras" in capture_err
+        assert "--all-groups" in capture_err
+        assert "--frozen" in capture_err
+
+    def test_setup_project_directly_runs_uv_sync(
+        self, mock_ctx: Context, capsys: pytest.CaptureFixture
+    ) -> None:
+        python_space = PythonSpace()
+        with mock_ctx:
+            python_space._setup_project()
+        captured = capsys.readouterr()
+        capture_err = strip_ansi(captured.err)
+        assert "uv sync" in capture_err
+        assert "--all-extras" in capture_err
+        assert "--all-groups" in capture_err
+        assert "--frozen" in capture_err
+
+    def test_get_python_version_returns_none_when_file_missing(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from bakelib.spaces.python.space import PythonSpace
+
+        monkeypatch.chdir(tmp_path)
+        result = PythonSpace._get_python_version()
+        assert result is None
+
+    def test_get_python_version_returns_version_when_file_exists(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from bakelib.spaces.python.space import PythonSpace
+
+        python_version_file = tmp_path / ".python-version"
+        python_version_file.write_text("3.14\n")
+        monkeypatch.chdir(tmp_path)
+        result = PythonSpace._get_python_version()
+        assert result == "3.14"
+
+    def test_get_required_cli_tools_includes_python_tool(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        python_version_file = tmp_path / ".python-version"
+        python_version_file.write_text("3.14\n")
+        monkeypatch.chdir(tmp_path)
+
+        python_space = PythonSpace()
+        tools = python_space._get_required_cli_tools()
+        assert "python" in tools
+        assert tools["python"] is not None  # local tool with path prefixes
+
+    def test_update_runs_lock_upgrade_and_sync(
+        self, mock_ctx: Context, capsys: pytest.CaptureFixture
+    ) -> None:
+        python_space = PythonSpace()
+        with mock_ctx:
+            python_space.update()
+        captured = capsys.readouterr()
+        capture_err = strip_ansi(captured.err)
+        assert "uv lock --upgrade" in capture_err
+        assert "uv sync" in capture_err
+        assert "--all-extras" in capture_err
+        assert "--all-groups" in capture_err
+
+    def test_test_integration_with_verbose_adds_s_v_flags(
+        self, mock_ctx: Context, capsys: pytest.CaptureFixture
+    ) -> None:
+        python_space = PythonSpace()
+        with mock_ctx:
+            python_space.test_integration(verbose=True)
+        captured = capsys.readouterr()
+        assert "-s -v" in captured.err
+
+    def test_test_integration_without_verbose_no_extra_flags(
+        self, mock_ctx: Context, capsys: pytest.CaptureFixture
+    ) -> None:
+        python_space = PythonSpace()
+        with mock_ctx:
+            python_space.test_integration(verbose=False)
+        captured = capsys.readouterr()
+        assert "-s -v" not in captured.err
+
+    def test_test_integration_when_dir_doesnt_exist_calls_command_not_available(
+        self, mock_ctx: Context, capsys: pytest.CaptureFixture
+    ) -> None:
+        python_space = PythonSpace()
+        with patch("bakelib.spaces.python.space.Path") as mock_path:
+            mock_path.return_value.exists.return_value = False
+            with mock_ctx, pytest.raises(typer.Exit):
+                python_space.test_integration(verbose=False)
+        captured = capsys.readouterr()
+        assert "not available" in captured.err
+
+    def test_test_all_runs_all_tests_when_unit_tests_exist(
+        self, mock_ctx: Context, capsys: pytest.CaptureFixture
+    ) -> None:
+        python_space = PythonSpace()
+        with patch("bakelib.spaces.python.space.Path") as mock_path:
+            mock_path.return_value.exists.return_value = True
+            with mock_ctx:
+                python_space.test_all()
+        captured = capsys.readouterr()
+        assert "tests/" in captured.err
+
+    def test_test_all_calls_command_not_available_when_unit_tests_dont_exist(
+        self, mock_ctx: Context, capsys: pytest.CaptureFixture
+    ) -> None:
+        python_space = PythonSpace()
+        with patch("bakelib.spaces.python.space.Path") as mock_path:
+            mock_path.return_value.exists.return_value = False
+            with mock_ctx, pytest.raises(typer.Exit):
+                python_space.test_all()
+        captured = capsys.readouterr()
+        assert "not available" in captured.err
+
+    def test_version_property_returns_version_from_pyproject(self, mock_ctx: Context) -> None:
+        python_space = PythonSpace()
+        with mock_ctx:
+            result = python_space._version
+        assert result == "0.0.0"
+
+    def test_test_with_markers(self, mock_ctx: Context, capsys: pytest.CaptureFixture) -> None:
+        python_space = PythonSpace()
+        with mock_ctx:
+            python_space._test(tests_paths="tests/", markers="not slow")
+        captured = capsys.readouterr()
+        capture_err = strip_ansi(captured.err)
+        assert '-m "not slow"' in capture_err
+
+    def test_test_adds_n_auto_when_parallel_and_xdist_installed(
+        self, mock_ctx: Context, capsys: pytest.CaptureFixture
+    ) -> None:
+        python_space = PythonSpace()
+        with mock_ctx, patch("importlib.util.find_spec", return_value=object()):
+            python_space._test(tests_paths="tests/", parallel=True)
+        captured = capsys.readouterr()
+        capture_err = strip_ansi(captured.err)
+        assert "-n auto" in capture_err
+
+    def test_test_skips_parallel_when_xdist_not_installed(
+        self, mock_ctx: Context, capsys: pytest.CaptureFixture
+    ) -> None:
+        python_space = PythonSpace()
+        with mock_ctx, patch("importlib.util.find_spec", return_value=None):
+            python_space._test(tests_paths="tests/", parallel=True)
+        captured = capsys.readouterr()
+        capture_err = strip_ansi(captured.err)
+        assert "-n auto" not in capture_err
+
+    def test_test_skips_parallel_when_not_requested(
+        self, mock_ctx: Context, capsys: pytest.CaptureFixture
+    ) -> None:
+        python_space = PythonSpace()
+        with mock_ctx, patch("importlib.util.find_spec", return_value=object()):
+            python_space._test(tests_paths="tests/", parallel=False)
+        captured = capsys.readouterr()
+        capture_err = strip_ansi(captured.err)
+        assert "-n auto" not in capture_err
+
+    def test_test_with_durations(self, mock_ctx: Context, capsys: pytest.CaptureFixture) -> None:
+        python_space = PythonSpace()
+        with mock_ctx:
+            python_space._test(tests_paths="tests/", durations=10)
+        captured = capsys.readouterr()
+        capture_err = strip_ansi(captured.err)
+        assert "--durations=10" in capture_err
+
+    def test_test_with_extra_args(self, mock_ctx: Context, capsys: pytest.CaptureFixture) -> None:
+        python_space = PythonSpace()
+        with mock_ctx:
+            python_space._test(
+                tests_paths="tests/", extra_args="--cov-report=term --cov-report=xml"
+            )
+        captured = capsys.readouterr()
+        capture_err = strip_ansi(captured.err)
+        assert "--cov-report=term --cov-report=xml" in capture_err
+
+    def test_test_with_markers_and_extra_args(
+        self, mock_ctx: Context, capsys: pytest.CaptureFixture
+    ) -> None:
+        python_space = PythonSpace()
+        with mock_ctx:
+            python_space._test(
+                tests_paths="tests/",
+                coverage_path="abcs_dk",
+                markers="not slow",
+                extra_args="--cov-report=term --cov-report=xml",
+            )
+        captured = capsys.readouterr()
+        capture_err = strip_ansi(captured.err)
+        assert "--cov=abcs_dk" in capture_err
+        assert '-m "not slow"' in capture_err
+        assert "--cov-report=term --cov-report=xml" in capture_err
+
+    def test_test_command_forwards_durations(
+        self, mock_ctx: Context, capsys: pytest.CaptureFixture
+    ) -> None:
+        python_space = PythonSpace()
+        with mock_ctx:
+            python_space.test(durations=5)
+        captured = capsys.readouterr()
+        capture_err = strip_ansi(captured.err)
+        assert "tests/unit/" in capture_err
+        assert "--durations=5" in capture_err
+
+    def test_test_command_omits_durations_by_default(
+        self, mock_ctx: Context, capsys: pytest.CaptureFixture
+    ) -> None:
+        python_space = PythonSpace()
+        with mock_ctx:
+            python_space.test()
+        captured = capsys.readouterr()
+        capture_err = strip_ansi(captured.err)
+        assert "--durations" not in capture_err
+        assert "-n auto" not in capture_err

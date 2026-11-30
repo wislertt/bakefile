@@ -2,7 +2,7 @@ import hashlib
 import json
 import re
 import tomllib
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field, replace
 from functools import cache, cached_property
 from importlib import import_module
@@ -645,12 +645,16 @@ class Plan:
         return sorted([*self.writes, *self.deletes])
 
 
+BlockCheck = Callable[[Mapping[str, str]], None]
+
+
 def plan_sync(
     root: Path,
     templates: Mapping[str, Template],
     lock: Mapping[str, LockEntry],
     *,
     force: bool,
+    checks: Mapping[str, BlockCheck] | None = None,
 ) -> Plan:
     lock = relock(root, templates, lock)
     plan = Plan(lock=dict(lock))
@@ -664,11 +668,24 @@ def plan_sync(
             continue
         contents, carry_notes = _carry_over(template, found)
         plan.notes += [f"{path}: {note}" for note in [*notes, *carry_notes]]
+        if (check := (checks or {}).get(path)) is not None:
+            try:
+                check({**template.defaults, **contents})
+            except ManagedContentError as e:
+                plan.errors.append(f"{path}: {e}")
+                continue
         text = template.render(contents)
         plan.lock[path] = _lock_entry(template, text, contents)
         if current != text:
             plan.writes[path] = text
-    for path in sorted(set(lock) - set(templates)):
+    _plan_dropped_files(root, plan, lock, dropped=set(lock) - set(templates))
+    return plan
+
+
+def _plan_dropped_files(
+    root: Path, plan: Plan, lock: Mapping[str, LockEntry], *, dropped: set[str]
+) -> None:
+    for path in sorted(dropped):
         del plan.lock[path]
         if not (root / path).is_file():
             continue
@@ -679,7 +696,6 @@ def plan_sync(
                 f"{path}: kept, changed since bake wrote it and no Space produces it any more; "
                 "it is now a hand file"
             )
-    return plan
 
 
 def _unchanged_since_locked(root: Path, path: str, entry: LockEntry) -> bool:
@@ -746,7 +762,8 @@ def _carry_over(template: Template, found: Mapping[str, str]) -> tuple[dict[str,
         block = template.blocks.get(name)
         if block is None:
             notes.append(
-                f"editable block {name!r} is no longer in the template, its content is dropped"
+                f"editable block {name!r} is no longer in the template, its content is dropped "
+                "(git diff shows it)"
             )
             continue
         if block.inline:

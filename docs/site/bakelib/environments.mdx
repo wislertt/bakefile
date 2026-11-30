@@ -1,29 +1,29 @@
 ---
 title: Environments
-description: EnvBakebook and environment mixins give each environment (dev, staging, prod) its own typed bakebook, selected by the ENV variable.
+description: EnvBakebook and the Env Bakebooks give each environment (dev, staging, prod) its own typed bakebook, selected by the ENV variable.
 ---
 
-For projects with multiple environments (dev, staging, prod), use environment mixins:
+For projects with multiple environments (dev, staging, prod), compose an Env Bakebook with `EnvBakebook`:
 
 ```python
-from bakelib.environ import (
+from bakelib import (
     BaseEnv,
-    DevEnvMixin,
+    DevEnvBakebook,
     EnvBakebook,
-    ProdEnvMixin,
-    StagingEnvMixin,
+    ProdEnvBakebook,
+    StagingEnvBakebook,
     get_bakebook,
 )
 
 
-# Compose env mixins with EnvBakebook
-class DevBakebook(DevEnvMixin, EnvBakebook[BaseEnv]): ...
+# Compose an Env Bakebook with EnvBakebook
+class DevBakebook(DevEnvBakebook, EnvBakebook[BaseEnv]): ...
 
 
-class StagingBakebook(StagingEnvMixin, EnvBakebook[BaseEnv]): ...
+class StagingBakebook(StagingEnvBakebook, EnvBakebook[BaseEnv]): ...
 
 
-class ProdBakebook(ProdEnvMixin, EnvBakebook[BaseEnv]): ...
+class ProdBakebook(ProdEnvBakebook, EnvBakebook[BaseEnv]): ...
 
 
 bakebook_dev = DevBakebook()
@@ -45,7 +45,7 @@ bake deploy             # Defaults to dev (lowest priority)
 Create custom environments by inheriting from `BaseEnv`:
 
 ```python
-from bakelib.environ import BaseEnv, EnvBakebook
+from bakelib import BaseEnv, EnvBakebook
 
 
 class MyEnv(BaseEnv):

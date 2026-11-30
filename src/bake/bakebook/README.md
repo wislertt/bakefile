@@ -111,6 +111,21 @@ bakebook = MyBakebook()
 - Use `@command(name="custom")` for custom command names
 - Undecorated methods remain as helper methods (not exposed as commands)
 
+**Excluding inherited commands:**
+
+A subclass drops inherited commands by listing their method names (not command names) in `__exclude_command_methods__`. The list replaces the parent's; extend it with `[*Parent.__exclude_command_methods__, ...]`. An entry that matches no command method fails at load with a `BakebookError` naming it, so a typo such as `test-all` for `test_all` cannot leave the command showing.
+
+```python
+from typing import ClassVar
+
+from bakelib import BaseSpace
+
+
+class MySpace(BaseSpace):
+    # No tests in this repo: the test commands disappear and assert-setup-dev skips its test step
+    __exclude_command_methods__: ClassVar[list[str]] = ["test", "test_all", "test_integration"]
+```
+
 **Hybrid API:**
 
 Both standalone functions and class methods work:
@@ -160,6 +175,20 @@ bake -f custom_tasks.py test
 bake -b my_tasks build
 ```
 
+### Running Commands Across bakefile.py Files
+
+One run of `bake` loads one `bakefile.py` (ADR 0005). To run a command in several, a root `bakefile.py` uses bakelib's `MetaBakebook`, which declares its SubBakebooks and starts one `bake -C <dir>` process per SubBakebook through `ParallelCliTaskRunner` or `SequentialCliTaskRunner` (both take `fail_fast=True` to start no task after a failure). User docs: `docs/site/bakelib/meta-bakebook.mdx`.
+
+```python
+from bakelib import MetaBakebook, SubBakebook
+
+bakebook = MetaBakebook(sub_bakebooks=["services/*", SubBakebook("infra", env={"ENV": "dev"})])
+```
+
+```bash
+bake foreach -c 1 --exclude 'services/legacy' lint --fix
+```
+
 ### Bakebook Evolution
 
 | Phase        | bakebook Type    | Description                        |
@@ -167,6 +196,17 @@ bake -b my_tasks build
 | v0 (past)    | `str`            | Temporary placeholder              |
 | v1 (past)    | `typer.Typer`    | Commands only                      |
 | v2 (current) | `Bakebook` class | OOP with commands + env validation |
+
+### Space Version (bakelib)
+
+`BaseSpace` backs `bake version` with `_get_version()` and `_set_version()`. The default `_get_version()` reads every version source from the cooperative hook `_get_version_sources()`, a dict of source name to reader. Each Space puts its own entry first and spreads `super()` after it, like `_get_mise_tools`: `PythonSpace` adds `pyproject.toml`, `RustSpace` adds `Cargo.toml`.
+
+```python
+def _get_version_sources(self) -> dict[str, Callable[[], str]]:
+    return {"VERSION": self._read_version_file, **super()._get_version_sources()}
+```
+
+All sources must agree after semver normalization (`1.2.3a1` and `1.2.3-alpha.1` agree); on a mismatch it raises `ValueError` naming each source and its value. When they agree it returns the raw value of the first source in the MRO. With no source it reads git through zerv with the Space's `_version_schema` (never a voter); with no reachable tag (new repo, shallow CI clone) it counts from `0.0.0`, and outside a git repo it raises. `_set_version()` is a no-op terminal: overrides call `super()._set_version(value)` and then write their own file, so a composed Space writes every source. `_get_consistent_version(sources)` remains for an explicit class list but is no longer needed for Python plus Rust. User docs: `docs/site/bakelib/spaces.mdx` (Version).
 
 ### Bakebook Class API
 
@@ -282,4 +322,61 @@ self.ctx.verbosity  # 0=silent, 1=WARNING, 2=INFO, 3=DEBUG
 self.ctx.invocation_dir
 ```
 
+### Hooks bakelib Spaces extend
+
+bakelib's `BaseSpace` gathers what a project needs through methods each Space extends with `super()`, so the order of bases does not matter:
+
+| Method                       | Returns                                                 | Example                                                                                                                                                                                                                                                      |
+| ---------------------------- | ------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `_get_mise_tools()`          | mise tool specs                                         | `DvcSpace` adds `pipx:dvc`                                                                                                                                                                                                                                   |
+| `_get_gitignore_templates()` | github/gitignore template paths                         | `RustSpace` adds `Rust`                                                                                                                                                                                                                                      |
+| `_get_gitignore_lines()`     | `.gitignore` patterns                                   | `RustSpace` adds `rust-project.json`                                                                                                                                                                                                                         |
+| `_get_pre_commit_hooks()`    | hook id to the hook's YAML list item                    | `DvcSpace` adds `dvc-push` to the managed pre-commit config                                                                                                                                                                                                  |
+| `_get_managed_files()`       | project path to `ManagedFile`                           | `RenovateSpace` adds `.github/renovate.json5`                                                                                                                                                                                                                |
+| `_get_action_pin_sources()`  | files and folders whose action pins `bake update` bumps | on `GitHubActionsSpace`: empty by default, and a bakebook adds the folder that holds its job text                                                                                                                                                            |
+| `_get_zerv_flow_jobs()`      | a `ZervFlowJobs` that is the caller's to change         | on `ZervFlowGitHubActionsSpace` only: the default returns a deep copy of the `zerv_flow` class attribute (`ZERV_FLOW_BASE` unless a kind is picked, such as the shipped `ZERV_FLOW_PYTHON` or `ZERV_FLOW_PYTHON_LIB`), and a company Space adds a job on top |
+
+```python
+from bakelib import BaseSpace
+
+
+class TypecheckSpace(BaseSpace):
+    def _get_pre_commit_hooks(self) -> dict[str, str]:
+        hook = "- id: typecheck\n  name: typecheck\n  entry: bake typecheck\n  language: system\n  pass_filenames: false\n"
+        return {**super()._get_pre_commit_hooks(), "typecheck": hook}
+```
+
+See `docs/site/bakelib/managed-content.mdx` for the managed `.pre-commit-config.yaml`.
+
 ---
+
+### Service commands (bakelib)
+
+A Bakebook that builds and deploys something takes its service commands from bakelib, picking the class by whether a version flows through `bd`:
+
+- `BaseServiceUtils`, on bare `Bakebook`, for infra with no artifact (Terraform): `service_name`, `build`, `deploy`, `assert-deploy` and `destroy` stubs to override, and `bd`, which runs `build` then `deploy`.
+- `BaseVersionedServiceSpace`, on `BaseServiceUtils` and `BaseSpace`, for a service that ships an artifact (a Docker image): `build`, `deploy` and `bd` take `--version`. `bd` resolves the version once (the zerv flow version when not given) and passes the same value to `build` and `deploy`.
+
+```python
+from bake import console
+from bakelib import BaseVersionedServiceSpace, params
+
+
+class ApiSpace(BaseVersionedServiceSpace):
+    service_name: str | None = "api"
+
+    def build(self, version: params.BuildVersionOption = None) -> None:
+        self.ctx.run(f"docker build -t api:{version} .")
+
+    def deploy(self, version: params.DeployVersionOption = None) -> None:
+        console.echo(f"Deploying api:{version}")
+```
+
+`bd` only computes and passes the version; it never writes it into manifests (`pyproject.toml`, `Cargo.toml`). A Space whose artifact reads them, such as a wheel built into an image, wraps its own `build` in the version bump context:
+
+```python
+class WheelApiSpace(PythonSpace, BaseVersionedServiceSpace):
+    def build(self, version: params.BuildVersionOption = None) -> None:
+        with self._version_bump_context(version):
+            self.ctx.run(f"docker build -t api:{version} .")
+```

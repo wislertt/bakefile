@@ -1,48 +1,78 @@
 from bake.cli.utils.version import _get_version
 from bakelib import _params as params
-from bakelib.environ import (
+from bakelib.bakebooks.environ import (
     BaseEnv,
-    DevEnvMixin,
+    DevEnvBakebook,
     EnvBakebook,
     EnvBakebooks,
     GcpLandingZoneEnv,
-    ProdEnvMixin,
-    StagingEnvMixin,
+    ProdEnvBakebook,
+    StagingEnvBakebook,
     get_bakebook,
 )
-from bakelib.space import SubmodulesUtils
-from bakelib.space.base import BaseSpace
-from bakelib.space.fnox import FnoxSpace
-from bakelib.space.github import GitHubActionsTools, ZervGitHubActionsTools
-from bakelib.space.migration import Migration
-from bakelib.space.python import PythonSpace
-from bakelib.space.python_lib import PythonLibSpace
-from bakelib.space.rust import RustSpace
-from bakelib.space.rust_lib import RustLibSpace
-from bakelib.space.service import BaseServiceSpace
+from bakelib.bakebooks.meta import MetaBakebook, SubBakebook
+from bakelib.bakebooks.misc import BaseServiceUtils, CiVars, CleanUtils
+from bakelib.bakebooks.secret import SecretUtils
+from bakelib.managed_content import ManagedFile
+from bakelib.spaces.base import BaseSpace, Migration
+from bakelib.spaces.dvc import DvcSpace, MediaDvcSpace
+from bakelib.spaces.github_actions import (
+    GitHubActionsSpace,
+    SecurityGitHubActionsSpace,
+    ZervFlowGitHubActionsSpace,
+)
+from bakelib.spaces.lib import BaseLibSpace
+from bakelib.spaces.misc import (
+    BaseVersionedServiceSpace,
+    FnoxSpace,
+    MintlifySpace,
+    RenovateSpace,
+    SubmodulesSpace,
+    TrivySpace,
+)
+from bakelib.spaces.node import BaseNodeSpace, BunSpace, NpmSpace
+from bakelib.spaces.python import PythonLibSpace, PythonSpace
+from bakelib.spaces.rust import RustLibSpace, RustSpace
 from bakelib.utils import suppress
 
 __version__ = _get_version()
 
 __all__ = [
     "BaseEnv",
-    "BaseServiceSpace",
+    "BaseLibSpace",
+    "BaseNodeSpace",
+    "BaseServiceUtils",
     "BaseSpace",
-    "DevEnvMixin",
+    "BaseVersionedServiceSpace",
+    "BunSpace",
+    "CiVars",
+    "CleanUtils",
+    "DevEnvBakebook",
+    "DvcSpace",
     "EnvBakebook",
     "EnvBakebooks",
     "FnoxSpace",
     "GcpLandingZoneEnv",
-    "GitHubActionsTools",
+    "GitHubActionsSpace",
+    "ManagedFile",
+    "MediaDvcSpace",
+    "MetaBakebook",
     "Migration",
-    "ProdEnvMixin",
+    "MintlifySpace",
+    "NpmSpace",
+    "ProdEnvBakebook",
     "PythonLibSpace",
     "PythonSpace",
+    "RenovateSpace",
     "RustLibSpace",
     "RustSpace",
-    "StagingEnvMixin",
-    "SubmodulesUtils",
-    "ZervGitHubActionsTools",
+    "SecretUtils",
+    "SecurityGitHubActionsSpace",
+    "StagingEnvBakebook",
+    "SubBakebook",
+    "SubmodulesSpace",
+    "TrivySpace",
+    "ZervFlowGitHubActionsSpace",
     "__version__",
     "get_bakebook",
     "params",

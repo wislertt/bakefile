@@ -1,0 +1,297 @@
+from pathlib import Path
+from unittest.mock import MagicMock, patch
+
+import orjson
+import pytest
+
+from bake import Context
+from bake.cli.common.context import context
+from bake.ui.logger import strip_ansi
+from bakelib.spaces.base import BaseSpace
+from bakelib.spaces.github_actions.space import GitHubActionsSpace
+from bakelib.utils._mise import local_mise_tools
+from tests.utils.cli import exit_code
+
+OLD_PIN = f"actions/checkout@{'a' * 40} # v1.0.0"
+NEW_PIN = f"actions/checkout@{'b' * 40} # v1.1.0"
+OLD_JOB = f"lint:\n    steps:\n        - uses: {OLD_PIN}\n"
+NEW_JOB = f"lint:\n    steps:\n        - uses: {NEW_PIN}\n"
+
+
+class CompanyPinSources(GitHubActionsSpace):
+    def _get_action_pin_sources(self) -> list[Path]:
+        return [*super()._get_action_pin_sources(), Path("jobs")]
+
+
+class RepoPinSources(CompanyPinSources):
+    def _get_action_pin_sources(self) -> list[Path]:
+        return [*super()._get_action_pin_sources(), Path("bakefile.py")]
+
+
+def test_github_actions_space_is_base_space() -> None:
+    assert issubclass(GitHubActionsSpace, BaseSpace)
+
+
+def _mise_tools_run(tools: list[str], calls: list[tuple[str, dict[str, object]]]):
+    def capture_run(cmd: str, **kwargs: object) -> object:
+        calls.append((cmd, kwargs))
+        result = MagicMock()
+        result.stdout = orjson.dumps({tool: {} for tool in tools})
+        return result
+
+    return capture_run
+
+
+class TestGitHubActionsSpace:
+    def test_get_mise_tools_includes_github_tools(self) -> None:
+        github_actions_space = GitHubActionsSpace()
+        tools = github_actions_space._get_mise_tools()
+        assert {"jactionlint", "npm:actions-up", "shellcheck"} <= tools
+        assert "actionlint" not in tools
+
+    def test_get_required_cli_tools_includes_github_tools(
+        self,
+    ) -> None:
+        github_actions_space = GitHubActionsSpace()
+        tools = github_actions_space._get_required_cli_tools()
+        assert tools["jactionlint"] is None
+        assert tools["actions-up"] is None
+        assert tools["shellcheck"] is None
+        assert "actionlint" not in tools
+
+    def test_lint_runs_jactionlint_offline(
+        self, mock_ctx: Context, capsys: pytest.CaptureFixture
+    ) -> None:
+        github_actions_space = GitHubActionsSpace()
+        with mock_ctx:
+            github_actions_space.lint()
+        captured = capsys.readouterr()
+        assert "jactionlint --profile pedantic\n" in captured.err
+        assert "--online" not in captured.err
+
+    def test_lint_slow_runs_jactionlint_online(
+        self, mock_ctx: Context, capsys: pytest.CaptureFixture
+    ) -> None:
+        github_actions_space = GitHubActionsSpace()
+        with mock_ctx:
+            github_actions_space.lint(slow=1)
+        captured = capsys.readouterr()
+        assert "jactionlint --profile pedantic --online" in captured.err
+
+    def test_lint_leaves_profile_to_config_when_unset(
+        self, mock_ctx: Context, capsys: pytest.CaptureFixture
+    ) -> None:
+        class ConfigProfileSpace(GitHubActionsSpace):
+            jactionlint_profile = None
+
+        with mock_ctx:
+            ConfigProfileSpace().lint()
+        captured = capsys.readouterr()
+        assert "jactionlint\n" in captured.err
+        assert "--profile" not in captured.err
+
+    def test_update_runs_actions_up(self, mock_ctx: Context, capsys: pytest.CaptureFixture) -> None:
+        github_actions_space = GitHubActionsSpace()
+        with mock_ctx:
+            github_actions_space.update()
+        captured = capsys.readouterr()
+        assert "actions-up --yes" in captured.err
+
+    def test_update_without_pin_sources_runs_the_same_commands(
+        self, mock_ctx: Context, capsys: pytest.CaptureFixture
+    ) -> None:
+        with mock_ctx:
+            GitHubActionsSpace()._update_project()
+        err = strip_ansi(capsys.readouterr().err)
+        assert [line.split(" ", 1)[1] for line in err.splitlines()] == [
+            "pre-commit autoupdate",
+            "actions-up --yes --min-age 3",
+        ]
+
+    def test_pin_sources_are_listed_through_super(self) -> None:
+        assert GitHubActionsSpace()._get_action_pin_sources() == []
+        assert RepoPinSources()._get_action_pin_sources() == [
+            Path("jobs"),
+            Path("bakefile.py"),
+        ]
+
+    def test_update_dry_run_only_says_which_sources_it_would_bump(
+        self,
+        mock_ctx: Context,
+        tmp_path: Path,
+        capsys: pytest.CaptureFixture,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        monkeypatch.setattr(
+            "bakelib.spaces.github_actions.action_pins.subprocess.run",
+            lambda *_args, **_kwargs: pytest.fail("actions-up ran in a dry run"),
+        )
+        monkeypatch.chdir(tmp_path)
+        Path("bakefile.py").write_text(OLD_JOB)
+
+        with mock_ctx:
+            RepoPinSources()._update_project()
+
+        err = strip_ansi(capsys.readouterr().err)
+        would_bump = "Would bump action pins in jobs, bakefile.py (dry run)"
+        assert err.index(would_bump) < err.index("actions-up --yes --min-age 3")
+        assert Path("bakefile.py").read_text() == OLD_JOB
+
+    def test_update_bumps_pin_sources_before_the_workflows(
+        self, tmp_path: Path, capsys: pytest.CaptureFixture, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        steps: list[str] = []
+
+        def actions_up_on_sources(args: list[str], **_kwargs: object) -> None:
+            steps.append(" ".join(args[:1] + args[-2:]))
+            workflow = next(Path(args[args.index("--dir") + 1]).rglob("*.yml"))
+            workflow.write_text(workflow.read_text().replace(OLD_PIN, NEW_PIN))
+
+        monkeypatch.setattr(
+            "bakelib.spaces.github_actions.action_pins.subprocess.run", actions_up_on_sources
+        )
+        monkeypatch.chdir(tmp_path)
+        Path("jobs").mkdir()
+        Path("jobs/lint.yml").write_text(OLD_JOB)
+        Path("jobs/plain.yml").write_text("uses: ./local.yml\n")
+        Path("bakefile.py").write_text(f'JOB = """{OLD_JOB}"""\n')
+
+        with (
+            context(chdir=tmp_path, dry_run=False) as ctx,
+            patch.object(ctx, "run", side_effect=lambda cmd, **_kwargs: steps.append(cmd)),
+        ):
+            RepoPinSources()._update_project()
+
+        assert steps == [
+            "pre-commit autoupdate",
+            "actions-up --min-age 3",
+            "actions-up --yes --min-age 3",
+        ]
+        assert Path("jobs/lint.yml").read_text() == NEW_JOB
+        assert Path("bakefile.py").read_text() == f'JOB = """{NEW_JOB}"""\n'
+        err = strip_ansi(capsys.readouterr().err)
+        assert f"Updated {Path('jobs/lint.yml')}" in err
+        assert "Updated bakefile.py" in err
+        assert "plain.yml" not in err
+
+    @pytest.mark.parametrize("dry_run", [True, False], ids=["dry-run", "real"])
+    @pytest.mark.parametrize(
+        ("source", "reason"),
+        [
+            ("../library/jobs", "is outside the project"),
+            (".venv/lib/python3.14/site-packages/company/jobs", "is in an installed package"),
+        ],
+        ids=["outside", "installed"],
+    )
+    def test_update_refuses_a_pin_source_the_project_does_not_hold(
+        self,
+        tmp_path: Path,
+        capsys: pytest.CaptureFixture,
+        monkeypatch: pytest.MonkeyPatch,
+        source: str,
+        reason: str,
+        dry_run: bool,
+    ) -> None:
+        class ForeignPinSources(CompanyPinSources):
+            def _get_action_pin_sources(self) -> list[Path]:
+                return [*super()._get_action_pin_sources(), Path(source)]
+
+        monkeypatch.setattr(
+            "bakelib.spaces.github_actions.action_pins.subprocess.run",
+            lambda *_args, **_kwargs: pytest.fail("actions-up ran on a refused source"),
+        )
+        project = tmp_path / "project"
+        project.mkdir()
+        monkeypatch.chdir(project)
+        for folder in (Path("jobs"), Path(source)):
+            folder.mkdir(parents=True)
+            (folder / "lint.yml").write_text(OLD_JOB)
+
+        steps: list[str] = []
+        with (
+            context(chdir=project, dry_run=dry_run) as ctx,
+            patch.object(ctx, "run", side_effect=lambda cmd, **_kwargs: steps.append(cmd)),
+        ):
+            code = exit_code(ForeignPinSources()._update_project)
+
+        assert code == 1
+        assert steps == ["pre-commit autoupdate"]
+        err = strip_ansi(capsys.readouterr().err)
+        assert f"action pin source {Path(source)} {reason}" in err
+        assert "list a source in the bakebook of the repo that holds it" in err
+        assert Path("jobs/lint.yml").read_text() == OLD_JOB
+        assert (Path(source) / "lint.yml").read_text() == OLD_JOB
+
+
+class TestRemoveActionlintMigration:
+    @pytest.fixture(autouse=True)
+    def real_local_mise_tools(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setattr(
+            "bakelib.spaces.github_actions.space.local_mise_tools", local_mise_tools
+        )
+
+    def test_declared_by_github_actions_space(self) -> None:
+        migrations = GitHubActionsSpace().collect_migrations()
+        assert "remove-actionlint" in migrations
+
+    def test_applies_while_actionlint_is_a_local_mise_tool(self, mock_ctx: Context) -> None:
+        migration = GitHubActionsSpace().collect_migrations()["remove-actionlint"]
+        calls: list[tuple[str, dict[str, object]]] = []
+        with (
+            mock_ctx,
+            patch.object(
+                mock_ctx, "run", side_effect=_mise_tools_run(["actionlint", "shellcheck"], calls)
+            ),
+        ):
+            assert migration.check(mock_ctx)
+
+        assert calls == [
+            (
+                "mise list --local --current --json",
+                {
+                    "stream": False,
+                    "echo": False,
+                    "capture_output": True,
+                    "clean_capture_output": False,
+                    "dry_run": False,
+                    "check": False,
+                },
+            )
+        ]
+
+    def test_does_not_apply_without_actionlint(self, mock_ctx: Context) -> None:
+        migration = GitHubActionsSpace().collect_migrations()["remove-actionlint"]
+        calls: list[tuple[str, dict[str, object]]] = []
+        with (
+            mock_ctx,
+            patch.object(
+                mock_ctx, "run", side_effect=_mise_tools_run(["jactionlint", "shellcheck"], calls)
+            ),
+        ):
+            assert not migration.check(mock_ctx)
+
+    def test_apply_unuses_actionlint(self, mock_ctx: Context) -> None:
+        migration = GitHubActionsSpace().collect_migrations()["remove-actionlint"]
+        calls: list[tuple[str, dict[str, object]]] = []
+        with mock_ctx, patch.object(mock_ctx, "run", side_effect=_mise_tools_run([], calls)):
+            migration.apply(mock_ctx)
+
+        assert [cmd for cmd, _ in calls] == ["mise unuse actionlint"]
+
+    def test_setup_dev_removes_actionlint_before_adding_jactionlint(
+        self, mock_ctx: Context
+    ) -> None:
+        calls: list[tuple[str, dict[str, object]]] = []
+        with (
+            mock_ctx,
+            patch.object(
+                mock_ctx, "run", side_effect=_mise_tools_run(["actionlint", "shellcheck"], calls)
+            ),
+            patch.object(GitHubActionsSpace, "_setup_platform_tools"),
+            patch.object(GitHubActionsSpace, "_setup_project"),
+            patch("bakelib.spaces.base._tools.install_mise_tools"),
+        ):
+            GitHubActionsSpace().setup_dev()
+
+        cmds = [cmd for cmd, _ in calls]
+        assert cmds.index("mise unuse actionlint") < cmds.index("mise use 'jactionlint'")

@@ -14,7 +14,7 @@ HEADER = 'managed by bakefile; edit only the parts marked "editable"'
 
 KIT_SPACES = """
 from bakelib.managed_content import ManagedFile
-from bakelib.space.base import BaseSpace
+from bakelib.spaces.base import BaseSpace
 
 
 class KitSpace(BaseSpace):
@@ -33,7 +33,7 @@ TOOL_SPACES = """
 from abc import abstractmethod
 
 from bakelib.managed_content import ManagedFile
-from bakelib.space.base import BaseSpace
+from bakelib.spaces.base import BaseSpace
 
 
 class ToolSpace(BaseSpace):
@@ -266,6 +266,14 @@ def test_unformatted_template_fails_oxfmt(make_kit, tmp_path: Path) -> None:
         kit.suite.assert_clean_and_stable(case, kit.project(tmp_path))
 
 
+def test_invalid_workflow_fails_jactionlint(make_kit, tmp_path: Path) -> None:
+    kit = make_kit(kit_yml="name: kit\n")
+    (case,) = [c for c in kit.suite.cases() if c.path == "kit.yml"]
+
+    with pytest.raises(AssertionError, match="jactionlint --profile pedantic failed"):
+        kit.suite.assert_passes_jactionlint(case, kit.project(tmp_path))
+
+
 def test_template_whose_defaults_do_not_read_back_fails(make_kit, tmp_path: Path) -> None:
     # the first block's default holds the fixed line after it, so reading splits it differently
     kit = make_kit(
@@ -283,7 +291,7 @@ FLAKY_SPACES = """
 from pathlib import Path
 
 from bakelib.managed_content import ManagedFile
-from bakelib.space.base import BaseSpace
+from bakelib.spaces.base import BaseSpace
 
 
 class FlakySpace(BaseSpace):
@@ -408,10 +416,10 @@ def test_stale_expected_file_of_a_gone_combination_fails(
 
 @pytest.fixture
 def oxfmt_lookup(monkeypatch: pytest.MonkeyPatch):
-    testing._oxfmt_executable.cache_clear()
+    testing._mise_executable.cache_clear()
     monkeypatch.setattr(testing.shutil, "which", lambda _name: "/bin/mise")
     yield
-    testing._oxfmt_executable.cache_clear()
+    testing._mise_executable.cache_clear()
 
 
 def _mise_which(monkeypatch: pytest.MonkeyPatch, returncode: int, stdout: str) -> None:
@@ -431,7 +439,7 @@ class TestOxfmtExecutable:
     def test_without_mise_uses_oxfmt_from_path(self, monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.setattr(testing.shutil, "which", lambda _name: None)
 
-        assert testing._oxfmt_executable() == "oxfmt"
+        assert testing._mise_executable("oxfmt") == "oxfmt"
 
     @pytest.mark.parametrize(
         ("returncode", "stdout"),
@@ -442,12 +450,12 @@ class TestOxfmtExecutable:
     ) -> None:
         _mise_which(monkeypatch, returncode, stdout)
 
-        assert testing._oxfmt_executable() == "oxfmt"
+        assert testing._mise_executable("oxfmt") == "oxfmt"
 
     def test_uses_the_path_mise_gives(self, monkeypatch: pytest.MonkeyPatch) -> None:
         _mise_which(monkeypatch, 0, "/tools/oxfmt\n")
 
-        assert testing._oxfmt_executable() == "/tools/oxfmt"
+        assert testing._mise_executable("oxfmt") == "/tools/oxfmt"
 
     def test_windows_picks_the_pathext_sibling_of_the_npm_shim(
         self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
@@ -457,7 +465,7 @@ class TestOxfmtExecutable:
         _mise_which(monkeypatch, 0, f"{shim}\n")
         _windows(monkeypatch, ".EXE;.CMD")
 
-        assert testing._oxfmt_executable() == f"{shim}.CMD"
+        assert testing._mise_executable("oxfmt") == f"{shim}.CMD"
 
     def test_windows_without_a_pathext_sibling_keeps_the_mise_path(
         self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
@@ -466,4 +474,4 @@ class TestOxfmtExecutable:
         _mise_which(monkeypatch, 0, f"{shim}\n")
         _windows(monkeypatch, ".EXE;.CMD")
 
-        assert testing._oxfmt_executable() == str(shim)
+        assert testing._mise_executable("oxfmt") == str(shim)

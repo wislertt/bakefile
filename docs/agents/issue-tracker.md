@@ -13,6 +13,7 @@ Specs and tickets live as markdown files in `.tracker/`, committed to git. Use G
 - Comments and history append under a `## Comments` heading
 - Commit spec and ticket files on the branch implementation starts from, so workers see them. For multi-ticket features, use an integration branch: workers branch from it and merge back, status changes ride along with each merge, and the integration branch lands on `main` as one squash merge.
 - When every ticket of a feature is `resolved`, delete `.tracker/<feature-slug>/`. Git history is the archive.
+- Work moved out of a spec, or not yet a spec, waits as one notes file per topic in `.tracker/backlog/<slug>.md` with `Status: needs-triage`, until a spec takes it
 
 ### When a skill says "publish to the issue tracker"
 

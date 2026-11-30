@@ -8,30 +8,31 @@ import shutil
 import subprocess
 import tomllib
 from collections import defaultdict
-from collections.abc import Collection, Generator, Sequence
+from collections.abc import Collection, Generator, Mapping, Sequence
 from dataclasses import dataclass
 from functools import cache, cached_property
 from importlib.resources import files
 from pathlib import Path, PurePosixPath
 
 from bake.cli.common.context import context
-from bakelib.space.base import OXFMT_SUFFIXES, BaseSpace
-from bakelib.space.utils import Fetch
-from bakelib.space.utils.gitignore import Upstream
+from bakelib.spaces.base import BaseSpace
+from bakelib.spaces.base._lint import OXFMT_SUFFIXES
+from bakelib.utils import Fetch
+from bakelib.utils.gitignore import Upstream
 
 from .engine import LOCK_FILE, ManagedFile, load_templates
 
 
 @cache
-def _oxfmt_executable() -> str:
+def _mise_executable(name: str) -> str:
     # a mise shim (as on Windows CI) picks the version from cwd; the temp project has no mise config
     mise = shutil.which("mise")
     if mise is None:
-        return "oxfmt"
-    result = subprocess.run([mise, "which", "oxfmt"], capture_output=True, text=True, check=False)
+        return name
+    result = subprocess.run([mise, "which", name], capture_output=True, text=True, check=False)
     path = result.stdout.strip()
     if result.returncode != 0 or not path:
-        return "oxfmt"
+        return name
     if os.name == "nt":
         # npm's .bin/oxfmt is a sh script; CreateProcess needs its oxfmt.cmd sibling
         for ext in os.environ.get("PATHEXT", ".EXE;.CMD;.BAT").split(os.pathsep):
@@ -75,11 +76,16 @@ class TemplateSuite:
         expected_dir: Path,
         gitignore_upstream: Upstream = STAND_IN_GITIGNORE,
         unused: Collection[str] = (),
+        space_attrs: Mapping[type[BaseSpace], Mapping[str, object]] | None = None,
+        spaces: Sequence[type[BaseSpace]] = (),
     ) -> None:
         self.packages = tuple(packages)
+        # combinations of the packages' Spaces, such as a flow with a stack, render as well
+        self.spaces = tuple(spaces)
         self.expected_dir = expected_dir
         self.gitignore_upstream = gitignore_upstream
         self.unused = frozenset(unused)
+        self.space_attrs = dict(space_attrs or {})
 
     def cases(self) -> list[TemplateCase]:
         return sorted(self._cases, key=str)
@@ -156,7 +162,7 @@ class TemplateSuite:
         if PurePosixPath(case.path).suffix.removeprefix(".") in OXFMT_SUFFIXES:
             # the Space's own oxfmt.config.ts is in the project, so oxfmt runs with it
             result = subprocess.run(
-                [_oxfmt_executable(), "--check", case.path],
+                [_mise_executable("oxfmt"), "--check", case.path],
                 cwd=project_dir,
                 capture_output=True,
                 text=True,
@@ -168,6 +174,30 @@ class TemplateSuite:
         if self._sync(case, project_dir) != written:
             raise AssertionError(f"{case}: a second sync changed the project")
         self._assert_reads_back_to_defaults(case, project_dir)
+
+    def assert_passes_jactionlint(
+        self,
+        case: TemplateCase,
+        project_dir: Path,
+        profile: str = "pedantic",
+        config_file: Path | None = None,
+    ) -> None:
+        self._sync(case, project_dir)
+        # --strict-exit fails on warn and info findings too, which pedantic mostly reports
+        jactionlint = _mise_executable("jactionlint")
+        flags = ["--profile", profile, "--strict-exit", "--no-color", "--no-hints"]
+        if config_file is not None:
+            flags += ["--config-file", str(config_file)]
+        result = subprocess.run(
+            [jactionlint, *flags, case.path],
+            cwd=project_dir,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        if result.returncode != 0:
+            output = result.stdout + result.stderr
+            raise AssertionError(f"{case}: jactionlint --profile {profile} failed\n{output}")
 
     def _assert_reads_back_to_defaults(self, case: TemplateCase, project_dir: Path) -> None:
         # a template whose defaults split differently on reading would corrupt hand edits on sync
@@ -215,7 +245,7 @@ class TemplateSuite:
                 and space_cls.__module__.split(".")[0] in self.packages
             ):
                 found.append(space_cls)
-        return found
+        return found + [space_cls for space_cls in self.spaces if space_cls not in found]
 
     def _template_path(self, managed_file: ManagedFile) -> str | None:
         if not managed_file.package or managed_file.package.split(".")[0] not in self.packages:
@@ -240,7 +270,14 @@ class TemplateSuite:
 
     @contextlib.contextmanager
     def _space_in(self, case: TemplateCase, project_dir: Path) -> Generator[BaseSpace]:
-        space = _offline(case.space, self.gitignore_upstream)(bake_manage_content=True)
+        attrs = {
+            name: value
+            for base, base_attrs in self.space_attrs.items()
+            if issubclass(case.space, base)
+            for name, value in base_attrs.items()
+        }
+        offline = _offline(case.space, self.gitignore_upstream, tuple(sorted(attrs.items())))
+        space = offline(bake_manage_content=True)
         with contextlib.chdir(project_dir), context(chdir=project_dir, dry_run=False):
             yield space
 
@@ -276,12 +313,15 @@ def _concrete(space_cls: type[BaseSpace]) -> type[BaseSpace]:
 
 
 @cache
-def _offline(space_cls: type[BaseSpace], gitignore_upstream: Upstream) -> type[BaseSpace]:
-    stubs = {"_get_gitignore_upstream": lambda _self: gitignore_upstream}
+def _offline(
+    space_cls: type[BaseSpace], gitignore_upstream: Upstream, attrs: tuple[tuple[str, object], ...]
+) -> type[BaseSpace]:
+    # class attributes a Space checks when it is constructed, such as DvcSpace's remote
+    stubs = {"_get_gitignore_upstream": lambda _self: gitignore_upstream, **dict(attrs)}
     return type(f"Offline{space_cls.__name__}", (_concrete(space_cls),), stubs)
 
 
-def _managed_files_of(space_cls: type[BaseSpace]) -> dict[str, ManagedFile]:
+def _bare(space_cls: type[BaseSpace]) -> BaseSpace:
     concrete = _concrete(space_cls)
     # skips construction, where some Spaces validate fields; a child's switch reads its default
     space = concrete.__new__(concrete)
@@ -290,4 +330,8 @@ def _managed_files_of(space_cls: type[BaseSpace]) -> dict[str, ManagedFile]:
         for name, info in concrete.model_fields.items()
     }
     object.__setattr__(space, "__dict__", defaults)
-    return space._get_managed_files()
+    return space
+
+
+def _managed_files_of(space_cls: type[BaseSpace]) -> dict[str, ManagedFile]:
+    return _bare(space_cls)._get_managed_files()

@@ -1,14 +1,19 @@
-from bakelib.environ import BaseEnv, EnvBakebook
-from bakelib.environ.bakebook import DevEnvMixin, ProdEnvMixin, StagingEnvMixin
+from bakelib.bakebooks.environ import (
+    BaseEnv,
+    DevEnvBakebook,
+    EnvBakebook,
+    ProdEnvBakebook,
+    StagingEnvBakebook,
+)
 
 
-class DevEnvBB(DevEnvMixin, EnvBakebook[BaseEnv]):
+class DevEnvBB(DevEnvBakebook, EnvBakebook[BaseEnv]):
     pass
 
 
-class StagingEnvBB(StagingEnvMixin, EnvBakebook[BaseEnv]):
+class StagingEnvBB(StagingEnvBakebook, EnvBakebook[BaseEnv]):
     pass
 
 
-class ProdEnvBB(ProdEnvMixin, EnvBakebook[BaseEnv]):
+class ProdEnvBB(ProdEnvBakebook, EnvBakebook[BaseEnv]):
     pass

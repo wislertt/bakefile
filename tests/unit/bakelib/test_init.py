@@ -2,6 +2,62 @@ import importlib
 from importlib.metadata import PackageNotFoundError
 from unittest.mock import patch
 
+import pytest
+
+EXPORTS = {
+    "BaseEnv",
+    "BaseLibSpace",
+    "BaseNodeSpace",
+    "BaseServiceUtils",
+    "BaseSpace",
+    "BaseVersionedServiceSpace",
+    "BunSpace",
+    "CiVars",
+    "CleanUtils",
+    "DevEnvBakebook",
+    "DvcSpace",
+    "EnvBakebook",
+    "EnvBakebooks",
+    "FnoxSpace",
+    "GcpLandingZoneEnv",
+    "GitHubActionsSpace",
+    "ManagedFile",
+    "MediaDvcSpace",
+    "MetaBakebook",
+    "SubBakebook",
+    "Migration",
+    "MintlifySpace",
+    "NpmSpace",
+    "ProdEnvBakebook",
+    "PythonLibSpace",
+    "PythonSpace",
+    "RenovateSpace",
+    "RustLibSpace",
+    "RustSpace",
+    "SecretUtils",
+    "SecurityGitHubActionsSpace",
+    "StagingEnvBakebook",
+    "SubmodulesSpace",
+    "TrivySpace",
+    "ZervFlowGitHubActionsSpace",
+    "__version__",
+    "get_bakebook",
+    "params",
+    "suppress",
+}
+
+RENAMED = [
+    "GitHubActionsTools",
+    "ZervGitHubActionsTools",
+    "GitHubActionsEnvVars",
+    "SubmodulesUtils",
+    "DevEnvMixin",
+    "StagingEnvMixin",
+    "ProdEnvMixin",
+    "ServiceSpaceMixin",
+    "BaseServiceSpace",
+]
+
 
 def test_version_available() -> None:
     import bakelib
@@ -16,3 +72,16 @@ def test_get_version_fallback_to_default() -> None:
 
         importlib.reload(bakelib)
         assert bakelib.__version__ == "0.0.0"
+
+
+def test_exports_every_public_reusable_bakebook_and_extension_point() -> None:
+    import bakelib
+
+    assert set(bakelib.__all__) == EXPORTS
+    assert all(hasattr(bakelib, name) for name in EXPORTS)
+
+
+@pytest.mark.parametrize("name", RENAMED)
+def test_renamed_names_are_gone(name: str) -> None:
+    with pytest.raises(ImportError):
+        exec(f"from bakelib import {name}")
