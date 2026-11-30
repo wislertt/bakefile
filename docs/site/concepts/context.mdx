@@ -57,7 +57,7 @@ Extra `subprocess.Popen` keyword arguments also pass through.
 
 ## run_script
 
-`run_script(title=..., script=...)` runs a multi-line script. It pretty-prints the script under a title first, so the terminal shows what the block does before it runs:
+`run_script(title=..., script=...)` runs a multi-line script. It prints the script under a title first, so the terminal shows what the block does before it runs:
 
 ```python
 self.ctx.run_script(
@@ -67,6 +67,17 @@ self.ctx.run_script(
         echo "Step 2"
     """,
 )
+```
+
+The script is printed raw, with no gutter or indent, so you can copy it from its first line to its last and run it yourself:
+
+```text
+┌ Setup
+echo "Step 1"
+echo "Step 2"
+
+Step 1
+Step 2
 ```
 
 It accepts most of the same options as `run` (everything except `shell`, `echo_cmd`, and `timeout`).

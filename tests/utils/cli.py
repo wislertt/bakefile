@@ -10,6 +10,7 @@ from _pytest.capture import CaptureFixture
 from bake.cli.bake.main import main as bake_main
 from bake.cli.bakefile.main import main as bakefile_main
 from bake.ui.logger import strip_ansi
+from bake.ui.look import MARKS
 from bake.utils.constants import CMD_BAKE, CMD_BAKEFILE
 from bake.utils.settings import bake_settings
 
@@ -77,14 +78,14 @@ def get_error_label(github_actions: bool | None = None) -> str:
     """Get the error label based on current environment or provided value."""
     if github_actions is None:
         github_actions = bake_settings.github_actions
-    return "ERROR" if not github_actions else "::error::"
+    return f"{MARKS.fail} " if not github_actions else "::error::"
 
 
 def get_warning_label(github_actions: bool | None = None) -> str:
     """Get the warning label based on current environment or provided value."""
     if github_actions is None:
         github_actions = bake_settings.github_actions
-    return "WARNING" if not github_actions else "::warning::"
+    return f"{MARKS.warn} " if not github_actions else "::warning::"
 
 
 def exit_code(run: Callable[[], None]) -> int:

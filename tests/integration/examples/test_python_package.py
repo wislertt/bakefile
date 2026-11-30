@@ -5,6 +5,7 @@ import pytest
 
 from bake.ui import run
 from bake.ui.logger import strip_ansi
+from bake.ui.look import MARKS
 from tests.utils.fixtures import get_project_env
 
 BAKE = "bake"
@@ -56,11 +57,11 @@ def test_python_package(examples_python_package_dir: Path) -> None:
     assert "Finished in" in stdout and "src/python_package/__init__.py" in stdout
 
     # assert tools
-    assert "✅ [SUCCESS] bun" in stderr
-    assert "✅ [SUCCESS] uv" in stderr
-    assert "✅ [SUCCESS] bakefile" in stderr
-    assert "✅ [SUCCESS] python" in stderr
-    assert "✅ [SUCCESS] pre-commit" in stderr
+    assert f"{MARKS.ok} bun" in stderr
+    assert f"{MARKS.ok} uv" in stderr
+    assert f"{MARKS.ok} bakefile" in stderr
+    assert f"{MARKS.ok} python" in stderr
+    assert f"{MARKS.ok} pre-commit" in stderr
 
     # assert lint
     assert "All checks passed!" in stdout

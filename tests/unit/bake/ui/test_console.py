@@ -1,4 +1,6 @@
 import inspect
+import io
+from collections.abc import Iterator
 from unittest import mock
 
 import pytest
@@ -6,7 +8,29 @@ from rich.console import Console as RichConsole
 
 from bake.ui import console
 from bake.ui.logger.capsys import strip_ansi
-from tests.utils.cli import get_error_label, get_warning_label
+from bake.ui.look import ASCII_MARKS
+
+
+@pytest.fixture
+def colour_err(monkeypatch: pytest.MonkeyPatch) -> io.StringIO:
+    buf = io.StringIO()
+    # no_color=False overrides the NO_COLOR the autouse disable_colors fixture sets.
+    tty = console.Console(
+        file=buf, force_terminal=True, color_system="truecolor", no_color=False, width=60
+    )
+    monkeypatch.setattr(console, "err", tty)
+    return buf
+
+
+@pytest.fixture
+def local_run() -> Iterator[mock.MagicMock]:
+    with mock.patch("bake.ui.console.bake_settings") as mock_settings:
+        mock_settings.github_actions = False
+        yield mock_settings
+
+
+def _text(buf: io.StringIO) -> str:
+    return strip_ansi(buf.getvalue())
 
 
 class TestConsoleSignature:
@@ -74,60 +98,142 @@ class TestConsoleSignature:
         )
 
 
-class TestSuccess:
-    def test_success_prints_to_stderr(self, capsys: pytest.CaptureFixture[str]) -> None:
-        console.success("Operation completed")
+HELPER_LINES = [
+    ("success", "✓ Lint passed\n"),
+    ("error", "✗ Lint passed\n"),
+    ("warning", "! Lint passed\n"),
+    ("info", "Lint passed\n"),
+    ("start", "┌ Lint passed\n"),
+    ("end", "└ Lint passed\n"),
+]
+
+
+@pytest.mark.usefixtures("local_run")
+class TestHelperLines:
+    @pytest.mark.parametrize("func_name,expected", HELPER_LINES)
+    def test_colour_on(self, colour_err: io.StringIO, func_name: str, expected: str) -> None:
+        getattr(console, func_name)("Lint passed")
+        assert _text(colour_err) == expected
+
+    @pytest.mark.parametrize("func_name,expected", HELPER_LINES)
+    def test_colour_off(
+        self, capsys: pytest.CaptureFixture[str], func_name: str, expected: str
+    ) -> None:
+        getattr(console, func_name)("Lint passed", no_color=True)
         captured = capsys.readouterr()
-        assert "SUCCESS" in captured.err
-        assert "Operation completed" in captured.err
+        assert captured.err == expected
         assert captured.out == ""
 
+    @pytest.mark.parametrize(
+        "func_name,expected",
+        [
+            ("success", "+ done\n"),
+            ("error", "x done\n"),
+            ("warning", "! done\n"),
+            ("start", "/ done\n"),
+            ("end", "\\ done\n"),
+            ("cmd", "> done\n"),
+        ],
+    )
+    def test_ascii_marks_without_unicode(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str],
+        func_name: str,
+        expected: str,
+    ) -> None:
+        monkeypatch.setattr(console, "MARKS", ASCII_MARKS)
+        getattr(console, func_name)("done", no_color=True)
+        assert capsys.readouterr().err == expected
 
-class TestStart:
-    def test_start_prints_to_stderr(self, capsys: pytest.CaptureFixture[str]) -> None:
-        console.start("Updating dependencies")
+    def test_info_with_label_colour_on(self, colour_err: io.StringIO) -> None:
+        console.info("Using Python 3.15", label="NOTE")
+        assert _text(colour_err) == "NOTE Using Python 3.15\n"
+
+    def test_info_with_label_colour_off(self, capsys: pytest.CaptureFixture[str]) -> None:
+        console.info("Using Python 3.15", label="NOTE", no_color=True)
+        assert capsys.readouterr().err == "[NOTE] Using Python 3.15\n"
+
+    @pytest.mark.parametrize("func_name", ["success", "error", "warning", "info", "start", "end"])
+    def test_no_builtin_words_or_emoji(self, colour_err: io.StringIO, func_name: str) -> None:
+        getattr(console, func_name)("msg")
+        output = _text(colour_err)
+        for word in ("SUCCESS", "START", "END", "ERROR", "WARNING", "INFO", "✅", "❌", "⚠"):
+            assert word not in output
+
+    def test_message_markup_still_parsed(self, colour_err: io.StringIO) -> None:
+        console.success("Published to [bold cyan]pypi[/bold cyan]")
+        assert _text(colour_err) == "✓ Published to pypi\n"
+
+    def test_markup_false_prints_message_literally(self, colour_err: io.StringIO) -> None:
+        console.info("would write tests[unit]", markup=False)
+        assert _text(colour_err) == "would write tests[unit]\n"
+
+
+class TestPrefix:
+    def test_keeps_label_and_emoji_colour_on(self, colour_err: io.StringIO) -> None:
+        console.prefix("Deployed v1.2", label="DEPLOY", emoji_code="🚀", label_style="magenta")
+        assert _text(colour_err) == "🚀 DEPLOY Deployed v1.2\n"
+
+    def test_colour_off_brackets_label(self, capsys: pytest.CaptureFixture[str]) -> None:
+        console.prefix("Deployed v1.2", label="DEPLOY", no_color=True)
+        assert capsys.readouterr().err == "[DEPLOY] Deployed v1.2\n"
+
+    def test_colour_off_renders_markup_literally(self, capsys: pytest.CaptureFixture[str]) -> None:
+        console.prefix("Run [bold]bake build[/bold]", label="INFO", no_color=True)
+        assert capsys.readouterr().err == "[INFO] Run [bold]bake build[/bold]\n"
+
+    def test_to_stdout(self, capsys: pytest.CaptureFixture[str]) -> None:
+        console.prefix("Task complete", label="DONE", stderr=False, no_color=True)
         captured = capsys.readouterr()
-        assert "START" in captured.err
-        assert "Updating dependencies" in strip_ansi(captured.err)
+        assert captured.out == "[DONE] Task complete\n"
+        assert captured.err == ""
+
+    def test_unknown_emoji_code_raises(self) -> None:
+        with pytest.raises(ValueError, match="unknown emoji code"):
+            console.prefix("msg", label="DONE", emoji_code=":white_check_markxxxx:")
+
+    def test_emoji_shortcode_is_replaced(self, colour_err: io.StringIO) -> None:
+        console.prefix("Task failed", label="FAIL", emoji_code=":x:")
+        assert _text(colour_err) == "❌ FAIL Task failed\n"
+
+
+class TestGitHubActions:
+    @pytest.mark.parametrize(
+        "func_name,annotation", [("error", "::error::"), ("warning", "::warning::")]
+    )
+    def test_annotation_form_unchanged(
+        self, capsys: pytest.CaptureFixture[str], func_name: str, annotation: str
+    ) -> None:
+        with mock.patch("bake.ui.console.bake_settings") as mock_settings:
+            mock_settings.github_actions = True
+            getattr(console, func_name)("File not found")
+        captured = capsys.readouterr()
+        assert captured.err == f"{annotation}File not found\n"
         assert captured.out == ""
 
-    def test_start_adds_ellipsis_suffix(self, capsys: pytest.CaptureFixture[str]) -> None:
-        console.start("Running task")
+    @pytest.mark.parametrize(
+        "func_name,annotation", [("error", "::error::"), ("warning", "::warning::")]
+    )
+    def test_override_routes_annotation_to_chosen_stream(
+        self, capsys: pytest.CaptureFixture[str], func_name: str, annotation: str
+    ) -> None:
+        with mock.patch("bake.ui.console.bake_settings") as mock_settings:
+            mock_settings.github_actions = True
+            getattr(console, func_name)("verdict text", stderr=False)
         captured = capsys.readouterr()
-        assert "Running task..." in strip_ansi(captured.err)
-        assert captured.out == ""
+        assert f"{annotation}verdict text" in captured.out
+        assert captured.err == ""
 
 
-class TestInfo:
-    def test_info_prints_to_stderr(self, capsys: pytest.CaptureFixture[str]) -> None:
-        console.info("Processing data")
-        captured = capsys.readouterr()
-        assert "INFO" in captured.err
-        assert "Processing data" in captured.err
-        assert captured.out == ""
+class TestCmd:
+    def test_keeps_arrow_colour_on(self, colour_err: io.StringIO) -> None:
+        console.cmd("pytest tests/")
+        assert _text(colour_err) == "❯ pytest tests/\n"  # noqa: RUF001
 
-    def test_info_with_custom_label(self, capsys: pytest.CaptureFixture[str]) -> None:
-        console.info("Custom message", label="CUSTOM")
-        captured = capsys.readouterr()
-        assert "CUSTOM" in captured.err
-        assert "Custom message" in captured.err
-        assert captured.out == ""
-
-
-class TestEnd:
-    def test_end_prints_to_stderr(self, capsys: pytest.CaptureFixture[str]) -> None:
-        console.end("Process complete")
-        captured = capsys.readouterr()
-        assert "END" in captured.err
-        assert "Process complete" in captured.err
-        assert captured.out == ""
-
-    def test_end_does_not_add_ellipsis(self, capsys: pytest.CaptureFixture[str]) -> None:
-        console.end("Done")
-        captured = capsys.readouterr()
-        assert "Done" in strip_ansi(captured.err)
-        assert "Done..." not in strip_ansi(captured.err)
-        assert captured.out == ""
+    def test_colour_off(self, capsys: pytest.CaptureFixture[str]) -> None:
+        console.cmd("pytest tests/", no_color=True)
+        assert capsys.readouterr().err == f"{console.ARROW} pytest tests/\n"
 
 
 class TestEcho:
@@ -144,35 +250,112 @@ class TestEcho:
         assert "42" in captured.out
         assert "item1" in captured.out
 
+    def test_echo_no_color_prints_to_plain_stdout(self, capsys: pytest.CaptureFixture[str]) -> None:
+        console.echo("plain value", no_color=True)
+        assert capsys.readouterr().out == "plain value\n"
 
-class TestWarning:
-    @pytest.mark.parametrize("github_actions", [False, True])
-    def test_warning_prints_to_stderr(
-        self, capsys: pytest.CaptureFixture[str], github_actions: bool
+
+class TestBlock:
+    def test_opens_and_closes_with_title_colour_on(self, colour_err: io.StringIO) -> None:
+        with console.block("Running tests"):
+            console.err.print("body")
+        assert _text(colour_err) == "┌ Running tests\nbody\n└ Running tests\n"
+
+    def test_colour_off(self, capsys: pytest.CaptureFixture[str]) -> None:
+        with console.block("Running tests", no_color=True):
+            console.plain_err.print("body")
+        assert capsys.readouterr().err == "┌ Running tests\nbody\n└ Running tests\n"
+
+    def test_closes_after_a_failure(self, capsys: pytest.CaptureFixture[str]) -> None:
+        with pytest.raises(RuntimeError), console.block("Deploy", no_color=True):
+            raise RuntimeError("boom")
+        assert capsys.readouterr().err == "┌ Deploy\n└ Deploy\n"
+
+    def test_frame_options_are_accepted_and_ignored(
+        self, capsys: pytest.CaptureFixture[str]
     ) -> None:
-        with mock.patch("bake.ui.console.bake_settings") as mock_settings:
-            mock_settings.github_actions = github_actions
-            console.warning("File not found")
-            captured = capsys.readouterr()
-            assert get_warning_label(github_actions) in captured.err
-            assert "File not found" in captured.err
-            assert captured.out == ""
+        with console.block(
+            "lint",
+            line_style="red",
+            title_mode="inline",
+            start_label="GO",
+            end_label="DONE",
+            outer_line_char="#",
+            inner_line_char="~",
+            no_color=True,
+        ):
+            pass
+        assert capsys.readouterr().err == "┌ lint\n└ lint\n"
+
+    def test_to_stdout(self, capsys: pytest.CaptureFixture[str]) -> None:
+        with console.block("Deploy", stderr=False, no_color=True):
+            pass
+        captured = capsys.readouterr()
+        assert captured.out == "┌ Deploy\n└ Deploy\n"
+        assert captured.err == ""
 
 
-class TestError:
-    @pytest.mark.parametrize("github_actions", [False, True])
-    def test_error_prints_to_stderr(
-        self, capsys: pytest.CaptureFixture[str], github_actions: bool
+SCRIPT = """\
+set -euo pipefail
+if [ -d .venv ]; then
+    echo '[bold]hi[/bold]' "$*" -- {{ value }} https://example.com/a/very/long/path/that/goes/past/the/console/width
+fi
+uv publish"""
+
+
+class TestScriptBlock:
+    @pytest.mark.parametrize("no_color", [False, True])
+    def test_script_printed_raw_then_blank_line(
+        self, colour_err: io.StringIO, capsys: pytest.CaptureFixture[str], no_color: bool
     ) -> None:
-        with mock.patch("bake.ui.console.bake_settings") as mock_settings:
-            mock_settings.github_actions = github_actions
-            console.error("Failed to connect")
-            captured = capsys.readouterr()
-            assert get_error_label(github_actions) in captured.err
-            assert "Failed to connect" in captured.err
-            assert captured.out == ""
+        console.script_block("Script: deploy", SCRIPT, no_color=no_color)
+        output = capsys.readouterr().err if no_color else _text(colour_err)
+        assert output == f"┌ Script: deploy\n{SCRIPT}\n\n"
+
+    def test_dedents_when_formatter_fails(self, capsys: pytest.CaptureFixture[str]) -> None:
+        with mock.patch("beautysh.BashFormatter") as mock_formatter:
+            mock_formatter.return_value.beautify_string.return_value = ("", "error message")
+            console.script_block("Test", "    echo 'indented'", no_color=True)
+        assert capsys.readouterr().err == "┌ Test\necho 'indented'\n\n"
 
 
+class TestLines:
+    def test_line_prints_a_blank_line(self, colour_err: io.StringIO) -> None:
+        console.line()
+        assert _text(colour_err) == "\n"
+
+    def test_line_with_text_prints_no_rule(self, capsys: pytest.CaptureFixture[str]) -> None:
+        console.line("section", no_color=True)
+        assert capsys.readouterr().err == "\n"
+
+    def test_thin_line_prints_nothing(self, capsys: pytest.CaptureFixture[str]) -> None:
+        console.thin_line("stdout")
+        captured = capsys.readouterr()
+        assert captured.err == ""
+        assert captured.out == ""
+
+
+class TestNoColor:
+    def test_get_console_no_color_returns_plain_consoles(self) -> None:
+        assert console._get_console(stderr=False, no_color=True) is console.plain_out
+        assert console._get_console(stderr=True, no_color=True) is console.plain_err
+        assert console._get_console(stderr=False, no_color=False) is console.out
+        assert console._get_console(stderr=True, no_color=False) is console.err
+
+    @pytest.mark.usefixtures("local_run")
+    def test_no_color_env_console_keeps_marks(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        buf = io.StringIO()
+        no_colour = console.Console(file=buf, force_terminal=True, no_color=True, width=60)
+        monkeypatch.setattr(console, "err", no_colour)
+        console.success("Lint passed")
+        console.warning("lockfile is stale")
+        console.info("Using Python 3.15", label="NOTE")
+        assert strip_ansi(buf.getvalue()) == (
+            "✓ Lint passed\n! lockfile is stale\n[NOTE] Using Python 3.15\n"
+        )
+
+
+@pytest.mark.usefixtures("local_run")
 class TestOutputToCorrectStream:
     @pytest.mark.parametrize(
         "func_name,stream_name",
@@ -195,8 +378,6 @@ class TestOutputToCorrectStream:
     ) -> None:
         if func_name == "script_block":
             getattr(console, func_name)("Test Title", "echo 'test'")
-        elif func_name == "prefix":
-            getattr(console, func_name)("Test message", label="TEST")
         else:
             getattr(console, func_name)("Test message")
         captured = capsys.readouterr()
@@ -206,263 +387,13 @@ class TestOutputToCorrectStream:
         assert getattr(captured, other_stream) == ""
 
 
-class TestScriptBlock:
-    def test_script_block_prints_to_stderr(self, capsys: pytest.CaptureFixture[str]) -> None:
-        console.script_block(
-            "Bootstrap Project",
-            """#!/usr/bin/env bash
-            set -euo pipefail
-
-            log() {
-                printf "[%(%Y-%m-%d %H:%M:%S)T] %s\\\\n" -1 "$*"
-            }
-
-            log "Creating virtual environment..."
-            python -m venv .venv
-
-            source .venv/bin/activate
-
-            log "Installing dependencies..."
-            pip install -r requirements.txt
-
-            log "Running migrations..."
-            alembic upgrade head
-
-            log "Bootstrap complete ✅"
-            """,
-        )
-        captured = capsys.readouterr()
-        assert "Bootstrap Project" in captured.err
-        assert '\nlog "Bootstrap complete' in captured.err
-        assert captured.out == ""
-
-    def test_script_block_has_bold_lines(self, capsys: pytest.CaptureFixture[str]) -> None:
-        console.script_block("Test", "echo 'hello'")
-        captured = capsys.readouterr()
-        assert "=" in captured.err  # bold line character
-        assert "-" in captured.err  # thin line character
-
-
-class TestThinLine:
-    def test_thin_line_uses_dash_char(self, capsys: pytest.CaptureFixture[str]) -> None:
-        console.thin_line("stdout")
-        captured = capsys.readouterr()
-        assert "stdout" in captured.err
-        assert "-" in captured.err
-        assert captured.out == ""
-
-
-class TestBlock:
-    def test_block_default_close_has_end_label(self, capsys: pytest.CaptureFixture[str]) -> None:
-        with console.block("Deploy"):
-            console.err.print("body")
-        captured = capsys.readouterr()
-        assert "END" in captured.err
-        assert "Deploy" in captured.err
-        assert captured.out == ""
-
-    def test_block_inline_mode_puts_title_in_rule(self, capsys: pytest.CaptureFixture[str]) -> None:
-        with console.block("lint", title_mode="inline"):
-            console.err.print("body")
-        captured = capsys.readouterr()
-        assert "lint" in captured.err
-        assert captured.out == ""
-
-
-def test_warning_prints_github_actions_format(capsys: pytest.CaptureFixture[str]) -> None:
-    with mock.patch("bake.ui.console.bake_settings") as mock_settings:
-        mock_settings.github_actions = True
-        console.warning("File not found")
-        captured = capsys.readouterr()
-        assert "::warning::File not found" in captured.err
-        assert captured.out == ""
-
-
-def test_error_prints_github_actions_format(capsys: pytest.CaptureFixture[str]) -> None:
-    with mock.patch("bake.ui.console.bake_settings") as mock_settings:
-        mock_settings.github_actions = True
-        console.error("Failed to connect")
-        captured = capsys.readouterr()
-        assert "::error::Failed to connect" in captured.err
-        assert captured.out == ""
-
-
-def test_cmd_prints_to_stderr(capsys: pytest.CaptureFixture[str]) -> None:
-    console.cmd("pytest tests/")
-    captured = capsys.readouterr()
-    assert "pytest tests/" in captured.err
-    assert console.ARROW in captured.err
-    assert captured.out == ""
-
-
-def test_script_block_falls_back_to_dedent_on_error(
-    capsys: pytest.CaptureFixture[str],
-) -> None:
-    with mock.patch("beautysh.BashFormatter") as mock_formatter:
-        mock_formatter.return_value.beautify_string.return_value = ("", "error message")
-        console.script_block("Test", "    echo 'indented'")
-        captured = capsys.readouterr()
-        assert "Test" in captured.err
-        assert "echo 'indented'" in captured.err
-        assert captured.out == ""
-
-
-def test_script_block_no_color_renders_markup_literally(
-    capsys: pytest.CaptureFixture[str],
-) -> None:
-    console.script_block("Test", "echo '[bold]hi[/bold]'", no_color=True)
-    captured = capsys.readouterr()
-    assert "echo '[bold]hi[/bold]'" in captured.err
-    assert "\x1b[" not in captured.err
-
-
-def test_prefix_to_stdout(capsys: pytest.CaptureFixture[str]) -> None:
-    console.prefix(
-        "Task complete",
-        label="DONE",
-        emoji_code=":heavy_check_mark:",
-        label_style="bold green",
-        stderr=False,
-    )
-    captured = capsys.readouterr()
-    assert "DONE" in captured.out
-    assert "Task complete" in captured.out
-    assert captured.err == ""
-
-
-def test_prefix_without_emoji(capsys: pytest.CaptureFixture[str]) -> None:
-    console.prefix("Just info", label="INFO", label_style="bold blue", stderr=False)
-    captured = capsys.readouterr()
-    assert "INFO" in captured.out
-    assert "Just info" in captured.out
-
-
-def test_prefix_unknown_emoji_code_raises() -> None:
-    with pytest.raises(ValueError, match="unknown emoji code"):
-        console.prefix("msg", label="DONE", emoji_code=":white_check_markxxxx:")
-
-
-def test_prefix_literal_emoji_glyph_passthrough(capsys: pytest.CaptureFixture[str]) -> None:
-    console.prefix("with glyph", label="DONE", emoji_code="✅", stderr=False)
-    captured = capsys.readouterr()
-    # Label shape depends on cached color system, so only assert glyph passthrough.
-    output = strip_ansi(captured.out)
-    assert "✅" in output
-    assert "DONE" in output
-    assert "with glyph" in output
-
-
-def test_prefix_to_stderr(capsys: pytest.CaptureFixture[str]) -> None:
-    console.prefix(
-        "Task failed", label="FAIL", emoji_code=":x:", label_style="bold red", stderr=True
-    )
-    captured = capsys.readouterr()
-    assert "FAIL" in captured.err
-    assert "Task failed" in captured.err
-    assert captured.out == ""
-
-
-def test_block_to_stdout(capsys: pytest.CaptureFixture[str]) -> None:
-    with console.block("Deploy", stderr=False):
-        console.out.print("body")
-    captured = capsys.readouterr()
-    assert "Deploy" in captured.out
-    assert "body" in captured.out
-    assert captured.err == ""
-
-
-def test_block_no_color_prints_plain(capsys: pytest.CaptureFixture[str]) -> None:
-    with console.block("Deploy", no_color=True):
-        pass
-    captured = capsys.readouterr()
-    assert "Deploy" in captured.err
-    assert "\x1b[" not in captured.err
-
-
-class TestNoColor:
-    def test_get_console_no_color_returns_plain_consoles(self) -> None:
-        assert console._get_console(stderr=False, no_color=True) is console.plain_out
-        assert console._get_console(stderr=True, no_color=True) is console.plain_err
-        assert console._get_console(stderr=False, no_color=False) is console.out
-        assert console._get_console(stderr=True, no_color=False) is console.err
-
-    def test_prefix_no_color_prints_plain_label(self, capsys: pytest.CaptureFixture[str]) -> None:
-        console.prefix("Plain message", label="INFO", label_style="bold blue", no_color=True)
-        captured = capsys.readouterr()
-        assert "[INFO] Plain message" in captured.err
-        assert "\x1b[" not in captured.err
-
-    def test_prefix_no_color_renders_markup_literally(
-        self, capsys: pytest.CaptureFixture[str]
-    ) -> None:
-        console.prefix("Run [bold]bake build[/bold]", label="INFO", no_color=True)
-        captured = capsys.readouterr()
-        assert "[bold]bake build[/bold]" in captured.err
-        assert "\x1b[" not in captured.err
-
-    def test_success_no_color_prints_plain_label(self, capsys: pytest.CaptureFixture[str]) -> None:
-        console.success("Plain success", no_color=True)
-        captured = capsys.readouterr()
-        assert "[SUCCESS] Plain success" in captured.err
-        assert "\x1b[" not in captured.err
-
-    def test_echo_no_color_prints_to_plain_stdout(self, capsys: pytest.CaptureFixture[str]) -> None:
-        console.echo("plain value", no_color=True)
-        captured = capsys.readouterr()
-        assert "plain value" in captured.out
-
-    def test_cmd_no_color_skips_arrow_style(self, capsys: pytest.CaptureFixture[str]) -> None:
-        console.cmd("echo hello", no_color=True)
-        captured = capsys.readouterr()
-        assert "echo hello" in captured.err
-
-
-def test_prefix_stderr_without_emoji(capsys: pytest.CaptureFixture[str]) -> None:
-    console.prefix("Warning message", label="WARN", label_style="bold yellow", stderr=True)
-    captured = capsys.readouterr()
-    assert "WARN" in captured.err
-    assert "Warning message" in captured.err
-
-
-def test_github_action_add_mask_prints_to_stdout(capsys: pytest.CaptureFixture[str]) -> None:
-    with mock.patch("bake.ui.console.bake_settings") as mock_settings:
-        mock_settings.github_actions = True
-        console.github_action_add_mask("my-secret-token")
-        captured = capsys.readouterr()
-        assert "::add-mask::my-secret-token" in captured.out
-        assert captured.err == ""
-
-
-class TestFlush:
-    def test_flush_calls_both_consoles(self) -> None:
-        with (
-            mock.patch.object(console.out.file, "flush") as mock_out_flush,
-            mock.patch.object(console.err.file, "flush") as mock_err_flush,
-        ):
-            console.flush()
-        mock_out_flush.assert_called_once()
-        mock_err_flush.assert_called_once()
-
-
-def test_github_action_add_mask_does_nothing_when_not_github_actions(
-    capsys: pytest.CaptureFixture[str],
-) -> None:
-    with mock.patch("bake.ui.console.bake_settings") as mock_settings:
-        mock_settings.github_actions = False
-        console.github_action_add_mask("my-secret-token")
-        captured = capsys.readouterr()
-        assert captured.out == ""
-        assert captured.err == ""
-
-
+@pytest.mark.usefixtures("local_run")
 class TestStderrOverride:
     @pytest.mark.parametrize(
         "func_name,override,expected_stream",
         [
             ("echo", True, "err"),
             ("prefix", True, "err"),
-            ("line", False, "out"),
-            ("thin_line", False, "out"),
             ("success", False, "out"),
             ("info", False, "out"),
             ("start", False, "out"),
@@ -488,23 +419,32 @@ class TestStderrOverride:
         assert other == ""
 
 
-class TestStderrOverrideGitHubActions:
-    @pytest.mark.parametrize(
-        "func_name,annotation",
-        [
-            ("error", "::error::"),
-            ("warning", "::warning::"),
-        ],
-    )
-    def test_override_routes_annotation_to_chosen_stream(
-        self,
-        capsys: pytest.CaptureFixture[str],
-        func_name: str,
-        annotation: str,
-    ) -> None:
-        with mock.patch("bake.ui.console.bake_settings") as mock_settings:
-            mock_settings.github_actions = True
-            getattr(console, func_name)("verdict text", stderr=False)
+def test_github_action_add_mask_prints_to_stdout(capsys: pytest.CaptureFixture[str]) -> None:
+    with mock.patch("bake.ui.console.bake_settings") as mock_settings:
+        mock_settings.github_actions = True
+        console.github_action_add_mask("my-secret-token")
         captured = capsys.readouterr()
-        assert f"{annotation}verdict text" in captured.out
+        assert "::add-mask::my-secret-token" in captured.out
         assert captured.err == ""
+
+
+def test_github_action_add_mask_does_nothing_when_not_github_actions(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    with mock.patch("bake.ui.console.bake_settings") as mock_settings:
+        mock_settings.github_actions = False
+        console.github_action_add_mask("my-secret-token")
+        captured = capsys.readouterr()
+        assert captured.out == ""
+        assert captured.err == ""
+
+
+class TestFlush:
+    def test_flush_calls_both_consoles(self) -> None:
+        with (
+            mock.patch.object(console.out.file, "flush") as mock_out_flush,
+            mock.patch.object(console.err.file, "flush") as mock_err_flush,
+        ):
+            console.flush()
+        mock_out_flush.assert_called_once()
+        mock_err_flush.assert_called_once()
