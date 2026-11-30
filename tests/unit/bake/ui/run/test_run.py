@@ -29,6 +29,8 @@ from bake.ui.logger import (
     capture_to_logs_pretty,
     setup_logging,
 )
+from bake.ui.logger.capsys import strip_ansi
+from bake.ui.look import MARKS
 from bake.ui.run import main
 from bake.ui.run.main import RunKwargs, RunScriptKwargs, RunUvKwargs
 from tests.utils.misc import flaky_on_macos_ci
@@ -1280,75 +1282,6 @@ class TestCheckExitCodeStreamFalse:
         # stdout should be shown since stream=False and no stderr
         assert "output on stdout" in capture.err
 
-    def test_stream_false_shows_generic_error_when_no_output(
-        self, capfd: pytest.CaptureFixture[str]
-    ) -> None:
-        """When stream=False, no stderr/stdout, show generic error message before exit."""
-        _ = capfd.readouterr()
-
-        # Create a command that fails silently (no output)
-        cmd = [sys.executable, "-c", "import sys; sys.exit(42)"]
-
-        with pytest.raises(typer.Exit) as exc_info:
-            run(cmd, check=True, stream=False, echo=False, capture_output=True)
-
-        assert exc_info.value.exit_code == 42
-        capture = capfd.readouterr()
-        # Generic error message should be shown
-        assert "Command" in capture.err
-        # Check with whitespace flexibility (console may wrap)
-        assert "failed" in capture.err
-        # Strip ANSI codes for checking the exit code message
-        import re
-
-        err_plain = re.sub(r"\x1b\[[0-9;]*m", "", capture.err)
-        assert "exit code 42" in err_plain
-
-    def test_stream_false_truncates_long_command_in_error(
-        self, capfd: pytest.CaptureFixture[str]
-    ) -> None:
-        """When stream=False and no output, long commands are truncated in error message."""
-        _ = capfd.readouterr()
-
-        # Create a very long command that fails silently (no stdout/stderr)
-        long_arg = "x" * 100
-        # Use actual newline so the comment doesn't swallow sys.exit
-        cmd = [sys.executable, "-c", f"# {long_arg}\nimport sys\nsys.exit(1)"]
-
-        with pytest.raises(typer.Exit):
-            run(cmd, check=True, stream=False, echo=False, capture_output=True)
-
-        capture = capfd.readouterr()
-        # The error message should contain truncated command with "..."
-        assert "..." in capture.err
-
-    def test_stream_false_short_command_not_truncated(
-        self, capfd: pytest.CaptureFixture[str]
-    ) -> None:
-        """When stream=False and no output, short commands are NOT truncated."""
-        _ = capfd.readouterr()
-
-        # Create a short command that fails silently
-        # Use echo_cmd to ensure command is short enough (< 50 chars)
-        with pytest.raises(typer.Exit):
-            run(
-                ["false"],
-                check=True,
-                stream=False,
-                echo=False,
-                echo_cmd="short",
-                capture_output=True,
-            )
-
-        capture = capfd.readouterr()
-        # The error message should NOT contain "..." for short commands
-        assert "..." not in capture.err
-        # The short command should be shown in full
-        import re
-
-        err_plain = re.sub(r"\x1b\[[0-9;]*m", "", capture.err)
-        assert "short" in err_plain
-
     def test_stream_true_does_not_show_duplicate_stderr(
         self, capfd: pytest.CaptureFixture[str]
     ) -> None:
@@ -1366,8 +1299,8 @@ class TestCheckExitCodeStreamFalse:
         capture = capfd.readouterr()
         # stderr appears once (from streaming), not duplicated
         assert "nonexistent_path_xyz" in capture.err
-        # Should not have the generic error message
-        assert "failed with exit code" not in capture.err
+        output = [line for line in capture.err.splitlines() if MARKS.fail not in line]
+        assert sum("nonexistent_path_xyz" in line for line in output) == 1
 
 
 class TestTimeout:
@@ -2450,3 +2383,95 @@ class TestRunLines:
 
         assert code == 3
         assert lines == ["out", "err", "cr", str(tmp_path.resolve())]
+
+
+class TestFailedCommandResultLine:
+    FAIL = f"{MARKS.fail} "
+
+    def _err(self, capfd: pytest.CaptureFixture[str]) -> list[str]:
+        return [line for line in strip_ansi(capfd.readouterr().err).splitlines() if line]
+
+    def test_pass_prints_only_the_command_line(self, capfd: pytest.CaptureFixture[str]) -> None:
+        _ = capfd.readouterr()
+
+        run(["true"], capture_output=True)
+
+        assert self._err(capfd) == [f"{MARKS.cmd} true"]
+
+    def test_streamed_failure_ends_with_result_line(
+        self, capfd: pytest.CaptureFixture[str]
+    ) -> None:
+        _ = capfd.readouterr()
+
+        with pytest.raises(typer.Exit) as exc_info:
+            run("echo boom; exit 3", capture_output=True)
+
+        assert exc_info.value.exit_code == 3
+        err = self._err(capfd)
+        assert err[0] == f"{MARKS.cmd} echo boom; exit 3"
+        assert re.fullmatch(rf"{MARKS.fail} echo boom; exit 3  exit 3  \d+\.\ds", err[-1])
+
+    def test_captured_failure_ends_with_result_line_after_its_output(
+        self, capfd: pytest.CaptureFixture[str]
+    ) -> None:
+        _ = capfd.readouterr()
+
+        with pytest.raises(typer.Exit) as exc_info:
+            run("echo boom; exit 3", stream=False, capture_output=True)
+
+        assert exc_info.value.exit_code == 3
+        err = self._err(capfd)
+        assert "boom" in err[1:-1]
+        assert re.fullmatch(rf"{MARKS.fail} echo boom; exit 3  exit 3  \d+\.\ds", err[-1])
+
+    def test_captured_failure_without_output_prints_only_result_line(
+        self, capfd: pytest.CaptureFixture[str]
+    ) -> None:
+        _ = capfd.readouterr()
+
+        with pytest.raises(typer.Exit) as exc_info:
+            run("exit 42", stream=False, capture_output=True, echo=False)
+
+        assert exc_info.value.exit_code == 42
+        err = self._err(capfd)
+        assert len(err) == 1
+        assert re.fullmatch(rf"{MARKS.fail} exit 42  exit 42  \d+\.\ds", err[0])
+
+    def test_redacted_failure_shows_redacted_command(
+        self, capfd: pytest.CaptureFixture[str]
+    ) -> None:
+        _ = capfd.readouterr()
+
+        with pytest.raises(typer.Exit):
+            run("echo SECRET-123; exit 2", capture_output=True, stream=False, redact=True)
+
+        err = self._err(capfd)
+        assert "SECRET-123" not in "\n".join(err)
+        assert re.fullmatch(rf"{MARKS.fail} <redacted>  exit 2  \d+\.\ds", err[-1])
+
+    def test_multi_line_script_shows_its_first_line(
+        self, capfd: pytest.CaptureFixture[str]
+    ) -> None:
+        _ = capfd.readouterr()
+
+        with pytest.raises(typer.Exit):
+            run("echo one\nexit 4", capture_output=True, echo=False)
+
+        err = self._err(capfd)
+        assert re.fullmatch(
+            rf"{MARKS.fail} echo one {re.escape(MARKS.ellipsis)}  exit 4  \d+\.\ds", err[-1]
+        )
+
+    @pytest.mark.parametrize(("redact", "shown"), [(False, "#!/bin/sh …"), (True, "<redacted>")])
+    def test_shebang_script_shows_the_script_not_its_temp_file(
+        self, capfd: pytest.CaptureFixture[str], redact: bool, shown: str
+    ) -> None:
+        _ = capfd.readouterr()
+
+        with pytest.raises(typer.Exit):
+            run("#!/bin/sh\nexit 5", capture_output=True, echo=False, redact=redact)
+
+        shown = shown.replace("…", MARKS.ellipsis)
+        assert re.fullmatch(
+            rf"{MARKS.fail} {re.escape(shown)}  exit 5  \d+\.\ds", self._err(capfd)[-1]
+        )

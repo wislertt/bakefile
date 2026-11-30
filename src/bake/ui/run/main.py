@@ -20,6 +20,7 @@ from typing_extensions import TypedDict, Unpack
 
 from bake.ui import console, style
 from bake.ui.logger.capsys import strip_ansi
+from bake.ui.look import MARKS, print_lines, result_line
 from bake.ui.run.splitter import OutputSplitter, _process_is_exiting
 from bake.utils.settings import ENV__BAKE_REINVOKED, bake_settings
 
@@ -450,7 +451,8 @@ def run(
             drain_timeout=drain_timeout,
             _encoding=_encoding,
             decode_errors=decode_errors,
-            echo_cmd=echo_cmd,
+            echo_cmd=cmd_str_for_display,
+            redact=redact,
             **kwargs,
         )
 
@@ -478,16 +480,21 @@ def run(
         **kwargs,
     )
 
+    elapsed_seconds = time.perf_counter() - start
     _check_exit_code(
         result=result,
         check=check,
         cmd_str_for_display=cmd_str_for_display,
+        elapsed_seconds=elapsed_seconds,
         stream=stream,
         redact=redact,
     )
 
     _log_completion(
-        cmd_str_for_display=cmd_str_for_display, result=result, start=start, redact=redact
+        cmd_str_for_display=cmd_str_for_display,
+        result=result,
+        elapsed_seconds=elapsed_seconds,
+        redact=redact,
     )
     return result
 
@@ -570,11 +577,9 @@ def _dry_run_result(
     )
 
 
-def _cmd_name(cmd_str: str) -> str:
-    max_len = 50
-    if len(cmd_str) > max_len:
-        return cmd_str[: max_len - 3] + "..."
-    return cmd_str
+def _first_line(cmd_str: str) -> str:
+    lines = cmd_str.strip().splitlines() or [""]
+    return lines[0] if len(lines) == 1 else f"{lines[0]} {MARKS.ellipsis}"
 
 
 def dump_output(result: StrOrNoneCompletedProcess) -> None:
@@ -590,6 +595,7 @@ def _check_exit_code(
     result: StrOrNoneCompletedProcess,
     check: bool,
     cmd_str_for_display: str,
+    elapsed_seconds: float,
     stream: bool = True,
     redact: bool = False,
 ) -> None:
@@ -612,11 +618,8 @@ def _check_exit_code(
         # argv/output may carry secrets — generic error with masked name only.
         if not stream and not redact and (result.stdout or result.stderr):
             dump_output(result)
-        elif not stream:
-            console.error(
-                f"Command {style.code(_cmd_name(cmd_str_for_display))} "
-                f"failed with exit code {result.returncode}"
-            )
+        name = _first_line(cmd_str_for_display)
+        print_lines(console.err, [result_line(name, result.returncode, elapsed_seconds)])
         raise typer.Exit(result.returncode)
 
 
@@ -1167,10 +1170,9 @@ def _run_without_split(
 def _log_completion(
     cmd_str_for_display: str,
     result: subprocess.CompletedProcess,
-    start: float,
+    elapsed_seconds: float,
     redact: bool = False,
 ) -> None:
-    elapsed_seconds = time.perf_counter() - start
     if redact:
         logger.debug(
             f"[done] {cmd_str_for_display}",
