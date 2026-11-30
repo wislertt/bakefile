@@ -128,6 +128,7 @@ What is printed, the same on a terminal and piped:
 - The summary counts passed, failed and skipped (never started after a fail-fast stop), then lists the failed names only.
 - `--dry-run` prints `● name  $ command` per entry and no summary.
 - A sequential batch prints `● name  $ command` before each entry and its result line after; the entry's raw output goes straight to the terminal in between (not captured, not changed, so prompts, colours and progress bars still work, and a failure is not printed twice). Then the same summary.
+- On an interactive POSIX terminal, a sequential entry shows the parallel live line (spinner, name, command, elapsed time) until it writes its first byte. The line is then erased, `● name` is printed, and the raw output follows. An entry that never writes ends as one result line. The child gets a pty for its output, so it still sees a terminal; stdin stays the real one, so prompts work. Elsewhere (CI, piped, a redirected stdout, Windows) the entry runs as above, with no spinner.
 
 ```
 ● examples/simple  $ bake setup-dev
@@ -135,16 +136,19 @@ What is printed, the same on a terminal and piped:
 ✓ examples/simple  3.2s
 ```
 
+`SequentialCliTaskRunner(tasks, stream=False)` runs the entries one at a time in the parallel look instead: output read and kept, no start lines, one result line per entry, a failed entry's output under the gutter. Use it when order matters but the output does not; keep the default `stream=True` for prompts and for output you want to watch.
+
 Runner options:
 
-| Option                | Runner   | Effect                                                         |
-| --------------------- | -------- | -------------------------------------------------------------- |
-| `dry_run`             | both     | print one `●` start line per entry, run nothing, no summary    |
-| `fail_fast`           | both     | start no entry after a failure; running ones finish            |
-| `show_summary`        | both     | `False` drops the summary; a failure still exits 1             |
-| `max_workers`         | parallel | entries run at once (default: CPU count, capped at batch size) |
-| `show_fail_output`    | parallel | `False` keeps a failure to its one line                        |
-| `show_success_output` | parallel | print a passing entry's output like a failed one's             |
+| Option                | Runner                                   | Effect                                                                                                      |
+| --------------------- | ---------------------------------------- | ----------------------------------------------------------------------------------------------------------- |
+| `dry_run`             | both                                     | print one `●` start line per entry, run nothing, no summary                                                 |
+| `fail_fast`           | both                                     | start no entry after a failure; running ones finish                                                         |
+| `show_summary`        | both                                     | `False` drops the summary; a failure still exits 1                                                          |
+| `max_workers`         | parallel                                 | entries run at once (default: CPU count, capped at batch size)                                              |
+| `show_fail_output`    | parallel, sequential with `stream=False` | `False` keeps a failure to its one line                                                                     |
+| `show_success_output` | parallel, sequential with `stream=False` | print a passing entry's output like a failed one's                                                          |
+| `stream`              | sequential                               | `False` captures output and prints the parallel look, one entry at a time; the two `show_*` options need it |
 
 The runners own processes, threads, fail-fast and the exit code; they send events (`EntryStarted`, `EntryWrote`, `EntryEnded`, keyed by the entry's index so names may repeat, times in seconds since the batch started) to `BatchDisplay` (`bake/ui/run/display.py`), which decides what is printed (`apply`, `summary`, `dry_run`) and what the live lines are (`frame(width, height, now)`). The runner draws `frame` with Rich `Live` only on an interactive console.
 
@@ -155,7 +159,7 @@ Pieces the batch display and the console helpers share:
 - `MARKS`: one mark per meaning, `ASCII_MARKS` when the console's encoding has no Unicode (`supports_unicode()`, the rule `console.ARROW` follows): `┌`/`└` (`/`/`\`) a section opens or closes, `●` (`*`) an entry starts, `✓`/`✗` (`+`/`x`) a result, `!` a warning, `❯` (`>`) a shell command, `│` (`|`) gutter of captured output.
 - `format_duration(seconds)`: `0.8s`, `1m05s`.
 - `result_line(name, exit_code, seconds, name_width=...)`: `✓ name  time` or `✗ name  exit N  time`.
-- `start_line(name, command, name_width=...)`: `● name  $ command`.
+- `start_line(name, command, name_width=...)`: `● name  $ command`; `command=None` prints `● name` alone.
 - `gutter_block(lines)`: captured output under ` │`; `GutterLine` wraps on an interactive terminal and goes out whole otherwise.
 - `print_lines(console, lines)`: prints them, with every style dropped on a no-colour console.
 

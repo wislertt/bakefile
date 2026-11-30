@@ -534,6 +534,26 @@ def run_lines(
         proc.stdout.close()
 
 
+def run_relayed(
+    cmd: CmdType,
+    *,
+    on_first_output: Callable[[], None],
+    cwd: Path | str | None = None,
+    env: SubprocessEnv | None = None,
+) -> int:
+    cmd, shell = _use_sh_on_windows(cmd=cmd, shell=_detect_shell(cmd=cmd, shell=None))
+    logger.debug(f"[run_relayed] {_format_cmd_str(cmd)}", extra={"cwd": cwd})
+    result = _run_with_split(
+        cmd=cmd,
+        shell=shell,
+        cwd=cwd,
+        capture_output=False,
+        env=env,
+        on_first_output=on_first_output,
+    )
+    return result.returncode
+
+
 def _validate_params(stream: bool, capture_output: bool) -> None:
     if stream is False and capture_output is False:
         raise ValueError("At least one of `stream` or `capture_output` must be True")
@@ -759,6 +779,7 @@ def _setup_pty_stream(
     env: SubprocessEnv | None = None,
     drain_timeout: float | None = 10.0,
     _encoding: str | None = None,
+    on_first_output: Callable[[], None] | None = None,
     **kwargs: Unpack[PopenKwargs],
 ) -> StreamSetup:
     # subprocess.Popen is not thread-safe, protect with lock
@@ -821,6 +842,7 @@ def _setup_pty_stream(
         stderr_pty_fd=stderr_fd,
         encoding=_encoding,
         drain_timeout=drain_timeout,
+        on_first_output=on_first_output,
     )
     threads = splitter.attach(proc)
 
@@ -842,6 +864,7 @@ def _setup_pipe_stream(
     env: SubprocessEnv | None = None,
     drain_timeout: float | None = 10.0,
     _encoding: str | None = None,
+    on_first_output: Callable[[], None] | None = None,
     **kwargs: Unpack[PopenKwargs],
 ) -> StreamSetup:
     # Pipe reads already run to EOF (subprocess parity); drain_timeout is PTY-only
@@ -862,7 +885,12 @@ def _setup_pipe_stream(
         )
         # Attach threads BEFORE releasing lock to ensure reader is ready
         # when fast-exiting processes complete
-        splitter = OutputSplitter(stream=True, capture=capture_output, encoding=_encoding)
+        splitter = OutputSplitter(
+            stream=True,
+            capture=capture_output,
+            encoding=_encoding,
+            on_first_output=on_first_output,
+        )
         threads = splitter.attach(proc)
 
     return StreamSetup(proc=proc, splitter=splitter, threads=threads)
@@ -904,9 +932,11 @@ def _run_with_split(
     drain_timeout: float | None = 10.0,
     _encoding: str | None = None,
     decode_errors: DecodeErrors = "replace",
+    on_first_output: Callable[[], None] | None = None,
     **kwargs: Unpack[PopenKwargs],
 ) -> StrOrNoneCompletedProcess:
-    use_pty = sys.platform != "win32" and capture_output
+    # the first-output hook needs bake to relay the output; a pty keeps the child on a terminal
+    use_pty = sys.platform != "win32" and (capture_output or on_first_output is not None)
 
     _setup = _setup_pty_stream if use_pty else _setup_pipe_stream
 
@@ -919,6 +949,7 @@ def _run_with_split(
         env=env,
         drain_timeout=drain_timeout,
         _encoding=_encoding,
+        on_first_output=on_first_output,
         **kwargs,
     )
 

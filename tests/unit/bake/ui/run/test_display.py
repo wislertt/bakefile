@@ -96,3 +96,9 @@ def test_more_running_entries_than_rows_end_in_a_count_of_the_rest() -> None:
     assert [line.split()[1] for line in lines[:4]] == names[:4]
     assert lines[4] == "  … 4 more running"
     assert len(lines) == 5
+
+
+def test_output_began_names_the_entry_without_its_command() -> None:
+    d = display("examples/a", "b")
+
+    assert [line.plain for line in d.output_began(1)] == ["● b"]

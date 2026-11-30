@@ -11,6 +11,7 @@ import zerv
 from bake import (
     DEFAULT_BAKE_LOG,
     DEFAULT_BAKE_LOG_PRETTY,
+    Bakebook,
     CliTask,
     GroupKwargs,
     ParallelCliTaskRunner,
@@ -49,12 +50,154 @@ DEMO_FAILING = (
     "echo out; sleep 0.3; echo 'warning: lockfile is stale' >&2; sleep 0.2;"
     " echo 'out again'; echo 'error: boom (from stderr)' >&2; exit 3"
 )
+# Shared by every batch scene, so each look is compared on the same entries.
+DEMO_PASSING = {
+    # quiet: prints nothing, so a streamed sequential run shows it as one result line
+    "quiet": "sleep 1",
+    "simple": "sleep 0.8; printf '\\033[32mgreen\\033[0m raw output\\n'; sleep 0.4; echo done",
+    "python_package": "echo resolving; sleep 1.2; echo built",
+    "docs": "sleep 0.6; for i in 1 2 3; do printf '\\rprogress %s/3' $i; sleep 0.3; done; echo",
+}
+DEMO_WITH_FAILURE = {**DEMO_PASSING, "python_package": DEMO_FAILING}
 
 
-def demo_tasks(**scripts: str) -> list[CliTask]:
+def demo_tasks(scripts: dict[str, str]) -> list[CliTask]:
     return [
         CliTask(f"examples/{name.replace('_', '-')}", script) for name, script in scripts.items()
     ]
+
+
+class ConsoleDemoBakebook(Bakebook):
+    def get_group_kwargs(self) -> dict[str, GroupKwargs]:
+        return {**super().get_group_kwargs(), DEMO: GroupKwargs(help="Play each console look")}
+
+    @command(name="parallel", group_name=DEMO, help="A parallel batch, all entries pass")
+    def demo_parallel(self) -> None:
+        ParallelCliTaskRunner(demo_tasks(DEMO_PASSING)).run()
+
+    @command(name="parallel-fail", group_name=DEMO, help="A parallel batch, one entry fails")
+    def demo_parallel_fail(self) -> None:
+        ParallelCliTaskRunner(demo_tasks(DEMO_WITH_FAILURE)).run()
+
+    @command(
+        name="parallel-many",
+        group_name=DEMO,
+        help="A parallel batch with more entries than terminal rows",
+    )
+    def demo_parallel_many(self) -> None:
+        tasks = [
+            CliTask(
+                f"examples/ex-{i:02d}",
+                f"for p in 10 40 70 100; do echo progress $p%; sleep {0.2 + (i % 4) * 0.3}; done",
+            )
+            for i in range(40)
+        ]
+        tasks[7] = CliTask(tasks[7].name, "echo resolving; sleep 4; echo built")
+        ParallelCliTaskRunner(tasks, max_workers=12).run()
+
+    @command(name="sequential", group_name=DEMO, help="A sequential batch, all entries pass")
+    def demo_sequential(self) -> None:
+        SequentialCliTaskRunner(demo_tasks(DEMO_PASSING)).run()
+
+    @command(name="sequential-fail", group_name=DEMO, help="A sequential batch, one entry fails")
+    def demo_sequential_fail(self) -> None:
+        SequentialCliTaskRunner(demo_tasks(DEMO_WITH_FAILURE)).run()
+
+    @command(
+        name="sequential-compact",
+        group_name=DEMO,
+        help="A sequential batch with stream=False, all entries pass",
+    )
+    def demo_sequential_compact(self) -> None:
+        SequentialCliTaskRunner(demo_tasks(DEMO_PASSING), stream=False).run()
+
+    @command(
+        name="sequential-compact-fail",
+        group_name=DEMO,
+        help="A sequential batch with stream=False, one entry fails",
+    )
+    def demo_sequential_compact_fail(self) -> None:
+        SequentialCliTaskRunner(demo_tasks(DEMO_WITH_FAILURE), stream=False).run()
+
+    @command(name="dry-run", group_name=DEMO, help="A parallel batch under --dry-run")
+    def demo_dry_run(self) -> None:
+        tasks = demo_tasks({"simple": "bake update -ff", "python_package": "bake update -ff"})
+        ParallelCliTaskRunner(tasks, dry_run=True).run()
+
+    @command(name="helpers", group_name=DEMO, help="Every console helper, colour on then off")
+    def demo_helpers(self) -> None:
+        for no_color in (False, True):
+            console.echo(f"no_color={no_color}", highlight=False, no_color=no_color)
+            console.success("Lint passed", no_color=no_color)
+            console.info("Using Python 3.15", no_color=no_color)
+            console.info("Using Python 3.15", label="NOTE", no_color=no_color)
+            console.start("Running uv sync", no_color=no_color)
+            console.end("Running uv sync", no_color=no_color)
+            console.warning("lockfile is stale", no_color=no_color)
+            console.error("Command failed", no_color=no_color)
+            console.prefix("Deployed v1.2", label="DEPLOY", no_color=no_color)
+            console.cmd("uv sync", no_color=no_color)
+            with console.block("Running tests", no_color=no_color):
+                console.echo("tests run here", stderr=True, no_color=no_color)
+            console.echo("after the block", stderr=True, no_color=no_color)
+            console.line("line", no_color=no_color)
+            console.echo("after line()", stderr=True, no_color=no_color)
+            console.thin_line("thin_line", no_color=no_color)
+            console.echo("after thin_line()", stderr=True, no_color=no_color)
+
+    @command(name="script", group_name=DEMO, help="A script block, copyable line by line")
+    def demo_script(self) -> None:
+        console.script_block(
+            "Script: deploy",
+            """
+            set -euo pipefail
+            if [ -n "${CI:-}" ]; then
+                uv build
+            fi
+            uv publish --index "[pypi]"
+            """,
+        )
+
+    @command(name="run", group_name=DEMO, help="A shell command of ctx.run that passes")
+    def demo_run(self) -> None:
+        self.ctx.run("echo resolving; sleep 0.3; echo built")
+
+    @command(name="run-fail", group_name=DEMO, help="A shell command of ctx.run that fails")
+    def demo_run_fail(self) -> None:
+        self.ctx.run(DEMO_FAILING)
+
+    @command(
+        name="all", group_name=DEMO, help="Every scene in turn, each passing or failing as meant"
+    )
+    def demo_all(self) -> None:
+        scenes = {
+            "helpers": self.demo_helpers,
+            "script": self.demo_script,
+            "run": self.demo_run,
+            "run-fail": self.demo_run_fail,
+            "parallel": self.demo_parallel,
+            "parallel-fail": self.demo_parallel_fail,
+            "parallel-many": self.demo_parallel_many,
+            "sequential": self.demo_sequential,
+            "sequential-fail": self.demo_sequential_fail,
+            "sequential-compact": self.demo_sequential_compact,
+            "sequential-compact-fail": self.demo_sequential_compact_fail,
+            "dry-run": self.demo_dry_run,
+        }
+        wrong = []
+        for name, scene in scenes.items():
+            console.line(name)
+            try:
+                scene()
+                failed = False
+            except typer.Exit as exc:
+                failed = exc.exit_code != 0
+            if failed != name.endswith("-fail"):
+                wrong.append(name)
+        if wrong:
+            console.error(f"Scenes did not pass or fail as meant: {', '.join(wrong)}")
+            raise typer.Exit(1)
+        console.success(f"All {len(scenes)} scenes passed or failed as meant")
 
 
 class MyBakebook(
@@ -64,6 +207,7 @@ class MyBakebook(
     PythonLibSpace,
     FnoxSpace,
     MintlifySpace,
+    ConsoleDemoBakebook,
     MetaBakebook,
 ):
     bake_manage_content: bool = True
@@ -151,94 +295,6 @@ class MyBakebook(
 
     def _update_examples(self) -> None:
         self._foreach(["update", "-ff"], keep_going=True)
-
-    def get_group_kwargs(self) -> dict[str, GroupKwargs]:
-        return {**super().get_group_kwargs(), DEMO: GroupKwargs(help="Play each console look")}
-
-    @command(name="batch", group_name=DEMO, help="A parallel batch, all entries pass")
-    def demo_batch(self) -> None:
-        ParallelCliTaskRunner(
-            demo_tasks(
-                simple="sleep 0.4; echo done",
-                python_package="echo resolving; sleep 1.2; echo built",
-                docs="sleep 0.8",
-            )
-        ).run()
-
-    @command(name="batch-fail", group_name=DEMO, help="A parallel batch, one entry fails")
-    def demo_batch_fail(self) -> None:
-        ParallelCliTaskRunner(
-            demo_tasks(simple="sleep 0.4", python_package=DEMO_FAILING, docs="sleep 1.5")
-        ).run()
-
-    @command(name="batch-many", group_name=DEMO, help="More entries than terminal rows")
-    def demo_batch_many(self) -> None:
-        tasks = [
-            CliTask(
-                f"examples/ex-{i:02d}",
-                f"for p in 10 40 70 100; do echo progress $p%; sleep {0.2 + (i % 4) * 0.3}; done",
-            )
-            for i in range(40)
-        ]
-        tasks[7] = CliTask(tasks[7].name, "echo resolving; sleep 4; echo built")
-        ParallelCliTaskRunner(tasks, max_workers=12).run()
-
-    @command(name="sequential", group_name=DEMO, help="A sequential batch, one entry fails")
-    def demo_sequential(self) -> None:
-        SequentialCliTaskRunner(
-            demo_tasks(
-                simple="printf '\\033[32mgreen\\033[0m raw output\\n'; sleep 0.3; echo done",
-                python_package=DEMO_FAILING,
-                docs="for i in 1 2 3; do printf '\\rprogress %s/3' $i; sleep 0.2; done; echo",
-            )
-        ).run()
-
-    @command(name="dry-run", group_name=DEMO, help="A batch under --dry-run")
-    def demo_dry_run(self) -> None:
-        tasks = demo_tasks(simple="bake update -ff", python_package="bake update -ff")
-        ParallelCliTaskRunner(tasks, dry_run=True).run()
-
-    @command(name="helpers", group_name=DEMO, help="Every console helper, colour on then off")
-    def demo_helpers(self) -> None:
-        for no_color in (False, True):
-            console.echo(f"no_color={no_color}", highlight=False, no_color=no_color)
-            console.success("Lint passed", no_color=no_color)
-            console.info("Using Python 3.15", no_color=no_color)
-            console.info("Using Python 3.15", label="NOTE", no_color=no_color)
-            console.start("Running uv sync", no_color=no_color)
-            console.end("Running uv sync", no_color=no_color)
-            console.warning("lockfile is stale", no_color=no_color)
-            console.error("Command failed", no_color=no_color)
-            console.prefix("Deployed v1.2", label="DEPLOY", no_color=no_color)
-            console.cmd("uv sync", no_color=no_color)
-            with console.block("Running tests", no_color=no_color):
-                console.echo("tests run here", stderr=True, no_color=no_color)
-            console.echo("after the block", stderr=True, no_color=no_color)
-            console.line("line", no_color=no_color)
-            console.echo("after line()", stderr=True, no_color=no_color)
-            console.thin_line("thin_line", no_color=no_color)
-            console.echo("after thin_line()", stderr=True, no_color=no_color)
-
-    @command(name="script", group_name=DEMO, help="A script block, copyable line by line")
-    def demo_script(self) -> None:
-        console.script_block(
-            "Script: deploy",
-            """
-            set -euo pipefail
-            if [ -n "${CI:-}" ]; then
-                uv build
-            fi
-            uv publish --index "[pypi]"
-            """,
-        )
-
-    @command(name="run", group_name=DEMO, help="A shell command of ctx.run that passes")
-    def demo_run(self) -> None:
-        self.ctx.run("echo resolving; sleep 0.3; echo built")
-
-    @command(name="run-fail", group_name=DEMO, help="A shell command of ctx.run that fails")
-    def demo_run_fail(self) -> None:
-        self.ctx.run(DEMO_FAILING)
 
     @command()
     def uvx_install_bake_local(

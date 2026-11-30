@@ -1,8 +1,9 @@
 import io
 
+import pytest
 from rich.console import Console
 
-from bake.ui.look import UNICODE_MARKS, gutter_block, print_lines
+from bake.ui.look import UNICODE_MARKS, format_duration, gutter_block, print_lines
 
 
 def printed(*, terminal: bool, interactive: bool | None = None) -> list[str]:
@@ -33,3 +34,10 @@ def test_long_gutter_line_goes_out_whole_when_piped() -> None:
 def test_long_gutter_line_goes_out_whole_on_a_forced_terminal_that_is_not_interactive() -> None:
     # GitHub Actions forces a terminal for colour, but its log is not interactive.
     assert printed(terminal=True, interactive=False) == ["  │ " + "abc " * 20, "  │ short"]
+
+
+@pytest.mark.parametrize(
+    ("seconds", "expected"), [(0.04, "0.0s"), (59.94, "59.9s"), (60, "1m00s"), (125.7, "2m05s")]
+)
+def test_format_duration_switches_to_minutes_at_one_minute(seconds: float, expected: str) -> None:
+    assert format_duration(seconds) == expected

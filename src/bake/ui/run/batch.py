@@ -1,5 +1,6 @@
 import os
 import subprocess
+import sys
 import threading
 import time
 from collections.abc import Callable
@@ -22,6 +23,7 @@ from bake.ui.run.main import (
     _kill_process_tree,
     run,
     run_lines,
+    run_relayed,
 )
 
 
@@ -66,6 +68,9 @@ def spawn_env(cwd: Path | str | None = None, prepend_venv: bool = False) -> dict
 
 
 class CliTaskRunner:
+    show_fail_output: bool = True
+    show_success_output: bool = False
+
     def __init__(
         self,
         tasks: list[CliTask],
@@ -101,41 +106,16 @@ class CliTaskRunner:
     def _make_display(self) -> BatchDisplay:
         return BatchDisplay(self._entries())
 
-    def _entries(self) -> list[Entry]:
-        return [Entry(t.name, _format_cmd_str(t.command)) for t in self.tasks]
-
-    def _now(self) -> float:
-        return time.monotonic() - self._t0
-
-
-class ParallelCliTaskRunner(CliTaskRunner):
-    def __init__(
-        self,
-        tasks: list[CliTask],
-        *,
-        dry_run: bool = False,
-        max_workers: int | None = None,
-        show_fail_output: bool = True,
-        show_success_output: bool = False,
-        show_summary: bool = True,
-        fail_fast: bool = False,
-    ) -> None:
-        self.max_workers = max_workers
-        self.show_fail_output = show_fail_output
-        self.show_success_output = show_success_output
-        super().__init__(tasks, dry_run=dry_run, show_summary=show_summary, fail_fast=fail_fast)
-
-    def _make_display(self) -> BatchDisplay:
+    def _captured_display(self) -> BatchDisplay:
         return BatchDisplay(
             self._entries(),
             show_success_output=self.show_success_output,
             show_fail_output=self.show_fail_output,
         )
 
-    def _run_tasks(self) -> None:
+    def _run_captured(self, workers: int) -> None:
         if not self.tasks:
             return
-        workers = min(self.max_workers or (os.cpu_count() or 4), len(self.tasks))
         stop = threading.Event()
         interrupted = threading.Event()
         # state_lock guards the display; print_lock keeps an entry's lines together in the log
@@ -207,6 +187,9 @@ class ParallelCliTaskRunner(CliTaskRunner):
     def _live(self, lock: threading.Lock) -> AbstractContextManager[object]:
         if not console.err.is_interactive:
             return nullcontext()
+        return self._make_live(lock)
+
+    def _make_live(self, lock: threading.Lock) -> Live:
         return Live(
             _LiveFrame(self._display, lock, self._now),
             console=console.err,
@@ -215,6 +198,36 @@ class ParallelCliTaskRunner(CliTaskRunner):
             redirect_stdout=False,
             redirect_stderr=False,
         )
+
+    def _entries(self) -> list[Entry]:
+        return [Entry(t.name, _format_cmd_str(t.command)) for t in self.tasks]
+
+    def _now(self) -> float:
+        return time.monotonic() - self._t0
+
+
+class ParallelCliTaskRunner(CliTaskRunner):
+    def __init__(
+        self,
+        tasks: list[CliTask],
+        *,
+        dry_run: bool = False,
+        max_workers: int | None = None,
+        show_fail_output: bool = True,
+        show_success_output: bool = False,
+        show_summary: bool = True,
+        fail_fast: bool = False,
+    ) -> None:
+        self.max_workers = max_workers
+        self.show_fail_output = show_fail_output
+        self.show_success_output = show_success_output
+        super().__init__(tasks, dry_run=dry_run, show_summary=show_summary, fail_fast=fail_fast)
+
+    def _make_display(self) -> BatchDisplay:
+        return self._captured_display()
+
+    def _run_tasks(self) -> None:
+        self._run_captured(min(self.max_workers or (os.cpu_count() or 4), len(self.tasks)))
 
 
 def _kill_all(procs: list[subprocess.Popen[bytes]]) -> None:
@@ -240,24 +253,74 @@ class _LiveFrame:
 
 
 class SequentialCliTaskRunner(CliTaskRunner):
+    def __init__(
+        self,
+        tasks: list[CliTask],
+        *,
+        dry_run: bool = False,
+        stream: bool = True,
+        show_fail_output: bool | None = None,
+        show_success_output: bool | None = None,
+        show_summary: bool = True,
+        fail_fast: bool = False,
+    ) -> None:
+        if stream and (show_fail_output is not None or show_success_output is not None):
+            raise ValueError(
+                "show_fail_output and show_success_output need stream=False: "
+                "a streamed entry's output goes to the terminal and is not kept"
+            )
+        self.stream = stream
+        self.show_fail_output = True if show_fail_output is None else show_fail_output
+        self.show_success_output = bool(show_success_output)
+        super().__init__(tasks, dry_run=dry_run, show_summary=show_summary, fail_fast=fail_fast)
+
     def _make_display(self) -> BatchDisplay:
-        return BatchDisplay(self._entries(), show_start=True)
+        if not self.stream:
+            return self._captured_display()
+        # with the spinner, the start line waits for the entry's first output
+        return BatchDisplay(self._entries(), show_start=not _can_spin())
 
     def _run_tasks(self) -> None:
+        if not self.stream:
+            self._run_captured(1)
+            return
+        spin = _can_spin()
         for index, task in enumerate(self.tasks):
             print_lines(console.err, self._display.apply(EntryStarted(index, self._now())))
-            # output streams straight to the terminal, so the display never sees it
-            result = run(
-                task.command,
-                cwd=task.cwd,
-                env=task.env,
-                stream=True,
-                capture_output=False,
-                check=False,
-                echo=False,
-            )
+            code = self._run_spinning(index, task) if spin else self._run_inherited(task)
+            result = subprocess.CompletedProcess(task.command, code, None, None)
             self.completed.append(CompletedCliTask(task=task, result=result))
-            ended = EntryEnded(index, result.returncode, self._now())
-            print_lines(console.err, self._display.apply(ended))
-            if self.fail_fast and result.returncode:
+            print_lines(console.err, self._display.apply(EntryEnded(index, code, self._now())))
+            if self.fail_fast and code:
                 break
+
+    def _run_inherited(self, task: CliTask) -> int:
+        # output streams straight to the terminal, so the display never sees it
+        return run(
+            task.command,
+            cwd=task.cwd,
+            env=task.env,
+            stream=True,
+            capture_output=False,
+            check=False,
+            echo=False,
+        ).returncode
+
+    def _run_spinning(self, index: int, task: CliTask) -> int:
+        live = self._make_live(threading.Lock())
+
+        def output_began() -> None:
+            # the spinner goes before the first raw byte is written
+            live.stop()
+            print_lines(console.err, self._display.output_began(index))
+
+        # a quiet entry never stops the spinner early, so it ends as one result line
+        with live:
+            return run_relayed(
+                task.command, on_first_output=output_began, cwd=task.cwd, env=task.env
+            )
+
+
+def _can_spin() -> bool:
+    # the relay runs on a pty, which Windows lacks; a redirected stdout must stay off a terminal
+    return sys.platform != "win32" and console.err.is_interactive and sys.stdout.isatty()

@@ -117,6 +117,10 @@ class BatchDisplay:
             lines.append(row)
         return lines
 
+    def output_began(self, index: int) -> list[Text]:
+        # the spinner line showed the command, so the line above the raw output names the entry only
+        return [start_line(self._states[index].entry.name, None, marks=self.marks)]
+
     def dry_run(self) -> list[Text]:
         return [self._start_line(state) for state in self._states]
 

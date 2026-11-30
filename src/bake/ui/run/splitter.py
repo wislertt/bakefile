@@ -7,6 +7,7 @@ import subprocess
 import sys
 import threading
 import time
+from collections.abc import Callable
 from typing import Any
 
 # No PTY locks needed - each thread reads from its own PTY fd independently
@@ -71,8 +72,11 @@ class OutputSplitter:
         stderr_pty_fd: int | None = None,
         encoding: str | None = None,
         drain_timeout: float | None = 10.0,
+        on_first_output: Callable[[], None] | None = None,
     ):
         self._stream = stream
+        self._on_first_output = on_first_output
+        self._first_output_lock = threading.Lock()
         self._capture = capture
         self._pty_fd = pty_fd
         self._stderr_pty_fd = stderr_pty_fd
@@ -85,6 +89,7 @@ class OutputSplitter:
     def _read_stream(self, stream, target, output_list):
         for line in iter(stream.readline, b""):
             if self._stream:
+                self._first_output()
                 target.buffer.write(line)
                 target.buffer.flush()
             if self._capture:
@@ -96,11 +101,24 @@ class OutputSplitter:
         if not data:
             return False
         if self._stream:
+            self._first_output()
             target.buffer.write(data)
             target.buffer.flush()
         if self._capture:
             output_list.append(data)
         return True
+
+    def _first_output(self) -> None:
+        if self._on_first_output is None:
+            return
+        # cleared only after the callback returns, so the other reader cannot write before it ends
+        with self._first_output_lock:
+            callback = self._on_first_output
+            if callback is not None:
+                try:
+                    callback()
+                finally:
+                    self._on_first_output = None
 
     def _fd_lock(self, pty_fd: int) -> threading.Lock:
         """Per-fd lock serializing read+handle between consumers.

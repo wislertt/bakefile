@@ -1,4 +1,6 @@
+import contextlib
 import importlib
+import io
 import os
 import re
 import signal
@@ -11,8 +13,10 @@ from pathlib import Path
 
 import pytest
 import typer
+from rich.console import Console
 
 from bake import strip_ansi
+from bake.ui.look import UNICODE_MARKS
 from bake.ui.run.batch import (
     CliTask,
     CliTaskRunner,
@@ -20,12 +24,19 @@ from bake.ui.run.batch import (
     SequentialCliTaskRunner,
     spawn_env,
 )
+from bake.ui.run.display import BatchDisplay, Entry, EntryStarted
 
 # Import the module (not the re-exported classes) so monkeypatch can patch its globals.
 rc = importlib.import_module("bake.ui.run.batch")
 
 Outputs = dict[str, tuple[list[str], int]]
 TIME = r"\d+\.\ds"
+
+
+@pytest.fixture(autouse=True)
+def non_interactive_err(monkeypatch: pytest.MonkeyPatch) -> None:
+    # bake test sets FORCE_COLOR, which makes console.err interactive and starts the live redraw
+    monkeypatch.setattr(rc.console.err, "is_interactive", False)
 
 
 def fake_commands(monkeypatch: pytest.MonkeyPatch, outputs: Outputs | None = None) -> list[dict]:
@@ -301,6 +312,152 @@ class TestParallelCtrlC:
         assert time.monotonic() - start < 2
         assert printed(capsys) == []
 
+    def test_entry_that_starts_after_the_interrupt_is_killed_and_prints_nothing(
+        self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
+    ) -> None:
+        first, late = object(), object()
+        first_killed, late_killed, late_done = (
+            threading.Event(),
+            threading.Event(),
+            threading.Event(),
+        )
+        late_running = threading.Event()
+        kills = {id(first): first_killed, id(late): late_killed}
+        monkeypatch.setattr(rc, "_kill_process_tree", lambda proc: kills[id(proc)].set())
+
+        def _run_lines(cmd, *, on_line, on_start, **_):
+            if cmd == ["a"]:
+                on_start(first)
+                late_running.wait(5)  # b must be past its stop check before the interrupt
+                os.kill(os.getpid(), signal.SIGINT)
+                first_killed.wait(5)
+            else:
+                late_running.set()
+                first_killed.wait(5)
+                on_start(late)
+                on_line("too late")
+                late_done.set()
+            return -15
+
+        monkeypatch.setattr(rc, "run_lines", _run_lines)
+
+        with pytest.raises(KeyboardInterrupt):
+            ParallelCliTaskRunner([task("a"), task("b")], max_workers=2).run()
+
+        assert late_killed.wait(5)
+        assert late_done.wait(5)
+        assert printed(capsys) == []
+
+
+def _terminal(buf: io.StringIO, *, no_color: bool) -> Console:
+    return Console(
+        file=buf,
+        force_terminal=True,
+        force_interactive=True,
+        color_system="truecolor",
+        no_color=no_color,
+        width=80,
+        height=24,
+    )
+
+
+class TestParallelLiveArea:
+    def test_interactive_run_draws_a_live_area_and_keeps_only_result_lines(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        buf = io.StringIO()
+        monkeypatch.setattr(rc.console, "err", _terminal(buf, no_color=False))
+        fake_commands(monkeypatch, {"alpha": (["working"], 0)})
+
+        ParallelCliTaskRunner([task("alpha")]).run()
+
+        out = buf.getvalue()
+        assert "\x1b[?25l" in out  # Live hid the cursor while it drew
+        assert re.search(rf"✓ alpha  {TIME}", strip_ansi(out))
+
+    @pytest.mark.parametrize("no_color", [False, True])
+    def test_frame_shows_running_entries_styled_only_with_colour(self, no_color: bool) -> None:
+        display = BatchDisplay([Entry("alpha", "bake lint")], marks=UNICODE_MARKS)
+        display.apply(EntryStarted(0, at=0.0))
+        buf = io.StringIO()
+
+        _terminal(buf, no_color=no_color).print(
+            rc._LiveFrame(display, threading.Lock(), lambda: 1.5)
+        )
+
+        out = buf.getvalue()
+        assert "alpha  $ bake lint" in strip_ansi(out)
+        assert strip_ansi(out).rstrip().endswith("1.5s")
+        assert ("\x1b[" in out) is not no_color
+
+
+class TestSequentialCaptured:
+    def test_runs_in_order_one_at_a_time_without_streaming(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        calls = fake_commands(monkeypatch)
+        streamed = fake_sequential_run(monkeypatch)
+
+        SequentialCliTaskRunner([task(f"t{i}") for i in range(5)], stream=False).run()
+
+        assert [c["cmd"] for c in calls] == [[f"t{i}"] for i in range(5)]
+        assert streamed == []
+
+    def test_prints_result_lines_only_and_failed_output_under_a_gutter(
+        self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
+    ) -> None:
+        fake_commands(monkeypatch, {"a": (["hidden"], 0), "b": (["out", "err"], 3)})
+
+        with pytest.raises(typer.Exit):
+            SequentialCliTaskRunner([task("a"), task("b")], stream=False, show_summary=False).run()
+
+        lines = printed(capsys)
+        assert re.fullmatch(rf"✓ a  {TIME}", lines[0])
+        assert re.fullmatch(rf"✗ b  exit 3  {TIME}", lines[1])
+        assert lines[2:] == ["  │ out", "  │ err"]
+
+    def test_show_success_output_prints_a_passing_entry_output(
+        self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
+    ) -> None:
+        fake_commands(monkeypatch, {"ok": (["out blob"], 0)})
+
+        SequentialCliTaskRunner(
+            [task("ok")], stream=False, show_success_output=True, show_summary=False
+        ).run()
+
+        assert printed(capsys)[1:] == ["  │ out blob"]
+
+    def test_show_fail_output_false_keeps_a_failure_to_its_line(
+        self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
+    ) -> None:
+        fake_commands(monkeypatch, {"b": (["out"], 1)})
+
+        with pytest.raises(typer.Exit):
+            SequentialCliTaskRunner(
+                [task("b")], stream=False, show_fail_output=False, show_summary=False
+            ).run()
+
+        assert len(printed(capsys)) == 1
+
+    def test_fail_fast_skips_the_rest(
+        self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
+    ) -> None:
+        calls = fake_commands(monkeypatch, {"a": ([], 1)})
+
+        with pytest.raises(typer.Exit):
+            SequentialCliTaskRunner([task("a"), task("b")], stream=False, fail_fast=True).run()
+
+        assert [c["cmd"] for c in calls] == [["a"]]
+        assert "1 skipped" in "\n".join(printed(capsys))
+
+    def test_empty_batch_passes(self) -> None:
+        SequentialCliTaskRunner([], stream=False).run()
+
+    @pytest.mark.parametrize("flag", ["show_fail_output", "show_success_output"])
+    def test_output_flags_need_stream_false(self, flag: str) -> None:
+        with pytest.raises(ValueError, match="stream=False"):
+            SequentialCliTaskRunner([task("a")], **{flag: True})
+
 
 class TestDryRun:
     @pytest.mark.parametrize("runner_cls", [ParallelCliTaskRunner, SequentialCliTaskRunner])
@@ -434,6 +591,86 @@ class TestSequential:
 
         assert exc.value.exit_code == 1
         assert "failed in" not in "\n".join(printed(capsys))
+
+
+def fake_relayed(monkeypatch: pytest.MonkeyPatch, outputs: dict[str, tuple[bool, int]]) -> list:
+    # Each command maps to (prints output, exit code); bake sees only the first output.
+    calls: list[dict] = []
+
+    def _run_relayed(cmd, *, on_first_output, cwd=None, env=None):
+        calls.append({"cmd": cmd, "cwd": cwd, "env": env})
+        prints, code = outputs.get(cmd[0], (False, 0))
+        if prints:
+            on_first_output()
+            rc.console.err.file.write("raw output\n")
+        return code
+
+    monkeypatch.setattr(rc, "run_relayed", _run_relayed)
+    monkeypatch.setattr(rc, "_can_spin", lambda: True)
+    return calls
+
+
+class TestSequentialSpinner:
+    def _run(self, monkeypatch: pytest.MonkeyPatch, tasks: list[CliTask]) -> str:
+        buf = io.StringIO()
+        monkeypatch.setattr(rc.console, "err", _terminal(buf, no_color=False))
+        with contextlib.suppress(typer.Exit):
+            SequentialCliTaskRunner(tasks, show_summary=False).run()
+        return buf.getvalue()
+
+    def test_quiet_entry_ends_as_one_result_line(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        fake_relayed(monkeypatch, {"a": (False, 0)})
+
+        out = self._run(monkeypatch, [task("a")])
+
+        assert "\x1b[?25l" in out  # the spinner was drawn
+        assert "●" not in out
+        assert re.search(rf"✓ a  {TIME}", strip_ansi(out))
+
+    def test_spinner_is_erased_before_the_name_and_raw_output(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        fake_relayed(monkeypatch, {"b": (True, 2)})
+
+        out = self._run(monkeypatch, [CliTask("examples/b", ["b", "test"])])
+
+        assert out.index("\x1b[?25h") < out.index("●") < out.index("raw output")
+        assert "\r● examples/b\nraw output" in strip_ansi(out)
+        assert re.search(rf"raw output\n✗ examples/b  exit 2  {TIME}", strip_ansi(out))
+
+    def test_forwards_cwd_and_env_and_keeps_order(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        calls = fake_relayed(monkeypatch, {})
+        tasks = [CliTask(f"t{i}", [f"c{i}"], cwd=f"d{i}", env={"K": str(i)}) for i in range(2)]
+
+        self._run(monkeypatch, tasks)
+
+        assert calls == [
+            {"cmd": ["c0"], "cwd": "d0", "env": {"K": "0"}},
+            {"cmd": ["c1"], "cwd": "d1", "env": {"K": "1"}},
+        ]
+
+    @pytest.mark.parametrize(
+        ("platform", "interactive", "tty", "expected"),
+        [
+            ("darwin", True, True, True),
+            ("win32", True, True, False),
+            ("darwin", False, True, False),
+            ("darwin", True, False, False),
+        ],
+    )
+    def test_spins_only_on_an_interactive_posix_terminal(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+        platform: str,
+        interactive: bool,
+        tty: bool,
+        expected: bool,
+    ) -> None:
+        monkeypatch.setattr(rc.sys, "platform", platform)
+        monkeypatch.setattr(rc.console.err, "is_interactive", interactive)
+        monkeypatch.setattr(rc.sys.stdout, "isatty", lambda: tty)
+
+        assert rc._can_spin() is expected
 
 
 class TestCliTaskRunnerBase:

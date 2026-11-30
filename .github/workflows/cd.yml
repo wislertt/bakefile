@@ -67,6 +67,8 @@ jobs:
         uses: $/.github/workflows/pre-commit.yml
 
     # (editable) more jobs below
+    console-demo:
+        uses: $/.github/workflows/console-demo.yml
 
     # ====================================================
     # Deployment without environment

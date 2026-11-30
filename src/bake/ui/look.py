@@ -100,13 +100,16 @@ def result_line(
     return line
 
 
-def start_line(name: str, command: str, *, name_width: int = 0, marks: Marks = MARKS) -> Text:
+def start_line(
+    name: str, command: str | None, *, name_width: int = 0, marks: Marks = MARKS
+) -> Text:
     line = Text()
     line.append(marks.start, style="blue")
     line.append(" ")
     line.append(name, style="bold")
-    line.append(_pad(name, name_width))
-    line.append(f"  $ {command}", style="dim")
+    if command is not None:
+        line.append(_pad(name, name_width))
+        line.append(f"  $ {command}", style="dim")
     return line
 
 

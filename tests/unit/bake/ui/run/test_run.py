@@ -2384,6 +2384,68 @@ class TestRunLines:
         assert code == 3
         assert lines == ["out", "err", "cr", str(tmp_path.resolve())]
 
+    def test_hands_the_process_to_on_start_before_any_line(self) -> None:
+        seen: list[object] = []
+
+        code = main.run_lines("echo hi", on_line=seen.append, on_start=seen.append)
+
+        assert code == 0
+        assert isinstance(seen[0], subprocess.Popen)
+        assert seen[1:] == ["hi"]
+
+    def test_kills_the_command_when_the_line_handler_raises(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        killed: list[subprocess.Popen] = []
+
+        def _kill(proc: subprocess.Popen) -> None:
+            killed.append(proc)
+            proc.kill()
+
+        monkeypatch.setattr(main, "_kill_process_tree", _kill)
+
+        def _boom(_line: str) -> None:
+            raise RuntimeError("stop")
+
+        with pytest.raises(RuntimeError, match="stop"):
+            main.run_lines("echo hi; sleep 30", on_line=_boom)
+
+        (proc,) = killed
+        assert proc.returncode is not None
+
+
+class TestRunRelayed:
+    def test_child_writes_to_a_terminal_and_bake_relays_it(
+        self, capfd: pytest.CaptureFixture[str]
+    ) -> None:
+        cmd = [sys.executable, "-c", "import sys; print(sys.stdout.isatty()); sys.exit(3)"]
+
+        code = main.run_relayed(cmd, on_first_output=lambda: None)
+
+        assert code == 3
+        assert capfd.readouterr().out.strip() == "True"
+
+    def test_hook_runs_once_before_the_first_output(
+        self, capfd: pytest.CaptureFixture[str]
+    ) -> None:
+        def _mark() -> None:
+            sys.stdout.buffer.write(b"<first>")
+            sys.stdout.buffer.flush()
+
+        main.run_relayed("echo out; echo err >&2; echo again", on_first_output=_mark)
+
+        captured = capfd.readouterr()
+        assert (captured.out + captured.err).count("<first>") == 1
+        assert captured.out.startswith("<first>")
+
+    def test_hook_never_runs_for_a_quiet_command(self) -> None:
+        calls: list[None] = []
+
+        code = main.run_relayed("true", on_first_output=lambda: calls.append(None))
+
+        assert code == 0
+        assert calls == []
+
 
 class TestFailedCommandResultLine:
     FAIL = f"{MARKS.fail} "
