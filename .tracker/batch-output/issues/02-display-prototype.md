@@ -14,7 +14,7 @@ Spec: [dogfood MetaBakebook and a modern batch display](../spec.md), the Solutio
 - [x] The same scenes can be played with no terminal (piped), showing the plain appended lines
 - [x] **Stop for the developer's review.** Record under Comments what was approved and every change asked for; update the spec where the approved look differs from it
 - [x] If the prototype produced a type shape for the display's events that states the decision better than prose, copy the decision-rich part into the spec's Implementation Decisions
-- [ ] The script is deleted when ticket 05 is resolved
+- [x] The script is deleted when ticket 05 is resolved
 
 ## Comments
 
