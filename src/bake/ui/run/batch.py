@@ -100,7 +100,10 @@ class CliTaskRunner:
         raise NotImplementedError
 
     def _make_display(self) -> BatchDisplay:
-        return BatchDisplay([Entry(t.name, _format_cmd_str(t.command)) for t in self.tasks])
+        return BatchDisplay(self._entries())
+
+    def _entries(self) -> list[Entry]:
+        return [Entry(t.name, _format_cmd_str(t.command)) for t in self.tasks]
 
     def _now(self) -> float:
         return time.monotonic() - self._t0
@@ -125,7 +128,7 @@ class ParallelCliTaskRunner(CliTaskRunner):
 
     def _make_display(self) -> BatchDisplay:
         return BatchDisplay(
-            [Entry(t.name, _format_cmd_str(t.command)) for t in self.tasks],
+            self._entries(),
             show_success_output=self.show_success_output,
             show_fail_output=self.show_fail_output,
         )
@@ -140,6 +143,7 @@ class ParallelCliTaskRunner(CliTaskRunner):
         state_lock = threading.Lock()
         print_lock = threading.Lock()
         procs: set[subprocess.Popen[bytes]] = set()
+        done: list[tuple[int, CompletedCliTask]] = []
 
         def emit(event: Event) -> None:
             with print_lock:
@@ -156,15 +160,15 @@ class ParallelCliTaskRunner(CliTaskRunner):
                     return
             _kill_process_tree(proc)
 
-        def _run(task: CliTask) -> None:
+        def _run(index: int, task: CliTask) -> None:
             if stop.is_set():
                 return
-            emit(EntryStarted(task.name, self._now()))
+            emit(EntryStarted(index, self._now()))
             lines: list[str] = []
 
             def on_line(line: str) -> None:
                 lines.append(line)
-                emit(EntryWrote(task.name, line))
+                emit(EntryWrote(index, line))
 
             code = run_lines(
                 task.command, on_line=on_line, on_start=started, cwd=task.cwd, env=task.env
@@ -176,25 +180,30 @@ class ParallelCliTaskRunner(CliTaskRunner):
                 stop.set()
             result = subprocess.CompletedProcess(task.command, code, "\n".join(lines), None)
             with state_lock:
-                self.completed.append(CompletedCliTask(task=task, result=result))
-            emit(EntryEnded(task.name, code, self._now()))
+                done.append((index, CompletedCliTask(task=task, result=result)))
+            emit(EntryEnded(index, code, self._now()))
 
         executor = ThreadPoolExecutor(max_workers=workers)
+        running: list[subprocess.Popen[bytes]] = []
         try:
             with self._live(state_lock):
-                for future in [executor.submit(_run, task) for task in self.tasks]:
-                    future.result()
+                try:
+                    for future in [executor.submit(_run, *item) for item in enumerate(self.tasks)]:
+                        future.result()
+                except KeyboardInterrupt:
+                    # silence the workers before the live area is erased
+                    stop.set()
+                    with print_lock, state_lock:
+                        interrupted.set()
+                        running = list(procs)
+                    raise
         except KeyboardInterrupt:
-            stop.set()
-            with print_lock, state_lock:
-                interrupted.set()
-                running = list(procs)
             executor.shutdown(wait=False, cancel_futures=True)
             _kill_all(running)
             raise
+        finally:
+            self.completed = [item for _, item in sorted(done, key=lambda d: d[0])]
         executor.shutdown()
-        pos = {id(t): i for i, t in enumerate(self.tasks)}
-        self.completed.sort(key=lambda i: pos[id(i.task)])
 
     def _live(self, lock: threading.Lock) -> AbstractContextManager[object]:
         if not console.err.is_interactive:
@@ -233,12 +242,11 @@ class _LiveFrame:
 
 class SequentialCliTaskRunner(CliTaskRunner):
     def _make_display(self) -> BatchDisplay:
-        entries = [Entry(t.name, _format_cmd_str(t.command)) for t in self.tasks]
-        return BatchDisplay(entries, show_start=True)
+        return BatchDisplay(self._entries(), show_start=True)
 
     def _run_tasks(self) -> None:
-        for task in self.tasks:
-            print_lines(console.err, self._display.apply(EntryStarted(task.name, self._now())))
+        for index, task in enumerate(self.tasks):
+            print_lines(console.err, self._display.apply(EntryStarted(index, self._now())))
             # output streams straight to the terminal, so the display never sees it
             result = run(
                 task.command,
@@ -250,7 +258,7 @@ class SequentialCliTaskRunner(CliTaskRunner):
                 echo=False,
             )
             self.completed.append(CompletedCliTask(task=task, result=result))
-            ended = EntryEnded(task.name, result.returncode, self._now())
+            ended = EntryEnded(index, result.returncode, self._now())
             print_lines(console.err, self._display.apply(ended))
             if self.fail_fast and result.returncode:
                 break

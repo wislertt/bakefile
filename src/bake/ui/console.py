@@ -10,7 +10,7 @@ from rich.emoji import Emoji
 from rich.text import Text
 from typing_extensions import TypedDict, Unpack
 
-from bake.ui.look import MARKS, supports_unicode
+from bake.ui.look import MARKS, supports_unicode, to_plain, unstyled
 from bake.ui.style import BLUE, BOLD_BLUE, BOLD_GREEN
 from bake.utils.settings import bake_settings
 
@@ -153,9 +153,7 @@ def _get_prefix(console: Console, emoji_code: str | None, label: str, label_styl
         emoji_str = _replace_emoji(emoji_code) + " "
 
     # Text bypasses rich markup/highlight kwargs, so label styling is independent.
-    # no_color consoles still render attributes (e.g. bold), so drop the style.
-    text_style = "" if console.no_color else label_style
-    return Text(f"{emoji_str}{formatted_label}", style=text_style)
+    return Text(f"{emoji_str}{formatted_label}", style=unstyled(console, label_style))
 
 
 def _get_console(stderr: bool, no_color: bool = False) -> Console:
@@ -208,8 +206,8 @@ def _marked(
     **kwargs: Unpack[PrintKwargs],
 ) -> None:
     console = _get_console(stderr, no_color=no_color)
-    # Text bypasses rich markup/highlight kwargs; a no-colour console still renders bold.
-    mark_text = Text(mark, style="" if console.no_color else mark_style)
+    # Text bypasses rich markup/highlight kwargs.
+    mark_text = Text(mark, style=unstyled(console, mark_style))
     _print_message(
         console, [mark_text], message, no_color=no_color, message_style=message_style, **kwargs
     )
@@ -278,8 +276,7 @@ def cmd(
     **kwargs: Unpack[PrintKwargs],
 ) -> None:
     console = _get_console(stderr, no_color=no_color)
-    text_arrow_style = "" if console.no_color else arrow_style
-    console.print(Text(MARKS.cmd, style=text_arrow_style), Text(cmd_str), **kwargs)
+    console.print(Text(MARKS.cmd, style=unstyled(console, arrow_style)), Text(cmd_str), **kwargs)
 
 
 def line(
@@ -310,10 +307,9 @@ def _section_line(mark: str, title: str, *, title_style: str, stderr: bool, no_c
     console = _get_console(stderr, no_color=no_color)
     title_text = Text(title) if no_color else Text.from_markup(title, style=title_style)
     if console.no_color:
-        # A no-colour console still renders bold, so it gets no style at all.
-        title_text = Text(title_text.plain)
+        title_text = to_plain(title_text)
     console.print(
-        Text(mark, style="" if console.no_color else BLUE),
+        Text(mark, style=unstyled(console, BLUE)),
         title_text,
         highlight=False,
     )

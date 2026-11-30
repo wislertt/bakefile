@@ -192,6 +192,19 @@ class TestParallelSummary:
         assert len(lines) == 1
         assert lines[0].startswith("✗ boom")
 
+    def test_entries_sharing_a_name_are_counted_apart(
+        self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
+    ) -> None:
+        fake_commands(monkeypatch, {"b": ([], 2)})
+        tasks = [CliTask("dup", ["a"]), CliTask("dup", ["b"]), CliTask("dup", ["c"])]
+
+        with pytest.raises(typer.Exit):
+            ParallelCliTaskRunner(tasks, max_workers=1).run()
+
+        lines = printed(capsys)
+        assert re.fullmatch(rf"2 passed, 1 failed in {TIME}", lines[-2])
+        assert lines[-1] == "  ✗ dup (exit 2)"
+
 
 class TestParallelFailFast:
     def test_fail_fast_starts_no_task_after_a_failure_and_counts_skipped(
@@ -378,6 +391,19 @@ class TestSequential:
         lines = printed(capsys)
         assert re.fullmatch(rf"1 passed, 1 failed in {TIME}", lines[-2])
         assert lines[-1] == "  ✗ b (exit 1)"
+
+    def test_entries_sharing_a_name_are_counted_apart(
+        self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
+    ) -> None:
+        fake_sequential_run(monkeypatch, failing={"b"})
+        tasks = [CliTask("dup", ["a"]), CliTask("dup", ["b"]), CliTask("dup", ["c"])]
+
+        with pytest.raises(typer.Exit):
+            SequentialCliTaskRunner(tasks).run()
+
+        lines = printed(capsys)
+        assert re.fullmatch(rf"2 passed, 1 failed in {TIME}", lines[-2])
+        assert lines[-1] == "  ✗ dup (exit 1)"
 
     def test_fail_fast_starts_no_task_after_a_failure(
         self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
