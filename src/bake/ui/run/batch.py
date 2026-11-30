@@ -163,13 +163,14 @@ class ParallelCliTaskRunner(CliTaskRunner):
 
 
 class SequentialCliTaskRunner(CliTaskRunner):
-    # Keeps its start and status lines until ticket 04 gives it the new look.
+    def _make_display(self) -> BatchDisplay:
+        entries = [Entry(t.name, _format_cmd_str(t.command)) for t in self.tasks]
+        return BatchDisplay(entries, show_start=True)
+
     def _run_tasks(self) -> None:
-        for i, task in enumerate(self.tasks):
-            if i:
-                console.err.print()
-            console.start(f"Running {task.name}")
-            self._display.apply(EntryStarted(task.name, self._now()))
+        for task in self.tasks:
+            print_lines(console.err, self._display.apply(EntryStarted(task.name, self._now())))
+            # output streams straight to the terminal, so the display never sees it
             result = run(
                 task.command,
                 cwd=task.cwd,
@@ -177,13 +178,10 @@ class SequentialCliTaskRunner(CliTaskRunner):
                 stream=True,
                 capture_output=False,
                 check=False,
-                echo=task.echo,
+                echo=False,
             )
-            self._display.apply(EntryEnded(task.name, result.returncode, self._now()))
             self.completed.append(CompletedCliTask(task=task, result=result))
-            if result.returncode:
-                console.error(f"{task.name} failed (exit {result.returncode})")
-            else:
-                console.success(task.name)
+            ended = EntryEnded(task.name, result.returncode, self._now())
+            print_lines(console.err, self._display.apply(ended))
             if self.fail_fast and result.returncode:
                 break
