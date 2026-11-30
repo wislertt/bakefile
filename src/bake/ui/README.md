@@ -112,7 +112,13 @@ with console.block("Running tests"):
 - A parallel entry's output is read line by line while it runs, stderr merged into stdout (`run_lines` in `bake/ui/run/main.py`), and kept. A failed entry's output follows its result line at once under a `│` gutter, in written order. On a terminal a long line wraps with the gutter repeated; piped it goes out whole.
 - The summary counts passed, failed and skipped (never started after a fail-fast stop), then lists the failed names only.
 - `--dry-run` prints `● name  $ command` per entry and no summary.
-- A sequential batch streams each entry's raw output (not captured) and ends in the same summary.
+- A sequential batch prints `● name  $ command` before each entry and its result line after; the entry's raw output goes straight to the terminal in between (not captured, not changed, so prompts, colours and progress bars still work, and a failure is not printed twice). Then the same summary.
+
+```
+● examples/simple  $ bake setup-dev
+...raw output, untouched...
+✓ examples/simple  3.2s
+```
 
 Runner options:
 

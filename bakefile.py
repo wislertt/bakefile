@@ -14,6 +14,7 @@ from bake import (
     CliTask,
     GroupKwargs,
     ParallelCliTaskRunner,
+    SequentialCliTaskRunner,
     command,
     console,
 )
@@ -170,6 +171,16 @@ class MyBakebook(
             demo_tasks(simple="sleep 0.4", python_package=DEMO_FAILING, docs="sleep 1.5")
         ).run()
 
+    @command(name="sequential", group_name=DEMO, help="A sequential batch, one entry fails")
+    def demo_sequential(self) -> None:
+        SequentialCliTaskRunner(
+            demo_tasks(
+                simple="printf '\\033[32mgreen\\033[0m raw output\\n'; sleep 0.3; echo done",
+                python_package=DEMO_FAILING,
+                docs="for i in 1 2 3; do printf '\\rprogress %s/3' $i; sleep 0.2; done; echo",
+            )
+        ).run()
+
     @command(name="dry-run", group_name=DEMO, help="A batch under --dry-run")
     def demo_dry_run(self) -> None:
         tasks = demo_tasks(simple="bake update -ff", python_package="bake update -ff")
@@ -205,6 +216,14 @@ class MyBakebook(
             uv publish --index "[pypi]"
             """,
         )
+
+    @command(name="run", group_name=DEMO, help="A shell command of ctx.run that passes")
+    def demo_run(self) -> None:
+        self.ctx.run("echo resolving; sleep 0.3; echo built")
+
+    @command(name="run-fail", group_name=DEMO, help="A shell command of ctx.run that fails")
+    def demo_run_fail(self) -> None:
+        self.ctx.run(DEMO_FAILING)
 
     @command()
     def uvx_install_bake_local(
