@@ -293,6 +293,23 @@ COMPANY_CI_VERSIONING = read_zerv_flow_jobs(Path(__file__).parent / "zerv_flow_j
 
 **Pins.** In a declared job, each pinned `uses:` (`owner/repo[/path]@ref`, on a job or on a step) gets `# (editable) pin` on the line above, and everything after the `@` (the ref and its version comment) is an inline editable block. A Renovate or `actions-up` bump is kept in `bake.lock`, and the rest of the job still follows its Space. Any ref counts, a SHA, a tag or a branch. A local path has no ref and stays fixed, and a line of job text that already holds a template tag is left as you wrote it. The block is named `pin_<job>_<owner>_<repo>` in lowercase, with every run of other characters as one `_` (`pin_zerv_versioning_wislertt_zerv`), and a second or third pinned call to the same repository in one job ends in `_2`, `_3`. The repository is in the name, so when a Space points a job at another repository your stored pin is dropped with a note instead of rendering a SHA from the old one. Two declared jobs that give the same block name (`a-b` and `a_b` calling one repository) fail, naming both jobs.
 
+**Pin sources.** A pin block keeps a bump made in the rendered workflow, but the pin in job text you write yourself, in a YAML file or a Python string, is the default and nothing moves it. List where that job text is in `_get_action_pin_sources()`, a hook of `GitHubActionsSpace` that is empty by default and extended through `super()`. A path is a file, or a folder that is searched for `.yml`, `.yaml` and `.py` files, and a relative path starts at the project root. List the sources in the bakebook of the repo that holds them: for a company Space, that is the bakebook of the library's own repo, not of the repos that use it.
+
+```python
+from pathlib import Path
+
+from bakelib import ZervFlowGitHubActionsSpace
+
+
+class MyBakebook(ZervFlowGitHubActionsSpace):
+    def _get_action_pin_sources(self) -> list[Path]:
+        return [*super()._get_action_pin_sources(), Path("jobs"), Path("bakefile.py")]
+```
+
+`bake update` bumps the listed sources first, with the same minimum age it gives `actions-up` (3 days), and names each file it changed. It then runs `actions-up` on the workflows as before, and the sync at the end of the update renders the new defaults. Sources and workflows get the same bump in one run, so the rendered pin equals the new default and `bake.lock` stores no pin edit for the job. With nothing listed, `bake update` runs the same commands as before, and in a dry run it only names the sources it would bump. Only a pin written as `owner/repo[/path]@<40 character SHA> # <tag>` is bumped, with or without an inline editable block after the `@`. A bare tag (`@v4`), a branch and a local path are left as they are.
+
+The bumper is exported as `bump_action_pins(paths, min_age_days)` from `bakelib.spaces.github_actions`, for a command of your own. It takes the same files and folders, needs `actions-up` on the `PATH`, and returns the files it changed.
+
 **Taking a job over.** To own a declared job fully, drop it in the hook and write it in the section's block:
 
 ```python

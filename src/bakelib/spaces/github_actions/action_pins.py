@@ -8,6 +8,7 @@ _PIN = re.compile(
     r"(?P<action>[\w.-]+/[\w./-]+)@(?P<open>\{% editable \w+ %\})?"
     r"(?P<sha>[0-9a-f]{40}) # (?P<tag>[\w.+-]+)"
 )
+SOURCE_SUFFIXES = {".yml", ".yaml", ".py"}
 
 
 def _pin(match: re.Match[str]) -> str:
@@ -24,8 +25,20 @@ def _workflow(pins: list[str]) -> str:
     return f"on: push\njobs:\n    bump:\n        runs-on: ubuntu-latest\n        steps:\n{steps}"
 
 
-def bump_template_pins(paths: Iterable[Path], min_age_days: int) -> list[Path]:
-    texts = {path: path.read_text() for path in paths}
+def _files(paths: Iterable[Path]) -> list[Path]:
+    files: list[Path] = []
+    for path in paths:
+        if path.is_dir():
+            files += sorted(
+                p for p in path.rglob("*") if p.suffix in SOURCE_SUFFIXES and p.is_file()
+            )
+        else:
+            files.append(path)
+    return list(dict.fromkeys(files))
+
+
+def bump_action_pins(paths: Iterable[Path], min_age_days: int) -> list[Path]:
+    texts = {path: path.read_text() for path in _files(paths)}
     pins = list(dict.fromkeys(_pin(m) for text in texts.values() for m in _PIN.finditer(text)))
     if not pins:
         return []

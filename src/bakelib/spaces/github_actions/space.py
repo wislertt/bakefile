@@ -2,10 +2,12 @@ from datetime import date
 from pathlib import Path
 from typing import ClassVar, Literal
 
-from bake import Context
+from bake import Context, console
 from bakelib.bakebooks.misc import CiVars
 from bakelib.spaces.base import BaseSpace, Migration
 from bakelib.utils._mise import local_mise_tools
+
+from .action_pins import bump_action_pins
 
 ACTIONS_UP_MIN_AGE_DAYS = 3
 
@@ -56,6 +58,24 @@ class GitHubActionsSpace(BaseSpace, CiVars):
         # Separate method for overriding - subclasses can customize the command
         self.ctx.run(f"actions-up --yes --min-age {ACTIONS_UP_MIN_AGE_DAYS}")
 
+    def _get_action_pin_sources(self) -> list[Path]:
+        return []
+
+    def _bump_action_pin_sources(self) -> list[Path]:
+        sources = self._get_action_pin_sources()
+        if not sources:
+            return []
+        if self.ctx.dry_run:
+            listed = ", ".join(str(path) for path in sources)
+            console.info(f"Would bump action pins in {listed} (dry run)")
+            return []
+        changed = bump_action_pins(sources, min_age_days=ACTIONS_UP_MIN_AGE_DAYS)
+        for path in changed:
+            console.success(f"Updated {path}")
+        return changed
+
     def _update_project(self) -> None:
         super()._update_project()
+        # sources first, so the rendered pins land on the new defaults
+        self._bump_action_pin_sources()
         self._actions_up()

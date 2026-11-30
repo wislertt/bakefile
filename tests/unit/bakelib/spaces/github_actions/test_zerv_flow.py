@@ -3,6 +3,7 @@ import tomllib
 from collections.abc import Generator
 from pathlib import Path
 from typing import ClassVar
+from unittest.mock import patch
 
 import pytest
 
@@ -1406,3 +1407,62 @@ class TestReadingJobFiles:
 
         assert str(path) in str(error.value)
         assert message in str(error.value)
+
+
+OLD_CHECKOUT = f"actions/checkout@{'a' * 40} # v1.0.0"
+NEW_CHECKOUT = f"actions/checkout@{'b' * 40} # v1.1.0"
+REPO_JOBS = """\
+build:
+    runs-on: ubuntu-24.04
+    steps:
+        - uses: {checkout}
+        - uses: ./local/action
+        - uses: docker/login-action@v3
+"""
+
+
+class ListsJobSources(FlowOnly):
+    def _get_zerv_flow_jobs(self) -> ZervFlowJobs:
+        jobs = super()._get_zerv_flow_jobs()
+        jobs.ci.extra.jobs.extend(read_zerv_flow_jobs(Path("jobs/extra.yml")))
+        return jobs
+
+    def _get_action_pin_sources(self) -> list[Path]:
+        return [*super()._get_action_pin_sources(), Path("jobs")]
+
+
+class TestPinSources:
+    def test_update_and_a_sync_leave_source_workflow_and_default_on_one_pin(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        def bump(path: Path) -> None:
+            path.write_text(path.read_text().replace(OLD_CHECKOUT, NEW_CHECKOUT))
+
+        def actions_up_on_sources(args: list[str], **_kwargs: object) -> None:
+            for workflow in Path(args[args.index("--dir") + 1]).rglob("*.yml"):
+                bump(workflow)
+
+        def actions_up_on_workflows(cmd: str, **_kwargs: object) -> None:
+            if cmd.startswith("actions-up "):
+                bump(tmp_path / CI)
+
+        monkeypatch.setattr(
+            "bakelib.spaces.github_actions.action_pins.subprocess.run", actions_up_on_sources
+        )
+        source = tmp_path / "jobs" / "extra.yml"
+        source.parent.mkdir()
+        source.write_text(REPO_JOBS.format(checkout=OLD_CHECKOUT))
+        old_ci = _sync(ListsJobSources, tmp_path)[CI]
+        assert f"uses: {OLD_CHECKOUT}\n" in old_ci
+
+        with (
+            _in_project(tmp_path),
+            context(chdir=tmp_path, dry_run=False) as ctx,
+            patch.object(ctx, "run", side_effect=actions_up_on_workflows),
+        ):
+            ListsJobSources()._update_project()
+        files = _sync(ListsJobSources, tmp_path)
+
+        assert files["jobs/extra.yml"] == REPO_JOBS.format(checkout=NEW_CHECKOUT)
+        assert files[CI] == old_ci.replace(OLD_CHECKOUT, NEW_CHECKOUT)
+        assert "editable" not in _lock(tmp_path, CI)

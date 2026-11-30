@@ -35,7 +35,6 @@ from bakelib.spaces.github_actions import (
     ZervFlowJobs,
     ZervFlowWorkflow,
 )
-from bakelib.spaces.github_actions.space import ACTIONS_UP_MIN_AGE_DAYS
 from scripts.locked_pins import (
     PYPROJECT_PATH,
     UV_LOCK_PATH,
@@ -45,7 +44,6 @@ from scripts.locked_pins import (
     relax_locked_pins,
     rewrite_locked_pins,
 )
-from scripts.template_pins import bump_template_pins
 
 logger = logging.getLogger(__name__)
 
@@ -120,25 +118,19 @@ class MyBakebook(
     def _update_project(self) -> None:
         super()._update_project()
         self._update_locked_pins()
-        self._update_template_actions()
         self._update_examples()
 
-    def _update_template_actions(self) -> None:
-        if self.ctx.dry_run:
-            console.info("Would bump action pins in templates under src/ (dry run)")
-            return
-        templates = sorted(
-            path for path in Path("src").rglob("*") if path.suffix in {".yml", ".py"}
-        )
-        changed = bump_template_pins(templates, min_age_days=ACTIONS_UP_MIN_AGE_DAYS)
-        for path in changed:
-            console.success(f"Updated {path}")
-        if not changed:
-            return
-        self.ctx.run(
-            "uv run pytest tests/unit/bakelib/managed_content/test_templates.py",
-            env={**os.environ, "BAKE_UPDATE_EXPECTED": "1"},
-        )
+    def _get_action_pin_sources(self) -> list[Path]:
+        return [*super()._get_action_pin_sources(), Path("src")]
+
+    def _bump_action_pin_sources(self) -> list[Path]:
+        changed = super()._bump_action_pin_sources()
+        if changed:
+            self.ctx.run(
+                "uv run pytest tests/unit/bakelib/managed_content/test_templates.py",
+                env={**os.environ, "BAKE_UPDATE_EXPECTED": "1"},
+            )
+        return changed
 
     def _update_locked_pins(self) -> None:
         original_text = PYPROJECT_PATH.read_text()

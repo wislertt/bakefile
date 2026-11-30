@@ -1,3 +1,4 @@
+from .action_pins import bump_action_pins
 from .security import SecurityGitHubActionsSpace
 from .space import GitHubActionsSpace
 from .zerv_flow import (
@@ -29,5 +30,6 @@ __all__ = [
     "ZervFlowJobs",
     "ZervFlowSection",
     "ZervFlowWorkflow",
+    "bump_action_pins",
     "read_zerv_flow_jobs",
 ]
