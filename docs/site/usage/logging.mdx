@@ -46,8 +46,9 @@ Helpers:
 - `console.start(msg)` and `console.end(msg)` print `┌ msg` and `└ msg`: a section opens and closes, with no claim about the result.
 - `console.prefix(msg, label=..., emoji_code=..., label_style=...)` prints a line with your own label, label style and emoji.
 - `console.cmd(cmd_str)` prints a command as `❯ <cmd>`, which is what [`ctx.run`](/concepts/context) uses to show the command it runs. The arrow accepts `arrow_style=` (default green, e.g. `arrow_style="bold red"` for failed commands). The command text always stays plain.
-- `with console.block(title):` prints `┌ title` before its body and `└ title` after it, also after a failure.
-- `console.script_block(title, script)` prints `┌ title`, the script raw, then a blank line, so the script copies cleanly. `run_script` uses it.
+- `with console.block(title):` frames its body in `=====` / `-----` rules and closes with `END title`, also after a failure. Its options (`title_mode`, `start_label`, `end_label`, `end_title`, `line_style`, `outer_line_char`, `inner_line_char`) change the frame.
+- `console.script_block(title, script)` prints the script raw inside a block, so it copies cleanly; in GitHub Actions it becomes a folded `::group::`. `run_script` uses it.
+- `console.line(text)` and `console.thin_line(text)` draw a `=` and a dim `-` rule. No other helper prints a rule.
 
 Without colour (`no_color=True` or `NO_COLOR`) the marks stay and only the ANSI codes go; your own label is shown in brackets (`[DEPLOY] msg`). On a console without Unicode the marks fall back to ASCII (`+`, `x`, `!`, `/`, `\`, `>`).
 

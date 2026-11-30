@@ -255,29 +255,50 @@ class TestEcho:
         assert capsys.readouterr().out == "plain value\n"
 
 
+def _rule(line: str, char: str, width: int, title: str = "") -> None:
+    assert len(line) == width
+    if title:
+        assert f" {title} " in line
+        assert line.startswith(char) and line.endswith(char)
+    else:
+        assert line == char * width
+
+
 class TestBlock:
-    def test_opens_and_closes_with_title_colour_on(self, colour_err: io.StringIO) -> None:
+    def test_framed_colour_on(self, colour_err: io.StringIO) -> None:
         with console.block("Running tests"):
             console.err.print("body")
-        assert _text(colour_err) == "┌ Running tests\nbody\n└ Running tests\n"
+        lines = _text(colour_err).splitlines()
+        _rule(lines[0], "=", 60)
+        assert lines[1] == "Running tests"
+        _rule(lines[2], "-", 60)
+        assert lines[3] == "body"
+        _rule(lines[4], "=", 60, "END Running tests")
+        assert len(lines) == 5
 
-    def test_colour_off(self, capsys: pytest.CaptureFixture[str]) -> None:
+    def test_framed_colour_off(self, capsys: pytest.CaptureFixture[str]) -> None:
         with console.block("Running tests", no_color=True):
             console.plain_err.print("body")
-        assert capsys.readouterr().err == "┌ Running tests\nbody\n└ Running tests\n"
+        lines = capsys.readouterr().err.splitlines()
+        _rule(lines[0], "=", 70)
+        assert lines[1] == "Running tests"
+        _rule(lines[2], "-", 70)
+        assert lines[3] == "body"
+        _rule(lines[4], "=", 70, "END Running tests")
 
-    def test_closes_after_a_failure(self, capsys: pytest.CaptureFixture[str]) -> None:
-        with pytest.raises(RuntimeError), console.block("Deploy", no_color=True):
-            raise RuntimeError("boom")
-        assert capsys.readouterr().err == "┌ Deploy\n└ Deploy\n"
-
-    def test_frame_options_are_accepted_and_ignored(
+    def test_inline_puts_title_in_the_opening_rule(
         self, capsys: pytest.CaptureFixture[str]
     ) -> None:
+        with console.block("lint", title_mode="inline", no_color=True):
+            pass
+        lines = capsys.readouterr().err.splitlines()
+        _rule(lines[0], "=", 70, "lint")
+        _rule(lines[1], "=", 70, "END lint")
+        assert len(lines) == 2
+
+    def test_frame_options_apply(self, capsys: pytest.CaptureFixture[str]) -> None:
         with console.block(
             "lint",
-            line_style="red",
-            title_mode="inline",
             start_label="GO",
             end_label="DONE",
             outer_line_char="#",
@@ -285,13 +306,32 @@ class TestBlock:
             no_color=True,
         ):
             pass
-        assert capsys.readouterr().err == "┌ lint\n└ lint\n"
+        lines = capsys.readouterr().err.splitlines()
+        _rule(lines[0], "#", 70)
+        assert lines[1] == "GO lint"
+        _rule(lines[2], "~", 70)
+        _rule(lines[3], "#", 70, "DONE lint")
+
+    def test_end_without_title_is_a_plain_rule(self, capsys: pytest.CaptureFixture[str]) -> None:
+        with console.block("lint", end_title=False, no_color=True):
+            pass
+        _rule(capsys.readouterr().err.splitlines()[-1], "=", 70)
+
+    def test_title_is_not_read_as_markup(self, capsys: pytest.CaptureFixture[str]) -> None:
+        with console.block("Install [dev]", no_color=True):
+            pass
+        assert capsys.readouterr().err.splitlines()[1] == "Install [dev]"
+
+    def test_closes_after_a_failure(self, capsys: pytest.CaptureFixture[str]) -> None:
+        with pytest.raises(RuntimeError), console.block("Deploy", no_color=True):
+            raise RuntimeError("boom")
+        _rule(capsys.readouterr().err.splitlines()[-1], "=", 70, "END Deploy")
 
     def test_to_stdout(self, capsys: pytest.CaptureFixture[str]) -> None:
         with console.block("Deploy", stderr=False, no_color=True):
             pass
         captured = capsys.readouterr()
-        assert captured.out == "┌ Deploy\n└ Deploy\n"
+        assert "END Deploy" in captured.out
         assert captured.err == ""
 
 
@@ -300,39 +340,51 @@ set -euo pipefail
 if [ -d .venv ]; then
     echo '[bold]hi[/bold]' "$*" -- {{ value }} https://example.com/a/very/long/path/that/goes/past/the/console/width
 fi
-uv publish"""
+uv publish --index "[pypi]" --check-url {{ url }}"""
 
 
+@pytest.mark.usefixtures("local_run")
 class TestScriptBlock:
     @pytest.mark.parametrize("no_color", [False, True])
-    def test_script_printed_raw_then_blank_line(
+    def test_script_printed_raw_inside_a_framed_block(
         self, colour_err: io.StringIO, capsys: pytest.CaptureFixture[str], no_color: bool
     ) -> None:
         console.script_block("Script: deploy", SCRIPT, no_color=no_color)
         output = capsys.readouterr().err if no_color else _text(colour_err)
-        assert output == f"┌ Script: deploy\n{SCRIPT}\n\n"
+        width = 70 if no_color else 60
+        lines = output.splitlines()
+        _rule(lines[0], "=", width)
+        assert lines[1] == "Script: deploy"
+        _rule(lines[2], "-", width)
+        assert "\n".join(lines[3:-1]) == SCRIPT
+        _rule(lines[-1], "=", width)
+
+    def test_github_actions_folds_the_script_into_a_group(
+        self, local_run: mock.MagicMock, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        local_run.github_actions = True
+        console.script_block("Script: deploy", SCRIPT)
+        assert capsys.readouterr().err == (f"::group::Script: deploy\n{SCRIPT}\n::endgroup::\n")
 
     def test_dedents_when_formatter_fails(self, capsys: pytest.CaptureFixture[str]) -> None:
         with mock.patch("beautysh.BashFormatter") as mock_formatter:
             mock_formatter.return_value.beautify_string.return_value = ("", "error message")
             console.script_block("Test", "    echo 'indented'", no_color=True)
-        assert capsys.readouterr().err == "┌ Test\necho 'indented'\n\n"
+        assert capsys.readouterr().err.splitlines()[3] == "echo 'indented'"
 
 
 class TestLines:
-    def test_line_prints_a_blank_line(self, colour_err: io.StringIO) -> None:
+    def test_line_is_a_bold_rule(self, colour_err: io.StringIO) -> None:
         console.line()
-        assert _text(colour_err) == "\n"
+        _rule(_text(colour_err).rstrip("\n"), "=", 60)
 
-    def test_line_with_text_prints_no_rule(self, capsys: pytest.CaptureFixture[str]) -> None:
+    def test_line_with_text(self, capsys: pytest.CaptureFixture[str]) -> None:
         console.line("section", no_color=True)
-        assert capsys.readouterr().err == "\n"
+        _rule(capsys.readouterr().err.rstrip("\n"), "=", 70, "section")
 
-    def test_thin_line_prints_nothing(self, capsys: pytest.CaptureFixture[str]) -> None:
-        console.thin_line("stdout")
-        captured = capsys.readouterr()
-        assert captured.err == ""
-        assert captured.out == ""
+    def test_thin_line_is_a_dash_rule(self, capsys: pytest.CaptureFixture[str]) -> None:
+        console.thin_line("stdout", no_color=True)
+        _rule(capsys.readouterr().err.rstrip("\n"), "-", 70, "stdout")
 
 
 class TestNoColor:

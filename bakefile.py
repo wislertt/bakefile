@@ -213,8 +213,11 @@ class MyBakebook(
             console.cmd("uv sync", no_color=no_color)
             with console.block("Running tests", no_color=no_color):
                 console.echo("tests run here", stderr=True, no_color=no_color)
-            console.line(no_color=no_color)
-            console.thin_line(no_color=no_color)
+            console.echo("after the block", stderr=True, no_color=no_color)
+            console.line("line", no_color=no_color)
+            console.echo("after line()", stderr=True, no_color=no_color)
+            console.thin_line("thin_line", no_color=no_color)
+            console.echo("after thin_line()", stderr=True, no_color=no_color)
 
     @command(name="script", group_name=DEMO, help="A script block, copyable line by line")
     def demo_script(self) -> None:

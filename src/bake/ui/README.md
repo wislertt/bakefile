@@ -66,7 +66,7 @@ This keeps `bake my-task | grep value` clean: data on stdout, progress noise on 
 
 - Prefer `block()` context manager — exception-safe (closing line printed in `finally`)
 - Avoid `start()`/`end()` pairs — easy to forget the matching `end()`, no guard
-- No rules anywhere: `line()` prints a blank line, `thin_line()` prints nothing. `block()` accepts its old frame options (`line_style`, `title_mode`, `start_label`, `end_label`, `end_title`, `outer_line_char`, `inner_line_char`) and ignores them
+- Rules only in the frame helpers: `block()` frames its body in `=====` / `-----` rules with an `END title` closer, and its frame options (`line_style`, `title_mode`, `start_label`, `end_label`, `end_title`, `outer_line_char`, `inner_line_char`) apply. `line()` draws a bold `=` rule and `thin_line()` a dim `-` rule. No other helper prints a rule
 
 ```python
 with console.block("Running tests"):
@@ -74,12 +74,14 @@ with console.block("Running tests"):
 ```
 
 ```
-┌ Running tests
+======================================================================
+Running tests
+----------------------------------------------------------------------
 ...
-└ Running tests
+========================= END Running tests ==========================
 ```
 
-`script_block(title, script)` prints `┌ title`, the script raw (no gutter, indent, markup or wrapping), then a blank line, so it copies cleanly from its first line to its last.
+`script_block(title, script)` prints the script raw (no gutter, indent, markup or wrapping) inside a `block` frame, so it copies cleanly from its first line to its last. In GitHub Actions it prints `::group::title`, the script and `::endgroup::` instead, which the log viewer folds into one row.
 
 **Plain (no-color) output:**
 

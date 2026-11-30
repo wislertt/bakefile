@@ -7,6 +7,7 @@ import rich.style
 from rich.console import Console as RichConsole
 from rich.console import JustifyMethod, OverflowMethod
 from rich.emoji import Emoji
+from rich.rule import Rule
 from rich.text import Text
 from typing_extensions import TypedDict, Unpack
 
@@ -36,6 +37,8 @@ _LEGACY_WINDOWS_DEFAULT = (
 )
 
 ARROW = MARKS.cmd
+
+BLOCK_WIDTH = 70
 
 __all__ = [
     "block",
@@ -279,6 +282,10 @@ def cmd(
     console.print(Text(MARKS.cmd, style=unstyled(console, arrow_style)), Text(cmd_str), **kwargs)
 
 
+def _block_width(console: Console) -> int:
+    return min(BLOCK_WIDTH, console.size.width)
+
+
 def line(
     text: str = "",
     *,
@@ -287,9 +294,7 @@ def line(
     stderr: bool = True,
     no_color: bool = False,
 ) -> None:
-    # Rules are gone from the look; the arguments stay so callers keep working.
-    del text, char, style
-    _get_console(stderr, no_color=no_color).print()
+    _rule(Text(text), char=char, style=style, stderr=stderr, no_color=no_color)
 
 
 def thin_line(
@@ -300,19 +305,23 @@ def thin_line(
     stderr: bool = True,
     no_color: bool = False,
 ) -> None:
-    del text, char, style, stderr, no_color
+    line(text, char=char, style=style, stderr=stderr, no_color=no_color)
 
 
-def _section_line(mark: str, title: str, *, title_style: str, stderr: bool, no_color: bool) -> None:
+def _rule(title: Text, *, char: str, style: str, stderr: bool, no_color: bool) -> None:
     console = _get_console(stderr, no_color=no_color)
-    title_text = Text(title) if no_color else Text.from_markup(title, style=title_style)
     if console.no_color:
-        title_text = to_plain(title_text)
-    console.print(
-        Text(mark, style=unstyled(console, BLUE)),
-        title_text,
-        highlight=False,
-    )
+        title = to_plain(title)
+    rule = Rule(title, characters=char, style=unstyled(console, style))
+    console.print(rule, width=_block_width(console))
+
+
+def _block_title(console: Console, label: str, title: str, title_style: str) -> Text:
+    # Text, not markup, so a title like "Install [dev]" prints as written.
+    text = Text(title, style=unstyled(console, title_style))
+    if label:
+        text = Text.assemble((label, unstyled(console, BLUE)), " ", text)
+    return text
 
 
 @contextmanager
@@ -330,14 +339,20 @@ def block(
     stderr: bool = True,
     no_color: bool = False,
 ):
-    # Frame options are accepted for compatibility and ignored: a block has no rules.
-    del line_style, title_mode, start_label, end_label, end_title
-    del outer_line_char, inner_line_char
-    _section_line(MARKS.open, title, title_style=title_style, stderr=stderr, no_color=no_color)
+    console = _get_console(stderr, no_color=no_color)
+    start = _block_title(console, start_label, title, title_style)
+    end = _block_title(console, end_label, title, title_style) if end_title else Text()
+    rule_kwargs = {"style": line_style, "stderr": stderr, "no_color": no_color}
+    if title_mode == "inline":
+        _rule(start, char=outer_line_char, **rule_kwargs)
+    else:
+        _rule(Text(), char=outer_line_char, **rule_kwargs)
+        console.print(start, highlight=False)
+        _rule(Text(), char=inner_line_char, **rule_kwargs)
     try:
         yield
     finally:
-        _section_line(MARKS.close, title, title_style=title_style, stderr=stderr, no_color=no_color)
+        _rule(end, char=outer_line_char, **rule_kwargs)
 
 
 def script_block(
@@ -365,10 +380,16 @@ def script_block(
         "soft_wrap": True,
     }
     print_kwargs.update(kwargs)
-    _section_line(MARKS.open, title, title_style="bold", stderr=stderr, no_color=no_color)
     console = _get_console(stderr, no_color=no_color)
-    console.print(formatted.strip("\n"), **print_kwargs)
-    console.print()
+    script_text = formatted.strip("\n")
+    if bake_settings.github_actions:
+        # GitHub folds the group into one row; groups cannot nest, so block() keeps its rules.
+        console.print(f"::group::{title}", **print_kwargs)
+        console.print(script_text, **print_kwargs)
+        console.print("::endgroup::", **print_kwargs)
+        return
+    with block(title, end_title=False, stderr=stderr, no_color=no_color):
+        console.print(script_text, **print_kwargs)
 
 
 def warning(

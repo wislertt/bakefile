@@ -69,13 +69,15 @@ self.ctx.run_script(
 )
 ```
 
-The script is printed raw, with no gutter or indent, so you can copy it from its first line to its last and run it yourself:
+The script is printed raw inside a framed block, with no gutter or indent, so you can copy it from its first line to its last and run it yourself. In GitHub Actions it is folded into a `::group::` instead:
 
 ```text
-┌ Setup
+======================================================================
+Setup
+----------------------------------------------------------------------
 echo "Step 1"
 echo "Step 2"
-
+======================================================================
 Step 1
 Step 2
 ```

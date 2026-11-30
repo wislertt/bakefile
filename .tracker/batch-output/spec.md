@@ -28,7 +28,6 @@ As a bake user I hit these outside a batch:
 - The console helpers print the same heavy labels (`✅ SUCCESS`, `START ...`, `❌ ERROR`), so a single command and a batch would look like two different tools once the batch is restyled.
 - A shell command run by `ctx.run` that fails after streaming its output prints nothing: the run just stops with its exit code.
 - `start` and `end` print `START` and `END` labels that say nothing about which is which beyond the word.
-- A block is framed in `=====` and `-----` rules.
 
 As the bakefile maintainer I hit this:
 
@@ -75,14 +74,16 @@ A shell command of `ctx.run` that fails:
 ✗ uv lock --upgrade  exit 1  1.2s
 ```
 
-A script block, copyable from its first line to its last:
+A script block, copyable from its first line to its last (in GitHub Actions, a `::group::` instead):
 
 ```
-┌ Script: deploy
+======================================================================
+Script: deploy
+----------------------------------------------------------------------
 set -euo pipefail
 uv build
 uv publish
-
+======================================================================
 ```
 
 A parallel batch on a terminal, mid-run:
@@ -212,10 +213,10 @@ A sequential batch:
 
 ### Blocks
 
-67. As a Space author, I want `block`, `script_block`, `line` and `thin_line` to keep their signatures, so that my code still runs; the frame options are accepted and do nothing.
-68. As a bake user, I want a block to print `┌ title` before its body and `└ title` after it, with no rules, so that it matches the rest of the console.
-69. As a bake user, I want a script block's script printed raw, with no gutter, indent or prefix, and its marks never on a script line, so that I can copy it from first line to last and run it myself.
-70. As a bake user, I want `line` and `thin_line` to print no rule, so that no `=====` or `-----` is left anywhere.
+67. As a Space author, I want `block`, `script_block`, `line` and `thin_line` to keep their signatures and their frame options, so that my code still runs and looks as it did.
+68. As a bake user, I want a block to keep its `=====` / `-----` frame and its `END title` closer, so that I can see where a long block ends even with no colour.
+69. As a bake user, I want a script block's script printed raw inside the block frame, with no gutter, indent, prefix or markup, so that I can copy it from first line to last and run it myself; in GitHub Actions I want it folded into a `::group::` instead.
+70. As a bake user, I want `line` and `thin_line` to keep drawing their rules, so that a rule I ask for is still drawn; bake's own output (helpers, `ctx.run`, batches) calls neither and has no rules.
 
 ### Console demo
 
@@ -234,7 +235,7 @@ A sequential batch:
 - **Console helpers.** `success` → `✓ msg`; `error` → `✗ msg`; `warning` → `! msg` (yellow); `info` → `msg` (blue), or `LABEL msg` with a label; `start` → `┌ msg` (no trailing `...`); `end` → `└ msg`; `prefix` keeps the user's label, label style and emoji. Emoji and built-in words (`SUCCESS`, `START`, `END`, `ERROR`, `WARNING`, `INFO`) go. The GitHub Actions `::error::` and `::warning::` forms are unchanged. `cmd` keeps `❯`.
 - **No colour.** With `no_color=True` or `NO_COLOR`, the marks stay and only ANSI codes go. A user's own label is shown in brackets (`[DEPLOY] msg`). The ASCII fallback is chosen by the console's encoding, as `❯` is today, not by colour.
 - **A single shell command.** `ctx.run` prints `❯ cmd` and streams the raw output as today, and nothing after a pass. A failure ends with `✗ cmd  exit N  time`, using the elapsed time the run already measures.
-- **Blocks.** `block` prints `┌ title` before the body and `└ title` after it (also after a failure: `└` claims no result). `script_block` prints `┌ title`, the script raw with no gutter or indent, and a blank line. The frame options (`line_style`, `outer_line_char`, `inner_line_char`, `title_mode` and the like) are accepted and ignored. `line` prints a blank line and `thin_line` prints nothing. The `│` gutter is only for captured output.
+- **Blocks.** Changed after review (2026-11-30): `┌ title` / `└ title` and a blank line after a script were too faint to find the end of a block. `block`, `script_block`, `line` and `thin_line` keep their look from before this spec: `block` frames its body in `=====` / `-----` rules with an `END title` closer (also after a failure), every frame option works, and `script_block` prints the script raw (markup off, so `[pypi]` survives) inside a block whose closer has no title. In GitHub Actions `script_block` prints `::group::title`, the script and `::endgroup::`, which the log viewer folds; `block` keeps its rules there, because groups cannot nest. Rules stay out of everything else bake prints. The `│` gutter is only for captured output.
 - **Console demo.** A `console-demo` command group in this repo's own `bakefile.py`, kept after the spec lands, with one command per scene. Each ticket adds the scenes for what it builds: 03 `batch`, `batch-fail`, `dry-run`; 04 `sequential`; 05 `batch-many`; 06 `helpers`, `run`, `run-fail`, `script`. A ticket's real-run evidence includes its scenes.
 - **The display is its own module**, separate from the runners. It takes events (an entry started, an entry wrote a line, an entry ended with an exit code) and knows two things: what to append to the log, and what the live lines are at a given width and height. The runners own processes, threads, fail-fast and the exit code, and only send events.
 - **Live rendering** uses Rich, already a dependency. Whether to redraw is decided by whether the console is interactive (`console.is_interactive`), not whether it is a terminal: bake forces a terminal in GitHub Actions for colour, and CI must get plain appended lines. Without an interactive console the display only appends.
@@ -273,7 +274,7 @@ Five seams, four of which exist:
 3. **The display on its own, fed events, asked for one frame as text at a fixed width and height** (new). Covers what the live lines contain: the running line, the dimmed last line, the command before any output, cutting with `…`, more entries than rows, a finished line. No threads and no clock: elapsed time is passed in.
 4. **Real `bake foreach` in a temp folder** (exists; prior art: the `MetaBakebook` integration fixture test). One added check: the piped output of a parallel batch with a failing SubBakebook has no redraw codes and shows that SubBakebook's stdout and stderr merged in written order.
 
-5. **A console helper or a single `ctx.run` called directly, output captured as text** (exists; prior art: the console unit tests and the run unit tests). Covers each helper's line with colour on and off, the custom label, the GitHub Actions forms, blocks with no rules, a script block whose script lines are untouched, and the `✗` line after a failed shell command. About ten existing assertions on the old labels are rewritten.
+5. **A console helper or a single `ctx.run` called directly, output captured as text** (exists; prior art: the console unit tests and the run unit tests). Covers each helper's line with colour on and off, the custom label, the GitHub Actions forms, blocks with their rules and frame options, a script block whose script lines are untouched (and its GitHub Actions group), and the `✗` line after a failed shell command. About ten existing assertions on the old labels are rewritten.
 
 bakefile's own `bake foreach`, `bake update` and `bake console-demo` scenes are checked by running them for real, on a terminal and piped, with the output recorded in the ticket.
 
