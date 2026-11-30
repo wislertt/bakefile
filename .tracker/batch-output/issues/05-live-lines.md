@@ -18,6 +18,7 @@ Spec: [dogfood MetaBakebook and a modern batch display](../spec.md), stories 12 
 - [ ] The `MetaBakebook` integration fixture test gains one check: the piped output of a parallel batch with a failing SubBakebook has no redraw codes and shows that SubBakebook's stdout and stderr merged in written order
 - [ ] `bake foreach` over this repo's examples run for real: in parallel on a terminal, with a failing entry, with `--keep-going`, and piped to a file. Results under Comments
 - [ ] The console output guide and the `MetaBakebook` page of the docs site show the new output
+- [ ] A `batch-many` scene added to the `console-demo` group: more entries than a typical terminal has rows, some slow, run for real on a terminal
 - [ ] The prototype script of ticket 02 is deleted
 
 ## Comments

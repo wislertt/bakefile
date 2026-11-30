@@ -1,10 +1,10 @@
-# Spec: dogfood MetaBakebook and a modern batch display
+# Spec: dogfood MetaBakebook, a modern batch display, and the console in the same look
 
 Status: ready-for-agent
 
-Decided in a grilling session on 2026-11-30. No ADR: nothing here is hard to reverse. Vocabulary: **Batch**, **MetaBakebook** and **SubBakebook** in [the glossary](../../GLOSSARY.md). One item of a batch is called an entry in this spec.
+Decided in grilling sessions on 2026-11-30 (the console restyle was folded in after the ticket 02 prototype was approved). No ADR: nothing here is hard to reverse. Vocabulary: **Batch**, **MetaBakebook** and **SubBakebook** in [the glossary](../../GLOSSARY.md). One item of a batch is called an entry in this spec. A **shell command** is what `ctx.run` or a batch entry runs (`uv lock --upgrade`), as opposed to a Bakebook command (`bake lint`).
 
-Tickets: [01](issues/01-foreach-step-and-dogfood.md) and [02](issues/02-display-prototype.md) can start at once; [03](issues/03-plain-parallel-display.md) waits for 02; [04](issues/04-sequential-display.md) waits for 03; [05](issues/05-live-lines.md) waits for 01 and 03.
+Tickets: [01](issues/01-foreach-step-and-dogfood.md) and [02](issues/02-display-prototype.md) can start at once; [03](issues/03-plain-parallel-display.md) waits for 02; [04](issues/04-sequential-display.md) waits for 03; [05](issues/05-live-lines.md) waits for 01 and 03; [06](issues/06-console-helpers.md) and [07](issues/07-failed-shell-command.md) wait for 03.
 
 ## Problem Statement
 
@@ -23,11 +23,67 @@ As a bake user I hit these when I run a batch:
 - Nothing shows how long an entry or the batch took.
 - The look is labels and rules (`[START] Running ...`, `✅ [SUCCESS]`), heavier than tools such as mise.
 
+As a bake user I hit these outside a batch:
+
+- The console helpers print the same heavy labels (`✅ SUCCESS`, `START ...`, `❌ ERROR`), so a single command and a batch would look like two different tools once the batch is restyled.
+- A shell command run by `ctx.run` that fails after streaming its output prints nothing: the run just stops with its exit code.
+- `start` and `end` print `START` and `END` labels that say nothing about which is which beyond the word.
+- A block is framed in `=====` and `-----` rules.
+
+As the bakefile maintainer I hit this:
+
+- There is no one place to see everything the console can print, so a look change is checked by hunting for a command that happens to print it.
+
 ## Solution
 
 - bakefile's own Bakebook becomes a `MetaBakebook` over `examples/*`. `bake foreach <command>` works on the examples, and `bake update` updates them through the same code.
 - `MetaBakebook` gains a protected step, `_foreach`, that any command of a subclass can call. The `foreach` command is a thin wrapper around it.
 - A batch gets a display in the style of mise's install progress. On a terminal, each running entry of a parallel batch owns one line, redrawn in place, that turns into a one-line result. A failure prints its output at once. The batch ends in a one-line summary. Without a terminal the same information is appended as plain lines.
+- The console helpers print in the same look, with the same marks, keeping their names and signatures, so every Space gets the new look with no change and no user breaks.
+- A failed shell command of `ctx.run` ends with one `✗` result line.
+- A `bake console-demo` command group in this repo's own `bakefile.py` plays every look, one command per scene, and stays after the spec lands.
+
+The marks, each with one meaning:
+
+| Mark      | Meaning                                              | ASCII fallback |
+| --------- | ---------------------------------------------------- | -------------- |
+| `┌` / `└` | a section opens or closes, no claim about the result | `/` / `\`      |
+| `●`       | an entry of a batch starts                           | `*`            |
+| `✓` / `✗` | a result                                             | `+` / `x`      |
+| `!`       | a warning                                            | `!`            |
+| `❯`       | a shell command about to run                         | `>`            |
+| `│`       | gutter of captured output                            | `\|`           |
+
+The console helpers (colour on; without colour the marks stay and only a user's own label gains brackets):
+
+```
+✓ Lint passed                 success
+Using Python 3.15             info
+NOTE Using Python 3.15        info(label="NOTE")
+┌ Running uv sync             start
+└ Running uv sync             end
+! lockfile is stale           warning
+✗ Command failed              error
+DEPLOY Deployed v1.2          prefix(label="DEPLOY")
+```
+
+A shell command of `ctx.run` that fails:
+
+```
+❯ uv lock --upgrade
+...raw output...
+✗ uv lock --upgrade  exit 1  1.2s
+```
+
+A script block, copyable from its first line to its last:
+
+```
+┌ Script: deploy
+set -euo pipefail
+uv build
+uv publish
+
+```
 
 A parallel batch on a terminal, mid-run:
 
@@ -134,37 +190,98 @@ A sequential batch:
 51. As a bakefile user, I want the `MetaBakebook` page to show the new output and `_foreach` used from a command, so that I know what to expect and how to build on it.
 52. As a Space author, I want the console output guide to show the batch display and its options, so that I know what my batch will print.
 
+### Console helpers in the same look
+
+53. As a Space author, I want every console helper to keep its name and signature, so that my Space needs no change.
+54. As a bake user, I want `success` to print `✓ msg` and `error` to print `✗ msg`, so that a single result looks like a batch result.
+55. As a bake user, I want `warning` to print `! msg` in yellow, so that a warning stands out without an emoji.
+56. As a bake user, I want `info` to print the message alone in blue, or `LABEL msg` when a label is passed, so that plain information carries no `INFO` noise.
+57. As a Space author, I want `prefix` to keep my own label, label style and emoji, so that a custom label looks as it does today.
+58. As a bake user, I want `start` to print `┌ msg` and `end` to print `└ msg`, so that I see which line opens a section and which closes it, with or without colour.
+59. As a bake user, I want `end` to make no claim of success, so that a section that closed after a failure does not read as passed.
+60. As a CI reader, I want the GitHub Actions `::error::` and `::warning::` forms unchanged, so that annotations keep working.
+61. As a bake user with colour off (`no_color=True` or `NO_COLOR`), I want the same marks with no ANSI codes, so that the output reads the same.
+62. As a bake user with colour off, I want a custom label in brackets (`[DEPLOY] msg`), so that it does not run into the message.
+63. As a bake user on a console without Unicode, I want the marks to fall back to ASCII by the rule `❯` already follows, so that the output stays readable.
+
+### A single shell command
+
+64. As a bake user, I want `ctx.run` to keep printing `❯ cmd` before a shell command and its raw output, so that nothing I rely on changes.
+65. As a bake user, I want no extra line after a passing shell command, so that a step running many commands does not double its output.
+66. As a bake user, I want a failed shell command to end with `✗ cmd  exit N  time`, so that a failure is never silent.
+
+### Blocks
+
+67. As a Space author, I want `block`, `script_block`, `line` and `thin_line` to keep their signatures, so that my code still runs; the frame options are accepted and do nothing.
+68. As a bake user, I want a block to print `┌ title` before its body and `└ title` after it, with no rules, so that it matches the rest of the console.
+69. As a bake user, I want a script block's script printed raw, with no gutter, indent or prefix, and its marks never on a script line, so that I can copy it from first line to last and run it myself.
+70. As a bake user, I want `line` and `thin_line` to print no rule, so that no `=====` or `-----` is left anywhere.
+
+### Console demo
+
+71. As the bakefile maintainer, I want a `bake console-demo` command group in this repo's own `bakefile.py`, so that I see every look in one place.
+72. As the bakefile maintainer, I want one command per scene (`helpers`, `run`, `run-fail`, `script`, `batch`, `batch-fail`, `batch-many`, `sequential`, `dry-run`), so that I replay exactly the look I am checking.
+73. As the bakefile maintainer, I want each scene's code short and readable in one place, so that I see what call prints what.
+74. As the bakefile maintainer, I want the demo kept after this spec lands and outside `examples/`, so that I rerun it after any console change and `bake foreach` never picks it up.
+
 ## Implementation Decisions
 
 - **Dogfood.** bakefile's own Bakebook takes `MetaBakebook` as a base and declares `examples/*` as its SubBakebooks. The helper that built the example tasks is deleted, and the update step calls `_foreach(["update", "-ff"], keep_going=True)`.
 - **First check of the dogfood**, before any code: run an example the way `MetaBakebook` would and compare with today's run that prepends the example's `.venv/bin`. A difference is fixed in `MetaBakebook`, not worked around in bakefile's Bakebook.
 - **`_foreach`.** A protected step on `MetaBakebook` with the signature `_foreach(args, *, include=None, exclude=None, concurrency=None, keep_going=False)`. It holds what the `foreach` command does today; the command only forwards its options.
-- **Scope of the look.** Only what the batch runners print changes. The other console helpers (`[START]`, `✅ [SUCCESS]`, `❯`, blocks) keep their look, so a batch looks different from a single command until a later effort.
+- **Scope of the look.** Everything the bake console prints takes the new look: the batch runners, the console helpers and the single shell command run. Only the UI layer of `bake` changes: every helper keeps its name and signature, so the Spaces of `bakelib` pick up the look with no edits and no user breaks.
+- **Shared pieces live in the UI layer**, not in the batch display: the marks with their fallbacks, the duration format, the `│` gutter block and the `✓ name  time` / `✗ name  exit N  time` result line. The batch display and the console helpers both use them. Ticket 03 creates them.
+- **Console helpers.** `success` → `✓ msg`; `error` → `✗ msg`; `warning` → `! msg` (yellow); `info` → `msg` (blue), or `LABEL msg` with a label; `start` → `┌ msg` (no trailing `...`); `end` → `└ msg`; `prefix` keeps the user's label, label style and emoji. Emoji and built-in words (`SUCCESS`, `START`, `END`, `ERROR`, `WARNING`, `INFO`) go. The GitHub Actions `::error::` and `::warning::` forms are unchanged. `cmd` keeps `❯`.
+- **No colour.** With `no_color=True` or `NO_COLOR`, the marks stay and only ANSI codes go. A user's own label is shown in brackets (`[DEPLOY] msg`). The ASCII fallback is chosen by the console's encoding, as `❯` is today, not by colour.
+- **A single shell command.** `ctx.run` prints `❯ cmd` and streams the raw output as today, and nothing after a pass. A failure ends with `✗ cmd  exit N  time`, using the elapsed time the run already measures.
+- **Blocks.** `block` prints `┌ title` before the body and `└ title` after it (also after a failure: `└` claims no result). `script_block` prints `┌ title`, the script raw with no gutter or indent, and a blank line. The frame options (`line_style`, `outer_line_char`, `inner_line_char`, `title_mode` and the like) are accepted and ignored. `line` prints a blank line and `thin_line` prints nothing. The `│` gutter is only for captured output.
+- **Console demo.** A `console-demo` command group in this repo's own `bakefile.py`, kept after the spec lands, with one command per scene. Each ticket adds the scenes for what it builds: 03 `batch`, `batch-fail`, `dry-run`; 04 `sequential`; 05 `batch-many`; 06 `helpers`, `run`, `run-fail`, `script`. A ticket's real-run evidence includes its scenes.
 - **The display is its own module**, separate from the runners. It takes events (an entry started, an entry wrote a line, an entry ended with an exit code) and knows two things: what to append to the log, and what the live lines are at a given width and height. The runners own processes, threads, fail-fast and the exit code, and only send events.
-- **Live rendering** uses Rich, already a dependency. Whether to redraw is decided by whether the console is a terminal; without one the display only appends.
+- **Live rendering** uses Rich, already a dependency. Whether to redraw is decided by whether the console is interactive (`console.is_interactive`), not whether it is a terminal: bake forces a terminal in GitHub Actions for colour, and CI must get plain appended lines. Without an interactive console the display only appends.
+- **Display events and shape** (approved with the ticket 02 prototype). Times are seconds since the batch started, stamped by the runner, so the display has no clock and no threads. It gets the full entry list up front, to count skipped entries and line up the name column:
+
+    ```python
+    @dataclass(frozen=True) class Entry:        name: str; command: str
+    @dataclass(frozen=True) class EntryStarted: name: str; at: float
+    @dataclass(frozen=True) class EntryWrote:   name: str; line: str   # stdout+stderr merged, parallel only
+    @dataclass(frozen=True) class EntryEnded:   name: str; exit_code: int; at: float
+    Event = EntryStarted | EntryWrote | EntryEnded
+
+    class BatchDisplay(Protocol):
+        def apply(self, event: Event) -> list[Text]: ...                         # lines to append; never depends on width
+        def frame(self, width: int, height: int, now: float) -> list[Text]: ...  # live lines, running entries only
+        def summary(self, now: float) -> list[Text]: ...
+        def dry_run(self) -> list[Text]: ...
+    ```
+
+- **Approved look details** (ticket 02). Result lines pad names to the longest name and put the time right after (`✓ name  0.8s`), not right-aligned, so the log is the same on a terminal and piped. Live lines are capped at 100 columns. With more running entries than rows, the frame ends in `… N more running`. On a narrow terminal, names keep their width and the output detail is cut. Failure output wraps on a terminal with the `│` gutter repeated, and goes out whole when piped. In a live line, a `\r` progress line shows its last state, ANSI stripped; the failure block keeps the child's colours. Text fallback marks: see the table in the Solution (`●` falls back to `*`, not `>`, so it does not clash with `❯`), `...`, spinner `|/-\`. Summary counts are coloured (passed green, failed red, skipped yellow) and only ` in Ns` is dimmed; `exit N` in a result line is red. A blank line comes before the summary only.
 - **Reading output while it is written.** A parallel entry's output is read line by line as the command runs, with stderr merged into stdout, and kept in memory for the failure block. Today it is captured as two streams at the end.
 - **Sequential entries** are not captured: their output goes straight to the terminal, as today.
 - **Runner options.** `show_count` is removed from the runners and from every caller. `show_success_output`, `show_fail_output`, `show_summary`, `fail_fast` and `dry_run` keep their meaning.
-- **Marks.** `✓`, `✗`, `●` and `│`, with plain text fallbacks where the console has no Unicode or colour, following the rule the console helpers already use.
+- **Marks.** The table in the Solution, one meaning per mark, with ASCII fallbacks where the console has no Unicode, following the rule `❯` already uses.
 - **Prototype first.** The display work starts with a throwaway script that plays the display on fake entries (passing, slow, failing, long lines, a narrow terminal, more entries than rows, no terminal). The developer approves the look before the runners are rewritten. The script is deleted afterwards.
-- **Docs** change with the code: the `MetaBakebook` page of the site and the console output guide beside the UI code.
+- **Docs** change with the code: the `MetaBakebook` page of the site, the console output guide beside the UI code, and the site pages that show console output (logging, context, managed content).
 
 ## Testing Decisions
 
 A good test here checks what a user sees or what a caller gets: the lines printed, the exit code, which entries ran. It does not check threads, private methods, ANSI codes or the exact spinner frame.
 
-Four seams, three of which exist:
+Five seams, four of which exist:
 
 1. **A composed `MetaBakebook` through the bake CLI, runners faked** (exists; prior art: the `MetaBakebook` unit tests). Covers `_foreach` called from another command of a test Bakebook, and the `foreach` command forwarding its flags to it.
 2. **A runner with the command run faked, output captured as text with no terminal** (exists; prior art: the batch runner unit tests). Covers the plain display: result lines, the failure block, merged output order, the summary and its counts, skipped entries, dry run, fail-fast, `show_success_output`, `show_fail_output`, `show_summary`, the exit code. Most of the current tests are rewritten here. The fake changes shape: it hands the runner output lines while the command "runs", where today it returns one finished result.
 3. **The display on its own, fed events, asked for one frame as text at a fixed width and height** (new). Covers what the live lines contain: the running line, the dimmed last line, the command before any output, cutting with `…`, more entries than rows, a finished line. No threads and no clock: elapsed time is passed in.
 4. **Real `bake foreach` in a temp folder** (exists; prior art: the `MetaBakebook` integration fixture test). One added check: the piped output of a parallel batch with a failing SubBakebook has no redraw codes and shows that SubBakebook's stdout and stderr merged in written order.
 
-bakefile's own `bake foreach` and `bake update` are checked by running them for real, on a terminal and piped, with the output recorded in the ticket.
+5. **A console helper or a single `ctx.run` called directly, output captured as text** (exists; prior art: the console unit tests and the run unit tests). Covers each helper's line with colour on and off, the custom label, the GitHub Actions forms, blocks with no rules, a script block whose script lines are untouched, and the `✗` line after a failed shell command. About ten existing assertions on the old labels are rewritten.
+
+bakefile's own `bake foreach`, `bake update` and `bake console-demo` scenes are checked by running them for real, on a terminal and piped, with the output recorded in the ticket.
 
 ## Out of Scope
 
-- Restyling the rest of the console helpers.
+- Renaming or changing the signature of any console helper, and editing the call sites in `bakelib`.
+- A result line after a passing shell command of `ctx.run`.
+- The logger's debug messages.
 - Running the examples' lint or tests from the root `bake lint`, `bake test` or CI.
 - A choice of output mode on `foreach` (mise's `prefix`, `keep-order` and the like).
 - A setting to get the old look back.
@@ -174,4 +291,5 @@ bakefile's own `bake foreach` and `bake update` are checked by running them for 
 
 - mise 2026.11.15 was the reference. Its `mise run --output` modes are `prefix`, `interleave`, `replacing`, `timed`, `keep-order`, `summary` and `silent`. This display is closest to `summary` (one line per passing entry, a failed entry's full output) drawn like mise's install progress.
 - Downstream repos that pass `show_count` to a runner break when it is removed. The project is before 1.0, so the release notes name it and no shim is kept.
-- A child `bake` process prints its own `[START]` and `✅ [SUCCESS]` lines. In a parallel batch they pass through the dimmed last line and the failure block as they are.
+- A child `bake` process prints its own lines (in the new look once ticket 06 lands). In a parallel batch they pass through the dimmed last line and the failure block as they are.
+- Nothing outside the UI layer parses the old labels: no workflow and not the logger. About ten test assertions and four doc pages show them.
