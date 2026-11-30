@@ -6,6 +6,8 @@ Before starting, read the "How to proceed" section of [the plan](plan.md): it ho
 
 Rewritten on 2026-11-30 after a review of the first build (tickets 01 to 05, resolved, on `zerv-flow` at f93af80). This text is the whole target. [The plan](plan.md) holds the evidence, the rejected options and the work breakdown, and tickets 06 onward build the difference between the first build and this spec.
 
+Extended on 2026-11-30, after tickets 06 to 10 were resolved (on `zerv-flow` at 2b9dde0): bakelib now ships the Python jobs and two Python kinds. This reverses the first Out of Scope item of the rewrite and takes [the backlog note](../backlog/zerv-flow-stack-jobs.md). Stories 61 to 72 and the sections named "Shipped Python jobs and kinds" are the addition, built by tickets 11 and 12.
+
 First decided in a grilling session on 2026-11-29. ADR: [0011](../../docs/adr/0011-zerv-flow-jobs-declared-per-workflow-and-section.md). Replaces the flow jobs of [bakelib-implementation ticket 09](../bakelib-implementation/issues/09-zerv-flow.md).
 
 ## Problem Statement
@@ -18,6 +20,7 @@ First decided in a grilling session on 2026-11-29. ADR: [0011](../../docs/adr/00
 - I cannot see what a flow looks like. A repo's flow is the result of hooks that change a value step by step, so there is nothing to read top to bottom, and no way to name a kind of flow (a Python library, a Rust library, a Python app) and pick it.
 - I cannot change when ci and cd run without detaching the file. Six company repos declare `workflow_dispatch` inputs in cd.
 - The pins in job text I write myself never move. bakelib's own job text is bumped by bakefile's `bake update`, but a job defined in my library or bakebook keeps its first SHA until I edit it by hand.
+- A Python repo writes the same jobs again. bakelib ships the reusable `test`, `pre-commit` and `publish` workflows as templates, but no job that calls them and nothing that writes them, so every Python bakebook repeats the same three job texts and the same list of workflow files. bakefile's own bakebook does.
 
 ## Solution
 
@@ -28,6 +31,7 @@ One model for every job, written as a value I can read.
 - Every job has one owner. A declared job is fixed text that follows its Space on every sync. A section ends in an editable block that holds only the repo's own jobs. The ref of each pinned `uses:` in a declared job is its own inline editable block, so a pin bump is kept and freezes nothing.
 - The triggers of ci and cd are an editable block.
 - Job text can live in plain YAML files, and `bake update` bumps the pins in the job sources a Space lists.
+- bakelib ships the jobs a Python repo needs and two ready kinds, a Python project and a Python library. A Python repo picks one with the class attribute and writes no job text.
 
 ## User Stories
 
@@ -112,11 +116,26 @@ One model for every job, written as a value I can read.
 
 ### Upgrade, bakefile's own repo, docs and testing
 
-56. As a bakefile maintainer, I want bakefile's own bakebook to declare its flow as one value (test and pre-commit in both workflows, the ci gate, `publish-pypi` in cd, the three reusable workflow files), so that the repo dogfoods the readable form.
+56. As a bakefile maintainer, I want bakefile's own bakebook to declare its flow as one value (test and pre-commit in both workflows, the ci gate, `publish-pypi` in cd, the three reusable workflow files), so that the repo dogfoods the readable form. Story 70 replaces the hand-written value with the shipped Python library kind.
 57. As a bakefile maintainer, I want bakefile's test-PyPI jobs to stay hand-written in the Deployment without environment blocks of ci and cd, so that the repo also dogfoods a block.
 58. As a bakefile maintainer, I want bakefile's own job sources bumped through the listed sources, so that its private pin script is no longer needed.
 59. As a bakefile user, I want the managed-content docs to explain the sections, the value, picking a kind, the list operations, the ownership rule, pins, taking a job over, triggers, job text in YAML files and pin sources, so that I adopt the flow without reading the source.
 60. As a Space author, I want expected files for the flow alone, the minimal versioning set, the gates and a job with steps and two pinned actions, checked by the template suite and by pedantic jactionlint, so that a change to the flow shows up in review.
+
+### Shipped Python jobs and kinds
+
+61. As a bakefile user with a Python project, I want to pick a shipped Python kind with the class attribute, so that ci and cd run my tests and pre-commit without my writing any job text.
+62. As a bakefile user with a Python library, I want to pick a shipped Python library kind, so that cd also publishes to PyPI.
+63. As a bakefile user, I want the kind I pick to write the reusable workflow files its jobs call, so that I list no workflow file myself.
+64. As a bakefile user, I want a repo that picks nothing to stay as it is, with the two versioning sets and no other job, so that the Python kinds cost nothing until I pick one.
+65. As a company Space author, I want the `test`, `pre-commit` and `publish-pypi` jobs exported one by one, so that I build my own kind from them.
+66. As a company Space author, I want the reusable workflow files of the Python jobs exported as a value I can put in my own kind, so that I do not name bakelib's template package myself.
+67. As a bakefile user, I want to change a shipped kind in the hook like any other (add the gate, drop `pre-commit`, replace `test`), so that one difference does not mean writing a kind.
+68. As a bakefile user without Sonar or Codecov, I want the shipped `test` job to work with those secrets unset, so that I do not replace the job to drop them.
+69. As a bakefile user, I want the comment on a shipped job's secrets to say how to move to an environment in a way that works for a declared job, so that I am not told to edit fixed text.
+70. As a bakefile maintainer, I want bakefile's own bakebook to pick the Python library kind and add only the ci gate in the hook, so that the repo dogfoods the shipped kind and its own job strings go.
+71. As a Space author, I want `PythonSpace` and `PythonLibSpace` to stay neutral, so that the shipped kinds do not tie the stack Spaces to GitHub.
+72. As a bakefile user, I want the docs to list the shipped jobs and kinds and show a Python library picking one, so that I find them before I write my own.
 
 ## Implementation Decisions
 
@@ -165,7 +184,7 @@ One model for every job, written as a value I can read.
 - `ZervFlowGitHubActionsSpace` has a class attribute, `zerv_flow`, that holds a `ZervFlowJobs`. Its default is an exported base value with the two default versioning sets and nothing else.
 - `_get_zerv_flow_jobs()` stays the one hook, on the flow Space only. Its default returns a deep copy of `zerv_flow`, so no caller ever holds the shared value. A subclass extends it through `super()` and changes its copy.
 - A bakebook or a company Space sets the attribute for the common case and overrides the hook for a change on top. Both can be used together.
-- Stack Spaces stay neutral: they know nothing about GitHub or the flow. bakelib ships no kind and no test, pre-commit or publish job; see Out of Scope.
+- Stack Spaces stay neutral: they know nothing about GitHub or the flow. The Python jobs and kinds bakelib ships are values in the GitHub Actions Spaces, not part of `PythonSpace` or `PythonLibSpace`; see "Shipped Python jobs and kinds" below.
 
 ### Shipped jobs
 
@@ -173,6 +192,21 @@ One model for every job, written as a value I can read.
 - bakelib's job text lives in plain YAML files next to the Space, outside the managed templates folder, since they are not templates. The job text does not change from the first build.
 - A reader, exported for Space authors, turns such a file into a tuple of jobs: it splits at the keys in column 0, in file order.
 - The flow adds no gate on its own. cd has no gate unless one is declared.
+
+### Shipped Python jobs and kinds
+
+- Exported from the GitHub Actions Spaces, next to the versioning sets and the gates: three jobs named `test`, `pre-commit` and `publish-pypi`, and two kinds.
+- The Python kind is the base value plus `test` and `pre-commit` in Test and Lint of ci and cd, and the `test` and `pre-commit` reusable workflow files in `workflows`.
+- The Python library kind is the Python kind plus `publish-pypi` in Deployment without environment of cd, and the `publish` reusable workflow file.
+- Proposed names, from the design discussion: `ZERV_TEST`, `ZERV_PRE_COMMIT`, `ZERV_PUBLISH_PYPI`, `ZERV_FLOW_PYTHON` and `ZERV_FLOW_PYTHON_LIB`. The kinds carry `PYTHON` because the three reusable workflows run `uv` and `bake`.
+- The reusable workflow files of each kind are also reachable as a value by themselves, so a company kind built from the exported jobs gets the files without naming bakelib's template package.
+- The kinds are written out in full from shared job values and a shared list (story 20). Nothing merges two kinds, which stays out of scope.
+- The job text lives in a jobs file next to the other shipped jobs and moves from bakefile's bakebook as written, with one change: the comment above `secrets:` no longer says to edit the job, since a declared job is fixed text. It says to take the job over in the section's block. The `secrets-outside-env` ignore stays.
+- The `test` job passes `SONAR_TOKEN` and `CODECOV_TOKEN`, which the reusable workflow declares as not required, so the same text serves a repo without them.
+- The jobs call their reusable workflows by local path, so they have no pin and get no pin block.
+- No gate and no test-PyPI job is in either kind. A repo that wants one adds the gate in the hook and writes its job in the block, as bakefile does.
+- No pairing Space per stack (the option deferred in ADR 0011): a kind is a value, and a bakebook composes the flow Space and its stack Space itself.
+- `ZERV_FLOW_BASE` and the default of `zerv_flow` do not change.
 
 ### Rendering
 
@@ -203,12 +237,14 @@ One model for every job, written as a value I can read.
 
 - No Migration: bakefile is the only repo whose ci and cd are managed, and it moves by hand in the change that moves the layout. The plan lists the steps, which were checked on the engine.
 - bakefile's bakebook declares its flow as one value and keeps `publish-test-pypi` in the `deploy` blocks of ci and cd.
+- With the shipped kinds, bakefile's bakebook picks the Python library kind and its hook only adds the `deploy` label gate to ci. Its three job strings, its list of reusable workflow files and the imports only they used go. Its rendered ci and cd change only in the reworded secrets comment of `test` and `publish-pypi`; `bake.lock` keeps its blocks.
 
 ### Glossary, docs and ADRs
 
 - **Zerv flow job** in the glossary is reworded: a named job in a section's list, declared in a kind or in the hook, owned by its Space. Sections and kinds get no glossary term.
 - The managed-content page, the Spaces page and the bakebook README's hooks table are updated.
 - ADR 0011 is edited in place, since it is unreleased: the decision becomes this model, and the first build's choices move to Considered Options. ADR 0007 notes that clashes between declared jobs raise at the Space's own call again.
+- For the shipped Python kinds, ADR 0011 records that bakelib ships stack jobs and kinds as values in the GitHub Actions Spaces, and that pairing Spaces and stack detection were not needed. The managed-content page lists the shipped jobs and kinds and its example for a Python library picks the kind. The backlog note on stack jobs is deleted, since this spec takes it.
 
 ## Testing Decisions
 
@@ -217,12 +253,16 @@ One model for every job, written as a value I can read.
 - Seam 2, `TemplateSuite`: expected files and block-name snapshots for the flow alone, the minimal set, the gates, and a job with steps and two pinned actions. Every rendered case passes the format check, pedantic jactionlint, a second sync and the read back to defaults. Prior art: the template suite test module.
 - Seam 3, the pin bumper with `actions-up` faked, as its tests do today; they move with the function. The `bake update` step is tested where the Space's other update steps are, by the commands it runs.
 - The reader of job files is tested through seams 1 and 2, by Spaces that take their jobs from files. It gets direct tests only for its error cases.
+- Shipped Python kinds, seam 1: a test Bakebook that picks each kind syncs into a temporary project, and the test reads the written ci, cd and reusable workflows; one more picks a kind and changes it in the hook; one checks the shared kind is unchanged afterwards. Seam 2: expected files and block-name snapshots for each kind, with pedantic jactionlint, a second sync and the read back to defaults. The template suite's test-only Space that exists to write the reusable workflows goes if the kinds cover every template it covered.
 - No new seams.
 - bakefile's own workflows are checked by its `bake mc sync` and `bake lint` in CI, not by a unit test.
 
 ## Out of Scope
 
-- Kinds and stack jobs shipped by bakelib (a Python library, a Rust library, a Python app; test, pre-commit and publish jobs). The value makes them possible in a bakebook or a company Space now. Shipping them is open in [the backlog note](../backlog/zerv-flow-stack-jobs.md).
+- Kinds and stack jobs for stacks other than Python (a Rust library, for one), and a Python app kind with a deploy job. The Python project and Python library kinds are in scope since 2026-11-30.
+- A shipped test-PyPI job or a kind with a gate.
+- A pairing Space per stack, and a flow that detects the stack.
+- Tying a job to its reusable workflow file in the model (a job that carries its file). A kind lists both.
 - Adding two kinds together into one. A kind is written out in full; shared pieces are job values.
 - Bakebook fields for common knobs, such as the fallback schema. A Space replaces the job.
 - Editable `permissions:` or `concurrency:`.
@@ -239,3 +279,5 @@ One model for every job, written as a value I can read.
 - Only bakefile manages its ci and cd today.
 - The name `workflows` on `ZervFlowJobs` sits next to `ci` and `cd`, which are also workflows. A clearer name is an open question, cheap while unreleased.
 - Nothing ties a declared job to the reusable workflow file it calls. `bake lint` catches a missing file through jactionlint.
+- Open: bakefile's job strings call the reusable workflows as `$/.github/workflows/<name>.yml` where a local call is usually written `./.github/workflows/<name>.yml`. Ticket 11 moves the text as written and reports what it finds; changing it is the user's call.
+- Open: the `ZERV_` prefix on jobs that do not call zerv (`ZERV_TEST`). It follows the exported gates. Cheap to rename while unreleased.

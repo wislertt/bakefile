@@ -405,13 +405,17 @@ Edit in place, since the ADR is unreleased. Ticket 06 covers the model, ticket 0
 
 ## Work breakdown
 
-| Ticket                                         | Builds                                                                                                        | Blocked by | Output                                  |
-| ---------------------------------------------- | ------------------------------------------------------------------------------------------------------------- | ---------- | --------------------------------------- |
-| [06](issues/06-every-section-holds-jobs.md)    | Decisions 1, 4, 6 and 7: versioning as a section, jobs as a list, gates as exported jobs, job files, removals | 05         | Rendered files unchanged, byte for byte |
-| [07](issues/07-a-kind-of-flow-as-one-value.md) | Decision 8: constructors, the `zerv_flow` attribute, the base value, bakefile's flow as one value             | 06         | Rendered files unchanged                |
-| [08](issues/08-one-owner-per-job.md)           | Decisions 2 and 3: fixed declared jobs, pin blocks, name checks, bakefile's move                              | 07         | New layout                              |
-| [09](issues/09-editable-triggers.md)           | Decision 5: the `events` block                                                                                | 08         | One marker line more per workflow       |
-| [10](issues/10-pin-sources.md)                 | Decision 9: the exported bumper, the sources hook, `bake update`                                              | 08         | No rendered change                      |
+| Ticket                                                    | Builds                                                                                                        | Blocked by | Output                                  |
+| --------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------- | ---------- | --------------------------------------- |
+| [06](issues/06-every-section-holds-jobs.md)               | Decisions 1, 4, 6 and 7: versioning as a section, jobs as a list, gates as exported jobs, job files, removals | 05         | Rendered files unchanged, byte for byte |
+| [07](issues/07-a-kind-of-flow-as-one-value.md)            | Decision 8: constructors, the `zerv_flow` attribute, the base value, bakefile's flow as one value             | 06         | Rendered files unchanged                |
+| [08](issues/08-one-owner-per-job.md)                      | Decisions 2 and 3: fixed declared jobs, pin blocks, name checks, bakefile's move                              | 07         | New layout                              |
+| [09](issues/09-editable-triggers.md)                      | Decision 5: the `events` block                                                                                | 08         | One marker line more per workflow       |
+| [10](issues/10-pin-sources.md)                            | Decision 9: the exported bumper, the sources hook, `bake update`                                              | 08         | No rendered change                      |
+| [11](issues/11-shipped-python-kinds.md)                   | Spec addition of 2026-11-30: the Python jobs and the two Python kinds, exported, with docs and ADR            | 10         | New expected files, repo unchanged      |
+| [12](issues/12-bakefile-picks-the-python-library-kind.md) | bakefile's bakebook picks the Python library kind; the backlog note goes                                      | 11         | Two comment lines per workflow          |
+
+Tickets 11 and 12 were added on 2026-11-30 after 06 to 10 were resolved and pushed; the spec's "Shipped Python jobs and kinds" sections hold their design, and this plan's "Not in this plan" no longer applies to the Python kinds.
 
 Tickets 06 and 07 leave the output identical on purpose: they prove the model and the value before the layout moves in 08. Ticket 10 touches the base GitHub Actions Space, bakefile's bakebook and the docs page, so it can run beside 09.
 
@@ -428,7 +432,7 @@ Tickets 06 and 07 leave the output identical on purpose: they prove the model an
 
 ## Not in this plan
 
-- Stack jobs shipped by bakelib (Python test, pre-commit, publish). See [the backlog note](../backlog/zerv-flow-stack-jobs.md). A bakebook or a company Space can write its own kinds as values now; bakelib shipping them waits until the layout has settled.
+- Stack jobs shipped by bakelib for stacks other than Python. The Python jobs and kinds were taken into the spec on 2026-11-30 (tickets 11 and 12).
 - Adding two kinds together into one (`BASE + PYTHON_CHECKS + PYPI_PUBLISH`). It is short, but the final layout is then visible nowhere. It can be added on top of the value later.
 - Bakebook fields for common knobs, such as the fallback schema. A company Space replaces the job for now.
 - Editable `permissions:` or `concurrency:`. A job that needs more than `contents: read` declares its own permissions. zerv's own ci would need `cancel-in-progress` editable.
