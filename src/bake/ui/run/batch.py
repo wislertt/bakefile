@@ -31,7 +31,6 @@ class CliTask:
     command: CmdType
     cwd: Path | str | None = None
     env: dict[str, str] | None = None
-    echo: bool = True
 
 
 @dataclass(frozen=True, slots=True)

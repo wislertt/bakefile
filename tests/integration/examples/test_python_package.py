@@ -12,12 +12,12 @@ BAKE = "bake"
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="examples integration is untested on Windows")
-def test_python_package(examples_python_package_dir: Path) -> None:
-    env = get_project_env(examples_python_package_dir)
+def test_python_package(python_package_copy: Path) -> None:
+    env = get_project_env(python_package_copy)
 
     result = run(
         [BAKE, "setup-dev"],
-        cwd=examples_python_package_dir,
+        cwd=python_package_copy,
         env=env,
         check=False,
         capture_output=True,
@@ -31,7 +31,7 @@ def test_python_package(examples_python_package_dir: Path) -> None:
 
     result = run(
         [BAKE, "update"],
-        cwd=examples_python_package_dir,
+        cwd=python_package_copy,
         env=env,
         capture_output=True,
     )
@@ -42,7 +42,7 @@ def test_python_package(examples_python_package_dir: Path) -> None:
 
     result = run(
         [BAKE, "assert-setup-dev"],
-        cwd=examples_python_package_dir,
+        cwd=python_package_copy,
         env=env,
         capture_output=True,
     )
