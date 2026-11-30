@@ -678,7 +678,14 @@ def plan_sync(
         plan.lock[path] = _lock_entry(template, text, contents)
         if current != text:
             plan.writes[path] = text
-    for path in sorted(set(lock) - set(templates)):
+    _plan_dropped_files(root, plan, lock, dropped=set(lock) - set(templates))
+    return plan
+
+
+def _plan_dropped_files(
+    root: Path, plan: Plan, lock: Mapping[str, LockEntry], *, dropped: set[str]
+) -> None:
+    for path in sorted(dropped):
         del plan.lock[path]
         if not (root / path).is_file():
             continue
@@ -689,7 +696,6 @@ def plan_sync(
                 f"{path}: kept, changed since bake wrote it and no Space produces it any more; "
                 "it is now a hand file"
             )
-    return plan
 
 
 def _unchanged_since_locked(root: Path, path: str, entry: LockEntry) -> bool:

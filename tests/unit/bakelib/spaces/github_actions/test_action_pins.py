@@ -224,3 +224,16 @@ def test_a_quoted_pin_is_bumped_and_keeps_its_quotes(tmp_path, actions_up, quote
         "{% endeditable %}\n"
     )
     assert f"- uses: actions/checkout@{OLD_SHA} # v1.0.0\n" in actions_up.workflows[0]
+
+
+def test_a_pin_actions_up_drops_from_the_workflow_fails_and_keeps_the_files(tmp_path, monkeypatch):
+    fake = FakeActionsUp({f"actions/checkout@{OLD_SHA} # v1.0.0": "actions/checkout@v1"})
+    monkeypatch.setattr("bakelib.spaces.github_actions.action_pins.subprocess.run", fake)
+    text = f"steps:\n    - uses: actions/checkout@{OLD_SHA} # v1.0.0\n"
+    template = tmp_path / "ci.yml"
+    template.write_text(text)
+
+    with pytest.raises(RuntimeError, match="actions-up left 0 pins in the workflow, expected 1"):
+        bump_action_pins([template], min_age_days=3)
+
+    assert template.read_text() == text

@@ -4,6 +4,8 @@ from collections.abc import Iterable, Iterator, Mapping
 from contextvars import ContextVar
 from dataclasses import dataclass, field, fields, replace
 from functools import partial
+from importlib.resources import files
+from importlib.resources.abc import Traversable
 from pathlib import Path
 from typing import ClassVar
 
@@ -31,7 +33,8 @@ BLOCK_JOB_KEY = re.compile(
 JOB_FILE_KEY = re.compile(rf"(?P<name>{JOB_NAME}):")
 # a job's body sits this far under its key, in a jobs file and in the rendered workflow
 JOB_BODY_INDENT = "    "
-JOBS_DIR = Path(__file__).parent / "zerv_flow_jobs"
+# read as a package resource, since a zipped install has no folder next to this module
+JOBS_DIR = files("bakelib.spaces.github_actions") / "zerv_flow_jobs"
 MORE_JOBS = "# (editable) more jobs below"
 PIN_MARKER = "# (editable) pin"
 # the closing quote of a quoted call is in the ref, so the block is everything after the `@`
@@ -131,7 +134,7 @@ class ZervFlowJobs:
         self.workflows = dict(self.workflows)
 
 
-def read_zerv_flow_jobs(path: Path) -> tuple[ZervFlowJob, ...]:
+def _job_file_bodies(path: Path | Traversable) -> dict[str, list[str]]:
     bodies: dict[str, list[str]] = {}
     body: list[str] | None = None
     for number, line in enumerate(path.read_text().splitlines(keepends=True), 1):
@@ -153,6 +156,11 @@ def read_zerv_flow_jobs(path: Path) -> tuple[ZervFlowJob, ...]:
                 f"(`name:` alone on its line) nor a line of a job's body, indented four spaces "
                 f"or more under its key"
             )
+    return bodies
+
+
+def read_zerv_flow_jobs(path: Path | Traversable) -> tuple[ZervFlowJob, ...]:
+    bodies = _job_file_bodies(path)
     if not bodies:
         raise ManagedContentError(
             f"zerv flow jobs file {path}: no job found; write each job's key at column 0 with "

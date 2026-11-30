@@ -170,7 +170,7 @@ class TestGitHubActionsSpace:
         assert Path("jobs/lint.yml").read_text() == NEW_JOB
         assert Path("bakefile.py").read_text() == f'JOB = """{NEW_JOB}"""\n'
         err = strip_ansi(capsys.readouterr().err)
-        assert "Updated jobs/lint.yml" in err
+        assert f"Updated {Path('jobs/lint.yml')}" in err
         assert "Updated bakefile.py" in err
         assert "plain.yml" not in err
 
@@ -217,7 +217,7 @@ class TestGitHubActionsSpace:
         assert code == 1
         assert steps == ["pre-commit autoupdate"]
         err = strip_ansi(capsys.readouterr().err)
-        assert f"action pin source {source} {reason}" in err
+        assert f"action pin source {Path(source)} {reason}" in err
         assert "list a source in the bakebook of the repo that holds it" in err
         assert Path("jobs/lint.yml").read_text() == OLD_JOB
         assert (Path(source) / "lint.yml").read_text() == OLD_JOB
