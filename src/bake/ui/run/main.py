@@ -18,7 +18,7 @@ import typer
 from rich.text import Text
 from typing_extensions import TypedDict, Unpack
 
-from bake.ui import console, style
+from bake.ui import console
 from bake.ui.logger.capsys import strip_ansi
 from bake.ui.look import MARKS, print_lines, result_line
 from bake.ui.run.splitter import OutputSplitter, _process_is_exiting
@@ -587,10 +587,8 @@ def _first_line(cmd_str: str) -> str:
 
 def dump_output(result: StrOrNoneCompletedProcess) -> None:
     if result.stdout:
-        console.thin_line(style.dim("stdout"))
         console.err.print(Text.from_ansi(result.stdout.rstrip()), highlight=False)
     if result.stderr:
-        console.thin_line(style.dim("stderr"))
         console.err.print(Text.from_ansi(result.stderr.rstrip()), highlight=False)
 
 
