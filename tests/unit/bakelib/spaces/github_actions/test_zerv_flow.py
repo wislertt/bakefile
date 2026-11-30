@@ -35,30 +35,29 @@ PRE_COMMIT_WORKFLOW = ".github/workflows/pre-commit.yml"
 PUBLISH_WORKFLOW = ".github/workflows/publish.yml"
 SEMANTIC_PR_WORKFLOW = ".github/workflows/semantic-pull-request.yml"
 RULE = "    # ====================================================\n"
-VERSIONING_BANNER = (
-    f"{RULE}    # Versioning and Release\n{RULE}    # (editable) versioning and release\n"
-)
+MORE_JOBS = "    # (editable) more jobs below\n"
+PIN = "        # (editable) pin\n"
+VERSIONING_BANNER = f"{RULE}    # Versioning and Release\n{RULE}"
+TEST_AND_LINT_BANNER = f"{RULE}    # Test and Lint\n{RULE}"
 TEST_AND_LINT = (
-    f"\n{RULE}"
-    "    # Test and Lint\n"
-    f"{RULE}"
-    "    # (editable) test and lint\n"
+    f"\n{TEST_AND_LINT_BANNER}"
     "    test:\n"
     "        uses: ./.github/workflows/test.yml\n"
     "\n"
     "    pre-commit:\n"
     "        uses: ./.github/workflows/pre-commit.yml\n"
+    f"\n{MORE_JOBS}"
 )
+DEPLOY_BANNER = f"{RULE}    # Deployment without environment\n{RULE}"
+DEPLOY_ENV_BANNER = f"{RULE}    # Deployment with environment\n{RULE}"
 DEPLOY_PUBLISH_PYPI = (
-    f"\n{RULE}"
-    "    # Deployment without environment\n"
-    f"{RULE}"
-    "    # (editable) deployment without environment\n"
+    f"\n{DEPLOY_BANNER}"
     "    publish-pypi:\n"
     "        needs: zerv-versioning\n"
     "        uses: ./.github/workflows/publish.yml\n"
+    f"\n{MORE_JOBS}"
 )
-EMPTY_EXTRA = f"\n{RULE}    # Extra\n{RULE}    # (editable) extra\n"
+EMPTY_EXTRA = f"\n{RULE}    # Extra\n{RULE}{MORE_JOBS}"
 COMPANY_VERSIONING = Path(__file__).parent / "company-versioning.yml"
 COMPANY_ZERV_VERSIONING = """\
 needs: semantic-release
@@ -338,7 +337,8 @@ class TestSections:
 
         assert f"jobs:\n{VERSIONING_BANNER}" in text
         assert text.count("# ====") == 2
-        assert text.endswith('v_major_minor }}"\n                ]\n' if path == CD else "}}\"]'\n")
+        last = 'v_major_minor }}"\n                ]\n' if path == CD else "}}\"]'\n"
+        assert text.endswith(f"{last}\n{MORE_JOBS}")
 
     @pytest.mark.parametrize("path", [CI, CD])
     def test_jobs_declared_through_the_hook_render_under_test_and_lint(
@@ -395,10 +395,13 @@ class TestDeclaringJobs:
 
         assert (
             "    pre-commit:\n"
+            f"{PIN}"
             "        uses: company/workflows/.github/workflows/pre-commit.yml@v1\n"
             "\n"
             "    lint-docs:\n"
+            f"{PIN}"
             "        uses: company/docs.yml@v1\n"
+            f"\n{MORE_JOBS}"
         ) in files[path]
         assert files[path].index("    test:\n") < files[path].index("    pre-commit:\n")
         assert PRE_COMMIT_WORKFLOW not in files
@@ -410,21 +413,25 @@ class TestDeclaringJobs:
         text = _sync(PlacesJobs, tmp_path)[path]
 
         assert text.endswith(
-            "    # (editable) test and lint\n"
+            f"{TEST_AND_LINT_BANNER}"
             "    first:\n"
+            f"{PIN}"
             "        uses: company/first.yml@v1\n"
             "\n"
             "    test:\n"
             "        uses: ./.github/workflows/test.yml\n"
             "\n"
             "    between:\n"
+            f"{PIN}"
             "        uses: company/between.yml@v1\n"
             "\n"
             "    pre-commit:\n"
             "        uses: ./.github/workflows/pre-commit.yml\n"
             "\n"
             "    last:\n"
+            f"{PIN}"
             "        uses: company/last.yml@v1\n"
+            f"\n{MORE_JOBS}"
         )
 
     @pytest.mark.parametrize("path", [CI, CD])
@@ -432,12 +439,14 @@ class TestDeclaringJobs:
         text = _sync(ReplacesTest, tmp_path)[path]
 
         assert text.endswith(
-            "    # (editable) test and lint\n"
+            f"{TEST_AND_LINT_BANNER}"
             "    test:\n"
+            f"{PIN}"
             "        uses: company/test.yml@v1\n"
             "\n"
             "    pre-commit:\n"
             "        uses: ./.github/workflows/pre-commit.yml\n"
+            f"\n{MORE_JOBS}"
         )
 
     def test_index_of_a_missing_job_fails_naming_the_section_and_the_job(
@@ -488,13 +497,13 @@ class TestDeclaringJobs:
         assert list(tmp_path.iterdir()) == []
 
 
-def _versioning_block(text: str) -> str:
-    return text.split(VERSIONING_BANNER, 1)[1]
+def _versioning_jobs(text: str) -> str:
+    return text.split(VERSIONING_BANNER, 1)[1].split(f"\n{MORE_JOBS}", 1)[0]
 
 
 class TestVersioning:
     def test_ci_defaults_to_the_pre_release_set(self, tmp_path: Path) -> None:
-        block = _versioning_block(_sync(FlowOnly, tmp_path)[CI])
+        block = _versioning_jobs(_sync(FlowOnly, tmp_path)[CI])
 
         assert block.startswith("    check-pre-release:\n")
         assert "\n    zerv-versioning:\n" in block
@@ -502,11 +511,12 @@ class TestVersioning:
         assert "'standard-base-prerelease-post-dev'" in block
 
     def test_the_minimal_set_renders_zerv_versioning_only(self, tmp_path: Path) -> None:
-        block = _versioning_block(_sync(MinimalVersioning, tmp_path)[CI])
+        block = _versioning_jobs(_sync(MinimalVersioning, tmp_path)[CI])
 
         assert block == (
             "    zerv-versioning:\n"
             "        name: zerv-versioning\n"
+            f"{PIN}"
             "        uses: wislertt/zerv/.github/workflows/shared-zerv-versioning.yml"
             "@348c40b7e38f9ac640b85919de2d45c7077f6507 # v0.8.42\n"
         )
@@ -516,12 +526,14 @@ class TestVersioning:
     ) -> None:
         text = _sync(CompanyVersioning, tmp_path)[CI]
 
-        assert _versioning_block(text) == (
+        assert _versioning_jobs(text) == (
             "    affected-projects:\n"
+            f"{PIN}"
             "        uses: company/workflows/.github/workflows/affected.yml@v1\n"
             "\n"
             "    zerv-versioning:\n"
             "        needs: affected-projects\n"
+            f"{PIN}"
             "        uses: wislertt/zerv/.github/workflows/shared-zerv-versioning.yml@v1\n"
             "        with:\n"
             "            schema: standard-base-prerelease-post-dev-context\n"
@@ -530,7 +542,7 @@ class TestVersioning:
 
     def test_cd_defaults_to_its_own_set_whatever_ci_declares(self, tmp_path: Path) -> None:
         cd = _sync(FlowOnly, tmp_path / "default")[CD]
-        block = _versioning_block(cd)
+        block = _versioning_jobs(cd)
 
         assert _sync(CompanyVersioning, tmp_path / "company")[CD] == cd
         assert block.startswith("    semantic-release:\n")
@@ -539,13 +551,14 @@ class TestVersioning:
         )
 
     def test_a_space_replaces_one_cd_versioning_job_in_place(self, tmp_path: Path) -> None:
-        block = _versioning_block(_sync(CompanyCdZervVersioning, tmp_path)[CD])
+        block = _versioning_jobs(_sync(CompanyCdZervVersioning, tmp_path)[CD])
 
         assert (
             "            fail_on_invalid_workflow_dispatch_ref: true\n"
             "\n"
             "    zerv-versioning:\n"
             "        needs: semantic-release\n"
+            f"{PIN}"
             "        uses: wislertt/zerv/.github/workflows/shared-zerv-versioning.yml@v1\n"
             "        with:\n"
             "            schema: standard-base-prerelease-post-dev-context\n"
@@ -557,14 +570,18 @@ class TestVersioning:
     def test_an_extra_versioning_job_renders_after_the_set(self, tmp_path: Path, path: str) -> None:
         text = _sync(ExtraVersioningJob, tmp_path)[path]
 
-        assert text.endswith("\n\n    affected-projects:\n        uses: company/affected.yml@v1\n")
+        assert text.endswith(
+            f"\n\n    affected-projects:\n{PIN}        uses: company/affected.yml@v1\n\n{MORE_JOBS}"
+        )
         assert text.count("# ====") == 2
 
     @pytest.mark.parametrize("path", [CI, CD])
     def test_cleared_versioning_keeps_the_section_with_an_empty_block(
         self, tmp_path: Path, path: str
     ) -> None:
-        assert _sync(ClearedVersioning, tmp_path)[path].endswith(f"jobs:\n{VERSIONING_BANNER}")
+        assert _sync(ClearedVersioning, tmp_path)[path].endswith(
+            f"jobs:\n{VERSIONING_BANNER}{MORE_JOBS}"
+        )
 
     @pytest.mark.parametrize(
         ("space_cls", "job", "section"),
@@ -665,11 +682,12 @@ class TestGates:
         text = _sync(GatedCiDeploys, tmp_path)[CI]
 
         assert (
-            "    # (editable) deployment with environment\n"
+            f"{DEPLOY_ENV_BANNER}"
             "    check-deploy-env-labels:\n"
             "        name: check-deploy-env-labels\n"
             "        permissions:\n"
             "            pull-requests: read # read the deploy-* labels of the pull request\n"
+            f"{PIN}"
             "        uses: wislertt/zerv/.github/workflows/shared-check-pr-labels-with-prefix.yml"
             "@348c40b7e38f9ac640b85919de2d45c7077f6507 # v0.8.42\n"
             "        with:\n"
@@ -684,11 +702,12 @@ class TestGates:
         text = _sync(GatedCiDeploys, tmp_path)[CI]
 
         assert (
-            "    # (editable) deployment without environment\n"
+            f"{DEPLOY_BANNER}"
             "    check-deploy-label:\n"
             "        name: check-deploy-label\n"
             "        permissions:\n"
             "            pull-requests: read # read the deploy label of the pull request\n"
+            f"{PIN}"
             "        uses: wislertt/zerv/.github/workflows/shared-check-pr-label-and-branch.yml"
             "@348c40b7e38f9ac640b85919de2d45c7077f6507 # v0.8.42\n"
             "        with:\n"
@@ -702,19 +721,21 @@ class TestGates:
         shown = _sync(ShowsCiDeploy, tmp_path / "shown")[CI]
 
         assert "check-deploy" not in files[CI] + files[CD] + shown
-        assert shown.endswith("    # (editable) deployment without environment\n")
+        assert shown.endswith(f"\n{DEPLOY_BANNER}{MORE_JOBS}")
 
     def test_a_declared_gate_renders_its_section(self, tmp_path: Path) -> None:
         files = _sync(DeclaresCiDeployGate, tmp_path)
 
-        assert files[CI].endswith('            target_label: "deploy"\n')
+        assert files[CI].endswith(f'            target_label: "deploy"\n\n{MORE_JOBS}')
         assert "check-deploy-env-labels" not in files[CI]
         assert "Deployment" not in files[CD]
 
     def test_a_space_replaces_a_gate_with_its_own(self, tmp_path: Path) -> None:
         text = _sync(ReplacesGate, tmp_path)[CI]
 
-        assert text.endswith("    check-deploy-label:\n        uses: company/gate.yml@v1\n")
+        assert text.endswith(
+            f"    check-deploy-label:\n{PIN}        uses: company/gate.yml@v1\n\n{MORE_JOBS}"
+        )
 
     @pytest.mark.parametrize(
         ("space_cls", "job", "places"),
@@ -762,7 +783,7 @@ class DeclaresLint(ShowsCiDeploy):
 def _edit_last_block(project: Path, space_cls: type[BaseSpace], job: str) -> None:
     _sync(space_cls, project)
     workflow = project / CI
-    workflow.write_text(workflow.read_text() + f"\n    {job}:\n        uses: a.yml\n")
+    workflow.write_text(workflow.read_text() + f"    {job}:\n        uses: a.yml\n")
     _sync(space_cls, project)
 
 
@@ -831,6 +852,226 @@ class TestUpgrade:
         assert f"{CI}: editable block 'extra' is no longer in the template" in strip_ansi(
             capsys.readouterr().err
         )
+
+
+LINT_PIN = "pin_lint_company_workflows"
+OWN_JOB = "    mine:\n        uses: a.yml\n"
+STEPS_JOB = """\
+runs-on: ubuntu-24.04
+steps:
+    - uses: actions/checkout@v4
+    - name: again
+      uses: actions/checkout@v4 # v4
+    - uses: Jdx/mise-action@v2
+    - uses: ./local/action
+    - uses: docker/login-action@{% editable my_own %}v3{% endeditable %}
+"""
+
+
+class DeclaresLintJob(FlowOnly):
+    lint_job: ClassVar[str] = "uses: company/workflows/.github/workflows/lint.yml@v1\n"
+
+    def _get_zerv_flow_jobs(self) -> ZervFlowJobs:
+        jobs = super()._get_zerv_flow_jobs()
+        jobs.ci.test_and_lint.jobs.append(ZervFlowJob("lint", self.lint_job))
+        return jobs
+
+
+class ChangedLintJob(DeclaresLintJob):
+    lint_job: ClassVar[str] = (
+        "uses: company/workflows/.github/workflows/lint.yml@v1\nwith:\n    strict: true\n"
+    )
+
+
+class MovedLintJob(DeclaresLintJob):
+    lint_job: ClassVar[str] = "uses: other-org/lint/.github/workflows/lint.yml@v9\n"
+
+
+class TakesLintOver(DeclaresLintJob):
+    def _get_zerv_flow_jobs(self) -> ZervFlowJobs:
+        jobs = super()._get_zerv_flow_jobs()
+        section = jobs.ci.test_and_lint
+        del section.jobs[section.index("lint")]
+        section.shown = True
+        return jobs
+
+
+class DeclaresStepsJob(FlowOnly):
+    def _get_zerv_flow_jobs(self) -> ZervFlowJobs:
+        jobs = super()._get_zerv_flow_jobs()
+        jobs.ci.versioning.jobs.clear()
+        jobs.ci.extra.jobs.append(ZervFlowJob("build", STEPS_JOB))
+        return jobs
+
+
+class SamePinBlockFromTwoJobs(FlowOnly):
+    def _get_zerv_flow_jobs(self) -> ZervFlowJobs:
+        jobs = super()._get_zerv_flow_jobs()
+        jobs.ci.extra.jobs.append(ZervFlowJob("a-b", "uses: company/lint.yml@v1\n"))
+        jobs.ci.extra.jobs.append(ZervFlowJob("a_b", "uses: company/lint.yml@v1\n"))
+        return jobs
+
+
+def _edit(project: Path, space_cls: type[BaseSpace], old: str, new: str) -> None:
+    workflow = project / CI
+    text = workflow.read_text()
+    assert text.count(old) == 1
+    workflow.write_text(text.replace(old, new))
+    _sync(space_cls, project)
+
+
+def _bump_lint_and_add_own_job(project: Path) -> None:
+    _sync(DeclaresLintJob, project)
+    _edit(project, DeclaresLintJob, "lint.yml@v1\n", "lint.yml@v2\n")
+    _edit(
+        project,
+        DeclaresLintJob,
+        f"lint.yml@v2\n\n{MORE_JOBS}",
+        f"lint.yml@v2\n\n{MORE_JOBS}{OWN_JOB}",
+    )
+
+
+class TestOneOwnerPerJob:
+    def test_a_changed_declared_job_arrives_after_a_pin_bump_and_an_own_job(
+        self, tmp_path: Path
+    ) -> None:
+        _bump_lint_and_add_own_job(tmp_path)
+
+        text = _sync(ChangedLintJob, tmp_path)[CI]
+
+        assert text.endswith(
+            f"{TEST_AND_LINT_BANNER}"
+            "    lint:\n"
+            f"{PIN}"
+            "        uses: company/workflows/.github/workflows/lint.yml@v2\n"
+            "        with:\n"
+            "            strict: true\n"
+            f"\n{MORE_JOBS}{OWN_JOB}"
+        )
+        assert _lock(tmp_path, CI)["editable"] == {LINT_PIN: "v2", "test_and_lint": OWN_JOB}
+
+    def test_a_job_moved_to_another_repository_drops_the_stored_pin_with_a_note(
+        self, tmp_path: Path, capsys: pytest.CaptureFixture
+    ) -> None:
+        _bump_lint_and_add_own_job(tmp_path)
+        capsys.readouterr()
+
+        text = _sync(MovedLintJob, tmp_path)[CI]
+
+        assert "        uses: other-org/lint/.github/workflows/lint.yml@v9\n" in text
+        assert "@v2" not in text
+        assert f"{CI}: editable block {LINT_PIN!r} is no longer in the template" in strip_ansi(
+            capsys.readouterr().err
+        )
+        assert _lock(tmp_path, CI)["editable"] == {"test_and_lint": OWN_JOB}
+
+    def test_every_pinned_call_gets_a_marker_and_its_own_block(self, tmp_path: Path) -> None:
+        text = _sync(DeclaresStepsJob, tmp_path)[CI]
+
+        assert text.endswith(
+            "    build:\n"
+            "        runs-on: ubuntu-24.04\n"
+            "        steps:\n"
+            "            # (editable) pin\n"
+            "            - uses: actions/checkout@v4\n"
+            "            - name: again\n"
+            "              # (editable) pin\n"
+            "              uses: actions/checkout@v4 # v4\n"
+            "            # (editable) pin\n"
+            "            - uses: Jdx/mise-action@v2\n"
+            "            - uses: ./local/action\n"
+            "            - uses: docker/login-action@v3\n"
+            f"\n{MORE_JOBS}"
+        )
+
+    def test_pin_blocks_are_named_by_job_owner_and_repository(self, tmp_path: Path) -> None:
+        workflow = tmp_path / CI
+        _sync(DeclaresStepsJob, tmp_path)
+        bumped = workflow.read_text().replace("@v", "@x")
+        workflow.write_text(bumped)
+
+        _sync(DeclaresStepsJob, tmp_path)
+
+        assert workflow.read_text() == bumped
+        assert _lock(tmp_path, CI)["editable"] == {
+            "pin_build_actions_checkout": "x4",
+            "pin_build_actions_checkout_2": "x4 # v4",
+            "pin_build_jdx_mise_action": "x2",
+            "my_own": "x3",
+        }
+
+    def test_two_jobs_that_give_one_pin_block_fail_naming_both(
+        self, tmp_path: Path, capsys: pytest.CaptureFixture
+    ) -> None:
+        err = _sync_error(SamePinBlockFromTwoJobs, tmp_path, capsys)
+
+        assert "'a-b'" in err
+        assert "'a_b'" in err
+        assert "'pin_a_b_company_lint_yml'" in err
+        assert list(tmp_path.iterdir()) == []
+
+    def test_declared_jobs_in_two_sections_fail_before_the_lock_is_read(
+        self, tmp_path: Path, capsys: pytest.CaptureFixture
+    ) -> None:
+        (tmp_path / "bake.lock").write_text("not toml =\n")
+
+        err = _sync_error(Clash, tmp_path, capsys)
+
+        assert "'test_and_lint'" in err
+        assert "'extra'" in err
+        assert "bake.lock" not in err
+
+    def test_a_job_written_in_a_block_and_declared_fails_saying_to_remove_one(
+        self, tmp_path: Path, capsys: pytest.CaptureFixture
+    ) -> None:
+        _sync(DeclaresLintJob, tmp_path)
+        workflow = tmp_path / CI
+        workflow.write_text(workflow.read_text() + "    lint:\n        uses: a.yml\n")
+        capsys.readouterr()
+
+        err = _sync_error(DeclaresLintJob, tmp_path, capsys)
+
+        assert "'lint'" in err
+        assert "block 'test_and_lint'" in err
+        assert "section 'test_and_lint'" in err
+        assert "remove one of the two" in err
+
+    def test_a_job_written_in_two_blocks_fails_naming_both_blocks(
+        self, tmp_path: Path, capsys: pytest.CaptureFixture
+    ) -> None:
+        _sync(ShowsCiDeploy, tmp_path)
+        workflow = tmp_path / CI
+        own = "    docs:\n        uses: a.yml\n"
+        text = workflow.read_text()
+        assert text.count(MORE_JOBS) == 2
+        workflow.write_text(text.replace(MORE_JOBS, MORE_JOBS + own))
+        capsys.readouterr()
+
+        err = _sync_error(ShowsCiDeploy, tmp_path, capsys)
+
+        assert "'docs'" in err
+        assert "'versioning'" in err
+        assert "'deploy'" in err
+        assert "remove one of the two" in err
+
+    def test_a_repo_takes_a_declared_job_over_by_dropping_it_and_writing_it_in_the_block(
+        self, tmp_path: Path
+    ) -> None:
+        own = "    lint:\n        uses: a.yml\n"
+        _sync(DeclaresLintJob, tmp_path)
+        workflow = tmp_path / CI
+        workflow.write_text(
+            workflow.read_text().split(TEST_AND_LINT_BANNER)[0]
+            + TEST_AND_LINT_BANNER
+            + MORE_JOBS
+            + own
+        )
+
+        text = _sync(TakesLintOver, tmp_path)[CI]
+
+        assert text.endswith(f"{TEST_AND_LINT_BANNER}{MORE_JOBS}{own}")
+        assert _lock(tmp_path, CI)["editable"] == {"test_and_lint": own}
+        assert _sync(TakesLintOver, tmp_path)[CI] == text
 
 
 def _reusable(*paths: str) -> dict[str, ManagedFile]:
@@ -928,8 +1169,8 @@ class TestKinds:
 
         assert files[CI].endswith(TEST_AND_LINT)
         assert files[CD].endswith(TEST_AND_LINT + DEPLOY_PUBLISH_PYPI)
-        assert _versioning_block(files[CI]).startswith("    check-pre-release:\n")
-        assert _versioning_block(files[CD]).startswith("    semantic-release:\n")
+        assert _versioning_jobs(files[CI]).startswith("    check-pre-release:\n")
+        assert _versioning_jobs(files[CD]).startswith("    semantic-release:\n")
         assert {TEST_WORKFLOW, PRE_COMMIT_WORKFLOW, PUBLISH_WORKFLOW} <= _workflows(files)
 
     def test_the_base_value_is_what_a_space_that_sets_nothing_gets(self, tmp_path: Path) -> None:
@@ -939,7 +1180,8 @@ class TestKinds:
         files = _sync(AddsOnTopOfPythonLib, tmp_path)
 
         assert files[CI].endswith(
-            TEST_AND_LINT + "\n    lint-docs:\n        uses: company/docs.yml@v1\n"
+            TEST_AND_LINT.removesuffix(MORE_JOBS)
+            + f"    lint-docs:\n{PIN}        uses: company/docs.yml@v1\n\n{MORE_JOBS}"
         )
         assert files[CD].endswith(TEST_AND_LINT)
         assert PUBLISH_WORKFLOW not in files
@@ -966,28 +1208,33 @@ class TestKinds:
         files = _sync(CompanyServiceRepo, tmp_path)
 
         assert files[CI].endswith(
-            "    # (editable) deployment with environment\n"
+            f"{DEPLOY_ENV_BANNER}"
             "    check-deploy-env-labels:\n"
             "        name: check-deploy-env-labels\n"
             "        permissions:\n"
             "            pull-requests: read # read the deploy-* labels of the pull request\n"
+            f"{PIN}"
             "        uses: wislertt/zerv/.github/workflows/shared-check-pr-labels-with-prefix.yml"
             "@348c40b7e38f9ac640b85919de2d45c7077f6507 # v0.8.42\n"
             "        with:\n"
             '            prefix: "deploy-"\n'
             "\n"
             "    deploy-staging:\n"
+            f"{PIN}"
             "        uses: company/deploy.yml@v1\n"
             "        with:\n"
             "            to: staging\n"
+            f"\n{MORE_JOBS}"
         )
-        assert _versioning_block(files[CI]).startswith("    zerv-versioning:\n")
+        assert _versioning_jobs(files[CI]).startswith("    zerv-versioning:\n")
         assert files[CD].endswith(
-            "    # (editable) deployment with environment\n"
+            f"{DEPLOY_ENV_BANNER}"
             "    deploy-production:\n"
+            f"{PIN}"
             "        uses: company/deploy.yml@v1\n"
             "        with:\n"
             "            to: production\n"
+            f"\n{MORE_JOBS}"
         )
 
     def test_a_repo_s_own_kind_wins_over_its_space_s(self, tmp_path: Path) -> None:
@@ -1019,14 +1266,15 @@ class TestKinds:
 
         assert f"jobs:\n{VERSIONING_BANNER}" in text
         assert "zerv-versioning" not in text
-        assert text.endswith(VERSIONING_BANNER if path == CD else "uses: company/affected.yml@v1\n")
+        assert f"{VERSIONING_BANNER}{MORE_JOBS}" in text
+        assert text.endswith(MORE_JOBS if path == CD else f"company/affected.yml@v1\n\n{MORE_JOBS}")
 
     def test_a_versioning_set_given_as_a_tuple_keeps_its_section_when_cleared(
         self, tmp_path: Path
     ) -> None:
         text = _sync(ClearsPickedVersioning, tmp_path)[CI]
 
-        assert f"jobs:\n{VERSIONING_BANNER}{TEST_AND_LINT}" in text
+        assert f"jobs:\n{VERSIONING_BANNER}{MORE_JOBS}{TEST_AND_LINT}" in text
 
 
 class TestReadingJobFiles:

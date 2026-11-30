@@ -18,13 +18,13 @@ jobs:
     # ====================================================
     # Versioning and Release
     # ====================================================
-    # (editable) versioning and release
     semantic-release:
         name: semantic-release
         permissions:
             contents: write # push the release tag and the GitHub release
             issues: write # comment on the issues a release resolves
             pull-requests: write # comment on the pull requests a release includes
+        # (editable) pin
         uses: wislertt/zerv/.github/workflows/shared-semantic-release.yml@348c40b7e38f9ac640b85919de2d45c7077f6507 # v0.8.42
         with:
             allowed_workflow_dispatch_branches: '["main"]'
@@ -33,12 +33,14 @@ jobs:
     zerv-versioning:
         needs: semantic-release
         if: ${{ needs.semantic-release.outputs.is_valid_semantic_release == 'true' }}
+        # (editable) pin
         uses: wislertt/zerv/.github/workflows/shared-zerv-versioning.yml@348c40b7e38f9ac640b85919de2d45c7077f6507 # v0.8.42
 
     create-version-prefix-tags:
         needs: zerv-versioning
         permissions:
             contents: write # push the version prefix tags
+        # (editable) pin
         uses: wislertt/zerv/.github/workflows/shared-create-tags.yml@348c40b7e38f9ac640b85919de2d45c7077f6507 # v0.8.42
         with:
             tags: >-
@@ -47,10 +49,11 @@ jobs:
                   "${{ fromJson(needs.zerv-versioning.outputs.versions).v_major_minor }}"
                 ]
 
+    # (editable) more jobs below
+
     # ====================================================
     # Test and Lint
     # ====================================================
-    # (editable) test and lint
     test:
         uses: $/.github/workflows/test.yml
         # repository secrets; to use an environment, edit this job and drop the ignore
@@ -62,10 +65,11 @@ jobs:
     pre-commit:
         uses: $/.github/workflows/pre-commit.yml
 
+    # (editable) more jobs below
+
     # ====================================================
     # Deployment without environment
     # ====================================================
-    # (editable) deployment without environment
     publish-pypi:
         needs: zerv-versioning
         uses: $/.github/workflows/publish.yml
@@ -77,6 +81,7 @@ jobs:
         secrets:
             PYPI_API_TOKEN: ${{ secrets.PYPI_API_TOKEN }}
 
+    # (editable) more jobs below
     publish-test-pypi:
         needs: zerv-versioning
         uses: $/.github/workflows/publish.yml

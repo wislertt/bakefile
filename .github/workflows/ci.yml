@@ -16,12 +16,12 @@ jobs:
     # ====================================================
     # Versioning and Release
     # ====================================================
-    # (editable) versioning and release
     check-pre-release:
         name: check-pre-release
         permissions:
             contents: read
             pull-requests: read # read the pre-release label of the pull request
+        # (editable) pin
         uses: wislertt/zerv/.github/workflows/shared-check-pr-label-and-branch.yml@348c40b7e38f9ac640b85919de2d45c7077f6507 # v0.8.42
         with:
             target_label: "pre-release"
@@ -31,6 +31,7 @@ jobs:
     zerv-versioning:
         name: zerv-versioning
         needs: check-pre-release
+        # (editable) pin
         uses: wislertt/zerv/.github/workflows/shared-zerv-versioning.yml@348c40b7e38f9ac640b85919de2d45c7077f6507 # v0.8.42
         with:
             schema: >-
@@ -44,14 +45,16 @@ jobs:
         if: ${{ needs.check-pre-release.outputs.is_valid == 'true' }}
         permissions:
             contents: write # push the pre-release tag
+        # (editable) pin
         uses: wislertt/zerv/.github/workflows/shared-create-tags.yml@348c40b7e38f9ac640b85919de2d45c7077f6507 # v0.8.42
         with:
             tags: '["${{ fromJson(needs.zerv-versioning.outputs.versions).v_semver }}"]'
 
+    # (editable) more jobs below
+
     # ====================================================
     # Test and Lint
     # ====================================================
-    # (editable) test and lint
     test:
         uses: $/.github/workflows/test.yml
         # repository secrets; to use an environment, edit this job and drop the ignore
@@ -63,18 +66,21 @@ jobs:
     pre-commit:
         uses: $/.github/workflows/pre-commit.yml
 
+    # (editable) more jobs below
+
     # ====================================================
     # Deployment without environment
     # ====================================================
-    # (editable) deployment without environment
     check-deploy-label:
         name: check-deploy-label
         permissions:
             pull-requests: read # read the deploy label of the pull request
+        # (editable) pin
         uses: wislertt/zerv/.github/workflows/shared-check-pr-label-and-branch.yml@348c40b7e38f9ac640b85919de2d45c7077f6507 # v0.8.42
         with:
             target_label: "deploy"
 
+    # (editable) more jobs below
     publish-test-pypi:
         if: ${{ needs.check-deploy-label.outputs.has_label == 'true' }}
         needs: [zerv-versioning, check-deploy-label]

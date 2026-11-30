@@ -21,6 +21,14 @@ JOB_KEY = re.compile(rf"^ {{4}}(?P<name>{JOB_NAME}):", re.M)
 JOB_FILE_KEY = re.compile(rf"(?P<name>{JOB_NAME}):")
 JOB_FILE_INDENT = "    "
 JOBS_DIR = Path(__file__).parent / "zerv_flow_jobs"
+MORE_JOBS = "# (editable) more jobs below"
+PIN_MARKER = "# (editable) pin"
+PINNED_USES = re.compile(
+    r"(?P<indent> *)(?P<call>(?:- )?uses: (?P<owner>[\w.-]+)/(?P<repo>[\w.-]+)(?:/[^\s@]*)?@)"
+    r"(?P<ref>\S+(?:\s+#.*)?)"
+)
+TEMPLATE_TAG = re.compile(r"\{%|\{\{-?\s*bakefile\b")
+REMOVE_ONE = "a job name appears once per workflow, remove one of the two"
 SECTION_TITLES = {
     "versioning": "Versioning and Release",
     "test_and_lint": "Test and Lint",
@@ -153,41 +161,91 @@ def _indent(text: str) -> str:
     return "".join(f"    {line}" if line.strip() else line for line in text.splitlines(True))
 
 
-def _job(job: ZervFlowJob) -> str:
-    return f"{job.name}:\n{_indent(job.text).rstrip()}\n"
+def _pinned(workflow_name: str, job: ZervFlowJob, pins: dict[str, str]) -> str:
+    out: list[str] = []
+    repeats: dict[str, int] = {}
+    for line in job.text.splitlines(keepends=True):
+        match = PINNED_USES.fullmatch(line.rstrip("\n"))
+        if match is None or TEMPLATE_TAG.search(line):
+            out.append(line)
+            continue
+        # the repository is in the name, so a job moved to another one drops the stored pin
+        block = re.sub(
+            r"[^a-z0-9]+", "_", f"pin_{job.name}_{match['owner']}_{match['repo']}".lower()
+        )
+        repeats[block] = repeats.get(block, 0) + 1
+        if repeats[block] > 1:
+            block = f"{block}_{repeats[block]}"
+        if block in pins:
+            raise ManagedContentError(
+                f"zerv flow {workflow_name}: jobs {pins[block]!r} and {job.name!r} both give "
+                f"the pin block {block!r}; rename one of the two jobs"
+            )
+        pins[block] = job.name
+        out.append(
+            f"{match['indent']}{PIN_MARKER}\n{match['indent']}{match['call']}"
+            f"{{% editable {block} %}}{match['ref']}{{% endeditable %}}\n"
+        )
+    return "".join(out)
+
+
+def _declared_jobs(workflow_name: str, workflow: ZervFlowWorkflow) -> dict[str, str]:
+    declared: dict[str, str] = {}
+    for section_field in fields(workflow):
+        name = section_field.name
+        for job in getattr(workflow, name).jobs:
+            if declared.get(job.name) == name:
+                raise ManagedContentError(
+                    f"zerv flow {workflow_name}: job {job.name!r} is twice in section {name!r}; "
+                    f"a job name appears once per workflow"
+                )
+            if job.name in declared:
+                raise ManagedContentError(
+                    f"zerv flow {workflow_name}: job {job.name!r} is declared in both sections "
+                    f"{declared[job.name]!r} and {name!r}; {REMOVE_ONE}"
+                )
+            declared[job.name] = name
+    return declared
 
 
 def _sections(workflow_name: str, workflow: ZervFlowWorkflow) -> str:
+    _declared_jobs(workflow_name, workflow)
     out: list[str] = []
+    pins: dict[str, str] = {}
     for section_field in fields(workflow):
         name = section_field.name
         section: ZervFlowSection = getattr(workflow, name)
-        names = [job.name for job in section.jobs]
-        if twice := sorted({job for job in names if names.count(job) > 1}):
-            raise ManagedContentError(
-                f"zerv flow {workflow_name}: job {twice[0]!r} is twice in section {name!r}; "
-                f"a job name appears once per workflow"
-            )
         if not (section.jobs or section.shown):
             continue
-        title = SECTION_TITLES[name]
-        body = "\n".join(_job(job) for job in section.jobs)
+        jobs = "".join(
+            f"{job.name}:\n{_indent(_pinned(workflow_name, job, pins)).rstrip()}\n\n"
+            for job in section.jobs
+        )
         out.append(
-            f"{RULE}\n# {title}\n{RULE}\n# (editable) {title.lower()}\n"
-            f"{{% editable {name} %}}\n{body}{{% endeditable %}}\n"
+            f"{RULE}\n# {SECTION_TITLES[name]}\n{RULE}\n{jobs}{MORE_JOBS}\n"
+            f"{{% editable {name} %}}\n{{% endeditable %}}\n"
         )
     return "\n".join(out)
 
 
-def _check_job_names(workflow_name: str, blocks: Mapping[str, str]) -> None:
+def _check_block_jobs(
+    workflow_name: str, declared: Mapping[str, str], blocks: Mapping[str, str]
+) -> None:
     seen: dict[str, str] = {}
-    for block, text in blocks.items():
-        for match in JOB_KEY.finditer(text):
+    # only the section blocks hold jobs; the others are pins
+    for block in SECTION_TITLES:
+        for match in JOB_KEY.finditer(blocks.get(block, "")):
             job = match["name"]
+            if job in declared:
+                raise ManagedContentError(
+                    f"zerv flow {workflow_name}: job {job!r} is written in the editable block "
+                    f"{block!r} and declared in section {declared[job]!r}; {REMOVE_ONE} (drop "
+                    f"the declared job in `_get_zerv_flow_jobs()` to keep the written one)"
+                )
             if job in seen:
                 raise ManagedContentError(
-                    f"zerv flow {workflow_name}: job {job!r} is in both sections {seen[job]!r} "
-                    f"and {block!r}; a job name appears once per workflow"
+                    f"zerv flow {workflow_name}: job {job!r} is written in the editable blocks "
+                    f"{seen[job]!r} and {block!r}; {REMOVE_ONE}"
                 )
             seen[job] = block
 
@@ -224,6 +282,10 @@ class ZervFlowGitHubActionsSpace(GitHubActionsSpace):
 
     def _managed_content(self, fetch: Fetch) -> ManagedContent:
         content = super()._managed_content(fetch)
-        # on the blocks as sync writes them, so a job the repo added to a block by hand counts
-        checks = {path: partial(_check_job_names, name) for name, path in WORKFLOW_PATHS.items()}
+        flow_jobs = self._get_zerv_flow_jobs()
+        # declared clashes raised in _get_managed_files(); a job the repo wrote in a block waits
+        checks = {
+            path: partial(_check_block_jobs, name, _declared_jobs(name, getattr(flow_jobs, name)))
+            for name, path in WORKFLOW_PATHS.items()
+        }
         return replace(content, checks={**content.checks, **checks})

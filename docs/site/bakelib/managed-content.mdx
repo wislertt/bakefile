@@ -37,9 +37,9 @@ With the toggle off, nothing is written or checked, no `bake.lock` is created an
 | `GitHubActionsSpace`         | nothing (workflow linting only)                                                                                                           |
 | `RenovateSpace`              | `.github/renovate.json5`                                                                                                                  |
 | `SecurityGitHubActionsSpace` | `.github/workflows/security.yml` (trivy and gitleaks)                                                                                     |
-| `ZervFlowGitHubActionsSpace` | `.releaserc.mjs`, `.github/workflows/semantic-pull-request.yml`, `.github/workflows/ci.yml` and `.github/workflows/cd.yml` (zerv release), plus the reusable workflows your [zerv flow jobs](#the-zerv-flow) call |
+| `ZervFlowGitHubActionsSpace` | `.releaserc.mjs`, `.github/workflows/semantic-pull-request.yml`, `.github/workflows/ci.yml` and `.github/workflows/cd.yml` (zerv release), plus the reusable workflows your [zerv flow jobs](#the-zerv-flow) call; in ci and cd each section ends in an editable block for your own jobs |
 
-In a managed workflow the `name`, `on`, job headers and steps are fixed. Each `runs-on` and `timeout-minutes` is an inline editable block, marked by a trailing `# (editable)`, and each pinned action is one too, marked by `# (editable) pin` on the line above its `uses:`, so a Renovate or `actions-up` pin bump and your own runner are kept. In the pre-commit, publish and semantic-pull-request workflows the job's steps end in an editable block for steps only your repo needs, under `# (editable) more steps below`. Each workflow other than ci and cd ends with an editable block for jobs only your repo needs, under `# (editable) more jobs below`. The workflows grant only read access to their jobs and add write scopes per job where a job needs them, and each sets a `concurrency:` group (cd queues its runs instead of cancelling one mid-release). In the security workflow the triggers, schedule included, are one editable block, and so is the workflow's `permissions:` key with its scopes (`contents: read` by default; empty the block to use the repo's default token permissions, or write `permissions: read-all`). The trivy inputs end in an editable block for more inputs, and the gitleaks-action `env` in one for more variables, such as `GITLEAKS_LICENSE`, which gitleaks-action needs in a repo an organization owns. It also marks three [template hooks](#template-hooks) for company Spaces: `trivy_inputs` (more trivy-action inputs), `gitleaks_env_vars` (more gitleaks-action env) and `extra_jobs` (jobs above the trailing block).
+In a managed workflow the `name`, `on`, job headers and steps are fixed. Each `runs-on` and `timeout-minutes` is an inline editable block, marked by a trailing `# (editable)`, and each pinned action is one too, marked by `# (editable) pin` on the line above its `uses:`, so a Renovate or `actions-up` pin bump and your own runner are kept. In the pre-commit, publish and semantic-pull-request workflows the job's steps end in an editable block for steps only your repo needs, under `# (editable) more steps below`. Each workflow ends with an editable block for jobs only your repo needs, under `# (editable) more jobs below`; ci and cd end each of their sections in one. The workflows grant only read access to their jobs and add write scopes per job where a job needs them, and each sets a `concurrency:` group (cd queues its runs instead of cancelling one mid-release). In the security workflow the triggers, schedule included, are one editable block, and so is the workflow's `permissions:` key with its scopes (`contents: read` by default; empty the block to use the repo's default token permissions, or write `permissions: read-all`). The trivy inputs end in an editable block for more inputs, and the gitleaks-action `env` in one for more variables, such as `GITLEAKS_LICENSE`, which gitleaks-action needs in a repo an organization owns. It also marks three [template hooks](#template-hooks) for company Spaces: `trivy_inputs` (more trivy-action inputs), `gitleaks_env_vars` (more gitleaks-action env) and `extra_jobs` (jobs above the trailing block).
 
 bakelib ships Python workflow templates in `bakelib.spaces.github_actions`'s `managed/` folder: `test.yml` (the OS matrix and Python versions are inline editable blocks), `pre-commit.yml` (runs the pre-commit hooks and `bake lint --slow`) and `publish.yml` (runs `bake publish` with the called version, on the repository's `.python-version` unless the caller passes `python_version`). No Space writes them on its own: with the [zerv flow](#the-zerv-flow), your kind of flow lists them in `ZervFlowJobs.workflows`, next to the [zerv flow jobs](#the-zerv-flow) that call them.
 
@@ -76,15 +76,25 @@ They are then managed like any other file: locked in `bake.lock`, with the same 
 | Deployment without environment | `deploy`        | with jobs, or when `shown`  |
 | Extra                          | `extra`         | with jobs, or when `shown`  |
 
-Each section is a ruler banner with its title, a `# (editable) <section>` marker and one editable block, so you add your own jobs next to the declared ones:
+Each section is a ruler banner with its title, its declared jobs as fixed text in list order, then `# (editable) more jobs below` and one editable block, empty by default, for the jobs only your repo needs. A shown section with no declared jobs is the banner, the marker and the block:
 
 ```yaml
     # ====================================================
     # Test and Lint
     # ====================================================
-    # (editable) test and lint
-    test:
-        uses: $/.github/workflows/test.yml
+    lint:
+        # (editable) pin
+        uses: my-org/workflows/.github/workflows/lint.yml@v1
+
+    # (editable) more jobs below
+    my-own-job:
+        runs-on: ubuntu-24.04
+        ...
+
+    # ====================================================
+    # Extra
+    # ====================================================
+    # (editable) more jobs below
 ```
 
 **A kind of flow as one value.** A kind of flow (a Python library, a company service) is one `ZervFlowJobs` value that you read top to bottom, and a bakebook or a company Space picks it with one class attribute, `zerv_flow`. `ZervFlowJobs`, `ZervFlowWorkflow`, `ZervFlowSection` and `ZervFlowJob` are exported from `bakelib.spaces.github_actions`. `ci` and `cd` are each a `ZervFlowWorkflow` with one section per keyword (`versioning`, `test_and_lint`, `deploy_env`, `deploy`, `extra`), and `workflows` maps a project path to the `ManagedFile` of a reusable workflow your jobs call. Every part is optional, and a section is written as a plain list or tuple of jobs (or as a `ZervFlowSection` when you also set `shown`). A `ZervFlowJob` is a name and the job's YAML text, the body under the job's key, written at column 0; the flow writes the key and indents the body. A section renders its jobs in list order. The jobs refer to zerv directly, such as `needs: zerv-versioning` and `${{ fromJson(needs.zerv-versioning.outputs.versions).pep440 }}`.
@@ -166,7 +176,7 @@ del section.jobs[section.index("pre-commit")]
 
 `index()` of a name the section does not hold fails, naming the section and the job, so you hear on the next sync when a parent renames or drops the job you anchor on. A `ZervFlowJob` is frozen: you replace a job, you do not change one in place. The reusable workflows in `workflows` are written only by the flow, so a repo without it gets none; a path a Space already manages, such as `.github/workflows/ci.yml` or `.releaserc.mjs`, fails instead of replacing that file.
 
-A job name appears once per workflow. A name twice in one section's list fails, naming the section and the job. The same name in two sections of one workflow fails, naming both sections; this check reads each section's block as sync would write it, so a job you added to a block by hand counts as well. Both exit 2 with nothing written.
+A job name appears once per workflow. A name twice in one section's list fails, naming the section and the job, and the same name declared in two sections of one workflow fails, naming both sections. See "Job names" below for jobs you write in a block.
 
 **Versioning sets.** Versioning and Release is a section like the others, and its jobs are ordinary jobs. bakelib exports three sets from `bakelib.spaces.github_actions`, each a tuple of jobs in render order:
 
@@ -236,7 +246,29 @@ COMPANY_CI_VERSIONING = read_zerv_flow_jobs(Path(__file__).parent / "zerv_flow_j
 
 **Hidden sections and `shown`.** A section with no jobs in a workflow is left out of that workflow's file, except Versioning and Release, which is shown by default. Set `shown` on it, in a kind (`ZervFlowWorkflow(extra=ZervFlowSection(shown=True))`) or in the hook (`jobs.ci.extra.shown = True`), to get its banner and an empty block for your first job there; `ci` and `cd` are separate, so a section can show in one workflow only.
 
-**The cost of editing a section's block.** A section's block follows its default (the jobs declared through the hook) until you edit it. Once you edit it, sync keeps your text and stops following the defaults there, including later changes to a declared job in that section; a Renovate or `actions-up` pin bump is unaffected, since it edits the file. If a section you edited stops rendering, for example because you remove `shown`, its content is dropped with a note, and git diff shows it. Upgrading from the layout with one `jobs` block drops your edits to the `space_jobs` and `jobs` blocks the same way; move those jobs into the sections.
+**One owner per job.** Every job in ci and cd has one owner:
+
+- A **declared job** (from the kind or the hook) is fixed text. Sync rewrites it on every run, so a change to the job in its Space always reaches your repo. Editing it in the file is drift, like any edit outside an editable block.
+- A job you write in a section's block, under `# (editable) more jobs below`, is yours. Sync keeps it and never touches it, and the declared jobs above it keep following their Spaces. A block is empty by default and holds only your own jobs, so adding one costs nothing.
+
+**Pins.** In a declared job, each pinned `uses:` (`owner/repo[/path]@ref`, on a job or on a step) gets `# (editable) pin` on the line above, and everything after the `@` (the ref and its version comment) is an inline editable block. A Renovate or `actions-up` bump is kept in `bake.lock`, and the rest of the job still follows its Space. Any ref counts, a SHA, a tag or a branch. A local path has no ref and stays fixed, and a line of job text that already holds a template tag is left as you wrote it. The block is named `pin_<job>_<owner>_<repo>` in lowercase, with every run of other characters as one `_` (`pin_zerv_versioning_wislertt_zerv`), and a second or third pinned call to the same repository in one job ends in `_2`, `_3`. The repository is in the name, so when a Space points a job at another repository your stored pin is dropped with a note instead of rendering a SHA from the old one. Two declared jobs that give the same block name (`a-b` and `a_b` calling one repository) fail, naming both jobs.
+
+**Taking a job over.** To own a declared job fully, drop it in the hook and write it in the section's block:
+
+```python
+def _get_zerv_flow_jobs(self) -> ZervFlowJobs:
+    jobs = super()._get_zerv_flow_jobs()
+    section = jobs.ci.test_and_lint
+    del section.jobs[section.index("lint")]
+    section.shown = True
+    return jobs
+```
+
+Set `shown` when the dropped job was the section's last, so the section and its block stay. From then on the job is yours and no Space changes it.
+
+**Job names.** A job name appears once per workflow, and both ways to break that exit 2 with nothing written and name the two places. A name declared twice, in one section's list or in two sections of one workflow, fails when the Space builds its files, before anything is read or written. A job you wrote in a block that is named like a declared job, or like a job in another block of the same file, fails in the sync plan, and the message says to remove one of the two.
+
+**Dropped content.** If a section whose block you edited stops rendering, for example because you remove `shown`, its content is dropped with a note, and git diff shows it. A stored pin of a job that is no longer declared is dropped the same way. Upgrading from the layout with one `jobs` block drops your edits to the `space_jobs` and `jobs` blocks too; move those jobs into the sections.
 
 Every managed file starts with a header in its own comment syntax:
 

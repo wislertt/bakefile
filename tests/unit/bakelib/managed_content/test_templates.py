@@ -13,7 +13,9 @@ from bakelib.spaces.github_actions import (
     ZERV_CI_VERSIONING,
     ZERV_CI_VERSIONING_MINIMAL,
     ZervFlowGitHubActionsSpace,
+    ZervFlowJob,
     ZervFlowJobs,
+    ZervFlowSection,
     ZervFlowWorkflow,
 )
 from bakelib.utils.gitignore import Upstream
@@ -54,12 +56,40 @@ class ZervFlowGatesSpace(ZervFlowGitHubActionsSpace):
     )
 
 
+STEPS_JOB = """\
+name: build
+runs-on: ubuntu-24.04
+timeout-minutes: 10
+steps:
+    - name: checkout
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+    - name: setup-mise
+      uses: jdx/mise-action@924e7c586e33d7d4bae9c14e26c5d22e2beb6e78 # v5.3.0
+
+    - name: build
+      shell: bash
+      run: bake build
+"""
+
+
+class ZervFlowStepsSpace(ZervFlowGitHubActionsSpace):
+    zerv_flow = ZervFlowJobs(
+        ci=ZervFlowWorkflow(
+            versioning=ZERV_CI_VERSIONING,
+            test_and_lint=[ZervFlowJob("build", STEPS_JOB)],
+            extra=ZervFlowSection(shown=True),
+        ),
+        cd=ZervFlowWorkflow(versioning=ZERV_CD_VERSIONING),
+    )
+
+
 SUITE = TemplateSuite(
     packages=["bake", "bakelib"],
     expected_dir=Path(__file__).parent / "expected",
     gitignore_upstream=GITHUB_GITIGNORE_SNAPSHOT,
     space_attrs={DvcSpace: {"dvc_remote_name": "origin", "dvc_remote_url": "s3://bucket"}},
-    spaces=[ReusableWorkflowsSpace, ZervFlowMinimalSpace, ZervFlowGatesSpace],
+    spaces=[ReusableWorkflowsSpace, ZervFlowMinimalSpace, ZervFlowGatesSpace, ZervFlowStepsSpace],
 )
 CASES = SUITE.cases()
 WORKFLOW_CASES = [case for case in CASES if case.path.startswith(".github/workflows/")]

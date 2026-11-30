@@ -16,7 +16,9 @@ jobs:
     # ====================================================
     # Versioning and Release
     # ====================================================
-    # (editable) versioning and release
     zerv-versioning:
         name: zerv-versioning
+        # (editable) pin
         uses: wislertt/zerv/.github/workflows/shared-zerv-versioning.yml@348c40b7e38f9ac640b85919de2d45c7077f6507 # v0.8.42
+
+    # (editable) more jobs below

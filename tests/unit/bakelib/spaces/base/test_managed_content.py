@@ -1629,6 +1629,18 @@ class TestZervFlowGitHubActionsSpace:
 CI_PATH = ".github/workflows/ci.yml"
 CD_PATH = ".github/workflows/cd.yml"
 HAND_WRITTEN_JOB = "    monorepo-projects:\n        uses: ./.github/workflows/affected.yml\n"
+ZERV_PIN_BLOCKS = {
+    CI_PATH: {
+        "pin_check_pre_release_wislertt_zerv",
+        "pin_zerv_versioning_wislertt_zerv",
+        "pin_tag_pre_release_wislertt_zerv",
+    },
+    CD_PATH: {
+        "pin_semantic_release_wislertt_zerv",
+        "pin_zerv_versioning_wislertt_zerv",
+        "pin_create_version_prefix_tags_wislertt_zerv",
+    },
+}
 
 
 class TestCiCdWorkflows:
@@ -1641,8 +1653,11 @@ class TestCiCdWorkflows:
 
         written = (project / path).read_text()
         assert "    # Versioning and Release\n" in written
-        assert "    # (editable) versioning and release\n" in written
-        assert "wislertt/zerv/.github/workflows/shared-zerv-versioning.yml@" in written
+        assert (
+            "        # (editable) pin\n"
+            "        uses: wislertt/zerv/.github/workflows/shared-zerv-versioning.yml@"
+        ) in written
+        assert written.endswith("\n\n    # (editable) more jobs below\n")
         assert "editable" not in _lock_entry(project, path)
 
     @pytest.mark.parametrize("path", [CI_PATH, CD_PATH])
@@ -1652,14 +1667,12 @@ class TestCiCdWorkflows:
         workflow = project / path
         with ctx:
             ManagedZervSpace().managed_content_sync()
-            edited = workflow.read_text() + "\n" + HAND_WRITTEN_JOB
+            edited = workflow.read_text() + HAND_WRITTEN_JOB
             workflow.write_text(edited)
             ManagedZervSpace().managed_content_sync()
 
         assert workflow.read_text() == edited
-        assert _lock_entry(project, path)["editable"]["versioning"].endswith(
-            "\n\n" + HAND_WRITTEN_JOB
-        )
+        assert _lock_entry(project, path)["editable"] == {"versioning": HAND_WRITTEN_JOB}
 
     @pytest.mark.parametrize("path", [CI_PATH, CD_PATH])
     def test_pin_bump_in_the_zerv_jobs_survives_sync(
@@ -1673,7 +1686,7 @@ class TestCiCdWorkflows:
             ManagedZervSpace().managed_content_sync()
 
         assert workflow.read_text() == bumped
-        assert set(_lock_entry(project, path)["editable"]) == {"versioning"}
+        assert set(_lock_entry(project, path)["editable"]) == ZERV_PIN_BLOCKS[path]
 
 
 class ManagedSecuritySpace(SecurityGitHubActionsSpace):
