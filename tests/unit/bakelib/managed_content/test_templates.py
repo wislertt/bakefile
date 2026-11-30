@@ -6,7 +6,13 @@ from bakelib.managed_content import ManagedFile
 from bakelib.managed_content.testing import TemplateCase, TemplateSuite
 from bakelib.spaces import github_actions
 from bakelib.spaces.dvc import DvcSpace
-from bakelib.spaces.github_actions import ZERV_MINIMAL, ZervFlowGitHubActionsSpace, ZervFlowJobs
+from bakelib.spaces.github_actions import (
+    ZERV_CHECK_DEPLOY_ENV_LABELS,
+    ZERV_CHECK_DEPLOY_LABEL,
+    ZERV_CI_VERSIONING_MINIMAL,
+    ZervFlowGitHubActionsSpace,
+    ZervFlowJobs,
+)
 from bakelib.utils.gitignore import Upstream
 
 SNAPSHOT_DIR = Path(__file__).parent / "github_gitignore"
@@ -28,15 +34,17 @@ class ReusableWorkflowsSpace(ZervFlowGitHubActionsSpace):
 
 
 class ZervFlowMinimalSpace(ZervFlowGitHubActionsSpace):
-    def _get_zerv_versioning(self) -> ManagedFile:
-        return ZERV_MINIMAL
+    def _get_zerv_flow_jobs(self) -> ZervFlowJobs:
+        jobs = super()._get_zerv_flow_jobs()
+        jobs.ci.versioning.jobs = list(ZERV_CI_VERSIONING_MINIMAL)
+        return jobs
 
 
 class ZervFlowGatesSpace(ZervFlowGitHubActionsSpace):
     def _get_zerv_flow_jobs(self) -> ZervFlowJobs:
         jobs = super()._get_zerv_flow_jobs()
-        jobs.ci.deploy_env.shown = True
-        jobs.ci.deploy.shown = True
+        jobs.ci.deploy_env.jobs.insert(0, ZERV_CHECK_DEPLOY_ENV_LABELS)
+        jobs.ci.deploy.jobs.insert(0, ZERV_CHECK_DEPLOY_LABEL)
         return jobs
 
 

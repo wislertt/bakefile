@@ -27,7 +27,7 @@ from bakelib import (
     params,
 )
 from bakelib.managed_content import ManagedFile
-from bakelib.spaces.github_actions import ZervFlowJobs
+from bakelib.spaces.github_actions import ZERV_CHECK_DEPLOY_LABEL, ZervFlowJob, ZervFlowJobs
 from bakelib.spaces.github_actions.space import ACTIONS_UP_MIN_AGE_DAYS
 from scripts.locked_pins import (
     PYPROJECT_PATH,
@@ -86,13 +86,13 @@ class MyBakebook(
     def _get_zerv_flow_jobs(self) -> ZervFlowJobs:
         jobs = super()._get_zerv_flow_jobs()
         for workflow in (jobs.ci, jobs.cd):
-            workflow.test_and_lint.jobs["test"] = TEST_JOB
-            workflow.test_and_lint.jobs["pre-commit"] = PRE_COMMIT_JOB
-        jobs.cd.deploy.jobs["publish-pypi"] = PUBLISH_PYPI_JOB
+            workflow.test_and_lint.jobs.append(ZervFlowJob("test", TEST_JOB))
+            workflow.test_and_lint.jobs.append(ZervFlowJob("pre-commit", PRE_COMMIT_JOB))
+        # ci's hand-written test-PyPI job needs this gate
+        jobs.ci.deploy.jobs.append(ZERV_CHECK_DEPLOY_LABEL)
+        jobs.cd.deploy.jobs.append(ZervFlowJob("publish-pypi", PUBLISH_PYPI_JOB))
         for name in ("test.yml", "pre-commit.yml", "publish.yml"):
             jobs.workflows[f".github/workflows/{name}"] = ManagedFile(WORKFLOWS_PACKAGE, name)
-        # the test-PyPI jobs are hand-written in the deploy blocks
-        jobs.ci.deploy.shown = True
         return jobs
 
     def test(self, durations: params.DurationsOption = None) -> None:

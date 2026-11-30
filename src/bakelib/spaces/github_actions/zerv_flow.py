@@ -2,6 +2,7 @@ import re
 from collections.abc import Mapping
 from dataclasses import dataclass, field, fields, replace
 from functools import partial
+from pathlib import Path
 
 from bakelib.managed_content import ManagedContent, ManagedContentError, ManagedFile
 from bakelib.utils import Fetch
@@ -10,46 +11,16 @@ from .space import GitHubActionsSpace
 
 CI = ".github/workflows/ci.yml"
 CD = ".github/workflows/cd.yml"
+WORKFLOW_PATHS = {"ci": CI, "cd": CD}
 SECTIONS_HOOK = "zerv_flow_sections"
 RULE = "# ===================================================="
-VERSIONING = "versioning"
-EDITABLE_TAG = re.compile(r"\{%\s*(?:end)?editable\b")
-JOB_KEY = re.compile(r"^ {4}(?P<name>[A-Za-z_][A-Za-z0-9_-]*):", re.M)
-ZERV_PRE_RELEASE = ManagedFile(__package__, "zerv-versioning-pre-release.yml")
-ZERV_MINIMAL = ManagedFile(__package__, "zerv-versioning-minimal.yml")
-
-
-@dataclass(frozen=True)
-class ZervFlowGate:
-    name: str
-    text: str
-
-
-ZERV_GATES = {
-    "deploy_env": ZervFlowGate(
-        "check-deploy-env-labels",
-        """\
-name: check-deploy-env-labels
-permissions:
-    pull-requests: read # read the deploy-* labels of the pull request
-uses: wislertt/zerv/.github/workflows/shared-check-pr-labels-with-prefix.yml@348c40b7e38f9ac640b85919de2d45c7077f6507 # v0.8.42
-with:
-    prefix: "deploy-"
-""",  # noqa: E501
-    ),
-    "deploy": ZervFlowGate(
-        "check-deploy-label",
-        """\
-name: check-deploy-label
-permissions:
-    pull-requests: read # read the deploy label of the pull request
-uses: wislertt/zerv/.github/workflows/shared-check-pr-label-and-branch.yml@348c40b7e38f9ac640b85919de2d45c7077f6507 # v0.8.42
-with:
-    target_label: "deploy"
-""",  # noqa: E501
-    ),
-}
+JOB_NAME = r"[A-Za-z_][A-Za-z0-9_-]*"
+JOB_KEY = re.compile(rf"^ {{4}}(?P<name>{JOB_NAME}):", re.M)
+JOB_FILE_KEY = re.compile(rf"(?P<name>{JOB_NAME}):")
+JOB_FILE_INDENT = "    "
+JOBS_DIR = Path(__file__).parent / "zerv_flow_jobs"
 SECTION_TITLES = {
+    "versioning": "Versioning and Release",
     "test_and_lint": "Test and Lint",
     "deploy_env": "Deployment with environment",
     "deploy": "Deployment without environment",
@@ -57,18 +28,45 @@ SECTION_TITLES = {
 }
 
 
+@dataclass(frozen=True)
+class ZervFlowJob:
+    name: str
+    text: str
+
+
 @dataclass
 class ZervFlowSection:
-    jobs: dict[str, str] = field(default_factory=dict)
+    jobs: list[ZervFlowJob] = field(default_factory=list)
     shown: bool = False
+    # set by the workflow that holds the section, for the errors that name it
+    name: str = field(default="", init=False, repr=False, compare=False)
+
+    def index(self, name: str) -> int:
+        for position, job in enumerate(self.jobs):
+            if job.name == name:
+                return position
+        raise ManagedContentError(
+            f"zerv flow: section {self.name!r} has no job {name!r}; it holds "
+            f"{[job.name for job in self.jobs]}"
+        )
+
+
+def _shown_section() -> ZervFlowSection:
+    return ZervFlowSection(shown=True)
 
 
 @dataclass
 class ZervFlowWorkflow:
+    versioning: ZervFlowSection = field(default_factory=_shown_section)
     test_and_lint: ZervFlowSection = field(default_factory=ZervFlowSection)
     deploy_env: ZervFlowSection = field(default_factory=ZervFlowSection)
     deploy: ZervFlowSection = field(default_factory=ZervFlowSection)
     extra: ZervFlowSection = field(default_factory=ZervFlowSection)
+
+    def __setattr__(self, name: str, value: object) -> None:
+        if isinstance(value, ZervFlowSection):
+            value.name = name
+        super().__setattr__(name, value)
 
 
 @dataclass
@@ -78,92 +76,102 @@ class ZervFlowJobs:
     workflows: dict[str, ManagedFile] = field(default_factory=dict)
 
 
-@dataclass(frozen=True)
-class ZervFlowWorkflowSpec:
-    path: str
-    name: str
-    # None keeps the template's own versioning block default, as cd does
-    versioning: ManagedFile | None
-    gates: Mapping[str, ZervFlowGate]
+def read_zerv_flow_jobs(path: Path) -> tuple[ZervFlowJob, ...]:
+    bodies: dict[str, list[str]] = {}
+    for number, line in enumerate(path.read_text().splitlines(keepends=True), 1):
+        if not line.strip():
+            if bodies:
+                bodies[next(reversed(bodies))].append("\n")
+        elif key := JOB_FILE_KEY.fullmatch(line.rstrip()):
+            if key["name"] in bodies:
+                raise ManagedContentError(
+                    f"zerv flow jobs file {path}: line {number} is job {key['name']!r} a "
+                    f"second time; a job name appears once per file"
+                )
+            bodies[key["name"]] = []
+        elif bodies and line.startswith(JOB_FILE_INDENT):
+            bodies[next(reversed(bodies))].append(line.removeprefix(JOB_FILE_INDENT))
+        else:
+            raise ManagedContentError(
+                f"zerv flow jobs file {path}: line {number} is neither a job key at column 0 "
+                f"(`name:` alone on its line) nor a line of a job's body, indented four spaces "
+                f"or more under its key"
+            )
+    if not bodies:
+        raise ManagedContentError(
+            f"zerv flow jobs file {path}: no job found; write each job's key at column 0 with "
+            f"its body indented four spaces below it"
+        )
+    jobs = [ZervFlowJob(name, "".join(body).rstrip() + "\n") for name, body in bodies.items()]
+    for job in jobs:
+        if not job.text.strip():
+            raise ManagedContentError(
+                f"zerv flow jobs file {path}: job {job.name!r} has no body; indent it four "
+                f"spaces under the job's key"
+            )
+    return tuple(jobs)
+
+
+ZERV_CI_VERSIONING = read_zerv_flow_jobs(JOBS_DIR / "ci-versioning.yml")
+ZERV_CI_VERSIONING_MINIMAL = read_zerv_flow_jobs(JOBS_DIR / "ci-versioning-minimal.yml")
+ZERV_CD_VERSIONING = read_zerv_flow_jobs(JOBS_DIR / "cd-versioning.yml")
+ZERV_CHECK_DEPLOY_ENV_LABELS, ZERV_CHECK_DEPLOY_LABEL = read_zerv_flow_jobs(
+    JOBS_DIR / "ci-gates.yml"
+)
 
 
 def _indent(text: str) -> str:
     return "".join(f"    {line}" if line.strip() else line for line in text.splitlines(True))
 
 
-def _job(name: str, text: str) -> str:
-    return f"{name}:\n{_indent(text).rstrip()}\n"
+def _job(job: ZervFlowJob) -> str:
+    return f"{job.name}:\n{_indent(job.text).rstrip()}\n"
 
 
-def _versioning_default(versioning: ManagedFile) -> str:
-    text = versioning.read_template()
-    if EDITABLE_TAG.search(text):
-        raise ManagedContentError(
-            f"zerv versioning template {versioning.key}: holds editable block tags; it becomes "
-            f"the default of ci's versioning block, so write only its jobs"
-        )
-    indented = _indent(text)
-    if not JOB_KEY.search(indented):
-        raise ManagedContentError(
-            f"zerv versioning template {versioning.key}: no job found; write each job's key "
-            f"at column 0 with its body indented below it"
-        )
-    return indented
-
-
-def _sections(spec: ZervFlowWorkflowSpec, workflow: ZervFlowWorkflow) -> str:
+def _sections(workflow_name: str, workflow: ZervFlowWorkflow) -> str:
     out: list[str] = []
     for section_field in fields(workflow):
         name = section_field.name
-        section = getattr(workflow, name)
+        section: ZervFlowSection = getattr(workflow, name)
+        names = [job.name for job in section.jobs]
+        if twice := sorted({job for job in names if names.count(job) > 1}):
+            raise ManagedContentError(
+                f"zerv flow {workflow_name}: job {twice[0]!r} is twice in section {name!r}; "
+                f"a job name appears once per workflow"
+            )
         if not (section.jobs or section.shown):
             continue
-        gate = spec.gates.get(name)
-        jobs = [(gate.name, gate.text)] if gate else []
-        jobs += section.jobs.items()
         title = SECTION_TITLES[name]
-        body = "\n".join(_job(job, text) for job, text in jobs)
+        body = "\n".join(_job(job) for job in section.jobs)
         out.append(
-            f"\n{RULE}\n# {title}\n{RULE}\n# (editable) {title.lower()}\n"
+            f"{RULE}\n# {title}\n{RULE}\n# (editable) {title.lower()}\n"
             f"{{% editable {name} %}}\n{body}{{% endeditable %}}\n"
         )
-    return "".join(out)
+    return "\n".join(out)
 
 
-def _check_job_names(spec: ZervFlowWorkflowSpec, blocks: Mapping[str, str]) -> None:
+def _check_job_names(workflow_name: str, blocks: Mapping[str, str]) -> None:
     seen: dict[str, str] = {}
     for block, text in blocks.items():
-        gate = spec.gates.get(block)
-        for index, match in enumerate(JOB_KEY.finditer(text)):
+        for match in JOB_KEY.finditer(text):
             job = match["name"]
-            place = f"{block} (gate)" if gate and index == 0 and job == gate.name else block
             if job in seen:
                 raise ManagedContentError(
-                    f"zerv flow {spec.name}: job {job!r} is in both sections {seen[job]!r} "
-                    f"and {place!r}; a job name appears once per workflow"
+                    f"zerv flow {workflow_name}: job {job!r} is in both sections {seen[job]!r} "
+                    f"and {block!r}; a job name appears once per workflow"
                 )
-            seen[job] = place
+            seen[job] = block
 
 
 class ZervFlowGitHubActionsSpace(GitHubActionsSpace):
     def _get_zerv_flow_jobs(self) -> ZervFlowJobs:
-        return ZervFlowJobs()
-
-    def _get_zerv_versioning(self) -> ManagedFile:
-        return ZERV_PRE_RELEASE
-
-    def _get_read_templates(self) -> list[ManagedFile]:
-        return [*super()._get_read_templates(), self._get_zerv_versioning()]
-
-    def _zerv_flow_workflows(self) -> tuple[ZervFlowWorkflowSpec, ...]:
-        return (
-            ZervFlowWorkflowSpec(CI, "ci", self._get_zerv_versioning(), ZERV_GATES),
-            ZervFlowWorkflowSpec(CD, "cd", None, {}),
-        )
+        jobs = ZervFlowJobs()
+        jobs.ci.versioning.jobs.extend(ZERV_CI_VERSIONING)
+        jobs.cd.versioning.jobs.extend(ZERV_CD_VERSIONING)
+        return jobs
 
     def _get_managed_files(self) -> dict[str, ManagedFile]:
         flow_jobs = self._get_zerv_flow_jobs()
-        specs = self._zerv_flow_workflows()
         files = {
             **super()._get_managed_files(),
             ".releaserc.mjs": ManagedFile(__package__, "releaserc.mjs"),
@@ -172,26 +180,21 @@ class ZervFlowGitHubActionsSpace(GitHubActionsSpace):
             ),
         }
         for path, managed_file in flow_jobs.workflows.items():
-            if path in files or path in {spec.path for spec in specs}:
+            if path in files or path in WORKFLOW_PATHS.values():
                 raise ManagedContentError(
                     f"zerv flow: ZervFlowJobs.workflows declares {path!r}, which a Space "
                     f"already manages; give the reusable workflow another path"
                 )
             files[path] = managed_file
-        for spec in specs:
-            managed_file = ManagedFile(__package__, f"{spec.name}.yml")
-            if spec.versioning is not None:
-                versioning = _versioning_default(spec.versioning)
-                managed_file = managed_file.set_default(VERSIONING, versioning)
-            if sections := _sections(spec, getattr(flow_jobs, spec.name)):
+        for name, path in WORKFLOW_PATHS.items():
+            managed_file = ManagedFile(__package__, f"{name}.yml")
+            if sections := _sections(name, getattr(flow_jobs, name)):
                 managed_file = managed_file.insert(SECTIONS_HOOK, sections)
-            files[spec.path] = managed_file
+            files[path] = managed_file
         return files
 
     def _managed_content(self, fetch: Fetch) -> ManagedContent:
         content = super()._managed_content(fetch)
         # on the blocks as sync writes them, so a job the repo added to a block by hand counts
-        checks = {
-            spec.path: partial(_check_job_names, spec) for spec in self._zerv_flow_workflows()
-        }
+        checks = {path: partial(_check_job_names, name) for name, path in WORKFLOW_PATHS.items()}
         return replace(content, checks={**content.checks, **checks})

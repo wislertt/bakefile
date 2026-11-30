@@ -8,13 +8,17 @@ import pytest
 
 from bake.cli.common.context import context
 from bake.ui.logger import strip_ansi
-from bakelib.managed_content import ManagedFile
+from bakelib.managed_content import ManagedContentError, ManagedFile
 from bakelib.spaces import github_actions
 from bakelib.spaces.base import BaseSpace
 from bakelib.spaces.github_actions import (
-    ZERV_MINIMAL,
+    ZERV_CHECK_DEPLOY_ENV_LABELS,
+    ZERV_CHECK_DEPLOY_LABEL,
+    ZERV_CI_VERSIONING_MINIMAL,
     ZervFlowGitHubActionsSpace,
+    ZervFlowJob,
     ZervFlowJobs,
+    read_zerv_flow_jobs,
 )
 from bakelib.spaces.python import PythonLibSpace, PythonSpace
 from tests.utils.cli import exit_code
@@ -50,16 +54,14 @@ DEPLOY_PUBLISH_PYPI = (
     "        uses: ./.github/workflows/publish.yml\n"
 )
 EMPTY_EXTRA = f"\n{RULE}    # Extra\n{RULE}    # (editable) extra\n"
-COMPANY_VERSIONING = """\
-affected-projects:
-    uses: company/workflows/.github/workflows/affected.yml@v1
-
-zerv-versioning:
-    needs: affected-projects
-    uses: wislertt/zerv/.github/workflows/shared-zerv-versioning.yml@v1
-    with:
-        schema: standard-base-prerelease-post-dev-context
+COMPANY_VERSIONING = Path(__file__).parent / "company-versioning.yml"
+COMPANY_ZERV_VERSIONING = """\
+needs: semantic-release
+uses: wislertt/zerv/.github/workflows/shared-zerv-versioning.yml@v1
+with:
+    schema: standard-base-prerelease-post-dev-context
 """
+AFFECTED_PROJECTS = ZervFlowJob("affected-projects", "uses: company/affected.yml@v1\n")
 COMPANY_PRE_COMMIT = "uses: company/workflows/.github/workflows/pre-commit.yml@v1\n"
 TEST_JOB = "uses: ./.github/workflows/test.yml\n"
 PRE_COMMIT_JOB = "uses: ./.github/workflows/pre-commit.yml\n"
@@ -74,8 +76,8 @@ class PythonJobs(ZervFlowGitHubActionsSpace):
     def _get_zerv_flow_jobs(self) -> ZervFlowJobs:
         jobs = super()._get_zerv_flow_jobs()
         for workflow in (jobs.ci, jobs.cd):
-            workflow.test_and_lint.jobs["test"] = TEST_JOB
-            workflow.test_and_lint.jobs["pre-commit"] = PRE_COMMIT_JOB
+            workflow.test_and_lint.jobs.append(ZervFlowJob("test", TEST_JOB))
+            workflow.test_and_lint.jobs.append(ZervFlowJob("pre-commit", PRE_COMMIT_JOB))
         for path in (TEST_WORKFLOW, PRE_COMMIT_WORKFLOW):
             jobs.workflows[path] = ManagedFile(github_actions.__name__, path.rsplit("/", 1)[-1])
         return jobs
@@ -84,7 +86,7 @@ class PythonJobs(ZervFlowGitHubActionsSpace):
 class PublishJobs(PythonJobs):
     def _get_zerv_flow_jobs(self) -> ZervFlowJobs:
         jobs = super()._get_zerv_flow_jobs()
-        jobs.cd.deploy.jobs["publish-pypi"] = PUBLISH_PYPI_JOB
+        jobs.cd.deploy.jobs.append(ZervFlowJob("publish-pypi", PUBLISH_PYPI_JOB))
         jobs.workflows[PUBLISH_WORKFLOW] = ManagedFile(github_actions.__name__, "publish.yml")
         return jobs
 
@@ -124,8 +126,11 @@ class CompanySpace(PythonJobs):
     def _get_zerv_flow_jobs(self) -> ZervFlowJobs:
         jobs = super()._get_zerv_flow_jobs()
         for workflow in (jobs.ci, jobs.cd):
-            workflow.test_and_lint.jobs["pre-commit"] = COMPANY_PRE_COMMIT
-            workflow.test_and_lint.jobs["lint-docs"] = "uses: company/docs.yml@v1\n"
+            section = workflow.test_and_lint
+            section.jobs[section.index("pre-commit")] = ZervFlowJob(
+                "pre-commit", COMPANY_PRE_COMMIT
+            )
+            section.jobs.append(ZervFlowJob("lint-docs", "uses: company/docs.yml@v1\n"))
         del jobs.workflows[PRE_COMMIT_WORKFLOW]
         return jobs
 
@@ -134,19 +139,57 @@ class CompanyRepo(CompanySpace, PythonSpace):
     bake_manage_content: bool = True
 
 
+class PlacesJobs(FlowFirst):
+    def _get_zerv_flow_jobs(self) -> ZervFlowJobs:
+        jobs = super()._get_zerv_flow_jobs()
+        for workflow in (jobs.ci, jobs.cd):
+            section = workflow.test_and_lint
+            section.jobs.insert(0, ZervFlowJob("first", "uses: company/first.yml@v1\n"))
+            section.jobs.append(ZervFlowJob("last", "uses: company/last.yml@v1\n"))
+            section.jobs.insert(
+                section.index("pre-commit"),
+                ZervFlowJob("between", "uses: company/between.yml@v1\n"),
+            )
+        return jobs
+
+
+class ReplacesTest(FlowFirst):
+    def _get_zerv_flow_jobs(self) -> ZervFlowJobs:
+        jobs = super()._get_zerv_flow_jobs()
+        for workflow in (jobs.ci, jobs.cd):
+            section = workflow.test_and_lint
+            section.jobs[section.index("test")] = ZervFlowJob("test", "uses: company/test.yml@v1\n")
+        return jobs
+
+
 class DropsTest(FlowFirst):
     def _get_zerv_flow_jobs(self) -> ZervFlowJobs:
         jobs = super()._get_zerv_flow_jobs()
-        del jobs.ci.test_and_lint.jobs["test"]
-        del jobs.cd.test_and_lint.jobs["test"]
+        for workflow in (jobs.ci, jobs.cd):
+            del workflow.test_and_lint.jobs[workflow.test_and_lint.index("test")]
         del jobs.workflows[TEST_WORKFLOW]
+        return jobs
+
+
+class AnchorsOnMissingJob(FlowFirst):
+    def _get_zerv_flow_jobs(self) -> ZervFlowJobs:
+        jobs = super()._get_zerv_flow_jobs()
+        section = jobs.ci.test_and_lint
+        section.jobs.insert(section.index("renamed"), ZervFlowJob("mine", "uses: a.yml\n"))
+        return jobs
+
+
+class TwiceInOneSection(FlowFirst):
+    def _get_zerv_flow_jobs(self) -> ZervFlowJobs:
+        jobs = super()._get_zerv_flow_jobs()
+        jobs.cd.test_and_lint.jobs.append(ZervFlowJob("test", "uses: company/other.yml@v1\n"))
         return jobs
 
 
 class Clash(FlowFirst):
     def _get_zerv_flow_jobs(self) -> ZervFlowJobs:
         jobs = super()._get_zerv_flow_jobs()
-        jobs.ci.extra.jobs["test"] = "uses: $/.github/workflows/other.yml\n"
+        jobs.ci.extra.jobs.append(ZervFlowJob("test", "uses: $/.github/workflows/other.yml\n"))
         return jobs
 
 
@@ -182,45 +225,65 @@ class PreviousLayout(FlowOnly):
 
 
 class MinimalVersioning(FlowOnly):
-    def _get_zerv_versioning(self) -> ManagedFile:
-        return ZERV_MINIMAL
+    def _get_zerv_flow_jobs(self) -> ZervFlowJobs:
+        jobs = super()._get_zerv_flow_jobs()
+        jobs.ci.versioning.jobs = list(ZERV_CI_VERSIONING_MINIMAL)
+        return jobs
 
 
 class CompanyVersioning(FlowOnly):
-    def _get_zerv_versioning(self) -> ManagedFile:
-        return ManagedFile.from_text(COMPANY_VERSIONING)
+    def _get_zerv_flow_jobs(self) -> ZervFlowJobs:
+        jobs = super()._get_zerv_flow_jobs()
+        jobs.ci.versioning.jobs = list(read_zerv_flow_jobs(COMPANY_VERSIONING))
+        return jobs
 
 
-class EditableVersioning(FlowOnly):
-    def _get_zerv_versioning(self) -> ManagedFile:
-        return ManagedFile.from_text(
-            "{% editable versioning %}\nzerv-versioning:\n    uses: a.yml\n{% endeditable %}\n"
+class CompanyCdZervVersioning(FlowOnly):
+    def _get_zerv_flow_jobs(self) -> ZervFlowJobs:
+        jobs = super()._get_zerv_flow_jobs()
+        section = jobs.cd.versioning
+        section.jobs[section.index("zerv-versioning")] = ZervFlowJob(
+            "zerv-versioning", COMPANY_ZERV_VERSIONING
         )
+        return jobs
 
 
-class NoJobsVersioning(FlowOnly):
-    def _get_zerv_versioning(self) -> ManagedFile:
-        return ManagedFile.from_text("    zerv-versioning:\n        uses: a.yml\n")
+class ExtraVersioningJob(FlowOnly):
+    def _get_zerv_flow_jobs(self) -> ZervFlowJobs:
+        jobs = super()._get_zerv_flow_jobs()
+        jobs.ci.versioning.jobs.append(AFFECTED_PROJECTS)
+        jobs.cd.versioning.jobs.append(AFFECTED_PROJECTS)
+        return jobs
+
+
+class ClearedVersioning(FlowOnly):
+    def _get_zerv_flow_jobs(self) -> ZervFlowJobs:
+        jobs = super()._get_zerv_flow_jobs()
+        jobs.ci.versioning.jobs.clear()
+        jobs.cd.versioning.jobs.clear()
+        return jobs
 
 
 class ClashesWithVersioning(FlowOnly):
     def _get_zerv_flow_jobs(self) -> ZervFlowJobs:
         jobs = super()._get_zerv_flow_jobs()
-        jobs.ci.extra.jobs["tag-pre-release"] = "uses: company/tag.yml@v1\n"
+        jobs.ci.extra.jobs.append(ZervFlowJob("tag-pre-release", "uses: company/tag.yml@v1\n"))
         return jobs
 
 
 class ClashesWithCompanyVersioning(CompanyVersioning):
     def _get_zerv_flow_jobs(self) -> ZervFlowJobs:
         jobs = super()._get_zerv_flow_jobs()
-        jobs.ci.deploy.jobs["affected-projects"] = "uses: company/other.yml@v1\n"
+        jobs.ci.deploy.jobs.append(ZervFlowJob("affected-projects", "uses: company/other.yml@v1\n"))
         return jobs
 
 
 class ClashesWithCdVersioning(FlowOnly):
     def _get_zerv_flow_jobs(self) -> ZervFlowJobs:
         jobs = super()._get_zerv_flow_jobs()
-        jobs.cd.test_and_lint.jobs["semantic-release"] = "uses: company/release.yml@v1\n"
+        jobs.cd.test_and_lint.jobs.append(
+            ZervFlowJob("semantic-release", "uses: company/release.yml@v1\n")
+        )
         return jobs
 
 
@@ -335,6 +398,61 @@ class TestDeclaringJobs:
         assert files[path].index("    test:\n") < files[path].index("    pre-commit:\n")
         assert PRE_COMMIT_WORKFLOW not in files
 
+    @pytest.mark.parametrize("path", [CI, CD])
+    def test_a_job_goes_first_last_or_between_two_jobs_of_a_parent(
+        self, tmp_path: Path, path: str
+    ) -> None:
+        text = _sync(PlacesJobs, tmp_path)[path]
+
+        assert text.endswith(
+            "    # (editable) test and lint\n"
+            "    first:\n"
+            "        uses: company/first.yml@v1\n"
+            "\n"
+            "    test:\n"
+            "        uses: ./.github/workflows/test.yml\n"
+            "\n"
+            "    between:\n"
+            "        uses: company/between.yml@v1\n"
+            "\n"
+            "    pre-commit:\n"
+            "        uses: ./.github/workflows/pre-commit.yml\n"
+            "\n"
+            "    last:\n"
+            "        uses: company/last.yml@v1\n"
+        )
+
+    @pytest.mark.parametrize("path", [CI, CD])
+    def test_a_replaced_job_keeps_its_position(self, tmp_path: Path, path: str) -> None:
+        text = _sync(ReplacesTest, tmp_path)[path]
+
+        assert text.endswith(
+            "    # (editable) test and lint\n"
+            "    test:\n"
+            "        uses: company/test.yml@v1\n"
+            "\n"
+            "    pre-commit:\n"
+            "        uses: ./.github/workflows/pre-commit.yml\n"
+        )
+
+    def test_index_of_a_missing_job_fails_naming_the_section_and_the_job(
+        self, tmp_path: Path, capsys: pytest.CaptureFixture
+    ) -> None:
+        err = _sync_error(AnchorsOnMissingJob, tmp_path, capsys)
+
+        assert "'renamed'" in err
+        assert "'test_and_lint'" in err
+        assert list(tmp_path.iterdir()) == []
+
+    def test_a_job_twice_in_one_section_fails_naming_the_section_and_the_job(
+        self, tmp_path: Path, capsys: pytest.CaptureFixture
+    ) -> None:
+        err = _sync_error(TwiceInOneSection, tmp_path, capsys)
+
+        assert "'test'" in err
+        assert "twice in section 'test_and_lint'" in err
+        assert list(tmp_path.iterdir()) == []
+
     @pytest.mark.parametrize(
         ("space_cls", "path"), [(ClaimsFlowPath, CI), (ClaimsReleaserc, ".releaserc.mjs")]
     )
@@ -370,7 +488,7 @@ def _versioning_block(text: str) -> str:
 
 
 class TestVersioning:
-    def test_ci_defaults_to_the_pre_release_shape(self, tmp_path: Path) -> None:
+    def test_ci_defaults_to_the_pre_release_set(self, tmp_path: Path) -> None:
         block = _versioning_block(_sync(FlowOnly, tmp_path)[CI])
 
         assert block.startswith("    check-pre-release:\n")
@@ -378,7 +496,7 @@ class TestVersioning:
         assert "\n    tag-pre-release:\n" in block
         assert "'standard-base-prerelease-post-dev'" in block
 
-    def test_the_minimal_shape_renders_zerv_versioning_only(self, tmp_path: Path) -> None:
+    def test_the_minimal_set_renders_zerv_versioning_only(self, tmp_path: Path) -> None:
         block = _versioning_block(_sync(MinimalVersioning, tmp_path)[CI])
 
         assert block == (
@@ -388,7 +506,9 @@ class TestVersioning:
             "@348c40b7e38f9ac640b85919de2d45c7077f6507 # v0.8.42\n"
         )
 
-    def test_a_custom_template_renders_as_the_editable_default(self, tmp_path: Path) -> None:
+    def test_a_company_set_read_from_a_yaml_file_replaces_the_default_set(
+        self, tmp_path: Path
+    ) -> None:
         text = _sync(CompanyVersioning, tmp_path)[CI]
 
         assert _versioning_block(text) == (
@@ -403,30 +523,43 @@ class TestVersioning:
         )
         assert set(_lock(tmp_path, CI).get("editable", {})) == set()
 
-    def test_cd_versioning_stays_the_fixed_default(self, tmp_path: Path) -> None:
+    def test_cd_defaults_to_its_own_set_whatever_ci_declares(self, tmp_path: Path) -> None:
         cd = _sync(FlowOnly, tmp_path / "default")[CD]
+        block = _versioning_block(cd)
 
         assert _sync(CompanyVersioning, tmp_path / "company")[CD] == cd
-        assert _versioning_block(cd).startswith("    semantic-release:\n")
+        assert block.startswith("    semantic-release:\n")
+        assert block.index("\n    zerv-versioning:\n") < block.index(
+            "\n    create-version-prefix-tags:\n"
+        )
 
-    @pytest.mark.parametrize(
-        ("space_cls", "message"),
-        [
-            (EditableVersioning, "editable block tags"),
-            (NoJobsVersioning, "no job found"),
-        ],
-    )
-    def test_a_custom_template_not_in_the_versioning_format_fails(
-        self,
-        tmp_path: Path,
-        capsys: pytest.CaptureFixture,
-        space_cls: type[BaseSpace],
-        message: str,
+    def test_a_space_replaces_one_cd_versioning_job_in_place(self, tmp_path: Path) -> None:
+        block = _versioning_block(_sync(CompanyCdZervVersioning, tmp_path)[CD])
+
+        assert (
+            "            fail_on_invalid_workflow_dispatch_ref: true\n"
+            "\n"
+            "    zerv-versioning:\n"
+            "        needs: semantic-release\n"
+            "        uses: wislertt/zerv/.github/workflows/shared-zerv-versioning.yml@v1\n"
+            "        with:\n"
+            "            schema: standard-base-prerelease-post-dev-context\n"
+            "\n"
+            "    create-version-prefix-tags:\n"
+        ) in block
+
+    @pytest.mark.parametrize("path", [CI, CD])
+    def test_an_extra_versioning_job_renders_after_the_set(self, tmp_path: Path, path: str) -> None:
+        text = _sync(ExtraVersioningJob, tmp_path)[path]
+
+        assert text.endswith("\n\n    affected-projects:\n        uses: company/affected.yml@v1\n")
+        assert text.count("# ====") == 2
+
+    @pytest.mark.parametrize("path", [CI, CD])
+    def test_cleared_versioning_keeps_the_section_with_an_empty_block(
+        self, tmp_path: Path, path: str
     ) -> None:
-        err = _sync_error(space_cls, tmp_path, capsys)
-
-        assert "zerv versioning template" in err
-        assert message in err
+        assert _sync(ClearedVersioning, tmp_path)[path].endswith(f"jobs:\n{VERSIONING_BANNER}")
 
     @pytest.mark.parametrize(
         ("space_cls", "job", "section"),
@@ -455,8 +588,20 @@ class DeploysEverywhere(FlowOnly):
     def _get_zerv_flow_jobs(self) -> ZervFlowJobs:
         jobs = super()._get_zerv_flow_jobs()
         for workflow in (jobs.ci, jobs.cd):
-            workflow.deploy_env.jobs["deploy-app"] = "uses: company/deploy-app.yml@v1\n"
-            workflow.deploy.jobs["deploy-docs"] = "uses: company/deploy-docs.yml@v1\n"
+            workflow.deploy_env.jobs.append(
+                ZervFlowJob("deploy-app", "uses: company/deploy-app.yml@v1\n")
+            )
+            workflow.deploy.jobs.append(
+                ZervFlowJob("deploy-docs", "uses: company/deploy-docs.yml@v1\n")
+            )
+        return jobs
+
+
+class GatedCiDeploys(DeploysEverywhere):
+    def _get_zerv_flow_jobs(self) -> ZervFlowJobs:
+        jobs = super()._get_zerv_flow_jobs()
+        jobs.ci.deploy_env.jobs.insert(0, ZERV_CHECK_DEPLOY_ENV_LABELS)
+        jobs.ci.deploy.jobs.insert(0, ZERV_CHECK_DEPLOY_LABEL)
         return jobs
 
 
@@ -467,33 +612,52 @@ class ShowsCiDeploy(FlowOnly):
         return jobs
 
 
-class ClashesWithOwnGate(ShowsCiDeploy):
+class DeclaresCiDeployGate(FlowOnly):
     def _get_zerv_flow_jobs(self) -> ZervFlowJobs:
         jobs = super()._get_zerv_flow_jobs()
-        jobs.ci.deploy.jobs["check-deploy-label"] = "uses: company/gate.yml@v1\n"
+        jobs.ci.deploy.jobs.append(ZERV_CHECK_DEPLOY_LABEL)
+        return jobs
+
+
+class ReplacesGate(DeclaresCiDeployGate):
+    def _get_zerv_flow_jobs(self) -> ZervFlowJobs:
+        jobs = super()._get_zerv_flow_jobs()
+        section = jobs.ci.deploy
+        section.jobs[section.index(ZERV_CHECK_DEPLOY_LABEL.name)] = ZervFlowJob(
+            ZERV_CHECK_DEPLOY_LABEL.name, "uses: company/gate.yml@v1\n"
+        )
+        return jobs
+
+
+class ClashesWithOwnGate(DeclaresCiDeployGate):
+    def _get_zerv_flow_jobs(self) -> ZervFlowJobs:
+        jobs = super()._get_zerv_flow_jobs()
+        jobs.ci.deploy.jobs.append(ZervFlowJob("check-deploy-label", "uses: company/gate.yml@v1\n"))
         return jobs
 
 
 class ClashesWithLaterGate(FlowOnly):
     def _get_zerv_flow_jobs(self) -> ZervFlowJobs:
         jobs = super()._get_zerv_flow_jobs()
-        jobs.ci.test_and_lint.jobs["check-deploy-env-labels"] = "uses: company/gate.yml@v1\n"
-        jobs.ci.deploy_env.shown = True
+        jobs.ci.test_and_lint.jobs.append(
+            ZervFlowJob("check-deploy-env-labels", "uses: company/gate.yml@v1\n")
+        )
+        jobs.ci.deploy_env.jobs.append(ZERV_CHECK_DEPLOY_ENV_LABELS)
         return jobs
 
 
-class SameNameAsGateInCd(FlowOnly):
+class SameNameAsGateInCd(GatedCiDeploys):
     def _get_zerv_flow_jobs(self) -> ZervFlowJobs:
         jobs = super()._get_zerv_flow_jobs()
-        jobs.cd.deploy.jobs["check-deploy-label"] = "uses: company/gate.yml@v1\n"
+        jobs.cd.deploy.jobs.append(ZervFlowJob("check-deploy-label", "uses: company/gate.yml@v1\n"))
         return jobs
 
 
 class TestGates:
-    def test_ci_deployment_with_environment_starts_with_the_deploy_labels_gate(
+    def test_a_gate_put_first_renders_before_the_deployment_with_environment_jobs(
         self, tmp_path: Path
     ) -> None:
-        text = _sync(DeploysEverywhere, tmp_path)[CI]
+        text = _sync(GatedCiDeploys, tmp_path)[CI]
 
         assert (
             "    # (editable) deployment with environment\n"
@@ -509,10 +673,10 @@ class TestGates:
             "    deploy-app:\n"
         ) in text
 
-    def test_ci_deployment_without_environment_starts_with_the_deploy_label_gate(
+    def test_a_gate_put_first_renders_before_the_deployment_without_environment_jobs(
         self, tmp_path: Path
     ) -> None:
-        text = _sync(DeploysEverywhere, tmp_path)[CI]
+        text = _sync(GatedCiDeploys, tmp_path)[CI]
 
         assert (
             "    # (editable) deployment without environment\n"
@@ -528,20 +692,33 @@ class TestGates:
             "    deploy-docs:\n"
         ) in text
 
-    def test_a_shown_empty_deployment_section_gets_its_gate(self, tmp_path: Path) -> None:
-        text = _sync(ShowsCiDeploy, tmp_path)[CI]
+    def test_the_flow_adds_no_gate_on_its_own(self, tmp_path: Path) -> None:
+        files = _sync(DeploysEverywhere, tmp_path / "jobs")
+        shown = _sync(ShowsCiDeploy, tmp_path / "shown")[CI]
 
-        assert text.endswith('            target_label: "deploy"\n')
-        assert "check-deploy-env-labels" not in text
+        assert "check-deploy" not in files[CI] + files[CD] + shown
+        assert shown.endswith("    # (editable) deployment without environment\n")
+
+    def test_a_declared_gate_renders_its_section(self, tmp_path: Path) -> None:
+        files = _sync(DeclaresCiDeployGate, tmp_path)
+
+        assert files[CI].endswith('            target_label: "deploy"\n')
+        assert "check-deploy-env-labels" not in files[CI]
+        assert "Deployment" not in files[CD]
+
+    def test_a_space_replaces_a_gate_with_its_own(self, tmp_path: Path) -> None:
+        text = _sync(ReplacesGate, tmp_path)[CI]
+
+        assert text.endswith("    check-deploy-label:\n        uses: company/gate.yml@v1\n")
 
     @pytest.mark.parametrize(
-        ("space_cls", "job", "sections"),
+        ("space_cls", "job", "places"),
         [
-            (ClashesWithOwnGate, "check-deploy-label", ("'deploy (gate)'", "'deploy'")),
+            (ClashesWithOwnGate, "check-deploy-label", ("twice in section 'deploy'",)),
             (
                 ClashesWithLaterGate,
                 "check-deploy-env-labels",
-                ("'test_and_lint'", "'deploy_env (gate)'"),
+                ("'test_and_lint'", "'deploy_env'"),
             ),
         ],
     )
@@ -551,18 +728,19 @@ class TestGates:
         capsys: pytest.CaptureFixture,
         space_cls: type[BaseSpace],
         job: str,
-        sections: tuple[str, str],
+        places: tuple[str, ...],
     ) -> None:
         err = _sync_error(space_cls, tmp_path, capsys)
 
         assert f"{job!r}" in err
-        assert all(section in err for section in sections)
+        assert all(place in err for place in places)
+        assert "(gate)" not in err
 
     def test_a_gate_name_is_free_in_cd(self, tmp_path: Path) -> None:
         assert "    check-deploy-label:\n" in _sync(SameNameAsGateInCd, tmp_path)[CD]
 
-    def test_cd_has_no_gates(self, tmp_path: Path) -> None:
-        text = _sync(DeploysEverywhere, tmp_path)[CD]
+    def test_gates_declared_in_ci_only_leave_cd_without_them(self, tmp_path: Path) -> None:
+        text = _sync(GatedCiDeploys, tmp_path)[CD]
 
         assert "    deploy-app:\n" in text
         assert "    deploy-docs:\n" in text
@@ -572,7 +750,7 @@ class TestGates:
 class DeclaresLint(ShowsCiDeploy):
     def _get_zerv_flow_jobs(self) -> ZervFlowJobs:
         jobs = super()._get_zerv_flow_jobs()
-        jobs.ci.test_and_lint.jobs["lint"] = "uses: company/lint.yml@v1\n"
+        jobs.ci.test_and_lint.jobs.append(ZervFlowJob("lint", "uses: company/lint.yml@v1\n"))
         return jobs
 
 
@@ -648,3 +826,30 @@ class TestUpgrade:
         assert f"{CI}: editable block 'extra' is no longer in the template" in strip_ansi(
             capsys.readouterr().err
         )
+
+
+class TestReadingJobFiles:
+    @pytest.mark.parametrize(
+        ("text", "message"),
+        [
+            ("", "no job found"),
+            ("# only a comment\n", "line 1"),
+            ("    uses: a.yml\n", "line 1"),
+            ("test:\n    uses: a.yml\n  name: test\n", "line 3"),
+            ("test: {uses: a.yml}\n", "line 1"),
+            ("test:\n\nlint:\n    uses: a.yml\n", "job 'test' has no body"),
+            ("test:\n    uses: a.yml\n\ntest:\n    uses: b.yml\n", "job 'test' a second time"),
+        ],
+        ids=["empty", "comment", "body-first", "odd-indent", "inline-body", "no-body", "twice"],
+    )
+    def test_a_file_that_does_not_split_into_jobs_fails_naming_the_file(
+        self, tmp_path: Path, text: str, message: str
+    ) -> None:
+        path = tmp_path / "jobs.yml"
+        path.write_text(text)
+
+        with pytest.raises(ManagedContentError) as error:
+            read_zerv_flow_jobs(path)
+
+        assert str(path) in str(error.value)
+        assert message in str(error.value)

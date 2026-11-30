@@ -333,7 +333,6 @@ bakelib's `BaseSpace` gathers what a project needs through methods each Space ex
 | `_get_gitignore_lines()`     | `.gitignore` patterns                | `RustSpace` adds `rust-project.json`                        |
 | `_get_pre_commit_hooks()`    | hook id to the hook's YAML list item | `DvcSpace` adds `dvc-push` to the managed pre-commit config |
 | `_get_managed_files()`       | project path to `ManagedFile`        | `RenovateSpace` adds `.github/renovate.json5`               |
-| `_get_read_templates()`      | `ManagedFile`s read into other files | `ZervFlowGitHubActionsSpace` adds its versioning shape      |
 
 ```python
 from bakelib import BaseSpace

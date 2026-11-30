@@ -1,0 +1,8 @@
+affected-projects:
+    uses: company/workflows/.github/workflows/affected.yml@v1
+
+zerv-versioning:
+    needs: affected-projects
+    uses: wislertt/zerv/.github/workflows/shared-zerv-versioning.yml@v1
+    with:
+        schema: standard-base-prerelease-post-dev-context

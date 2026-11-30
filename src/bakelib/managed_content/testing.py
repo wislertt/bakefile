@@ -92,7 +92,6 @@ class TemplateSuite:
 
     def assert_all_templates_declared(self) -> None:
         declared = {case.template for case in self._cases if case.managed_file.text is None}
-        declared |= self._read_templates
         on_disk = self._templates_on_disk()
         # Python modules in managed/ hold template strings, they are not templates themselves
         on_disk -= {t for t in on_disk - declared if t.endswith(".py")}
@@ -221,16 +220,6 @@ class TemplateSuite:
             # subclasses inherit the combination, so render through the Space that makes it
             if not any(other is not owner and issubclass(owner, other) for other in spaces)
         ]
-
-    @cached_property
-    def _read_templates(self) -> set[str]:
-        return {
-            template
-            for space_cls in self._spaces
-            for managed_file in _bare(space_cls)._get_read_templates()
-            if managed_file.text is None
-            and (template := self._template_path(managed_file)) is not None
-        }
 
     @cached_property
     def _spaces(self) -> list[type[BaseSpace]]:

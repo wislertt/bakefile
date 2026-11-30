@@ -12,10 +12,4 @@ concurrency:
     cancel-in-progress: true
 
 jobs:
-    # ====================================================
-    # Versioning and Release
-    # ====================================================
-    # (editable) versioning and release
-{% editable versioning %}
-{% endeditable %}
     {% hook zerv_flow_sections %}
