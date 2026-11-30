@@ -36,7 +36,7 @@ class _CoreSpace(CleanUtils, Bakebook):
         obj = self.ctx.obj
         options = ""
         if obj.chdir is not None:
-            options += f" --chdir {shlex.quote(str(obj.chdir))}"
+            options += f" --chdir {shlex.quote(str(obj.start_dir))}"
         if obj.use_global:
             options += " --global"
         if obj.file_name != DEFAULT_FILE_NAME:

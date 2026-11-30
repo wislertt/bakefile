@@ -11,14 +11,12 @@ import zerv
 from bake import (
     DEFAULT_BAKE_LOG,
     DEFAULT_BAKE_LOG_PRETTY,
-    CliTask,
-    ParallelCliTaskRunner,
     command,
     console,
-    spawn_env,
 )
 from bakelib import (
     FnoxSpace,
+    MetaBakebook,
     MintlifySpace,
     PythonLibSpace,
     RenovateSpace,
@@ -50,6 +48,7 @@ class MyBakebook(
     PythonLibSpace,
     FnoxSpace,
     MintlifySpace,
+    MetaBakebook,
 ):
     bake_manage_content: bool = True
     bake_log: str = DEFAULT_BAKE_LOG
@@ -134,29 +133,8 @@ class MyBakebook(
             console.error(violation)
         raise typer.Exit(1)
 
-    def _example_tasks(self, bake_command: str) -> list[CliTask]:
-        examples_dir = Path("examples")
-        if not examples_dir.exists():
-            return []
-        return [
-            CliTask(
-                name=example_dir.name,
-                command=["bake", *bake_command.split()],
-                cwd=example_dir,
-                env=spawn_env(example_dir, prepend_venv=True),
-                echo=True,
-            )
-            for example_dir in sorted(examples_dir.iterdir())
-            if example_dir.is_dir()
-        ]
-
     def _update_examples(self) -> None:
-        ParallelCliTaskRunner(
-            self._example_tasks("update -ff"),
-            dry_run=self.ctx.dry_run,
-            show_count=True,
-            show_summary=False,
-        ).run()
+        self._foreach(["update", "-ff"], keep_going=True)
 
     @command()
     def uvx_install_bake_local(
@@ -171,7 +149,7 @@ class MyBakebook(
             self.ctx.run(f"uv tool install {editable_flag}.[lib] --reinstall --force")
 
 
-bakebook = MyBakebook()
+bakebook = MyBakebook(sub_bakebooks=["examples/*"])
 
 
 @bakebook.command()

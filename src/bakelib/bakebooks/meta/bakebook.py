@@ -88,6 +88,31 @@ class MetaBakebook(Bakebook):
             tasks = [t for t in tasks if any(fnmatchcase(t.name, p) for p in include)]
         return [t for t in tasks if not any(fnmatchcase(t.name, p) for p in exclude)]
 
+    def _foreach(
+        self,
+        args: list[str],
+        *,
+        include: list[str] | None = None,
+        exclude: list[str] | None = None,
+        concurrency: int | None = None,
+        keep_going: bool = False,
+    ) -> None:
+        tasks = self._filter_tasks(self._get_tasks(args), include or [], exclude or [])
+        concurrency = concurrency if concurrency is not None else self.foreach_concurrency
+        if concurrency == 1:
+            runner = SequentialCliTaskRunner(
+                tasks, dry_run=self.ctx.dry_run, show_count=True, fail_fast=not keep_going
+            )
+        else:
+            runner = ParallelCliTaskRunner(
+                tasks,
+                dry_run=self.ctx.dry_run,
+                max_workers=concurrency,
+                show_count=True,
+                fail_fast=not keep_going,
+            )
+        runner.run()
+
     @command(
         help="Run a bake command in each SubBakebook, each in its own bake process",
         context_settings={"allow_interspersed_args": False},
@@ -120,18 +145,6 @@ class MetaBakebook(Bakebook):
             typer.Option("--keep-going", help="Start the remaining SubBakebooks after a failure"),
         ] = False,
     ) -> None:
-        tasks = self._filter_tasks(self._get_tasks(args), include or [], exclude or [])
-        concurrency = concurrency if concurrency is not None else self.foreach_concurrency
-        if concurrency == 1:
-            runner = SequentialCliTaskRunner(
-                tasks, dry_run=self.ctx.dry_run, show_count=True, fail_fast=not keep_going
-            )
-        else:
-            runner = ParallelCliTaskRunner(
-                tasks,
-                dry_run=self.ctx.dry_run,
-                max_workers=concurrency,
-                show_count=True,
-                fail_fast=not keep_going,
-            )
-        runner.run()
+        self._foreach(
+            args, include=include, exclude=exclude, concurrency=concurrency, keep_going=keep_going
+        )
