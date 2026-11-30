@@ -95,7 +95,20 @@ with console.block("Running tests"):
 
 ## Batch display
 
-`ParallelCliTaskRunner` and `SequentialCliTaskRunner` (`bake/ui/run/batch.py`) run a list of `CliTask`s; `MetaBakebook.foreach` is built on them. A parallel batch prints, on a terminal and piped alike:
+`ParallelCliTaskRunner` and `SequentialCliTaskRunner` (`bake/ui/run/batch.py`) run a list of `CliTask`s; `MetaBakebook.foreach` is built on them. On an interactive console a parallel batch keeps one live line per running entry, redrawn in place below the printed lines:
+
+```
+✓ examples/simple                                                    0.8s
+⠹ examples/python-package  Resolved 42 packages in 12ms              2.1s
+⠸ examples/docs            $ bake update -ff                         0.1s
+```
+
+- A live line shows a spinner, the bold name, the dimmed last visible line of the entry's output (its command until it writes any; a `\r` progress line shows its last state, ANSI stripped) and the elapsed time. It is capped at 100 columns and cut with `…`, never wrapped.
+- With more running entries than terminal rows, the live lines end in `… N more running`; finished lines scroll away above.
+- Redrawing is decided by `console.err.is_interactive`, not by whether it is a terminal: GitHub Actions forces a terminal for colour but is never interactive. `TTY_INTERACTIVE=0` turns redrawing off.
+- Ctrl-C kills the running entries' process trees, clears the live lines, shows the cursor and exits 130 without waiting.
+
+What is printed, the same on a terminal and piped:
 
 ```
 ✓ examples/simple          0.8s
@@ -131,7 +144,7 @@ Runner options:
 | `show_fail_output`    | parallel | `False` keeps a failure to its one line                        |
 | `show_success_output` | parallel | print a passing entry's output like a failed one's             |
 
-The runners own processes, threads, fail-fast and the exit code; they send events (`EntryStarted`, `EntryWrote`, `EntryEnded`, times in seconds since the batch started) to `BatchDisplay` (`bake/ui/run/display.py`), which decides what is printed.
+The runners own processes, threads, fail-fast and the exit code; they send events (`EntryStarted`, `EntryWrote`, `EntryEnded`, times in seconds since the batch started) to `BatchDisplay` (`bake/ui/run/display.py`), which decides what is printed (`apply`, `summary`, `dry_run`) and what the live lines are (`frame(width, height, now)`). The runner draws `frame` with Rich `Live` only on an interactive console.
 
 ### Shared look (`bake/ui/look.py`)
 

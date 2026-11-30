@@ -1,7 +1,11 @@
 import importlib
 import os
 import re
+import signal
 import subprocess
+import sys
+import threading
+import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -28,7 +32,7 @@ def fake_commands(monkeypatch: pytest.MonkeyPatch, outputs: Outputs | None = Non
     # Hands the runner each output line while the command "runs", then its exit code.
     calls: list[dict] = []
 
-    def _run_lines(cmd, *, on_line, cwd=None, env=None):
+    def _run_lines(cmd, *, on_line, cwd=None, env=None, **_):
         calls.append({"cmd": cmd, "cwd": cwd, "env": env})
         lines, code = (outputs or {}).get(cmd[0], ([], 0))
         for line in lines:
@@ -256,6 +260,33 @@ class TestParallelRun:
         ParallelCliTaskRunner([task("a"), task("b"), task("c")], max_workers=10).run()
 
         assert _SpyExecutor._captured_max_workers == 3
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="SIGINT to self is POSIX only")
+class TestParallelCtrlC:
+    def test_kills_running_entries_and_returns_at_once(
+        self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
+    ) -> None:
+        killed = threading.Event()
+        child = object()
+        monkeypatch.setattr(rc, "_kill_process_tree", lambda proc: proc is child and killed.set())
+
+        def _run_lines(_cmd, *, on_line, on_start, **_):
+            on_start(child)
+            on_line("working")
+            os.kill(os.getpid(), signal.SIGINT)
+            killed.wait(5)
+            return -15
+
+        monkeypatch.setattr(rc, "run_lines", _run_lines)
+        start = time.monotonic()
+
+        with pytest.raises(KeyboardInterrupt):
+            ParallelCliTaskRunner([task("a")]).run()
+
+        assert killed.is_set()
+        assert time.monotonic() - start < 2
+        assert printed(capsys) == []
 
 
 class TestDryRun:

@@ -171,6 +171,18 @@ class MyBakebook(
             demo_tasks(simple="sleep 0.4", python_package=DEMO_FAILING, docs="sleep 1.5")
         ).run()
 
+    @command(name="batch-many", group_name=DEMO, help="More entries than terminal rows")
+    def demo_batch_many(self) -> None:
+        tasks = [
+            CliTask(
+                f"examples/ex-{i:02d}",
+                f"for p in 10 40 70 100; do echo progress $p%; sleep {0.2 + (i % 4) * 0.3}; done",
+            )
+            for i in range(40)
+        ]
+        tasks[7] = CliTask(tasks[7].name, "echo resolving; sleep 4; echo built")
+        ParallelCliTaskRunner(tasks, max_workers=12).run()
+
     @command(name="sequential", group_name=DEMO, help="A sequential batch, one entry fails")
     def demo_sequential(self) -> None:
         SequentialCliTaskRunner(

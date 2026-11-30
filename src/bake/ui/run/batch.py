@@ -2,19 +2,24 @@ import os
 import subprocess
 import threading
 import time
+from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import AbstractContextManager, nullcontext
 from dataclasses import dataclass
 from pathlib import Path
 
 import typer
+from rich.console import Console, ConsoleOptions, RenderResult
+from rich.live import Live
 
 from bake.ui import console
-from bake.ui.look import print_lines
+from bake.ui.look import print_lines, to_plain
 from bake.ui.run.display import BatchDisplay, Entry, EntryEnded, EntryStarted, EntryWrote, Event
 from bake.ui.run.main import (
     CmdType,
     StrOrNoneCompletedProcess,
     _format_cmd_str,
+    _kill_process_tree,
     run,
     run_lines,
 )
@@ -130,11 +135,26 @@ class ParallelCliTaskRunner(CliTaskRunner):
             return
         workers = min(self.max_workers or (os.cpu_count() or 4), len(self.tasks))
         stop = threading.Event()
-        lock = threading.Lock()
+        interrupted = threading.Event()
+        # state_lock guards the display; print_lock keeps an entry's lines together in the log
+        state_lock = threading.Lock()
+        print_lock = threading.Lock()
+        procs: set[subprocess.Popen[bytes]] = set()
 
         def emit(event: Event) -> None:
-            with lock:
-                print_lines(console.err, self._display.apply(event))
+            with print_lock:
+                if interrupted.is_set():
+                    return
+                with state_lock:
+                    lines = self._display.apply(event)
+                print_lines(console.err, lines)
+
+        def started(proc: subprocess.Popen[bytes]) -> None:
+            with state_lock:
+                procs.add(proc)
+                if not interrupted.is_set():
+                    return
+            _kill_process_tree(proc)
 
         def _run(task: CliTask) -> None:
             if stop.is_set():
@@ -146,20 +166,69 @@ class ParallelCliTaskRunner(CliTaskRunner):
                 lines.append(line)
                 emit(EntryWrote(task.name, line))
 
-            code = run_lines(task.command, on_line=on_line, cwd=task.cwd, env=task.env)
+            code = run_lines(
+                task.command, on_line=on_line, on_start=started, cwd=task.cwd, env=task.env
+            )
+            if interrupted.is_set():
+                return
             # set before the end event, so this worker cannot pick up the next task first
             if self.fail_fast and code:
                 stop.set()
             result = subprocess.CompletedProcess(task.command, code, "\n".join(lines), None)
-            with lock:
+            with state_lock:
                 self.completed.append(CompletedCliTask(task=task, result=result))
             emit(EntryEnded(task.name, code, self._now()))
 
-        with ThreadPoolExecutor(max_workers=workers) as executor:
-            for future in [executor.submit(_run, task) for task in self.tasks]:
-                future.result()
+        executor = ThreadPoolExecutor(max_workers=workers)
+        try:
+            with self._live(state_lock):
+                for future in [executor.submit(_run, task) for task in self.tasks]:
+                    future.result()
+        except KeyboardInterrupt:
+            stop.set()
+            with print_lock, state_lock:
+                interrupted.set()
+                running = list(procs)
+            executor.shutdown(wait=False, cancel_futures=True)
+            _kill_all(running)
+            raise
+        executor.shutdown()
         pos = {id(t): i for i, t in enumerate(self.tasks)}
         self.completed.sort(key=lambda i: pos[id(i.task)])
+
+    def _live(self, lock: threading.Lock) -> AbstractContextManager[object]:
+        if not console.err.is_interactive:
+            return nullcontext()
+        return Live(
+            _LiveFrame(self._display, lock, self._now),
+            console=console.err,
+            refresh_per_second=12.5,
+            transient=True,
+            redirect_stdout=False,
+            redirect_stderr=False,
+        )
+
+
+def _kill_all(procs: list[subprocess.Popen[bytes]]) -> None:
+    killers = [threading.Thread(target=_kill_process_tree, args=(proc,)) for proc in procs]
+    for killer in killers:
+        killer.start()
+    for killer in killers:
+        killer.join()
+
+
+class _LiveFrame:
+    def __init__(
+        self, display: BatchDisplay, lock: threading.Lock, now: Callable[[], float]
+    ) -> None:
+        self._display = display
+        self._lock = lock
+        self._now = now
+
+    def __rich_console__(self, console: Console, options: ConsoleOptions) -> RenderResult:
+        with self._lock:
+            lines = self._display.frame(options.max_width, console.size.height, self._now())
+        yield from (to_plain(line) for line in lines) if console.no_color else lines
 
 
 class SequentialCliTaskRunner(CliTaskRunner):

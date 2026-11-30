@@ -503,6 +503,7 @@ def run_lines(
     cmd: CmdType,
     *,
     on_line: Callable[[str], None],
+    on_start: Callable[[subprocess.Popen[bytes]], None] | None = None,
     cwd: Path | str | None = None,
     env: SubprocessEnv | None = None,
 ) -> int:
@@ -520,6 +521,8 @@ def run_lines(
         )
     assert proc.stdout is not None
     try:
+        if on_start is not None:
+            on_start(proc)
         for raw in proc.stdout:
             on_line(raw.decode("utf-8", errors="replace").rstrip("\n").removesuffix("\r"))
         return proc.wait()

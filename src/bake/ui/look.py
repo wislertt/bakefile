@@ -122,6 +122,10 @@ class GutterLine(Text):
         self._marks = marks
         self._prefix_len = 3 + len(marks.gutter)
 
+    def __rich__(self) -> "_GutterRender":
+        # console.print joins Text objects into one before rendering; this keeps the line apart.
+        return _GutterRender(self)
+
     def __rich_console__(self, console: Console, options: ConsoleOptions) -> Iterable[Segment]:
         if not console.is_terminal:
             yield from self.render(console)
@@ -132,6 +136,14 @@ class GutterLine(Text):
         for part in body.wrap(console, width, overflow="fold"):
             yield from Text.assemble(prefix, part).render(console)
             yield Segment.line()
+
+
+@dataclass(frozen=True, slots=True)
+class _GutterRender:
+    line: GutterLine
+
+    def __rich_console__(self, console: Console, options: ConsoleOptions) -> Iterable[Segment]:
+        yield from self.line.__rich_console__(console, options)
 
 
 def gutter_block(lines: list[str], *, marks: Marks = MARKS) -> list[Text]:
@@ -147,4 +159,4 @@ def to_plain(line: Text) -> Text:
 
 def print_lines(console: Console, lines: list[Text]) -> None:
     for line in lines:
-        console.print(to_plain(line) if console.no_color else line, highlight=False)
+        console.print(to_plain(line) if console.no_color else line, highlight=False, crop=False)
