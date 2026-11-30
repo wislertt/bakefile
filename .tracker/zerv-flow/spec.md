@@ -1,21 +1,33 @@
 # Spec: zerv flow jobs and sections
 
-Status: resolved
+Status: ready-for-agent
 
-Decided in a grilling session on 2026-11-29 and rescoped the same day: stack Spaces stay neutral (ticket 05). ADR: [0011](../../docs/adr/0011-zerv-flow-jobs-declared-per-workflow-and-section.md). Replaces the flow jobs of [bakelib-implementation ticket 09](../bakelib-implementation/issues/09-zerv-flow.md), reverted on `refactor/bakelib-restructure`; that code (8fca81e, 18c88dd) is evidence for this one.
+Before starting, read the "How to proceed" section of [the plan](plan.md): it holds the ticket order and the commit rules.
+
+Rewritten on 2026-11-30 after a review of the first build (tickets 01 to 05, resolved, on `zerv-flow` at f93af80). This text is the whole target. [The plan](plan.md) holds the evidence, the rejected options and the work breakdown, and tickets 06 onward build the difference between the first build and this spec.
+
+First decided in a grilling session on 2026-11-29. ADR: [0011](../../docs/adr/0011-zerv-flow-jobs-declared-per-workflow-and-section.md). Replaces the flow jobs of [bakelib-implementation ticket 09](../bakelib-implementation/issues/09-zerv-flow.md).
 
 ## Problem Statement
 
-`ZervFlowGitHubActionsSpace` writes the zerv flow's ci and cd workflows, but every job past versioning is hand-written in one editable block. A first attempt filled them from stack Spaces through a closed catalog of three named jobs, which fit only bakefile's own repo. As a bakefile user:
+`ZervFlowGitHubActionsSpace` writes the zerv flow's ci and cd workflows. The first build lets a bakebook or a company Space declare jobs per section, but as a bakefile user I still hit these:
 
-- A company Space cannot add or swap a job. The scbabacus repos call a company pre-commit workflow instead of bakelib's, and a job name the catalog did not know was an error.
-- The managed workflows lost the ruler banners (Versioning and Release, Test and Lint, Deployment with environment, Deployment without environment) that all 15 of my zerv repos use, so generated jobs and my own run together with no clear separation.
-- Every repo copies the deployment gates (the `deploy-*` labels check, the deploy label check) by hand.
-- The ci versioning jobs come in a few shapes (with or without pre-releases, a different fallback schema per company, an extra job for monorepos), and the only way to pick one is editing YAML that then stops following bakelib.
+- A job is declared four different ways. Section jobs are a dict in a hook, ci versioning is a template behind its own method, the gates are a side table, and cd versioning is fixed text. I have to learn each one, and only the first lets me add, replace or drop a job.
+- A section silently stops following my Spaces. Declared jobs are the default of the section's editable block, so the first edit in that block (my own job, or a pin bump by Renovate or `actions-up`) freezes every declared job in it, and sync reports nothing. The 14 repos that pin zerv's shared workflows carry four versions, so this happens in every repo at its first bump. It already happens in bakefile's own repo.
+- I cannot put a job where it should read. A new job can only go last in its section, so a child Space cannot place a job between two of its parent's, and a gate added to a section that already has jobs lands after them.
+- I cannot see what a flow looks like. A repo's flow is the result of hooks that change a value step by step, so there is nothing to read top to bottom, and no way to name a kind of flow (a Python library, a Rust library, a Python app) and pick it.
+- I cannot change when ci and cd run without detaching the file. Six company repos declare `workflow_dispatch` inputs in cd.
+- The pins in job text I write myself never move. bakelib's own job text is bumped by bakefile's `bake update`, but a job defined in my library or bakebook keeps its first SHA until I edit it by hand.
 
 ## Solution
 
-The ci and cd workflows are built from fixed, ordered sections, each under its banner and each one editable block. The repo's bakebook or a company Space declares **zerv flow jobs** per workflow and per section through one typed hook on the flow Space, composed through `super()`, replacing or dropping a job by name. Stack Spaces such as `PythonSpace` know nothing about GitHub or the flow and declare no jobs. A section with no jobs is left out unless the repo asks to show it. The ci versioning section is a shape a Space picks by returning a template, and a company Space can ship its own. Each deployment section in ci starts with its gate. bakefile's own repo dogfoods all of it.
+One model for every job, written as a value I can read.
+
+- A workflow has five sections in a fixed order, versioning included, and a section has an ordered list of named jobs. Versioning jobs and gates are ordinary jobs that bakelib exports.
+- A kind of flow is one declared `ZervFlowJobs` value, built from job values. A repo or a company Space picks one with a class attribute, and a small change on top is ordinary list use in one hook.
+- Every job has one owner. A declared job is fixed text that follows its Space on every sync. A section ends in an editable block that holds only the repo's own jobs. The ref of each pinned `uses:` in a declared job is its own inline editable block, so a pin bump is kept and freezes nothing.
+- The triggers of ci and cd are an editable block.
+- Job text can live in plain YAML files, and `bake update` bumps the pins in the job sources a Space lists.
 
 ## User Stories
 
@@ -24,75 +36,112 @@ The ci and cd workflows are built from fixed, ordered sections, each under its b
 1. As a bakefile user, I want ci and cd split into sections in a fixed order (Versioning and Release, Test and Lint, Deployment with environment, Deployment without environment, Extra), so that the managed workflows read like my hand-written ones.
 2. As a bakefile user, I want each section under a ruler banner (`# ====`, the title, `# ====`), so that I see at a glance where each part of the workflow starts.
 3. As a bakefile user, I want a section with no jobs left out of the file, so that a repo without deployments carries no empty banners.
-4. As a bakefile user, I want Versioning and Release always present, so that every repo gets zerv versioning.
-5. As a bakefile user, I want an Extra section last, so that a job that fits no other section (such as a label gate for a minimal CI run) still sits under a banner.
-6. As a bakefile user, I want each section to be one editable block marked `# (editable) <section>`, so that I add my own jobs next to the ones my Spaces declare without writing Python.
-7. As a bakefile user, I want to show an empty section with one line in my bakebook, so that I get its block for my first job there.
-8. As a bakefile user, I want to show a section in ci only or in cd only, so that a job that runs on pull requests but not on main gets its block where it runs.
-9. As a bakefile user, I want my edits in a section's block kept across syncs, like any editable block, so that bakelib upgrades do not undo them.
-10. As a bakefile user, I want a note when a section I edited stops rendering, so that I know its content was dropped and that git still has it.
+4. As a bakefile user, I want Versioning and Release shown by default, so that every repo gets zerv versioning and keeps the section's block when it writes its own versioning jobs.
+5. As a bakefile user, I want an Extra section last, so that a job that fits no other section still sits under a banner.
+6. As a bakefile user, I want to show an empty section, in ci only, in cd only or in both, so that I get its block for my first job where that job runs.
 
-### Declaring jobs
+### Jobs as an ordered list
 
-11. As a company Space author or a bakefile user, I want to declare jobs per workflow (ci, cd) and per section in one hook on the flow Space, extended through `super()` in my subclass of it, so that I add jobs the way I add managed files and Migrations.
-12. As a Space author, I want the sections as typed attributes, so that a mistyped section fails in the type checker instead of becoming a silent new section.
-13. As a Space author, I want a job to be its YAML text, so that pin comments, `jactionlint` ignores and permission notes survive as written.
-14. As a Space author, I want jobs in a section to render in declaration order, parents first, so that the output does not depend on chance.
-15. As a bakefile user, I want the same output whatever the order of my bakebook's bases, so that `class MyBakebook(ZervFlowGitHubActionsSpace, PythonLibSpace)` and the reverse write the same files, with the hook coming from the flow Space either way.
-16. (Out of scope, ticket 05: stack Spaces declare no jobs.) As a Python repo maintainer, I want `PythonSpace` to declare `test` and `pre-commit` in the Test and Lint section of both ci and cd, so that a Python repo gets them by adding the flow.
-17. (Out of scope, ticket 05.) As a Python library maintainer, I want `PythonLibSpace` to declare `publish-pypi` in cd's Deployment without environment, so that a release on main publishes to PyPI.
-18. (Out of scope, ticket 05.) As a Python app maintainer, I want no publish job and no publish workflow when I use `PythonSpace` alone, so that an app does not publish.
-19. As a company Space author or a bakefile user, I want to replace a job by name, so that my version replaces the one a parent Space declares.
-20. As a company Space author, I want to add jobs bakelib does not know, so that company deployments plug in without a bakelib release.
-21. As a bakefile user, I want to drop a job by name in my bakebook, so that I opt out of a job a Space declares.
-22. As a company Space author or a bakefile user, I want to declare the reusable workflow files my jobs call, next to the jobs in the flow's hook, so that they are written when my jobs are.
-23. As a bakefile user, I want those reusable workflow files written only by the flow Space, so that a repo without the flow gets no stray workflow files.
-24. As a Space author, I want a job name used twice in one workflow (in two sections, or clashing with a versioning or gate job) to fail in my own CI, naming both places, so that GitHub never sees a duplicate job key.
-25. As a Space author, I want my jobs to refer to zerv directly (`needs: zerv-versioning`, the zerv version outputs), so that a deploy job gets the release version without a placeholder language.
+7. As a Space author, I want a job to be a name and its YAML text, so that pin comments, `jactionlint` ignores and permission notes survive as written.
+8. As a Space author, I want a section's jobs to be a list that renders in list order, so that the order I read in Python is the order in the workflow file.
+9. As a Space author, I want to put a job first, last or between two jobs a parent Space declared, so that a gate reads first and a related job sits next to the one it belongs with.
+10. As a Space author, I want to replace a parent's job in place, so that my version keeps the position of the one it replaces.
+11. As a bakefile user, I want to drop a job a Space declares, so that I opt out of it.
+12. As a Space author, I want looking up a job that is not there to fail, naming the section and the job, so that I hear on the next sync when a parent renames or drops the job I anchor on.
+13. As a Space author, I want a job name used twice in one section to fail, naming the section and the job, so that a list cannot produce a duplicate job key.
+14. As a Space author, I want a shipped job to be unchangeable in place, so that one Space cannot alter a job for another.
+15. As a Space author, I want my jobs to refer to zerv directly (`needs: zerv-versioning`, the zerv version outputs), so that a deploy job gets the release version without a placeholder language.
+
+### A kind of flow as one value
+
+16. As a company Space author, I want to write a kind of flow as one `ZervFlowJobs` value that lists each workflow's sections and their jobs, so that I read the whole flow top to bottom in one place.
+17. As a bakefile user, I want to pick a kind of flow with one class attribute on my bakebook, so that I write no method for the common case.
+18. As a company Space author, I want my Space to set the kind for every repo that uses it, so that company repos get the company flow by composing the Space.
+19. As a bakefile user, I want a repo that sets nothing to get the two default versioning sets and no other job, so that the flow alone behaves as it does today.
+20. As a Space author, I want to build kinds from shared job values and shared lists of jobs, so that a Python library and a Python app reuse the same test and lint jobs.
+21. As a Space author, I want a job that needs arguments to come from a function that returns a job, so that a kind still reads as one value.
+22. As a bakefile user, I want to change the picked kind in one hook, with a copy that is mine to change, so that one more job or one dropped job does not mean writing a new kind.
+23. As a Space author, I want the hook to extend through `super()`, so that a child Space adds to what its parent declared.
+24. As a Space author, I want a kind I share to be safe from changes by the repos that use it, so that one bakebook cannot alter the flow of another.
+25. As a bakefile user, I want the same output whatever the order of my bakebook's bases, so that the flow does not depend on chance.
+26. As a Space author, I want the sections as typed attributes, so that a mistyped section fails in the type checker instead of becoming a silent new section.
+27. As a company Space author or a bakefile user, I want to declare the reusable workflow files my jobs call in the same value, so that they are written when my jobs are.
+28. As a bakefile user, I want those reusable workflow files written only by the flow Space, and never over a file another Space manages, so that a repo without the flow gets no stray workflow files.
 
 ### Versioning
 
-26. As a bakefile user, I want the ci versioning section to default to the pre-release shape (check the pre-release label, version with zerv, tag the pre-release), so that pull requests labelled `pre-release` get a tagged pre-release.
-27. As a bakefile user without pre-releases, I want to pick the minimal shape (zerv versioning only) by returning it from one method in my bakebook, so that ci skips the pre-release jobs.
-28. As a company Space author, I want to return my own versioning template, so that every company repo gets its fallback schema without editing.
-29. As a bakefile user, I want the versioning section to stay an editable block, so that one-off variants (an extra job for monorepos, local workflow paths in the zerv repo) are edits I keep.
-30. As a bakefile user, I want cd's versioning (semantic-release, zerv versioning, version prefix tags) to stay one fixed default block, so that the release on main is the same everywhere.
+29. As a bakefile user, I want ci's versioning section to default to the pre-release set (check the pre-release label, version with zerv, tag the pre-release), so that pull requests labelled `pre-release` get a tagged pre-release.
+30. As a bakefile user without pre-releases, I want to use the minimal set (zerv versioning only) in my kind, so that ci skips the pre-release jobs.
+31. As a bakefile user, I want cd's versioning section to default to its set (semantic-release, zerv versioning, version prefix tags), so that the release on main is the same everywhere.
+32. As a company Space author, I want to replace one versioning job, such as `zerv-versioning` with the company fallback schema, so that every company repo gets it without editing YAML.
+33. As a monorepo maintainer, I want to add a job to the versioning section of ci and of cd, so that a job such as an affected-projects check sits with versioning.
+34. As a bakefile user, I want to clear the versioning jobs and write my own in the section's block, so that a repo with one-off needs (local workflow paths in the zerv repo) still uses the flow.
 
 ### Gates
 
-31. As a bakefile user, I want Deployment with environment in ci to start with a gate that reads `deploy-*` labels, so that a deploy job runs only for the environments a pull request is labelled for.
-32. As a bakefile user, I want Deployment without environment in ci to start with a gate on the `deploy` label, separate from the pre-release label, so that it works with the minimal versioning shape.
-33. As a bakefile user, I want the gates inside the section's editable block, so that I can change a label.
-34. As a Space author, I want my deployment jobs in ci to only `needs` the section's gate, so that I do not copy the gate into every job.
-35. As a bakefile user, I want no gates in cd, so that deployments on main run on every release.
+35. As a Space author, I want the gate on `deploy-*` labels and the gate on the `deploy` label as exported jobs that carry their own names, so that I add the right gate to a ci deployment section without copying it.
+36. As a bakefile user, I want no gate unless one is declared, so that the flow has no rule outside the value I read.
+37. As a Space author, I want my ci deployment jobs to only `needs` the section's gate, so that I do not copy the gate's condition into every job.
+38. As a bakefile user, I want to replace a gate job with my own, so that I change its label.
 
-### Upgrade and bakefile's own repo
+### One owner per job
 
-36. As a bakefile user upgrading from the layout with one `jobs` block, I want sync to drop the old blocks with a note, so that I move my jobs into the sections knowing git keeps the old content.
-37. As a bakefile maintainer, I want bakefile's own bakebook to declare its test, pre-commit and publish jobs and their reusable workflow files through the flow's hook, so that the repo dogfoods it.
-38. As a bakefile maintainer, I want bakefile's test-PyPI job in Deployment without environment in ci (shown by its bakebook) and in cd, so that it sits under the right banner.
+39. As a bakefile user, I want a declared job to be fixed text that sync rewrites, so that a change to the job in its Space always reaches my repo.
+40. As a bakefile user, I want each section to end in one editable block under `# (editable) more jobs below`, empty by default, so that I add jobs only my repo needs without writing Python.
+41. As a bakefile user, I want my own jobs in a section's block kept across syncs while the declared jobs above them keep following their Spaces, so that adding a job costs me nothing.
+42. As a bakefile user, I want the ref of each pinned `uses:` in a declared job to be an inline editable block marked `# (editable) pin`, so that a Renovate or `actions-up` bump is kept and the rest of the job still follows its Space.
+43. As a bakefile user, I want a stored pin dropped with a note when the declared job moves to another repository, so that I never render a SHA from the old one.
+44. As a bakefile user, I want to take a declared job over by dropping it in the hook and writing it in the block, so that I can own any job fully when I need to.
+45. As a Space author, I want a job name declared in two sections of one workflow to fail when the Space builds its files, naming both sections, so that the mistake shows before anything is read or written.
+46. As a bakefile user, I want a job in a block that is named like a declared job, or like a job in another block of the file, to fail in the sync plan, naming both places and telling me to remove one, so that GitHub never sees a duplicate job key.
+47. As a bakefile user, I want a note when a section whose block I edited stops rendering, so that I know its content was dropped and that git still has it.
 
-### Docs and testing
+### Triggers
 
-39. As a bakefile user, I want the managed-content docs to explain the sections, the hook, the versioning shapes, the gates and the cost of editing a section's block, so that I adopt the flow without reading the source.
-40. As a Space author, I want expected files for the flow alone, each versioning shape and the gates, checked by the template suite and by pedantic jactionlint, so that a change to the flow shows up in review.
+48. As a bakefile user, I want the body of `on:` in ci and in cd to be one editable block named `events`, so that I change when the workflows run without detaching the file.
+49. As a company Space author, I want to change the default triggers for my repos, such as `workflow_dispatch` inputs in cd, so that company repos get them without editing.
+50. As a bakefile user, I want `permissions:` and `concurrency:` to stay fixed, so that the flow's safety settings are the same everywhere.
+
+### Job text and pins
+
+51. As a Space author, I want to keep job text in a plain YAML file and read it into job values, so that it gets YAML highlighting and formatting instead of living in Python strings.
+52. As a Space author, I want to list where my job sources are and have `bake update` bump the action pins in them, so that the pins in my own jobs move like bakelib's.
+53. As a bakefile user, I want `bake update` to bump the job sources and the rendered workflows in one run, so that the rendered pin matches the new default and `bake.lock` stores no pin edit.
+54. As a Space author, I want the pin bumper exported as a function, so that I can call it from my own command.
+55. As a bakefile user with no job sources listed, I want `bake update` unchanged, so that the feature costs nothing until I use it.
+
+### Upgrade, bakefile's own repo, docs and testing
+
+56. As a bakefile maintainer, I want bakefile's own bakebook to declare its flow as one value (test and pre-commit in both workflows, the ci gate, `publish-pypi` in cd, the three reusable workflow files), so that the repo dogfoods the readable form.
+57. As a bakefile maintainer, I want bakefile's test-PyPI jobs to stay hand-written in the Deployment without environment blocks of ci and cd, so that the repo also dogfoods a block.
+58. As a bakefile maintainer, I want bakefile's own job sources bumped through the listed sources, so that its private pin script is no longer needed.
+59. As a bakefile user, I want the managed-content docs to explain the sections, the value, picking a kind, the list operations, the ownership rule, pins, taking a job over, triggers, job text in YAML files and pin sources, so that I adopt the flow without reading the source.
+60. As a Space author, I want expected files for the flow alone, the minimal versioning set, the gates and a job with steps and two pinned actions, checked by the template suite and by pedantic jactionlint, so that a change to the flow shows up in review.
 
 ## Implementation Decisions
 
-### Types and the hook
+### Types
 
-- One hook on `ZervFlowGitHubActionsSpace`, `_get_zerv_flow_jobs()`, returns an empty value. A repo's bakebook or a company Space subclasses the flow, extends the hook through `super()` and changes the value in place, the same style as `_get_managed_files` and `_get_migrations`. `BaseSpace` has no such hook.
-- The value is mutable dataclasses. Shape, from the grilling session:
+- The value is plain dataclasses, exported from the GitHub Actions Spaces. Nothing in `bakelib.spaces.base` or the stack Spaces imports them. Shape, from the design discussion:
 
     ```python
+    @dataclass(frozen=True)
+    class ZervFlowJob:
+        name: str
+        text: str  # the body under the job's key, at column 0
+
+
     @dataclass
     class ZervFlowSection:
-        jobs: dict[str, str]  # job name -> the job's YAML text
+        jobs: list[ZervFlowJob]
         shown: bool = False  # render even with no jobs
+
+        def index(self, name: str) -> int: ...
 
 
     @dataclass
     class ZervFlowWorkflow:
+        versioning: ZervFlowSection  # shown by default
         test_and_lint: ZervFlowSection
         deploy_env: ZervFlowSection
         deploy: ZervFlowSection
@@ -106,67 +155,87 @@ The ci and cd workflows are built from fixed, ordered sections, each under its b
         workflows: dict[str, ManagedFile]  # reusable workflow files by project path
     ```
 
-- The types belong to the GitHub Actions Spaces and are exported from there. With the hook off `BaseSpace`, nothing in `bakelib.spaces.base` or the stack Spaces imports them.
-- No catalog and no "unknown name" error: everything declared renders. Replacing or dropping is plain dict assignment or `del` by job name.
-- Stack Spaces stay neutral: they know nothing about GitHub or the flow, and import nothing from `bakelib.spaces.github_actions`. Jobs declared through the hook are zerv-aware YAML, since the class that declares them already chose the flow (ADR 0011).
-- Shipped jobs: none. No stack Space declares zerv flow jobs and bakelib ships no test, pre-commit or publish job; see Out of Scope.
+- All three containers take their content in the constructor, every part optional, so a kind is one literal. A workflow accepts a plain list or tuple of jobs where a section is expected.
+- `jobs` is a plain list. Every change is ordinary list use (`append`, `insert`, `extend`, `del`, item assignment, `clear`). `index(name)` is the only method added: the position of the job with that name, raising with the section and the job when it is absent.
+- No catalog and no "unknown name" error: everything declared renders.
+- `workflows` stays a dict, since the files have no order and the path is the key.
+
+### Picking and changing a kind
+
+- `ZervFlowGitHubActionsSpace` has a class attribute, `zerv_flow`, that holds a `ZervFlowJobs`. Its default is an exported base value with the two default versioning sets and nothing else.
+- `_get_zerv_flow_jobs()` stays the one hook, on the flow Space only. Its default returns a deep copy of `zerv_flow`, so no caller ever holds the shared value. A subclass extends it through `super()` and changes its copy.
+- A bakebook or a company Space sets the attribute for the common case and overrides the hook for a change on top. Both can be used together.
+- Stack Spaces stay neutral: they know nothing about GitHub or the flow. bakelib ships no kind and no test, pre-commit or publish job; see Out of Scope.
+
+### Shipped jobs
+
+- Exported: the ci pre-release versioning set, the ci minimal versioning set and the cd versioning set, each a tuple of jobs in render order; the gate on `deploy-*` labels and the gate on the `deploy` label, each a single job named `check-deploy-env-labels` and `check-deploy-label`; and the base value.
+- bakelib's job text lives in plain YAML files next to the Space, outside the managed templates folder, since they are not templates. The job text does not change from the first build.
+- A reader, exported for Space authors, turns such a file into a tuple of jobs: it splits at the keys in column 0, in file order.
+- The flow adds no gate on its own. cd has no gate unless one is declared.
 
 ### Rendering
 
-- `ZervFlowGitHubActionsSpace` collects the value once and builds the ci and cd managed files from it.
-- Section order is fixed: Versioning and Release, Test and Lint, Deployment with environment, Deployment without environment, Extra. A section renders when it has jobs in that workflow or `shown` is set; Versioning and Release always renders.
-- A rendered section is the banner (rule, title, rule), the `# (editable) <section>` marker, and one editable block. Block names: `versioning`, `test_and_lint`, `deploy_env`, `deploy`, `extra`. They are `bake.lock` keys, guarded by the template suite's block-name snapshot.
-- A block's default is the section's gate (ci deployment sections only), then its jobs in declaration order.
-- The template engine has no conditionals, so the Space assembles section text before the engine reads it, through the existing template hook and `insert()` mechanism or by building the template text. Either way the result is an ordinary managed file.
-- The reusable workflow files are added to the managed files only by the flow Space.
-- A job name that appears twice in one workflow, or matches a versioning or gate job name, raises `ManagedContentError` naming both places; commands report it as exit 2 with nothing written (ADR 0007's rule).
-- Accepted cost of one block per section: once a repo edits a section's block, it stops following new defaults there, including later changes to a Space's job in it. Pin bumps are unaffected, since they edit the file.
-- A section whose block the repo edited and that no longer renders drops its content with a note.
+- The ci and cd templates hold the header, the triggers, `jobs:` and one template hook. The Space assembles all five sections from the value and inserts them there, so the result is an ordinary managed file.
+- A section renders when it has declared jobs or `shown` is set. It is the banner, its declared jobs as fixed text in list order, the marker `# (editable) more jobs below`, and one editable block that defaults to empty. Block names stay `versioning`, `test_and_lint`, `deploy_env`, `deploy` and `extra`; they are `bake.lock` keys, guarded by the template suite's block-name snapshot.
+- In a declared job, each pinned `uses:` line gets `# (editable) pin` on the line above and an inline editable block around everything after `@`. The block is named from the job and the action's owner and repository, with a number suffix for a repeat within one job. Local paths and lines that already hold a template tag stay as written. Two jobs that give one block name fail, naming both jobs.
+- Because the repository is in the block's name, a job that moves to another repository drops the stored pin through the engine's existing note.
+- The reusable workflow files are added to the managed files only by the flow Space. A path a Space already manages fails instead of replacing that file.
+- The body of `on:` is an editable block named `events` whose defaults are today's triggers. A Space changes the default on the managed file its parent returns.
 
-### Versioning
+### Name checks
 
-- ci: `_get_zerv_versioning()` on the flow Space returns a `ManagedFile` whose text becomes the default of the `versioning` block. Shipped constants: `ZERV_PRE_RELEASE` (default: pre-release label check, zerv versioning with the label-switched schema, pre-release tag) and `ZERV_MINIMAL` (zerv versioning only). A company Space returns its own template.
-- cd: versioning stays a fixed default in the cd template, one editable block.
-- Variants without a shape of their own are block edits.
+- A name twice in one section, and a name declared in two sections of one workflow, raise `ManagedContentError` when the Space builds its managed files, before anything is read or written.
+- A job in a block that is named like a declared job, or like a job in another block of the same file, fails in the sync plan.
+- Both are exit 2 with nothing written and name the two places (ADR 0007's rule). The block message says to remove one of the two.
 
-### Gates
+### Pin sources
 
-- ci only. Deployment with environment starts with `check-deploy-env-labels` (zerv's labels-with-prefix workflow, prefix `deploy-`). Deployment without environment starts with `check-deploy-label` (zerv's label-and-branch workflow, label `deploy`). Jobs in the section declare `needs` on the gate.
-- The no-environment gate no longer reuses the pre-release check. bakefile's ci test-PyPI job therefore moves from the `pre-release` label to `deploy`.
+- The pin bumper moves from bakefile's own scripts into the GitHub Actions Spaces and is exported. It finds pins written as owner, repository, a 40 character SHA and a tag comment, in YAML files and in Python strings, and asks `actions-up` for the newer pin with the Space's minimum age.
+- `GitHubActionsSpace` gains a hook that lists job source paths, empty by default and extended through `super()`. `bake update` bumps those sources first, then runs `actions-up` on the workflows as it does today. In dry-run it only says so.
+- bakefile's own bakebook lists its sources through the hook, and its private script and the step that calls it go.
+
+### Removed from the first build
+
+- The workflow spec type, the gate type and the gates table, the method that returns the workflow specs, the versioning method with its template-format errors, the two versioning template constants, the two versioning templates in the managed folder, and the read-templates hook on the base Space with the template suite's support for it. All are unreleased, so nothing needs a deprecation.
 
 ### Upgrade and bakefile's own repo
 
-- The previous layout's `space_jobs` and `jobs` blocks are dropped on sync with a note. No Migration: bakefile is the only repo whose ci and cd are managed, and it moves by hand in the same change.
-- bakefile's bakebook extends the flow's hook itself: it declares `test` and `pre-commit` in ci and cd Test and Lint and `publish-pypi` in cd Deployment without environment, with the three reusable workflow files in `ZervFlowJobs.workflows`. It shows Deployment without environment in ci and keeps its test-PyPI jobs in the `deploy` blocks.
+- No Migration: bakefile is the only repo whose ci and cd are managed, and it moves by hand in the change that moves the layout. The plan lists the steps, which were checked on the engine.
+- bakefile's bakebook declares its flow as one value and keeps `publish-test-pypi` in the `deploy` blocks of ci and cd.
 
-### Glossary and docs
+### Glossary, docs and ADRs
 
-- **Zerv flow job** is in the glossary. Sections get no glossary term.
-- The managed-content docs regain a zerv flow section; the Spaces page and the README link to it.
+- **Zerv flow job** in the glossary is reworded: a named job in a section's list, declared in a kind or in the hook, owned by its Space. Sections and kinds get no glossary term.
+- The managed-content page, the Spaces page and the bakebook README's hooks table are updated.
+- ADR 0011 is edited in place, since it is unreleased: the decision becomes this model, and the first build's choices move to Considered Options. ADR 0007 notes that clashes between declared jobs raise at the Space's own call again.
 
 ## Testing Decisions
 
-- Good tests here check what a repo gets: the files sync writes and the errors a command reports. They do not inspect `ZervFlowJobs` or the section assembly directly.
-- Seam 1, the Space's sync into a temporary project: a composed test Bakebook runs the managed sync and the test reads the written ci and cd workflows. Composed test Bakebooks declare their jobs through the flow's hook; no stack Space supplies jobs. Covers base order not changing output, hidden sections and `shown` (per workflow), replacing and dropping a job, the clash error, both versioning shapes and a custom one, gates present only in ci deployment sections, reusable workflows written only with the flow, and dropping an edited section with a note. Prior art: the ci/cd and workflow test classes in the managed-content tests, and the reverted flow-job tests (8fca81e) for the composed-Space pattern.
-- Seam 2, `TemplateSuite`: expected files and block-name snapshots for the flow alone, a test Space for the minimal versioning shape and a test Space for the gates; no Python cases. Every rendered workflow passes pedantic jactionlint. Prior art: the template suite test module and its pedantic workflow check.
+- Good tests here check what a repo gets: the files sync writes, what `bake.lock` holds and the errors a command reports. They do not inspect the value or the section assembly directly.
+- Seam 1, the Space's sync into a temporary project. A composed test Bakebook picks a kind or changes it in the hook, runs the managed sync, and the test reads the written workflows and the lock. Covers: the default with nothing set; a kind picked by the attribute; a change on top in the hook; a job placed first, last and between two parent jobs; replace in place; drop; `index()` of a missing name; the duplicate and clash errors; the minimal versioning set, a company set, an extra versioning job in ci and cd, cleared versioning; gates declared in ci only; `shown` per workflow; base order not changing output; reusable workflows written only with the flow; a pin bump plus an own job in the block, after which a changed declared job still arrives and both are kept; a job moved to another repository; a taken-over job; the default triggers, a Space's triggers and a repo's edit; a shared kind unchanged after a repo changes its copy. Prior art: the flow's own sync-seam test module and the ci/cd test class in the managed-content tests.
+- Seam 2, `TemplateSuite`: expected files and block-name snapshots for the flow alone, the minimal set, the gates, and a job with steps and two pinned actions. Every rendered case passes the format check, pedantic jactionlint, a second sync and the read back to defaults. Prior art: the template suite test module.
+- Seam 3, the pin bumper with `actions-up` faked, as its tests do today; they move with the function. The `bake update` step is tested where the Space's other update steps are, by the commands it runs.
+- The reader of job files is tested through seams 1 and 2, by Spaces that take their jobs from files. It gets direct tests only for its error cases.
 - No new seams.
 - bakefile's own workflows are checked by its `bake mc sync` and `bake lint` in CI, not by a unit test.
 
 ## Out of Scope
 
-- Stack jobs shipped by bakelib: `test` and `pre-commit` from `PythonSpace`, `publish-pypi` from `PythonLibSpace`, and their reusable workflow files. Stack Spaces must not know GitHub or the flow. How to ship such jobs another way is open in [the backlog note](../backlog/zerv-flow-stack-jobs.md).
-- Zerv flow jobs for Rust, Node, Terraform or Docker (the hook allows them in a repo's bakebook or a company Space; none ships here).
-- A cd versioning shape.
+- Kinds and stack jobs shipped by bakelib (a Python library, a Rust library, a Python app; test, pre-commit and publish jobs). The value makes them possible in a bakebook or a company Space now. Shipping them is open in [the backlog note](../backlog/zerv-flow-stack-jobs.md).
+- Adding two kinds together into one. A kind is written out in full; shared pieces are job values.
+- Bakebook fields for common knobs, such as the fallback schema. A Space replaces the job.
+- Editable `permissions:` or `concurrency:`.
+- New sections beyond the five, or a third sectioned workflow.
+- Bumping pins written as a bare tag, or pins in files a Space does not list.
 - Moving secrets to environments (the `secrets-outside-env` ignores stay in the job text).
-- A Migration from the previous layout.
+- A Migration from the first build's layout.
 - Moving the 14 hand-written zerv repos onto the flow.
 - A second CI flow, or neutral jobs that do not know zerv.
 
 ## Further Notes
 
-Survey of the 15 local repos with both a ci and a cd workflow (2026-11-29): `scbabacus/{af-abc-dags, af-abc-platform, data-kit, dataflow-extension, gcp-landing-zone, glz-projects, python-logger, run-abc}` and `wislertt/{bakefile, dotfiles, example-zerv-flow, leetcode-py, portfolio, resume-as-code, zerv}`.
-
-- Every repo uses the ruler banners. Versioning and Release and Test and Lint (two say "Test") are in all 15. Deployment with environment is in 7, with the `deploy-*` labels gate in ci. Deployment without environment, or plain "Deployment" in cd, is in 9.
-- ci versioning: the pre-release shape in most; zerv versioning only in `portfolio` and `resume-as-code`; a `-post-dev-context` fallback schema in the scbabacus repos; an `affected-projects` job in `run-abc`; local workflow paths in `zerv`. cd versioning is identical in 8 of 14; the rest differ in pins or local paths.
-- An Extra-like job: `example-zerv-flow`'s `ci-minimal-gate`.
-- Only bakefile manages its ci and cd today. The scbabacus repos compose a company Space (`GlzPythonLibSpace`).
+- Survey of the 15 local repos with both a ci and a cd workflow, 7 personal and 8 company (2026-11-29, read again on 2026-11-30). Every repo uses the ruler banners. Versioning and Release and Test and Lint are in all 15. Deployment with environment is in 7, with the `deploy-*` labels gate in ci. Deployment without environment, or plain "Deployment" in cd, is in 9. ci versioning is the pre-release set in 13 and zerv versioning only in 2; one monorepo adds a job to it; the zerv repo calls its workflows by local path. The plan's "Why" section has the counts behind each problem above.
+- Only bakefile manages its ci and cd today.
+- The name `workflows` on `ZervFlowJobs` sits next to `ci` and `cd`, which are also workflows. A clearer name is an open question, cheap while unreleased.
+- Nothing ties a declared job to the reusable workflow file it calls. `bake lint` catches a missing file through jactionlint.
