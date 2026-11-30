@@ -74,7 +74,7 @@ class MyBakebook(
     def _get_zerv_flow_jobs(self) -> ZervFlowJobs:
         jobs = super()._get_zerv_flow_jobs()
         # ci's hand-written test-PyPI job needs this gate
-        jobs.ci.deploy.jobs.append(ZERV_CHECK_DEPLOY_LABEL)
+        jobs.ci.deploy.jobs.insert(0, ZERV_CHECK_DEPLOY_LABEL)
         return jobs
 
     def _update_project(self) -> None:

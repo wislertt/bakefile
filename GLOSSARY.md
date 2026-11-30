@@ -133,7 +133,7 @@ The versioning and release flow where zerv versions every pull request, semantic
 _Avoid_: release flow, CI/CD (bare)
 
 **Zerv flow job**:
-A named job in the ordered list of one section of the zerv flow's ci or cd workflow. The repo's bakebook or a company Space declares it in the `ZervFlowJobs` value it picks with the `zerv_flow` class attribute, or on top of that value in the flow Space's hook, where a subclass places, replaces or drops it by its name. Its Space owns it: sync rewrites it as fixed text on every run, and only the ref of each pinned `uses:` is the repo's to edit. A job the repo writes by hand in a section's editable block is the repo's own and is not a zerv flow job. Stack Spaces declare none.
+A named job in the ordered list of one section of the zerv flow's ci or cd workflow. It is declared in a kind of flow, one `ZervFlowJobs` value that the repo's bakebook or a company Space picks with the `zerv_flow` class attribute (one bakelib ships, such as the Python library kind, or one it writes), or on top of the picked kind in the flow Space's hook, where a subclass places, replaces or drops it by its name. Its Space owns it: sync rewrites it as fixed text on every run, and only the ref of each pinned `uses:` is the repo's to edit. A job the repo writes by hand in a section's editable block is the repo's own and is not a zerv flow job. Stack Spaces declare none.
 _Avoid_: flow job (bare), stack job, space job, CI job (bare)
 
 ## Versioning

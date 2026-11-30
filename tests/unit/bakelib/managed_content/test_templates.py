@@ -29,11 +29,11 @@ GITHUB_GITIGNORE_SNAPSHOT = Upstream(
 )
 
 
-class ZervFlowPythonSpace(ZervFlowGitHubActionsSpace):
+class PicksPythonKindSpace(ZervFlowGitHubActionsSpace):
     zerv_flow = ZERV_FLOW_PYTHON
 
 
-class ZervFlowPythonLibSpace(ZervFlowGitHubActionsSpace):
+class PicksPythonLibKindSpace(ZervFlowGitHubActionsSpace):
     zerv_flow = ZERV_FLOW_PYTHON_LIB
 
 
@@ -89,8 +89,8 @@ SUITE = TemplateSuite(
     gitignore_upstream=GITHUB_GITIGNORE_SNAPSHOT,
     space_attrs={DvcSpace: {"dvc_remote_name": "origin", "dvc_remote_url": "s3://bucket"}},
     spaces=[
-        ZervFlowPythonSpace,
-        ZervFlowPythonLibSpace,
+        PicksPythonKindSpace,
+        PicksPythonLibKindSpace,
         ZervFlowMinimalSpace,
         ZervFlowGatesSpace,
         ZervFlowStepsSpace,

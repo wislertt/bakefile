@@ -1573,6 +1573,7 @@ SHIPPED_PUBLISH_PYPI = (
 )
 SHIPPED_DEPLOY = f"\n{DEPLOY_BANNER}{SHIPPED_PUBLISH_PYPI}\n{MORE_JOBS}"
 FLOW_WORKFLOWS = {CI, CD, SEMANTIC_PR_WORKFLOW}
+CALLED = "\non:\n    workflow_call:\n"
 COMPANY_TEST = ZervFlowJob("test", "uses: company/workflows/.github/workflows/test.yml@v1\n")
 COMPANY_LIB = ZervFlowJobs(
     ci=ZervFlowWorkflow(versioning=ZERV_CI_VERSIONING_MINIMAL, test_and_lint=[ZERV_PRE_COMMIT]),
@@ -1624,6 +1625,8 @@ class TestShippedPythonKinds:
         assert _versioning_jobs(files[CI]).startswith("    check-pre-release:\n")
         assert _versioning_jobs(files[CD]).startswith("    semantic-release:\n")
         assert _workflows(files) == FLOW_WORKFLOWS | {TEST_WORKFLOW, PRE_COMMIT_WORKFLOW}
+        assert f"name: test\n{CALLED}" in files[TEST_WORKFLOW]
+        assert f"name: pre-commit\n{CALLED}" in files[PRE_COMMIT_WORKFLOW]
 
     def test_the_python_library_kind_also_publishes_to_pypi_from_cd(self, tmp_path: Path) -> None:
         files = _sync(PicksShippedPythonLib, tmp_path)
@@ -1635,6 +1638,7 @@ class TestShippedPythonKinds:
             PRE_COMMIT_WORKFLOW,
             PUBLISH_WORKFLOW,
         }
+        assert f"name: publish-python-package\n{CALLED}" in files[PUBLISH_WORKFLOW]
 
     @pytest.mark.parametrize("space_cls", [PicksShippedPython, PicksShippedPythonLib])
     def test_a_second_sync_of_a_picked_kind_writes_nothing(
@@ -1692,6 +1696,13 @@ class TestShippedPythonKinds:
 
         assert _sync(PicksShippedPythonLib, tmp_path / "after") == before
         assert _sync(PicksShippedPython, tmp_path / "python")[CI] == before[CI]
+        assert set(ZERV_PYTHON_WORKFLOWS) == {TEST_WORKFLOW, PRE_COMMIT_WORKFLOW}
+
+    def test_a_kind_built_from_the_shipped_workflows_changes_its_own_copy(self) -> None:
+        kind = ZervFlowJobs(workflows=ZERV_PYTHON_WORKFLOWS)
+
+        kind.workflows[PUBLISH_WORKFLOW] = ZERV_PYTHON_LIB_WORKFLOWS[PUBLISH_WORKFLOW]
+
         assert set(ZERV_PYTHON_WORKFLOWS) == {TEST_WORKFLOW, PRE_COMMIT_WORKFLOW}
 
     def test_a_company_kind_built_from_the_shipped_jobs_takes_their_workflows_as_one_value(
