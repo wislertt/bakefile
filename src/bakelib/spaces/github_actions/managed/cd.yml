@@ -1,10 +1,13 @@
 name: cd
 
 on:
+    # (editable)
+{% editable events %}
     push:
         branches:
             - main
     workflow_dispatch:
+{% endeditable %}
 
 permissions:
     contents: read

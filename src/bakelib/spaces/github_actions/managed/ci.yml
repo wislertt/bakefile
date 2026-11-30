@@ -1,8 +1,11 @@
 name: ci
 
 on:
+    # (editable)
+{% editable events %}
     pull_request:
         types: [opened, synchronize, reopened]
+{% endeditable %}
 
 permissions:
     contents: read

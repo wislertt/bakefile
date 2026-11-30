@@ -66,7 +66,7 @@ They are then managed like any other file: locked in `bake.lock`, with the same 
 
 ### The zerv flow
 
-`ZervFlowGitHubActionsSpace` writes the [zerv](https://github.com/wislertt/zerv) flow: `ci.yml` versions every pull request with zerv, `cd.yml` has semantic-release cut `vX.Y.Z` on main and zerv add the `vMAJOR` and `vMAJOR.MINOR` tags, `semantic-pull-request.yml` checks pull request titles, and `.releaserc.mjs` configures semantic-release. The ci and cd workflows fix their triggers and permissions, and their jobs come in sections, always in this order:
+`ZervFlowGitHubActionsSpace` writes the [zerv](https://github.com/wislertt/zerv) flow: `ci.yml` versions every pull request with zerv, `cd.yml` has semantic-release cut `vX.Y.Z` on main and zerv add the `vMAJOR` and `vMAJOR.MINOR` tags, `semantic-pull-request.yml` checks pull request titles, and `.releaserc.mjs` configures semantic-release. The ci and cd workflows fix their `permissions:` and `concurrency:`, hold their triggers in one editable block, and their jobs come in sections, always in this order:
 
 | Section                        | Editable block  | Shown                       |
 | ------------------------------ | --------------- | --------------------------- |
@@ -96,6 +96,46 @@ Each section is a ruler banner with its title, its declared jobs as fixed text i
     # ====================================================
     # (editable) more jobs below
 ```
+
+**Triggers.** The body of `on:` in ci and in cd is one editable block named `events`, under `# (editable)`, so you change when a workflow runs without detaching the file. ci defaults to `pull_request` with the types `opened`, `synchronize` and `reopened`, and cd to `push` on `main` plus `workflow_dispatch`. Edit the block in the file and sync keeps your triggers. `permissions:` (`contents: read`) and `concurrency:` stay fixed text, so the flow's safety settings are the same in every repo; a job that needs more declares its own `permissions:`.
+
+```yaml
+on:
+    # (editable)
+    push:
+        branches:
+            - main
+    workflow_dispatch:
+
+permissions:
+    contents: read
+```
+
+A company Space changes the default for its repos with [`set_default()`](#changing-a-parents-template) on the file it gets from `super()._get_managed_files()`, here to give cd's manual run an input. The flow's sections still render in that file, and a repo that edited its block keeps its own triggers:
+
+```python
+CD = ".github/workflows/cd.yml"
+CD_EVENTS = """\
+    push:
+        branches:
+            - main
+    workflow_dispatch:
+        inputs:
+            target:
+                description: where to deploy
+                type: choice
+                options: [staging, production]
+"""
+
+
+class CompanySpace(ZervFlowGitHubActionsSpace):
+    def _get_managed_files(self):
+        files = super()._get_managed_files()
+        files[CD] = files[CD].set_default("events", CD_EVENTS)
+        return files
+```
+
+Write the text as it stands in the file, indented four spaces under `on:`.
 
 **A kind of flow as one value.** A kind of flow (a Python library, a company service) is one `ZervFlowJobs` value that you read top to bottom, and a bakebook or a company Space picks it with one class attribute, `zerv_flow`. `ZervFlowJobs`, `ZervFlowWorkflow`, `ZervFlowSection` and `ZervFlowJob` are exported from `bakelib.spaces.github_actions`. `ci` and `cd` are each a `ZervFlowWorkflow` with one section per keyword (`versioning`, `test_and_lint`, `deploy_env`, `deploy`, `extra`), and `workflows` maps a project path to the `ManagedFile` of a reusable workflow your jobs call. Every part is optional, and a section is written as a plain list or tuple of jobs (or as a `ZervFlowSection` when you also set `shown`). A `ZervFlowJob` is a name and the job's YAML text, the body under the job's key, written at column 0; the flow writes the key and indents the body. A section renders its jobs in list order. The jobs refer to zerv directly, such as `needs: zerv-versioning` and `${{ fromJson(needs.zerv-versioning.outputs.versions).pep440 }}`.
 

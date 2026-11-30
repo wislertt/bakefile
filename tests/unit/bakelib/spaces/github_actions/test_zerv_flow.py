@@ -1277,6 +1277,110 @@ class TestKinds:
         assert f"jobs:\n{VERSIONING_BANNER}{MORE_JOBS}{TEST_AND_LINT}" in text
 
 
+EVENTS_MARKER = "on:\n    # (editable)\n"
+CI_EVENTS = "    pull_request:\n        types: [opened, synchronize, reopened]\n"
+CD_EVENTS = "    push:\n        branches:\n            - main\n    workflow_dispatch:\n"
+CD_EVENTS_WITH_INPUTS = """\
+    push:
+        branches:
+            - main
+    workflow_dispatch:
+        inputs:
+            target:
+                description: where to deploy
+                type: choice
+                options: [staging, production]
+"""
+REPO_EVENTS = "    pull_request:\n    merge_group:\n"
+CI_SETTINGS = """\
+permissions:
+    contents: read
+
+concurrency:
+    group: ci-caller-${{ github.event.pull_request.number || github.ref }}
+    cancel-in-progress: true
+
+jobs:
+"""
+CD_SETTINGS = """\
+permissions:
+    contents: read
+
+concurrency:
+    group: cd-caller-${{ github.ref }}
+    cancel-in-progress: false
+
+jobs:
+"""
+
+
+class CompanyTriggers(PythonJobs):
+    bake_manage_content: bool = True
+
+    def _get_managed_files(self) -> dict[str, ManagedFile]:
+        files = super()._get_managed_files()
+        files[CD] = files[CD].set_default("events", CD_EVENTS_WITH_INPUTS)
+        return files
+
+
+class FixesPermissions(FlowOnly):
+    def _get_managed_files(self) -> dict[str, ManagedFile]:
+        files = super()._get_managed_files()
+        files[CI] = files[CI].set_default("permissions", "permissions: read-all\n")
+        return files
+
+
+class TestTriggers:
+    @pytest.mark.parametrize(
+        ("path", "events", "settings"),
+        [(CI, CI_EVENTS, CI_SETTINGS), (CD, CD_EVENTS, CD_SETTINGS)],
+        ids=["ci", "cd"],
+    )
+    def test_the_default_triggers_sit_in_one_editable_block_above_fixed_settings(
+        self, tmp_path: Path, path: str, events: str, settings: str
+    ) -> None:
+        text = _sync(FlowOnly, tmp_path)[path]
+
+        assert f"{EVENTS_MARKER}{events}\n{settings}{VERSIONING_BANNER}" in text
+        assert "editable" not in _lock(tmp_path, path)
+
+    def test_a_space_changes_the_default_triggers_of_cd(self, tmp_path: Path) -> None:
+        files = _sync(CompanyTriggers, tmp_path)
+
+        assert f"{EVENTS_MARKER}{CD_EVENTS_WITH_INPUTS}\n{CD_SETTINGS}" in files[CD]
+        assert files[CD].endswith(TEST_AND_LINT)
+        assert f"{EVENTS_MARKER}{CI_EVENTS}\n{CI_SETTINGS}" in files[CI]
+        assert "editable" not in _lock(tmp_path, CD)
+
+    def test_a_repo_s_edit_to_the_triggers_is_kept_across_syncs(self, tmp_path: Path) -> None:
+        _sync(FlowOnly, tmp_path)
+        _edit(tmp_path, FlowOnly, CI_EVENTS, REPO_EVENTS)
+
+        text = _sync(FlowOnly, tmp_path)[CI]
+
+        assert f"{EVENTS_MARKER}{REPO_EVENTS}\n{CI_SETTINGS}{VERSIONING_BANNER}" in text
+        assert _lock(tmp_path, CI)["editable"] == {"events": REPO_EVENTS}
+
+    def test_a_repo_s_triggers_win_over_a_space_s_default(self, tmp_path: Path) -> None:
+        _sync(CompanyTriggers, tmp_path)
+        workflow = tmp_path / CD
+        workflow.write_text(workflow.read_text().replace(CD_EVENTS_WITH_INPUTS, REPO_EVENTS))
+        _sync(CompanyTriggers, tmp_path)
+
+        text = _sync(CompanyTriggers, tmp_path)[CD]
+
+        assert f"{EVENTS_MARKER}{REPO_EVENTS}\n{CD_SETTINGS}" in text
+        assert text.endswith(TEST_AND_LINT)
+        assert _lock(tmp_path, CD)["editable"] == {"events": REPO_EVENTS}
+
+    def test_permissions_are_no_block_a_space_can_change(
+        self, tmp_path: Path, capsys: pytest.CaptureFixture
+    ) -> None:
+        err = _sync_error(FixesPermissions, tmp_path, capsys)
+
+        assert "permissions" in err
+
+
 class TestReadingJobFiles:
     @pytest.mark.parametrize(
         ("text", "message"),

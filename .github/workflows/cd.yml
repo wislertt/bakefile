@@ -2,6 +2,7 @@
 name: cd
 
 on:
+    # (editable)
     push:
         branches:
             - main

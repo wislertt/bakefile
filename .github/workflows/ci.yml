@@ -2,6 +2,7 @@
 name: ci
 
 on:
+    # (editable)
     pull_request:
         types: [opened, synchronize, reopened]
 
