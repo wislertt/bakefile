@@ -20,19 +20,19 @@ class Entry:
 
 @dataclass(frozen=True, slots=True)
 class EntryStarted:
-    name: str
+    index: int
     at: float
 
 
 @dataclass(frozen=True, slots=True)
 class EntryWrote:
-    name: str
+    index: int
     line: str
 
 
 @dataclass(frozen=True, slots=True)
 class EntryEnded:
-    name: str
+    index: int
     exit_code: int
     at: float
 
@@ -64,11 +64,11 @@ class BatchDisplay:
         self.show_start = show_start
         self.show_fail_output = show_fail_output
         self.marks = marks
-        self._states = {entry.name: _State(entry) for entry in entries}
+        self._states = [_State(entry) for entry in entries]
         self._name_width = max((len(entry.name) for entry in entries), default=0)
 
     def apply(self, event: Event) -> list[Text]:
-        state = self._states[event.name]
+        state = self._states[event.index]
         match event:
             case EntryStarted(at=at):
                 state.started_at = at
@@ -84,9 +84,7 @@ class BatchDisplay:
                 return lines
 
     def frame(self, width: int, height: int, now: float) -> list[Text]:
-        running = [
-            s for s in self._states.values() if s.started_at is not None and s.ended_at is None
-        ]
+        running = [s for s in self._states if s.started_at is not None and s.ended_at is None]
         width = min(width, MAX_LIVE_WIDTH)
         cap = max(1, height - 1)
         shown = running if len(running) <= cap else running[: cap - 1]
@@ -96,7 +94,7 @@ class BatchDisplay:
         return lines
 
     def summary(self, now: float) -> list[Text]:
-        states = list(self._states.values())
+        states = self._states
         failed = [s for s in states if s.exit_code not in (None, 0)]
         passed = sum(1 for s in states if s.exit_code == 0)
         skipped = sum(1 for s in states if s.started_at is None)
@@ -120,7 +118,7 @@ class BatchDisplay:
         return lines
 
     def dry_run(self) -> list[Text]:
-        return [self._start_line(state) for state in self._states.values()]
+        return [self._start_line(state) for state in self._states]
 
     def _start_line(self, state: _State) -> Text:
         return start_line(
