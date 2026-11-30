@@ -26,14 +26,10 @@ from bakelib import (
     ZervFlowGitHubActionsSpace,
     params,
 )
-from bakelib.managed_content import ManagedFile
 from bakelib.spaces.github_actions import (
-    ZERV_CD_VERSIONING,
     ZERV_CHECK_DEPLOY_LABEL,
-    ZERV_CI_VERSIONING,
-    ZervFlowJob,
+    ZERV_FLOW_PYTHON_LIB,
     ZervFlowJobs,
-    ZervFlowWorkflow,
 )
 from scripts.locked_pins import (
     PYPROJECT_PATH,
@@ -46,46 +42,6 @@ from scripts.locked_pins import (
 )
 
 logger = logging.getLogger(__name__)
-
-WORKFLOWS_PACKAGE = "bakelib.spaces.github_actions"
-TEST_JOB = """\
-uses: $/.github/workflows/test.yml
-# repository secrets; to use an environment, edit this job and drop the ignore
-# jactionlint ignore=secrets-outside-env
-secrets:
-    SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
-    CODECOV_TOKEN: ${{ secrets.CODECOV_TOKEN }}
-"""
-PRE_COMMIT_JOB = "uses: $/.github/workflows/pre-commit.yml\n"
-PUBLISH_PYPI_JOB = """\
-needs: zerv-versioning
-uses: $/.github/workflows/publish.yml
-with:
-    version: ${{ fromJson(needs.zerv-versioning.outputs.versions).pep440 }}
-    registry: pypi
-# repository secrets; to use an environment, edit this job and drop the ignore
-# jactionlint ignore=secrets-outside-env
-secrets:
-    PYPI_API_TOKEN: ${{ secrets.PYPI_API_TOKEN }}
-"""
-CHECKS = [ZervFlowJob("test", TEST_JOB), ZervFlowJob("pre-commit", PRE_COMMIT_JOB)]
-ZERV_FLOW = ZervFlowJobs(
-    ci=ZervFlowWorkflow(
-        versioning=ZERV_CI_VERSIONING,
-        test_and_lint=CHECKS,
-        # ci's hand-written test-PyPI job needs this gate
-        deploy=[ZERV_CHECK_DEPLOY_LABEL],
-    ),
-    cd=ZervFlowWorkflow(
-        versioning=ZERV_CD_VERSIONING,
-        test_and_lint=CHECKS,
-        deploy=[ZervFlowJob("publish-pypi", PUBLISH_PYPI_JOB)],
-    ),
-    workflows={
-        f".github/workflows/{name}": ManagedFile(WORKFLOWS_PACKAGE, name)
-        for name in ("test.yml", "pre-commit.yml", "publish.yml")
-    },
-)
 
 
 class MyBakebook(
@@ -100,7 +56,7 @@ class MyBakebook(
     bake_log: str = DEFAULT_BAKE_LOG
     bake_log_verbosity: params.BakeLogVerbosityField = 3
     bake_log_pretty: bool = DEFAULT_BAKE_LOG_PRETTY
-    zerv_flow = ZERV_FLOW
+    zerv_flow = ZERV_FLOW_PYTHON_LIB
 
     #: Chicken-and-egg credentials for fnox's own providers (see FnoxSpace).
     fnox_bootstrap_secrets: ClassVar[Mapping[str, str]] = {
@@ -114,6 +70,12 @@ class MyBakebook(
         mise_tools = super()._get_mise_tools()
         mise_tools.remove("pipx:bakefile[extras=locked]")
         return mise_tools
+
+    def _get_zerv_flow_jobs(self) -> ZervFlowJobs:
+        jobs = super()._get_zerv_flow_jobs()
+        # ci's hand-written test-PyPI job needs this gate
+        jobs.ci.deploy.jobs.append(ZERV_CHECK_DEPLOY_LABEL)
+        return jobs
 
     def _update_project(self) -> None:
         super()._update_project()

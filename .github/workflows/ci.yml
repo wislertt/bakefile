@@ -58,7 +58,7 @@ jobs:
     # ====================================================
     test:
         uses: $/.github/workflows/test.yml
-        # repository secrets; to use an environment, edit this job and drop the ignore
+        # repository secrets; to use an environment, take this job over in the section's block and drop the ignore
         # jactionlint ignore=secrets-outside-env
         secrets:
             SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}

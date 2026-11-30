@@ -21,7 +21,7 @@ For the session that picks this up with no context:
 - `zerv-flow` is at f93af80, one commit ahead of `refactor/bakelib-restructure` (0372593). That commit holds tickets 01 to 05.
 - Baseline at f93af80: 3222 tests passed, 3 xfailed; `bake lint` and `bake mc sync` clean.
 - Only bakefile's own repo has managed ci and cd workflows, so no other repo upgrades from the layout this plan replaces.
-- Still open from before, each only when the user asks: after the base pull request is squash-merged, merge its target branch into `zerv-flow` as a new commit; decide the unused `test.yml`, `pre-commit.yml` and `publish.yml` templates with [the backlog note](../backlog/zerv-flow-stack-jobs.md).
+- Still open from before, each only when the user asks: after the base pull request is squash-merged, merge its target branch into `zerv-flow` as a new commit; decide the unused `test.yml`, `pre-commit.yml` and `publish.yml` templates with the backlog note on zerv flow stack jobs (deleted in ticket 12).
 
 ## Why: what the review found
 

@@ -4,7 +4,7 @@ Status: resolved
 
 Blocked by: 10
 
-Spec: [zerv flow jobs and sections](../spec.md), stories 61 to 69, 71 and 72, and the sections "Shipped Python jobs and kinds" under Implementation Decisions and Testing Decisions. Background: [the backlog note](../../backlog/zerv-flow-stack-jobs.md).
+Spec: [zerv flow jobs and sections](../spec.md), stories 61 to 69, 71 and 72, and the sections "Shipped Python jobs and kinds" under Implementation Decisions and Testing Decisions. Background: the backlog note on zerv flow stack jobs (deleted in ticket 12).
 
 **What to build:** a Python repo gets its flow by picking a kind. bakelib exports the `test`, `pre-commit` and `publish-pypi` jobs and two kinds built from them, a Python project and a Python library. A bakebook that sets `zerv_flow` to one of them gets ci and cd with those jobs and the reusable workflow files they call, with no job text of its own. bakefile's own bakebook does not change in this ticket, so the repo's rendered workflows stay as they are.
 
