@@ -2434,3 +2434,19 @@ class TestRedact:
         logged = self._logged(caplog)
         assert self.SECRET not in logged
         assert "<redacted>" in logged
+
+
+class TestRunLines:
+    def test_hands_merged_lines_in_written_order_and_returns_exit_code(
+        self, tmp_path: Path
+    ) -> None:
+        lines: list[str] = []
+
+        code = main.run_lines(
+            "echo out; echo err >&2; printf 'cr\\r\\n'; pwd; exit 3",
+            on_line=lines.append,
+            cwd=tmp_path,
+        )
+
+        assert code == 3
+        assert lines == ["out", "err", "cr", str(tmp_path.resolve())]

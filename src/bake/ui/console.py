@@ -1,4 +1,3 @@
-import sys
 import textwrap
 from contextlib import contextmanager
 from typing import Any, Literal, NotRequired
@@ -12,6 +11,7 @@ from rich.rule import Rule
 from rich.text import Text
 from typing_extensions import TypedDict, Unpack
 
+from bake.ui.look import MARKS, supports_unicode
 from bake.ui.style import BLUE, BOLD_BLUE, BOLD_GREEN
 from bake.utils.settings import bake_settings
 
@@ -31,14 +31,7 @@ _LEGACY_WINDOWS_DEFAULT = (
     False if bake_settings.github_actions else None
 )
 
-UNICODE_ENCODINGS = {"utf-8", "utf-16", "utf-32", "utf-16-le", "utf-16-be"}
-
-
-def _supports_unicode() -> bool:
-    return sys.stdout.encoding.lower() in UNICODE_ENCODINGS
-
-
-ARROW = "❯" if _supports_unicode() else ">"  # noqa: RUF001
+ARROW = MARKS.cmd
 
 BLOCK_WIDTH = 70
 
@@ -152,7 +145,7 @@ def _get_prefix(console: Console, emoji_code: str | None, label: str, label_styl
 
     # Strip emoji/unicode in non-UTF contexts (e.g., Windows CI) to avoid encoding issues
     emoji_str = ""
-    if emoji_code and _supports_unicode():
+    if emoji_code and supports_unicode():
         emoji_str = _replace_emoji(emoji_code) + " "
 
     # Text bypasses rich markup/highlight kwargs, so label styling is independent.
