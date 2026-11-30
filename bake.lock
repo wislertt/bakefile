@@ -12,29 +12,29 @@ editable.deploy = "    publish-test-pypi:\n        needs: zerv-versioning\n     
 
 [managed-content.".github/workflows/ci.yml"]
 template = "bakelib.spaces.github_actions:ci.yml"
-hash = "sha256:085410a3854470e202366458fb1d8d62a1cf54dc1cbc4a615323b2261ada6d05"
-editable.deploy = "    publish-test-pypi:\n        if: ${{ needs.check-deploy-label.outputs.has_label == 'true' }}\n        needs: [zerv-versioning, check-deploy-label]\n        uses: $/.github/workflows/publish.yml\n        with:\n            version: ${{ fromJson(needs.zerv-versioning.outputs.versions).pep440 }}\n            registry: test-pypi\n            allow_fail: true # test-pypi is unreliable\n        # repository secrets; to use an environment, edit this job and drop the ignore\n        # jactionlint ignore=secrets-outside-env\n        secrets:\n            PYPI_API_TOKEN: ${{ secrets.TEST_PYPI_API_TOKEN }}\n"
+hash = "sha256:3dc24aa4c75dd9a4370f99bce6e301e199f745bf8605f75e5e05e848c96abd55"
+editable.deploy = "    publish-test-pypi:\n        if: ${{ needs.check-pre-release.outputs.has_label == 'true' }}\n        needs: [zerv-versioning, check-pre-release]\n        uses: $/.github/workflows/publish.yml\n        with:\n            version: ${{ fromJson(needs.zerv-versioning.outputs.versions).pep440 }}\n            registry: test-pypi\n            allow_fail: true # test-pypi is unreliable\n        # repository secrets; to use an environment, edit this job and drop the ignore\n        # jactionlint ignore=secrets-outside-env\n        secrets:\n            PYPI_API_TOKEN: ${{ secrets.TEST_PYPI_API_TOKEN }}\n"
 
 [managed-content.".github/workflows/pre-commit.yml"]
 template = "bakelib.spaces.github_actions:pre-commit.yml"
-hash = "sha256:03433a391f1ec656ece1a4a468dbba8eb2a2bb091093cdc258d7bda546258074"
+hash = "sha256:e55f5696bc5b73e89540beb75b7d0556fd1fcbfc7fe81629d4f6a011bd732f83"
 
 [managed-content.".github/workflows/publish.yml"]
 template = "bakelib.spaces.github_actions:publish.yml"
-hash = "sha256:d83cdfc292c2c6067d9cc03038dfeead7bbda5b1868b013106405aebc34d079c"
+hash = "sha256:a569ac921f626a068a6ae2d64a2d6cd588048cec8030c89e9caf1f4a5e3c777f"
 
 [managed-content.".github/workflows/security.yml"]
 template = "bakelib.spaces.github_actions:security.yml"
-hash = "sha256:0ade6f15bca4ddbbf1813f83b466a535a0da449f5e7756951a82b7939cf9b5ce"
+hash = "sha256:699129075100926a2f9eee5a4cd6b19ae08cc648701c45e7920f2c1f39d2a1c2"
 
 [managed-content.".github/workflows/semantic-pull-request.yml"]
 template = "bakelib.spaces.github_actions:semantic-pull-request.yml"
-hash = "sha256:79798ca7db43a68e3f3bc2135ce2917fb11a70c79d53eef3bc81d6b7a559837e"
+hash = "sha256:3f681d4aaee1828f421c2004138259d053bd7127172ca7e52e6a0507b94a071f"
 
 [managed-content.".github/workflows/test.yml"]
 template = "bakelib.spaces.github_actions:test.yml"
-hash = "sha256:a6148b7a5fa6ebd665064b9eb19b60d5248f8c91d8dc25802063564c0cf0ece4"
-editable.jobs = "    test-integration:\n        name: test-integration\n        strategy:\n            fail-fast: false\n            matrix:\n                os: [ubuntu-24.04, windows-2025, macos-26]\n        runs-on: ${{ matrix.os }}\n        timeout-minutes: 30\n\n        steps:\n            - name: checkout\n              uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1\n              with:\n                  fetch-depth: 0\n\n            - name: set-python-version\n              env:\n                  PYTHON_VERSION: ${{ inputs.target_python_version }}\n              run: echo \"$PYTHON_VERSION\" > .python-version\n\n            - name: setup-mise\n              uses: jdx/mise-action@924e7c586e33d7d4bae9c14e26c5d22e2beb6e78 # v5.3.0\n\n            - name: cache-venv\n              env:\n                  CACHE_KEY_PREFIX: venv-${{ github.workflow }}-${{ github.job }}-${{ runner.os }}\n                  CACHE_KEY_DEPS: ${{ hashFiles('uv.lock') }}\n              uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0\n              with:\n                  path: |\n                      ~/.local/share/uv\n                      ~/.cache/uv\n                      ${{ github.workspace }}/.venv\n                  key: ${{ env.CACHE_KEY_PREFIX }}-${{ env.CACHE_KEY_DEPS }}-${{ github.run_id }}-${{ github.run_attempt }}\n                  restore-keys: |\n                      ${{ env.CACHE_KEY_PREFIX }}-${{ env.CACHE_KEY_DEPS }}-\n                      ${{ env.CACHE_KEY_PREFIX }}-\n\n            - name: install-dependencies\n              run: uv sync --all-extras --all-groups --frozen\n\n            - name: setup-path\n              run: |\n                  if [ \"$RUNNER_OS\" == \"Windows\" ]; then\n                      echo \"$GITHUB_WORKSPACE/.venv/Scripts\" >> \"$GITHUB_PATH\"\n                  else\n                      echo \"$GITHUB_WORKSPACE/.venv/bin\" >> \"$GITHUB_PATH\"\n                  fi\n\n            - name: run-integration-tests\n              run: bake test-integration\n"
+hash = "sha256:e3c6c52080d06ec522e7e076fd3d00f59f088b39f5c510d160533eeeb6a814a8"
+editable.jobs = "    test-integration:\n        name: test-integration\n        strategy:\n            fail-fast: false\n            matrix:\n                os: [ubuntu-latest, windows-latest, macos-latest]\n        runs-on: ${{ matrix.os }}\n        timeout-minutes: 30\n\n        steps:\n            - name: checkout\n              uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1\n              with:\n                  fetch-depth: 0\n\n            - name: set-python-version\n              env:\n                  PYTHON_VERSION: ${{ inputs.target_python_version }}\n              run: echo \"$PYTHON_VERSION\" > .python-version\n\n            - name: setup-mise\n              uses: jdx/mise-action@924e7c586e33d7d4bae9c14e26c5d22e2beb6e78 # v5.3.0\n\n            - name: cache-venv\n              env:\n                  CACHE_KEY_PREFIX: venv-${{ github.workflow }}-${{ github.job }}-${{ runner.os }}\n                  CACHE_KEY_DEPS: ${{ hashFiles('uv.lock') }}\n              uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0\n              with:\n                  path: |\n                      ~/.local/share/uv\n                      ~/.cache/uv\n                      ${{ github.workspace }}/.venv\n                  key: ${{ env.CACHE_KEY_PREFIX }}-${{ env.CACHE_KEY_DEPS }}-${{ github.run_id }}-${{ github.run_attempt }}\n                  restore-keys: |\n                      ${{ env.CACHE_KEY_PREFIX }}-${{ env.CACHE_KEY_DEPS }}-\n                      ${{ env.CACHE_KEY_PREFIX }}-\n\n            - name: install-dependencies\n              run: uv sync --all-extras --all-groups --frozen\n\n            - name: setup-path\n              run: |\n                  if [ \"$RUNNER_OS\" == \"Windows\" ]; then\n                      echo \"$GITHUB_WORKSPACE/.venv/Scripts\" >> \"$GITHUB_PATH\"\n                  else\n                      echo \"$GITHUB_WORKSPACE/.venv/bin\" >> \"$GITHUB_PATH\"\n                  fi\n\n            - name: run-integration-tests\n              run: bake test-integration\n"
 
 [managed-content.".gitignore"]
 template = "bakelib.spaces.base:gitignore"

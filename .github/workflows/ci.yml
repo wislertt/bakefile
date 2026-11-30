@@ -72,19 +72,10 @@ jobs:
     # ====================================================
     # Deployment without environment
     # ====================================================
-    check-deploy-label:
-        name: check-deploy-label
-        permissions:
-            pull-requests: read # read the deploy label of the pull request
-        # (editable) pin
-        uses: wislertt/zerv/.github/workflows/shared-check-pr-label-and-branch.yml@348c40b7e38f9ac640b85919de2d45c7077f6507 # v0.8.42
-        with:
-            target_label: "deploy"
-
     # (editable) more jobs below
     publish-test-pypi:
-        if: ${{ needs.check-deploy-label.outputs.has_label == 'true' }}
-        needs: [zerv-versioning, check-deploy-label]
+        if: ${{ needs.check-pre-release.outputs.has_label == 'true' }}
+        needs: [zerv-versioning, check-pre-release]
         uses: $/.github/workflows/publish.yml
         with:
             version: ${{ fromJson(needs.zerv-versioning.outputs.versions).pep440 }}

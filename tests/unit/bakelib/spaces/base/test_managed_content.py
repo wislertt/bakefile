@@ -1795,14 +1795,14 @@ class TestWorkflows:
         assert (
             "    trivy-scan:\n"
             "        name: trivy-scan\n"
-            "        runs-on: ubuntu-24.04 # (editable)\n"
+            "        runs-on: ubuntu-latest # (editable)\n"
             "        timeout-minutes: 10 # (editable)\n"
             "        steps:\n"
         ) in written
         assert (
             "    gitleaks:\n"
             "        name: gitleaks\n"
-            "        runs-on: ubuntu-24.04 # (editable)\n"
+            "        runs-on: ubuntu-latest # (editable)\n"
             "        timeout-minutes: 10 # (editable)\n"
             "        steps:\n"
         ) in written
@@ -1909,7 +1909,7 @@ class TestWorkflows:
             "permissions:\n    contents: read\n\n"
             "defaults:\n    run:\n        shell: bash\n\njobs:\n"
             "    pre-commit:\n        name: pre-commit\n"
-            "        runs-on: ubuntu-24.04 # (editable)\n"
+            "        runs-on: ubuntu-latest # (editable)\n"
             "        timeout-minutes: 30 # (editable)\n"
             "        steps:\n"
         )
@@ -1930,7 +1930,7 @@ class TestWorkflows:
         assert (
             "    publish:\n"
             "        name: publish\n"
-            "        runs-on: ubuntu-24.04 # (editable)\n"
+            "        runs-on: ubuntu-latest # (editable)\n"
             "        timeout-minutes: 15 # (editable)\n"
             "        steps:\n"
         ) in written

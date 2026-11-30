@@ -21,6 +21,8 @@ from bakelib.spaces.github_actions import (
 from bakelib.utils.gitignore import Upstream
 
 SNAPSHOT_DIR = Path(__file__).parent / "github_gitignore"
+# the templates are held to the jactionlint config this repo lints its own workflows with
+JACTIONLINT_CONFIG = Path(__file__).parents[4] / ".github" / "jactionlint.yaml"
 # templates downloaded once from github/gitignore at this commit, so the expected .gitignore is real
 SNAPSHOT_SHA = "5e329a286aeb62cf9f7ffa6cf8721c4c3caae5b4"
 GITHUB_GITIGNORE_SNAPSHOT = Upstream(
@@ -143,4 +145,4 @@ def test_every_workflow_template_has_a_pedantic_case() -> None:
 
 @pytest.mark.parametrize("case", WORKFLOW_CASES, ids=str)
 def test_workflow_template_passes_jactionlint_pedantic(case: TemplateCase, tmp_path: Path) -> None:
-    SUITE.assert_passes_jactionlint(case, tmp_path)
+    SUITE.assert_passes_jactionlint(case, tmp_path, config_file=JACTIONLINT_CONFIG)

@@ -34,7 +34,7 @@ jobs:
         strategy:
             fail-fast: false
             matrix:
-                os: [{% editable test_os %}ubuntu-24.04, windows-2025, macos-26{% endeditable %}] # (editable)
+                os: [{% editable test_os %}ubuntu-latest, windows-latest, macos-latest{% endeditable %}] # (editable)
                 python-version: ${{ fromJson(inputs.python_versions) }}
         runs-on: {% editable test_runs_on %}${{ matrix.os }}{% endeditable %} # (editable)
         timeout-minutes: {% editable test_timeout %}30{% endeditable %} # (editable)

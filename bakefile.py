@@ -27,7 +27,6 @@ from bakelib import (
     params,
 )
 from bakelib.spaces.github_actions import (
-    ZERV_CHECK_DEPLOY_LABEL,
     ZERV_FLOW_PYTHON_LIB,
     ZervFlowJobs,
 )
@@ -73,8 +72,8 @@ class MyBakebook(
 
     def _get_zerv_flow_jobs(self) -> ZervFlowJobs:
         jobs = super()._get_zerv_flow_jobs()
-        # ci's hand-written test-PyPI job needs this gate
-        jobs.ci.deploy.jobs.insert(0, ZERV_CHECK_DEPLOY_LABEL)
+        # ci declares no job here; the section holds the hand-written test-PyPI job
+        jobs.ci.deploy.shown = True
         return jobs
 
     def _update_project(self) -> None:

@@ -176,12 +176,18 @@ class TemplateSuite:
         self._assert_reads_back_to_defaults(case, project_dir)
 
     def assert_passes_jactionlint(
-        self, case: TemplateCase, project_dir: Path, profile: str = "pedantic"
+        self,
+        case: TemplateCase,
+        project_dir: Path,
+        profile: str = "pedantic",
+        config_file: Path | None = None,
     ) -> None:
         self._sync(case, project_dir)
         # --strict-exit fails on warn and info findings too, which pedantic mostly reports
         jactionlint = _mise_executable("jactionlint")
         flags = ["--profile", profile, "--strict-exit", "--no-color", "--no-hints"]
+        if config_file is not None:
+            flags += ["--config-file", str(config_file)]
         result = subprocess.run(
             [jactionlint, *flags, case.path],
             cwd=project_dir,

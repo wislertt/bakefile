@@ -36,7 +36,7 @@ defaults:
 jobs:
     publish:
         name: publish
-        runs-on: ubuntu-24.04 # (editable)
+        runs-on: ubuntu-latest # (editable)
         timeout-minutes: 15 # (editable)
         steps:
             - name: checkout

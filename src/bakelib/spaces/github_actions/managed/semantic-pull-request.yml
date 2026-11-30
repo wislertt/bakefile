@@ -14,7 +14,7 @@ concurrency:
 jobs:
     semantic-pull-request:
         name: semantic-pull-request
-        runs-on: {% editable semantic_pull_request_runs_on %}ubuntu-24.04{% endeditable %} # (editable)
+        runs-on: {% editable semantic_pull_request_runs_on %}ubuntu-latest{% endeditable %} # (editable)
         timeout-minutes: {% editable semantic_pull_request_timeout %}5{% endeditable %} # (editable)
         steps:
             - name: validate-pr-title

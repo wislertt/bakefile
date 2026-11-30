@@ -43,7 +43,7 @@ jobs:
     test:
         strategy:
             matrix:
-                os: [ubuntu-24.04, windows-2025, macos-26]
+                os: [ubuntu-latest, windows-latest, macos-latest]
         runs-on: ${{ matrix.os }}
 
         steps:
@@ -70,7 +70,7 @@ For related caches that should be invalidated together:
 ```yaml
 jobs:
     pre-commit:
-        runs-on: ubuntu-24.04
+        runs-on: ubuntu-latest
 
         steps:
             - name: cache-deps
