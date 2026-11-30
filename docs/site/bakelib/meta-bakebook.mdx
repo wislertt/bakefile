@@ -45,6 +45,29 @@ A SubBakebook can be a `MetaBakebook` itself, so `bake foreach` nests.
 
 A SubBakebook that lacks the command fails like any other failure. The run ends with a summary and exits non-zero when any SubBakebook failed.
 
+On a terminal, each running SubBakebook owns one line, redrawn in place: a spinner, its name, the last line of its output (its command until it writes any) and its elapsed time. A line that ends turns into its result:
+
+```
+✓ services/auth                                    0.8s
+⠹ services/billing  Resolved 42 packages in 12ms   2.1s
+⠸ infra             $ bake -C infra lint           0.1s
+```
+
+A failed SubBakebook prints its output at once, stdout and stderr merged in the order they were written, and the run ends in a one-line summary:
+
+```
+✓ services/auth     0.8s
+✗ services/billing  exit 3  0.4s
+  │ out
+  │ boom
+✓ infra             2.1s
+
+2 passed, 1 failed in 2.4s
+  ✗ services/billing (exit 3)
+```
+
+Piped or in CI, nothing is redrawn: only the result lines, failure output and summary are printed. With `-c 1`, each SubBakebook's output streams raw between its start and result lines. Ctrl-C stops every running SubBakebook and leaves the terminal clean.
+
 To make a root run its SubBakebooks in order by default (Terraform layers, for example), set `foreach_concurrency` in a subclass:
 
 ```python

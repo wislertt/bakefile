@@ -25,6 +25,11 @@ _FORCE_TERMINAL_DEFAULT = (
     True if bake_settings.github_actions else None
 )
 
+_FORCE_INTERACTIVE_DEFAULT = (
+    # A forced terminal in GitHub Actions is still a log: never redraw lines in place.
+    False if bake_settings.github_actions else None
+)
+
 _LEGACY_WINDOWS_DEFAULT = (
     # Force disable legacy Windows mode in GitHub Actions to use ANSI codes.
     # GitHub Actions Windows runners support ANSI, but rich may auto-detect legacy mode.
@@ -120,12 +125,14 @@ out = Console(
     stderr=False,
     no_color=not bake_settings.colors_enabled(),
     force_terminal=_FORCE_TERMINAL_DEFAULT,
+    force_interactive=_FORCE_INTERACTIVE_DEFAULT,
     legacy_windows=_LEGACY_WINDOWS_DEFAULT,
 )
 err = Console(
     stderr=True,
     no_color=not bake_settings.colors_enabled(),
     force_terminal=_FORCE_TERMINAL_DEFAULT,
+    force_interactive=_FORCE_INTERACTIVE_DEFAULT,
     legacy_windows=_LEGACY_WINDOWS_DEFAULT,
 )
 plain_out = Console(no_color=True, stderr=False)

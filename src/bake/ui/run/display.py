@@ -5,6 +5,10 @@ from rich.text import Text
 
 from bake.ui.look import MARKS, Marks, format_duration, gutter_block, result_line, start_line
 
+MAX_LIVE_WIDTH = 100
+TIME_WIDTH = 6
+SPINNER_FPS = 10
+
 __all__ = ["BatchDisplay", "Entry", "EntryEnded", "EntryStarted", "EntryWrote", "Event"]
 
 
@@ -77,6 +81,18 @@ class BatchDisplay:
                     lines += gutter_block(state.lines, marks=self.marks)
                 return lines
 
+    def frame(self, width: int, height: int, now: float) -> list[Text]:
+        running = [
+            s for s in self._states.values() if s.started_at is not None and s.ended_at is None
+        ]
+        width = min(width, MAX_LIVE_WIDTH)
+        cap = max(1, height - 1)
+        shown = running if len(running) <= cap else running[: cap - 1]
+        lines = [self._live_line(state, width, now) for state in shown]
+        if hidden := len(running) - len(shown):
+            lines.append(Text(f"  {self.marks.ellipsis} {hidden} more running", style="dim"))
+        return lines
+
     def summary(self, now: float) -> list[Text]:
         states = list(self._states.values())
         failed = [s for s in states if s.exit_code not in (None, 0)]
@@ -122,3 +138,42 @@ class BatchDisplay:
             name_width=self._name_width,
             marks=self.marks,
         )
+
+    def _live_line(self, state: _State, width: int, now: float) -> Text:
+        assert state.started_at is not None
+        spinner = self.marks.spinner
+        avail = max(1, width - 2 - 1 - TIME_WIDTH)  # mark and space, gap, time column
+        name_width = min(self._name_width, avail)
+        detail_width = avail - name_width - 2
+        line = Text()
+        line.append(spinner[int(now * SPINNER_FPS) % len(spinner)], style="cyan")
+        line.append(" ")
+        name = self._fit(Text(state.entry.name, style="bold"), name_width)
+        line.append_text(name)
+        line.append(" " * (name_width - name.cell_len))
+        if detail_width >= 4:
+            detail = _last_visible(state.lines) or f"$ {state.entry.command}"
+            fitted = self._fit(Text(detail, style="dim"), detail_width)
+            line.append("  ")
+            line.append_text(fitted)
+            line.append(" " * (detail_width - fitted.cell_len))
+        line.append(" ")
+        line.append(format_duration(now - state.started_at).rjust(TIME_WIDTH), style="dim")
+        return line
+
+    def _fit(self, text: Text, width: int) -> Text:
+        if text.cell_len <= width:
+            return text
+        ellipsis = self.marks.ellipsis
+        text = text.copy()
+        text.truncate(max(0, width - len(ellipsis)))
+        text.append(ellipsis, style=text.style)
+        return text
+
+
+def _last_visible(lines: list[str]) -> str:
+    for line in reversed(lines):
+        # A progress bar redraws with \r; only its last state is visible.
+        if visible := Text.from_ansi(line.rsplit("\r", 1)[-1]).plain.strip():
+            return visible
+    return ""
