@@ -19,6 +19,13 @@ from bakelib.spaces.github_actions import (
     ZERV_CI_VERSIONING,
     ZERV_CI_VERSIONING_MINIMAL,
     ZERV_FLOW_BASE,
+    ZERV_FLOW_PYTHON,
+    ZERV_FLOW_PYTHON_LIB,
+    ZERV_PRE_COMMIT,
+    ZERV_PUBLISH_PYPI,
+    ZERV_PYTHON_LIB_WORKFLOWS,
+    ZERV_PYTHON_WORKFLOWS,
+    ZERV_TEST,
     ZervFlowGitHubActionsSpace,
     ZervFlowJob,
     ZervFlowJobs,
@@ -1536,6 +1543,180 @@ class TestKinds:
         text = _sync(ClearsPickedVersioning, tmp_path)[CI]
 
         assert f"jobs:\n{VERSIONING_BANNER}{MORE_JOBS}{TEST_AND_LINT}" in text
+
+
+TAKE_OVER = (
+    "        # repository secrets; to use an environment, take this job over in the section's "
+    "block and drop the ignore\n"
+    "        # jactionlint ignore=secrets-outside-env\n"
+)
+SHIPPED_TEST = (
+    "    test:\n"
+    "        uses: $/.github/workflows/test.yml\n"
+    f"{TAKE_OVER}"
+    "        secrets:\n"
+    "            SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}\n"
+    "            CODECOV_TOKEN: ${{ secrets.CODECOV_TOKEN }}\n"
+)
+SHIPPED_PRE_COMMIT = "    pre-commit:\n        uses: $/.github/workflows/pre-commit.yml\n"
+SHIPPED_TEST_AND_LINT = f"\n{TEST_AND_LINT_BANNER}{SHIPPED_TEST}\n{SHIPPED_PRE_COMMIT}\n{MORE_JOBS}"
+SHIPPED_PUBLISH_PYPI = (
+    "    publish-pypi:\n"
+    "        needs: zerv-versioning\n"
+    "        uses: $/.github/workflows/publish.yml\n"
+    "        with:\n"
+    "            version: ${{ fromJson(needs.zerv-versioning.outputs.versions).pep440 }}\n"
+    "            registry: pypi\n"
+    f"{TAKE_OVER}"
+    "        secrets:\n"
+    "            PYPI_API_TOKEN: ${{ secrets.PYPI_API_TOKEN }}\n"
+)
+SHIPPED_DEPLOY = f"\n{DEPLOY_BANNER}{SHIPPED_PUBLISH_PYPI}\n{MORE_JOBS}"
+FLOW_WORKFLOWS = {CI, CD, SEMANTIC_PR_WORKFLOW}
+COMPANY_TEST = ZervFlowJob("test", "uses: company/workflows/.github/workflows/test.yml@v1\n")
+COMPANY_LIB = ZervFlowJobs(
+    ci=ZervFlowWorkflow(versioning=ZERV_CI_VERSIONING_MINIMAL, test_and_lint=[ZERV_PRE_COMMIT]),
+    cd=ZervFlowWorkflow(
+        versioning=ZERV_CD_VERSIONING,
+        test_and_lint=[ZERV_PRE_COMMIT, ZERV_TEST],
+        deploy=[ZERV_PUBLISH_PYPI],
+    ),
+    workflows=ZERV_PYTHON_LIB_WORKFLOWS,
+)
+
+
+class PicksShippedPython(PythonSpace, ZervFlowGitHubActionsSpace):
+    bake_manage_content: bool = True
+    zerv_flow = ZERV_FLOW_PYTHON
+
+
+class PicksShippedPythonLib(PythonLibSpace, ZervFlowGitHubActionsSpace):
+    bake_manage_content: bool = True
+    zerv_flow = ZERV_FLOW_PYTHON_LIB
+
+
+class ChangesShippedPythonLib(PicksShippedPythonLib):
+    def _get_zerv_flow_jobs(self) -> ZervFlowJobs:
+        jobs = super()._get_zerv_flow_jobs()
+        jobs.ci.deploy.jobs.insert(0, ZERV_CHECK_DEPLOY_LABEL)
+        for workflow in (jobs.ci, jobs.cd):
+            checks = workflow.test_and_lint
+            del checks.jobs[checks.index("pre-commit")]
+            checks.jobs[checks.index("test")] = COMPANY_TEST
+        for path in ZERV_PYTHON_WORKFLOWS:
+            del jobs.workflows[path]
+        return jobs
+
+
+class PicksCompanyLib(ZervFlowGitHubActionsSpace):
+    bake_manage_content: bool = True
+    zerv_flow = COMPANY_LIB
+
+
+class TestShippedPythonKinds:
+    def test_the_python_kind_writes_test_and_pre_commit_in_ci_and_cd_with_their_workflows(
+        self, tmp_path: Path
+    ) -> None:
+        files = _sync(PicksShippedPython, tmp_path)
+
+        assert files[CI].endswith(SHIPPED_TEST_AND_LINT)
+        assert files[CD].endswith(SHIPPED_TEST_AND_LINT)
+        assert _versioning_jobs(files[CI]).startswith("    check-pre-release:\n")
+        assert _versioning_jobs(files[CD]).startswith("    semantic-release:\n")
+        assert _workflows(files) == FLOW_WORKFLOWS | {TEST_WORKFLOW, PRE_COMMIT_WORKFLOW}
+
+    def test_the_python_library_kind_also_publishes_to_pypi_from_cd(self, tmp_path: Path) -> None:
+        files = _sync(PicksShippedPythonLib, tmp_path)
+
+        assert files[CI].endswith(SHIPPED_TEST_AND_LINT)
+        assert files[CD].endswith(SHIPPED_TEST_AND_LINT + SHIPPED_DEPLOY)
+        assert _workflows(files) == FLOW_WORKFLOWS | {
+            TEST_WORKFLOW,
+            PRE_COMMIT_WORKFLOW,
+            PUBLISH_WORKFLOW,
+        }
+
+    @pytest.mark.parametrize("space_cls", [PicksShippedPython, PicksShippedPythonLib])
+    def test_a_second_sync_of_a_picked_kind_writes_nothing(
+        self, tmp_path: Path, capsys: pytest.CaptureFixture, space_cls: type[BaseSpace]
+    ) -> None:
+        files = _sync(space_cls, tmp_path)
+        capsys.readouterr()
+
+        assert _sync(space_cls, tmp_path) == files
+        assert "managed content up to date" in strip_ansi(capsys.readouterr().err)
+
+    @pytest.mark.parametrize("path", [CI, CD])
+    def test_the_shipped_jobs_call_local_workflows_so_they_get_no_pin_block(
+        self, tmp_path: Path, path: str
+    ) -> None:
+        files = _sync(PicksShippedPythonLib, tmp_path)
+
+        shipped = files[path].split(TEST_AND_LINT_BANNER)[1]
+
+        assert "(editable) pin" not in shipped
+
+    def test_the_hook_adds_a_gate_drops_pre_commit_and_replaces_test_on_a_shipped_kind(
+        self, tmp_path: Path
+    ) -> None:
+        files = _sync(ChangesShippedPythonLib, tmp_path)
+
+        company_test = (
+            f"\n{TEST_AND_LINT_BANNER}"
+            "    test:\n"
+            f"{PIN}"
+            "        uses: company/workflows/.github/workflows/test.yml@v1\n"
+            f"\n{MORE_JOBS}"
+        )
+        assert company_test in files[CI]
+        assert files[CI].endswith(
+            f"{DEPLOY_BANNER}"
+            "    check-deploy-label:\n"
+            "        name: check-deploy-label\n"
+            "        permissions:\n"
+            "            pull-requests: read # read the deploy label of the pull request\n"
+            f"{PIN}"
+            "        uses: wislertt/zerv/.github/workflows/shared-check-pr-label-and-branch.yml"
+            "@348c40b7e38f9ac640b85919de2d45c7077f6507 # v0.8.42\n"
+            "        with:\n"
+            '            target_label: "deploy"\n'
+            f"\n{MORE_JOBS}"
+        )
+        assert files[CD].endswith(company_test + SHIPPED_DEPLOY)
+        assert _workflows(files) == FLOW_WORKFLOWS | {PUBLISH_WORKFLOW}
+
+    def test_a_change_on_top_leaves_the_shipped_kinds_as_they_were(self, tmp_path: Path) -> None:
+        before = _sync(PicksShippedPythonLib, tmp_path / "before")
+
+        _sync(ChangesShippedPythonLib, tmp_path / "changed")
+
+        assert _sync(PicksShippedPythonLib, tmp_path / "after") == before
+        assert _sync(PicksShippedPython, tmp_path / "python")[CI] == before[CI]
+        assert set(ZERV_PYTHON_WORKFLOWS) == {TEST_WORKFLOW, PRE_COMMIT_WORKFLOW}
+
+    def test_a_company_kind_built_from_the_shipped_jobs_takes_their_workflows_as_one_value(
+        self, tmp_path: Path
+    ) -> None:
+        files = _sync(PicksCompanyLib, tmp_path)
+
+        assert files[CI].endswith(f"\n{TEST_AND_LINT_BANNER}{SHIPPED_PRE_COMMIT}\n{MORE_JOBS}")
+        assert files[CD].endswith(
+            f"\n{TEST_AND_LINT_BANNER}{SHIPPED_PRE_COMMIT}\n{SHIPPED_TEST}\n{MORE_JOBS}"
+            + SHIPPED_DEPLOY
+        )
+        assert _workflows(files) == FLOW_WORKFLOWS | {
+            TEST_WORKFLOW,
+            PRE_COMMIT_WORKFLOW,
+            PUBLISH_WORKFLOW,
+        }
+
+    def test_a_space_that_picks_nothing_gets_no_python_job_and_no_reusable_workflow(
+        self, tmp_path: Path
+    ) -> None:
+        files = _sync(FlowWithPythonLib, tmp_path)
+
+        assert _workflows(files) == FLOW_WORKFLOWS
+        assert "Test and Lint" not in files[CI] + files[CD]
 
 
 EVENTS_MARKER = "on:\n    # (editable)\n"

@@ -126,6 +126,10 @@ class ZervFlowJobs:
     cd: ZervFlowWorkflow = field(default_factory=ZervFlowWorkflow)
     workflows: dict[str, ManagedFile] = field(default_factory=dict)
 
+    def __post_init__(self) -> None:
+        # a copy, so a dict two kinds were built from is not shared between them
+        self.workflows = dict(self.workflows)
+
 
 def read_zerv_flow_jobs(path: Path) -> tuple[ZervFlowJob, ...]:
     bodies: dict[str, list[str]] = {}
@@ -173,6 +177,33 @@ ZERV_CHECK_DEPLOY_LABEL = _GATES["check-deploy-label"]
 ZERV_FLOW_BASE = ZervFlowJobs(
     ci=ZervFlowWorkflow(versioning=ZERV_CI_VERSIONING),
     cd=ZervFlowWorkflow(versioning=ZERV_CD_VERSIONING),
+)
+_PYTHON = {job.name: job for job in read_zerv_flow_jobs(JOBS_DIR / "python.yml")}
+ZERV_TEST = _PYTHON["test"]
+ZERV_PRE_COMMIT = _PYTHON["pre-commit"]
+ZERV_PUBLISH_PYPI = _PYTHON["publish-pypi"]
+_PYTHON_CHECKS = (ZERV_TEST, ZERV_PRE_COMMIT)
+ZERV_PYTHON_WORKFLOWS = {
+    ".github/workflows/test.yml": ManagedFile(__package__, "test.yml"),
+    ".github/workflows/pre-commit.yml": ManagedFile(__package__, "pre-commit.yml"),
+}
+ZERV_PYTHON_LIB_WORKFLOWS = {
+    **ZERV_PYTHON_WORKFLOWS,
+    ".github/workflows/publish.yml": ManagedFile(__package__, "publish.yml"),
+}
+ZERV_FLOW_PYTHON = ZervFlowJobs(
+    ci=ZervFlowWorkflow(versioning=ZERV_CI_VERSIONING, test_and_lint=_PYTHON_CHECKS),
+    cd=ZervFlowWorkflow(versioning=ZERV_CD_VERSIONING, test_and_lint=_PYTHON_CHECKS),
+    workflows=ZERV_PYTHON_WORKFLOWS,
+)
+ZERV_FLOW_PYTHON_LIB = ZervFlowJobs(
+    ci=ZervFlowWorkflow(versioning=ZERV_CI_VERSIONING, test_and_lint=_PYTHON_CHECKS),
+    cd=ZervFlowWorkflow(
+        versioning=ZERV_CD_VERSIONING,
+        test_and_lint=_PYTHON_CHECKS,
+        deploy=[ZERV_PUBLISH_PYPI],
+    ),
+    workflows=ZERV_PYTHON_LIB_WORKFLOWS,
 )
 
 

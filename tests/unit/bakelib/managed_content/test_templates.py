@@ -2,9 +2,7 @@ from pathlib import Path
 
 import pytest
 
-from bakelib.managed_content import ManagedFile
 from bakelib.managed_content.testing import TemplateCase, TemplateSuite
-from bakelib.spaces import github_actions
 from bakelib.spaces.dvc import DvcSpace
 from bakelib.spaces.github_actions import (
     ZERV_CD_VERSIONING,
@@ -12,6 +10,8 @@ from bakelib.spaces.github_actions import (
     ZERV_CHECK_DEPLOY_LABEL,
     ZERV_CI_VERSIONING,
     ZERV_CI_VERSIONING_MINIMAL,
+    ZERV_FLOW_PYTHON,
+    ZERV_FLOW_PYTHON_LIB,
     ZervFlowGitHubActionsSpace,
     ZervFlowJob,
     ZervFlowJobs,
@@ -29,13 +29,12 @@ GITHUB_GITIGNORE_SNAPSHOT = Upstream(
 )
 
 
-class ReusableWorkflowsSpace(ZervFlowGitHubActionsSpace):
-    # no bakelib Space declares jobs that call these; a repo adds them itself, as bakefile.py does
-    def _get_zerv_flow_jobs(self) -> ZervFlowJobs:
-        jobs = super()._get_zerv_flow_jobs()
-        for name in ("test.yml", "pre-commit.yml", "publish.yml"):
-            jobs.workflows[f".github/workflows/{name}"] = ManagedFile(github_actions.__name__, name)
-        return jobs
+class ZervFlowPythonSpace(ZervFlowGitHubActionsSpace):
+    zerv_flow = ZERV_FLOW_PYTHON
+
+
+class ZervFlowPythonLibSpace(ZervFlowGitHubActionsSpace):
+    zerv_flow = ZERV_FLOW_PYTHON_LIB
 
 
 class ZervFlowMinimalSpace(ZervFlowGitHubActionsSpace):
@@ -89,7 +88,13 @@ SUITE = TemplateSuite(
     expected_dir=Path(__file__).parent / "expected",
     gitignore_upstream=GITHUB_GITIGNORE_SNAPSHOT,
     space_attrs={DvcSpace: {"dvc_remote_name": "origin", "dvc_remote_url": "s3://bucket"}},
-    spaces=[ReusableWorkflowsSpace, ZervFlowMinimalSpace, ZervFlowGatesSpace, ZervFlowStepsSpace],
+    spaces=[
+        ZervFlowPythonSpace,
+        ZervFlowPythonLibSpace,
+        ZervFlowMinimalSpace,
+        ZervFlowGatesSpace,
+        ZervFlowStepsSpace,
+    ],
 )
 CASES = SUITE.cases()
 WORKFLOW_CASES = [case for case in CASES if case.path.startswith(".github/workflows/")]
