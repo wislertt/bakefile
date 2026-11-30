@@ -53,9 +53,11 @@ class BatchDisplay:
         *,
         show_success_output: bool = False,
         show_fail_output: bool = True,
+        show_start: bool = False,
         marks: Marks = MARKS,
     ) -> None:
         self.show_success_output = show_success_output
+        self.show_start = show_start
         self.show_fail_output = show_fail_output
         self.marks = marks
         self._states = {entry.name: _State(entry) for entry in entries}
@@ -66,7 +68,7 @@ class BatchDisplay:
         match event:
             case EntryStarted(at=at):
                 state.started_at = at
-                return []
+                return [self._start_line(state)] if self.show_start else []
             case EntryWrote(line=line):
                 state.lines.append(line)
                 return []
@@ -102,10 +104,12 @@ class BatchDisplay:
         return lines
 
     def dry_run(self) -> list[Text]:
-        return [
-            start_line(s.entry.name, s.entry.command, name_width=self._name_width, marks=self.marks)
-            for s in self._states.values()
-        ]
+        return [self._start_line(state) for state in self._states.values()]
+
+    def _start_line(self, state: _State) -> Text:
+        return start_line(
+            state.entry.name, state.entry.command, name_width=self._name_width, marks=self.marks
+        )
 
     def _shows_output(self, state: _State) -> bool:
         if not state.lines:
