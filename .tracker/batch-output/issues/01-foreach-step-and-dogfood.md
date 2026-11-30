@@ -67,7 +67,7 @@ On a terminal (run under `script`, ANSI stripped) the output is the same lines i
 
 ```
 ❯ uv lock
-[2mResolved [1m74 packages[0m [2min 37ms[0m[0m
+Resolved 74 packages in 37ms
 [START] Running examples/python-package...
 ❯ bake -C examples/python-package update -ff
 [START] Running examples/simple...
@@ -81,9 +81,9 @@ Summary: 2 passed
 ✅ [SUCCESS] examples/simple
 ======================================================================
 ❯ bake post-update
-[34mSTART[0m Syncing managed content[33m...[0m
-[1;32m✅ SUCCESS[0m bake.lock: written
-[1;32m✅ SUCCESS[0m managed content up to date
+START Syncing managed content...
+✅ SUCCESS bake.lock: written
+✅ SUCCESS managed content up to date
 exit=0
 ```
 
