@@ -5,7 +5,7 @@ import pytest
 import typer
 from typer.testing import CliRunner, Result
 
-from bake import CliTask, Context, context
+from bake import CliTask, Context, command, context
 from bakelib import BaseSpace, MetaBakebook
 from bakelib.bakebooks.meta import SubBakebook
 
@@ -244,3 +244,43 @@ class TestRunner:
         assert result.exit_code == 0, result.output
         (runner,) = runners["parallel"]
         assert commands(runner) == [["bake", "-C", "infra", "lint"]]
+
+
+@pytest.mark.usefixtures("project")
+class TestForeachStep:
+    def test_another_command_runs_a_batch_through_foreach(
+        self, runners: dict[str, list[FakeRunner]]
+    ) -> None:
+        class RootBakebook(MetaBakebook):
+            @command()
+            def update_all(self) -> None:
+                self._foreach(["update", "-ff"], exclude=["apps/web"], keep_going=True)
+
+        result = invoke(RootBakebook(sub_bakebooks=["apps/*", "infra"]), ["update-all"])
+
+        assert result.exit_code == 0, result.output
+        (runner,) = runners["parallel"]
+        assert commands(runner) == [
+            ["bake", "-C", "apps/api", "update", "-ff"],
+            ["bake", "-C", "infra", "update", "-ff"],
+        ]
+        assert runner.kwargs["fail_fast"] is False
+
+    def test_step_uses_the_default_concurrency_and_the_dry_run(
+        self, runners: dict[str, list[FakeRunner]]
+    ) -> None:
+        class LayersBakebook(MetaBakebook):
+            foreach_concurrency: int | None = 1
+
+            @command()
+            def lint_all(self) -> None:
+                self._foreach(["lint"])
+
+        result = invoke(
+            LayersBakebook(sub_bakebooks=["apps/*"]), ["lint-all"], ctx=context(dry_run=True)
+        )
+
+        assert result.exit_code == 0, result.output
+        (runner,) = runners["sequential"]
+        assert runner.kwargs["dry_run"] is True
+        assert runner.kwargs["fail_fast"] is True
