@@ -211,6 +211,64 @@ class ClaimsReleaserc(ClaimsFlowPath):
     claimed: ClassVar[str] = ".releaserc.mjs"
 
 
+class OtherOwner(BaseSpace):
+    def _get_managed_files(self) -> dict[str, ManagedFile]:
+        return {
+            **super()._get_managed_files(),
+            TEST_WORKFLOW: ManagedFile.from_text("name: other\n"),
+        }
+
+
+class DeclaresTestWorkflow(ZervFlowGitHubActionsSpace):
+    def _get_zerv_flow_jobs(self) -> ZervFlowJobs:
+        jobs = super()._get_zerv_flow_jobs()
+        jobs.workflows[TEST_WORKFLOW] = ManagedFile(github_actions.__name__, "test.yml")
+        return jobs
+
+
+class FlowBeforeOtherOwner(DeclaresTestWorkflow, OtherOwner):
+    bake_manage_content: bool = True
+
+
+class OtherOwnerBeforeFlow(OtherOwner, DeclaresTestWorkflow):
+    bake_manage_content: bool = True
+
+
+class ChangesTestTimeout(DeclaresTestWorkflow):
+    bake_manage_content: bool = True
+
+    def _get_managed_files(self) -> dict[str, ManagedFile]:
+        files = super()._get_managed_files()
+        files[TEST_WORKFLOW] = files[TEST_WORKFLOW].set_default("test_timeout", "45")
+        return files
+
+
+class AssignsLists(FlowOnly):
+    def _get_zerv_flow_jobs(self) -> ZervFlowJobs:
+        jobs = super()._get_zerv_flow_jobs()
+        jobs.ci.versioning = ()  # ty: ignore[invalid-assignment]
+        jobs.ci.extra = [AFFECTED_PROJECTS]  # ty: ignore[invalid-assignment]
+        jobs.ci.extra.jobs.append(ZervFlowJob("mine", "uses: a.yml\n"))
+        return jobs
+
+
+class AssignsOneSectionTwice(FlowOnly):
+    def _get_zerv_flow_jobs(self) -> ZervFlowJobs:
+        jobs = super()._get_zerv_flow_jobs()
+        section = ZervFlowSection([ZervFlowJob("mine", "uses: a.yml\n")])
+        jobs.ci.extra = section
+        jobs.cd.deploy = section
+        jobs.cd.deploy.jobs.append(ZervFlowJob("cd-only", "uses: a.yml\n"))
+        return jobs
+
+
+class AnchorsOnSectionAssignedTwice(AssignsOneSectionTwice):
+    def _get_zerv_flow_jobs(self) -> ZervFlowJobs:
+        jobs = super()._get_zerv_flow_jobs()
+        jobs.ci.extra.index("absent")
+        return jobs
+
+
 class PreviousLayout(FlowOnly):
     # ci and cd as written before sections, with the `space_jobs` and `jobs` blocks
     def _get_managed_files(self) -> dict[str, ManagedFile]:
@@ -478,6 +536,58 @@ class TestDeclaringJobs:
 
         assert f"{path!r}" in err
         assert "workflows" in err
+
+    @pytest.mark.parametrize("space_cls", [FlowBeforeOtherOwner, OtherOwnerBeforeFlow])
+    def test_a_reusable_workflow_another_space_manages_fails_in_either_base_order(
+        self, tmp_path: Path, capsys: pytest.CaptureFixture, space_cls: type[BaseSpace]
+    ) -> None:
+        err = _sync_error(space_cls, tmp_path, capsys)
+
+        assert (
+            f"ZervFlowJobs.workflows declares {TEST_WORKFLOW!r}, which a Space already manages"
+            in err
+        )
+
+    def test_a_child_space_still_changes_a_default_of_a_declared_reusable_workflow(
+        self, tmp_path: Path
+    ) -> None:
+        files = _sync(ChangesTestTimeout, tmp_path)
+
+        assert "timeout-minutes: 45 # (editable)\n" in files[TEST_WORKFLOW]
+
+    def test_a_list_or_tuple_assigned_to_a_section_in_the_hook_renders_as_its_jobs(
+        self, tmp_path: Path
+    ) -> None:
+        text = _sync(AssignsLists, tmp_path)[CI]
+
+        assert text.endswith(
+            f"{VERSIONING_BANNER}{MORE_JOBS}\n"
+            f"{RULE}    # Extra\n{RULE}"
+            "    affected-projects:\n"
+            f"{PIN}"
+            "        uses: company/affected.yml@v1\n\n"
+            "    mine:\n"
+            "        uses: a.yml\n"
+            f"\n{MORE_JOBS}"
+        )
+
+    def test_one_section_assigned_to_two_places_becomes_two_sections(self, tmp_path: Path) -> None:
+        files = _sync(AssignsOneSectionTwice, tmp_path)
+
+        assert files[CD].endswith(
+            f"{DEPLOY_BANNER}    mine:\n        uses: a.yml\n\n"
+            f"    cd-only:\n        uses: a.yml\n\n{MORE_JOBS}"
+        )
+        assert files[CI].endswith(
+            f"{RULE}    # Extra\n{RULE}    mine:\n        uses: a.yml\n\n{MORE_JOBS}"
+        )
+
+    def test_a_missing_job_in_a_section_assigned_twice_names_the_section_asked(
+        self, tmp_path: Path, capsys: pytest.CaptureFixture
+    ) -> None:
+        err = _sync_error(AnchorsOnSectionAssignedTwice, tmp_path, capsys)
+
+        assert "section 'extra' has no job 'absent'" in err
 
     @pytest.mark.parametrize("path", [CI, CD])
     def test_a_repo_drops_a_job_by_name(self, tmp_path: Path, path: str) -> None:
@@ -857,7 +967,7 @@ class TestUpgrade:
 
 LINT_PIN = "pin_lint_company_workflows"
 OWN_JOB = "    mine:\n        uses: a.yml\n"
-STEPS_JOB = """\
+MIXED_USES_JOB = """\
 runs-on: ubuntu-24.04
 steps:
     - uses: actions/checkout@v4
@@ -875,6 +985,19 @@ class DeclaresLintJob(FlowOnly):
     def _get_zerv_flow_jobs(self) -> ZervFlowJobs:
         jobs = super()._get_zerv_flow_jobs()
         jobs.ci.test_and_lint.jobs.append(ZervFlowJob("lint", self.lint_job))
+        return jobs
+
+
+class DeclaresLintOnFirstCall(FlowOnly):
+    calls: ClassVar[list[int]] = []
+
+    def _get_zerv_flow_jobs(self) -> ZervFlowJobs:
+        jobs = super()._get_zerv_flow_jobs()
+        self.calls.append(1)
+        if len(self.calls) == 1:
+            jobs.ci.test_and_lint.jobs.append(ZervFlowJob("lint", DeclaresLintJob.lint_job))
+        else:
+            jobs.ci.test_and_lint.shown = True
         return jobs
 
 
@@ -898,11 +1021,58 @@ class TakesLintOver(DeclaresLintJob):
 
 
 class DeclaresStepsJob(FlowOnly):
+    build_job: ClassVar[str] = MIXED_USES_JOB
+
     def _get_zerv_flow_jobs(self) -> ZervFlowJobs:
         jobs = super()._get_zerv_flow_jobs()
         jobs.ci.versioning.jobs.clear()
-        jobs.ci.extra.jobs.append(ZervFlowJob("build", STEPS_JOB))
+        jobs.ci.extra.jobs.append(ZervFlowJob("build", self.build_job))
         return jobs
+
+
+SCRIPT_JOB = """\
+runs-on: ubuntu-24.04
+env:
+    NOTE: |
+        uses: o/env@v1
+steps:
+    - uses: actions/checkout@v4
+      with:
+          uses: o/input@v1
+    - run: |
+          cat > workflow.yml <<YAML
+          uses: o/x@v1
+          - uses: o/y@v1
+          YAML
+    - name: last
+      uses: o/last@v1
+"""
+QUOTED_JOB = """\
+runs-on: ubuntu-24.04
+steps:
+    - uses: "actions/checkout@v4"
+    - name: mise
+      uses: 'jdx/mise-action@v2' # v2
+"""
+REPEATS_JOB = """\
+runs-on: ubuntu-24.04
+steps:
+    - uses: o/r-2@v1
+    - uses: o/r@v2
+    - uses: o/r@v3
+"""
+
+
+class DeclaresScriptJob(DeclaresStepsJob):
+    build_job: ClassVar[str] = SCRIPT_JOB
+
+
+class DeclaresQuotedJob(DeclaresStepsJob):
+    build_job: ClassVar[str] = QUOTED_JOB
+
+
+class DeclaresRepeatsJob(DeclaresStepsJob):
+    build_job: ClassVar[str] = REPEATS_JOB
 
 
 class SamePinBlockFromTwoJobs(FlowOnly):
@@ -1001,6 +1171,70 @@ class TestOneOwnerPerJob:
             "my_own": "x3",
         }
 
+    def test_only_a_uses_key_of_the_job_or_of_a_step_gets_a_pin_block(self, tmp_path: Path) -> None:
+        text = _sync(DeclaresScriptJob, tmp_path)[CI]
+
+        assert text.endswith(
+            "    build:\n"
+            "        runs-on: ubuntu-24.04\n"
+            "        env:\n"
+            "            NOTE: |\n"
+            "                uses: o/env@v1\n"
+            "        steps:\n"
+            "            # (editable) pin\n"
+            "            - uses: actions/checkout@v4\n"
+            "              with:\n"
+            "                  uses: o/input@v1\n"
+            "            - run: |\n"
+            "                  cat > workflow.yml <<YAML\n"
+            "                  uses: o/x@v1\n"
+            "                  - uses: o/y@v1\n"
+            "                  YAML\n"
+            "            - name: last\n"
+            "              # (editable) pin\n"
+            "              uses: o/last@v1\n"
+            f"\n{MORE_JOBS}"
+        )
+
+    def test_a_bump_of_a_quoted_pin_is_kept(self, tmp_path: Path) -> None:
+        workflow = tmp_path / CI
+        text = _sync(DeclaresQuotedJob, tmp_path)[CI]
+        assert text.endswith(
+            "            # (editable) pin\n"
+            '            - uses: "actions/checkout@v4"\n'
+            "            - name: mise\n"
+            "              # (editable) pin\n"
+            "              uses: 'jdx/mise-action@v2' # v2\n"
+            f"\n{MORE_JOBS}"
+        )
+        bumped = text.replace('@v4"', '@v5"').replace("@v2' # v2", "@v3' # v3")
+        workflow.write_text(bumped)
+
+        _sync(DeclaresQuotedJob, tmp_path)
+
+        assert workflow.read_text() == bumped
+        assert _lock(tmp_path, CI)["editable"] == {
+            "pin_build_actions_checkout": 'v5"',
+            "pin_build_jdx_mise_action": "v3' # v3",
+        }
+
+    def test_a_repeat_whose_suffix_is_another_repository_s_name_gets_the_next_free_name(
+        self, tmp_path: Path
+    ) -> None:
+        workflow = tmp_path / CI
+        _sync(DeclaresRepeatsJob, tmp_path)
+        bumped = workflow.read_text().replace("@v", "@x")
+        workflow.write_text(bumped)
+
+        _sync(DeclaresRepeatsJob, tmp_path)
+
+        assert workflow.read_text() == bumped
+        assert _lock(tmp_path, CI)["editable"] == {
+            "pin_build_o_r_2": "x1",
+            "pin_build_o_r": "x2",
+            "pin_build_o_r_3": "x3",
+        }
+
     def test_two_jobs_that_give_one_pin_block_fail_naming_both(
         self, tmp_path: Path, capsys: pytest.CaptureFixture
     ) -> None:
@@ -1036,6 +1270,32 @@ class TestOneOwnerPerJob:
         assert "block 'test_and_lint'" in err
         assert "section 'test_and_lint'" in err
         assert "remove one of the two" in err
+
+    def test_a_hook_that_changes_between_calls_cannot_split_the_check_from_the_render(
+        self, tmp_path: Path, capsys: pytest.CaptureFixture
+    ) -> None:
+        _sync(DeclaresLintJob, tmp_path)
+        workflow = tmp_path / CI
+        workflow.write_text(workflow.read_text() + "    lint:\n        uses: a.yml\n")
+        DeclaresLintOnFirstCall.calls.clear()
+        capsys.readouterr()
+
+        err = _sync_error(DeclaresLintOnFirstCall, tmp_path, capsys)
+
+        assert "job 'lint' is written in the editable block 'test_and_lint'" in err
+
+    @pytest.mark.parametrize("key", ['"lint"', "'lint'", "lint ", '"lint" '])
+    def test_a_quoted_or_spaced_job_key_in_a_block_still_counts_as_that_job(
+        self, tmp_path: Path, capsys: pytest.CaptureFixture, key: str
+    ) -> None:
+        _sync(DeclaresLintJob, tmp_path)
+        workflow = tmp_path / CI
+        workflow.write_text(workflow.read_text() + f"    {key}:\n        uses: a.yml\n")
+        capsys.readouterr()
+
+        err = _sync_error(DeclaresLintJob, tmp_path, capsys)
+
+        assert "job 'lint' is written in the editable block 'test_and_lint'" in err
 
     def test_a_job_written_in_two_blocks_fails_naming_both_blocks(
         self, tmp_path: Path, capsys: pytest.CaptureFixture
@@ -1324,13 +1584,6 @@ class CompanyTriggers(PythonJobs):
         return files
 
 
-class FixesPermissions(FlowOnly):
-    def _get_managed_files(self) -> dict[str, ManagedFile]:
-        files = super()._get_managed_files()
-        files[CI] = files[CI].set_default("permissions", "permissions: read-all\n")
-        return files
-
-
 class TestTriggers:
     @pytest.mark.parametrize(
         ("path", "events", "settings"),
@@ -1374,12 +1627,44 @@ class TestTriggers:
         assert text.endswith(TEST_AND_LINT)
         assert _lock(tmp_path, CD)["editable"] == {"events": REPO_EVENTS}
 
-    def test_permissions_are_no_block_a_space_can_change(
-        self, tmp_path: Path, capsys: pytest.CaptureFixture
+    @pytest.mark.parametrize("block", ["permissions", "concurrency"])
+    def test_permissions_and_concurrency_are_no_block_a_space_can_change(
+        self, tmp_path: Path, capsys: pytest.CaptureFixture, block: str
     ) -> None:
-        err = _sync_error(FixesPermissions, tmp_path, capsys)
+        class SetsDefault(FlowOnly):
+            def _get_managed_files(self) -> dict[str, ManagedFile]:
+                files = super()._get_managed_files()
+                files[CI] = files[CI].set_default(block, f"{block}: {{}}\n")
+                return files
 
-        assert "permissions" in err
+        err = _sync_error(SetsDefault, tmp_path, capsys)
+
+        assert f"there is no editable block {block!r}" in err
+
+    @pytest.mark.parametrize("path", [CI, CD], ids=["ci", "cd"])
+    @pytest.mark.parametrize(
+        ("old", "new"),
+        [
+            ("permissions:\n    contents: read\n", "permissions:\n    contents: write\n"),
+            ("permissions:\n    contents: read\n", "permissions: write-all\n"),
+            ("    cancel-in-progress: ", "    queue: max\n    cancel-in-progress: "),
+            ("concurrency:\n    group: ", "concurrency:\n    group: mine-"),
+        ],
+        ids=["permission-scope", "permissions-key", "concurrency-key", "concurrency-group"],
+    )
+    def test_a_repo_s_edit_to_permissions_or_concurrency_is_refused_and_stores_no_block(
+        self, tmp_path: Path, capsys: pytest.CaptureFixture, path: str, old: str, new: str
+    ) -> None:
+        workflow = tmp_path / path
+        text = _sync(FlowOnly, tmp_path)[path]
+        assert text.count(old) == 1
+        workflow.write_text(text.replace(old, new))
+        capsys.readouterr()
+
+        err = _sync_error(FlowOnly, tmp_path, capsys)
+
+        assert f"{path}: expected " in err
+        assert "editable" not in _lock(tmp_path, path)
 
 
 class TestReadingJobFiles:

@@ -2,6 +2,8 @@ from datetime import date
 from pathlib import Path
 from typing import ClassVar, Literal
 
+import typer
+
 from bake import Context, console
 from bakelib.bakebooks.misc import CiVars
 from bakelib.spaces.base import BaseSpace, Migration
@@ -61,10 +63,29 @@ class GitHubActionsSpace(BaseSpace, CiVars):
     def _get_action_pin_sources(self) -> list[Path]:
         return []
 
+    def _require_own_pin_sources(self, sources: list[Path]) -> None:
+        # a bump rewrites the source, which must not happen to a library this repo only installs
+        project = Path.cwd().resolve()
+        for source in sources:
+            resolved = source.resolve()
+            if not resolved.is_relative_to(project):
+                reason = f"is outside the project ({project})"
+            elif "site-packages" in resolved.parts:
+                reason = "is in an installed package"
+            else:
+                continue
+            console.error(
+                f"action pin source {source} {reason}, so `bake update` will not rewrite it; "
+                f"list a source in the bakebook of the repo that holds it",
+                markup=False,
+            )
+            raise typer.Exit(1)
+
     def _bump_action_pin_sources(self) -> list[Path]:
         sources = self._get_action_pin_sources()
         if not sources:
             return []
+        self._require_own_pin_sources(sources)
         if self.ctx.dry_run:
             listed = ", ".join(str(path) for path in sources)
             console.info(f"Would bump action pins in {listed} (dry run)")

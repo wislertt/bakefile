@@ -10,6 +10,7 @@ from bake.ui.logger import strip_ansi
 from bakelib.spaces.base import BaseSpace
 from bakelib.spaces.github_actions.space import GitHubActionsSpace
 from bakelib.utils._mise import local_mise_tools
+from tests.utils.cli import exit_code
 
 OLD_PIN = f"actions/checkout@{'a' * 40} # v1.0.0"
 NEW_PIN = f"actions/checkout@{'b' * 40} # v1.1.0"
@@ -172,6 +173,54 @@ class TestGitHubActionsSpace:
         assert "Updated jobs/lint.yml" in err
         assert "Updated bakefile.py" in err
         assert "plain.yml" not in err
+
+    @pytest.mark.parametrize("dry_run", [True, False], ids=["dry-run", "real"])
+    @pytest.mark.parametrize(
+        ("source", "reason"),
+        [
+            ("../library/jobs", "is outside the project"),
+            (".venv/lib/python3.14/site-packages/company/jobs", "is in an installed package"),
+        ],
+        ids=["outside", "installed"],
+    )
+    def test_update_refuses_a_pin_source_the_project_does_not_hold(
+        self,
+        tmp_path: Path,
+        capsys: pytest.CaptureFixture,
+        monkeypatch: pytest.MonkeyPatch,
+        source: str,
+        reason: str,
+        dry_run: bool,
+    ) -> None:
+        class ForeignPinSources(CompanyPinSources):
+            def _get_action_pin_sources(self) -> list[Path]:
+                return [*super()._get_action_pin_sources(), Path(source)]
+
+        monkeypatch.setattr(
+            "bakelib.spaces.github_actions.action_pins.subprocess.run",
+            lambda *_args, **_kwargs: pytest.fail("actions-up ran on a refused source"),
+        )
+        project = tmp_path / "project"
+        project.mkdir()
+        monkeypatch.chdir(project)
+        for folder in (Path("jobs"), Path(source)):
+            folder.mkdir(parents=True)
+            (folder / "lint.yml").write_text(OLD_JOB)
+
+        steps: list[str] = []
+        with (
+            context(chdir=project, dry_run=dry_run) as ctx,
+            patch.object(ctx, "run", side_effect=lambda cmd, **_kwargs: steps.append(cmd)),
+        ):
+            code = exit_code(ForeignPinSources()._update_project)
+
+        assert code == 1
+        assert steps == ["pre-commit autoupdate"]
+        err = strip_ansi(capsys.readouterr().err)
+        assert f"action pin source {source} {reason}" in err
+        assert "list a source in the bakebook of the repo that holds it" in err
+        assert Path("jobs/lint.yml").read_text() == OLD_JOB
+        assert (Path(source) / "lint.yml").read_text() == OLD_JOB
 
 
 class TestRemoveActionlintMigration:

@@ -205,3 +205,22 @@ def test_every_pin_bakelib_ships_is_bumped(tmp_path, monkeypatch):
     pins = [m for path in copy.rglob("*.yml") for m in ANY_SHA.finditer(path.read_text())]
     assert len(pins) > 10
     assert all(NEW_SHA in m[0] for m in pins)
+
+
+@pytest.mark.parametrize("quote", ['"', "'"])
+def test_a_quoted_pin_is_bumped_and_keeps_its_quotes(tmp_path, actions_up, quote):
+    source = tmp_path / "jobs.yml"
+    source.write_text(
+        f"- uses: {quote}actions/checkout@{OLD_SHA}{quote} # v1.0.0\n"
+        f"- uses: {quote}actions/checkout@{{% editable pin %}}{OLD_SHA}{quote} # v1.0.0"
+        "{% endeditable %}\n"
+    )
+
+    bump_action_pins([source], min_age_days=3)
+
+    assert source.read_text() == (
+        f"- uses: {quote}actions/checkout@{NEW_SHA}{quote} # v1.1.0\n"
+        f"- uses: {quote}actions/checkout@{{% editable pin %}}{NEW_SHA}{quote} # v1.1.0"
+        "{% endeditable %}\n"
+    )
+    assert f"- uses: actions/checkout@{OLD_SHA} # v1.0.0\n" in actions_up.workflows[0]
