@@ -7,11 +7,14 @@ from bakelib.managed_content.testing import TemplateCase, TemplateSuite
 from bakelib.spaces import github_actions
 from bakelib.spaces.dvc import DvcSpace
 from bakelib.spaces.github_actions import (
+    ZERV_CD_VERSIONING,
     ZERV_CHECK_DEPLOY_ENV_LABELS,
     ZERV_CHECK_DEPLOY_LABEL,
+    ZERV_CI_VERSIONING,
     ZERV_CI_VERSIONING_MINIMAL,
     ZervFlowGitHubActionsSpace,
     ZervFlowJobs,
+    ZervFlowWorkflow,
 )
 from bakelib.utils.gitignore import Upstream
 
@@ -34,18 +37,21 @@ class ReusableWorkflowsSpace(ZervFlowGitHubActionsSpace):
 
 
 class ZervFlowMinimalSpace(ZervFlowGitHubActionsSpace):
-    def _get_zerv_flow_jobs(self) -> ZervFlowJobs:
-        jobs = super()._get_zerv_flow_jobs()
-        jobs.ci.versioning.jobs = list(ZERV_CI_VERSIONING_MINIMAL)
-        return jobs
+    zerv_flow = ZervFlowJobs(
+        ci=ZervFlowWorkflow(versioning=ZERV_CI_VERSIONING_MINIMAL),
+        cd=ZervFlowWorkflow(versioning=ZERV_CD_VERSIONING),
+    )
 
 
 class ZervFlowGatesSpace(ZervFlowGitHubActionsSpace):
-    def _get_zerv_flow_jobs(self) -> ZervFlowJobs:
-        jobs = super()._get_zerv_flow_jobs()
-        jobs.ci.deploy_env.jobs.insert(0, ZERV_CHECK_DEPLOY_ENV_LABELS)
-        jobs.ci.deploy.jobs.insert(0, ZERV_CHECK_DEPLOY_LABEL)
-        return jobs
+    zerv_flow = ZervFlowJobs(
+        ci=ZervFlowWorkflow(
+            versioning=ZERV_CI_VERSIONING,
+            deploy_env=[ZERV_CHECK_DEPLOY_ENV_LABELS],
+            deploy=[ZERV_CHECK_DEPLOY_LABEL],
+        ),
+        cd=ZervFlowWorkflow(versioning=ZERV_CD_VERSIONING),
+    )
 
 
 SUITE = TemplateSuite(

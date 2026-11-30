@@ -12,12 +12,17 @@ from bakelib.managed_content import ManagedContentError, ManagedFile
 from bakelib.spaces import github_actions
 from bakelib.spaces.base import BaseSpace
 from bakelib.spaces.github_actions import (
+    ZERV_CD_VERSIONING,
     ZERV_CHECK_DEPLOY_ENV_LABELS,
     ZERV_CHECK_DEPLOY_LABEL,
+    ZERV_CI_VERSIONING,
     ZERV_CI_VERSIONING_MINIMAL,
+    ZERV_FLOW_BASE,
     ZervFlowGitHubActionsSpace,
     ZervFlowJob,
     ZervFlowJobs,
+    ZervFlowSection,
+    ZervFlowWorkflow,
     read_zerv_flow_jobs,
 )
 from bakelib.spaces.python import PythonLibSpace, PythonSpace
@@ -826,6 +831,202 @@ class TestUpgrade:
         assert f"{CI}: editable block 'extra' is no longer in the template" in strip_ansi(
             capsys.readouterr().err
         )
+
+
+def _reusable(*paths: str) -> dict[str, ManagedFile]:
+    return {path: ManagedFile(github_actions.__name__, path.rsplit("/", 1)[-1]) for path in paths}
+
+
+def _deploy_job(target: str) -> ZervFlowJob:
+    return ZervFlowJob(
+        f"deploy-{target}", f"uses: company/deploy.yml@v1\nwith:\n    to: {target}\n"
+    )
+
+
+PYTHON_CHECKS = [ZervFlowJob("test", TEST_JOB), ZervFlowJob("pre-commit", PRE_COMMIT_JOB)]
+PYTHON_LIB = ZervFlowJobs(
+    ci=ZervFlowWorkflow(versioning=ZERV_CI_VERSIONING, test_and_lint=PYTHON_CHECKS),
+    cd=ZervFlowWorkflow(
+        versioning=ZERV_CD_VERSIONING,
+        test_and_lint=PYTHON_CHECKS,
+        deploy=[ZervFlowJob("publish-pypi", PUBLISH_PYPI_JOB)],
+    ),
+    workflows=_reusable(TEST_WORKFLOW, PRE_COMMIT_WORKFLOW, PUBLISH_WORKFLOW),
+)
+COMPANY_SERVICE = ZervFlowJobs(
+    ci=ZervFlowWorkflow(
+        versioning=ZERV_CI_VERSIONING_MINIMAL,
+        deploy_env=(ZERV_CHECK_DEPLOY_ENV_LABELS, _deploy_job("staging")),
+    ),
+    cd=ZervFlowWorkflow(
+        versioning=ZERV_CD_VERSIONING,
+        deploy_env=ZervFlowSection([_deploy_job("production")]),
+    ),
+)
+NO_VERSIONING_SET = ZervFlowJobs(ci=ZervFlowWorkflow(extra=[AFFECTED_PROJECTS]))
+
+
+class PicksPythonLib(ZervFlowGitHubActionsSpace):
+    bake_manage_content: bool = True
+    zerv_flow = PYTHON_LIB
+
+
+class PicksBase(FlowOnly):
+    zerv_flow = ZERV_FLOW_BASE
+
+
+class AddsOnTopOfPythonLib(ZervFlowGitHubActionsSpace):
+    bake_manage_content: bool = True
+    zerv_flow = PYTHON_LIB
+
+    def _get_zerv_flow_jobs(self) -> ZervFlowJobs:
+        jobs = super()._get_zerv_flow_jobs()
+        jobs.ci.test_and_lint.jobs.append(ZervFlowJob("lint-docs", "uses: company/docs.yml@v1\n"))
+        del jobs.cd.deploy.jobs[jobs.cd.deploy.index("publish-pypi")]
+        del jobs.workflows[PUBLISH_WORKFLOW]
+        return jobs
+
+
+class CompanyServiceSpace(ZervFlowGitHubActionsSpace):
+    zerv_flow = COMPANY_SERVICE
+
+
+class CompanyServiceRepo(CompanyServiceSpace, PythonSpace):
+    bake_manage_content: bool = True
+
+
+class CompanyServiceRepoFlowLast(PythonSpace, CompanyServiceSpace):
+    bake_manage_content: bool = True
+
+
+class CompanyRepoWithOwnKind(CompanyServiceSpace, PythonSpace):
+    bake_manage_content: bool = True
+    zerv_flow = PYTHON_LIB
+
+
+class PythonLibAfterPython(PythonSpace, ZervFlowGitHubActionsSpace):
+    bake_manage_content: bool = True
+    zerv_flow = PYTHON_LIB
+
+
+class PicksNoVersioningSet(FlowOnly):
+    zerv_flow = NO_VERSIONING_SET
+
+
+class ClearsPickedVersioning(PicksPythonLib):
+    def _get_zerv_flow_jobs(self) -> ZervFlowJobs:
+        jobs = super()._get_zerv_flow_jobs()
+        jobs.ci.versioning.jobs.clear()
+        return jobs
+
+
+class TestKinds:
+    def test_a_kind_picked_by_the_attribute_renders_its_jobs_and_workflows(
+        self, tmp_path: Path
+    ) -> None:
+        files = _sync(PicksPythonLib, tmp_path)
+
+        assert files[CI].endswith(TEST_AND_LINT)
+        assert files[CD].endswith(TEST_AND_LINT + DEPLOY_PUBLISH_PYPI)
+        assert _versioning_block(files[CI]).startswith("    check-pre-release:\n")
+        assert _versioning_block(files[CD]).startswith("    semantic-release:\n")
+        assert {TEST_WORKFLOW, PRE_COMMIT_WORKFLOW, PUBLISH_WORKFLOW} <= _workflows(files)
+
+    def test_the_base_value_is_what_a_space_that_sets_nothing_gets(self, tmp_path: Path) -> None:
+        assert _sync(PicksBase, tmp_path / "base") == _sync(FlowOnly, tmp_path / "default")
+
+    def test_the_hook_changes_a_picked_kind_on_top(self, tmp_path: Path) -> None:
+        files = _sync(AddsOnTopOfPythonLib, tmp_path)
+
+        assert files[CI].endswith(
+            TEST_AND_LINT + "\n    lint-docs:\n        uses: company/docs.yml@v1\n"
+        )
+        assert files[CD].endswith(TEST_AND_LINT)
+        assert PUBLISH_WORKFLOW not in files
+
+    def test_a_change_on_top_leaves_the_shared_kind_as_it_was(self, tmp_path: Path) -> None:
+        before = _sync(PicksPythonLib, tmp_path / "before")
+
+        _sync(AddsOnTopOfPythonLib, tmp_path / "changed")
+
+        assert _sync(PicksPythonLib, tmp_path / "after") == before
+        assert [job.name for job in PYTHON_CHECKS] == ["test", "pre-commit"]
+
+    def test_a_list_shared_by_ci_and_cd_is_changed_in_one_workflow_only(
+        self, tmp_path: Path
+    ) -> None:
+        files = _sync(AddsOnTopOfPythonLib, tmp_path)
+
+        assert "lint-docs" in files[CI]
+        assert "lint-docs" not in files[CD]
+
+    def test_a_company_space_sets_the_kind_of_every_repo_that_composes_it(
+        self, tmp_path: Path
+    ) -> None:
+        files = _sync(CompanyServiceRepo, tmp_path)
+
+        assert files[CI].endswith(
+            "    # (editable) deployment with environment\n"
+            "    check-deploy-env-labels:\n"
+            "        name: check-deploy-env-labels\n"
+            "        permissions:\n"
+            "            pull-requests: read # read the deploy-* labels of the pull request\n"
+            "        uses: wislertt/zerv/.github/workflows/shared-check-pr-labels-with-prefix.yml"
+            "@348c40b7e38f9ac640b85919de2d45c7077f6507 # v0.8.42\n"
+            "        with:\n"
+            '            prefix: "deploy-"\n'
+            "\n"
+            "    deploy-staging:\n"
+            "        uses: company/deploy.yml@v1\n"
+            "        with:\n"
+            "            to: staging\n"
+        )
+        assert _versioning_block(files[CI]).startswith("    zerv-versioning:\n")
+        assert files[CD].endswith(
+            "    # (editable) deployment with environment\n"
+            "    deploy-production:\n"
+            "        uses: company/deploy.yml@v1\n"
+            "        with:\n"
+            "            to: production\n"
+        )
+
+    def test_a_repo_s_own_kind_wins_over_its_space_s(self, tmp_path: Path) -> None:
+        files = _sync(CompanyRepoWithOwnKind, tmp_path / "own")
+
+        assert "deploy-staging" not in files[CI]
+        assert files[CI] == _sync(PicksPythonLib, tmp_path / "lib")[CI]
+        assert files[CD] == _sync(PicksPythonLib, tmp_path / "lib")[CD]
+
+    @pytest.mark.parametrize(
+        ("first", "last"),
+        [(CompanyServiceRepo, CompanyServiceRepoFlowLast), (PicksPythonLib, PythonLibAfterPython)],
+    )
+    def test_a_picked_kind_renders_the_same_in_both_base_orders(
+        self, tmp_path: Path, first: type[BaseSpace], last: type[BaseSpace]
+    ) -> None:
+        first_files = _sync(first, tmp_path / "first")
+        last_files = _sync(last, tmp_path / "last")
+
+        assert {path: first_files[path] for path in _workflows(first_files)} == {
+            path: last_files[path] for path in _workflows(last_files)
+        }
+
+    @pytest.mark.parametrize("path", [CI, CD])
+    def test_a_workflow_written_without_versioning_keeps_an_empty_versioning_section(
+        self, tmp_path: Path, path: str
+    ) -> None:
+        text = _sync(PicksNoVersioningSet, tmp_path)[path]
+
+        assert f"jobs:\n{VERSIONING_BANNER}" in text
+        assert "zerv-versioning" not in text
+        assert text.endswith(VERSIONING_BANNER if path == CD else "uses: company/affected.yml@v1\n")
+
+    def test_a_versioning_set_given_as_a_tuple_keeps_its_section_when_cleared(
+        self, tmp_path: Path
+    ) -> None:
+        text = _sync(ClearsPickedVersioning, tmp_path)[CI]
+
+        assert f"jobs:\n{VERSIONING_BANNER}{TEST_AND_LINT}" in text
 
 
 class TestReadingJobFiles:

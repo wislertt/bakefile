@@ -27,7 +27,14 @@ from bakelib import (
     params,
 )
 from bakelib.managed_content import ManagedFile
-from bakelib.spaces.github_actions import ZERV_CHECK_DEPLOY_LABEL, ZervFlowJob, ZervFlowJobs
+from bakelib.spaces.github_actions import (
+    ZERV_CD_VERSIONING,
+    ZERV_CHECK_DEPLOY_LABEL,
+    ZERV_CI_VERSIONING,
+    ZervFlowJob,
+    ZervFlowJobs,
+    ZervFlowWorkflow,
+)
 from bakelib.spaces.github_actions.space import ACTIONS_UP_MIN_AGE_DAYS
 from scripts.locked_pins import (
     PYPROJECT_PATH,
@@ -63,6 +70,24 @@ with:
 secrets:
     PYPI_API_TOKEN: ${{ secrets.PYPI_API_TOKEN }}
 """
+CHECKS = [ZervFlowJob("test", TEST_JOB), ZervFlowJob("pre-commit", PRE_COMMIT_JOB)]
+ZERV_FLOW = ZervFlowJobs(
+    ci=ZervFlowWorkflow(
+        versioning=ZERV_CI_VERSIONING,
+        test_and_lint=CHECKS,
+        # ci's hand-written test-PyPI job needs this gate
+        deploy=[ZERV_CHECK_DEPLOY_LABEL],
+    ),
+    cd=ZervFlowWorkflow(
+        versioning=ZERV_CD_VERSIONING,
+        test_and_lint=CHECKS,
+        deploy=[ZervFlowJob("publish-pypi", PUBLISH_PYPI_JOB)],
+    ),
+    workflows={
+        f".github/workflows/{name}": ManagedFile(WORKFLOWS_PACKAGE, name)
+        for name in ("test.yml", "pre-commit.yml", "publish.yml")
+    },
+)
 
 
 class MyBakebook(
@@ -77,23 +102,12 @@ class MyBakebook(
     bake_log: str = DEFAULT_BAKE_LOG
     bake_log_verbosity: params.BakeLogVerbosityField = 3
     bake_log_pretty: bool = DEFAULT_BAKE_LOG_PRETTY
+    zerv_flow = ZERV_FLOW
 
     #: Chicken-and-egg credentials for fnox's own providers (see FnoxSpace).
     fnox_bootstrap_secrets: ClassVar[Mapping[str, str]] = {
         "FNOX_BWS_ACCESS_TOKEN": "Bitwarden access token",
     }
-
-    def _get_zerv_flow_jobs(self) -> ZervFlowJobs:
-        jobs = super()._get_zerv_flow_jobs()
-        for workflow in (jobs.ci, jobs.cd):
-            workflow.test_and_lint.jobs.append(ZervFlowJob("test", TEST_JOB))
-            workflow.test_and_lint.jobs.append(ZervFlowJob("pre-commit", PRE_COMMIT_JOB))
-        # ci's hand-written test-PyPI job needs this gate
-        jobs.ci.deploy.jobs.append(ZERV_CHECK_DEPLOY_LABEL)
-        jobs.cd.deploy.jobs.append(ZervFlowJob("publish-pypi", PUBLISH_PYPI_JOB))
-        for name in ("test.yml", "pre-commit.yml", "publish.yml"):
-            jobs.workflows[f".github/workflows/{name}"] = ManagedFile(WORKFLOWS_PACKAGE, name)
-        return jobs
 
     def test(self, durations: params.DurationsOption = None) -> None:
         self._test(tests_paths="tests/unit/", parallel=True, durations=durations)

@@ -1,8 +1,10 @@
+import copy
 import re
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field, fields, replace
 from functools import partial
 from pathlib import Path
+from typing import ClassVar
 
 from bakelib.managed_content import ManagedContent, ManagedContentError, ManagedFile
 from bakelib.utils import Fetch
@@ -41,6 +43,10 @@ class ZervFlowSection:
     # set by the workflow that holds the section, for the errors that name it
     name: str = field(default="", init=False, repr=False, compare=False)
 
+    def __post_init__(self) -> None:
+        # a copy, so a list two sections were built from is not shared between them
+        self.jobs = list(self.jobs)
+
     def index(self, name: str) -> int:
         for position, job in enumerate(self.jobs):
             if job.name == name:
@@ -51,17 +57,36 @@ class ZervFlowSection:
         )
 
 
-def _shown_section() -> ZervFlowSection:
-    return ZervFlowSection(shown=True)
+ZervFlowSectionContent = ZervFlowSection | Iterable[ZervFlowJob]
 
 
-@dataclass
+def _section(content: ZervFlowSectionContent | None, *, shown: bool = False) -> ZervFlowSection:
+    if isinstance(content, ZervFlowSection):
+        return ZervFlowSection(content.jobs, content.shown)
+    return ZervFlowSection(list(content or ()), shown)
+
+
+@dataclass(init=False)
 class ZervFlowWorkflow:
-    versioning: ZervFlowSection = field(default_factory=_shown_section)
-    test_and_lint: ZervFlowSection = field(default_factory=ZervFlowSection)
-    deploy_env: ZervFlowSection = field(default_factory=ZervFlowSection)
-    deploy: ZervFlowSection = field(default_factory=ZervFlowSection)
-    extra: ZervFlowSection = field(default_factory=ZervFlowSection)
+    versioning: ZervFlowSection
+    test_and_lint: ZervFlowSection
+    deploy_env: ZervFlowSection
+    deploy: ZervFlowSection
+    extra: ZervFlowSection
+
+    def __init__(
+        self,
+        versioning: ZervFlowSectionContent | None = None,
+        test_and_lint: ZervFlowSectionContent | None = None,
+        deploy_env: ZervFlowSectionContent | None = None,
+        deploy: ZervFlowSectionContent | None = None,
+        extra: ZervFlowSectionContent | None = None,
+    ) -> None:
+        self.versioning = _section(versioning, shown=True)
+        self.test_and_lint = _section(test_and_lint)
+        self.deploy_env = _section(deploy_env)
+        self.deploy = _section(deploy)
+        self.extra = _section(extra)
 
     def __setattr__(self, name: str, value: object) -> None:
         if isinstance(value, ZervFlowSection):
@@ -118,6 +143,10 @@ ZERV_CD_VERSIONING = read_zerv_flow_jobs(JOBS_DIR / "cd-versioning.yml")
 ZERV_CHECK_DEPLOY_ENV_LABELS, ZERV_CHECK_DEPLOY_LABEL = read_zerv_flow_jobs(
     JOBS_DIR / "ci-gates.yml"
 )
+ZERV_FLOW_BASE = ZervFlowJobs(
+    ci=ZervFlowWorkflow(versioning=ZERV_CI_VERSIONING),
+    cd=ZervFlowWorkflow(versioning=ZERV_CD_VERSIONING),
+)
 
 
 def _indent(text: str) -> str:
@@ -164,11 +193,11 @@ def _check_job_names(workflow_name: str, blocks: Mapping[str, str]) -> None:
 
 
 class ZervFlowGitHubActionsSpace(GitHubActionsSpace):
+    zerv_flow: ClassVar[ZervFlowJobs] = ZERV_FLOW_BASE
+
     def _get_zerv_flow_jobs(self) -> ZervFlowJobs:
-        jobs = ZervFlowJobs()
-        jobs.ci.versioning.jobs.extend(ZERV_CI_VERSIONING)
-        jobs.cd.versioning.jobs.extend(ZERV_CD_VERSIONING)
-        return jobs
+        # a copy, so no Space or bakebook changes the value another one picked
+        return copy.deepcopy(self.zerv_flow)
 
     def _get_managed_files(self) -> dict[str, ManagedFile]:
         flow_jobs = self._get_zerv_flow_jobs()

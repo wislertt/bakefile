@@ -41,7 +41,7 @@ With the toggle off, nothing is written or checked, no `bake.lock` is created an
 
 In a managed workflow the `name`, `on`, job headers and steps are fixed. Each `runs-on` and `timeout-minutes` is an inline editable block, marked by a trailing `# (editable)`, and each pinned action is one too, marked by `# (editable) pin` on the line above its `uses:`, so a Renovate or `actions-up` pin bump and your own runner are kept. In the pre-commit, publish and semantic-pull-request workflows the job's steps end in an editable block for steps only your repo needs, under `# (editable) more steps below`. Each workflow other than ci and cd ends with an editable block for jobs only your repo needs, under `# (editable) more jobs below`. The workflows grant only read access to their jobs and add write scopes per job where a job needs them, and each sets a `concurrency:` group (cd queues its runs instead of cancelling one mid-release). In the security workflow the triggers, schedule included, are one editable block, and so is the workflow's `permissions:` key with its scopes (`contents: read` by default; empty the block to use the repo's default token permissions, or write `permissions: read-all`). The trivy inputs end in an editable block for more inputs, and the gitleaks-action `env` in one for more variables, such as `GITLEAKS_LICENSE`, which gitleaks-action needs in a repo an organization owns. It also marks three [template hooks](#template-hooks) for company Spaces: `trivy_inputs` (more trivy-action inputs), `gitleaks_env_vars` (more gitleaks-action env) and `extra_jobs` (jobs above the trailing block).
 
-bakelib ships Python workflow templates in `bakelib.spaces.github_actions`'s `managed/` folder: `test.yml` (the OS matrix and Python versions are inline editable blocks), `pre-commit.yml` (runs the pre-commit hooks and `bake lint --slow`) and `publish.yml` (runs `bake publish` with the called version, on the repository's `.python-version` unless the caller passes `python_version`). No Space writes them on its own: with the [zerv flow](#the-zerv-flow), your bakebook adds them through `ZervFlowJobs.workflows`, next to the [zerv flow jobs](#the-zerv-flow) that call them.
+bakelib ships Python workflow templates in `bakelib.spaces.github_actions`'s `managed/` folder: `test.yml` (the OS matrix and Python versions are inline editable blocks), `pre-commit.yml` (runs the pre-commit hooks and `bake lint --slow`) and `publish.yml` (runs `bake publish` with the called version, on the repository's `.python-version` unless the caller passes `python_version`). No Space writes them on its own: with the [zerv flow](#the-zerv-flow), your kind of flow lists them in `ZervFlowJobs.workflows`, next to the [zerv flow jobs](#the-zerv-flow) that call them.
 
 They are then managed like any other file: locked in `bake.lock`, with the same editable blocks. An integration test job, if your repo has one, goes in the test workflow's trailing block.
 
@@ -76,7 +76,7 @@ They are then managed like any other file: locked in `bake.lock`, with the same 
 | Deployment without environment | `deploy`        | with jobs, or when `shown`  |
 | Extra                          | `extra`         | with jobs, or when `shown`  |
 
-Each section is a ruler banner with its title, a `# (editable) <section>` marker and one editable block, so you add your own jobs next to the ones declared through the hook:
+Each section is a ruler banner with its title, a `# (editable) <section>` marker and one editable block, so you add your own jobs next to the declared ones:
 
 ```yaml
     # ====================================================
@@ -87,27 +87,69 @@ Each section is a ruler banner with its title, a `# (editable) <section>` marker
         uses: $/.github/workflows/test.yml
 ```
 
-**Zerv flow jobs.** Your bakebook or a company Space declares jobs per workflow (`ci`, `cd`) and per section in `_get_zerv_flow_jobs()`, a hook on `ZervFlowGitHubActionsSpace` that each subclass extends through `super()`, the way `_get_managed_files()` composes. It returns a `ZervFlowJobs` (exported from `bakelib.spaces.github_actions` with `ZervFlowWorkflow`, `ZervFlowSection` and `ZervFlowJob`): `ci` and `cd` are each a `ZervFlowWorkflow` with one `ZervFlowSection` per section (`versioning`, `test_and_lint`, `deploy_env`, `deploy`, `extra`), and `workflows` maps a project path to the `ManagedFile` of a reusable workflow your jobs call. A section's `jobs` is a plain list of `ZervFlowJob`, and the section renders it in list order. A `ZervFlowJob` is a name and the job's YAML text, the body under the job's key, written at column 0; the flow writes the key and indents the body. The order of your bakebook's bases does not change the output. The jobs refer to zerv directly, such as `needs: zerv-versioning` and `${{ fromJson(needs.zerv-versioning.outputs.versions).pep440 }}`.
-
-The flow's own hook fills only the two versioning sections. Stack Spaces such as `PythonSpace` know nothing about GitHub or the flow and declare no jobs, so bakelib ships no test, lint or publish job: a Python repo declares its own test and pre-commit jobs and the reusable workflows they call.
+**A kind of flow as one value.** A kind of flow (a Python library, a company service) is one `ZervFlowJobs` value that you read top to bottom, and a bakebook or a company Space picks it with one class attribute, `zerv_flow`. `ZervFlowJobs`, `ZervFlowWorkflow`, `ZervFlowSection` and `ZervFlowJob` are exported from `bakelib.spaces.github_actions`. `ci` and `cd` are each a `ZervFlowWorkflow` with one section per keyword (`versioning`, `test_and_lint`, `deploy_env`, `deploy`, `extra`), and `workflows` maps a project path to the `ManagedFile` of a reusable workflow your jobs call. Every part is optional, and a section is written as a plain list or tuple of jobs (or as a `ZervFlowSection` when you also set `shown`). A `ZervFlowJob` is a name and the job's YAML text, the body under the job's key, written at column 0; the flow writes the key and indents the body. A section renders its jobs in list order. The jobs refer to zerv directly, such as `needs: zerv-versioning` and `${{ fromJson(needs.zerv-versioning.outputs.versions).pep440 }}`.
 
 ```python
-from bakelib import PythonSpace, ZervFlowGitHubActionsSpace
+from bakelib import PythonLibSpace, ZervFlowGitHubActionsSpace
 from bakelib.managed_content import ManagedFile
-from bakelib.spaces.github_actions import ZervFlowJob, ZervFlowJobs
+from bakelib.spaces.github_actions import (
+    ZERV_CD_VERSIONING,
+    ZERV_CHECK_DEPLOY_LABEL,
+    ZERV_CI_VERSIONING,
+    ZervFlowJob,
+    ZervFlowJobs,
+    ZervFlowWorkflow,
+)
 
-TEST = ZervFlowJob("test", "uses: $/.github/workflows/test.yml\n")
-PRE_COMMIT = ZervFlowJob("pre-commit", "uses: my-org/workflows/.github/workflows/pre-commit.yml@v1\n")
+PACKAGE = "bakelib.spaces.github_actions"
+PYTHON_CHECKS = [
+    ZervFlowJob("test", "uses: $/.github/workflows/test.yml\n"),
+    ZervFlowJob("pre-commit", "uses: $/.github/workflows/pre-commit.yml\n"),
+]
 
 
-class MyBakebook(ZervFlowGitHubActionsSpace, PythonSpace):
+def publish(registry: str) -> ZervFlowJob:
+    return ZervFlowJob(f"publish-{registry}", PUBLISH_JOB.replace("REGISTRY", registry))
+
+
+PYTHON_LIB = ZervFlowJobs(
+    ci=ZervFlowWorkflow(
+        versioning=ZERV_CI_VERSIONING,
+        test_and_lint=PYTHON_CHECKS,
+        deploy=[ZERV_CHECK_DEPLOY_LABEL, publish("test-pypi")],
+    ),
+    cd=ZervFlowWorkflow(
+        versioning=ZERV_CD_VERSIONING,
+        test_and_lint=PYTHON_CHECKS,
+        deploy=[publish("pypi")],
+    ),
+    workflows={
+        f".github/workflows/{name}": ManagedFile(PACKAGE, name)
+        for name in ("test.yml", "pre-commit.yml", "publish.yml")
+    },
+)
+
+
+class MyBakebook(ZervFlowGitHubActionsSpace, PythonLibSpace):
     bake_manage_content: bool = True
+    zerv_flow = PYTHON_LIB
+```
+
+- **The default.** A bakebook that sets nothing gets `ZERV_FLOW_BASE`, also exported: the two default versioning sets and no other job. Stack Spaces such as `PythonSpace` know nothing about GitHub or the flow, so bakelib ships no kind and no test, lint or publish job. You write the kinds you need, in your bakebook or in a company library.
+- **A kind states its versioning set.** A workflow written without `versioning=` has an empty Versioning and Release section, so name the set, as above.
+- **Shared pieces.** Kinds are built from job values and lists of jobs, such as `PYTHON_CHECKS` above, so a Python library and a Python app reuse the same jobs. A job that needs arguments comes from a function that returns a `ZervFlowJob`, such as `publish()` above, so the kind still reads as one value.
+- **A company Space.** A company Space sets `zerv_flow` for every repo that composes it, and a repo's own `zerv_flow` wins over its Space's. The order of your bakebook's bases does not change the output.
+
+**Changes on top.** For one more job or one dropped job, override `_get_zerv_flow_jobs()`, the one hook on `ZervFlowGitHubActionsSpace`, instead of writing a new kind. Its default returns a deep copy of `zerv_flow`, so the value is yours to change and the shared kind stays as it was for every other bakebook. A subclass extends it through `super()`, the way `_get_managed_files()` composes, and the attribute and the hook work together in one class:
+
+```python
+class MyBakebook(ZervFlowGitHubActionsSpace, PythonLibSpace):
+    bake_manage_content: bool = True
+    zerv_flow = PYTHON_LIB
 
     def _get_zerv_flow_jobs(self) -> ZervFlowJobs:
         jobs = super()._get_zerv_flow_jobs()
-        for workflow in (jobs.ci, jobs.cd):
-            workflow.test_and_lint.jobs.extend([TEST, PRE_COMMIT])
-        jobs.workflows[".github/workflows/test.yml"] = ManagedFile("bakelib.spaces.github_actions", "test.yml")
+        jobs.ci.test_and_lint.jobs.append(ZervFlowJob("docs", DOCS_JOB))
         jobs.ci.extra.shown = True
         return jobs
 ```
@@ -134,7 +176,7 @@ A job name appears once per workflow. A name twice in one section's list fails, 
 | `ZERV_CI_VERSIONING_MINIMAL` | `zerv-versioning`                                                   | your choice  |
 | `ZERV_CD_VERSIONING`         | `semantic-release`, `zerv-versioning`, `create-version-prefix-tags` | cd's default |
 
-The ci default checks the `pre-release` label, versions with zerv on a schema that switches on that label, and tags the pre-release. The cd default has semantic-release cut the release, versions with zerv and pushes the version prefix tags. A set is a tuple, so copy it into the list instead of changing it:
+A kind names its set per workflow (`ZervFlowWorkflow(versioning=ZERV_CI_VERSIONING_MINIMAL)` for a repo without pre-releases). The ci default checks the `pre-release` label, versions with zerv on a schema that switches on that label, and tags the pre-release. The cd default has semantic-release cut the release, versions with zerv and pushes the version prefix tags. A set is a tuple, so it cannot be changed in place; in the hook, assign a copy or change the section's own list:
 
 ```python
 def _get_zerv_flow_jobs(self) -> ZervFlowJobs:
@@ -150,7 +192,7 @@ def _get_zerv_flow_jobs(self) -> ZervFlowJobs:
     return jobs
 ```
 
-The section is shown by default, so `jobs.ci.versioning.jobs.clear()` leaves its banner and an empty block where you write your own versioning jobs. Versioning job names count like any other: the same name in another section of that workflow fails.
+The section is shown by default, also when a kind gives it a list or tuple, so `jobs.ci.versioning.jobs.clear()` leaves its banner and an empty block where you write your own versioning jobs. Versioning job names count like any other: the same name in another section of that workflow fails.
 
 **Deployment gates.** A gate is a job that reads the pull request's labels once, so a ci deploy job only `needs` it instead of reading labels itself. bakelib exports two, each a single `ZervFlowJob` that carries its own name:
 
@@ -160,8 +202,10 @@ The section is shown by default, so `jobs.ci.versioning.jobs.clear()` leaves its
 The flow adds no gate on its own, in ci or in cd: whoever declares a ci deploy job puts the gate first in that section. A gate is an ordinary job, so you replace it at its `index()` to change its label, and its name counts like any other.
 
 ```python
-jobs.ci.deploy.jobs.insert(0, ZERV_CHECK_DEPLOY_LABEL)
-jobs.ci.deploy.jobs.append(ZervFlowJob("publish-test-pypi", PUBLISH_TEST_PYPI_JOB))
+ci = ZervFlowWorkflow(
+    versioning=ZERV_CI_VERSIONING,
+    deploy=[ZERV_CHECK_DEPLOY_LABEL, ZervFlowJob("publish-test-pypi", PUBLISH_TEST_PYPI_JOB)],
+)
 ```
 
 ```yaml
@@ -190,7 +234,7 @@ from bakelib.spaces.github_actions import read_zerv_flow_jobs
 COMPANY_CI_VERSIONING = read_zerv_flow_jobs(Path(__file__).parent / "zerv_flow_jobs" / "ci-versioning.yml")
 ```
 
-**Hidden sections and `shown`.** A section with no jobs in a workflow is left out of that workflow's file, except Versioning and Release, which is shown by default. Set `shown = True` on it (`jobs.ci.extra.shown = True`) to get its banner and an empty block for your first job there; `jobs.ci` and `jobs.cd` are separate, so a section can show in one workflow only.
+**Hidden sections and `shown`.** A section with no jobs in a workflow is left out of that workflow's file, except Versioning and Release, which is shown by default. Set `shown` on it, in a kind (`ZervFlowWorkflow(extra=ZervFlowSection(shown=True))`) or in the hook (`jobs.ci.extra.shown = True`), to get its banner and an empty block for your first job there; `ci` and `cd` are separate, so a section can show in one workflow only.
 
 **The cost of editing a section's block.** A section's block follows its default (the jobs declared through the hook) until you edit it. Once you edit it, sync keeps your text and stops following the defaults there, including later changes to a declared job in that section; a Renovate or `actions-up` pin bump is unaffected, since it edits the file. If a section you edited stops rendering, for example because you remove `shown`, its content is dropped with a note, and git diff shows it. Upgrading from the layout with one `jobs` block drops your edits to the `space_jobs` and `jobs` blocks the same way; move those jobs into the sections.
 
@@ -576,6 +620,6 @@ Bake fails at load, before writing anything, on a malformed or near-miss tag (`{
 
 ### Testing templates
 
-`bakelib.managed_content.testing.TemplateSuite` renders every combination your Spaces produce into an empty project: each template as its declaring Space writes it, and each child Space's changed version as that child writes it (expected file `<template>@<Space>.expected`), so a child's inserts are checked like a parent's template. It checks each against an expected file, runs `oxfmt --check` with the shared config, rejects trailing whitespace, reads it back to exactly its defaults and checks a second sync changes nothing. It also compares each template's editable block names with a snapshot next to its expected file: block names are the keys in `bake.lock`, so renaming a block drops every repo's edits to it, and the snapshot makes a rename fail until it is accepted in review. Copy `tests/unit/bakelib/managed_content/test_templates.py` from the bakefile repo and point it at your packages and expected folder. A template in a `managed/` folder that no Space writes fails the suite; list one you ship on purpose for later in `unused=["<package>/managed/<name>"]`. A Space that checks class attributes when it is constructed, as `DvcSpace` checks its remote, gets them through `space_attrs={DvcSpace: {"dvc_remote_name": "origin", "dvc_remote_url": "s3://bucket"}}`, which applies to that Space and its subclasses. A template that no bakelib Space writes on its own, or only a combination of Spaces writes, needs a Space that writes it: define it in the test module and pass it in `spaces=[...]`, as `test_templates.py` does for the reusable Python workflows through the zerv flow's hook. Job text a Space reads from a YAML file outside `managed/`, as the zerv flow's versioning sets and gates are, is not a template and needs no expected file of its own; render each variant through a test Space that declares it, as `test_templates.py` does for `ZERV_CI_VERSIONING_MINIMAL` and the two gates.
+`bakelib.managed_content.testing.TemplateSuite` renders every combination your Spaces produce into an empty project: each template as its declaring Space writes it, and each child Space's changed version as that child writes it (expected file `<template>@<Space>.expected`), so a child's inserts are checked like a parent's template. It checks each against an expected file, runs `oxfmt --check` with the shared config, rejects trailing whitespace, reads it back to exactly its defaults and checks a second sync changes nothing. It also compares each template's editable block names with a snapshot next to its expected file: block names are the keys in `bake.lock`, so renaming a block drops every repo's edits to it, and the snapshot makes a rename fail until it is accepted in review. Copy `tests/unit/bakelib/managed_content/test_templates.py` from the bakefile repo and point it at your packages and expected folder. A template in a `managed/` folder that no Space writes fails the suite; list one you ship on purpose for later in `unused=["<package>/managed/<name>"]`. A Space that checks class attributes when it is constructed, as `DvcSpace` checks its remote, gets them through `space_attrs={DvcSpace: {"dvc_remote_name": "origin", "dvc_remote_url": "s3://bucket"}}`, which applies to that Space and its subclasses. A template that no bakelib Space writes on its own, or only a combination of Spaces writes, needs a Space that writes it: define it in the test module and pass it in `spaces=[...]`, as `test_templates.py` does for the reusable Python workflows through the zerv flow's hook. A test Space picks a whole flow with `zerv_flow` where that reads shorter. Job text a Space reads from a YAML file outside `managed/`, as the zerv flow's versioning sets and gates are, is not a template and needs no expected file of its own; render each variant through a test Space that declares it, as `test_templates.py` does for `ZERV_CI_VERSIONING_MINIMAL` and the two gates.
 
 The suite keeps the `.gitignore` stack section offline: it renders each github/gitignore template as one line naming it, unless you pass `gitignore_upstream`, an `Upstream` that returns the template text, for example from a snapshot kept next to the tests. If your Spaces add their own values from the network, give the upstream a hook on the Space and stub it in your tests.
