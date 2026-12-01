@@ -144,7 +144,7 @@ built
 
 - Only on an interactive console (`console.err.is_interactive`; no pty needed, so Windows too). Elsewhere it streams as `collapse=False` does.
 - stdout and stderr are read on two pipes, line by line, into the display (`BatchDisplay(window=8)`); the window shows their last 8 lines in arrival order, fewer on a short terminal, cut with `…`, a `\r` progress line at its last state. `capture_output=True` still returns them apart.
-- A pass leaves the result line (nothing with `echo=False`). A failure leaves the result line and the full output under the `│` gutter, also with `echo=False` or `check=False`, since the output was only ever in the window; `redact=True` keeps it to the result line.
+- A pass leaves the result line. `echo=False` draws no window and leaves nothing on a pass. A failure leaves the result line and the full output under the `│` gutter, also with `echo=False` or `check=False`, since the output was only ever in the window; `redact=True` keeps it to the result line.
 - `run_script(collapse=True)` names the window by the script's title; `run_uv(collapse=True)` streams by default.
 
 `interactive=True` runs the command on bake's own terminal, for commands that prompt through `/dev/tty` (`sudo`, `ssh`, `gpg`, `git` credentials). Every other path starts the command with `start_new_session=True`, so Ctrl-C can kill its whole process tree, which leaves it without a controlling terminal.

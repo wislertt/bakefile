@@ -281,7 +281,8 @@ def run(
         output lines (stdout and stderr in written order) under a spinner
         while the command runs. A pass leaves only the result line; a failure
         leaves the result line and the full output under a gutter, also with
-        ``echo=False``. Elsewhere it streams as ``collapse=False`` does.
+        ``echo=False``, which draws no window. Elsewhere it streams as
+        ``collapse=False`` does.
         Default is False.
     clean_capture_output : bool
         Clean PTY-captured output to the final screen state: strip ANSI
@@ -727,9 +728,8 @@ class _RunView:
         self._spin = (
             self._window is None
             and not interactive
-            and (
-                self._collapse or (echo and (_can_spin() if stream else console.err.is_interactive))
-            )
+            and echo
+            and (self._collapse or (_can_spin() if stream else console.err.is_interactive))
         )
         self._lock = threading.Lock()
         self._live: Live | None = None
