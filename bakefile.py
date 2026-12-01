@@ -59,6 +59,12 @@ DEMO_PASSING = {
     "docs": "sleep 0.6; for i in 1 2 3; do printf '\\rprogress %s/3' $i; sleep 0.3; done; echo",
 }
 DEMO_WITH_FAILURE = {**DEMO_PASSING, "python_package": DEMO_FAILING}
+# long enough to scroll the collapse window
+DEMO_LONG = 'for i in $(seq 1 16); do echo "step $i/16: building module_$i"; sleep 0.15; done'
+DEMO_LONG_FAILING = (
+    'for i in $(seq 1 12); do echo "step $i/16: building module_$i"; sleep 0.15; done;'
+    " echo 'error: module_12 failed to compile' >&2; exit 2"
+)
 
 
 def demo_tasks(scripts: dict[str, str]) -> list[CliTask]:
@@ -104,20 +110,38 @@ class ConsoleDemoBakebook(Bakebook):
         SequentialCliTaskRunner(demo_tasks(DEMO_WITH_FAILURE)).run()
 
     @command(
-        name="sequential-compact",
+        name="sequential-captured",
         group_name=DEMO,
         help="A sequential batch with stream=False, all entries pass",
     )
-    def demo_sequential_compact(self) -> None:
+    def demo_sequential_captured(self) -> None:
         SequentialCliTaskRunner(demo_tasks(DEMO_PASSING), stream=False).run()
 
     @command(
-        name="sequential-compact-fail",
+        name="sequential-captured-fail",
         group_name=DEMO,
         help="A sequential batch with stream=False, one entry fails",
     )
-    def demo_sequential_compact_fail(self) -> None:
+    def demo_sequential_captured_fail(self) -> None:
         SequentialCliTaskRunner(demo_tasks(DEMO_WITH_FAILURE), stream=False).run()
+
+    @command(
+        name="sequential-collapse",
+        group_name=DEMO,
+        help="A sequential batch with collapse=True, all entries pass",
+    )
+    def demo_sequential_collapse(self) -> None:
+        tasks = demo_tasks({**DEMO_PASSING, "long": DEMO_LONG})
+        SequentialCliTaskRunner(tasks, collapse=True).run()
+
+    @command(
+        name="sequential-collapse-fail",
+        group_name=DEMO,
+        help="A sequential batch with collapse=True, one entry fails",
+    )
+    def demo_sequential_collapse_fail(self) -> None:
+        tasks = demo_tasks({**DEMO_PASSING, "long": DEMO_LONG_FAILING})
+        SequentialCliTaskRunner(tasks, collapse=True).run()
 
     @command(name="dry-run", group_name=DEMO, help="A parallel batch under --dry-run")
     def demo_dry_run(self) -> None:
@@ -161,10 +185,22 @@ class ConsoleDemoBakebook(Bakebook):
     @command(name="run", group_name=DEMO, help="A shell command of ctx.run that passes")
     def demo_run(self) -> None:
         self.ctx.run("echo resolving; sleep 0.3; echo built")
+        self.ctx.run("sleep 0.8")
 
     @command(name="run-fail", group_name=DEMO, help="A shell command of ctx.run that fails")
     def demo_run_fail(self) -> None:
+        self.ctx.run(DEMO_FAILING, stream=False, capture_output=True, check=False)
         self.ctx.run(DEMO_FAILING)
+
+    @command(name="run-collapse", group_name=DEMO, help="ctx.run with collapse=True, passing")
+    def demo_run_collapse(self) -> None:
+        self.ctx.run(DEMO_LONG, collapse=True)
+        self.ctx.run(DEMO_PASSING["docs"], collapse=True)
+
+    @command(name="run-collapse-fail", group_name=DEMO, help="ctx.run with collapse=True, failing")
+    def demo_run_collapse_fail(self) -> None:
+        self.ctx.run(DEMO_LONG_FAILING, collapse=True, check=False)
+        self.ctx.run(DEMO_FAILING, collapse=True)
 
     @command(
         name="all", group_name=DEMO, help="Every scene in turn, each passing or failing as meant"
@@ -175,13 +211,17 @@ class ConsoleDemoBakebook(Bakebook):
             "script": self.demo_script,
             "run": self.demo_run,
             "run-fail": self.demo_run_fail,
+            "run-collapse": self.demo_run_collapse,
+            "run-collapse-fail": self.demo_run_collapse_fail,
             "parallel": self.demo_parallel,
             "parallel-fail": self.demo_parallel_fail,
             "parallel-many": self.demo_parallel_many,
             "sequential": self.demo_sequential,
             "sequential-fail": self.demo_sequential_fail,
-            "sequential-compact": self.demo_sequential_compact,
-            "sequential-compact-fail": self.demo_sequential_compact_fail,
+            "sequential-captured": self.demo_sequential_captured,
+            "sequential-captured-fail": self.demo_sequential_captured_fail,
+            "sequential-collapse": self.demo_sequential_collapse,
+            "sequential-collapse-fail": self.demo_sequential_collapse_fail,
             "dry-run": self.demo_dry_run,
         }
         wrong = []

@@ -1,21 +1,39 @@
-from collections.abc import Sequence
+import threading
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 
+from rich.console import Console, ConsoleOptions, RenderResult
 from rich.text import Text
 
-from bake.ui.look import MARKS, Marks, format_duration, gutter_block, result_line, start_line
+from bake.ui.look import (
+    MARKS,
+    Marks,
+    format_duration,
+    gutter_block,
+    result_line,
+    start_line,
+    to_plain,
+)
 
 MAX_LIVE_WIDTH = 100
 TIME_WIDTH = 6
 SPINNER_FPS = 10
 
-__all__ = ["BatchDisplay", "Entry", "EntryEnded", "EntryStarted", "EntryWrote", "Event"]
+__all__ = [
+    "BatchDisplay",
+    "Entry",
+    "EntryEnded",
+    "EntryStarted",
+    "EntryWrote",
+    "Event",
+    "LiveFrame",
+]
 
 
 @dataclass(frozen=True, slots=True)
 class Entry:
     name: str
-    command: str
+    command: str | None
 
 
 @dataclass(frozen=True, slots=True)
@@ -58,9 +76,11 @@ class BatchDisplay:
         show_success_output: bool = False,
         show_fail_output: bool = True,
         show_start: bool = False,
+        window: int = 0,
         marks: Marks = MARKS,
     ) -> None:
         self.show_success_output = show_success_output
+        self.window = window
         self.show_start = show_start
         self.show_fail_output = show_fail_output
         self.marks = marks
@@ -88,7 +108,10 @@ class BatchDisplay:
         width = min(width, MAX_LIVE_WIDTH)
         cap = max(1, height - 1)
         shown = running if len(running) <= cap else running[: cap - 1]
-        lines = [self._live_line(state, width, now) for state in shown]
+        lines: list[Text] = []
+        for state in shown:
+            lines.append(self._live_line(state, width, now))
+            lines += self._window_lines(state, width, height)
         if hidden := len(running) - len(shown):
             lines.append(Text(f"  {self.marks.ellipsis} {hidden} more running", style="dim"))
         return lines
@@ -158,7 +181,10 @@ class BatchDisplay:
         line.append_text(name)
         line.append(" " * (name_width - name.cell_len))
         if detail_width >= 4:
-            detail = _last_visible(state.lines) or f"$ {state.entry.command}"
+            command = state.entry.command
+            # with a window the output shows below, so the line keeps the command
+            last = "" if self.window else _last_visible(state.lines)
+            detail = last or (f"$ {command}" if command else "")
             fitted = self._fit(Text(detail, style="dim"), detail_width)
             line.append("  ")
             line.append_text(fitted)
@@ -166,6 +192,19 @@ class BatchDisplay:
         line.append(" ")
         line.append(format_duration(now - state.started_at).rjust(TIME_WIDTH), style="dim")
         return line
+
+    def _window_lines(self, state: _State, width: int, height: int) -> list[Text]:
+        rows = min(self.window, max(0, height - 2))
+        if not rows:
+            return []
+        lines = []
+        for raw in state.lines[-rows:]:
+            line = Text("  ")
+            line.append(self.marks.gutter, style="dim")
+            line.append(" ")
+            line.append_text(Text(_visible(raw), style="dim"))
+            lines.append(self._fit(line, width))
+        return lines
 
     def _fit(self, text: Text, width: int) -> Text:
         if text.cell_len <= width:
@@ -177,9 +216,27 @@ class BatchDisplay:
         return text
 
 
+def _visible(line: str) -> str:
+    # A progress bar redraws with \r; only its last state is visible.
+    return Text.from_ansi(line.rsplit("\r", 1)[-1]).plain.rstrip()
+
+
 def _last_visible(lines: list[str]) -> str:
     for line in reversed(lines):
-        # A progress bar redraws with \r; only its last state is visible.
-        if visible := Text.from_ansi(line.rsplit("\r", 1)[-1]).plain.strip():
+        if visible := _visible(line).strip():
             return visible
     return ""
+
+
+class LiveFrame:
+    def __init__(
+        self, display: BatchDisplay, lock: threading.Lock, now: Callable[[], float]
+    ) -> None:
+        self._display = display
+        self._lock = lock
+        self._now = now
+
+    def __rich_console__(self, console: Console, options: ConsoleOptions) -> RenderResult:
+        with self._lock:
+            lines = self._display.frame(options.max_width, console.size.height, self._now())
+        yield from (to_plain(line) for line in lines) if console.no_color else lines

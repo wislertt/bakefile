@@ -382,7 +382,7 @@ class TestParallelLiveArea:
         buf = io.StringIO()
 
         _terminal(buf, no_color=no_color).print(
-            rc._LiveFrame(display, threading.Lock(), lambda: 1.5)
+            rc.LiveFrame(display, threading.Lock(), lambda: 1.5)
         )
 
         out = buf.getvalue()
@@ -666,9 +666,9 @@ class TestSequentialSpinner:
         tty: bool,
         expected: bool,
     ) -> None:
-        monkeypatch.setattr(rc.sys, "platform", platform)
+        monkeypatch.setattr(sys, "platform", platform)
         monkeypatch.setattr(rc.console.err, "is_interactive", interactive)
-        monkeypatch.setattr(rc.sys.stdout, "isatty", lambda: tty)
+        monkeypatch.setattr(sys.stdout, "isatty", lambda: tty)
 
         assert rc._can_spin() is expected
 
@@ -713,3 +713,65 @@ class TestSpawnEnv:
 
         assert env["PATH"].startswith(str(tmp_path / ".venv" / "bin"))
         assert not str(tmp_path / ".venv" / "bin").startswith(".")
+
+
+class TestSequentialCollapse:
+    def _run(self, monkeypatch: pytest.MonkeyPatch, tasks: list[CliTask]) -> str:
+        buf = io.StringIO()
+        monkeypatch.setattr(rc.console, "err", _terminal(buf, no_color=False))
+        with contextlib.suppress(typer.Exit):
+            SequentialCliTaskRunner(tasks, collapse=True).run()
+        return strip_ansi(buf.getvalue())
+
+    def test_pass_leaves_one_result_line_and_failure_its_output(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        calls = fake_commands(monkeypatch, {"a": (["hidden"], 0), "b": (["out", "boom"], 3)})
+        streamed = fake_sequential_run(monkeypatch)
+
+        out = self._run(monkeypatch, [task("a"), task("b")])
+
+        assert [c["cmd"] for c in calls] == [["a"], ["b"]]
+        assert streamed == []
+        assert "hidden" not in out
+        assert "●" not in out
+        lines = [line for line in out.replace("\r", "").splitlines() if line]
+        assert re.fullmatch(rf"✓ a  {TIME}", lines[0])
+        assert re.fullmatch(rf"✗ b  exit 3  {TIME}", lines[1])
+        assert lines[2:4] == ["  │ out", "  │ boom"]
+        assert lines[4].startswith("1 passed, 1 failed")
+
+    def test_window_shows_the_entry_output_while_it_runs(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        frames: list[list[str]] = []
+
+        def _run_lines(_cmd, *, on_line, **_):
+            on_line("step 1")
+            display = runner._display
+            frames.append([line.plain for line in display.frame(80, 24, 1.0)])
+            return 0
+
+        monkeypatch.setattr(rc, "run_lines", _run_lines)
+        monkeypatch.setattr(rc.console, "err", _terminal(io.StringIO(), no_color=False))
+        runner = SequentialCliTaskRunner([task("a")], collapse=True, show_summary=False)
+
+        runner.run()
+
+        assert frames[0][1:] == ["  │ step 1"]
+
+    def test_without_an_interactive_terminal_streams_as_usual(
+        self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
+    ) -> None:
+        calls = fake_commands(monkeypatch)
+        streamed = fake_sequential_run(monkeypatch)
+
+        SequentialCliTaskRunner([task("a")], collapse=True, show_summary=False).run()
+
+        assert calls == []
+        assert [c["cmd"] for c in streamed] == [["a"]]
+        assert printed(capsys)[0] == "● a  $ a"
+
+    def test_needs_stream(self) -> None:
+        with pytest.raises(ValueError, match="stream=True"):
+            SequentialCliTaskRunner([task("a")], stream=False, collapse=True)

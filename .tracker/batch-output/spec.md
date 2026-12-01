@@ -4,7 +4,7 @@ Status: ready-for-agent
 
 Decided in grilling sessions on 2026-11-30 (the console restyle was folded in after the ticket 02 prototype was approved). No ADR: nothing here is hard to reverse. Vocabulary: **Batch**, **MetaBakebook** and **SubBakebook** in [the glossary](../../GLOSSARY.md). One item of a batch is called an entry in this spec. A **shell command** is what `ctx.run` or a batch entry runs (`uv lock --upgrade`), as opposed to a Bakebook command (`bake lint`).
 
-Tickets: [01](issues/01-foreach-step-and-dogfood.md) and [02](issues/02-display-prototype.md) can start at once; [03](issues/03-plain-parallel-display.md) waits for 02; [04](issues/04-sequential-display.md) waits for 03; [05](issues/05-live-lines.md) waits for 01 and 03; [06](issues/06-console-helpers.md) and [07](issues/07-failed-shell-command.md) wait for 03.
+Tickets: [01](issues/01-foreach-step-and-dogfood.md) and [02](issues/02-display-prototype.md) can start at once; [03](issues/03-plain-parallel-display.md) waits for 02; [04](issues/04-sequential-display.md) waits for 03; [05](issues/05-live-lines.md) waits for 01 and 03; [06](issues/06-console-helpers.md) and [07](issues/07-failed-shell-command.md) wait for 03. Added after review (2026-11-30): [08](issues/08-run-as-sequential-entry.md) waits for 07; [09](issues/09-collapse.md) waits for 08.
 
 ## Problem Statement
 
@@ -209,9 +209,13 @@ A sequential batch:
 
 ### A single shell command
 
-64. As a bake user, I want `ctx.run` to keep printing `❯ cmd` before a shell command and its raw output, so that nothing I rely on changes.
-65. As a bake user, I want no extra line after a passing shell command, so that a step running many commands does not double its output.
-66. As a bake user, I want a failed shell command to end with `✗ cmd  exit N  time`, so that a failure is never silent.
+Changed after review (2026-11-30): a single shell command looked like a different tool from a sequential batch, so it now follows the sequential entry.
+
+64. As a bake user, I want `ctx.run` to print `❯ cmd` before a shell command's raw output, so that I see what is about to run; on an interactive terminal a spinner shows the command until its first output, and a quiet command never prints the `❯` line.
+65. As a bake user, I want a shell command to end with `✓ cmd  time`, the command's first line cut to fit, so that a single command reads like an entry of a sequential batch.
+66. As a bake user, I want a failed shell command to end with `✗ cmd  exit N  time`, its captured output (`stream=False`) under the `│` gutter, so that a failure is never silent.
+67. As a bake user, I want `echo=False` to print nothing for a shell command but a `check=True` failure, so that quiet internal calls stay quiet.
+68. As a bake user, I want `ctx.run(..., collapse=True)` to show a live window of the latest output under a spinner and collapse it to the result line on a pass, keeping the full output on a failure, so that a long noisy command (`docker build`) leaves one line behind.
 
 ### Blocks
 
@@ -223,7 +227,7 @@ A sequential batch:
 ### Console demo
 
 71. As the bakefile maintainer, I want a `bake console-demo` command group in this repo's own `bakefile.py`, so that I see every look in one place.
-72. As the bakefile maintainer, I want one command per scene (`helpers`, `run`, `run-fail`, `script`, `parallel`, `parallel-fail`, `parallel-many`, `sequential`, `sequential-fail`, `sequential-compact`, `sequential-compact-fail`, `dry-run`, plus `all` to play them in turn), so that I replay exactly the look I am checking.
+72. As the bakefile maintainer, I want one command per scene (`helpers`, `run`, `run-fail`, `script`, `parallel`, `parallel-fail`, `parallel-many`, `sequential`, `sequential-fail`, `sequential-captured`, `sequential-captured-fail`, `run-collapse`, `run-collapse-fail`, `sequential-collapse`, `sequential-collapse-fail`, `dry-run`, plus `all` to play them in turn), so that I replay exactly the look I am checking.
 73. As the bakefile maintainer, I want each scene's code short and readable in one place, so that I see what call prints what.
 74. As the bakefile maintainer, I want the demo kept after this spec lands and outside `examples/`, so that I rerun it after any console change and `bake foreach` never picks it up.
 
@@ -236,7 +240,8 @@ A sequential batch:
 - **Shared pieces live in the UI layer**, not in the batch display: the marks with their fallbacks, the duration format, the `│` gutter block and the `✓ name  time` / `✗ name  exit N  time` result line. The batch display and the console helpers both use them. Ticket 03 creates them.
 - **Console helpers.** `success` → `✓ msg`; `error` → `✗ msg`; `warning` → `! msg` (yellow); `info` → `msg` (blue), or `LABEL msg` with a label; `start` → `┌ msg` (no trailing `...`); `end` → `└ msg`; `prefix` keeps the user's label, label style and emoji. Emoji and built-in words (`SUCCESS`, `START`, `END`, `ERROR`, `WARNING`, `INFO`) go. The GitHub Actions `::error::` and `::warning::` forms are unchanged. `cmd` keeps `❯`.
 - **No colour.** With `no_color=True` or `NO_COLOR`, the marks stay and only ANSI codes go. A user's own label is shown in brackets (`[DEPLOY] msg`). The ASCII fallback is chosen by the console's encoding, as `❯` is today, not by colour.
-- **A single shell command.** `ctx.run` prints `❯ cmd` and streams the raw output as today, and nothing after a pass. A failure ends with `✗ cmd  exit N  time`, using the elapsed time the run already measures.
+- **A single shell command.** Changed after review (2026-11-30), ticket 08: `ctx.run` shows one shell command as a one-entry sequential batch with no summary, and keeps `❯` (not `●`) for its start line, the mark for a shell command about to run. The name is the command's first line, cut to fit the terminal. On an interactive POSIX terminal a streamed command runs on the pty relay of the sequential runner: a spinner until the first output, then `❯ cmd` and the raw output. Elsewhere `❯ cmd` comes first. A captured command (`stream=False`) shows the spinner on an interactive terminal and `❯ cmd` elsewhere, so a CI log shows what is running. Every command ends with `✓ cmd  time` or `✗ cmd  exit N  time`, also with `check=False`; a captured failure follows with its output under the `│` gutter unless `redact`. `echo=False` prints nothing but a `check=True` failure. `dry_run` prints `❯ cmd` only.
+- **Collapse.** Ticket 09: `collapse=True` needs `stream=True` (`ValueError` otherwise). On an interactive terminal the command's output is read line by line (stdout and stderr on two pipes, so `capture_output=True` keeps them apart; amended on build) and shown as the last 8 lines under the spinner, shrunk to the terminal height and cut, not wrapped. A pass collapses to `✓ cmd  time`, a failure prints `✗ cmd  exit N  time` and the full output under the `│` gutter. Without an interactive terminal it streams as `collapse=False` does. Named after Nx's `static-failures-only` and listr2's `collapse`; `compact` was rejected (vague, and it named `stream=False` in the demo). The demo's `stream=False` scenes are renamed `sequential-captured` and `sequential-captured-fail`.
 - **Blocks.** Changed after review (2026-11-30): `┌ title` / `└ title` and a blank line after a script were too faint to find the end of a block. `block`, `script_block`, `line` and `thin_line` keep their look from before this spec: `block` frames its body in `=====` / `-----` rules with an `END title` closer (also after a failure), every frame option works, and `script_block` prints the script raw (markup off, so `[pypi]` survives) inside a block whose closer has no title. In GitHub Actions `script_block` prints `::group::title`, the script and `::endgroup::`, which the log viewer folds; `block` keeps its rules there, because groups cannot nest. Rules stay out of everything else bake prints. The `│` gutter is only for captured output.
 - **Console demo.** A `console-demo` command group in this repo's own `bakefile.py`, kept after the spec lands, with one command per scene. Each ticket adds the scenes for what it builds: 03 `batch`, `batch-fail`, `dry-run`; 04 `sequential`; 05 `batch-many`; 06 `helpers`, `run`, `run-fail`, `script`. A ticket's real-run evidence includes its scenes. Renamed after review (2026-11-30): a bare name is the all-pass scene and `-fail` the one-failure scene, and `batch` became `parallel` since a sequential run is a batch too; `all` expects exactly the `-fail` scenes to fail. Closed tickets keep the old names in their evidence.
 - **The display is its own module**, separate from the runners. It takes events (an entry started, an entry wrote a line, an entry ended with an exit code) and knows two things: what to append to the log, and what the live lines are at a given width and height. The runners own processes, threads, fail-fast and the exit code, and only send events.

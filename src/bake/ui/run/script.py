@@ -65,5 +65,7 @@ def run_script(
         script,
         capture_output=capture_output,
         shell=True,
+        # the window and a failure's result line name the script by its title, not its first line
+        echo_cmd=title if kwargs.get("collapse") else None,
         **kwargs,
     )

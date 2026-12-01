@@ -1,3 +1,5 @@
+import pytest
+
 from bake.ui.look import UNICODE_MARKS
 from bake.ui.run.display import BatchDisplay, Entry, EntryEnded, EntryStarted, EntryWrote
 
@@ -102,3 +104,71 @@ def test_output_began_names_the_entry_without_its_command() -> None:
     d = display("examples/a", "b")
 
     assert [line.plain for line in d.output_began(1)] == ["● b"]
+
+
+class TestWindow:
+    def _running(self, command: str | None = "bake build", *, window: int = 3) -> BatchDisplay:
+        d = BatchDisplay([Entry("app", command)], window=window, marks=UNICODE_MARKS)
+        d.apply(EntryStarted(0, at=0.0))
+        return d
+
+    def test_live_line_keeps_the_command_and_the_last_lines_show_under_a_gutter(self) -> None:
+        d = self._running()
+        for i in range(5):
+            d.apply(EntryWrote(0, f"step {i}"))
+
+        live, *window = frame(d)
+
+        assert live.startswith(f"{live[0]} app  $ bake build")
+        assert window == ["  │ step 2", "  │ step 3", "  │ step 4"]
+
+    def test_live_line_without_a_command_shows_the_name_alone(self) -> None:
+        d = self._running(None)
+        d.apply(EntryWrote(0, "step"))
+
+        live, *_ = frame(d)
+
+        assert live[2:].split() == ["app", "2.0s"]
+
+    def test_window_lines_are_dimmed(self) -> None:
+        d = self._running()
+        d.apply(EntryWrote(0, "step"))
+
+        _, line = d.frame(80, 24, 2.0)
+
+        assert all(span.style == "dim" for span in line.spans)
+
+    def test_progress_line_shows_its_last_state_without_ansi(self) -> None:
+        d = self._running()
+        d.apply(EntryWrote(0, "\x1b[32mDownloading 10%\rDownloading 90%\x1b[0m"))
+
+        assert frame(d)[1:] == ["  │ Downloading 90%"]
+
+    def test_long_line_is_cut_with_an_ellipsis_not_wrapped(self) -> None:
+        d = self._running()
+        d.apply(EntryWrote(0, "x" * 200))
+
+        _, line = frame(d, width=40)
+
+        assert len(line) == 40
+        assert line.endswith(UNICODE_MARKS.ellipsis)
+
+    @pytest.mark.parametrize(("height", "rows"), [(24, 3), (4, 2), (2, 0)])
+    def test_short_terminal_shows_fewer_rows(self, height: int, rows: int) -> None:
+        d = self._running()
+        for i in range(5):
+            d.apply(EntryWrote(0, f"step {i}"))
+
+        assert len(frame(d, height=height)) == 1 + rows
+
+    def test_no_window_until_the_entry_writes(self) -> None:
+        assert len(frame(self._running())) == 1
+
+    def test_window_zero_keeps_the_last_line_in_place_of_the_command(self) -> None:
+        d = self._running(window=0)
+        d.apply(EntryWrote(0, "step"))
+
+        (live,) = frame(d)
+
+        assert "  step" in live
+        assert "$ bake build" not in live

@@ -95,6 +95,41 @@ Running tests
 - `success(message: str)`, `warning(message: str)`, `error(message: str)` - strings only
 - `info(message: Any)` - accepts any object type
 
+## A single shell command
+
+`run()` (and `ctx.run`) shows one shell command as a one-entry sequential batch without a summary, keeping `❯` for its start line. The name is the command's first line (redacted with `redact=True`), cut to fit the terminal.
+
+```
+❯ echo resolving; sleep 0.3; echo built
+resolving
+built
+✓ echo resolving; sleep 0.3; echo built  0.4s
+✓ sleep 0.8  1.0s                                    ← quiet command on a terminal
+✗ echo 'resolving deps'; echo 'error: no s…  exit 1  0.9s
+  │ resolving deps                                   ← stream=False failure
+  │ error: no solution found
+```
+
+- On an interactive POSIX terminal (stdout a terminal too) a spinner shows the command until its first output. A streamed command then prints `❯ cmd` and its raw output through the pty relay the sequential runner uses; a quiet one never prints the `❯` line. Elsewhere (piped, CI, Windows) `❯ cmd` comes first.
+- Every command ends with `✓ name  time` or `✗ name  exit N  time`, also with `check=False`. A `stream=False` failure follows with its output under the `│` gutter (stdout, then stderr), unless `redact=True`.
+- `echo=False` prints nothing, except the result line (and captured output) of a `check=True` failure.
+- `dry_run=True` prints `❯ cmd` only.
+
+`collapse=True` (needs `stream=True`, `ValueError` otherwise) shows the latest output instead of streaming it, like `docker build`:
+
+```
+⠹ for i in $(seq 1 16); do echo "step $i/16: building module_…              1.4s
+  │ step 5/16: building module_5
+  │ step 6/16: building module_6
+  │ ...                                              ← the last 8 lines
+✓ for i in $(seq 1 16); do echo "step $i/16: building module_…  3.0s
+```
+
+- Only on an interactive console (`console.err.is_interactive`; no pty needed, so Windows too). Elsewhere it streams as `collapse=False` does.
+- stdout and stderr are read on two pipes, line by line, into the display (`BatchDisplay(window=8)`); the window shows their last 8 lines in arrival order, fewer on a short terminal, cut with `…`, a `\r` progress line at its last state. `capture_output=True` still returns them apart.
+- A pass leaves the result line (nothing with `echo=False`). A failure leaves the result line and the full output under the `│` gutter, also with `echo=False` or `check=False`, since the output was only ever in the window; `redact=True` keeps it to the result line.
+- `run_script(collapse=True)` names the window by the script's title; `run_uv(collapse=True)` streams by default.
+
 ## Batch display
 
 `ParallelCliTaskRunner` and `SequentialCliTaskRunner` (`bake/ui/run/batch.py`) run a list of `CliTask`s; `MetaBakebook.foreach` is built on them. On an interactive console a parallel batch keeps one live line per running entry, redrawn in place below the printed lines:
@@ -136,6 +171,8 @@ What is printed, the same on a terminal and piped:
 ✓ examples/simple  3.2s
 ```
 
+`SequentialCliTaskRunner(tasks, collapse=True)` shows each entry as the parallel live line (with `$ command`) and an 8-line output window below it; a passing entry collapses to its result line, a failed one keeps its output under the gutter. It runs the captured path with one worker, so `stream=False` is rejected with it. Without an interactive console it streams like the default.
+
 `SequentialCliTaskRunner(tasks, stream=False)` runs the entries one at a time in the parallel look instead: output read and kept, no start lines, one result line per entry, a failed entry's output under the gutter. Use it when order matters but the output does not; keep the default `stream=True` for prompts and for output you want to watch.
 
 Runner options:
@@ -149,6 +186,7 @@ Runner options:
 | `show_fail_output`    | parallel, sequential with `stream=False` | `False` keeps a failure to its one line                                                                     |
 | `show_success_output` | parallel, sequential with `stream=False` | print a passing entry's output like a failed one's                                                          |
 | `stream`              | sequential                               | `False` captures output and prints the parallel look, one entry at a time; the two `show_*` options need it |
+| `collapse`            | sequential                               | show an 8-line output window per running entry, collapsed on a pass; needs `stream=True`                    |
 
 The runners own processes, threads, fail-fast and the exit code; they send events (`EntryStarted`, `EntryWrote`, `EntryEnded`, keyed by the entry's index so names may repeat, times in seconds since the batch started) to `BatchDisplay` (`bake/ui/run/display.py`), which decides what is printed (`apply`, `summary`, `dry_run`) and what the live lines are (`frame(width, height, now)`). The runner draws `frame` with Rich `Live` only on an interactive console.
 

@@ -1,26 +1,35 @@
 import os
 import subprocess
-import sys
 import threading
 import time
-from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import AbstractContextManager, nullcontext
 from dataclasses import dataclass
 from pathlib import Path
 
 import typer
-from rich.console import Console, ConsoleOptions, RenderResult
 from rich.live import Live
 
 from bake.ui import console
-from bake.ui.look import print_lines, to_plain
-from bake.ui.run.display import BatchDisplay, Entry, EntryEnded, EntryStarted, EntryWrote, Event
+from bake.ui.look import print_lines
+from bake.ui.run.display import (
+    BatchDisplay,
+    Entry,
+    EntryEnded,
+    EntryStarted,
+    EntryWrote,
+    Event,
+    LiveFrame,
+)
 from bake.ui.run.main import (
+    COLLAPSE_LINES,
     CmdType,
     StrOrNoneCompletedProcess,
+    _can_spin,
     _format_cmd_str,
     _kill_process_tree,
+    _make_live,
+    _wait_interruptibly,
     run,
     run_lines,
     run_relayed,
@@ -168,7 +177,7 @@ class CliTaskRunner:
             with self._live(state_lock):
                 try:
                     for future in [executor.submit(_run, *item) for item in enumerate(self.tasks)]:
-                        future.result()
+                        _wait_interruptibly(future.result)
                 except KeyboardInterrupt:
                     # silence the workers before the live area is erased
                     stop.set()
@@ -190,14 +199,7 @@ class CliTaskRunner:
         return self._make_live(lock)
 
     def _make_live(self, lock: threading.Lock) -> Live:
-        return Live(
-            _LiveFrame(self._display, lock, self._now),
-            console=console.err,
-            refresh_per_second=12.5,
-            transient=True,
-            redirect_stdout=False,
-            redirect_stderr=False,
-        )
+        return _make_live(LiveFrame(self._display, lock, self._now))
 
     def _entries(self) -> list[Entry]:
         return [Entry(t.name, _format_cmd_str(t.command)) for t in self.tasks]
@@ -238,20 +240,6 @@ def _kill_all(procs: list[subprocess.Popen[bytes]]) -> None:
         killer.join()
 
 
-class _LiveFrame:
-    def __init__(
-        self, display: BatchDisplay, lock: threading.Lock, now: Callable[[], float]
-    ) -> None:
-        self._display = display
-        self._lock = lock
-        self._now = now
-
-    def __rich_console__(self, console: Console, options: ConsoleOptions) -> RenderResult:
-        with self._lock:
-            lines = self._display.frame(options.max_width, console.size.height, self._now())
-        yield from (to_plain(line) for line in lines) if console.no_color else lines
-
-
 class SequentialCliTaskRunner(CliTaskRunner):
     def __init__(
         self,
@@ -259,6 +247,7 @@ class SequentialCliTaskRunner(CliTaskRunner):
         *,
         dry_run: bool = False,
         stream: bool = True,
+        collapse: bool = False,
         show_fail_output: bool | None = None,
         show_success_output: bool | None = None,
         show_summary: bool = True,
@@ -269,7 +258,10 @@ class SequentialCliTaskRunner(CliTaskRunner):
                 "show_fail_output and show_success_output need stream=False: "
                 "a streamed entry's output goes to the terminal and is not kept"
             )
+        if collapse and not stream:
+            raise ValueError("collapse needs stream=True: it shows streamed output while it runs")
         self.stream = stream
+        self.collapse = collapse
         self.show_fail_output = True if show_fail_output is None else show_fail_output
         self.show_success_output = bool(show_success_output)
         super().__init__(tasks, dry_run=dry_run, show_summary=show_summary, fail_fast=fail_fast)
@@ -277,11 +269,13 @@ class SequentialCliTaskRunner(CliTaskRunner):
     def _make_display(self) -> BatchDisplay:
         if not self.stream:
             return self._captured_display()
+        if self._collapses():
+            return BatchDisplay(self._entries(), window=COLLAPSE_LINES)
         # with the spinner, the start line waits for the entry's first output
         return BatchDisplay(self._entries(), show_start=not _can_spin())
 
     def _run_tasks(self) -> None:
-        if not self.stream:
+        if not self.stream or self._collapses():
             self._run_captured(1)
             return
         spin = _can_spin()
@@ -293,6 +287,10 @@ class SequentialCliTaskRunner(CliTaskRunner):
             print_lines(console.err, self._display.apply(EntryEnded(index, code, self._now())))
             if self.fail_fast and code:
                 break
+
+    def _collapses(self) -> bool:
+        # the window needs a live area; elsewhere a collapsed batch streams like the default
+        return self.collapse and console.err.is_interactive
 
     def _run_inherited(self, task: CliTask) -> int:
         # output streams straight to the terminal, so the display never sees it
@@ -319,8 +317,3 @@ class SequentialCliTaskRunner(CliTaskRunner):
             return run_relayed(
                 task.command, on_first_output=output_began, cwd=task.cwd, env=task.env
             )
-
-
-def _can_spin() -> bool:
-    # the relay runs on a pty, which Windows lacks; a redirected stdout must stay off a terminal
-    return sys.platform != "win32" and console.err.is_interactive and sys.stdout.isatty()

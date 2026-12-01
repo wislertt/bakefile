@@ -43,8 +43,9 @@ class MyBakebook(Bakebook):
 | `cwd`            | `None`     | Working directory for the command.                               |
 | `env`            | `None`     | Extra environment variables for the command.                     |
 | `timeout`        | `None`     | Kill the command after this many seconds.                        |
-| `echo`           | `True`     | Print the command (`❯ <cmd>`) before running it, via [`console.cmd`](/usage/logging). |
+| `echo`           | `True`     | Show the command and its result (see [Output](#output)). `False` prints nothing but a failure with `check=True`. |
 | `dry_run`        | from CLI   | Force dry-run on or off for this single call.                    |
+| `collapse`       | `False`    | Show the latest output lines while the command runs and only the result line after a pass (see [Output](#output)). |
 
 `run` returns a `subprocess.CompletedProcess`, so with `capture_output=True` you can read what the command printed:
 
@@ -54,6 +55,30 @@ commit = result.stdout.strip()
 ```
 
 Extra `subprocess.Popen` keyword arguments also pass through.
+
+## Output
+
+`run` shows a command the way `bake foreach -c 1` shows one entry: `❯ <cmd>` before its output, then a result line with the time.
+
+```
+❯ uv lock --upgrade
+Resolved 42 packages in 12ms
+✓ uv lock --upgrade  0.4s
+✗ pytest  exit 1  3.2s
+```
+
+On an interactive terminal a spinner shows the command until it prints anything, so a quiet command leaves only its result line. A failure is never silent: it ends with `✗ <cmd>  exit N  time`, also with `check=False`. With `stream=False` the failure's captured output follows under a `│` gutter.
+
+`collapse=True` keeps a long, noisy command to one line once it passes. While it runs, the last 8 output lines show under the spinner; a failure keeps all of its output under the gutter, even with `echo=False`:
+
+```
+⠹ docker build -t app .                                           12.3s
+  │ #7 [3/5] RUN pip install -r requirements.txt
+  │ #7 1.2 Collecting fastapi
+✓ docker build -t app .  48.2s                     ← after a pass
+```
+
+It needs `stream=True` (the default). Without an interactive terminal (CI, piped) the command streams as usual. `run_script` and `run_uv` take it too.
 
 ## run_script
 
