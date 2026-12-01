@@ -771,7 +771,7 @@ def _run_collapsed(
         # a pipe closed under the reader after a kill ends the loop
         with contextlib.suppress(OSError, ValueError):
             for raw in pipe:
-                chunk += raw
+                chunk.extend(raw)
                 on_line(raw.decode(encoding, errors="replace").rstrip("\n").removesuffix("\r"))
 
     assert proc.stdout is not None and proc.stderr is not None
