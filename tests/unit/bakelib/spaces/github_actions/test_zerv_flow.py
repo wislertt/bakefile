@@ -638,7 +638,7 @@ class TestVersioning:
             "        name: zerv-versioning\n"
             f"{PIN}"
             "        uses: wislertt/zerv/.github/workflows/shared-zerv-versioning.yml"
-            "@348c40b7e38f9ac640b85919de2d45c7077f6507 # v0.8.42\n"
+            "@036c1339c52b67601fa9c6ddc1b2086eda01e150 # v0.8.46\n"
         )
 
     def test_a_company_set_read_from_a_yaml_file_replaces_the_default_set(
@@ -813,7 +813,7 @@ class TestGates:
             "            pull-requests: read # read the deploy-* labels of the pull request\n"
             f"{PIN}"
             "        uses: wislertt/zerv/.github/workflows/shared-check-pr-labels-with-prefix.yml"
-            "@348c40b7e38f9ac640b85919de2d45c7077f6507 # v0.8.42\n"
+            "@036c1339c52b67601fa9c6ddc1b2086eda01e150 # v0.8.46\n"
             "        with:\n"
             '            prefix: "deploy-"\n'
             "\n"
@@ -833,7 +833,7 @@ class TestGates:
             "            pull-requests: read # read the deploy label of the pull request\n"
             f"{PIN}"
             "        uses: wislertt/zerv/.github/workflows/shared-check-pr-label-and-branch.yml"
-            "@348c40b7e38f9ac640b85919de2d45c7077f6507 # v0.8.42\n"
+            "@036c1339c52b67601fa9c6ddc1b2086eda01e150 # v0.8.46\n"
             "        with:\n"
             '            target_label: "deploy"\n'
             "\n"
@@ -1486,7 +1486,7 @@ class TestKinds:
             "            pull-requests: read # read the deploy-* labels of the pull request\n"
             f"{PIN}"
             "        uses: wislertt/zerv/.github/workflows/shared-check-pr-labels-with-prefix.yml"
-            "@348c40b7e38f9ac640b85919de2d45c7077f6507 # v0.8.42\n"
+            "@036c1339c52b67601fa9c6ddc1b2086eda01e150 # v0.8.46\n"
             "        with:\n"
             '            prefix: "deploy-"\n'
             "\n"
@@ -1684,7 +1684,7 @@ class TestShippedPythonKinds:
             "            pull-requests: read # read the deploy label of the pull request\n"
             f"{PIN}"
             "        uses: wislertt/zerv/.github/workflows/shared-check-pr-label-and-branch.yml"
-            "@348c40b7e38f9ac640b85919de2d45c7077f6507 # v0.8.42\n"
+            "@036c1339c52b67601fa9c6ddc1b2086eda01e150 # v0.8.46\n"
             "        with:\n"
             '            target_label: "deploy"\n'
             f"\n{MORE_JOBS}"

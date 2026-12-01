@@ -3043,6 +3043,15 @@ class TestInteractive:
 
         assert "interrupted" in text
 
+    @pytest.mark.skipif(sys.platform == "win32", reason="POSIX signals")
+    def test_ctrl_c_during_a_command_that_exits_0_raises_keyboard_interrupt(self) -> None:
+        handler = signal.getsignal(signal.SIGINT)
+
+        with pytest.raises(KeyboardInterrupt):
+            run(f"kill -INT {os.getpid()}", interactive=True)
+
+        assert signal.getsignal(signal.SIGINT) is handler
+
     def test_runs_outside_the_main_thread_without_touching_signals(self) -> None:
         results: list[int] = []
         thread = threading.Thread(
