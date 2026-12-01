@@ -8,6 +8,7 @@ import os
 import pty
 import re
 import select
+import shlex
 import signal
 import struct
 import subprocess
@@ -2919,7 +2920,13 @@ def _run_on_a_terminal(script: str, *, ctrl_c_after: bytes | None = None) -> str
     return strip_ansi(out.decode(errors="replace")).replace("\r", "")
 
 
-_OPENS_TTY = "{ : < /dev/tty; } 2>/dev/null && echo has /dev/tty || echo no /dev/tty"
+# `true`, not `:`: a failed redirection on a special builtin exits dash, Ubuntu's sh
+_OPENS_TTY = "{ true < /dev/tty; } 2>/dev/null && echo has /dev/tty || echo no /dev/tty"
+# the sleeper prints the marker: a ^C landing before the shell execs it can be lost
+_READY_THEN_SLEEPS = (
+    f"{shlex.quote(sys.executable)} -c "
+    "\"import time; print('ready-%d' % 42, flush=True); time.sleep(30)\""
+)
 
 
 class TestInteractive:
@@ -2944,7 +2951,7 @@ class TestInteractive:
             "import os\n"
             "from bake.ui import run\n"
             "try:\n"
-            "    run('echo ready-$((40 + 2)); sleep 30', interactive=True)\n"
+            f"    run({_READY_THEN_SLEEPS!r}, interactive=True)\n"
             "except KeyboardInterrupt:\n"
             "    try:\n"
             "        os.waitpid(-1, os.WNOHANG)\n"
