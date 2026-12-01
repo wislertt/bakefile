@@ -147,6 +147,14 @@ built
 - A pass leaves the result line (nothing with `echo=False`). A failure leaves the result line and the full output under the `│` gutter, also with `echo=False` or `check=False`, since the output was only ever in the window; `redact=True` keeps it to the result line.
 - `run_script(collapse=True)` names the window by the script's title; `run_uv(collapse=True)` streams by default.
 
+`interactive=True` runs the command on bake's own terminal, for commands that prompt through `/dev/tty` (`sudo`, `ssh`, `gpg`, `git` credentials). Every other path starts the command with `start_new_session=True`, so Ctrl-C can kill its whole process tree, which leaves it without a controlling terminal.
+
+- Same session and foreground process group as bake, stdin, stdout and stderr inherited, no pty and no pipes. Windows: a plain inherited `Popen`.
+- `❯ cmd` first, then the command's own output, then the result line. No spinner: nothing draws while the command owns the terminal.
+- Ctrl-C reaches bake and the command together. bake ignores it while it waits (with a handler, since a child inherits `SIG_IGN`), then raises `KeyboardInterrupt` once the command ends, whatever its exit code; a command exiting 130 raises it too. A timeout kills the command alone, not its process group, which is bake's.
+- `capture_output=True`, `stream=False`, `collapse=True` and `redact=True` raise `ValueError`: bake never sees the output.
+- Inside a collapsing step the step's window stops before the command and a new one starts after it; the `❯` and result lines print above the window and stay in the step's failure record. Batches do not offer it.
+
 ## Batch display
 
 `ParallelCliTaskRunner` and `SequentialCliTaskRunner` (`bake/ui/run/batch.py`) run a list of `CliTask`s; `MetaBakebook.foreach` is built on them. On an interactive console a parallel batch keeps one live line per running entry, redrawn in place below the printed lines:

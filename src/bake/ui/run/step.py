@@ -63,8 +63,7 @@ class StepWindow:
         self._command_at = 0
         self._command_name = ""
         self._command_echo = True
-        self._live = _make_live(LiveFrame(self._display, self._lock, self._now))
-        self._live.start()
+        self.resume()
 
     def wrote(self, line: str) -> None:
         with self._lock:
@@ -89,6 +88,14 @@ class StepWindow:
             del self._record[self._command_at :]
         if show:
             self.wrote(result.plain)
+
+    def pause(self) -> None:
+        self._live.stop()
+
+    def resume(self) -> None:
+        # a new Live: a restarted one first erases as many lines as it drew before, now output
+        self._live = _make_live(LiveFrame(self._display, self._lock, self._now))
+        self._live.start()
 
     def close(self, exit_code: int, seconds: float) -> None:
         self._live.stop()

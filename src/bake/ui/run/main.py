@@ -146,6 +146,7 @@ class RunKwargs(PopenKwargs, _CoreRunKwargs, total=False):
     shell: bool | None
     echo_cmd: str | None
     dry_run: bool | None
+    interactive: bool
     _encoding: str | None
 
 
@@ -251,6 +252,7 @@ def run(
     _encoding: str | None = None,
     decode_errors: DecodeErrors = "replace",
     redact: bool = False,
+    interactive: bool = False,
     **kwargs: Unpack[PopenKwargs],
 ) -> StrOrNoneCompletedProcess:
     """Run a command with optional streaming and output capture.
@@ -338,6 +340,17 @@ def run(
         stdout/stderr never appear in log extras or failure dumps, and a
         failing command prints a generic error instead of its output.
         Default is False (full detail in DEBUG).
+    interactive : bool
+        Run the command on bake's own terminal: same session and foreground
+        process group, stdin, stdout and stderr inherited, no pty and no
+        pipes, so ``sudo``, ``ssh``, ``gpg`` or ``git`` can prompt through
+        ``/dev/tty``. Prints the command line before and the result line after,
+        with no spinner. Ctrl-C reaches the command; bake waits for it and
+        raises ``KeyboardInterrupt``; a command exiting 130 raises it too.
+        Inside a collapsing step the step's window pauses while it runs.
+        Raises ``ValueError`` with ``capture_output=True``, ``stream=False``,
+        ``collapse=True`` or ``redact=True``, since bake never sees the
+        output. Default is False.
     timeout : float | None, optional
         Maximum time in seconds to wait for the command to complete.
         If the command exceeds this time, it will be killed and
@@ -388,6 +401,10 @@ def run(
     >>> run("/path/to/binary arg", echo_cmd="binary arg")  # Override display
     >>> run("slow-command", timeout=30)       # Timeout after 30 seconds
     """
+    if interactive:
+        _validate_interactive(
+            capture_output=capture_output, stream=stream, collapse=collapse, redact=redact
+        )
     _validate_params(stream=stream, capture_output=capture_output, collapse=collapse)
     shell = _detect_shell(cmd=cmd, shell=shell)
     cmd_str = _format_cmd_str(cmd=cmd)
@@ -412,10 +429,21 @@ def run(
     )
 
     logger.debug(f"[run] {cmd_str_for_display}", extra={"cwd": cwd})
-    view = _RunView(cmd_str_for_display, echo=echo, stream=stream, collapse=collapse, redact=redact)
+    view = _RunView(
+        cmd_str_for_display,
+        echo=echo,
+        stream=stream,
+        collapse=collapse,
+        redact=redact,
+        interactive=interactive,
+    )
     start = time.perf_counter()
 
     def _execute(argv: CmdType, use_shell: bool) -> StrOrNoneCompletedProcess:
+        if interactive:
+            return _run_interactive(
+                cmd=argv, shell=use_shell, cwd=cwd, color=color, env=env, timeout=timeout, **kwargs
+            )
         if view.on_line is not None:
             return _run_collapsed(
                 cmd=argv,
@@ -579,6 +607,23 @@ def _validate_params(stream: bool, capture_output: bool, collapse: bool = False)
         raise ValueError("`collapse` needs `stream=True`: it shows streamed output while it runs")
 
 
+def _validate_interactive(
+    *, capture_output: bool, stream: bool, collapse: bool, redact: bool
+) -> None:
+    conflicts = {
+        "capture_output=True": capture_output,
+        "stream=False": not stream,
+        "collapse=True": collapse,
+        "redact=True": redact,
+    }
+    for option, is_set in conflicts.items():
+        if is_set:
+            raise ValueError(
+                f"`interactive=True` cannot take `{option}`: "
+                "the command writes straight to the terminal, bake never reads its output"
+            )
+
+
 def _detect_shell(cmd: str | list[str] | tuple[str, ...], shell: bool | None) -> bool:
     if shell is None:
         return isinstance(cmd, str)
@@ -658,12 +703,14 @@ class _RunView:
         stream: bool,
         collapse: bool = False,
         redact: bool = False,
+        interactive: bool = False,
     ) -> None:
         self._cmd_str = cmd_str
         self._name = _entry_name(cmd_str)
         self._echo = echo
         self._stream = stream
         self._redact = redact
+        self._interactive = interactive
         step = current_step()
         # a collapsing step owns the live area: its commands write into the step's window
         self._window = step.window if step is not None else None
@@ -676,8 +723,13 @@ class _RunView:
             name_style="bold" if step is None else "dim",
         )
         self._display.apply(EntryStarted(0, 0.0))
-        self._spin = self._window is None and (
-            self._collapse or (echo and (_can_spin() if stream else console.err.is_interactive))
+        # nothing may draw while an interactive command owns the terminal
+        self._spin = (
+            self._window is None
+            and not interactive
+            and (
+                self._collapse or (echo and (_can_spin() if stream else console.err.is_interactive))
+            )
         )
         self._lock = threading.Lock()
         self._live: Live | None = None
@@ -696,6 +748,10 @@ class _RunView:
     def __enter__(self) -> Self:
         self._t0 = time.monotonic()
         if self._window is not None:
+            if self._interactive:
+                self._window.pause()
+                if self._echo:
+                    console.cmd(self._cmd_str)
             self._window.command_started(self._name, echo=self._echo)
         elif self._spin:
             self._live = _make_live(LiveFrame(self._display, self._lock, self._now))
@@ -706,6 +762,8 @@ class _RunView:
 
     def __exit__(self, *exc: object) -> None:
         self._stop()
+        if self._window is not None and self._interactive:
+            self._window.resume()
 
     def finish(
         self, result: StrOrNoneCompletedProcess, seconds: float, *, check: bool, redact: bool
@@ -713,7 +771,9 @@ class _RunView:
         failed = result.returncode != 0
         if self._window is not None:
             self._finish_in_window(result, seconds, check=check)
-            return
+            # the window was paused, so the command's lines also print above it
+            if not self._interactive:
+                return
         # a collapsed failure is never silent: its output was only ever in the window
         if not (self._echo or (failed and (check or self._collapse))):
             return
@@ -822,6 +882,56 @@ def _run_collapsed(
         stdout=stdout if capture_output else None,
         stderr=stderr if capture_output else None,
     )
+
+
+# Ctrl-C ends a POSIX child by SIGINT or a shell with 130; Windows gives STATUS_CONTROL_C_EXIT
+_INTERRUPTED_CODES = frozenset({-signal.SIGINT, 128 + signal.SIGINT, 0xC000013A})
+
+
+@contextlib.contextmanager
+def _sigint_deferred() -> Generator[threading.Event]:
+    # the command gets the same Ctrl-C and ends first; bake stops after it, whatever its exit code
+    interrupted = threading.Event()
+
+    def _on_sigint(signum: int, frame: types.FrameType | None) -> None:
+        _ = signum, frame
+        interrupted.set()
+
+    if threading.current_thread() is not threading.main_thread():
+        yield interrupted
+        return
+    # a handler, not SIG_IGN: exec resets a handler, but the child would inherit SIG_IGN
+    old_handler = signal.signal(signal.SIGINT, _on_sigint)
+    try:
+        yield interrupted
+    finally:
+        signal.signal(signal.SIGINT, old_handler)
+
+
+def _run_interactive(
+    cmd: str | list[str] | tuple[str, ...],
+    shell: bool,
+    cwd: Path | str | None,
+    color: bool = True,
+    env: SubprocessEnv | None = None,
+    timeout: float | None = None,
+    **kwargs: Unpack[PopenKwargs],
+) -> subprocess.CompletedProcess[None]:
+    env = _prepare_subprocess_env(env, color=color)
+    # no new session: the command keeps bake's controlling terminal, so /dev/tty prompts work
+    with _sigint_deferred() as interrupted:
+        with _subprocess_create_lock:
+            proc = subprocess.Popen(cmd, cwd=cwd, shell=shell, env=env, **kwargs)
+        try:
+            _wait_proc(proc, timeout)
+        except subprocess.TimeoutExpired:
+            # killpg would hit bake's own process group
+            proc.kill()
+            proc.wait()
+            raise
+    if interrupted.is_set() or proc.returncode in _INTERRUPTED_CODES:
+        raise KeyboardInterrupt
+    return subprocess.CompletedProcess(args=cmd, returncode=proc.returncode)
 
 
 def _check_exit_code(

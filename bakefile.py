@@ -61,6 +61,8 @@ DEMO_PASSING = {
 DEMO_WITH_FAILURE = {**DEMO_PASSING, "python_package": DEMO_FAILING}
 # long enough to scroll the collapse window
 DEMO_LONG = 'for i in $(seq 1 16); do echo "step $i/16: building module_$i"; sleep 0.15; done'
+# prints the terminal device, or `not a tty` without one (CI, piped)
+DEMO_TTY = "tty || true"
 DEMO_LONG_FAILING = (
     'for i in $(seq 1 12); do echo "step $i/16: building module_$i"; sleep 0.15; done;'
     " echo 'error: module_12 failed to compile' >&2; exit 2"
@@ -200,6 +202,17 @@ class ConsoleDemoBakebook(Bakebook):
         self.ctx.run(DEMO_LONG_FAILING, collapse=True, check=False)
         self.ctx.run(DEMO_FAILING, collapse=True)
 
+    @command(
+        name="run-interactive",
+        group_name=DEMO,
+        help="ctx.run with interactive=True: the command gets bake's own terminal",
+    )
+    def demo_run_interactive(self) -> None:
+        self.ctx.run(DEMO_TTY, interactive=True)
+        with self.ctx.step("Setting up tools", collapse=True):
+            self.ctx.run(DEMO_LONG)
+            self.ctx.run(DEMO_TTY, interactive=True)
+
     def _demo_tools(self, *, collapse: bool = False, fail: bool = False) -> None:
         with self.ctx.step("Setting up tools", collapse=collapse):
             self.ctx.run("sleep 0.3; echo 'all tools are installed'")
@@ -248,6 +261,7 @@ class ConsoleDemoBakebook(Bakebook):
             "run-fail": self.demo_run_fail,
             "run-collapse": self.demo_run_collapse,
             "run-collapse-fail": self.demo_run_collapse_fail,
+            "run-interactive": self.demo_run_interactive,
             "step": self.demo_step,
             "step-fail": self.demo_step_fail,
             "step-collapse": self.demo_step_collapse,

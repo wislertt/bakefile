@@ -190,7 +190,6 @@ class TestStepCollapse:
         assert f"  {MARKS.gutter} boom" in _lines(err)
 
     @pytest.mark.usefixtures("live")
-    @pytest.mark.usefixtures("live")
     def test_long_folded_step_name_is_cut_to_keep_the_exit_code_and_time(
         self, err: io.StringIO
     ) -> None:
@@ -231,6 +230,33 @@ class TestStepCollapse:
             f"  {MARKS.gutter} {MARKS.cmd} echo boom; exit 2",
             f"  {MARKS.gutter} boom",
         ]
+
+    def test_interactive_command_pauses_the_window_and_prints_above_it(
+        self, live: list[str], err: io.StringIO
+    ) -> None:
+        with console.step("Build", collapse=True):
+            run("echo one")
+            run("true", interactive=True)
+
+        assert live == ["spin", "stop", "spin", "stop"]
+        lines = [line for line in _lines(err) if line]
+        assert lines[0] == f"{MARKS.cmd} true"
+        assert re.fullmatch(rf"{MARKS.ok} true  {TIME}", lines[1])
+        assert re.fullmatch(rf"{MARKS.ok} Build  {TIME}", lines[2])
+        assert f"{DIM}true" in _raw_line(err, f"{MARKS.ok} true")
+
+    @pytest.mark.usefixtures("live")
+    def test_failing_interactive_command_is_kept_in_the_failure_record(
+        self, err: io.StringIO
+    ) -> None:
+        with pytest.raises(typer.Exit), console.step("Build", collapse=True):
+            run("exit 2", interactive=True)
+
+        gutter = f"  {MARKS.gutter} "
+        lines = [line for line in _lines(err) if line]
+        assert re.fullmatch(rf"{MARKS.fail} Build  exit 2  {TIME}", lines[2])
+        assert lines[3] == f"{gutter}{MARKS.cmd} exit 2"
+        assert re.fullmatch(rf"{gutter}{MARKS.fail} exit 2  exit 2  {TIME}", lines[4])
 
     def test_inner_step_folds_into_the_outer_window(
         self, live: list[str], err: io.StringIO

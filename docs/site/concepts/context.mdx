@@ -36,16 +36,17 @@ class MyBakebook(Bakebook):
 
 ## run options
 
-| Option           | Default    | Description                                                      |
-| ---------------- | ---------- | ---------------------------------------------------------------- |
-| `capture_output` | `False`    | Capture stdout/stderr into the result. `False` streams live.      |
-| `check`          | `True`     | Raise an error if the command exits non-zero.                    |
-| `cwd`            | `None`     | Working directory for the command.                               |
-| `env`            | `None`     | Extra environment variables for the command.                     |
-| `timeout`        | `None`     | Kill the command after this many seconds.                        |
-| `echo`           | `True`     | Show the command and its result (see [Output](#output)). `False` prints nothing but a failure with `check=True`. |
-| `dry_run`        | from CLI   | Force dry-run on or off for this single call.                    |
-| `collapse`       | `False`    | Show the latest output lines while the command runs and only the result line after a pass (see [Output](#output)). |
+| Option           | Default  | Description                                                                                                        |
+| ---------------- | -------- | ------------------------------------------------------------------------------------------------------------------ |
+| `capture_output` | `False`  | Capture stdout/stderr into the result. `False` streams live.                                                       |
+| `check`          | `True`   | Raise an error if the command exits non-zero.                                                                      |
+| `cwd`            | `None`   | Working directory for the command.                                                                                 |
+| `env`            | `None`   | Extra environment variables for the command.                                                                       |
+| `timeout`        | `None`   | Kill the command after this many seconds.                                                                          |
+| `echo`           | `True`   | Show the command and its result (see [Output](#output)). `False` prints nothing but a failure with `check=True`.   |
+| `dry_run`        | from CLI | Force dry-run on or off for this single call.                                                                      |
+| `collapse`       | `False`  | Show the latest output lines while the command runs and only the result line after a pass (see [Output](#output)). |
+| `interactive`    | `False`  | Run the command on bake's own terminal, so it can prompt for a password (see [Output](#output)).                   |
 
 `run` returns a `subprocess.CompletedProcess`, so with `capture_output=True` you can read what the command printed:
 
@@ -79,6 +80,12 @@ On an interactive terminal a spinner shows the command until it prints anything,
 ```
 
 It needs `stream=True` (the default). Without an interactive terminal (CI, piped) the command streams as usual. `run_script` and `run_uv` take it too.
+
+`interactive=True` is for a command that asks you something on the terminal, like `sudo` asking for a password. Other commands run without a controlling terminal, so such a prompt fails with `sudo: a terminal is required`. The command gets bake's own terminal and keyboard; bake prints `❯ <cmd>` before it and the result line after it, with no spinner. Ctrl-C goes to the command, then stops bake. Bake never sees the output, so `capture_output`, `stream=False`, `collapse` and `redact` raise a `ValueError` with it. Inside a `collapse=True` step the step's window pauses while the command runs.
+
+```python
+self.ctx.run("brew upgrade --yes", interactive=True)
+```
 
 ## Steps
 

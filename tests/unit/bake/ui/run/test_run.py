@@ -1461,6 +1461,7 @@ class TestSignatureCompatibility:
             "shell",  # always uses shell=True
             "echo_cmd",  # handles its own display
             "_encoding",  # private param
+            "interactive",  # only run() and ctx.run offer it
         }
         run_keys = self._typed_dict_keys(RunKwargs) - excluded
         script_keys = self._typed_dict_keys(RunScriptKwargs)
@@ -1473,6 +1474,7 @@ class TestSignatureCompatibility:
         excluded = {
             "shell",  # always uses shell=False
             "echo_cmd",  # handles its own display
+            "interactive",  # only run() and ctx.run offer it
         }
         run_keys = self._typed_dict_keys(RunKwargs) - excluded
         uv_keys = self._typed_dict_keys(RunUvKwargs)
@@ -2867,3 +2869,186 @@ class TestWaitInSlices:
         main._wait_interruptibly(_wait)
 
         assert slices == [main._WAIT_SLICE] * 3
+
+
+_TIOCSCTTY = {"darwin": 0x20007461, "linux": 0x540E}.get(sys.platform)
+
+
+def _run_on_a_terminal(script: str, *, ctrl_c_after: bytes | None = None) -> str:
+    # bake runs as a session leader on a pty, the way a terminal emulator starts a shell
+    request = _TIOCSCTTY
+    if request is None:
+        pytest.skip(f"no TIOCSCTTY constant for {sys.platform}")
+    mfd, sfd = pty.openpty()
+
+    def make_session_leader_with_ctty() -> None:
+        os.setsid()
+        fcntl.ioctl(sfd, request, 0)
+
+    proc = subprocess.Popen(
+        [sys.executable, "-c", script],
+        stdin=sfd,
+        stdout=sfd,
+        stderr=sfd,
+        preexec_fn=make_session_leader_with_ctty,
+    )
+    os.close(sfd)
+    out = b""
+    deadline = time.time() + 15
+    sent = False
+    try:
+        while time.time() < deadline:
+            readable, _, _ = select.select([mfd], [], [], 0.2)
+            if readable:
+                try:
+                    data = os.read(mfd, 4096)
+                except OSError:
+                    break
+                if not data:
+                    break
+                out += data
+            if ctrl_c_after is not None and not sent and ctrl_c_after in out:
+                os.write(mfd, b"\x03")
+                sent = True
+            if not readable and proc.poll() is not None:
+                break
+    finally:
+        proc.kill()
+        proc.wait()
+        os.close(mfd)
+    return strip_ansi(out.decode(errors="replace")).replace("\r", "")
+
+
+_OPENS_TTY = "{ : < /dev/tty; } 2>/dev/null && echo has /dev/tty || echo no /dev/tty"
+
+
+class TestInteractive:
+    def _err(self, capfd: pytest.CaptureFixture[str]) -> list[str]:
+        return [line for line in strip_ansi(capfd.readouterr().err).splitlines() if line]
+
+    def test_command_runs_on_bake_s_own_terminal(self) -> None:
+        text = _run_on_a_terminal(
+            "from bake.ui import run\n"
+            f"run({_OPENS_TTY!r}, interactive=True)\n"
+            f"run({_OPENS_TTY!r}, echo=False)\n"
+        )
+
+        lines = text.splitlines()
+        assert lines[0] == f"{MARKS.cmd} {_OPENS_TTY}"
+        assert lines[1] == "has /dev/tty"
+        assert re.fullmatch(rf"{MARKS.ok} .+  \d+\.\ds", lines[2])
+        assert lines[3:] == ["no /dev/tty"]  # the default path still leaves the command without one
+
+    def test_ctrl_c_reaches_the_command_and_ends_bake_with_keyboard_interrupt(self) -> None:
+        text = _run_on_a_terminal(
+            "import os\n"
+            "from bake.ui import run\n"
+            "try:\n"
+            "    run('echo ready-$((40 + 2)); sleep 30', interactive=True)\n"
+            "except KeyboardInterrupt:\n"
+            "    try:\n"
+            "        os.waitpid(-1, os.WNOHANG)\n"
+            "        print('child left behind')\n"
+            "    except ChildProcessError:\n"
+            "        print('interrupted, no child')\n",
+            ctrl_c_after=b"ready-42",
+        )
+
+        assert "interrupted, no child" in text
+
+    def test_pass_and_fail_print_the_command_and_result_lines(
+        self, capfd: pytest.CaptureFixture[str]
+    ) -> None:
+        _ = capfd.readouterr()
+
+        run("echo hi", interactive=True)
+        result = run("exit 3", interactive=True, check=False)
+
+        assert result.returncode == 3
+        assert result.stdout is None
+        err = self._err(capfd)
+        assert err[0] == f"{MARKS.cmd} echo hi"
+        assert re.fullmatch(rf"{MARKS.ok} echo hi  \d+\.\ds", err[1])
+        assert err[2] == f"{MARKS.cmd} exit 3"
+        assert re.fullmatch(rf"{MARKS.fail} exit 3  exit 3  \d+\.\ds", err[3])
+
+    def test_check_raises_on_failure(self) -> None:
+        with pytest.raises(typer.Exit) as exc_info:
+            run("exit 3", interactive=True, echo=False)
+
+        assert exc_info.value.exit_code == 3
+
+    def test_no_spinner_while_the_command_owns_the_terminal(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        events: list[str] = []
+        monkeypatch.setattr(main, "_can_spin", lambda: True)
+        monkeypatch.setattr(main.console.err, "is_interactive", True)
+        monkeypatch.setattr(main, "_make_live", lambda _frame: _FakeLive(events))
+
+        run("true", interactive=True)
+
+        assert events == []
+
+    def test_dry_run_prints_the_command_only(self, capfd: pytest.CaptureFixture[str]) -> None:
+        _ = capfd.readouterr()
+
+        result = run("exit 3", interactive=True, dry_run=True)
+
+        assert result.returncode == 0
+        assert self._err(capfd) == [f"{MARKS.cmd} exit 3"]
+
+    @pytest.mark.parametrize(
+        "kwargs",
+        [{"capture_output": True}, {"stream": False}, {"collapse": True}, {"redact": True}],
+    )
+    def test_options_that_read_the_output_raise(self, kwargs: dict[str, Any]) -> None:
+        with pytest.raises(ValueError, match="interactive"):
+            run("true", interactive=True, **kwargs)
+
+    def test_command_exiting_130_raises_keyboard_interrupt(self) -> None:
+        with pytest.raises(KeyboardInterrupt):
+            run("exit 130", interactive=True)
+
+    def test_command_keeps_the_default_ctrl_c_handling(
+        self, capfd: pytest.CaptureFixture[str]
+    ) -> None:
+        _ = capfd.readouterr()
+
+        run(
+            [sys.executable, "-c", "import signal; print(signal.getsignal(signal.SIGINT))"],
+            interactive=True,
+        )
+
+        assert "default_int_handler" in capfd.readouterr().out
+
+    def test_timeout_kills_the_command(self) -> None:
+        start = time.monotonic()
+
+        with pytest.raises(subprocess.TimeoutExpired):
+            run("sleep 5", interactive=True, timeout=0.3)
+
+        assert time.monotonic() - start < 3
+
+    def test_ctrl_c_is_kept_until_the_command_ends_even_when_it_exits_1(self) -> None:
+        cmd = "trap 'kill $!; exit 1' INT; echo ready-$((40 + 2)); sleep 30 & wait"
+        text = _run_on_a_terminal(
+            "from bake.ui import run\n"
+            "try:\n"
+            f"    run({cmd!r}, interactive=True)\n"
+            "except KeyboardInterrupt:\n"
+            "    print('interrupted')\n",
+            ctrl_c_after=b"ready-42",
+        )
+
+        assert "interrupted" in text
+
+    def test_runs_outside_the_main_thread_without_touching_signals(self) -> None:
+        results: list[int] = []
+        thread = threading.Thread(
+            target=lambda: results.append(run("true", interactive=True, echo=False).returncode)
+        )
+        thread.start()
+        thread.join()
+
+        assert results == [0]
