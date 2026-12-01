@@ -7,6 +7,7 @@ import typer
 
 from bake import Context
 from bake.ui.logger import strip_ansi
+from bake.ui.look import MARKS
 from bakelib.refreshable_cache import (
     ChainedCache,
     FetchFn,
@@ -141,8 +142,8 @@ class TestBaseLibSpace:
         with mock_ctx:
             space._handle_publish_result(result)
         captured = capsys.readouterr()
-        output = strip_ansi(captured.err)
-        assert "succeeded" in output.lower()
+        # the publish step's result line reports a success
+        assert captured.err == ""
 
     def test_handle_publish_result_exits_on_nonzero_returncode(self, mock_ctx: Context) -> None:
         space = MinimalTestLibSpace()
@@ -685,7 +686,7 @@ class TestRemotePublishToken:
             space.publish(registry="test-pypi", token=None, version=None)
 
         captured = capsys.readouterr()
-        assert "succeeded" in strip_ansi(captured.err).lower()
+        assert f"{MARKS.ok} Publishing to test-pypi" in strip_ansi(captured.err)
         assert received == ["remote-token-1"]
         assert isinstance(space._publisher, RemoteTokenPublisher)
         assert space._publisher.remote_call_count == 1

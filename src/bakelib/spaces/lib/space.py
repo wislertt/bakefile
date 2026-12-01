@@ -93,14 +93,12 @@ class BaseLibSpace(SecretUtils[str | None], BaseSpace):
         self._publisher = self.get_publisher(registry)
         cached_publish_token = self._get_cached_publish_token(token=token, registry=registry)
 
-        console.start(f"Publishing to [bold cyan]{registry}[/bold cyan]")
-        self._pre_publish_setup()
-
-        with self._version_bump_context(version):
-            self._publisher._build_for_publish(self.ctx)
-            publish_result = self._execute_publish(cached_publish_token=cached_publish_token)
-
-        self._handle_publish_result(publish_result=publish_result)
+        with self.ctx.step(f"Publishing to {registry}"):
+            self._pre_publish_setup()
+            with self._version_bump_context(version):
+                self._publisher._build_for_publish(self.ctx)
+                publish_result = self._execute_publish(cached_publish_token=cached_publish_token)
+            self._handle_publish_result(publish_result=publish_result)
 
     def _pre_publish_setup(self) -> None:
         """Default pre-publish setup - delegates to publisher class method.
@@ -141,7 +139,7 @@ class BaseLibSpace(SecretUtils[str | None], BaseSpace):
 
         match publish_result.status:
             case PublishStatus.SUCCESS:
-                console.success("Publish succeeded!")
+                pass  # the step's result line reports it
             case PublishStatus.ALREADY_EXISTS:
                 console.warning("Version already exists, skipping publish.")
             case PublishStatus.DRY_RUN:

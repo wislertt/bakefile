@@ -36,15 +36,17 @@ class MyBakebook(Bakebook):
 
 ## run options
 
-| Option           | Default    | Description                                                      |
-| ---------------- | ---------- | ---------------------------------------------------------------- |
-| `capture_output` | `False`    | Capture stdout/stderr into the result. `False` streams live.      |
-| `check`          | `True`     | Raise an error if the command exits non-zero.                    |
-| `cwd`            | `None`     | Working directory for the command.                               |
-| `env`            | `None`     | Extra environment variables for the command.                     |
-| `timeout`        | `None`     | Kill the command after this many seconds.                        |
-| `echo`           | `True`     | Print the command (`❯ <cmd>`) before running it, via [`console.cmd`](/usage/logging). |
-| `dry_run`        | from CLI   | Force dry-run on or off for this single call.                    |
+| Option           | Default  | Description                                                                                                        |
+| ---------------- | -------- | ------------------------------------------------------------------------------------------------------------------ |
+| `capture_output` | `False`  | Capture stdout/stderr into the result. `False` streams live.                                                       |
+| `check`          | `True`   | Raise an error if the command exits non-zero.                                                                      |
+| `cwd`            | `None`   | Working directory for the command.                                                                                 |
+| `env`            | `None`   | Extra environment variables for the command.                                                                       |
+| `timeout`        | `None`   | Kill the command after this many seconds.                                                                          |
+| `echo`           | `True`   | Show the command and its result (see [Output](#output)). `False` prints nothing but a failure with `check=True`.   |
+| `dry_run`        | from CLI | Force dry-run on or off for this single call.                                                                      |
+| `collapse`       | `False`  | Show the latest output lines while the command runs and only the result line after a pass (see [Output](#output)). |
+| `interactive`    | `False`  | Run the command on bake's own terminal, so it can prompt for a password (see [Output](#output)).                   |
 
 `run` returns a `subprocess.CompletedProcess`, so with `capture_output=True` you can read what the command printed:
 
@@ -55,9 +57,62 @@ commit = result.stdout.strip()
 
 Extra `subprocess.Popen` keyword arguments also pass through.
 
+## Output
+
+`run` shows a command the way `bake foreach -c 1` shows one entry: `❯ <cmd>` before its output, then a result line with the time.
+
+```
+❯ uv lock --upgrade
+Resolved 42 packages in 12ms
+✓ uv lock --upgrade  0.4s
+✗ pytest  exit 1  3.2s
+```
+
+On an interactive terminal a spinner shows the command until it prints anything, so a quiet command leaves only its result line. A failure is never silent: it ends with `✗ <cmd>  exit N  time`, also with `check=False`. With `stream=False` the failure's captured output follows under a `│` gutter.
+
+`collapse=True` keeps a long, noisy command to one line once it passes. While it runs, the last 8 output lines show under the spinner; a failure keeps all of its output under the gutter, even with `echo=False`:
+
+```
+⠹ docker build -t app .                                           12.3s
+  │ #7 [3/5] RUN pip install -r requirements.txt
+  │ #7 1.2 Collecting fastapi
+✓ docker build -t app .  48.2s                     ← after a pass
+```
+
+It needs `stream=True` (the default). Without an interactive terminal (CI, piped) the command streams as usual. `run_script` and `run_uv` take it too.
+
+`interactive=True` is for a command that asks you something on the terminal, like `sudo` asking for a password. Other commands run without a controlling terminal, so such a prompt fails with `sudo: a terminal is required`. The command gets bake's own terminal and keyboard; bake prints `❯ <cmd>` before it and the result line after it, with no spinner. Ctrl-C goes to the command, then stops bake. Bake never sees the output, so `capture_output`, `stream=False`, `collapse` and `redact` raise a `ValueError` with it. Inside a `collapse=True` step the step's window pauses while the command runs.
+
+```python
+self.ctx.run("brew upgrade --yes", interactive=True)
+```
+
+## Steps
+
+`with self.ctx.step(name):` groups the commands of one piece of work under a name. It opens with `● name` and ends with the step's own result line and time, also when a command or your code raises (the exception re-raises after the `✗` line). Inside a step the result lines of the commands dim their names, so the step's bold line stands out:
+
+```python
+@command()
+def setup(self) -> None:
+    with self.ctx.step("Setting up tools"):
+        self.ctx.run("mise install")
+        self.ctx.run("uv sync")
+```
+
+```
+● Setting up tools
+❯ mise install
+mise all tools are installed
+✓ mise install  0.5s
+✓ uv sync  0.3s
+✓ Setting up tools  0.9s
+```
+
+Steps nest and print flat. `collapse=True` folds every `ctx.run` of the step into one spinner line with the last 8 output lines below it, and leaves only `✓ name  time` after a pass. A failure prints the `✗` line, one result line per finished command and the failing command's full output under a `│` gutter. Without an interactive terminal, and under `bake -n`, the step prints as without `collapse`. In GitHub Actions the outermost step becomes a folded `::group::`, with its result line after the group.
+
 ## run_script
 
-`run_script(title=..., script=...)` runs a multi-line script. It pretty-prints the script under a title first, so the terminal shows what the block does before it runs:
+`run_script(title=..., script=...)` runs a multi-line script. It prints the script under a title first, so the terminal shows what the block does before it runs:
 
 ```python
 self.ctx.run_script(
@@ -67,6 +122,19 @@ self.ctx.run_script(
         echo "Step 2"
     """,
 )
+```
+
+The script is printed raw inside a framed block, with no gutter or indent, so you can copy it from its first line to its last and run it yourself. In GitHub Actions it is folded into a `::group::` instead:
+
+```text
+======================================================================
+Setup
+----------------------------------------------------------------------
+echo "Step 1"
+echo "Step 2"
+======================================================================
+Step 1
+Step 2
 ```
 
 It accepts most of the same options as `run` (everything except `shell`, `echo_cmd`, and `timeout`).

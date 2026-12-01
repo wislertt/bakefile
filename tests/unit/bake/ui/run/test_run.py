@@ -1,11 +1,14 @@
 import contextlib
 import fcntl
+import importlib
 import inspect
+import io
 import logging
 import os
 import pty
 import re
 import select
+import shlex
 import signal
 import struct
 import subprocess
@@ -20,6 +23,7 @@ from unittest import mock
 import pytest
 import typer
 from loguru import logger
+from rich.console import Console
 
 from bake.ui import run
 from bake.ui.logger import (
@@ -29,6 +33,8 @@ from bake.ui.logger import (
     capture_to_logs_pretty,
     setup_logging,
 )
+from bake.ui.logger.capsys import strip_ansi
+from bake.ui.look import MARKS
 from bake.ui.run import main
 from bake.ui.run.main import RunKwargs, RunScriptKwargs, RunUvKwargs
 from tests.utils.misc import flaky_on_macos_ci
@@ -1280,75 +1286,6 @@ class TestCheckExitCodeStreamFalse:
         # stdout should be shown since stream=False and no stderr
         assert "output on stdout" in capture.err
 
-    def test_stream_false_shows_generic_error_when_no_output(
-        self, capfd: pytest.CaptureFixture[str]
-    ) -> None:
-        """When stream=False, no stderr/stdout, show generic error message before exit."""
-        _ = capfd.readouterr()
-
-        # Create a command that fails silently (no output)
-        cmd = [sys.executable, "-c", "import sys; sys.exit(42)"]
-
-        with pytest.raises(typer.Exit) as exc_info:
-            run(cmd, check=True, stream=False, echo=False, capture_output=True)
-
-        assert exc_info.value.exit_code == 42
-        capture = capfd.readouterr()
-        # Generic error message should be shown
-        assert "Command" in capture.err
-        # Check with whitespace flexibility (console may wrap)
-        assert "failed" in capture.err
-        # Strip ANSI codes for checking the exit code message
-        import re
-
-        err_plain = re.sub(r"\x1b\[[0-9;]*m", "", capture.err)
-        assert "exit code 42" in err_plain
-
-    def test_stream_false_truncates_long_command_in_error(
-        self, capfd: pytest.CaptureFixture[str]
-    ) -> None:
-        """When stream=False and no output, long commands are truncated in error message."""
-        _ = capfd.readouterr()
-
-        # Create a very long command that fails silently (no stdout/stderr)
-        long_arg = "x" * 100
-        # Use actual newline so the comment doesn't swallow sys.exit
-        cmd = [sys.executable, "-c", f"# {long_arg}\nimport sys\nsys.exit(1)"]
-
-        with pytest.raises(typer.Exit):
-            run(cmd, check=True, stream=False, echo=False, capture_output=True)
-
-        capture = capfd.readouterr()
-        # The error message should contain truncated command with "..."
-        assert "..." in capture.err
-
-    def test_stream_false_short_command_not_truncated(
-        self, capfd: pytest.CaptureFixture[str]
-    ) -> None:
-        """When stream=False and no output, short commands are NOT truncated."""
-        _ = capfd.readouterr()
-
-        # Create a short command that fails silently
-        # Use echo_cmd to ensure command is short enough (< 50 chars)
-        with pytest.raises(typer.Exit):
-            run(
-                ["false"],
-                check=True,
-                stream=False,
-                echo=False,
-                echo_cmd="short",
-                capture_output=True,
-            )
-
-        capture = capfd.readouterr()
-        # The error message should NOT contain "..." for short commands
-        assert "..." not in capture.err
-        # The short command should be shown in full
-        import re
-
-        err_plain = re.sub(r"\x1b\[[0-9;]*m", "", capture.err)
-        assert "short" in err_plain
-
     def test_stream_true_does_not_show_duplicate_stderr(
         self, capfd: pytest.CaptureFixture[str]
     ) -> None:
@@ -1366,8 +1303,8 @@ class TestCheckExitCodeStreamFalse:
         capture = capfd.readouterr()
         # stderr appears once (from streaming), not duplicated
         assert "nonexistent_path_xyz" in capture.err
-        # Should not have the generic error message
-        assert "failed with exit code" not in capture.err
+        output = [line for line in capture.err.splitlines() if MARKS.fail not in line]
+        assert sum("nonexistent_path_xyz" in line for line in output) == 1
 
 
 class TestTimeout:
@@ -1525,6 +1462,7 @@ class TestSignatureCompatibility:
             "shell",  # always uses shell=True
             "echo_cmd",  # handles its own display
             "_encoding",  # private param
+            "interactive",  # only run() and ctx.run offer it
         }
         run_keys = self._typed_dict_keys(RunKwargs) - excluded
         script_keys = self._typed_dict_keys(RunScriptKwargs)
@@ -1537,6 +1475,7 @@ class TestSignatureCompatibility:
         excluded = {
             "shell",  # always uses shell=False
             "echo_cmd",  # handles its own display
+            "interactive",  # only run() and ctx.run offer it
         }
         run_keys = self._typed_dict_keys(RunKwargs) - excluded
         uv_keys = self._typed_dict_keys(RunUvKwargs)
@@ -2434,3 +2373,698 @@ class TestRedact:
         logged = self._logged(caplog)
         assert self.SECRET not in logged
         assert "<redacted>" in logged
+
+
+class TestRunLines:
+    def test_hands_merged_lines_in_written_order_and_returns_exit_code(
+        self, tmp_path: Path
+    ) -> None:
+        lines: list[str] = []
+
+        code = main.run_lines(
+            "echo out; echo err >&2; printf 'cr\\r\\n'; pwd; exit 3",
+            on_line=lines.append,
+            cwd=tmp_path,
+        )
+
+        assert code == 3
+        assert lines == ["out", "err", "cr", str(tmp_path.resolve())]
+
+    def test_hands_the_process_to_on_start_before_any_line(self) -> None:
+        seen: list[object] = []
+
+        code = main.run_lines("echo hi", on_line=seen.append, on_start=seen.append)
+
+        assert code == 0
+        assert isinstance(seen[0], subprocess.Popen)
+        assert seen[1:] == ["hi"]
+
+    def test_kills_the_command_when_the_line_handler_raises(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        killed: list[subprocess.Popen] = []
+
+        def _kill(proc: subprocess.Popen) -> None:
+            killed.append(proc)
+            proc.kill()
+
+        monkeypatch.setattr(main, "_kill_process_tree", _kill)
+
+        def _boom(_line: str) -> None:
+            raise RuntimeError("stop")
+
+        with pytest.raises(RuntimeError, match="stop"):
+            main.run_lines("echo hi; sleep 30", on_line=_boom)
+
+        (proc,) = killed
+        assert proc.returncode is not None
+
+
+class TestRunRelayed:
+    def test_child_writes_to_a_terminal_and_bake_relays_it(
+        self, capfd: pytest.CaptureFixture[str]
+    ) -> None:
+        cmd = [sys.executable, "-c", "import sys; print(sys.stdout.isatty()); sys.exit(3)"]
+
+        code = main.run_relayed(cmd, on_first_output=lambda: None)
+
+        assert code == 3
+        assert capfd.readouterr().out.strip() == "True"
+
+    def test_hook_runs_once_before_the_first_output(
+        self, capfd: pytest.CaptureFixture[str]
+    ) -> None:
+        def _mark() -> None:
+            sys.stdout.buffer.write(b"<first>")
+            sys.stdout.buffer.flush()
+
+        main.run_relayed("echo out; echo err >&2; echo again", on_first_output=_mark)
+
+        captured = capfd.readouterr()
+        assert (captured.out + captured.err).count("<first>") == 1
+        assert captured.out.startswith("<first>")
+
+    def test_hook_never_runs_for_a_quiet_command(self) -> None:
+        calls: list[None] = []
+
+        code = main.run_relayed("true", on_first_output=lambda: calls.append(None))
+
+        assert code == 0
+        assert calls == []
+
+
+class TestFailedCommandResultLine:
+    FAIL = f"{MARKS.fail} "
+
+    def _err(self, capfd: pytest.CaptureFixture[str]) -> list[str]:
+        return [line for line in strip_ansi(capfd.readouterr().err).splitlines() if line]
+
+    def test_pass_ends_with_result_line(self, capfd: pytest.CaptureFixture[str]) -> None:
+        _ = capfd.readouterr()
+
+        run(["true"], capture_output=True)
+
+        err = self._err(capfd)
+        assert err[0] == f"{MARKS.cmd} true"
+        assert re.fullmatch(rf"{MARKS.ok} true  \d+\.\ds", err[1])
+        assert len(err) == 2
+
+    def test_check_false_failure_ends_with_result_line(
+        self, capfd: pytest.CaptureFixture[str]
+    ) -> None:
+        _ = capfd.readouterr()
+
+        result = run("exit 3", check=False)
+
+        assert result.returncode == 3
+        assert re.fullmatch(rf"{MARKS.fail} exit 3  exit 3  \d+\.\ds", self._err(capfd)[-1])
+
+    @pytest.mark.parametrize("cmd", ["true", "exit 3"])
+    def test_echo_false_prints_nothing_without_check(
+        self, capfd: pytest.CaptureFixture[str], cmd: str
+    ) -> None:
+        _ = capfd.readouterr()
+
+        run(cmd, echo=False, check=False)
+
+        assert self._err(capfd) == []
+
+    def test_dry_run_prints_only_the_command_line(self, capfd: pytest.CaptureFixture[str]) -> None:
+        _ = capfd.readouterr()
+
+        run("exit 3", dry_run=True)
+
+        assert self._err(capfd) == [f"{MARKS.cmd} exit 3"]
+
+    def test_long_command_is_cut_in_result_line(self, capfd: pytest.CaptureFixture[str]) -> None:
+        _ = capfd.readouterr()
+        cmd = "echo " + "x" * 200
+
+        run(cmd)
+
+        result = self._err(capfd)[-1]
+        assert result.startswith(f"{MARKS.ok} echo xxx")
+        assert MARKS.ellipsis in result
+        assert len(result) < 100
+
+    def test_streamed_failure_ends_with_result_line(
+        self, capfd: pytest.CaptureFixture[str]
+    ) -> None:
+        _ = capfd.readouterr()
+
+        with pytest.raises(typer.Exit) as exc_info:
+            run("echo boom; exit 3", capture_output=True)
+
+        assert exc_info.value.exit_code == 3
+        err = self._err(capfd)
+        assert err[0] == f"{MARKS.cmd} echo boom; exit 3"
+        assert re.fullmatch(rf"{MARKS.fail} echo boom; exit 3  exit 3  \d+\.\ds", err[-1])
+
+    def test_captured_failure_ends_with_result_line_after_its_output(
+        self, capfd: pytest.CaptureFixture[str]
+    ) -> None:
+        _ = capfd.readouterr()
+
+        with pytest.raises(typer.Exit) as exc_info:
+            run("echo boom; exit 3", stream=False, capture_output=True)
+
+        assert exc_info.value.exit_code == 3
+        err = self._err(capfd)
+        assert re.fullmatch(rf"{MARKS.fail} echo boom; exit 3  exit 3  \d+\.\ds", err[1])
+        assert err[2:] == [f"  {MARKS.gutter} boom"]
+
+    def test_captured_failure_without_output_prints_only_result_line(
+        self, capfd: pytest.CaptureFixture[str]
+    ) -> None:
+        _ = capfd.readouterr()
+
+        with pytest.raises(typer.Exit) as exc_info:
+            run("exit 42", stream=False, capture_output=True, echo=False)
+
+        assert exc_info.value.exit_code == 42
+        err = self._err(capfd)
+        assert len(err) == 1
+        assert re.fullmatch(rf"{MARKS.fail} exit 42  exit 42  \d+\.\ds", err[0])
+
+    def test_redacted_failure_shows_redacted_command(
+        self, capfd: pytest.CaptureFixture[str]
+    ) -> None:
+        _ = capfd.readouterr()
+
+        with pytest.raises(typer.Exit):
+            run("echo SECRET-123; exit 2", capture_output=True, stream=False, redact=True)
+
+        err = self._err(capfd)
+        assert "SECRET-123" not in "\n".join(err)
+        assert re.fullmatch(rf"{MARKS.fail} <redacted>  exit 2  \d+\.\ds", err[-1])
+
+    def test_multi_line_script_shows_its_first_line(
+        self, capfd: pytest.CaptureFixture[str]
+    ) -> None:
+        _ = capfd.readouterr()
+
+        with pytest.raises(typer.Exit):
+            run("echo one\nexit 4", capture_output=True, echo=False)
+
+        err = self._err(capfd)
+        assert re.fullmatch(
+            rf"{MARKS.fail} echo one {re.escape(MARKS.ellipsis)}  exit 4  \d+\.\ds", err[-1]
+        )
+
+    @pytest.mark.parametrize(("redact", "shown"), [(False, "#!/bin/sh …"), (True, "<redacted>")])
+    def test_shebang_script_shows_the_script_not_its_temp_file(
+        self, capfd: pytest.CaptureFixture[str], redact: bool, shown: str
+    ) -> None:
+        _ = capfd.readouterr()
+
+        with pytest.raises(typer.Exit):
+            run("#!/bin/sh\nexit 5", capture_output=True, echo=False, redact=redact)
+
+        shown = shown.replace("…", MARKS.ellipsis)
+        assert re.fullmatch(
+            rf"{MARKS.fail} {re.escape(shown)}  exit 5  \d+\.\ds", self._err(capfd)[-1]
+        )
+
+
+class _FakeLive:
+    def __init__(self, events: list[str]) -> None:
+        self.events = events
+
+    def start(self) -> None:
+        self.events.append("spin")
+
+    def stop(self) -> None:
+        self.events.append("stop")
+
+
+class TestRunSpinner:
+    @pytest.fixture
+    def spin(self, monkeypatch: pytest.MonkeyPatch) -> list[str]:
+        events: list[str] = []
+        monkeypatch.setattr(main, "_can_spin", lambda: True)
+        monkeypatch.setattr(main.console.err, "is_interactive", True)
+        monkeypatch.setattr(main, "_make_live", lambda _frame: _FakeLive(events))
+        return events
+
+    def _err(self, capfd: pytest.CaptureFixture[str]) -> list[str]:
+        return [line for line in strip_ansi(capfd.readouterr().err).splitlines() if line]
+
+    def test_quiet_command_ends_as_one_result_line(
+        self, spin: list[str], capfd: pytest.CaptureFixture[str]
+    ) -> None:
+        _ = capfd.readouterr()
+
+        run("true")
+
+        assert spin[0] == "spin"
+        err = self._err(capfd)
+        assert len(err) == 1
+        assert re.fullmatch(rf"{MARKS.ok} true  \d+\.\ds", err[0])
+
+    def test_first_output_replaces_spinner_with_command_line(
+        self, spin: list[str], capfd: pytest.CaptureFixture[str]
+    ) -> None:
+        _ = capfd.readouterr()
+
+        run("echo hello")
+
+        assert spin[:2] == ["spin", "stop"]
+        captured = capfd.readouterr()
+        err = [line for line in strip_ansi(captured.err).splitlines() if line]
+        assert err[0] == f"{MARKS.cmd} echo hello"
+        assert re.fullmatch(rf"{MARKS.ok} echo hello  \d+\.\ds", err[-1])
+        assert "hello" in captured.out
+
+    def test_captured_command_spins_without_command_line(
+        self, spin: list[str], capfd: pytest.CaptureFixture[str]
+    ) -> None:
+        _ = capfd.readouterr()
+
+        with pytest.raises(typer.Exit):
+            run("echo boom; exit 3", stream=False, capture_output=True)
+
+        assert spin[0] == "spin"
+        err = self._err(capfd)
+        assert re.fullmatch(rf"{MARKS.fail} echo boom; exit 3  exit 3  \d+\.\ds", err[0])
+        assert err[1:] == [f"  {MARKS.gutter} boom"]
+
+    def test_echo_false_never_spins(
+        self, spin: list[str], capfd: pytest.CaptureFixture[str]
+    ) -> None:
+        _ = capfd.readouterr()
+
+        run("true", echo=False)
+
+        assert spin == []
+        assert self._err(capfd) == []
+
+
+class _WindowLive(_FakeLive):
+    # renders the frame as the live area stops, while the entry still runs
+    def __init__(self, events: list[str], frame: Any) -> None:
+        super().__init__(events)
+        self.frame = frame
+
+    def stop(self) -> None:
+        buf = io.StringIO()
+        Console(file=buf, width=80, height=24, color_system=None).print(self.frame)
+        self.events.append(buf.getvalue())
+        super().stop()
+
+
+class TestRunCollapse:
+    @pytest.fixture
+    def live(self, monkeypatch: pytest.MonkeyPatch) -> list[str]:
+        events: list[str] = []
+        # collapse needs a live area only, not the pty relay of the spinner
+        monkeypatch.setattr(main, "_can_spin", lambda: False)
+        monkeypatch.setattr(main.console.err, "is_interactive", True)
+        monkeypatch.setattr(main, "_make_live", lambda frame: _WindowLive(events, frame))
+        return events
+
+    def _err(self, capfd: pytest.CaptureFixture[str]) -> list[str]:
+        return [line for line in strip_ansi(capfd.readouterr().err).splitlines() if line]
+
+    def test_pass_leaves_only_the_result_line(
+        self, live: list[str], capfd: pytest.CaptureFixture[str]
+    ) -> None:
+        _ = capfd.readouterr()
+
+        run("echo one; echo two", collapse=True)
+
+        assert live[0] == "spin"
+        captured = capfd.readouterr()
+        err = [line for line in strip_ansi(captured.err).splitlines() if line]
+        assert len(err) == 1
+        assert re.fullmatch(rf"{MARKS.ok} echo one; echo two  \d+\.\ds", err[0])
+        assert "one" not in captured.out
+
+    def test_output_lines_reach_the_window_while_it_runs(
+        self, live: list[str], capfd: pytest.CaptureFixture[str]
+    ) -> None:
+        _ = capfd.readouterr()
+
+        run("echo one; echo two >&2", collapse=True)
+
+        window = live[1].splitlines()[1:]
+        assert sorted(window) == [f"  {MARKS.gutter} one", f"  {MARKS.gutter} two"]
+
+    @pytest.mark.usefixtures("live")
+    def test_failure_leaves_the_result_line_and_full_output(
+        self, capfd: pytest.CaptureFixture[str]
+    ) -> None:
+        _ = capfd.readouterr()
+        cmd = "for i in $(seq 1 12); do echo line $i; done; echo boom >&2; exit 3"
+
+        with pytest.raises(typer.Exit) as exc_info:
+            run(cmd, collapse=True)
+
+        assert exc_info.value.exit_code == 3
+        err = self._err(capfd)
+        assert err[0].startswith(f"{MARKS.fail} for i in")
+        assert re.search(r"  exit 3  \d+\.\ds$", err[0])
+        assert sorted(err[1:]) == sorted(
+            [f"  {MARKS.gutter} line {i}" for i in range(1, 13)] + [f"  {MARKS.gutter} boom"]
+        )
+
+    def test_failure_is_shown_even_with_echo_false_and_check_false(
+        self, live: list[str], capfd: pytest.CaptureFixture[str]
+    ) -> None:
+        _ = capfd.readouterr()
+
+        result = run("echo boom; exit 2", collapse=True, echo=False, check=False)
+
+        assert result.returncode == 2
+        assert live == []
+        err = self._err(capfd)
+        assert re.fullmatch(rf"{MARKS.fail} echo boom; exit 2  exit 2  \d+\.\ds", err[0])
+        assert err[1:] == [f"  {MARKS.gutter} boom"]
+
+    def test_pass_with_echo_false_prints_nothing(
+        self, live: list[str], capfd: pytest.CaptureFixture[str]
+    ) -> None:
+        _ = capfd.readouterr()
+
+        run("echo hello", collapse=True, echo=False)
+
+        assert live == []
+        assert self._err(capfd) == []
+
+    @pytest.mark.usefixtures("live")
+    def test_redacted_failure_prints_the_result_line_only(
+        self, capfd: pytest.CaptureFixture[str]
+    ) -> None:
+        _ = capfd.readouterr()
+
+        with pytest.raises(typer.Exit):
+            run("echo SECRET-123; exit 2", collapse=True, redact=True)
+
+        err = self._err(capfd)
+        assert re.fullmatch(rf"{MARKS.fail} <redacted>  exit 2  \d+\.\ds", "\n".join(err))
+
+    @pytest.mark.usefixtures("live")
+    def test_capture_output_keeps_stdout_and_stderr_apart(self) -> None:
+        result = run("echo out; echo err >&2", collapse=True, capture_output=True)
+
+        assert result.stdout == "out\n"
+        assert result.stderr == "err\n"
+
+    @pytest.mark.usefixtures("live")
+    def test_without_capture_output_returns_none(self) -> None:
+        result = run("echo out", collapse=True)
+
+        assert result.stdout is None
+        assert result.stderr is None
+
+    @pytest.mark.usefixtures("live")
+    def test_timeout_kills_the_command(self) -> None:
+        start = time.monotonic()
+
+        with pytest.raises(subprocess.TimeoutExpired) as exc_info:
+            run("sleep 5", collapse=True, timeout=0.3)
+
+        assert exc_info.value.timeout == 0.3
+        assert time.monotonic() - start < 3
+
+    def test_needs_stream(self) -> None:
+        with pytest.raises(ValueError, match="stream=True"):
+            run("true", collapse=True, stream=False, capture_output=True)
+
+    def test_without_an_interactive_terminal_streams_as_usual(
+        self, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
+    ) -> None:
+        monkeypatch.setattr(main.console.err, "is_interactive", False)
+        _ = capfd.readouterr()
+
+        run("echo hello", collapse=True)
+
+        captured = capfd.readouterr()
+        err = [line for line in strip_ansi(captured.err).splitlines() if line]
+        assert err[0] == f"{MARKS.cmd} echo hello"
+        assert re.fullmatch(rf"{MARKS.ok} echo hello  \d+\.\ds", err[-1])
+        assert "hello" in captured.out
+
+
+class TestCollapseThroughWrappers:
+    def test_run_uv_streams_when_it_collapses(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        uv = importlib.import_module("bake.ui.run.uv")
+        calls: list[dict] = []
+        monkeypatch.setattr(uv, "find_uv_bin", lambda: "uv")
+        monkeypatch.setattr(uv, "run", lambda _cmd, **kwargs: calls.append(kwargs))
+
+        uv.run_uv(["sync"], collapse=True)
+        uv.run_uv(["sync"])
+
+        assert [c["stream"] for c in calls] == [True, False]
+
+    @pytest.mark.parametrize(("collapse", "echo_cmd"), [(True, "Build"), (False, None)])
+    def test_run_script_names_the_window_by_its_title(
+        self, monkeypatch: pytest.MonkeyPatch, collapse: bool, echo_cmd: str | None
+    ) -> None:
+        script = importlib.import_module("bake.ui.run.script")
+        calls: list[dict] = []
+        monkeypatch.setattr(script, "run", lambda _cmd, **kwargs: calls.append(kwargs))
+
+        script.run_script("Build", "set -e\necho hi", collapse=collapse, echo=False)
+
+        assert calls[0]["echo_cmd"] == echo_cmd
+
+
+class TestWaitInSlices:
+    def test_wait_proc_returns_when_the_process_exits(self) -> None:
+        proc = subprocess.Popen(["sleep", "0.3"])
+
+        main._wait_proc(proc, None)
+
+        assert proc.returncode == 0
+
+    def test_wait_proc_raises_with_the_given_timeout(self) -> None:
+        proc = subprocess.Popen(["sleep", "5"])
+        try:
+            with pytest.raises(subprocess.TimeoutExpired) as exc_info:
+                main._wait_proc(proc, 0.25)
+            assert exc_info.value.timeout == 0.25
+        finally:
+            proc.kill()
+            proc.wait()
+
+    def test_join_waits_in_slices_until_the_thread_ends(self) -> None:
+        release = threading.Event()
+        thread = threading.Thread(target=release.wait, args=(5,))
+        thread.start()
+        threading.Timer(0.25, release.set).start()
+
+        main._join(thread)
+
+        assert release.is_set()
+        assert not thread.is_alive()
+
+    def test_wait_interruptibly_retries_until_the_wait_ends(self) -> None:
+        slices: list[float] = []
+
+        def _wait(timeout: float) -> None:
+            slices.append(timeout)
+            if len(slices) < 3:
+                raise TimeoutError
+
+        main._wait_interruptibly(_wait)
+
+        assert slices == [main._WAIT_SLICE] * 3
+
+
+_TIOCSCTTY = {"darwin": 0x20007461, "linux": 0x540E}.get(sys.platform)
+
+
+def _run_on_a_terminal(script: str, *, ctrl_c_after: bytes | None = None) -> str:
+    # bake runs as a session leader on a pty, the way a terminal emulator starts a shell
+    request = _TIOCSCTTY
+    if request is None:
+        pytest.skip(f"no TIOCSCTTY constant for {sys.platform}")
+    mfd, sfd = pty.openpty()
+
+    def make_session_leader_with_ctty() -> None:
+        os.setsid()
+        fcntl.ioctl(sfd, request, 0)
+
+    proc = subprocess.Popen(
+        [sys.executable, "-c", script],
+        stdin=sfd,
+        stdout=sfd,
+        stderr=sfd,
+        preexec_fn=make_session_leader_with_ctty,
+    )
+    os.close(sfd)
+    out = b""
+    deadline = time.time() + 15
+    sent = False
+    try:
+        while time.time() < deadline:
+            readable, _, _ = select.select([mfd], [], [], 0.2)
+            if readable:
+                try:
+                    data = os.read(mfd, 4096)
+                except OSError:
+                    break
+                if not data:
+                    break
+                out += data
+            if ctrl_c_after is not None and not sent and ctrl_c_after in out:
+                os.write(mfd, b"\x03")
+                sent = True
+            if not readable and proc.poll() is not None:
+                break
+    finally:
+        proc.kill()
+        proc.wait()
+        os.close(mfd)
+    return strip_ansi(out.decode(errors="replace")).replace("\r", "")
+
+
+# `true`, not `:`: a failed redirection on a special builtin exits dash, Ubuntu's sh
+_OPENS_TTY = "{ true < /dev/tty; } 2>/dev/null && echo has /dev/tty || echo no /dev/tty"
+# the sleeper prints the marker: a ^C landing before the shell execs it can be lost
+_READY_THEN_SLEEPS = (
+    f"{shlex.quote(sys.executable)} -c "
+    "\"import time; print('ready-%d' % 42, flush=True); time.sleep(30)\""
+)
+
+
+class TestInteractive:
+    def _err(self, capfd: pytest.CaptureFixture[str]) -> list[str]:
+        return [line for line in strip_ansi(capfd.readouterr().err).splitlines() if line]
+
+    def test_command_runs_on_bake_s_own_terminal(self) -> None:
+        text = _run_on_a_terminal(
+            "from bake.ui import run\n"
+            f"run({_OPENS_TTY!r}, interactive=True)\n"
+            f"run({_OPENS_TTY!r}, echo=False)\n"
+        )
+
+        lines = text.splitlines()
+        assert lines[0] == f"{MARKS.cmd} {_OPENS_TTY}"
+        assert lines[1] == "has /dev/tty"
+        assert re.fullmatch(rf"{MARKS.ok} .+  \d+\.\ds", lines[2])
+        assert lines[3:] == ["no /dev/tty"]  # the default path still leaves the command without one
+
+    def test_ctrl_c_reaches_the_command_and_ends_bake_with_keyboard_interrupt(self) -> None:
+        text = _run_on_a_terminal(
+            "import os\n"
+            "from bake.ui import run\n"
+            "try:\n"
+            f"    run({_READY_THEN_SLEEPS!r}, interactive=True)\n"
+            "except KeyboardInterrupt:\n"
+            "    try:\n"
+            "        os.waitpid(-1, os.WNOHANG)\n"
+            "        print('child left behind')\n"
+            "    except ChildProcessError:\n"
+            "        print('interrupted, no child')\n",
+            ctrl_c_after=b"ready-42",
+        )
+
+        assert "interrupted, no child" in text
+
+    def test_pass_and_fail_print_the_command_and_result_lines(
+        self, capfd: pytest.CaptureFixture[str]
+    ) -> None:
+        _ = capfd.readouterr()
+
+        run("echo hi", interactive=True)
+        result = run("exit 3", interactive=True, check=False)
+
+        assert result.returncode == 3
+        assert result.stdout is None
+        err = self._err(capfd)
+        assert err[0] == f"{MARKS.cmd} echo hi"
+        assert re.fullmatch(rf"{MARKS.ok} echo hi  \d+\.\ds", err[1])
+        assert err[2] == f"{MARKS.cmd} exit 3"
+        assert re.fullmatch(rf"{MARKS.fail} exit 3  exit 3  \d+\.\ds", err[3])
+
+    def test_check_raises_on_failure(self) -> None:
+        with pytest.raises(typer.Exit) as exc_info:
+            run("exit 3", interactive=True, echo=False)
+
+        assert exc_info.value.exit_code == 3
+
+    def test_no_spinner_while_the_command_owns_the_terminal(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        events: list[str] = []
+        monkeypatch.setattr(main, "_can_spin", lambda: True)
+        monkeypatch.setattr(main.console.err, "is_interactive", True)
+        monkeypatch.setattr(main, "_make_live", lambda _frame: _FakeLive(events))
+
+        run("true", interactive=True)
+
+        assert events == []
+
+    def test_dry_run_prints_the_command_only(self, capfd: pytest.CaptureFixture[str]) -> None:
+        _ = capfd.readouterr()
+
+        result = run("exit 3", interactive=True, dry_run=True)
+
+        assert result.returncode == 0
+        assert self._err(capfd) == [f"{MARKS.cmd} exit 3"]
+
+    @pytest.mark.parametrize(
+        "kwargs",
+        [{"capture_output": True}, {"stream": False}, {"collapse": True}, {"redact": True}],
+    )
+    def test_options_that_read_the_output_raise(self, kwargs: dict[str, Any]) -> None:
+        with pytest.raises(ValueError, match="interactive"):
+            run("true", interactive=True, **kwargs)
+
+    def test_command_exiting_130_raises_keyboard_interrupt(self) -> None:
+        with pytest.raises(KeyboardInterrupt):
+            run("exit 130", interactive=True)
+
+    def test_command_keeps_the_default_ctrl_c_handling(
+        self, capfd: pytest.CaptureFixture[str]
+    ) -> None:
+        _ = capfd.readouterr()
+
+        run(
+            [sys.executable, "-c", "import signal; print(signal.getsignal(signal.SIGINT))"],
+            interactive=True,
+        )
+
+        assert "default_int_handler" in capfd.readouterr().out
+
+    def test_timeout_kills_the_command(self) -> None:
+        start = time.monotonic()
+
+        with pytest.raises(subprocess.TimeoutExpired):
+            run("sleep 5", interactive=True, timeout=0.3)
+
+        assert time.monotonic() - start < 3
+
+    def test_ctrl_c_is_kept_until_the_command_ends_even_when_it_exits_1(self) -> None:
+        cmd = "trap 'kill $!; exit 1' INT; echo ready-$((40 + 2)); sleep 30 & wait"
+        text = _run_on_a_terminal(
+            "from bake.ui import run\n"
+            "try:\n"
+            f"    run({cmd!r}, interactive=True)\n"
+            "except KeyboardInterrupt:\n"
+            "    print('interrupted')\n",
+            ctrl_c_after=b"ready-42",
+        )
+
+        assert "interrupted" in text
+
+    @pytest.mark.skipif(sys.platform == "win32", reason="POSIX signals")
+    def test_ctrl_c_during_a_command_that_exits_0_raises_keyboard_interrupt(self) -> None:
+        handler = signal.getsignal(signal.SIGINT)
+
+        with pytest.raises(KeyboardInterrupt):
+            run(f"kill -INT {os.getpid()}", interactive=True)
+
+        assert signal.getsignal(signal.SIGINT) is handler
+
+    def test_runs_outside_the_main_thread_without_touching_signals(self) -> None:
+        results: list[int] = []
+        thread = threading.Thread(
+            target=lambda: results.append(run("true", interactive=True, echo=False).returncode)
+        )
+        thread.start()
+        thread.join()
+
+        assert results == [0]

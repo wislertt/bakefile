@@ -1,5 +1,6 @@
 import contextlib
 import errno
+import io
 import os
 import select
 import subprocess
@@ -591,3 +592,57 @@ def test_blocking_pty_read_selects_inside_fd_lock(monkeypatch: pytest.MonkeyPatc
     finally:
         os.close(master_fd)
         os.close(slave_fd)
+
+
+class _Recorder:
+    def __init__(self, events: list[Any]) -> None:
+        self.buffer = self
+        self._events = events
+
+    def write(self, data: bytes) -> None:
+        self._events.append(data)
+
+    def flush(self) -> None:
+        pass
+
+
+class TestOnFirstOutput:
+    def test_fires_once_before_the_first_chunk_is_written(self) -> None:
+        events: list[Any] = []
+        splitter = OutputSplitter(capture=False, on_first_output=lambda: events.append("first"))
+        target = _Recorder(events)
+
+        splitter._handle_data(b"a", target, [])
+        splitter._handle_data(b"b", target, [])
+
+        assert events == ["first", b"a", b"b"]
+
+    def test_fires_before_the_first_piped_line(self) -> None:
+        events: list[Any] = []
+        splitter = OutputSplitter(capture=False, on_first_output=lambda: events.append("first"))
+
+        splitter._read_stream(io.BytesIO(b"one\ntwo\n"), _Recorder(events), [])
+
+        assert events == ["first", b"one\n", b"two\n"]
+
+    def test_does_not_fire_when_not_streaming(self) -> None:
+        events: list[Any] = []
+        splitter = OutputSplitter(stream=False, on_first_output=lambda: events.append("first"))
+
+        splitter._handle_data(b"a", _Recorder(events), [])
+
+        assert events == []
+
+    def test_a_failing_hook_is_not_called_again(self) -> None:
+        calls: list[None] = []
+
+        def _boom() -> None:
+            calls.append(None)
+            raise RuntimeError("boom")
+
+        splitter = OutputSplitter(capture=False, on_first_output=_boom)
+        with pytest.raises(RuntimeError):
+            splitter._handle_data(b"a", _Recorder([]), [])
+        splitter._handle_data(b"b", _Recorder([]), [])
+
+        assert len(calls) == 1

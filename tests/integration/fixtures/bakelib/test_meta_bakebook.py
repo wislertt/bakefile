@@ -15,6 +15,7 @@ bakebook = MetaBakebook(sub_bakebooks=[SubBakebook("a", env={"GREETING": "from-r
 SUB_BAKEFILE = """
 import json
 import os
+import sys
 import time
 from pathlib import Path
 
@@ -33,6 +34,9 @@ class LeafBakebook(Bakebook):
     def boom(self) -> None:
         Path("boom.txt").write_text("ran")
         if Path("fail").exists():
+            print("first out", flush=True)
+            print("then err", file=sys.stderr, flush=True)
+            print("last out", flush=True)
             raise SystemExit(3)
 {extra}
 
@@ -58,6 +62,11 @@ def monorepo(tmp_path: Path, isolate_virtual_env: None) -> Path:
 
 def bake(root: Path, *args: str) -> int:
     return run(["bake", *args], cwd=root, check=False, capture_output=True).returncode
+
+
+def bake_output(root: Path, *args: str) -> str:
+    result = run(["bake", *args], cwd=root, check=False, capture_output=True)
+    return (result.stdout or "") + (result.stderr or "")
 
 
 def stamp(root: Path, sub: str) -> dict:
@@ -95,3 +104,10 @@ def test_foreach_runs_each_sub_bakebook_in_its_own_bake_process(monorepo: Path) 
     assert bake(monorepo, "foreach", "-c", "1", "boom") != 0
     assert (monorepo / "a" / "boom.txt").exists()
     assert not (monorepo / "b" / "boom.txt").exists()
+
+    # piped, a parallel batch only appends, with stdout and stderr in written order
+    output = bake_output(monorepo, "foreach", "boom")
+    assert "\x1b" not in output
+    assert "\r" not in output
+    gutter = [line.strip() for line in output.splitlines() if line.startswith("  │ ")]
+    assert gutter[:3] == ["│ first out", "│ then err", "│ last out"]

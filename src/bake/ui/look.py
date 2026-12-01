@@ -1,0 +1,172 @@
+import sys
+from collections.abc import Iterable
+from dataclasses import dataclass
+
+from rich.console import Console, ConsoleOptions
+from rich.segment import Segment
+from rich.text import Text
+
+UNICODE_ENCODINGS = {"utf-8", "utf-16", "utf-32", "utf-16-le", "utf-16-be"}
+
+__all__ = [
+    "ASCII_MARKS",
+    "MARKS",
+    "UNICODE_MARKS",
+    "GutterLine",
+    "Marks",
+    "format_duration",
+    "gutter_block",
+    "print_lines",
+    "result_line",
+    "start_line",
+    "supports_unicode",
+    "to_plain",
+    "unstyled",
+]
+
+
+@dataclass(frozen=True, slots=True)
+class Marks:
+    start: str
+    ok: str
+    fail: str
+    warn: str
+    cmd: str
+    gutter: str
+    ellipsis: str
+    spinner: tuple[str, ...]
+
+
+UNICODE_MARKS = Marks(
+    start="●",
+    ok="✓",
+    fail="✗",
+    warn="!",
+    cmd="❯",  # noqa: RUF001
+    gutter="│",
+    ellipsis="…",
+    spinner=tuple("⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏"),
+)
+ASCII_MARKS = Marks(
+    start="*",
+    ok="+",
+    fail="x",
+    warn="!",
+    cmd=">",
+    gutter="|",
+    ellipsis="...",
+    spinner=("|", "/", "-", "\\"),
+)
+
+
+def supports_unicode() -> bool:
+    return (sys.stdout.encoding or "").lower() in UNICODE_ENCODINGS
+
+
+MARKS = UNICODE_MARKS if supports_unicode() else ASCII_MARKS
+
+
+def format_duration(seconds: float) -> str:
+    if seconds < 60:
+        return f"{seconds:.1f}s"
+    minutes, secs = divmod(int(seconds), 60)
+    return f"{minutes}m{secs:02d}s"
+
+
+def _pad(name: str, name_width: int) -> str:
+    return " " * max(0, name_width - len(name))
+
+
+def result_line(
+    name: str,
+    exit_code: int,
+    seconds: float,
+    *,
+    name_width: int = 0,
+    name_style: str = "bold",
+    marks: Marks = MARKS,
+) -> Text:
+    ok = exit_code == 0
+    line = Text()
+    line.append(marks.ok if ok else marks.fail, style="green" if ok else "red")
+    line.append(" ")
+    line.append(name, style=name_style)
+    line.append(_pad(name, name_width))
+    line.append("  ")
+    if not ok:
+        line.append(f"exit {exit_code}", style="red")
+        line.append("  ")
+    line.append(format_duration(seconds), style="dim")
+    return line
+
+
+def start_line(
+    name: str, command: str | None, *, name_width: int = 0, marks: Marks = MARKS
+) -> Text:
+    line = Text()
+    line.append(marks.start, style="blue")
+    line.append(" ")
+    line.append(name, style="bold")
+    if command is not None:
+        line.append(_pad(name, name_width))
+        line.append(f"  $ {command}", style="dim")
+    return line
+
+
+class GutterLine(Text):
+    # wraps only on an interactive terminal, so CI logs and files keep each line whole
+    def __init__(self, raw: str, *, marks: Marks = MARKS, styled: bool = True) -> None:
+        super().__init__("  ")
+        body = Text.from_ansi(raw.rsplit("\r", 1)[-1])
+        self.append(marks.gutter, style="dim" if styled else "")
+        self.append(" ")
+        self.append_text(body if styled else Text(body.plain))
+        self._raw = raw
+        self._marks = marks
+        self._prefix_len = 3 + len(marks.gutter)
+
+    def plain_copy(self) -> "GutterLine":
+        return GutterLine(self._raw, marks=self._marks, styled=False)
+
+    def __rich__(self) -> "_GutterRender":
+        # console.print joins Text objects into one before rendering; this keeps the line apart.
+        return _GutterRender(self)
+
+    def __rich_console__(self, console: Console, options: ConsoleOptions) -> Iterable[Segment]:
+        if not console.is_interactive:
+            yield from self.render(console)
+            yield Segment.line()
+            return
+        prefix, body = self.divide([self._prefix_len])
+        width = max(10, options.max_width - self._prefix_len)
+        for part in body.wrap(console, width, overflow="fold"):
+            yield from Text.assemble(prefix, part).render(console)
+            yield Segment.line()
+
+
+@dataclass(frozen=True, slots=True)
+class _GutterRender:
+    line: GutterLine
+
+    def __rich_console__(self, console: Console, options: ConsoleOptions) -> Iterable[Segment]:
+        yield from self.line.__rich_console__(console, options)
+
+
+def gutter_block(lines: list[str], *, marks: Marks = MARKS) -> list[Text]:
+    return [GutterLine(line, marks=marks) for line in lines]
+
+
+def unstyled(console: Console, style: str) -> str:
+    # A no-colour console still renders bold and dim, so it gets no style at all.
+    return "" if console.no_color else style
+
+
+def to_plain(line: Text) -> Text:
+    if isinstance(line, GutterLine):
+        return line.plain_copy()
+    return Text(line.plain)
+
+
+def print_lines(console: Console, lines: list[Text]) -> None:
+    for line in lines:
+        console.print(to_plain(line) if console.no_color else line, highlight=False, crop=False)

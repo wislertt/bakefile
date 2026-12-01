@@ -161,8 +161,18 @@ _Avoid_: version provider, version file (as a term)
 ## Migrations
 
 **Migration**:
-A one-off step a Space ships to move projects off something it no longer wants (a retired tool, a leftover file), applied only while the project still needs it and removed from the Space after its expiry date.
+A one-off change a Space ships to move projects off something it no longer wants (a retired tool, a leftover file), applied only while the project still needs it and removed from the Space after its expiry date.
 _Avoid_: upgrade step, codemod
+
+## Batches
+
+**Batch**:
+Several commands run as one unit, in parallel or in order, each under its own name, and reported together. `bake foreach` runs one batch with one entry per **SubBakebook**.
+_Avoid_: task group, job, fan-out, task (bare, for one entry)
+
+**Step**:
+A named, timed block of a command, opened with `with ctx.step(name):`, that prints `●` on entry and ends with its own pass or fail result line. Steps can nest, and with `collapse=True` a passing step folds to that one line.
+_Avoid_: group (`group_name` names a CLI help group; in CI a group only folds output), stage, section, phase, task (a bake command)
 
 ## Python environments
 

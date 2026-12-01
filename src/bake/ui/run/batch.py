@@ -1,13 +1,39 @@
 import os
+import subprocess
 import threading
-from concurrent.futures import ThreadPoolExecutor, as_completed
+import time
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import AbstractContextManager, nullcontext
 from dataclasses import dataclass
 from pathlib import Path
 
 import typer
+from rich.live import Live
 
 from bake.ui import console
-from bake.ui.run.main import CmdType, StrOrNoneCompletedProcess, dump_output, run
+from bake.ui.look import print_lines
+from bake.ui.run.display import (
+    BatchDisplay,
+    Entry,
+    EntryEnded,
+    EntryStarted,
+    EntryWrote,
+    Event,
+    LiveFrame,
+)
+from bake.ui.run.main import (
+    COLLAPSE_LINES,
+    CmdType,
+    StrOrNoneCompletedProcess,
+    _can_spin,
+    _format_cmd_str,
+    _kill_process_tree,
+    _make_live,
+    _wait_interruptibly,
+    run,
+    run_lines,
+    run_relayed,
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -16,7 +42,6 @@ class CliTask:
     command: CmdType
     cwd: Path | str | None = None
     env: dict[str, str] | None = None
-    echo: bool = True
 
 
 @dataclass(frozen=True, slots=True)
@@ -52,81 +77,135 @@ def spawn_env(cwd: Path | str | None = None, prepend_venv: bool = False) -> dict
 
 
 class CliTaskRunner:
+    show_fail_output: bool = True
+    show_success_output: bool = False
+
     def __init__(
         self,
         tasks: list[CliTask],
         *,
         dry_run: bool = False,
-        show_count: bool = False,
         show_summary: bool = True,
         fail_fast: bool = False,
     ) -> None:
         self.tasks = tasks
         self.dry_run = dry_run
         self.fail_fast = fail_fast
-        self.show_count = show_count
         self.show_summary = show_summary
         self.completed: list[CompletedCliTask] = []
-        self._pos = {id(t): i for i, t in enumerate(tasks, 1)}
-        self._completed_count = 0
+        self._display = self._make_display()
+        self._t0 = 0.0
 
     def run(self) -> None:
-        self.completed: list[CompletedCliTask] = []
-        self._completed_count = 0
-        self._run_tasks()
+        self.completed = []
+        self._display = self._make_display()
         if self.dry_run:
+            print_lines(console.err, self._display.dry_run())
             return
+        self._t0 = time.monotonic()
+        self._run_tasks()
         if self.show_summary:
-            self.summary()  # prints tally + recap, raises on failure
-            return
-        if self._tally()[1]:
+            print_lines(console.err, self._display.summary(self._now()))
+        if any(item.result.returncode for item in self.completed):
             raise typer.Exit(1)
 
     def _run_tasks(self) -> None:
         raise NotImplementedError
 
-    def begin(self, task: CliTask) -> None:
-        console.start(f"Running {task.name}")
+    def _make_display(self) -> BatchDisplay:
+        return BatchDisplay(self._entries())
 
-    def _report_task(self, task: CliTask, result: StrOrNoneCompletedProcess) -> None:
-        if self.dry_run:
+    def _captured_display(self) -> BatchDisplay:
+        return BatchDisplay(
+            self._entries(),
+            show_success_output=self.show_success_output,
+            show_fail_output=self.show_fail_output,
+        )
+
+    def _run_captured(self, workers: int) -> None:
+        if not self.tasks:
             return
-        self._completed_count += 1
-        self._status(task, result, with_count=True)
+        stop = threading.Event()
+        interrupted = threading.Event()
+        # state_lock guards the display; print_lock keeps an entry's lines together in the log
+        state_lock = threading.Lock()
+        print_lock = threading.Lock()
+        procs: set[subprocess.Popen[bytes]] = set()
+        done: list[tuple[int, CompletedCliTask]] = []
 
-    def _labeled_name(self, task: CliTask) -> str:
-        return f"[{self._completed_count}/{len(self.tasks)}] {task.name}"
+        def emit(event: Event) -> None:
+            with print_lock:
+                if interrupted.is_set():
+                    return
+                with state_lock:
+                    lines = self._display.apply(event)
+                print_lines(console.err, lines)
 
-    def summary(self) -> None:
-        passed, failed = self._tally()
-        if failed:
-            tally = f"[green]{passed} passed[/green], [red]:x: {failed} failed[/red]"
-        else:
-            tally = f"[green]{passed} passed[/green]"
-        if skipped := len(self.tasks) - len(self.completed):
-            tally += f", [yellow]{skipped} skipped[/yellow]"
-        title = f"Summary: {tally}"
-        with console.block(
-            title, line_style=console.BOLD_BLUE, title_mode="framed", end_title=False
-        ):
-            for item in self.completed:
-                self._status(item.task, item.result)  # recap: no count (tally in title)
-        if failed:
-            raise typer.Exit(1)
+        def started(proc: subprocess.Popen[bytes]) -> None:
+            with state_lock:
+                procs.add(proc)
+                if not interrupted.is_set():
+                    return
+            _kill_process_tree(proc)
 
-    def _status(
-        self, task: CliTask, result: StrOrNoneCompletedProcess, *, with_count: bool = False
-    ) -> None:
-        name = self._labeled_name(task) if (with_count and self.show_count) else task.name
-        if result.returncode:
-            console.error(f"{name} failed (exit {result.returncode})")
-        else:
-            console.success(name)
+        def _run(index: int, task: CliTask) -> None:
+            if stop.is_set():
+                return
+            emit(EntryStarted(index, self._now()))
+            lines: list[str] = []
 
-    def _tally(self) -> tuple[int, int]:
-        failed = sum(1 for i in self.completed if i.result.returncode)
-        passed = len(self.completed) - failed
-        return passed, failed
+            def on_line(line: str) -> None:
+                lines.append(line)
+                emit(EntryWrote(index, line))
+
+            code = run_lines(
+                task.command, on_line=on_line, on_start=started, cwd=task.cwd, env=task.env
+            )
+            if interrupted.is_set():
+                return
+            # set before the end event, so this worker cannot pick up the next task first
+            if self.fail_fast and code:
+                stop.set()
+            result = subprocess.CompletedProcess(task.command, code, "\n".join(lines), None)
+            with state_lock:
+                done.append((index, CompletedCliTask(task=task, result=result)))
+            emit(EntryEnded(index, code, self._now()))
+
+        executor = ThreadPoolExecutor(max_workers=workers)
+        running: list[subprocess.Popen[bytes]] = []
+        try:
+            with self._live(state_lock):
+                try:
+                    for future in [executor.submit(_run, *item) for item in enumerate(self.tasks)]:
+                        _wait_interruptibly(future.result)
+                except KeyboardInterrupt:
+                    # silence the workers before the live area is erased
+                    stop.set()
+                    with print_lock, state_lock:
+                        interrupted.set()
+                        running = list(procs)
+                    raise
+        except KeyboardInterrupt:
+            executor.shutdown(wait=False, cancel_futures=True)
+            _kill_all(running)
+            raise
+        finally:
+            self.completed = [item for _, item in sorted(done, key=lambda d: d[0])]
+        executor.shutdown()
+
+    def _live(self, lock: threading.Lock) -> AbstractContextManager[object]:
+        if not console.err.is_interactive:
+            return nullcontext()
+        return self._make_live(lock)
+
+    def _make_live(self, lock: threading.Lock) -> Live:
+        return _make_live(LiveFrame(self._display, lock, self._now))
+
+    def _entries(self) -> list[Entry]:
+        return [Entry(t.name, _format_cmd_str(t.command)) for t in self.tasks]
+
+    def _now(self) -> float:
+        return time.monotonic() - self._t0
 
 
 class ParallelCliTaskRunner(CliTaskRunner):
@@ -138,95 +217,103 @@ class ParallelCliTaskRunner(CliTaskRunner):
         max_workers: int | None = None,
         show_fail_output: bool = True,
         show_success_output: bool = False,
-        show_count: bool = False,
         show_summary: bool = True,
         fail_fast: bool = False,
     ) -> None:
-        super().__init__(
-            tasks,
-            dry_run=dry_run,
-            show_count=show_count,
-            show_summary=show_summary,
-            fail_fast=fail_fast,
-        )
         self.max_workers = max_workers
         self.show_fail_output = show_fail_output
         self.show_success_output = show_success_output
+        super().__init__(tasks, dry_run=dry_run, show_summary=show_summary, fail_fast=fail_fast)
 
-    def _report_task(self, task: CliTask, result: StrOrNoneCompletedProcess) -> None:
-        if self.dry_run:
-            return
-        self._completed_count += 1
-        failed = result.returncode != 0
-        should = (failed and self.show_fail_output) or (not failed and self.show_success_output)
-        if not (should and (result.stdout or result.stderr)):
-            self._status(task, result, with_count=True)
-            return
-        with console.block(
-            task.name,
-            line_style=console.BOLD_BLUE,
-            title_mode="inline",
-            start_label="START",
-        ):
-            dump_output(result)
-            self._status(task, result, with_count=True)
+    def _make_display(self) -> BatchDisplay:
+        return self._captured_display()
 
     def _run_tasks(self) -> None:
-        if not self.tasks:
-            return
-        workers = min(self.max_workers or (os.cpu_count() or 4), len(self.tasks))
+        self._run_captured(min(self.max_workers or (os.cpu_count() or 4), len(self.tasks)))
 
-        stop = threading.Event()
 
-        def _run(task: CliTask) -> StrOrNoneCompletedProcess | None:
-            if stop.is_set():
-                return None
-            self.begin(task)  # START fires when a worker actually picks up the task
-            # Concurrency-safe: stream off (no interleave), check off (siblings survive).
-            result = run(
-                task.command,
-                cwd=task.cwd,
-                dry_run=self.dry_run,
-                env=task.env,
-                stream=False,
-                capture_output=True,
-                check=False,
-                echo=task.echo,
-            )
-            # set here, not in the consumer loop, so this worker cannot pick up the next task first
-            if self.fail_fast and result.returncode:
-                stop.set()
-            return result
-
-        with ThreadPoolExecutor(max_workers=workers) as executor:
-            futures = {executor.submit(_run, task): task for task in self.tasks}
-            for future in as_completed(futures):
-                task = futures[future]
-                result = future.result()
-                if result is None:
-                    continue
-                self.completed.append(CompletedCliTask(task=task, result=result))
-                self._report_task(task, result)
-        self.completed.sort(key=lambda i: self._pos[id(i.task)])
+def _kill_all(procs: list[subprocess.Popen[bytes]]) -> None:
+    killers = [threading.Thread(target=_kill_process_tree, args=(proc,)) for proc in procs]
+    for killer in killers:
+        killer.start()
+    for killer in killers:
+        killer.join()
 
 
 class SequentialCliTaskRunner(CliTaskRunner):
-    def _run_tasks(self) -> None:
-        for i, task in enumerate(self.tasks):
-            if i and not self.dry_run:  # live stream blurs START markers
-                console.err.print()
-            self.begin(task)
-            result = run(
-                task.command,
-                cwd=task.cwd,
-                dry_run=self.dry_run,
-                env=task.env,
-                stream=True,
-                capture_output=False,
-                check=False,
-                echo=task.echo,
+    def __init__(
+        self,
+        tasks: list[CliTask],
+        *,
+        dry_run: bool = False,
+        stream: bool = True,
+        collapse: bool = False,
+        show_fail_output: bool | None = None,
+        show_success_output: bool | None = None,
+        show_summary: bool = True,
+        fail_fast: bool = False,
+    ) -> None:
+        if stream and (show_fail_output is not None or show_success_output is not None):
+            raise ValueError(
+                "show_fail_output and show_success_output need stream=False: "
+                "a streamed entry's output goes to the terminal and is not kept"
             )
+        if collapse and not stream:
+            raise ValueError("collapse needs stream=True: it shows streamed output while it runs")
+        self.stream = stream
+        self.collapse = collapse
+        self.show_fail_output = True if show_fail_output is None else show_fail_output
+        self.show_success_output = bool(show_success_output)
+        super().__init__(tasks, dry_run=dry_run, show_summary=show_summary, fail_fast=fail_fast)
+
+    def _make_display(self) -> BatchDisplay:
+        if not self.stream:
+            return self._captured_display()
+        if self._collapses():
+            return BatchDisplay(self._entries(), window=COLLAPSE_LINES)
+        # with the spinner, the start line waits for the entry's first output
+        return BatchDisplay(self._entries(), show_start=not _can_spin())
+
+    def _run_tasks(self) -> None:
+        if not self.stream or self._collapses():
+            self._run_captured(1)
+            return
+        spin = _can_spin()
+        for index, task in enumerate(self.tasks):
+            print_lines(console.err, self._display.apply(EntryStarted(index, self._now())))
+            code = self._run_spinning(index, task) if spin else self._run_inherited(task)
+            result = subprocess.CompletedProcess(task.command, code, None, None)
             self.completed.append(CompletedCliTask(task=task, result=result))
-            self._report_task(task, result)
-            if self.fail_fast and result.returncode:
+            print_lines(console.err, self._display.apply(EntryEnded(index, code, self._now())))
+            if self.fail_fast and code:
                 break
+
+    def _collapses(self) -> bool:
+        # the window needs a live area; elsewhere a collapsed batch streams like the default
+        return self.collapse and console.err.is_interactive
+
+    def _run_inherited(self, task: CliTask) -> int:
+        # output streams straight to the terminal, so the display never sees it
+        return run(
+            task.command,
+            cwd=task.cwd,
+            env=task.env,
+            stream=True,
+            capture_output=False,
+            check=False,
+            echo=False,
+        ).returncode
+
+    def _run_spinning(self, index: int, task: CliTask) -> int:
+        live = self._make_live(threading.Lock())
+
+        def output_began() -> None:
+            # the spinner goes before the first raw byte is written
+            live.stop()
+            print_lines(console.err, self._display.output_began(index))
+
+        # a quiet entry never stops the spinner early, so it ends as one result line
+        with live:
+            return run_relayed(
+                task.command, on_first_output=output_began, cwd=task.cwd, env=task.env
+            )

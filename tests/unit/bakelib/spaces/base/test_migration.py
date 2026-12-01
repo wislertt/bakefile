@@ -1,6 +1,7 @@
 import importlib
 import inspect
 import pkgutil
+import shlex
 from collections.abc import Generator
 from contextlib import contextmanager
 from datetime import date, timedelta
@@ -271,6 +272,7 @@ class TestUpdateMigrations:
         monkeypatch.chdir(tmp_path)
         mock_ctx.obj.bakebook_name = "bakebook2"
         mock_ctx.obj.file_name = "tasks.py"
+        mock_ctx.obj.invocation_dir = tmp_path
         mock_ctx.obj.chdir = Path("sub dir")
         mock_ctx.obj.use_global = True
         space = space_with({"unuse-old-tool": UnuseToolMigration(applies=True)})
@@ -280,9 +282,10 @@ class TestUpdateMigrations:
             space.update(fast=2)
 
         err = _err(capsys)
-        post_update = (
-            "bake --chdir 'sub dir' --global --file-name tasks.py --book-name bakebook2 post-update"
-        )
+        # bake has moved into the bakefile's folder, so a relative -C must be made absolute
+        sub_dir = shlex.quote(str(tmp_path / "sub dir"))
+        options = "--global --file-name tasks.py --book-name bakebook2"
+        post_update = f"bake --chdir {sub_dir} {options} post-update"
         assert err.rstrip().endswith(post_update)
         assert err.index("pre-commit autoupdate") < err.index(post_update)
         # the running process holds the outgoing version's Migrations

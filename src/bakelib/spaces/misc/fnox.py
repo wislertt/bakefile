@@ -89,10 +89,10 @@ class FnoxSpace(SecretUtils[T], BaseSpace):
         if key_file.exists():
             console.success(f"age key: {key_file}")
             return
-        console.start("Generating age key")
-        if not self.ctx.dry_run:
-            key_file.parent.mkdir(parents=True, exist_ok=True)
-        self.ctx.run(["age-keygen", "-o", str(key_file)])
+        with self.ctx.step("Generating age key"):
+            if not self.ctx.dry_run:
+                key_file.parent.mkdir(parents=True, exist_ok=True)
+            self.ctx.run(["age-keygen", "-o", str(key_file)])
         console.success(f"age key: {key_file}")
 
     def _assert_age_key(self) -> None:

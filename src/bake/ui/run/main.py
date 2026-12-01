@@ -9,18 +9,29 @@ import tempfile
 import threading
 import time
 import types
-from collections.abc import Callable, Collection, Iterable, Mapping
+from collections.abc import Callable, Collection, Generator, Iterable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
-from typing import IO, Any, Literal, NotRequired, overload
+from typing import IO, Any, Literal, NotRequired, Self, overload
 
 import typer
-from rich.text import Text
+from rich.live import Live
 from typing_extensions import TypedDict, Unpack
 
-from bake.ui import console, style
+from bake.ui import console
 from bake.ui.logger.capsys import strip_ansi
+from bake.ui.look import MARKS, print_lines
+from bake.ui.run.display import (
+    MAX_LIVE_WIDTH,
+    BatchDisplay,
+    Entry,
+    EntryEnded,
+    EntryStarted,
+    EntryWrote,
+    LiveFrame,
+)
 from bake.ui.run.splitter import OutputSplitter, _process_is_exiting
+from bake.ui.run.step import COLLAPSE_LINES, _make_live, current_step, fit_result
 from bake.utils.settings import ENV__BAKE_REINVOKED, bake_settings
 
 # CompletedProcess is invariant in T, so this is a str|None union, not [str | None].
@@ -117,6 +128,7 @@ class _CoreRunKwargs(TypedDict, total=False):
     check: bool
     cwd: Path | str | None
     stream: bool
+    collapse: bool
     clean_capture_output: bool
     color: bool
     echo: bool
@@ -134,6 +146,7 @@ class RunKwargs(PopenKwargs, _CoreRunKwargs, total=False):
     shell: bool | None
     echo_cmd: str | None
     dry_run: bool | None
+    interactive: bool
     _encoding: str | None
 
 
@@ -150,26 +163,12 @@ class RunUvKwargs(PopenKwargs, _CoreRunKwargs, total=False):
     _encoding: str | None
 
 
-def _run_with_temp_file(
-    cmd: str,
-    capture_output: bool,
-    **kwargs: Unpack[RunKwargs],
-) -> StrOrNoneCompletedProcess:
-    """Run multi-line script using temp file with shebang support.
+@contextlib.contextmanager
+def _temp_script(cmd: str, *, keep_temp_file: bool = False) -> Generator[list[str]]:
+    """Write a multi-line or shebang script to a temp file and yield the argv that runs it.
 
-    On Windows: Parse shebang and use interpreter explicitly, or use cmd.exe /c.
+    On Windows: Parse shebang and use interpreter explicitly, or use sh.exe.
     On Unix: Make file executable and run directly (kernel handles shebang).
-
-    Parameters
-    ----------
-    keep_temp_file : bool, optional
-        If True, skip deletion of temp file for debugging. Default is False.
-    _encoding : str, optional
-        Encoding to use for subprocess output. Defaults to "utf-8" to ensure
-        cross-platform UTF-8 support for temp file scripts.
-    echo_cmd : str | None, optional
-        Override the command string displayed in logs and console output.
-        Default is None (show actual command).
 
     Notes
     -----
@@ -181,9 +180,6 @@ def _run_with_temp_file(
     - Node.js: env={"NODE_OPTIONS": "--input-type=module"} or similar
     - Other interpreters: consult their documentation for UTF-8 environment variables
     """
-    keep_temp_file = kwargs.pop("keep_temp_file", False)
-
-    # Determine temp file extension and shell for Windows
     if sys.platform == "win32":
         sh_path = shutil.which("sh.exe")
         if not sh_path:
@@ -191,42 +187,26 @@ def _run_with_temp_file(
                 "sh.exe not found. Please install Git for Windows to use shell "
                 "commands on Windows. See https://git-scm.com/download/win"
             )
-        suffix = ".sh"
     else:
         sh_path = None
-        suffix = ".sh"
 
-    fd, path = tempfile.mkstemp(suffix=suffix)
+    fd, path = tempfile.mkstemp(suffix=".sh")
 
     try:
-        # Write script to temp file
         os.write(fd, cmd.encode("utf-8"))
         os.close(fd)
 
-        # Check for shebang
         interpreter = _parse_shebang(cmd)
 
-        # Determine command based on platform
         if sys.platform == "win32":
             # Windows: Parse shebang and use interpreter explicitly
-            if interpreter:
-                cmd_to_run: list[str] = [interpreter, path]
-            else:
-                cmd_to_run = [sh_path, path]
+            assert sh_path is not None
+            yield [interpreter, path] if interpreter else [sh_path, path]
         else:
             # Unix: Make file executable and run directly (kernel handles shebang)
             os.chmod(path, 0o700)  # rwx------ (owner only, more secure)
-            cmd_to_run: list[str] = [path]
-
-        # run() must not re-echo: the caller already echoed cmd_str_for_display
-        kwargs["echo"] = False
-        return run(
-            cmd=cmd_to_run,
-            capture_output=capture_output,
-            **kwargs,
-        )
+            yield [path]
     finally:
-        # Clean up temp file unless keep_temp_file is True
         if keep_temp_file:
             logger.debug(f"Temp file kept for debugging: {path}")
         elif os.path.exists(path):
@@ -258,6 +238,7 @@ def run(
     check: bool = True,
     cwd: Path | str | None = None,
     stream: bool = True,
+    collapse: bool = False,
     clean_capture_output: bool = True,
     color: bool = True,
     shell: bool | None = None,
@@ -271,6 +252,7 @@ def run(
     _encoding: str | None = None,
     decode_errors: DecodeErrors = "replace",
     redact: bool = False,
+    interactive: bool = False,
     **kwargs: Unpack[PopenKwargs],
 ) -> StrOrNoneCompletedProcess:
     """Run a command with optional streaming and output capture.
@@ -294,6 +276,14 @@ def run(
     stream : bool
         Stream output to terminal in real-time, by default True.
         On Unix, uses PTY to preserve ANSI color codes.
+    collapse : bool
+        Needs ``stream=True``. On an interactive terminal, show the last 8
+        output lines (stdout and stderr in written order) under a spinner
+        while the command runs. A pass leaves only the result line; a failure
+        leaves the result line and the full output under a gutter, also with
+        ``echo=False``, which draws no window. Elsewhere it streams as
+        ``collapse=False`` does.
+        Default is False.
     clean_capture_output : bool
         Clean PTY-captured output to the final screen state: strip ANSI
         codes and collapse ``\\r`` redraw frames to the final frame, by
@@ -320,14 +310,15 @@ def run(
         **Security Warning:** Shell=True can be vulnerable to injection
         with untrusted input. Only use with trusted commands.
     echo : bool
-        Display command before execution using console.cmd().
-        Default is True. Set to False for silent execution.
+        Show the command as a one-entry sequential batch: the command line
+        (or a spinner on an interactive terminal) and a pass/fail result line.
+        Default is True. False prints nothing but a ``check=True`` failure.
     echo_cmd : str | None, optional
         Override the command string displayed in logs and console output.
         The actual command is still executed, but this string is shown instead.
         Useful for hiding complex binary paths or secrets in commands.
-        With ``redact=True`` this also replaces the automatic ``<bin> <redacted>``
-        masking in DEBUG logs — the caller vouches the string is secret-free.
+        With ``redact=True`` this also replaces the automatic ``<redacted>``
+        in the console and DEBUG logs: the caller vouches it is secret-free.
         Default is None (show actual command).
     dry_run : bool
         Display command without executing (dry-run mode).
@@ -345,11 +336,23 @@ def run(
         is the only way to hide a variable from presence-based CLIs. Default is
         None (use system environment).
     redact : bool
-        Keep secret values out of logs and console output. When True: DEBUG
-        entries show ``<bin> <redacted>`` instead of the argv, captured
-        stdout/stderr never appear in log extras or failure dumps, and a
-        failing command prints a generic error instead of its output.
+        Keep secret values out of logs and console output. When True: the
+        command line and DEBUG entries show ``<redacted>`` instead of the
+        argv, captured stdout/stderr never appear in log extras, and a
+        failing command prints ``✗ <redacted>  exit N  time`` without its
+        captured or collapsed output (streamed output is already on screen).
         Default is False (full detail in DEBUG).
+    interactive : bool
+        Run the command on bake's own terminal: same session and foreground
+        process group, stdin, stdout and stderr inherited, no pty and no
+        pipes, so ``sudo``, ``ssh``, ``gpg`` or ``git`` can prompt through
+        ``/dev/tty``. Prints the command line before and the result line after,
+        with no spinner. Ctrl-C reaches the command; bake waits for it and
+        raises ``KeyboardInterrupt``; a command exiting 130 raises it too.
+        Inside a collapsing step the step's window pauses while it runs.
+        Raises ``ValueError`` with ``capture_output=True``, ``stream=False``,
+        ``collapse=True`` or ``redact=True``, since bake never sees the
+        output. Default is False.
     timeout : float | None, optional
         Maximum time in seconds to wait for the command to complete.
         If the command exceeds this time, it will be killed and
@@ -400,101 +403,230 @@ def run(
     >>> run("/path/to/binary arg", echo_cmd="binary arg")  # Override display
     >>> run("slow-command", timeout=30)       # Timeout after 30 seconds
     """
-    _validate_params(stream=stream, capture_output=capture_output)
+    _validate_interactive(
+        interactive=interactive,
+        capture_output=capture_output,
+        stream=stream,
+        collapse=collapse,
+        redact=redact,
+    )
+    _validate_params(stream=stream, capture_output=capture_output, collapse=collapse)
     shell = _detect_shell(cmd=cmd, shell=shell)
     cmd_str = _format_cmd_str(cmd=cmd)
-    # redact + no explicit display override: auto-mask to "<bin> <redacted>".
-    # A caller-provided echo_cmd wins as-is — the caller vouches it's
-    # secret-free (that's the point of passing one).
+    # a caller-provided echo_cmd wins over the redact mask: the caller vouches it is secret-free
     cmd_str_for_display = echo_cmd if echo_cmd is not None else _redacted_cmd(cmd_str, redact)
 
-    if echo:
-        console.cmd(cmd_str_for_display)
-
     if dry_run:
+        if echo:
+            console.cmd(cmd_str_for_display)
         return _dry_run_result(
             cmd=cmd, capture_output=capture_output, cwd=cwd, cmd_str_for_display=cmd_str_for_display
         )
 
-    # Handle multi-line scripts that require temp file approach:
-    # - Windows: Any multi-line script with shell=True (cmd.exe limitation)
-    # - Any platform: Scripts with shebang (need file for kernel/interpreter)
-    # IMPORTANT: Check shebang BEFORE _use_sh_on_windows() since that converts cmd to list
-    cmd_str_for_shebang = cmd if isinstance(cmd, str) else ""
-    has_shebang = cmd_str_for_shebang.strip().startswith("#!")
+    needs_temp_file = _needs_temp_file(cmd, shell=shell)
 
-    # Main condition: string command with shell=True
-    if isinstance(cmd, str) and shell:
-        # Type narrowing: string_cmd is now known to be str
-        string_cmd = cmd
-        # Sub-conditions that require temp file:
-        # 1. Windows with multi-line script
-        # 2. Any platform with shebang
-        needs_temp_file = (sys.platform == "win32" and "\n" in string_cmd) or has_shebang
-    else:
-        needs_temp_file = False
-        string_cmd = ""  # Placeholder, won't be used when needs_temp_file=False
+    logger.debug(f"[run] {cmd_str_for_display}", extra={"cwd": cwd})
+    view = _RunView(
+        cmd_str_for_display,
+        echo=echo,
+        stream=stream,
+        collapse=collapse,
+        redact=redact,
+        interactive=interactive,
+    )
+    start = time.perf_counter()
 
-    if needs_temp_file:
-        return _run_with_temp_file(
-            cmd=string_cmd,
-            capture_output=capture_output,
-            check=check,
+    def _execute(argv: CmdType, use_shell: bool) -> StrOrNoneCompletedProcess:
+        if interactive:
+            return _run_interactive(
+                cmd=argv, shell=use_shell, cwd=cwd, color=color, env=env, timeout=timeout, **kwargs
+            )
+        if view.on_line is not None:
+            return _run_collapsed(
+                cmd=argv,
+                shell=use_shell,
+                cwd=cwd,
+                capture_output=capture_output,
+                on_line=view.on_line,
+                color=color,
+                env=env,
+                timeout=timeout,
+                _encoding=_encoding,
+                decode_errors=decode_errors,
+                **kwargs,
+            )
+        on_first_output = view.on_first_output
+        if stream and (capture_output or on_first_output is not None):
+            return _run_with_split(
+                cmd=argv,
+                shell=use_shell,
+                cwd=cwd,
+                capture_output=capture_output,
+                clean_capture_output=clean_capture_output,
+                color=color,
+                env=env,
+                timeout=timeout,
+                drain_timeout=drain_timeout,
+                _encoding=_encoding,
+                decode_errors=decode_errors,
+                on_first_output=on_first_output,
+                **kwargs,
+            )
+        return _run_without_split(
+            cmd=argv,
+            shell=use_shell,
             cwd=cwd,
-            stream=stream,
-            clean_capture_output=clean_capture_output,
+            capture_output=capture_output,
             color=color,
-            keep_temp_file=keep_temp_file,
             env=env,
             timeout=timeout,
-            drain_timeout=drain_timeout,
             _encoding=_encoding,
             decode_errors=decode_errors,
-            echo_cmd=echo_cmd,
             **kwargs,
         )
 
-    # Apply Windows shell conversion only if NOT going to temp file path
-    # (temp file path handles shebangs and multi-line scripts separately)
-    cmd, shell = _use_sh_on_windows(cmd=cmd, shell=shell)
+    with view:
+        if needs_temp_file:
+            assert isinstance(cmd, str)
+            with _temp_script(cmd, keep_temp_file=keep_temp_file) as script_argv:
+                result = _execute(script_argv, False)
+        else:
+            result = _execute(*_use_sh_on_windows(cmd=cmd, shell=shell))
 
-    logger.debug(f"[run] {cmd_str_for_display}", extra={"cwd": cwd})
-    start = time.perf_counter()
-
-    _run = _run_with_split if (stream and capture_output) else _run_without_split
-
-    result = _run(
-        cmd=cmd,
-        shell=shell,
-        cwd=cwd,
-        capture_output=capture_output,
-        clean_capture_output=clean_capture_output,
-        color=color,
-        env=env,
-        timeout=timeout,
-        drain_timeout=drain_timeout,
-        _encoding=_encoding,
-        decode_errors=decode_errors,
-        **kwargs,
-    )
-
+    elapsed_seconds = time.perf_counter() - start
+    view.finish(result, elapsed_seconds, check=check, redact=redact)
     _check_exit_code(
         result=result,
         check=check,
         cmd_str_for_display=cmd_str_for_display,
-        stream=stream,
         redact=redact,
     )
 
     _log_completion(
-        cmd_str_for_display=cmd_str_for_display, result=result, start=start, redact=redact
+        cmd_str_for_display=cmd_str_for_display,
+        result=result,
+        elapsed_seconds=elapsed_seconds,
+        redact=redact,
     )
     return result
 
 
-def _validate_params(stream: bool, capture_output: bool) -> None:
+def run_lines(
+    cmd: CmdType,
+    *,
+    on_line: Callable[[str], None],
+    on_start: Callable[[subprocess.Popen[bytes]], None] | None = None,
+    cwd: Path | str | None = None,
+    env: SubprocessEnv | None = None,
+) -> int:
+    cmd, shell = _use_sh_on_windows(cmd=cmd, shell=_detect_shell(cmd=cmd, shell=None))
+    logger.debug(f"[run_lines] {_format_cmd_str(cmd)}", extra={"cwd": cwd})
+    with _subprocess_create_lock:
+        proc = subprocess.Popen(
+            cmd,
+            cwd=cwd,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            shell=shell,
+            env=_prepare_subprocess_env(env),
+            start_new_session=True,
+        )
+    assert proc.stdout is not None
+    try:
+        if on_start is not None:
+            on_start(proc)
+        for raw in proc.stdout:
+            on_line(raw.decode("utf-8", errors="replace").rstrip("\n").removesuffix("\r"))
+        return proc.wait()
+    except BaseException:
+        _kill_process_tree(proc)
+        proc.wait()
+        raise
+    finally:
+        proc.stdout.close()
+
+
+def run_relayed(
+    cmd: CmdType,
+    *,
+    on_first_output: Callable[[], None],
+    cwd: Path | str | None = None,
+    env: SubprocessEnv | None = None,
+) -> int:
+    cmd, shell = _use_sh_on_windows(cmd=cmd, shell=_detect_shell(cmd=cmd, shell=None))
+    logger.debug(f"[run_relayed] {_format_cmd_str(cmd)}", extra={"cwd": cwd})
+    result = _run_with_split(
+        cmd=cmd,
+        shell=shell,
+        cwd=cwd,
+        capture_output=False,
+        env=env,
+        on_first_output=on_first_output,
+    )
+    return result.returncode
+
+
+# macOS may give SIGINT to any thread, and the handler runs only when the main thread wakes
+_WAIT_SLICE = 0.1
+
+
+def _wait_interruptibly(wait: Callable[[float], object]) -> None:
+    while True:
+        try:
+            wait(_WAIT_SLICE)
+            return
+        except TimeoutError:
+            continue
+
+
+def _join(thread: threading.Thread) -> None:
+    while thread.is_alive():
+        thread.join(_WAIT_SLICE)
+
+
+def _wait_proc(proc: subprocess.Popen, timeout: float | None) -> None:
+    deadline = None if timeout is None else time.monotonic() + timeout
+    while True:
+        remaining = _WAIT_SLICE if deadline is None else deadline - time.monotonic()
+        try:
+            proc.wait(timeout=max(0.0, min(_WAIT_SLICE, remaining)))
+            return
+        except subprocess.TimeoutExpired:
+            if timeout is not None and deadline is not None and time.monotonic() >= deadline:
+                raise subprocess.TimeoutExpired(proc.args, timeout) from None
+
+
+def _validate_params(stream: bool, capture_output: bool, collapse: bool = False) -> None:
     if stream is False and capture_output is False:
         raise ValueError("At least one of `stream` or `capture_output` must be True")
+    if collapse and not stream:
+        raise ValueError("`collapse` needs `stream=True`: it shows streamed output while it runs")
+
+
+def _needs_temp_file(cmd: CmdType, *, shell: bool) -> bool:
+    if not isinstance(cmd, str) or not shell:
+        return False
+    # cmd.exe cannot run a multi-line script, and a shebang needs a file on every platform
+    return (sys.platform == "win32" and "\n" in cmd) or cmd.strip().startswith("#!")
+
+
+def _validate_interactive(
+    *, interactive: bool, capture_output: bool, stream: bool, collapse: bool, redact: bool
+) -> None:
+    if not interactive:
+        return
+    conflicts = {
+        "capture_output=True": capture_output,
+        "stream=False": not stream,
+        "collapse=True": collapse,
+        "redact=True": redact,
+    }
+    for option, is_set in conflicts.items():
+        if is_set:
+            raise ValueError(
+                f"`interactive=True` cannot take `{option}`: "
+                "the command writes straight to the terminal, bake never reads its output"
+            )
 
 
 def _detect_shell(cmd: str | list[str] | tuple[str, ...], shell: bool | None) -> bool:
@@ -538,27 +670,278 @@ def _dry_run_result(
     )
 
 
-def _cmd_name(cmd_str: str) -> str:
-    max_len = 50
-    if len(cmd_str) > max_len:
-        return cmd_str[: max_len - 3] + "..."
-    return cmd_str
+def _first_line(cmd_str: str) -> str:
+    lines = cmd_str.strip().splitlines() or [""]
+    return lines[0] if len(lines) == 1 else f"{lines[0]} {MARKS.ellipsis}"
 
 
-def dump_output(result: StrOrNoneCompletedProcess) -> None:
-    if result.stdout:
-        console.thin_line(style.dim("stdout"))
-        console.err.print(Text.from_ansi(result.stdout.rstrip()), highlight=False)
-    if result.stderr:
-        console.thin_line(style.dim("stderr"))
-        console.err.print(Text.from_ansi(result.stderr.rstrip()), highlight=False)
+def _entry_name(cmd_str: str) -> str:
+    # room for the mark and `  exit N  time` after the name, so the result line fits
+    name = _first_line(cmd_str)
+    room = max(20, min(console.err.size.width, MAX_LIVE_WIDTH) - 20)
+    if len(name) <= room:
+        return name
+    return name[: room - len(MARKS.ellipsis)] + MARKS.ellipsis
+
+
+def _can_spin() -> bool:
+    # the relay runs on a pty, which Windows lacks; a redirected stdout must stay off a terminal
+    return sys.platform != "win32" and console.err.is_interactive and sys.stdout.isatty()
+
+
+def _output_lines(result: StrOrNoneCompletedProcess) -> list[str]:
+    return [
+        line
+        for text in (result.stdout, result.stderr)
+        if text
+        for line in text.rstrip("\n").splitlines()
+    ]
+
+
+class _RunView:
+    # one shell command shown as a one-entry sequential batch without a summary
+    def __init__(
+        self,
+        cmd_str: str,
+        *,
+        echo: bool,
+        stream: bool,
+        collapse: bool = False,
+        redact: bool = False,
+        interactive: bool = False,
+    ) -> None:
+        self._cmd_str = cmd_str
+        self._name = _entry_name(cmd_str)
+        self._echo = echo
+        self._stream = stream
+        self._redact = redact
+        self._interactive = interactive
+        step = current_step()
+        # a collapsing step owns the live area: its commands write into the step's window
+        self._window = step.window if step is not None else None
+        # the window replaces the stream, so it needs a live area but no pty
+        self._collapse = self._window is None and collapse and console.err.is_interactive
+        self._display = BatchDisplay(
+            [Entry(self._name, None)],
+            window=COLLAPSE_LINES if self._collapse else 0,
+            show_fail_output=not redact,
+            name_style="bold" if step is None else "dim",
+        )
+        self._display.apply(EntryStarted(0, 0.0))
+        # nothing may draw while an interactive command owns the terminal
+        self._spin = (
+            self._window is None
+            and not interactive
+            and echo
+            and (self._collapse or (_can_spin() if stream else console.err.is_interactive))
+        )
+        self._lock = threading.Lock()
+        self._live: Live | None = None
+        self._t0 = 0.0
+
+    @property
+    def on_first_output(self) -> Callable[[], None] | None:
+        return self._output_began if self._spin and self._stream else None
+
+    @property
+    def on_line(self) -> Callable[[str], None] | None:
+        if self._window is not None and self._stream:
+            return _ignore_line if self._redact else self._window.wrote
+        return self._wrote if self._collapse else None
+
+    def __enter__(self) -> Self:
+        self._t0 = time.monotonic()
+        if self._window is not None:
+            if self._interactive:
+                self._window.pause()
+                if self._echo:
+                    console.cmd(self._cmd_str)
+            self._window.command_started(self._name, echo=self._echo)
+        elif self._spin:
+            self._live = _make_live(LiveFrame(self._display, self._lock, self._now))
+            self._live.start()
+        elif self._echo:
+            console.cmd(self._cmd_str)
+        return self
+
+    def __exit__(self, *exc: object) -> None:
+        self._stop()
+        if self._window is not None and self._interactive:
+            self._window.resume()
+
+    def finish(
+        self, result: StrOrNoneCompletedProcess, seconds: float, *, check: bool, redact: bool
+    ) -> None:
+        failed = result.returncode != 0
+        if self._window is not None:
+            self._finish_in_window(result, seconds, check=check)
+            # the window was paused, so the command's lines also print above it
+            if not self._interactive:
+                return
+        # a collapsed failure is never silent: its output was only ever in the window
+        if not (self._echo or (failed and (check or self._collapse))):
+            return
+        # streamed output is already on screen; captured output is shown once, on a failure
+        if failed and not self._stream and not redact:
+            for line in _output_lines(result):
+                self._display.apply(EntryWrote(0, line))
+        print_lines(console.err, self._display.apply(EntryEnded(0, result.returncode, seconds)))
+
+    def _finish_in_window(
+        self, result: StrOrNoneCompletedProcess, seconds: float, *, check: bool
+    ) -> None:
+        assert self._window is not None
+        failed = result.returncode != 0
+        if failed and not self._stream and not self._redact:
+            for line in _output_lines(result):
+                self._window.wrote(line)
+        self._window.command_ended(
+            fit_result(self._name, result.returncode, seconds),
+            keep_output=failed and check,
+            show=self._echo or failed,
+        )
+
+    def _wrote(self, line: str) -> None:
+        with self._lock:
+            self._display.apply(EntryWrote(0, line))
+
+    def _output_began(self) -> None:
+        # the spinner goes before the first raw byte is written
+        self._stop()
+        console.cmd(self._cmd_str)
+
+    def _stop(self) -> None:
+        if self._live is not None:
+            self._live.stop()
+
+    def _now(self) -> float:
+        return time.monotonic() - self._t0
+
+
+def _ignore_line(_line: str) -> None:
+    pass  # redacted output must not reach the step's window or its failure record
+
+
+def _run_collapsed(
+    cmd: str | list[str] | tuple[str, ...],
+    shell: bool,
+    cwd: Path | str | None,
+    capture_output: bool,
+    on_line: Callable[[str], None],
+    color: bool = True,
+    env: SubprocessEnv | None = None,
+    timeout: float | None = None,
+    _encoding: str | None = None,
+    decode_errors: DecodeErrors = "replace",
+    **kwargs: Unpack[PopenKwargs],
+) -> StrOrNoneCompletedProcess:
+    encoding = _encoding or "utf-8"
+    env = _prepare_subprocess_env(env, color=color)
+    with _subprocess_create_lock:
+        proc = subprocess.Popen(
+            cmd,
+            cwd=cwd,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            shell=shell,
+            env=env,
+            start_new_session=True,
+            **kwargs,
+        )
+    chunks: tuple[bytearray, bytearray] = (bytearray(), bytearray())
+
+    def _read(pipe: IO[bytes], chunk: bytearray) -> None:
+        # a pipe closed under the reader after a kill ends the loop
+        with contextlib.suppress(OSError, ValueError):
+            for raw in pipe:
+                chunk.extend(raw)
+                on_line(raw.decode(encoding, errors="replace").rstrip("\n").removesuffix("\r"))
+
+    assert proc.stdout is not None and proc.stderr is not None
+    readers = [
+        threading.Thread(target=_read, args=(pipe, chunk), daemon=True)
+        for pipe, chunk in zip((proc.stdout, proc.stderr), chunks, strict=True)
+    ]
+    for reader in readers:
+        reader.start()
+    with _sigint_guard(proc):
+        try:
+            _wait_proc(proc, timeout)
+            for reader in readers:
+                _join(reader)
+        except (subprocess.TimeoutExpired, KeyboardInterrupt):
+            _kill_process_tree(proc)
+            proc.wait()
+            raise
+        finally:
+            for reader in readers:
+                reader.join(timeout=1)
+            proc.stdout.close()
+            proc.stderr.close()
+
+    stdout, stderr = (bytes(c).decode(encoding, errors=decode_errors) for c in chunks)
+    return subprocess.CompletedProcess(
+        args=cmd,
+        returncode=proc.returncode,
+        stdout=stdout if capture_output else None,
+        stderr=stderr if capture_output else None,
+    )
+
+
+# Ctrl-C ends a POSIX child by SIGINT or a shell with 130; Windows gives STATUS_CONTROL_C_EXIT
+_INTERRUPTED_CODES = frozenset({-signal.SIGINT, 128 + signal.SIGINT, 0xC000013A})
+
+
+@contextlib.contextmanager
+def _sigint_deferred() -> Generator[threading.Event]:
+    # the command gets the same Ctrl-C and ends first; bake stops after it, whatever its exit code
+    interrupted = threading.Event()
+
+    def _on_sigint(signum: int, frame: types.FrameType | None) -> None:
+        _ = signum, frame
+        interrupted.set()
+
+    if threading.current_thread() is not threading.main_thread():
+        yield interrupted
+        return
+    # a handler, not SIG_IGN: exec resets a handler, but the child would inherit SIG_IGN
+    old_handler = signal.signal(signal.SIGINT, _on_sigint)
+    try:
+        yield interrupted
+    finally:
+        signal.signal(signal.SIGINT, old_handler)
+
+
+def _run_interactive(
+    cmd: str | list[str] | tuple[str, ...],
+    shell: bool,
+    cwd: Path | str | None,
+    color: bool = True,
+    env: SubprocessEnv | None = None,
+    timeout: float | None = None,
+    **kwargs: Unpack[PopenKwargs],
+) -> subprocess.CompletedProcess[None]:
+    env = _prepare_subprocess_env(env, color=color)
+    # no new session: the command keeps bake's controlling terminal, so /dev/tty prompts work
+    with _sigint_deferred() as interrupted:
+        with _subprocess_create_lock:
+            proc = subprocess.Popen(cmd, cwd=cwd, shell=shell, env=env, **kwargs)
+        try:
+            _wait_proc(proc, timeout)
+        except subprocess.TimeoutExpired:
+            # killpg would hit bake's own process group
+            proc.kill()
+            proc.wait()
+            raise
+    if interrupted.is_set() or proc.returncode in _INTERRUPTED_CODES:
+        raise KeyboardInterrupt
+    return subprocess.CompletedProcess(args=cmd, returncode=proc.returncode)
 
 
 def _check_exit_code(
     result: StrOrNoneCompletedProcess,
     check: bool,
     cmd_str_for_display: str,
-    stream: bool = True,
     redact: bool = False,
 ) -> None:
     if check and result.returncode != 0:
@@ -575,15 +958,6 @@ def _check_exit_code(
                     "stdout": result.stdout,
                     "stderr": result.stderr,
                 },
-            )
-        # Show output if not streamed (user hasn't seen it). With redact,
-        # argv/output may carry secrets — generic error with masked name only.
-        if not stream and not redact and (result.stdout or result.stderr):
-            dump_output(result)
-        elif not stream:
-            console.error(
-                f"Command {style.code(_cmd_name(cmd_str_for_display))} "
-                f"failed with exit code {result.returncode}"
             )
         raise typer.Exit(result.returncode)
 
@@ -723,6 +1097,7 @@ def _setup_pty_stream(
     env: SubprocessEnv | None = None,
     drain_timeout: float | None = 10.0,
     _encoding: str | None = None,
+    on_first_output: Callable[[], None] | None = None,
     **kwargs: Unpack[PopenKwargs],
 ) -> StreamSetup:
     # subprocess.Popen is not thread-safe, protect with lock
@@ -785,6 +1160,7 @@ def _setup_pty_stream(
         stderr_pty_fd=stderr_fd,
         encoding=_encoding,
         drain_timeout=drain_timeout,
+        on_first_output=on_first_output,
     )
     threads = splitter.attach(proc)
 
@@ -806,6 +1182,7 @@ def _setup_pipe_stream(
     env: SubprocessEnv | None = None,
     drain_timeout: float | None = 10.0,
     _encoding: str | None = None,
+    on_first_output: Callable[[], None] | None = None,
     **kwargs: Unpack[PopenKwargs],
 ) -> StreamSetup:
     # Pipe reads already run to EOF (subprocess parity); drain_timeout is PTY-only
@@ -826,7 +1203,12 @@ def _setup_pipe_stream(
         )
         # Attach threads BEFORE releasing lock to ensure reader is ready
         # when fast-exiting processes complete
-        splitter = OutputSplitter(stream=True, capture=capture_output, encoding=_encoding)
+        splitter = OutputSplitter(
+            stream=True,
+            capture=capture_output,
+            encoding=_encoding,
+            on_first_output=on_first_output,
+        )
         threads = splitter.attach(proc)
 
     return StreamSetup(proc=proc, splitter=splitter, threads=threads)
@@ -868,9 +1250,11 @@ def _run_with_split(
     drain_timeout: float | None = 10.0,
     _encoding: str | None = None,
     decode_errors: DecodeErrors = "replace",
+    on_first_output: Callable[[], None] | None = None,
     **kwargs: Unpack[PopenKwargs],
 ) -> StrOrNoneCompletedProcess:
-    use_pty = sys.platform != "win32" and capture_output
+    # the first-output hook needs bake to relay the output; a pty keeps the child on a terminal
+    use_pty = sys.platform != "win32" and (capture_output or on_first_output is not None)
 
     _setup = _setup_pty_stream if use_pty else _setup_pipe_stream
 
@@ -883,6 +1267,7 @@ def _run_with_split(
         env=env,
         drain_timeout=drain_timeout,
         _encoding=_encoding,
+        on_first_output=on_first_output,
         **kwargs,
     )
 
@@ -1135,10 +1520,9 @@ def _run_without_split(
 def _log_completion(
     cmd_str_for_display: str,
     result: subprocess.CompletedProcess,
-    start: float,
+    elapsed_seconds: float,
     redact: bool = False,
 ) -> None:
-    elapsed_seconds = time.perf_counter() - start
     if redact:
         logger.debug(
             f"[done] {cmd_str_for_display}",

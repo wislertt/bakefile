@@ -20,20 +20,37 @@ class MyBakebook(Bakebook):
     @command()
     def status(self) -> None:
         console.echo("Building...")  # plain output, stdout
-        console.success("Build done")  # ✅ SUCCESS   (stderr)
-        console.warning("Low disk")  # ⚠️ WARNING   (stderr)
-        console.error("Build failed")  # ❌ ERROR     (stderr)
+        console.success("Build done")  # ✓ Build done   (stderr)
+        console.warning("Low disk")  # ! Low disk     (stderr)
+        console.error("Build failed")  # ✗ Build failed (stderr)
+```
+
+Each helper prints one line with a mark, in the same look as a [batch](/bakelib/meta-bakebook):
+
+```text
+✓ Lint passed                 success
+Using Python 3.15             info
+NOTE Using Python 3.15        info(label="NOTE")
+! lockfile is stale           warning
+✗ Command failed              error
+DEPLOY Deployed v1.2          prefix(label="DEPLOY")
+❯ uv sync                     cmd
 ```
 
 Helpers:
 
 - `console.echo(msg)` prints to stdout (your task's normal output).
-- `console.success`, `info`, `warning`, `error(msg)` print a labeled line to stderr. In GitHub Actions, `warning` and `error` become `::warning::` / `::error::` annotations.
-- `console.prefix(msg, label=..., emoji_code=..., label_style=...)` prints a custom labeled line when the built-in labels don't fit. `label` is required - use `info` for the default `INFO` label.
-- `console.cmd(cmd_str)` prints a command as `❯ <cmd>`, which is what [`ctx.run`](/concepts/context) uses to show the command it runs. The arrow accepts `arrow_style=` (default green, e.g. `arrow_style="bold red"` for failed commands). The command text always stays plain.
-- `console.script_block(title, script)` pretty-prints a multi-line script, used by `run_script`.
+- `console.success`, `info`, `warning`, `error(msg)` print to stderr: `✓` green, the message alone in blue (or `LABEL msg` with `label=`), `!` yellow, `✗` red. In GitHub Actions, `warning` and `error` become `::warning::` / `::error::` annotations.
+- `with console.step(name):` opens a named, timed block of work and ends it with a result line; see [Steps](/concepts/context#steps).
+- `console.prefix(msg, label=..., emoji_code=..., label_style=...)` prints a line with your own label, label style and emoji.
+- `console.cmd(cmd_str)` prints a command as `❯ <cmd>`, which is what [`ctx.run`](/concepts/context) prints before a command's output. The arrow accepts `arrow_style=` (default green, e.g. `arrow_style="bold red"` for failed commands). The command text always stays plain.
+- `with console.block(title):` frames its body in `=====` / `-----` rules and closes with `END title`, also after a failure. Its options (`title_mode`, `start_label`, `end_label`, `end_title`, `line_style`, `outer_line_char`, `inner_line_char`) change the frame.
+- `console.script_block(title, script)` prints the script raw inside a block, so it copies cleanly; in GitHub Actions it becomes a folded `::group::`. `run_script` uses it.
+- `console.line(text)` and `console.thin_line(text)` draw a `=` and a dim `-` rule. No other helper prints a rule.
 
-Every helper accepts rich print kwargs (`style`, `emoji`, `markup`, `highlight`, ...) and they apply to the message only - the label chrome is rendered as a `Text` object and is never affected. Chrome styling has its own param names (`label_style` on `prefix`, `arrow_style` on `cmd`) so rich kwargs are never shadowed. So `console.success("tests[unit] passed", markup=False)` keeps the green label but prints the message literally. Note that with markup on (the default), rich parses the message: `[unit]`-style tags are consumed.
+Without colour (`no_color=True` or `NO_COLOR`) the marks stay and only the ANSI codes go; your own label is shown in brackets (`[DEPLOY] msg`). On a console without Unicode the marks fall back to ASCII (`+`, `x`, `!`, `*`, `>`).
+
+Every helper accepts rich print kwargs (`style`, `emoji`, `markup`, `highlight`, ...) and they apply to the message only - the mark or label is rendered as a `Text` object and is never affected. Chrome styling has its own param names (`label_style` on `prefix`, `arrow_style` on `cmd`) so rich kwargs are never shadowed. So `console.success("tests[unit] passed", markup=False)` keeps the green mark but prints the message literally. Note that with markup on (the default), rich parses the message: `[unit]`-style tags are consumed.
 
 Stream model: `echo` is for machine-readable data (stdout, safe to pipe). Everything else is human progress output (stderr). Any helper also accepts `no_color=True` to emit zero ANSI codes - use it when the output is parsed by another tool:
 

@@ -33,8 +33,8 @@ def run_uv(
 ) -> StrOrNoneCompletedProcess:
     uv_bin = find_uv_bin()
     echo = kwargs.get("echo", True)
-    # run() streams by default; run_uv callers expect quiet capture (stream=False)
-    kwargs.setdefault("stream", False)
+    # run() streams by default; run_uv callers expect quiet capture unless they ask to collapse
+    kwargs.setdefault("stream", bool(kwargs.get("collapse")))
 
     return run(
         [uv_bin, *cmd],

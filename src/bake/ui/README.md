@@ -11,28 +11,25 @@ Coding rules live in `CODING_STANDARDS.md`.
 ```python
 from bake.ui import console
 
-# Success messages (green, stderr)
-console.success("Operation completed")
+console.success("Lint passed")  # ✓ Lint passed (green mark)
+console.info("Using Python 3.15")  # Using Python 3.15 (blue)
+console.info("Using Python 3.15", label="NOTE")  # NOTE Using Python 3.15
+console.warning("lockfile is stale")  # ! lockfile is stale (yellow)
+console.error("Command failed")  # ✗ Command failed (red mark)
+
+# Your own label, label style and emoji
+console.prefix("Deployed v1.2", label="DEPLOY", label_style="bold magenta")
+
+# Command echo (arrow is chrome, command text always plain)
+console.cmd("bake build")  # ❯ bake build
+console.cmd(cmd_str, arrow_style="bold red")  # e.g. echo a failed command
 
 # Echo messages (plain, stdout, accepts any type)
 console.echo("Processing data")
 console.echo({"key": "value"})  # prints dict
-console.echo(42)  # prints number
-
-# Warning messages (yellow, stderr)
-console.warning("File not found")
-
-# Error messages (red, stderr)
-console.error("Failed to connect")
-
-# Custom labeled line (when built-in labels don't fit)
-# label is required — use info() for the default INFO label
-console.prefix("Deployed", label="DEPLOY", label_style="bold magenta")
-
-# Command echo (arrow is chrome, command text always plain)
-console.cmd("bake build")
-console.cmd(cmd_str, arrow_style="bold red")  # e.g. echo a failed command
 ```
+
+The marks come from `MARKS` in `bake/ui/look.py` (see Shared look below), so a helper and a batch result look the same. No emoji and no built-in words (`SUCCESS`, `INFO`, ...). In GitHub Actions, `warning` and `error` print the `::warning::` / `::error::` annotations instead.
 
 **Rich Markup in Messages:**
 
@@ -51,39 +48,185 @@ console.info(f"Run [code]bakefile init --inline[/code] to create one")
 
 **Markup kwarg scope (labeled helpers):**
 
-- Rich print kwargs (`style`, `emoji`, `markup`, `highlight`, ...) apply to the **message only** — the label chrome is a `Text` object and never affected. Chrome styling uses its own params (`label_style` on `prefix`, `arrow_style` on `cmd`) so rich kwargs are never shadowed
-- `console.success("tests[unit] passed", markup=False)` keeps the green label, prints message literally
+- Rich print kwargs (`style`, `emoji`, `markup`, `highlight`, ...) apply to the **message only**: the mark or label is a `Text` object and never affected. Chrome styling uses its own params (`label_style` on `prefix`, `arrow_style` on `cmd`) so rich kwargs are never shadowed
+- `console.success("tests[unit] passed", markup=False)` keeps the green mark, prints message literally
 - With markup on (default), rich parses the message: `[unit]`-style tags are consumed, stray `[/tag]` raises `MarkupError`
 - For message text that may contain brackets (paths, globs, subprocess output), pass `markup=False`
 
 **Stream separation:**
 
 - `echo()` → stdout: machine-readable data (values meant for piping/capture)
-- Everything else (`info`, `success`, `start`, `end`, `warning`, `error`, `cmd`, `block`) → stderr: human progress output
+- Everything else (`info`, `success`, `step`, `warning`, `error`, `cmd`, `block`) → stderr: human progress output
 
 This keeps `bake my-task | grep value` clean: data on stdout, progress noise on stderr.
 
 **Delimiting output sections:**
 
-- Prefer `block()` context manager — exception-safe (closing line printed in `finally`)
-- Avoid `start()`/`end()` pairs — easy to forget the matching `end()`, no guard
-- `line()`/`thin_line()` for manual separators
+- A block of work that runs commands is a `step` (see Steps below): it always ends with a pass or fail result line
+- `block()` frames output that is not a step, and prints its closing line in `finally`
+- A heading over a list of lines is `info()`
+- Rules only in the frame helpers: `block()` frames its body in `=====` / `-----` rules with an `END title` closer, and its frame options (`line_style`, `title_mode`, `start_label`, `end_label`, `end_title`, `outer_line_char`, `inner_line_char`) apply. `line()` draws a bold `=` rule and `thin_line()` a dim `-` rule. No other helper prints a rule
 
 ```python
 with console.block("Running tests"):
     bakebook.ctx.run("pytest")
 ```
 
+```
+======================================================================
+Running tests
+----------------------------------------------------------------------
+...
+========================= END Running tests ==========================
+```
+
+`script_block(title, script)` prints the script raw (no gutter, indent, markup or wrapping) inside a `block` frame, so it copies cleanly from its first line to its last. In GitHub Actions it prints `::group::title`, the script and `::endgroup::` instead, which the log viewer folds into one row.
+
 **Plain (no-color) output:**
 
-- Any console function accepts `no_color=True` to emit zero ANSI codes (labels get `[INFO]`-style brackets)
+- Any console function accepts `no_color=True` to emit zero ANSI codes; `NO_COLOR` does the same for the default consoles
+- The marks stay; only the ANSI codes go. A caller's own label gets brackets (`[DEPLOY] msg`)
 - Use for machine-parseable output: `console.echo(value, no_color=True)`
-- Emoji glyphs (✅ ⚠️ ❌) still render — they are unicode, not ANSI
+- Without Unicode (the console's encoding, `supports_unicode()`), the marks fall back to `ASCII_MARKS`
 
 **Type hints:**
 
 - `success(message: str)`, `warning(message: str)`, `error(message: str)` - strings only
 - `info(message: Any)` - accepts any object type
+
+## Steps
+
+`with console.step(name):` (also `ctx.step`) opens a named, timed block of work like a sequential batch entry: `● name` on entry, then `✓ name  time` or `✗ name  exit N  time` and a blank line when the block ends. An exception re-raises after the `✗` line, its exit code taken from `typer.Exit`, `CalledProcessError`, or 1. Inside a step, a `ctx.run` result line dims its command name so the step's own bold result line stands out. Nested steps print flat.
+
+```
+● Setting up tools
+❯ mise install
+mise all tools are installed
+✓ mise install  0.5s                       ← dimmed name
+✓ Setting up tools  1.8s                   ← bold name, then a blank line
+```
+
+The current step lives in a `contextvar` (`bake/ui/run/step.py`), so `run()` sees it without a `ctx`.
+
+- `collapse=True` on an interactive terminal: one spinner line with an 8-line window over every `run()` inside (a `script_block`, batch or other console output still prints above the window), then only the step's result line on a pass. A failure prints the `✗` line and, under the `│` gutter, one result line per finished command and the full output of the failing one. The commands read their output through pipes, not a pty. Without an interactive terminal it prints as `collapse=False`. A step inside a collapsing step folds into its window.
+- GitHub Actions: the outermost step prints `::group::name` instead of its `●` line and its result line after `::endgroup::`, so the result shows while the group is folded.
+- `dry_run=True` turns collapse off, so each command prints its `❯` line. `ctx.step` passes `--dry-run` to it, as `ctx.run` does.
+
+## A single shell command
+
+`run()` (and `ctx.run`) shows one shell command as a one-entry sequential batch without a summary, keeping `❯` for its start line. The name is the command's first line (redacted with `redact=True`), cut to fit the terminal.
+
+```
+❯ echo resolving; sleep 0.3; echo built
+resolving
+built
+✓ echo resolving; sleep 0.3; echo built  0.4s
+✓ sleep 0.8  1.0s                                    ← quiet command on a terminal
+✗ echo 'resolving deps'; echo 'error: no s…  exit 1  0.9s
+  │ resolving deps                                   ← stream=False failure
+  │ error: no solution found
+```
+
+- On an interactive POSIX terminal (stdout a terminal too) a spinner shows the command until its first output. A streamed command then prints `❯ cmd` and its raw output through the pty relay the sequential runner uses; a quiet one never prints the `❯` line. Elsewhere (piped, CI, Windows) `❯ cmd` comes first.
+- Every command ends with `✓ name  time` or `✗ name  exit N  time`, also with `check=False`. A `stream=False` failure follows with its output under the `│` gutter (stdout, then stderr), unless `redact=True`.
+- `echo=False` prints nothing, except the result line (and captured output) of a `check=True` failure.
+- `dry_run=True` prints `❯ cmd` only.
+
+`collapse=True` (needs `stream=True`, `ValueError` otherwise) shows the latest output instead of streaming it, like `docker build`:
+
+```
+⠹ for i in $(seq 1 16); do echo "step $i/16: building module_…              1.4s
+  │ step 5/16: building module_5
+  │ step 6/16: building module_6
+  │ ...                                              ← the last 8 lines
+✓ for i in $(seq 1 16); do echo "step $i/16: building module_…  3.0s
+```
+
+- Only on an interactive console (`console.err.is_interactive`; no pty needed, so Windows too). Elsewhere it streams as `collapse=False` does.
+- stdout and stderr are read on two pipes, line by line, into the display (`BatchDisplay(window=8)`); the window shows their last 8 lines in arrival order, fewer on a short terminal, cut with `…`, a `\r` progress line at its last state. `capture_output=True` still returns them apart.
+- A pass leaves the result line. `echo=False` draws no window and leaves nothing on a pass. A failure leaves the result line and the full output under the `│` gutter, also with `echo=False` or `check=False`, since the output was only ever in the window; `redact=True` keeps it to the result line.
+- `run_script(collapse=True)` names the window by the script's title; `run_uv(collapse=True)` streams by default.
+
+`interactive=True` runs the command on bake's own terminal, for commands that prompt through `/dev/tty` (`sudo`, `ssh`, `gpg`, `git` credentials). Every other path starts the command with `start_new_session=True`, so Ctrl-C can kill its whole process tree, which leaves it without a controlling terminal.
+
+- Same session and foreground process group as bake, stdin, stdout and stderr inherited, no pty and no pipes. Windows: a plain inherited `Popen`.
+- `❯ cmd` first, then the command's own output, then the result line. No spinner: nothing draws while the command owns the terminal.
+- Ctrl-C reaches bake and the command together. bake ignores it while it waits (with a handler, since a child inherits `SIG_IGN`), then raises `KeyboardInterrupt` once the command ends, whatever its exit code; a command exiting 130 raises it too. A timeout kills the command alone, not its process group, which is bake's.
+- `capture_output=True`, `stream=False`, `collapse=True` and `redact=True` raise `ValueError`: bake never sees the output.
+- Inside a collapsing step the step's window stops before the command and a new one starts after it; the `❯` and result lines print above the window and stay in the step's failure record. Batches do not offer it.
+
+## Batch display
+
+`ParallelCliTaskRunner` and `SequentialCliTaskRunner` (`bake/ui/run/batch.py`) run a list of `CliTask`s; `MetaBakebook.foreach` is built on them. On an interactive console a parallel batch keeps one live line per running entry, redrawn in place below the printed lines:
+
+```
+✓ examples/simple                                                    0.8s
+⠹ examples/python-package  Resolved 42 packages in 12ms              2.1s
+⠸ examples/docs            $ bake update -ff                         0.1s
+```
+
+- A live line shows a spinner, the bold name, the dimmed last visible line of the entry's output (its command until it writes any; a `\r` progress line shows its last state, ANSI stripped) and the elapsed time. It is capped at 100 columns and cut with `…`, never wrapped.
+- With more running entries than terminal rows, the live lines end in `… N more running`; finished lines scroll away above.
+- Redrawing is decided by `console.err.is_interactive`, not by whether it is a terminal: GitHub Actions forces a terminal for colour but is never interactive. `TTY_INTERACTIVE=0` turns redrawing off.
+- Ctrl-C kills the running entries' process trees, clears the live lines, shows the cursor and exits 130 without waiting.
+
+What is printed, the same on a terminal and piped:
+
+```
+✓ examples/simple          0.8s
+✗ examples/python-package  exit 3  0.4s
+  │ out
+  │ boom
+✓ examples/docs            2.1s
+
+2 passed, 1 failed in 2.4s
+  ✗ examples/python-package (exit 3)
+```
+
+- No start lines. One result line per entry when it ends, names padded to the longest one.
+- A parallel entry's output is read line by line while it runs, stderr merged into stdout (`run_lines` in `bake/ui/run/main.py`), and kept. A failed entry's output follows its result line at once under a `│` gutter, in written order. On an interactive terminal a long line wraps with the gutter repeated; piped or in CI (GitHub Actions forces a terminal but is not interactive) it goes out whole.
+- The summary counts passed, failed and skipped (never started after a fail-fast stop), then lists the failed names only.
+- `--dry-run` prints `● name  $ command` per entry and no summary.
+- A sequential batch prints `● name  $ command` before each entry and its result line after; the entry's raw output goes straight to the terminal in between (not captured, not changed, so prompts, colours and progress bars still work, and a failure is not printed twice). Then the same summary.
+- On an interactive POSIX terminal, a sequential entry shows the parallel live line (spinner, name, command, elapsed time) until it writes its first byte. The line is then erased, `● name` is printed, and the raw output follows. An entry that never writes ends as one result line. The child gets a pty for its output, so it still sees a terminal; stdin stays the real one, so prompts work. Elsewhere (CI, piped, a redirected stdout, Windows) the entry runs as above, with no spinner.
+
+```
+● examples/simple  $ bake setup-dev
+...raw output, untouched...
+✓ examples/simple  3.2s
+```
+
+`SequentialCliTaskRunner(tasks, collapse=True)` shows each entry as the parallel live line (with `$ command`) and an 8-line output window below it; a passing entry collapses to its result line, a failed one keeps its output under the gutter. It runs the captured path with one worker, so `stream=False` is rejected with it. Without an interactive console it streams like the default.
+
+`SequentialCliTaskRunner(tasks, stream=False)` runs the entries one at a time in the parallel look instead: output read and kept, no start lines, one result line per entry, a failed entry's output under the gutter. Use it when order matters but the output does not; keep the default `stream=True` for prompts and for output you want to watch.
+
+Runner options:
+
+| Option                | Runner                                   | Effect                                                                                                      |
+| --------------------- | ---------------------------------------- | ----------------------------------------------------------------------------------------------------------- |
+| `dry_run`             | both                                     | print one `●` start line per entry, run nothing, no summary                                                 |
+| `fail_fast`           | both                                     | start no entry after a failure; running ones finish                                                         |
+| `show_summary`        | both                                     | `False` drops the summary; a failure still exits 1                                                          |
+| `max_workers`         | parallel                                 | entries run at once (default: CPU count, capped at batch size)                                              |
+| `show_fail_output`    | parallel, sequential with `stream=False` | `False` keeps a failure to its one line                                                                     |
+| `show_success_output` | parallel, sequential with `stream=False` | print a passing entry's output like a failed one's                                                          |
+| `stream`              | sequential                               | `False` captures output and prints the parallel look, one entry at a time; the two `show_*` options need it |
+| `collapse`            | sequential                               | show an 8-line output window per running entry, collapsed on a pass; needs `stream=True`                    |
+
+The runners own processes, threads, fail-fast and the exit code; they send events (`EntryStarted`, `EntryWrote`, `EntryEnded`, keyed by the entry's index so names may repeat, times in seconds since the batch started) to `BatchDisplay` (`bake/ui/run/display.py`), which decides what is printed (`apply`, `summary`, `dry_run`) and what the live lines are (`frame(width, height, now)`). The runner draws `frame` with Rich `Live` only on an interactive console.
+
+### Shared look (`bake/ui/look.py`)
+
+Pieces the batch display and the console helpers share:
+
+- `MARKS`: one mark per meaning, `ASCII_MARKS` when the console's encoding has no Unicode (`supports_unicode()`, the rule `console.ARROW` follows): `●` (`*`) an entry or a step starts, `✓`/`✗` (`+`/`x`) a result, `!` a warning, `❯` (`>`) a shell command, `│` (`|`) gutter of captured output.
+- `format_duration(seconds)`: `0.8s`, `1m05s`.
+- `result_line(name, exit_code, seconds, name_width=..., name_style=...)`: `✓ name  time` or `✗ name  exit N  time`; `name_style` is `bold`, or `dim` for a command inside a step.
+- `start_line(name, command, name_width=...)`: `● name  $ command`; `command=None` prints `● name` alone.
+- `gutter_block(lines)`: captured output under ` │`; `GutterLine` wraps on an interactive terminal and goes out whole otherwise.
+- `print_lines(console, lines)`: prints them, with every style dropped on a no-colour console.
+
+Names are bold; commands, times and the ` in Ns` of the summary are dimmed; `exit N` is red; summary counts are green, red and yellow.
 
 ### Respect NO_COLOR Environment Variable
 
@@ -95,8 +238,8 @@ the live env read keeps runtime changes working.
 
 The console module applies the gate at console construction:
 
-- Colors enabled: Labels show as "SUCCESS", "WARNING", "ERROR"
-- NO_COLOR set (non-empty, per no-color.org): Labels show as "[SUCCESS]", "[WARNING]", "[ERROR]"
+- Colors enabled: marks (`✓`, `!`, `✗`, ...) and a `prefix` label are coloured
+- NO_COLOR set (non-empty, per no-color.org): marks stay as they are, without colour or bold; only a label you pass yourself (`prefix`, `info(label=...)`) gets brackets, e.g. `[DEPLOY]`
 - Empty string counts as unset
 
 Child processes: `run()` forwards the decision via `FORCE_COLOR` /

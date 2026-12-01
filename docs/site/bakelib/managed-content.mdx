@@ -416,7 +416,7 @@ Your content inside an editable block survives template upgrades:
 An edit outside editable blocks is drift. `sync` names the file and the first line out of place:
 
 ```text
-❌ [ERROR] oxfmt.config.ts: expected '    semi: false,', but line 3 is '    semi: true,'; run `bake mc sync --force` to overwrite it (git diff shows what is dropped), or to keep it as is, call `.detach()` on its entry in `_get_managed_files()` in bakefile.py
+✗ oxfmt.config.ts: expected '    semi: false,', but line 3 is '    semi: true,'; run `bake mc sync --force` to overwrite it (git diff shows what is dropped), or to keep it as is, call `.detach()` on its entry in `_get_managed_files()` in bakefile.py
 ```
 
 When a template changes and the file has edits the lock does not know about yet, `sync` exits 2 instead of guessing. Reinstall the previous version of the package the hint names and run `bake mc lock`, or run `bake mc sync --force` and review the diff. An upgrade always works when the lock was current, so you do not need `bake update` for it.

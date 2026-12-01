@@ -1,0 +1,245 @@
+import threading
+from collections.abc import Callable, Sequence
+from dataclasses import dataclass, field
+
+from rich.console import Console, ConsoleOptions, RenderResult
+from rich.text import Text
+
+from bake.ui.look import (
+    MARKS,
+    Marks,
+    format_duration,
+    gutter_block,
+    result_line,
+    start_line,
+    to_plain,
+)
+
+MAX_LIVE_WIDTH = 100
+TIME_WIDTH = 6
+SPINNER_FPS = 10
+
+__all__ = [
+    "BatchDisplay",
+    "Entry",
+    "EntryEnded",
+    "EntryStarted",
+    "EntryWrote",
+    "Event",
+    "LiveFrame",
+]
+
+
+@dataclass(frozen=True, slots=True)
+class Entry:
+    name: str
+    command: str | None
+
+
+@dataclass(frozen=True, slots=True)
+class EntryStarted:
+    index: int
+    at: float
+
+
+@dataclass(frozen=True, slots=True)
+class EntryWrote:
+    index: int
+    line: str
+
+
+@dataclass(frozen=True, slots=True)
+class EntryEnded:
+    index: int
+    exit_code: int
+    at: float
+
+
+Event = EntryStarted | EntryWrote | EntryEnded
+
+
+@dataclass(slots=True)
+class _State:
+    entry: Entry
+    started_at: float | None = None
+    ended_at: float | None = None
+    exit_code: int | None = None
+    lines: list[str] = field(default_factory=list)
+
+
+class BatchDisplay:
+    # Times are seconds since the batch started, stamped by the runner: no clock, no threads.
+    def __init__(
+        self,
+        entries: Sequence[Entry],
+        *,
+        show_success_output: bool = False,
+        show_fail_output: bool = True,
+        show_start: bool = False,
+        window: int = 0,
+        name_style: str = "bold",
+        marks: Marks = MARKS,
+    ) -> None:
+        self.name_style = name_style
+        self.show_success_output = show_success_output
+        self.window = window
+        self.show_start = show_start
+        self.show_fail_output = show_fail_output
+        self.marks = marks
+        self._states = [_State(entry) for entry in entries]
+        self._name_width = max((len(entry.name) for entry in entries), default=0)
+
+    def apply(self, event: Event) -> list[Text]:
+        state = self._states[event.index]
+        match event:
+            case EntryStarted(at=at):
+                state.started_at = at
+                return [self._start_line(state)] if self.show_start else []
+            case EntryWrote(line=line):
+                state.lines.append(line)
+                return []
+            case EntryEnded(exit_code=exit_code, at=at):
+                state.ended_at, state.exit_code = at, exit_code
+                lines = [self._result_line(state)]
+                if self._shows_output(state):
+                    lines += gutter_block(state.lines, marks=self.marks)
+                return lines
+
+    def frame(self, width: int, height: int, now: float) -> list[Text]:
+        running = [s for s in self._states if s.started_at is not None and s.ended_at is None]
+        width = min(width, MAX_LIVE_WIDTH)
+        cap = max(1, height - 1)
+        shown = running if len(running) <= cap else running[: cap - 1]
+        lines: list[Text] = []
+        for state in shown:
+            lines.append(self._live_line(state, width, now))
+            lines += self._window_lines(state, width, height)
+        if hidden := len(running) - len(shown):
+            lines.append(Text(f"  {self.marks.ellipsis} {hidden} more running", style="dim"))
+        return lines
+
+    def summary(self, now: float) -> list[Text]:
+        states = self._states
+        failed = [s for s in states if s.exit_code not in (None, 0)]
+        passed = sum(1 for s in states if s.exit_code == 0)
+        skipped = sum(1 for s in states if s.started_at is None)
+        line = Text()
+        line.append(f"{passed} passed", style="green")
+        if failed:
+            line.append(", ")
+            line.append(f"{len(failed)} failed", style="red")
+        if skipped:
+            line.append(", ")
+            line.append(f"{skipped} skipped", style="yellow")
+        line.append(f" in {format_duration(now)}", style="dim")
+        lines = [Text(), line]
+        for state in failed:
+            row = Text("  ")
+            row.append(self.marks.fail, style="red")
+            row.append(" ")
+            row.append(state.entry.name, style="bold")
+            row.append(f" (exit {state.exit_code})", style="dim")
+            lines.append(row)
+        return lines
+
+    def output_began(self, index: int) -> list[Text]:
+        # the spinner line showed the command, so the line above the raw output names the entry only
+        return [start_line(self._states[index].entry.name, None, marks=self.marks)]
+
+    def dry_run(self) -> list[Text]:
+        return [self._start_line(state) for state in self._states]
+
+    def _start_line(self, state: _State) -> Text:
+        return start_line(
+            state.entry.name, state.entry.command, name_width=self._name_width, marks=self.marks
+        )
+
+    def _shows_output(self, state: _State) -> bool:
+        if not state.lines:
+            return False
+        return self.show_fail_output if state.exit_code else self.show_success_output
+
+    def _result_line(self, state: _State) -> Text:
+        assert state.started_at is not None and state.ended_at is not None
+        assert state.exit_code is not None
+        return result_line(
+            state.entry.name,
+            state.exit_code,
+            state.ended_at - state.started_at,
+            name_width=self._name_width,
+            name_style=self.name_style,
+            marks=self.marks,
+        )
+
+    def _live_line(self, state: _State, width: int, now: float) -> Text:
+        assert state.started_at is not None
+        spinner = self.marks.spinner
+        avail = max(1, width - 2 - 1 - TIME_WIDTH)  # mark and space, gap, time column
+        name_width = min(self._name_width, avail)
+        detail_width = avail - name_width - 2
+        line = Text()
+        line.append(spinner[int(now * SPINNER_FPS) % len(spinner)], style="cyan")
+        line.append(" ")
+        name = self._fit(Text(state.entry.name, style="bold"), name_width)
+        line.append_text(name)
+        line.append(" " * (name_width - name.cell_len))
+        if detail_width >= 4:
+            command = state.entry.command
+            # with a window the output shows below, so the line keeps the command
+            last = "" if self.window else _last_visible(state.lines)
+            detail = last or (f"$ {command}" if command else "")
+            fitted = self._fit(Text(detail, style="dim"), detail_width)
+            line.append("  ")
+            line.append_text(fitted)
+            line.append(" " * (detail_width - fitted.cell_len))
+        line.append(" ")
+        line.append(format_duration(now - state.started_at).rjust(TIME_WIDTH), style="dim")
+        return line
+
+    def _window_lines(self, state: _State, width: int, height: int) -> list[Text]:
+        rows = min(self.window, max(0, height - 2))
+        if not rows:
+            return []
+        lines = []
+        for raw in state.lines[-rows:]:
+            line = Text("  ")
+            line.append(self.marks.gutter, style="dim")
+            line.append(" ")
+            line.append_text(Text(_visible(raw), style="dim"))
+            lines.append(self._fit(line, width))
+        return lines
+
+    def _fit(self, text: Text, width: int) -> Text:
+        if text.cell_len <= width:
+            return text
+        ellipsis = self.marks.ellipsis
+        text = text.copy()
+        text.truncate(max(0, width - len(ellipsis)))
+        text.append(ellipsis, style=text.style)
+        return text
+
+
+def _visible(line: str) -> str:
+    # A progress bar redraws with \r; only its last state is visible.
+    return Text.from_ansi(line.rsplit("\r", 1)[-1]).plain.rstrip()
+
+
+def _last_visible(lines: list[str]) -> str:
+    for line in reversed(lines):
+        if visible := _visible(line).strip():
+            return visible
+    return ""
+
+
+class LiveFrame:
+    def __init__(
+        self, display: BatchDisplay, lock: threading.Lock, now: Callable[[], float]
+    ) -> None:
+        self._display = display
+        self._lock = lock
+        self._now = now
+
+    def __rich_console__(self, console: Console, options: ConsoleOptions) -> RenderResult:
+        with self._lock:
+            lines = self._display.frame(options.max_width, console.size.height, self._now())
+        yield from (to_plain(line) for line in lines) if console.no_color else lines

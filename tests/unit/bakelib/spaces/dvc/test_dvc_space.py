@@ -6,6 +6,7 @@ import typer
 
 from bake import Context
 from bake.ui.logger import strip_ansi
+from bake.ui.look import MARKS
 from bakelib.spaces.dvc.space import DvcSpace, MediaDvcSpace, _extras_for_url, _gc_args, _probe_url
 
 
@@ -216,7 +217,7 @@ class TestDvcRemoteVerbs:
             space.dvc_ping()
         err = strip_ansi(capsys.readouterr().err)
         assert "dvc ls-url s3://test-bucket\n" in err
-        assert "reachable" in err
+        assert f"{MARKS.ok} Probing dvc remote" in err
 
 
 class TestDvcGc:
@@ -645,7 +646,7 @@ class TestLifecycleHooks:
             space.assert_setup_dev(fast=1)
         err = strip_ansi(capsys.readouterr().err)
         assert "dvc ls-url s3://test-bucket\n" in err
-        assert "reachable" in err
+        assert f"{MARKS.ok} Probing dvc remote" in err
 
 
 class TestFetchDegradation:
