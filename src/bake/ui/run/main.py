@@ -403,10 +403,13 @@ def run(
     >>> run("/path/to/binary arg", echo_cmd="binary arg")  # Override display
     >>> run("slow-command", timeout=30)       # Timeout after 30 seconds
     """
-    if interactive:
-        _validate_interactive(
-            capture_output=capture_output, stream=stream, collapse=collapse, redact=redact
-        )
+    _validate_interactive(
+        interactive=interactive,
+        capture_output=capture_output,
+        stream=stream,
+        collapse=collapse,
+        redact=redact,
+    )
     _validate_params(stream=stream, capture_output=capture_output, collapse=collapse)
     shell = _detect_shell(cmd=cmd, shell=shell)
     cmd_str = _format_cmd_str(cmd=cmd)
@@ -420,12 +423,7 @@ def run(
             cmd=cmd, capture_output=capture_output, cwd=cwd, cmd_str_for_display=cmd_str_for_display
         )
 
-    # cmd.exe cannot run a multi-line script, and a shebang needs a file on every platform
-    needs_temp_file = (
-        isinstance(cmd, str)
-        and shell
-        and ((sys.platform == "win32" and "\n" in cmd) or cmd.strip().startswith("#!"))
-    )
+    needs_temp_file = _needs_temp_file(cmd, shell=shell)
 
     logger.debug(f"[run] {cmd_str_for_display}", extra={"cwd": cwd})
     view = _RunView(
@@ -605,9 +603,18 @@ def _validate_params(stream: bool, capture_output: bool, collapse: bool = False)
         raise ValueError("`collapse` needs `stream=True`: it shows streamed output while it runs")
 
 
+def _needs_temp_file(cmd: CmdType, *, shell: bool) -> bool:
+    if not isinstance(cmd, str) or not shell:
+        return False
+    # cmd.exe cannot run a multi-line script, and a shebang needs a file on every platform
+    return (sys.platform == "win32" and "\n" in cmd) or cmd.strip().startswith("#!")
+
+
 def _validate_interactive(
-    *, capture_output: bool, stream: bool, collapse: bool, redact: bool
+    *, interactive: bool, capture_output: bool, stream: bool, collapse: bool, redact: bool
 ) -> None:
+    if not interactive:
+        return
     conflicts = {
         "capture_output=True": capture_output,
         "stream=False": not stream,
