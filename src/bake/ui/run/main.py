@@ -421,8 +421,7 @@ def run(
             cmd=cmd, capture_output=capture_output, cwd=cwd, cmd_str_for_display=cmd_str_for_display
         )
 
-    # Multi-line scripts need a temp file on Windows (cmd.exe limitation), and a
-    # shebang needs one everywhere. Checked before _use_sh_on_windows() turns cmd into a list.
+    # cmd.exe cannot run a multi-line script, and a shebang needs a file on every platform
     needs_temp_file = (
         isinstance(cmd, str)
         and shell
@@ -570,8 +569,7 @@ def run_relayed(
     return result.returncode
 
 
-# macOS may hand a SIGINT to any thread, and Python runs the handler only once the main
-# thread wakes, so the main thread waits in slices instead of blocking until the work ends
+# macOS may give SIGINT to any thread, and the handler runs only when the main thread wakes
 _WAIT_SLICE = 0.1
 
 

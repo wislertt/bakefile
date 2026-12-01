@@ -105,8 +105,7 @@ def test_foreach_runs_each_sub_bakebook_in_its_own_bake_process(monorepo: Path) 
     assert (monorepo / "a" / "boom.txt").exists()
     assert not (monorepo / "b" / "boom.txt").exists()
 
-    # Piped, a parallel batch only appends: no redraw codes, the failing
-    # SubBakebook's stdout and stderr merged in written order
+    # piped, a parallel batch only appends, with stdout and stderr in written order
     output = bake_output(monorepo, "foreach", "boom")
     assert "\x1b" not in output
     assert "\r" not in output
