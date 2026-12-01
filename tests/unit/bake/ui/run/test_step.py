@@ -18,8 +18,12 @@ BOLD, DIM = "\x1b[1m", "\x1b[2m"
 
 
 class _FakeLive:
-    def __init__(self, events: list[str]) -> None:
+    last: "_FakeLive"
+
+    def __init__(self, events: list[str], frame: object) -> None:
         self.events = events
+        self.frame = frame
+        _FakeLive.last = self
 
     def start(self) -> None:
         self.events.append("spin")
@@ -52,7 +56,7 @@ def live(monkeypatch: pytest.MonkeyPatch, err: io.StringIO) -> Iterator[list[str
     _ = err  # the test console must be in place before it turns interactive
     events: list[str] = []
     monkeypatch.setattr(console.err, "is_interactive", True)
-    monkeypatch.setattr(step_module, "_make_live", lambda _frame: _FakeLive(events))
+    monkeypatch.setattr(step_module, "_make_live", lambda frame: _FakeLive(events, frame))
     yield events
 
 
@@ -104,6 +108,12 @@ class TestStep:
             raise exc
 
         assert re.fullmatch(rf"{MARKS.fail} Build  exit {code}  {TIME}", _lines(err)[-2])
+
+    def test_sys_exit_without_a_code_passes_the_step(self, err: io.StringIO) -> None:
+        with pytest.raises(SystemExit), console.step("Build"):
+            raise SystemExit
+
+        assert re.fullmatch(rf"{MARKS.ok} Build  {TIME}", _lines(err)[-2])
 
     def test_command_name_is_dimmed_inside_a_step_only(self, err: io.StringIO) -> None:
         run("true", echo_cmd="outside")
@@ -158,6 +168,43 @@ class TestStepCollapse:
         assert lines[2:4] == [f"{gutter}{MARKS.cmd} echo boom; exit 2", f"{gutter}boom"]
         assert re.fullmatch(rf"{gutter}{MARKS.fail} echo boom; exit 2  exit 2  {TIME}", lines[4])
         assert len(lines) == 5
+
+    @pytest.mark.usefixtures("live")
+    def test_window_shows_the_step_and_its_latest_output(self) -> None:
+        with console.step("Build", collapse=True):
+            run("echo hello")
+            frame = _FakeLive.last.frame
+            buf = io.StringIO()
+            console.Console(file=buf, width=80, color_system=None).print(frame)
+
+        assert "Build" in buf.getvalue()
+        assert "echo hello" in buf.getvalue()
+
+    @pytest.mark.usefixtures("live")
+    def test_captured_output_of_a_failing_command_shows_under_the_gutter(
+        self, err: io.StringIO
+    ) -> None:
+        with pytest.raises(typer.Exit), console.step("Build", collapse=True):
+            run("echo boom; exit 2", stream=False, capture_output=True)
+
+        assert f"  {MARKS.gutter} boom" in _lines(err)
+
+    @pytest.mark.usefixtures("live")
+    @pytest.mark.usefixtures("live")
+    def test_long_folded_step_name_is_cut_to_keep_the_exit_code_and_time(
+        self, err: io.StringIO
+    ) -> None:
+        name = "x" * 200
+        with (
+            pytest.raises(typer.Exit),
+            console.step("outer", collapse=True),
+            console.step(name, collapse=True),
+        ):
+            run("exit 2")
+
+        result = next(line for line in _lines(err) if MARKS.ellipsis in line)
+        assert re.search(rf"  exit 2  {TIME}$", result)
+        assert name not in result
 
     @pytest.mark.usefixtures("live")
     def test_quiet_commands_leave_no_trace(self, err: io.StringIO) -> None:

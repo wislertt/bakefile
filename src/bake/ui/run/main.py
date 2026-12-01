@@ -755,7 +755,7 @@ class _RunView:
 
 
 def _ignore_line(_line: str) -> None:
-    pass
+    pass  # redacted output must not reach the step's window or its failure record
 
 
 def _run_collapsed(

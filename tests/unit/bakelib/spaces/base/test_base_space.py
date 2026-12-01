@@ -1064,3 +1064,14 @@ class TestAddMiseTools:
         for cmd, kwargs in calls[1:]:
             assert cmd.startswith("mise use")
             assert "dry_run" not in kwargs
+
+
+class TestAssertTools:
+    def test_no_required_tools_opens_no_step(
+        self, mock_ctx: Context, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        space = MinimalTestSpace()
+        with mock_ctx, patch.object(MinimalTestSpace, "_get_required_cli_tools", return_value={}):
+            space._assert_tools()
+
+        assert capsys.readouterr().err == ""

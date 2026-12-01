@@ -134,21 +134,35 @@ def _print_marker(marker: str) -> None:
     console.err.print(marker, markup=False, highlight=False, emoji=False)
 
 
+def _open(name: str, folded: StepWindow | None, group: bool, collapse: bool) -> StepWindow | None:
+    if folded is not None:
+        folded.wrote(start_line(name, None).plain)
+    elif group:
+        _print_marker(f"::group::{name}")
+    elif collapse and console.err.is_interactive:
+        return StepWindow(name)
+    else:
+        print_lines(console.err, [start_line(name, None)])
+    return None
+
+
+def _close(name: str, exit_code: int, seconds: float, own: StepWindow | None, group: bool) -> None:
+    if own is not None:
+        own.close(exit_code, seconds)
+    else:
+        if group:
+            _print_marker("::endgroup::")
+        print_lines(console.err, [result_line(name, exit_code, seconds)])
+    console.err.print()
+
+
 @contextmanager
 def step(name: str, *, collapse: bool = False) -> Generator[None]:
     outer = _current.get()
     t0 = time.monotonic()
     folded = outer.window if outer is not None else None
     group = outer is None and bake_settings.github_actions
-    own: StepWindow | None = None
-    if folded is not None:
-        folded.wrote(start_line(name, None).plain)
-    elif group:
-        _print_marker(f"::group::{name}")
-    elif collapse and console.err.is_interactive:
-        own = StepWindow(name)
-    else:
-        print_lines(console.err, [start_line(name, None)])
+    own = _open(name, folded, group, collapse)
     token = _current.set(_Step(own or folded))
     exit_code = 0
     try:
@@ -162,10 +176,4 @@ def step(name: str, *, collapse: bool = False) -> Generator[None]:
         if folded is not None:
             folded.wrote(fit_result(name, exit_code, seconds).plain)
         else:
-            if own is not None:
-                own.close(exit_code, seconds)
-            else:
-                if group:
-                    _print_marker("::endgroup::")
-                print_lines(console.err, [result_line(name, exit_code, seconds)])
-            console.err.print()
+            _close(name, exit_code, seconds, own, group)
