@@ -53,8 +53,7 @@ class Context(typer.Context):
         return self.obj.bakebook
 
     def step(self, name: str, *, collapse: bool = False) -> AbstractContextManager[None]:
-        # a dry run prints each command, which a collapsing window would hide
-        return _step(name, collapse=collapse and not self.obj.dry_run)
+        return _step(name, collapse=collapse, dry_run=self.obj.dry_run)
 
     @overload
     def run(
