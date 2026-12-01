@@ -48,7 +48,7 @@ console.info(f"Run [code]bakefile init --inline[/code] to create one")
 
 **Markup kwarg scope (labeled helpers):**
 
-- Rich print kwargs (`style`, `emoji`, `markup`, `highlight`, ...) apply to the **message only** — the mark or label is a `Text` object and never affected. Chrome styling uses its own params (`label_style` on `prefix`, `arrow_style` on `cmd`) so rich kwargs are never shadowed
+- Rich print kwargs (`style`, `emoji`, `markup`, `highlight`, ...) apply to the **message only**: the mark or label is a `Text` object and never affected. Chrome styling uses its own params (`label_style` on `prefix`, `arrow_style` on `cmd`) so rich kwargs are never shadowed
 - `console.success("tests[unit] passed", markup=False)` keeps the green mark, prints message literally
 - With markup on (default), rich parses the message: `[unit]`-style tags are consumed, stray `[/tag]` raises `MarkupError`
 - For message text that may contain brackets (paths, globs, subprocess output), pass `markup=False`

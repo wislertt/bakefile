@@ -313,7 +313,7 @@ class DvcSpace(SecretUtils[str | None], BaseSpace):
             if result.returncode != 0:
                 console.error(
                     f"dvc remote '{self.dvc_remote_name}' unreachable "
-                    f"({probe_url}) — check the url and creds "
+                    f"({probe_url}): check the url and creds "
                     "(bake secret set …)"
                 )
                 raise typer.Exit(1)
