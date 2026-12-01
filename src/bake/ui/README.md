@@ -14,8 +14,6 @@ from bake.ui import console
 console.success("Lint passed")  # ✓ Lint passed (green mark)
 console.info("Using Python 3.15")  # Using Python 3.15 (blue)
 console.info("Using Python 3.15", label="NOTE")  # NOTE Using Python 3.15
-console.start("Running uv sync")  # ┌ Running uv sync
-console.end("Running uv sync")  # └ Running uv sync (no claim of success)
 console.warning("lockfile is stale")  # ! lockfile is stale (yellow)
 console.error("Command failed")  # ✗ Command failed (red mark)
 
@@ -58,14 +56,15 @@ console.info(f"Run [code]bakefile init --inline[/code] to create one")
 **Stream separation:**
 
 - `echo()` → stdout: machine-readable data (values meant for piping/capture)
-- Everything else (`info`, `success`, `start`, `end`, `warning`, `error`, `cmd`, `block`) → stderr: human progress output
+- Everything else (`info`, `success`, `step`, `warning`, `error`, `cmd`, `block`) → stderr: human progress output
 
 This keeps `bake my-task | grep value` clean: data on stdout, progress noise on stderr.
 
 **Delimiting output sections:**
 
-- Prefer `block()` context manager — exception-safe (closing line printed in `finally`)
-- Avoid `start()`/`end()` pairs — easy to forget the matching `end()`, no guard
+- A block of work that runs commands is a `step` (see Steps below): it always ends with a pass or fail result line
+- `block()` frames output that is not a step, and prints its closing line in `finally`
+- A heading over a list of lines is `info()`
 - Rules only in the frame helpers: `block()` frames its body in `=====` / `-----` rules with an `END title` closer, and its frame options (`line_style`, `title_mode`, `start_label`, `end_label`, `end_title`, `outer_line_char`, `inner_line_char`) apply. `line()` draws a bold `=` rule and `thin_line()` a dim `-` rule. No other helper prints a rule
 
 ```python
@@ -94,6 +93,24 @@ Running tests
 
 - `success(message: str)`, `warning(message: str)`, `error(message: str)` - strings only
 - `info(message: Any)` - accepts any object type
+
+## Steps
+
+`with console.step(name):` (also `ctx.step`) opens a named, timed block of work like a sequential batch entry: `● name` on entry, then `✓ name  time` or `✗ name  exit N  time` and a blank line when the block ends. An exception re-raises after the `✗` line, its exit code taken from `typer.Exit`, `CalledProcessError`, or 1. Inside a step, a `ctx.run` result line dims its command name so the step's own bold result line stands out. Nested steps print flat.
+
+```
+● Setting up tools
+❯ mise install
+mise all tools are installed
+✓ mise install  0.5s                       ← dimmed name
+✓ Setting up tools  1.8s                   ← bold name, then a blank line
+```
+
+The current step lives in a `contextvar` (`bake/ui/run/step.py`), so `run()` sees it without a `ctx`.
+
+- `collapse=True` on an interactive terminal: one spinner line with an 8-line window over every `run()` inside (a `script_block`, batch or other console output still prints above the window), then only the step's result line on a pass. A failure prints the `✗` line and, under the `│` gutter, one result line per finished command and the full output of the failing one. The commands read their output through pipes, not a pty. Without an interactive terminal it prints as `collapse=False`. A step inside a collapsing step folds into its window.
+- GitHub Actions: the outermost step prints `::group::name` instead of its `●` line and its result line after `::endgroup::`, so the result shows while the group is folded.
+- `ctx.step` turns collapse off under `--dry-run`, so each command prints its `❯` line.
 
 ## A single shell command
 
@@ -194,9 +211,9 @@ The runners own processes, threads, fail-fast and the exit code; they send event
 
 Pieces the batch display and the console helpers share:
 
-- `MARKS`: one mark per meaning, `ASCII_MARKS` when the console's encoding has no Unicode (`supports_unicode()`, the rule `console.ARROW` follows): `┌`/`└` (`/`/`\`) a section opens or closes, `●` (`*`) an entry starts, `✓`/`✗` (`+`/`x`) a result, `!` a warning, `❯` (`>`) a shell command, `│` (`|`) gutter of captured output.
+- `MARKS`: one mark per meaning, `ASCII_MARKS` when the console's encoding has no Unicode (`supports_unicode()`, the rule `console.ARROW` follows): `●` (`*`) an entry or a step starts, `✓`/`✗` (`+`/`x`) a result, `!` a warning, `❯` (`>`) a shell command, `│` (`|`) gutter of captured output.
 - `format_duration(seconds)`: `0.8s`, `1m05s`.
-- `result_line(name, exit_code, seconds, name_width=...)`: `✓ name  time` or `✗ name  exit N  time`.
+- `result_line(name, exit_code, seconds, name_width=..., name_style=...)`: `✓ name  time` or `✗ name  exit N  time`; `name_style` is `bold`, or `dim` for a command inside a step.
 - `start_line(name, command, name_width=...)`: `● name  $ command`; `command=None` prints `● name` alone.
 - `gutter_block(lines)`: captured output under ` │`; `GutterLine` wraps on an interactive terminal and goes out whole otherwise.
 - `print_lines(console, lines)`: prints them, with every style dropped on a no-colour console.

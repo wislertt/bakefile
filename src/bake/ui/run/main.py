@@ -31,6 +31,7 @@ from bake.ui.run.display import (
     LiveFrame,
 )
 from bake.ui.run.splitter import OutputSplitter, _process_is_exiting
+from bake.ui.run.step import COLLAPSE_LINES, _make_live, current_step, fit_result
 from bake.utils.settings import ENV__BAKE_REINVOKED, bake_settings
 
 # CompletedProcess is invariant in T, so this is a str|None union, not [str | None].
@@ -41,8 +42,6 @@ if sys.platform != "win32":
     import pty
 
 logger = logging.getLogger(__name__)
-
-COLLAPSE_LINES = 8
 
 # Lock for subprocess.Popen calls - subprocess is not thread-safe by design
 # See: https://bugs.python.org/issue2320, https://bugs.python.org/issue12739
@@ -640,17 +639,6 @@ def _can_spin() -> bool:
     return sys.platform != "win32" and console.err.is_interactive and sys.stdout.isatty()
 
 
-def _make_live(frame: LiveFrame) -> Live:
-    return Live(
-        frame,
-        console=console.err,
-        refresh_per_second=12.5,
-        transient=True,
-        redirect_stdout=False,
-        redirect_stderr=False,
-    )
-
-
 def _output_lines(result: StrOrNoneCompletedProcess) -> list[str]:
     return [
         line
@@ -672,18 +660,24 @@ class _RunView:
         redact: bool = False,
     ) -> None:
         self._cmd_str = cmd_str
+        self._name = _entry_name(cmd_str)
         self._echo = echo
         self._stream = stream
+        self._redact = redact
+        step = current_step()
+        # a collapsing step owns the live area: its commands write into the step's window
+        self._window = step.window if step is not None else None
         # the window replaces the stream, so it needs a live area but no pty
-        self._collapse = collapse and console.err.is_interactive
+        self._collapse = self._window is None and collapse and console.err.is_interactive
         self._display = BatchDisplay(
-            [Entry(_entry_name(cmd_str), None)],
+            [Entry(self._name, None)],
             window=COLLAPSE_LINES if self._collapse else 0,
             show_fail_output=not redact,
+            name_style="bold" if step is None else "dim",
         )
         self._display.apply(EntryStarted(0, 0.0))
-        self._spin = self._collapse or (
-            echo and (_can_spin() if stream else console.err.is_interactive)
+        self._spin = self._window is None and (
+            self._collapse or (echo and (_can_spin() if stream else console.err.is_interactive))
         )
         self._lock = threading.Lock()
         self._live: Live | None = None
@@ -695,11 +689,15 @@ class _RunView:
 
     @property
     def on_line(self) -> Callable[[str], None] | None:
+        if self._window is not None and self._stream:
+            return _ignore_line if self._redact else self._window.wrote
         return self._wrote if self._collapse else None
 
     def __enter__(self) -> Self:
         self._t0 = time.monotonic()
-        if self._spin:
+        if self._window is not None:
+            self._window.command_started(self._name, echo=self._echo)
+        elif self._spin:
             self._live = _make_live(LiveFrame(self._display, self._lock, self._now))
             self._live.start()
         elif self._echo:
@@ -713,6 +711,9 @@ class _RunView:
         self, result: StrOrNoneCompletedProcess, seconds: float, *, check: bool, redact: bool
     ) -> None:
         failed = result.returncode != 0
+        if self._window is not None:
+            self._finish_in_window(result, seconds, check=check)
+            return
         # a collapsed failure is never silent: its output was only ever in the window
         if not (self._echo or (failed and (check or self._collapse))):
             return
@@ -721,6 +722,20 @@ class _RunView:
             for line in _output_lines(result):
                 self._display.apply(EntryWrote(0, line))
         print_lines(console.err, self._display.apply(EntryEnded(0, result.returncode, seconds)))
+
+    def _finish_in_window(
+        self, result: StrOrNoneCompletedProcess, seconds: float, *, check: bool
+    ) -> None:
+        assert self._window is not None
+        failed = result.returncode != 0
+        if failed and not self._stream and not self._redact:
+            for line in _output_lines(result):
+                self._window.wrote(line)
+        self._window.command_ended(
+            fit_result(self._name, result.returncode, seconds),
+            keep_output=failed and check,
+            show=self._echo or failed,
+        )
 
     def _wrote(self, line: str) -> None:
         with self._lock:
@@ -737,6 +752,10 @@ class _RunView:
 
     def _now(self) -> float:
         return time.monotonic() - self._t0
+
+
+def _ignore_line(_line: str) -> None:
+    pass
 
 
 def _run_collapsed(

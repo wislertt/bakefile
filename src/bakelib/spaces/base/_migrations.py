@@ -95,11 +95,11 @@ class _MigrationsSpace(_VersioningSpace):
         pending = self._pending_migrations()
         if not pending:
             return
-        console.start("Applying migrations")
-        for key, migration in pending.items():
-            console.info(f"{key}: {migration.description}", markup=False)
-            try:
-                migration.apply(self.ctx)
-            except Exception as e:
-                console.error(f"Migration {key} failed: {e}", markup=False)
-                raise typer.Exit(EXIT_ERROR) from e
+        with self.ctx.step("Applying migrations"):
+            for key, migration in pending.items():
+                console.info(f"{key}: {migration.description}", markup=False)
+                try:
+                    migration.apply(self.ctx)
+                except Exception as e:
+                    console.error(f"Migration {key} failed: {e}", markup=False)
+                    raise typer.Exit(EXIT_ERROR) from e

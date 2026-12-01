@@ -80,6 +80,29 @@ On an interactive terminal a spinner shows the command until it prints anything,
 
 It needs `stream=True` (the default). Without an interactive terminal (CI, piped) the command streams as usual. `run_script` and `run_uv` take it too.
 
+## Steps
+
+`with self.ctx.step(name):` groups the commands of one piece of work under a name. It opens with `● name` and ends with the step's own result line and time, also when a command or your code raises (the exception re-raises after the `✗` line). Inside a step the result lines of the commands dim their names, so the step's bold line stands out:
+
+```python
+@command()
+def setup(self) -> None:
+    with self.ctx.step("Setting up tools"):
+        self.ctx.run("mise install")
+        self.ctx.run("uv sync")
+```
+
+```
+● Setting up tools
+❯ mise install
+mise all tools are installed
+✓ mise install  0.5s
+✓ uv sync  0.3s
+✓ Setting up tools  0.9s
+```
+
+Steps nest and print flat. `collapse=True` folds every `ctx.run` of the step into one spinner line with the last 8 output lines below it, and leaves only `✓ name  time` after a pass. A failure prints the `✗` line, one result line per finished command and the failing command's full output under a `│` gutter. Without an interactive terminal, and under `bake -n`, the step prints as without `collapse`. In GitHub Actions the outermost step becomes a folded `::group::`, with its result line after the group.
+
 ## run_script
 
 `run_script(title=..., script=...)` runs a multi-line script. It prints the script under a title first, so the terminal shows what the block does before it runs:

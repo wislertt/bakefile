@@ -155,8 +155,6 @@ class ConsoleDemoBakebook(Bakebook):
             console.success("Lint passed", no_color=no_color)
             console.info("Using Python 3.15", no_color=no_color)
             console.info("Using Python 3.15", label="NOTE", no_color=no_color)
-            console.start("Running uv sync", no_color=no_color)
-            console.end("Running uv sync", no_color=no_color)
             console.warning("lockfile is stale", no_color=no_color)
             console.error("Command failed", no_color=no_color)
             console.prefix("Deployed v1.2", label="DEPLOY", no_color=no_color)
@@ -202,6 +200,43 @@ class ConsoleDemoBakebook(Bakebook):
         self.ctx.run(DEMO_LONG_FAILING, collapse=True, check=False)
         self.ctx.run(DEMO_FAILING, collapse=True)
 
+    def _demo_tools(self, *, collapse: bool = False, fail: bool = False) -> None:
+        with self.ctx.step("Setting up tools", collapse=collapse):
+            self.ctx.run("sleep 0.3; echo 'all tools are installed'")
+            self.ctx.run(DEMO_LONG if collapse else "sleep 0.4")
+            if fail:
+                self.ctx.run(DEMO_LONG_FAILING if collapse else DEMO_FAILING)
+
+    def _demo_project(self, *, collapse: bool = False) -> None:
+        with self.ctx.step("Setting up project", collapse=collapse):
+            self.ctx.run("sleep 0.2; echo 'pre-commit installed'")
+            self.ctx.run(DEMO_PASSING["docs"])
+
+    @command(name="step", group_name=DEMO, help="Two ctx.step blocks that pass")
+    def demo_step(self) -> None:
+        self._demo_tools()
+        self._demo_project()
+
+    @command(name="step-fail", group_name=DEMO, help="A ctx.step block whose command fails")
+    def demo_step_fail(self) -> None:
+        self._demo_tools(fail=True)
+
+    @command(name="step-collapse", group_name=DEMO, help="ctx.step with collapse=True, passing")
+    def demo_step_collapse(self) -> None:
+        self._demo_tools(collapse=True)
+
+    @command(
+        name="step-collapse-fail", group_name=DEMO, help="ctx.step with collapse=True, failing"
+    )
+    def demo_step_collapse_fail(self) -> None:
+        self._demo_tools(collapse=True, fail=True)
+
+    @command(name="step-nested", group_name=DEMO, help="ctx.step blocks inside a ctx.step")
+    def demo_step_nested(self) -> None:
+        with self.ctx.step("setup-dev"):
+            self._demo_tools()
+            self._demo_project()
+
     @command(
         name="all", group_name=DEMO, help="Every scene in turn, each passing or failing as meant"
     )
@@ -213,6 +248,11 @@ class ConsoleDemoBakebook(Bakebook):
             "run-fail": self.demo_run_fail,
             "run-collapse": self.demo_run_collapse,
             "run-collapse-fail": self.demo_run_collapse_fail,
+            "step": self.demo_step,
+            "step-fail": self.demo_step_fail,
+            "step-collapse": self.demo_step_collapse,
+            "step-collapse-fail": self.demo_step_collapse_fail,
+            "step-nested": self.demo_step_nested,
             "parallel": self.demo_parallel,
             "parallel-fail": self.demo_parallel_fail,
             "parallel-many": self.demo_parallel_many,

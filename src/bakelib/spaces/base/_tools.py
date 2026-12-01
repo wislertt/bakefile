@@ -101,11 +101,11 @@ class _ToolsSpace(_LintSpace):
             tool for tool in required_tools if _strip_mise_options(tool) not in current_tools
         )
 
-        if missing_tools:
-            console.start("Adding missing mise tools")
-
-        for tool in missing_tools:
-            self.ctx.run(f"mise use '{tool}'")
+        if not missing_tools:
+            return
+        with self.ctx.step("Adding missing mise tools"):
+            for tool in missing_tools:
+                self.ctx.run(f"mise use '{tool}'")
 
     def _setup_tools(self) -> None:
         self._add_mise_tools()
@@ -114,10 +114,10 @@ class _ToolsSpace(_LintSpace):
     def _setup_project(self) -> None:
         if self.bake_manage_content:
             # before the clean: it may remove the venv bake runs from, templates included
-            console.start("Syncing managed content")
-            self._run_managed_sync(dry_run=self.ctx.dry_run, force=False)
-        console.start("Cleaning")
-        self.clean(exclude_patterns=None, default_excludes=True)
+            with self.ctx.step("Syncing managed content"):
+                self._run_managed_sync(dry_run=self.ctx.dry_run, force=False)
+        with self.ctx.step("Cleaning"):
+            self.clean(exclude_patterns=None, default_excludes=True)
         self.ctx.run("pre-commit install")
         if self.ctx.obj.is_standalone_bakefile:
             self.ctx.run("bakefile sync --frozen")
@@ -132,14 +132,16 @@ class _ToolsSpace(_LintSpace):
     ) -> None:
         self._apply_migrations()
         if fast < 1:
-            console.start("Setting up platform tools")
-            with self._platform_tools_context() as platform:
+            with (
+                self.ctx.step("Setting up platform tools"),
+                self._platform_tools_context() as platform,
+            ):
                 self._setup_platform_tools(platform)
         if fast < 2:
-            console.start("Setting up tools")
-            self._setup_tools()
-        console.start("Setting up project")
-        self._setup_project()
+            with self.ctx.step("Setting up tools"):
+                self._setup_tools()
+        with self.ctx.step("Setting up project"):
+            self._setup_project()
 
     def _assert_which_path(
         self,
@@ -171,17 +173,18 @@ class _ToolsSpace(_LintSpace):
 
     def _assert_tools(self):
         tools = self._get_required_cli_tools()
-        if tools:
-            console.start("Asserting required CLI tools")
-        missing = [
-            tool_name
-            for tool_name, tool_paths in tools.items()
-            if not self._assert_which_path(tool_name, tool_paths)
-        ]
-        if missing:
-            console.error(f"Missing tools: {', '.join(missing)}")
-            console.echo("Run `bake setup-dev` to install them.", stderr=True)
-            raise typer.Exit(1)
+        if not tools:
+            return
+        with self.ctx.step("Asserting required CLI tools"):
+            missing = [
+                tool_name
+                for tool_name, tool_paths in tools.items()
+                if not self._assert_which_path(tool_name, tool_paths)
+            ]
+            if missing:
+                console.error(f"Missing tools: {', '.join(missing)}")
+                console.echo("Run `bake setup-dev` to install them.", stderr=True)
+                raise typer.Exit(1)
 
     @command(help="List development tools")
     def tools(
@@ -210,14 +213,14 @@ class _ToolsSpace(_LintSpace):
         self._assert_tools()
 
         if fast < 2:
-            console.start("Linting")
-            self.lint(slow=1)  # top lint level: raise it when lint gains a level
+            with self.ctx.step("Linting"):
+                self.lint(slow=1)  # top lint level: raise it when lint gains a level
         if fast < 1:
             if "test" in type(self).__exclude_command_methods__:
                 console.info("Skipping tests: `test` is excluded")
             else:
-                console.start("Testing")
-                self.test()
+                with self.ctx.step("Testing"):
+                    self.test()
 
     def _update_platform_tools(self, platform: PlatformType) -> None:
         _ = platform
@@ -248,14 +251,16 @@ class _ToolsSpace(_LintSpace):
             # lock with the outgoing templates, before upgrades replace them
             self._run_managed_lock()
         if fast < 1:
-            console.start("Upgrading platform tools")
-            with self._platform_tools_context() as platform:
+            with (
+                self.ctx.step("Upgrading platform tools"),
+                self._platform_tools_context() as platform,
+            ):
                 self._update_platform_tools(platform)
         if fast < 2:
-            console.start("Upgrading tools")
-            self._update_tools()
-        console.start("Upgrading project")
-        self._update_project()
+            with self.ctx.step("Upgrading tools"):
+                self._update_tools()
+        with self.ctx.step("Upgrading project"):
+            self._update_project()
         # a fresh process imports the Migrations and templates the upgrades just installed
         self.ctx.run(self._bake_command("post-update"))
 
@@ -263,5 +268,5 @@ class _ToolsSpace(_LintSpace):
     def post_update(self) -> None:
         self._apply_migrations()
         if self.bake_manage_content:
-            console.start("Syncing managed content")
-            self._run_managed_sync(dry_run=self.ctx.dry_run, force=False, refresh=True)
+            with self.ctx.step("Syncing managed content"):
+                self._run_managed_sync(dry_run=self.ctx.dry_run, force=False, refresh=True)

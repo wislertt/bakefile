@@ -284,11 +284,11 @@ class DvcSpace(SecretUtils[str | None], BaseSpace):
         name, url = self.dvc_remote_name, self.dvc_remote_url
         current_url = self._config_get(f'remote "{name}"', "url")
         if current_url is None:
-            console.start(f"Adding dvc remote '{name}'")
-            self._dvc_run("remote", "add", name, url)
+            with self.ctx.step(f"Adding dvc remote '{name}'"):
+                self._dvc_run("remote", "add", name, url)
         elif current_url != url:
-            console.start(f"Updating dvc remote '{name}'")
-            self._dvc_run("remote", "modify", name, "url", url)
+            with self.ctx.step(f"Updating dvc remote '{name}'"):
+                self._dvc_run("remote", "modify", name, "url", url)
         if self._config_get("core", "remote") != name:
             # `dvc remote add` does not set the default remote
             self._dvc_run("config", "core.remote", name)
@@ -304,20 +304,19 @@ class DvcSpace(SecretUtils[str | None], BaseSpace):
         bucket lists empty and exits 0. Under a bake dry run ``ctx.run``
         echoes the probe and fakes rc 0."""
         probe_url = _probe_url(self.dvc_remote_url)
-        console.start(f"Probing dvc remote '{self.dvc_remote_name}'")
-        result = self.ctx.run(
-            ["dvc", "ls-url", probe_url],
-            env=self._dvc_env(),
-            check=False,
-        )
-        if result.returncode != 0:
-            console.error(
-                f"dvc remote '{self.dvc_remote_name}' unreachable "
-                f"({probe_url}) — check the url and creds "
-                "(bake secret set …)"
+        with self.ctx.step(f"Probing dvc remote '{self.dvc_remote_name}'"):
+            result = self.ctx.run(
+                ["dvc", "ls-url", probe_url],
+                env=self._dvc_env(),
+                check=False,
             )
-            raise typer.Exit(1)
-        console.success(f"remote '{self.dvc_remote_name}' reachable")
+            if result.returncode != 0:
+                console.error(
+                    f"dvc remote '{self.dvc_remote_name}' unreachable "
+                    f"({probe_url}) — check the url and creds "
+                    "(bake secret set …)"
+                )
+                raise typer.Exit(1)
 
     # ── Verbs ──
 
@@ -357,8 +356,8 @@ class DvcSpace(SecretUtils[str | None], BaseSpace):
         help="Upload new cache objects to the remote",
     )
     def dvc_push(self) -> None:
-        console.start("Pushing cache objects to the remote")
-        self._dvc_run("push", env=self._dvc_env())
+        with self.ctx.step("Pushing cache objects to the remote"):
+            self._dvc_run("push", env=self._dvc_env())
         console.success("remote now has every object the local cache references")
 
     @command(
@@ -373,11 +372,11 @@ class DvcSpace(SecretUtils[str | None], BaseSpace):
             typer.Argument(help="Data dir or .dvc file; bare = everything"),
         ] = None,
     ) -> None:
-        console.start("Pulling data from the remote")
-        if path:
-            self._dvc_run("pull", path, env=self._dvc_env())
-        else:
-            self._dvc_run("pull", env=self._dvc_env())
+        with self.ctx.step("Pulling data from the remote"):
+            if path:
+                self._dvc_run("pull", path, env=self._dvc_env())
+            else:
+                self._dvc_run("pull", env=self._dvc_env())
         console.success("workspace matches the committed metas")
 
     def _fetch(self, cloud: bool) -> None:
@@ -453,12 +452,9 @@ class DvcSpace(SecretUtils[str | None], BaseSpace):
             args = _gc_args(days, depth, datetime.now(tz=UTC).date(), cloud=cloud, dry=dry)
             env = self._dvc_env() if cloud else None
             scope = "remote" if cloud else "local cache"
-            console.start(
-                f"Running dvc gc ({scope}; keep {days}d"
-                + (f", depth {depth}" if depth > 1 else "")
-                + ")"
-            )
-            self._dvc_run(*args, env=env)
+            keep = f"keep {days}d" + (f", depth {depth}" if depth > 1 else "")
+            with self.ctx.step(f"Running dvc gc ({scope}; {keep})"):
+                self._dvc_run(*args, env=env)
         if dry:
             console.success("dry run — nothing removed")
         else:

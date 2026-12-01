@@ -200,8 +200,8 @@ A sequential batch:
 55. As a bake user, I want `warning` to print `! msg` in yellow, so that a warning stands out without an emoji.
 56. As a bake user, I want `info` to print the message alone in blue, or `LABEL msg` when a label is passed, so that plain information carries no `INFO` noise.
 57. As a Space author, I want `prefix` to keep my own label, label style and emoji, so that a custom label looks as it does today.
-58. As a bake user, I want `start` to print `┌ msg` and `end` to print `└ msg`, so that I see which line opens a section and which closes it, with or without colour.
-59. As a bake user, I want `end` to make no claim of success, so that a section that closed after a failure does not read as passed.
+58. ~~As a bake user, I want `start` to print `┌ msg` and `end` to print `└ msg`.~~ Replaced by the step (ticket 10): `start` and `end` are removed.
+59. ~~As a bake user, I want `end` to make no claim of success.~~ Replaced by the step (ticket 10).
 60. As a CI reader, I want the GitHub Actions `::error::` and `::warning::` forms unchanged, so that annotations keep working.
 61. As a bake user with colour off (`no_color=True` or `NO_COLOR`), I want the same marks with no ANSI codes, so that the output reads the same.
 62. As a bake user with colour off, I want a custom label in brackets (`[DEPLOY] msg`), so that it does not run into the message.
@@ -217,6 +217,19 @@ Changed after review (2026-11-30): a single shell command looked like a differen
 67. As a bake user, I want `echo=False` to print nothing for a shell command but a `check=True` failure, so that quiet internal calls stay quiet.
 68. As a bake user, I want `ctx.run(..., collapse=True)` to show a live window of the latest output under a spinner and collapse it to the result line on a pass, keeping the full output on a failure, so that a long noisy command (`docker build`) leaves one line behind.
 
+### Steps
+
+Added with ticket 10 (2026-12-01): `console.start` was rarely closed and `console.end` was used once, so a block of work now opens and closes as a step.
+
+68a. As a Space author, I want `with ctx.step(name):` (also `console.step`) to print `● name` on entry and `✓ name  time` or `✗ name  exit N  time` and a blank line when the block ends, so that every step I open is closed with its result.
+68b. As a Space author, I want an exception inside a step to print the `✗` line with its exit code (`typer.Exit`, `CalledProcessError`, else 1) and re-raise, so that a failure is reported once and still stops the command.
+68c. As a bake user, I want the command names in `ctx.run` result lines dimmed inside a step, so that the step's bold result line stands out from its commands.
+68d. As a Space author, I want steps to nest and print flat, so that a command's output is never indented and tools that draw with the cursor still work.
+68e. As a bake user, I want `collapse=True` on a step to fold every `ctx.run` inside it into one spinner line with a live window, leave only the step's result line on a pass, and on a failure show one result line per finished command and the failing command's full output under the gutter, so that a long setup leaves one line behind unless it fails.
+68f. As a bake user without an interactive terminal or under `--dry-run`, I want a collapsing step to print as a plain step, so that logs and previews show every command.
+68g. As a CI reader, I want the outermost step to be a folded `::group::` with its result line after it, so that I see each step's result with the groups closed.
+68h. As a Space author, I want `console.start`, `console.end` and their `┌`/`└` marks removed (a breaking change), so that there is one way to mark a block of work.
+
 ### Blocks
 
 67. As a Space author, I want `block`, `script_block`, `line` and `thin_line` to keep their signatures and their frame options, so that my code still runs and looks as it did.
@@ -227,7 +240,7 @@ Changed after review (2026-11-30): a single shell command looked like a differen
 ### Console demo
 
 71. As the bakefile maintainer, I want a `bake console-demo` command group in this repo's own `bakefile.py`, so that I see every look in one place.
-72. As the bakefile maintainer, I want one command per scene (`helpers`, `run`, `run-fail`, `script`, `parallel`, `parallel-fail`, `parallel-many`, `sequential`, `sequential-fail`, `sequential-captured`, `sequential-captured-fail`, `run-collapse`, `run-collapse-fail`, `sequential-collapse`, `sequential-collapse-fail`, `dry-run`, plus `all` to play them in turn), so that I replay exactly the look I am checking.
+72. As the bakefile maintainer, I want one command per scene (`helpers`, `run`, `run-fail`, `script`, `parallel`, `parallel-fail`, `parallel-many`, `sequential`, `sequential-fail`, `sequential-captured`, `sequential-captured-fail`, `run-collapse`, `run-collapse-fail`, `sequential-collapse`, `sequential-collapse-fail`, `step`, `step-fail`, `step-collapse`, `step-collapse-fail`, `step-nested`, `dry-run`, plus `all` to play them in turn), so that I replay exactly the look I am checking.
 73. As the bakefile maintainer, I want each scene's code short and readable in one place, so that I see what call prints what.
 74. As the bakefile maintainer, I want the demo kept after this spec lands and outside `examples/`, so that I rerun it after any console change and `bake foreach` never picks it up.
 
@@ -238,7 +251,7 @@ Changed after review (2026-11-30): a single shell command looked like a differen
 - **`_foreach`.** A protected step on `MetaBakebook` with the signature `_foreach(args, *, include=None, exclude=None, concurrency=None, keep_going=False)`. It holds what the `foreach` command does today; the command only forwards its options.
 - **Scope of the look.** Everything the bake console prints takes the new look: the batch runners, the console helpers and the single shell command run. Only the UI layer of `bake` changes: every helper keeps its name and signature, so the Spaces of `bakelib` pick up the look with no edits and no user breaks.
 - **Shared pieces live in the UI layer**, not in the batch display: the marks with their fallbacks, the duration format, the `│` gutter block and the `✓ name  time` / `✗ name  exit N  time` result line. The batch display and the console helpers both use them. Ticket 03 creates them.
-- **Console helpers.** `success` → `✓ msg`; `error` → `✗ msg`; `warning` → `! msg` (yellow); `info` → `msg` (blue), or `LABEL msg` with a label; `start` → `┌ msg` (no trailing `...`); `end` → `└ msg`; `prefix` keeps the user's label, label style and emoji. Emoji and built-in words (`SUCCESS`, `START`, `END`, `ERROR`, `WARNING`, `INFO`) go. The GitHub Actions `::error::` and `::warning::` forms are unchanged. `cmd` keeps `❯`.
+- **Console helpers.** `success` → `✓ msg`; `error` → `✗ msg`; `warning` → `! msg` (yellow); `info` → `msg` (blue), or `LABEL msg` with a label; `start` and `end` were `┌ msg` and `└ msg` until ticket 10 replaced them with `step`; `prefix` keeps the user's label, label style and emoji. Emoji and built-in words (`SUCCESS`, `START`, `END`, `ERROR`, `WARNING`, `INFO`) go. The GitHub Actions `::error::` and `::warning::` forms are unchanged. `cmd` keeps `❯`.
 - **No colour.** With `no_color=True` or `NO_COLOR`, the marks stay and only ANSI codes go. A user's own label is shown in brackets (`[DEPLOY] msg`). The ASCII fallback is chosen by the console's encoding, as `❯` is today, not by colour.
 - **A single shell command.** Changed after review (2026-11-30), ticket 08: `ctx.run` shows one shell command as a one-entry sequential batch with no summary, and keeps `❯` (not `●`) for its start line, the mark for a shell command about to run. The name is the command's first line, cut to fit the terminal. On an interactive POSIX terminal a streamed command runs on the pty relay of the sequential runner: a spinner until the first output, then `❯ cmd` and the raw output. Elsewhere `❯ cmd` comes first. A captured command (`stream=False`) shows the spinner on an interactive terminal and `❯ cmd` elsewhere, so a CI log shows what is running. Every command ends with `✓ cmd  time` or `✗ cmd  exit N  time`, also with `check=False`; a captured failure follows with its output under the `│` gutter unless `redact`. `echo=False` prints nothing but a `check=True` failure. `dry_run` prints `❯ cmd` only.
 - **Collapse.** Ticket 09: `collapse=True` needs `stream=True` (`ValueError` otherwise). On an interactive terminal the command's output is read line by line (stdout and stderr on two pipes, so `capture_output=True` keeps them apart; amended on build) and shown as the last 8 lines under the spinner, shrunk to the terminal height and cut, not wrapped. A pass collapses to `✓ cmd  time`, a failure prints `✗ cmd  exit N  time` and the full output under the `│` gutter. Without an interactive terminal it streams as `collapse=False` does. Named after Nx's `static-failures-only` and listr2's `collapse`; `compact` was rejected (vague, and it named `stream=False` in the demo). The demo's `stream=False` scenes are renamed `sequential-captured` and `sequential-captured-fail`.

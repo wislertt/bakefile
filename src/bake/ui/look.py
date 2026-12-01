@@ -27,8 +27,6 @@ __all__ = [
 
 @dataclass(frozen=True, slots=True)
 class Marks:
-    open: str
-    close: str
     start: str
     ok: str
     fail: str
@@ -40,8 +38,6 @@ class Marks:
 
 
 UNICODE_MARKS = Marks(
-    open="┌",
-    close="└",
     start="●",
     ok="✓",
     fail="✗",
@@ -52,8 +48,6 @@ UNICODE_MARKS = Marks(
     spinner=tuple("⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏"),
 )
 ASCII_MARKS = Marks(
-    open="/",
-    close="\\",
     start="*",
     ok="+",
     fail="x",
@@ -84,13 +78,19 @@ def _pad(name: str, name_width: int) -> str:
 
 
 def result_line(
-    name: str, exit_code: int, seconds: float, *, name_width: int = 0, marks: Marks = MARKS
+    name: str,
+    exit_code: int,
+    seconds: float,
+    *,
+    name_width: int = 0,
+    name_style: str = "bold",
+    marks: Marks = MARKS,
 ) -> Text:
     ok = exit_code == 0
     line = Text()
     line.append(marks.ok if ok else marks.fail, style="green" if ok else "red")
     line.append(" ")
-    line.append(name, style="bold")
+    line.append(name, style=name_style)
     line.append(_pad(name, name_width))
     line.append("  ")
     if not ok:

@@ -77,8 +77,10 @@ class BatchDisplay:
         show_fail_output: bool = True,
         show_start: bool = False,
         window: int = 0,
+        name_style: str = "bold",
         marks: Marks = MARKS,
     ) -> None:
+        self.name_style = name_style
         self.show_success_output = show_success_output
         self.window = window
         self.show_start = show_start
@@ -165,6 +167,7 @@ class BatchDisplay:
             state.exit_code,
             state.ended_at - state.started_at,
             name_width=self._name_width,
+            name_style=self.name_style,
             marks=self.marks,
         )
 

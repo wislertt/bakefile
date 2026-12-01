@@ -1,6 +1,6 @@
 import subprocess
 from collections.abc import Generator
-from contextlib import contextmanager
+from contextlib import AbstractContextManager, contextmanager
 from pathlib import Path
 from typing import TYPE_CHECKING, Literal, overload
 
@@ -12,6 +12,7 @@ from bake.ui.run import CmdType, StrOrNoneCompletedProcess, SubprocessEnv
 from bake.ui.run import run as _run
 from bake.ui.run.main import DecodeErrors, PopenKwargs, RunKwargs
 from bake.ui.run.script import run_script as _run_script
+from bake.ui.run.step import step as _step
 
 from .obj import BakefileObject
 
@@ -50,6 +51,10 @@ class Context(typer.Context):
     @property
     def bakebook(self) -> "Bakebook | None":
         return self.obj.bakebook
+
+    def step(self, name: str, *, collapse: bool = False) -> AbstractContextManager[None]:
+        # a dry run prints each command, which a collapsing window would hide
+        return _step(name, collapse=collapse and not self.obj.dry_run)
 
     @overload
     def run(

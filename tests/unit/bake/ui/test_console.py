@@ -109,8 +109,6 @@ HELPER_LINES = [
     ("error", "✗ Lint passed\n"),
     ("warning", "! Lint passed\n"),
     ("info", "Lint passed\n"),
-    ("start", "┌ Lint passed\n"),
-    ("end", "└ Lint passed\n"),
 ]
 
 
@@ -136,8 +134,6 @@ class TestHelperLines:
             ("success", "+ done\n"),
             ("error", "x done\n"),
             ("warning", "! done\n"),
-            ("start", "/ done\n"),
-            ("end", "\\ done\n"),
             ("cmd", "> done\n"),
         ],
     )
@@ -160,7 +156,7 @@ class TestHelperLines:
         console.info("Using Python 3.15", label="NOTE", no_color=True)
         assert capsys.readouterr().err == "[NOTE] Using Python 3.15\n"
 
-    @pytest.mark.parametrize("func_name", ["success", "error", "warning", "info", "start", "end"])
+    @pytest.mark.parametrize("func_name", ["success", "error", "warning", "info"])
     def test_no_builtin_words_or_emoji(self, colour_err: io.StringIO, func_name: str) -> None:
         getattr(console, func_name)("msg")
         output = _text(colour_err)
@@ -420,8 +416,6 @@ class TestOutputToCorrectStream:
         [
             ("echo", "out"),
             ("info", "err"),
-            ("start", "err"),
-            ("end", "err"),
             ("success", "err"),
             ("warning", "err"),
             ("error", "err"),
@@ -454,8 +448,6 @@ class TestStderrOverride:
             ("prefix", True, "err"),
             ("success", False, "out"),
             ("info", False, "out"),
-            ("start", False, "out"),
-            ("end", False, "out"),
             ("cmd", False, "out"),
             ("warning", False, "out"),
             ("error", False, "out"),

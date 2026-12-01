@@ -1,5 +1,5 @@
 import textwrap
-from contextlib import contextmanager
+from contextlib import AbstractContextManager, contextmanager
 from typing import Any, Literal, NotRequired
 
 import rich
@@ -44,7 +44,6 @@ __all__ = [
     "block",
     "cmd",
     "echo",
-    "end",
     "err",
     "error",
     "flush",
@@ -56,7 +55,7 @@ __all__ = [
     "plain_out",
     "prefix",
     "script_block",
-    "start",
+    "step",
     "success",
     "thin_line",
     "warning",
@@ -243,24 +242,18 @@ def info(
     _print_message(console, [], message, no_color=no_color, message_style=BLUE, **kwargs)
 
 
-def start(
-    message: str,
-    *,
-    stderr: bool = True,
-    no_color: bool = False,
-    **kwargs: Unpack[PrintKwargs],
-) -> None:
-    _marked(message, mark=MARKS.open, mark_style=BLUE, stderr=stderr, no_color=no_color, **kwargs)
+def _in_step() -> bool:
+    # lazy: bake.ui.run imports this module
+    from bake.ui.run.step import current_step
+
+    return current_step() is not None
 
 
-def end(
-    message: str,
-    *,
-    stderr: bool = True,
-    no_color: bool = False,
-    **kwargs: Unpack[PrintKwargs],
-) -> None:
-    _marked(message, mark=MARKS.close, mark_style=BLUE, stderr=stderr, no_color=no_color, **kwargs)
+def step(name: str, *, collapse: bool = False) -> AbstractContextManager[None]:
+    # lazy: bake.ui.run imports this module
+    from bake.ui.run.step import step as _step
+
+    return _step(name, collapse=collapse)
 
 
 def echo(
@@ -382,7 +375,7 @@ def script_block(
     print_kwargs.update(kwargs)
     console = _get_console(stderr, no_color=no_color)
     script_text = formatted.strip("\n")
-    if bake_settings.github_actions:
+    if bake_settings.github_actions and not _in_step():
         # GitHub folds the group into one row; groups cannot nest, so block() keeps its rules.
         console.print(f"::group::{title}", **print_kwargs)
         console.print(script_text, **print_kwargs)
