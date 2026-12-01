@@ -249,11 +249,13 @@ def _in_step() -> bool:
     return current_step() is not None
 
 
-def step(name: str, *, collapse: bool = False) -> AbstractContextManager[None]:
+def step(
+    name: str, *, collapse: bool = False, dry_run: bool = False
+) -> AbstractContextManager[None]:
     # lazy: bake.ui.run imports this module
     from bake.ui.run.step import step as _step
 
-    return _step(name, collapse=collapse)
+    return _step(name, collapse=collapse, dry_run=dry_run)
 
 
 def echo(

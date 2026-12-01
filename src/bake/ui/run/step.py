@@ -164,12 +164,13 @@ def _close(name: str, exit_code: int, seconds: float, own: StepWindow | None, gr
 
 
 @contextmanager
-def step(name: str, *, collapse: bool = False) -> Generator[None]:
+def step(name: str, *, collapse: bool = False, dry_run: bool = False) -> Generator[None]:
     outer = _current.get()
     t0 = time.monotonic()
     folded = outer.window if outer is not None else None
     group = outer is None and bake_settings.github_actions
-    own = _open(name, folded, group, collapse)
+    # a dry run prints each command, which a collapsing window would hide
+    own = _open(name, folded, group, collapse and not dry_run)
     token = _current.set(_Step(own or folded))
     exit_code = 0
     try:

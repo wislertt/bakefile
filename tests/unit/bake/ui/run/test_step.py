@@ -153,6 +153,16 @@ class TestStepCollapse:
         assert re.fullmatch(rf"{MARKS.ok} Build  {TIME}", lines[0])
         assert lines[1:] == [""]
 
+    def test_dry_run_prints_a_plain_step(self, live: list[str], err: io.StringIO) -> None:
+        with console.step("Build", collapse=True, dry_run=True):
+            run("exit 2", dry_run=True)
+
+        assert live == []
+        lines = _lines(err)
+        assert lines[0] == f"{MARKS.start} Build"
+        assert lines[1] == f"{MARKS.cmd} exit 2"
+        assert re.fullmatch(rf"{MARKS.ok} Build  {TIME}", lines[2])
+
     @pytest.mark.usefixtures("live")
     def test_failure_shows_passed_results_and_the_failing_output_under_the_gutter(
         self, err: io.StringIO

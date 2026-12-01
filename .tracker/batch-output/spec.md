@@ -209,7 +209,7 @@ A sequential batch:
 
 ### A single shell command
 
-Changed after review (2026-11-30): a single shell command looked like a different tool from a sequential batch, so it now follows the sequential entry.
+Changed after review (2026-11-30): a single shell command looked like a different tool from a sequential batch, so it now follows the sequential entry. Stories 75 and 76 were added later, numbered as tickets 08 and 09 cite them.
 
 64. As a bake user, I want `ctx.run` to print `❯ cmd` before a shell command's raw output, so that I see what is about to run; on an interactive terminal a spinner shows the command until its first output, and a quiet command never prints the `❯` line.
 65. As a bake user, I want a shell command to end with `✓ cmd  time`, the command's first line cut to fit, so that a single command reads like an entry of a sequential batch.
@@ -271,13 +271,13 @@ Added with ticket 11 (2026-12-01): `bake update` failed when `brew upgrade` ran 
 - **Console demo.** A `console-demo` command group in this repo's own `bakefile.py`, kept after the spec lands, with one command per scene. Each ticket adds the scenes for what it builds: 03 `batch`, `batch-fail`, `dry-run`; 04 `sequential`; 05 `batch-many`; 06 `helpers`, `run`, `run-fail`, `script`. A ticket's real-run evidence includes its scenes. Renamed after review (2026-11-30): a bare name is the all-pass scene and `-fail` the one-failure scene, and `batch` became `parallel` since a sequential run is a batch too; `all` expects exactly the `-fail` scenes to fail. Closed tickets keep the old names in their evidence.
 - **The display is its own module**, separate from the runners. It takes events (an entry started, an entry wrote a line, an entry ended with an exit code) and knows two things: what to append to the log, and what the live lines are at a given width and height. The runners own processes, threads, fail-fast and the exit code, and only send events.
 - **Live rendering** uses Rich, already a dependency. Whether to redraw is decided by whether the console is interactive (`console.is_interactive`), not whether it is a terminal: bake forces a terminal in GitHub Actions for colour, and CI must get plain appended lines. Without an interactive console the display only appends.
-- **Display events and shape** (approved with the ticket 02 prototype). Times are seconds since the batch started, stamped by the runner, so the display has no clock and no threads. It gets the full entry list up front, to count skipped entries and line up the name column:
+- **Display events and shape** (approved with the ticket 02 prototype). Times are seconds since the batch started, stamped by the runner, so the display has no clock and no threads. It gets the full entry list up front, to count skipped entries and line up the name column. Amended on build: events carry the entry's `index` in that list, not its `name`, so two entries may share a name; an `Entry` without a command has `command=None`.
 
     ```python
-    @dataclass(frozen=True) class Entry:        name: str; command: str
-    @dataclass(frozen=True) class EntryStarted: name: str; at: float
-    @dataclass(frozen=True) class EntryWrote:   name: str; line: str   # stdout+stderr merged, parallel only
-    @dataclass(frozen=True) class EntryEnded:   name: str; exit_code: int; at: float
+    @dataclass(frozen=True) class Entry:        name: str; command: str | None
+    @dataclass(frozen=True) class EntryStarted: index: int; at: float
+    @dataclass(frozen=True) class EntryWrote:   index: int; line: str   # stdout+stderr merged, parallel only
+    @dataclass(frozen=True) class EntryEnded:   index: int; exit_code: int; at: float
     Event = EntryStarted | EntryWrote | EntryEnded
 
     class BatchDisplay(Protocol):
@@ -313,7 +313,7 @@ bakefile's own `bake foreach`, `bake update` and `bake console-demo` scenes are 
 ## Out of Scope
 
 - Renaming or changing the signature of any console helper, and editing the call sites in `bakelib`.
-- A result line after a passing shell command of `ctx.run`.
+- ~~A result line after a passing shell command of `ctx.run`.~~ Brought into scope by the review of 2026-11-30: story 65.
 - The logger's debug messages.
 - Running the examples' lint or tests from the root `bake lint`, `bake test` or CI.
 - A choice of output mode on `foreach` (mise's `prefix`, `keep-order` and the like).

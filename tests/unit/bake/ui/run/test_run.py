@@ -2727,15 +2727,15 @@ class TestRunCollapse:
             [f"  {MARKS.gutter} line {i}" for i in range(1, 13)] + [f"  {MARKS.gutter} boom"]
         )
 
-    @pytest.mark.usefixtures("live")
     def test_failure_is_shown_even_with_echo_false_and_check_false(
-        self, capfd: pytest.CaptureFixture[str]
+        self, live: list[str], capfd: pytest.CaptureFixture[str]
     ) -> None:
         _ = capfd.readouterr()
 
         result = run("echo boom; exit 2", collapse=True, echo=False, check=False)
 
         assert result.returncode == 2
+        assert live == []
         err = self._err(capfd)
         assert re.fullmatch(rf"{MARKS.fail} echo boom; exit 2  exit 2  \d+\.\ds", err[0])
         assert err[1:] == [f"  {MARKS.gutter} boom"]
@@ -2747,7 +2747,7 @@ class TestRunCollapse:
 
         run("echo hello", collapse=True, echo=False)
 
-        assert live[0] == "spin"
+        assert live == []
         assert self._err(capfd) == []
 
     @pytest.mark.usefixtures("live")

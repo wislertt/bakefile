@@ -48,7 +48,7 @@ console.info(f"Run [code]bakefile init --inline[/code] to create one")
 
 **Markup kwarg scope (labeled helpers):**
 
-- Rich print kwargs (`style`, `emoji`, `markup`, `highlight`, ...) apply to the **message only** — the mark or label is a `Text` object and never affected. Chrome styling uses its own params (`label_style` on `prefix`, `arrow_style` on `cmd`) so rich kwargs are never shadowed
+- Rich print kwargs (`style`, `emoji`, `markup`, `highlight`, ...) apply to the **message only**: the mark or label is a `Text` object and never affected. Chrome styling uses its own params (`label_style` on `prefix`, `arrow_style` on `cmd`) so rich kwargs are never shadowed
 - `console.success("tests[unit] passed", markup=False)` keeps the green mark, prints message literally
 - With markup on (default), rich parses the message: `[unit]`-style tags are consumed, stray `[/tag]` raises `MarkupError`
 - For message text that may contain brackets (paths, globs, subprocess output), pass `markup=False`
@@ -110,7 +110,7 @@ The current step lives in a `contextvar` (`bake/ui/run/step.py`), so `run()` see
 
 - `collapse=True` on an interactive terminal: one spinner line with an 8-line window over every `run()` inside (a `script_block`, batch or other console output still prints above the window), then only the step's result line on a pass. A failure prints the `✗` line and, under the `│` gutter, one result line per finished command and the full output of the failing one. The commands read their output through pipes, not a pty. Without an interactive terminal it prints as `collapse=False`. A step inside a collapsing step folds into its window.
 - GitHub Actions: the outermost step prints `::group::name` instead of its `●` line and its result line after `::endgroup::`, so the result shows while the group is folded.
-- `ctx.step` turns collapse off under `--dry-run`, so each command prints its `❯` line.
+- `dry_run=True` turns collapse off, so each command prints its `❯` line. `ctx.step` passes `--dry-run` to it, as `ctx.run` does.
 
 ## A single shell command
 
@@ -144,7 +144,7 @@ built
 
 - Only on an interactive console (`console.err.is_interactive`; no pty needed, so Windows too). Elsewhere it streams as `collapse=False` does.
 - stdout and stderr are read on two pipes, line by line, into the display (`BatchDisplay(window=8)`); the window shows their last 8 lines in arrival order, fewer on a short terminal, cut with `…`, a `\r` progress line at its last state. `capture_output=True` still returns them apart.
-- A pass leaves the result line (nothing with `echo=False`). A failure leaves the result line and the full output under the `│` gutter, also with `echo=False` or `check=False`, since the output was only ever in the window; `redact=True` keeps it to the result line.
+- A pass leaves the result line. `echo=False` draws no window and leaves nothing on a pass. A failure leaves the result line and the full output under the `│` gutter, also with `echo=False` or `check=False`, since the output was only ever in the window; `redact=True` keeps it to the result line.
 - `run_script(collapse=True)` names the window by the script's title; `run_uv(collapse=True)` streams by default.
 
 `interactive=True` runs the command on bake's own terminal, for commands that prompt through `/dev/tty` (`sudo`, `ssh`, `gpg`, `git` credentials). Every other path starts the command with `start_new_session=True`, so Ctrl-C can kill its whole process tree, which leaves it without a controlling terminal.

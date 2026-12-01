@@ -281,7 +281,8 @@ def run(
         output lines (stdout and stderr in written order) under a spinner
         while the command runs. A pass leaves only the result line; a failure
         leaves the result line and the full output under a gutter, also with
-        ``echo=False``. Elsewhere it streams as ``collapse=False`` does.
+        ``echo=False``, which draws no window. Elsewhere it streams as
+        ``collapse=False`` does.
         Default is False.
     clean_capture_output : bool
         Clean PTY-captured output to the final screen state: strip ANSI
@@ -316,8 +317,8 @@ def run(
         Override the command string displayed in logs and console output.
         The actual command is still executed, but this string is shown instead.
         Useful for hiding complex binary paths or secrets in commands.
-        With ``redact=True`` this also replaces the automatic ``<bin> <redacted>``
-        masking in DEBUG logs — the caller vouches the string is secret-free.
+        With ``redact=True`` this also replaces the automatic ``<redacted>``
+        in the console and DEBUG logs: the caller vouches it is secret-free.
         Default is None (show actual command).
     dry_run : bool
         Display command without executing (dry-run mode).
@@ -335,10 +336,11 @@ def run(
         is the only way to hide a variable from presence-based CLIs. Default is
         None (use system environment).
     redact : bool
-        Keep secret values out of logs and console output. When True: DEBUG
-        entries show ``<bin> <redacted>`` instead of the argv, captured
-        stdout/stderr never appear in log extras or failure dumps, and a
-        failing command prints a generic error instead of its output.
+        Keep secret values out of logs and console output. When True: the
+        command line and DEBUG entries show ``<redacted>`` instead of the
+        argv, captured stdout/stderr never appear in log extras, and a
+        failing command prints ``✗ <redacted>  exit N  time`` without its
+        captured or collapsed output (streamed output is already on screen).
         Default is False (full detail in DEBUG).
     interactive : bool
         Run the command on bake's own terminal: same session and foreground
@@ -408,9 +410,7 @@ def run(
     _validate_params(stream=stream, capture_output=capture_output, collapse=collapse)
     shell = _detect_shell(cmd=cmd, shell=shell)
     cmd_str = _format_cmd_str(cmd=cmd)
-    # redact + no explicit display override: auto-mask to "<bin> <redacted>".
-    # A caller-provided echo_cmd wins as-is — the caller vouches it's
-    # secret-free (that's the point of passing one).
+    # a caller-provided echo_cmd wins over the redact mask: the caller vouches it is secret-free
     cmd_str_for_display = echo_cmd if echo_cmd is not None else _redacted_cmd(cmd_str, redact)
 
     if dry_run:
@@ -420,8 +420,7 @@ def run(
             cmd=cmd, capture_output=capture_output, cwd=cwd, cmd_str_for_display=cmd_str_for_display
         )
 
-    # Multi-line scripts need a temp file on Windows (cmd.exe limitation), and a
-    # shebang needs one everywhere. Checked before _use_sh_on_windows() turns cmd into a list.
+    # cmd.exe cannot run a multi-line script, and a shebang needs a file on every platform
     needs_temp_file = (
         isinstance(cmd, str)
         and shell
@@ -569,8 +568,7 @@ def run_relayed(
     return result.returncode
 
 
-# macOS may hand a SIGINT to any thread, and Python runs the handler only once the main
-# thread wakes, so the main thread waits in slices instead of blocking until the work ends
+# macOS may give SIGINT to any thread, and the handler runs only when the main thread wakes
 _WAIT_SLICE = 0.1
 
 
@@ -727,9 +725,8 @@ class _RunView:
         self._spin = (
             self._window is None
             and not interactive
-            and (
-                self._collapse or (echo and (_can_spin() if stream else console.err.is_interactive))
-            )
+            and echo
+            and (self._collapse or (_can_spin() if stream else console.err.is_interactive))
         )
         self._lock = threading.Lock()
         self._live: Live | None = None

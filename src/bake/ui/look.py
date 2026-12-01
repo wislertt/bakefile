@@ -114,8 +114,7 @@ def start_line(
 
 
 class GutterLine(Text):
-    # One captured output line under a `│` gutter: wraps with the gutter repeated on an
-    # interactive terminal, goes out whole otherwise so CI logs and files keep the line intact.
+    # wraps only on an interactive terminal, so CI logs and files keep each line whole
     def __init__(self, raw: str, *, marks: Marks = MARKS, styled: bool = True) -> None:
         super().__init__("  ")
         body = Text.from_ansi(raw.rsplit("\r", 1)[-1])
