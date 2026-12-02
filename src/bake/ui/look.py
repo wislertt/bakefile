@@ -2,6 +2,7 @@ import sys
 from collections.abc import Iterable
 from dataclasses import dataclass
 
+from rich.color import ColorSystem
 from rich.console import Console, ConsoleOptions
 from rich.segment import Segment
 from rich.text import Text
@@ -14,12 +15,14 @@ __all__ = [
     "UNICODE_MARKS",
     "GutterLine",
     "Marks",
+    "cmd_line",
     "format_duration",
     "gutter_block",
     "print_lines",
     "result_line",
     "start_line",
     "supports_unicode",
+    "to_ansi",
     "to_plain",
     "unstyled",
 ]
@@ -150,6 +153,21 @@ class _GutterRender:
 
     def __rich_console__(self, console: Console, options: ConsoleOptions) -> Iterable[Segment]:
         yield from self.line.__rich_console__(console, options)
+
+
+def cmd_line(command: str, *, marks: Marks = MARKS) -> Text:
+    return Text.assemble((marks.cmd, "bold green"), f" {command}")
+
+
+_STYLES = Console()
+
+
+def to_ansi(line: Text) -> str:
+    # a line saved as a string to print later carries its styles as ANSI codes
+    return "".join(
+        seg.style.render(seg.text, color_system=ColorSystem.STANDARD) if seg.style else seg.text
+        for seg in line.render(_STYLES)
+    )
 
 
 def gutter_block(lines: list[str], *, marks: Marks = MARKS) -> list[Text]:

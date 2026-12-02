@@ -96,7 +96,7 @@ Running tests
 
 ## Steps
 
-`with console.step(name):` (also `ctx.step`) opens a named, timed block of work like a sequential batch entry: `● name` on entry, then `✓ name  time` or `✗ name  exit N  time` and a blank line when the block ends. An exception re-raises after the `✗` line, its exit code taken from `typer.Exit`, `CalledProcessError`, or 1. Inside a step, a `ctx.run` result line dims its command name so the step's own bold result line stands out. Nested steps print flat.
+`with console.step(name):` (also `ctx.step`) opens a named, timed block of work like a sequential batch entry: `● name` on entry, then `✓ name  time` or `✗ name  exit N  time` and a blank line when the block ends (a step that collapsed is a row, not a block, and ends without one). An exception re-raises after the `✗` line, its exit code taken from `typer.Exit`, `CalledProcessError`, or 1. Inside a step, a `ctx.run` result line dims its command name so the step's own bold result line stands out. Nested steps print flat.
 
 ```
 ● Setting up tools

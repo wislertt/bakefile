@@ -11,7 +11,15 @@ from rich.live import Live
 from rich.text import Text
 
 from bake.ui import console
-from bake.ui.look import MARKS, gutter_block, print_lines, result_line, start_line
+from bake.ui.look import (
+    MARKS,
+    cmd_line,
+    gutter_block,
+    print_lines,
+    result_line,
+    start_line,
+    to_ansi,
+)
 from bake.ui.run.display import (
     MAX_LIVE_WIDTH,
     BatchDisplay,
@@ -74,20 +82,20 @@ class StepWindow:
         self._command_at = len(self._record)
         self._command_name, self._command_echo = name, echo
         if echo:
-            self.wrote(f"{MARKS.cmd} {name}")
+            self.wrote(to_ansi(cmd_line(name)))
 
     def command_ended(self, result: Text, *, keep_output: bool, show: bool) -> None:
         if keep_output:
             if not self._command_echo:
                 # a failure names its command even when the command ran quietly
                 with self._lock:
-                    self._record.insert(self._command_at, f"{MARKS.cmd} {self._command_name}")
-            self.wrote(result.plain)
+                    self._record.insert(self._command_at, to_ansi(cmd_line(self._command_name)))
+            self.wrote(to_ansi(result))
             return
         with self._lock:
             del self._record[self._command_at :]
         if show:
-            self.wrote(result.plain)
+            self.wrote(to_ansi(result))
 
     def pause(self) -> None:
         self._live.stop()
@@ -143,7 +151,7 @@ def _print_marker(marker: str) -> None:
 
 def _open(name: str, folded: StepWindow | None, group: bool, collapse: bool) -> StepWindow | None:
     if folded is not None:
-        folded.wrote(start_line(name, None).plain)
+        folded.wrote(to_ansi(start_line(name, None)))
     elif group:
         _print_marker(f"::group::{name}")
     elif collapse and console.err.is_interactive:
@@ -160,7 +168,8 @@ def _close(name: str, exit_code: int, seconds: float, own: StepWindow | None, gr
         if group:
             _print_marker("::endgroup::")
         print_lines(console.err, [result_line(name, exit_code, seconds)])
-    console.err.print()
+        # a block ends with a blank line; a collapsed step is a row, and rows stack
+        console.err.print()
 
 
 @contextmanager
@@ -182,6 +191,6 @@ def step(name: str, *, collapse: bool = False, dry_run: bool = False) -> Generat
         _current.reset(token)
         seconds = time.monotonic() - t0
         if folded is not None:
-            folded.wrote(fit_result(name, exit_code, seconds).plain)
+            folded.wrote(to_ansi(fit_result(name, exit_code, seconds)))
         else:
             _close(name, exit_code, seconds, own, group)

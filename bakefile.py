@@ -352,7 +352,7 @@ class MyBakebook(
         original_text = PYPROJECT_PATH.read_text()
         relaxed_text, relaxed = relax_locked_pins(original_text)
         if relaxed:
-            console.info(f"Relaxed {len(relaxed)} [locked] pins to base floors")
+            console.info(f"Relaxed {len(relaxed)} [locked] pins to base floors", markup=False)
         if relaxed and not self.ctx.dry_run:
             PYPROJECT_PATH.write_text(relaxed_text)
 
@@ -364,7 +364,7 @@ class MyBakebook(
         after = locked_pin_specs(new_text)
         for name in sorted(after):
             if before.get(name) != after[name]:
-                console.info(f"[locked] {name}: {before.get(name)} -> {after[name]}")
+                console.info(f"[locked] {name}: {before.get(name)} -> {after[name]}", markup=False)
         if new_text == PYPROJECT_PATH.read_text():
             return
         if self.ctx.dry_run:
@@ -382,7 +382,7 @@ class MyBakebook(
         lock_map = parse_lock_versions(UV_LOCK_PATH.read_text())
         violations = guard_invariants(lock_map, PYPROJECT_PATH.read_text())
         if not violations:
-            console.success("[locked] pins consistent with base floors and uv.lock")
+            console.success("[locked] pins consistent with base floors and uv.lock", markup=False)
             return
         for violation in violations:
             console.error(violation)

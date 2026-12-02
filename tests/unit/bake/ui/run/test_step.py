@@ -143,7 +143,9 @@ class TestStep:
 
 
 class TestStepCollapse:
-    def test_pass_leaves_only_the_step_result_line(self, live: list[str], err: io.StringIO) -> None:
+    def test_pass_leaves_only_the_step_result_line_with_no_blank_line(
+        self, live: list[str], err: io.StringIO
+    ) -> None:
         with console.step("Build", collapse=True):
             run("echo one")
             run("echo two")
@@ -151,7 +153,7 @@ class TestStepCollapse:
         assert live == ["spin", "stop"]
         lines = _lines(err)
         assert re.fullmatch(rf"{MARKS.ok} Build  {TIME}", lines[0])
-        assert lines[1:] == [""]
+        assert lines[1:] == []
 
     def test_dry_run_prints_a_plain_step(self, live: list[str], err: io.StringIO) -> None:
         with console.step("Build", collapse=True, dry_run=True):
