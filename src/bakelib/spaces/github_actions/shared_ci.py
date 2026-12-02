@@ -4,7 +4,7 @@ from dataclasses import dataclass
 from typing import NamedTuple
 
 from bakelib.managed_content import ManagedFile
-from bakelib.spaces.base.ci_step import CiStep, CiWorkflow
+from bakelib.spaces.base.steps import CiStep, CiWorkflow
 
 from ._job_text import as_lines, indent, with_step_pins
 

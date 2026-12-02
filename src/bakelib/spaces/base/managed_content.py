@@ -12,8 +12,8 @@ from bakelib.managed_content import ManagedContent, ManagedFile, exit_on_error, 
 from bakelib.utils import Fetch
 from bakelib.utils.gitignore import GITHUB, Upstream, render_lines, stack_section
 
-from .lint_step import LintStep
 from .space import BaseSpace
+from .steps import LintStep
 
 MANAGED_CONTENT_GROUP = "managed-content"
 GITIGNORE = ".gitignore"

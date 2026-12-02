@@ -9,7 +9,7 @@ from bake._params import VerboseBoolOption
 from bake.ui.logger import strip_ansi
 from bakelib._params import DurationsOption
 from bakelib.spaces.base import BaseSpace, CiStep, LintStep
-from bakelib.spaces.base.ci_step import CiWorkflow
+from bakelib.spaces.base.steps import CiWorkflow
 
 VENV_BIN = Path.cwd() / ".venv" / "bin"
 TEST_ONLY: frozenset[CiWorkflow] = frozenset({"test"})

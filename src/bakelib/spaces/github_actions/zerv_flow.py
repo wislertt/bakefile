@@ -15,7 +15,7 @@ from bakelib.managed_content import (
     ManagedFile,
     exit_on_error,
 )
-from bakelib.spaces.base.ci_step import CiWorkflow
+from bakelib.spaces.base.steps import CiWorkflow
 from bakelib.utils import Fetch
 
 from ._job_text import JOB_BODY_INDENT, as_lines, indent, pin_blocks

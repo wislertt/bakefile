@@ -20,7 +20,7 @@ from bakelib.utils._mise import (
 )
 
 from ._lint import _LintSpace
-from .ci_step import CiStep
+from .steps import CiStep
 
 
 def orjson_default(obj):

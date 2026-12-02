@@ -5,7 +5,7 @@ from bake import command
 from bake._params import slow_option
 
 from ._migrations import _MigrationsSpace
-from .lint_step import LintStep, LintTier
+from .steps import LintStep, LintTier
 
 OXFMT_SUFFIXES = ("js", "jsx", "ts", "tsx", "css", "json", "json5", "yaml", "yml", "md")
 
