@@ -3034,7 +3034,7 @@ class TestUpdate:
         assert ci.read_text() == bumped
         assert locked_before_first_command[0]["editable"] == {"version": "1.1"}
         assert commands[0] == "pre-commit autoupdate"
-        assert commands[-1] == f"bake --chdir {shlex.quote(str(project))} post-update"
+        assert commands[-1] == f"bake --chdir {shlex.quote(str(project))} post-update -ff"
 
     def test_post_update_syncs_with_refresh(
         self, ctx: Context, project: Path, github: FakeGitHub

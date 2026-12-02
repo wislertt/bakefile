@@ -25,6 +25,8 @@ from bakelib.spaces.base import (
     SetupDevStage,
     SetupDevStep,
     SetupDevSteps,
+    UpdateStage,
+    UpdateStep,
     UpdateSteps,
 )
 from bakelib.spaces.dvc import DvcSpace, MediaDvcSpace
@@ -93,6 +95,8 @@ __all__ = [
     "SubBakebook",
     "SubmodulesSpace",
     "TrivySpace",
+    "UpdateStage",
+    "UpdateStep",
     "UpdateSteps",
     "ZervFlowGitHubActionsSpace",
     "__version__",

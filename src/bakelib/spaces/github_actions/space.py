@@ -6,7 +6,15 @@ import typer
 
 from bake import Context, console
 from bakelib.bakebooks.misc import CiVars
-from bakelib.spaces.base import LintStep, LintSteps, ManagedContentSpace, Migration
+from bakelib.spaces.base import (
+    LintStep,
+    LintSteps,
+    ManagedContentSpace,
+    Migration,
+    UpdateStage,
+    UpdateStep,
+    UpdateSteps,
+)
 from bakelib.utils._mise import local_mise_tools
 
 from .action_pins import bump_action_pins
@@ -101,8 +109,17 @@ class GitHubActionsSpace(ManagedContentSpace, CiVars):
             console.success(f"Updated {path}")
         return changed
 
-    def _update_project(self) -> None:
-        super()._update_project()
-        # sources first, so the rendered pins land on the new defaults
-        self._bump_action_pin_sources()
-        self._actions_up()
+    def _get_update_steps(self) -> UpdateSteps:
+        return (
+            super()
+            ._get_update_steps()
+            .add(
+                {
+                    # an anchor: sources first, so the rendered pins land on the new defaults
+                    "action-pin-sources": UpdateStep(
+                        self._bump_action_pin_sources, priority=UpdateStage.PROJECT - 5
+                    ),
+                    "actions-up": UpdateStep(self._actions_up, parallel=True),
+                }
+            )
+        )

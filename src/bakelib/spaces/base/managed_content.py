@@ -1,6 +1,4 @@
 import re
-from collections.abc import Callable
-from functools import partial
 from pathlib import Path
 from typing import Annotated
 
@@ -13,7 +11,17 @@ from bakelib.utils import Fetch
 from bakelib.utils.gitignore import GITHUB, Upstream, render_lines, stack_section
 
 from .space import BaseSpace
-from .steps import LintStage, LintStep, LintSteps, SetupDevStage, SetupDevStep, SetupDevSteps
+from .steps import (
+    LintStage,
+    LintStep,
+    LintSteps,
+    SetupDevStage,
+    SetupDevStep,
+    SetupDevSteps,
+    UpdateStage,
+    UpdateStep,
+    UpdateSteps,
+)
 
 MANAGED_CONTENT_GROUP = "managed-content"
 GITIGNORE = ".gitignore"
@@ -118,27 +126,23 @@ class ManagedContentSpace(BaseSpace):
         )
         return super()._get_setup_dev_steps().add({"managed-content-sync": sync})
 
-    def _get_update_steps_before_upgrade(self) -> dict[str, Callable[[], object]]:
-        return {
-            **super()._get_update_steps_before_upgrade(),
-            # lock with the outgoing templates, before upgrades replace them
-            "managed-content-lock": self._run_managed_lock,
-        }
-
-    def _get_update_steps_after_upgrade(self) -> dict[str, Callable[[], object]]:
-        return {
-            **super()._get_update_steps_after_upgrade(),
-            "managed-content-refresh": partial(self._sync_managed_content, refresh=True),
-        }
+    def _get_update_steps(self) -> UpdateSteps:
+        # lock with the outgoing templates, before upgrades replace them
+        lock = UpdateStep(self._run_managed_lock, priority=UpdateStage.PRE)
+        refresh = UpdateStep(
+            lambda: self._run_managed_sync(dry_run=self.ctx.dry_run, force=False, refresh=True),
+            priority=UpdateStage.POST,
+        )
+        return (
+            super()
+            ._get_update_steps()
+            .add({"managed-content-lock": lock, "managed-content-refresh": refresh})
+        )
 
     def _check_managed_content_drift(self) -> None:
         content = self._managed_content(Fetch.NEVER)
         content.lock(dry_run=self.ctx.dry_run)
         content.check()
-
-    def _sync_managed_content(self, *, refresh: bool = False) -> None:
-        with self.ctx.step("Syncing managed content"):
-            self._run_managed_sync(dry_run=self.ctx.dry_run, force=False, refresh=refresh)
 
     def get_group_kwargs(self) -> dict[str, GroupKwargs]:
         group_kwargs = super().get_group_kwargs()

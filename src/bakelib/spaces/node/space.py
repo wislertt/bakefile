@@ -5,7 +5,14 @@ from typing import ClassVar
 import typer
 
 from bake import command, console, style
-from bakelib.spaces.base import BaseSpace, LintStage, LintStep, LintSteps
+from bakelib.spaces.base import (
+    BaseSpace,
+    LintStage,
+    LintStep,
+    LintSteps,
+    UpdateStep,
+    UpdateSteps,
+)
 
 LOCKFILES: dict[str, str] = {
     "bun.lock": "bun",
@@ -127,9 +134,9 @@ class BunSpace(BaseNodeSpace):
     def _get_ci_cache_key_files(self) -> set[str]:
         return super()._get_ci_cache_key_files() | {"bun.lock", PACKAGE_JSON}
 
-    def _update_project(self) -> None:
-        super()._update_project()
-        self.ctx.run("bun update")
+    def _get_update_steps(self) -> UpdateSteps:
+        update = UpdateStep(lambda: self.ctx.run("bun update"), parallel=True)
+        return super()._get_update_steps().add({"bun-update": update})
 
 
 class NpmSpace(BaseNodeSpace):
@@ -152,6 +159,6 @@ class NpmSpace(BaseNodeSpace):
     def _get_ci_cache_key_files(self) -> set[str]:
         return super()._get_ci_cache_key_files() | {"package-lock.json", PACKAGE_JSON}
 
-    def _update_project(self) -> None:
-        super()._update_project()
-        self.ctx.run("npm update")
+    def _get_update_steps(self) -> UpdateSteps:
+        update = UpdateStep(lambda: self.ctx.run("npm update"), parallel=True)
+        return super()._get_update_steps().add({"npm-update": update})

@@ -1,6 +1,7 @@
 import os
+import shlex
 import shutil
-from collections.abc import Callable, Generator, Sequence
+from collections.abc import Generator, Sequence
 from contextlib import AbstractContextManager, contextmanager
 from dataclasses import replace
 from functools import partial
@@ -30,10 +31,21 @@ from bakelib.utils._mise import (
 
 from ._lint import _LintSpace
 from .step_runner import PlannedStep, StepAround, plan_steps, run_stepped_command
-from .steps import CiStep, SetupDevStage, SetupDevStep, SetupDevSteps, SetupDevTier
+from .steps import (
+    CiStep,
+    SetupDevStage,
+    SetupDevStep,
+    SetupDevSteps,
+    SetupDevTier,
+    UpdateStage,
+    UpdateStep,
+    UpdateSteps,
+    UpdateTier,
+)
 
 PLATFORM_TIER = "platform"
 TIERS = (PLATFORM_TIER, "tools", "project")
+_FORCE_COLOR_VARIABLES = ("FORCE_COLOR", "CLICOLOR_FORCE")
 
 
 def orjson_default(obj):
@@ -58,6 +70,10 @@ def _global_keyring_env() -> dict[str, str]:
         if (Path(entry) / "keyring").exists():
             return {"PATH": f"{entry}{os.pathsep}{path}"}
     return {}
+
+
+def _runs_in_post_update(item: PlannedStep) -> bool:
+    return item.step.resolved_priority >= UpdateStage.POST
 
 
 def _tiers_from(fast: int, tier: str | None) -> tuple[str, ...]:
@@ -219,12 +235,40 @@ class _ToolsSpace(_LintSpace):
         for install_command in self._get_install_commands():
             self.ctx.run(install_command)
 
-    # fixed spots: they run where BaseSpace puts them, whatever a filling Space's base order
-    def _get_update_steps_before_upgrade(self) -> dict[str, Callable[[], object]]:
-        return {}
+    def _get_update_steps(self) -> UpdateSteps:
+        tools = partial(UpdateStep, tier="tools", parallel=True)
+        project = partial(UpdateStep, parallel=True)
+        return UpdateSteps(
+            {
+                # a cask upgrade may ask for the sudo password
+                "brew": UpdateStep(
+                    lambda: setup_brew(self.ctx),
+                    tier="platform",
+                    machine_lock="brew",
+                    interactive=True,
+                ),
+                # an anchor: it can replace uv itself, so the uv steps start after it
+                "mise-upgrade": UpdateStep(
+                    lambda: self.ctx.run("mise upgrade"),
+                    tier="tools",
+                    priority=UpdateStage.TOOLS - 5,
+                ),
+                "uv-python-upgrade": tools(lambda: self.ctx.run("uv python upgrade")),
+                "uv-tool-upgrade": tools(
+                    lambda: self.ctx.run("uv tool upgrade --all", env=_global_keyring_env())
+                ),
+                "pre-commit-autoupdate": project(lambda: self.ctx.run("pre-commit autoupdate")),
+                "bakefile-upgrade": project(self._upgrade_standalone_bakefile),
+                "apply-migrations": UpdateStep(
+                    self._apply_pending_migrations, priority=UpdateStage.POST
+                ),
+            }
+        )
 
-    def _get_update_steps_after_upgrade(self) -> dict[str, Callable[[], object]]:
-        return {}
+    def _upgrade_standalone_bakefile(self) -> None:
+        if self.ctx.obj.is_standalone_bakefile:
+            self.ctx.run("bakefile lock --upgrade")
+            self.ctx.run("bakefile sync")
 
     @command(help="Setup development environment")
     def setup_dev(
@@ -348,48 +392,114 @@ class _ToolsSpace(_LintSpace):
                 with self.ctx.step("Testing"):
                     self.test()
 
-    def _update_platform_tools(self, platform: PlatformType) -> None:
-        _ = platform
-        setup_brew(self.ctx)
-
-    def _update_tools(self) -> None:
-        self.ctx.run("mise upgrade")
-        self.ctx.run("uv python upgrade")
-        self.ctx.run("uv tool upgrade --all", env=_global_keyring_env())
-
-    def _update_project(self) -> None:
-        self.ctx.run("pre-commit autoupdate")
-        if self.ctx.obj.is_standalone_bakefile:
-            self.ctx.run("bakefile lock --upgrade")
-            self.ctx.run("bakefile sync")
-
     @command(help="Upgrade all dependencies")
     def update(
         self,
         fast: Annotated[
             int,
-            fast_option(
-                help="Skip steps: -f skips platform tool upgrades, -ff also skips tool upgrades"
-            ),
+            fast_option(help="Skip steps: -f skips the platform tier, -ff also skips tools"),
         ] = 0,
+        tier: Annotated[
+            UpdateTier | None, typer.Option("--tier", help="Run only the steps of this tier")
+        ] = None,
+        include: IncludeOption = None,
+        exclude: ExcludeOption = None,
+        plan: PlanOption = False,
+        fail_fast: FailFastOption = True,
+        concurrency: ConcurrencyOption = 0,
     ) -> None:
-        for run in self._get_update_steps_before_upgrade().values():
-            run()
-        if fast < 1:
-            with self.ctx.step("Upgrading platform tools"):
-                self._announce_platform()
-                with self._platform_dry_run():
-                    self._update_platform_tools(self.ctx.platform)
-        if fast < 2:
-            with self.ctx.step("Upgrading tools"):
-                self._update_tools()
-        with self.ctx.step("Upgrading project"):
-            self._update_project()
-        # a fresh process imports the Migrations and templates the upgrades just installed
-        self.ctx.run(self._bake_command("post-update"))
+        planned = self._plan_update_steps(fast=fast, tier=tier, include=include, exclude=exclude)
+        if plan:
+            run_stepped_command(
+                self.ctx, "update", planned, UpdateStage, show_plan=True, fail_fast=fail_fast
+            )
+            return
+        hand_over = any(item.selected for item in planned if _runs_in_post_update(item))
+        try:
+            self._run_update_steps(
+                "update",
+                [item for item in planned if not _runs_in_post_update(item)],
+                fail_fast=fail_fast,
+                concurrency=concurrency,
+            )
+        except typer.Exit:
+            if fail_fast or not hand_over:
+                raise
+            # keep going: the steps of post-update still run, and the failure still counts
+            self._start_post_update(fast, tier, include, exclude, fail_fast, concurrency)
+            raise
+        if hand_over:
+            self._start_post_update(fast, tier, include, exclude, fail_fast, concurrency)
 
     @command(name="post-update", hidden=True, help="Finish `bake update` with the upgraded code")
-    def post_update(self) -> None:
-        self._apply_migrations()
-        for run in self._get_update_steps_after_upgrade().values():
-            run()
+    def post_update(
+        self,
+        fast: Annotated[int, fast_option(help="As in update")] = 0,
+        tier: Annotated[UpdateTier | None, typer.Option("--tier", help="As in update")] = None,
+        include: IncludeOption = None,
+        exclude: ExcludeOption = None,
+        fail_fast: FailFastOption = True,
+        concurrency: ConcurrencyOption = 0,
+    ) -> None:
+        planned = self._plan_update_steps(fast=fast, tier=tier, include=include, exclude=exclude)
+        self._run_update_steps(
+            "post-update",
+            [item for item in planned if _runs_in_post_update(item)],
+            fail_fast=fail_fast,
+            concurrency=concurrency,
+        )
+
+    def _plan_update_steps(
+        self,
+        *,
+        fast: int = 0,
+        tier: UpdateTier | None = None,
+        include: Sequence[str] | None = None,
+        exclude: Sequence[str] | None = None,
+    ) -> list[PlannedStep]:
+        return plan_steps(
+            self._get_update_steps(),
+            tiers=_tiers_from(fast, tier),
+            include=include,
+            exclude=exclude,
+        )
+
+    def _run_update_steps(
+        self, command: str, planned: list[PlannedStep], *, fail_fast: bool, concurrency: int
+    ) -> None:
+        run_stepped_command(
+            self.ctx,
+            command,
+            self._alone_on_an_unsupported_platform(planned),
+            UpdateStage,
+            show_plan=False,
+            fail_fast=fail_fast,
+            concurrency=concurrency,
+            around=self._platform_step_context(),
+        )
+
+    def _start_post_update(
+        self,
+        fast: int,
+        tier: UpdateTier | None,
+        include: Sequence[str] | None,
+        exclude: Sequence[str] | None,
+        fail_fast: bool,
+        concurrency: int,
+    ) -> None:
+        args = ["post-update"]
+        if fast:
+            args.append("-" + "f" * fast)
+        if tier is not None:
+            args += ["--tier", tier]
+        for option, patterns in (("--include", include), ("--exclude", exclude)):
+            for pattern in patterns or ():
+                args += [option, pattern]
+        if not fail_fast:
+            args.append("--no-fail-fast")
+        if concurrency:
+            args += ["--concurrency", str(concurrency)]
+        # in a log the forced colour would make the new process draw live rows into it
+        env = None if console.err.is_interactive else dict.fromkeys(_FORCE_COLOR_VARIABLES)
+        # a fresh process imports what the upgrades installed; it gets the terminal for its rows
+        self.ctx.run(self._bake_command(shlex.join(args)), interactive=True, env=env)

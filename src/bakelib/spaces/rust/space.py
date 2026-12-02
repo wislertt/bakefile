@@ -12,7 +12,16 @@ import zerv
 from tenacity import RetryCallState, retry, retry_if_exception_type, stop_after_attempt
 
 from bake import Context, StrOrNoneCompletedProcess, console, style
-from bakelib.spaces.base import BaseSpace, LintStage, LintSteps, SetupDevStep, SetupDevSteps
+from bakelib.spaces.base import (
+    BaseSpace,
+    LintStage,
+    LintSteps,
+    SetupDevStep,
+    SetupDevSteps,
+    UpdateStage,
+    UpdateStep,
+    UpdateSteps,
+)
 
 _RUSTUP_ERROR_66 = "os error 66"
 CARGO_TOML = "Cargo.toml"
@@ -224,11 +233,27 @@ class RustSpace(BaseSpace):
             )
         )
 
-    def _update_project(self) -> None:
-        super()._update_project()
-        run_rustup_update(self.ctx.run)
-        self.ctx.run("cargo update")
-        check_rust_version_matches_stable(self.ctx)
+    def _get_update_steps(self) -> UpdateSteps:
+        project = partial(UpdateStep, parallel=True)
+        return (
+            super()
+            ._get_update_steps()
+            .add(
+                {
+                    # an anchor: rust-version-check reads the toolchain it installs
+                    "rustup": UpdateStep(
+                        lambda: run_rustup_update(self.ctx.run),
+                        tier="tools",
+                        priority=UpdateStage.TOOLS - 5,
+                        machine_lock="rustup",
+                    ),
+                    "cargo-update": project(lambda: self.ctx.run("cargo update")),
+                    "rust-version-check": project(
+                        lambda: check_rust_version_matches_stable(self.ctx)
+                    ),
+                }
+            )
+        )
 
     def _get_cargo(self) -> dict[str, Any]:
         cargo_toml = Path(CARGO_TOML)

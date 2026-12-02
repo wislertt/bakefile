@@ -29,6 +29,8 @@ from bakelib import (
     PythonLibSpace,
     RenovateSpace,
     SecurityGitHubActionsSpace,
+    UpdateStep,
+    UpdateSteps,
     ZervFlowGitHubActionsSpace,
     params,
 )
@@ -332,10 +334,18 @@ class MyBakebook(
         jobs.ci.deploy_without_env.shown = True
         return jobs
 
-    def _update_project(self) -> None:
-        super()._update_project()
-        self._update_locked_pins()
-        self._update_examples()
+    def _get_update_steps(self) -> UpdateSteps:
+        # alone, so after the project batch: locked-pins re-locks what uv-upgrade wrote
+        return (
+            super()
+            ._get_update_steps()
+            .add(
+                {
+                    "locked-pins-update": UpdateStep(self._update_locked_pins),
+                    "examples-update": UpdateStep(self._update_examples),
+                }
+            )
+        )
 
     def _get_action_pin_sources(self) -> list[Path]:
         return [*super()._get_action_pin_sources(), Path("src")]

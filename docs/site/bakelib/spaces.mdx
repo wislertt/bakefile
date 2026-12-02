@@ -391,16 +391,65 @@ Before the first platform step, setup-dev prints the detected platform once. On 
 
 A run that chains both (`bake -c setup-dev assert-setup-dev`) ends with one tally for each stepped command, `setup-dev` then `lint`.
 
-## Fixed-point steps
+## Update steps
 
-Some work in `bake update` must run at one moment whatever base order the Space that adds it sits in. `BaseSpace` offers a named spot for each; a Space fills one by extending its method with `super()`, and `BaseSpace` decides where it runs:
+`bake update` is a stepped command like setup-dev, with the same three tiers and the same five stage names in `UpdateStage`: `PRE` (10), `PLATFORM` (20), `TOOLS` (30), `PROJECT` (40) and `POST` (50). A Space returns its steps from `_get_update_steps()` as an `UpdateSteps` collection of `UpdateStep`, with the fields and the `add`, `replace` and `remove` verbs of a [setup-dev step](#setup-dev-steps).
 
-| Method                               | Runs                                            | Values                    |
-| ------------------------------------ | ----------------------------------------------- | ------------------------- |
-| `_get_update_steps_before_upgrade()` | in `bake update`, before any upgrade            | callable taking no inputs |
-| `_get_update_steps_after_upgrade()`  | in `bake update`, after upgrades and Migrations | callable taking no inputs |
+`PRE` means with the code and files as they are, before anything is upgraded. `POST` is a process boundary: `bake update` runs every selected step below `POST`, then starts a second bake process, the hidden `bake post-update` command, which builds the steps again from the code the upgrades just installed and runs the ones at `POST` or above. So a step at `POST` applies the new version's Migrations and templates, not the outgoing ones. No second process starts when no selected step sits there.
 
-`ManagedContentSpace` fills both: `managed-content-lock` and `managed-content-refresh`. Each returns an ordered mapping of step name to what it runs, so a project drops or replaces a step by name. In `bake lint` and `bake setup-dev` the same need is met by a stage: `managed-content-drift` is a `PRE_FORMAT` [lint step](#lint-steps) and `managed-content-sync` a `PRE` [setup-dev step](#setup-dev-steps).
+| Step                        | Space                   | Tier     | Stage         | Runs                                                                |
+| --------------------------- | ----------------------- | -------- | ------------- | ------------------------------------------------------------------- |
+| `managed-content-lock`      | `ManagedContentSpace`   | project  | `PRE`         | records the files' edits in `bake.lock`, with the outgoing templates |
+| `brew`                      | `BaseSpace`             | platform | `PLATFORM`    | `brew update`, `upgrade`, `cleanup`, `list`, `leaves`               |
+| `mise-upgrade`              | `BaseSpace`             | tools    | `TOOLS - 5`   | `mise upgrade`                                                      |
+| `rustup`                    | `RustSpace`             | tools    | `TOOLS - 5`   | `rustup update`                                                     |
+| `uv-python-upgrade`         | `BaseSpace`             | tools    | `TOOLS`       | `uv python upgrade`                                                 |
+| `uv-tool-upgrade`           | `BaseSpace`             | tools    | `TOOLS`       | `uv tool upgrade --all`                                             |
+| `action-pin-sources`        | `GitHubActionsSpace`    | project  | `PROJECT - 5` | bumps the action pins in `_get_action_pin_sources()`                |
+| `pre-commit-autoupdate`     | `BaseSpace`             | project  | `PROJECT`     | `pre-commit autoupdate`                                             |
+| `bakefile-upgrade`          | `BaseSpace`             | project  | `PROJECT`     | `bakefile lock --upgrade` and `bakefile sync`, only for a standalone `bakefile.py` |
+| `uv-upgrade`                | `PythonSpace`           | project  | `PROJECT`     | `uv lock --upgrade`, `uv sync --all-extras --all-groups`            |
+| `cargo-update`              | `RustSpace`             | project  | `PROJECT`     | `cargo update`                                                      |
+| `rust-version-check`        | `RustSpace`             | project  | `PROJECT`     | warns when the project's Rust differs from stable                   |
+| `bun-update` / `npm-update` | `BunSpace` / `NpmSpace` | project  | `PROJECT`     | `bun update` / `npm update`                                         |
+| `submodules-update`         | `SubmodulesSpace`       | project  | `PROJECT`     | `git submodule update --init --recursive --remote`                  |
+| `actions-up`                | `GitHubActionsSpace`    | project  | `PROJECT`     | `actions-up --yes --min-age 3`                                      |
+| `apply-migrations`          | `BaseSpace`             | project  | `POST`        | applies each pending [Migration](#migrations) of the upgraded code  |
+| `managed-content-refresh`   | `ManagedContentSpace`   | project  | `POST`        | writes the managed files from the upgraded templates, fetching again |
+
+- `mise-upgrade`, `rustup` and `action-pin-sources` are anchor steps, five below their stage: `mise-upgrade` can replace `uv` itself, `rust-version-check` reads the toolchain `rustup` installs, and the action pins are bumped in their sources before `actions-up` rewrites the workflows.
+- The parallel steps are the two uv steps of the tools tier and every project step at `PROJECT`. Every other step runs alone, so a step a project adds after the project batch without `parallel=True` starts once the batch has ended.
+- `brew` holds the machine lock `brew` and is an interactive step; `rustup` holds `rustup`.
+- `rustup` is a tools step, so `bake update -ff` leaves the Rust toolchain alone and makes no machine-wide change.
+
+```python
+from bakelib import PythonSpace, UpdateStage, UpdateStep, UpdateSteps
+
+
+class MySpace(PythonSpace):
+    def _get_update_steps(self) -> UpdateSteps:
+        steps = super()._get_update_steps()
+        steps.remove("pre-commit-autoupdate")
+        steps.add(
+            {
+                "snapshot-db": UpdateStep(self._snapshot_db, priority=UpdateStage.PRE),
+                # alone, so it starts once uv-upgrade and the rest of the project batch have ended
+                "regenerate-client": UpdateStep(lambda: self.ctx.run("uv run gen-client")),
+                "check-templates": UpdateStep(self._check_templates, priority=UpdateStage.POST),
+            }
+        )
+        return steps
+```
+
+Override `_get_update_steps()`, not `update()` itself. A step is written once and the two processes are not its concern: its priority alone decides which one runs it.
+
+### Running update
+
+`bake update` takes the flags of [setup-dev](#running-setup-dev), with the same meanings and the same default of stopping at the first failure. The tier flags, `--include`, `--exclude`, `--fail-fast` and `--concurrency` are passed on to `bake post-update`, so a selection covers the steps of both processes, and `--plan` lists them all.
+
+- After a fail-fast stop, `post-update` does not start. With `--no-fail-fast` it starts whatever failed before it, and `bake update` still exits 1.
+- Each of the two processes ends with its own tally: `post-update` for the steps at `POST` or above, then `update` for the steps below.
+- `bake --dry-run update` prints the `bake post-update` command and does not start it.
 
 ## Version
 
@@ -442,7 +491,7 @@ class MySpace(BaseSpace):
 
 A **Migration** is a one-off step a Space ships to move projects off something it no longer wants, such as a tool it once added to `mise.toml` or a config file it no longer reads. There is no command for it: `bake lint` fails while a Migration still applies, naming it and how to apply it, `bake setup-dev` applies pending Migrations as its first step, at every `-f` level, and `bake update` applies the upgraded version's Migrations once it has upgraded bakefile.
 
-`bake update --dry-run` previews no Migrations: it upgrades nothing, so it only prints the `bake post-update` step that would apply them. To preview the Migrations that apply now, run `bake --dry-run post-update` or `bake --dry-run setup-dev`.
+`bake --dry-run update` previews no Migrations: it upgrades nothing, so it only prints the `bake post-update` command that would apply them. To preview the Migrations that apply now, run `bake --dry-run post-update` or `bake --dry-run setup-dev`.
 
 Write one as a subclass of `Migration` and return it from `_get_migrations()`, extending the parent's dict through `super()`:
 

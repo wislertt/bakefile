@@ -106,7 +106,7 @@ Whether a **step** runs. Each **stepped command** has its own ordered tiers (lin
 When a **step** runs. A number; lower runs first, equal numbers keep the order the steps were declared in.
 
 **Stage**:
-A named **priority** of one **stepped command** (lint: pre-format, format, check; setup-dev: pre, platform, tools, project, post), so Spaces that do not know each other can place steps relative to the same named moment.
+A named **priority** of one **stepped command** (lint: pre-format, format, check; setup-dev and update: pre, platform, tools, project, post), so Spaces that do not know each other can place steps relative to the same named moment. In update, post is also a process boundary: its steps run in a second bake process, on the code the upgrades installed.
 _Avoid_: fixed-point step, hook, ladder
 
 **Parallel step**:

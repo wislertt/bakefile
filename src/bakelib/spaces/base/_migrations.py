@@ -99,10 +99,3 @@ class _MigrationsSpace(_VersioningSpace):
             except Exception as e:
                 console.error(f"Migration {key} failed: {e}", markup=False)
                 raise typer.Exit(EXIT_ERROR) from e
-
-    def _apply_migrations(self) -> None:
-        # post-update's, until update's apply-migrations is a step with its own row
-        if not self._pending_migrations():
-            return
-        with self.ctx.step("Applying migrations"):
-            self._apply_pending_migrations()

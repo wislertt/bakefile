@@ -7,6 +7,7 @@ import pytest
 from bake import Context
 from bake.cli.common.context import context
 from bake.ui.logger import strip_ansi
+from bake.ui.look import MARKS
 from bakelib.spaces.base import BaseSpace
 from bakelib.spaces.github_actions.space import GitHubActionsSpace
 from bakelib.utils._mise import local_mise_tools
@@ -102,12 +103,13 @@ class TestGitHubActionsSpace:
         self, mock_ctx: Context, capsys: pytest.CaptureFixture
     ) -> None:
         with mock_ctx:
-            GitHubActionsSpace()._update_project()
+            GitHubActionsSpace().update(fast=2)
         err = strip_ansi(capsys.readouterr().err)
-        assert [line.split(" ", 1)[1] for line in err.splitlines()] == [
-            "pre-commit autoupdate",
-            "actions-up --yes --min-age 3",
+        commands = [
+            line.split(" ", 1)[1] for line in err.splitlines() if line.startswith(MARKS.cmd)
         ]
+        assert commands[:-1] == ["pre-commit autoupdate", "actions-up --yes --min-age 3"]
+        assert commands[-1].endswith(" post-update -ff")
 
     def test_pin_sources_are_listed_through_super(self) -> None:
         assert GitHubActionsSpace()._get_action_pin_sources() == []
@@ -131,10 +133,11 @@ class TestGitHubActionsSpace:
         Path("bakefile.py").write_text(OLD_JOB)
 
         with mock_ctx:
-            RepoPinSources()._update_project()
+            RepoPinSources().update(fast=2)
 
         err = strip_ansi(capsys.readouterr().err)
         would_bump = "Would bump action pins in jobs, bakefile.py (dry run)"
+        assert err.index(would_bump) < err.index("pre-commit autoupdate")
         assert err.index(would_bump) < err.index("actions-up --yes --min-age 3")
         assert Path("bakefile.py").read_text() == OLD_JOB
 
@@ -161,13 +164,15 @@ class TestGitHubActionsSpace:
             context(chdir=tmp_path, dry_run=False) as ctx,
             patch.object(ctx, "run", side_effect=lambda cmd, **_kwargs: steps.append(cmd)),
         ):
-            RepoPinSources()._update_project()
+            # one at a time, so the parallel project steps record in plan order
+            RepoPinSources().update(fast=2, concurrency=1)
 
-        assert steps == [
-            "pre-commit autoupdate",
+        assert steps[:-1] == [
             "actions-up --min-age 3",
+            "pre-commit autoupdate",
             "actions-up --yes --min-age 3",
         ]
+        assert steps[-1].endswith(" post-update -ff --concurrency 1")
         assert Path("jobs/lint.yml").read_text() == NEW_JOB
         assert Path("bakefile.py").read_text() == f'JOB = """{NEW_JOB}"""\n'
         err = strip_ansi(capsys.readouterr().err)
@@ -213,10 +218,11 @@ class TestGitHubActionsSpace:
             context(chdir=project, dry_run=dry_run) as ctx,
             patch.object(ctx, "run", side_effect=lambda cmd, **_kwargs: steps.append(cmd)),
         ):
-            code = exit_code(ForeignPinSources()._update_project)
+            code = exit_code(lambda: ForeignPinSources().update(fast=2))
 
         assert code == 1
-        assert steps == ["pre-commit autoupdate"]
+        # the sources come first and update fails fast, so no upgrade and no post-update ran
+        assert steps == []
         err = strip_ansi(capsys.readouterr().err)
         assert f"action pin source {Path(source)} {reason}" in err
         assert "list a source in the bakebook of the repo that holds it" in err

@@ -36,6 +36,15 @@ class SetupDevStage(IntEnum):
     POST = 50
 
 
+class UpdateStage(IntEnum):
+    PRE = 10
+    PLATFORM = 20
+    TOOLS = 30
+    PROJECT = 40
+    # the process boundary: steps from here on run in `post-update`, on the upgraded code
+    POST = 50
+
+
 @dataclass(frozen=True)
 class Step:
     _default_priorities: ClassVar[Mapping[str, int]] = MappingProxyType({})
@@ -87,8 +96,16 @@ class SetupDevStep(Step):
 
 @dataclass(frozen=True)
 class UpdateStep(Step):
+    _default_priorities: ClassVar[Mapping[str, int]] = MappingProxyType(
+        {
+            "platform": UpdateStage.PLATFORM,
+            "tools": UpdateStage.TOOLS,
+            "project": UpdateStage.PROJECT,
+        }
+    )
+
     _: KW_ONLY
-    tier: UpdateTier
+    tier: UpdateTier = "project"
 
 
 class Steps(Mapping[str, StepT]):

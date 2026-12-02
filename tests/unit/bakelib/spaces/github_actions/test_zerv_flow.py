@@ -2099,7 +2099,7 @@ class TestPinSources:
             context(chdir=tmp_path, dry_run=False) as ctx,
             patch.object(ctx, "run", side_effect=actions_up_on_workflows),
         ):
-            ListsJobSources()._update_project()
+            ListsJobSources().update(fast=2)
         files = _sync(ListsJobSources, tmp_path)
 
         assert files["jobs/extra.yml"] == REPO_JOBS.format(checkout=NEW_CHECKOUT)

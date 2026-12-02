@@ -155,4 +155,4 @@ class RootSpace(PythonSpace, MetaBakebook):
 bakebook = RootSpace(sub_bakebooks=["services/*"])
 ```
 
-`bake update-services` tries every SubBakebook and exits non-zero when any failed, as `bake foreach --exclude services/legacy --no-fail-fast update` would. A step override can call it too: bakefile's own `bakefile.py` updates its `examples/*` during `bake update` with `self._foreach(["update", "-ff"], fail_fast=False)`.
+`bake update-services` tries every SubBakebook and exits non-zero when any failed, as `bake foreach --exclude services/legacy --no-fail-fast update` would. A step can call it too: bakefile's own `bakefile.py` updates its `examples/*` in an `examples-update` [update step](/bakelib/spaces#update-steps) that runs `self._foreach(["update", "-ff"], fail_fast=False)`.

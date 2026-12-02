@@ -281,7 +281,7 @@ class TestUpdateMigrations:
         # bake has moved into the bakefile's folder, so a relative -C must be made absolute
         sub_dir = shlex.quote(str(tmp_path / "sub dir"))
         options = "--global --file-name tasks.py --book-name bakebook2"
-        post_update = f"bake --chdir {sub_dir} {options} post-update"
+        post_update = f"bake --chdir {sub_dir} {options} post-update -ff"
         assert err.rstrip().endswith(post_update)
         assert err.index("pre-commit autoupdate") < err.index(post_update)
         # the running process holds the outgoing version's Migrations
@@ -316,9 +316,9 @@ class TestUpdateMigrations:
 
         err = _err(capsys)
         assert "mise unuse old-tool" in err
-        assert "Syncing managed content" not in err
+        assert "would write" not in err
 
-    def test_post_update_failing_apply_exits_2(
+    def test_post_update_failing_apply_exits_1_and_skips_the_sync(
         self, mock_ctx: Context, capsys: pytest.CaptureFixture
     ) -> None:
         space = space_with({"fail": FailingMigration()}, managed=True)
@@ -326,10 +326,10 @@ class TestUpdateMigrations:
         with mock_ctx, pytest.raises(typer.Exit) as exc_info:
             space.post_update()
 
-        assert exc_info.value.exit_code == 2
+        assert exc_info.value.exit_code == 1
         err = _err(capsys)
         assert "Migration fail failed: boom" in err
-        assert "Syncing managed content" not in err
+        assert "would write" not in err
 
     def test_post_update_is_hidden_from_help(self) -> None:
         result = CliRunner().invoke(BaseSpace()._app, ["--help"])
@@ -353,7 +353,7 @@ class TestDeadOptOut:
         [
             (lambda s: s.lint(), 1),
             (_apply_step, 1),
-            (lambda s: s.post_update(), 2),
+            (lambda s: s.post_update(), 1),
         ],
     )
     def test_del_of_missing_migration_fails_naming_the_key(

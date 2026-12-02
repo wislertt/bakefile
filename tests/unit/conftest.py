@@ -1,3 +1,7 @@
+import re
+from collections.abc import Generator
+from typing import Any
+
 import keyring
 import keyring.backend
 import pytest
@@ -68,19 +72,54 @@ def isolate_machine_locks(
     monkeypatch.setattr("bakelib.spaces.base.machine_lock.machine_locks_dir", lambda: locks_dir)
 
 
+# what setup-dev and update run to change the machine or the project's dependencies
+_MACHINE_CHANGING_COMMANDS = re.compile(
+    r"^\s*(?:"
+    r"brew\b|rustup\b|mise\s+(?:upgrade|install|use|unuse)\b|uv\s+(?:tool|python)\s+upgrade\b"
+    r"|uv\s+lock\s+--upgrade\b|uv\s+sync\b|cargo\s+update\b|(?:bun|npm)\s+update\b"
+    r"|pre-commit\s+autoupdate\b|bakefile\s+(?:lock|sync)\b|actions-up\b"
+    r"|git\s+submodule\s+update\b|bake\b.*\bpost-update\b"
+    r")"
+)
+
+
 @pytest.fixture(autouse=True)
-def no_real_platform_tools(monkeypatch: pytest.MonkeyPatch) -> None:
-    # a test with a context that is not dry must never upgrade this machine's brew or mise tools
+def no_real_platform_tools(monkeypatch: pytest.MonkeyPatch) -> Generator[list[str]]:
+    # a test with a context that is not dry must never upgrade this machine's tools or this repo
+    reached: list[str] = []
+
+    def refuse(what: str) -> None:
+        reached.append(what)
+        raise AssertionError(
+            f"{what} reached outside a dry run: use the mock context, "
+            "or give the test Space its own steps"
+        )
+
     def guard(name: str) -> None:
         real = getattr(tools_module, name)
 
         def guarded(ctx: Context) -> None:
-            assert ctx.dry_run, (
-                f"{name} reached outside a dry run: give the test Space its own steps"
-            )
+            if not ctx.dry_run:
+                refuse(name)
             real(ctx)
 
         monkeypatch.setattr(tools_module, name, guarded)
 
     for name in ("setup_brew", "setup_mise", "install_mise_tools"):
         guard(name)
+
+    real_run = Context.run
+
+    def guarded_run(self: Context, cmd: Any, **kwargs: Any) -> Any:
+        dry_run = kwargs.get("dry_run")
+        text = cmd if isinstance(cmd, str) else " ".join(map(str, cmd))
+        if not (self.dry_run if dry_run is None else dry_run) and _MACHINE_CHANGING_COMMANDS.match(
+            text
+        ):
+            refuse(f"`{text}`")
+        return real_run(self, cmd, **kwargs)
+
+    monkeypatch.setattr(Context, "run", guarded_run)
+    yield reached
+    # the step runner turns the refusal into a failed step, so it is raised again here
+    assert not reached, f"reached outside a dry run: {', '.join(reached)}"

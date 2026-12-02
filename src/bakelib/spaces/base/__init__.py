@@ -9,6 +9,8 @@ from .steps import (
     SetupDevStage,
     SetupDevStep,
     SetupDevSteps,
+    UpdateStage,
+    UpdateStep,
     UpdateSteps,
 )
 
@@ -23,5 +25,7 @@ __all__ = [
     "SetupDevStage",
     "SetupDevStep",
     "SetupDevSteps",
+    "UpdateStage",
+    "UpdateStep",
     "UpdateSteps",
 ]

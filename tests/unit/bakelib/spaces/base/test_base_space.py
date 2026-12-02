@@ -783,20 +783,6 @@ class TestPlatformToolsExtension:
         err = strip_ansi(capsys.readouterr().err)
         assert "dry-run mode" not in err.lower()
 
-    def test_update_platform_tools_receives_platform(self, mock_ctx: Context) -> None:
-        received: list[str] = []
-
-        class RecordingSpace(MinimalTestSpace):
-            def _update_platform_tools(self, platform: PlatformType) -> None:
-                received.append(platform)
-
-        space = RecordingSpace()
-
-        with patch.object(bake_settings, "platform", "linux"), mock_ctx:
-            space.update()
-
-        assert received == ["linux"]
-
 
 class TestGlobalKeyringEnv:
     def test_prepends_first_non_venv_keyring_dir(

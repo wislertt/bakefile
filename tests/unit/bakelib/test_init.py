@@ -28,6 +28,8 @@ EXPORTS = {
     "SetupDevStage",
     "SetupDevStep",
     "SetupDevSteps",
+    "UpdateStage",
+    "UpdateStep",
     "UpdateSteps",
     "ManagedContentSpace",
     "ManagedFile",
