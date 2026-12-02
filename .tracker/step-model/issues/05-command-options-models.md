@@ -17,3 +17,19 @@ These concern `--concurrency/-c` and feed the options models:
 - **foreach today** takes `-c N` with `min=1` and treats omitted (`None`) as auto, through `os.cpu_count()`. To match: accept `0`, make `foreach_concurrency` an int defaulting to `0`, and use `os.process_cpu_count()` where it exists (3.13+), which respects a container's CPU limit.
 
 Still open, for this ticket: **foreach times the inner command.** An auto outer run over an auto inner run can start cores x cores processes. Proposed: foreach divides the budget, passing each child about `max(1, budget // children)` unless the user gives `-c` (always passing `-c 1` wastes cores when there are few SubBakebooks). A Make-style jobserver only if that measures as too slow.
+
+## Added by setup-dev and update as stepped commands (2026-12-02)
+
+A step reads a child's own option from the options model. Case to cover: a child flag whose value changes what a step does (not just whether it runs, which is `--include` / `--exclude`). The child extends the model, adds the flag to the command, and the step reads the resolved value:
+
+```python
+class LeetcodeLintOptions(LintOptions):
+    skip_docs: bool = False
+
+
+def _gen_catalog(self) -> None:
+    if not self.lint_options.skip_docs:
+        self.ctx.run("uv run python scripts/gen_catalog.py")
+```
+
+To settle here: how the CLI flag's value reaches the model the step reads (the resolved options of this run, not only the repo's defaults), and the attribute's name.

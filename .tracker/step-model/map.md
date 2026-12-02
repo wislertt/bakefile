@@ -2,7 +2,7 @@
 
 ## Destination
 
-A spec with tickets, ready for `/implement-spec`: lint, setup-dev and update built from named steps ordered by priority, with per-command tiers, locks and `<Command>Options` models, plus foreach as a general fan-out. Lint ships first.
+A spec with tickets, ready for `/implement-spec`: lint, setup-dev and update built from named steps ordered by priority, with per-command tiers, locks and `<Command>Options` models, plus foreach as a general fan-out. Lint ships first. The spec also covers publishing a release candidate to PyPI from a `release/N` branch, the channel the breaking changes are tried through.
 
 ## Notes
 
@@ -17,6 +17,7 @@ A spec with tickets, ready for `/implement-spec`: lint, setup-dev and update bui
 - [Tiers and shared state](issues/03-tiers-and-shared-state-research.md): tiers do not match reach; `mise use` writes the project config; brew fails on a concurrent run and rustup races, while mise, uv, cargo and the pre-commit store wait, so only `brew`, `rustup` and prompting steps need a `machine_lock`; Rust's `rustup update` sits in update's project tier.
 - [DAG step runner prototype](issues/02-dag-step-runner-prototype.md): edges work but sibling Spaces cannot name each other's steps and deletes dangle; the model is prek-style `priority` numbers on a per-command `IntEnum` ladder, steps alone unless `parallel=True`, tier separate, no graph and no lock for lint; prototype on branch `prototype/dag-step-runner`.
 - [Lock terms](issues/04-lock-terms.md): no in-run lock; `machine_lock="name"` is an OS file lock per user (`filelock`) that waits with no timeout and names its holder, with no re-entrancy; prompting steps set `interactive=True`; glossary wording for step, stepped command, tier, priority, stage (replaces fixed-point step), parallel step, machine lock and interactive step.
+- [setup-dev and update as stepped commands](issues/07-setup-dev-and-update-as-stepped-commands.md): one update dict with `UpdateStage.POST` as the process boundary; platform behaviour belongs to the tier and steps read `self.ctx.platform`; stages `PRE`, `PLATFORM`, `TOOLS`, `PROJECT`, `POST` in both commands; a `Step` base with a default priority per tier; child flags become `--include` / `--exclude` or an options-model field; the old override points are removed.
 
 ## Not yet specified
 
@@ -24,7 +25,7 @@ A spec with tickets, ready for `/implement-spec`: lint, setup-dev and update bui
 - How the foreach table's default `args` and the SubBakebooks' options models read together, and whether foreach needs a meta-side way to run platform work once.
 - Nested SubBakebook directories in foreach: whether an ancestor directory and its descendant may run at once (proposed: never, deepest first). No real repo with nested SubBakebooks has been looked at yet.
 - Whether `test` and other commands become stepped commands too.
-- An ADR for the step model, and writing the settled glossary wording (Lock terms) into `GLOSSARY.md` with the implementation; release notes for the breaking changes (`--keep-going`, fixed-point hooks).
+- An ADR for the step model, and writing the settled glossary wording (Lock terms) into `GLOSSARY.md` with the implementation; release notes for the breaking changes (`--keep-going`, fixed-point hooks, the removed setup-dev and update override points).
 
 ## Out of scope
 
