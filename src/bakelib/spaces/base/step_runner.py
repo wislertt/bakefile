@@ -2,8 +2,9 @@ import os
 import threading
 import time
 import traceback
-from collections.abc import Collection, Mapping, Sequence
+from collections.abc import Callable, Collection, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import AbstractContextManager, nullcontext
 from dataclasses import dataclass, field
 from enum import IntEnum
 from fnmatch import fnmatchcase
@@ -17,6 +18,7 @@ from bake.ui.look import MARKS, format_duration
 from bake.ui.run.main import _wait_interruptibly
 from bake.ui.run.step import current_step, exit_code_of
 from bake.ui.run.step_batch import StepBatch
+from bake.ui.style import BLUE
 from bake.ui.summary import RunSummary
 from bake.utils.settings import ENV__BAKE_CONCURRENCY_BUDGET
 
@@ -30,6 +32,7 @@ __all__ = [
     "add_tally",
     "describe_plan",
     "plan_steps",
+    "run_stepped_command",
     "run_steps",
 ]
 
@@ -50,6 +53,10 @@ class StepsResult:
     skipped: list[str] = field(default_factory=list)
     seconds: float = 0.0
     interrupted: bool = False
+
+
+# entered around one step, before its row opens
+StepAround = Callable[[PlannedStep], AbstractContextManager[None]]
 
 
 class StepsInterrupted(KeyboardInterrupt):
@@ -124,13 +131,20 @@ def _report(exc: Exception) -> None:
             console.err.print(line, markup=False, highlight=False, emoji=False)
 
 
+def _say_loose(message: str) -> None:
+    console.err.print(message, style=BLUE, markup=False, highlight=False, emoji=False)
+
+
 def _run_step(ctx: Context, step: Step) -> None:
     # a dry run changes nothing on the machine, so it neither waits nor makes others wait
     if step.machine_lock is None or ctx.dry_run:
         step.run()
         return
+    row = current_step()
+    # a row held until its step ends would show the waiting line only when the wait is over
+    held = row is not None and row.window is not None and not row.window.live
     # taken inside the step's row, so the wait shows there and counts in its time
-    with machine_lock(step.machine_lock):
+    with machine_lock(step.machine_lock, say=_say_loose if held else None):
         step.run()
 
 
@@ -184,9 +198,17 @@ def _workers(concurrency: int, batch_size: int) -> int:
     return min(concurrency, batch_size)
 
 
-def _run_one(ctx: Context, item: PlannedStep, result: StepsResult, *, name_width: int) -> None:
+def _run_one(
+    ctx: Context,
+    item: PlannedStep,
+    result: StepsResult,
+    *,
+    name_width: int,
+    around: StepAround | None,
+) -> None:
     try:
-        code = _run_alone(ctx, item.name, item.step, name_width=name_width)
+        with around(item) if around is not None else nullcontext():
+            code = _run_alone(ctx, item.name, item.step, name_width=name_width)
     except KeyboardInterrupt:
         result.failed.append((item.name, _INTERRUPTED_EXIT_CODE))
         raise
@@ -204,6 +226,7 @@ def _run_together(
     workers: int,
     fail_fast: bool,
     name_width: int,
+    around: StepAround | None,
 ) -> None:
     stop = threading.Event()
     # None while a step runs; a step that never started has no entry
@@ -215,7 +238,11 @@ def _run_together(
         codes[item.name] = None
         code = 0
         try:
-            with ctx.in_thread(), display.step(item.name):
+            with (
+                ctx.in_thread(),
+                around(item) if around is not None else nullcontext(),
+                display.step(item.name),
+            ):
                 try:
                     _call(ctx, item.step)
                 except BaseException as exc:
@@ -258,7 +285,12 @@ def _run_together(
 
 
 def run_steps(
-    ctx: Context, plan: Sequence[PlannedStep], *, fail_fast: bool, concurrency: int = 0
+    ctx: Context,
+    plan: Sequence[PlannedStep],
+    *,
+    fail_fast: bool,
+    concurrency: int = 0,
+    around: StepAround | None = None,
 ) -> StepsResult:
     selected = [item for item in plan if item.selected]
     # one width for every row of the run
@@ -277,7 +309,7 @@ def run_steps(
                     if fail_fast and result.failed:
                         result.skipped.append(item.name)
                     else:
-                        _run_one(ctx, item, result, name_width=name_width)
+                        _run_one(ctx, item, result, name_width=name_width, around=around)
             else:
                 _run_together(
                     ctx,
@@ -286,6 +318,7 @@ def run_steps(
                     workers=workers,
                     fail_fast=fail_fast,
                     name_width=name_width,
+                    around=around,
                 )
     except KeyboardInterrupt:
         seen = {*result.passed, *result.skipped, *(name for name, _ in result.failed)}
@@ -323,3 +356,33 @@ def add_tally(summary: RunSummary, command: str, result: StepsResult) -> None:
         summary.error(message)
     else:
         summary.success(message)
+
+
+def run_stepped_command(
+    ctx: Context,
+    command: str,
+    plan: Sequence[PlannedStep],
+    stages: type[IntEnum],
+    *,
+    show_plan: bool,
+    fail_fast: bool,
+    concurrency: int = 0,
+    around: StepAround | None = None,
+) -> None:
+    if show_plan:
+        console.echo(
+            "\n".join(describe_plan(plan, stages)), markup=False, highlight=False, emoji=False
+        )
+        return
+    result: StepsResult | None = None
+    try:
+        result = run_steps(ctx, plan, fail_fast=fail_fast, concurrency=concurrency, around=around)
+    except StepsInterrupted as exc:
+        result = exc.result
+        raise
+    finally:
+        # a dry run ran nothing, so it has no result to report
+        if result is not None and not ctx.dry_run:
+            add_tally(ctx.summary, command, result)
+    if result.failed:
+        raise typer.Exit(1)

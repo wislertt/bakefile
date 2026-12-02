@@ -158,7 +158,7 @@ bakebook = MySpace()
 
 - `lint()` - Run the fast [lint steps](#lint-steps), one row per step and a tally at the end; `bake lint -s` runs every step
 - `clean()` / `clean_all()` - Clean gitignored files
-- `setup_dev()` - Setup development environment
+- `setup_dev()` - Setup development environment from its [setup-dev steps](#setup-dev-steps), one row per step and a tally at the end
 - `tools()` - List development tools
 - `update()` - Upgrade dependencies
 - `version()` - Show the project version (see [Version](#version))
@@ -295,35 +295,112 @@ waiting for machine lock "brew": held by pid 4312 (bake update in ~/repos/zerv),
 
 A step that may prompt (a sudo password, a login) sets `interactive=True`. It is shown as an open block, never folded to a row, so the prompt stays visible, and it cannot also be `parallel`. Run the prompting command with `self.ctx.run(cmd, interactive=True)`, which puts it on bake's own terminal. With no terminal (CI, a child of `foreach`) the step still runs and the tool decides what to do without one.
 
-## Fixed-point steps
-
-Some work in `bake setup-dev` and `bake update` must run at one moment whatever base order the Space that adds it sits in. `BaseSpace` offers a named spot for each; a Space fills one by extending its method with `super()`, and `BaseSpace` decides where it runs:
-
-| Method                                | Runs                                            | Values                    |
-| ------------------------------------- | ----------------------------------------------- | ------------------------- |
-| `_get_setup_dev_steps_before_clean()` | in `bake setup-dev`, before cleaning            | callable taking no inputs |
-| `_get_update_steps_before_upgrade()`  | in `bake update`, before any upgrade            | callable taking no inputs |
-| `_get_update_steps_after_upgrade()`   | in `bake update`, after upgrades and Migrations | callable taking no inputs |
-
-`ManagedContentSpace` fills all three: `managed-content-sync`, `managed-content-lock` and `managed-content-refresh`. Each returns an ordered mapping of step name to what it runs, so a project drops or replaces a step by name. In `bake lint` the same need is met by a stage: `managed-content-drift` is a `PRE_FORMAT` [lint step](#lint-steps).
-
 ## Setup-dev steps
 
-The project part of `bake setup-dev` runs the named steps of `_get_setup_dev_steps()` in order: the steps of `_get_setup_dev_steps_before_clean()`, then `clean`, `pre-commit-install`, `bakefile-sync` (`bakefile sync --frozen`, only for a standalone `bakefile.py`) and `install-dependencies` (the commands of `_get_install_commands()`). A project changes one by name, as with lint steps:
+`bake setup-dev` is a stepped command like `bake lint`: it runs the named steps of `_get_setup_dev_steps()`, which returns a `SetupDevSteps` collection of name to `SetupDevStep`. Everything [lint steps](#lint-steps) says about the three verbs, placing a step, parallel steps, [machine locks and interactive steps](#machine-locks-and-interactive-steps), the rows and the tally holds here too. What differs is the tiers, the stages and two defaults.
+
+A step is in one of three tiers, which say whether it runs: `platform` (work for the whole machine, such as `brew`), `tools` (the tools the project needs) or `project` (the default). Plain `bake setup-dev` runs all three, `-f` leaves out the platform tier and `-ff` the tools tier too.
+
+A step's priority says when it runs, usually a named stage of `SetupDevStage`: `PRE` (10), `PLATFORM` (20), `TOOLS` (30), `PROJECT` (40) or `POST` (50). A step that sets no priority gets the stage of its tier, so a platform step never runs after the project install by accident, and a step whose tier is replaced moves with it. `PRE` means with the code and files as they are, before anything changes. `POST` is empty in bakelib and free for a project.
+
+| Step                          | Space                 | Tier     | Stage         | Runs                                                                |
+| ----------------------------- | --------------------- | -------- | ------------- | ------------------------------------------------------------------- |
+| `apply-migrations`            | `BaseSpace`           | project  | `PRE`         | the [Migrations](#migrations) that apply                            |
+| `managed-content-sync`        | `ManagedContentSpace` | project  | `PRE`         | writes the managed files                                            |
+| `brew`                        | `BaseSpace`           | platform | `PLATFORM`    | `brew update`, `upgrade`, `cleanup`                                 |
+| `mise`                        | `BaseSpace`           | platform | `PLATFORM`    | `brew install mise`                                                 |
+| `mise-tools`                  | `BaseSpace`           | tools    | `TOOLS - 5`   | `mise use` for each missing tool, then `mise install` and `upgrade` |
+| `uv-python-upgrade`           | `PythonSpace`         | tools    | `TOOLS`       | `uv python upgrade`                                                 |
+| `rustup`                      | `RustSpace`           | tools    | `TOOLS`       | `rustup update`, `rustup install stable`                            |
+| `submodules-sync`             | `SubmodulesSpace`     | tools    | `TOOLS`       | `git submodule update --init --recursive`                           |
+| `clean`                       | `BaseSpace`           | project  | `PROJECT - 5` | the clean                                                           |
+| `pre-commit-install`          | `BaseSpace`           | project  | `PROJECT`     | `pre-commit install`                                                |
+| `bakefile-sync`               | `BaseSpace`           | project  | `PROJECT`     | `bakefile sync --frozen`, only for a standalone `bakefile.py`       |
+| `install-dependencies`        | `BaseSpace`           | project  | `PROJECT`     | the commands of `_get_install_commands()`                           |
+| `fnox-age-key`                | `FnoxSpace`           | project  | `PROJECT`     | makes the age key when it is missing                                |
+| `fnox-bootstrap-secrets`      | `FnoxSpace`           | project  | `PROJECT`     | asks for each bootstrap secret not yet stored                       |
+| `dvc-remote`                  | `DvcSpace`            | project  | `PROJECT`     | sets the DVC remote, then probes it                                 |
+| `pre-commit-install-pre-push` | `DvcSpace`            | project  | `PROJECT`     | `pre-commit install --hook-type pre-push`                           |
+
+- `mise-tools` and `clean` are anchor steps, five below their stage: a step lands after one and before the rest of its stage with a priority alone (`priority=SetupDevStage.TOOLS - 2`), naming no other step.
+- The parallel steps are the three tools steps after `mise-tools` and `pre-commit-install`, `bakefile-sync` and `install-dependencies`. Every other step runs alone, so a step added after the project batch (as `FnoxSpace` and `DvcSpace` do) starts once the install has ended.
+- `brew` and `mise` hold the machine lock `brew`, `rustup` holds `rustup` and `fnox-age-key` holds `fnox`. `brew` and `fnox-bootstrap-secrets` are interactive steps.
 
 ```python
-from collections.abc import Callable
-
-from bakelib import PythonSpace
+from bakelib import PythonSpace, SetupDevStage, SetupDevStep, SetupDevSteps
 
 
 class MySpace(PythonSpace):
-    def _get_setup_dev_steps(self) -> dict[str, Callable[[], object]]:
+    def _get_setup_dev_steps(self) -> SetupDevSteps:
         steps = super()._get_setup_dev_steps()
-        del steps["pre-commit-install"]
-        steps["clean"] = lambda: self.ctx.run("git clean -fdX -e '!.env'")
+        steps.remove("pre-commit-install")
+        steps.replace("brew", run=lambda: self.ctx.run("brew bundle"))
+        steps.add(
+            {
+                "apt-packages": SetupDevStep(self._apt_install, tier="platform"),
+                "playwright": SetupDevStep(
+                    lambda: self.ctx.run("uv run playwright install"), parallel=True
+                ),
+                "seed-db": SetupDevStep(self._seed_db, priority=SetupDevStage.POST),
+            }
+        )
         return steps
+
+    def _apt_install(self) -> None:
+        if self.ctx.platform == "linux":
+            self.ctx.run("sudo apt-get install -y graphviz", interactive=True)
 ```
+
+`replace("brew", run=...)` keeps the step's tier, machine lock and interactive flag. A step takes no arguments: it reads what it needs from `self` and `self.ctx`, and the platform from `self.ctx.platform`. Override `_get_setup_dev_steps()`, not `setup_dev()` itself, and change what installs the project's dependencies in `_get_install_commands()`, which CI reads too.
+
+### Step size and names
+
+- A step is the smallest unit a project would want to replace, drop, or see pass or fail on its own row.
+- Steps do not pass values to each other. Commands that share a computed value, or make no sense apart, are one step whose `run` is a method; a value several steps need comes from a method on the Space.
+- Name a step for its tool or subject, in kebab case (`brew`, `rustup`, `install-dependencies`). The same work has the same name in every command, and a verb suffix appears only when one tool has several steps (`mise-tools`, `mise-upgrade`).
+
+### Running setup-dev
+
+| Flag                             | Effect                                                                                               |
+| -------------------------------- | ---------------------------------------------------------------------------------------------------- |
+| `-f`, `--fast`                   | Leave out the platform tier; `-ff` leaves out the tools tier too                                     |
+| `--tier NAME`                    | Run only that tier (`platform`, `tools` or `project`)                                                |
+| `--include NAME`                 | Of the selected tiers, run only the steps matching this name or glob; repeat for more                |
+| `--exclude NAME`                 | Skip the steps matching this name or glob; repeat for more                                           |
+| `--plan`                         | Print every step in run order with its tier, priority, stage and whether it is selected; run nothing |
+| `--fail-fast` / `--no-fail-fast` | Stop at the first failed step (the default), or keep going                                           |
+| `-c N`, `--concurrency N`        | How many parallel steps run at once: `0` (the default) is one per CPU, `1` runs every step in order  |
+
+The flags behave as in [lint](#running-lint), with one difference: setup-dev stops at the first failure, so a later step never runs on a broken state, and the tally counts the steps it never started as skipped. It exits 1 when a step failed.
+
+```
+✓ apply-migrations      0.1s
+✓ managed-content-sync  0.0s
+✓ clean                 0.3s
+✓ pre-commit-install    0.4s
+✓ bakefile-sync         0.0s
+✗ install-dependencies  exit 1  0.5s
+  │ ❯ uv sync --all-extras --all-groups --frozen
+  │ ...
+
+✗ setup-dev  5 passed, 1 failed in 1.4s
+    ✗ install-dependencies (exit 1)
+```
+
+Before the first platform step, setup-dev prints the detected platform once. On a platform the Space does not support (`_get_supported_platforms()`, macOS by default) it warns once and every platform-tier step runs as a dry run: its commands print and do not start.
+
+A run that chains both (`bake -c setup-dev assert-setup-dev`) ends with one tally for each stepped command, `setup-dev` then `lint`.
+
+## Fixed-point steps
+
+Some work in `bake update` must run at one moment whatever base order the Space that adds it sits in. `BaseSpace` offers a named spot for each; a Space fills one by extending its method with `super()`, and `BaseSpace` decides where it runs:
+
+| Method                               | Runs                                            | Values                    |
+| ------------------------------------ | ----------------------------------------------- | ------------------------- |
+| `_get_update_steps_before_upgrade()` | in `bake update`, before any upgrade            | callable taking no inputs |
+| `_get_update_steps_after_upgrade()`  | in `bake update`, after upgrades and Migrations | callable taking no inputs |
+
+`ManagedContentSpace` fills both: `managed-content-lock` and `managed-content-refresh`. Each returns an ordered mapping of step name to what it runs, so a project drops or replaces a step by name. In `bake lint` and `bake setup-dev` the same need is met by a stage: `managed-content-drift` is a `PRE_FORMAT` [lint step](#lint-steps) and `managed-content-sync` a `PRE` [setup-dev step](#setup-dev-steps).
 
 ## Version
 
@@ -420,7 +497,7 @@ class MyBakebook(MySpace):
         return migrations
 ```
 
-Once upstream removes that Migration, the `del` fails: `bake lint` fails its migration steps and `bake setup-dev` exits 2, each with a message naming the key, so you delete the dead line.
+Once upstream removes that Migration, the `del` fails: `bake lint` fails its migration steps and `bake setup-dev` fails its `apply-migrations` step, each with a message naming the key, so you delete the dead line.
 
 ## Other bakelib helpers
 

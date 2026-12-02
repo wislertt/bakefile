@@ -780,15 +780,15 @@ class TestLint:
 
 
 class TestSetupDev:
-    def test_syncs_before_the_clean_that_may_remove_the_venv_bake_runs_from(
+    def test_syncs_before_the_clean(
         self, mock_ctx: Context, project: Path, capsys: pytest.CaptureFixture
     ) -> None:
         with mock_ctx:
             ManagedSpace().setup_dev(fast=2)
 
         err = strip_ansi(capsys.readouterr().err)
-        assert err.index("would write oxfmt.config.ts") < err.index("Cleaning")
-        assert err.index("Cleaning") < err.index("pre-commit install")
+        assert err.index("would write oxfmt.config.ts") < err.index("git clean")
+        assert err.index("git clean") < err.index("pre-commit install")
         assert list(project.iterdir()) == []
 
     def test_writes_managed_files(self, ctx: Context, project: Path) -> None:

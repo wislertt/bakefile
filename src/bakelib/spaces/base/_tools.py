@@ -1,7 +1,9 @@
 import os
 import shutil
-from collections.abc import Callable, Generator
-from contextlib import contextmanager
+from collections.abc import Callable, Generator, Sequence
+from contextlib import AbstractContextManager, contextmanager
+from dataclasses import replace
+from functools import partial
 from pathlib import Path
 from typing import Annotated
 
@@ -10,7 +12,14 @@ import typer
 
 from bake import command, console
 from bake._params import fast_option
-from bake.utils.settings import PlatformType, bake_settings
+from bake.utils.settings import PlatformType
+from bakelib._params import (
+    ConcurrencyOption,
+    ExcludeOption,
+    FailFastOption,
+    IncludeOption,
+    PlanOption,
+)
 from bakelib.utils._brew import setup_brew
 from bakelib.utils._mise import (
     _strip_mise_options,
@@ -20,7 +29,11 @@ from bakelib.utils._mise import (
 )
 
 from ._lint import _LintSpace
-from .steps import CiStep
+from .step_runner import PlannedStep, StepAround, plan_steps, run_stepped_command
+from .steps import CiStep, SetupDevStage, SetupDevStep, SetupDevSteps, SetupDevTier
+
+PLATFORM_TIER = "platform"
+TIERS = (PLATFORM_TIER, "tools", "project")
 
 
 def orjson_default(obj):
@@ -47,30 +60,59 @@ def _global_keyring_env() -> dict[str, str]:
     return {}
 
 
+def _tiers_from(fast: int, tier: str | None) -> tuple[str, ...]:
+    # -f drops the platform tier and -ff the tools tier too; --tier runs that tier alone
+    if tier is not None:
+        return (tier,)
+    return TIERS[min(fast, len(TIERS) - 1) :]
+
+
 class _ToolsSpace(_LintSpace):
     def _get_supported_platforms(self) -> set[PlatformType]:
         return {"macos"}
 
-    @contextmanager
-    def _platform_tools_context(self) -> Generator[PlatformType]:
-        platform = bake_settings.platform
-        console.echo(f"Detected platform: {platform}")
-        if platform not in self._get_supported_platforms():
+    def _platform_supported(self) -> bool:
+        return self.ctx.platform in self._get_supported_platforms()
+
+    def _alone_on_an_unsupported_platform(self, plan: list[PlannedStep]) -> list[PlannedStep]:
+        if self._platform_supported():
+            return plan
+        # the dry-run override is process-wide, so a platform step must not share a batch
+        return [
+            replace(item, step=replace(item.step, parallel=False))
+            if item.step.tier == PLATFORM_TIER
+            else item
+            for item in plan
+        ]
+
+    def _announce_platform(self) -> None:
+        console.echo(f"Detected platform: {self.ctx.platform}")
+        if not self._platform_supported():
             console.warning(
-                f"Platform '{platform}' is not officially supported. "
-                "Platform tool setup will run in dry-run mode."
+                f"Platform '{self.ctx.platform}' is not officially supported. "
+                "Platform steps will run in dry-run mode."
             )
-            overridden_dry_run = True
-        else:
-            overridden_dry_run = self.ctx.dry_run
 
-        with self.ctx.override_dry_run(overridden_dry_run):
-            yield platform
+    def _platform_dry_run(self) -> AbstractContextManager[None]:
+        return self.ctx.override_dry_run(self.ctx.dry_run or not self._platform_supported())
 
-    def _setup_platform_tools(self, platform: PlatformType) -> None:
-        _ = platform
-        setup_brew(self.ctx)
-        setup_mise(self.ctx)
+    def _platform_step_context(self) -> StepAround:
+        announced = False
+
+        @contextmanager
+        def around(item: PlannedStep) -> Generator[None]:
+            nonlocal announced
+            if item.step.tier != PLATFORM_TIER:
+                yield
+                return
+            if not announced:
+                # once per run, before the first platform step's row
+                announced = True
+                self._announce_platform()
+            with self._platform_dry_run():
+                yield
+
+        return around
 
     def _get_mise_tools(self) -> set[str]:
         return {
@@ -108,7 +150,7 @@ class _ToolsSpace(_LintSpace):
             for tool in missing_tools:
                 self.ctx.run(f"mise use '{tool}'")
 
-    def _setup_tools(self) -> None:
+    def _install_mise_tools(self) -> None:
         self._add_mise_tools()
         install_mise_tools(self.ctx)
 
@@ -140,22 +182,34 @@ class _ToolsSpace(_LintSpace):
     def _get_gitignore_lines(self) -> set[str]:
         return set()
 
-    def _setup_project(self) -> None:
-        for run in self._get_setup_dev_steps().values():
-            run()
-
-    def _get_setup_dev_steps(self) -> dict[str, Callable[[], object]]:
-        return {
-            **self._get_setup_dev_steps_before_clean(),
-            "clean": self._clean_for_setup_dev,
-            "pre-commit-install": lambda: self.ctx.run("pre-commit install"),
-            "bakefile-sync": self._sync_standalone_bakefile,
-            "install-dependencies": self._run_install_commands,
-        }
+    def _get_setup_dev_steps(self) -> SetupDevSteps:
+        platform = partial(SetupDevStep, tier="platform", machine_lock="brew")
+        project = partial(SetupDevStep, parallel=True)
+        return SetupDevSteps(
+            {
+                "apply-migrations": SetupDevStep(
+                    self._apply_pending_migrations, priority=SetupDevStage.PRE
+                ),
+                # a cask upgrade may ask for the sudo password
+                "brew": platform(lambda: setup_brew(self.ctx), interactive=True),
+                # brew install fails on a concurrent brew run, so it takes brew's lock too
+                "mise": platform(lambda: setup_mise(self.ctx)),
+                # an anchor: it provides uv and rustup for the tools steps after it
+                "mise-tools": SetupDevStep(
+                    self._install_mise_tools, tier="tools", priority=SetupDevStage.TOOLS - 5
+                ),
+                # an anchor: it may remove the venv, so the project steps come after it
+                "clean": SetupDevStep(
+                    self._clean_for_setup_dev, priority=SetupDevStage.PROJECT - 5
+                ),
+                "pre-commit-install": project(lambda: self.ctx.run("pre-commit install")),
+                "bakefile-sync": project(self._sync_standalone_bakefile),
+                "install-dependencies": project(self._run_install_commands),
+            }
+        )
 
     def _clean_for_setup_dev(self) -> None:
-        with self.ctx.step("Cleaning"):
-            self.clean(exclude_patterns=None, default_excludes=True)
+        self.clean(exclude_patterns=None, default_excludes=True)
 
     def _sync_standalone_bakefile(self) -> None:
         if self.ctx.obj.is_standalone_bakefile:
@@ -166,9 +220,6 @@ class _ToolsSpace(_LintSpace):
             self.ctx.run(install_command)
 
     # fixed spots: they run where BaseSpace puts them, whatever a filling Space's base order
-    def _get_setup_dev_steps_before_clean(self) -> dict[str, Callable[[], object]]:
-        return {}
-
     def _get_update_steps_before_upgrade(self) -> dict[str, Callable[[], object]]:
         return {}
 
@@ -180,21 +231,43 @@ class _ToolsSpace(_LintSpace):
         self,
         fast: Annotated[
             int,
-            fast_option(help="Skip steps: -f skips platform tools, -ff also skips tools"),
+            fast_option(help="Skip steps: -f skips the platform tier, -ff also skips tools"),
         ] = 0,
+        tier: Annotated[
+            SetupDevTier | None, typer.Option("--tier", help="Run only the steps of this tier")
+        ] = None,
+        include: IncludeOption = None,
+        exclude: ExcludeOption = None,
+        plan: PlanOption = False,
+        fail_fast: FailFastOption = True,
+        concurrency: ConcurrencyOption = 0,
     ) -> None:
-        self._apply_migrations()
-        if fast < 1:
-            with (
-                self.ctx.step("Setting up platform tools"),
-                self._platform_tools_context() as platform,
-            ):
-                self._setup_platform_tools(platform)
-        if fast < 2:
-            with self.ctx.step("Setting up tools"):
-                self._setup_tools()
-        with self.ctx.step("Setting up project"):
-            self._setup_project()
+        planned = self._plan_setup_dev_steps(fast=fast, tier=tier, include=include, exclude=exclude)
+        run_stepped_command(
+            self.ctx,
+            "setup-dev",
+            planned if plan else self._alone_on_an_unsupported_platform(planned),
+            SetupDevStage,
+            show_plan=plan,
+            fail_fast=fail_fast,
+            concurrency=concurrency,
+            around=self._platform_step_context(),
+        )
+
+    def _plan_setup_dev_steps(
+        self,
+        *,
+        fast: int = 0,
+        tier: SetupDevTier | None = None,
+        include: Sequence[str] | None = None,
+        exclude: Sequence[str] | None = None,
+    ) -> list[PlannedStep]:
+        return plan_steps(
+            self._get_setup_dev_steps(),
+            tiers=_tiers_from(fast, tier),
+            include=include,
+            exclude=exclude,
+        )
 
     def _assert_which_path(
         self,
@@ -303,11 +376,10 @@ class _ToolsSpace(_LintSpace):
         for run in self._get_update_steps_before_upgrade().values():
             run()
         if fast < 1:
-            with (
-                self.ctx.step("Upgrading platform tools"),
-                self._platform_tools_context() as platform,
-            ):
-                self._update_platform_tools(platform)
+            with self.ctx.step("Upgrading platform tools"):
+                self._announce_platform()
+                with self._platform_dry_run():
+                    self._update_platform_tools(self.ctx.platform)
         if fast < 2:
             with self.ctx.step("Upgrading tools"):
                 self._update_tools()

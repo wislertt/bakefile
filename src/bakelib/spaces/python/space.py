@@ -8,7 +8,7 @@ import zerv
 from bake._params import VerboseBoolOption
 from bake.ui.logger import strip_ansi
 from bakelib._params import DurationsOption
-from bakelib.spaces.base import BaseSpace, CiStep, LintStage, LintSteps
+from bakelib.spaces.base import BaseSpace, CiStep, LintStage, LintSteps, SetupDevStep, SetupDevSteps
 from bakelib.spaces.base.steps import CiWorkflow
 
 VENV_BIN = Path.cwd() / ".venv" / "bin"
@@ -168,9 +168,11 @@ class PythonSpace(BaseSpace):
         else:
             self._command_not_available("test_all")
 
-    def _setup_tools(self) -> None:
-        super()._setup_tools()
-        self.ctx.run("uv python upgrade")
+    def _get_setup_dev_steps(self) -> SetupDevSteps:
+        upgrade = SetupDevStep(
+            lambda: self.ctx.run("uv python upgrade"), tier="tools", parallel=True
+        )
+        return super()._get_setup_dev_steps().add({"uv-python-upgrade": upgrade})
 
     def _get_install_commands(self) -> list[str]:
         return [*super()._get_install_commands(), "uv sync --all-extras --all-groups --frozen"]

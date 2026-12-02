@@ -292,7 +292,7 @@ bakebook = MyBakebook()
 **Key points:**
 
 - `self.ctx` is only available within command execution (raises `ContextNotAvailableError` otherwise)
-- Access context features: `ctx.run()`, `ctx.dry_run`, `ctx.verbosity`, `ctx.bakebook`, `ctx.invocation_dir`, `ctx.summary`
+- Access context features: `ctx.run()`, `ctx.dry_run`, `ctx.verbosity`, `ctx.bakebook`, `ctx.invocation_dir`, `ctx.platform`, `ctx.summary`
 - The current context is kept per thread: code run on a worker thread reads `self.ctx` only inside `with ctx.in_thread():`, entered in that thread (the step runner does this for parallel steps)
 - No need to pass `ctx: Context` as a parameter in your command functions
 
@@ -321,6 +321,9 @@ self.ctx.verbosity  # 0=silent, 1=WARNING, 2=INFO, 3=DEBUG
 
 # Invocation directory: where `bake` was called from (commands run in the bakefile.py's directory)
 self.ctx.invocation_dir
+
+# Platform bake runs on: "macos", "linux", "windows" or "other"
+self.ctx.platform
 
 # Run summary: set a message aside; bake prints all entries together as the last output of the run
 self.ctx.summary.warning(

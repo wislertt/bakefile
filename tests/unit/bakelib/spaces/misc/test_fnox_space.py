@@ -119,8 +119,8 @@ class TestAssertAgeKey:
         assert "bake setup-fnox" in err
 
 
-class TestSetupProjectHook:
-    def test_setup_project_ensures_age_key(
+class TestSetupDevSteps:
+    def test_setup_dev_ensures_age_key(
         self,
         mock_ctx: Context,
         capsys: pytest.CaptureFixture,
@@ -131,7 +131,7 @@ class TestSetupProjectHook:
         monkeypatch.chdir(tmp_path)
         space = FnoxSpace(fnox_age_key_file=key_file)
         with mock_ctx:
-            space._setup_project()
+            space.setup_dev(include=["fnox-*"])
         err = strip_ansi(capsys.readouterr().err)
         assert "age-keygen" in err
 

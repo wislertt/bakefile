@@ -1,5 +1,4 @@
 from collections.abc import Callable
-from pathlib import Path
 
 import pytest
 
@@ -8,15 +7,10 @@ from bake.ui.logger import strip_ansi
 from bakelib.spaces.base import BaseSpace, ManagedContentSpace
 from bakelib.spaces.python.space import PythonSpace
 
-OXFMT_CMD = 'oxfmt "**/'
-
 
 class MarkerSpace(BaseSpace):
     def _echo(self, spot: str) -> Callable[[], object]:
         return lambda: self.ctx.run(f"echo {spot}")
-
-    def _get_setup_dev_steps_before_clean(self) -> dict[str, Callable[[], object]]:
-        return {**super()._get_setup_dev_steps_before_clean(), "marker": self._echo("before-clean")}
 
     def _get_update_steps_before_upgrade(self) -> dict[str, Callable[[], object]]:
         return {
@@ -40,17 +34,6 @@ class MarkerAfterStack(PythonSpace, MarkerSpace): ...
 BOTH_ORDERS = pytest.mark.parametrize(
     "space", [MarkerFirst, MarkerAfterStack], ids=["marker-first", "marker-after-stack"]
 )
-
-
-@BOTH_ORDERS
-def test_setup_dev_runs_the_before_clean_step_before_cleaning(
-    space: type[BaseSpace], mock_ctx: Context, capsys: pytest.CaptureFixture
-) -> None:
-    with mock_ctx:
-        space().setup_dev(fast=2)
-
-    err = strip_ansi(capsys.readouterr().err)
-    assert err.index("echo before-clean") < err.index("Cleaning") < err.index("pre-commit install")
 
 
 @BOTH_ORDERS
@@ -78,7 +61,6 @@ def test_post_update_runs_the_after_upgrade_step(
 def test_bare_base_space_fills_no_spot() -> None:
     space = BaseSpace()
 
-    assert space._get_setup_dev_steps_before_clean() == {}
     assert space._get_update_steps_before_upgrade() == {}
     assert space._get_update_steps_after_upgrade() == {}
 
@@ -86,34 +68,5 @@ def test_bare_base_space_fills_no_spot() -> None:
 def test_managed_content_fills_every_spot() -> None:
     space = ManagedContentSpace()
 
-    assert list(space._get_setup_dev_steps_before_clean()) == ["managed-content-sync"]
     assert list(space._get_update_steps_before_upgrade()) == ["managed-content-lock"]
     assert list(space._get_update_steps_after_upgrade()) == ["managed-content-refresh"]
-
-
-class ManagedFirst(ManagedContentSpace, PythonSpace): ...
-
-
-class ManagedAfterStack(PythonSpace, ManagedContentSpace): ...
-
-
-MANAGED_BOTH_ORDERS = pytest.mark.parametrize(
-    "space", [ManagedFirst, ManagedAfterStack], ids=["managed-first", "managed-after-stack"]
-)
-
-
-@MANAGED_BOTH_ORDERS
-def test_setup_dev_syncs_managed_content_before_cleaning(
-    space: type[BaseSpace],
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-    mock_ctx: Context,
-    capsys: pytest.CaptureFixture,
-) -> None:
-    monkeypatch.chdir(tmp_path)
-    with mock_ctx:
-        space().setup_dev(fast=2)
-
-    err = strip_ansi(capsys.readouterr().err)
-    assert err.index("would write oxfmt.config.ts") < err.index("Cleaning")
-    assert list(tmp_path.iterdir()) == []

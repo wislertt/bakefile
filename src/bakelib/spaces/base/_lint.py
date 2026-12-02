@@ -5,19 +5,18 @@ from typing import Annotated
 
 import typer
 
-from bake import command, console
+from bake import command
 from bake._params import slow_option
+from bakelib._params import (
+    ConcurrencyOption,
+    ExcludeOption,
+    FailFastOption,
+    IncludeOption,
+    PlanOption,
+)
 
 from ._migrations import _MigrationsSpace
-from .step_runner import (
-    PlannedStep,
-    StepsInterrupted,
-    StepsResult,
-    add_tally,
-    describe_plan,
-    plan_steps,
-    run_steps,
-)
+from .step_runner import PlannedStep, plan_steps, run_stepped_command
 from .steps import LintStage, LintStep, LintSteps, LintTier
 
 OXFMT_SUFFIXES = ("js", "jsx", "ts", "tsx", "css", "json", "json5", "yaml", "yml", "md")
@@ -47,53 +46,21 @@ class _LintSpace(_MigrationsSpace):
         tier: Annotated[
             LintTier | None, typer.Option("--tier", help="Run only the steps of this tier")
         ] = None,
-        include: Annotated[
-            list[str] | None,
-            typer.Option("--include", help="Run only steps whose name matches this name or glob"),
-        ] = None,
-        exclude: Annotated[
-            list[str] | None,
-            typer.Option("--exclude", help="Skip steps whose name matches this name or glob"),
-        ] = None,
-        plan: Annotated[
-            bool,
-            typer.Option("--plan", help="Print every step in run order and run nothing"),
-        ] = False,
-        fail_fast: Annotated[
-            bool,
-            typer.Option("--fail-fast/--no-fail-fast", help="Stop at the first failed step"),
-        ] = False,
-        concurrency: Annotated[
-            int,
-            typer.Option(
-                "--concurrency",
-                "-c",
-                min=0,
-                help="Parallel steps run at once: 0 is one per CPU, 1 runs them in order",
-            ),
-        ] = 0,
+        include: IncludeOption = None,
+        exclude: ExcludeOption = None,
+        plan: PlanOption = False,
+        fail_fast: FailFastOption = False,
+        concurrency: ConcurrencyOption = 0,
     ) -> None:
-        planned = self._plan_lint_steps(slow=slow, tier=tier, include=include, exclude=exclude)
-        if plan:
-            console.echo(
-                "\n".join(describe_plan(planned, LintStage)),
-                markup=False,
-                highlight=False,
-                emoji=False,
-            )
-            return
-        result: StepsResult | None = None
-        try:
-            result = run_steps(self.ctx, planned, fail_fast=fail_fast, concurrency=concurrency)
-        except StepsInterrupted as exc:
-            result = exc.result
-            raise
-        finally:
-            # a dry run ran nothing, so it has no result to report
-            if result is not None and not self.ctx.dry_run:
-                add_tally(self.ctx.summary, "lint", result)
-        if result.failed:
-            raise typer.Exit(1)
+        run_stepped_command(
+            self.ctx,
+            "lint",
+            self._plan_lint_steps(slow=slow, tier=tier, include=include, exclude=exclude),
+            LintStage,
+            show_plan=plan,
+            fail_fast=fail_fast,
+            concurrency=concurrency,
+        )
 
     def _plan_lint_steps(
         self,

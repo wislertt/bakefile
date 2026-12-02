@@ -1,7 +1,16 @@
 from .managed_content import ManagedContentSpace
 from .migration import Migration
 from .space import BaseSpace
-from .steps import CiStep, LintStage, LintStep, LintSteps, SetupDevSteps, UpdateSteps
+from .steps import (
+    CiStep,
+    LintStage,
+    LintStep,
+    LintSteps,
+    SetupDevStage,
+    SetupDevStep,
+    SetupDevSteps,
+    UpdateSteps,
+)
 
 __all__ = [
     "BaseSpace",
@@ -11,6 +20,8 @@ __all__ = [
     "LintSteps",
     "ManagedContentSpace",
     "Migration",
+    "SetupDevStage",
+    "SetupDevStep",
     "SetupDevSteps",
     "UpdateSteps",
 ]

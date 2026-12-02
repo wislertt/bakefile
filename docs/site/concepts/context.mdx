@@ -175,6 +175,17 @@ def build(self) -> None:
         self.ctx.run("cargo build")  # runs even under bake -n
 ```
 
+## Platform
+
+`self.ctx.platform` is the platform bake runs on (`macos`, `linux`, `windows` or `other`), for a command or step that differs by platform:
+
+```python
+@command()
+def install_graphviz(self) -> None:
+    if self.ctx.platform == "linux":
+        self.ctx.run("sudo apt-get install -y graphviz")
+```
+
 ## Invocation directory
 
 Commands run in the `bakefile.py`'s directory, even when `bake` found it by walking up from a subfolder or used the [Global `bakefile.py`](/usage/finding-bakefile#global-bakefile-py). `self.ctx.invocation_dir` is the directory you called `bake` from, for commands that should act there:

@@ -25,6 +25,8 @@ EXPORTS = {
     "LintStage",
     "LintStep",
     "LintSteps",
+    "SetupDevStage",
+    "SetupDevStep",
     "SetupDevSteps",
     "UpdateSteps",
     "ManagedContentSpace",

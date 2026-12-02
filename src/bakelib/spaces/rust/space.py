@@ -12,7 +12,7 @@ import zerv
 from tenacity import RetryCallState, retry, retry_if_exception_type, stop_after_attempt
 
 from bake import Context, StrOrNoneCompletedProcess, console, style
-from bakelib.spaces.base import BaseSpace, LintStage, LintSteps
+from bakelib.spaces.base import BaseSpace, LintStage, LintSteps, SetupDevStep, SetupDevSteps
 
 _RUSTUP_ERROR_66 = "os error 66"
 CARGO_TOML = "Cargo.toml"
@@ -183,8 +183,14 @@ class RustSpace(BaseSpace):
         tools["cargo-tarpaulin"] = None
         return tools
 
-    def _setup_tools(self) -> None:
-        super()._setup_tools()
+    def _get_setup_dev_steps(self) -> SetupDevSteps:
+        # rustup races on a concurrent run in another bake process
+        rustup = SetupDevStep(
+            self._setup_rustup, tier="tools", parallel=True, machine_lock="rustup"
+        )
+        return super()._get_setup_dev_steps().add({"rustup": rustup})
+
+    def _setup_rustup(self) -> None:
         run_rustup_update(self.ctx.run)
         self.ctx.run("rustup install stable")
 

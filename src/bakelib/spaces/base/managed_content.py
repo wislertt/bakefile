@@ -13,7 +13,7 @@ from bakelib.utils import Fetch
 from bakelib.utils.gitignore import GITHUB, Upstream, render_lines, stack_section
 
 from .space import BaseSpace
-from .steps import LintStage, LintStep, LintSteps
+from .steps import LintStage, LintStep, LintSteps, SetupDevStage, SetupDevStep, SetupDevSteps
 
 MANAGED_CONTENT_GROUP = "managed-content"
 GITIGNORE = ".gitignore"
@@ -110,12 +110,13 @@ class ManagedContentSpace(BaseSpace):
         )
         return super()._get_lint_steps().add({"managed-content-drift": drift})
 
-    def _get_setup_dev_steps_before_clean(self) -> dict[str, Callable[[], object]]:
-        return {
-            **super()._get_setup_dev_steps_before_clean(),
-            # before the clean: it may remove the venv bake runs from, templates included
-            "managed-content-sync": self._sync_managed_content,
-        }
+    def _get_setup_dev_steps(self) -> SetupDevSteps:
+        # with the files as they are, before anything changes: it needs no installed tool
+        sync = SetupDevStep(
+            lambda: self._run_managed_sync(dry_run=self.ctx.dry_run, force=False),
+            priority=SetupDevStage.PRE,
+        )
+        return super()._get_setup_dev_steps().add({"managed-content-sync": sync})
 
     def _get_update_steps_before_upgrade(self) -> dict[str, Callable[[], object]]:
         return {

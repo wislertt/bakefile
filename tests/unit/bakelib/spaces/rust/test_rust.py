@@ -94,12 +94,12 @@ class TestRustSpace:
         result = cargo_toml.read_text()
         assert 'version = "2.0.0"' in result
 
-    def test__setup_tools_runs_rustup_update(
+    def test_setup_dev_tools_tier_runs_rustup_update(
         self, mock_ctx: Context, capsys: pytest.CaptureFixture
     ) -> None:
         space = RustSpace()
         with mock_ctx:
-            space._setup_tools()
+            space.setup_dev(tier="tools")
         captured = capsys.readouterr()
         assert "rustup update" in captured.err
 

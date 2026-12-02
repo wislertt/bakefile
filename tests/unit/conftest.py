@@ -2,8 +2,10 @@ import keyring
 import keyring.backend
 import pytest
 
+from bake import Context
 from bakelib.managed_content.testing import STAND_IN_GITIGNORE
 from bakelib.spaces.base import ManagedContentSpace
+from bakelib.spaces.base import _tools as tools_module
 
 
 class _InMemoryKeyring(keyring.backend.KeyringBackend):
@@ -64,3 +66,21 @@ def isolate_machine_locks(
     # a step with a machine lock must not wait on, or block, a real bake on this machine
     locks_dir = tmp_path_factory.mktemp("machine-locks")
     monkeypatch.setattr("bakelib.spaces.base.machine_lock.machine_locks_dir", lambda: locks_dir)
+
+
+@pytest.fixture(autouse=True)
+def no_real_platform_tools(monkeypatch: pytest.MonkeyPatch) -> None:
+    # a test with a context that is not dry must never upgrade this machine's brew or mise tools
+    def guard(name: str) -> None:
+        real = getattr(tools_module, name)
+
+        def guarded(ctx: Context) -> None:
+            assert ctx.dry_run, (
+                f"{name} reached outside a dry run: give the test Space its own steps"
+            )
+            real(ctx)
+
+        monkeypatch.setattr(tools_module, name, guarded)
+
+    for name in ("setup_brew", "setup_mise", "install_mise_tools"):
+        guard(name)

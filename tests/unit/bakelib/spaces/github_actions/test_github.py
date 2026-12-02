@@ -288,11 +288,9 @@ class TestRemoveActionlintMigration:
             patch.object(
                 mock_ctx, "run", side_effect=_mise_tools_run(["actionlint", "shellcheck"], calls)
             ),
-            patch.object(GitHubActionsSpace, "_setup_platform_tools"),
-            patch.object(GitHubActionsSpace, "_setup_project"),
             patch("bakelib.spaces.base._tools.install_mise_tools"),
         ):
-            GitHubActionsSpace().setup_dev()
+            GitHubActionsSpace().setup_dev(include=["apply-migrations", "mise-tools"])
 
         cmds = [cmd for cmd, _ in calls]
         assert cmds.index("mise unuse actionlint") < cmds.index("mise use 'jactionlint'")

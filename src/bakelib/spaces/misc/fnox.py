@@ -13,7 +13,7 @@ from bakelib.refreshable_cache.registry import (
     SecretUtilsFnoxCacheRegistry,
 )
 from bakelib.refreshable_cache.utils import FetchDeclinedError, FetchFn, can_prompt
-from bakelib.spaces.base import BaseSpace
+from bakelib.spaces.base import BaseSpace, SetupDevStep, SetupDevSteps
 
 T = TypeVar("T")
 
@@ -63,10 +63,20 @@ class FnoxSpace(SecretUtils[T], BaseSpace):
         tools["fnox"] = None
         return tools
 
-    def _setup_project(self) -> None:
-        super()._setup_project()
-        self._ensure_age_key()
-        self._ensure_bootstrap_secrets()
+    def _get_setup_dev_steps(self) -> SetupDevSteps:
+        return (
+            super()
+            ._get_setup_dev_steps()
+            .add(
+                {
+                    # check-then-keygen races when several fnox repos set up at once
+                    "fnox-age-key": SetupDevStep(self._ensure_age_key, machine_lock="fnox"),
+                    "fnox-bootstrap-secrets": SetupDevStep(
+                        self._ensure_bootstrap_secrets, interactive=True
+                    ),
+                }
+            )
+        )
 
     def assert_setup_dev(
         self,

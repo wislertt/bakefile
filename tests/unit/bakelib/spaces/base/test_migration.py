@@ -85,15 +85,9 @@ def _err(capsys: pytest.CaptureFixture) -> str:
     return strip_ansi(capsys.readouterr().err)
 
 
-@contextmanager
-def _setup_steps_stubbed(space: BaseSpace) -> Generator[None]:
-    with (
-        patch.object(bake_settings, "platform", "macos"),
-        patch.object(type(space), "_setup_platform_tools"),
-        patch.object(type(space), "_setup_tools"),
-        patch.object(type(space), "_setup_project"),
-    ):
-        yield
+def _apply_step(space: BaseSpace) -> None:
+    # the one step, so a run that is not dry starts no other step's commands
+    space.setup_dev(include=["apply-migrations"])
 
 
 class FailingMigration(UnuseToolMigration):
@@ -165,25 +159,25 @@ class TestSetupDevMigrations:
     ) -> None:
         space = space_with({"unuse-old-tool": UnuseToolMigration(applies=True)})
 
-        with mock_ctx, _setup_steps_stubbed(space):
+        with mock_ctx, patch.object(bake_settings, "platform", "macos"):
             space.setup_dev(fast=fast)
 
         err = _err(capsys)
         description = err.index("Remove old-tool from mise.toml")
         applied = err.index("mise unuse old-tool")
-        assert description < applied < err.index("Setting up project")
+        assert description < applied < err.index("git clean")
         if fast < 1:
-            assert applied < err.index("Setting up platform tools")
+            assert applied < err.index("brew update")
         if fast < 2:
-            assert applied < err.index("Setting up tools")
+            assert applied < err.index("mise install")
 
     def test_setup_dev_skips_migrations_that_no_longer_apply(
         self, mock_ctx: Context, capsys: pytest.CaptureFixture
     ) -> None:
         space = space_with({"unuse-old-tool": UnuseToolMigration(applies=False)})
 
-        with mock_ctx, _setup_steps_stubbed(space):
-            space.setup_dev(fast=2)
+        with mock_ctx:
+            _apply_step(space)
 
         err = _err(capsys)
         assert "mise unuse old-tool" not in err
@@ -196,8 +190,8 @@ class TestSetupDevMigrations:
         old_cfg.write_text("")
         space = space_with({"delete-old-cfg": DeleteFileMigration(old_cfg)})
 
-        with mock_ctx, _setup_steps_stubbed(space):
-            space.setup_dev(fast=2)
+        with mock_ctx:
+            _apply_step(space)
 
         assert "Delete old.cfg" in _err(capsys)
         assert old_cfg.exists()
@@ -210,12 +204,12 @@ class TestSetupDevMigrations:
         space = space_with({"delete-old-cfg": DeleteFileMigration(old_cfg)})
         mock_ctx.dry_run = False
 
-        with mock_ctx, _setup_steps_stubbed(space):
-            space.setup_dev(fast=2)
+        with mock_ctx:
+            _apply_step(space)
 
         assert not old_cfg.exists()
 
-    def test_failing_apply_exits_2_and_rerun_picks_up_the_rest(
+    def test_failing_apply_fails_setup_dev_and_rerun_picks_up_the_rest(
         self, mock_ctx: Context, capsys: pytest.CaptureFixture, tmp_path: Path
     ) -> None:
         old_cfg = tmp_path / "old.cfg"
@@ -229,10 +223,10 @@ class TestSetupDevMigrations:
             }
         )
 
-        with mock_ctx, _setup_steps_stubbed(failing), pytest.raises(typer.Exit) as exc_info:
-            failing.setup_dev(fast=2)
+        with mock_ctx, pytest.raises(typer.Exit) as exc_info:
+            _apply_step(failing)
 
-        assert exc_info.value.exit_code == 2
+        assert exc_info.value.exit_code == 1
         err = _err(capsys)
         assert "Migration fail failed: boom" in err
         assert "mise unuse old-tool" not in err
@@ -240,8 +234,8 @@ class TestSetupDevMigrations:
 
         rerun = space_with({"delete-old-cfg": DeleteFileMigration(old_cfg)})
         mock_ctx.dry_run = True
-        with mock_ctx, _setup_steps_stubbed(rerun):
-            rerun.setup_dev(fast=2)
+        with mock_ctx:
+            _apply_step(rerun)
         assert "Delete old.cfg" not in _err(capsys)
 
     def test_setup_dev_applies_parent_migrations_before_child(
@@ -255,8 +249,8 @@ class TestSetupDevMigrations:
                 return {**super()._get_migrations(), "child-step": ChildMigration(applies=True)}
 
         space = ChildSpace()
-        with mock_ctx, _setup_steps_stubbed(space):
-            space.setup_dev(fast=2)
+        with mock_ctx:
+            _apply_step(space)
 
         err = _err(capsys)
         assert err.index("Remove old-tool from mise.toml") < err.index("Child step")
@@ -353,12 +347,12 @@ class DeadOptOutSpace(BaseSpace):
 
 
 class TestDeadOptOut:
-    # lint exits 1 for any failed step, whatever the step's own exit code
+    # a stepped command exits 1 for any failed step, whatever the step's own exit code
     @pytest.mark.parametrize(
         ("run", "expected"),
         [
             (lambda s: s.lint(), 1),
-            (lambda s: s.setup_dev(fast=2), 2),
+            (_apply_step, 1),
             (lambda s: s.post_update(), 2),
         ],
     )
@@ -367,7 +361,7 @@ class TestDeadOptOut:
     ) -> None:
         space = DeadOptOutSpace()
 
-        with mock_ctx, _setup_steps_stubbed(space), pytest.raises(typer.Exit) as exc_info:
+        with mock_ctx, pytest.raises(typer.Exit) as exc_info:
             run(space)
 
         assert exc_info.value.exit_code == expected

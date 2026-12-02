@@ -27,14 +27,43 @@ DurationsOption = Annotated[
     typer.Option("-d", "--durations", help="Show N slowest tests (0 for all)"),
 ]
 
+IncludeOption = Annotated[
+    list[str] | None,
+    typer.Option("--include", help="Run only steps whose name matches this name or glob"),
+]
+ExcludeOption = Annotated[
+    list[str] | None,
+    typer.Option("--exclude", help="Skip steps whose name matches this name or glob"),
+]
+PlanOption = Annotated[
+    bool, typer.Option("--plan", help="Print every step in run order and run nothing")
+]
+FailFastOption = Annotated[
+    bool, typer.Option("--fail-fast/--no-fail-fast", help="Stop at the first failed step")
+]
+ConcurrencyOption = Annotated[
+    int,
+    typer.Option(
+        "--concurrency",
+        "-c",
+        min=0,
+        help="Parallel steps run at once: 0 is one per CPU, 1 runs them in order",
+    ),
+]
+
 __all__ = [
     "BakeLogVerbosityField",
     "BdVersionOption",
     "BuildVersionOption",
+    "ConcurrencyOption",
     "DeployVersionOption",
     "DurationsOption",
+    "ExcludeOption",
+    "FailFastOption",
     "FastBoolOption",
     "FastOption",
+    "IncludeOption",
+    "PlanOption",
     "PublishTokenOption",
     "PublishVersionOption",
     "SlowOption",

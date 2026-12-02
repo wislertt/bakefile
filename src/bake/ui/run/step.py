@@ -80,6 +80,10 @@ class Window:
         self._command_name = ""
         self._command_echo = True
 
+    @property
+    def live(self) -> bool:
+        return self._display is not None
+
     def wrote(self, line: str) -> None:
         with self._lock:
             self.record.append(line)

@@ -22,6 +22,8 @@ from bakelib.spaces.base import (
     LintSteps,
     ManagedContentSpace,
     Migration,
+    SetupDevStage,
+    SetupDevStep,
     SetupDevSteps,
     UpdateSteps,
 )
@@ -84,6 +86,8 @@ __all__ = [
     "RustSpace",
     "SecretUtils",
     "SecurityGitHubActionsSpace",
+    "SetupDevStage",
+    "SetupDevStep",
     "SetupDevSteps",
     "StagingEnvBakebook",
     "SubBakebook",

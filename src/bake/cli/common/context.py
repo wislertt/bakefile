@@ -14,6 +14,7 @@ from bake.ui.run.main import DecodeErrors, PopenKwargs, RunKwargs
 from bake.ui.run.script import run_script as _run_script
 from bake.ui.run.step import step as _step
 from bake.ui.summary import RunSummary
+from bake.utils.settings import PlatformType, bake_settings
 
 from .obj import BakefileObject
 
@@ -61,6 +62,10 @@ class Context(typer.Context):
     @property
     def bakebook(self) -> "Bakebook | None":
         return self.obj.bakebook
+
+    @property
+    def platform(self) -> PlatformType:
+        return bake_settings.platform
 
     @property
     def summary(self) -> RunSummary:

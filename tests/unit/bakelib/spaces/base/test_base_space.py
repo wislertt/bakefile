@@ -1,6 +1,6 @@
 import os
 import shutil
-from contextlib import nullcontext, suppress
+from contextlib import suppress
 from pathlib import Path
 from typing import ClassVar
 from unittest.mock import MagicMock, PropertyMock, patch
@@ -538,52 +538,6 @@ class TestSetupDev:
         err = strip_ansi(captured.err)
         assert "dry-run mode" in err.lower()
 
-    def test_setup_dev_fast_2_skips_platform_and_tools(self, mock_ctx: Context) -> None:
-        base_space = MinimalTestSpace()
-
-        with (
-            mock_ctx,
-            patch.object(bake_settings, "platform", "macos"),
-            patch.object(type(base_space), "_setup_platform_tools") as mock_managers,
-            patch.object(type(base_space), "_setup_tools") as mock_tools,
-            patch.object(type(base_space), "_setup_project") as mock_project,
-        ):
-            base_space.setup_dev(fast=2)
-
-        mock_managers.assert_not_called()
-        mock_tools.assert_not_called()
-        mock_project.assert_called_once()
-
-    def test_setup_dev_fast_1_skips_platform_only(self, mock_ctx: Context) -> None:
-        base_space = MinimalTestSpace()
-
-        with (
-            mock_ctx,
-            patch.object(bake_settings, "platform", "macos"),
-            patch.object(type(base_space), "_setup_platform_tools") as mock_managers,
-            patch.object(type(base_space), "_setup_tools") as mock_tools,
-            patch.object(type(base_space), "_setup_project") as mock_project,
-        ):
-            base_space.setup_dev(fast=1)
-
-        mock_managers.assert_not_called()
-        mock_tools.assert_called_once()
-        mock_project.assert_called_once()
-
-    def test_setup_dev_without_fast_runs_tool_setup(self, mock_ctx: Context) -> None:
-        base_space = MinimalTestSpace()
-
-        with (
-            mock_ctx,
-            patch.object(bake_settings, "platform", "macos"),
-            patch.object(type(base_space), "_setup_platform_tools") as mock_managers,
-            patch.object(type(base_space), "_setup_tools") as mock_tools,
-        ):
-            base_space.setup_dev(fast=0)
-
-        mock_managers.assert_called_once()
-        mock_tools.assert_called_once()
-
 
 class RepoStepsSpace(MinimalTestSpace):
     def _get_lint_steps(self) -> LintSteps:
@@ -773,54 +727,6 @@ class TestUpdate:
         assert "dry-run mode" in err.lower()
 
 
-class TestSetupProject:
-    def test_setup_project_runs_bakefile_sync_when_standalone(self, mock_ctx: Context) -> None:
-        base_space = MinimalTestSpace()
-        mock_ctx.dry_run = True
-
-        run_calls: list[str] = []
-
-        def capture_run(cmd: str, **_: object) -> None:
-            run_calls.append(cmd)
-
-        with (
-            mock_ctx,
-            patch.object(mock_ctx, "run", side_effect=capture_run),
-            patch.object(type(base_space), "clean"),
-            patch.object(
-                type(mock_ctx.obj), "is_standalone_bakefile", new_callable=PropertyMock
-            ) as mock_prop,
-        ):
-            mock_prop.return_value = True
-            base_space._setup_project()
-
-        assert "pre-commit install" in run_calls
-        assert "bakefile sync --frozen" in run_calls
-
-    def test_setup_project_skips_bakefile_sync_when_not_standalone(self, mock_ctx: Context) -> None:
-        base_space = MinimalTestSpace()
-        mock_ctx.dry_run = True
-
-        run_calls: list[str] = []
-
-        def capture_run(cmd: str, **_: object) -> None:
-            run_calls.append(cmd)
-
-        with (
-            mock_ctx,
-            patch.object(mock_ctx, "run", side_effect=capture_run),
-            patch.object(type(base_space), "clean"),
-            patch.object(
-                type(mock_ctx.obj), "is_standalone_bakefile", new_callable=PropertyMock
-            ) as mock_prop,
-        ):
-            mock_prop.return_value = False
-            base_space._setup_project()
-
-        assert "pre-commit install" in run_calls
-        assert "bakefile sync --frozen" not in run_calls
-
-
 class TestChildVersionSetterExtensibility:
     def test_child_setter_runs_parent_logic(self) -> None:
         child = ChildMinimalTestSpace()
@@ -877,20 +783,6 @@ class TestPlatformToolsExtension:
         err = strip_ansi(capsys.readouterr().err)
         assert "dry-run mode" not in err.lower()
 
-    def test_setup_platform_tools_receives_platform(self, mock_ctx: Context) -> None:
-        received: list[str] = []
-
-        class RecordingSpace(MinimalTestSpace):
-            def _setup_platform_tools(self, platform: PlatformType) -> None:
-                received.append(platform)
-
-        space = RecordingSpace()
-
-        with patch.object(bake_settings, "platform", "linux"), mock_ctx:
-            space.setup_dev()
-
-        assert received == ["linux"]
-
     def test_update_platform_tools_receives_platform(self, mock_ctx: Context) -> None:
         received: list[str] = []
 
@@ -904,28 +796,6 @@ class TestPlatformToolsExtension:
             space.update()
 
         assert received == ["linux"]
-
-    def test_unsupported_platform_forces_dry_run(self, mock_ctx: Context) -> None:
-        mock_ctx.dry_run = False
-        forced: list[bool] = []
-
-        def capture_override(dry_run: bool):
-            forced.append(dry_run)
-            return nullcontext()
-
-        space = MinimalTestSpace()
-
-        with (
-            patch.object(bake_settings, "platform", "linux"),
-            mock_ctx,
-            patch.object(mock_ctx, "override_dry_run", side_effect=capture_override),
-            patch.object(type(space), "_setup_platform_tools"),
-            patch.object(type(space), "_setup_tools"),
-            patch.object(type(space), "_setup_project"),
-        ):
-            space.setup_dev()
-
-        assert forced == [True]
 
 
 class TestGlobalKeyringEnv:

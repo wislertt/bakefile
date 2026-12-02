@@ -28,6 +28,14 @@ class LintStage(IntEnum):
     CHECK = 30
 
 
+class SetupDevStage(IntEnum):
+    PRE = 10
+    PLATFORM = 20
+    TOOLS = 30
+    PROJECT = 40
+    POST = 50
+
+
 @dataclass(frozen=True)
 class Step:
     _default_priorities: ClassVar[Mapping[str, int]] = MappingProxyType({})
@@ -65,8 +73,16 @@ class LintStep(Step):
 
 @dataclass(frozen=True)
 class SetupDevStep(Step):
+    _default_priorities: ClassVar[Mapping[str, int]] = MappingProxyType(
+        {
+            "platform": SetupDevStage.PLATFORM,
+            "tools": SetupDevStage.TOOLS,
+            "project": SetupDevStage.PROJECT,
+        }
+    )
+
     _: KW_ONLY
-    tier: SetupDevTier
+    tier: SetupDevTier = "project"
 
 
 @dataclass(frozen=True)

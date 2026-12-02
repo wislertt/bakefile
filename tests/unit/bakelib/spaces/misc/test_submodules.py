@@ -64,13 +64,13 @@ class TestUpdate:
         assert "git submodule update --init --recursive --remote" in err
 
 
-class TestSetupTools:
-    def test__setup_tools_calls_sync_submodules_frozen(
+class TestSetupDevSteps:
+    def test_setup_dev_tools_tier_syncs_submodules_frozen(
         self, mock_ctx: Context, capsys: pytest.CaptureFixture
     ) -> None:
         space = SubmodulesSpace()
         with mock_ctx:
-            space._setup_tools()
+            space.setup_dev(tier="tools")
         captured = capsys.readouterr()
         err = strip_ansi(captured.err)
         # Should contain submodule command without --remote
