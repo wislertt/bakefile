@@ -394,7 +394,7 @@ class MyBakebook(
         raise typer.Exit(1)
 
     def _update_examples(self) -> None:
-        self._foreach(["update", "-ff"], keep_going=True)
+        self._foreach(["update", "-ff"], fail_fast=False)
 
     @command()
     def uvx_install_bake_local(

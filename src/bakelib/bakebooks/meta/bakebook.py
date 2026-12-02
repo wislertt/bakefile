@@ -1,5 +1,7 @@
 import glob
-from dataclasses import dataclass, field
+import os
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass, field, replace
 from fnmatch import fnmatchcase
 from pathlib import Path
 from typing import Annotated
@@ -17,12 +19,19 @@ from bake import (
     spawn_env,
 )
 from bake.utils.constants import DEFAULT_FILE_NAME
+from bake.utils.settings import ENV__BAKE_CONCURRENCY_BUDGET
 
 
 @dataclass(frozen=True)
 class SubBakebook:
     path: str
     env: dict[str, str] = field(default_factory=dict)
+
+
+@dataclass(frozen=True)
+class ForeachCommand:
+    args: Sequence[str] = ()
+    concurrency: int | None = None
 
 
 def _find_bakefiles(pattern: str) -> list[Path]:
@@ -50,6 +59,17 @@ def _bake_args(bakefile: Path) -> list[str]:
     return args
 
 
+def _budget(concurrency: int) -> int:
+    if concurrency:
+        return concurrency
+    # inside another foreach, auto takes the share that foreach gave this process
+    given = os.environ.get(ENV__BAKE_CONCURRENCY_BUDGET, "")
+    if given.isdecimal() and int(given) > 0:
+        return int(given)
+    # process_cpu_count (Python 3.13) counts the CPUs this process may use
+    return getattr(os, "process_cpu_count", os.cpu_count)() or 1
+
+
 def _fail(message: str) -> typer.Exit:
     console.error(message)
     return typer.Exit(1)
@@ -57,7 +77,23 @@ def _fail(message: str) -> typer.Exit:
 
 class MetaBakebook(Bakebook):
     sub_bakebooks: Annotated[list[str | SubBakebook], Field(default_factory=list)]
-    foreach_concurrency: int | None = None
+    foreach_concurrency: int = 0
+    foreach_commands: Annotated[Mapping[str, ForeachCommand], Field(default_factory=dict)]
+
+    def _with_default_args(self, args: Sequence[str]) -> list[str]:
+        default = self.foreach_commands.get(args[0]) if args else None
+        # the user's arguments replace the defaults whole, so count flags never add up
+        if default is None or len(args) > 1:
+            return list(args)
+        return [*args, *default.args]
+
+    def _concurrency(self, args: Sequence[str], concurrency: int | None) -> int:
+        if concurrency is not None:
+            return concurrency
+        default = self.foreach_commands.get(args[0]) if args else None
+        if default is not None and default.concurrency is not None:
+            return default.concurrency
+        return self.foreach_concurrency
 
     def _get_tasks(self, args: list[str]) -> list[CliTask]:
         tasks: dict[str, CliTask] = {}
@@ -95,17 +131,21 @@ class MetaBakebook(Bakebook):
         include: list[str] | None = None,
         exclude: list[str] | None = None,
         concurrency: int | None = None,
-        keep_going: bool = False,
+        fail_fast: bool = True,
     ) -> None:
-        tasks = self._filter_tasks(self._get_tasks(args), include or [], exclude or [])
-        concurrency = concurrency if concurrency is not None else self.foreach_concurrency
-        if concurrency == 1:
-            runner = SequentialCliTaskRunner(
-                tasks, dry_run=self.ctx.dry_run, fail_fast=not keep_going
-            )
+        tasks = self._filter_tasks(
+            self._get_tasks(self._with_default_args(args)), include or [], exclude or []
+        )
+        budget = _budget(self._concurrency(args, concurrency))
+        at_once = max(1, min(budget, len(tasks)))
+        # an auto run in a SubBakebook reads its share as its cap, so the runs share one budget
+        share = {ENV__BAKE_CONCURRENCY_BUDGET: str(max(1, budget // at_once))}
+        tasks = [replace(task, env={**(task.env or {}), **share}) for task in tasks]
+        if budget == 1:
+            runner = SequentialCliTaskRunner(tasks, dry_run=self.ctx.dry_run, fail_fast=fail_fast)
         else:
             runner = ParallelCliTaskRunner(
-                tasks, dry_run=self.ctx.dry_run, max_workers=concurrency, fail_fast=not keep_going
+                tasks, dry_run=self.ctx.dry_run, max_workers=at_once, fail_fast=fail_fast
             )
         runner.run()
 
@@ -133,14 +173,19 @@ class MetaBakebook(Bakebook):
         concurrency: Annotated[
             int | None,
             typer.Option(
-                "--concurrency", "-c", min=1, help="SubBakebooks run at once (1 runs them in order)"
+                "--concurrency",
+                "-c",
+                min=0,
+                help="SubBakebooks run at once: 0 is one per CPU, 1 runs them in order",
             ),
         ] = None,
-        keep_going: Annotated[
+        fail_fast: Annotated[
             bool,
-            typer.Option("--keep-going", help="Start the remaining SubBakebooks after a failure"),
-        ] = False,
+            typer.Option(
+                "--fail-fast/--no-fail-fast", help="Start no SubBakebook after one has failed"
+            ),
+        ] = True,
     ) -> None:
         self._foreach(
-            args, include=include, exclude=exclude, concurrency=concurrency, keep_going=keep_going
+            args, include=include, exclude=exclude, concurrency=concurrency, fail_fast=fail_fast
         )

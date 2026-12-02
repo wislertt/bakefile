@@ -28,7 +28,12 @@ class LeafBakebook(Bakebook):
         start = time.time()
         time.sleep(1)
         record = {"start": start, "end": time.time(), "greeting": os.environ.get("GREETING")}
+        record["budget"] = os.environ.get("_BAKE_CONCURRENCY_BUDGET")
         Path("stamp.json").write_text(json.dumps({**record, "note": note}))
+
+    @command()
+    def remark(self) -> None:
+        self.ctx.summary.info(f"remark from {Path.cwd().name}")
 
     @command()
     def boom(self) -> None:
@@ -88,6 +93,7 @@ def test_foreach_runs_each_sub_bakebook_in_its_own_bake_process(monorepo: Path) 
     # -c 1 runs one SubBakebook at a time
     assert bake(monorepo, "foreach", "-c", "1", "stamp") == 0
     assert not overlaps(stamp(monorepo, "a"), stamp(monorepo, "b"))
+    assert stamp(monorepo, "a")["budget"] == stamp(monorepo, "b")["budget"] == "1"
 
     # --include / --exclude pick SubBakebooks by path (=* dodges Windows arg expansion)
     (monorepo / "a" / "stamp.json").unlink()
@@ -99,7 +105,7 @@ def test_foreach_runs_each_sub_bakebook_in_its_own_bake_process(monorepo: Path) 
     # A SubBakebook missing the command fails like any failure
     assert bake(monorepo, "foreach", "only-a") != 0
 
-    # Without --keep-going no SubBakebook starts after a failure
+    # Without --no-fail-fast no SubBakebook starts after a failure
     (monorepo / "a" / "fail").touch()
     assert bake(monorepo, "foreach", "-c", "1", "boom") != 0
     assert (monorepo / "a" / "boom.txt").exists()
@@ -111,3 +117,10 @@ def test_foreach_runs_each_sub_bakebook_in_its_own_bake_process(monorepo: Path) 
     assert "\r" not in output
     gutter = [line.strip() for line in output.splitlines() if line.startswith("  │ ")]
     assert gutter[:3] == ["│ first out", "│ then err", "│ last out"]
+
+    # each SubBakebook prints its own run summary inside its entry's output
+    lines = bake_output(monorepo, "foreach", "-c", "1", "remark").splitlines()
+    remarks = [i for i, line in enumerate(lines) if "remark from" in line]
+    results = [i for i, line in enumerate(lines) if line.startswith("✓")]
+    assert [lines[i].split("remark from ")[1] for i in remarks] == ["a", "b"]
+    assert remarks[0] < results[0] < remarks[1] < results[1]

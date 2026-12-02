@@ -177,7 +177,7 @@ bake -b my_tasks build
 
 ### Running Commands Across bakefile.py Files
 
-One run of `bake` loads one `bakefile.py` (ADR 0005). To run a command in several, a root `bakefile.py` uses bakelib's `MetaBakebook`, which declares its SubBakebooks and starts one `bake -C <dir>` process per SubBakebook through `ParallelCliTaskRunner` or `SequentialCliTaskRunner` (both take `fail_fast=True` to start no task after a failure). The `foreach` command only forwards its flags to the protected `_foreach` step, which other commands of a subclass call directly. User docs: `docs/site/bakelib/meta-bakebook.mdx`.
+One run of `bake` loads one `bakefile.py` (ADR 0005). To run a command in several, a root `bakefile.py` uses bakelib's `MetaBakebook`, which declares its SubBakebooks and starts one `bake -C <dir>` process per SubBakebook through `ParallelCliTaskRunner` or `SequentialCliTaskRunner` (both take `fail_fast=True` to start no task after a failure). The `foreach` command only forwards its flags to the protected `_foreach` step, which other commands of a subclass call directly. `_foreach` applies the `foreach_commands` table (a command's default arguments and concurrency) and gives each process its share of the concurrency budget in `_BAKE_CONCURRENCY_BUDGET`. User docs: `docs/site/bakelib/meta-bakebook.mdx`.
 
 ```python
 from bakelib import MetaBakebook, SubBakebook

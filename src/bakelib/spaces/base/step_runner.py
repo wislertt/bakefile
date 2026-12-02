@@ -18,6 +18,7 @@ from bake.ui.run.main import _wait_interruptibly
 from bake.ui.run.step import current_step, exit_code_of
 from bake.ui.run.step_batch import StepBatch
 from bake.ui.summary import RunSummary
+from bake.utils.settings import ENV__BAKE_CONCURRENCY_BUDGET
 
 from .machine_lock import machine_lock
 from .steps import Step
@@ -174,6 +175,10 @@ def _batches(selected: Sequence[PlannedStep]) -> list[list[PlannedStep]]:
 
 def _workers(concurrency: int, batch_size: int) -> int:
     if concurrency == 0:
+        # under foreach, auto takes the share foreach gave this process, not every CPU
+        budget = os.environ.get(ENV__BAKE_CONCURRENCY_BUDGET, "")
+        if budget.isdecimal() and int(budget) > 0:
+            return min(int(budget), batch_size)
         # process_cpu_count (Python 3.13) counts the CPUs this process may use
         concurrency = getattr(os, "process_cpu_count", os.cpu_count)() or 1
     return min(concurrency, batch_size)

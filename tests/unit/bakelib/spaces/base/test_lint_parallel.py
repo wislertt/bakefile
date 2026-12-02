@@ -151,10 +151,26 @@ def test_lint_concurrency_0_runs_one_step_per_cpu_up_to_the_batch_size(
 ) -> None:
     monkeypatch.setattr(os, "process_cpu_count", lambda: cpus, raising=False)
     monkeypatch.setattr(os, "cpu_count", lambda: cpus)
+    monkeypatch.delenv("_BAKE_CONCURRENCY_BUDGET", raising=False)
     timeline = _Timeline()
     steps = {name: _check(timeline.step(name, 0.2)) for name in ("a", "b", "c", "d")}
     with real_ctx:
         _space(steps).lint()
+
+    assert timeline.most_at_once == most_at_once
+
+
+@pytest.mark.parametrize(("concurrency", "most_at_once"), [(0, 2), (3, 3)])
+def test_lint_concurrency_0_is_capped_by_the_budget_foreach_gave_and_an_explicit_one_is_not(
+    concurrency: int, most_at_once: int, real_ctx: Context, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(os, "process_cpu_count", lambda: 8, raising=False)
+    monkeypatch.setattr(os, "cpu_count", lambda: 8)
+    monkeypatch.setenv("_BAKE_CONCURRENCY_BUDGET", "2")
+    timeline = _Timeline()
+    steps = {name: _check(timeline.step(name, 0.2)) for name in ("a", "b", "c", "d")}
+    with real_ctx:
+        _space(steps).lint(concurrency=concurrency)
 
     assert timeline.most_at_once == most_at_once
 

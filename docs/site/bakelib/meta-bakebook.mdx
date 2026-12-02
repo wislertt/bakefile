@@ -21,7 +21,7 @@ bake foreach lint                       # bake lint in every SubBakebook, in par
 bake foreach test -k smoke              # everything after the command goes to the SubBakebook
 bake foreach -c 1 setup-dev             # one SubBakebook at a time, in declared order
 bake foreach --include 'services/*' --exclude '*/legacy' update
-bake foreach --keep-going lint          # start the remaining SubBakebooks after a failure
+bake foreach --no-fail-fast lint        # start the remaining SubBakebooks after a failure
 ```
 
 ## SubBakebooks
@@ -40,10 +40,12 @@ A SubBakebook can be a `MetaBakebook` itself, so `bake foreach` nests.
 `bake foreach [flags] <command> [args]` runs `bake -C <dir> <command> [args]` for each SubBakebook. Its own flags end at the first plain word, so no `--` is needed and the SubBakebook's flags never clash with them:
 
 - `--include <glob>`, `--exclude <glob>`: run only, or skip, SubBakebooks whose path matches; repeatable. A pattern that matches no SubBakebook fails the run.
-- `-c N`, `--concurrency N`: how many SubBakebooks run at once. They run in parallel by default; `-c 1` runs them one at a time with live output.
-- `--keep-going`: without it, no SubBakebook starts after one fails; those already running finish.
+- `-c N`, `--concurrency N`: how many SubBakebooks run at once, with the meaning it has in [`bake lint`](/bakelib/spaces#running-lint): `0` is one per CPU (the default), `1` runs them one at a time with live output, `N` is that many.
+- `--fail-fast` / `--no-fail-fast`: with `--fail-fast` (the default), no SubBakebook starts after one fails; those already running finish. `--no-fail-fast` starts the remaining ones too.
 
 A SubBakebook that lacks the command fails like any other failure. The run ends with a summary and exits non-zero when any SubBakebook failed.
+
+Each SubBakebook is its own bake run, so its [run summary](/concepts/context#run-summary) (the tally of a stepped command, for example) is the last part of its entry's output: shown with the rest of that output, under the entry's row when it failed and in the stream with `-c 1`. The root does not gather them into its own run summary.
 
 On a terminal, each running SubBakebook owns one line, redrawn in place: a spinner, its name, the last line of its output (its command until it writes any) and its elapsed time. A line that ends turns into its result:
 
@@ -68,18 +70,56 @@ A failed SubBakebook prints its output at once, stdout and stderr merged in the 
 
 Piped or in CI, nothing is redrawn: only the result lines, failure output and summary are printed. With `-c 1`, each SubBakebook's output streams raw between its start and result lines. Ctrl-C stops every running SubBakebook and leaves the terminal clean.
 
-To make a root run its SubBakebooks in order by default (Terraform layers, for example), set `foreach_concurrency` in a subclass:
+## Defaults per command
+
+`foreach_commands` is a table that gives a command its default arguments, its concurrency, or both:
 
 ```python
-from bakelib import MetaBakebook
+from bakelib import ForeachCommand, MetaBakebook
+
+bakebook = MetaBakebook(
+    sub_bakebooks=["services/*"],
+    foreach_commands={
+        "update": ForeachCommand(args=["-ff"]),
+        "lint": ForeachCommand(concurrency=1),
+    },
+)
+```
+
+```bash
+bake foreach update            # bake update -ff in every SubBakebook
+bake foreach update -f         # bake update -f: your arguments replace the defaults whole
+bake foreach lint              # one SubBakebook at a time
+bake foreach -c 0 lint         # one per CPU: -c wins over the table
+```
+
+- The default arguments apply only when you pass none after the command. Any argument of yours replaces them all, so count flags such as `-f` never add up.
+- A command that is not in the table, or whose entry sets no `concurrency`, uses `foreach_concurrency`, an int that defaults to `0`. Set it to make a root run its SubBakebooks in order by default (Terraform layers, for example).
+
+A subclass declares both as class attributes:
+
+```python
+from collections.abc import Mapping
+
+from bakelib import ForeachCommand, MetaBakebook
 
 
 class LayersBakebook(MetaBakebook):
-    foreach_concurrency: int | None = 1
+    foreach_concurrency: int = 1
+    foreach_commands: Mapping[str, ForeachCommand] = {"plan": ForeachCommand(concurrency=0)}
 
 
 bakebook = LayersBakebook(sub_bakebooks=["network", "cluster", "apps"])
 ```
+
+## The concurrency budget
+
+A stepped command such as `bake lint` runs its parallel steps one per CPU too, so `bake foreach lint` could start CPUs times CPUs processes. foreach shares one budget instead:
+
+- The budget is the CPU count, or the `N` of foreach's `-c N`.
+- `min(budget, SubBakebooks)` of them run at once, and each gets `max(1, budget // running)` as the cap of its own auto concurrency. With 8 CPUs and 3 SubBakebooks, 3 run at once with up to 2 parallel steps each; with `-c 1`, each runs its steps one at a time as well.
+- An explicit `-c` in the arguments you pass (`bake foreach lint -c 4`) is left alone: each SubBakebook runs 4 steps at once.
+- A SubBakebook that is a `MetaBakebook` itself uses its share as the budget of its own `foreach`.
 
 ## With a root Space
 
@@ -99,7 +139,7 @@ bakebook = RootSpace(sub_bakebooks=["packages/*"])
 
 ## From your own command
 
-`bake foreach` is a thin wrapper around the protected step `_foreach(args, *, include=None, exclude=None, concurrency=None, keep_going=False)`, so any command of a subclass can run a batch over the SubBakebooks without parsing CLI flags. It behaves exactly as `bake foreach` with the same options: it honours `--dry-run` and uses `foreach_concurrency` when `concurrency` is not given.
+`bake foreach` is a thin wrapper around the protected step `_foreach(args, *, include=None, exclude=None, concurrency=None, fail_fast=True)`, so any command of a subclass can run a batch over the SubBakebooks without parsing CLI flags. It behaves exactly as `bake foreach` with the same options: it honours `--dry-run`, applies the `foreach_commands` table, and uses the command's concurrency from the table, then `foreach_concurrency`, when `concurrency` is not given.
 
 ```python
 from bake import command
@@ -109,10 +149,10 @@ from bakelib import MetaBakebook, PythonSpace
 class RootSpace(PythonSpace, MetaBakebook):
     @command(help="Update every SubBakebook except the legacy one")
     def update_services(self) -> None:
-        self._foreach(["update"], exclude=["services/legacy"], keep_going=True)
+        self._foreach(["update"], exclude=["services/legacy"], fail_fast=False)
 
 
 bakebook = RootSpace(sub_bakebooks=["services/*"])
 ```
 
-`bake update-services` tries every SubBakebook and exits non-zero when any failed, as `bake foreach --exclude services/legacy --keep-going update` would. A step override can call it too: bakefile's own `bakefile.py` updates its `examples/*` during `bake update` with `self._foreach(["update", "-ff"], keep_going=True)`.
+`bake update-services` tries every SubBakebook and exits non-zero when any failed, as `bake foreach --exclude services/legacy --no-fail-fast update` would. A step override can call it too: bakefile's own `bakefile.py` updates its `examples/*` during `bake update` with `self._foreach(["update", "-ff"], fail_fast=False)`.
