@@ -9,6 +9,26 @@
 - Before writing tests, read [tests/README.md](./tests/README.md).
 - Dependency bumps, with any small code changes they need, can go in any PR. Give a bump its own PR only when it needs large code changes.
 
+## Release candidates
+
+A [release candidate](./GLOSSARY.md) lets a downstream repo try breaking changes before they reach `main`. The `publish-pypi` job in `.github/workflows/ci.yml` publishes one to PyPI on every push to a pull request from a `release/N` branch that carries the `pre-release` label, under the same condition that creates the pre-release tag. PyPI versions are permanent, and the job does not wait for the test or pre-commit jobs, so the order below matters.
+
+**Publishing:**
+
+1. Open the pull request from `release/N` without the label and get CI green.
+2. Add the `pre-release` label and rerun the ci workflow. That run publishes the first release candidate.
+3. From then on every push to the pull request publishes a new one, a merged ticket branch included. Remove the label to pause publishing, and add it again to resume.
+
+The version is zerv's as it comes: `0.0.NrcR.postM` (the next patch, `rc` plus the branch number, `post` plus the commit distance), for example `0.0.95rc1.post3`. Published versions have gaps. A release candidate gets its git tag and no GitHub release.
+
+**Before the first release candidate:** zerv and data-kit need final-version lower bounds for bakefile in their `pyproject.toml`. A lower bound that is itself a pre-release (`bakefile>=0.0.42a0`) makes uv accept pre-releases, so `uv lock --upgrade` would take a release candidate unasked. Every other repo is safe: a final lower bound never resolves to a pre-release, and mise's `latest` skips them.
+
+**Trying one in a repo:**
+
+- Opt in with an exact pin in the project's dependencies: `bakefile[lib]==0.0.95rc1.post3`. A stable global `bake` is enough, because it re-invokes under the `bakefile.py`'s Python and so runs the release candidate's code.
+- Leave by changing the pin to `>=` the final version: `bakefile[lib]>=0.0.95`.
+- For a global trial (the Global `bakefile.py`, or a repo that relies on the pipx copy), install the exact version: `mise use -g 'pipx:bakefile[extras=locked]@0.0.95rc1.post3'`. Go back with the same command and `@latest`.
+
 ## CI caching
 
 ### GitHub Actions Cache Key Pattern

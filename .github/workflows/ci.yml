@@ -89,3 +89,16 @@ jobs:
         # jactionlint ignore=secrets-outside-env
         secrets:
             PYPI_API_TOKEN: ${{ secrets.TEST_PYPI_API_TOKEN }}
+
+    # a release candidate: published with the pre-release tag, without waiting for the checks
+    publish-pypi:
+        if: ${{ needs.check-pre-release.outputs.is_valid == 'true' }}
+        needs: [zerv-versioning, check-pre-release]
+        uses: $/.github/workflows/publish.yml
+        with:
+            version: ${{ fromJson(needs.zerv-versioning.outputs.versions).pep440 }}
+            registry: pypi
+        # repository secrets; to use an environment, edit this job and drop the ignore
+        # jactionlint ignore=secrets-outside-env
+        secrets:
+            PYPI_API_TOKEN: ${{ secrets.PYPI_API_TOKEN }}
