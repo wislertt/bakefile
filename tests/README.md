@@ -179,6 +179,12 @@ Unit tests never fetch github/gitignore templates from the network. An autouse f
 
 A Space built on `ManagedContentSpace` checks managed content drift in `bake lint`. A lint test of such a Space that checks its other steps uses the opt-in `no_managed_content_drift` fixture from `tests/unit/conftest.py`, so the result does not depend on the files in the repo.
 
+### Stepped commands
+
+The step runner (`bakelib/spaces/base/step_runner.py`) has no test file of its own, on purpose. Its tests call `lint`, `setup_dev` or `update` on a small test Space and assert on what a user sees: the commands that ran, their order, the rows, the tally and the exit code (`test_lint_stepped.py`, `test_lint_parallel.py`, `test_lint_stages.py`, `test_lint_machine_lock.py`, `test_setup_dev_stepped.py`, `test_update_stepped.py` in `tests/unit/bakelib/spaces/base/`). So the runner can be rewritten without touching them. `Steps` (`test_steps.py`) and the machine lock (`test_machine_lock.py`) are tested on their own.
+
+`CODING_STANDARDS.md` says to read the dry-run output instead of patching `ctx.run`. `test_update_stepped.py` is the one exception: where a test needs what `post-update` reports back, it patches `ctx.run` with `PostUpdateProcess.run` (`tests/utils/post_update.py`). That is a stand-in for the second bake process, which no unit test may start, not a way to capture commands.
+
 ## Test Utilities
 
 Shared test utilities are available in `tests/utils/`:
@@ -191,6 +197,9 @@ Shared test utilities are available in `tests/utils/`:
 - `paths.py` - Path fixtures
 - `projects.py` - Project fixtures (UV projects, empty folders, etc.)
 - `flaky.py` - Flaky test handling
+- `post_update.py` - `PostUpdateProcess`, which stands in for the second bake process of `bake update` (see [Stepped commands](#stepped-commands))
+- `bakefiles/run_summary.py` - The `bakefile.py` the run summary tests copy into a temp project and run through `run_cli`
+- `stepped.py` - What the stepped command tests share: the test Spaces (`SteppedSpace` with echo-only lint, setup-dev and update steps, `MarkerSpace` with `MarkerFirst`, `MarkerAfterStack` and the `BOTH_ORDERS` parametrisation for both base orders, `ManagedFirst`, `ManagedAfterStack` and `BOTH_MANAGED_ORDERS`, `PlatformSpace`, `ConfiguredDvcSpace`), the readers of what a run printed (`commands_ran`, `step_rows`, `padded_step_rows`, `plain_text`), and `failing`, `invoke`, `standalone_bakefile` and `NoLive`
 
 ## Shared Fixtures
 
@@ -206,6 +215,9 @@ Available in `tests/conftest.py`:
 - `isolate_global_config_dir` (autouse) - Point `BAKE_CONFIG_DIR` and `XDG_CONFIG_HOME` (env vars and the already-loaded `bake_settings` fields) at an empty temp directory
 - `remove_test_script_envs` (autouse) - At teardown, delete the uv script environment of any standalone `bakefile.py` in the test's `tmp_path` (or one level below), so tests do not leak `environments-v2/bakefile-*` folders into the real uv cache
 - `no_rustup_temp_cleanup` (autouse, `tests/unit/conftest.py`) - Stub `_cleanup_rustup_temp_dirs`, so unit tests that reach `rustup update` never delete the real `~/.rustup/tmp` and `~/.rustup/downloads`
+- `isolate_machine_locks` (autouse, `tests/unit/conftest.py`) - Point `machine_locks_dir()` at a temp folder, so a step with a machine lock never waits on, or blocks, a real bake on this machine
+- `real_ctx`, `log_console`, `terminal`, `platform_space` (`tests/unit/bakelib/spaces/base/conftest.py`) - For the stepped command tests: a context that is not dry in `tmp_path`, a console that is neither interactive nor in GitHub Actions (the log shape, which `real_ctx` and `terminal` build on), an interactive terminal captured in a buffer with no live redraw, and a fresh `PlatformSpace`
+- `no_real_platform_tools` (autouse, `tests/unit/conftest.py`) - Outside a dry run, refuse `setup_brew`, `setup_mise`, `install_mise_tools` and any `ctx.run` of a command that changes the machine or the project's dependencies (`brew`, `rustup`, `mise upgrade`, `uv sync`, `bake ... post-update` and the rest of its list), and fail the test at teardown if one was reached. Never weaken it: give the test Space its own steps, or use `mock_ctx`
 
 ## Guidelines
 

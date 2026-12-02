@@ -1,25 +1,21 @@
 import threading
 import time
-from collections.abc import Callable
+from contextlib import AbstractContextManager
+from functools import partial
 from pathlib import Path
-from typing import Any, ClassVar
-from unittest.mock import PropertyMock, patch
+from typing import Any
+from unittest.mock import patch
 
 import pytest
 import typer
 from filelock import FileLock
-from rich.text import Text
-from typer.testing import CliRunner, Result
 
-from bake import Context, console
-from bake.cli.common.context import context
+from bake import Context
 from bake.ui.logger import strip_ansi
 from bake.ui.look import MARKS
-from bake.ui.summary import SummaryEntry
 from bake.utils.settings import PlatformType, bake_settings
 from bakelib import (
     BaseSpace,
-    DvcSpace,
     FnoxSpace,
     GitHubActionsSpace,
     LintStep,
@@ -35,6 +31,21 @@ from bakelib import (
 )
 from bakelib.spaces.base import machine_lock as machine_lock_module
 from bakelib.spaces.base.steps import Steps
+from tests.utils.stepped import (
+    ConfiguredDvcSpace,
+    ManagedAfterStack,
+    ManagedFirst,
+    MarkerAfterStack,
+    MarkerFirst,
+    PlatformSpace,
+    SteppedSpace,
+    commands_ran,
+    failing,
+    invoke,
+    plain_text,
+    standalone_bakefile,
+    step_rows,
+)
 
 UV_SYNC = "uv sync --all-extras --all-groups --frozen"
 
@@ -45,61 +56,9 @@ def project(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     return tmp_path
 
 
-@pytest.fixture
-def real_ctx(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Context:
-    # FORCE_COLOR makes the console interactive at import; these tests read the log shape
-    monkeypatch.setattr(console.err, "is_interactive", False)
-    monkeypatch.setattr(bake_settings, "github_actions", False)
-    return context(chdir=tmp_path, dry_run=False)
-
-
-def _fail(code: int) -> Callable[[], None]:
-    def run() -> None:
-        raise typer.Exit(code)
-
-    return run
-
-
-class SteppedSpace(BaseSpace):
-    def _echo(self, name: str) -> Callable[[], object]:
-        # a dry-run command prints its line and starts no process
-        return lambda: self.ctx.run(f"echo {name}", dry_run=True)
-
-    def _get_setup_dev_steps(self) -> SetupDevSteps:
-        return Steps(
-            {
-                "project-a": SetupDevStep(self._echo("project-a")),
-                "tools-a": SetupDevStep(self._echo("tools-a"), tier="tools"),
-                "platform-a": SetupDevStep(self._echo("platform-a"), tier="platform"),
-                "pre": SetupDevStep(self._echo("pre"), priority=SetupDevStage.PRE),
-                "project-b": SetupDevStep(self._echo("project-b")),
-                "tools-anchor": SetupDevStep(
-                    self._echo("tools-anchor"), tier="tools", priority=SetupDevStage.TOOLS - 5
-                ),
-            }
-        )
-
-
 class FailingSpace(SteppedSpace):
     def _get_setup_dev_steps(self) -> SetupDevSteps:
-        return super()._get_setup_dev_steps().replace("tools-a", run=_fail(3))
-
-
-def _plain(entry: SummaryEntry) -> str:
-    return Text.from_markup(entry.message).plain if entry.markup else entry.message
-
-
-def _ran(err: str) -> list[str]:
-    echo = f"{MARKS.cmd} echo "
-    return [line.split(echo)[1] for line in strip_ansi(err).splitlines() if echo in line]
-
-
-def _rows(err: str) -> list[str]:
-    return [
-        line.rsplit("  ", 1)[0].rstrip()
-        for line in strip_ansi(err).splitlines()
-        if line.startswith(("✓", "✗"))
-    ]
+        return super()._get_setup_dev_steps().replace("tools-a", run=failing(3))
 
 
 def _setup_dev_ran(
@@ -107,11 +66,7 @@ def _setup_dev_ran(
 ) -> list[str]:
     with ctx, patch.object(bake_settings, "platform", "macos"):
         (space or SteppedSpace()).setup_dev(**kwargs)
-    return _ran(capsys.readouterr().err)
-
-
-def _invoke(space: BaseSpace, args: list[str], ctx: Context) -> Result:
-    return CliRunner().invoke(space._app, args, obj=ctx.obj)
+    return commands_ran(capsys.readouterr().err)
 
 
 ALL_IN_ORDER = ["pre", "platform-a", "tools-anchor", "tools-a", "project-a", "project-b"]
@@ -124,12 +79,12 @@ def test_setup_dev_prints_a_row_per_step_in_stage_order_and_adds_a_passing_tally
         SteppedSpace().setup_dev()
 
     err = capsys.readouterr().err
-    assert _ran(err) == ALL_IN_ORDER
-    assert _rows(err) == [f"✓ {name}" for name in ALL_IN_ORDER]
+    assert commands_ran(err) == ALL_IN_ORDER
+    assert step_rows(err) == [f"✓ {name}" for name in ALL_IN_ORDER]
     assert "Setting up" not in err
     [entry] = real_ctx.summary.entries
     assert entry.severity == "success"
-    assert _plain(entry).startswith("setup-dev  6 passed in ")
+    assert plain_text(entry).startswith("setup-dev  6 passed in ")
 
 
 @pytest.mark.parametrize(
@@ -154,23 +109,37 @@ def test_setup_dev_selects_steps_by_tier_then_include_and_exclude(
     assert _setup_dev_ran(capsys, real_ctx, **kwargs) == expected
 
 
-@pytest.mark.parametrize("option", ["include", "exclude"])
-def test_setup_dev_fails_on_an_include_or_exclude_name_that_matches_no_step(
-    option: str, real_ctx: Context, capsys: pytest.CaptureFixture
-) -> None:
-    with (
-        real_ctx,
-        pytest.raises(
-            ValueError, match=rf"--{option} 'tols-a' matches no step\. Existing steps: project-a,"
-        ),
-    ):
-        if option == "include":
-            SteppedSpace().setup_dev(include=["tols-a"])
-        else:
-            SteppedSpace().setup_dev(exclude=["tols-a"])
+EXISTING_STEPS = "Existing steps: project-a, tools-a, platform-a, pre, project-b, tools-anchor."
 
-    assert _ran(capsys.readouterr().err) == []
+
+@pytest.mark.parametrize("option", ["include", "exclude"])
+def test_setup_dev_cli_ends_with_one_error_line_for_a_name_that_matches_no_step(
+    option: str, real_ctx: Context
+) -> None:
+    result = invoke(SteppedSpace(), ["setup-dev", f"--{option}", "tols-a"], real_ctx)
+
+    assert result.exit_code == 2
+    assert isinstance(result.exception, SystemExit)
+    assert strip_ansi(result.output).splitlines() == [
+        f"{MARKS.fail} --{option} 'tols-a' matches no step. {EXISTING_STEPS}"
+    ]
     assert real_ctx.summary.entries == ()
+
+
+def test_setup_dev_cli_ends_with_one_error_line_for_a_hook_that_names_no_step(
+    real_ctx: Context,
+) -> None:
+    class Misspelt(SteppedSpace):
+        def _get_setup_dev_steps(self):
+            return super()._get_setup_dev_steps().remove("tols-a")
+
+    result = invoke(Misspelt(), ["setup-dev"], real_ctx)
+
+    assert result.exit_code == 2
+    assert isinstance(result.exception, SystemExit)
+    assert strip_ansi(result.output).splitlines() == [
+        f"{MARKS.fail} No step named 'tols-a'. {EXISTING_STEPS}"
+    ]
 
 
 def test_setup_dev_stops_at_the_first_failure_and_counts_the_rest_as_skipped(
@@ -185,11 +154,11 @@ def test_setup_dev_stops_at_the_first_failure_and_counts_the_rest_as_skipped(
 
     assert exc_info.value.exit_code == 1
     err = capsys.readouterr().err
-    assert _ran(err) == ["pre", "platform-a", "tools-anchor"]
-    assert _rows(err)[-1] == "✗ tools-a       exit 3"
+    assert commands_ran(err) == ["pre", "platform-a", "tools-anchor"]
+    assert step_rows(err)[-1] == "✗ tools-a       exit 3"
     [entry] = real_ctx.summary.entries
     assert entry.severity == "error"
-    first, *rest = _plain(entry).splitlines()
+    first, *rest = plain_text(entry).splitlines()
     assert first.startswith("setup-dev  3 passed, 1 failed, 2 skipped in ")
     assert rest == ["  ✗ tools-a (exit 3)"]
 
@@ -205,7 +174,7 @@ def test_setup_dev_no_fail_fast_keeps_going(
         FailingSpace().setup_dev(fail_fast=False)
 
     assert exc_info.value.exit_code == 1
-    assert _ran(capsys.readouterr().err) == [
+    assert commands_ran(capsys.readouterr().err) == [
         "pre",
         "platform-a",
         "tools-anchor",
@@ -213,7 +182,7 @@ def test_setup_dev_no_fail_fast_keeps_going(
         "project-b",
     ]
     [entry] = real_ctx.summary.entries
-    assert _plain(entry).splitlines()[0].startswith("setup-dev  5 passed, 1 failed in ")
+    assert plain_text(entry).splitlines()[0].startswith("setup-dev  5 passed, 1 failed in ")
 
 
 def test_setup_dev_plan_prints_every_step_in_run_order_and_runs_nothing(
@@ -224,13 +193,13 @@ def test_setup_dev_plan_prints_every_step_in_run_order_and_runs_nothing(
 
     captured = capsys.readouterr()
     assert [line.split() for line in captured.out.splitlines()] == [
-        ["STEP", "TIER", "PRIORITY", "STAGE", "SELECTED"],
-        ["pre", "project", "10", "PRE", "yes"],
-        ["platform-a", "platform", "20", "PLATFORM", "no"],
-        ["tools-anchor", "tools", "25", "TOOLS-5", "yes"],
-        ["tools-a", "tools", "30", "TOOLS", "yes"],
-        ["project-a", "project", "40", "PROJECT", "yes"],
-        ["project-b", "project", "40", "PROJECT", "no"],
+        ["STEP", "TIER", "PRIORITY", "STAGE", "RUNS", "LOCK", "SELECTED"],
+        ["pre", "project", "10", "PRE", "alone", "-", "yes"],
+        ["platform-a", "platform", "20", "PLATFORM", "alone", "-", "no"],
+        ["tools-anchor", "tools", "25", "TOOLS-5", "alone", "-", "yes"],
+        ["tools-a", "tools", "30", "TOOLS", "alone", "-", "yes"],
+        ["project-a", "project", "40", "PROJECT", "alone", "-", "yes"],
+        ["project-b", "project", "40", "PROJECT", "alone", "-", "no"],
     ]
     assert captured.err == ""
     assert real_ctx.summary.entries == ()
@@ -245,7 +214,7 @@ def test_setup_dev_dry_run_prints_the_steps_and_adds_no_tally(
 
 def test_setup_dev_cli_takes_the_selection_flags(real_ctx: Context) -> None:
     with patch.object(bake_settings, "platform", "macos"):
-        result = _invoke(
+        result = invoke(
             SteppedSpace(),
             [
                 "setup-dev",
@@ -264,11 +233,11 @@ def test_setup_dev_cli_takes_the_selection_flags(real_ctx: Context) -> None:
         )
 
     assert result.exit_code == 0, result.output
-    assert _ran(result.output) == ["tools-anchor", "tools-a", "project-a"]
+    assert commands_ran(result.output) == ["tools-anchor", "tools-a", "project-a"]
 
 
 def test_setup_dev_cli_tier_and_plan(real_ctx: Context) -> None:
-    result = _invoke(SteppedSpace(), ["setup-dev", "--tier", "tools", "--plan"], real_ctx)
+    result = invoke(SteppedSpace(), ["setup-dev", "--tier", "tools", "--plan"], real_ctx)
 
     assert result.exit_code == 0, result.output
     selected = {row.split()[0] for row in result.output.splitlines()[1:] if row.endswith("yes")}
@@ -276,7 +245,7 @@ def test_setup_dev_cli_tier_and_plan(real_ctx: Context) -> None:
 
 
 def test_setup_dev_cli_rejects_an_unknown_tier(real_ctx: Context) -> None:
-    result = _invoke(SteppedSpace(), ["setup-dev", "--tier", "fast"], real_ctx)
+    result = invoke(SteppedSpace(), ["setup-dev", "--tier", "fast"], real_ctx)
 
     assert result.exit_code == 2
 
@@ -316,38 +285,6 @@ def test_a_child_adds_replaces_removes_and_places_setup_dev_steps_by_name(
     ]
 
 
-class MarkerSpace(BaseSpace):
-    def _echo_step(self, spot: str, **kwargs: Any) -> SetupDevStep:
-        return SetupDevStep(lambda: self.ctx.run(f"echo {spot}"), **kwargs)
-
-    def _get_setup_dev_steps(self) -> SetupDevSteps:
-        return (
-            super()
-            ._get_setup_dev_steps()
-            .add(
-                {
-                    "marker-project": self._echo_step("project"),
-                    "marker-before-clean": self._echo_step(
-                        "before-clean", priority=SetupDevStage.PROJECT - 7
-                    ),
-                    "marker-after-clean": self._echo_step(
-                        "after-clean", priority=SetupDevStage.PROJECT - 2
-                    ),
-                    "marker-tools": self._echo_step(
-                        "after-mise-tools", tier="tools", priority=SetupDevStage.TOOLS - 2
-                    ),
-                    "marker-post": self._echo_step("post", priority=SetupDevStage.POST),
-                }
-            )
-        )
-
-
-class MarkerFirst(MarkerSpace, PythonSpace): ...
-
-
-class MarkerAfterStack(PythonSpace, MarkerSpace): ...
-
-
 @pytest.mark.parametrize(
     "space", [MarkerFirst, MarkerAfterStack], ids=["marker-first", "marker-after-stack"]
 )
@@ -373,12 +310,6 @@ def test_a_sibling_space_places_setup_dev_steps_by_stage_whatever_the_base_order
     assert [err.index(text) for text in order] == sorted(err.index(text) for text in order)
 
 
-class ManagedFirst(ManagedContentSpace, PythonSpace): ...
-
-
-class ManagedAfterStack(PythonSpace, ManagedContentSpace): ...
-
-
 @pytest.mark.parametrize(
     "space", [ManagedFirst, ManagedAfterStack], ids=["managed-first", "managed-after-stack"]
 )
@@ -398,16 +329,10 @@ def test_setup_dev_syncs_managed_content_before_the_platform_and_tools_steps(
     assert list(project.iterdir()) == []
 
 
-def _standalone(ctx: Context, standalone: bool):
-    return patch.object(
-        type(ctx.obj), "is_standalone_bakefile", new_callable=PropertyMock, return_value=standalone
-    )
-
-
 def test_setup_dev_runs_the_built_in_project_steps_in_order(
     mock_ctx: Context, capsys: pytest.CaptureFixture
 ) -> None:
-    with mock_ctx, _standalone(mock_ctx, True):
+    with mock_ctx, standalone_bakefile(mock_ctx, True):
         PythonSpace().setup_dev(fast=2)
 
     err = strip_ansi(capsys.readouterr().err)
@@ -422,7 +347,7 @@ def test_setup_dev_runs_the_built_in_project_steps_in_order(
 def test_bakefile_sync_step_skips_a_bakefile_that_is_not_standalone(
     mock_ctx: Context, capsys: pytest.CaptureFixture
 ) -> None:
-    with mock_ctx, _standalone(mock_ctx, False):
+    with mock_ctx, standalone_bakefile(mock_ctx, False):
         PythonSpace().setup_dev(fast=2)
 
     assert "bakefile sync" not in strip_ansi(capsys.readouterr().err)
@@ -437,34 +362,6 @@ def test_setup_dev_runs_the_platform_then_the_tools_steps(
     err = strip_ansi(capsys.readouterr().err)
     order = ["brew update", "brew leaves", "brew install mise", "mise install", "git clean"]
     assert [err.index(text) for text in order] == sorted(err.index(text) for text in order)
-
-
-class PlatformSpace(BaseSpace):
-    seen: ClassVar[list[tuple[str, PlatformType, bool]]] = []
-
-    def _record(self, name: str) -> Callable[[], None]:
-        return lambda: self.seen.append((name, self.ctx.platform, self.ctx.dry_run))
-
-    def _get_setup_dev_steps(self) -> SetupDevSteps:
-        return Steps(
-            {
-                "pre": SetupDevStep(self._record("pre"), priority=SetupDevStage.PRE),
-                "platform-a": SetupDevStep(self._record("platform-a"), tier="platform"),
-                "platform-b": SetupDevStep(
-                    self._record("platform-b"), tier="platform", parallel=True
-                ),
-                "at-platform": SetupDevStep(
-                    self._record("at-platform"), priority=SetupDevStage.PLATFORM, parallel=True
-                ),
-                "tools-a": SetupDevStep(self._record("tools-a"), tier="tools"),
-            }
-        )
-
-
-@pytest.fixture
-def platform_space() -> PlatformSpace:
-    PlatformSpace.seen = []
-    return PlatformSpace()
 
 
 def test_an_unsupported_platform_runs_every_platform_step_dry_and_warns_once(
@@ -524,6 +421,39 @@ def test_no_platform_line_prints_when_no_platform_step_is_selected(
     captured = capsys.readouterr()
     assert "Detected platform" not in captured.out
     assert "not officially supported" not in strip_ansi(captured.err)
+
+
+@pytest.mark.parametrize("concurrency", [1, 2], ids=["alone", "in a batch"])
+def test_a_platform_step_fails_when_its_platform_handling_raises(
+    concurrency: int, real_ctx: Context, capsys: pytest.CaptureFixture
+) -> None:
+    class BrokenPlatformSpace(BaseSpace):
+        def _platform_dry_run(self) -> AbstractContextManager[None]:
+            raise RuntimeError("no platform today")
+
+        def _get_setup_dev_steps(self) -> SetupDevSteps:
+            platform = partial(SetupDevStep, lambda: None, tier="platform", parallel=True)
+            return Steps(
+                {
+                    "platform-a": platform(),
+                    "platform-b": platform(),
+                    "project-a": SetupDevStep(lambda: None),
+                }
+            )
+
+    with (
+        real_ctx,
+        patch.object(bake_settings, "platform", "macos"),
+        pytest.raises(typer.Exit) as exc_info,
+    ):
+        BrokenPlatformSpace().setup_dev(fail_fast=False, concurrency=concurrency)
+
+    assert exc_info.value.exit_code == 1
+    assert "RuntimeError: no platform today" in strip_ansi(capsys.readouterr().err)
+    [entry] = real_ctx.summary.entries
+    first, *rest = plain_text(entry).splitlines()
+    assert first.startswith("setup-dev  1 passed, 2 failed in ")
+    assert rest == ["  ✗ platform-a (exit 1)", "  ✗ platform-b (exit 1)"]
 
 
 def test_a_parallel_step_waiting_for_a_machine_lock_says_so_while_it_waits(
@@ -589,16 +519,16 @@ def test_setup_dev_then_assert_setup_dev_ends_with_one_tally_per_stepped_command
         space.setup_dev()
         space.assert_setup_dev(fast=1)
 
-    tallies = [_plain(entry).split("  ")[0] for entry in real_ctx.summary.entries]
+    tallies = [plain_text(entry).split("  ")[0] for entry in real_ctx.summary.entries]
     assert tallies == ["setup-dev", "lint"]
 
 
-ALONE = ("alone", None, False)
-PARALLEL = ("parallel", None, False)
+ALONE = ("alone", "-")
+PARALLEL = ("parallel", "-")
 BASE_STEPS = {
     "apply-migrations": ("project", "PRE", *ALONE),
-    "brew": ("platform", "PLATFORM", "alone", "brew", True),
-    "mise": ("platform", "PLATFORM", "alone", "brew", False),
+    "brew": ("platform", "PLATFORM", "interactive", "brew"),
+    "mise": ("platform", "PLATFORM", "alone", "brew"),
     "mise-tools": ("tools", "TOOLS-5", *ALONE),
     "clean": ("project", "PROJECT-5", *ALONE),
     "pre-commit-install": ("project", "PROJECT", *PARALLEL),
@@ -608,18 +538,13 @@ BASE_STEPS = {
 MANAGED_STEPS = {**BASE_STEPS, "managed-content-sync": ("project", "PRE", *ALONE)}
 
 
-class ConfiguredDvcSpace(DvcSpace):
-    dvc_remote_name = "origin"
-    dvc_remote_url = "s3://test-bucket/path"
-
-
 @pytest.mark.parametrize(
     ("space", "expected"),
     [
         (BaseSpace, BASE_STEPS),
         (ManagedContentSpace, MANAGED_STEPS),
         (PythonSpace, {**BASE_STEPS, "uv-python-upgrade": ("tools", "TOOLS", *PARALLEL)}),
-        (RustSpace, {**BASE_STEPS, "rustup": ("tools", "TOOLS", "parallel", "rustup", False)}),
+        (RustSpace, {**BASE_STEPS, "rustup": ("tools", "TOOLS", "parallel", "rustup")}),
         (SubmodulesSpace, {**BASE_STEPS, "submodules-sync": ("tools", "TOOLS", *PARALLEL)}),
         (NpmSpace, BASE_STEPS),
         (GitHubActionsSpace, MANAGED_STEPS),
@@ -627,8 +552,8 @@ class ConfiguredDvcSpace(DvcSpace):
             FnoxSpace,
             {
                 **BASE_STEPS,
-                "fnox-age-key": ("project", "PROJECT", "alone", "fnox", False),
-                "fnox-bootstrap-secrets": ("project", "PROJECT", "alone", None, True),
+                "fnox-age-key": ("project", "PROJECT", "alone", "fnox"),
+                "fnox-bootstrap-secrets": ("project", "PROJECT", "interactive", "-"),
             },
         ),
         (
@@ -644,27 +569,16 @@ class ConfiguredDvcSpace(DvcSpace):
 )
 def test_built_in_setup_dev_steps_match_the_audit(
     space: type[BaseSpace],
-    expected: dict[str, tuple[str, str, str, str | None, bool]],
+    expected: dict[str, tuple[str, str, str, str]],
     mock_ctx: Context,
     capsys: pytest.CaptureFixture,
 ) -> None:
     with mock_ctx:
         space().setup_dev(plan=True)
-        # --plan has no column for the flags: they never change the order
-        steps = space()._get_setup_dev_steps()
 
     rows = [line.split() for line in capsys.readouterr().out.splitlines()]
-    assert rows[0] == ["STEP", "TIER", "PRIORITY", "STAGE", "SELECTED"]
-    assert {
-        name: (
-            tier,
-            stage,
-            "parallel" if steps[name].parallel else "alone",
-            steps[name].machine_lock,
-            steps[name].interactive,
-        )
-        for name, tier, _, stage, _ in rows[1:]
-    } == expected
+    assert rows[0] == ["STEP", "TIER", "PRIORITY", "STAGE", "RUNS", "LOCK", "SELECTED"]
+    assert {name: (tier, stage, *flags) for name, tier, _, stage, *flags, _ in rows[1:]} == expected
 
 
 def test_built_in_setup_dev_steps_run_in_the_audited_order(

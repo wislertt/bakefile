@@ -1,6 +1,8 @@
+import os
+import sys
 import textwrap
 from contextlib import AbstractContextManager, contextmanager
-from typing import Any, Literal, NotRequired
+from typing import Any, Literal, NotRequired, TextIO
 
 import rich
 import rich.style
@@ -25,10 +27,17 @@ _FORCE_TERMINAL_DEFAULT = (
     True if bake_settings.github_actions else None
 )
 
-_FORCE_INTERACTIVE_DEFAULT = (
+
+def _force_interactive(stream: TextIO) -> bool | None:
     # A forced terminal in GitHub Actions is still a log: never redraw lines in place.
-    False if bake_settings.github_actions else None
-)
+    if bake_settings.github_actions:
+        return False
+    # FORCE_COLOR, which bake sets for the commands it runs, makes rich read a pipe as a
+    # terminal: right for colour, wrong for redrawing. TTY_INTERACTIVE stays rich's to read.
+    if "TTY_INTERACTIVE" not in os.environ and not stream.isatty():
+        return False
+    return None
+
 
 _LEGACY_WINDOWS_DEFAULT = (
     # Force disable legacy Windows mode in GitHub Actions to use ANSI codes.
@@ -41,6 +50,7 @@ ARROW = MARKS.cmd
 BLOCK_WIDTH = 70
 
 __all__ = [
+    "VERBATIM",
     "block",
     "cmd",
     "echo",
@@ -80,6 +90,16 @@ class PrintKwargs(TypedDict):
     new_line_start: NotRequired[bool]
     style: NotRequired[str | rich.style.Style | None]
     emoji: NotRequired[bool | None]
+
+
+class _VerbatimKwargs(TypedDict):
+    markup: bool
+    highlight: bool
+    emoji: bool
+
+
+# for text that must print as written: no tag, shortcode or number is read into it
+VERBATIM: _VerbatimKwargs = {"markup": False, "highlight": False, "emoji": False}
 
 
 class Console(RichConsole):
@@ -124,14 +144,14 @@ out = Console(
     stderr=False,
     no_color=not bake_settings.colors_enabled(),
     force_terminal=_FORCE_TERMINAL_DEFAULT,
-    force_interactive=_FORCE_INTERACTIVE_DEFAULT,
+    force_interactive=_force_interactive(sys.stdout),
     legacy_windows=_LEGACY_WINDOWS_DEFAULT,
 )
 err = Console(
     stderr=True,
     no_color=not bake_settings.colors_enabled(),
     force_terminal=_FORCE_TERMINAL_DEFAULT,
-    force_interactive=_FORCE_INTERACTIVE_DEFAULT,
+    force_interactive=_force_interactive(sys.stderr),
     legacy_windows=_LEGACY_WINDOWS_DEFAULT,
 )
 plain_out = Console(no_color=True, stderr=False)
@@ -195,12 +215,14 @@ def _print_message(
         kwargs.setdefault("markup", False)
     if message_style and not console.no_color:
         kwargs.setdefault("style", message_style)
-    if fold and _wrote_in_step(console, chrome, message, kwargs):
+    if fold and _fold_into_step(console, chrome, message, kwargs):
         return
     console.print(*chrome, message, **kwargs)
 
 
-def _wrote_in_step(console: Console, chrome: list[Text], message: Any, kwargs: PrintKwargs) -> bool:
+def _fold_into_step(
+    console: Console, chrome: list[Text], message: Any, kwargs: PrintKwargs
+) -> bool:
     # lazy: bake.ui.run imports this module
     from bake.ui.run.step import current_step
 
@@ -407,12 +429,7 @@ def script_block(
         formatted = textwrap.dedent(script)
 
     # The script must copy cleanly: no markup, emoji, highlight or wrapping touches it.
-    print_kwargs: PrintKwargs = {
-        "highlight": False,
-        "markup": False,
-        "emoji": False,
-        "soft_wrap": True,
-    }
+    print_kwargs: PrintKwargs = {**VERBATIM, "soft_wrap": True}
     print_kwargs.update(kwargs)
     console = _get_console(stderr, no_color=no_color)
     script_text = formatted.strip("\n")

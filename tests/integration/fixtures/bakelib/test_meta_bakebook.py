@@ -5,6 +5,7 @@ from pathlib import Path
 import pytest
 
 from bake.ui import run
+from bake.utils.settings import ENV__BAKE_CONCURRENCY_BUDGET
 
 ROOT_BAKEFILE = """
 from bakelib import MetaBakebook, SubBakebook
@@ -28,7 +29,7 @@ class LeafBakebook(Bakebook):
         start = time.time()
         time.sleep(1)
         record = {"start": start, "end": time.time(), "greeting": os.environ.get("GREETING")}
-        record["budget"] = os.environ.get("_BAKE_CONCURRENCY_BUDGET")
+        record["budget"] = os.environ.get("{budget_variable}")
         Path("stamp.json").write_text(json.dumps({**record, "note": note}))
 
     @command()
@@ -61,7 +62,10 @@ def monorepo(tmp_path: Path, isolate_virtual_env: None) -> Path:
     (tmp_path / "bakefile.py").write_text(textwrap.dedent(ROOT_BAKEFILE))
     for name, extra in [("a", ONLY_A), ("b", "")]:
         (tmp_path / name).mkdir()
-        (tmp_path / name / "bakefile.py").write_text(SUB_BAKEFILE.replace("{extra}", extra))
+        text = SUB_BAKEFILE.replace("{extra}", extra)
+        (tmp_path / name / "bakefile.py").write_text(
+            text.replace("{budget_variable}", ENV__BAKE_CONCURRENCY_BUDGET)
+        )
     return tmp_path
 
 

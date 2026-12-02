@@ -3,19 +3,25 @@ import shlex
 import shutil
 import tempfile
 import time
-from collections.abc import Generator, Sequence
+from collections.abc import Callable, Generator, Sequence
 from contextlib import AbstractContextManager, contextmanager
-from dataclasses import replace
+from dataclasses import dataclass, replace
+from enum import IntEnum
 from functools import partial
 from pathlib import Path
-from typing import Annotated
+from typing import Annotated, Any
 
 import orjson
 import typer
 
 from bake import command, console
 from bake._params import fast_option
-from bake.utils.settings import ENV__BAKE_RUN_SUMMARY_FILE, PlatformType
+from bake.ui.run.step import INTERRUPTED_EXIT_CODE
+from bake.utils.settings import (
+    ENV__BAKE_CONCURRENCY_BUDGET,
+    ENV__BAKE_RUN_SUMMARY_FILE,
+    PlatformType,
+)
 from bakelib._params import (
     ConcurrencyOption,
     ExcludeOption,
@@ -32,32 +38,37 @@ from bakelib.utils._mise import (
 )
 
 from ._lint import _LintSpace
+from .machine_lock import BREW_MACHINE_LOCK
 from .step_runner import (
     PlannedStep,
     StepAround,
-    StepsInterrupted,
     StepsResult,
-    add_tally,
-    plan_steps,
+    plan_steps_or_exit,
     run_stepped_command,
-    run_steps,
 )
 from .steps import (
+    MACHINE_TIERS,
+    PLATFORM_TIER,
+    TOOLS_TIER,
     CiStep,
     SetupDevStage,
     SetupDevStep,
     SetupDevSteps,
     SetupDevTier,
+    Steps,
     UpdateStage,
     UpdateStep,
     UpdateSteps,
-    UpdateTier,
 )
 
-PLATFORM_TIER = "platform"
-TIERS = (PLATFORM_TIER, "tools", "project")
 _FORCE_COLOR_VARIABLES = ("FORCE_COLOR", "CLICOLOR_FORCE")
-_INTERRUPTED_EXIT_CODE = 130
+
+_FastOption = Annotated[
+    int, fast_option(help="Skip steps: -f skips the platform tier, -ff also skips tools")
+]
+_TierOption = Annotated[
+    SetupDevTier | None, typer.Option("--tier", help="Run only the steps of this tier")
+]
 
 
 def orjson_default(obj):
@@ -88,11 +99,36 @@ def _runs_in_post_update(item: PlannedStep) -> bool:
     return item.step.resolved_priority >= UpdateStage.POST
 
 
-def _tiers_from(fast: int, tier: str | None) -> tuple[str, ...]:
-    # -f drops the platform tier and -ff the tools tier too; --tier runs that tier alone
-    if tier is not None:
-        return (tier,)
-    return TIERS[min(fast, len(TIERS) - 1) :]
+@dataclass(frozen=True)
+class _StepFlags:
+    fast: int = 0
+    tier: SetupDevTier | None = None
+    include: Sequence[str] | None = None
+    exclude: Sequence[str] | None = None
+    fail_fast: bool = True
+    concurrency: int = 0
+
+    @property
+    def tiers(self) -> tuple[str, ...]:
+        # -f drops the platform tier and -ff the tools tier too; --tier runs that tier alone
+        if self.tier is not None:
+            return (self.tier,)
+        return MACHINE_TIERS[min(self.fast, len(MACHINE_TIERS) - 1) :]
+
+    def as_args(self) -> list[str]:
+        args: list[str] = []
+        if self.fast:
+            args.append("-" + "f" * self.fast)
+        if self.tier is not None:
+            args += ["--tier", self.tier]
+        for option, patterns in (("--include", self.include), ("--exclude", self.exclude)):
+            for pattern in patterns or ():
+                args += [option, pattern]
+        if not self.fail_fast:
+            args.append("--no-fail-fast")
+        if self.concurrency:
+            args += ["--concurrency", str(self.concurrency)]
+        return args
 
 
 class _ToolsSpace(_LintSpace):
@@ -211,7 +247,7 @@ class _ToolsSpace(_LintSpace):
         return set()
 
     def _get_setup_dev_steps(self) -> SetupDevSteps:
-        platform = partial(SetupDevStep, tier="platform", machine_lock="brew")
+        platform = partial(SetupDevStep, tier=PLATFORM_TIER, machine_lock=BREW_MACHINE_LOCK)
         project = partial(SetupDevStep, parallel=True)
         return SetupDevSteps(
             {
@@ -224,7 +260,7 @@ class _ToolsSpace(_LintSpace):
                 "mise": platform(lambda: setup_mise(self.ctx)),
                 # an anchor: it provides uv and rustup for the tools steps after it
                 "mise-tools": SetupDevStep(
-                    self._install_mise_tools, tier="tools", priority=SetupDevStage.TOOLS - 5
+                    self._install_mise_tools, tier=TOOLS_TIER, priority=SetupDevStage.TOOLS - 5
                 ),
                 # an anchor: it may remove the venv, so the project steps come after it
                 "clean": SetupDevStep(
@@ -248,21 +284,21 @@ class _ToolsSpace(_LintSpace):
             self.ctx.run(install_command)
 
     def _get_update_steps(self) -> UpdateSteps:
-        tools = partial(UpdateStep, tier="tools", parallel=True)
+        tools = partial(UpdateStep, tier=TOOLS_TIER, parallel=True)
         project = partial(UpdateStep, parallel=True)
         return UpdateSteps(
             {
                 # a cask upgrade may ask for the sudo password
                 "brew": UpdateStep(
                     lambda: setup_brew(self.ctx),
-                    tier="platform",
-                    machine_lock="brew",
+                    tier=PLATFORM_TIER,
+                    machine_lock=BREW_MACHINE_LOCK,
                     interactive=True,
                 ),
                 # an anchor: it can replace uv itself, so the uv steps start after it
                 "mise-upgrade": UpdateStep(
                     lambda: self.ctx.run("mise upgrade"),
-                    tier="tools",
+                    tier=TOOLS_TIER,
                     priority=UpdateStage.TOOLS - 5,
                 ),
                 "uv-python-upgrade": tools(lambda: self.ctx.run("uv python upgrade")),
@@ -282,48 +318,49 @@ class _ToolsSpace(_LintSpace):
             self.ctx.run("bakefile lock --upgrade")
             self.ctx.run("bakefile sync")
 
+    def _plan_tiered_steps(
+        self, get_steps: Callable[[], Steps[Any]], flags: _StepFlags
+    ) -> list[PlannedStep]:
+        return plan_steps_or_exit(
+            get_steps, tiers=flags.tiers, include=flags.include, exclude=flags.exclude
+        )
+
+    def _run_tiered_command(
+        self,
+        command: str,
+        planned: list[PlannedStep],
+        stages: type[IntEnum],
+        flags: _StepFlags,
+        *,
+        show_plan: bool = False,
+        then: Callable[[StepsResult], None] | None = None,
+    ) -> None:
+        run_stepped_command(
+            self.ctx,
+            command,
+            planned if show_plan else self._alone_on_an_unsupported_platform(planned),
+            stages,
+            show_plan=show_plan,
+            fail_fast=flags.fail_fast,
+            concurrency=flags.concurrency,
+            around=self._platform_step_context(),
+            then=then,
+        )
+
     @command(help="Setup development environment")
     def setup_dev(
         self,
-        fast: Annotated[
-            int,
-            fast_option(help="Skip steps: -f skips the platform tier, -ff also skips tools"),
-        ] = 0,
-        tier: Annotated[
-            SetupDevTier | None, typer.Option("--tier", help="Run only the steps of this tier")
-        ] = None,
+        fast: _FastOption = 0,
+        tier: _TierOption = None,
         include: IncludeOption = None,
         exclude: ExcludeOption = None,
         plan: PlanOption = False,
         fail_fast: FailFastOption = True,
         concurrency: ConcurrencyOption = 0,
     ) -> None:
-        planned = self._plan_setup_dev_steps(fast=fast, tier=tier, include=include, exclude=exclude)
-        run_stepped_command(
-            self.ctx,
-            "setup-dev",
-            planned if plan else self._alone_on_an_unsupported_platform(planned),
-            SetupDevStage,
-            show_plan=plan,
-            fail_fast=fail_fast,
-            concurrency=concurrency,
-            around=self._platform_step_context(),
-        )
-
-    def _plan_setup_dev_steps(
-        self,
-        *,
-        fast: int = 0,
-        tier: SetupDevTier | None = None,
-        include: Sequence[str] | None = None,
-        exclude: Sequence[str] | None = None,
-    ) -> list[PlannedStep]:
-        return plan_steps(
-            self._get_setup_dev_steps(),
-            tiers=_tiers_from(fast, tier),
-            include=include,
-            exclude=exclude,
-        )
+        flags = _StepFlags(fast, tier, include, exclude, fail_fast, concurrency)
+        planned = self._plan_tiered_steps(self._get_setup_dev_steps, flags)
+        self._run_tiered_command("setup-dev", planned, SetupDevStage, flags, show_plan=plan)
 
     def _assert_which_path(
         self,
@@ -407,159 +444,94 @@ class _ToolsSpace(_LintSpace):
     @command(help="Upgrade all dependencies")
     def update(
         self,
-        fast: Annotated[
-            int,
-            fast_option(help="Skip steps: -f skips the platform tier, -ff also skips tools"),
-        ] = 0,
-        tier: Annotated[
-            UpdateTier | None, typer.Option("--tier", help="Run only the steps of this tier")
-        ] = None,
+        fast: _FastOption = 0,
+        tier: _TierOption = None,
         include: IncludeOption = None,
         exclude: ExcludeOption = None,
         plan: PlanOption = False,
         fail_fast: FailFastOption = True,
         concurrency: ConcurrencyOption = 0,
     ) -> None:
-        planned = self._plan_update_steps(fast=fast, tier=tier, include=include, exclude=exclude)
+        flags = _StepFlags(fast, tier, include, exclude, fail_fast, concurrency)
+        planned = self._plan_tiered_steps(self._get_update_steps, flags)
         if plan:
-            run_stepped_command(
-                self.ctx, "update", planned, UpdateStage, show_plan=True, fail_fast=fail_fast
-            )
+            self._run_tiered_command("update", planned, UpdateStage, flags, show_plan=True)
             return
-        own = [item for item in planned if not _runs_in_post_update(item)]
         handed_over = [
             item.name for item in planned if item.selected and _runs_in_post_update(item)
         ]
-        result: StepsResult | None = None
-        post_update_failed = False
-        try:
-            try:
-                result = run_steps(
-                    self.ctx,
-                    self._alone_on_an_unsupported_platform(own),
-                    fail_fast=fail_fast,
-                    concurrency=concurrency,
-                    around=self._platform_step_context(),
-                )
-            except StepsInterrupted as exc:
-                result = exc.result
-                result.skipped += handed_over
-                raise
-            if handed_over and fail_fast and result.failed:
+
+        def hand_over(result: StepsResult) -> None:
+            if not handed_over:
+                return
+            if result.interrupted or (fail_fast and result.failed):
                 # one tally for the whole update: these steps never started either
                 result.skipped += handed_over
-            elif handed_over:
+            else:
                 # keep going: the steps of post-update run after a failure, which still counts
-                post_update_failed = self._start_post_update(
-                    result, fast, tier, include, exclude, fail_fast, concurrency
-                )
-        finally:
-            # a dry run ran nothing, so it has no result to report
-            if result is not None and not self.ctx.dry_run:
-                add_tally(self.ctx.summary, "update", result)
-        if result.failed or post_update_failed:
-            raise typer.Exit(1)
+                self._start_post_update(result, flags)
+
+        own = [item for item in planned if not _runs_in_post_update(item)]
+        self._run_tiered_command("update", own, UpdateStage, flags, then=hand_over)
 
     @command(name="post-update", hidden=True, help="Finish `bake update` with the upgraded code")
     def post_update(
         self,
-        fast: Annotated[int, fast_option(help="As in update")] = 0,
-        tier: Annotated[UpdateTier | None, typer.Option("--tier", help="As in update")] = None,
+        fast: _FastOption = 0,
+        tier: _TierOption = None,
         include: IncludeOption = None,
         exclude: ExcludeOption = None,
         fail_fast: FailFastOption = True,
         concurrency: ConcurrencyOption = 0,
     ) -> None:
-        planned = self._plan_update_steps(fast=fast, tier=tier, include=include, exclude=exclude)
-        self._run_update_steps(
-            "post-update",
-            [item for item in planned if _runs_in_post_update(item)],
-            fail_fast=fail_fast,
-            concurrency=concurrency,
-        )
+        flags = _StepFlags(fast, tier, include, exclude, fail_fast, concurrency)
+        planned = self._plan_tiered_steps(self._get_update_steps, flags)
+        after = [item for item in planned if _runs_in_post_update(item)]
+        self._run_tiered_command("post-update", after, UpdateStage, flags)
 
-    def _plan_update_steps(
-        self,
-        *,
-        fast: int = 0,
-        tier: UpdateTier | None = None,
-        include: Sequence[str] | None = None,
-        exclude: Sequence[str] | None = None,
-    ) -> list[PlannedStep]:
-        return plan_steps(
-            self._get_update_steps(),
-            tiers=_tiers_from(fast, tier),
-            include=include,
-            exclude=exclude,
-        )
-
-    def _run_update_steps(
-        self, command: str, planned: list[PlannedStep], *, fail_fast: bool, concurrency: int
-    ) -> None:
-        run_stepped_command(
-            self.ctx,
-            command,
-            self._alone_on_an_unsupported_platform(planned),
-            UpdateStage,
-            show_plan=False,
-            fail_fast=fail_fast,
-            concurrency=concurrency,
-            around=self._platform_step_context(),
-        )
-
-    def _start_post_update(
-        self,
-        result: StepsResult,
-        fast: int,
-        tier: UpdateTier | None,
-        include: Sequence[str] | None,
-        exclude: Sequence[str] | None,
-        fail_fast: bool,
-        concurrency: int,
-    ) -> bool:
-        args = ["post-update"]
-        if fast:
-            args.append("-" + "f" * fast)
-        if tier is not None:
-            args += ["--tier", tier]
-        for option, patterns in (("--include", include), ("--exclude", exclude)):
-            for pattern in patterns or ():
-                args += [option, pattern]
-        if not fail_fast:
-            args.append("--no-fail-fast")
-        if concurrency:
-            args += ["--concurrency", str(concurrency)]
-        # in a log the forced colour would make the new process draw live rows into it
+    def _start_post_update(self, result: StepsResult, flags: _StepFlags) -> None:
+        # one log for both processes: the new one is told to colour only where this one does
         env: dict[str, str | None] = (
-            {} if console.err.is_interactive else dict.fromkeys(_FORCE_COLOR_VARIABLES)
+            {} if console.err.color_system else dict.fromkeys(_FORCE_COLOR_VARIABLES)
         )
-        command = self._bake_command(shlex.join(args))
+        command = self._bake_command(shlex.join(["post-update", *flags.as_args()]))
         if self.ctx.dry_run:
             self.ctx.run(command, interactive=True, env=env)
-            return False
+            return
         with tempfile.TemporaryDirectory(prefix="bake-run-summary-") as folder:
             summary_file = Path(folder) / "run-summary.json"
             # passed by hand: bake strips internal variables from every command it runs
             env[ENV__BAKE_RUN_SUMMARY_FILE] = str(summary_file)
+            if budget := os.environ.get(ENV__BAKE_CONCURRENCY_BUDGET):
+                env[ENV__BAKE_CONCURRENCY_BUDGET] = budget
             started = time.monotonic()
             exit_code = 1
             try:
-                # a fresh process imports what the upgrades installed; it gets the terminal
-                exit_code = self.ctx.run(command, interactive=True, env=env, check=False).returncode
+                # a fresh process imports what the upgrades installed; it gets the terminal,
+                # and no row of its own: its steps read as steps of update
+                exit_code = self.ctx.run(
+                    command, interactive=True, env=env, check=False, echo=False
+                ).returncode
             except KeyboardInterrupt:
-                exit_code = _INTERRUPTED_EXIT_CODE
+                exit_code = INTERRUPTED_EXIT_CODE
                 result.interrupted = True
                 raise
             finally:
                 result.seconds += time.monotonic() - started
-                self._merge_post_update(result, summary_file, exit_code)
-        return exit_code != 0
+                self._merge_post_update(result, summary_file, command, exit_code)
+        if exit_code:
+            # it may have failed outside a step, so update fails whatever the merged tally says
+            raise typer.Exit(1)
 
-    def _merge_post_update(self, result: StepsResult, summary_file: Path, exit_code: int) -> None:
+    def _merge_post_update(
+        self, result: StepsResult, summary_file: Path, command: str, exit_code: int
+    ) -> None:
         reported = self.ctx.summary.absorb(summary_file)
         if reported is None:
+            # it had no row, so the entry names the command to run again
             self.ctx.summary.error(
-                f"post-update ended without reporting its steps (exit {exit_code})"
+                f"post-update ended without reporting its steps (exit {exit_code}): {command}",
+                markup=False,
             )
             return
         for steps in reported:
@@ -569,4 +541,6 @@ class _ToolsSpace(_LintSpace):
             result.interrupted = result.interrupted or steps.interrupted
         if exit_code and not result.interrupted and not any(steps.failed for steps in reported):
             # it failed outside a step, so the tally alone would read as a pass
-            self.ctx.summary.error(f"post-update failed (exit {exit_code})")
+            self.ctx.summary.error(
+                f"post-update failed (exit {exit_code}): {command}", markup=False
+            )

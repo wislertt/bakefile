@@ -6,6 +6,7 @@ import typer
 from bake import Bakebook, command
 from bake.ui import console
 from bake.ui.summary import StepsResult
+from bake.utils.settings import INTERNAL_ENV_PREFIX
 
 
 class RunSummaryBakebook(Bakebook):
@@ -65,10 +66,11 @@ class RunSummaryBakebook(Bakebook):
     def child_env(self) -> None:
         script = (
             "import os; print(sorted(k for k in os.environ"
-            " if k.startswith('_BAKE_') or k == 'BAKE_A_SETTING'))"
+            f" if k.startswith('{INTERNAL_ENV_PREFIX}') or k == 'BAKE_A_SETTING'))"
         )
-        self.ctx.run([sys.executable, "-c", script], env={"_BAKE_PASSED_ON": "1"})
-        console.echo(f"parent sees {sorted(k for k in os.environ if k.startswith('_BAKE_'))}")
+        self.ctx.run([sys.executable, "-c", script], env={f"{INTERNAL_ENV_PREFIX}PASSED_ON": "1"})
+        internal = sorted(k for k in os.environ if k.startswith(INTERNAL_ENV_PREFIX))
+        console.echo(f"parent sees {internal}")
 
 
 bakebook = RunSummaryBakebook()

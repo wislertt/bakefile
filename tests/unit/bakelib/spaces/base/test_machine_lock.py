@@ -9,14 +9,21 @@ from pathlib import Path
 
 import pytest
 
-from bakelib.spaces.base.machine_lock import machine_lock, machine_locks_dir
+from bakelib.spaces.base.machine_lock import (
+    MachineLockWaitStopped,
+    machine_lock,
+    machine_locks_dir,
+)
 
+# the holder details are the process's own command line and folder, as in a real `bake update`
 _HOLD = """
-import sys, time
-from pathlib import Path
+import os, sys, time
 from bakelib.spaces.base.machine_lock import machine_lock
 
-with machine_lock(sys.argv[1], command="bake update", folder=Path(sys.argv[2])):
+name, folder = sys.argv[1:]
+os.chdir(folder)
+sys.argv[1:] = ["update"]
+with machine_lock(name):
     print("held", flush=True)
     time.sleep(60)
 """
@@ -128,6 +135,31 @@ def test_the_lock_is_free_at_once_when_its_holder_is_killed(
     assert got[0] - killed_at < 2
 
 
+def test_a_waiter_stops_waiting_soon_after_it_is_told_to(cache_home: Path) -> None:
+    _ = cache_home
+    stop = threading.Event()
+    said: list[str] = []
+    ended: list[BaseException] = []
+
+    def wait() -> None:
+        try:
+            with machine_lock("brew", say=said.append, stop=stop):
+                pass
+        except BaseException as exc:
+            ended.append(exc)
+
+    with machine_lock("brew"):
+        thread = threading.Thread(target=wait)
+        thread.start()
+        _until(lambda: said)
+        stop.set()
+        thread.join(timeout=2)
+        assert not thread.is_alive()
+
+    assert [type(exc) for exc in ended] == [MachineLockWaitStopped]
+    assert isinstance(ended[0], KeyboardInterrupt)
+
+
 def test_a_waiter_says_another_bake_process_when_the_recorded_pid_is_not_alive(
     cache_home: Path,
 ) -> None:
@@ -189,9 +221,12 @@ def test_a_folder_under_home_is_shown_with_a_tilde(
     cache_home: Path, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     _ = cache_home
+    (tmp_path / "repos" / "zerv").mkdir(parents=True)
+    monkeypatch.chdir(tmp_path / "repos" / "zerv")
+    monkeypatch.setattr(sys, "argv", ["bake", "update"])
     monkeypatch.setattr(Path, "home", lambda: tmp_path)
     said: list[str] = []
-    with machine_lock("brew", command="bake update", folder=tmp_path / "repos" / "zerv"):
+    with machine_lock("brew"):
         thread, _got = _wait_in_thread("brew", said)
         _until(lambda: said)
 

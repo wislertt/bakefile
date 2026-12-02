@@ -1,5 +1,4 @@
 import glob
-import os
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from fnmatch import fnmatchcase
@@ -20,6 +19,7 @@ from bake import (
 )
 from bake.utils.constants import DEFAULT_FILE_NAME
 from bake.utils.settings import ENV__BAKE_CONCURRENCY_BUDGET
+from bakelib.utils._concurrency import auto_concurrency
 
 
 @dataclass(frozen=True)
@@ -57,17 +57,6 @@ def _bake_args(bakefile: Path) -> list[str]:
     if bakefile.name != DEFAULT_FILE_NAME:
         args += ["-f", bakefile.name]
     return args
-
-
-def _budget(concurrency: int) -> int:
-    if concurrency:
-        return concurrency
-    # inside another foreach, auto takes the share that foreach gave this process
-    given = os.environ.get(ENV__BAKE_CONCURRENCY_BUDGET, "")
-    if given.isdecimal() and int(given) > 0:
-        return int(given)
-    # process_cpu_count (Python 3.13) counts the CPUs this process may use
-    return getattr(os, "process_cpu_count", os.cpu_count)() or 1
 
 
 def _fail(message: str) -> typer.Exit:
@@ -136,7 +125,7 @@ class MetaBakebook(Bakebook):
         tasks = self._filter_tasks(
             self._get_tasks(self._with_default_args(args)), include or [], exclude or []
         )
-        budget = _budget(self._concurrency(args, concurrency))
+        budget = self._concurrency(args, concurrency) or auto_concurrency()
         at_once = max(1, min(budget, len(tasks)))
         # an auto run in a SubBakebook reads its share as its cap, so the runs share one budget
         share = {ENV__BAKE_CONCURRENCY_BUDGET: str(max(1, budget // at_once))}

@@ -14,6 +14,7 @@ from bakelib.refreshable_cache.registry import (
 )
 from bakelib.refreshable_cache.utils import FetchDeclinedError, FetchFn, can_prompt
 from bakelib.spaces.base import BaseSpace, SetupDevStep, SetupDevSteps
+from bakelib.spaces.base.machine_lock import FNOX_MACHINE_LOCK
 
 T = TypeVar("T")
 
@@ -70,7 +71,9 @@ class FnoxSpace(SecretUtils[T], BaseSpace):
             .add(
                 {
                     # check-then-keygen races when several fnox repos set up at once
-                    "fnox-age-key": SetupDevStep(self._ensure_age_key, machine_lock="fnox"),
+                    "fnox-age-key": SetupDevStep(
+                        self._ensure_age_key, machine_lock=FNOX_MACHINE_LOCK
+                    ),
                     "fnox-bootstrap-secrets": SetupDevStep(
                         self._ensure_bootstrap_secrets, interactive=True
                     ),

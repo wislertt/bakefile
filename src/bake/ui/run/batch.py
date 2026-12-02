@@ -29,10 +29,10 @@ from bake.ui.run.main import (
     _format_cmd_str,
     _kill_process_tree,
     _make_live,
-    _wait_interruptibly,
     run,
     run_lines,
     run_relayed,
+    wait_interruptibly,
 )
 
 
@@ -177,7 +177,7 @@ class CliTaskRunner:
             with self._live(state_lock):
                 try:
                     for future in [executor.submit(_run, *item) for item in enumerate(self.tasks)]:
-                        _wait_interruptibly(future.result)
+                        wait_interruptibly(future.result)
                 except KeyboardInterrupt:
                     # silence the workers before the live area is erased
                     stop.set()

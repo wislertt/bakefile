@@ -1,7 +1,7 @@
 import subprocess
 import threading
 import time
-from collections.abc import Generator, Sequence
+from collections.abc import Callable, Generator, Sequence
 from contextlib import contextmanager
 from types import TracebackType
 from typing import Self
@@ -14,35 +14,40 @@ from bake.ui.look import gutter_block, print_lines
 from bake.ui.run.batch import _kill_all
 from bake.ui.run.display import BatchDisplay, Entry, EntryEnded, EntryStarted, LiveFrame
 from bake.ui.run.main import _kill_process_tree
-from bake.ui.run.step import (
-    Window,
-    _current,
-    _end,
-    _make_live,
-    _open,
-    _Step,
-    exit_code_of,
-)
+from bake.ui.run.step import Window, _end, _entered, _make_live, _open, current_step
 from bake.utils.settings import bake_settings
 
 __all__ = ["StepBatch"]
 
 
 class _Row(Window):
-    def __init__(self, batch: "StepBatch", index: int) -> None:
-        super().__init__(batch._display, index, batch._lock, trim=batch._live is not None)
-        self._batch = batch
+    def __init__(
+        self,
+        display: BatchDisplay | None,
+        index: int,
+        lock: threading.Lock,
+        *,
+        trim: bool,
+        on_process_started: Callable[[subprocess.Popen], None],
+    ) -> None:
+        super().__init__(display, index, lock, trim=trim)
+        self._on_process_started = on_process_started
 
     def process_started(self, proc: subprocess.Popen) -> None:
-        self._batch._process_started(proc)
+        self._on_process_started(proc)
+
+    def pause(self) -> None:
+        raise RuntimeError(
+            "An interactive command cannot run in a parallel step: the terminal is shared. "
+            "Take parallel=True off the step."
+        )
 
 
 class StepBatch:
-    # steps that run at the same time under one live display, a row per step
     def __init__(
         self, names: Sequence[str], *, collapse: bool = False, name_width: int = 0
     ) -> None:
-        outer = _current.get()
+        outer = current_step()
         self._names = list(names)
         self._name_width = name_width
         self._folded = outer.window if outer is not None else None
@@ -91,22 +96,20 @@ class StepBatch:
     @contextmanager
     def step(self, name: str) -> Generator[None]:
         index = self._names.index(name)
-        row = _Row(self, index)
-        # a worker thread starts with no current step, so the row is set here, in the worker
-        token = _current.set(_Step(row))
+        row = _Row(
+            self._display,
+            index,
+            self._lock,
+            trim=self._live is not None,
+            on_process_started=self._process_started,
+        )
         started = self._now()
         if self._display is not None:
             with self._lock:
                 self._display.apply(EntryStarted(index, started))
-        exit_code = 0
-        try:
+        # a worker thread starts with no current step, so the row is set here, in the worker
+        with _entered(row, lambda exit_code: self._step_ended(index, row, exit_code, started)):
             yield
-        except BaseException as exc:
-            exit_code = exit_code_of(exc)
-            raise
-        finally:
-            _current.reset(token)
-            self._step_ended(index, row, exit_code, started)
 
     def _step_ended(self, index: int, row: _Row, exit_code: int, started: float) -> None:
         now = self._now()

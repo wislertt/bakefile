@@ -2861,7 +2861,7 @@ class TestWaitInSlices:
         assert release.is_set()
         assert not thread.is_alive()
 
-    def test_wait_interruptibly_retries_until_the_wait_ends(self) -> None:
+    def testwait_interruptibly_retries_until_the_wait_ends(self) -> None:
         slices: list[float] = []
 
         def _wait(timeout: float) -> None:
@@ -2869,7 +2869,7 @@ class TestWaitInSlices:
             if len(slices) < 3:
                 raise TimeoutError
 
-        main._wait_interruptibly(_wait)
+        main.wait_interruptibly(_wait)
 
         assert slices == [main._WAIT_SLICE] * 3
 

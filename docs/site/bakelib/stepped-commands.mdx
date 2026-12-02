@@ -90,13 +90,13 @@ class MySpace(BaseSpace):
 
 ```
 $ bake lint --plan
-STEP      TIER  PRIORITY  STAGE  SELECTED
-types     fast  30        CHECK  yes
-gen-docs  fast  30        CHECK  yes
-links     fast  30        CHECK  yes
+STEP      TIER  PRIORITY  STAGE  RUNS      LOCK  SELECTED
+types     fast  30        CHECK  parallel  -     yes
+gen-docs  fast  30        CHECK  alone     -     yes
+links     fast  30        CHECK  parallel  -     yes
 ```
 
-The three run one after another, about three seconds: `types`, then `gen-docs` alone, then `links`. That is slower and still correct, and bake prints no warning for it. Give the alone step its own priority to keep the checks together:
+`RUNS` shows the split: an `alone` row between two `parallel` rows of one priority. The three run one after another, about three seconds: `types`, then `gen-docs` alone, then `links`. That is slower and still correct, and bake prints no warning for it. Give the alone step its own priority to keep the checks together:
 
 ```python
 from bakelib import LintStage
@@ -109,10 +109,10 @@ class Fixed(MySpace):
 
 ```
 $ bake lint --plan
-STEP      TIER  PRIORITY  STAGE   SELECTED
-gen-docs  fast  20        FORMAT  yes
-types     fast  30        CHECK   yes
-links     fast  30        CHECK   yes
+STEP      TIER  PRIORITY  STAGE   RUNS      LOCK  SELECTED
+gen-docs  fast  20        FORMAT  alone     -     yes
+types     fast  30        CHECK   parallel  -     yes
+links     fast  30        CHECK   parallel  -     yes
 ```
 
 Now `gen-docs` runs first and the two checks run together, about two seconds.
@@ -205,15 +205,15 @@ The three commands share these flags, and each is also a Python argument (`self.
 | `--tier NAME`                    | Run only that tier                                                                                   |
 | `--include NAME`                 | Of the selected tiers, run only the steps matching this name or glob; repeat for more                |
 | `--exclude NAME`                 | Skip the steps matching this name or glob; repeat for more                                           |
-| `--plan`                         | Print every step in run order with its tier, priority, stage and whether it is selected; run nothing |
+| `--plan`                         | Print every step in run order with its tier, priority, stage, how it runs, its machine lock and whether it is selected; run nothing |
 | `--fail-fast` / `--no-fail-fast` | Stop at the first failed step, or keep going                                                         |
 | `-c N`, `--concurrency N`        | How many parallel steps run at once: `0` (the default) is one per CPU, `1` runs every step in order  |
 
 - Lint keeps going after a failure, so one run shows everything to fix. Setup-dev and update stop at the first failure, so a later step never runs on a broken state. `--fail-fast` and `--no-fail-fast` flip either default.
 - Under fail fast, a failure among steps running at the same time lets the running ones finish and starts no new step.
 - `--include` narrows the selected tiers and does not add one: `bake lint --include clippy` runs nothing without `-s`.
-- An `--include` or `--exclude` name that matches no step fails and lists the step names.
-- `--plan` is the way to see why a step sits where it does. A priority between two stages prints as an offset from the nearer one (`TOOLS-5`, `FORMAT+2`).
+- An `--include` or `--exclude` name that matches no step ends the command with one error line that lists the step names and exit code 2. A hook that names a step that does not exist ends it the same way.
+- `--plan` is the way to see why a step sits where it does. A priority between two stages prints as an offset from the nearer one (`TOOLS-5`, `FORMAT+2`). `RUNS` is `parallel`, `alone` or `interactive`, and `LOCK` is the step's machine lock or `-`.
 - A dry run (`bake -n lint`) prints every step's commands one at a time, takes no machine lock and adds no tally.
 
 Each step prints one row, named by its key. On a terminal the row is live while the step runs and folds to `✓ name  time` on a pass; a failed step keeps its full output under its row. The rows are one flat list in every command. The command ends with a tally, the last line of the run, and exits 1 when any step failed, whatever that step's own exit code:

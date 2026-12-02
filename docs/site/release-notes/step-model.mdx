@@ -346,7 +346,7 @@ Steps marked parallel run together, one per CPU by default: the read-only checks
 
 ### Update's second process
 
-`bake update` starts `bake post-update` only when a selected step sits at `POST`, and passes its tier flags, `--include`, `--exclude`, `--no-fail-fast` and `--concurrency` on. After a fail-fast stop it does not start. The two processes print one run summary and one tally.
+`bake update` starts `bake post-update` only when a selected step sits at `POST`, and passes its tier flags, `--include`, `--exclude`, `--no-fail-fast` and `--concurrency` on. After a fail-fast stop it does not start. The two processes print one run summary and one tally, and `post-update` shows no row of its own. `bake -v`, `--bake-log` and `--no-log-pretty` carry over to it.
 
 ### Output
 
@@ -356,10 +356,10 @@ Steps marked parallel run together, one per CPU by default: the read-only checks
 
 ### New flags
 
-`--tier`, `--include`, `--exclude`, `--plan`, `--fail-fast` / `--no-fail-fast` and `-c` on all three commands ([Running one](/bakelib/stepped-commands#running-one)). Two points that surprise:
+`--tier`, `--include`, `--exclude`, `--plan`, `--fail-fast` / `--no-fail-fast` and `-c` on all three commands ([Running one](/bakelib/stepped-commands#running-one)). `--plan` prints each step's tier, priority, stage, how it runs (`parallel`, `alone` or `interactive`), its machine lock and whether it is selected. Two points that surprise:
 
 - `--include` narrows the tiers already selected and does not add one. `bake lint --include clippy` runs nothing, because `clippy` is a slow step: write `bake lint -s --include clippy`.
-- An `--include` or `--exclude` name that matches no step fails. A root bakefile that passes `--exclude docs-check` to every child through `foreach` fails in the children without that step; filter by tier there.
+- An `--include` or `--exclude` name that matches no step fails with one error line that lists the step names and exit code 2, and so does a hook that names a step that does not exist. A root bakefile that passes `--exclude docs-check` to every child through `foreach` fails in the children without that step; filter by tier there.
 
 ### Dependencies
 

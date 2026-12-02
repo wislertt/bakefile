@@ -1,4 +1,3 @@
-from collections.abc import Sequence
 from functools import partial
 from pathlib import Path
 from typing import Annotated
@@ -16,8 +15,8 @@ from bakelib._params import (
 )
 
 from ._migrations import _MigrationsSpace
-from .step_runner import PlannedStep, plan_steps, run_stepped_command
-from .steps import LintStage, LintStep, LintSteps, LintTier
+from .step_runner import plan_steps_or_exit, run_stepped_command
+from .steps import LINT_TIERS, LintStage, LintStep, LintSteps, LintTier
 
 OXFMT_SUFFIXES = ("js", "jsx", "ts", "tsx", "css", "json", "json5", "yaml", "yml", "md")
 
@@ -52,29 +51,17 @@ class _LintSpace(_MigrationsSpace):
         fail_fast: FailFastOption = False,
         concurrency: ConcurrencyOption = 0,
     ) -> None:
+        # each -s adds the next tier; --tier runs that tier alone
+        tiers = (tier,) if tier is not None else LINT_TIERS[: min(slow, len(LINT_TIERS) - 1) + 1]
         run_stepped_command(
             self.ctx,
             "lint",
-            self._plan_lint_steps(slow=slow, tier=tier, include=include, exclude=exclude),
+            plan_steps_or_exit(self._get_lint_steps, tiers=tiers, include=include, exclude=exclude),
             LintStage,
             show_plan=plan,
             fail_fast=fail_fast,
             concurrency=concurrency,
         )
-
-    def _plan_lint_steps(
-        self,
-        *,
-        slow: int = 0,
-        tier: LintTier | None = None,
-        include: Sequence[str] | None = None,
-        exclude: Sequence[str] | None = None,
-    ) -> list[PlannedStep]:
-        if tier is not None:
-            tiers: tuple[LintTier, ...] = (tier,)
-        else:
-            tiers = ("fast", "slow") if slow >= 1 else ("fast",)
-        return plan_steps(self._get_lint_steps(), tiers=tiers, include=include, exclude=exclude)
 
     def _get_lint_steps(self) -> LintSteps:
         pre_format = partial(LintStep, tier="fast", priority=LintStage.PRE_FORMAT, parallel=True)

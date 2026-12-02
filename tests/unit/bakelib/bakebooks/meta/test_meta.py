@@ -8,6 +8,7 @@ import typer
 from typer.testing import CliRunner, Result
 
 from bake import CliTask, Context, command, context
+from bake.utils.settings import ENV__BAKE_CONCURRENCY_BUDGET
 from bakelib import BaseSpace, MetaBakebook
 from bakelib.bakebooks.meta import ForeachCommand, SubBakebook
 
@@ -40,7 +41,7 @@ def runners(monkeypatch: pytest.MonkeyPatch) -> dict[str, list[FakeRunner]]:
 def cpus(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(os, "process_cpu_count", lambda: 8, raising=False)
     monkeypatch.setattr(os, "cpu_count", lambda: 8)
-    monkeypatch.delenv("_BAKE_CONCURRENCY_BUDGET", raising=False)
+    monkeypatch.delenv(ENV__BAKE_CONCURRENCY_BUDGET, raising=False)
 
 
 @pytest.fixture
@@ -66,7 +67,7 @@ def commands(runner: FakeRunner) -> list[list[str]]:
 
 
 def budgets(runner: FakeRunner) -> list[str]:
-    return [(task.env or {})["_BAKE_CONCURRENCY_BUDGET"] for task in runner.tasks]
+    return [(task.env or {})[ENV__BAKE_CONCURRENCY_BUDGET] for task in runner.tasks]
 
 
 @pytest.mark.usefixtures("project")
@@ -123,8 +124,8 @@ class TestForeachForwarding:
 
         (runner,) = runners["parallel"]
         assert [task.env for task in runner.tasks] == [
-            {"VIRTUAL_ENV": "", "ENV": "dev", "_BAKE_CONCURRENCY_BUDGET": "4"},
-            {"VIRTUAL_ENV": "", "_BAKE_CONCURRENCY_BUDGET": "4"},
+            {"VIRTUAL_ENV": "", "ENV": "dev", ENV__BAKE_CONCURRENCY_BUDGET: "4"},
+            {"VIRTUAL_ENV": "", ENV__BAKE_CONCURRENCY_BUDGET: "4"},
         ]
 
     def test_bakefile_path_sub_bakebook_runs_that_file(
@@ -160,7 +161,7 @@ class TestSubBakebooks:
 
         (runner,) = runners["parallel"]
         assert [task.env for task in runner.tasks] == [
-            {"VIRTUAL_ENV": "", "ENV": "dev", "_BAKE_CONCURRENCY_BUDGET": "4"}
+            {"VIRTUAL_ENV": "", "ENV": "dev", ENV__BAKE_CONCURRENCY_BUDGET: "4"}
         ] * 2
 
     def test_sub_bakebook_declared_twice_runs_once(
@@ -434,7 +435,7 @@ class TestConcurrencyBudget:
     def test_auto_concurrency_inside_another_foreach_takes_the_budget_it_was_given(
         self, runners: dict[str, list[FakeRunner]], monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        monkeypatch.setenv("_BAKE_CONCURRENCY_BUDGET", "4")
+        monkeypatch.setenv(ENV__BAKE_CONCURRENCY_BUDGET, "4")
         bakebook = MetaBakebook(sub_bakebooks=["apps/*", "infra"])
 
         invoke(bakebook, ["foreach", "lint"])
@@ -448,7 +449,7 @@ class TestConcurrencyBudget:
         self, runners: dict[str, list[FakeRunner]]
     ) -> None:
         bakebook = MetaBakebook(
-            sub_bakebooks=[SubBakebook("infra", env={"_BAKE_CONCURRENCY_BUDGET": "99"})]
+            sub_bakebooks=[SubBakebook("infra", env={ENV__BAKE_CONCURRENCY_BUDGET: "99"})]
         )
 
         invoke(bakebook, ["foreach", "lint"])

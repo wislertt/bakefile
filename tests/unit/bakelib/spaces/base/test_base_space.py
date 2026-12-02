@@ -615,14 +615,17 @@ class TestLint:
         assert "oxfmt" not in _lint_err(NoOxfmtSpace(), mock_ctx, capsys, 1)
 
     def test_lint_fails_when_a_hook_names_a_step_that_does_not_exist(
-        self, mock_ctx: Context
+        self, mock_ctx: Context, capsys: pytest.CaptureFixture
     ) -> None:
         class TypoSpace(MinimalTestSpace):
             def _get_lint_steps(self) -> LintSteps:
                 return super()._get_lint_steps().remove("oxfnt")
 
-        with mock_ctx, pytest.raises(ValueError, match=r"No step named 'oxfnt'\. Existing steps:"):
+        with mock_ctx, pytest.raises(typer.Exit) as exc_info:
             TypoSpace().lint()
+
+        assert exc_info.value.exit_code == 2
+        assert "No step named 'oxfnt'. Existing steps:" in capsys.readouterr().err
 
     def test_lint_runs_bakefile_lint_when_standalone(self, mock_ctx: Context) -> None:
         base_space = MinimalTestSpace()

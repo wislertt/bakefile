@@ -1,5 +1,8 @@
 import inspect
 import io
+import os
+import subprocess
+import sys
 from collections.abc import Iterator
 from unittest import mock
 
@@ -498,3 +501,42 @@ class TestFlush:
             console.flush()
         mock_out_flush.assert_called_once()
         mock_err_flush.assert_called_once()
+
+
+_REPORT_CONSOLE = (
+    "from bake.ui import console; print(console.err.is_terminal, console.err.is_interactive)"
+)
+_DECIDES_THE_CONSOLE = (
+    "FORCE_COLOR",
+    "CLICOLOR_FORCE",
+    "TTY_INTERACTIVE",
+    "TTY_COMPATIBLE",
+    "GITHUB_ACTIONS",
+    "NO_COLOR",
+)
+
+
+@pytest.mark.parametrize(
+    ("env", "expected"),
+    [
+        ({}, "False False"),
+        ({"FORCE_COLOR": "1"}, "True False"),
+        ({"FORCE_COLOR": "1", "TTY_INTERACTIVE": "1"}, "True True"),
+    ],
+    ids=["plain", "forced colour", "asked to redraw"],
+)
+def test_a_console_on_a_pipe_keeps_forced_colour_but_redraws_only_when_asked(
+    env: dict[str, str], expected: str
+) -> None:
+    inherited = {
+        name: value for name, value in os.environ.items() if name not in _DECIDES_THE_CONSOLE
+    }
+    result = subprocess.run(
+        [sys.executable, "-c", _REPORT_CONSOLE],
+        env={**inherited, **env},
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+
+    assert result.stdout.strip() == expected

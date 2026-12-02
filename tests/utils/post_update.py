@@ -4,11 +4,13 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
+from bake.utils.settings import ENV__BAKE_RUN_SUMMARY_FILE
+
 NOTHING_TO_REPORT: dict[str, Any] = {"entries": [], "step_results": []}
 
 
 class PostUpdateProcess:
-    # stands in for `ctx.run` in a unit test of update: no test starts a real `bake post-update`
+    # a real `bake post-update` would upgrade this machine's tools, so no unit test starts one
     def __init__(
         self,
         written: dict[str, Any] | str | None = None,
@@ -30,5 +32,5 @@ class PostUpdateProcess:
         self.started.append(kwargs)
         if self.written is not None:
             text = self.written if isinstance(self.written, str) else json.dumps(self.written)
-            Path(kwargs["env"]["_BAKE_RUN_SUMMARY_FILE"]).write_text(text)
+            Path(kwargs["env"][ENV__BAKE_RUN_SUMMARY_FILE]).write_text(text)
         return subprocess.CompletedProcess(cmd, self.returncode)

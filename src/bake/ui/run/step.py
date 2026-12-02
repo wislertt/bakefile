@@ -1,7 +1,7 @@
 import subprocess
 import threading
 import time
-from collections.abc import Generator
+from collections.abc import Callable, Generator
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass
@@ -34,8 +34,11 @@ from bake.utils.settings import bake_settings
 COLLAPSE_LINES = 8
 GUTTER_WIDTH = 4
 
+INTERRUPTED_EXIT_CODE = 130
+
 __all__ = [
     "COLLAPSE_LINES",
+    "INTERRUPTED_EXIT_CODE",
     "StepWindow",
     "Window",
     "current_step",
@@ -66,7 +69,6 @@ def fit_result(name: str, exit_code: int, seconds: float, *, name_width: int = 0
 
 
 class Window:
-    # what a step shows while it runs and keeps for a failure: one row of a live display
     def __init__(
         self, display: BatchDisplay | None, index: int, lock: threading.Lock, *, trim: bool = True
     ) -> None:
@@ -110,17 +112,13 @@ class Window:
         _ = proc
 
     def pause(self) -> None:
-        raise RuntimeError(
-            "An interactive command cannot run in a parallel step: the terminal is shared. "
-            "Take parallel=True off the step."
-        )
+        pass
 
     def resume(self) -> None:
         pass
 
 
 class StepWindow(Window):
-    # one live window over every command of a collapsing step and the steps folded into it
     def __init__(self, name: str, *, name_width: int = 0) -> None:
         display = BatchDisplay(
             [Entry(name, None)],
@@ -177,13 +175,13 @@ def exit_code_of(exc: BaseException) -> int:
         case SystemExit(code=None):
             return 0
         case KeyboardInterrupt():
-            return 130
+            return INTERRUPTED_EXIT_CODE
         case _:
             return 1
 
 
 def _print_marker(marker: str) -> None:
-    console.err.print(marker, markup=False, highlight=False, emoji=False)
+    console.err.print(marker, **console.VERBATIM)
 
 
 def _open(
@@ -234,6 +232,20 @@ def _end(
 
 
 @contextmanager
+def _entered(window: Window | None, ended: Callable[[int], None]) -> Generator[None]:
+    token = _current.set(_Step(window))
+    exit_code = 0
+    try:
+        yield
+    except BaseException as exc:
+        exit_code = exit_code_of(exc)
+        raise
+    finally:
+        _current.reset(token)
+        ended(exit_code)
+
+
+@contextmanager
 def step(
     name: str, *, collapse: bool = False, dry_run: bool = False, name_width: int = 0
 ) -> Generator[None]:
@@ -243,13 +255,9 @@ def step(
     group = outer is None and bake_settings.github_actions
     # a dry run prints each command, which a collapsing window would hide
     own = _open(name, folded, group, collapse and not dry_run, name_width)
-    token = _current.set(_Step(own or folded))
-    exit_code = 0
-    try:
-        yield
-    except BaseException as exc:
-        exit_code = exit_code_of(exc)
-        raise
-    finally:
-        _current.reset(token)
+
+    def ended(exit_code: int) -> None:
         _end(name, exit_code, time.monotonic() - t0, folded, own, group, name_width)
+
+    with _entered(own or folded, ended):
+        yield

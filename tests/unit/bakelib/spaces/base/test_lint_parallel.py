@@ -1,11 +1,9 @@
 import _thread
-import importlib
 import io
 import os
 import threading
 import time
 from collections.abc import Callable
-from pathlib import Path
 
 import pytest
 import typer
@@ -13,46 +11,17 @@ from rich.text import Text
 from typer.testing import CliRunner
 
 from bake import Context, console
-from bake.cli.common.context import context
 from bake.ui.logger import strip_ansi
 from bake.ui.look import MARKS
-from bake.utils.settings import bake_settings
+from bake.utils.settings import ENV__BAKE_CONCURRENCY_BUDGET, bake_settings
 from bakelib import BaseSpace, LintStage, LintStep, LintSteps
 from bakelib.spaces.base.steps import Steps
-
-step_module = importlib.import_module("bake.ui.run.step")
-step_batch_module = importlib.import_module("bake.ui.run.step_batch")
+from tests.utils.stepped import (
+    failing,
+    padded_step_rows,
+)
 
 MEET_SECONDS = 5
-
-
-@pytest.fixture
-def real_ctx(tmp_path: Path) -> Context:
-    return context(chdir=tmp_path, dry_run=False)
-
-
-class _NoLive:
-    def __init__(self, _frame: object) -> None: ...
-
-    def start(self) -> None: ...
-
-    def stop(self) -> None: ...
-
-
-@pytest.fixture
-def terminal(monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]) -> io.StringIO:
-    # an interactive terminal, where steps fold to rows; capfd swallows the commands' own output
-    _ = capfd
-    buf = io.StringIO()
-    tty = console.Console(
-        file=buf, force_terminal=True, color_system="standard", width=100, legacy_windows=False
-    )
-    monkeypatch.setattr(console, "err", tty)
-    monkeypatch.setattr(console.err, "is_interactive", True)
-    monkeypatch.setattr(step_module, "_make_live", _NoLive)
-    monkeypatch.setattr(step_batch_module, "_make_live", _NoLive)
-    monkeypatch.setattr(bake_settings, "github_actions", False)
-    return buf
 
 
 def _space(steps: dict[str, LintStep]) -> BaseSpace:
@@ -98,24 +67,9 @@ class _Timeline:
         return run
 
 
-def _fail(code: int) -> Callable[[], None]:
-    def run() -> None:
-        raise typer.Exit(code)
-
-    return run
-
-
 def _tally(ctx: Context) -> list[str]:
     [entry] = ctx.summary.entries
     return Text.from_markup(entry.message).plain.splitlines()
-
-
-def _rows(text: str) -> list[str]:
-    return [
-        line.rsplit("  ", 1)[0]
-        for line in strip_ansi(text).splitlines()
-        if line.startswith(("✓", "✗"))
-    ]
 
 
 def test_lint_runs_neighbouring_parallel_steps_at_the_same_time(real_ctx: Context) -> None:
@@ -151,7 +105,7 @@ def test_lint_concurrency_0_runs_one_step_per_cpu_up_to_the_batch_size(
 ) -> None:
     monkeypatch.setattr(os, "process_cpu_count", lambda: cpus, raising=False)
     monkeypatch.setattr(os, "cpu_count", lambda: cpus)
-    monkeypatch.delenv("_BAKE_CONCURRENCY_BUDGET", raising=False)
+    monkeypatch.delenv(ENV__BAKE_CONCURRENCY_BUDGET, raising=False)
     timeline = _Timeline()
     steps = {name: _check(timeline.step(name, 0.2)) for name in ("a", "b", "c", "d")}
     with real_ctx:
@@ -166,7 +120,7 @@ def test_lint_concurrency_0_is_capped_by_the_budget_foreach_gave_and_an_explicit
 ) -> None:
     monkeypatch.setattr(os, "process_cpu_count", lambda: 8, raising=False)
     monkeypatch.setattr(os, "cpu_count", lambda: 8)
-    monkeypatch.setenv("_BAKE_CONCURRENCY_BUDGET", "2")
+    monkeypatch.setenv(ENV__BAKE_CONCURRENCY_BUDGET, "2")
     timeline = _Timeline()
     steps = {name: _check(timeline.step(name, 0.2)) for name in ("a", "b", "c", "d")}
     with real_ctx:
@@ -270,9 +224,9 @@ def test_lint_keeps_going_in_a_batch_and_lists_the_failed_steps_in_plan_order(
     real_ctx: Context,
 ) -> None:
     steps = {
-        "fails-late": _check(lambda: (time.sleep(0.1), _fail(3)())),
+        "fails-late": _check(lambda: (time.sleep(0.1), failing(3)())),
         "passes": _check(lambda: None),
-        "fails-early": _check(_fail(2)),
+        "fails-early": _check(failing(2)),
     }
     with real_ctx, pytest.raises(typer.Exit) as exc_info:
         _space(steps).lint(concurrency=3)
@@ -300,7 +254,7 @@ def test_lint_batch_on_a_terminal_is_a_row_per_step_with_a_failure_under_the_gut
         Space().lint(concurrency=2)
 
     lines = strip_ansi(terminal.getvalue()).splitlines()
-    assert sorted(_rows(terminal.getvalue())) == sorted(
+    assert sorted(padded_step_rows(terminal.getvalue())) == sorted(
         ["✓ passes      ", "✗ fails-longer  exit 3", "✓ alone       "]
     )
     failed_at = next(i for i, line in enumerate(lines) if line.startswith("✗ fails-longer"))
@@ -313,11 +267,8 @@ def test_lint_batch_on_a_terminal_is_a_row_per_step_with_a_failure_under_the_gut
 
 
 def test_lint_batch_in_a_log_prints_each_step_whole_and_in_plan_order(
-    real_ctx: Context, capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+    real_ctx: Context, capfd: pytest.CaptureFixture[str]
 ) -> None:
-    # FORCE_COLOR, which bake sets for the commands it runs, makes the console interactive
-    monkeypatch.setattr(console.err, "is_interactive", False)
-
     class Space(BaseSpace):
         def _get_lint_steps(self) -> LintSteps:
             return Steps(
@@ -396,6 +347,7 @@ def test_lint_keeps_success_and_info_in_the_row_and_prints_warning_and_error_loo
     )
 
 
+@pytest.mark.usefixtures("log_console")
 def test_lint_dry_run_prints_parallel_steps_in_plan_order(
     mock_ctx: Context, capsys: pytest.CaptureFixture
 ) -> None:

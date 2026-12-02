@@ -6,9 +6,17 @@ import pytest
 
 from bake.ui.look import MARKS
 from bake.utils.constants import CMD_BAKE, DEFAULT_FILE_NAME
-from bake.utils.settings import bake_settings
+from bake.utils.settings import (
+    ENV__BAKE_CONCURRENCY_BUDGET,
+    ENV__BAKE_REINVOKED,
+    ENV__BAKE_RUN_SUMMARY_FILE,
+    INTERNAL_ENV_PREFIX,
+    bake_settings,
+)
 from tests.conftest import RunCli
 
+# no bake reads it: the strip goes by prefix, so it covers a variable added later
+NOT_YET_INVENTED = f"{INTERNAL_ENV_PREFIX}NOT_YET_INVENTED"
 BAKEFILE = Path(__file__).parents[4] / "utils" / "bakefiles" / "run_summary.py"
 
 
@@ -157,7 +165,7 @@ def test_a_process_given_a_summary_file_writes_its_entries_and_step_results_and_
 ) -> None:
     summary_file = tmp_path / "handover" / "run-summary.json"
     summary_file.parent.mkdir()
-    monkeypatch.setenv("_BAKE_RUN_SUMMARY_FILE", str(summary_file))
+    monkeypatch.setenv(ENV__BAKE_RUN_SUMMARY_FILE, str(summary_file))
 
     captured = run_cli(command=CMD_BAKE, dir_path=project, args=["tallied"])
 
@@ -189,7 +197,7 @@ def test_a_process_given_a_summary_file_writes_it_however_the_command_ends(
     command: str, project: Path, run_cli: RunCli, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     summary_file = tmp_path / "run-summary.json"
-    monkeypatch.setenv("_BAKE_RUN_SUMMARY_FILE", str(summary_file))
+    monkeypatch.setenv(ENV__BAKE_RUN_SUMMARY_FILE, str(summary_file))
 
     captured = run_cli(command=CMD_BAKE, dir_path=project, args=[command])
 
@@ -202,7 +210,7 @@ def test_a_process_given_no_entries_still_writes_the_summary_file(
     project: Path, run_cli: RunCli, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     summary_file = tmp_path / "run-summary.json"
-    monkeypatch.setenv("_BAKE_RUN_SUMMARY_FILE", str(summary_file))
+    monkeypatch.setenv(ENV__BAKE_RUN_SUMMARY_FILE, str(summary_file))
 
     run_cli(command=CMD_BAKE, dir_path=project, args=["quiet"])
 
@@ -212,18 +220,21 @@ def test_a_process_given_no_entries_still_writes_the_summary_file(
 def test_internal_variables_are_stripped_from_the_commands_bake_runs(
     project: Path, run_cli: RunCli, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setenv("_BAKE_CONCURRENCY_BUDGET", "4")
-    monkeypatch.setenv("_BAKE_REINVOKED", "1")
-    monkeypatch.setenv("_BAKE_RUN_SUMMARY_FILE", str(project / "run-summary.json"))
-    monkeypatch.setenv("_BAKE_NOT_YET_INVENTED", "1")
+    monkeypatch.setenv(ENV__BAKE_CONCURRENCY_BUDGET, "4")
+    monkeypatch.setenv(ENV__BAKE_REINVOKED, "1")
+    monkeypatch.setenv(ENV__BAKE_RUN_SUMMARY_FILE, str(project / "run-summary.json"))
+    monkeypatch.setenv(NOT_YET_INVENTED, "1")
     monkeypatch.setenv("BAKE_A_SETTING", "1")
 
     captured = run_cli(command=CMD_BAKE, dir_path=project, args=["child-env"])
 
     assert captured.exit_code == 0
     child, parent = captured.out.splitlines()
-    assert child == "['BAKE_A_SETTING', '_BAKE_PASSED_ON']"
-    assert parent == (
-        "parent sees ['_BAKE_CONCURRENCY_BUDGET', '_BAKE_NOT_YET_INVENTED', '_BAKE_REINVOKED',"
-        " '_BAKE_RUN_SUMMARY_FILE']"
-    )
+    assert child == f"['BAKE_A_SETTING', '{INTERNAL_ENV_PREFIX}PASSED_ON']"
+    internal = [
+        ENV__BAKE_CONCURRENCY_BUDGET,
+        NOT_YET_INVENTED,
+        ENV__BAKE_REINVOKED,
+        ENV__BAKE_RUN_SUMMARY_FILE,
+    ]
+    assert parent == f"parent sees {internal}"

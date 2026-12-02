@@ -22,6 +22,7 @@ from bakelib.spaces.base import (
     UpdateStep,
     UpdateSteps,
 )
+from bakelib.spaces.base.machine_lock import RUSTUP_MACHINE_LOCK
 
 _RUSTUP_ERROR_66 = "os error 66"
 CARGO_TOML = "Cargo.toml"
@@ -195,7 +196,7 @@ class RustSpace(BaseSpace):
     def _get_setup_dev_steps(self) -> SetupDevSteps:
         # rustup races on a concurrent run in another bake process
         rustup = SetupDevStep(
-            self._setup_rustup, tier="tools", parallel=True, machine_lock="rustup"
+            self._setup_rustup, tier="tools", parallel=True, machine_lock=RUSTUP_MACHINE_LOCK
         )
         return super()._get_setup_dev_steps().add({"rustup": rustup})
 
@@ -245,7 +246,7 @@ class RustSpace(BaseSpace):
                         lambda: run_rustup_update(self.ctx.run),
                         tier="tools",
                         priority=UpdateStage.TOOLS - 5,
-                        machine_lock="rustup",
+                        machine_lock=RUSTUP_MACHINE_LOCK,
                     ),
                     "cargo-update": project(lambda: self.ctx.run("cargo update")),
                     "rust-version-check": project(

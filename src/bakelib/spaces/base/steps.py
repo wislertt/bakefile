@@ -3,15 +3,24 @@ from collections.abc import Callable, Iterator, Mapping
 from dataclasses import KW_ONLY, dataclass
 from enum import IntEnum
 from types import MappingProxyType
-from typing import Any, ClassVar, Literal, Self, TypeVar
+from typing import Any, ClassVar, Literal, Self, TypeVar, get_args
 
 CiPhase = Literal["before_tools", "after_install", "after_test"]
 CiWorkflow = Literal["test", "pre-commit"]
 LintTier = Literal["fast", "slow"]
+# widest first: each -s adds the next lint tier, each -f drops the next setup-dev or update tier
 SetupDevTier = Literal["platform", "tools", "project"]
-UpdateTier = Literal["platform", "tools", "project"]
+UpdateTier = SetupDevTier
+LINT_TIERS: tuple[LintTier, ...] = get_args(LintTier)
+MACHINE_TIERS: tuple[SetupDevTier, ...] = get_args(SetupDevTier)
+PLATFORM_TIER: SetupDevTier = "platform"
+TOOLS_TIER: SetupDevTier = "tools"
 
 StepT = TypeVar("StepT", bound="Step")
+
+
+class StepsError(ValueError):
+    pass
 
 
 @dataclass(frozen=True)
@@ -45,6 +54,10 @@ class UpdateStage(IntEnum):
     POST = 50
 
 
+def _stage_of_each_tier(stages: type[IntEnum]) -> Mapping[str, int]:
+    return MappingProxyType({tier: stages[tier.upper()] for tier in MACHINE_TIERS})
+
+
 @dataclass(frozen=True)
 class Step:
     _default_priorities: ClassVar[Mapping[str, int]] = MappingProxyType({})
@@ -73,7 +86,7 @@ class Step:
 @dataclass(frozen=True)
 class LintStep(Step):
     _default_priorities: ClassVar[Mapping[str, int]] = MappingProxyType(
-        {"fast": LintStage.CHECK, "slow": LintStage.CHECK}
+        dict.fromkeys(LINT_TIERS, LintStage.CHECK)
     )
 
     _: KW_ONLY
@@ -82,13 +95,7 @@ class LintStep(Step):
 
 @dataclass(frozen=True)
 class SetupDevStep(Step):
-    _default_priorities: ClassVar[Mapping[str, int]] = MappingProxyType(
-        {
-            "platform": SetupDevStage.PLATFORM,
-            "tools": SetupDevStage.TOOLS,
-            "project": SetupDevStage.PROJECT,
-        }
-    )
+    _default_priorities: ClassVar[Mapping[str, int]] = _stage_of_each_tier(SetupDevStage)
 
     _: KW_ONLY
     tier: SetupDevTier = "project"
@@ -96,13 +103,7 @@ class SetupDevStep(Step):
 
 @dataclass(frozen=True)
 class UpdateStep(Step):
-    _default_priorities: ClassVar[Mapping[str, int]] = MappingProxyType(
-        {
-            "platform": UpdateStage.PLATFORM,
-            "tools": UpdateStage.TOOLS,
-            "project": UpdateStage.PROJECT,
-        }
-    )
+    _default_priorities: ClassVar[Mapping[str, int]] = _stage_of_each_tier(UpdateStage)
 
     _: KW_ONLY
     tier: UpdateTier = "project"
@@ -177,8 +178,8 @@ class Steps(Mapping[str, StepT]):
             raise self._error(f"No step named {name!r}.")
         return self._steps[name]
 
-    def _error(self, message: str) -> ValueError:
-        return ValueError(f"{message} Existing steps: {', '.join(self._steps) or '(none)'}.")
+    def _error(self, message: str) -> StepsError:
+        return StepsError(f"{message} Existing steps: {', '.join(self._steps) or '(none)'}.")
 
 
 LintSteps = Steps[LintStep]

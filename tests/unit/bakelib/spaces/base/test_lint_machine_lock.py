@@ -1,6 +1,7 @@
-import importlib
+import _thread
 import io
 import os
+import sys
 import threading
 import time
 from collections.abc import Callable, Generator
@@ -9,46 +10,16 @@ from pathlib import Path
 import pytest
 import typer
 from filelock import FileLock, Timeout
+from rich.text import Text
 
-from bake import Context, console
+from bake import Context
 from bake.cli.common.context import context
 from bake.ui.logger import strip_ansi
 from bake.ui.look import MARKS
-from bake.utils.settings import bake_settings
 from bakelib import BaseSpace, LintStep, LintSteps
 from bakelib.spaces.base import machine_lock as machine_lock_module
 from bakelib.spaces.base.machine_lock import machine_lock
 from bakelib.spaces.base.steps import Steps
-
-step_module = importlib.import_module("bake.ui.run.step")
-
-
-@pytest.fixture
-def real_ctx(tmp_path: Path) -> Context:
-    return context(chdir=tmp_path, dry_run=False)
-
-
-class _NoLive:
-    def __init__(self, _frame: object) -> None: ...
-
-    def start(self) -> None: ...
-
-    def stop(self) -> None: ...
-
-
-@pytest.fixture
-def terminal(monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]) -> io.StringIO:
-    # an interactive terminal, where a step collapses; capfd swallows the commands' own output
-    _ = capfd
-    buf = io.StringIO()
-    tty = console.Console(
-        file=buf, force_terminal=True, color_system="standard", width=100, legacy_windows=False
-    )
-    monkeypatch.setattr(console, "err", tty)
-    monkeypatch.setattr(console.err, "is_interactive", True)
-    monkeypatch.setattr(step_module, "_make_live", _NoLive)
-    monkeypatch.setattr(bake_settings, "github_actions", False)
-    return buf
 
 
 def _is_held(name: str) -> bool:
@@ -86,12 +57,15 @@ def _lock_space(held: dict[str, bool]) -> BaseSpace:
 
 
 @pytest.fixture
-def held_elsewhere() -> Generator[threading.Event]:
+def held_elsewhere(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Generator[threading.Event]:
     # stands in for a second bake process: any other holder of the OS lock blocks the same way
     release, taken = threading.Event(), threading.Event()
+    # the holder details are the process's own, so they are set as that process would have them
+    monkeypatch.setattr(sys, "argv", ["bake", "update"])
+    monkeypatch.chdir(tmp_path)
 
     def hold() -> None:
-        with machine_lock("brew", command="bake update", folder=Path("/repos/zerv")):
+        with machine_lock("brew"):
             taken.set()
             release.wait(timeout=30)
 
@@ -127,13 +101,9 @@ def test_a_failed_step_releases_its_machine_lock(real_ctx: Context) -> None:
 
 
 def test_a_step_waits_for_its_machine_lock_and_names_the_holder(
-    real_ctx: Context,
-    capsys: pytest.CaptureFixture,
-    held_elsewhere: threading.Event,
-    monkeypatch: pytest.MonkeyPatch,
+    real_ctx: Context, capsys: pytest.CaptureFixture, held_elsewhere: threading.Event
 ) -> None:
-    # a log: on a terminal the waiting line is in the step's window and goes with a pass
-    monkeypatch.setattr(console.err, "is_interactive", False)
+    # read in a log: on a terminal the waiting line is in the step's window and goes with a pass
     held: dict[str, bool] = {}
     threading.Timer(0.3, held_elsewhere.set).start()
     t0 = time.monotonic()
@@ -144,10 +114,55 @@ def test_a_step_waits_for_its_machine_lock_and_names_the_holder(
     assert time.monotonic() - t0 >= 0.3
     err = strip_ansi(capsys.readouterr().err)
     assert (
-        f'waiting for machine lock "brew": held by pid {os.getpid()} (bake update in /repos/zerv)'
+        f'waiting for machine lock "brew": held by pid {os.getpid()} (bake update in {Path.cwd()})'
     ) in err
     assert held["brew"] is True
     assert f"{MARKS.ok} brew" in err
+
+
+def test_ctrl_c_ends_a_parallel_step_that_waits_for_its_machine_lock(
+    real_ctx: Context, capfd: pytest.CaptureFixture[str], held_elsewhere: threading.Event
+) -> None:
+    _ = capfd, held_elsewhere
+    ran: list[str] = []
+    workers: list[threading.Thread] = []
+
+    def interrupt() -> None:
+        workers.append(threading.current_thread())
+        # the other step is waiting by now: its row says so
+        time.sleep(0.3)
+        _thread.interrupt_main()
+        time.sleep(0.3)
+
+    class WaitingSpace(BaseSpace):
+        def _get_lint_steps(self) -> LintSteps:
+            return Steps(
+                {
+                    "interrupts": LintStep(interrupt, tier="fast", parallel=True),
+                    "waits": LintStep(
+                        lambda: ran.append("waits"),
+                        tier="fast",
+                        parallel=True,
+                        machine_lock="brew",
+                    ),
+                }
+            )
+
+    before = set(threading.enumerate())
+    with real_ctx, pytest.raises(KeyboardInterrupt):
+        WaitingSpace().lint(concurrency=2)
+
+    # the interpreter joins every worker at exit, so one still waiting would hang bake
+    deadline = time.monotonic() + 3
+    while set(threading.enumerate()) - before and time.monotonic() < deadline:
+        time.sleep(0.01)
+    assert set(threading.enumerate()) - before == set()
+    assert ran == []
+    [entry] = real_ctx.summary.entries
+    first, *rest = Text.from_markup(entry.message).plain.splitlines()
+    assert first.startswith("lint  0 passed, 2 failed in ")
+    assert first.endswith(" (interrupted)")
+    assert rest == ["  ✗ interrupts (exit 130)", "  ✗ waits (exit 130)"]
 
 
 def test_a_dry_run_takes_no_machine_lock(tmp_path: Path, held_elsewhere: threading.Event) -> None:

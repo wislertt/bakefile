@@ -7,10 +7,8 @@ from bake import Context
 from bake.ui.logger import strip_ansi
 from bakelib import (
     BaseSpace,
-    DvcSpace,
     GitHubActionsSpace,
     LintStage,
-    LintStep,
     LintSteps,
     ManagedContentSpace,
     MintlifySpace,
@@ -18,40 +16,18 @@ from bakelib import (
     PythonSpace,
     RustSpace,
 )
+from tests.utils.stepped import (
+    BOTH_ORDERS,
+    ConfiguredDvcSpace,
+    ManagedAfterStack,
+    ManagedFirst,
+    MarkerSpace,
+)
 
 OXFMT_CMD = 'oxfmt "**/'
 RUFF_FORMAT_CMD = "ruff format"
 RUFF_CHECK_CMD = "ruff check --fix"
 TY_CMD = "ty check"
-
-
-class MarkerSpace(BaseSpace):
-    def _echo_step(self, spot: str, priority: int | None = None) -> LintStep:
-        return LintStep(lambda: self.ctx.run(f"echo {spot}"), tier="fast", priority=priority)
-
-    def _get_lint_steps(self) -> LintSteps:
-        return (
-            super()
-            ._get_lint_steps()
-            .add(
-                {
-                    "marker-check": self._echo_step("check"),
-                    "marker-after-format": self._echo_step("after-format", LintStage.FORMAT + 5),
-                    "marker-pre-format": self._echo_step("pre-format", LintStage.PRE_FORMAT),
-                }
-            )
-        )
-
-
-class MarkerFirst(MarkerSpace, PythonSpace): ...
-
-
-class MarkerAfterStack(PythonSpace, MarkerSpace): ...
-
-
-BOTH_ORDERS = pytest.mark.parametrize(
-    "space", [MarkerFirst, MarkerAfterStack], ids=["marker-first", "marker-after-stack"]
-)
 
 
 def _lint_err(space: BaseSpace, mock_ctx: Context, capsys: pytest.CaptureFixture) -> str:
@@ -122,12 +98,6 @@ def test_base_space_has_no_before_format_hook() -> None:
     assert not hasattr(BaseSpace, "_get_lint_steps_before_format")
 
 
-class ManagedFirst(ManagedContentSpace, PythonSpace): ...
-
-
-class ManagedAfterStack(PythonSpace, ManagedContentSpace): ...
-
-
 @pytest.mark.parametrize(
     "space", [ManagedFirst, ManagedAfterStack], ids=["managed-first", "managed-after-stack"]
 )
@@ -145,11 +115,6 @@ def test_lint_checks_managed_content_drift_before_any_formatter(
     assert exc_info.value.exit_code == 1
     err = strip_ansi(capsys.readouterr().err)
     assert err.index("oxfmt.config.ts: drift") < err.index(OXFMT_CMD)
-
-
-class ConfiguredDvcSpace(DvcSpace):
-    dvc_remote_name = "origin"
-    dvc_remote_url = "s3://test-bucket/path"
 
 
 FAST_PRE_FORMAT = ("fast", "PRE_FORMAT", "parallel")
@@ -217,12 +182,8 @@ def test_built_in_lint_steps_have_the_audited_tier_stage_and_parallel_flag(
 ) -> None:
     with mock_ctx:
         space().lint(plan=True)
-        # --plan has no column for the flag: it never changes the order
-        steps = space()._get_lint_steps()
 
     rows = [line.split() for line in capsys.readouterr().out.splitlines()]
-    assert rows[0] == ["STEP", "TIER", "PRIORITY", "STAGE", "SELECTED"]
-    assert {
-        name: (tier, stage, "parallel" if steps[name].parallel else "alone")
-        for name, tier, _, stage, _ in rows[1:]
-    } == expected
+    assert rows[0] == ["STEP", "TIER", "PRIORITY", "STAGE", "RUNS", "LOCK", "SELECTED"]
+    assert {name: (tier, stage, runs) for name, tier, _, stage, runs, _, _ in rows[1:]} == expected
+    assert {lock for *_, lock, _ in rows[1:]} == {"-"}

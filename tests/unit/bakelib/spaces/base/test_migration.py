@@ -15,6 +15,7 @@ from typer.testing import CliRunner
 import bakelib
 from bake import Context
 from bake.ui.logger import strip_ansi
+from bake.utils.constants import get_default_bake_log
 from bake.utils.settings import bake_settings
 from bakelib import (
     BaseSpace,
@@ -269,6 +270,7 @@ class TestUpdateMigrations:
         monkeypatch.chdir(tmp_path)
         mock_ctx.obj.bakebook_name = "bakebook2"
         mock_ctx.obj.file_name = "tasks.py"
+        mock_ctx.obj.bake_log = get_default_bake_log("tasks.py")
         mock_ctx.obj.invocation_dir = tmp_path
         mock_ctx.obj.chdir = Path("sub dir")
         mock_ctx.obj.use_global = True

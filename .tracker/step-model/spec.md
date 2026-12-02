@@ -273,3 +273,43 @@ A good test here calls a command the way a project does and asserts on what a us
 - **The prototype** is on branch `prototype/dag-step-runner`. It is a reference for the runner, the shared batch display and the context push in workers, not code to merge.
 - **Accepted risk:** a step renamed or removed upstream stops the command in every repo whose hook names it, until that hook is fixed.
 - **The final release** is a squash merge of `release/1` into `main` with no `[MAJOR]` or `[MINOR]` marker, so it ships as the next patch.
+
+## Comments
+
+### Code review fixes
+
+Behaviour, each with a test written first:
+
+- **Ctrl-C while a parallel step waits for a machine lock** no longer hangs bake. `machine_lock(name, stop=event)` polls the lock and raises `MachineLockWaitStopped` (a `KeyboardInterrupt`) once the batch sets its stop event; the step counts as failed (exit 130) in the interrupted tally. Waiting still has no timeout.
+- **A step name that matches nothing** (`--include`, `--exclude`, or a hook's `add`, `replace`, `remove`) ends `lint`, `setup-dev` and `update` with one error line that lists the step names and exit code 2, no traceback. `Steps` raises `StepsError` (a `ValueError`) for a Python caller; `plan_steps_or_exit` in `step_runner.py` is where the three commands turn it into the line. Calling `space.lint(include=["typo"])` from Python now raises `typer.Exit(2)`.
+- **`post-update` gets `_BAKE_CONCURRENCY_BUDGET`** when `bake update` was given one.
+- **`bake -v update` reaches `post-update`:** `_bake_command` passes on `-v`, `--bake-log` and `--log-pretty` when they differ from the defaults. `--dry-run` is not passed on: a dry run only prints the command.
+- **A raising `around`** (the platform handling) is a failed step, alone and in a batch, with its traceback shown.
+- **No handover row:** a passing `bake update` shows no `bake … post-update` row. The two error entries (`post-update failed`, `post-update ended without reporting its steps`) name the command instead.
+- **Spinner frames in captured output:** the common cause was `FORCE_COLOR` making rich read a pipe as a terminal, so the console was interactive. `bake.ui.console` now sets `force_interactive=False` when the stream is not a terminal and `TTY_INTERACTIVE` is unset, which covers a child of foreach and `post-update` in a log. The ticket 18 workaround stays in a narrower form: `post-update` is told to force colour only where the parent's console has colour, so one log is coloured in both processes or in neither.
+- **`--plan`** has two more columns: `RUNS` (`parallel`, `alone`, `interactive`) and `LOCK` (the machine lock or `-`). The three audit-table tests read every audited attribute from it, and the docs examples are real output.
+
+Documented standards:
+
+- Tests use the `ENV__BAKE_*` constants; generated bakefile text has the constant put in.
+- `tests/README.md` lists `isolate_machine_locks`, `no_real_platform_tools`, the new shared helpers and the `ctx.run` exception of `test_update_stepped.py`, and says the runner is tested through the commands.
+- `tests/unit/bake/ui/test_summary.py` is new and mirrors `bake/ui/summary.py`; the `run_cli` tests stay in `tests/unit/bake/cli/bake/test_run_summary.py`. The guard test moved to `tests/unit/bakelib/spaces/base/`.
+- What-comments removed or rewritten as a why, bare "lock" replaced in `spaces.mdx`, and `wait_interruptibly` is public in `bake.ui.run.main`.
+
+Refactors, with no behaviour change:
+
+- `update()` runs through `run_stepped_command`, which takes `then=` for what follows the steps (the handover). `_StepFlags` in `_tools.py` carries the six flags of setup-dev, update and post-update and builds the `post-update` arguments (`as_args`). `_FastOption` and `_TierOption` are declared once. The three `_plan_*_steps` wrappers are gone.
+- `auto_concurrency()` in `bakelib/utils/_concurrency.py` is the one budget read; `INTERRUPTED_EXIT_CODE` is in `bake.ui.run.step`.
+- `UpdateTier` is `SetupDevTier`; `MACHINE_TIERS`, `LINT_TIERS`, `PLATFORM_TIER` and `TOOLS_TIER` are in `steps.py`, and the default stage of each tier is derived from the stage enum. Both stage enums stay. `BREW_MACHINE_LOCK`, `RUSTUP_MACHINE_LOCK` and `FNOX_MACHINE_LOCK` are in `machine_lock.py`.
+- Shared test Spaces, readers and fixtures are in `tests/utils/stepped.py` and `tests/unit/bakelib/spaces/base/conftest.py`.
+- The batch row gets its display, lock and process callback passed in, the parallel-step message is on the row, and `step()` and `StepBatch.step()` share `_entered`.
+- `console.VERBATIM` replaces the repeated `markup=False, highlight=False, emoji=False`; `around` defaults to a null `StepAround`.
+- Renamed: `_fold_into_step`, `_run_step_showing_its_traceback`, `_show_traceback`, `_say_outside_the_row`, `_home_relative`, `_describe_holder`, `_register_with_step`, and `codes_at_interrupt` in place of the rebound `ended`.
+- `machine_lock` lost `command=` and `folder=`: the holder details are always the process's own command line and folder, and the tests set those. `repeat_seconds=` stays, since the repeat line cannot be tested in reasonable time without it.
+
+Left as it is:
+
+- **The four severity methods of `RunSummary`.** `functools.partialmethod` would make them one line each, but the type checker then stops checking their arguments, and they are the public `ctx.summary.warning(...)` interface. Each is already one line.
+- **Four typer signatures** (`lint`, `setup_dev`, `update`, `post_update`) still declare the options. Plain typer reads them from the signature, so a new option is one line in each plus one field of `_StepFlags`.
+- **Tier names in stack Spaces** (`tier="tools"`) stay string literals: that is the form the docs teach, and the `Literal` type checks them.
+- Not touched, as agreed: `_tools.py` holding several concerns, the runner not attaching the terminal for an interactive step, and the scope additions recorded in the ticket Comments.

@@ -4,6 +4,7 @@ import os
 import re
 import shlex
 import sys
+import threading
 import time
 from collections.abc import Callable, Generator
 from contextlib import contextmanager, suppress
@@ -14,7 +15,20 @@ from filelock import FileLock, Timeout
 from bake.ui import console
 from bake.ui.look import format_duration
 
-__all__ = ["WAIT_REPEAT_SECONDS", "machine_lock", "machine_locks_dir"]
+__all__ = [
+    "BREW_MACHINE_LOCK",
+    "FNOX_MACHINE_LOCK",
+    "RUSTUP_MACHINE_LOCK",
+    "WAIT_REPEAT_SECONDS",
+    "MachineLockWaitStopped",
+    "machine_lock",
+    "machine_locks_dir",
+]
+
+# the names bakelib's own steps hold; a step of another Space that runs the same tool takes its name
+BREW_MACHINE_LOCK = "brew"
+RUSTUP_MACHINE_LOCK = "rustup"
+FNOX_MACHINE_LOCK = "fnox"
 
 WAIT_REPEAT_SECONDS = 30.0
 _POLL_SECONDS = 0.1
@@ -22,6 +36,10 @@ _NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
 _NO_DETAILS = "another bake process"
 _STILL_ACTIVE = 259
 _PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
+
+
+class MachineLockWaitStopped(KeyboardInterrupt):
+    pass
 
 
 def machine_locks_dir() -> Path:
@@ -58,14 +76,18 @@ def _pid_alive(pid: int) -> bool:
     return True
 
 
-def _short(folder: Path) -> str:
+def _home_relative(folder: Path) -> str:
     with suppress(ValueError, RuntimeError):
         return str(Path("~") / folder.relative_to(Path.home()))
     return str(folder)
 
 
-def _write_holder(path: Path, command: str, folder: Path) -> None:
-    details = {"pid": os.getpid(), "command": command, "folder": _short(folder)}
+def _write_holder(path: Path) -> None:
+    details = {
+        "pid": os.getpid(),
+        "command": shlex.join(["bake", *sys.argv[1:]]),
+        "folder": _home_relative(Path.cwd()),
+    }
     # text for the waiting line only, so a failed write never costs the lock
     with suppress(OSError):
         scratch = path.with_name(f"{path.name}.{os.getpid()}")
@@ -74,7 +96,7 @@ def _write_holder(path: Path, command: str, folder: Path) -> None:
         scratch.replace(path)
 
 
-def _holder(path: Path) -> str:
+def _describe_holder(path: Path) -> str:
     try:
         details = json.loads(path.read_text(encoding="utf-8"))
         pid, command, folder = int(details["pid"]), str(details["command"]), str(details["folder"])
@@ -89,10 +111,9 @@ def _holder(path: Path) -> str:
 def machine_lock(
     name: str,
     *,
-    command: str | None = None,
-    folder: Path | None = None,
     repeat_seconds: float = WAIT_REPEAT_SECONDS,
     say: Callable[[str], None] | None = None,
+    stop: threading.Event | None = None,
 ) -> Generator[None]:
     if not _NAME.fullmatch(name):
         raise ValueError(
@@ -110,20 +131,24 @@ def machine_lock(
         lock.acquire(timeout=0)
     except Timeout:
         waiting = f'waiting for machine lock "{name}": held by '
-        say(waiting + _holder(holder_path))
+        say(waiting + _describe_holder(holder_path))
+        said_at = t0
         while True:
+            # a worker thread gets no KeyboardInterrupt, so the run that was interrupted sets stop
+            if stop is None:
+                time.sleep(_POLL_SECONDS)
+            elif stop.wait(_POLL_SECONDS):
+                raise MachineLockWaitStopped from None
             try:
-                lock.acquire(timeout=repeat_seconds, poll_interval=_POLL_SECONDS)
+                lock.acquire(timeout=0)
                 break
             except Timeout:
-                elapsed = format_duration(time.monotonic() - t0)
-                say(f"{waiting}{_holder(holder_path)}, {elapsed}")
+                if time.monotonic() - said_at >= repeat_seconds:
+                    said_at = time.monotonic()
+                    holder = _describe_holder(holder_path)
+                    say(f"{waiting}{holder}, {format_duration(said_at - t0)}")
     try:
-        _write_holder(
-            holder_path,
-            command or shlex.join(["bake", *sys.argv[1:]]),
-            folder or Path.cwd(),
-        )
+        _write_holder(holder_path)
         yield
     finally:
         # removed while the lock is still held, so the next holder's details are never deleted

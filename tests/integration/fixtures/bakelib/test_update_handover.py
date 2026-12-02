@@ -6,6 +6,7 @@ import pytest
 
 from bake.ui import run
 from bake.ui.logger import strip_ansi
+from bake.utils.settings import ENV__BAKE_RUN_SUMMARY_FILE
 
 # every step only echoes or writes into the fixture folder: no built-in upgrade step is kept
 BAKEFILE = """
@@ -42,7 +43,7 @@ class HandoverSpace(BaseSpace):
 
     @command()
     def seen(self) -> None:
-        Path("seen.json").write_text(json.dumps(os.environ.get("_BAKE_RUN_SUMMARY_FILE")))
+        Path("seen.json").write_text(json.dumps(os.environ.get("{summary_file_variable}")))
 
 
 bakebook = HandoverSpace()
@@ -52,7 +53,9 @@ bakebook = HandoverSpace()
 @pytest.fixture
 def project(tmp_path: Path, isolate_virtual_env: None) -> Path:
     _ = isolate_virtual_env
-    (tmp_path / "bakefile.py").write_text(textwrap.dedent(BAKEFILE))
+    (tmp_path / "bakefile.py").write_text(
+        textwrap.dedent(BAKEFILE).replace("{summary_file_variable}", ENV__BAKE_RUN_SUMMARY_FILE)
+    )
     return tmp_path
 
 
@@ -67,5 +70,6 @@ def test_update_prints_one_merged_tally_for_its_two_processes(project: Path) -> 
     assert [line[2:] for line in lines[-3:-1]] == ["remark of update", "remark of post-update"]
     assert lines[-1] == tallies[0]
     assert lines[-4] == ""
+    assert [line for line in lines if "post-update" in line] == ["! remark of post-update"]
     assert (project / "update.pid").read_text() != (project / "post-update.pid").read_text()
     assert json.loads((project / "seen.json").read_text()) is None

@@ -176,7 +176,7 @@ built
 
 - A live line shows a spinner, the bold name, the dimmed last visible line of the entry's output (its command until it writes any; a `\r` progress line shows its last state, ANSI stripped) and the elapsed time. It is capped at 100 columns and cut with `…`, never wrapped.
 - With more running entries than terminal rows, the live lines end in `… N more running`; finished lines scroll away above.
-- Redrawing is decided by `console.err.is_interactive`, not by whether it is a terminal: GitHub Actions forces a terminal for colour but is never interactive. `TTY_INTERACTIVE=0` turns redrawing off.
+- Redrawing is decided by `console.err.is_interactive`, not by whether it is a terminal: GitHub Actions forces a terminal for colour but is never interactive, and neither is a pipe or a file that `FORCE_COLOR` makes rich read as a terminal (a bake started by `ctx.run` or foreach with its output captured). `TTY_INTERACTIVE=0` turns redrawing off, and `TTY_INTERACTIVE=1` turns it on where the stream is not a terminal.
 - Ctrl-C kills the running entries' process trees, clears the live lines, shows the cursor and exits 130 without waiting.
 
 What is printed, the same on a terminal and piped:
