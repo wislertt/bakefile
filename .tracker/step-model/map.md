@@ -1,0 +1,28 @@
+# Map: step model
+
+## Destination
+
+A spec with tickets, ready for `/implement-spec`: lint, setup-dev and update built from named steps scheduled as a DAG, with per-command tiers, locks and `<Command>Options` models, plus foreach as a general fan-out. Lint ships first.
+
+## Notes
+
+- Domain: bakefile and bakelib (`src/bake`, `src/bakelib`). Read `GLOSSARY.md`, `CODING_STANDARDS.md`, `src/bake/ui/README.md` (steps, batch display) and `docs/site/bakelib/meta-bakebook.mdx`.
+- Skills: grilling and domain-modeling for grilling tickets; prototype for the runner; research for facts.
+- Builds on the adopt-bakelib-next branch (named `LintStep` dict, `steps.py`). This effort lives on `feat/step-model`, a child of `feat/adopt-bakelib-next`.
+- The user's real case: run-abc's root bakefile runs children with `update -ff` and serial lint; design for it, migrate it later.
+
+## Decisions so far
+
+- [Step model direction](issues/01-step-model-direction.md): named step dict with `after`/`before` edges via `graphlib`; lint keeps going, setup-dev and update fail fast; collapsed per-step output; one named tier ladder per command; `<Command>Options` models; foreach a general fan-out with per-command default args; `lock=` and `machine_lock=`.
+- [Tiers and shared state](issues/03-tiers-and-shared-state-research.md): tiers do not match reach; `mise use` writes the project config; brew fails on a concurrent run and rustup races, while mise, uv, cargo and the pre-commit store wait, so only `brew`, `rustup` and prompting steps need a `machine_lock`; Rust's `rustup update` sits in update's project tier.
+
+## Not yet specified
+
+- Whether `--concurrency` defaults above 1 for setup-dev and update after the audit, and when lint follows.
+- How the foreach table's default `args` and the SubBakebooks' options models read together, and whether foreach needs a meta-side way to run platform work once.
+- Whether `test` and other commands become stepped commands too.
+- Glossary entries and an ADR for the step model; release notes for the breaking changes (`--keep-going`, fixed-point hooks).
+
+## Out of scope
+
+- Migrating run-abc to `MetaBakebook` or parallel lint: designed for here, done later in that repo.
