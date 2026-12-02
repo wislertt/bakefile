@@ -1,0 +1,366 @@
+---
+title: The step model
+description: Release notes for the release after 0.0.94. bake lint, setup-dev and update become stepped commands. Every breaking change for a repo or a Space built on bakelib, with a before and after.
+---
+
+In the release after 0.0.94, `bake lint`, `bake setup-dev` and `bake update` are [stepped commands](/bakelib/stepped-commands): each runs named steps that a project adds to, replaces, removes or places by name through one hook. Independent steps run at the same time, each step prints one row, and the command ends with a tally.
+
+This page lists what a repo or a Space built on bakelib has to change, and what behaves differently without a change. It covers the step model only. The same release makes managed content a Space of its own, which [Managed content](/bakelib/managed-content#turning-it-on) describes.
+
+A release candidate lets you try all of this before the final release: pin its exact version, for example `bakefile[lib]==0.0.95rc1.post3`, and change the pin back to leave.
+
+## What to change
+
+| If your code has                                                                                              | Change it to                                                                             |
+| ------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------- |
+| `_lint_fast()` or `_lint_slow()`                                                                              | steps in [`_get_lint_steps()`](#lint)                                                    |
+| `_setup_platform_tools()`, `_setup_tools()` or `_setup_project()`                                             | steps in [`_get_setup_dev_steps()`](#setup-dev)                                          |
+| `_update_platform_tools()`, `_update_tools()` or `_update_project()`                                          | steps in [`_get_update_steps()`](#update)                                                |
+| A step hook that returns a dict (`{**super()._get_lint_steps(), ...}`)                                        | [`add`, `replace` and `remove`](#the-hooks-return-a-steps-collection) on the collection  |
+| `_get_lint_steps_before_format()`, `_get_setup_dev_steps_before_clean()`, `_get_update_steps_before_upgrade()`, `_get_update_steps_after_upgrade()` | a step with a [stage as its priority](#the-fixed-spot-hooks) |
+| `_platform_tools_context()` or a `platform` parameter                                                         | [`self.ctx.platform`](#the-platform)                                                     |
+| `bake foreach --keep-going` or `_foreach(keep_going=True)`                                                    | [`--no-fail-fast`, `fail_fast=False`](#foreach)                                          |
+| A script that reads exit code 2 from `bake lint`, `bake setup-dev` or `bake update`                           | [exit code 1](#exit-codes)                                                               |
+
+None of the removed names has a compatibility layer: an override of a removed method is never called, and nothing warns about it. Search your `bakefile.py` and your Space packages for each name in the left column.
+
+## Lint
+
+The methods `_lint_fast()` and `_lint_slow()` are removed. `_get_lint_steps()` is the one extension point.
+
+Before:
+
+```python
+from bakelib import PythonSpace
+
+
+class MySpace(PythonSpace):
+    def _lint_fast(self) -> None:
+        super()._lint_fast()
+        self.ctx.run("uv run check-schema")
+
+    def _lint_slow(self) -> None:
+        super()._lint_slow()
+        self.ctx.run("uv run check-licenses")
+```
+
+After:
+
+```python
+from bakelib import LintStep, LintSteps, PythonSpace
+
+
+class MySpace(PythonSpace):
+    def _get_lint_steps(self) -> LintSteps:
+        return (
+            super()
+            ._get_lint_steps()
+            .add(
+                {
+                    "check-schema": LintStep(
+                        lambda: self.ctx.run("uv run check-schema"), tier="fast", parallel=True
+                    ),
+                    "licenses": LintStep(
+                        lambda: self.ctx.run("uv run check-licenses"), parallel=True
+                    ),
+                }
+            )
+        )
+```
+
+- A step is in the slow tier unless it says `tier="fast"`.
+- `parallel=True` is for a step that only reads. Leave it out for a step that writes files, and give that step `priority=LintStage.FORMAT` so it runs with the formatters. A step with no priority runs at `CHECK`, after every formatter.
+- To drop or change something the parent runs, use `remove` or `replace` by name. The step names of each Space are in [lint steps](/bakelib/spaces#lint-steps).
+
+## Setup-dev
+
+`_setup_platform_tools(platform)`, `_setup_tools()` and `_setup_project()` are removed. `_get_setup_dev_steps()` is the one extension point. `_get_install_commands()` stays, since CI reads it too: the `install-dependencies` step runs it.
+
+Before, adding to a tier meant extending its method, and dropping or replacing one part meant copying the parent's body:
+
+```python
+from bake.utils.settings import PlatformType
+from bakelib import PythonSpace
+
+
+class MySpace(PythonSpace):
+    def _setup_platform_tools(self, platform: PlatformType) -> None:
+        super()._setup_platform_tools(platform)
+        self.ctx.run("brew bundle")
+
+    def _setup_tools(self) -> None:
+        super()._setup_tools()
+        self.ctx.run("gcloud components update --quiet")
+
+    def _setup_project(self) -> None:
+        # the parents' bodies, copied without `pre-commit install`
+        with self.ctx.step("Cleaning"):
+            self.clean(exclude_patterns=None, default_excludes=True)
+        self.ctx.run("uv sync --all-extras --all-groups --frozen")
+        self.ctx.run("uv run playwright install")
+```
+
+After:
+
+```python
+from bakelib import PythonSpace, SetupDevStep, SetupDevSteps
+
+
+class MySpace(PythonSpace):
+    def _get_setup_dev_steps(self) -> SetupDevSteps:
+        steps = super()._get_setup_dev_steps()
+        steps.remove("pre-commit-install")
+        steps.add(
+            {
+                "brew-bundle": SetupDevStep(
+                    lambda: self.ctx.run("brew bundle"), tier="platform", machine_lock="brew"
+                ),
+                "gcloud": SetupDevStep(
+                    lambda: self.ctx.run("gcloud components update --quiet"), tier="tools"
+                ),
+                "playwright": SetupDevStep(lambda: self.ctx.run("uv run playwright install")),
+            }
+        )
+        return steps
+```
+
+- The tier says whether the step runs: `-f` leaves out `platform` and `-ff` leaves out `tools` too, as before. A step with no tier is a project step.
+- A step with no priority runs at the stage of its tier, after the steps its parents put there. So `brew-bundle` runs after `brew` and `mise`, `gcloud` after `mise-tools` and `uv-python-upgrade`, and `playwright` after `install-dependencies`, where the old `super()` calls put them.
+- `machine_lock="brew"` makes the step wait for any other bake process that is running `brew`.
+- `steps.replace("brew", run=...)` swaps what a step does and keeps its tier, machine lock and interactive flag.
+- The step names of each Space are in [setup-dev steps](/bakelib/spaces#setup-dev-steps).
+
+## Update
+
+`_update_platform_tools(platform)`, `_update_tools()` and `_update_project()` are removed. `_get_update_steps()` is the one extension point.
+
+Before:
+
+```python
+from bakelib import PythonSpace
+
+
+class MySpace(PythonSpace):
+    def _update_tools(self) -> None:
+        super()._update_tools()
+        self.ctx.run("gcloud components update --quiet")
+
+    def _update_project(self) -> None:
+        # the parents' bodies, copied without `pre-commit autoupdate`
+        self.ctx.run("uv lock --upgrade")
+        self.ctx.run("uv sync --all-extras --all-groups")
+        self.ctx.run("uv run gen-client")
+```
+
+After:
+
+```python
+from bakelib import PythonSpace, UpdateStep, UpdateSteps
+
+
+class MySpace(PythonSpace):
+    def _get_update_steps(self) -> UpdateSteps:
+        steps = super()._get_update_steps()
+        steps.remove("pre-commit-autoupdate")
+        steps.add(
+            {
+                "gcloud": UpdateStep(
+                    lambda: self.ctx.run("gcloud components update --quiet"), tier="tools"
+                ),
+                "regenerate-client": UpdateStep(lambda: self.ctx.run("uv run gen-client")),
+            }
+        )
+        return steps
+```
+
+- `regenerate-client` is not parallel, so it starts once `uv-upgrade` and the other parallel project steps have ended.
+- A step that must run on the upgraded code (the new version's templates, a check of what the upgrade installed) sets `priority=UpdateStage.POST`. `bake update` runs it in the `post-update` process.
+- The step names of each Space are in [update steps](/bakelib/spaces#update-steps).
+
+## The hooks return a `Steps` collection
+
+This part concerns only code written against an unreleased bakelib, such as a staging package: 0.0.94 has no step hooks. There, `_get_lint_steps()`, `_get_setup_dev_steps()` and `_get_update_steps()` returned a dict that a child spread. They now return a `Steps` collection (`LintSteps`, `SetupDevSteps`, `UpdateSteps`) that changes through three verbs, and setup-dev and update steps are `SetupDevStep` and `UpdateStep` values, no longer bare callables.
+
+Before:
+
+```python
+from bakelib import LintStep, PythonSpace
+
+
+class MySpace(PythonSpace):
+    def _get_lint_steps(self) -> dict[str, LintStep]:
+        steps = {
+            **super()._get_lint_steps(),
+            "check-schema": LintStep(lambda: self.ctx.run("uv run check-schema"), tier="fast"),
+        }
+        steps["ty"] = LintStep(steps["ty"].run, tier="slow")
+        del steps["deptry"]
+        return steps
+```
+
+After:
+
+```python
+from bakelib import LintStep, LintSteps, PythonSpace
+
+
+class MySpace(PythonSpace):
+    def _get_lint_steps(self) -> LintSteps:
+        steps = super()._get_lint_steps()
+        steps.add({"check-schema": LintStep(lambda: self.ctx.run("uv run check-schema"), tier="fast")})
+        steps.replace("ty", tier="slow")
+        steps.remove("deptry")
+        return steps
+```
+
+| Before                           | After                                    | What the verb adds                                                  |
+| -------------------------------- | ---------------------------------------- | ------------------------------------------------------------------- |
+| `{**steps, "name": step}`        | `steps.add({"name": step})`              | fails when the name already exists                                  |
+| `steps["name"] = step`           | `steps.replace("name", step)`, or `steps.replace("name", tier="slow")` to change one field | fails when the name does not exist; the second form keeps every other field |
+| `del steps["name"]`              | `steps.remove("name")`                   | fails when the name does not exist; takes several names             |
+| no way to sit between two steps  | `steps.add({...}, after="name")` or `before="name"` | for two steps of one priority; otherwise set a priority  |
+
+- The collection still reads like a mapping: `steps["ty"]`, `"ty" in steps`, `len(steps)` and iteration work. Item assignment and `del` are what go, and `{**steps}` gives a plain dict without the verbs.
+- A hook that still returns a plain dict runs, since the command only reads the result. A type checker flags it against the new annotation, and a child that calls `.add(...)` on that dict fails with `AttributeError`.
+- A step renamed or removed upstream now stops the command with an error that lists the existing names, in every repo whose hook names it. Before, the hook passed and did the wrong thing.
+
+## The fixed-spot hooks
+
+Also only in an unreleased bakelib: the four hooks that put a step at a spot bakelib chose are removed. A step says where it runs with a stage as its priority.
+
+| Removed hook                         | Now                                          |
+| ------------------------------------ | -------------------------------------------- |
+| `_get_lint_steps_before_format()`    | `LintStep(..., priority=LintStage.PRE_FORMAT)` in `_get_lint_steps()` |
+| `_get_setup_dev_steps_before_clean()` | `SetupDevStep(..., priority=SetupDevStage.PRE)` in `_get_setup_dev_steps()`, or any priority below `SetupDevStage.PROJECT - 5`, where `clean` sits |
+| `_get_update_steps_before_upgrade()` | `UpdateStep(..., priority=UpdateStage.PRE)` in `_get_update_steps()` |
+| `_get_update_steps_after_upgrade()`  | `UpdateStep(..., priority=UpdateStage.POST)` in `_get_update_steps()` |
+
+Before:
+
+```python
+from collections.abc import Callable
+
+from bakelib import PythonSpace
+
+
+class MySpace(PythonSpace):
+    def _get_update_steps_before_upgrade(self) -> dict[str, Callable[[], object]]:
+        return {**super()._get_update_steps_before_upgrade(), "snapshot-db": self._snapshot_db}
+
+    def _get_update_steps_after_upgrade(self) -> dict[str, Callable[[], object]]:
+        return {
+            **super()._get_update_steps_after_upgrade(),
+            "check-templates": self._check_templates,
+        }
+```
+
+After:
+
+```python
+from bakelib import PythonSpace, UpdateStage, UpdateStep, UpdateSteps
+
+
+class MySpace(PythonSpace):
+    def _get_update_steps(self) -> UpdateSteps:
+        return (
+            super()
+            ._get_update_steps()
+            .add(
+                {
+                    "snapshot-db": UpdateStep(self._snapshot_db, priority=UpdateStage.PRE),
+                    "check-templates": UpdateStep(
+                        self._check_templates, priority=UpdateStage.POST
+                    ),
+                }
+            )
+        )
+```
+
+## The platform
+
+`_platform_tools_context()` is removed, and no step takes a `platform` argument. A step that differs by platform reads `self.ctx.platform`:
+
+```python
+def _apt_install(self) -> None:
+    if self.ctx.platform == "linux":
+        self.ctx.run("sudo apt-get install -y graphviz", interactive=True)
+```
+
+- On a platform the Space does not support, every step whose tier is `platform` still runs as a dry run, whichever Space added it. The "Detected platform" line prints once, before the first platform step.
+- The warning text changed. Before: `Platform tool setup will run in dry-run mode.` After: `Platform steps will run in dry-run mode.`
+
+## foreach
+
+`bake foreach --keep-going` is removed with no alias: it is an unknown option now. Fail fast stays the default.
+
+| Before                                   | After                                    |
+| ---------------------------------------- | ---------------------------------------- |
+| `bake foreach --keep-going lint`         | `bake foreach --no-fail-fast lint`       |
+| `self._foreach(["lint"], keep_going=True)` | `self._foreach(["lint"], fail_fast=False)` |
+
+- `-c` now takes `0`, one per CPU, with the meaning it has in the stepped commands. `-c 1` still runs the SubBakebooks in order and `-c N` that many at once.
+- `foreach_concurrency` is an int that defaults to `0`. It defaulted to `None`.
+
+New, and not breaking: a [`foreach_commands` table](/bakelib/meta-bakebook#defaults-per-command) gives a command its default arguments and concurrency, and foreach shares one [concurrency budget](/bakelib/meta-bakebook#the-concurrency-budget) with the stepped commands it starts.
+
+## What behaves differently
+
+No code change is needed for these, but a script, a habit or a CI job may depend on the old behaviour.
+
+### Exit codes
+
+`bake lint`, `bake setup-dev`, `bake update` and `bake post-update` exit 1 when any step failed, whatever that step's own exit code.
+
+- Before: a managed content error, a failed Migration or a dead Migration opt-out made `bake lint`, `bake setup-dev` and `bake post-update` exit 2.
+- After: the command exits 1. The step's row and the tally still show `exit 2`.
+
+```
+✗ apply-migrations  exit 2  0.3s
+  │ ...
+
+✗ setup-dev  0 passed, 1 failed, 11 skipped in 0.3s
+    ✗ apply-migrations (exit 2)
+```
+
+`bake mc sync` and `bake mc lock` are not stepped commands and keep their exit codes.
+
+### Lint keeps going
+
+- Before: lint stopped at the first failing command.
+- After: lint runs every selected step and reports every failure in one run. `bake lint --fail-fast` stops at the first.
+
+So the formatters run after a failed `PRE_FORMAT` step: when `managed-content-drift` or `pending-migrations` fails, `oxfmt`, `ruff-format` and the rest still run and may rewrite files. Before, they did not start.
+
+### Steps run at the same time
+
+Steps marked parallel run together, one per CPU by default: the read-only checks of lint, the tools steps after `mise-tools`, the project installs and the project upgrades. `-c 1` runs every step in order, as before. The order `--plan` prints is the same at any `-c`.
+
+### Order
+
+- **Lint:** every Space's formatters run before any Space's checks, whatever the base order. Before, each Space ran its formatters and checks in turn.
+- **Lint, Node Spaces:** `stray-lockfiles` is a `CHECK` step, so it runs after `lint-script`. Before, it ran first.
+- **Setup-dev:** `managed-content-sync` runs at `PRE`, before the platform and tools steps. Before, it ran in the project part, just before the clean.
+- **Update, Rust Spaces:** `rustup` is a tools step. `bake update -ff` no longer updates the Rust toolchain or writes `~/.rustup`, and `rust-version-check` then compares against the stable already installed. Run `bake update -f`, or `bake update --tier tools`, to update it.
+- **Update, Rust Spaces:** `rust-version-check` no longer waits for `cargo update`. It reads the toolchain, not `Cargo.lock`.
+- **Update, `GitHubActionsSpace`:** `action-pin-sources` runs before `pre-commit-autoupdate` and the other project upgrades. Before, it ran after them. A refused pin source now stops the update before any project upgrade.
+
+### Update's second process
+
+`bake update` starts `bake post-update` only when a selected step sits at `POST`, and passes its tier flags, `--include`, `--exclude`, `--no-fail-fast` and `--concurrency` on. After a fail-fast stop it does not start. The two processes print one run summary and one tally.
+
+### Output
+
+- The group headers are gone: "Setting up platform tools", "Setting up tools" and "Setting up project" in setup-dev, and "Upgrading platform tools", "Upgrading tools" and "Upgrading project" in update. So are the inner "Syncing managed content", "Cleaning" and "Applying migrations" steps. Every command prints one flat list of rows, one per step, named by the step's key.
+- On a terminal a passing step folds to `✓ name  time`. `bake -v lint`, piped output and CI show each step in full, and GitHub Actions folds each step into its own group.
+- The run ends with a tally (`✓ setup-dev  12 passed in 48s`), printed as the last output, also on a failure and on Ctrl-C.
+
+### New flags
+
+`--tier`, `--include`, `--exclude`, `--plan`, `--fail-fast` / `--no-fail-fast` and `-c` on all three commands ([Running one](/bakelib/stepped-commands#running-one)). Two points that surprise:
+
+- `--include` narrows the tiers already selected and does not add one. `bake lint --include clippy` runs nothing, because `clippy` is a slow step: write `bake lint -s --include clippy`.
+- An `--include` or `--exclude` name that matches no step fails. A root bakefile that passes `--exclude docs-check` to every child through `foreach` fails in the children without that step; filter by tier there.
+
+### Dependencies
+
+bake has a new runtime dependency, `filelock>=4.3.2`, for the [machine lock](/bakelib/spaces#machine-locks-and-interactive-steps). A project that pins `filelock` below 4.3.2 cannot resolve with this release.

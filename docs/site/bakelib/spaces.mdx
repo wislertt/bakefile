@@ -186,6 +186,8 @@ A custom Space is a Bakebook like any other - publish it as a package to share i
 
 ## Lint steps
 
+`bake lint`, `bake setup-dev` and `bake update` are stepped commands: [Stepped commands](/bakelib/stepped-commands) describes the model the three share, and this section and the next two list each command's steps and what is particular to it.
+
 `bake lint` runs named **lint steps**, each in the fast or the slow tier. Plain `bake lint` (and the pre-commit hook) runs the fast steps; `bake lint --slow` runs every step, as CI does. A step is slow unless its Space marks it fast, which a Space does only for a quick check that needs no network.
 
 `_get_lint_steps()` returns the steps as a `LintSteps` collection of name to `LintStep`, and each Space extends its parent's collection with `super()`. A step also has a priority, usually a named stage of `LintStage`: `PRE_FORMAT` (10), `FORMAT` (20) or `CHECK` (30, the default). `bake lint` runs the steps in priority order, and steps of one priority in the collection's order, which is base order. So every Space's formatters run before any Space's checks, whatever the base order, and a step can sit between two stages (`priority=LintStage.FORMAT + 5`).
@@ -531,7 +533,7 @@ The contract:
 
 - `check(ctx)` decides from the project itself whether the Migration still applies. It is read-only and offline, and runs for real under `--dry-run`, so any `ctx.run` it makes passes `dry_run=False`. Nothing records which Migrations ran: once `apply` succeeds, `check` returns false and the Migration does nothing again.
 - `apply(ctx)` makes every side effect through `ctx.run`, so `--dry-run` prints the commands without running them. A direct file edit checks `ctx.dry_run` itself and skips the edit when it is set.
-- An error raised by `apply` stops the command with exit 2. The next run continues with the Migrations whose `check` is still true.
+- An error raised by `apply` fails the `apply-migrations` step with exit 2, and the command exits 1 as for any failed step. The next run continues with the Migrations whose `check` is still true.
 - Keys are stable kebab-case ids. Migrations run in dict order, parents first, and do not depend on each other.
 - `expires` is the date after which the Space author removes the Migration, usually 90 days after the release that adds it.
 
@@ -555,5 +557,6 @@ Once upstream removes that Migration, the `del` fails: `bake lint` fails its mig
 - [Refreshable cache](/bakelib/cache) - cached fetched values with refresh
 - [Secrets](/bakelib/secrets) - tracked secrets with `bake secret` commands
 - [MetaBakebook](/bakelib/meta-bakebook) - run a command in each child `bakefile.py` of a monorepo with `bake foreach`
+- [Stepped commands](/bakelib/stepped-commands) - how lint, setup-dev and update select, order and run their steps
 
 For more details, see the [bakelib source](https://github.com/wislertt/bakefile/tree/main/src/bakelib).
