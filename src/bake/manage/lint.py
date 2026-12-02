@@ -91,7 +91,16 @@ def run_ty_check(
     echo: bool = True,
 ) -> subprocess.CompletedProcess[str]:
     ty_bin = find_ty_bin()
-    cmd = ["check", "--error-on-warning", "--no-progress", "--python", str(python_path)]
+    # ty drops the first-party root for a PEP 723 script, so sibling packages need it back
+    cmd = [
+        "check",
+        "--error-on-warning",
+        "--no-progress",
+        "--python",
+        str(python_path),
+        "--extra-search-path",
+        ".",
+    ]
     if only_bakefile:
         cmd.append(bakefile_path.name)
 

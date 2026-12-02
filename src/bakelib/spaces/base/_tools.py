@@ -1,6 +1,6 @@
 import os
 import shutil
-from collections.abc import Generator
+from collections.abc import Callable, Generator
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Annotated
@@ -20,6 +20,7 @@ from bakelib.utils._mise import (
 )
 
 from ._lint import _LintSpace
+from .ci_step import CiStep
 
 
 def orjson_default(obj):
@@ -111,16 +112,68 @@ class _ToolsSpace(_LintSpace):
         self._add_mise_tools()
         install_mise_tools(self.ctx)
 
+    def _get_install_commands(self) -> list[str]:
+        return []
+
+    def _get_ci_install_commands(self) -> list[str]:
+        return self._get_install_commands()
+
+    def _get_ci_cache_paths(self) -> set[str]:
+        return set()
+
+    def _get_ci_cache_key_files(self) -> set[str]:
+        return set()
+
+    def _get_ci_steps(self) -> dict[str, CiStep]:
+        return {}
+
+    def _get_ci_test_matrix(self) -> dict[str, str]:
+        return {}
+
+    def _get_ci_test_inputs(self) -> dict[str, str]:
+        return {}
+
+    # stack hooks, so a stack Space describes its .gitignore without managed content
+    def _get_gitignore_templates(self) -> set[str]:
+        return set()
+
+    def _get_gitignore_lines(self) -> set[str]:
+        return set()
+
     def _setup_project(self) -> None:
-        if self.bake_manage_content:
-            # before the clean: it may remove the venv bake runs from, templates included
-            with self.ctx.step("Syncing managed content"):
-                self._run_managed_sync(dry_run=self.ctx.dry_run, force=False)
+        for run in self._get_setup_dev_steps().values():
+            run()
+
+    def _get_setup_dev_steps(self) -> dict[str, Callable[[], object]]:
+        return {
+            **self._get_setup_dev_steps_before_clean(),
+            "clean": self._clean_for_setup_dev,
+            "pre-commit-install": lambda: self.ctx.run("pre-commit install"),
+            "bakefile-sync": self._sync_standalone_bakefile,
+            "install-dependencies": self._run_install_commands,
+        }
+
+    def _clean_for_setup_dev(self) -> None:
         with self.ctx.step("Cleaning"):
             self.clean(exclude_patterns=None, default_excludes=True)
-        self.ctx.run("pre-commit install")
+
+    def _sync_standalone_bakefile(self) -> None:
         if self.ctx.obj.is_standalone_bakefile:
             self.ctx.run("bakefile sync --frozen")
+
+    def _run_install_commands(self) -> None:
+        for install_command in self._get_install_commands():
+            self.ctx.run(install_command)
+
+    # fixed spots: they run where BaseSpace puts them, whatever a filling Space's base order
+    def _get_setup_dev_steps_before_clean(self) -> dict[str, Callable[[], object]]:
+        return {}
+
+    def _get_update_steps_before_upgrade(self) -> dict[str, Callable[[], object]]:
+        return {}
+
+    def _get_update_steps_after_upgrade(self) -> dict[str, Callable[[], object]]:
+        return {}
 
     @command(help="Setup development environment")
     def setup_dev(
@@ -247,9 +300,8 @@ class _ToolsSpace(_LintSpace):
             ),
         ] = 0,
     ) -> None:
-        if self.bake_manage_content:
-            # lock with the outgoing templates, before upgrades replace them
-            self._run_managed_lock()
+        for run in self._get_update_steps_before_upgrade().values():
+            run()
         if fast < 1:
             with (
                 self.ctx.step("Upgrading platform tools"),
@@ -267,6 +319,5 @@ class _ToolsSpace(_LintSpace):
     @command(name="post-update", hidden=True, help="Finish `bake update` with the upgraded code")
     def post_update(self) -> None:
         self._apply_migrations()
-        if self.bake_manage_content:
-            with self.ctx.step("Syncing managed content"):
-                self._run_managed_sync(dry_run=self.ctx.dry_run, force=False, refresh=True)
+        for run in self._get_update_steps_after_upgrade().values():
+            run()

@@ -15,34 +15,54 @@ bakebook = BunSpace()
 
 - `node` in mise, and `node` among the required CLI tools (`bake tools`)
 - the `Node` template from github/gitignore in the managed `.gitignore` ([Managed content](/bakelib/managed-content))
-- `bake lint` runs the `lint` script after the `BaseSpace` checks, and skips it when `package.json` has none
+- `bake lint` runs the `lint` and `typecheck` scripts after the `BaseSpace` checks, each skipped when `package.json` has none (see [Script names](#script-names))
 - `bake test` runs the `test` script and `bake build` runs the `build` script; either one reports the command as not available when its script is missing
 
 `BaseNodeSpace` does nothing on its own: it does not know which package manager to run. Use one of the Spaces below.
 
 ## Package managers
 
-| Space      | Runs scripts with | `bake setup-dev` installs with  | `bake update` runs | Its lockfiles                              |
-| ---------- | ----------------- | ------------------------------- | ------------------ | ------------------------------------------ |
-| `BunSpace` | `bun run <name>`  | `bun install --frozen-lockfile` | `bun update`       | `bun.lock`, `bun.lockb`                    |
-| `NpmSpace` | `npm run <name>`  | `npm ci`                        | `npm update`       | `package-lock.json`, `npm-shrinkwrap.json` |
+| Space      | Runs scripts with | `bake setup-dev` installs with  | CI installs with                                 | `bake update` runs | Its lockfiles                              |
+| ---------- | ----------------- | ------------------------------- | ------------------------------------------------ | ------------------ | ------------------------------------------ |
+| `BunSpace` | `bun run <name>`  | `bun install --frozen-lockfile` | `bun install --frozen-lockfile --ignore-scripts` | `bun update`       | `bun.lock`, `bun.lockb`                    |
+| `NpmSpace` | `npm run <name>`  | `npm ci`                        | `npm ci --ignore-scripts`                        | `npm update`       | `package-lock.json`, `npm-shrinkwrap.json` |
+
+The CI install in the managed workflows skips the lifecycle scripts of dependencies, so a compromised release cannot run code on the CI runner, where the workflow's secrets are; `bake setup-dev` runs them, so local tooling that needs them works. A project whose packages need their scripts in CI overrides `_get_ci_install_commands()`, for example to run `npm rebuild <package>` after the install, or with Bun lists them in `trustedDependencies` of `package.json` and drops the flag there. `_get_ci_install_commands()` starts from `_get_install_commands()`, so a changed install command reaches both.
 
 The Space never picks the package manager from the lockfiles it finds, because stray lockfiles happen. Instead, `bake lint` fails on a **stray lockfile**, a lockfile of another package manager (`package-lock.json`, `pnpm-lock.yaml`, `yarn.lock` in a `BunSpace` repo), and names it so you delete it.
 
 pnpm and yarn have no Space yet.
 
-## Adding scripts or steps
+## Script names
 
-Override the hooks, not the commands, as with any Space:
+`bake lint` runs the scripts named by two class attributes: `lint_script` (default `"lint"`, the `lint-script` step) and `typecheck_script` (default `"typecheck"`, the `typecheck-script` step). Each runs when `package.json` has a script of that name. Set one to another name to run that script instead, or to `None` to skip it:
 
 ```python
-from bakelib import NpmSpace
+from bakelib import BunSpace
+
+
+class MyBakebook(BunSpace):
+    lint_script = "lint:js"
+    typecheck_script = None
+
+
+bakebook = MyBakebook()
+```
+
+## Adding scripts or steps
+
+Override the hooks, not the commands, as with any Space. To run another script in `bake lint`, add a [lint step](/bakelib/spaces#lint-steps):
+
+```python
+from bakelib import LintStep, NpmSpace
 
 
 class MyBakebook(NpmSpace):
-    def _lint_fast(self) -> None:
-        super()._lint_fast()
-        self._run_script("typecheck")
+    def _get_lint_steps(self) -> dict[str, LintStep]:
+        return {
+            **super()._get_lint_steps(),
+            "lint-css": LintStep(lambda: self._run_script("lint:css"), tier="fast"),
+        }
 
 
 bakebook = MyBakebook()

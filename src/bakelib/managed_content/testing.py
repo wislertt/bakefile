@@ -15,7 +15,7 @@ from importlib.resources import files
 from pathlib import Path, PurePosixPath
 
 from bake.cli.common.context import context
-from bakelib.spaces.base import BaseSpace
+from bakelib.spaces.base import ManagedContentSpace
 from bakelib.spaces.base._lint import OXFMT_SUFFIXES
 from bakelib.utils import Fetch
 from bakelib.utils.gitignore import Upstream
@@ -56,7 +56,7 @@ STAND_IN_GITIGNORE = Upstream(
 class TemplateCase:
     template: str
     path: str
-    space: type[BaseSpace]
+    space: type[ManagedContentSpace]
     managed_file: ManagedFile
 
     @property
@@ -76,8 +76,8 @@ class TemplateSuite:
         expected_dir: Path,
         gitignore_upstream: Upstream = STAND_IN_GITIGNORE,
         unused: Collection[str] = (),
-        space_attrs: Mapping[type[BaseSpace], Mapping[str, object]] | None = None,
-        spaces: Sequence[type[BaseSpace]] = (),
+        space_attrs: Mapping[type[ManagedContentSpace], Mapping[str, object]] | None = None,
+        spaces: Sequence[type[ManagedContentSpace]] = (),
     ) -> None:
         self.packages = tuple(packages)
         # combinations of the packages' Spaces, such as a flow with a stack, render as well
@@ -214,7 +214,9 @@ class TemplateSuite:
 
     @cached_property
     def _cases(self) -> list[TemplateCase]:
-        declared: dict[tuple[str, str, ManagedFile], set[type[BaseSpace]]] = defaultdict(set)
+        declared: dict[tuple[str, str, ManagedFile], set[type[ManagedContentSpace]]] = defaultdict(
+            set
+        )
         for space_cls in self._spaces:
             for path, managed_file in _managed_files_of(space_cls).items():
                 if (template := self._template_path(managed_file)) is not None:
@@ -228,14 +230,14 @@ class TemplateSuite:
         ]
 
     @cached_property
-    def _spaces(self) -> list[type[BaseSpace]]:
+    def _spaces(self) -> list[type[ManagedContentSpace]]:
         for package in self.packages:
             for module in pkgutil.walk_packages(_package_dirs(package), f"{package}."):
                 # __main__ modules run their CLI on import
                 if not module.name.endswith(".__main__"):
                     importlib.import_module(module.name)
-        found: list[type[BaseSpace]] = []
-        pending: list[type[BaseSpace]] = [BaseSpace]
+        found: list[type[ManagedContentSpace]] = []
+        pending: list[type[ManagedContentSpace]] = [ManagedContentSpace]
         while pending:
             space_cls = pending.pop()
             pending.extend(space_cls.__subclasses__())
@@ -269,7 +271,7 @@ class TemplateSuite:
         return found
 
     @contextlib.contextmanager
-    def _space_in(self, case: TemplateCase, project_dir: Path) -> Generator[BaseSpace]:
+    def _space_in(self, case: TemplateCase, project_dir: Path) -> Generator[ManagedContentSpace]:
         attrs = {
             name: value
             for base, base_attrs in self.space_attrs.items()
@@ -277,7 +279,7 @@ class TemplateSuite:
             for name, value in base_attrs.items()
         }
         offline = _offline(case.space, self.gitignore_upstream, tuple(sorted(attrs.items())))
-        space = offline(bake_manage_content=True)
+        space = offline()
         with contextlib.chdir(project_dir), context(chdir=project_dir, dry_run=False):
             yield space
 
@@ -305,7 +307,7 @@ def _package_dirs(package: str) -> list[Path]:
 
 
 @cache
-def _concrete(space_cls: type[BaseSpace]) -> type[BaseSpace]:
+def _concrete(space_cls: type[ManagedContentSpace]) -> type[ManagedContentSpace]:
     if not inspect.isabstract(space_cls):
         return space_cls
     stubs = {name: lambda *_, **__: None for name in space_cls.__abstractmethods__}
@@ -314,14 +316,16 @@ def _concrete(space_cls: type[BaseSpace]) -> type[BaseSpace]:
 
 @cache
 def _offline(
-    space_cls: type[BaseSpace], gitignore_upstream: Upstream, attrs: tuple[tuple[str, object], ...]
-) -> type[BaseSpace]:
+    space_cls: type[ManagedContentSpace],
+    gitignore_upstream: Upstream,
+    attrs: tuple[tuple[str, object], ...],
+) -> type[ManagedContentSpace]:
     # class attributes a Space checks when it is constructed, such as DvcSpace's remote
     stubs = {"_get_gitignore_upstream": lambda _self: gitignore_upstream, **dict(attrs)}
     return type(f"Offline{space_cls.__name__}", (_concrete(space_cls),), stubs)
 
 
-def _bare(space_cls: type[BaseSpace]) -> BaseSpace:
+def _bare(space_cls: type[ManagedContentSpace]) -> ManagedContentSpace:
     concrete = _concrete(space_cls)
     # skips construction, where some Spaces validate fields; a child's switch reads its default
     space = concrete.__new__(concrete)
@@ -333,5 +337,5 @@ def _bare(space_cls: type[BaseSpace]) -> BaseSpace:
     return space
 
 
-def _managed_files_of(space_cls: type[BaseSpace]) -> dict[str, ManagedFile]:
-    return _bare(space_cls)._get_managed_files()
+def _managed_files_of(space_cls: type[ManagedContentSpace]) -> dict[str, ManagedFile]:
+    return _bare(space_cls)._assembled_managed_files()

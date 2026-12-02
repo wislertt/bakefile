@@ -6,14 +6,13 @@ import yaml
 
 from bake import Context
 from bake.cli.common.context import context
-from bakelib.spaces.base import BaseSpace
+from bakelib.spaces.base import ManagedContentSpace
 from bakelib.spaces.dvc import DvcSpace
 
 CONFIG = ".pre-commit-config.yaml"
 
 
-class ManagedSpace(BaseSpace):
-    bake_manage_content: bool = True
+class ManagedSpace(ManagedContentSpace): ...
 
 
 @pytest.fixture
@@ -111,7 +110,6 @@ class TestSpaceHooks:
 
 
 class ManagedDvcSpace(DvcSpace):
-    bake_manage_content: bool = True
     dvc_remote_name = "origin"
     dvc_remote_url = "s3://test-bucket/path"
 
@@ -150,6 +148,34 @@ class TestRepoEdits:
             ManagedSpace().managed_content_sync()
 
         written = config.read_text()
-        assert "rev: v8.31.0 # (editable)" in written
-        assert "rev: v6.1.0 # (editable)" in written
+        assert "      # (editable) pin\n      rev: v8.31.0\n" in written
+        assert "      # (editable) pin\n      rev: v6.1.0\n" in written
         assert _hooks(project)["https://github.com/astral-sh/ruff-pre-commit"] == ["ruff"]
+
+    def test_a_repo_excludes_files_from_every_hook_or_from_one(
+        self, ctx: Context, project: Path
+    ) -> None:
+        config = project / CONFIG
+        with ctx:
+            ManagedSpace().managed_content_sync()
+            text = config.read_text().replace(
+                "# (editable) files no hook checks\n",
+                "# (editable) files no hook checks\nexclude: ^tests/snapshots/\n",
+            )
+            for hook in ("trailing-whitespace", "end-of-file-fixer", "lint"):
+                text = text.replace(
+                    f"# (editable) {hook} options\n",
+                    f"# (editable) {hook} options\n            exclude: ^fixtures/\n",
+                )
+            text = text.replace('args: ["--maxkb=2000"]', 'args: ["--maxkb=500"]')
+            config.write_text(text)
+            ManagedSpace().managed_content_sync()
+
+        loaded = yaml.safe_load(config.read_text())
+        hooks = {hook["id"]: hook for repo in loaded["repos"] for hook in repo["hooks"]}
+        assert config.read_text() == text
+        assert loaded["exclude"] == "^tests/snapshots/"
+        assert hooks["trailing-whitespace"]["exclude"] == "^fixtures/"
+        assert hooks["lint"]["exclude"] == "^fixtures/"
+        assert hooks["check-added-large-files"]["args"] == ["--maxkb=500"]
+        assert "exclude" not in hooks["check-yaml"]

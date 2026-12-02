@@ -1,5 +1,5 @@
 ---
-status: accepted, Plugins section partly superseded by ADR-0007, "Header and adoption" section partly superseded by ADR-0009
+status: accepted, Plugins section partly superseded by ADR-0007, "Header and adoption" section partly superseded by ADR-0009, the toggle in "Ownership and rollout" superseded by ADR-0012
 ---
 
 # Managed files with editable blocks, state in `bake.lock`
@@ -33,7 +33,7 @@ A project detaches a managed file when it must own text outside the editable blo
 
 ## Header and adoption
 
-ADR 0009 removes adoption: a headerless file now exits 2 for every file type, and only the takeover of a file that already equals the defaults stays. The text below is the decision as first made.
+ADR 0009 removes adoption: a headerless file now exits 2 for every file type, and only the takeover of a file that matches the template outside its editable blocks stays. The text below is the decision as first made.
 
 The header is fixed text bake owns and is not stored in the lock: `managed by bakefile; edit only the parts marked "editable"`. It has no template key and no version; bake matches a file to its template by path, through the Bakebook.
 
@@ -63,7 +63,7 @@ Bake never runs a formatter: it renders, reads and writes plain text. Templates 
 
 ## Ownership and rollout
 
-Content is declared through hooks that child Spaces extend with `super()`, the same way mise tools compose. Bake overwrites its own content and never merges it: a hand edit outside editable blocks is drift. `setup-dev` and `update` write, and `lint` reports drift. The feature is behind a `bake_manage_content` toggle, off by default in beta, and no `bake.lock` is written while it is off.
+Content is declared through hooks that child Spaces extend with `super()`, the same way mise tools compose. Bake overwrites its own content and never merges it: a hand edit outside editable blocks is drift. `setup-dev` and `update` write, and `lint` reports drift. The feature is behind a `bake_manage_content` toggle, off by default in beta, and no `bake.lock` is written while it is off. ADR 0012 replaces the toggle: managed content is `ManagedContentSpace`, on only when a bakebook lists it.
 
 ## Considered Options
 

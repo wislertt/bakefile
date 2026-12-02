@@ -26,7 +26,7 @@ import typer
 from bake import GroupKwargs, command, console, style
 from bake._params import fast_option
 from bakelib.bakebooks.secret import SecretUtils
-from bakelib.spaces.base import BaseSpace
+from bakelib.spaces.base import LintStep, ManagedContentSpace
 
 from ._report import _emit_report, _remedies
 
@@ -88,12 +88,12 @@ def _gc_args(days: int, depth: int, today: date, *, cloud: bool, dry: bool) -> l
     return args
 
 
-class DvcSpace(SecretUtils[str | None], BaseSpace):
+class DvcSpace(SecretUtils[str | None], ManagedContentSpace):
     """Space adding the ``bake dvc`` command group over a DVC remote.
 
     setup-dev converges `.dvc/config` to the remote attrs, probes the
     remote (fail-fast on bad url/creds) and installs both git hook
-    stages. With managed content on, it adds a ``dvc-push`` local hook
+    stages. It adds a ``dvc-push`` local hook
     at the pre-push stage to ``.pre-commit-config.yaml``. The consuming
     repo still provides:
 
@@ -158,9 +158,9 @@ class DvcSpace(SecretUtils[str | None], BaseSpace):
         # bakelib installs only the pre-commit stage
         self.ctx.run("pre-commit install --hook-type pre-push")
 
-    def _lint_fast(self) -> None:
-        super()._lint_fast()
-        self.dvc_check()  # exit 1 only for un-backed dirs — safe to block on
+    def _get_lint_steps(self) -> dict[str, LintStep]:
+        # exits 1 only for un-backed dirs, so it is safe to block a commit on
+        return {**super()._get_lint_steps(), "dvc-check": LintStep(self.dvc_check, tier="fast")}
 
     @command(
         name="assert-setup-dev",

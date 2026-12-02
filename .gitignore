@@ -341,7 +341,7 @@ __marimo__/
 .playwright-mcp/
 .scratch
 
-# (editable)
+# (editable) more entries below
 ### Claude Code ###
 # Internal tracking cache
 .claude/tsc-cache/

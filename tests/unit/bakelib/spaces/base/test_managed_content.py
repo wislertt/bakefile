@@ -20,12 +20,13 @@ from bake.ui.logger import strip_ansi
 from bakelib.managed_content import ManagedContentError, ManagedFile
 from bakelib.managed_content.engine import _distribution
 from bakelib.refreshable_cache.fnox import FNOX_LOCAL_FILE, _ensure_gitignored
-from bakelib.spaces import github_actions
-from bakelib.spaces.base import BaseSpace
+from bakelib.spaces.base import BaseSpace, ManagedContentSpace
 from bakelib.spaces.github_actions import (
+    ZERV_FLOW_PYTHON_LIB,
     GitHubActionsSpace,
     SecurityGitHubActionsSpace,
     ZervFlowGitHubActionsSpace,
+    ZervFlowJobs,
 )
 from bakelib.spaces.misc import RenovateSpace
 from bakelib.spaces.python.lib import PythonLibSpace
@@ -50,8 +51,7 @@ OXFMT_EXPECTED = (
 FIXTURES = managed_fixtures.__name__
 
 
-class ManagedSpace(BaseSpace):
-    bake_manage_content: bool = True
+class ManagedSpace(ManagedContentSpace): ...
 
 
 class OxfmtSpace(ManagedSpace):
@@ -64,8 +64,7 @@ class TwoFileSpace(ManagedSpace):
         return {**super()._get_managed_files(), "notes.md": ManagedFile(FIXTURES, "notes.md")}
 
 
-class FixtureSpace(BaseSpace):
-    bake_manage_content: bool = True
+class FixtureSpace(ManagedContentSpace):
     template: str = "v1.ts"
 
     def _get_managed_files(self) -> dict[str, ManagedFile]:
@@ -141,8 +140,8 @@ class TestSyncUpToDate:
         assert config.read_bytes() == before
 
 
-class TestToggle:
-    def test_off_by_default_setup_dev_and_lint_touch_nothing(
+class TestWithoutManagedContentSpace:
+    def test_setup_dev_and_lint_touch_nothing_but_still_run_oxfmt_and_pre_commit(
         self, mock_ctx: Context, project: Path, capsys: pytest.CaptureFixture
     ) -> None:
         with mock_ctx:
@@ -153,34 +152,35 @@ class TestToggle:
         err = strip_ansi(capsys.readouterr().err)
         assert "managed" not in err
         assert "bake.lock" not in err
+        assert "pre-commit install" in err
+        assert OXFMT_CMD in err
 
-    @pytest.mark.parametrize("command", ["managed_content_sync", "managed_content_lock"])
-    def test_off_commands_exit_nonzero_with_hint(
-        self, ctx: Context, project: Path, capsys: pytest.CaptureFixture, command: str
-    ) -> None:
-        with ctx, pytest.raises(typer.Exit) as exc_info:
-            getattr(BaseSpace(), command)()
+    def test_help_has_no_managed_content_group(self) -> None:
+        result = CliRunner().invoke(BaseSpace()._app, ["--help"])
 
-        assert exc_info.value.exit_code != 0
-        assert "BAKE_MANAGE_CONTENT=true" in strip_ansi(capsys.readouterr().err)
+        assert result.exit_code == 0, result.output
+        assert "managed-content" not in strip_ansi(result.output)
+
+    @pytest.mark.parametrize("group", ["managed-content", "mc"])
+    def test_mc_commands_do_not_exist(self, project: Path, group: str) -> None:
+        obj = context(chdir=project).obj
+        result = CliRunner().invoke(BaseSpace()._app, [group, "sync"], obj=obj)
+
+        assert result.exit_code != 0
         assert list(project.iterdir()) == []
 
-    def test_env_var_turns_it_on(
-        self, ctx: Context, project: Path, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        monkeypatch.setenv("BAKE_MANAGE_CONTENT", "true")
-        with ctx:
-            BaseSpace().managed_content_sync()
+    def test_leftover_bake_manage_content_fails_at_load_naming_the_space(self) -> None:
+        with pytest.raises(TypeError, match="list `ManagedContentSpace`"):
 
-        assert (project / "oxfmt.config.ts").exists()
-        assert (project / "bake.lock").exists()
+            class _LeftoverFlagSpace(BaseSpace):
+                bake_manage_content: bool = True
 
 
-def _sync_exit_code(space: BaseSpace, **kwargs: bool) -> int:
+def _sync_exit_code(space: ManagedContentSpace, **kwargs: bool) -> int:
     return exit_code(lambda: space.managed_content_sync(**kwargs))
 
 
-def _lint_exit_code(space: BaseSpace, ctx: Context) -> int:
+def _lint_exit_code(space: ManagedContentSpace, ctx: Context) -> int:
     with patch.object(ctx, "run"):
         return exit_code(space.lint)
 
@@ -838,7 +838,7 @@ class TestHookComposition:
         ]
 
 
-def _single_file_space(path: str, template: str) -> BaseSpace:
+def _single_file_space(path: str, template: str) -> ManagedContentSpace:
     class SingleFileSpace(ManagedSpace):
         def _get_managed_files(self) -> dict[str, ManagedFile]:
             return {path: ManagedFile(FIXTURES, template)}
@@ -1032,8 +1032,7 @@ class TestCommandGroup:
         assert not (project / "oxfmt.config.ts").exists()
 
 
-class BlocksSpace(BaseSpace):
-    bake_manage_content: bool = True
+class BlocksSpace(ManagedContentSpace):
     template: str = "blocks_v1.yml"
 
     def _get_managed_files(self) -> dict[str, ManagedFile]:
@@ -1147,7 +1146,7 @@ def make_template(tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.
     return make
 
 
-def _template_space(path: str, name: str) -> BaseSpace:
+def _template_space(path: str, name: str) -> ManagedContentSpace:
     class TemplateSpace(ManagedSpace):
         def _get_managed_files(self) -> dict[str, ManagedFile]:
             return {path: ManagedFile(TEMPLATE_PACKAGE, name)}
@@ -1462,7 +1461,7 @@ SPACE_LINES = (
     "**/.ssh/*_id_*\n**/.ssh/id_*\n**/.ssh/known_hosts\n*.local.md\n*.local.toml\n"
     ".claude/settings.local.json\n.claude/worktrees/\n.env*\n.playwright-mcp/\n.scratch\n"
 )
-REPO_BLOCK = "# (editable)\n"
+REPO_BLOCK = "# (editable) more entries below\n"
 HAND_GITIGNORE = (
     "# Created by https://www.toptal.com/developers/gitignore/api/python\n"
     "__pycache__/\n\n### repo ###\n/out\n"
@@ -1555,6 +1554,63 @@ class TestTakeover:
         assert notes.read_text() == written
         assert "editable" not in _lock_entry(project, "NOTES.md")
 
+    def test_headerless_file_matching_outside_its_blocks_keeps_the_blocks_without_force(
+        self, ctx: Context, project: Path, capsys: pytest.CaptureFixture
+    ) -> None:
+        ci = project / "ci.yml"
+        edited = BLOCKS_V1.replace("version: 1.0", "version: 1.5").replace(
+            "# (editable) extra\n", "# (editable) extra\nmore: 1\n"
+        )
+        ci.write_text(edited.removeprefix(f"# {HEADER}\n"))
+        with ctx:
+            code = _sync_exit_code(BlocksSpace())
+
+        assert code == 0
+        assert ci.read_text() == edited
+        assert "ci.yml: taken over, its editable blocks kept" in strip_ansi(capsys.readouterr().err)
+        assert _lock_entry(project, "ci.yml")["editable"] == {
+            "version": "1.5",
+            "extra": "more: 1\n",
+        }
+
+    def test_headerless_markdown_keeps_its_edited_block(self, ctx: Context, project: Path) -> None:
+        class NotesSpace(ManagedSpace):
+            def _get_managed_files(self) -> dict[str, ManagedFile]:
+                return {"NOTES.md": ManagedFile(FIXTURES, "notes_block.md")}
+
+        notes = project / "NOTES.md"
+        with ctx:
+            NotesSpace().managed_content_sync()
+            written = notes.read_text()
+            (project / "bake.lock").unlink()
+            edited = written.replace(f"<!-- {HEADER} -->\n\n", f"<!-- {HEADER} -->\n\nMine.\n")
+            notes.write_text(edited.removeprefix(f"<!-- {HEADER} -->\n\n"))
+            NotesSpace().managed_content_sync()
+
+        assert notes.read_text() == edited
+        assert _lock_entry(project, "NOTES.md")["editable"] == {"notes": "Mine.\n"}
+
+    def test_headerless_file_differing_outside_its_blocks_errors_and_force_writes_defaults(
+        self, ctx: Context, project: Path, capsys: pytest.CaptureFixture
+    ) -> None:
+        ci = project / "ci.yml"
+        hand = (
+            BLOCKS_V1.removeprefix(f"# {HEADER}\n")
+            .replace("version: 1.0", "version: 1.5")
+            .replace("end: true", "end: false")
+        )
+        ci.write_text(hand)
+        with ctx:
+            code = _sync_exit_code(BlocksSpace())
+            after_error = _snapshot(project)
+            BlocksSpace().managed_content_sync(force=True)
+
+        assert code == 2
+        assert after_error == {"ci.yml": hand.encode()}
+        assert "ci.yml: exists without the managed header" in strip_ansi(capsys.readouterr().err)
+        assert ci.read_text() == BLOCKS_V1
+        assert "editable" not in _lock_entry(project, "ci.yml")
+
 
 class TestFnoxGitignore:
     def test_fnox_append_is_a_no_op_on_the_managed_gitignore(
@@ -1573,29 +1629,30 @@ class TestRenovateConfig:
     def test_renovate_space_writes_renovate_config_keeping_repo_rules(
         self, ctx: Context, project: Path
     ) -> None:
-        class ManagedRenovateSpace(RenovateSpace):
-            bake_manage_content: bool = True
+        class ManagedRenovateSpace(RenovateSpace): ...
 
         renovate = project / ".github" / "renovate.json5"
         with ctx:
             ManagedRenovateSpace().managed_content_sync()
             written = renovate.read_text()
             edited = written.replace(
-                "    // (editable)\n",
-                "    // (editable)\n    automerge: true,\n",
-            )
+                "    // (editable) more entries below\n",
+                "    // (editable) more entries below\n    automerge: true,\n",
+            ).replace('"config:recommended"]', '"config:recommended", ":semanticCommits"]')
             renovate.write_text(edited)
             ManagedRenovateSpace().managed_content_sync()
 
         assert written == (
             f"// {HEADER}\n{{\n"
             '    $schema: "https://docs.renovatebot.com/renovate-schema.json",\n'
+            "    // (editable) presets\n"
             '    extends: ["config:recommended"],\n'
-            "    // (editable)\n}\n"
+            "    // (editable) more entries below\n}\n"
         )
         assert renovate.read_text() == edited
         assert _lock_entry(project, ".github/renovate.json5")["editable"] == {
-            "rules": "    automerge: true,\n"
+            "extends": '    extends: ["config:recommended", ":semanticCommits"],\n',
+            "repo": "    automerge: true,\n",
         }
 
 
@@ -1606,8 +1663,7 @@ SEMANTIC_PR_WORKFLOW = (
 SEMANTIC_PR_PATH = ".github/workflows/semantic-pull-request.yml"
 
 
-class ManagedZervSpace(ZervFlowGitHubActionsSpace):
-    bake_manage_content: bool = True
+class ManagedZervSpace(ZervFlowGitHubActionsSpace): ...
 
 
 class TestZervFlowGitHubActionsSpace:
@@ -1689,16 +1745,13 @@ class TestCiCdWorkflows:
         assert set(_lock_entry(project, path)["editable"]) == ZERV_PIN_BLOCKS[path]
 
 
-class ManagedSecuritySpace(SecurityGitHubActionsSpace):
-    bake_manage_content: bool = True
+class ManagedSecuritySpace(SecurityGitHubActionsSpace): ...
 
 
-class ManagedGitHubActionsSpace(GitHubActionsSpace):
-    bake_manage_content: bool = True
+class ManagedGitHubActionsSpace(GitHubActionsSpace): ...
 
 
-class ManagedRenovateOnlySpace(RenovateSpace):
-    bake_manage_content: bool = True
+class ManagedRenovateOnlySpace(RenovateSpace): ...
 
 
 BASE_FILES = {".gitignore", ".pre-commit-config.yaml", "oxfmt.config.ts"}
@@ -1724,7 +1777,7 @@ class TestGitHubActionsSplit:
         ],
     )
     def test_each_space_manages_only_its_own_files(
-        self, ctx: Context, project: Path, space: type[BaseSpace], files: set[str]
+        self, ctx: Context, project: Path, space: type[ManagedContentSpace], files: set[str]
     ) -> None:
         with ctx:
             space().managed_content_sync()
@@ -1733,12 +1786,16 @@ class TestGitHubActionsSplit:
         assert set(lock["managed-content"]) == BASE_FILES | files
 
 
-class ManagedPythonSpace(PythonSpace):
-    bake_manage_content: bool = True
+class ManagedPythonSpace(PythonSpace, ManagedContentSpace): ...
 
 
-class ManagedPythonLibSpace(PythonLibSpace):
-    bake_manage_content: bool = True
+class ManagedPythonLibSpace(PythonLibSpace, ManagedContentSpace): ...
+
+
+class ManagedRustSpace(RustSpace, ManagedContentSpace): ...
+
+
+class RustAfterManagedSpace(ManagedContentSpace, RustSpace): ...
 
 
 SECURITY_PATH = ".github/workflows/security.yml"
@@ -1747,15 +1804,11 @@ PUBLISH_PATH = ".github/workflows/publish.yml"
 TEST_PATH = ".github/workflows/test.yml"
 
 
-class RepoWorkflowsSpace(ManagedPythonLibSpace):
-    def _get_managed_files(self) -> dict[str, ManagedFile]:
-        return {
-            **super()._get_managed_files(),
-            **{
-                path: ManagedFile(github_actions.__name__, path.rsplit("/", 1)[-1])
-                for path in (TEST_PATH, PRE_COMMIT_PATH, PUBLISH_PATH)
-            },
-        }
+class RepoWorkflowsSpace(ZervFlowGitHubActionsSpace, PythonLibSpace):
+    zerv_flow = ZERV_FLOW_PYTHON_LIB
+
+
+FLOW_WORKFLOW_PATHS = {TEST_PATH, PRE_COMMIT_PATH, PUBLISH_PATH}
 
 
 PINNED_SHA = re.compile(r"@[0-9a-f]{40}\b")
@@ -1774,6 +1827,8 @@ REPO_STEPS_MARKER = "            # (editable) more steps below\n"
 STEPS_WORKFLOWS = [
     pytest.param(RepoWorkflowsSpace, PRE_COMMIT_PATH, "pre_commit_steps", id="pre-commit"),
     pytest.param(RepoWorkflowsSpace, PUBLISH_PATH, "publish_steps", id="publish"),
+    pytest.param(RepoWorkflowsSpace, TEST_PATH, "test_steps", id="test"),
+    pytest.param(ManagedSecuritySpace, SECURITY_PATH, "trivy_scan_steps", id="security-trivy"),
     pytest.param(
         ManagedZervSpace,
         SEMANTIC_PR_PATH,
@@ -1791,7 +1846,9 @@ class TestWorkflows:
             ManagedSecuritySpace().managed_content_sync()
 
         written = (project / SECURITY_PATH).read_text()
-        assert written.startswith(f"# {HEADER}\nname: security\non:\n    # (editable)\n    push:\n")
+        assert written.startswith(
+            f"# {HEADER}\nname: security\non:\n    # (editable) events\n    push:\n"
+        )
         assert (
             "    trivy-scan:\n"
             "        name: trivy-scan\n"
@@ -1813,9 +1870,40 @@ class TestWorkflows:
             written
         )
         assert (
-            "                  # (editable) more trivy-action inputs\n\n    gitleaks:\n" in written
-        )
+            "              # (editable) trivy-action inputs\n"
+            "              with:\n"
+            "                  scan-type: fs\n"
+            "                  format: table\n"
+            '                  exit-code: "1"\n'
+            '                  vuln-type: "os,library"\n\n'
+            + REPO_STEPS_MARKER
+            + "\n    gitleaks:\n"
+        ) in written
+        assert written.count(REPO_STEPS_MARKER) == 2
         assert written.endswith(REPO_JOBS_MARKER)
+
+    def test_stored_block_a_release_renamed_is_dropped_with_a_note(
+        self, ctx: Context, project: Path, capsys: pytest.CaptureFixture
+    ) -> None:
+        lock = project / "bake.lock"
+        entry = f'[managed-content."{SECURITY_PATH}"]\n'
+        with ctx:
+            ManagedSecuritySpace().managed_content_sync()
+            written = (project / SECURITY_PATH).read_text()
+            # the name the block had before the naming convention
+            lock.write_text(
+                lock.read_text().replace(entry, entry + 'editable.trivy_runs_on = "self-hosted"\n')
+            )
+            capsys.readouterr()
+            ManagedSecuritySpace().managed_content_sync()
+
+        assert (project / SECURITY_PATH).read_text() == written
+        assert "        runs-on: ubuntu-latest # (editable)\n" in written
+        assert "editable" not in _lock_entry(project, SECURITY_PATH)
+        assert (
+            f"{SECURITY_PATH}: editable block 'trivy_runs_on' is no longer in the template, its "
+            "content is dropped (git diff shows it)"
+        ) in strip_ansi(capsys.readouterr().err)
         assert "cargo" not in written
 
     def test_company_space_inserts_trivy_inputs_and_a_job_at_the_security_hooks(
@@ -1826,29 +1914,32 @@ class TestWorkflows:
                 files = super()._get_managed_files()
                 files[SECURITY_PATH] = (
                     files[SECURITY_PATH]
-                    .insert("trivy_inputs", "severity: HIGH,CRITICAL\n")
-                    .insert("extra_jobs", "audit:\n    runs-on: ubuntu-latest\n")
+                    .insert("trivy_scan_with", "severity: HIGH,CRITICAL\n")
+                    .insert("jobs", "audit:\n    runs-on: ubuntu-latest\n")
                 )
                 return files
 
         workflow = project / SECURITY_PATH
         with ctx:
             CompanySpace().managed_content_sync()
-            edited = workflow.read_text().replace(
-                "CRITICAL\n", "CRITICAL\n                  ignore-unfixed: true\n"
+            edited = (
+                workflow.read_text()
+                .replace("CRITICAL\n", "CRITICAL\n                  ignore-unfixed: true\n")
+                .replace('exit-code: "1"', 'exit-code: "0"')
             )
             workflow.write_text(edited)
             CompanySpace().managed_content_sync()
 
         assert (
-            "                  # (editable) more trivy-action inputs\n"
+            '                  exit-code: "0"\n'
+            '                  vuln-type: "os,library"\n'
             "                  severity: HIGH,CRITICAL\n"
             "                  ignore-unfixed: true\n\n"
         ) in workflow.read_text()
         assert workflow.read_text().endswith(
             "    audit:\n        runs-on: ubuntu-latest\n" + REPO_JOBS_MARKER
         )
-        assert set(_lock_entry(project, SECURITY_PATH)["editable"]) == {"trivy_with"}
+        assert set(_lock_entry(project, SECURITY_PATH)["editable"]) == {"trivy_scan_with"}
 
     def test_company_space_inserts_gitleaks_env_and_repo_edits_permissions(
         self, ctx: Context, project: Path
@@ -1857,7 +1948,7 @@ class TestWorkflows:
             def _get_managed_files(self) -> dict[str, ManagedFile]:
                 files = super()._get_managed_files()
                 files[SECURITY_PATH] = files[SECURITY_PATH].insert(
-                    "gitleaks_env_vars", "GITLEAKS_LICENSE: ${{ secrets.GITLEAKS_LICENSE }}\n"
+                    "gitleaks_env", "GITLEAKS_LICENSE: ${{ secrets.GITLEAKS_LICENSE }}\n"
                 )
                 return files
 
@@ -1872,8 +1963,9 @@ class TestWorkflows:
 
         written = workflow.read_text()
         assert (
-            "# (editable)\npermissions:\n    contents: read\n    pull-requests: write\n\n"
-            "concurrency:\n"
+            "# (editable) permissions\npermissions:\n"
+            "    contents: read\n    pull-requests: write\n\n"
+            "# (editable) concurrency\nconcurrency:\n"
         ) in written
         assert (
             "                  GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}\n"
@@ -1884,7 +1976,7 @@ class TestWorkflows:
 
     @pytest.mark.parametrize(("space", "path"), PINNED_WORKFLOWS)
     def test_each_pin_and_runs_on_carries_its_editable_note(
-        self, ctx: Context, project: Path, space: type[BaseSpace], path: str
+        self, ctx: Context, project: Path, space: type[ManagedContentSpace], path: str
     ) -> None:
         with ctx:
             space().managed_content_sync()
@@ -1904,16 +1996,15 @@ class TestWorkflows:
             RepoWorkflowsSpace().managed_content_sync()
 
         written = (project / PRE_COMMIT_PATH).read_text()
-        assert written.startswith(
-            f"# {HEADER}\nname: pre-commit\n\non:\n    workflow_call:\n\n"
-            "permissions:\n    contents: read\n\n"
-            "defaults:\n    run:\n        shell: bash\n\njobs:\n"
+        assert written.startswith(f"# {HEADER}\nname: pre-commit\n\non:\n    workflow_call:\n\n")
+        assert (
+            "jobs:\n"
             "    pre-commit:\n        name: pre-commit\n"
             "        runs-on: ubuntu-latest # (editable)\n"
             "        timeout-minutes: 30 # (editable)\n"
             "        steps:\n"
-        )
-        assert "              run: SKIP=lint uv run pre-commit run --all-files\n" in written
+        ) in written
+        assert "              run: SKIP=lint pre-commit run --all-files\n" in written
         assert "              run: bake lint --slow\n" in written
         assert written.endswith(REPO_JOBS_MARKER)
 
@@ -1944,7 +2035,7 @@ class TestWorkflows:
 
     @pytest.mark.parametrize("space", [ManagedPythonSpace, ManagedPythonLibSpace])
     def test_python_spaces_write_no_github_workflow(
-        self, ctx: Context, project: Path, space: type[BaseSpace]
+        self, ctx: Context, project: Path, space: type[ManagedContentSpace]
     ) -> None:
         with ctx:
             space().managed_content_sync()
@@ -1954,7 +2045,7 @@ class TestWorkflows:
     @pytest.mark.parametrize(("space", "path"), PINNED_WORKFLOWS)
     @pytest.mark.parametrize("command", ["managed_content_sync", "lint"])
     def test_pin_bump_in_steps_survives(
-        self, ctx: Context, project: Path, space: type[BaseSpace], path: str, command: str
+        self, ctx: Context, project: Path, space: type[ManagedContentSpace], path: str, command: str
     ) -> None:
         workflow = project / path
         with ctx:
@@ -1968,9 +2059,9 @@ class TestWorkflows:
         assert workflow.read_text() == bumped
         assert "a" * 40 in "".join(_lock_entry(project, path)["editable"].values())
 
-    @pytest.mark.parametrize(("space", "path"), WORKFLOWS)
+    @pytest.mark.parametrize(("space", "path"), PINNED_WORKFLOWS)
     def test_repo_only_job_after_the_last_marker_is_kept(
-        self, ctx: Context, project: Path, space: type[BaseSpace], path: str
+        self, ctx: Context, project: Path, space: type[ManagedContentSpace], path: str
     ) -> None:
         job = "    mine:\n        runs-on: ubuntu-latest\n        steps:\n            - run: true\n"
         workflow = project / path
@@ -1984,30 +2075,41 @@ class TestWorkflows:
 
     @pytest.mark.parametrize(("space", "path", "block"), STEPS_WORKFLOWS)
     def test_repo_step_after_the_last_step_is_kept_across_sync_and_upgrade(
-        self, ctx: Context, project: Path, space: type[BaseSpace], path: str, block: str
+        self, ctx: Context, project: Path, space: type[ManagedContentSpace], path: str, block: str
     ) -> None:
         base: Any = space
+
+        def upgrade(files: dict[str, ManagedFile]) -> None:
+            current = files[path]
+            # stands in for a release that changes the template's fixed text
+            files[path] = ManagedFile.from_text(
+                current.read_template().replace(
+                    "        steps:\n", "        timeout-minutes: 30\n        steps:\n", 1
+                ),
+                package=current.package,
+                name=current.name,
+            )
 
         class UpgradedSpace(base):
             def _get_managed_files(self) -> dict[str, ManagedFile]:
                 files = super()._get_managed_files()
-                current = files[path]
-                # stands in for a release that changes the template's fixed text
-                files[path] = ManagedFile.from_text(
-                    current.read_template().replace(
-                        "        steps:\n", "        timeout-minutes: 30\n        steps:\n", 1
-                    ),
-                    package=current.package,
-                    name=current.name,
-                )
+                if path not in FLOW_WORKFLOW_PATHS:
+                    upgrade(files)
                 return files
+
+            def _get_zerv_flow_jobs(self) -> ZervFlowJobs:
+                # a reusable workflow of the flow is declared in its jobs, not its managed files
+                jobs = super()._get_zerv_flow_jobs()
+                if path in FLOW_WORKFLOW_PATHS:
+                    upgrade(jobs.workflows)
+                return jobs
 
         step = "            - name: mine\n              run: true\n"
         workflow = project / path
         with ctx:
             space().managed_content_sync()
             workflow.write_text(
-                workflow.read_text().replace(REPO_STEPS_MARKER, REPO_STEPS_MARKER + step)
+                workflow.read_text().replace(REPO_STEPS_MARKER, REPO_STEPS_MARKER + step, 1)
             )
             space().managed_content_sync()
             synced = workflow.read_text()
@@ -2354,7 +2456,7 @@ class TestGitignoreLines:
 SHA_1 = "1" * 40
 SHA_2 = "2" * 40
 # taken at import, before the autouse fixture swaps in the offline stand-in
-_DEFAULT_GITIGNORE_UPSTREAM = BaseSpace._get_gitignore_upstream
+_DEFAULT_GITIGNORE_UPSTREAM = ManagedContentSpace._get_gitignore_upstream
 
 
 class FakeGitHub:
@@ -2380,7 +2482,7 @@ class FakeGitHub:
 def github(monkeypatch: pytest.MonkeyPatch) -> FakeGitHub:
     fake = FakeGitHub()
     upstream = Upstream(latest_sha=fake.latest_sha, template=fake.template)
-    monkeypatch.setattr(BaseSpace, "_get_gitignore_upstream", lambda _self: upstream)
+    monkeypatch.setattr(ManagedContentSpace, "_get_gitignore_upstream", lambda _self: upstream)
     return fake
 
 
@@ -2429,7 +2531,9 @@ class TestGitignoreTemplates:
     def test_templates_come_from_github_gitignore_by_default(
         self, ctx: Context, project: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        monkeypatch.setattr(BaseSpace, "_get_gitignore_upstream", _DEFAULT_GITIGNORE_UPSTREAM)
+        monkeypatch.setattr(
+            ManagedContentSpace, "_get_gitignore_upstream", _DEFAULT_GITIGNORE_UPSTREAM
+        )
         listed = subprocess.CompletedProcess([], 0, stdout=f"{SHA_1}\trefs/heads/main\n")
         urls: list[str] = []
 
@@ -2507,6 +2611,24 @@ class TestGitignoreTemplates:
         assert github.calls == []
         assert lint_code == 0
         assert _snapshot(project) == written
+
+    def test_file_with_the_unlabelled_marker_keeps_its_commit_on_sync(
+        self, ctx: Context, project: Path, github: FakeGitHub
+    ) -> None:
+        gitignore = project / ".gitignore"
+        with ctx:
+            ManagedSpace().managed_content_sync()
+            labelled = gitignore.read_text()
+            unlabelled = labelled.replace("# (editable) more entries below\n", "# (editable)\n")
+            gitignore.write_text(unlabelled)
+            lock = project / "bake.lock"
+            lock.write_text(lock.read_text().replace(_sha(labelled), _sha(unlabelled)))
+            github.calls.clear()
+            github.sha = SHA_2
+            ManagedSpace().managed_content_sync()
+
+        assert github.calls == []
+        assert gitignore.read_text() == labelled
 
     @pytest.mark.parametrize(
         ("space", "paths", "fetched"),
@@ -2853,28 +2975,37 @@ class TestGitignoreTemplates:
         ("space", "templates"),
         [
             pytest.param(
-                BaseSpace,
+                ManagedContentSpace,
                 {"Global/macOS", "Global/Windows", "Global/VisualStudioCode", "Python"},
-                id="base",
+                id="managed-content",
             ),
             pytest.param(
-                PythonSpace,
+                ManagedPythonSpace,
                 {"Global/macOS", "Global/Windows", "Global/VisualStudioCode", "Python"},
                 id="python",
             ),
             pytest.param(
-                RustSpace,
+                ManagedRustSpace,
                 {"Global/macOS", "Global/Windows", "Global/VisualStudioCode", "Python", "Rust"},
                 id="rust",
             ),
+            pytest.param(
+                RustAfterManagedSpace,
+                {"Global/macOS", "Global/Windows", "Global/VisualStudioCode", "Python", "Rust"},
+                id="rust-after-managed-content",
+            ),
         ],
     )
-    def test_space_default_templates(self, space: type[BaseSpace], templates: set[str]) -> None:
+    def test_space_default_templates(
+        self, space: type[ManagedContentSpace], templates: set[str]
+    ) -> None:
         assert space.__new__(space)._get_gitignore_templates() == templates
 
     def test_rust_space_adds_the_rust_analyzer_project_file(self) -> None:
-        rust = RustSpace.__new__(RustSpace)._get_gitignore_lines()
-        assert rust - BaseSpace.__new__(BaseSpace)._get_gitignore_lines() == {"rust-project.json"}
+        rust = ManagedRustSpace.__new__(ManagedRustSpace)._get_gitignore_lines()
+        assert rust - ManagedContentSpace.__new__(ManagedContentSpace)._get_gitignore_lines() == {
+            "rust-project.json"
+        }
 
 
 class TestUpdate:

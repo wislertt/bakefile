@@ -26,8 +26,11 @@ on:
             PYPI_API_TOKEN:
                 required: true
 
+# (editable) permissions
 permissions:
     contents: read
+
+# (editable) concurrency
 
 defaults:
     run:

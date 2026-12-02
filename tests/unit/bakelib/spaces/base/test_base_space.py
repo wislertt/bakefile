@@ -1,6 +1,7 @@
 import os
 import shutil
 from contextlib import nullcontext, suppress
+from dataclasses import replace
 from pathlib import Path
 from typing import ClassVar
 from unittest.mock import MagicMock, PropertyMock, patch
@@ -16,7 +17,7 @@ from bake.ui import run
 from bake.ui.logger import strip_ansi
 from bake.utils.exceptions import BakebookError
 from bake.utils.settings import PlatformType, bake_settings
-from bakelib.spaces.base import BaseSpace
+from bakelib.spaces.base import BaseSpace, LintStep
 from bakelib.spaces.base._tools import _global_keyring_env
 from bakelib.utils._mise import _strip_mise_options, local_mise_tools
 
@@ -585,10 +586,19 @@ class TestSetupDev:
         mock_tools.assert_called_once()
 
 
-class SlowStepSpace(MinimalTestSpace):
-    def _lint_slow(self) -> None:
-        super()._lint_slow()
-        self.ctx.run("slow-step")
+class RepoStepsSpace(MinimalTestSpace):
+    def _get_lint_steps(self) -> dict[str, LintStep]:
+        return {
+            **super()._get_lint_steps(),
+            "repo-fast": LintStep(lambda: self.ctx.run("repo-fast"), tier="fast"),
+            "repo-slow": LintStep(lambda: self.ctx.run("repo-slow")),
+        }
+
+
+def _lint_err(space: BaseSpace, mock_ctx: Context, capsys: pytest.CaptureFixture, slow: int) -> str:
+    with mock_ctx:
+        space.lint(slow=slow)
+    return strip_ansi(capsys.readouterr().err)
 
 
 class TestLint:
@@ -596,12 +606,56 @@ class TestLint:
     def test_lint_runs_slow_steps_only_with_slow(
         self, mock_ctx: Context, capsys: pytest.CaptureFixture, slow: int, runs_slow: bool
     ) -> None:
-        space = SlowStepSpace()
-        with mock_ctx:
-            space.lint(slow=slow)
-        err = strip_ansi(capsys.readouterr().err)
+        err = _lint_err(RepoStepsSpace(), mock_ctx, capsys, slow)
         assert "oxfmt" in err
-        assert ("slow-step" in err) is runs_slow
+        assert "repo-fast" in err
+        assert ("repo-slow" in err) is runs_slow
+
+    @pytest.mark.parametrize("slow", [0, 1])
+    def test_lint_runs_steps_in_base_order(
+        self, mock_ctx: Context, capsys: pytest.CaptureFixture, slow: int
+    ) -> None:
+        err = _lint_err(RepoStepsSpace(), mock_ctx, capsys, slow)
+        assert err.index("oxfmt") < err.index("repo-fast")
+
+    def test_lint_slow_runs_steps_in_mapping_order_across_tiers(
+        self, mock_ctx: Context, capsys: pytest.CaptureFixture
+    ) -> None:
+        class SlowFirstSpace(MinimalTestSpace):
+            def _get_lint_steps(self) -> dict[str, LintStep]:
+                return {
+                    "first-slow": LintStep(lambda: self.ctx.run("first-slow")),
+                    **super()._get_lint_steps(),
+                }
+
+        err = _lint_err(SlowFirstSpace(), mock_ctx, capsys, 1)
+        assert err.index("first-slow") < err.index("oxfmt")
+
+    def test_moving_a_step_to_slow_keeps_it_out_of_plain_lint(
+        self, mock_ctx: Context, capsys: pytest.CaptureFixture
+    ) -> None:
+        class SlowOxfmtSpace(MinimalTestSpace):
+            def _get_lint_steps(self) -> dict[str, LintStep]:
+                steps = super()._get_lint_steps()
+                steps["oxfmt"] = replace(steps["oxfmt"], tier="slow")
+                return steps
+
+        assert "oxfmt" not in _lint_err(SlowOxfmtSpace(), mock_ctx, capsys, 0)
+        assert "oxfmt" in _lint_err(SlowOxfmtSpace(), mock_ctx, capsys, 1)
+
+    def test_dropping_a_step_skips_it_in_every_tier(
+        self, mock_ctx: Context, capsys: pytest.CaptureFixture
+    ) -> None:
+        class NoOxfmtSpace(MinimalTestSpace):
+            def _get_lint_steps(self) -> dict[str, LintStep]:
+                steps = super()._get_lint_steps()
+                del steps["oxfmt"]
+                return steps
+
+        assert "oxfmt" not in _lint_err(NoOxfmtSpace(), mock_ctx, capsys, 1)
+
+    def test_step_is_slow_unless_marked_fast(self) -> None:
+        assert LintStep(lambda: None).tier == "slow"
 
     def test_lint_runs_bakefile_lint_when_standalone(self, mock_ctx: Context) -> None:
         base_space = MinimalTestSpace()

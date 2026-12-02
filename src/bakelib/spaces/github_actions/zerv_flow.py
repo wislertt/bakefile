@@ -15,9 +15,11 @@ from bakelib.managed_content import (
     ManagedFile,
     exit_on_error,
 )
+from bakelib.spaces.base.ci_step import CiWorkflow
 from bakelib.utils import Fetch
 
-from .action_pins import ACTION
+from ._job_text import JOB_BODY_INDENT, as_lines, indent, pin_blocks
+from .shared_ci import PUBLISH, SHARED_WORKFLOWS, StackCi, fill_shared_workflows
 from .space import GitHubActionsSpace
 
 CI = ".github/workflows/ci.yml"
@@ -31,20 +33,9 @@ BLOCK_JOB_KEY = re.compile(
     rf"""^ {{4}}(?P<quote>["']?)(?P<name>{JOB_NAME})(?P=quote)[ \t]*:""", re.MULTILINE
 )
 JOB_FILE_KEY = re.compile(rf"(?P<name>{JOB_NAME}):")
-# a job's body sits this far under its key, in a jobs file and in the rendered workflow
-JOB_BODY_INDENT = "    "
 # read as a package resource, since a zipped install has no folder next to this module
 JOBS_DIR = files("bakelib.spaces.github_actions") / "zerv_flow_jobs"
 MORE_JOBS = "# (editable) more jobs below"
-PIN_MARKER = "# (editable) pin"
-# the closing quote of a quoted call is in the ref, so the block is everything after the `@`
-PINNED_USES = re.compile(
-    rf"""(?P<indent> *)(?P<call>(?:- +)?uses: (?P<quote>["']?){ACTION}@)"""
-    r"""(?P<ref>[^\s"']+(?P=quote)(?:\s+#.*)?)"""
-)
-KEY_LINE = re.compile(r"(?P<indent> *)(?P<dash>- +)?(?=[^\s#-])")
-STEPS_KEY = re.compile(r"steps:\s*(?:#.*)?")
-TEMPLATE_TAG = re.compile(r"\{%|\{\{-?\s*bakefile\b")
 ONCE_PER_WORKFLOW = "a job name appears once per workflow, remove one of the two"
 SECTION_TITLES = {
     "versioning": "Versioning",
@@ -186,92 +177,56 @@ ZERV_FLOW_BASE = ZervFlowJobs(
     ci=ZervFlowWorkflow(versioning=ZERV_CI_VERSIONING),
     cd=ZervFlowWorkflow(versioning=ZERV_CD_VERSIONING),
 )
-_PYTHON = {job.name: job for job in read_zerv_flow_jobs(JOBS_DIR / "python.yml")}
-ZERV_TEST = _PYTHON["test"]
-ZERV_PRE_COMMIT = _PYTHON["pre-commit"]
-ZERV_PUBLISH_PYPI = _PYTHON["publish-pypi"]
-_PYTHON_CHECKS = (ZERV_TEST, ZERV_PRE_COMMIT)
-ZERV_PYTHON_WORKFLOWS = {
-    ".github/workflows/test.yml": ManagedFile(__package__, "test.yml"),
-    ".github/workflows/pre-commit.yml": ManagedFile(__package__, "pre-commit.yml"),
+_CHECKS = {job.name: job for job in read_zerv_flow_jobs(JOBS_DIR / "checks.yml")}
+ZERV_TEST = _CHECKS["test"]
+ZERV_PRE_COMMIT = _CHECKS["pre-commit"]
+(ZERV_PUBLISH_PYPI,) = read_zerv_flow_jobs(JOBS_DIR / "python-lib.yml")
+_CHECK_JOBS = (ZERV_TEST, ZERV_PRE_COMMIT)
+SHARED_CI_CALLERS: dict[CiWorkflow, ZervFlowJob] = {
+    "test": ZERV_TEST,
+    "pre-commit": ZERV_PRE_COMMIT,
 }
-ZERV_PYTHON_LIB_WORKFLOWS = {
-    **ZERV_PYTHON_WORKFLOWS,
-    ".github/workflows/publish.yml": ManagedFile(__package__, "publish.yml"),
-}
-ZERV_FLOW_PYTHON = ZervFlowJobs(
-    ci=ZervFlowWorkflow(versioning=ZERV_CI_VERSIONING, checks=_PYTHON_CHECKS),
-    cd=ZervFlowWorkflow(versioning=ZERV_CD_VERSIONING, checks=_PYTHON_CHECKS),
-    workflows=ZERV_PYTHON_WORKFLOWS,
+ZERV_WORKFLOWS = {shared.path: shared.template for shared in SHARED_WORKFLOWS.values()}
+ZERV_PYTHON_LIB_WORKFLOWS = {**ZERV_WORKFLOWS, PUBLISH.path: PUBLISH.template}
+ZERV_FLOW = ZervFlowJobs(
+    ci=ZervFlowWorkflow(versioning=ZERV_CI_VERSIONING, checks=_CHECK_JOBS),
+    cd=ZervFlowWorkflow(versioning=ZERV_CD_VERSIONING, checks=_CHECK_JOBS),
+    workflows=ZERV_WORKFLOWS,
 )
 ZERV_FLOW_PYTHON_LIB = ZervFlowJobs(
-    ci=ZervFlowWorkflow(versioning=ZERV_CI_VERSIONING, checks=_PYTHON_CHECKS),
+    ci=ZervFlowWorkflow(versioning=ZERV_CI_VERSIONING, checks=_CHECK_JOBS),
     cd=ZervFlowWorkflow(
         versioning=ZERV_CD_VERSIONING,
-        checks=_PYTHON_CHECKS,
+        checks=_CHECK_JOBS,
         deploy_without_env=[ZERV_PUBLISH_PYPI],
     ),
     workflows=ZERV_PYTHON_LIB_WORKFLOWS,
 )
-
-
-def _indent(text: str) -> str:
-    return "".join(
-        f"{JOB_BODY_INDENT}{line}" if line.strip() else line for line in text.splitlines(True)
-    )
-
-
-def _lines_with_key_flag(job_text: str) -> Iterator[tuple[str, bool]]:
-    # flags a key of the job or of a step: a deeper line (an input, a script) only looks like one
-    in_steps = False
-    dash_column: int | None = None
-    step_column: int | None = None
-    for line in job_text.splitlines(keepends=True):
-        key = KEY_LINE.match(line)
-        if key is None:
-            yield line, False
-            continue
-        column, dash = len(key["indent"]), key["dash"]
-        if column == 0 and not dash:
-            in_steps = STEPS_KEY.fullmatch(line.rstrip()) is not None
-            dash_column = step_column = None
-            yield line, True
-        elif in_steps and dash and dash_column in (None, column):
-            dash_column, step_column = column, column + len(dash)
-            yield line, True
-        else:
-            yield line, in_steps and not dash and column == step_column
+TAKE_OVER_SECRETS = (
+    "# repository secrets; to use an environment, take this job over in the section's block "
+    "and drop the ignore\n# jactionlint ignore=secrets-outside-env\n"
+)
 
 
 def _with_pin_blocks(workflow_name: str, job: ZervFlowJob, block_jobs: dict[str, str]) -> str:
     out: list[str] = []
-    own_blocks: set[str] = set()
-    for line, is_key in _lines_with_key_flag(job.text):
-        match = PINNED_USES.fullmatch(line.rstrip("\n")) if is_key else None
-        if match is None or TEMPLATE_TAG.search(line):
-            out.append(line)
-            continue
-        # the repository is in the name, so a job moved to another one drops the stored pin
-        name = re.sub(
-            r"[^a-z0-9]+", "_", f"pin_{job.name}_{match['owner']}_{match['repo']}".lower()
-        )
-        # a repeat takes the next free number: a repository named `<repo>-2` may hold `_2`
-        block, number = name, 1
-        while block in own_blocks:
-            number += 1
-            block = f"{name}_{number}"
-        own_blocks.add(block)
+    for line, block in pin_blocks(job.name, job.text, set()):
         if block in block_jobs:
             raise ManagedContentError(
                 f"zerv flow {workflow_name}: jobs {block_jobs[block]!r} and {job.name!r} both "
                 f"give the pin block {block!r}; rename one of the two jobs"
             )
-        block_jobs[block] = job.name
-        out.append(
-            f"{match['indent']}{PIN_MARKER}\n{match['indent']}{match['call']}"
-            f"{{% editable {block} %}}{match['ref']}{{% endeditable %}}\n"
-        )
+        if block:
+            block_jobs[block] = job.name
+        out.append(line)
     return "".join(out)
+
+
+def _caller_job(job: ZervFlowJob, secrets: set[str]) -> ZervFlowJob:
+    if not secrets:
+        return job
+    passed = as_lines(f"    {name}: ${{{{ secrets.{name} }}}}" for name in sorted(secrets))
+    return ZervFlowJob(job.name, f"{job.text}{TAKE_OVER_SECRETS}secrets:\n{passed}")
 
 
 def _declared_jobs(workflow_name: str, workflow: ZervFlowWorkflow) -> dict[str, str]:
@@ -299,7 +254,7 @@ def _render_sections(workflow_name: str, workflow: ZervFlowWorkflow) -> str:
         if not (section.jobs or section.shown):
             continue
         jobs = "".join(
-            f"{job.name}:\n{_indent(_with_pin_blocks(workflow_name, job, block_jobs)).rstrip()}\n\n"
+            f"{job.name}:\n{indent(_with_pin_blocks(workflow_name, job, block_jobs)).rstrip()}\n\n"
             for job in section.jobs
         )
         out.append(
@@ -357,10 +312,40 @@ _FLOW_OF_SYNC: ContextVar[tuple[object, _Flow] | None] = ContextVar(
 
 class ZervFlowGitHubActionsSpace(GitHubActionsSpace):
     zerv_flow: ClassVar[ZervFlowJobs] = ZERV_FLOW_BASE
+    release_branch: ClassVar[str] = "main"
 
     def _get_zerv_flow_jobs(self) -> ZervFlowJobs:
         # a copy, so no Space or bakebook changes the value another one picked
-        return copy.deepcopy(self.zerv_flow)
+        jobs = copy.deepcopy(self.zerv_flow)
+        self._fill_shared_workflows(jobs)
+        return jobs
+
+    def _fill_shared_workflows(self, jobs: ZervFlowJobs) -> None:
+        stack = StackCi(
+            install_commands=self._get_ci_install_commands(),
+            cache_paths=self._get_ci_cache_paths(),
+            steps=self._get_ci_steps(),
+            test_matrix=self._get_ci_test_matrix(),
+            test_inputs=self._get_ci_test_inputs(),
+        )
+        for workflow, secrets in fill_shared_workflows(jobs.workflows, stack).items():
+            caller = SHARED_CI_CALLERS[workflow]
+            built = _caller_job(caller, secrets)
+            for section in (*_sections_of(jobs.ci), *_sections_of(jobs.cd)):
+                section.jobs = [built if job == caller else job for job in section.jobs]
+
+    def _get_managed_values(self, fetch: Fetch) -> dict[str, str]:
+        key_files = sorted(self._get_ci_cache_key_files())
+        return {
+            **super()._get_managed_values(fetch),
+            "release_branch": self.release_branch,
+            # an empty pattern keeps hashFiles() well formed for a project with no lockfile
+            "ci_cache_key_files": ", ".join(f"'{name}'" for name in key_files) or "''",
+            # one part per axis: an expression cannot join the matrix
+            "ci_test_matrix_key": "".join(
+                f"-${{{{ matrix.{axis} }}}}" for axis in self._get_ci_test_matrix()
+            ),
+        }
 
     def _flow(self) -> _Flow:
         running = _FLOW_OF_SYNC.get()
@@ -384,10 +369,25 @@ class ZervFlowGitHubActionsSpace(GitHubActionsSpace):
                 raise _already_managed(path)
             files[path] = managed_file
         for name, path in WORKFLOW_PATHS.items():
-            managed_file = ManagedFile(__package__, f"{name}.yml")
+            files[path] = ManagedFile(__package__, f"{name}.yml")
+        return files
+
+    def _assembled_managed_files(self) -> dict[str, ManagedFile]:
+        # after the hook, so a template a bakebook replaced there still gets the sections
+        files = super()._assembled_managed_files()
+        flow_jobs = self._flow().jobs
+        for name, path in WORKFLOW_PATHS.items():
+            managed_file = files.get(path)
+            if managed_file is None or managed_file.detached:
+                continue
             if sections := _render_sections(name, getattr(flow_jobs, name)):
-                managed_file = managed_file.insert(SECTIONS_HOOK, sections)
-            files[path] = managed_file
+                if f"{{% hook {SECTIONS_HOOK} %}}" not in managed_file.read_template():
+                    raise ManagedContentError(
+                        f"zerv flow: {path} has no template hook {SECTIONS_HOOK!r}, where the "
+                        f"flow's sections go; keep `{{% hook {SECTIONS_HOOK} %}}` under `jobs:` "
+                        f"in a replaced template"
+                    )
+                files[path] = managed_file.insert(SECTIONS_HOOK, sections)
         return files
 
     def _managed_content(self, fetch: Fetch) -> ManagedContent:

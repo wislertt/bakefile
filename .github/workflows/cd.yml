@@ -2,15 +2,17 @@
 name: cd
 
 on:
-    # (editable)
+    # (editable) events
     push:
         branches:
             - main
     workflow_dispatch:
 
+# (editable) permissions
 permissions:
     contents: read
 
+# (editable) concurrency
 concurrency:
     group: cd-caller-${{ github.ref }}
     cancel-in-progress: false
@@ -32,13 +34,16 @@ jobs:
             fail_on_invalid_workflow_dispatch_ref: true
 
     zerv-versioning:
+        name: zerv-versioning
         needs: semantic-release
         if: ${{ needs.semantic-release.outputs.is_valid_semantic_release == 'true' }}
         # (editable) pin
         uses: wislertt/zerv/.github/workflows/shared-zerv-versioning.yml@036c1339c52b67601fa9c6ddc1b2086eda01e150 # v0.8.46
 
     create-version-prefix-tags:
-        needs: zerv-versioning
+        name: create-version-prefix-tags
+        needs: [semantic-release, zerv-versioning]
+        if: ${{ needs.semantic-release.outputs.new_release_published == 'true' }}
         permissions:
             contents: write # push the version prefix tags
         # (editable) pin
@@ -60,8 +65,8 @@ jobs:
         # repository secrets; to use an environment, take this job over in the section's block and drop the ignore
         # jactionlint ignore=secrets-outside-env
         secrets:
-            SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
             CODECOV_TOKEN: ${{ secrets.CODECOV_TOKEN }}
+            SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
 
     pre-commit:
         uses: $/.github/workflows/pre-commit.yml

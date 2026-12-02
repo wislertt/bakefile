@@ -3,56 +3,56 @@ revision = 1
 
 [managed-content.".github/renovate.json5"]
 template = "bakelib.spaces.misc:renovate.json5"
-hash = "sha256:1cc1d771707519e5a866b9286b300a48d951c4dc3d589e0e1e29aa17bb2b97d7"
+hash = "sha256:59eb99629084464ad3ac90c5e105bbcd2f0d6cf7e84f32d07e5b95a263bd97fb"
 
 [managed-content.".github/workflows/cd.yml"]
 template = "bakelib.spaces.github_actions:cd.yml"
-hash = "sha256:4b43ca24fc4b678dec02c27264f26017c1c943c37eba38ec7a32d499ee46ff35"
+hash = "sha256:129900f50bc265d9bd0b1ed959b4d1a9a4580822482be590fe72df39de480b4f"
 editable.checks = "    console-demo:\n        uses: $/.github/workflows/console-demo.yml\n"
 editable.deploy_without_env = "    publish-test-pypi:\n        needs: zerv-versioning\n        uses: $/.github/workflows/publish.yml\n        with:\n            version: ${{ fromJson(needs.zerv-versioning.outputs.versions).pep440 }}\n            registry: test-pypi\n            allow_fail: true # test-pypi is unreliable\n        # repository secrets; to use an environment, edit this job and drop the ignore\n        # jactionlint ignore=secrets-outside-env\n        secrets:\n            PYPI_API_TOKEN: ${{ secrets.TEST_PYPI_API_TOKEN }}\n"
 
 [managed-content.".github/workflows/ci.yml"]
 template = "bakelib.spaces.github_actions:ci.yml"
-hash = "sha256:eb816f16d2fa26443f8da9e10aa499672676fbead449db308faa1cf76e1a011c"
+hash = "sha256:e71da8bf10e43b32a02c62ff70325fa31e5c30a9bf6ab419a7479d126c863a85"
 editable.checks = "    console-demo:\n        uses: $/.github/workflows/console-demo.yml\n"
 editable.deploy_without_env = "    publish-test-pypi:\n        if: ${{ needs.check-pre-release.outputs.has_label == 'true' }}\n        needs: [zerv-versioning, check-pre-release]\n        uses: $/.github/workflows/publish.yml\n        with:\n            version: ${{ fromJson(needs.zerv-versioning.outputs.versions).pep440 }}\n            registry: test-pypi\n            allow_fail: true # test-pypi is unreliable\n        # repository secrets; to use an environment, edit this job and drop the ignore\n        # jactionlint ignore=secrets-outside-env\n        secrets:\n            PYPI_API_TOKEN: ${{ secrets.TEST_PYPI_API_TOKEN }}\n"
 
 [managed-content.".github/workflows/pre-commit.yml"]
 template = "bakelib.spaces.github_actions:pre-commit.yml"
-hash = "sha256:e55f5696bc5b73e89540beb75b7d0556fd1fcbfc7fe81629d4f6a011bd732f83"
+hash = "sha256:f9151102eb5dac8c6b104b587b57169595a4d3ac39b5bff67ca0cebda387711e"
 
 [managed-content.".github/workflows/publish.yml"]
 template = "bakelib.spaces.github_actions:publish.yml"
-hash = "sha256:a569ac921f626a068a6ae2d64a2d6cd588048cec8030c89e9caf1f4a5e3c777f"
+hash = "sha256:a61a619fc0ce2936125bef8a1ae1f7d560a34aa5363f2e64dbeef75e9f747944"
 
 [managed-content.".github/workflows/security.yml"]
 template = "bakelib.spaces.github_actions:security.yml"
-hash = "sha256:699129075100926a2f9eee5a4cd6b19ae08cc648701c45e7920f2c1f39d2a1c2"
+hash = "sha256:f96afe2d05e14a272de58b83f2081a98c21a046804edb560307f13f2c19612d9"
 
 [managed-content.".github/workflows/semantic-pull-request.yml"]
 template = "bakelib.spaces.github_actions:semantic-pull-request.yml"
-hash = "sha256:3f681d4aaee1828f421c2004138259d053bd7127172ca7e52e6a0507b94a071f"
+hash = "sha256:8689c9531aa4215f0f992b5886217c8799734774e8ec1f3e4908ebc1e5ed5857"
 
 [managed-content.".github/workflows/test.yml"]
 template = "bakelib.spaces.github_actions:test.yml"
-hash = "sha256:e3c6c52080d06ec522e7e076fd3d00f59f088b39f5c510d160533eeeb6a814a8"
+hash = "sha256:20e90d3851ed879856bea6b1d3f4fa4696eb3049d5061d854c3f02996ceded4d"
 editable.jobs = "    test-integration:\n        name: test-integration\n        strategy:\n            fail-fast: false\n            matrix:\n                os: [ubuntu-latest, windows-latest, macos-latest]\n        runs-on: ${{ matrix.os }}\n        timeout-minutes: 30\n\n        steps:\n            - name: checkout\n              uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1\n              with:\n                  fetch-depth: 0\n\n            - name: set-python-version\n              env:\n                  PYTHON_VERSION: ${{ inputs.target_python_version }}\n              run: echo \"$PYTHON_VERSION\" > .python-version\n\n            - name: setup-mise\n              uses: jdx/mise-action@924e7c586e33d7d4bae9c14e26c5d22e2beb6e78 # v5.3.0\n\n            - name: cache-venv\n              env:\n                  CACHE_KEY_PREFIX: venv-${{ github.workflow }}-${{ github.job }}-${{ runner.os }}\n                  CACHE_KEY_DEPS: ${{ hashFiles('uv.lock') }}\n              uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0\n              with:\n                  path: |\n                      ~/.local/share/uv\n                      ~/.cache/uv\n                      ${{ github.workspace }}/.venv\n                  key: ${{ env.CACHE_KEY_PREFIX }}-${{ env.CACHE_KEY_DEPS }}-${{ github.run_id }}-${{ github.run_attempt }}\n                  restore-keys: |\n                      ${{ env.CACHE_KEY_PREFIX }}-${{ env.CACHE_KEY_DEPS }}-\n                      ${{ env.CACHE_KEY_PREFIX }}-\n\n            - name: install-dependencies\n              run: uv sync --all-extras --all-groups --frozen\n\n            - name: setup-path\n              run: |\n                  if [ \"$RUNNER_OS\" == \"Windows\" ]; then\n                      echo \"$GITHUB_WORKSPACE/.venv/Scripts\" >> \"$GITHUB_PATH\"\n                  else\n                      echo \"$GITHUB_WORKSPACE/.venv/bin\" >> \"$GITHUB_PATH\"\n                  fi\n\n            - name: run-integration-tests\n              run: bake test-integration\n"
 
 [managed-content.".gitignore"]
 template = "bakelib.spaces.base:gitignore"
-hash = "sha256:44b13845ace36fb72099851adafdbb1c28f1518caf3d1534068be5514510c233"
+hash = "sha256:592de074b718f71f96b7fb150b82a22515a0afec10f16adc039d519c8afc63e1"
 editable.repo = "### Claude Code ###\n# Internal tracking cache\n.claude/tsc-cache/\n\n.playwright-mcp\n*.local.toml\n.scratch\n\n# bakelib's lib package, not a build folder\n!src/bakelib/spaces/lib/\n!tests/unit/bakelib/spaces/lib/\n"
 
 [managed-content.".pre-commit-config.yaml"]
 template = "bakelib.spaces.base:pre-commit-config.yaml"
-hash = "sha256:2475372ff7a29a4ce2365c840c4b4bd981c05a20e1b9c6661e8eda82e501a640"
-editable.check_yaml = "            # managed-content templates hold tags, so they are not valid YAML\n            exclude: /managed/\n"
+hash = "sha256:b07d1f1019dad47981049166c3f65850ed3a0bf5682346f9a3f8a4cd243e8714"
+editable.check_yaml_options = "            # managed-content templates hold tags, so they are not valid YAML\n            exclude: /managed/\n"
 
 [managed-content.".releaserc.mjs"]
 template = "bakelib.spaces.github_actions:releaserc.mjs"
-hash = "sha256:0d0acfbdae43dfce17d682b5209107dff46bc4a591c3a06cbab6ef25d86f8650"
+hash = "sha256:6bff854656f7b71006c97bb7cad11ca4d7f3188ae6dfc9e3d3f1fccd36d370ee"
 
 [managed-content."oxfmt.config.ts"]
 template = "bakelib.spaces.base:oxfmt-config.ts"
-hash = "sha256:6b67c964d6b6a61540d7662af7eb546fe43402b499f78b50f96b03b767f88752"
+hash = "sha256:6865fb324c9123ecc97b083e70b771aa6c3d3440a1e93a75d068d42622598c95"
 editable.ignore = "        // managed-content template sources: bake renders them, so oxfmt must not reformat them\n        \"**/managed/\",\n"

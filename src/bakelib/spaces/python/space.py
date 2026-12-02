@@ -1,5 +1,6 @@
 import importlib.util
 from collections.abc import Callable
+from functools import partial
 from pathlib import Path
 
 import zerv
@@ -7,9 +8,66 @@ import zerv
 from bake._params import VerboseBoolOption
 from bake.ui.logger import strip_ansi
 from bakelib._params import DurationsOption
-from bakelib.spaces.base import BaseSpace
+from bakelib.spaces.base import BaseSpace, CiStep, LintStep
+from bakelib.spaces.base.ci_step import CiWorkflow
 
 VENV_BIN = Path.cwd() / ".venv" / "bin"
+TEST_ONLY: frozenset[CiWorkflow] = frozenset({"test"})
+# a fork's pull request gets no secrets, so the uploads skip it
+OWN_REPO = (
+    "(github.event_name == 'push' "
+    "|| github.event.pull_request.head.repo.full_name == github.repository)"
+)
+ON_TARGET = "runner.os == 'Linux' && matrix.python-version == inputs.target_python_version"
+SET_PYTHON_VERSION = """\
+- name: set-python-version
+  env:
+      PYTHON_VERSION: ${{ matrix.python-version }}
+  run: echo "$PYTHON_VERSION" > .python-version
+"""
+SETUP_PATH = """\
+- name: setup-path
+  run: |
+      if [ "$RUNNER_OS" == "Windows" ]; then
+          echo "$GITHUB_WORKSPACE/.venv/Scripts" >> "$GITHUB_PATH"
+      else
+          echo "$GITHUB_WORKSPACE/.venv/bin" >> "$GITHUB_PATH"
+      fi
+"""
+CODECOV = f"""\
+- name: upload-coverage-reports-to-codecov
+  if: ${{{{ inputs.upload_coverage && {OWN_REPO} }}}}
+  uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
+  with:
+      fail_ci_if_error: true
+      token: ${{{{ secrets.CODECOV_TOKEN }}}}
+      verbose: true
+"""
+SONARQUBE_SCAN = f"""\
+- name: sonarqube-scan
+  if: ${{{{ {ON_TARGET} && {OWN_REPO} }}}}
+  uses: SonarSource/sonarqube-scan-action@70bad232163b09d998ea0707ee80c0ec80798c16 # v8.5.1
+  env:
+      SONAR_TOKEN: ${{{{ secrets.SONAR_TOKEN }}}}
+"""
+PYTHON_TEST_INPUTS = {
+    "python_versions": (
+        "type: string\n"
+        "default: \"{% editable python_versions %}['3.11', '3.12', '3.13', '3.14', '3.15']"
+        '{% endeditable %}" # (editable)\n'
+        'description: "JSON array of Python versions to test"\n'
+    ),
+    "target_python_version": """\
+type: string
+default: "{% editable target_python_version %}3.15{% endeditable %}" # (editable)
+description: "Python version to use for coverage and SonarQube scans"
+""",
+    "upload_coverage": """\
+type: boolean
+default: true
+description: "Whether to upload coverage reports"
+""",
+}
 
 
 class PythonSpace(BaseSpace):
@@ -26,17 +84,19 @@ class PythonSpace(BaseSpace):
         tools[".venv/bin/python"] = {VENV_BIN}
         return tools
 
-    def _lint_fast(self) -> None:
-        super()._lint_fast()
-
-        self.ctx.run(
-            "uv run toml-sort --sort-inline-arrays --in-place "
-            "--sort-first=project,dependency-groups pyproject.toml"
-        )
-        self.ctx.run("uv run ruff format --exit-non-zero-on-format .")
-        self.ctx.run("uv run ruff check --fix --exit-non-zero-on-fix .")
-        self.ctx.run("uv run ty check --error-on-warning --no-progress .")
-        self.ctx.run("uv run deptry .")
+    def _get_lint_steps(self) -> dict[str, LintStep]:
+        fast = partial(self._command_lint_step, tier="fast")
+        return {
+            **super()._get_lint_steps(),
+            "toml-sort-pyproject": fast(
+                "uv run toml-sort --sort-inline-arrays --in-place "
+                "--sort-first=project,dependency-groups pyproject.toml"
+            ),
+            "ruff-format": fast("uv run ruff format --exit-non-zero-on-format ."),
+            "ruff-check": fast("uv run ruff check --fix --exit-non-zero-on-fix ."),
+            "ty": fast("uv run ty check --error-on-warning --no-progress ."),
+            "deptry": fast("uv run deptry ."),
+        }
 
     def _test(
         self,
@@ -106,9 +166,41 @@ class PythonSpace(BaseSpace):
         super()._setup_tools()
         self.ctx.run("uv python upgrade")
 
-    def _setup_project(self) -> None:
-        super()._setup_project()
-        self.ctx.run("uv sync --all-extras --all-groups --frozen")
+    def _get_install_commands(self) -> list[str]:
+        return [*super()._get_install_commands(), "uv sync --all-extras --all-groups --frozen"]
+
+    def _get_ci_cache_paths(self) -> set[str]:
+        return super()._get_ci_cache_paths() | {
+            "~/.local/share/uv",
+            "~/.cache/uv",
+            "~/.cache/ruff",
+            "${{ github.workspace }}/.venv",
+        }
+
+    def _get_ci_cache_key_files(self) -> set[str]:
+        return super()._get_ci_cache_key_files() | {"uv.lock"}
+
+    def _get_ci_steps(self) -> dict[str, CiStep]:
+        return {
+            **super()._get_ci_steps(),
+            "set-python-version": CiStep("before_tools", SET_PYTHON_VERSION, TEST_ONLY),
+            "setup-path": CiStep("after_install", SETUP_PATH),
+            "upload-coverage-reports-to-codecov": CiStep(
+                "after_test", CODECOV, TEST_ONLY, frozenset({"CODECOV_TOKEN"})
+            ),
+            "sonarqube-scan": CiStep(
+                "after_test", SONARQUBE_SCAN, TEST_ONLY, frozenset({"SONAR_TOKEN"})
+            ),
+        }
+
+    def _get_ci_test_matrix(self) -> dict[str, str]:
+        return {
+            **super()._get_ci_test_matrix(),
+            "python-version": "${{ fromJson(inputs.python_versions) }}",
+        }
+
+    def _get_ci_test_inputs(self) -> dict[str, str]:
+        return {**super()._get_ci_test_inputs(), **PYTHON_TEST_INPUTS}
 
     def _update_project(self) -> None:
         super()._update_project()

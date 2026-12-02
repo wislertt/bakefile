@@ -601,6 +601,7 @@ class TestAssertDvcRemoteFailure:
         assert "(s3://test-bucket)" in err
 
 
+@pytest.mark.usefixtures("no_managed_content_drift")
 class TestLifecycleHooks:
     def test_setup_project_ensures_remote_and_pre_push_hook(
         self,

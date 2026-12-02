@@ -80,14 +80,34 @@ _Avoid_: `bakefile` (bare)
 **bakelib**:
 The optional library of prebuilt Spaces and utilities, installed with the `lib` extra. An extension built on `bake`; `bake` never imports it.
 
+**Downstream repo**:
+A repo whose `bakefile.py` uses bakelib, such as zerv or portfolio.
+_Avoid_: child repo (child names a subclass Space), consumer repo
+
+**Staging package**:
+A downstream repo's `bakelib_next/` package, holding bakelib changes the repo already uses until a bakefile release ships them; deleted after that release.
+_Avoid_: shim, vendored bakelib
+
 **Stray lockfile**:
 A lockfile of a package manager other than the one a Node Space names (a `package-lock.json` in a `BunSpace` repo). `bake lint` fails on it; the Space never picks its package manager from the lockfiles it finds.
 _Avoid_: lockfile detection
 
+**Lint step**:
+A named check `bake lint` runs, in the fast tier (every `bake lint`, so on every commit) or the slow tier (only `bake lint --slow`, as in CI). A step is slow unless its Space marks it fast because it is quick and needs no network; a project can move or drop a step by name.
+_Avoid_: lint hook, check (bare)
+
+**Fixed-point step**:
+A named step a Space adds at a spot `BaseSpace` fixes in `setup-dev`, `update` or `lint` (before cleaning, before or after upgrades, before formatting), so it runs at that moment whatever the Space's base order. `ManagedContentSpace` fills all four.
+_Avoid_: hook (bare)
+
+**CI step**:
+A named step a stack Space adds to the shared test or pre-commit workflow, such as Python's coverage upload; a project can drop one by name, and the secrets it needs go with it.
+_Avoid_: job (a CI step is one step inside a job)
+
 ## Managed content
 
 **Managed content**:
-Content in a project's files that a Space owns, so every project using that Space carries the same version. It takes one form: the managed file.
+Content in a project's files that a Space owns, so every project using that Space carries the same version. It takes one form: the managed file. A project has it only when its bakebook lists `ManagedContentSpace`, directly or through a Space built on it.
 _Avoid_: generated file, snippet
 
 **Managed file**:
@@ -111,7 +131,7 @@ A spot in a template that bake fills with text the Space gives in one mapping th
 _Avoid_: slot, placeholder, variable (bare)
 
 **Pre-commit hook**:
-A check pre-commit runs at a git stage, listed in the `.pre-commit-config.yaml` `BaseSpace` manages; Spaces add their own local ones through `_get_pre_commit_hooks()` (`DvcSpace` adds `dvc-push`).
+A check pre-commit runs at a git stage, listed in the `.pre-commit-config.yaml` `ManagedContentSpace` manages; Spaces add their own local ones through `_get_pre_commit_hooks()` (`DvcSpace` adds `dvc-push`).
 _Avoid_: hook (bare), git hook (the script `pre-commit install` writes)
 
 **`bake.lock`**:
@@ -119,8 +139,12 @@ The file at a project's root that records which managed files bake wrote and the
 _Avoid_: lock (bare), lockfile, manifest, state file
 
 **Detached file**:
-A managed file a project has taken over by hand: its Spaces still declare it, but bake neither writes, checks nor deletes it.
-_Avoid_: unmanaged file, ejected file
+A managed file the project owns by hand: its Spaces still declare it, but bake neither writes, checks nor deletes it.
+_Avoid_: unmanaged file, ejected file, taken over (the other direction, see Takeover)
+
+**Takeover**:
+Bake starting to manage a file that exists without the managed header. A file that matches the template outside its editable blocks is taken over with their contents kept; any other file only with `--force`, which writes the defaults.
+_Avoid_: adoption, import
 
 **Drift**:
 A difference between the managed content on disk and what its Spaces would write now.

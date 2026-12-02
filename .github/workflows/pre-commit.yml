@@ -4,8 +4,11 @@ name: pre-commit
 on:
     workflow_call:
 
+# (editable) permissions
 permissions:
     contents: read
+
+# (editable) concurrency
 
 defaults:
     run:
@@ -28,32 +31,35 @@ jobs:
             - name: cache-deps
               env:
                   CACHE_KEY_PREFIX: deps-${{ github.workflow }}-${{ github.job }}-${{ runner.os }}
-                  CACHE_KEY_DEPS: ${{ hashFiles('uv.lock', '.pre-commit-config.yaml') }}
+                  CACHE_KEY_DEPS: ${{ hashFiles('.pre-commit-config.yaml', 'uv.lock') }}
               # (editable) pin
               uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
               with:
                   path: |
                       ~/.cache/pre-commit
-                      ~/.cache/ruff
-                      ~/.bun/install/cache
-                      ~/.local/share/uv
-                      ~/.cache/uv
                       ${{ github.workspace }}/.venv
+                      ~/.cache/ruff
+                      ~/.cache/uv
+                      ~/.local/share/uv
                   key: ${{ env.CACHE_KEY_PREFIX }}-${{ env.CACHE_KEY_DEPS }}-${{ github.run_id }}-${{ github.run_attempt }}
                   restore-keys: |
                       ${{ env.CACHE_KEY_PREFIX }}-${{ env.CACHE_KEY_DEPS }}-${{ github.run_id }}-
                       ${{ env.CACHE_KEY_PREFIX }}-${{ env.CACHE_KEY_DEPS }}-
-                      ${{ env.CACHE_KEY_PREFIX }}-${{ hashFiles('uv.lock') }}-
                       ${{ env.CACHE_KEY_PREFIX }}-
 
             - name: install-dependencies
               run: uv sync --all-extras --all-groups --frozen
 
             - name: setup-path
-              run: echo "$GITHUB_WORKSPACE/.venv/bin" >> "$GITHUB_PATH"
+              run: |
+                  if [ "$RUNNER_OS" == "Windows" ]; then
+                      echo "$GITHUB_WORKSPACE/.venv/Scripts" >> "$GITHUB_PATH"
+                  else
+                      echo "$GITHUB_WORKSPACE/.venv/bin" >> "$GITHUB_PATH"
+                  fi
 
             - name: run-pre-commit
-              run: SKIP=lint uv run pre-commit run --all-files
+              run: SKIP=lint pre-commit run --all-files
 
             - name: run-lint-slow
               run: bake lint --slow

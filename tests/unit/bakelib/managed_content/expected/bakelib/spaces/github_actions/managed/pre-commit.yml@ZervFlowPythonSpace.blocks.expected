@@ -1,0 +1,9 @@
+permissions
+concurrency
+pre_commit_runs_on
+pre_commit_timeout
+pin_pre_commit_actions_checkout
+pin_pre_commit_jdx_mise_action
+pin_pre_commit_actions_cache
+pre_commit_steps
+jobs

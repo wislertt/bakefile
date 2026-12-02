@@ -6,7 +6,7 @@ import typer
 
 from bake import Context, console
 from bakelib.bakebooks.misc import CiVars
-from bakelib.spaces.base import BaseSpace, Migration
+from bakelib.spaces.base import LintStep, ManagedContentSpace, Migration
 from bakelib.utils._mise import local_mise_tools
 
 from .action_pins import bump_action_pins
@@ -25,7 +25,7 @@ class RemoveActionlint(Migration):
         ctx.run("mise unuse actionlint")
 
 
-class GitHubActionsSpace(BaseSpace, CiVars):
+class GitHubActionsSpace(ManagedContentSpace, CiVars):
     # every bakelib workflow template passes pedantic; None lets .github/jactionlint.yaml decide
     jactionlint_profile: ClassVar[Literal["correctness", "default", "pedantic"] | None] = "pedantic"
 
@@ -43,13 +43,12 @@ class GitHubActionsSpace(BaseSpace, CiVars):
     def _get_migrations(self) -> dict[str, Migration]:
         return {**super()._get_migrations(), "remove-actionlint": RemoveActionlint()}
 
-    def _lint_fast(self) -> None:
-        super()._lint_fast()
-        self._jactionlint()
-
-    def _lint_slow(self) -> None:
-        super()._lint_slow()
-        self._jactionlint("--online")
+    def _get_lint_steps(self) -> dict[str, LintStep]:
+        return {
+            **super()._get_lint_steps(),
+            "jactionlint": LintStep(self._jactionlint, tier="fast"),
+            "jactionlint-online": LintStep(lambda: self._jactionlint("--online")),
+        }
 
     def _jactionlint(self, *flags: str) -> None:
         # --profile overrides the config file's profile, so pass it only when set

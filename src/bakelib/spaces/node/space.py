@@ -1,10 +1,11 @@
 import json
 from pathlib import Path
+from typing import ClassVar
 
 import typer
 
 from bake import command, console, style
-from bakelib.spaces.base import BaseSpace
+from bakelib.spaces.base import BaseSpace, LintStep
 
 LOCKFILES: dict[str, str] = {
     "bun.lock": "bun",
@@ -15,8 +16,21 @@ LOCKFILES: dict[str, str] = {
     "yarn.lock": "yarn",
 }
 
+BUN_INSTALL = "bun install --frozen-lockfile"
+NPM_INSTALL = "npm ci"
+
+
+def _skipping_lifecycle_scripts(commands: list[str], install: str) -> list[str]:
+    # a compromised dependency's lifecycle scripts would run with the CI runner's secrets
+    return [
+        f"{command} --ignore-scripts" if command == install else command for command in commands
+    ]
+
 
 class BaseNodeSpace(BaseSpace):
+    lint_script: ClassVar[str | None] = "lint"
+    typecheck_script: ClassVar[str | None] = "typecheck"
+
     def _package_manager(self) -> str:
         self._method_not_available("_package_manager")
 
@@ -67,20 +81,38 @@ class BaseNodeSpace(BaseSpace):
             )
         raise typer.Exit(1)
 
-    def _lint_fast(self) -> None:
-        self._fail_on_stray_lockfiles()
-        super()._lint_fast()
-        if "lint" in self._scripts():
-            self._run_script("lint")
+    def _get_lint_steps(self) -> dict[str, LintStep]:
+        return {
+            **super()._get_lint_steps(),
+            "stray-lockfiles": LintStep(self._fail_on_stray_lockfiles, tier="fast"),
+            "lint-script": LintStep(
+                lambda: self._run_script_if_present(self.lint_script), tier="fast"
+            ),
+            "typecheck-script": LintStep(
+                lambda: self._run_script_if_present(self.typecheck_script), tier="fast"
+            ),
+        }
+
+    def _run_script_if_present(self, name: str | None) -> None:
+        if name and name in self._scripts():
+            self._run_script(name)
 
 
 class BunSpace(BaseNodeSpace):
     def _package_manager(self) -> str:
         return "bun"
 
-    def _setup_project(self) -> None:
-        super()._setup_project()
-        self.ctx.run("bun install --frozen-lockfile")
+    def _get_install_commands(self) -> list[str]:
+        return [*super()._get_install_commands(), BUN_INSTALL]
+
+    def _get_ci_install_commands(self) -> list[str]:
+        return _skipping_lifecycle_scripts(super()._get_ci_install_commands(), BUN_INSTALL)
+
+    def _get_ci_cache_paths(self) -> set[str]:
+        return super()._get_ci_cache_paths() | {"~/.bun/install/cache", "node_modules"}
+
+    def _get_ci_cache_key_files(self) -> set[str]:
+        return super()._get_ci_cache_key_files() | {"bun.lock", "package.json"}
 
     def _update_project(self) -> None:
         super()._update_project()
@@ -94,9 +126,18 @@ class NpmSpace(BaseNodeSpace):
     def _get_required_cli_tools(self) -> dict[str, set[Path] | None]:
         return {**super()._get_required_cli_tools(), "npm": None}
 
-    def _setup_project(self) -> None:
-        super()._setup_project()
-        self.ctx.run("npm ci")
+    def _get_install_commands(self) -> list[str]:
+        return [*super()._get_install_commands(), NPM_INSTALL]
+
+    def _get_ci_install_commands(self) -> list[str]:
+        return _skipping_lifecycle_scripts(super()._get_ci_install_commands(), NPM_INSTALL)
+
+    def _get_ci_cache_paths(self) -> set[str]:
+        # npm ci deletes node_modules, so only the download cache is worth keeping
+        return super()._get_ci_cache_paths() | {"~/.npm"}
+
+    def _get_ci_cache_key_files(self) -> set[str]:
+        return super()._get_ci_cache_key_files() | {"package-lock.json", "package.json"}
 
     def _update_project(self) -> None:
         super()._update_project()

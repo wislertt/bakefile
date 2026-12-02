@@ -2,9 +2,17 @@ name: pre-commit
 
 on:
     workflow_call:
+        {% hook workflow_call %}
 
+# (editable) permissions
+{% editable permissions %}
 permissions:
     contents: read
+{% endeditable %}
+
+# (editable) concurrency
+{% editable concurrency %}
+{% endeditable %}
 
 defaults:
     run:
@@ -18,45 +26,38 @@ jobs:
         steps:
             - name: checkout
               # (editable) pin
-              uses: actions/checkout@{% editable pre_commit_checkout %}3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1{% endeditable %}
+              uses: actions/checkout@{% editable pin_pre_commit_actions_checkout %}3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1{% endeditable %}
 
+            {% hook before_tools %}
             - name: setup-mise
               # (editable) pin
-              uses: jdx/mise-action@{% editable pre_commit_mise %}924e7c586e33d7d4bae9c14e26c5d22e2beb6e78 # v5.3.0{% endeditable %}
+              uses: jdx/mise-action@{% editable pin_pre_commit_jdx_mise_action %}924e7c586e33d7d4bae9c14e26c5d22e2beb6e78 # v5.3.0{% endeditable %}
 
             - name: cache-deps
               env:
                   CACHE_KEY_PREFIX: deps-${{ github.workflow }}-${{ github.job }}-${{ runner.os }}
-                  CACHE_KEY_DEPS: ${{ hashFiles('uv.lock', '.pre-commit-config.yaml') }}
+                  CACHE_KEY_DEPS: ${{ hashFiles('.pre-commit-config.yaml', {{ bakefile.ci_cache_key_files }}) }}
               # (editable) pin
-              uses: actions/cache@{% editable pre_commit_cache %}55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0{% endeditable %}
+              uses: actions/cache@{% editable pin_pre_commit_actions_cache %}55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0{% endeditable %}
               with:
                   path: |
                       ~/.cache/pre-commit
-                      ~/.cache/ruff
-                      ~/.bun/install/cache
-                      ~/.local/share/uv
-                      ~/.cache/uv
-                      ${{ github.workspace }}/.venv
+                      {% hook cache_paths %}
                   key: ${{ env.CACHE_KEY_PREFIX }}-${{ env.CACHE_KEY_DEPS }}-${{ github.run_id }}-${{ github.run_attempt }}
                   restore-keys: |
                       ${{ env.CACHE_KEY_PREFIX }}-${{ env.CACHE_KEY_DEPS }}-${{ github.run_id }}-
                       ${{ env.CACHE_KEY_PREFIX }}-${{ env.CACHE_KEY_DEPS }}-
-                      ${{ env.CACHE_KEY_PREFIX }}-${{ hashFiles('uv.lock') }}-
                       ${{ env.CACHE_KEY_PREFIX }}-
 
-            - name: install-dependencies
-              run: uv sync --all-extras --all-groups --frozen
-
-            - name: setup-path
-              run: echo "$GITHUB_WORKSPACE/.venv/bin" >> "$GITHUB_PATH"
-
+            {% hook install %}
+            {% hook after_install %}
             - name: run-pre-commit
-              run: SKIP=lint uv run pre-commit run --all-files
+              run: SKIP=lint pre-commit run --all-files
 
             - name: run-lint-slow
               run: bake lint --slow
 
+            {% hook after_test %}
             # (editable) more steps below
 {% editable pre_commit_steps %}
 {% endeditable %}

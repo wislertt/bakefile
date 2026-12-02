@@ -10,7 +10,7 @@ from bake import Context
 from bake.cli.common.context import context
 from bake.ui.logger import strip_ansi
 from bakelib.managed_content import ManagedContentError, ManagedFile
-from bakelib.spaces.base import BaseSpace
+from bakelib.spaces.base import ManagedContentSpace
 from tests.unit.bakelib.spaces.base import managed_fixtures
 from tests.utils.cli import exit_code
 
@@ -68,17 +68,14 @@ DOCS_RENDERED = (
 JOBS_TAIL = "    # (editable) more jobs below\n"
 
 
-class ParentSpace(BaseSpace):
-    bake_manage_content: bool = True
+class ParentSpace(ManagedContentSpace):
     template: str = "hooks.yml"
 
     def _get_managed_files(self) -> dict[str, ManagedFile]:
         return {CI: ManagedFile(FIXTURES, self.template)}
 
 
-class StringParentSpace(BaseSpace):
-    bake_manage_content: bool = True
-
+class StringParentSpace(ManagedContentSpace):
     def _get_managed_files(self) -> dict[str, ManagedFile]:
         text = (Path(managed_fixtures.__file__).parent / "managed" / "hooks.yml").read_text()
         return {CI: ManagedFile.from_text(text, package=FIXTURES, name="hooks.yml")}
@@ -127,7 +124,7 @@ def ctx(project: Path) -> Context:
     return context(chdir=project, dry_run=False)
 
 
-def _sync(space: BaseSpace, project: Path) -> str:
+def _sync(space: ManagedContentSpace, project: Path) -> str:
     space.managed_content_sync()
     return (project / CI).read_text()
 
@@ -153,7 +150,7 @@ class TestInsert:
         ],
     )
     def test_inserts_from_two_children_land_in_mro_order(
-        self, ctx: Context, project: Path, space: type[BaseSpace], jobs: str
+        self, ctx: Context, project: Path, space: type[ManagedContentSpace], jobs: str
     ) -> None:
         with ctx:
             written = _sync(space(), project)

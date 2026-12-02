@@ -17,13 +17,16 @@ on:
                 default: true
                 description: "Whether to upload coverage reports"
         secrets:
-            SONAR_TOKEN:
-                required: false
             CODECOV_TOKEN:
                 required: false
+            SONAR_TOKEN:
+                required: false
 
+# (editable) permissions
 permissions:
     contents: read
+
+# (editable) concurrency
 
 defaults:
     run:
@@ -56,17 +59,18 @@ jobs:
               # (editable) pin
               uses: jdx/mise-action@924e7c586e33d7d4bae9c14e26c5d22e2beb6e78 # v5.3.0
 
-            - name: cache-venv
+            - name: cache-deps
               env:
-                  CACHE_KEY_PREFIX: venv-${{ github.workflow }}-${{ github.job }}-${{ runner.os }}-py${{ matrix.python-version }}
+                  CACHE_KEY_PREFIX: deps-${{ github.workflow }}-${{ github.job }}-${{ runner.os }}-${{ matrix.python-version }}
                   CACHE_KEY_DEPS: ${{ hashFiles('uv.lock') }}
               # (editable) pin
               uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
               with:
                   path: |
-                      ~/.local/share/uv
-                      ~/.cache/uv
                       ${{ github.workspace }}/.venv
+                      ~/.cache/ruff
+                      ~/.cache/uv
+                      ~/.local/share/uv
                   key: ${{ env.CACHE_KEY_PREFIX }}-${{ env.CACHE_KEY_DEPS }}-${{ github.run_id }}-${{ github.run_attempt }}
                   restore-keys: |
                       ${{ env.CACHE_KEY_PREFIX }}-${{ env.CACHE_KEY_DEPS }}-${{ github.run_id }}-
@@ -102,6 +106,8 @@ jobs:
               uses: SonarSource/sonarqube-scan-action@70bad232163b09d998ea0707ee80c0ec80798c16 # v8.5.1
               env:
                   SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+
+            # (editable) more steps below
 
     # (editable) more jobs below
     test-integration:

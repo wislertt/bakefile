@@ -1,20 +1,26 @@
 name: cd
 
 on:
-    # (editable)
+    # (editable) events
 {% editable events %}
     push:
         branches:
-            - main
+            - {{ bakefile.release_branch }}
     workflow_dispatch:
 {% endeditable %}
 
+# (editable) permissions
+{% editable permissions %}
 permissions:
     contents: read
+{% endeditable %}
 
+# (editable) concurrency
+{% editable concurrency %}
 concurrency:
     group: cd-caller-${{ github.ref }}
     cancel-in-progress: false
+{% endeditable %}
 
 jobs:
     {% hook zerv_flow_sections %}

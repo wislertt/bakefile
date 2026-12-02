@@ -17,16 +17,17 @@ How these helpers earn their keep across real repos: [bakefile in practice: the 
 
 ## Prebuilt spaces
 
+- `ManagedContentSpace` - managed content: `oxfmt.config.ts`, `.gitignore` and `.pre-commit-config.yaml`, the `mc` commands, the drift check in lint and the sync in setup-dev and update. Spaces that write files build on it ([Managed content](/bakelib/managed-content))
 - `PythonSpace` - Python lint, test, and dev setup (ruff, ty, deptry, pytest)
 - `RustSpace` - Rust lint, tool setup, and update (cargo sort and fmt; clippy with `bake lint -s`; rustup, cargo)
 - `PythonLibSpace` - `PythonSpace` plus `publish` (PyPI / TestPyPI)
 - `RustLibSpace` - `RustSpace` plus `publish` (crates.io)
 - `BunSpace`, `NpmSpace` - Node repos on `BaseNodeSpace`: setup, lint, test and build through the repo's `package.json` scripts with an explicit package manager ([Node Spaces](/bakelib/node))
-- `GitHubActionsSpace` - GitHub Actions linting and updates; manages no files. Lint runs jactionlint with shellcheck, and `bake lint -s` adds its online checks. `jactionlint_profile` defaults to `pedantic`, the strictest profile, which every workflow bakelib writes passes; set it to `default` (actionlint and zizmor's regular audits), `correctness` (actionlint's checks only), or `None` to use the `profile` of `.github/jactionlint.yaml`. The one exception is its `mutable-runner-label` warning: runner labels in those workflows are the `-latest` ones inside editable `runs-on` blocks, so either set `mutable-runner-label: off` under `rules` in `.github/jactionlint.yaml` or edit a block to a fixed label. Its `remove-actionlint` Migration removes `actionlint` from the project's mise config. It also includes `CiVars`, so `self.ci` and `self.github_actions` read the `CI` and `GITHUB_ACTIONS` environment variables (both `False` locally); a Bakebook without it can list `CiVars` as a base
+- `GitHubActionsSpace` - GitHub Actions linting and updates; built on `ManagedContentSpace`, it manages no files of its own. Lint runs jactionlint with shellcheck, and `bake lint -s` adds its online checks. `jactionlint_profile` defaults to `pedantic`, the strictest profile, which every workflow bakelib writes passes; set it to `default` (actionlint and zizmor's regular audits), `correctness` (actionlint's checks only), or `None` to use the `profile` of `.github/jactionlint.yaml`. The one exception is its `mutable-runner-label` warning: runner labels in those workflows are the `-latest` ones inside editable `runs-on` blocks, so either set `mutable-runner-label: off` under `rules` in `.github/jactionlint.yaml` or edit a block to a fixed label. Its `remove-actionlint` Migration removes `actionlint` from the project's mise config. It also includes `CiVars`, so `self.ci` and `self.github_actions` read the `CI` and `GITHUB_ACTIONS` environment variables (both `False` locally); a Bakebook without it can list `CiVars` as a base
 - `SecurityGitHubActionsSpace` - `GitHubActionsSpace` plus the security workflow (trivy and gitleaks) ([Managed content](/bakelib/managed-content))
-- `ZervFlowGitHubActionsSpace` - `GitHubActionsSpace` for repos that version with zerv: manages `.releaserc.mjs`, the semantic pull request workflow and the ci and cd workflows, in sections filled with the zerv flow jobs of the kind of flow your bakebook or a company Space picks with the `zerv_flow` class attribute, a `ZervFlowJobs` value, and changes on top in `_get_zerv_flow_jobs()`. The default kind, `ZERV_FLOW_BASE`, is the versioning jobs only; a Python repo picks the shipped `ZERV_FLOW_PYTHON` (test and pre-commit) or `ZERV_FLOW_PYTHON_LIB` (plus publishing to PyPI from cd), which also write the reusable workflows their jobs call. A declared job is fixed text that follows its Space, with each pinned `uses:` ref editable, and each section ends in an editable block for the repo's own jobs ([The zerv flow](/bakelib/managed-content#the-zerv-flow))
+- `ZervFlowGitHubActionsSpace` - `GitHubActionsSpace` for repos that version with zerv: manages `.releaserc.mjs`, the semantic pull request workflow and the ci and cd workflows, in sections filled with the zerv flow jobs of the kind of flow your bakebook or a company Space picks with the `zerv_flow` class attribute, a `ZervFlowJobs` value, and changes on top in `_get_zerv_flow_jobs()`. The default kind, `ZERV_FLOW_BASE`, is the versioning jobs only; a repo picks the shipped `ZERV_FLOW` (test and pre-commit, for any stack) or `ZERV_FLOW_PYTHON_LIB` (plus publishing to PyPI from cd), which also write the reusable workflows their jobs call; the shared `test.yml` and `pre-commit.yml` are filled from the stack Spaces the bakebook lists ([Shared CI workflows](/bakelib/managed-content#the-zerv-flow)). A declared job is fixed text that follows its Space, with each pinned `uses:` ref editable, and each section ends in an editable block for the repo's own jobs ([The zerv flow](/bakelib/managed-content#the-zerv-flow))
 - `RenovateSpace` - manages `.github/renovate.json5`
-- `MintlifySpace` - Mintlify docs commands: `docs` and `docs-check`, which `bake lint` runs ([MintlifySpace](#mintlifyspace))
+- `MintlifySpace` - Mintlify docs commands: `docs` and `docs-check`, which `bake lint --slow` runs ([MintlifySpace](#mintlifyspace))
 - `BaseVersionedServiceSpace` - service commands with one version for `build` and `deploy` ([Services](#services))
 - `SubmodulesSpace` - sync git submodules
 - `TrivySpace` - local trivy scan with `bake scan`, kept out of `lint` ([TrivySpace](#trivyspace))
@@ -72,7 +73,7 @@ bakebook = MyBakebook()
 Available commands:
 
 - `bake docs` - Run the docs dev server (`mint dev`)
-- `bake docs-check` - Check the docs for broken links (`mint broken-links`); `bake lint` runs it too
+- `bake docs-check` - Check the docs for broken links (`mint broken-links`); `bake lint --slow` runs it too
 
 It installs the CLI through mise as the `mint` npm package. The site lives in `docs/site` by default; set `mintlify_docs_dir` to move it. The Space manages no site content: `docs.json`, the pages and `.mintignore` stay yours.
 
@@ -133,7 +134,9 @@ class MyBakebook(PythonSpace, TrivySpace):
 bakebook = MyBakebook()
 ```
 
-`bake scan` is not part of `bake lint`, not even `bake lint -s`: trivy downloads its vulnerability database and is slow. It is independent of `SecurityGitHubActionsSpace`, which runs trivy in CI through its managed security workflow; take either or both. To change the scan, override `_trivy_scan()`.
+`bake scan` is not part of `bake lint`, not even `bake lint -s`: trivy downloads its vulnerability database and is slow. It is independent of `SecurityGitHubActionsSpace`, which runs trivy in CI through its managed security workflow; take either or both.
+
+When `.trivyignore.yaml` exists, `bake scan` passes it as `--ignorefile`, so trivy honours the YAML ignore form. Set the `trivyignore_file` class attribute to use another file name, or to `None` to never pass the flag. To change the scan further, override `_trivy_scan()`.
 
 ## Creating custom spaces
 
@@ -153,7 +156,7 @@ bakebook = MySpace()
 
 `BaseSpace` provides these tasks (override as needed):
 
-- `lint()` - Run oxfmt. Override the `_lint_fast()` and `_lint_slow()` steps, not `lint()` itself; `bake lint -s` adds the slow steps
+- `lint()` - Run the fast [lint steps](#lint-steps); `bake lint -s` runs every step
 - `clean()` / `clean_all()` - Clean gitignored files
 - `setup_dev()` - Setup development environment
 - `tools()` - List development tools
@@ -180,6 +183,73 @@ Entries are method names (`test_all`), not command names (`test-all`); an entry 
 Every Space inherits the `remove-prettier-config` Migration from `BaseSpace`: it deletes the prettier config files (`.prettierrc*`, `prettier.config.*`) that oxfmt replaced, now that bakelib manages `oxfmt.config.ts`. It keeps `.prettierignore`, which oxfmt still reads.
 
 A custom Space is a Bakebook like any other - publish it as a package to share it across projects. See [Reuse tasks across projects](/concepts/sharing-tasks).
+
+## Lint steps
+
+`bake lint` runs named **lint steps**, each in the fast or the slow tier. Plain `bake lint` (and the pre-commit hook) runs the fast steps; `bake lint --slow` runs every step, as CI does. A step is slow unless its Space marks it fast, which a Space does only for a quick check that needs no network.
+
+`_get_lint_steps()` returns the steps as an ordered mapping of name to `LintStep`, and `bake lint` runs them in that order. Each Space extends its parent's mapping with `super()`, so `BaseSpace`'s steps (Migrations, the [fixed-point](#fixed-point-steps) steps before formatting, `oxfmt`) come first and stack checks follow in base order.
+
+| Space                | Fast steps                                                                                                  | Slow steps           |
+| -------------------- | ----------------------------------------------------------------------------------------------------------- | -------------------- |
+| `BaseSpace`          | `expired-migrations`, `pending-migrations`, `oxfmt`, `toml-sort-mise`, `bakefile-lint`                      |                      |
+| `ManagedContentSpace` | `managed-content-drift` (before `oxfmt`)                                                                    |                      |
+| `PythonSpace`        | `toml-sort-pyproject`, `ruff-format`, `ruff-check`, `ty`, `deptry`                                          |                      |
+| `RustSpace`          | `cargo-sort`, `cargo-fmt`                                                                                   | `clippy`             |
+| `GitHubActionsSpace` | `jactionlint`                                                                                               | `jactionlint-online` |
+| `DvcSpace`           | `dvc-check`                                                                                                 |                      |
+| `BaseNodeSpace`      | `stray-lockfiles`, `lint-script`, `typecheck-script`                                                        |                      |
+| `MintlifySpace`      |                                                                                                             | `docs-check`         |
+
+A project changes a step by name in its own `_get_lint_steps()`: it adds a step under a new name, drops one with `del`, and moves one to the other tier with a copy:
+
+```python
+from dataclasses import replace
+
+from bakelib import LintStep, PythonSpace
+
+
+class MySpace(PythonSpace):
+    def _get_lint_steps(self) -> dict[str, LintStep]:
+        steps = super()._get_lint_steps()
+        steps["ty"] = replace(steps["ty"], tier="slow")
+        del steps["deptry"]
+        steps["check-schema"] = LintStep(lambda: self.ctx.run("uv run check-schema"), tier="fast")
+        return steps
+```
+
+Override `_get_lint_steps()`, not `lint()` itself.
+
+## Fixed-point steps
+
+Some work must run at one moment whatever base order the Space that adds it sits in, such as the managed-content drift check before any formatter. `BaseSpace` offers a named spot for each; a Space fills one by extending its method with `super()`, and `BaseSpace` decides where it runs:
+
+| Method                                | Runs                                                         | Values                    |
+| ------------------------------------- | ------------------------------------------------------------ | ------------------------- |
+| `_get_lint_steps_before_format()`     | in `bake lint`, after the Migrations checks, before `oxfmt`  | `LintStep`                |
+| `_get_setup_dev_steps_before_clean()` | in `bake setup-dev`, before cleaning                         | callable taking no inputs |
+| `_get_update_steps_before_upgrade()`  | in `bake update`, before any upgrade                         | callable taking no inputs |
+| `_get_update_steps_after_upgrade()`   | in `bake update`, after upgrades and Migrations              | callable taking no inputs |
+
+`ManagedContentSpace` fills all four: `managed-content-drift`, `managed-content-sync`, `managed-content-lock` and `managed-content-refresh`. Each returns an ordered mapping of step name to what it runs, so a project drops or replaces a step by name as with lint steps. Steps placed in `_get_lint_steps_before_format()` also appear in `_get_lint_steps()`.
+
+## Setup-dev steps
+
+The project part of `bake setup-dev` runs the named steps of `_get_setup_dev_steps()` in order: the steps of `_get_setup_dev_steps_before_clean()`, then `clean`, `pre-commit-install`, `bakefile-sync` (`bakefile sync --frozen`, only for a standalone `bakefile.py`) and `install-dependencies` (the commands of `_get_install_commands()`). A project changes one by name, as with lint steps:
+
+```python
+from collections.abc import Callable
+
+from bakelib import PythonSpace
+
+
+class MySpace(PythonSpace):
+    def _get_setup_dev_steps(self) -> dict[str, Callable[[], object]]:
+        steps = super()._get_setup_dev_steps()
+        del steps["pre-commit-install"]
+        steps["clean"] = lambda: self.ctx.run("git clean -fdX -e '!.env'")
+        return steps
+```
 
 ## Version
 

@@ -1,6 +1,8 @@
 import contextlib
+import json
 import tomllib
 from collections.abc import Generator
+from importlib import resources
 from pathlib import Path
 from typing import ClassVar
 from unittest.mock import patch
@@ -11,21 +13,21 @@ from bake.cli.common.context import context
 from bake.ui.logger import strip_ansi
 from bakelib.managed_content import ManagedContentError, ManagedFile
 from bakelib.spaces import github_actions
-from bakelib.spaces.base import BaseSpace
+from bakelib.spaces.base import CiStep, ManagedContentSpace
 from bakelib.spaces.github_actions import (
     ZERV_CD_VERSIONING,
     ZERV_CHECK_DEPLOY_ENV_LABELS,
     ZERV_CHECK_DEPLOY_LABEL,
     ZERV_CI_VERSIONING,
     ZERV_CI_VERSIONING_MINIMAL,
+    ZERV_FLOW,
     ZERV_FLOW_BASE,
-    ZERV_FLOW_PYTHON,
     ZERV_FLOW_PYTHON_LIB,
     ZERV_PRE_COMMIT,
     ZERV_PUBLISH_PYPI,
     ZERV_PYTHON_LIB_WORKFLOWS,
-    ZERV_PYTHON_WORKFLOWS,
     ZERV_TEST,
+    ZERV_WORKFLOWS,
     ZervFlowGitHubActionsSpace,
     ZervFlowJob,
     ZervFlowJobs,
@@ -33,6 +35,7 @@ from bakelib.spaces.github_actions import (
     ZervFlowWorkflow,
     read_zerv_flow_jobs,
 )
+from bakelib.spaces.node import BunSpace
 from bakelib.spaces.python import PythonLibSpace, PythonSpace
 from tests.utils.cli import exit_code
 
@@ -80,8 +83,7 @@ PRE_COMMIT_JOB = "uses: ./.github/workflows/pre-commit.yml\n"
 PUBLISH_PYPI_JOB = "needs: zerv-versioning\nuses: ./.github/workflows/publish.yml\n"
 
 
-class FlowOnly(ZervFlowGitHubActionsSpace):
-    bake_manage_content: bool = True
+class FlowOnly(ZervFlowGitHubActionsSpace): ...
 
 
 class PythonJobs(ZervFlowGitHubActionsSpace):
@@ -103,28 +105,22 @@ class PublishJobs(PythonJobs):
         return jobs
 
 
-class FlowFirst(PythonJobs, PythonSpace):
-    bake_manage_content: bool = True
+class FlowFirst(PythonJobs, PythonSpace): ...
 
 
-class FlowLast(PythonSpace, PythonJobs):
-    bake_manage_content: bool = True
+class FlowLast(PythonSpace, PythonJobs): ...
 
 
-class FlowLib(PublishJobs, PythonLibSpace):
-    bake_manage_content: bool = True
+class FlowLib(PublishJobs, PythonLibSpace): ...
 
 
-class LibFlowLast(PythonLibSpace, PublishJobs):
-    bake_manage_content: bool = True
+class LibFlowLast(PythonLibSpace, PublishJobs): ...
 
 
-class FlowWithPythonLib(ZervFlowGitHubActionsSpace, PythonLibSpace):
-    bake_manage_content: bool = True
+class FlowWithPythonLib(ZervFlowGitHubActionsSpace, PythonLibSpace): ...
 
 
-class PythonNoFlow(PythonLibSpace):
-    bake_manage_content: bool = True
+class PythonNoFlow(PythonLibSpace, ManagedContentSpace): ...
 
 
 class ShowsCiExtra(FlowOnly):
@@ -147,8 +143,7 @@ class CompanySpace(PythonJobs):
         return jobs
 
 
-class CompanyRepo(CompanySpace, PythonSpace):
-    bake_manage_content: bool = True
+class CompanyRepo(CompanySpace, PythonSpace): ...
 
 
 class PlacesJobs(FlowFirst):
@@ -218,7 +213,7 @@ class ClaimsReleaserc(ClaimsFlowPath):
     claimed: ClassVar[str] = ".releaserc.mjs"
 
 
-class OtherOwner(BaseSpace):
+class OtherOwner(ManagedContentSpace):
     def _get_managed_files(self) -> dict[str, ManagedFile]:
         return {
             **super()._get_managed_files(),
@@ -233,17 +228,13 @@ class DeclaresTestWorkflow(ZervFlowGitHubActionsSpace):
         return jobs
 
 
-class FlowBeforeOtherOwner(DeclaresTestWorkflow, OtherOwner):
-    bake_manage_content: bool = True
+class FlowBeforeOtherOwner(DeclaresTestWorkflow, OtherOwner): ...
 
 
-class OtherOwnerBeforeFlow(OtherOwner, DeclaresTestWorkflow):
-    bake_manage_content: bool = True
+class OtherOwnerBeforeFlow(OtherOwner, DeclaresTestWorkflow): ...
 
 
 class ChangesTestTimeout(DeclaresTestWorkflow):
-    bake_manage_content: bool = True
-
     def _get_managed_files(self) -> dict[str, ManagedFile]:
         files = super()._get_managed_files()
         files[TEST_WORKFLOW] = files[TEST_WORKFLOW].set_default("test_timeout", "45")
@@ -286,6 +277,7 @@ class PreviousLayout(FlowOnly):
                 .read_template()
                 .replace(
                     "    {% hook zerv_flow_sections %}\n",
+                    "    {% hook zerv_flow_sections %}\n"
                     "\n    # (editable) jobs\n{% editable space_jobs %}\n{% endeditable %}\n"
                     "\n    # (editable) more jobs below\n{% editable jobs %}\n{% endeditable %}\n",
                 )
@@ -373,13 +365,15 @@ def _files(project: Path) -> dict[str, str]:
     }
 
 
-def _sync(space_cls: type[BaseSpace], project: Path) -> dict[str, str]:
+def _sync(space_cls: type[ManagedContentSpace], project: Path) -> dict[str, str]:
     with _in_project(project):
         space_cls().managed_content_sync()
     return _files(project)
 
 
-def _sync_error(space_cls: type[BaseSpace], project: Path, capsys: pytest.CaptureFixture) -> str:
+def _sync_error(
+    space_cls: type[ManagedContentSpace], project: Path, capsys: pytest.CaptureFixture
+) -> str:
     with _in_project(project):
         before = _files(project)
         code = exit_code(space_cls().managed_content_sync)
@@ -440,7 +434,7 @@ class TestSections:
 
     @pytest.mark.parametrize(("first", "last"), [(FlowFirst, FlowLast), (FlowLib, LibFlowLast)])
     def test_both_base_orders_render_identical_files(
-        self, tmp_path: Path, first: type[BaseSpace], last: type[BaseSpace]
+        self, tmp_path: Path, first: type[ManagedContentSpace], last: type[ManagedContentSpace]
     ) -> None:
         assert _sync(first, tmp_path / "first") == _sync(last, tmp_path / "last")
 
@@ -539,7 +533,11 @@ class TestDeclaringJobs:
         ("space_cls", "path"), [(ClaimsFlowPath, CI), (ClaimsReleaserc, ".releaserc.mjs")]
     )
     def test_a_reusable_workflow_on_a_path_the_flow_writes_fails(
-        self, tmp_path: Path, capsys: pytest.CaptureFixture, space_cls: type[BaseSpace], path: str
+        self,
+        tmp_path: Path,
+        capsys: pytest.CaptureFixture,
+        space_cls: type[ManagedContentSpace],
+        path: str,
     ) -> None:
         err = _sync_error(space_cls, tmp_path, capsys)
 
@@ -548,7 +546,7 @@ class TestDeclaringJobs:
 
     @pytest.mark.parametrize("space_cls", [FlowBeforeOtherOwner, OtherOwnerBeforeFlow])
     def test_a_reusable_workflow_another_space_manages_fails_in_either_base_order(
-        self, tmp_path: Path, capsys: pytest.CaptureFixture, space_cls: type[BaseSpace]
+        self, tmp_path: Path, capsys: pytest.CaptureFixture, space_cls: type[ManagedContentSpace]
     ) -> None:
         err = _sync_error(space_cls, tmp_path, capsys)
 
@@ -670,6 +668,24 @@ class TestVersioning:
             "\n    create-version-prefix-tags:\n"
         )
 
+    def test_cd_prefix_tags_move_only_when_semantic_release_published_a_release(
+        self, tmp_path: Path
+    ) -> None:
+        block = _versioning_jobs(_sync(FlowOnly, tmp_path)[CD])
+
+        assert (
+            "    create-version-prefix-tags:\n"
+            "        name: create-version-prefix-tags\n"
+            "        needs: [semantic-release, zerv-versioning]\n"
+            "        if: ${{ needs.semantic-release.outputs.new_release_published == 'true' }}\n"
+        ) in block
+
+    def test_every_cd_versioning_job_has_a_name(self, tmp_path: Path) -> None:
+        block = _versioning_jobs(_sync(FlowOnly, tmp_path)[CD])
+
+        for job in ["semantic-release", "zerv-versioning", "create-version-prefix-tags"]:
+            assert f"    {job}:\n        name: {job}\n" in block
+
     def test_a_space_replaces_one_cd_versioning_job_in_place(self, tmp_path: Path) -> None:
         block = _versioning_jobs(_sync(CompanyCdZervVersioning, tmp_path)[CD])
 
@@ -715,7 +731,7 @@ class TestVersioning:
         self,
         tmp_path: Path,
         capsys: pytest.CaptureFixture,
-        space_cls: type[BaseSpace],
+        space_cls: type[ManagedContentSpace],
         job: str,
         section: str,
     ) -> None:
@@ -876,7 +892,7 @@ class TestGates:
         self,
         tmp_path: Path,
         capsys: pytest.CaptureFixture,
-        space_cls: type[BaseSpace],
+        space_cls: type[ManagedContentSpace],
         job: str,
         places: tuple[str, ...],
     ) -> None:
@@ -904,7 +920,7 @@ class DeclaresLint(ShowsCiDeploy):
         return jobs
 
 
-def _edit_last_block(project: Path, space_cls: type[BaseSpace], job: str) -> None:
+def _edit_last_block(project: Path, space_cls: type[ManagedContentSpace], job: str) -> None:
     _sync(space_cls, project)
     workflow = project / CI
     workflow.write_text(workflow.read_text() + f"    {job}:\n        uses: a.yml\n")
@@ -1096,7 +1112,7 @@ class SamePinBlockFromTwoJobs(FlowOnly):
         return jobs
 
 
-def _edit(project: Path, space_cls: type[BaseSpace], old: str, new: str) -> None:
+def _edit(project: Path, space_cls: type[ManagedContentSpace], old: str, new: str) -> None:
     workflow = project / CI
     text = workflow.read_text()
     assert text.count(old) == 1
@@ -1378,8 +1394,7 @@ COMPANY_SERVICE = ZervFlowJobs(
 NO_VERSIONING_SET = ZervFlowJobs(ci=ZervFlowWorkflow(extra=[AFFECTED_PROJECTS]))
 
 
-class PicksPythonLib(ZervFlowGitHubActionsSpace):
-    bake_manage_content: bool = True
+class PicksPythonLib(ZervFlowGitHubActionsSpace, PythonSpace):
     zerv_flow = PYTHON_LIB
 
 
@@ -1388,7 +1403,6 @@ class PicksBase(FlowOnly):
 
 
 class AddsOnTopOfPythonLib(ZervFlowGitHubActionsSpace):
-    bake_manage_content: bool = True
     zerv_flow = PYTHON_LIB
 
     def _get_zerv_flow_jobs(self) -> ZervFlowJobs:
@@ -1403,21 +1417,17 @@ class CompanyServiceSpace(ZervFlowGitHubActionsSpace):
     zerv_flow = COMPANY_SERVICE
 
 
-class CompanyServiceRepo(CompanyServiceSpace, PythonSpace):
-    bake_manage_content: bool = True
+class CompanyServiceRepo(CompanyServiceSpace, PythonSpace): ...
 
 
-class CompanyServiceRepoFlowLast(PythonSpace, CompanyServiceSpace):
-    bake_manage_content: bool = True
+class CompanyServiceRepoFlowLast(PythonSpace, CompanyServiceSpace): ...
 
 
 class CompanyRepoWithOwnKind(CompanyServiceSpace, PythonSpace):
-    bake_manage_content: bool = True
     zerv_flow = PYTHON_LIB
 
 
 class PythonLibAfterPython(PythonSpace, ZervFlowGitHubActionsSpace):
-    bake_manage_content: bool = True
     zerv_flow = PYTHON_LIB
 
 
@@ -1520,7 +1530,7 @@ class TestKinds:
         [(CompanyServiceRepo, CompanyServiceRepoFlowLast), (PicksPythonLib, PythonLibAfterPython)],
     )
     def test_a_picked_kind_renders_the_same_in_both_base_orders(
-        self, tmp_path: Path, first: type[BaseSpace], last: type[BaseSpace]
+        self, tmp_path: Path, first: type[ManagedContentSpace], last: type[ManagedContentSpace]
     ) -> None:
         first_files = _sync(first, tmp_path / "first")
         last_files = _sync(last, tmp_path / "last")
@@ -1558,8 +1568,8 @@ SHIPPED_TEST = (
     "        uses: $/.github/workflows/test.yml\n"
     f"{TAKE_OVER}"
     "        secrets:\n"
-    "            SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}\n"
     "            CODECOV_TOKEN: ${{ secrets.CODECOV_TOKEN }}\n"
+    "            SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}\n"
 )
 SHIPPED_PRE_COMMIT = "    pre-commit:\n        uses: $/.github/workflows/pre-commit.yml\n"
 SHIPPED_TEST_AND_LINT = f"\n{CHECKS_BANNER}{SHIPPED_TEST}\n{SHIPPED_PRE_COMMIT}\n{MORE_JOBS}"
@@ -1590,12 +1600,10 @@ COMPANY_LIB = ZervFlowJobs(
 
 
 class PicksShippedPython(PythonSpace, ZervFlowGitHubActionsSpace):
-    bake_manage_content: bool = True
-    zerv_flow = ZERV_FLOW_PYTHON
+    zerv_flow = ZERV_FLOW
 
 
 class PicksShippedPythonLib(PythonLibSpace, ZervFlowGitHubActionsSpace):
-    bake_manage_content: bool = True
     zerv_flow = ZERV_FLOW_PYTHON_LIB
 
 
@@ -1607,13 +1615,12 @@ class ChangesShippedPythonLib(PicksShippedPythonLib):
             checks = workflow.checks
             del checks.jobs[checks.index("pre-commit")]
             checks.jobs[checks.index("test")] = COMPANY_TEST
-        for path in ZERV_PYTHON_WORKFLOWS:
+        for path in ZERV_WORKFLOWS:
             del jobs.workflows[path]
         return jobs
 
 
-class PicksCompanyLib(ZervFlowGitHubActionsSpace):
-    bake_manage_content: bool = True
+class PicksCompanyLib(ZervFlowGitHubActionsSpace, PythonLibSpace):
     zerv_flow = COMPANY_LIB
 
 
@@ -1645,7 +1652,7 @@ class TestShippedPythonKinds:
 
     @pytest.mark.parametrize("space_cls", [PicksShippedPython, PicksShippedPythonLib])
     def test_a_second_sync_of_a_picked_kind_writes_nothing(
-        self, tmp_path: Path, capsys: pytest.CaptureFixture, space_cls: type[BaseSpace]
+        self, tmp_path: Path, capsys: pytest.CaptureFixture, space_cls: type[ManagedContentSpace]
     ) -> None:
         files = _sync(space_cls, tmp_path)
         capsys.readouterr()
@@ -1699,14 +1706,14 @@ class TestShippedPythonKinds:
 
         assert _sync(PicksShippedPythonLib, tmp_path / "after") == before
         assert _sync(PicksShippedPython, tmp_path / "python")[CI] == before[CI]
-        assert set(ZERV_PYTHON_WORKFLOWS) == {TEST_WORKFLOW, PRE_COMMIT_WORKFLOW}
+        assert set(ZERV_WORKFLOWS) == {TEST_WORKFLOW, PRE_COMMIT_WORKFLOW}
 
     def test_a_kind_built_from_the_shipped_workflows_changes_its_own_copy(self) -> None:
-        kind = ZervFlowJobs(workflows=ZERV_PYTHON_WORKFLOWS)
+        kind = ZervFlowJobs(workflows=ZERV_WORKFLOWS)
 
         kind.workflows[PUBLISH_WORKFLOW] = ZERV_PYTHON_LIB_WORKFLOWS[PUBLISH_WORKFLOW]
 
-        assert set(ZERV_PYTHON_WORKFLOWS) == {TEST_WORKFLOW, PRE_COMMIT_WORKFLOW}
+        assert set(ZERV_WORKFLOWS) == {TEST_WORKFLOW, PRE_COMMIT_WORKFLOW}
 
     def test_a_company_kind_built_from_the_shipped_jobs_takes_their_workflows_as_one_value(
         self, tmp_path: Path
@@ -1732,7 +1739,139 @@ class TestShippedPythonKinds:
         assert "Checks" not in files[CI] + files[CD]
 
 
-EVENTS_MARKER = "on:\n    # (editable)\n"
+BARE_TEST = f"\n{CHECKS_BANNER}    test:\n        uses: $/.github/workflows/test.yml\n\n"
+LINT_DOCS = """\
+- name: lint-docs
+  uses: company/docs-action@0123456789abcdef0123456789abcdef01234567 # v1.0.0
+  env:
+      DOCS_TOKEN: ${{ secrets.DOCS_TOKEN }}
+"""
+
+
+class BunOnFlow(ZervFlowGitHubActionsSpace, BunSpace):
+    zerv_flow = ZERV_FLOW
+
+
+class PythonOnFlow(ZervFlowGitHubActionsSpace, PythonSpace):
+    zerv_flow = ZERV_FLOW
+
+
+class PythonWithoutSonar(PythonOnFlow):
+    def _get_ci_steps(self) -> dict[str, CiStep]:
+        steps = super()._get_ci_steps()
+        del steps["sonarqube-scan"]
+        return steps
+
+
+class PythonAndBunOnFlow(ZervFlowGitHubActionsSpace, PythonSpace, BunSpace):
+    zerv_flow = ZERV_FLOW
+
+
+class LibWithOwnInstall(PicksShippedPythonLib):
+    def _get_install_commands(self) -> list[str]:
+        return ["uv sync --frozen"]
+
+
+class PreCommitStepWithSecret(BunOnFlow):
+    def _get_ci_steps(self) -> dict[str, CiStep]:
+        return {
+            **super()._get_ci_steps(),
+            "lint-docs": CiStep(
+                "after_install", LINT_DOCS, frozenset({"pre-commit"}), frozenset({"DOCS_TOKEN"})
+            ),
+        }
+
+
+class TestSharedWorkflows:
+    def test_a_bun_project_gets_test_and_pre_commit_that_install_with_bun(
+        self, tmp_path: Path
+    ) -> None:
+        files = _sync(BunOnFlow, tmp_path)
+
+        for path in (TEST_WORKFLOW, PRE_COMMIT_WORKFLOW):
+            assert "run: bun install --frozen-lockfile --ignore-scripts\n" in files[path]
+            assert "uv sync" not in files[path]
+        assert "~/.bun/install/cache\n" in files[TEST_WORKFLOW]
+        assert "hashFiles('bun.lock', 'package.json')" in files[TEST_WORKFLOW]
+
+    def test_a_bun_project_passes_and_declares_no_secrets(self, tmp_path: Path) -> None:
+        files = _sync(BunOnFlow, tmp_path)
+
+        assert BARE_TEST in files[CI]
+        assert BARE_TEST in files[CD]
+        assert "secrets" not in files[TEST_WORKFLOW]
+
+    def test_a_python_project_passes_the_secrets_its_steps_need(self, tmp_path: Path) -> None:
+        files = _sync(PythonOnFlow, tmp_path)
+
+        assert files[CI].endswith(SHIPPED_TEST_AND_LINT)
+        assert "    secrets:\n            CODECOV_TOKEN:\n" in files[TEST_WORKFLOW]
+        assert "            SONAR_TOKEN:\n                required: false\n" in files[TEST_WORKFLOW]
+
+    def test_dropping_sonarqube_scan_by_name_drops_its_step_and_secret_everywhere(
+        self, tmp_path: Path
+    ) -> None:
+        files = _sync(PythonWithoutSonar, tmp_path)
+
+        assert "SONAR_TOKEN" not in files[CI] + files[CD] + files[TEST_WORKFLOW]
+        assert "sonarqube" not in files[TEST_WORKFLOW]
+        assert "target_python_version" not in files[TEST_WORKFLOW]
+        assert "CODECOV_TOKEN: ${{ secrets.CODECOV_TOKEN }}" in files[CI]
+
+    def test_the_test_cache_key_has_the_matrix_axes_of_the_stack(self, tmp_path: Path) -> None:
+        python = _sync(PythonOnFlow, tmp_path / "python")[TEST_WORKFLOW]
+        bun = _sync(BunOnFlow, tmp_path / "bun")[TEST_WORKFLOW]
+
+        assert "${{ runner.os }}-${{ matrix.python-version }}\n" in python
+        assert "${{ runner.os }}\n" in bun
+
+    def test_two_stacks_install_both_in_one_step(self, tmp_path: Path) -> None:
+        files = _sync(PythonAndBunOnFlow, tmp_path)
+
+        for path in (TEST_WORKFLOW, PRE_COMMIT_WORKFLOW):
+            assert (
+                "              run: |\n"
+                "                  bun install --frozen-lockfile --ignore-scripts\n"
+                "                  uv sync --all-extras --all-groups --frozen\n"
+            ) in files[path]
+
+    def test_publish_and_the_checks_install_through_the_install_commands(
+        self, tmp_path: Path
+    ) -> None:
+        files = _sync(LibWithOwnInstall, tmp_path)
+
+        for path in (TEST_WORKFLOW, PRE_COMMIT_WORKFLOW, PUBLISH_WORKFLOW):
+            assert "run: uv sync --frozen\n" in files[path]
+            assert "--all-extras" not in files[path]
+
+    def test_a_step_pinned_and_with_a_secret_reaches_only_its_workflow(
+        self, tmp_path: Path
+    ) -> None:
+        files = _sync(PreCommitStepWithSecret, tmp_path)
+
+        assert "lint-docs" not in files[TEST_WORKFLOW]
+        assert (
+            "            - name: lint-docs\n              # (editable) pin\n"
+            in files[PRE_COMMIT_WORKFLOW]
+        )
+        assert "    secrets:\n            DOCS_TOKEN:\n" in files[PRE_COMMIT_WORKFLOW]
+        assert "            DOCS_TOKEN: ${{ secrets.DOCS_TOKEN }}\n" in files[CI]
+        assert BARE_TEST in files[CI]
+
+    def test_a_step_pin_is_an_editable_block_named_after_the_job(self, tmp_path: Path) -> None:
+        _sync(PreCommitStepWithSecret, tmp_path)
+        text = (tmp_path / PRE_COMMIT_WORKFLOW).read_text()
+        bumped = text.replace("01234567 # v1.0.0", "fedcba98 # v1.1.0")
+        (tmp_path / PRE_COMMIT_WORKFLOW).write_text(bumped)
+
+        _sync(PreCommitStepWithSecret, tmp_path)
+
+        assert "fedcba98 # v1.1.0" in (tmp_path / PRE_COMMIT_WORKFLOW).read_text()
+        editable = _lock(tmp_path, PRE_COMMIT_WORKFLOW)["editable"]
+        assert list(editable) == ["pin_pre_commit_company_docs_action"]
+
+
+EVENTS_MARKER = "on:\n    # (editable) events\n"
 CI_EVENTS = "    pull_request:\n        types: [opened, synchronize, reopened]\n"
 CD_EVENTS = "    push:\n        branches:\n            - main\n    workflow_dispatch:\n"
 CD_EVENTS_WITH_INPUTS = """\
@@ -1747,31 +1886,30 @@ CD_EVENTS_WITH_INPUTS = """\
                 options: [staging, production]
 """
 REPO_EVENTS = "    pull_request:\n    merge_group:\n"
-CI_SETTINGS = """\
-permissions:
-    contents: read
-
+CI_CONCURRENCY = """\
 concurrency:
     group: ci-caller-${{ github.event.pull_request.number || github.ref }}
     cancel-in-progress: true
-
-jobs:
 """
-CD_SETTINGS = """\
-permissions:
-    contents: read
-
+CD_CONCURRENCY = """\
 concurrency:
     group: cd-caller-${{ github.ref }}
     cancel-in-progress: false
-
-jobs:
 """
+REPO_CONCURRENCY = """\
+concurrency:
+    group: ci-caller-${{ github.event.pull_request.number || github.ref }}
+    # cancelling a run mid-flight strands the lock harness's seeded sandbox locks
+    cancel-in-progress: false
+"""
+DEFAULT_PERMISSIONS = "permissions:\n    contents: read\n"
+REPO_PERMISSIONS = "permissions:\n    contents: read\n    id-token: write # trusted publishing\n"
+PERMISSIONS = f"# (editable) permissions\n{DEFAULT_PERMISSIONS}"
+CI_SETTINGS = f"{PERMISSIONS}\n# (editable) concurrency\n{CI_CONCURRENCY}\njobs:\n"
+CD_SETTINGS = f"{PERMISSIONS}\n# (editable) concurrency\n{CD_CONCURRENCY}\njobs:\n"
 
 
 class CompanyTriggers(PythonJobs):
-    bake_manage_content: bool = True
-
     def _get_managed_files(self) -> dict[str, ManagedFile]:
         files = super()._get_managed_files()
         files[CD] = files[CD].set_default("events", CD_EVENTS_WITH_INPUTS)
@@ -1821,44 +1959,66 @@ class TestTriggers:
         assert text.endswith(TEST_AND_LINT)
         assert _lock(tmp_path, CD)["editable"] == {"events": REPO_EVENTS}
 
-    @pytest.mark.parametrize("block", ["permissions", "concurrency"])
-    def test_permissions_and_concurrency_are_no_block_a_space_can_change(
-        self, tmp_path: Path, capsys: pytest.CaptureFixture, block: str
-    ) -> None:
+    def test_a_space_changes_the_default_permissions(self, tmp_path: Path) -> None:
         class SetsDefault(FlowOnly):
             def _get_managed_files(self) -> dict[str, ManagedFile]:
                 files = super()._get_managed_files()
-                files[CI] = files[CI].set_default(block, f"{block}: {{}}\n")
+                files[CI] = files[CI].set_default("permissions", REPO_PERMISSIONS)
                 return files
 
-        err = _sync_error(SetsDefault, tmp_path, capsys)
+        files = _sync(SetsDefault, tmp_path)
 
-        assert f"there is no editable block {block!r}" in err
+        assert (
+            f"# (editable) permissions\n{REPO_PERMISSIONS}\n"
+            f"# (editable) concurrency\n{CI_CONCURRENCY}" in files[CI]
+        )
+        assert PERMISSIONS in files[CD]
+        assert "editable" not in _lock(tmp_path, CI)
 
-    @pytest.mark.parametrize("path", [CI, CD], ids=["ci", "cd"])
     @pytest.mark.parametrize(
-        ("old", "new"),
-        [
-            ("permissions:\n    contents: read\n", "permissions:\n    contents: write\n"),
-            ("permissions:\n    contents: read\n", "permissions: write-all\n"),
-            ("    cancel-in-progress: ", "    queue: max\n    cancel-in-progress: "),
-            ("concurrency:\n    group: ", "concurrency:\n    group: mine-"),
-        ],
-        ids=["permission-scope", "permissions-key", "concurrency-key", "concurrency-group"],
+        ("path", "default"), [(CI, CI_CONCURRENCY), (CD, CD_CONCURRENCY)], ids=["ci", "cd"]
     )
-    def test_a_repo_s_edit_to_permissions_or_concurrency_is_refused_and_stores_no_block(
-        self, tmp_path: Path, capsys: pytest.CaptureFixture, path: str, old: str, new: str
+    def test_a_repo_s_edit_to_concurrency_is_kept_across_syncs(
+        self, tmp_path: Path, path: str, default: str
     ) -> None:
         workflow = tmp_path / path
         text = _sync(FlowOnly, tmp_path)[path]
-        assert text.count(old) == 1
-        workflow.write_text(text.replace(old, new))
-        capsys.readouterr()
+        workflow.write_text(text.replace(default, REPO_CONCURRENCY))
+        _sync(FlowOnly, tmp_path)
 
-        err = _sync_error(FlowOnly, tmp_path, capsys)
+        text = _sync(FlowOnly, tmp_path)[path]
 
-        assert f"{path}: expected " in err
-        assert "editable" not in _lock(tmp_path, path)
+        assert f"{PERMISSIONS}\n# (editable) concurrency\n{REPO_CONCURRENCY}\njobs:\n" in text
+        assert _lock(tmp_path, path)["editable"] == {"concurrency": REPO_CONCURRENCY}
+
+    def test_a_stored_concurrency_value_carries_over_into_the_file(self, tmp_path: Path) -> None:
+        _sync(FlowOnly, tmp_path)
+        lock = tmp_path / "bake.lock"
+        hash_line = f'hash = "{_lock(tmp_path, CI)["hash"]}"\n'
+        stored = f"editable.concurrency = {json.dumps(REPO_CONCURRENCY)}\n"
+        lock.write_text(lock.read_text().replace(hash_line, hash_line + stored))
+
+        text = _sync(FlowOnly, tmp_path)[CI]
+
+        assert f"{PERMISSIONS}\n# (editable) concurrency\n{REPO_CONCURRENCY}\njobs:\n" in text
+        assert _lock(tmp_path, CI)["editable"] == {"concurrency": REPO_CONCURRENCY}
+
+    @pytest.mark.parametrize("path", [CI, CD], ids=["ci", "cd"])
+    def test_a_repo_s_edit_to_permissions_is_kept_across_syncs(
+        self, tmp_path: Path, path: str
+    ) -> None:
+        workflow = tmp_path / path
+        text = _sync(FlowOnly, tmp_path)[path]
+        workflow.write_text(text.replace(DEFAULT_PERMISSIONS, REPO_PERMISSIONS))
+        _sync(FlowOnly, tmp_path)
+
+        text = _sync(FlowOnly, tmp_path)[path]
+
+        assert (
+            f"# (editable) permissions\n{REPO_PERMISSIONS}\n# (editable) concurrency\nconcurrency:"
+            in text
+        )
+        assert _lock(tmp_path, path)["editable"] == {"permissions": REPO_PERMISSIONS}
 
 
 class TestReadingJobFiles:
@@ -1945,3 +2105,133 @@ class TestPinSources:
         assert files["jobs/extra.yml"] == REPO_JOBS.format(checkout=NEW_CHECKOUT)
         assert files[CI] == old_ci.replace(OLD_CHECKOUT, NEW_CHECKOUT)
         assert "editable" not in _lock(tmp_path, CI)
+
+
+SHIPPED_CI = (resources.files(github_actions.__name__) / "managed" / "ci.yml").read_text()
+SHIPPED_CD = (resources.files(github_actions.__name__) / "managed" / "cd.yml").read_text()
+STAGED_FIX = "# staged: a fix to the fixed text, ahead of the release that ships it\n"
+
+
+def _staged(shipped: str) -> str:
+    # a repo stages a template fix: its own copy of the shipped text with one change
+    assert shipped.count("\npermissions:\n") == 1
+    return shipped.replace("\npermissions:\n", f"\n{STAGED_FIX}permissions:\n")
+
+
+class StagesFlowTemplates(FlowFirst):
+    def _get_managed_files(self) -> dict[str, ManagedFile]:
+        files = super()._get_managed_files()
+        files[CI] = ManagedFile.from_text(_staged(SHIPPED_CI))
+        files[CD] = ManagedFile.from_text(_staged(SHIPPED_CD))
+        return files
+
+
+class StagesLintedCi(DeclaresLintJob):
+    def _get_managed_files(self) -> dict[str, ManagedFile]:
+        files = super()._get_managed_files()
+        files[CI] = ManagedFile.from_text(_staged(SHIPPED_CI))
+        return files
+
+
+class DetachesStagedCi(FlowOnly):
+    def _get_managed_files(self) -> dict[str, ManagedFile]:
+        files = super()._get_managed_files()
+        files[CI] = ManagedFile.from_text("name: ci\n").detach()
+        return files
+
+
+class StagesCiWithoutHook(FlowOnly):
+    def _get_managed_files(self) -> dict[str, ManagedFile]:
+        files = super()._get_managed_files()
+        files[CI] = ManagedFile.from_text(
+            SHIPPED_CI.replace("    {% hook zerv_flow_sections %}\n", "")
+        )
+        return files
+
+
+class StagesOxfmtConfig(FlowOnly):
+    def _get_managed_files(self) -> dict[str, ManagedFile]:
+        files = super()._get_managed_files()
+        files["oxfmt.config.ts"] = ManagedFile.from_text("export default { staged: true };\n")
+        return files
+
+
+class TestReplacingATemplate:
+    @pytest.mark.parametrize("path", [CI, CD], ids=["ci", "cd"])
+    def test_a_replaced_flow_template_renders_its_own_text_and_the_sections(
+        self, tmp_path: Path, path: str
+    ) -> None:
+        text = _sync(StagesFlowTemplates, tmp_path)[path]
+
+        assert f"{STAGED_FIX}permissions:\n" in text
+        assert f"jobs:\n{VERSIONING_BANNER}" in text
+        assert text.endswith(TEST_AND_LINT)
+        assert _lock(tmp_path, path)["template"] == f"repo:{path}"
+
+    def test_a_replaced_flow_template_keeps_its_pin_blocks_across_syncs(
+        self, tmp_path: Path
+    ) -> None:
+        _sync(StagesLintedCi, tmp_path)
+        _edit(tmp_path, StagesLintedCi, "lint.yml@v1\n", "lint.yml@v2\n")
+
+        text = _sync(StagesLintedCi, tmp_path)[CI]
+
+        assert "lint.yml@v2\n" in text
+        assert f"{STAGED_FIX}permissions:\n" in text
+
+    def test_a_repo_s_edits_carry_over_into_the_replacement_and_back(self, tmp_path: Path) -> None:
+        _sync(FlowFirst, tmp_path)
+        workflow = tmp_path / CI
+        workflow.write_text(workflow.read_text().replace(CI_EVENTS, REPO_EVENTS))
+        _sync(FlowFirst, tmp_path)
+
+        staged = _sync(StagesFlowTemplates, tmp_path)[CI]
+        shipped = _sync(FlowFirst, tmp_path)[CI]
+
+        assert f"{STAGED_FIX}permissions:\n" in staged
+        assert STAGED_FIX not in shipped
+        for text in (staged, shipped):
+            assert f"{EVENTS_MARKER}{REPO_EVENTS}" in text
+            assert text.endswith(TEST_AND_LINT)
+
+    def test_a_detached_replaced_flow_template_gets_no_sections(self, tmp_path: Path) -> None:
+        (tmp_path / ".github" / "workflows").mkdir(parents=True)
+        (tmp_path / CI).write_text("name: mine\n")
+
+        files = _sync(DetachesStagedCi, tmp_path)
+
+        assert files[CI] == "name: mine\n"
+
+    def test_a_replaced_flow_template_without_the_sections_hook_fails(
+        self, tmp_path: Path, capsys: pytest.CaptureFixture
+    ) -> None:
+        err = _sync_error(StagesCiWithoutHook, tmp_path, capsys)
+
+        assert f"{CI} has no template hook 'zerv_flow_sections'" in err
+
+    def test_a_replaced_base_space_template_is_written_as_given(self, tmp_path: Path) -> None:
+        text = _sync(StagesOxfmtConfig, tmp_path)["oxfmt.config.ts"]
+
+        assert "export default { staged: true };\n" in text
+        assert _lock(tmp_path, "oxfmt.config.ts")["template"] == "repo:oxfmt.config.ts"
+
+
+class ReleasesFromDevelop(FlowOnly):
+    release_branch = "develop"
+
+
+class TestReleaseBranch:
+    def test_main_is_the_default_release_branch(self, tmp_path: Path) -> None:
+        files = _sync(FlowOnly, tmp_path)
+
+        assert "            - main\n" in files[CD]
+        assert "allowed_workflow_dispatch_branches: '[\"main\"]'" in files[CD]
+        assert 'branches: ["main"],' in files[".releaserc.mjs"]
+
+    def test_a_non_main_release_branch_reaches_every_place_it_appears(self, tmp_path: Path) -> None:
+        files = _sync(ReleasesFromDevelop, tmp_path)
+
+        assert "        branches:\n            - develop\n" in files[CD]
+        assert "allowed_workflow_dispatch_branches: '[\"develop\"]'" in files[CD]
+        assert 'branches: ["develop"],' in files[".releaserc.mjs"]
+        assert all("main" not in files[path] for path in (CD, ".releaserc.mjs"))

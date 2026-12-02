@@ -21,6 +21,8 @@ from bake import (
 )
 from bakelib import (
     FnoxSpace,
+    LintStep,
+    ManagedContentSpace,
     MetaBakebook,
     MintlifySpace,
     PythonLibSpace,
@@ -299,12 +301,12 @@ class MyBakebook(
     SecurityGitHubActionsSpace,
     RenovateSpace,
     PythonLibSpace,
+    ManagedContentSpace,
     FnoxSpace,
     MintlifySpace,
     ConsoleDemoBakebook,
     MetaBakebook,
 ):
-    bake_manage_content: bool = True
     bake_log: str = DEFAULT_BAKE_LOG
     bake_log_verbosity: params.BakeLogVerbosityField = 3
     bake_log_pretty: bool = DEFAULT_BAKE_LOG_PRETTY
@@ -373,9 +375,8 @@ class MyBakebook(
         # uv.lock recorded the relaxed floors; re-lock so it records the exact pins
         self.ctx.run("uv lock")
 
-    def _lint_slow(self) -> None:
-        super()._lint_slow()
-        self._guard_locked_pins()
+    def _get_lint_steps(self) -> dict[str, LintStep]:
+        return {**super()._get_lint_steps(), "locked-pins": LintStep(self._guard_locked_pins)}
 
     def _guard_locked_pins(self) -> None:
         lock_map = parse_lock_versions(UV_LOCK_PATH.read_text())

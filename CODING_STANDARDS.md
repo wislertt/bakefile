@@ -16,6 +16,21 @@ Mechanical rules live in `ruff` and `ty` (`bake lint`). This file holds the judg
 
 - Multi-line docstrings use NumPy format.
 
+## Spaces: the seam rule
+
+Every repo- or stack-dependent part of a Space is a named seam a repo reaches without copying. A repo that must copy a method, a template or a private name to change one thing ends up with a staging package. New and changed Spaces are reviewed against this rule.
+
+| What varies                         | Seam                                                                                                                                                                |
+| ----------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| A step of a command                 | A named step: a lint step in `_get_lint_steps()`, a fixed-point step, a CI step in `_get_ci_steps()`. Never a call buried in a method                               |
+| A value (script name, file, branch) | A class-attribute setting with a default, `None` to skip where that makes sense (`lint_script`, `trivyignore_file`, `release_branch`)                               |
+| Text in a shipped template          | An editable block, or a template hook a Space inserts at ("Rules for templates" in `docs/site/bakelib/managed-content.mdx`)                                         |
+| A whole template                    | Its entry in `_get_managed_files()`, replaceable with `ManagedFile.from_text(...)`; anything the Space adds goes in after it                                        |
+| A stack (Python, Node, Rust)        | The `BaseSpace` stack methods (install commands, CI cache paths and key files, CI steps, test matrix, test inputs) feeding shared templates, never a copy per stack |
+
+- A repo changes a step by name (replace, `del`, add), so a step bakelib adds later still reaches it. Skipping a parent method with `super(SomeBakelibClass, self)` means a seam is missing.
+- A seam's name is public: no repo should import a `_private` name from bakelib to reach it.
+
 ## Testing
 
 - With the `mock_ctx` fixture, assert on captured stderr (`capsys`) instead of patching. Dry-run prints every command, so output shows what would run and in what order. Patch only for error paths that would end the test, external services, or complex dependencies.
@@ -40,3 +55,4 @@ Read the matching file when working in that area:
 - `console` output helpers and colors: `src/bake/ui/README.md`
 - Verbosity and logging config (user-facing: `docs/site/usage/logging.mdx`): `src/bake/ui/logger/README.md`
 - GitHub Actions caching: `CONTRIBUTING.md`
+- Writing a managed-content template (what must be editable, block and hook names, comment markers): "Rules for templates" in `docs/site/bakelib/managed-content.mdx`

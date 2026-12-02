@@ -11,7 +11,7 @@ import zerv
 from tenacity import RetryCallState, retry, retry_if_exception_type, stop_after_attempt
 
 from bake import Context, StrOrNoneCompletedProcess, console, style
-from bakelib.spaces.base import BaseSpace
+from bakelib.spaces.base import BaseSpace, LintStep
 
 _RUSTUP_ERROR_66 = "os error 66"
 CARGO_TOML = "Cargo.toml"
@@ -187,15 +187,28 @@ class RustSpace(BaseSpace):
         run_rustup_update(self.ctx.run)
         self.ctx.run("rustup install stable")
 
-    def _lint_fast(self) -> None:
-        super()._lint_fast()
+    def _get_ci_cache_paths(self) -> set[str]:
+        return super()._get_ci_cache_paths() | {
+            "~/.cargo/registry/index",
+            "~/.cargo/registry/cache",
+            "~/.cargo/git/db",
+            "target",
+        }
 
-        self.ctx.run("cargo sort")
-        self.ctx.run("cargo +nightly fmt -- --check || (cargo +nightly fmt && exit 1)")
+    def _get_ci_cache_key_files(self) -> set[str]:
+        return super()._get_ci_cache_key_files() | {"Cargo.lock"}
 
-    def _lint_slow(self) -> None:
-        super()._lint_slow()
-        self.ctx.run("cargo +nightly clippy --all-targets --all-features -- -D warnings")
+    def _get_lint_steps(self) -> dict[str, LintStep]:
+        return {
+            **super()._get_lint_steps(),
+            "cargo-sort": self._command_lint_step("cargo sort", tier="fast"),
+            "cargo-fmt": self._command_lint_step(
+                "cargo +nightly fmt -- --check || (cargo +nightly fmt && exit 1)", tier="fast"
+            ),
+            "clippy": self._command_lint_step(
+                "cargo +nightly clippy --all-targets --all-features -- -D warnings"
+            ),
+        }
 
     def _update_project(self) -> None:
         super()._update_project()

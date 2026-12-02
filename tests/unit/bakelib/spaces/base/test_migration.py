@@ -19,6 +19,7 @@ from bake.utils.settings import bake_settings
 from bakelib import (
     BaseSpace,
     GitHubActionsSpace,
+    ManagedContentSpace,
     Migration,
     PythonSpace,
 )
@@ -65,12 +66,14 @@ def dated(expires: date, description: str = "Remove old-tool from mise.toml") ->
     return migration
 
 
-def space_with(migrations: dict[str, Migration]) -> BaseSpace:
+def space_with(migrations: dict[str, Migration], *, managed: bool = False) -> BaseSpace:
     class MigratingSpace(BaseSpace):
         def _get_migrations(self) -> dict[str, Migration]:
             return {**super()._get_migrations(), **migrations}
 
-    return MigratingSpace()
+    class ManagedMigratingSpace(MigratingSpace, ManagedContentSpace): ...
+
+    return ManagedMigratingSpace() if managed else MigratingSpace()
 
 
 class ParentSpace(BaseSpace):
@@ -275,8 +278,7 @@ class TestUpdateMigrations:
         mock_ctx.obj.invocation_dir = tmp_path
         mock_ctx.obj.chdir = Path("sub dir")
         mock_ctx.obj.use_global = True
-        space = space_with({"unuse-old-tool": UnuseToolMigration(applies=True)})
-        space.bake_manage_content = managed
+        space = space_with({"unuse-old-tool": UnuseToolMigration(applies=True)}, managed=managed)
 
         with mock_ctx:
             space.update(fast=2)
@@ -300,8 +302,7 @@ class TestUpdateMigrations:
         tmp_path: Path,
     ) -> None:
         monkeypatch.chdir(tmp_path)
-        space = space_with({"unuse-old-tool": UnuseToolMigration(applies=True)})
-        space.bake_manage_content = True
+        space = space_with({"unuse-old-tool": UnuseToolMigration(applies=True)}, managed=True)
 
         with mock_ctx:
             space.post_update()
@@ -311,7 +312,7 @@ class TestUpdateMigrations:
         assert err.index("mise unuse old-tool") < err.index("would write oxfmt.config.ts")
         assert list(tmp_path.iterdir()) == []
 
-    def test_post_update_skips_sync_when_managed_content_is_off(
+    def test_post_update_skips_sync_without_managed_content_space(
         self, mock_ctx: Context, capsys: pytest.CaptureFixture
     ) -> None:
         space = space_with({"unuse-old-tool": UnuseToolMigration(applies=True)})
@@ -326,8 +327,7 @@ class TestUpdateMigrations:
     def test_post_update_failing_apply_exits_2(
         self, mock_ctx: Context, capsys: pytest.CaptureFixture
     ) -> None:
-        space = space_with({"fail": FailingMigration()})
-        space.bake_manage_content = True
+        space = space_with({"fail": FailingMigration()}, managed=True)
 
         with mock_ctx, pytest.raises(typer.Exit) as exc_info:
             space.post_update()
