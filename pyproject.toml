@@ -54,10 +54,10 @@ locked = [
   "pyyaml==6.0.4",
   "rich==15.0.0",
   "ruff==0.17.6",
-  "ty==0.0.115",
+  "ty==1.0.0",
   "typer==0.29.3",
   "typing-extensions==4.16.0",
-  "uv==0.13.10"
+  "uv==0.13.12"
 ]
 lib = [
   "keyring>=25.7.0",

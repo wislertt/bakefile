@@ -1599,7 +1599,7 @@ class TestTakeover:
             .replace("version: 1.0", "version: 1.5")
             .replace("end: true", "end: false")
         )
-        ci.write_text(hand)
+        ci.write_bytes(hand.encode())
         with ctx:
             code = _sync_exit_code(BlocksSpace())
             after_error = _snapshot(project)

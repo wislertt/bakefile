@@ -18,6 +18,7 @@ LOCKFILES: dict[str, str] = {
 
 BUN_INSTALL = "bun install --frozen-lockfile"
 NPM_INSTALL = "npm ci"
+PACKAGE_JSON = "package.json"
 
 
 def _skipping_lifecycle_scripts(commands: list[str], install: str) -> list[str]:
@@ -44,7 +45,7 @@ class BaseNodeSpace(BaseSpace):
         return {**super()._get_required_cli_tools(), "node": None}
 
     def _scripts(self) -> dict[str, str]:
-        package_json = Path("package.json")
+        package_json = Path(PACKAGE_JSON)
         if not package_json.exists():
             return {}
         return json.loads(package_json.read_text()).get("scripts", {})
@@ -112,7 +113,7 @@ class BunSpace(BaseNodeSpace):
         return super()._get_ci_cache_paths() | {"~/.bun/install/cache", "node_modules"}
 
     def _get_ci_cache_key_files(self) -> set[str]:
-        return super()._get_ci_cache_key_files() | {"bun.lock", "package.json"}
+        return super()._get_ci_cache_key_files() | {"bun.lock", PACKAGE_JSON}
 
     def _update_project(self) -> None:
         super()._update_project()
@@ -137,7 +138,7 @@ class NpmSpace(BaseNodeSpace):
         return super()._get_ci_cache_paths() | {"~/.npm"}
 
     def _get_ci_cache_key_files(self) -> set[str]:
-        return super()._get_ci_cache_key_files() | {"package-lock.json", "package.json"}
+        return super()._get_ci_cache_key_files() | {"package-lock.json", PACKAGE_JSON}
 
     def _update_project(self) -> None:
         super()._update_project()
