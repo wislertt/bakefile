@@ -8,7 +8,7 @@ import zerv
 from bake._params import VerboseBoolOption
 from bake.ui.logger import strip_ansi
 from bakelib._params import DurationsOption
-from bakelib.spaces.base import BaseSpace, CiStep, LintStep
+from bakelib.spaces.base import BaseSpace, CiStep, LintStage, LintSteps
 from bakelib.spaces.base.steps import CiWorkflow
 
 VENV_BIN = Path.cwd() / ".venv" / "bin"
@@ -84,19 +84,25 @@ class PythonSpace(BaseSpace):
         tools[".venv/bin/python"] = {VENV_BIN}
         return tools
 
-    def _get_lint_steps(self) -> dict[str, LintStep]:
-        fast = partial(self._command_lint_step, tier="fast")
-        return {
-            **super()._get_lint_steps(),
-            "toml-sort-pyproject": fast(
-                "uv run toml-sort --sort-inline-arrays --in-place "
-                "--sort-first=project,dependency-groups pyproject.toml"
-            ),
-            "ruff-format": fast("uv run ruff format --exit-non-zero-on-format ."),
-            "ruff-check": fast("uv run ruff check --fix --exit-non-zero-on-fix ."),
-            "ty": fast("uv run ty check --error-on-warning --no-progress ."),
-            "deptry": fast("uv run deptry ."),
-        }
+    def _get_lint_steps(self) -> LintSteps:
+        formatter = partial(self._command_lint_step, tier="fast", priority=LintStage.FORMAT)
+        check = partial(self._command_lint_step, tier="fast")
+        return (
+            super()
+            ._get_lint_steps()
+            .add(
+                {
+                    "toml-sort-pyproject": formatter(
+                        "uv run toml-sort --sort-inline-arrays --in-place "
+                        "--sort-first=project,dependency-groups pyproject.toml"
+                    ),
+                    "ruff-format": formatter("uv run ruff format --exit-non-zero-on-format ."),
+                    "ruff-check": formatter("uv run ruff check --fix --exit-non-zero-on-fix ."),
+                    "ty": check("uv run ty check --error-on-warning --no-progress ."),
+                    "deptry": check("uv run deptry ."),
+                }
+            )
+        )
 
     def _test(
         self,

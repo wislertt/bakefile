@@ -199,16 +199,16 @@ def test_lint_fails_on_another_managers_lockfile_naming_it(
     mock_ctx: Context,
     capsys: pytest.CaptureFixture,
 ) -> None:
-    _package_json(project, {"lint": "eslint ."})
+    _package_json(project, {"typecheck": "tsc --noEmit"})
     (project / stray).write_text("")
     with mock_ctx:
         assert exit_code(lambda: space_cls().lint()) == 1
     err = _err(capsys)
     assert stray in err
-    assert "run lint" not in err
+    assert "run typecheck" not in err
 
 
-def test_lint_runs_the_base_steps_before_the_stray_lockfile_check(
+def test_lint_runs_the_formatters_before_the_stray_lockfile_check(
     project: Path, mock_ctx: Context, capsys: pytest.CaptureFixture
 ) -> None:
     _package_json(project, {"lint": "eslint ."})
@@ -216,8 +216,7 @@ def test_lint_runs_the_base_steps_before_the_stray_lockfile_check(
     with mock_ctx:
         assert exit_code(lambda: BunSpace().lint()) == 1
     err = _err(capsys)
-    assert err.index("oxfmt") < err.index("yarn.lock")
-    assert "run lint" not in err
+    assert err.index("oxfmt") < err.index("run lint") < err.index("yarn.lock")
 
 
 @pytest.mark.parametrize(

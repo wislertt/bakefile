@@ -1,7 +1,7 @@
 from pathlib import Path
 
 from bake import command
-from bakelib.spaces.base import BaseSpace, LintStep
+from bakelib.spaces.base import BaseSpace, LintStep, LintSteps
 
 
 class MintlifySpace(BaseSpace):
@@ -21,5 +21,5 @@ class MintlifySpace(BaseSpace):
     def _get_required_cli_tools(self) -> dict[str, set[Path] | None]:
         return {**super()._get_required_cli_tools(), "mint": None}
 
-    def _get_lint_steps(self) -> dict[str, LintStep]:
-        return {**super()._get_lint_steps(), "docs-check": LintStep(self.docs_check)}
+    def _get_lint_steps(self) -> LintSteps:
+        return super()._get_lint_steps().add({"docs-check": LintStep(self.docs_check)})

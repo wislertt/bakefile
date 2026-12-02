@@ -1,10 +1,17 @@
-from collections.abc import Callable
-from dataclasses import dataclass
-from typing import Literal
+import dataclasses
+from collections.abc import Callable, Iterator, Mapping
+from dataclasses import KW_ONLY, dataclass
+from enum import IntEnum
+from types import MappingProxyType
+from typing import Any, ClassVar, Literal, Self, TypeVar
 
 CiPhase = Literal["before_tools", "after_install", "after_test"]
 CiWorkflow = Literal["test", "pre-commit"]
 LintTier = Literal["fast", "slow"]
+SetupDevTier = Literal["platform", "tools", "project"]
+UpdateTier = Literal["platform", "tools", "project"]
+
+StepT = TypeVar("StepT", bound="Step")
 
 
 @dataclass(frozen=True)
@@ -15,7 +22,132 @@ class CiStep:
     secrets: frozenset[str] = frozenset()
 
 
+class LintStage(IntEnum):
+    PRE_FORMAT = 10
+    FORMAT = 20
+    CHECK = 30
+
+
 @dataclass(frozen=True)
-class LintStep:
+class Step:
+    _default_priorities: ClassVar[Mapping[str, int]] = MappingProxyType({})
+
     run: Callable[[], object]
+    _: KW_ONLY
+    tier: str
+    priority: int | None = None
+    # alone unless it says otherwise: a forgotten flag costs speed, not a race
+    parallel: bool = False
+    machine_lock: str | None = None
+    interactive: bool = False
+
+    def __post_init__(self) -> None:
+        if self.interactive and self.parallel:
+            raise ValueError("An interactive step cannot be parallel: it needs the terminal alone")
+
+    @property
+    def resolved_priority(self) -> int:
+        # resolved on read, so a step whose tier is replaced moves to that tier's stage
+        if self.priority is not None:
+            return self.priority
+        return self._default_priorities[self.tier]
+
+
+@dataclass(frozen=True)
+class LintStep(Step):
+    _default_priorities: ClassVar[Mapping[str, int]] = MappingProxyType(
+        {"fast": LintStage.CHECK, "slow": LintStage.CHECK}
+    )
+
+    _: KW_ONLY
     tier: LintTier = "slow"
+
+
+@dataclass(frozen=True)
+class SetupDevStep(Step):
+    _: KW_ONLY
+    tier: SetupDevTier
+
+
+@dataclass(frozen=True)
+class UpdateStep(Step):
+    _: KW_ONLY
+    tier: UpdateTier
+
+
+class Steps(Mapping[str, StepT]):
+    def __init__(self, steps: Mapping[str, StepT] | None = None) -> None:
+        self._steps: dict[str, StepT] = dict(steps or {})
+
+    def __getitem__(self, name: str) -> StepT:
+        return self._steps[name]
+
+    def __iter__(self) -> Iterator[str]:
+        return iter(self._steps)
+
+    def __len__(self) -> int:
+        return len(self._steps)
+
+    def __repr__(self) -> str:
+        return f"{type(self).__name__}({self._steps!r})"
+
+    def add(
+        self,
+        steps: Mapping[str, StepT],
+        *,
+        after: str | None = None,
+        before: str | None = None,
+    ) -> Self:
+        if after is not None and before is not None:
+            raise self._error("Pass after or before, not both.")
+        for name in steps:
+            if name in self._steps:
+                raise self._error(f"Step {name!r} already exists.")
+        anchor = after if after is not None else before
+        if anchor is None:
+            self._steps.update(steps)
+            return self
+        anchor_priority = self._require(anchor).resolved_priority
+        for name, step in steps.items():
+            if step.resolved_priority != anchor_priority:
+                # priority sorts before order, so the position would not hold
+                raise self._error(
+                    f"Step {name!r} has priority {step.resolved_priority} but {anchor!r} has "
+                    f"priority {anchor_priority}, so its position would be ignored."
+                )
+        names = list(self._steps)
+        split = names.index(anchor) + (1 if after is not None else 0)
+        ordered = {name: self._steps[name] for name in names[:split]}
+        ordered.update(steps)
+        ordered.update({name: self._steps[name] for name in names[split:]})
+        self._steps = ordered
+        return self
+
+    def replace(self, name: str, step: StepT | None = None, /, **changes: Any) -> Self:
+        current = self._require(name)
+        if step is not None and changes:
+            raise self._error("Pass a whole step or changes, not both.")
+        if step is None and not changes:
+            raise self._error("Pass a whole step or changes.")
+        self._steps[name] = step if step is not None else dataclasses.replace(current, **changes)
+        return self
+
+    def remove(self, *names: str) -> Self:
+        for name in names:
+            self._require(name)
+        for name in names:
+            self._steps.pop(name, None)
+        return self
+
+    def _require(self, name: str) -> StepT:
+        if name not in self._steps:
+            raise self._error(f"No step named {name!r}.")
+        return self._steps[name]
+
+    def _error(self, message: str) -> ValueError:
+        return ValueError(f"{message} Existing steps: {', '.join(self._steps) or '(none)'}.")
+
+
+LintSteps = Steps[LintStep]
+SetupDevSteps = Steps[SetupDevStep]
+UpdateSteps = Steps[UpdateStep]

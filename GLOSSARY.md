@@ -97,7 +97,7 @@ A named check `bake lint` runs, in the fast tier (every `bake lint`, so on every
 _Avoid_: lint hook, check (bare)
 
 **Fixed-point step**:
-A named step a Space adds at a spot `BaseSpace` fixes in `setup-dev`, `update` or `lint` (before cleaning, before or after upgrades, before formatting), so it runs at that moment whatever the Space's base order. `ManagedContentSpace` fills all four.
+A named step a Space adds at a spot `BaseSpace` fixes in `setup-dev` or `update` (before cleaning, before or after upgrades), so it runs at that moment whatever the Space's base order. `ManagedContentSpace` fills all three.
 _Avoid_: hook (bare)
 
 **CI step**:

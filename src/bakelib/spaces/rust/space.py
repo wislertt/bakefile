@@ -3,6 +3,7 @@ import shutil
 import subprocess
 import tomllib
 from collections.abc import Callable
+from functools import partial
 from pathlib import Path
 from typing import Any
 
@@ -11,7 +12,7 @@ import zerv
 from tenacity import RetryCallState, retry, retry_if_exception_type, stop_after_attempt
 
 from bake import Context, StrOrNoneCompletedProcess, console, style
-from bakelib.spaces.base import BaseSpace, LintStep
+from bakelib.spaces.base import BaseSpace, LintStage, LintSteps
 
 _RUSTUP_ERROR_66 = "os error 66"
 CARGO_TOML = "Cargo.toml"
@@ -198,17 +199,23 @@ class RustSpace(BaseSpace):
     def _get_ci_cache_key_files(self) -> set[str]:
         return super()._get_ci_cache_key_files() | {"Cargo.lock"}
 
-    def _get_lint_steps(self) -> dict[str, LintStep]:
-        return {
-            **super()._get_lint_steps(),
-            "cargo-sort": self._command_lint_step("cargo sort", tier="fast"),
-            "cargo-fmt": self._command_lint_step(
-                "cargo +nightly fmt -- --check || (cargo +nightly fmt && exit 1)", tier="fast"
-            ),
-            "clippy": self._command_lint_step(
-                "cargo +nightly clippy --all-targets --all-features -- -D warnings"
-            ),
-        }
+    def _get_lint_steps(self) -> LintSteps:
+        formatter = partial(self._command_lint_step, tier="fast", priority=LintStage.FORMAT)
+        return (
+            super()
+            ._get_lint_steps()
+            .add(
+                {
+                    "cargo-sort": formatter("cargo sort"),
+                    "cargo-fmt": formatter(
+                        "cargo +nightly fmt -- --check || (cargo +nightly fmt && exit 1)"
+                    ),
+                    "clippy": self._command_lint_step(
+                        "cargo +nightly clippy --all-targets --all-features -- -D warnings"
+                    ),
+                }
+            )
+        )
 
     def _update_project(self) -> None:
         super()._update_project()

@@ -17,7 +17,7 @@ from bakelib.refreshable_cache import (
     SecretUtilsFnoxCacheRegistry,
     SecretUtilsKeyringCacheRegistry,
 )
-from bakelib.spaces.base import BaseSpace, LintStep
+from bakelib.spaces.base import BaseSpace, LintSteps
 from bakelib.spaces.misc.fnox import FnoxSpace
 
 
@@ -173,7 +173,7 @@ class TestAssertSetupDev:
         class Demo(FnoxSpace[str | None]):
             fnox_bootstrap_secrets: ClassVar[Mapping[str, str]] = {"FNOX_X_TOKEN": "Tok"}
 
-            def _get_lint_steps(self) -> dict[str, LintStep]:
+            def _get_lint_steps(self) -> LintSteps:
                 raise AssertionError("fast=2 must skip lint")
 
             def test(self) -> None:

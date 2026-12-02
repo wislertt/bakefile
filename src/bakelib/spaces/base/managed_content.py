@@ -13,7 +13,7 @@ from bakelib.utils import Fetch
 from bakelib.utils.gitignore import GITHUB, Upstream, render_lines, stack_section
 
 from .space import BaseSpace
-from .steps import LintStep
+from .steps import LintStage, LintStep, LintSteps
 
 MANAGED_CONTENT_GROUP = "managed-content"
 GITIGNORE = ".gitignore"
@@ -100,12 +100,12 @@ class ManagedContentSpace(BaseSpace):
         fetch = Fetch.REFRESH if refresh else Fetch.WHEN_NEEDED
         self._managed_content(fetch).sync(dry_run=dry_run, force=force)
 
-    def _get_lint_steps_before_format(self) -> dict[str, LintStep]:
-        return {
-            **super()._get_lint_steps_before_format(),
-            # before any formatter, so drift is reported against the files as committed
-            "managed-content-drift": LintStep(self._check_managed_content_drift, tier="fast"),
-        }
+    def _get_lint_steps(self) -> LintSteps:
+        # before any formatter, so drift is reported against the files as committed
+        drift = LintStep(
+            self._check_managed_content_drift, tier="fast", priority=LintStage.PRE_FORMAT
+        )
+        return super()._get_lint_steps().add({"managed-content-drift": drift})
 
     def _get_setup_dev_steps_before_clean(self) -> dict[str, Callable[[], object]]:
         return {

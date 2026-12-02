@@ -28,7 +28,7 @@ Every repo- or stack-dependent part of a Space is a named seam a repo reaches wi
 | A whole template                    | Its entry in `_get_managed_files()`, replaceable with `ManagedFile.from_text(...)`; anything the Space adds goes in after it                                        |
 | A stack (Python, Node, Rust)        | The `BaseSpace` stack methods (install commands, CI cache paths and key files, CI steps, test matrix, test inputs) feeding shared templates, never a copy per stack |
 
-- A repo changes a step by name (replace, `del`, add), so a step bakelib adds later still reaches it. Skipping a parent method with `super(SomeBakelibClass, self)` means a seam is missing.
+- A repo changes a step by name (`add`, `replace` and `remove` on lint's `LintSteps`; replace, `del`, add on the other step mappings), so a step bakelib adds later still reaches it. Skipping a parent method with `super(SomeBakelibClass, self)` means a seam is missing.
 - A seam's name is public: no repo should import a `_private` name from bakelib to reach it.
 
 ## Environment variables

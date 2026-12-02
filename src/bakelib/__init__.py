@@ -14,7 +14,17 @@ from bakelib.bakebooks.meta import MetaBakebook, SubBakebook
 from bakelib.bakebooks.misc import BaseServiceUtils, CiVars, CleanUtils
 from bakelib.bakebooks.secret import SecretUtils
 from bakelib.managed_content import ManagedFile
-from bakelib.spaces.base import BaseSpace, CiStep, LintStep, ManagedContentSpace, Migration
+from bakelib.spaces.base import (
+    BaseSpace,
+    CiStep,
+    LintStage,
+    LintStep,
+    LintSteps,
+    ManagedContentSpace,
+    Migration,
+    SetupDevSteps,
+    UpdateSteps,
+)
 from bakelib.spaces.dvc import DvcSpace, MediaDvcSpace
 from bakelib.spaces.github_actions import (
     GitHubActionsSpace,
@@ -55,7 +65,9 @@ __all__ = [
     "FnoxSpace",
     "GcpLandingZoneEnv",
     "GitHubActionsSpace",
+    "LintStage",
     "LintStep",
+    "LintSteps",
     "ManagedContentSpace",
     "ManagedFile",
     "MediaDvcSpace",
@@ -71,10 +83,12 @@ __all__ = [
     "RustSpace",
     "SecretUtils",
     "SecurityGitHubActionsSpace",
+    "SetupDevSteps",
     "StagingEnvBakebook",
     "SubBakebook",
     "SubmodulesSpace",
     "TrivySpace",
+    "UpdateSteps",
     "ZervFlowGitHubActionsSpace",
     "__version__",
     "get_bakebook",

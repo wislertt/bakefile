@@ -5,7 +5,7 @@ from typing import ClassVar
 import typer
 
 from bake import command, console, style
-from bakelib.spaces.base import BaseSpace, LintStep
+from bakelib.spaces.base import BaseSpace, LintStage, LintStep, LintSteps
 
 LOCKFILES: dict[str, str] = {
     "bun.lock": "bun",
@@ -82,17 +82,25 @@ class BaseNodeSpace(BaseSpace):
             )
         raise typer.Exit(1)
 
-    def _get_lint_steps(self) -> dict[str, LintStep]:
-        return {
-            **super()._get_lint_steps(),
-            "stray-lockfiles": LintStep(self._fail_on_stray_lockfiles, tier="fast"),
-            "lint-script": LintStep(
-                lambda: self._run_script_if_present(self.lint_script), tier="fast"
-            ),
-            "typecheck-script": LintStep(
-                lambda: self._run_script_if_present(self.typecheck_script), tier="fast"
-            ),
-        }
+    def _get_lint_steps(self) -> LintSteps:
+        return (
+            super()
+            ._get_lint_steps()
+            .add(
+                {
+                    "stray-lockfiles": LintStep(self._fail_on_stray_lockfiles, tier="fast"),
+                    # the repo's own script may fix files, so it runs with the formatters
+                    "lint-script": LintStep(
+                        lambda: self._run_script_if_present(self.lint_script),
+                        tier="fast",
+                        priority=LintStage.FORMAT,
+                    ),
+                    "typecheck-script": LintStep(
+                        lambda: self._run_script_if_present(self.typecheck_script), tier="fast"
+                    ),
+                }
+            )
+        )
 
     def _run_script_if_present(self, name: str | None) -> None:
         if name and name in self._scripts():

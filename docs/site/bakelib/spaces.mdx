@@ -188,12 +188,18 @@ A custom Space is a Bakebook like any other - publish it as a package to share i
 
 `bake lint` runs named **lint steps**, each in the fast or the slow tier. Plain `bake lint` (and the pre-commit hook) runs the fast steps; `bake lint --slow` runs every step, as CI does. A step is slow unless its Space marks it fast, which a Space does only for a quick check that needs no network.
 
-`_get_lint_steps()` returns the steps as an ordered mapping of name to `LintStep`, and `bake lint` runs them in that order. Each Space extends its parent's mapping with `super()`, so `BaseSpace`'s steps (Migrations, the [fixed-point](#fixed-point-steps) steps before formatting, `oxfmt`) come first and stack checks follow in base order.
+`_get_lint_steps()` returns the steps as a `LintSteps` collection of name to `LintStep`, and each Space extends its parent's collection with `super()`. A step also has a priority, usually a named stage of `LintStage`: `PRE_FORMAT` (10), `FORMAT` (20) or `CHECK` (30, the default). `bake lint` runs the steps in priority order, and steps of one priority in the collection's order, which is base order. So every Space's formatters run before any Space's checks, whatever the base order, and a step can sit between two stages (`priority=LintStage.FORMAT + 5`).
+
+| Stage        | Steps                                                                                                                                                                 |
+| ------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `PRE_FORMAT` | `expired-migrations`, `pending-migrations`, `managed-content-drift`                                                                                                   |
+| `FORMAT`     | `oxfmt`, `toml-sort-mise`, `bakefile-lint`, `toml-sort-pyproject`, `ruff-format`, `ruff-check`, `cargo-sort`, `cargo-fmt`, `lint-script`                              |
+| `CHECK`      | `ty`, `deptry`, `clippy`, `typecheck-script`, `stray-lockfiles`, `jactionlint`, `jactionlint-online`, `docs-check`, `dvc-check`                                       |
 
 | Space                | Fast steps                                                                                                  | Slow steps           |
 | -------------------- | ----------------------------------------------------------------------------------------------------------- | -------------------- |
 | `BaseSpace`          | `expired-migrations`, `pending-migrations`, `oxfmt`, `toml-sort-mise`, `bakefile-lint`                      |                      |
-| `ManagedContentSpace` | `managed-content-drift` (before `oxfmt`)                                                                    |                      |
+| `ManagedContentSpace` | `managed-content-drift`                                                                                     |                      |
 | `PythonSpace`        | `toml-sort-pyproject`, `ruff-format`, `ruff-check`, `ty`, `deptry`                                          |                      |
 | `RustSpace`          | `cargo-sort`, `cargo-fmt`                                                                                   | `clippy`             |
 | `GitHubActionsSpace` | `jactionlint`                                                                                               | `jactionlint-online` |
@@ -201,37 +207,42 @@ A custom Space is a Bakebook like any other - publish it as a package to share i
 | `BaseNodeSpace`      | `stray-lockfiles`, `lint-script`, `typecheck-script`                                                        |                      |
 | `MintlifySpace`      |                                                                                                             | `docs-check`         |
 
-A project changes a step by name in its own `_get_lint_steps()`: it adds a step under a new name, drops one with `del`, and moves one to the other tier with a copy:
+A project changes the steps in its own `_get_lint_steps()` with three verbs, each returning the collection:
+
+- `add({name: step, ...})` adds steps under new names and fails when a name already exists.
+- `replace(name, tier=..., run=...)` changes only what is passed and keeps the rest of the step; `replace(name, step)` restates the whole step.
+- `remove(name, ...)` drops one or more steps.
+
+`replace` and `remove` fail on a name that does not exist, and every error lists the existing names, so a typo never leaves the old step running.
 
 ```python
-from dataclasses import replace
-
-from bakelib import LintStep, PythonSpace
+from bakelib import LintStep, LintSteps, PythonSpace
 
 
 class MySpace(PythonSpace):
-    def _get_lint_steps(self) -> dict[str, LintStep]:
+    def _get_lint_steps(self) -> LintSteps:
         steps = super()._get_lint_steps()
-        steps["ty"] = replace(steps["ty"], tier="slow")
-        del steps["deptry"]
-        steps["check-schema"] = LintStep(lambda: self.ctx.run("uv run check-schema"), tier="fast")
+        steps.replace("ty", tier="slow")
+        steps.remove("deptry")
+        steps.add({"check-schema": LintStep(lambda: self.ctx.run("uv run check-schema"), tier="fast")})
         return steps
 ```
+
+To place a step, prefer a priority: it names no other step, so it survives a rename upstream. Use `add({...}, after="name")` or `before="name"` (one of them) only for a spot between two steps of one priority; it fails when the name is unknown or when the new step's priority differs from that step's. A Space does not name a sibling Space's step, which is missing in a bakebook without that sibling; a repo's own bakebook may name anything it inherits.
 
 Override `_get_lint_steps()`, not `lint()` itself.
 
 ## Fixed-point steps
 
-Some work must run at one moment whatever base order the Space that adds it sits in, such as the managed-content drift check before any formatter. `BaseSpace` offers a named spot for each; a Space fills one by extending its method with `super()`, and `BaseSpace` decides where it runs:
+Some work in `bake setup-dev` and `bake update` must run at one moment whatever base order the Space that adds it sits in. `BaseSpace` offers a named spot for each; a Space fills one by extending its method with `super()`, and `BaseSpace` decides where it runs:
 
-| Method                                | Runs                                                         | Values                    |
-| ------------------------------------- | ------------------------------------------------------------ | ------------------------- |
-| `_get_lint_steps_before_format()`     | in `bake lint`, after the Migrations checks, before `oxfmt`  | `LintStep`                |
-| `_get_setup_dev_steps_before_clean()` | in `bake setup-dev`, before cleaning                         | callable taking no inputs |
-| `_get_update_steps_before_upgrade()`  | in `bake update`, before any upgrade                         | callable taking no inputs |
-| `_get_update_steps_after_upgrade()`   | in `bake update`, after upgrades and Migrations              | callable taking no inputs |
+| Method                                | Runs                                            | Values                    |
+| ------------------------------------- | ----------------------------------------------- | ------------------------- |
+| `_get_setup_dev_steps_before_clean()` | in `bake setup-dev`, before cleaning            | callable taking no inputs |
+| `_get_update_steps_before_upgrade()`  | in `bake update`, before any upgrade            | callable taking no inputs |
+| `_get_update_steps_after_upgrade()`   | in `bake update`, after upgrades and Migrations | callable taking no inputs |
 
-`ManagedContentSpace` fills all four: `managed-content-drift`, `managed-content-sync`, `managed-content-lock` and `managed-content-refresh`. Each returns an ordered mapping of step name to what it runs, so a project drops or replaces a step by name as with lint steps. Steps placed in `_get_lint_steps_before_format()` also appear in `_get_lint_steps()`.
+`ManagedContentSpace` fills all three: `managed-content-sync`, `managed-content-lock` and `managed-content-refresh`. Each returns an ordered mapping of step name to what it runs, so a project drops or replaces a step by name. In `bake lint` the same need is met by a stage: `managed-content-drift` is a `PRE_FORMAT` [lint step](#lint-steps).
 
 ## Setup-dev steps
 

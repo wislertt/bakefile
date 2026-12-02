@@ -6,7 +6,7 @@ import typer
 
 from bake import Context, console
 from bakelib.bakebooks.misc import CiVars
-from bakelib.spaces.base import LintStep, ManagedContentSpace, Migration
+from bakelib.spaces.base import LintStep, LintSteps, ManagedContentSpace, Migration
 from bakelib.utils._mise import local_mise_tools
 
 from .action_pins import bump_action_pins
@@ -43,12 +43,17 @@ class GitHubActionsSpace(ManagedContentSpace, CiVars):
     def _get_migrations(self) -> dict[str, Migration]:
         return {**super()._get_migrations(), "remove-actionlint": RemoveActionlint()}
 
-    def _get_lint_steps(self) -> dict[str, LintStep]:
-        return {
-            **super()._get_lint_steps(),
-            "jactionlint": LintStep(self._jactionlint, tier="fast"),
-            "jactionlint-online": LintStep(lambda: self._jactionlint("--online")),
-        }
+    def _get_lint_steps(self) -> LintSteps:
+        return (
+            super()
+            ._get_lint_steps()
+            .add(
+                {
+                    "jactionlint": LintStep(self._jactionlint, tier="fast"),
+                    "jactionlint-online": LintStep(lambda: self._jactionlint("--online")),
+                }
+            )
+        )
 
     def _jactionlint(self, *flags: str) -> None:
         # --profile overrides the config file's profile, so pass it only when set
