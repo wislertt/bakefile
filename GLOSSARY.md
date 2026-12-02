@@ -109,6 +109,13 @@ When a **step** runs. A number; lower runs first, equal numbers keep the order t
 A named **priority** of one **stepped command** (lint: pre-format, format, check), so Spaces that do not know each other can place steps relative to the same named moment.
 _Avoid_: fixed-point step, hook, ladder
 
+**Machine lock**:
+A name a **step** holds while it runs, shared by every bake process of the current user on the machine; a second step asking for the same name waits. For steps that change state outside the project, such as `brew` or `rustup`.
+_Avoid_: lock (bare), global lock, resource lock
+
+**Interactive step**:
+A **step** that may prompt. It runs alone and is shown with the terminal attached, not folded to one line.
+
 **CI step**:
 A named step a stack Space adds to the shared test or pre-commit workflow, such as Python's coverage upload; a project can drop one by name, and the secrets it needs go with it.
 _Avoid_: job (a CI step is one step inside a job)

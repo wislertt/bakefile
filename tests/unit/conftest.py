@@ -55,3 +55,12 @@ def no_local_mise_tools(monkeypatch: pytest.MonkeyPatch) -> None:
 def no_rustup_temp_cleanup(monkeypatch: pytest.MonkeyPatch) -> None:
     # the cleanup rmtrees the real ~/.rustup/tmp and downloads; xdist workers race on them
     monkeypatch.setattr("bakelib.spaces.rust.space._cleanup_rustup_temp_dirs", lambda: None)
+
+
+@pytest.fixture(autouse=True)
+def isolate_machine_locks(
+    tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # a step with a machine lock must not wait on, or block, a real bake on this machine
+    locks_dir = tmp_path_factory.mktemp("machine-locks")
+    monkeypatch.setattr("bakelib.spaces.base.machine_lock.machine_locks_dir", lambda: locks_dir)

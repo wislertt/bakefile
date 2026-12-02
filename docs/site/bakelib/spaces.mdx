@@ -275,6 +275,23 @@ The flags are also Python arguments, for a command that runs lint itself:
 self.lint(slow=1, exclude=["gen-*"], fail_fast=True)
 ```
 
+### Machine locks and interactive steps
+
+A step that changes state outside the project (a `brew` or `rustup` upgrade) names a **machine lock**: `LintStep(run, machine_lock="brew")`. The step holds that name while it runs, and a step asking for the same name waits, in any bake process of the current user on this machine. Two names do not block each other. A waiting step has no timeout (Ctrl-C is the way out) and says who holds the lock, again about every 30 seconds with the time waited:
+
+```
+waiting for machine lock "brew": held by pid 4312 (bake update in ~/repos/zerv), 2m30s
+```
+
+- The lock is an OS file lock on `bake/locks/<name>.lock` under `XDG_CACHE_HOME` (or `~/.cache`). The file stays after release; the lock itself is free the moment its holder ends, also when it is killed. A holder that is alive but stuck (a forgotten password prompt) keeps it, which is what the waiting line is for.
+- The holder's pid, command and folder are text for that line only, kept in `<name>.holder` beside the lock file. When that pid is no longer alive, the line says `held by another bake process`.
+- A name is a file name: letters, digits, `.`, `_` and `-`.
+- A step holding a machine lock must not start a bake that takes the same lock. There is no re-entrancy: the inner run waits for its own parent, and the waiting line shows why.
+- A dry run (`bake -n`) takes no lock.
+- OS file locks are unreliable on a network home directory (NFS); that case is untested.
+
+A step that may prompt (a sudo password, a login) sets `interactive=True`. It is shown as an open block, never folded to a row, so the prompt stays visible, and it cannot also be `parallel`. Run the prompting command with `self.ctx.run(cmd, interactive=True)`, which puts it on bake's own terminal. With no terminal (CI, a child of `foreach`) the step still runs and the tool decides what to do without one.
+
 ## Fixed-point steps
 
 Some work in `bake setup-dev` and `bake update` must run at one moment whatever base order the Space that adds it sits in. `BaseSpace` offers a named spot for each; a Space fills one by extending its method with `super()`, and `BaseSpace` decides where it runs:

@@ -14,6 +14,7 @@ from bake.ui.look import MARKS, format_duration
 from bake.ui.run.step import current_step, exit_code_of
 from bake.ui.summary import RunSummary
 
+from .machine_lock import machine_lock
 from .steps import Step
 
 __all__ = [
@@ -117,12 +118,23 @@ def _report(exc: Exception) -> None:
             console.err.print(line, markup=False, highlight=False, emoji=False)
 
 
+def _run_step(ctx: Context, step: Step) -> None:
+    # a dry run changes nothing on the machine, so it neither waits nor makes others wait
+    if step.machine_lock is None or ctx.dry_run:
+        step.run()
+        return
+    # taken inside the step's row, so the wait shows there and counts in its time
+    with machine_lock(step.machine_lock):
+        step.run()
+
+
 def _run_alone(ctx: Context, name: str, step: Step, *, name_width: int) -> int:
+    # -v shows every step's full output, and a step that may prompt keeps the terminal
+    collapse = ctx.verbosity == 0 and not step.interactive
     try:
-        # -v shows every step's full output
-        with ctx.step(name, collapse=ctx.verbosity == 0, name_width=name_width):
+        with ctx.step(name, collapse=collapse, name_width=name_width):
             try:
-                step.run()
+                _run_step(ctx, step)
             except (typer.Exit, SystemExit):
                 raise
             except Exception as exc:

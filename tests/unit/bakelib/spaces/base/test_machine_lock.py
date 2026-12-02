@@ -1,0 +1,206 @@
+import os
+import signal
+import subprocess
+import sys
+import threading
+import time
+from collections.abc import Callable, Generator
+from pathlib import Path
+
+import pytest
+
+from bakelib.spaces.base.machine_lock import machine_lock, machine_locks_dir
+
+_HOLD = """
+import sys, time
+from pathlib import Path
+from bakelib.spaces.base.machine_lock import machine_lock
+
+with machine_lock(sys.argv[1], command="bake update", folder=Path(sys.argv[2])):
+    print("held", flush=True)
+    time.sleep(60)
+"""
+
+
+@pytest.fixture
+def cache_home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    home = tmp_path / "cache"
+    monkeypatch.setenv("XDG_CACHE_HOME", str(home))
+    # the real resolver again: the autouse fixture points it at a fixed temp folder
+    monkeypatch.setattr("bakelib.spaces.base.machine_lock.machine_locks_dir", machine_locks_dir)
+    return home
+
+
+@pytest.fixture
+def holder(cache_home: Path, tmp_path: Path) -> Generator[subprocess.Popen[str]]:
+    # a second real process: an OS lock is only proven across processes
+    _ = cache_home
+    folder = tmp_path / "zerv"
+    folder.mkdir()
+    proc = subprocess.Popen(
+        [sys.executable, "-c", _HOLD, "brew", str(folder)], stdout=subprocess.PIPE, text=True
+    )
+    assert proc.stdout is not None
+    assert proc.stdout.readline().strip() == "held"
+    yield proc
+    proc.kill()
+    proc.wait()
+
+
+def _wait_in_thread(
+    name: str, said: list[str], *, repeat_seconds: float = 30.0
+) -> tuple[threading.Thread, list[float]]:
+    got: list[float] = []
+
+    def wait() -> None:
+        with machine_lock(name, say=said.append, repeat_seconds=repeat_seconds):
+            got.append(time.monotonic())
+
+    thread = threading.Thread(target=wait)
+    thread.start()
+    return thread, got
+
+
+def _until(condition: Callable[[], object], timeout: float = 10.0) -> None:
+    deadline = time.monotonic() + timeout
+    while not condition():
+        assert time.monotonic() < deadline, "timed out"
+        time.sleep(0.01)
+
+
+def test_locks_dir_is_bake_locks_under_xdg_cache_home(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path))
+
+    assert machine_locks_dir() == tmp_path / "bake" / "locks"
+
+
+def test_locks_dir_falls_back_to_the_home_cache_folder(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("XDG_CACHE_HOME", raising=False)
+
+    assert machine_locks_dir() == Path.home() / ".cache" / "bake" / "locks"
+
+
+def test_a_free_lock_is_taken_without_a_word_and_its_file_stays_after_release(
+    cache_home: Path,
+) -> None:
+    said: list[str] = []
+
+    with machine_lock("brew", say=said.append):
+        pass
+
+    assert said == []
+    assert (cache_home / "bake" / "locks" / "brew.lock").is_file()
+
+
+def test_a_waiter_names_the_holder_and_repeats_with_the_elapsed_time(
+    holder: subprocess.Popen[str], tmp_path: Path
+) -> None:
+    said: list[str] = []
+    thread, got = _wait_in_thread("brew", said, repeat_seconds=0.2)
+    _until(lambda: len(said) >= 2)
+    assert not got
+
+    assert said[0] == (
+        f'waiting for machine lock "brew": held by pid {holder.pid} '
+        f"(bake update in {tmp_path / 'zerv'})"
+    )
+    assert said[1].startswith(said[0] + ", 0.")
+    assert said[1].endswith("s")
+    holder.kill()
+    thread.join(timeout=10)
+    assert got
+
+
+def test_the_lock_is_free_at_once_when_its_holder_is_killed(
+    holder: subprocess.Popen[str],
+) -> None:
+    said: list[str] = []
+    thread, got = _wait_in_thread("brew", said)
+    _until(lambda: said)
+
+    killed_at = time.monotonic()
+    os.kill(holder.pid, signal.SIGKILL)
+    thread.join(timeout=10)
+
+    assert got
+    assert got[0] - killed_at < 2
+
+
+def test_a_waiter_says_another_bake_process_when_the_recorded_pid_is_not_alive(
+    cache_home: Path,
+) -> None:
+    dead = subprocess.Popen([sys.executable, "-c", "pass"])
+    dead.wait()
+    said: list[str] = []
+    with machine_lock("brew"):
+        # the details a killed holder left behind, while someone else holds the lock
+        (cache_home / "bake" / "locks" / "brew.holder").write_text(
+            f'{{"pid": {dead.pid}, "command": "bake update", "folder": "/gone"}}'
+        )
+        thread, got = _wait_in_thread("brew", said)
+        _until(lambda: said)
+
+    thread.join(timeout=10)
+    assert got
+    assert said == ['waiting for machine lock "brew": held by another bake process']
+
+
+def test_holder_details_take_no_part_in_who_gets_the_lock(cache_home: Path) -> None:
+    locks = cache_home / "bake" / "locks"
+    locks.mkdir(parents=True)
+    # details naming a live pid, with nobody holding the OS lock
+    (locks / "brew.holder").write_text(
+        f'{{"pid": {os.getpid()}, "command": "bake update", "folder": "/x"}}'
+    )
+    said: list[str] = []
+
+    with machine_lock("brew", say=said.append):
+        pass
+
+    assert said == []
+
+
+def test_two_names_do_not_block_each_other(holder: subprocess.Popen[str]) -> None:
+    _ = holder
+    said: list[str] = []
+
+    with machine_lock("rustup", say=said.append):
+        pass
+
+    assert said == []
+
+
+def test_two_threads_of_one_process_wait_for_each_other(cache_home: Path) -> None:
+    _ = cache_home
+    said: list[str] = []
+    with machine_lock("brew"):
+        thread, got = _wait_in_thread("brew", said)
+        _until(lambda: said)
+        assert not got
+
+    thread.join(timeout=10)
+    assert got
+    assert f"held by pid {os.getpid()} " in said[0]
+
+
+def test_a_folder_under_home_is_shown_with_a_tilde(
+    cache_home: Path, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    _ = cache_home
+    monkeypatch.setattr(Path, "home", lambda: tmp_path)
+    said: list[str] = []
+    with machine_lock("brew", command="bake update", folder=tmp_path / "repos" / "zerv"):
+        thread, _got = _wait_in_thread("brew", said)
+        _until(lambda: said)
+
+    thread.join(timeout=10)
+    assert said[0].endswith(f"(bake update in {Path('~/repos/zerv')})")
+
+
+@pytest.mark.parametrize("name", ["", "../brew", "a/b", ".hidden"])
+def test_a_name_that_is_not_a_plain_file_name_is_refused(cache_home: Path, name: str) -> None:
+    _ = cache_home
+    with pytest.raises(ValueError, match="machine lock name"), machine_lock(name):
+        pass
