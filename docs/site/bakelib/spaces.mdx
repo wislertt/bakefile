@@ -448,7 +448,8 @@ Override `_get_update_steps()`, not `update()` itself. A step is written once an
 `bake update` takes the flags of [setup-dev](#running-setup-dev), with the same meanings and the same default of stopping at the first failure. The tier flags, `--include`, `--exclude`, `--fail-fast` and `--concurrency` are passed on to `bake post-update`, so a selection covers the steps of both processes, and `--plan` lists them all.
 
 - After a fail-fast stop, `post-update` does not start. With `--no-fail-fast` it starts whatever failed before it, and `bake update` still exits 1.
-- Each of the two processes ends with its own tally: `post-update` for the steps at `POST` or above, then `update` for the steps below.
+- The two processes end with one run summary and one tally (`update  14 passed in 41s`), printed by `bake update`: the entries of `post-update` come after its own, and a step failed, or skipped after a fail-fast stop, counts in that tally whichever process it belongs to.
+- If `post-update` ends without reporting its steps, the tally counts only the steps below `POST` and an error entry says so.
 - `bake --dry-run update` prints the `bake post-update` command and does not start it.
 
 ## Version

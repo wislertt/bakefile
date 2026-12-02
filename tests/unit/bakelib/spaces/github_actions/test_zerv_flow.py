@@ -38,6 +38,7 @@ from bakelib.spaces.github_actions import (
 from bakelib.spaces.node import BunSpace
 from bakelib.spaces.python import PythonLibSpace, PythonSpace
 from tests.utils.cli import exit_code
+from tests.utils.post_update import PostUpdateProcess
 
 CI = ".github/workflows/ci.yml"
 CD = ".github/workflows/cd.yml"
@@ -2097,7 +2098,9 @@ class TestPinSources:
         with (
             _in_project(tmp_path),
             context(chdir=tmp_path, dry_run=False) as ctx,
-            patch.object(ctx, "run", side_effect=actions_up_on_workflows),
+            patch.object(
+                ctx, "run", side_effect=PostUpdateProcess(also=actions_up_on_workflows).run
+            ),
         ):
             ListsJobSources().update(fast=2)
         files = _sync(ListsJobSources, tmp_path)

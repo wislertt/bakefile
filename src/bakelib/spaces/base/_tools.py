@@ -1,6 +1,8 @@
 import os
 import shlex
 import shutil
+import tempfile
+import time
 from collections.abc import Generator, Sequence
 from contextlib import AbstractContextManager, contextmanager
 from dataclasses import replace
@@ -13,7 +15,7 @@ import typer
 
 from bake import command, console
 from bake._params import fast_option
-from bake.utils.settings import PlatformType
+from bake.utils.settings import ENV__BAKE_RUN_SUMMARY_FILE, PlatformType
 from bakelib._params import (
     ConcurrencyOption,
     ExcludeOption,
@@ -30,7 +32,16 @@ from bakelib.utils._mise import (
 )
 
 from ._lint import _LintSpace
-from .step_runner import PlannedStep, StepAround, plan_steps, run_stepped_command
+from .step_runner import (
+    PlannedStep,
+    StepAround,
+    StepsInterrupted,
+    StepsResult,
+    add_tally,
+    plan_steps,
+    run_stepped_command,
+    run_steps,
+)
 from .steps import (
     CiStep,
     SetupDevStage,
@@ -46,6 +57,7 @@ from .steps import (
 PLATFORM_TIER = "platform"
 TIERS = (PLATFORM_TIER, "tools", "project")
 _FORCE_COLOR_VARIABLES = ("FORCE_COLOR", "CLICOLOR_FORCE")
+_INTERRUPTED_EXIT_CODE = 130
 
 
 def orjson_default(obj):
@@ -414,22 +426,39 @@ class _ToolsSpace(_LintSpace):
                 self.ctx, "update", planned, UpdateStage, show_plan=True, fail_fast=fail_fast
             )
             return
-        hand_over = any(item.selected for item in planned if _runs_in_post_update(item))
+        own = [item for item in planned if not _runs_in_post_update(item)]
+        handed_over = [
+            item.name for item in planned if item.selected and _runs_in_post_update(item)
+        ]
+        result: StepsResult | None = None
+        post_update_failed = False
         try:
-            self._run_update_steps(
-                "update",
-                [item for item in planned if not _runs_in_post_update(item)],
-                fail_fast=fail_fast,
-                concurrency=concurrency,
-            )
-        except typer.Exit:
-            if fail_fast or not hand_over:
+            try:
+                result = run_steps(
+                    self.ctx,
+                    self._alone_on_an_unsupported_platform(own),
+                    fail_fast=fail_fast,
+                    concurrency=concurrency,
+                    around=self._platform_step_context(),
+                )
+            except StepsInterrupted as exc:
+                result = exc.result
+                result.skipped += handed_over
                 raise
-            # keep going: the steps of post-update still run, and the failure still counts
-            self._start_post_update(fast, tier, include, exclude, fail_fast, concurrency)
-            raise
-        if hand_over:
-            self._start_post_update(fast, tier, include, exclude, fail_fast, concurrency)
+            if handed_over and fail_fast and result.failed:
+                # one tally for the whole update: these steps never started either
+                result.skipped += handed_over
+            elif handed_over:
+                # keep going: the steps of post-update run after a failure, which still counts
+                post_update_failed = self._start_post_update(
+                    result, fast, tier, include, exclude, fail_fast, concurrency
+                )
+        finally:
+            # a dry run ran nothing, so it has no result to report
+            if result is not None and not self.ctx.dry_run:
+                add_tally(self.ctx.summary, "update", result)
+        if result.failed or post_update_failed:
+            raise typer.Exit(1)
 
     @command(name="post-update", hidden=True, help="Finish `bake update` with the upgraded code")
     def post_update(
@@ -480,13 +509,14 @@ class _ToolsSpace(_LintSpace):
 
     def _start_post_update(
         self,
+        result: StepsResult,
         fast: int,
         tier: UpdateTier | None,
         include: Sequence[str] | None,
         exclude: Sequence[str] | None,
         fail_fast: bool,
         concurrency: int,
-    ) -> None:
+    ) -> bool:
         args = ["post-update"]
         if fast:
             args.append("-" + "f" * fast)
@@ -500,6 +530,43 @@ class _ToolsSpace(_LintSpace):
         if concurrency:
             args += ["--concurrency", str(concurrency)]
         # in a log the forced colour would make the new process draw live rows into it
-        env = None if console.err.is_interactive else dict.fromkeys(_FORCE_COLOR_VARIABLES)
-        # a fresh process imports what the upgrades installed; it gets the terminal for its rows
-        self.ctx.run(self._bake_command(shlex.join(args)), interactive=True, env=env)
+        env: dict[str, str | None] = (
+            {} if console.err.is_interactive else dict.fromkeys(_FORCE_COLOR_VARIABLES)
+        )
+        command = self._bake_command(shlex.join(args))
+        if self.ctx.dry_run:
+            self.ctx.run(command, interactive=True, env=env)
+            return False
+        with tempfile.TemporaryDirectory(prefix="bake-run-summary-") as folder:
+            summary_file = Path(folder) / "run-summary.json"
+            # passed by hand: bake strips internal variables from every command it runs
+            env[ENV__BAKE_RUN_SUMMARY_FILE] = str(summary_file)
+            started = time.monotonic()
+            exit_code = 1
+            try:
+                # a fresh process imports what the upgrades installed; it gets the terminal
+                exit_code = self.ctx.run(command, interactive=True, env=env, check=False).returncode
+            except KeyboardInterrupt:
+                exit_code = _INTERRUPTED_EXIT_CODE
+                result.interrupted = True
+                raise
+            finally:
+                result.seconds += time.monotonic() - started
+                self._merge_post_update(result, summary_file, exit_code)
+        return exit_code != 0
+
+    def _merge_post_update(self, result: StepsResult, summary_file: Path, exit_code: int) -> None:
+        reported = self.ctx.summary.absorb(summary_file)
+        if reported is None:
+            self.ctx.summary.error(
+                f"post-update ended without reporting its steps (exit {exit_code})"
+            )
+            return
+        for steps in reported:
+            result.passed += steps.passed
+            result.failed += steps.failed
+            result.skipped += steps.skipped
+            result.interrupted = result.interrupted or steps.interrupted
+        if exit_code and not result.interrupted and not any(steps.failed for steps in reported):
+            # it failed outside a step, so the tally alone would read as a pass
+            self.ctx.summary.error(f"post-update failed (exit {exit_code})")

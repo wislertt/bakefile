@@ -12,6 +12,7 @@ from bakelib.spaces.base import BaseSpace
 from bakelib.spaces.github_actions.space import GitHubActionsSpace
 from bakelib.utils._mise import local_mise_tools
 from tests.utils.cli import exit_code
+from tests.utils.post_update import PostUpdateProcess
 
 OLD_PIN = f"actions/checkout@{'a' * 40} # v1.0.0"
 NEW_PIN = f"actions/checkout@{'b' * 40} # v1.1.0"
@@ -162,7 +163,11 @@ class TestGitHubActionsSpace:
 
         with (
             context(chdir=tmp_path, dry_run=False) as ctx,
-            patch.object(ctx, "run", side_effect=lambda cmd, **_kwargs: steps.append(cmd)),
+            patch.object(
+                ctx,
+                "run",
+                side_effect=PostUpdateProcess(also=lambda cmd, **_kwargs: steps.append(cmd)).run,
+            ),
         ):
             # one at a time, so the parallel project steps record in plan order
             RepoPinSources().update(fast=2, concurrency=1)

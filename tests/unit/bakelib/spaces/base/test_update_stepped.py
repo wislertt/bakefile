@@ -1,4 +1,5 @@
 import shlex
+import subprocess
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any, ClassVar
@@ -31,6 +32,7 @@ from bakelib import (
     UpdateSteps,
 )
 from bakelib.spaces.base.steps import Steps
+from tests.utils.post_update import PostUpdateProcess
 
 
 @pytest.fixture(autouse=True)
@@ -269,6 +271,7 @@ def test_update_runs_the_steps_below_post_then_starts_post_update(
     assert _ran(err) == ALL_IN_ORDER
     assert _handovers(err, mock_ctx) == [""]
     assert strip_ansi(err).index("echo project-b") < strip_ansi(err).index("post-update")
+    assert mock_ctx.summary.entries == ()
 
 
 @pytest.mark.parametrize(
@@ -315,25 +318,154 @@ def test_update_starts_no_second_process_when_no_selected_step_sits_at_post(
     assert "post-update" not in capsys.readouterr().err
 
 
+def _steps(**fields: Any) -> dict[str, Any]:
+    result = {"passed": [], "failed": [], "skipped": [], "seconds": 0.5, "interrupted": False}
+    return {"entries": [], "step_results": [result | fields]}
+
+
 @pytest.mark.parametrize("interactive", [True, False], ids=["terminal", "log"])
 def test_post_update_gets_the_terminal_and_is_not_told_to_force_colour_in_a_log(
     interactive: bool, real_ctx: Context, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(console.err, "is_interactive", interactive)
-    started: list[dict[str, Any]] = []
-
-    def run(cmd: str, **kwargs: Any) -> None:
-        if "post-update" in cmd:
-            started.append(kwargs)
+    child = PostUpdateProcess(_steps(passed=["post-a", "post-tools"]))
 
     # every command is recorded, none starts: the steps of HandoverSpace only echo
-    with real_ctx, patch.object(real_ctx, "run", side_effect=run):
+    with real_ctx, patch.object(real_ctx, "run", side_effect=child.run):
         HandoverSpace().update(concurrency=1)
 
-    [kwargs] = started
+    [kwargs] = child.started
     assert kwargs["interactive"] is True
-    removed = {name for name, value in (kwargs["env"] or {}).items() if value is None}
+    removed = {name for name, value in kwargs["env"].items() if value is None}
     assert removed == (set() if interactive else {"FORCE_COLOR", "CLICOLOR_FORCE"})
+
+
+def test_update_names_a_summary_file_for_post_update_in_its_environment(
+    real_ctx: Context, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.delenv("_BAKE_RUN_SUMMARY_FILE", raising=False)
+    seen: list[bool] = []
+    child = PostUpdateProcess(_steps(passed=["post-a", "post-tools"]))
+
+    def run(cmd: str, **kwargs: Any) -> subprocess.CompletedProcess[None] | None:
+        if "post-update" in cmd:
+            seen.append(Path(kwargs["env"]["_BAKE_RUN_SUMMARY_FILE"]).parent.is_dir())
+        return child.run(cmd, **kwargs)
+
+    with real_ctx, patch.object(real_ctx, "run", side_effect=run):
+        HandoverSpace().update()
+
+    assert seen == [True]
+    [kwargs] = child.started
+    assert not Path(kwargs["env"]["_BAKE_RUN_SUMMARY_FILE"]).parent.exists()
+
+
+class RemarkingSpace(HandoverSpace):
+    def _get_update_steps(self) -> UpdateSteps:
+        return (
+            super()
+            ._get_update_steps()
+            .replace("pre", run=lambda: self.ctx.summary.info("remark of update"))
+        )
+
+
+def test_update_merges_the_steps_of_post_update_into_one_tally_after_both_sets_of_entries(
+    real_ctx: Context,
+) -> None:
+    written = _steps(passed=["post-a", "post-tools"])
+    written["entries"] = [
+        {"severity": "warning", "message": "[held] back\nby post-update", "markup": False},
+        {"severity": "success", "message": "[bold]refreshed[/bold]", "markup": True},
+    ]
+    child = PostUpdateProcess(written)
+
+    with real_ctx, patch.object(real_ctx, "run", side_effect=child.run):
+        RemarkingSpace().update()
+
+    remark, held, refreshed, tally = real_ctx.summary.entries
+    assert remark == SummaryEntry("info", "remark of update")
+    assert held == SummaryEntry("warning", "[held] back\nby post-update", markup=False)
+    assert refreshed == SummaryEntry("success", "[bold]refreshed[/bold]")
+    assert tally.severity == "success"
+    assert _plain(tally).startswith("update  8 passed in ")
+
+
+def test_a_step_failed_in_post_update_fails_the_one_tally(real_ctx: Context) -> None:
+    child = PostUpdateProcess(_steps(failed=[["post-a", 2]], skipped=["post-tools"]), returncode=1)
+
+    with (
+        real_ctx,
+        patch.object(real_ctx, "run", side_effect=child.run),
+        pytest.raises(typer.Exit) as exc_info,
+    ):
+        HandoverSpace().update()
+
+    assert exc_info.value.exit_code == 1
+    [entry] = real_ctx.summary.entries
+    assert entry.severity == "error"
+    first, *rest = _plain(entry).splitlines()
+    assert first.startswith("update  6 passed, 1 failed, 1 skipped in ")
+    assert rest == ["  ✗ post-a (exit 2)"]
+
+
+@pytest.mark.parametrize("written", [None, "", '{"entries": ['], ids=["none", "empty", "cut"])
+def test_a_post_update_that_dies_without_writing_leaves_the_tally_of_update_and_an_error_entry(
+    written: str | None, real_ctx: Context
+) -> None:
+    child = PostUpdateProcess(written, returncode=137, died=written is None)
+
+    with (
+        real_ctx,
+        patch.object(real_ctx, "run", side_effect=child.run),
+        pytest.raises(typer.Exit) as exc_info,
+    ):
+        HandoverSpace().update()
+
+    assert exc_info.value.exit_code == 1
+    died, tally = real_ctx.summary.entries
+    assert died == SummaryEntry("error", "post-update ended without reporting its steps (exit 137)")
+    assert _plain(tally).startswith("update  6 passed in ")
+
+
+def test_a_post_update_that_fails_outside_its_steps_adds_an_error_entry(
+    real_ctx: Context,
+) -> None:
+    child = PostUpdateProcess(_steps(passed=["post-a", "post-tools"]), returncode=1)
+
+    with (
+        real_ctx,
+        patch.object(real_ctx, "run", side_effect=child.run),
+        pytest.raises(typer.Exit) as exc_info,
+    ):
+        HandoverSpace().update()
+
+    assert exc_info.value.exit_code == 1
+    failed, tally = real_ctx.summary.entries
+    assert failed == SummaryEntry("error", "post-update failed (exit 1)")
+    assert _plain(tally).startswith("update  8 passed in ")
+
+
+def test_an_interrupted_post_update_ends_the_one_tally_as_interrupted(real_ctx: Context) -> None:
+    child = PostUpdateProcess(
+        _steps(failed=[["post-a", 130]], skipped=["post-tools"], interrupted=True)
+    )
+
+    def run(cmd: str, **kwargs: Any) -> None:
+        if child.run(cmd, **kwargs) is not None:
+            raise KeyboardInterrupt
+
+    with (
+        real_ctx,
+        patch.object(real_ctx, "run", side_effect=run),
+        pytest.raises(KeyboardInterrupt),
+    ):
+        HandoverSpace().update()
+
+    [entry] = real_ctx.summary.entries
+    assert entry.severity == "error"
+    first = _plain(entry).splitlines()[0]
+    assert first.startswith("update  6 passed, 1 failed, 1 skipped in ")
+    assert first.endswith(" (interrupted)")
 
 
 class FailingHandoverSpace(HandoverSpace):
@@ -349,6 +481,42 @@ def test_update_does_not_start_post_update_after_a_fail_fast_stop(
 
     assert exc_info.value.exit_code == 1
     assert "post-update" not in capsys.readouterr().err
+
+
+def test_a_fail_fast_stop_counts_the_steps_of_post_update_as_skipped(real_ctx: Context) -> None:
+    child = PostUpdateProcess(died=True)
+
+    with (
+        real_ctx,
+        patch.object(real_ctx, "run", side_effect=child.run),
+        pytest.raises(typer.Exit),
+    ):
+        FailingHandoverSpace().update()
+
+    assert child.started == []
+    [entry] = real_ctx.summary.entries
+    first, *rest = _plain(entry).splitlines()
+    assert first.startswith("update  3 passed, 1 failed, 4 skipped in ")
+    assert rest == ["  ✗ tools-a (exit 3)"]
+
+
+def test_update_no_fail_fast_merges_its_failure_with_the_steps_of_post_update(
+    real_ctx: Context,
+) -> None:
+    child = PostUpdateProcess(_steps(passed=["post-a", "post-tools"]))
+
+    with (
+        real_ctx,
+        patch.object(real_ctx, "run", side_effect=child.run),
+        pytest.raises(typer.Exit) as exc_info,
+    ):
+        FailingHandoverSpace().update(fail_fast=False)
+
+    assert exc_info.value.exit_code == 1
+    [entry] = real_ctx.summary.entries
+    first, *rest = _plain(entry).splitlines()
+    assert first.startswith("update  7 passed, 1 failed in ")
+    assert rest == ["  ✗ tools-a (exit 3)"]
 
 
 def test_update_no_fail_fast_still_starts_post_update_and_exits_1(

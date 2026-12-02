@@ -1,5 +1,6 @@
 import contextlib
 import logging
+import os
 import sys
 from collections.abc import Callable
 from contextlib import contextmanager
@@ -31,6 +32,7 @@ from bake.cli.common.params import (
 )
 from bake.manage.script_envs import warn_if_many_script_envs
 from bake.ui import console, style
+from bake.ui.summary import RunSummary
 from bake.utils import BakebookError
 from bake.utils.constants import (
     DEFAULT_BAKE_LOG,
@@ -42,6 +44,7 @@ from bake.utils.constants import (
     DEFAULT_FILE_NAME,
     DEFAULT_IS_CHAIN_COMMAND,
 )
+from bake.utils.settings import ENV__BAKE_RUN_SUMMARY_FILE
 
 logger = logging.getLogger(__name__)
 
@@ -100,6 +103,16 @@ def _warn_if_many_script_envs(obj: BakefileObject) -> None:
     warn_if_many_script_envs(obj.file_name)
 
 
+def _hand_over_or_print(summary: RunSummary) -> None:
+    summary_file = os.environ.get(ENV__BAKE_RUN_SUMMARY_FILE)
+    if summary_file:
+        # the bake that started this one prints both summaries as one
+        with contextlib.suppress(OSError):
+            summary.write(Path(summary_file))
+            return
+    summary.print()
+
+
 def main():
     bakefile_obj = get_bakefile_object(rich_markup_mode=rich_markup_mode)
     bakefile_obj.setup_logging()
@@ -152,4 +165,4 @@ def main():
         sys.excepthook(type(e), e, e.__traceback__)
         raise SystemExit(1) from None
     finally:
-        bakefile_obj.summary.print()
+        _hand_over_or_print(bakefile_obj.summary)

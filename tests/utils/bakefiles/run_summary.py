@@ -5,6 +5,7 @@ import typer
 
 from bake import Bakebook, command
 from bake.ui import console
+from bake.ui.summary import StepsResult
 
 
 class RunSummaryBakebook(Bakebook):
@@ -49,6 +50,16 @@ class RunSummaryBakebook(Bakebook):
     def raw(self) -> None:
         self.ctx.summary.info("[bold]kept[/bold] [as] typed", markup=False)
         self.ctx.summary.info("[bold]styled[/bold]")
+
+    @command()
+    def tallied(self) -> None:
+        self.ctx.summary.warning("held [bold]back[/bold]\nsecond line", markup=False)
+        self.ctx.summary.tally(
+            "steps  1 passed, 1 failed, 1 skipped",
+            StepsResult(passed=["a"], failed=[("b", 2)], skipped=["c"], seconds=1.5),
+        )
+        self.ctx.summary.info("after the tally")
+        console.echo("tallied body", stderr=True)
 
     @command()
     def child_env(self) -> None:

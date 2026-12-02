@@ -37,6 +37,7 @@ from bakelib.utils import Fetch
 from bakelib.utils.gitignore import TemplateNotFoundError, Upstream, read_section
 from tests.unit.bakelib.spaces.base import managed_fixtures
 from tests.utils.cli import exit_code
+from tests.utils.post_update import PostUpdateProcess
 
 HEADER = 'managed by bakefile; edit only the parts marked "editable"'
 DETACH_HINT = (
@@ -558,7 +559,7 @@ class TestDetachedFile:
             DetachableSpace().managed_content_sync()
             edited = _edit_fixed_text(config)
             capsys.readouterr()
-            with patch.object(ctx, "run"):
+            with patch.object(ctx, "run", side_effect=PostUpdateProcess().run):
                 DetachableSpace(detached=True).update(fast=2)
             # stands in for the `bake post-update` subprocess update runs last
             DetachableSpace(detached=True).post_update()
@@ -3028,7 +3029,7 @@ class TestUpdate:
             BlocksSpace().managed_content_sync()
             bumped = BLOCKS_V1.replace("version: 1.0", "version: 1.1")
             ci.write_text(bumped)
-            with patch.object(ctx, "run", side_effect=run):
+            with patch.object(ctx, "run", side_effect=PostUpdateProcess(also=run).run):
                 BlocksSpace().update(fast=2)
 
         assert ci.read_text() == bumped

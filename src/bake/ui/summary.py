@@ -1,5 +1,7 @@
+import json
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass, field
+from pathlib import Path
 from typing import Literal
 
 from bake.ui import console
@@ -15,7 +17,16 @@ _PRINTERS: dict[Severity, Callable[..., None]] = {
     "error": console.error,
 }
 
-__all__ = ["RunSummary", "Severity", "SummaryEntry"]
+__all__ = ["RunSummary", "Severity", "StepsResult", "SummaryEntry"]
+
+
+@dataclass
+class StepsResult:
+    passed: list[str] = field(default_factory=list)
+    failed: list[tuple[str, int]] = field(default_factory=list)
+    skipped: list[str] = field(default_factory=list)
+    seconds: float = 0.0
+    interrupted: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -23,6 +34,8 @@ class SummaryEntry:
     severity: Severity
     message: str
     markup: bool = True
+    # set on a tally: what a parent process merges into its own tally
+    steps: StepsResult | None = field(default=None, compare=False)
 
 
 class RunSummary:
@@ -44,6 +57,47 @@ class RunSummary:
 
     def error(self, message: str, *, markup: bool = True) -> None:
         self._entries.append(SummaryEntry("error", message, markup))
+
+    def tally(self, message: str, steps: StepsResult, *, markup: bool = True) -> None:
+        severity: Severity = "error" if steps.failed or steps.interrupted else "success"
+        self._entries.append(SummaryEntry(severity, message, markup, steps))
+
+    def write(self, path: Path) -> None:
+        # a tally goes as its step results: the reading process words the merged tally itself
+        content = {
+            "entries": [
+                {"severity": entry.severity, "message": entry.message, "markup": entry.markup}
+                for entry in self._entries
+                if entry.steps is None
+            ],
+            "step_results": [
+                asdict(entry.steps) for entry in self._entries if entry.steps is not None
+            ],
+        }
+        path.write_text(json.dumps(content), encoding="utf-8")
+
+    def absorb(self, path: Path) -> list[StepsResult] | None:
+        try:
+            content = json.loads(path.read_text(encoding="utf-8"))
+            entries = [
+                SummaryEntry(entry["severity"], entry["message"], entry["markup"])
+                for entry in content["entries"]
+            ]
+            results = [
+                StepsResult(
+                    passed=list(steps["passed"]),
+                    failed=[(name, code) for name, code in steps["failed"]],
+                    skipped=list(steps["skipped"]),
+                    seconds=steps["seconds"],
+                    interrupted=steps["interrupted"],
+                )
+                for steps in content["step_results"]
+            ]
+        except (OSError, ValueError, KeyError, TypeError):
+            # the process that was to write it died first, or is a bake that does not know how
+            return None
+        self._entries += entries
+        return results
 
     def print(self) -> None:
         if not self._entries:

@@ -1,3 +1,4 @@
+import json
 import shutil
 from pathlib import Path
 
@@ -136,11 +137,84 @@ def test_github_actions_annotates_warning_and_error_with_the_first_line(
     )
 
 
+def test_a_tally_prints_as_an_entry_with_the_severity_of_its_steps(
+    project: Path, run_cli: RunCli
+) -> None:
+    captured = run_cli(command=CMD_BAKE, dir_path=project, args=["tallied"])
+
+    assert captured.err == (
+        "tallied body\n"
+        "\n"
+        f"{MARKS.warn} held [bold]back[/bold]\n"
+        "  second line\n"
+        f"{MARKS.fail} steps  1 passed, 1 failed, 1 skipped\n"
+        "after the tally\n"
+    )
+
+
+def test_a_process_given_a_summary_file_writes_its_entries_and_step_results_and_prints_no_summary(
+    project: Path, run_cli: RunCli, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    summary_file = tmp_path / "handover" / "run-summary.json"
+    summary_file.parent.mkdir()
+    monkeypatch.setenv("_BAKE_RUN_SUMMARY_FILE", str(summary_file))
+
+    captured = run_cli(command=CMD_BAKE, dir_path=project, args=["tallied"])
+
+    assert captured.exit_code == 0
+    assert captured.err == "tallied body\n"
+    assert json.loads(summary_file.read_text()) == {
+        "entries": [
+            {
+                "severity": "warning",
+                "message": "held [bold]back[/bold]\nsecond line",
+                "markup": False,
+            },
+            {"severity": "info", "message": "after the tally", "markup": True},
+        ],
+        "step_results": [
+            {
+                "passed": ["a"],
+                "failed": [["b", 2]],
+                "skipped": ["c"],
+                "seconds": 1.5,
+                "interrupted": False,
+            }
+        ],
+    }
+
+
+@pytest.mark.parametrize("command", ["fail", "interrupt", "crash"])
+def test_a_process_given_a_summary_file_writes_it_however_the_command_ends(
+    command: str, project: Path, run_cli: RunCli, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    summary_file = tmp_path / "run-summary.json"
+    monkeypatch.setenv("_BAKE_RUN_SUMMARY_FILE", str(summary_file))
+
+    captured = run_cli(command=CMD_BAKE, dir_path=project, args=[command])
+
+    assert not captured.err.endswith(f"{command} entry\n")
+    [entry] = json.loads(summary_file.read_text())["entries"]
+    assert entry["message"] == f"{command} entry"
+
+
+def test_a_process_given_no_entries_still_writes_the_summary_file(
+    project: Path, run_cli: RunCli, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    summary_file = tmp_path / "run-summary.json"
+    monkeypatch.setenv("_BAKE_RUN_SUMMARY_FILE", str(summary_file))
+
+    run_cli(command=CMD_BAKE, dir_path=project, args=["quiet"])
+
+    assert json.loads(summary_file.read_text()) == {"entries": [], "step_results": []}
+
+
 def test_internal_variables_are_stripped_from_the_commands_bake_runs(
     project: Path, run_cli: RunCli, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setenv("_BAKE_CONCURRENCY_BUDGET", "4")
     monkeypatch.setenv("_BAKE_REINVOKED", "1")
+    monkeypatch.setenv("_BAKE_RUN_SUMMARY_FILE", str(project / "run-summary.json"))
     monkeypatch.setenv("_BAKE_NOT_YET_INVENTED", "1")
     monkeypatch.setenv("BAKE_A_SETTING", "1")
 
@@ -150,5 +224,6 @@ def test_internal_variables_are_stripped_from_the_commands_bake_runs(
     child, parent = captured.out.splitlines()
     assert child == "['BAKE_A_SETTING', '_BAKE_PASSED_ON']"
     assert parent == (
-        "parent sees ['_BAKE_CONCURRENCY_BUDGET', '_BAKE_NOT_YET_INVENTED', '_BAKE_REINVOKED']"
+        "parent sees ['_BAKE_CONCURRENCY_BUDGET', '_BAKE_NOT_YET_INVENTED', '_BAKE_REINVOKED',"
+        " '_BAKE_RUN_SUMMARY_FILE']"
     )

@@ -5,7 +5,7 @@ import traceback
 from collections.abc import Callable, Collection, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import AbstractContextManager, nullcontext
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from enum import IntEnum
 from fnmatch import fnmatchcase
 
@@ -19,7 +19,7 @@ from bake.ui.run.main import _wait_interruptibly
 from bake.ui.run.step import current_step, exit_code_of
 from bake.ui.run.step_batch import StepBatch
 from bake.ui.style import BLUE
-from bake.ui.summary import RunSummary
+from bake.ui.summary import RunSummary, StepsResult
 from bake.utils.settings import ENV__BAKE_CONCURRENCY_BUDGET
 
 from .machine_lock import machine_lock
@@ -44,15 +44,6 @@ class PlannedStep:
     name: str
     step: Step
     selected: bool
-
-
-@dataclass
-class StepsResult:
-    passed: list[str] = field(default_factory=list)
-    failed: list[tuple[str, int]] = field(default_factory=list)
-    skipped: list[str] = field(default_factory=list)
-    seconds: float = 0.0
-    interrupted: bool = False
 
 
 # entered around one step, before its row opens
@@ -351,11 +342,7 @@ def _tally_message(command: str, result: StepsResult) -> str:
 
 
 def add_tally(summary: RunSummary, command: str, result: StepsResult) -> None:
-    message = _tally_message(command, result)
-    if result.failed or result.interrupted:
-        summary.error(message)
-    else:
-        summary.success(message)
+    summary.tally(_tally_message(command, result), result)
 
 
 def run_stepped_command(
