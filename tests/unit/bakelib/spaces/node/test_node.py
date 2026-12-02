@@ -203,9 +203,7 @@ def test_lint_fails_on_another_managers_lockfile_naming_it(
     (project / stray).write_text("")
     with mock_ctx:
         assert exit_code(lambda: space_cls().lint()) == 1
-    err = _err(capsys)
-    assert stray in err
-    assert "run typecheck" not in err
+    assert stray in _err(capsys)
 
 
 def test_lint_runs_the_formatters_before_the_stray_lockfile_check(

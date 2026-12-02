@@ -353,25 +353,33 @@ class DeadOptOutSpace(BaseSpace):
 
 
 class TestDeadOptOut:
+    # lint exits 1 for any failed step, whatever the step's own exit code
     @pytest.mark.parametrize(
-        "run", [lambda s: s.lint(), lambda s: s.setup_dev(fast=2), lambda s: s.post_update()]
+        ("run", "expected"),
+        [
+            (lambda s: s.lint(), 1),
+            (lambda s: s.setup_dev(fast=2), 2),
+            (lambda s: s.post_update(), 2),
+        ],
     )
-    def test_del_of_missing_migration_exits_2_naming_the_key(
-        self, mock_ctx: Context, capsys: pytest.CaptureFixture, run
+    def test_del_of_missing_migration_fails_naming_the_key(
+        self, mock_ctx: Context, capsys: pytest.CaptureFixture, run, expected: int
     ) -> None:
         space = DeadOptOutSpace()
 
         with mock_ctx, _setup_steps_stubbed(space), pytest.raises(typer.Exit) as exc_info:
             run(space)
 
-        assert exc_info.value.exit_code == 2
+        assert exc_info.value.exit_code == expected
         assert exc_info.value.__cause__ is None
         err = _err(capsys)
         assert "removed-upstream" in err
         assert "no longer exists upstream" in err
         assert "delete that line" in err
 
-    def test_key_error_raised_below_get_migrations_propagates(self, mock_ctx: Context) -> None:
+    def test_key_error_raised_below_get_migrations_shows_its_traceback(
+        self, mock_ctx: Context, capsys: pytest.CaptureFixture
+    ) -> None:
         def tool_from(settings: dict[str, str]) -> str:
             return settings["old_tool"]
 
@@ -383,8 +391,14 @@ class TestDeadOptOut:
                     f"unuse-{tool}": UnuseToolMigration(applies=True),
                 }
 
-        with mock_ctx, pytest.raises(KeyError, match="old_tool"):
+        with mock_ctx, pytest.raises(typer.Exit) as exc_info:
             BuggySpace().lint()
+
+        assert exc_info.value.exit_code == 1
+        err = _err(capsys)
+        assert "Traceback (most recent call last)" in err
+        assert "KeyError: 'old_tool'" in err
+        assert "no longer exists upstream" not in err
 
 
 @contextmanager
@@ -403,7 +417,7 @@ class TestLintExpiredMigrations:
         with mock_ctx, _owned_by_project(True):
             space.lint()
 
-        assert "expired" not in _err(capsys)
+        assert "expired on" not in _err(capsys)
 
     def test_fails_naming_every_expired_migration_of_the_project(
         self, mock_ctx: Context, capsys: pytest.CaptureFixture
@@ -429,7 +443,6 @@ class TestLintExpiredMigrations:
         assert ") expired on 2021-06-30: Drop b" in err
         assert "future" not in err
         assert "its class and its key in _get_migrations()" in err
-        assert "oxfmt" not in err
 
     def test_skips_expired_migration_of_an_installed_space(
         self, mock_ctx: Context, capsys: pytest.CaptureFixture
@@ -440,7 +453,7 @@ class TestLintExpiredMigrations:
             space.lint()
 
         err = _err(capsys)
-        assert "expired" not in err
+        assert "expired on" not in err
         assert "oxfmt" in err
 
     def test_reports_expiry_before_a_pending_migration(
@@ -455,8 +468,7 @@ class TestLintExpiredMigrations:
 
         err = _err(capsys)
         assert "Migration unuse-old-tool (UnuseToolMigration in " in err
-        assert ") expired on 2020-01-01" in err
-        assert "applies" not in err
+        assert err.index(") expired on 2020-01-01") < err.index("applies")
 
 
 class TestDefinedInProject:

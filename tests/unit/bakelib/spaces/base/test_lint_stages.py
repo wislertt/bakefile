@@ -18,7 +18,6 @@ from bakelib import (
     PythonSpace,
     RustSpace,
 )
-from bakelib.spaces.base.steps import Steps
 
 OXFMT_CMD = 'oxfmt "**/'
 RUFF_FORMAT_CMD = "ruff format"
@@ -145,8 +144,7 @@ def test_lint_checks_managed_content_drift_before_any_formatter(
 
     assert exc_info.value.exit_code == 1
     err = strip_ansi(capsys.readouterr().err)
-    assert "oxfmt.config.ts: drift" in err
-    assert OXFMT_CMD not in err
+    assert err.index("oxfmt.config.ts: drift") < err.index(OXFMT_CMD)
 
 
 class ConfiguredDvcSpace(DvcSpace):
@@ -212,11 +210,14 @@ MANAGED_STEPS = {**BASE_STEPS, "managed-content-drift": FAST_PRE_FORMAT}
     ids=lambda value: value.__name__ if isinstance(value, type) else "",
 )
 def test_built_in_lint_steps_have_the_audited_tier_and_stage(
-    space: type[BaseSpace], expected: dict[str, tuple[str, str]]
+    space: type[BaseSpace],
+    expected: dict[str, tuple[str, str]],
+    mock_ctx: Context,
+    capsys: pytest.CaptureFixture,
 ) -> None:
-    steps = space()._get_lint_steps()
+    with mock_ctx:
+        space().lint(plan=True)
 
-    assert isinstance(steps, Steps)
-    assert {
-        name: (step.tier, LintStage(step.resolved_priority).name) for name, step in steps.items()
-    } == expected
+    rows = [line.split() for line in capsys.readouterr().out.splitlines()]
+    assert rows[0] == ["STEP", "TIER", "PRIORITY", "STAGE", "SELECTED"]
+    assert {name: (tier, stage) for name, tier, _, stage, _ in rows[1:]} == expected

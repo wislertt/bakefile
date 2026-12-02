@@ -648,7 +648,7 @@ class TestLint:
                 return steps
 
         err = _lint_err(OtherFormatterSpace(), mock_ctx, capsys, 0)
-        assert "oxfmt" not in err
+        assert 'oxfmt "**/' not in err
         assert err.index("other-formatter") < err.index("repo-fast")
 
     def test_removing_a_step_skips_it_in_every_tier(

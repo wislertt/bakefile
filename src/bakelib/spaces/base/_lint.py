@@ -1,11 +1,23 @@
+from collections.abc import Sequence
 from functools import partial
 from pathlib import Path
 from typing import Annotated
 
-from bake import command
+import typer
+
+from bake import command, console
 from bake._params import slow_option
 
 from ._migrations import _MigrationsSpace
+from .step_runner import (
+    PlannedStep,
+    StepsInterrupted,
+    StepsResult,
+    add_tally,
+    describe_plan,
+    plan_steps,
+    run_steps,
+)
 from .steps import LintStage, LintStep, LintSteps, LintTier
 
 OXFMT_SUFFIXES = ("js", "jsx", "ts", "tsx", "css", "json", "json5", "yaml", "yml", "md")
@@ -25,12 +37,61 @@ class _LintSpace(_MigrationsSpace):
     def lint(
         self,
         slow: Annotated[int, slow_option(help="Add slow steps: -s runs every check")] = 0,
+        tier: Annotated[
+            LintTier | None, typer.Option("--tier", help="Run only the steps of this tier")
+        ] = None,
+        include: Annotated[
+            list[str] | None,
+            typer.Option("--include", help="Run only steps whose name matches this name or glob"),
+        ] = None,
+        exclude: Annotated[
+            list[str] | None,
+            typer.Option("--exclude", help="Skip steps whose name matches this name or glob"),
+        ] = None,
+        plan: Annotated[
+            bool,
+            typer.Option("--plan", help="Print every step in run order and run nothing"),
+        ] = False,
+        fail_fast: Annotated[
+            bool,
+            typer.Option("--fail-fast/--no-fail-fast", help="Stop at the first failed step"),
+        ] = False,
     ) -> None:
-        # sorted is stable, so steps of one priority keep the collection's order
-        steps = sorted(self._get_lint_steps().values(), key=lambda step: step.resolved_priority)
-        for step in steps:
-            if step.tier == "fast" or slow >= 1:
-                step.run()
+        planned = self._plan_lint_steps(slow=slow, tier=tier, include=include, exclude=exclude)
+        if plan:
+            console.echo(
+                "\n".join(describe_plan(planned, LintStage)),
+                markup=False,
+                highlight=False,
+                emoji=False,
+            )
+            return
+        result: StepsResult | None = None
+        try:
+            result = run_steps(self.ctx, planned, fail_fast=fail_fast)
+        except StepsInterrupted as exc:
+            result = exc.result
+            raise
+        finally:
+            # a dry run ran nothing, so it has no result to report
+            if result is not None and not self.ctx.dry_run:
+                add_tally(self.ctx.summary, "lint", result)
+        if result.failed:
+            raise typer.Exit(1)
+
+    def _plan_lint_steps(
+        self,
+        *,
+        slow: int = 0,
+        tier: LintTier | None = None,
+        include: Sequence[str] | None = None,
+        exclude: Sequence[str] | None = None,
+    ) -> list[PlannedStep]:
+        if tier is not None:
+            tiers: tuple[LintTier, ...] = (tier,)
+        else:
+            tiers = ("fast", "slow") if slow >= 1 else ("fast",)
+        return plan_steps(self._get_lint_steps(), tiers=tiers, include=include, exclude=exclude)
 
     def _get_lint_steps(self) -> LintSteps:
         pre_format = partial(LintStep, tier="fast", priority=LintStage.PRE_FORMAT)

@@ -156,7 +156,7 @@ bakebook = MySpace()
 
 `BaseSpace` provides these tasks (override as needed):
 
-- `lint()` - Run the fast [lint steps](#lint-steps); `bake lint -s` runs every step
+- `lint()` - Run the fast [lint steps](#lint-steps), one row per step and a tally at the end; `bake lint -s` runs every step
 - `clean()` / `clean_all()` - Clean gitignored files
 - `setup_dev()` - Setup development environment
 - `tools()` - List development tools
@@ -231,6 +231,49 @@ class MySpace(PythonSpace):
 To place a step, prefer a priority: it names no other step, so it survives a rename upstream. Use `add({...}, after="name")` or `before="name"` (one of them) only for a spot between two steps of one priority; it fails when the name is unknown or when the new step's priority differs from that step's. A Space does not name a sibling Space's step, which is missing in a bakebook without that sibling; a repo's own bakebook may name anything it inherits.
 
 Override `_get_lint_steps()`, not `lint()` itself.
+
+### Running lint
+
+Each step prints one row, named by its key. On a terminal the row is live while the step runs and folds to `✓ name  time` on a pass; a failed step keeps its full output under its row. Piped output and `bake -v lint` show every step in full, and GitHub Actions folds each step into its own group. Lint keeps going after a failure, so one run shows everything to fix, then exits 1 if any step failed, whatever that step's own exit code. The tally is the last line of the run:
+
+```
+✓ oxfmt        0.2s
+✗ ruff-check   exit 1  0.1s
+  │ ❯ uv run ruff check --fix .
+  │ ...
+✓ ty           0.6s
+
+✗ lint  2 passed, 1 failed in 0.9s
+    ✗ ruff-check (exit 1)
+```
+
+| Flag                             | Effect                                                                                           |
+| -------------------------------- | ------------------------------------------------------------------------------------------------ |
+| `-s`, `--slow`                   | Add the slow tier                                                                                |
+| `--tier NAME`                    | Run only that tier (`fast` or `slow`)                                                            |
+| `--include NAME`                 | Of the selected tiers, run only the steps matching this name or glob; repeat for more            |
+| `--exclude NAME`                 | Skip the steps matching this name or glob; repeat for more                                       |
+| `--plan`                         | Print every step in run order with its tier, priority, stage and whether it is selected; run nothing |
+| `--fail-fast` / `--no-fail-fast` | Stop at the first failed step, or keep going (the default)                                       |
+
+An `--include` or `--exclude` name that matches no step fails and lists the step names, so a typo never runs the step you meant to skip. `--include` narrows the selected tiers and does not add one: `bake lint --include clippy` runs nothing unless `-s` or `--tier slow` selects the slow tier, and `--plan` shows that. The tally counts as skipped only the steps never started after a `--fail-fast` stop; a step left out by tier, `--include` or `--exclude` is not counted. `--plan` and `bake -n lint` print no tally.
+
+```
+$ bake lint --plan --exclude "ruff-*"
+STEP                TIER  PRIORITY  STAGE       SELECTED
+expired-migrations  fast  10        PRE_FORMAT  yes
+oxfmt               fast  20        FORMAT      yes
+ruff-format         fast  20        FORMAT      no
+clippy              slow  30        CHECK       no
+```
+
+A step between two stages shows as an offset from the nearer one (`FORMAT+2`, `CHECK-5`).
+
+The flags are also Python arguments, for a command that runs lint itself:
+
+```python
+self.lint(slow=1, exclude=["gen-*"], fail_fast=True)
+```
 
 ## Fixed-point steps
 
@@ -357,7 +400,7 @@ class MyBakebook(MySpace):
         return migrations
 ```
 
-Once upstream removes that Migration, the `del` fails: `bake lint` and `bake setup-dev` exit 2 with a message naming the key, so you delete the dead line.
+Once upstream removes that Migration, the `del` fails: `bake lint` fails its migration steps and `bake setup-dev` exits 2, each with a message naming the key, so you delete the dead line.
 
 ## Other bakelib helpers
 

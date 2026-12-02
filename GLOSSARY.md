@@ -93,12 +93,21 @@ A lockfile of a package manager other than the one a Node Space names (a `packag
 _Avoid_: lockfile detection
 
 **Lint step**:
-A named check `bake lint` runs, in the fast tier (every `bake lint`, so on every commit) or the slow tier (only `bake lint --slow`, as in CI). A step is slow unless its Space marks it fast because it is quick and needs no network; a project can move or drop a step by name.
+A **step** of `bake lint`: a named check, in the fast **tier** (every `bake lint`, so on every commit) or the slow tier (only `bake lint --slow`, as in CI). A step is slow unless its Space marks it fast because it is quick and needs no network; a project can move or drop a step by name.
 _Avoid_: lint hook, check (bare)
 
-**Fixed-point step**:
-A named step a Space adds at a spot `BaseSpace` fixes in `setup-dev` or `update` (before cleaning, before or after upgrades), so it runs at that moment whatever the Space's base order. `ManagedContentSpace` fills all three.
-_Avoid_: hook (bare)
+**Stepped command**:
+A command built from a set of named **steps** that a project can add to, replace or drop by name (lint, setup-dev, update).
+
+**Tier**:
+Whether a **step** runs. Each **stepped command** has its own ordered tiers (lint: fast, slow; setup-dev and update: project, tools, platform), and a run selects how far up it goes.
+
+**Priority**:
+When a **step** runs. A number; lower runs first, equal numbers keep the order the steps were declared in.
+
+**Stage**:
+A named **priority** of one **stepped command** (lint: pre-format, format, check), so Spaces that do not know each other can place steps relative to the same named moment.
+_Avoid_: fixed-point step, hook, ladder
 
 **CI step**:
 A named step a stack Space adds to the shared test or pre-commit workflow, such as Python's coverage upload; a project can drop one by name, and the secrets it needs go with it.
@@ -199,8 +208,8 @@ Several commands run as one unit, in parallel or in order, each under its own na
 _Avoid_: task group, job, fan-out, task (bare, for one entry)
 
 **Step**:
-A named, timed block of a command, opened with `with ctx.step(name):`, that prints `●` on entry and ends with its own pass or fail result line. Steps can nest, and with `collapse=True` a passing step folds to that one line.
-_Avoid_: group (`group_name` names a CLI help group; in CI a group only folds output), stage, section, phase, task (a bake command)
+A named, timed unit of a command's work with its own pass or fail line. A **stepped command** runs its named steps; any command opens one with `with ctx.step(name):`. Steps can nest, and a passing step can fold to that one line.
+_Avoid_: group (`group_name` names a CLI help group; in CI a group only folds output), section, phase, task (a bake command)
 
 **Run summary**:
 The lines a command sets aside during one bake invocation, which bake prints together, in the order they were added, as the last output before it exits. Each is an **entry** with a severity.

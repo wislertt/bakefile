@@ -250,12 +250,12 @@ def _in_step() -> bool:
 
 
 def step(
-    name: str, *, collapse: bool = False, dry_run: bool = False
+    name: str, *, collapse: bool = False, dry_run: bool = False, name_width: int = 0
 ) -> AbstractContextManager[None]:
     # lazy: bake.ui.run imports this module
     from bake.ui.run.step import step as _step
 
-    return _step(name, collapse=collapse, dry_run=dry_run)
+    return _step(name, collapse=collapse, dry_run=dry_run, name_width=name_width)
 
 
 def echo(

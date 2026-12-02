@@ -34,7 +34,7 @@ from bake.utils.settings import bake_settings
 COLLAPSE_LINES = 8
 GUTTER_WIDTH = 4
 
-__all__ = ["COLLAPSE_LINES", "StepWindow", "current_step", "fit_result", "step"]
+__all__ = ["COLLAPSE_LINES", "StepWindow", "current_step", "exit_code_of", "fit_result", "step"]
 
 
 def _make_live(frame: LiveFrame) -> Live:
@@ -48,20 +48,23 @@ def _make_live(frame: LiveFrame) -> Live:
     )
 
 
-def fit_result(name: str, exit_code: int, seconds: float) -> Text:
+def fit_result(name: str, exit_code: int, seconds: float, *, name_width: int = 0) -> Text:
     # cut the name, not the `exit N  time` tail, so the line fits under the gutter
     tail = len(result_line("", exit_code, seconds).plain)
     room = min(console.err.size.width, MAX_LIVE_WIDTH) - GUTTER_WIDTH - tail
     if len(name) > room:
         name = name[: max(10, room) - len(MARKS.ellipsis)] + MARKS.ellipsis
-    return result_line(name, exit_code, seconds)
+    return result_line(name, exit_code, seconds, name_width=min(name_width, max(10, room)))
 
 
 class StepWindow:
     # one live window over every command of a collapsing step and the steps folded into it
-    def __init__(self, name: str) -> None:
+    def __init__(self, name: str, *, name_width: int = 0) -> None:
         self._display = BatchDisplay(
-            [Entry(name, None)], window=COLLAPSE_LINES, show_fail_output=False
+            [Entry(name, None)],
+            window=COLLAPSE_LINES,
+            show_fail_output=False,
+            name_width=name_width,
         )
         self._display.apply(EntryStarted(0, 0.0))
         self._lock = threading.Lock()
@@ -129,7 +132,7 @@ def current_step() -> _Step | None:
     return _current.get()
 
 
-def _exit_code(exc: BaseException) -> int:
+def exit_code_of(exc: BaseException) -> int:
     match exc:
         case typer.Exit():
             return exc.exit_code
@@ -149,48 +152,59 @@ def _print_marker(marker: str) -> None:
     console.err.print(marker, markup=False, highlight=False, emoji=False)
 
 
-def _open(name: str, folded: StepWindow | None, group: bool, collapse: bool) -> StepWindow | None:
+def _open(
+    name: str, folded: StepWindow | None, group: bool, collapse: bool, name_width: int
+) -> StepWindow | None:
     if folded is not None:
         folded.wrote(to_ansi(start_line(name, None)))
     elif group:
         _print_marker(f"::group::{name}")
     elif collapse and console.err.is_interactive:
-        return StepWindow(name)
+        return StepWindow(name, name_width=name_width)
     else:
         print_lines(console.err, [start_line(name, None)])
     return None
 
 
-def _close(name: str, exit_code: int, seconds: float, own: StepWindow | None, group: bool) -> None:
+def _close(
+    name: str,
+    exit_code: int,
+    seconds: float,
+    own: StepWindow | None,
+    group: bool,
+    name_width: int,
+) -> None:
     if own is not None:
         own.close(exit_code, seconds)
     else:
         if group:
             _print_marker("::endgroup::")
-        print_lines(console.err, [result_line(name, exit_code, seconds)])
+        print_lines(console.err, [result_line(name, exit_code, seconds, name_width=name_width)])
         # a block ends with a blank line; a collapsed step is a row, and rows stack
         console.err.print()
 
 
 @contextmanager
-def step(name: str, *, collapse: bool = False, dry_run: bool = False) -> Generator[None]:
+def step(
+    name: str, *, collapse: bool = False, dry_run: bool = False, name_width: int = 0
+) -> Generator[None]:
     outer = _current.get()
     t0 = time.monotonic()
     folded = outer.window if outer is not None else None
     group = outer is None and bake_settings.github_actions
     # a dry run prints each command, which a collapsing window would hide
-    own = _open(name, folded, group, collapse and not dry_run)
+    own = _open(name, folded, group, collapse and not dry_run, name_width)
     token = _current.set(_Step(own or folded))
     exit_code = 0
     try:
         yield
     except BaseException as exc:
-        exit_code = _exit_code(exc)
+        exit_code = exit_code_of(exc)
         raise
     finally:
         _current.reset(token)
         seconds = time.monotonic() - t0
         if folded is not None:
-            folded.wrote(to_ansi(fit_result(name, exit_code, seconds)))
+            folded.wrote(to_ansi(fit_result(name, exit_code, seconds, name_width=name_width)))
         else:
-            _close(name, exit_code, seconds, own, group)
+            _close(name, exit_code, seconds, own, group, name_width)

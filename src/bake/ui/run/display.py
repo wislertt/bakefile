@@ -78,6 +78,7 @@ class BatchDisplay:
         show_start: bool = False,
         window: int = 0,
         name_style: str = "bold",
+        name_width: int = 0,
         marks: Marks = MARKS,
     ) -> None:
         self.name_style = name_style
@@ -87,7 +88,8 @@ class BatchDisplay:
         self.show_fail_output = show_fail_output
         self.marks = marks
         self._states = [_State(entry) for entry in entries]
-        self._name_width = max((len(entry.name) for entry in entries), default=0)
+        # name_width lines an entry up with rows printed by other displays
+        self._name_width = max([name_width, *(len(entry.name) for entry in entries)])
 
     def apply(self, event: Event) -> list[Text]:
         state = self._states[event.index]

@@ -57,8 +57,10 @@ class Context(typer.Context):
     def summary(self) -> RunSummary:
         return self.obj.summary
 
-    def step(self, name: str, *, collapse: bool = False) -> AbstractContextManager[None]:
-        return _step(name, collapse=collapse, dry_run=self.obj.dry_run)
+    def step(
+        self, name: str, *, collapse: bool = False, name_width: int = 0
+    ) -> AbstractContextManager[None]:
+        return _step(name, collapse=collapse, dry_run=self.obj.dry_run, name_width=name_width)
 
     @overload
     def run(

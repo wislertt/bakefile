@@ -111,6 +111,7 @@ The current step lives in a `contextvar` (`bake/ui/run/step.py`), so `run()` see
 - `collapse=True` on an interactive terminal: one spinner line with an 8-line window over every `run()` inside (a `script_block`, batch or other console output still prints above the window), then only the step's result line on a pass. A failure prints the `✗` line and, under the `│` gutter, one result line per finished command and the full output of the failing one. The commands read their output through pipes, not a pty. Without an interactive terminal it prints as `collapse=False`. A step inside a collapsing step folds into its window.
 - GitHub Actions: the outermost step prints `::group::name` instead of its `●` line and its result line after `::endgroup::`, so the result shows while the group is folded.
 - `dry_run=True` turns collapse off, so each command prints its `❯` line. `ctx.step` passes `--dry-run` to it, as `ctx.run` does.
+- `name_width=N` pads the name in the result line (and the live line) to N columns, so the rows of several steps line up. The stepped commands pass the longest step name of the run.
 
 ## A single shell command
 
