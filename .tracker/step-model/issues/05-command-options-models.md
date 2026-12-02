@@ -80,3 +80,7 @@ As today: `lint` takes `-s` (default position `fast`), `setup-dev` and `update` 
 - **foreach's own settings** stay plain fields on `MetaBakebook`: `foreach_concurrency` and the `ForeachCommand` table.
 
 No glossary change and no ADR.
+
+## Comments
+
+- 2026-12-02: Run summary renames `BAKE_CONCURRENCY_BUDGET` to `_BAKE_CONCURRENCY_BUDGET` under its convention for internal environment variables (leading underscore, stripped from the commands bake runs, passed explicitly by foreach to each SubBakebook process). The mechanism above is unchanged.
