@@ -14,7 +14,11 @@ from bake.ui.logger.setup import setup_logging
 from bake.ui.logger.utils import JsonSink, PrettyLogFormatter
 
 ENV_NO_COLOR = "NO_COLOR"
+# Internal variables: one bake process sets them for another (CODING_STANDARDS.md)
+INTERNAL_ENV_PREFIX = "_BAKE_"
 ENV__BAKE_REINVOKED = "_BAKE_REINVOKED"
+ENV__BAKE_RUN_SUMMARY_FILE = "_BAKE_RUN_SUMMARY_FILE"
+ENV__BAKE_CONCURRENCY_BUDGET = "_BAKE_CONCURRENCY_BUDGET"
 
 PlatformType = Literal["macos", "linux", "windows", "other"]
 

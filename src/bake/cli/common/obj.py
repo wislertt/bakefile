@@ -21,6 +21,7 @@ from bake.bakebook.get import (
 from bake.bakebook.utils import parse_bake_log
 from bake.manage.find_python import is_standalone_bakefile
 from bake.ui import console
+from bake.ui.summary import RunSummary
 from bake.utils.constants import (
     DEFAULT_BAKE_LOG,
     DEFAULT_BAKE_LOG_PRETTY,
@@ -74,6 +75,7 @@ class BakefileObject:
     bake_log_pretty: bool = DEFAULT_BAKE_LOG_PRETTY
     remaining_args: list[str] | None = None
     is_chain_commands: bool = DEFAULT_IS_CHAIN_COMMAND
+    summary: RunSummary = field(default_factory=RunSummary)
 
     def __post_init__(self):
         validate_file_name(self.file_name)

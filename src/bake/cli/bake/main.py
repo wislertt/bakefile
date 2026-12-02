@@ -135,12 +135,21 @@ def main():
     if bakefile_obj.bakebook is not None:
         bake_app.add_typer(bakefile_obj.bakebook._app)
 
-    if bakefile_obj.is_chain_commands and bakefile_obj.remaining_args:
-        exit_code = _run_chain_commands(
-            remaining_args=bakefile_obj.remaining_args,
-            prog_name=prog_name,
-            bake_app=bake_app,
-            bakefile_path=bakefile_obj.bakefile_path,
+    try:
+        if bakefile_obj.is_chain_commands and bakefile_obj.remaining_args:
+            exit_code = _run_chain_commands(
+                remaining_args=bakefile_obj.remaining_args,
+                prog_name=prog_name,
+                bake_app=bake_app,
+                bakefile_path=bakefile_obj.bakefile_path,
+            )
+            raise SystemExit(exit_code)
+        call_app_with_chdir(
+            app=bake_app, bakefile_path=bakefile_obj.bakefile_path, prog_name=prog_name
         )
-        raise SystemExit(exit_code)
-    call_app_with_chdir(app=bake_app, bakefile_path=bakefile_obj.bakefile_path, prog_name=prog_name)
+    except Exception as e:
+        # printed here, not by the interpreter at exit, so the run summary comes after the traceback
+        sys.excepthook(type(e), e, e.__traceback__)
+        raise SystemExit(1) from None
+    finally:
+        bakefile_obj.summary.print()

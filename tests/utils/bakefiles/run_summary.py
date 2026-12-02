@@ -1,0 +1,63 @@
+import os
+import sys
+
+import typer
+
+from bake import Bakebook, command
+from bake.ui import console
+
+
+class RunSummaryBakebook(Bakebook):
+    @command()
+    def notes(self) -> None:
+        self.ctx.summary.warning("2 packages held back")
+        self.ctx.summary.success("published")
+        self.ctx.summary.info("docs at dist/")
+        self.ctx.summary.error("lint  6 passed, 1 failed\n  ruff-check (exit 1)")
+        console.echo("notes body", stderr=True)
+
+    @command()
+    def quiet(self) -> None:
+        console.echo("quiet body", stderr=True)
+
+    @command()
+    def outer(self) -> None:
+        self.ctx.summary.info("outer entry")
+        self.quiet()
+        self.inner()
+
+    @command()
+    def inner(self) -> None:
+        self.ctx.summary.success("inner entry")
+
+    @command()
+    def fail(self) -> None:
+        self.ctx.summary.error("fail entry")
+        raise typer.Exit(3)
+
+    @command()
+    def interrupt(self) -> None:
+        self.ctx.summary.info("interrupt entry")
+        raise KeyboardInterrupt
+
+    @command()
+    def crash(self) -> None:
+        self.ctx.summary.info("crash entry")
+        raise RuntimeError("crash boom")
+
+    @command()
+    def raw(self) -> None:
+        self.ctx.summary.info("[bold]kept[/bold] [as] typed", markup=False)
+        self.ctx.summary.info("[bold]styled[/bold]")
+
+    @command()
+    def child_env(self) -> None:
+        script = (
+            "import os; print(sorted(k for k in os.environ"
+            " if k.startswith('_BAKE_') or k == 'BAKE_A_SETTING'))"
+        )
+        self.ctx.run([sys.executable, "-c", script], env={"_BAKE_PASSED_ON": "1"})
+        console.echo(f"parent sees {sorted(k for k in os.environ if k.startswith('_BAKE_'))}")
+
+
+bakebook = RunSummaryBakebook()

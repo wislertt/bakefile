@@ -32,7 +32,7 @@ from bake.ui.run.display import (
 )
 from bake.ui.run.splitter import OutputSplitter, _process_is_exiting
 from bake.ui.run.step import COLLAPSE_LINES, _make_live, current_step, fit_result
-from bake.utils.settings import ENV__BAKE_REINVOKED, bake_settings
+from bake.utils.settings import INTERNAL_ENV_PREFIX, bake_settings
 
 # CompletedProcess is invariant in T, so this is a str|None union, not [str | None].
 StrOrNoneCompletedProcess = subprocess.CompletedProcess[str] | subprocess.CompletedProcess[None]
@@ -1024,8 +1024,8 @@ def _apply_color_env(merged_env: dict[str, str], env: SubprocessEnv | None, colo
 
 
 def _prepare_subprocess_env(env: SubprocessEnv | None = None, color: bool = True) -> dict[str, str]:
-    merged_env = os.environ.copy()
-    merged_env.pop(ENV__BAKE_REINVOKED, None)
+    # An internal variable reaches a child only through the caller env merged below.
+    merged_env = {k: v for k, v in os.environ.items() if not k.startswith(INTERNAL_ENV_PREFIX)}
 
     # Color defaults first, so the caller env below can override them.
     _apply_color_env(merged_env, env=env, color=color)

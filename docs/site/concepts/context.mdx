@@ -1,6 +1,6 @@
 ---
 title: Context
-description: ctx.run() executes CLI commands through subprocess. Control streaming, error handling, working directory, environment, timeout, and dry-run, and read the invocation directory.
+description: ctx.run() executes CLI commands through subprocess. Control streaming, error handling, working directory, environment, timeout, and dry-run, set messages aside for the run summary, and read the invocation directory.
 ---
 
 The `Bakebook` class provides a `.ctx` property for accessing CLI context. Tasks use it to run real commands:
@@ -109,6 +109,29 @@ mise all tools are installed
 ```
 
 Steps nest and print flat. `collapse=True` folds every `ctx.run` of the step into one spinner line with the last 8 output lines below it, and leaves only `✓ name  time` after a pass. A failure prints the `✗` line, one result line per finished command and the failing command's full output under a `│` gutter. Without an interactive terminal, and under `bake -n`, the step prints as without `collapse`. In GitHub Actions the outermost step becomes a folded `::group::`, with its result line after the group.
+
+## Run summary
+
+A line printed in the middle of a long command is easy to miss. `self.ctx.summary` sets a message aside, and bake prints every entry together as the last output of the run, also when the command fails, on Ctrl-C and after the traceback of an unhandled exception:
+
+```python
+@command()
+def update(self) -> None:
+    self.ctx.run("uv lock --upgrade")
+    self.ctx.summary.warning("uv-upgrade: 2 packages held back by constraints")
+    self.ctx.summary.success("update  14 passed in 41s")
+```
+
+```
+! uv-upgrade: 2 packages held back by constraints
+✓ update  14 passed in 41s
+```
+
+- The four severities are `success`, `info`, `warning` and `error`, with the marks and colours of the `console` helpers. In GitHub Actions a warning or error entry prints as an annotation carrying its first line.
+- A message may have several lines: the mark is on the first and the others are indented under it. Pass `markup=False` for raw text such as tool output.
+- Adding an entry prints nothing at that moment. Call the `console` helper as well when the line should also show where it happens.
+- Entries print in the order they were added, on stderr, after one blank line. Nested commands (`self.lint()` inside another command) and chained commands (`bake -c lint test`) share one summary. Nothing prints when there are no entries.
+- An entry is display only: an `error` entry does not change the exit code.
 
 ## run_script
 

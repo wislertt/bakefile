@@ -13,6 +13,7 @@ from bake.ui.run import run as _run
 from bake.ui.run.main import DecodeErrors, PopenKwargs, RunKwargs
 from bake.ui.run.script import run_script as _run_script
 from bake.ui.run.step import step as _step
+from bake.ui.summary import RunSummary
 
 from .obj import BakefileObject
 
@@ -51,6 +52,10 @@ class Context(typer.Context):
     @property
     def bakebook(self) -> "Bakebook | None":
         return self.obj.bakebook
+
+    @property
+    def summary(self) -> RunSummary:
+        return self.obj.summary
 
     def step(self, name: str, *, collapse: bool = False) -> AbstractContextManager[None]:
         return _step(name, collapse=collapse, dry_run=self.obj.dry_run)

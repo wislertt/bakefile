@@ -202,6 +202,10 @@ _Avoid_: task group, job, fan-out, task (bare, for one entry)
 A named, timed block of a command, opened with `with ctx.step(name):`, that prints `●` on entry and ends with its own pass or fail result line. Steps can nest, and with `collapse=True` a passing step folds to that one line.
 _Avoid_: group (`group_name` names a CLI help group; in CI a group only folds output), stage, section, phase, task (a bake command)
 
+**Run summary**:
+The lines a command sets aside during one bake invocation, which bake prints together, in the order they were added, as the last output before it exits. Each is an **entry** with a severity.
+_Avoid_: summary alone (the batch runner has its own summary line)
+
 ## Python environments
 
 **Bakefile-level**:

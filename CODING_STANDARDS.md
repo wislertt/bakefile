@@ -31,6 +31,13 @@ Every repo- or stack-dependent part of a Space is a named seam a repo reaches wi
 - A repo changes a step by name (replace, `del`, add), so a step bakelib adds later still reaches it. Skipping a parent method with `super(SomeBakelibClass, self)` means a seam is missing.
 - A seam's name is public: no repo should import a `_private` name from bakelib to reach it.
 
+## Environment variables
+
+- A **setting** is named `BAKE_NAME`: a user may set it, the site documents it, and it stays stable.
+- An **internal variable** is named `_BAKE_NAME`: one bake process sets it for another. It is not documented on the site, may change in any release, and a user never sets it.
+- Each internal variable has one `ENV__BAKE_NAME` constant in `src/bake/utils/settings.py`, the only place its string appears.
+- bake strips every `_BAKE_*` variable from the commands it runs (`_prepare_subprocess_env`), so a `ctx.run("bake ...")` or a foreach child never inherits one. The code that starts the intended child passes the variable in `env=` explicitly.
+
 ## Testing
 
 - With the `mock_ctx` fixture, assert on captured stderr (`capsys`) instead of patching. Dry-run prints every command, so output shows what would run and in what order. Patch only for error paths that would end the test, external services, or complex dependencies.

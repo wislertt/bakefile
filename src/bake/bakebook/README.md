@@ -292,7 +292,7 @@ bakebook = MyBakebook()
 **Key points:**
 
 - `self.ctx` is only available within command execution (raises `ContextNotAvailableError` otherwise)
-- Access context features: `ctx.run()`, `ctx.dry_run`, `ctx.verbosity`, `ctx.bakebook`, `ctx.invocation_dir`
+- Access context features: `ctx.run()`, `ctx.dry_run`, `ctx.verbosity`, `ctx.bakebook`, `ctx.invocation_dir`, `ctx.summary`
 - No need to pass `ctx: Context` as a parameter in your command functions
 
 **Context API:**
@@ -320,7 +320,14 @@ self.ctx.verbosity  # 0=silent, 1=WARNING, 2=INFO, 3=DEBUG
 
 # Invocation directory: where `bake` was called from (commands run in the bakefile.py's directory)
 self.ctx.invocation_dir
+
+# Run summary: set a message aside; bake prints all entries together as the last output of the run
+self.ctx.summary.warning(
+    "2 packages held back"
+)  # also .success, .info, .error; markup=False for raw text
 ```
+
+The run summary lives on the `BakefileObject` of one bake invocation (`ctx.obj.summary`, a `RunSummary` from `bake/ui/summary.py`), so nested and chained commands share it and a mock context starts empty. `bake`'s `main()` prints it in a `finally`, to stderr, after one blank line; it prints the traceback of an unhandled exception itself first, so the summary stays last. Read `ctx.summary.entries` in a test.
 
 ### Hooks bakelib Spaces extend
 
