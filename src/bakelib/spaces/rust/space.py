@@ -211,7 +211,8 @@ class RustSpace(BaseSpace):
                         "cargo +nightly fmt -- --check || (cargo +nightly fmt && exit 1)"
                     ),
                     "clippy": self._command_lint_step(
-                        "cargo +nightly clippy --all-targets --all-features -- -D warnings"
+                        "cargo +nightly clippy --all-targets --all-features -- -D warnings",
+                        parallel=True,
                     ),
                 }
             )

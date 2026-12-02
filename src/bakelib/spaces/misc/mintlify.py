@@ -22,4 +22,6 @@ class MintlifySpace(BaseSpace):
         return {**super()._get_required_cli_tools(), "mint": None}
 
     def _get_lint_steps(self) -> LintSteps:
-        return super()._get_lint_steps().add({"docs-check": LintStep(self.docs_check)})
+        return (
+            super()._get_lint_steps().add({"docs-check": LintStep(self.docs_check, parallel=True)})
+        )

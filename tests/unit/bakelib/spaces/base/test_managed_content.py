@@ -17,6 +17,7 @@ from typing_extensions import override
 from bake import Context
 from bake.cli.common.context import context
 from bake.ui.logger import strip_ansi
+from bake.ui.look import MARKS
 from bakelib.managed_content import ManagedContentError, ManagedFile
 from bakelib.managed_content.engine import _distribution
 from bakelib.refreshable_cache.fnox import FNOX_LOCAL_FILE, _ensure_gitignored
@@ -2680,7 +2681,8 @@ class TestGitignoreTemplates:
         assert _template_paths(text) == paths
         assert text.endswith(f"{REPO_BLOCK}/repo-rule\n")
         assert lint_code == 0
-        assert "managed content up to date" in strip_ansi(capsys.readouterr().err)
+        # the row, not the step's message: on a terminal a passing step folds its messages away
+        assert f"{MARKS.ok} managed-content-drift" in strip_ansi(capsys.readouterr().err)
 
     def test_lint_reports_a_changed_list_as_drift_without_fetching(
         self, ctx: Context, project: Path, capsys: pytest.CaptureFixture, github: FakeGitHub

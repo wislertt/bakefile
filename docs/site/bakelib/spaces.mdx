@@ -207,6 +207,8 @@ A custom Space is a Bakebook like any other - publish it as a package to share i
 | `BaseNodeSpace`      | `stray-lockfiles`, `lint-script`, `typecheck-script`                                                        |                      |
 | `MintlifySpace`      |                                                                                                             | `docs-check`         |
 
+A step that only reads files is a **parallel step** (`parallel=True`): neighbouring parallel steps of one priority run at the same time. Any other step runs alone, and it is the default, so a forgotten flag costs speed and never two tools writing one file. Every built-in `PRE_FORMAT` and `CHECK` step is parallel and every `FORMAT` step runs alone, so the formatters run one at a time and the checks run together. `lint-script` runs alone because a repo's lint script may fix files; a repo whose script only reads replaces the step with `parallel=True`. A step that runs alone between two parallel steps of one priority splits them into two batches; give it another priority to keep them together.
+
 A project changes the steps in its own `_get_lint_steps()` with three verbs, each returning the collection:
 
 - `add({name: step, ...})` adds steps under new names and fails when a name already exists.
@@ -234,7 +236,7 @@ Override `_get_lint_steps()`, not `lint()` itself.
 
 ### Running lint
 
-Each step prints one row, named by its key. On a terminal the row is live while the step runs and folds to `✓ name  time` on a pass; a failed step keeps its full output under its row. Piped output and `bake -v lint` show every step in full, and GitHub Actions folds each step into its own group. Lint keeps going after a failure, so one run shows everything to fix, then exits 1 if any step failed, whatever that step's own exit code. The tally is the last line of the run:
+Each step prints one row, named by its key. On a terminal the row is live while the step runs and folds to `✓ name  time` on a pass; a failed step keeps its full output under its row. Steps that run at the same time share one live display, a row each showing the step's last line of output, and a row folds as its step ends. Piped output and `bake -v lint` show every step in full, and GitHub Actions folds each step into its own group; there, steps that ran at the same time print one after another in plan order, each whole once it has ended. A `console.success` or `console.info` message from a step belongs to its row (gone on a pass, under the row on a failure), and a `console.warning` or `console.error` prints at once, above the row. Lint keeps going after a failure, so one run shows everything to fix, then exits 1 if any step failed, whatever that step's own exit code. The tally is the last line of the run:
 
 ```
 ✓ oxfmt        0.2s
@@ -255,8 +257,9 @@ Each step prints one row, named by its key. On a terminal the row is live while 
 | `--exclude NAME`                 | Skip the steps matching this name or glob; repeat for more                                       |
 | `--plan`                         | Print every step in run order with its tier, priority, stage and whether it is selected; run nothing |
 | `--fail-fast` / `--no-fail-fast` | Stop at the first failed step, or keep going (the default)                                       |
+| `-c N`, `--concurrency N`        | How many parallel steps run at once: `0` (the default) is one per CPU, `1` runs every step in order |
 
-An `--include` or `--exclude` name that matches no step fails and lists the step names, so a typo never runs the step you meant to skip. `--include` narrows the selected tiers and does not add one: `bake lint --include clippy` runs nothing unless `-s` or `--tier slow` selects the slow tier, and `--plan` shows that. The tally counts as skipped only the steps never started after a `--fail-fast` stop; a step left out by tier, `--include` or `--exclude` is not counted. `--plan` and `bake -n lint` print no tally.
+An `--include` or `--exclude` name that matches no step fails and lists the step names, so a typo never runs the step you meant to skip. `--include` narrows the selected tiers and does not add one: `bake lint --include clippy` runs nothing unless `-s` or `--tier slow` selects the slow tier, and `--plan` shows that. The tally counts as skipped only the steps never started after a `--fail-fast` stop; a step left out by tier, `--include` or `--exclude` is not counted. `--plan` and `bake -n lint` print no tally. Under `--fail-fast`, a failure among steps running at the same time lets the running ones finish and starts no new step. `-c` never changes the order `--plan` shows, only which neighbours overlap, and `bake -n lint` prints the steps one at a time. A command that needs the terminal (`interactive=True`) fails inside a parallel step.
 
 ```
 $ bake lint --plan --exclude "ruff-*"
@@ -272,7 +275,7 @@ A step between two stages shows as an offset from the nearer one (`FORMAT+2`, `C
 The flags are also Python arguments, for a command that runs lint itself:
 
 ```python
-self.lint(slow=1, exclude=["gen-*"], fail_fast=True)
+self.lint(slow=1, exclude=["gen-*"], fail_fast=True, concurrency=1)
 ```
 
 ### Machine locks and interactive steps

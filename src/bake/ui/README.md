@@ -112,6 +112,14 @@ The current step lives in a `contextvar` (`bake/ui/run/step.py`), so `run()` see
 - GitHub Actions: the outermost step prints `::group::name` instead of its `●` line and its result line after `::endgroup::`, so the result shows while the group is folded.
 - `dry_run=True` turns collapse off, so each command prints its `❯` line. `ctx.step` passes `--dry-run` to it, as `ctx.run` does.
 - `name_width=N` pads the name in the result line (and the live line) to N columns, so the rows of several steps line up. The stepped commands pass the longest step name of the run.
+- `console.success` and `console.info` (to stderr) inside a step that has a window go into it like a command's output: gone on a pass, under the gutter on a failure. `console.warning` and `console.error` always print loose, above the window.
+
+`StepBatch(names, collapse=..., name_width=...)` (`bake/ui/run/step_batch.py`) shows steps that run at the same time, since only one live display can exist. Enter it on the main thread, then run each step on its own thread inside `with batch.step(name):`, which makes the step current in that thread.
+
+- `collapse=True` on an interactive terminal: one live display with a line per running step (its name and its last line of output). A step that ends prints its result line above the display, in finish order, and a failure prints its record under the gutter as a collapsing step does.
+- Elsewhere (a log, GitHub Actions, `collapse=False`, inside another step): each step's output is held and printed whole when it ends, in the order of `names`, in the shape `step()` gives it there (`● name`, the lines, the result line; a `::group::` in GitHub Actions; folded into the outer step's window).
+- Every `run()` in a batch step reads its output through pipes into the step's row. `interactive=True` raises, because the terminal is shared. Output printed straight to the console (`console.echo`, `script_block`, a warning) is not held and prints at once.
+- Ctrl-C (a `KeyboardInterrupt` leaving the `with` block) prints no more rows and kills the commands the steps are running.
 
 ## A single shell command
 

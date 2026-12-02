@@ -127,8 +127,13 @@ def test_a_failed_step_releases_its_machine_lock(real_ctx: Context) -> None:
 
 
 def test_a_step_waits_for_its_machine_lock_and_names_the_holder(
-    real_ctx: Context, capsys: pytest.CaptureFixture, held_elsewhere: threading.Event
+    real_ctx: Context,
+    capsys: pytest.CaptureFixture,
+    held_elsewhere: threading.Event,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    # a log: on a terminal the waiting line is in the step's window and goes with a pass
+    monkeypatch.setattr(console.err, "is_interactive", False)
     held: dict[str, bool] = {}
     threading.Timer(0.3, held_elsewhere.set).start()
     t0 = time.monotonic()

@@ -377,7 +377,11 @@ class MyBakebook(
         self.ctx.run("uv lock")
 
     def _get_lint_steps(self) -> LintSteps:
-        return super()._get_lint_steps().add({"locked-pins": LintStep(self._guard_locked_pins)})
+        return (
+            super()
+            ._get_lint_steps()
+            .add({"locked-pins": LintStep(self._guard_locked_pins, parallel=True)})
+        )
 
     def _guard_locked_pins(self) -> None:
         lock_map = parse_lock_versions(UV_LOCK_PATH.read_text())

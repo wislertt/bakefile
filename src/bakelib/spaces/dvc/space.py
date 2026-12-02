@@ -160,7 +160,11 @@ class DvcSpace(SecretUtils[str | None], ManagedContentSpace):
 
     def _get_lint_steps(self) -> LintSteps:
         # exits 1 only for un-backed dirs, so it is safe to block a commit on
-        return super()._get_lint_steps().add({"dvc-check": LintStep(self.dvc_check, tier="fast")})
+        return (
+            super()
+            ._get_lint_steps()
+            .add({"dvc-check": LintStep(self.dvc_check, tier="fast", parallel=True)})
+        )
 
     @command(
         name="assert-setup-dev",

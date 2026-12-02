@@ -11,7 +11,7 @@ from rich.rule import Rule
 from rich.text import Text
 from typing_extensions import TypedDict, Unpack
 
-from bake.ui.look import MARKS, supports_unicode, to_plain, unstyled
+from bake.ui.look import MARKS, supports_unicode, to_ansi, to_plain, unstyled
 from bake.ui.style import BLUE, BOLD_BLUE, BOLD_GREEN
 from bake.utils.settings import bake_settings
 
@@ -186,6 +186,7 @@ def _print_message(
     *,
     no_color: bool,
     message_style: str | None = None,
+    fold: bool = False,
     **kwargs: Unpack[PrintKwargs],
 ) -> None:
     # The highlighter would recolour numbers and paths inside a one-colour line.
@@ -194,7 +195,29 @@ def _print_message(
         kwargs.setdefault("markup", False)
     if message_style and not console.no_color:
         kwargs.setdefault("style", message_style)
+    if fold and _wrote_in_step(console, chrome, message, kwargs):
+        return
     console.print(*chrome, message, **kwargs)
+
+
+def _wrote_in_step(console: Console, chrome: list[Text], message: Any, kwargs: PrintKwargs) -> bool:
+    # lazy: bake.ui.run imports this module
+    from bake.ui.run.step import current_step
+
+    step = current_step()
+    if step is None or step.window is None:
+        return False
+    # a step that shows as one row keeps its messages with its output: gone on a pass
+    text = console.render_str(
+        str(message),
+        style=kwargs.get("style") or "",
+        emoji=kwargs.get("emoji"),
+        markup=kwargs.get("markup"),
+        highlight=kwargs.get("highlight"),
+    )
+    for line in Text(" ").join([*chrome, text]).split():
+        step.window.wrote(to_ansi(line))
+    return True
 
 
 def _marked(
@@ -205,13 +228,20 @@ def _marked(
     stderr: bool,
     no_color: bool,
     message_style: str | None = None,
+    fold: bool = False,
     **kwargs: Unpack[PrintKwargs],
 ) -> None:
     console = _get_console(stderr, no_color=no_color)
     # Text bypasses rich markup/highlight kwargs.
     mark_text = Text(mark, style=unstyled(console, mark_style))
     _print_message(
-        console, [mark_text], message, no_color=no_color, message_style=message_style, **kwargs
+        console,
+        [mark_text],
+        message,
+        no_color=no_color,
+        message_style=message_style,
+        fold=fold,
+        **kwargs,
     )
 
 
@@ -223,7 +253,13 @@ def success(
     **kwargs: Unpack[PrintKwargs],
 ) -> None:
     _marked(
-        message, mark=MARKS.ok, mark_style=BOLD_GREEN, stderr=stderr, no_color=no_color, **kwargs
+        message,
+        mark=MARKS.ok,
+        mark_style=BOLD_GREEN,
+        stderr=stderr,
+        no_color=no_color,
+        fold=stderr,
+        **kwargs,
     )
 
 
@@ -235,11 +271,14 @@ def info(
     no_color: bool = False,
     **kwargs: Unpack[PrintKwargs],
 ) -> None:
-    if label:
-        prefix(message, label=label, label_style=BLUE, stderr=stderr, no_color=no_color, **kwargs)
-        return
     console = _get_console(stderr, no_color=no_color)
-    _print_message(console, [], message, no_color=no_color, message_style=BLUE, **kwargs)
+    if label:
+        label_text = _get_prefix(console, emoji_code=None, label=label, label_style=BLUE)
+        _print_message(console, [label_text], message, no_color=no_color, fold=stderr, **kwargs)
+        return
+    _print_message(
+        console, [], message, no_color=no_color, message_style=BLUE, fold=stderr, **kwargs
+    )
 
 
 def _in_step() -> bool:

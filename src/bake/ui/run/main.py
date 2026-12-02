@@ -818,6 +818,13 @@ class _RunView:
         return time.monotonic() - self._t0
 
 
+def _tell_step(proc: subprocess.Popen) -> None:
+    # off the main thread no SIGINT guard runs, so the step's display ends the command on Ctrl-C
+    step = current_step()
+    if step is not None and step.window is not None:
+        step.window.process_started(proc)
+
+
 def _ignore_line(_line: str) -> None:
     pass  # redacted output must not reach the step's window or its failure record
 
@@ -848,6 +855,7 @@ def _run_collapsed(
             start_new_session=True,
             **kwargs,
         )
+    _tell_step(proc)
     chunks: tuple[bytearray, bytearray] = (bytearray(), bytearray())
 
     def _read(pipe: IO[bytes], chunk: bytearray) -> None:
@@ -1478,6 +1486,7 @@ def _run_without_split(
             start_new_session=True,
             **kwargs,
         )
+    _tell_step(proc)
 
     with (
         _sigint_guard(proc),

@@ -86,7 +86,7 @@ class PythonSpace(BaseSpace):
 
     def _get_lint_steps(self) -> LintSteps:
         formatter = partial(self._command_lint_step, tier="fast", priority=LintStage.FORMAT)
-        check = partial(self._command_lint_step, tier="fast")
+        check = partial(self._command_lint_step, tier="fast", parallel=True)
         return (
             super()
             ._get_lint_steps()

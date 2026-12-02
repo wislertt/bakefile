@@ -103,7 +103,10 @@ class ManagedContentSpace(BaseSpace):
     def _get_lint_steps(self) -> LintSteps:
         # before any formatter, so drift is reported against the files as committed
         drift = LintStep(
-            self._check_managed_content_drift, tier="fast", priority=LintStage.PRE_FORMAT
+            self._check_managed_content_drift,
+            tier="fast",
+            priority=LintStage.PRE_FORMAT,
+            parallel=True,
         )
         return super()._get_lint_steps().add({"managed-content-drift": drift})
 

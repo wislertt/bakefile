@@ -9,7 +9,7 @@ from typer._click.exceptions import (
     NoSuchOption,
     UsageError,
 )
-from typer._click.globals import get_current_context
+from typer._click.globals import get_current_context, pop_context, push_context
 from typer._click.utils import PacifyFlushWrapper, _expand_args
 from typer.core import HAS_RICH, MarkupMode, TyperCommand, TyperGroup
 
@@ -30,4 +30,6 @@ __all__ = [
     "_expand_args",
     "echo",
     "get_current_context",
+    "pop_context",
+    "push_context",
 ]

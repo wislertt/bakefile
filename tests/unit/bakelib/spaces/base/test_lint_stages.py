@@ -152,10 +152,10 @@ class ConfiguredDvcSpace(DvcSpace):
     dvc_remote_url = "s3://test-bucket/path"
 
 
-FAST_PRE_FORMAT = ("fast", "PRE_FORMAT")
-FAST_FORMAT = ("fast", "FORMAT")
-FAST_CHECK = ("fast", "CHECK")
-SLOW_CHECK = ("slow", "CHECK")
+FAST_PRE_FORMAT = ("fast", "PRE_FORMAT", "parallel")
+FAST_FORMAT = ("fast", "FORMAT", "alone")
+FAST_CHECK = ("fast", "CHECK", "parallel")
+SLOW_CHECK = ("slow", "CHECK", "parallel")
 BASE_STEPS = {
     "expired-migrations": FAST_PRE_FORMAT,
     "pending-migrations": FAST_PRE_FORMAT,
@@ -209,15 +209,20 @@ MANAGED_STEPS = {**BASE_STEPS, "managed-content-drift": FAST_PRE_FORMAT}
     ],
     ids=lambda value: value.__name__ if isinstance(value, type) else "",
 )
-def test_built_in_lint_steps_have_the_audited_tier_and_stage(
+def test_built_in_lint_steps_have_the_audited_tier_stage_and_parallel_flag(
     space: type[BaseSpace],
-    expected: dict[str, tuple[str, str]],
+    expected: dict[str, tuple[str, str, str]],
     mock_ctx: Context,
     capsys: pytest.CaptureFixture,
 ) -> None:
     with mock_ctx:
         space().lint(plan=True)
+        # --plan has no column for the flag: it never changes the order
+        steps = space()._get_lint_steps()
 
     rows = [line.split() for line in capsys.readouterr().out.splitlines()]
     assert rows[0] == ["STEP", "TIER", "PRIORITY", "STAGE", "SELECTED"]
-    assert {name: (tier, stage) for name, tier, _, stage, _ in rows[1:]} == expected
+    assert {
+        name: (tier, stage, "parallel" if steps[name].parallel else "alone")
+        for name, tier, _, stage, _ in rows[1:]
+    } == expected

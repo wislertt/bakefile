@@ -109,6 +109,9 @@ When a **step** runs. A number; lower runs first, equal numbers keep the order t
 A named **priority** of one **stepped command** (lint: pre-format, format, check), so Spaces that do not know each other can place steps relative to the same named moment.
 _Avoid_: fixed-point step, hook, ladder
 
+**Parallel step**:
+A **step** marked safe to run at the same time as the parallel steps next to it in the same **priority**, within one run. A step not marked parallel runs alone: no other step of that run executes meanwhile. It says nothing about other bake processes.
+
 **Machine lock**:
 A name a **step** holds while it runs, shared by every bake process of the current user on the machine; a second step asking for the same name waits. For steps that change state outside the project, such as `brew` or `rustup`.
 _Avoid_: lock (bare), global lock, resource lock

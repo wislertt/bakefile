@@ -2521,8 +2521,10 @@ class TestFailedCommandResultLine:
         assert re.fullmatch(rf"{MARKS.fail} echo boom; exit 3  exit 3  \d+\.\ds", err[-1])
 
     def test_captured_failure_ends_with_result_line_after_its_output(
-        self, capfd: pytest.CaptureFixture[str]
+        self, capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
     ) -> None:
+        # under `bake test` FORCE_COLOR makes the console interactive: a slow run drew two frames
+        monkeypatch.setattr(main.console.err, "is_interactive", False)
         _ = capfd.readouterr()
 
         with pytest.raises(typer.Exit) as exc_info:

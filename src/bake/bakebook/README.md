@@ -293,6 +293,7 @@ bakebook = MyBakebook()
 
 - `self.ctx` is only available within command execution (raises `ContextNotAvailableError` otherwise)
 - Access context features: `ctx.run()`, `ctx.dry_run`, `ctx.verbosity`, `ctx.bakebook`, `ctx.invocation_dir`, `ctx.summary`
+- The current context is kept per thread: code run on a worker thread reads `self.ctx` only inside `with ctx.in_thread():`, entered in that thread (the step runner does this for parallel steps)
 - No need to pass `ctx: Context` as a parameter in your command functions
 
 **Context API:**

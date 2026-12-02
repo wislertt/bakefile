@@ -7,7 +7,7 @@ from typing import TYPE_CHECKING, Literal, overload
 import typer
 from typing_extensions import Unpack
 
-from bake._typer_compat import ClickContext, TyperCommand
+from bake._typer_compat import ClickContext, TyperCommand, pop_context, push_context
 from bake.ui.run import CmdType, StrOrNoneCompletedProcess, SubprocessEnv
 from bake.ui.run import run as _run
 from bake.ui.run.main import DecodeErrors, PopenKwargs, RunKwargs
@@ -40,6 +40,15 @@ class Context(typer.Context):
             yield
         finally:
             self.obj.dry_run = original
+
+    @contextmanager
+    def in_thread(self) -> Generator[None, None, None]:
+        # the current context is kept per thread, so a worker thread has none until it is pushed
+        push_context(self)
+        try:
+            yield
+        finally:
+            pop_context()
 
     @property
     def invocation_dir(self) -> Path:

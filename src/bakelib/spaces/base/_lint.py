@@ -25,9 +25,16 @@ OXFMT_SUFFIXES = ("js", "jsx", "ts", "tsx", "css", "json", "json5", "yaml", "yml
 
 class _LintSpace(_MigrationsSpace):
     def _command_lint_step(
-        self, command: str, *, tier: LintTier = "slow", priority: int | None = None
+        self,
+        command: str,
+        *,
+        tier: LintTier = "slow",
+        priority: int | None = None,
+        parallel: bool = False,
     ) -> LintStep:
-        return LintStep(lambda: self.ctx.run(command), tier=tier, priority=priority)
+        return LintStep(
+            lambda: self.ctx.run(command), tier=tier, priority=priority, parallel=parallel
+        )
 
     def _lint_standalone_bakefile(self) -> None:
         if self.ctx.obj.is_standalone_bakefile:
@@ -56,6 +63,15 @@ class _LintSpace(_MigrationsSpace):
             bool,
             typer.Option("--fail-fast/--no-fail-fast", help="Stop at the first failed step"),
         ] = False,
+        concurrency: Annotated[
+            int,
+            typer.Option(
+                "--concurrency",
+                "-c",
+                min=0,
+                help="Parallel steps run at once: 0 is one per CPU, 1 runs them in order",
+            ),
+        ] = 0,
     ) -> None:
         planned = self._plan_lint_steps(slow=slow, tier=tier, include=include, exclude=exclude)
         if plan:
@@ -68,7 +84,7 @@ class _LintSpace(_MigrationsSpace):
             return
         result: StepsResult | None = None
         try:
-            result = run_steps(self.ctx, planned, fail_fast=fail_fast)
+            result = run_steps(self.ctx, planned, fail_fast=fail_fast, concurrency=concurrency)
         except StepsInterrupted as exc:
             result = exc.result
             raise
@@ -94,7 +110,7 @@ class _LintSpace(_MigrationsSpace):
         return plan_steps(self._get_lint_steps(), tiers=tiers, include=include, exclude=exclude)
 
     def _get_lint_steps(self) -> LintSteps:
-        pre_format = partial(LintStep, tier="fast", priority=LintStage.PRE_FORMAT)
+        pre_format = partial(LintStep, tier="fast", priority=LintStage.PRE_FORMAT, parallel=True)
         formatter = partial(LintStep, tier="fast", priority=LintStage.FORMAT)
         return LintSteps(
             {
