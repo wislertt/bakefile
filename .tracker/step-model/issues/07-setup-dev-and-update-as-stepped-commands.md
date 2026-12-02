@@ -93,3 +93,7 @@ No kwargs on `Step` and no extra tier (tiers are ordered, and "without docs gene
 ### The old override points
 
 Removed with no compatibility layer: `_setup_platform_tools`, `_setup_tools`, `_setup_project`, `_update_platform_tools`, `_update_tools`, `_update_project` and the three fixed-spot hooks (`_get_setup_dev_steps_before_clean`, `_get_update_steps_before_upgrade`, `_get_update_steps_after_upgrade`). `_get_setup_dev_steps()` and `_get_update_steps()` are the only extension points, and every built-in Space is rewritten onto them. `_get_install_commands()` stays, because CI install reads it too; the `install-dependencies` step runs it. Breaking for the company Space layer and the work repos: release notes carry a before and after example.
+
+## Comments
+
+- 2026-12-02: Steps collection type amends "A step always exposes a resolved number, never `None`": a step's priority is `None` unless set and is resolved from its tier when the command runs, so a replaced step whose tier changes moves to that tier's stage. It also makes the hooks return `Steps` instead of a dict. Command options models supersedes the "flag whose value changes what a step does" bullet: there are no options models.
