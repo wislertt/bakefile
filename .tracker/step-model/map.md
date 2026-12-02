@@ -2,7 +2,7 @@
 
 ## Destination
 
-A spec with tickets, ready for `/implement-spec`: lint, setup-dev and update built from named steps scheduled as a DAG, with per-command tiers, locks and `<Command>Options` models, plus foreach as a general fan-out. Lint ships first.
+A spec with tickets, ready for `/implement-spec`: lint, setup-dev and update built from named steps ordered by priority, with per-command tiers, locks and `<Command>Options` models, plus foreach as a general fan-out. Lint ships first.
 
 ## Notes
 
@@ -13,8 +13,9 @@ A spec with tickets, ready for `/implement-spec`: lint, setup-dev and update bui
 
 ## Decisions so far
 
-- [Step model direction](issues/01-step-model-direction.md): named step dict with `after`/`before` edges via `graphlib`; lint keeps going, setup-dev and update fail fast; collapsed per-step output; one named tier ladder per command; `<Command>Options` models; foreach a general fan-out with per-command default args; `lock=` and `machine_lock=`.
+- [Step model direction](issues/01-step-model-direction.md): named step dict (its `after`/`before` edges via `graphlib` are superseded by DAG step runner prototype); lint keeps going, setup-dev and update fail fast; collapsed per-step output; one named tier ladder per command; `<Command>Options` models; foreach a general fan-out with per-command default args; `lock=` and `machine_lock=`.
 - [Tiers and shared state](issues/03-tiers-and-shared-state-research.md): tiers do not match reach; `mise use` writes the project config; brew fails on a concurrent run and rustup races, while mise, uv, cargo and the pre-commit store wait, so only `brew`, `rustup` and prompting steps need a `machine_lock`; Rust's `rustup update` sits in update's project tier.
+- [DAG step runner prototype](issues/02-dag-step-runner-prototype.md): edges work but sibling Spaces cannot name each other's steps and deletes dangle; the model is prek-style `priority` numbers on a per-command `IntEnum` ladder, steps alone unless `parallel=True`, tier separate, no graph and no lock for lint; prototype on branch `prototype/dag-step-runner`.
 
 ## Not yet specified
 
