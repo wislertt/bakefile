@@ -16,13 +16,15 @@ A spec with tickets, ready for `/implement-spec`: lint, setup-dev and update bui
 - [Step model direction](issues/01-step-model-direction.md): named step dict (its `after`/`before` edges via `graphlib` are superseded by DAG step runner prototype); lint keeps going, setup-dev and update fail fast; collapsed per-step output; one named tier ladder per command; `<Command>Options` models; foreach a general fan-out with per-command default args; `lock=` and `machine_lock=`.
 - [Tiers and shared state](issues/03-tiers-and-shared-state-research.md): tiers do not match reach; `mise use` writes the project config; brew fails on a concurrent run and rustup races, while mise, uv, cargo and the pre-commit store wait, so only `brew`, `rustup` and prompting steps need a `machine_lock`; Rust's `rustup update` sits in update's project tier.
 - [DAG step runner prototype](issues/02-dag-step-runner-prototype.md): edges work but sibling Spaces cannot name each other's steps and deletes dangle; the model is prek-style `priority` numbers on a per-command `IntEnum` ladder, steps alone unless `parallel=True`, tier separate, no graph and no lock for lint; prototype on branch `prototype/dag-step-runner`.
+- [Lock terms](issues/04-lock-terms.md): no in-run lock; `machine_lock="name"` is an OS file lock per user (`filelock`) that waits with no timeout and names its holder, with no re-entrancy; prompting steps set `interactive=True`; glossary wording for step, stepped command, tier, priority, stage (replaces fixed-point step), parallel step, machine lock and interactive step.
 
 ## Not yet specified
 
 - Whether `--concurrency` defaults above 1 for setup-dev and update after the audit, and when lint follows.
 - How the foreach table's default `args` and the SubBakebooks' options models read together, and whether foreach needs a meta-side way to run platform work once.
+- Nested SubBakebook directories in foreach: whether an ancestor directory and its descendant may run at once (proposed: never, deepest first). No real repo with nested SubBakebooks has been looked at yet.
 - Whether `test` and other commands become stepped commands too.
-- Glossary entries and an ADR for the step model; release notes for the breaking changes (`--keep-going`, fixed-point hooks).
+- An ADR for the step model, and writing the settled glossary wording (Lock terms) into `GLOSSARY.md` with the implementation; release notes for the breaking changes (`--keep-going`, fixed-point hooks).
 
 ## Out of scope
 
