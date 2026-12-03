@@ -11,6 +11,7 @@ import typer
 from filelock import FileLock
 
 from bake import Context
+from bake.cli.common.context import context
 from bake.ui.logger import strip_ansi
 from bake.ui.look import MARKS
 from bake.utils.settings import PlatformType, bake_settings
@@ -360,7 +361,7 @@ def test_setup_dev_runs_the_platform_then_the_tools_steps(
         BaseSpace().setup_dev()
 
     err = strip_ansi(capsys.readouterr().err)
-    order = ["brew update", "brew leaves", "brew install mise", "mise install", "git clean"]
+    order = ["brew update", "brew cleanup", "brew install mise", "mise install", "git clean"]
     assert [err.index(text) for text in order] == sorted(err.index(text) for text in order)
 
 
@@ -379,13 +380,14 @@ def test_an_unsupported_platform_runs_every_platform_step_dry_and_warns_once(
     ]
     captured = capsys.readouterr()
     err = strip_ansi(captured.err)
-    assert captured.out.count("Detected platform: linux") == 1
+    # the platform line is for -v: between folded rows it reads as noise
+    assert "Detected platform" not in captured.out
     assert err.count("is not officially supported") == 1
     assert err.index("pre") < err.index("is not officially supported") < err.index("platform-a")
     assert real_ctx.dry_run is False
 
 
-def test_a_supported_platform_prints_the_detected_line_once_and_no_warning(
+def test_a_supported_platform_prints_no_platform_line_and_no_warning(
     platform_space: PlatformSpace, real_ctx: Context, capsys: pytest.CaptureFixture
 ) -> None:
     with real_ctx, patch.object(bake_settings, "platform", "macos"):
@@ -393,8 +395,20 @@ def test_a_supported_platform_prints_the_detected_line_once_and_no_warning(
 
     assert ("platform-a", "macos", False) in platform_space.seen
     captured = capsys.readouterr()
-    assert captured.out.count("Detected platform: macos") == 1
+    assert "Detected platform" not in captured.out
     assert "not officially supported" not in strip_ansi(captured.err)
+
+
+def test_a_verbose_run_prints_the_detected_platform_once(
+    platform_space: PlatformSpace, tmp_path: Path, capsys: pytest.CaptureFixture
+) -> None:
+    with (
+        context(chdir=tmp_path, dry_run=False, verbosity=1),
+        patch.object(bake_settings, "platform", "macos"),
+    ):
+        platform_space.setup_dev()
+
+    assert capsys.readouterr().out.count("Detected platform: macos") == 1
 
 
 def test_a_space_can_support_another_platform(
@@ -527,7 +541,9 @@ ALONE = ("alone", "-")
 PARALLEL = ("parallel", "-")
 BASE_STEPS = {
     "apply-migrations": ("project", "PRE", *ALONE),
-    "brew": ("platform", "PLATFORM", "interactive", "brew"),
+    "brew-update": ("platform", "PLATFORM", "alone", "brew"),
+    "brew-upgrade": ("platform", "PLATFORM", "interactive", "brew"),
+    "brew-cleanup": ("platform", "PLATFORM", "alone", "brew"),
     "mise": ("platform", "PLATFORM", "alone", "brew"),
     "mise-tools": ("tools", "TOOLS-5", *ALONE),
     "clean": ("project", "PROJECT-5", *ALONE),
@@ -593,7 +609,9 @@ def test_built_in_setup_dev_steps_run_in_the_audited_order(
     assert names == [
         "apply-migrations",
         "managed-content-sync",
-        "brew",
+        "brew-update",
+        "brew-upgrade",
+        "brew-cleanup",
         "mise",
         "mise-tools",
         "uv-python-upgrade",

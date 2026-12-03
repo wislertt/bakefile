@@ -292,6 +292,25 @@ class TestForeachStep:
             ["bake", "-C", "infra", "update", "-ff"],
         ]
         assert runner.kwargs["fail_fast"] is False
+        assert runner.kwargs["show_summary"] is True
+
+    @pytest.mark.parametrize(("concurrency", "kind"), [(0, "parallel"), (1, "sequential")])
+    def test_a_batch_inside_a_step_leaves_the_result_to_that_step(
+        self, runners: dict[str, list[FakeRunner]], concurrency: int, kind: str
+    ) -> None:
+        class RootBakebook(MetaBakebook):
+            @command()
+            def update_all(self) -> None:
+                # as a step of a stepped command runs it
+                with self.ctx.step("examples-update", collapse=True):
+                    self._foreach(["update", "-ff"], concurrency=concurrency)
+
+        result = invoke(RootBakebook(sub_bakebooks=["apps/*"]), ["update-all"])
+
+        assert result.exit_code == 0, result.output
+        (runner,) = runners[kind]
+        # a second tally under the step's row would read as a second run
+        assert runner.kwargs["show_summary"] is False
 
     def test_step_uses_the_default_concurrency_and_the_dry_run(
         self, runners: dict[str, list[FakeRunner]]

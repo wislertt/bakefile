@@ -105,7 +105,7 @@ def no_real_platform_tools(monkeypatch: pytest.MonkeyPatch) -> Generator[list[st
 
         monkeypatch.setattr(tools_module, name, guarded)
 
-    for name in ("setup_brew", "setup_mise", "install_mise_tools"):
+    for name in ("setup_mise", "install_mise_tools"):
         guard(name)
 
     real_run = Context.run

@@ -1,5 +1,6 @@
 import os
 import shutil
+import subprocess
 from contextlib import suppress
 from pathlib import Path
 from typing import ClassVar
@@ -633,8 +634,9 @@ class TestLint:
 
         run_calls: list[str] = []
 
-        def capture_run(cmd: str, **_: object) -> None:
+        def capture_run(cmd: str, **_: object) -> subprocess.CompletedProcess[None]:
             run_calls.append(cmd)
+            return subprocess.CompletedProcess(cmd, 0)
 
         with (
             mock_ctx,
@@ -654,8 +656,9 @@ class TestLint:
 
         run_calls: list[str] = []
 
-        def capture_run(cmd: str, **_: object) -> None:
+        def capture_run(cmd: str, **_: object) -> subprocess.CompletedProcess[None]:
             run_calls.append(cmd)
+            return subprocess.CompletedProcess(cmd, 0)
 
         with (
             mock_ctx,
@@ -677,8 +680,9 @@ class TestUpdate:
 
         run_calls: list[str] = []
 
-        def capture_run(cmd: str, **_: object) -> None:
+        def capture_run(cmd: str, **_: object) -> subprocess.CompletedProcess[None]:
             run_calls.append(cmd)
+            return subprocess.CompletedProcess(cmd, 0)
 
         with (
             mock_ctx,
@@ -700,8 +704,9 @@ class TestUpdate:
 
         run_calls: list[str] = []
 
-        def capture_run(cmd: str, **_: object) -> None:
+        def capture_run(cmd: str, **_: object) -> subprocess.CompletedProcess[None]:
             run_calls.append(cmd)
+            return subprocess.CompletedProcess(cmd, 0)
 
         with (
             mock_ctx,

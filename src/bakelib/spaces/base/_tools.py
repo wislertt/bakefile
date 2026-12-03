@@ -29,7 +29,6 @@ from bakelib._params import (
     IncludeOption,
     PlanOption,
 )
-from bakelib.utils._brew import setup_brew
 from bakelib.utils._mise import (
     _strip_mise_options,
     install_mise_tools,
@@ -44,6 +43,7 @@ from .step_runner import (
     StepAround,
     StepsResult,
     plan_steps_or_exit,
+    row_name_width,
     run_stepped_command,
 )
 from .steps import (
@@ -56,12 +56,14 @@ from .steps import (
     SetupDevSteps,
     SetupDevTier,
     Steps,
+    StepT,
     UpdateStage,
     UpdateStep,
     UpdateSteps,
 )
 
 _FORCE_COLOR_VARIABLES = ("FORCE_COLOR", "CLICOLOR_FORCE")
+_MISE_FAILURE_LINES = 10
 
 _FastOption = Annotated[
     int, fast_option(help="Skip steps: -f skips the platform tier, -ff also skips tools")
@@ -150,7 +152,9 @@ class _ToolsSpace(_LintSpace):
         ]
 
     def _announce_platform(self) -> None:
-        console.echo(f"Detected platform: {self.ctx.platform}")
+        if self.ctx.verbosity:
+            # between folded rows it reads as noise
+            console.echo(f"Detected platform: {self.ctx.platform}")
         if not self._platform_supported():
             console.warning(
                 f"Platform '{self.ctx.platform}' is not officially supported. "
@@ -246,6 +250,16 @@ class _ToolsSpace(_LintSpace):
     def _get_gitignore_lines(self) -> set[str]:
         return set()
 
+    def _brew_steps(self, step: Callable[..., StepT]) -> dict[str, StepT]:
+        return {
+            "brew-update": step(lambda: self.ctx.run("brew update")),
+            # a cask upgrade may ask for the sudo password, so only this step keeps the terminal
+            "brew-upgrade": step(
+                lambda: self.ctx.run("brew upgrade --yes", interactive=True), interactive=True
+            ),
+            "brew-cleanup": step(lambda: self.ctx.run("brew cleanup")),
+        }
+
     def _get_setup_dev_steps(self) -> SetupDevSteps:
         platform = partial(SetupDevStep, tier=PLATFORM_TIER, machine_lock=BREW_MACHINE_LOCK)
         project = partial(SetupDevStep, parallel=True)
@@ -254,8 +268,7 @@ class _ToolsSpace(_LintSpace):
                 "apply-migrations": SetupDevStep(
                     self._apply_pending_migrations, priority=SetupDevStage.PRE
                 ),
-                # a cask upgrade may ask for the sudo password
-                "brew": platform(lambda: setup_brew(self.ctx), interactive=True),
+                **self._brew_steps(platform),
                 # brew install fails on a concurrent brew run, so it takes brew's lock too
                 "mise": platform(lambda: setup_mise(self.ctx)),
                 # an anchor: it provides uv and rustup for the tools steps after it
@@ -284,27 +297,33 @@ class _ToolsSpace(_LintSpace):
             self.ctx.run(install_command)
 
     def _upgrade_mise_tools(self) -> None:
-        try:
-            self.ctx.run("mise upgrade")
-        except typer.Exit as exc:
-            if exc.exit_code == INTERRUPTED_EXIT_CODE:
-                raise
-            # TODO: let this fail again once brew's mise can verify attestations: https://github.com/jdx/mise/issues/16409
-            self.ctx.summary.warning(
-                "mise upgrade failed, so some tools may be out of date; the other steps still ran"
-            )
+        result = self.ctx.run("mise upgrade", check=False, capture_output=True)
+        if result.returncode == 0:
+            return
+        if result.returncode == INTERRUPTED_EXIT_CODE:
+            raise typer.Exit(result.returncode)
+        # TODO: let this fail again once brew's mise can verify attestations: https://github.com/jdx/mise/issues/16409
+        output = "\n".join(part.strip() for part in (result.stdout, result.stderr) if part)
+        # the row passed, so its output is gone: the last lines say why
+        reason = output.splitlines()[-_MISE_FAILURE_LINES:]
+        self.ctx.summary.warning(
+            "\n".join(
+                [
+                    "mise upgrade failed, so some tools may be out of date; "
+                    "the other steps still ran",
+                    *reason,
+                ]
+            ),
+            markup=False,
+        )
 
     def _get_update_steps(self) -> UpdateSteps:
         tools = partial(UpdateStep, tier=TOOLS_TIER, parallel=True)
         project = partial(UpdateStep, parallel=True)
         return UpdateSteps(
             {
-                # a cask upgrade may ask for the sudo password
-                "brew": UpdateStep(
-                    lambda: setup_brew(self.ctx),
-                    tier=PLATFORM_TIER,
-                    machine_lock=BREW_MACHINE_LOCK,
-                    interactive=True,
+                **self._brew_steps(
+                    partial(UpdateStep, tier=PLATFORM_TIER, machine_lock=BREW_MACHINE_LOCK)
                 ),
                 # an anchor: it can replace uv itself, so the uv steps start after it
                 "mise-upgrade": UpdateStep(
@@ -345,6 +364,7 @@ class _ToolsSpace(_LintSpace):
         *,
         show_plan: bool = False,
         then: Callable[[StepsResult], None] | None = None,
+        name_width: int | None = None,
     ) -> None:
         run_stepped_command(
             self.ctx,
@@ -356,6 +376,7 @@ class _ToolsSpace(_LintSpace):
             concurrency=flags.concurrency,
             around=self._platform_step_context(),
             then=then,
+            name_width=name_width,
         )
 
     @command(help="Setup development environment")
@@ -483,7 +504,11 @@ class _ToolsSpace(_LintSpace):
                 self._start_post_update(result, flags)
 
         own = [item for item in planned if not _runs_in_post_update(item)]
-        self._run_tiered_command("update", own, UpdateStage, flags, then=hand_over)
+        # post-update plans the same steps, so the rows of both processes line up
+        width = row_name_width(planned)
+        self._run_tiered_command(
+            "update", own, UpdateStage, flags, then=hand_over, name_width=width
+        )
 
     @command(name="post-update", hidden=True, help="Finish `bake update` with the upgraded code")
     def post_update(
@@ -498,7 +523,9 @@ class _ToolsSpace(_LintSpace):
         flags = _StepFlags(fast, tier, include, exclude, fail_fast, concurrency)
         planned = self._plan_tiered_steps(self._get_update_steps, flags)
         after = [item for item in planned if _runs_in_post_update(item)]
-        self._run_tiered_command("post-update", after, UpdateStage, flags)
+        self._run_tiered_command(
+            "post-update", after, UpdateStage, flags, name_width=row_name_width(planned)
+        )
 
     def _start_post_update(self, result: StepsResult, flags: _StepFlags) -> None:
         # one log for both processes: the new one is told to colour only where this one does

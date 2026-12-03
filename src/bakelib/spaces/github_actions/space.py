@@ -1,3 +1,4 @@
+import shlex
 from datetime import date
 from pathlib import Path
 from typing import ClassVar, Literal
@@ -104,7 +105,12 @@ class GitHubActionsSpace(ManagedContentSpace, CiVars):
             listed = ", ".join(str(path) for path in sources)
             console.info(f"Would bump action pins in {listed} (dry run)")
             return []
-        changed = bump_action_pins(sources, min_age_days=ACTIONS_UP_MIN_AGE_DAYS)
+        # through the context, so the step's row holds the output
+        changed = bump_action_pins(
+            sources,
+            min_age_days=ACTIONS_UP_MIN_AGE_DAYS,
+            run=lambda command: self.ctx.run(shlex.join(command)),
+        )
         for path in changed:
             console.success(f"Updated {path}")
         return changed

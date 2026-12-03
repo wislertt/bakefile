@@ -313,3 +313,12 @@ Left as it is:
 - **Four typer signatures** (`lint`, `setup_dev`, `update`, `post_update`) still declare the options. Plain typer reads them from the signature, so a new option is one line in each plus one field of `_StepFlags`.
 - **Tier names in stack Spaces** (`tier="tools"`) stay string literals: that is the form the docs teach, and the `Literal` type checks them.
 - Not touched, as agreed: `_tools.py` holding several concerns, the runner not attaching the terminal for an interactive step, and the scope additions recorded in the ticket Comments.
+
+### Output fixes after the first real `bake update`
+
+- The `brew` step is three steps in setup-dev and update: `brew-update`, `brew-upgrade` (the only interactive one) and `brew-cleanup`. `brew list` and `brew leaves` no longer run. This replaces the `brew` row of the audit tables in ticket 06.
+- The "Detected platform" line prints only with `-v`; the unsupported-platform warning is unchanged.
+- `action-pin-sources` runs `actions-up` through the context, so its output stays in the step's row.
+- A `foreach` started inside a step prints its rows and no tally of its own.
+- `update` and `post-update` pad their rows to one width, the longest selected step name of the whole plan.
+- `mise-upgrade` passes with a warning when `mise upgrade` fails, and the warning carries the last lines of mise's output.

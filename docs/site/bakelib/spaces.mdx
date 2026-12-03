@@ -318,7 +318,9 @@ A step's priority says when it runs, usually a named stage of `SetupDevStage`: `
 | ----------------------------- | --------------------- | -------- | ------------- | ------------------------------------------------------------------- |
 | `apply-migrations`            | `BaseSpace`           | project  | `PRE`         | the [Migrations](#migrations) that apply                            |
 | `managed-content-sync`        | `ManagedContentSpace` | project  | `PRE`         | writes the managed files                                            |
-| `brew`                        | `BaseSpace`           | platform | `PLATFORM`    | `brew update`, `upgrade`, `cleanup`                                 |
+| `brew-update`                 | `BaseSpace`           | platform | `PLATFORM`    | `brew update`                                                       |
+| `brew-upgrade`                | `BaseSpace`           | platform | `PLATFORM`    | `brew upgrade --yes`                                                |
+| `brew-cleanup`                | `BaseSpace`           | platform | `PLATFORM`    | `brew cleanup`                                                      |
 | `mise`                        | `BaseSpace`           | platform | `PLATFORM`    | `brew install mise`                                                 |
 | `mise-tools`                  | `BaseSpace`           | tools    | `TOOLS - 5`   | `mise use` for each missing tool, then `mise install` and `upgrade` |
 | `uv-python-upgrade`           | `PythonSpace`         | tools    | `TOOLS`       | `uv python upgrade`                                                 |
@@ -335,7 +337,7 @@ A step's priority says when it runs, usually a named stage of `SetupDevStage`: `
 
 - `mise-tools` and `clean` are anchor steps, five below their stage: a step lands after one and before the rest of its stage with a priority alone (`priority=SetupDevStage.TOOLS - 2`), naming no other step.
 - The parallel steps are the three tools steps after `mise-tools` and `pre-commit-install`, `bakefile-sync` and `install-dependencies`. Every other step runs alone, so a step added after the project batch (as `FnoxSpace` and `DvcSpace` do) starts once the install has ended.
-- `brew` and `mise` hold the machine lock `brew`, `rustup` holds `rustup` and `fnox-age-key` holds `fnox`. `brew` and `fnox-bootstrap-secrets` are interactive steps.
+- The three brew steps and `mise` hold the machine lock `brew`, `rustup` holds `rustup` and `fnox-age-key` holds `fnox`. `brew-upgrade` (a cask upgrade may ask for the sudo password) and `fnox-bootstrap-secrets` are interactive steps.
 
 ```python
 from bakelib import PythonSpace, SetupDevStage, SetupDevStep, SetupDevSteps
@@ -345,7 +347,7 @@ class MySpace(PythonSpace):
     def _get_setup_dev_steps(self) -> SetupDevSteps:
         steps = super()._get_setup_dev_steps()
         steps.remove("pre-commit-install")
-        steps.replace("brew", run=lambda: self.ctx.run("brew bundle"))
+        steps.replace("brew-upgrade", run=lambda: self.ctx.run("brew bundle"))
         steps.add(
             {
                 "apt-packages": SetupDevStep(self._apt_install, tier="platform"),
@@ -362,13 +364,13 @@ class MySpace(PythonSpace):
             self.ctx.run("sudo apt-get install -y graphviz", interactive=True)
 ```
 
-`replace("brew", run=...)` keeps the step's tier, machine lock and interactive flag. A step takes no arguments: it reads what it needs from `self` and `self.ctx`, and the platform from `self.ctx.platform`. Override `_get_setup_dev_steps()`, not `setup_dev()` itself, and change what installs the project's dependencies in `_get_install_commands()`, which CI reads too.
+`replace("brew-upgrade", run=...)` keeps the step's tier, machine lock and interactive flag. A step takes no arguments: it reads what it needs from `self` and `self.ctx`, and the platform from `self.ctx.platform`. Override `_get_setup_dev_steps()`, not `setup_dev()` itself, and change what installs the project's dependencies in `_get_install_commands()`, which CI reads too.
 
 ### Step size and names
 
 - A step is the smallest unit a project would want to replace, drop, or see pass or fail on its own row.
 - Steps do not pass values to each other. Commands that share a computed value, or make no sense apart, are one step whose `run` is a method; a value several steps need comes from a method on the Space.
-- Name a step for its tool or subject, in kebab case (`brew`, `rustup`, `install-dependencies`). The same work has the same name in every command, and a verb suffix appears only when one tool has several steps (`mise-tools`, `mise-upgrade`).
+- Name a step for its tool or subject, in kebab case (`rustup`, `clean`, `install-dependencies`). The same work has the same name in every command, and a verb suffix appears only when one tool has several steps (`brew-update`, `brew-upgrade`, `mise-tools`).
 
 ### Running setup-dev
 
@@ -411,7 +413,9 @@ A run that chains both (`bake -c setup-dev assert-setup-dev`) ends with one tall
 | Step                        | Space                   | Tier     | Stage         | Runs                                                                |
 | --------------------------- | ----------------------- | -------- | ------------- | ------------------------------------------------------------------- |
 | `managed-content-lock`      | `ManagedContentSpace`   | project  | `PRE`         | records the files' edits in `bake.lock`, with the outgoing templates |
-| `brew`                      | `BaseSpace`             | platform | `PLATFORM`    | `brew update`, `upgrade`, `cleanup`, `list`, `leaves`               |
+| `brew-update`               | `BaseSpace`             | platform | `PLATFORM`    | `brew update`                                                       |
+| `brew-upgrade`              | `BaseSpace`             | platform | `PLATFORM`    | `brew upgrade --yes`                                                |
+| `brew-cleanup`              | `BaseSpace`             | platform | `PLATFORM`    | `brew cleanup`                                                      |
 | `mise-upgrade`              | `BaseSpace`             | tools    | `TOOLS - 5`   | `mise upgrade`                                                      |
 | `rustup`                    | `RustSpace`             | tools    | `TOOLS - 5`   | `rustup update`                                                     |
 | `uv-python-upgrade`         | `BaseSpace`             | tools    | `TOOLS`       | `uv python upgrade`                                                 |
@@ -430,7 +434,7 @@ A run that chains both (`bake -c setup-dev assert-setup-dev`) ends with one tall
 
 - `mise-upgrade`, `rustup` and `action-pin-sources` are anchor steps, five below their stage: `mise-upgrade` can replace `uv` itself, `rust-version-check` reads the toolchain `rustup` installs, and the action pins are bumped in their sources before `actions-up` rewrites the workflows.
 - The parallel steps are the two uv steps of the tools tier and every project step at `PROJECT`. Every other step runs alone, so a step a project adds after the project batch without `parallel=True` starts once the batch has ended.
-- `brew` holds the machine lock `brew` and is an interactive step; `rustup` holds `rustup`.
+- The three brew steps hold the machine lock `brew`, and `brew-upgrade` is an interactive step; `rustup` holds `rustup`.
 - `rustup` is a tools step, so `bake update -ff` leaves the Rust toolchain alone and makes no machine-wide change.
 
 ```python

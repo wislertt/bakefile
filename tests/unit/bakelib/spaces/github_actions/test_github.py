@@ -1,3 +1,4 @@
+import shlex
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
@@ -147,14 +148,16 @@ class TestGitHubActionsSpace:
     ) -> None:
         steps: list[str] = []
 
-        def actions_up_on_sources(args: list[str], **_kwargs: object) -> None:
+        def record(cmd: str, **_kwargs: object) -> None:
+            args = shlex.split(cmd)
+            if "--dir" not in args:
+                steps.append(cmd)
+                return
+            # the scratch copy of the pin sources, in a folder named anew each run
             steps.append(" ".join(args[:1] + args[-2:]))
             workflow = next(Path(args[args.index("--dir") + 1]).rglob("*.yml"))
             workflow.write_text(workflow.read_text().replace(OLD_PIN, NEW_PIN))
 
-        monkeypatch.setattr(
-            "bakelib.spaces.github_actions.action_pins.subprocess.run", actions_up_on_sources
-        )
         monkeypatch.chdir(tmp_path)
         Path("jobs").mkdir()
         Path("jobs/lint.yml").write_text(OLD_JOB)
@@ -166,7 +169,7 @@ class TestGitHubActionsSpace:
             patch.object(
                 ctx,
                 "run",
-                side_effect=PostUpdateProcess(also=lambda cmd, **_kwargs: steps.append(cmd)).run,
+                side_effect=PostUpdateProcess(also=record).run,
             ),
         ):
             # one at a time, so the parallel project steps record in plan order

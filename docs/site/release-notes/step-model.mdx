@@ -125,9 +125,9 @@ class MySpace(PythonSpace):
 ```
 
 - The tier says whether the step runs: `-f` leaves out `platform` and `-ff` leaves out `tools` too, as before. A step with no tier is a project step.
-- A step with no priority runs at the stage of its tier, after the steps its parents put there. So `brew-bundle` runs after `brew` and `mise`, `gcloud` after `mise-tools` and `uv-python-upgrade`, and `playwright` after `install-dependencies`, where the old `super()` calls put them.
+- A step with no priority runs at the stage of its tier, after the steps its parents put there. So `brew-bundle` runs after the brew steps and `mise`, `gcloud` after `mise-tools` and `uv-python-upgrade`, and `playwright` after `install-dependencies`, where the old `super()` calls put them.
 - `machine_lock="brew"` makes the step wait for any other bake process that is running `brew`.
-- `steps.replace("brew", run=...)` swaps what a step does and keeps its tier, machine lock and interactive flag.
+- `steps.replace("brew-upgrade", run=...)` swaps what a step does and keeps its tier, machine lock and interactive flag.
 - The step names of each Space are in [setup-dev steps](/bakelib/spaces#setup-dev-steps).
 
 ## Update
@@ -286,7 +286,7 @@ def _apt_install(self) -> None:
         self.ctx.run("sudo apt-get install -y graphviz", interactive=True)
 ```
 
-- On a platform the Space does not support, every step whose tier is `platform` still runs as a dry run, whichever Space added it. The "Detected platform" line prints once, before the first platform step.
+- On a platform the Space does not support, every step whose tier is `platform` still runs as a dry run, whichever Space added it. The warning for an unsupported platform prints once, before the first platform step, and the "Detected platform" line only in a verbose run (`-v`).
 - The warning text changed. Before: `Platform tool setup will run in dry-run mode.` After: `Platform steps will run in dry-run mode.`
 
 ## foreach

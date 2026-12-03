@@ -304,6 +304,11 @@ def _run_together(
                 result.passed.append(name)
 
 
+def row_name_width(plan: Sequence[PlannedStep]) -> int:
+    # one width for every row of the run
+    return max((len(item.name) for item in plan if item.selected), default=0)
+
+
 def run_steps(
     ctx: Context,
     plan: Sequence[PlannedStep],
@@ -311,10 +316,11 @@ def run_steps(
     fail_fast: bool,
     concurrency: int = 0,
     around: StepAround = _no_around,
+    name_width: int | None = None,
 ) -> StepsResult:
     selected = [item for item in plan if item.selected]
-    # one width for every row of the run
-    name_width = max((len(item.name) for item in selected), default=0)
+    if name_width is None:
+        name_width = row_name_width(plan)
     result = StepsResult()
     t0 = time.monotonic()
     try:
@@ -384,6 +390,7 @@ def run_stepped_command(
     concurrency: int = 0,
     around: StepAround = _no_around,
     then: Callable[[StepsResult], None] | None = None,
+    name_width: int | None = None,
 ) -> None:
     if show_plan:
         console.echo("\n".join(describe_plan(plan, stages)), **console.VERBATIM)
@@ -392,7 +399,12 @@ def run_stepped_command(
     try:
         try:
             result = run_steps(
-                ctx, plan, fail_fast=fail_fast, concurrency=concurrency, around=around
+                ctx,
+                plan,
+                fail_fast=fail_fast,
+                concurrency=concurrency,
+                around=around,
+                name_width=name_width,
             )
         except StepsInterrupted as exc:
             result = exc.result

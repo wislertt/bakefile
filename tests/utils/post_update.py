@@ -24,11 +24,11 @@ class PostUpdateProcess:
         self.also = also
         self.started: list[dict[str, Any]] = []
 
-    def run(self, cmd: str, **kwargs: Any) -> subprocess.CompletedProcess[None] | None:
+    def run(self, cmd: str, **kwargs: Any) -> subprocess.CompletedProcess[None]:
         if self.also is not None:
             self.also(cmd, **kwargs)
         if "post-update" not in cmd:
-            return None
+            return subprocess.CompletedProcess(cmd, 0)
         self.started.append(kwargs)
         if self.written is not None:
             text = self.written if isinstance(self.written, str) else json.dumps(self.written)

@@ -41,6 +41,7 @@ from tests.utils.stepped import (
     commands_ran,
     failing,
     invoke,
+    padded_step_rows,
     plain_text,
     standalone_bakefile,
     step_rows,
@@ -474,7 +475,8 @@ def test_an_interrupted_post_update_ends_the_one_tally_as_interrupted(real_ctx: 
     )
 
     def run(cmd: str, **kwargs: Any) -> None:
-        if child.run(cmd, **kwargs) is not None:
+        child.run(cmd, **kwargs)
+        if "post-update" in cmd:
             raise KeyboardInterrupt
 
     with (
@@ -774,7 +776,7 @@ def test_update_runs_the_platform_then_the_tools_then_the_project_steps(
     err = strip_ansi(capsys.readouterr().err)
     order = [
         "brew update",
-        "brew leaves",
+        "brew cleanup",
         "mise upgrade",
         "uv python upgrade",
         "uv tool upgrade --all",
@@ -826,7 +828,8 @@ def test_an_unsupported_platform_runs_every_platform_step_dry_and_warns_once(
     ]
     captured = capsys.readouterr()
     err = strip_ansi(captured.err)
-    assert captured.out.count("Detected platform: linux") == 1
+    # the platform line is for -v: between folded rows it reads as noise
+    assert "Detected platform" not in captured.out
     assert err.count("is not officially supported") == 1
     assert err.index("pre") < err.index("is not officially supported") < err.index("platform-a")
     assert real_ctx.dry_run is False
@@ -846,7 +849,9 @@ def test_no_platform_line_prints_when_no_platform_step_is_selected(
 ALONE = ("alone", "-")
 PARALLEL = ("parallel", "-")
 BASE_STEPS = {
-    "brew": ("platform", "PLATFORM", "interactive", "brew"),
+    "brew-update": ("platform", "PLATFORM", "alone", "brew"),
+    "brew-upgrade": ("platform", "PLATFORM", "interactive", "brew"),
+    "brew-cleanup": ("platform", "PLATFORM", "alone", "brew"),
     "mise-upgrade": ("tools", "TOOLS-5", *ALONE),
     "uv-python-upgrade": ("tools", "TOOLS", *PARALLEL),
     "uv-tool-upgrade": ("tools", "TOOLS", *PARALLEL),
@@ -917,7 +922,9 @@ def test_built_in_update_steps_run_in_the_audited_order(
     names = [line.split()[0] for line in capsys.readouterr().out.splitlines()[1:]]
     assert names == [
         "managed-content-lock",
-        "brew",
+        "brew-update",
+        "brew-upgrade",
+        "brew-cleanup",
         "mise-upgrade",
         "rustup",
         "uv-python-upgrade",
@@ -937,12 +944,18 @@ def test_built_in_update_steps_run_in_the_audited_order(
 
 
 def test_update_carries_on_with_a_warning_when_mise_upgrade_fails(real_ctx: Context) -> None:
-    with real_ctx, patch.object(real_ctx, "run", side_effect=typer.Exit(1)):
+    output = "\n".join(f"line {number}" for number in range(1, 13))
+    failed = subprocess.CompletedProcess("mise upgrade", 1, stdout=output, stderr="")
+
+    with real_ctx, patch.object(real_ctx, "run", return_value=failed):
         BaseSpace().update(include=["mise-upgrade"])
 
     warning, tally = real_ctx.summary.entries
     assert warning.severity == "warning"
-    assert "mise upgrade failed" in plain_text(warning)
+    # the folded row dropped the output, so the entry keeps the end of it
+    first, *reason = plain_text(warning).splitlines()
+    assert first.startswith("mise upgrade failed")
+    assert reason == [f"line {number}" for number in range(3, 13)]
     assert tally.severity == "success"
     assert plain_text(tally).startswith("update  1 passed in ")
 
@@ -950,9 +963,39 @@ def test_update_carries_on_with_a_warning_when_mise_upgrade_fails(real_ctx: Cont
 def test_update_stops_when_mise_upgrade_is_interrupted(real_ctx: Context) -> None:
     with (
         real_ctx,
-        patch.object(real_ctx, "run", side_effect=typer.Exit(130)),
+        patch.object(
+            real_ctx, "run", return_value=subprocess.CompletedProcess("mise upgrade", 130)
+        ),
         pytest.raises(typer.Exit),
     ):
         BaseSpace().update(include=["mise-upgrade"])
 
     assert [entry.severity for entry in real_ctx.summary.entries] == ["error"]
+
+
+class LongNameSpace(HandoverSpace):
+    def _get_update_steps(self) -> UpdateSteps:
+        return (
+            super()
+            ._get_update_steps()
+            .add({"a-step-with-a-long-name": UpdateStep(self._echo("long"))})
+        )
+
+
+def test_the_rows_of_update_and_post_update_share_one_name_width(
+    real_ctx: Context, capsys: pytest.CaptureFixture
+) -> None:
+    width = len("a-step-with-a-long-name")
+
+    with real_ctx:
+        LongNameSpace().post_update(fast=1)
+    after = padded_step_rows(capsys.readouterr().err)
+    with real_ctx, patch.object(real_ctx, "run", side_effect=PostUpdateProcess().run):
+        LongNameSpace().update(fast=1, exclude=["a-step-with-a-long-name"])
+    own = padded_step_rows(capsys.readouterr().err)
+
+    # post-update has no long name of its own: it pads to the longest name of the whole update
+    assert [row.split()[1] for row in after] == ["post-a", "post-tools"]
+    assert {len(row) for row in after} == {len(f"{MARKS.ok} ") + width}
+    # an excluded step runs in neither process, so it sets the width of neither
+    assert {len(row) for row in own} == {len(f"{MARKS.ok} ") + len("tools-anchor")}

@@ -17,6 +17,7 @@ from bake import (
     console,
     spawn_env,
 )
+from bake.ui.run.step import current_step
 from bake.utils.constants import DEFAULT_FILE_NAME
 from bake.utils.settings import ENV__BAKE_CONCURRENCY_BUDGET
 from bakelib.utils._concurrency import auto_concurrency
@@ -130,11 +131,19 @@ class MetaBakebook(Bakebook):
         # an auto run in a SubBakebook reads its share as its cap, so the runs share one budget
         share = {ENV__BAKE_CONCURRENCY_BUDGET: str(max(1, budget // at_once))}
         tasks = [replace(task, env={**(task.env or {}), **share}) for task in tasks]
+        # inside a step, that step's row is the result: a second tally reads as a second run
+        show_summary = current_step() is None
         if budget == 1:
-            runner = SequentialCliTaskRunner(tasks, dry_run=self.ctx.dry_run, fail_fast=fail_fast)
+            runner = SequentialCliTaskRunner(
+                tasks, dry_run=self.ctx.dry_run, fail_fast=fail_fast, show_summary=show_summary
+            )
         else:
             runner = ParallelCliTaskRunner(
-                tasks, dry_run=self.ctx.dry_run, max_workers=at_once, fail_fast=fail_fast
+                tasks,
+                dry_run=self.ctx.dry_run,
+                max_workers=at_once,
+                fail_fast=fail_fast,
+                show_summary=show_summary,
             )
         runner.run()
 

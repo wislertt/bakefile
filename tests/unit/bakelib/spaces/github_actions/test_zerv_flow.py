@@ -1,5 +1,6 @@
 import contextlib
 import json
+import shlex
 import tomllib
 from collections.abc import Generator
 from importlib import resources
@@ -2073,22 +2074,22 @@ class ListsJobSources(FlowOnly):
 
 class TestPinSources:
     def test_update_and_a_sync_leave_source_workflow_and_default_on_one_pin(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+        self, tmp_path: Path
     ) -> None:
         def bump(path: Path) -> None:
             path.write_text(path.read_text().replace(OLD_CHECKOUT, NEW_CHECKOUT))
 
-        def actions_up_on_sources(args: list[str], **_kwargs: object) -> None:
+        def actions_up(cmd: str, **_kwargs: object) -> None:
+            args = shlex.split(cmd)
+            if args[0] != "actions-up":
+                return
+            if "--dir" not in args:
+                bump(tmp_path / CI)
+                return
+            # the scratch copy of the pin sources
             for workflow in Path(args[args.index("--dir") + 1]).rglob("*.yml"):
                 bump(workflow)
 
-        def actions_up_on_workflows(cmd: str, **_kwargs: object) -> None:
-            if cmd.startswith("actions-up "):
-                bump(tmp_path / CI)
-
-        monkeypatch.setattr(
-            "bakelib.spaces.github_actions.action_pins.subprocess.run", actions_up_on_sources
-        )
         source = tmp_path / "jobs" / "extra.yml"
         source.parent.mkdir()
         source.write_text(REPO_JOBS.format(checkout=OLD_CHECKOUT))
@@ -2098,9 +2099,7 @@ class TestPinSources:
         with (
             _in_project(tmp_path),
             context(chdir=tmp_path, dry_run=False) as ctx,
-            patch.object(
-                ctx, "run", side_effect=PostUpdateProcess(also=actions_up_on_workflows).run
-            ),
+            patch.object(ctx, "run", side_effect=PostUpdateProcess(also=actions_up).run),
         ):
             ListsJobSources().update(fast=2)
         files = _sync(ListsJobSources, tmp_path)
