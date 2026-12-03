@@ -12,7 +12,6 @@ from bakelib.spaces.base import (
     LintSteps,
     ManagedContentSpace,
     Migration,
-    UpdateStage,
     UpdateStep,
     UpdateSteps,
 )
@@ -119,16 +118,15 @@ class GitHubActionsSpace(ManagedContentSpace, CiVars):
         self._bump_action_pin_sources()
 
     def _get_update_steps(self) -> UpdateSteps:
-        return (
-            super()
-            ._get_update_steps()
-            .add(
-                {
-                    # an anchor: sources first, so the rendered pins land on the new defaults
-                    "action-pin-sources": UpdateStep(
-                        self._run_action_pin_sources_step, priority=UpdateStage.PROJECT - 5
-                    ),
-                    "actions-up": UpdateStep(self._actions_up, parallel=True),
-                }
-            )
+        steps = super()._get_update_steps()
+        project = [name for name, step in steps.items() if step.at == "project"]
+        steps.add(
+            {
+                "action-pin-sources": UpdateStep(self._run_action_pin_sources_step, at="project"),
+                "actions-up": UpdateStep(self._actions_up, at="project", parallel=True),
+            }
         )
+        # sources first, so the rendered pins land on the new defaults
+        for name in project:
+            steps.extend(name, after="action-pin-sources")
+        return steps

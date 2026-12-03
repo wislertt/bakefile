@@ -1,5 +1,6 @@
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from contextlib import AbstractContextManager
+from functools import partial
 from typing import ClassVar
 from unittest.mock import PropertyMock, patch
 
@@ -24,11 +25,16 @@ from bakelib import (
     SetupDevStage,
     SetupDevStep,
     SetupDevSteps,
-    UpdateStage,
     UpdateStep,
     UpdateSteps,
 )
-from bakelib.spaces.base.steps import StepFunction, Steps
+from bakelib.spaces.base.steps import (
+    UPDATE_CHECKPOINTS,
+    UPDATE_DEFAULT_TIER,
+    UPDATE_TIERS,
+    StepFunction,
+    Steps,
+)
 
 
 def failing(code: int) -> Callable[[], None]:
@@ -58,6 +64,16 @@ def padded_step_rows(err: str) -> list[str]:
 
 def step_rows(err: str) -> list[str]:
     return [row.rstrip() for row in padded_step_rows(err)]
+
+
+def update_steps(steps: Mapping[str, UpdateStep]) -> UpdateSteps:
+    # a test Space that starts from scratch still needs update's checkpoints and tiers
+    return Steps(
+        steps,
+        checkpoints=UPDATE_CHECKPOINTS,
+        tiers=UPDATE_TIERS,
+        default_tier=UPDATE_DEFAULT_TIER,
+    )
 
 
 def invoke(space: Bakebook, args: list[str], ctx: Context) -> Result:
@@ -110,16 +126,16 @@ class SteppedSpace(BaseSpace):
         )
 
     def _get_update_steps(self) -> UpdateSteps:
-        return Steps(
+        return update_steps(
             {
-                "project-a": UpdateStep(self._echo("project-a")),
-                "tools-a": UpdateStep(self._echo("tools-a"), tier="tools"),
-                "platform-a": UpdateStep(self._echo("platform-a"), tier="platform"),
-                "pre": UpdateStep(self._echo("pre"), priority=UpdateStage.PRE),
-                "project-b": UpdateStep(self._echo("project-b")),
-                "tools-anchor": UpdateStep(
-                    self._echo("tools-anchor"), tier="tools", priority=UpdateStage.TOOLS - 5
+                "project-a": UpdateStep(self._echo("project-a"), at="project"),
+                "tools-a": UpdateStep(
+                    self._echo("tools-a"), tier="tools", at="tools", after="tools-anchor"
                 ),
+                "platform-a": UpdateStep(self._echo("platform-a"), tier="platform", at="platform"),
+                "pre": UpdateStep(self._echo("pre"), at="pre"),
+                "project-b": UpdateStep(self._echo("project-b"), at="project"),
+                "tools-anchor": UpdateStep(self._echo("tools-anchor"), tier="tools", at="tools"),
             }
         )
 
@@ -173,21 +189,12 @@ class MarkerSpace(BaseSpace):
             ._get_update_steps()
             .add(
                 {
-                    "marker-project": UpdateStep(self._marker("project")),
-                    "marker-pre": UpdateStep(
-                        self._marker("before-any-upgrade"), priority=UpdateStage.PRE
-                    ),
-                    "marker-before-project": UpdateStep(
-                        self._marker("before-project"), priority=UpdateStage.PROJECT - 2
-                    ),
+                    "marker-project": UpdateStep(self._marker("project"), at="project"),
+                    "marker-pre": UpdateStep(self._marker("before-any-upgrade"), at="pre"),
                     "marker-tools": UpdateStep(
-                        self._marker("after-mise-upgrade"),
-                        tier="tools",
-                        priority=UpdateStage.TOOLS - 2,
+                        self._marker("after-mise-upgrade"), tier="tools", at="tools"
                     ),
-                    "marker-post": UpdateStep(
-                        self._marker("after-upgrade"), priority=UpdateStage.POST
-                    ),
+                    "marker-post": UpdateStep(self._marker("after-upgrade"), at="post"),
                 }
             )
         )
@@ -237,17 +244,16 @@ class PlatformSpace(BaseSpace):
         )
 
     def _get_update_steps(self) -> UpdateSteps:
-        return Steps(
+        platform = partial(UpdateStep, at="platform", parallel=True)
+        return update_steps(
             {
-                "pre": UpdateStep(self._record("pre"), priority=UpdateStage.PRE),
-                "platform-a": UpdateStep(self._record("platform-a"), tier="platform"),
-                "platform-b": UpdateStep(
-                    self._record("platform-b"), tier="platform", parallel=True
+                "pre": UpdateStep(self._record("pre"), at="pre"),
+                "platform-a": UpdateStep(
+                    self._record("platform-a"), tier="platform", at="platform"
                 ),
-                "at-platform": UpdateStep(
-                    self._record("at-platform"), priority=UpdateStage.PLATFORM, parallel=True
-                ),
-                "tools-a": UpdateStep(self._record("tools-a"), tier="tools"),
+                "platform-b": platform(self._record("platform-b"), tier="platform"),
+                "at-platform": platform(self._record("at-platform")),
+                "tools-a": UpdateStep(self._record("tools-a"), tier="tools", at="tools"),
             }
         )
 

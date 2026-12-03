@@ -136,6 +136,14 @@ class UpdateStep(Step):
     tier: UpdateTier = "project"
 
 
+UPDATE_CHECKPOINTS = ("pre", "platform", "tools", "project", "post")
+# cheapest first: -f drops platform, -ff drops tools too
+UPDATE_TIERS = ("project", "tools", "platform")
+UPDATE_DEFAULT_TIER = "platform"
+# the process boundary: its steps run in `post-update`, on the upgraded code
+UPDATE_POST_CHECKPOINT = "post"
+
+
 def _names(value: str | Sequence[str]) -> tuple[str, ...]:
     return (value,) if isinstance(value, str) else tuple(value)
 

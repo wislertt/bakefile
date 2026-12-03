@@ -6,9 +6,9 @@ Spec: [checkpoints and tiers](../spec-checkpoints.md). Decision record: ADR 0013
 
 **Blocked by:** 25
 
-**Status:** ready-for-agent
+**Status:** resolved
 
-- [ ] Every Space's update steps use `at=`, no priority.
-- [ ] Steps at `post` run in `post-update`, and the run still ends with one summary across both processes.
-- [ ] `bake update --plan`, `-f --plan` and `-ff --plan` list the same steps in the same order as before (plan only).
-- [ ] The existing update and two-process tests pass, rewritten to checkpoints.
+- [x] Every Space's update steps use `at=`, no priority.
+- [x] Steps at `post` run in `post-update`, and the run still ends with one summary across both processes.
+- [x] `bake update --plan`, `-f --plan` and `-ff --plan` list the same steps in the same order as before (plan only).
+- [x] The existing update and two-process tests pass, rewritten to checkpoints.

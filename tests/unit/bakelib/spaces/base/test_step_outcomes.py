@@ -7,27 +7,33 @@ from bake import Context
 from bake.ui.look import MARKS
 from bakelib import BaseSpace, Skip, UpdateStep, UpdateSteps, Warn
 from bakelib.spaces.base.step_runner import WARNING_OUTPUT_LINES, warning_output
-from bakelib.spaces.base.steps import Steps
-from tests.utils.stepped import plain_text, step_rows
+from tests.utils.stepped import plain_text, step_rows, update_steps
 
 
 class OutcomeSpace(BaseSpace):
     parallel: ClassVar[bool] = False
 
     def _get_update_steps(self) -> UpdateSteps:
-        return Steps(
+        return update_steps(
             {
                 "returns-a-process": UpdateStep(
-                    lambda: subprocess.CompletedProcess("true", 0), parallel=self.parallel
+                    lambda: subprocess.CompletedProcess("true", 0),
+                    at="project",
+                    parallel=self.parallel,
                 ),
-                "returns-none": UpdateStep(lambda: None, parallel=self.parallel),
-                "skips": UpdateStep(lambda: Skip("nothing to do"), parallel=self.parallel),
+                "returns-none": UpdateStep(lambda: None, at="project", parallel=self.parallel),
+                "skips": UpdateStep(
+                    lambda: Skip("nothing to do"), at="project", parallel=self.parallel
+                ),
                 "warns": UpdateStep(
                     lambda: Warn("it went half way", output="step 1\nerror: why", hint="see docs"),
+                    at="project",
                     parallel=self.parallel,
                 ),
                 "summary-warns": UpdateStep(
-                    lambda: self.ctx.summary.warning("raised inside"), parallel=self.parallel
+                    lambda: self.ctx.summary.warning("raised inside"),
+                    at="project",
+                    parallel=self.parallel,
                 ),
             }
         )

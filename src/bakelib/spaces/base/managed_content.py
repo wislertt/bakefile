@@ -18,7 +18,6 @@ from .steps import (
     SetupDevStage,
     SetupDevStep,
     SetupDevSteps,
-    UpdateStage,
     UpdateStep,
     UpdateSteps,
 )
@@ -128,10 +127,10 @@ class ManagedContentSpace(BaseSpace):
 
     def _get_update_steps(self) -> UpdateSteps:
         # lock with the outgoing templates, before upgrades replace them
-        lock = UpdateStep(self._run_managed_lock, priority=UpdateStage.PRE)
+        lock = UpdateStep(self._run_managed_lock, at="pre")
         refresh = UpdateStep(
             lambda: self._run_managed_sync(dry_run=self.ctx.dry_run, force=False, refresh=True),
-            priority=UpdateStage.POST,
+            at="post",
         )
         return (
             super()

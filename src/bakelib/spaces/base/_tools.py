@@ -29,6 +29,7 @@ from bakelib._params import (
     FailFastOption,
     IncludeOption,
     PlanOption,
+    tier_option,
 )
 from bakelib.utils._mise import (
     _strip_mise_options,
@@ -43,7 +44,9 @@ from .step_runner import (
     PlannedStep,
     RowWidth,
     StepAround,
+    SteppedPlan,
     StepsResult,
+    plan_stepped_or_exit,
     plan_steps_or_exit,
     row_name_width,
     run_stepped_command,
@@ -52,6 +55,10 @@ from .steps import (
     MACHINE_TIERS,
     PLATFORM_TIER,
     TOOLS_TIER,
+    UPDATE_CHECKPOINTS,
+    UPDATE_DEFAULT_TIER,
+    UPDATE_POST_CHECKPOINT,
+    UPDATE_TIERS,
     CiStep,
     SetupDevStage,
     SetupDevStep,
@@ -59,7 +66,6 @@ from .steps import (
     SetupDevTier,
     Steps,
     StepT,
-    UpdateStage,
     UpdateStep,
     UpdateSteps,
     Warn,
@@ -100,7 +106,37 @@ def _global_keyring_env() -> dict[str, str]:
 
 
 def _runs_in_post_update(item: PlannedStep) -> bool:
-    return item.step.resolved_priority >= UpdateStage.POST
+    return item.step.at == UPDATE_POST_CHECKPOINT
+
+
+_UpdateTierOption = Annotated[list[str] | None, tier_option(UPDATE_TIERS)]
+
+
+@dataclass(frozen=True)
+class _UpdateFlags:
+    fast: int = 0
+    tier: Sequence[str] | None = None
+    include: Sequence[str] | None = None
+    exclude: Sequence[str] | None = None
+    fail_fast: bool = True
+    concurrency: int = 0
+
+    def as_args(self) -> list[str]:
+        args: list[str] = []
+        if self.fast:
+            args.append("-" + "f" * self.fast)
+        for option, values in (
+            ("--tier", self.tier),
+            ("--include", self.include),
+            ("--exclude", self.exclude),
+        ):
+            for value in values or ():
+                args += [option, value]
+        if not self.fail_fast:
+            args.append("--no-fail-fast")
+        if self.concurrency:
+            args += ["--concurrency", str(self.concurrency)]
+        return args
 
 
 @dataclass(frozen=True)
@@ -315,8 +351,8 @@ class _ToolsSpace(_LintSpace):
         )
 
     def _get_update_steps(self) -> UpdateSteps:
-        tools = partial(UpdateStep, tier=TOOLS_TIER, parallel=True)
-        project = partial(UpdateStep, parallel=True)
+        tools = partial(UpdateStep, tier=TOOLS_TIER, at="tools", parallel=True)
+        project = partial(UpdateStep, at="project", parallel=True)
         # only a bakefile with PEP 723 metadata has a lock and an environment of its own
         bakefile_level = (
             {"pep723-bakefile-upgrade": project(self._upgrade_bakefile_level)}
@@ -326,14 +362,15 @@ class _ToolsSpace(_LintSpace):
         return UpdateSteps(
             {
                 **self._brew_steps(
-                    partial(UpdateStep, tier=PLATFORM_TIER, machine_lock=BREW_MACHINE_LOCK)
+                    partial(
+                        UpdateStep,
+                        tier=PLATFORM_TIER,
+                        at="platform",
+                        machine_lock=BREW_MACHINE_LOCK,
+                    )
                 ),
-                # an anchor: it can replace uv itself, so the uv steps start after it
-                "mise-upgrade": UpdateStep(
-                    self._upgrade_mise_tools,
-                    tier=TOOLS_TIER,
-                    priority=UpdateStage.TOOLS - 5,
-                ),
+                # alone and first: it can replace uv itself, so the uv steps start after it
+                "mise-upgrade": UpdateStep(self._upgrade_mise_tools, tier=TOOLS_TIER, at="tools"),
                 "uv-python-upgrade": tools(lambda: self.ctx.run("uv python upgrade")),
                 "uv-tool-upgrade": tools(
                     lambda: self.ctx.run("uv tool upgrade --all", env=_global_keyring_env())
@@ -341,9 +378,12 @@ class _ToolsSpace(_LintSpace):
                 "pre-commit-autoupdate": project(lambda: self.ctx.run("pre-commit autoupdate")),
                 **bakefile_level,
                 "apply-migrations": UpdateStep(
-                    self._apply_pending_migrations, priority=UpdateStage.POST
+                    self._apply_pending_migrations, at=UPDATE_POST_CHECKPOINT
                 ),
-            }
+            },
+            checkpoints=UPDATE_CHECKPOINTS,
+            tiers=UPDATE_TIERS,
+            default_tier=UPDATE_DEFAULT_TIER,
         )
 
     def _upgrade_bakefile_level(self) -> None:
@@ -362,7 +402,7 @@ class _ToolsSpace(_LintSpace):
         command: str,
         planned: list[PlannedStep],
         stages: type[IntEnum],
-        flags: _StepFlags,
+        flags: _StepFlags | _UpdateFlags,
         *,
         show_plan: bool = False,
         then: Callable[[StepsResult], None] | None = None,
@@ -481,30 +521,31 @@ class _ToolsSpace(_LintSpace):
     def update(
         self,
         fast: _FastOption = 0,
-        tier: _TierOption = None,
+        tier: _UpdateTierOption = None,
         include: IncludeOption = None,
         exclude: ExcludeOption = None,
         plan: PlanOption = False,
         fail_fast: FailFastOption = True,
         concurrency: ConcurrencyOption = 0,
     ) -> None:
-        flags = _StepFlags(fast, tier, include, exclude, fail_fast, concurrency)
-        planned = self._plan_tiered_steps(self._get_update_steps, flags)
+        flags = _UpdateFlags(fast, tier, include, exclude, fail_fast, concurrency)
+        stepped = self._plan_update(flags)
         if plan:
-            self._run_stepped_command_with_platform(
-                "update", planned, UpdateStage, flags, show_plan=True
-            )
+            stepped.show()
             return
-        handed_over = [
-            item.name for item in planned if item.selected and _runs_in_post_update(item)
-        ]
+        planned = stepped.planned
+        post = [item for item in planned if _runs_in_post_update(item)]
+        handed_over = [item.name for item in post if item.selected]
+        # post-update counts these itself only when it starts
+        post_not_run = [item.name for item in post if item.tier_left_out]
 
         def hand_over(result: StepsResult) -> None:
             if not handed_over:
-                return
-            if result.interrupted or (fail_fast and result.failed):
+                result.not_run += post_not_run
+            elif result.interrupted or (fail_fast and result.failed):
                 # one tally for the whole update: these steps never started either
                 result.skipped += handed_over
+                result.not_run += post_not_run
             else:
                 # keep going: the steps of post-update run after a failure, which still counts
                 self._start_post_update(result, flags, width)
@@ -513,29 +554,38 @@ class _ToolsSpace(_LintSpace):
         # post-update plans the same steps, so the rows of both processes line up
         width = RowWidth(row_name_width(planned))
         self._run_stepped_command_with_platform(
-            "update", own, UpdateStage, flags, then=hand_over, name_width=width
+            "update", own, IntEnum, flags, then=hand_over, name_width=width
         )
 
     @command(name="post-update", hidden=True, help="Finish `bake update` with the upgraded code")
     def post_update(
         self,
         fast: _FastOption = 0,
-        tier: _TierOption = None,
+        tier: _UpdateTierOption = None,
         include: IncludeOption = None,
         exclude: ExcludeOption = None,
         fail_fast: FailFastOption = True,
         concurrency: ConcurrencyOption = 0,
     ) -> None:
-        flags = _StepFlags(fast, tier, include, exclude, fail_fast, concurrency)
-        planned = self._plan_tiered_steps(self._get_update_steps, flags)
+        flags = _UpdateFlags(fast, tier, include, exclude, fail_fast, concurrency)
+        planned = self._plan_update(flags).planned
         after = [item for item in planned if _runs_in_post_update(item)]
         # wider than its plan when a row of update was
         width = RowWidth(max(row_name_width(planned), int(os.environ.get(ENV__BAKE_ROW_WIDTH, 0))))
         self._run_stepped_command_with_platform(
-            "post-update", after, UpdateStage, flags, name_width=width
+            "post-update", after, IntEnum, flags, name_width=width
         )
 
-    def _start_post_update(self, result: StepsResult, flags: _StepFlags, width: RowWidth) -> None:
+    def _plan_update(self, flags: _UpdateFlags) -> SteppedPlan:
+        return plan_stepped_or_exit(
+            self._get_update_steps,
+            fast=flags.fast,
+            tier=flags.tier,
+            include=flags.include,
+            exclude=flags.exclude,
+        )
+
+    def _start_post_update(self, result: StepsResult, flags: _UpdateFlags, width: RowWidth) -> None:
         # one log for both processes: the new one is told to colour only where this one does
         env: dict[str, str | None] = (
             {} if console.err.color_system else dict.fromkeys(_FORCE_COLOR_VARIABLES)
@@ -586,6 +636,7 @@ class _ToolsSpace(_LintSpace):
             result.warned += steps.warned
             result.failed += steps.failed
             result.skipped += steps.skipped
+            result.not_run += steps.not_run
             result.interrupted = result.interrupted or steps.interrupted
         if exit_code and not result.interrupted and not any(steps.failed for steps in reported):
             # it failed outside a step, so the tally alone would read as a pass
