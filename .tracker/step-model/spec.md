@@ -2,6 +2,8 @@
 
 Status: ready-for-agent
 
+Ordering by priority and stages is superseded by [checkpoints and tiers](spec-checkpoints.md).
+
 Synthesised from the resolved tickets of [the step model map](map.md). Each decision below names the ticket that holds its detail and reasons; read the ticket before implementing that part.
 
 ## Problem Statement

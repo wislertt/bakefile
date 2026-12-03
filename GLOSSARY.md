@@ -100,17 +100,17 @@ _Avoid_: lint hook, check (bare)
 A command built from a set of named **steps** that a project can add to, replace or drop by name (lint, setup-dev, update).
 
 **Tier**:
-Whether a **step** runs. Each **stepped command** has its own ordered tiers (lint: fast, slow; setup-dev and update: project, tools, platform), and a run selects how far up it goes.
+Whether a **step** runs. Each **stepped command** may have its own ordered tiers (lint: fast, slow; setup-dev and update: project, tools, platform), and a run selects every tier up to a point.
 
-**Priority**:
-When a **step** runs. A number; lower runs first, equal numbers keep the order the steps were declared in.
+**Default tier**:
+The highest **tier** a run of a **stepped command** selects when not told otherwise (lint: fast; setup-dev and update: platform).
 
-**Stage**:
-A named **priority** of one **stepped command** (lint: pre-format, format, check; setup-dev and update: pre, platform, tools, project, post), so Spaces that do not know each other can place steps relative to the same named moment. In update, post is also a process boundary: its steps run in a second bake process, on the code the upgrades installed.
-_Avoid_: fixed-point step, hook, ladder
+**Checkpoint**:
+A named point in a **stepped command**'s run: its **steps** start only after every step at the earlier checkpoints has finished (lint: pre-format, format, check; setup-dev and update: pre, platform, tools, project, post). Spaces that do not know each other place steps at the same checkpoint. In update, post is also a process boundary: its steps run in a second bake process, on the code the upgrades installed.
+_Avoid_: stage, priority, hook, fixed-point step
 
 **Parallel step**:
-A **step** marked safe to run at the same time as the parallel steps next to it in the same **priority**, within one run. A step not marked parallel runs alone: no other step of that run executes meanwhile. It says nothing about other bake processes.
+A **step** marked safe to run at the same time as the parallel steps next to it in the same **checkpoint**, within one run. A step not marked parallel runs alone: no other step of that run executes meanwhile. It says nothing about other bake processes.
 
 **Machine lock**:
 A name a **step** holds while it runs, shared by every bake process of the current user on the machine; a second step asking for the same name waits. For steps that change state outside the project, such as `brew` or `rustup`.

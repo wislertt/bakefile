@@ -4,7 +4,7 @@ Spec: [step model](../spec.md). Decision detail: [rc release to PyPI](09-rc-rele
 
 **What to build:** The whole step model is published as the first release candidate from `release/1` and tried in a work repo, before it reaches `main`.
 
-**Blocked by:** 11, 21
+**Blocked by:** 11, 21, 30
 
 **Status:** ready-for-human
 
