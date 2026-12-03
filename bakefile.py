@@ -73,6 +73,8 @@ class MyBakebook(
         "update": ForeachCommand(args=["-ff"]),
         "hello": ForeachCommand(),
         "foo": ForeachCommand(),
+        "warm": ForeachCommand(),
+        "check": ForeachCommand(),
     }
 
     def test(self, durations: params.DurationsOption = None) -> None:

@@ -1,7 +1,7 @@
 # /// script
 # requires-python = ">=3.14"
 # dependencies = [
-#     "bakefile>=0.0.0",
+#     "bakefile[lib]>=0.0.0",
 # ]
 #
 # [tool.uv.sources]
@@ -13,7 +13,8 @@ from pathlib import Path
 
 import typer
 
-from bake import Bakebook, command, console, params
+from bake import Bakebook, command, console
+from bakelib import Step, Steps, params, run_stepped
 
 logger = logging.getLogger(__name__)
 
@@ -33,6 +34,36 @@ class MyBakebook(Bakebook):
         _ = fast
         self.ctx.run("bakefile lock --upgrade")
         self.ctx.run("bakefile sync")
+
+    @command(help="Warm the local caches: a stepped command with a machine lock")
+    def warm(
+        self,
+        plan: params.PlanOption = False,
+        verbose: params.StepsVerboseOption = False,
+    ) -> None:
+        run_stepped(self.ctx, "warm", self._get_warm_steps, plan=plan, verbose=verbose)
+
+    def _get_warm_steps(self) -> Steps[Step]:
+        return Steps(
+            {
+                # every bake process on the machine shares the cache, so one fills it at a time
+                "fill-cache": Step(
+                    lambda: self.ctx.run("sleep 1 && echo 'cache filled'"),
+                    machine_lock="examples-cache",
+                ),
+                "index-pages": Step(
+                    lambda: self.ctx.run("sleep 0.5 && echo 'pages indexed'"), parallel=True
+                ),
+                "index-assets": Step(
+                    lambda: self.ctx.run("sleep 0.5 && echo 'assets indexed'"), parallel=True
+                ),
+                "verify": Step(lambda: self.ctx.run("echo 'cache verified'")),
+            }
+        )
+
+    @command(help="Check the example's config")
+    def check(self) -> None:
+        console.echo(f"foo_url is set to {self.foo_url}")
 
 
 bakebook = MyBakebook()

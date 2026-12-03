@@ -6,9 +6,9 @@ Spec: [foreach commands](../spec.md). Glossary: **Machine lock**, **Parallel ste
 
 **Blocked by:** 01
 
-**Status:** ready-for-agent
+**Status:** resolved
 
-- [ ] Both examples have `warm` with the layout above; it reads as a real example of a stepped command.
-- [ ] Both have `check`; the failing one has a one-line comment saying it fails on purpose for the foreach demo.
-- [ ] The root bakefile declares `warm` (verbose) and `check`.
-- [ ] One targeted integration test in the MetaBakebook fixtures: two SubBakebooks holding the same machine lock, run through `bake foreach`, where one reports waiting for the other. Run it alone, never the whole `bake test-integration`.
+- [x] Both examples have `warm` with the layout above; it reads as a real example of a stepped command.
+- [x] Both have `check`; the failing one has a one-line comment saying it fails on purpose for the foreach demo.
+- [x] The root bakefile declares `warm` (verbose) and `check`.
+- [x] One targeted integration test in the MetaBakebook fixtures: two SubBakebooks holding the same machine lock, run through `bake foreach`, where one reports waiting for the other. Run it alone, never the whole `bake test-integration`.
