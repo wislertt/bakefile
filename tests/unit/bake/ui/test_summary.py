@@ -49,7 +49,9 @@ def test_a_tally_takes_its_severity_from_its_steps(steps: StepsResult, severity:
 
 
 def test_a_written_summary_is_absorbed_as_entries_and_step_results(tmp_path: Path) -> None:
-    steps = StepsResult(passed=["a"], warned=["d"], failed=[("b", 2)], skipped=["c"], seconds=1.5)
+    steps = StepsResult(
+        passed=["a"], warned=["d"], failed=[("b", 2)], skipped=["c"], seconds=1.5, not_run=["e"]
+    )
     child = RunSummary()
     child.warning("held [bold]back[/bold]", markup=False)
     child.tally("child  1 passed, 1 failed, 1 skipped", steps)

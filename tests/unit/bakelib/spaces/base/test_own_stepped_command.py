@@ -1,4 +1,5 @@
 import io
+from typing import Annotated
 
 import pytest
 
@@ -11,6 +12,7 @@ from bakelib.spaces.base.steps import StepFunction
 from tests.utils.stepped import commands_ran, failing, invoke, plain_text
 
 BLUE, BOLD, DIM, BOLD_DIM, RESET = "\x1b[34m", "\x1b[1m", "\x1b[2m", "\x1b[1;2m", "\x1b[0m"
+TIERS = ("fast", "medium", "slow")
 
 
 class ShipBakebook(Bakebook):
@@ -20,6 +22,9 @@ class ShipBakebook(Bakebook):
     @command(name="ship", help="Build, test and publish")
     def ship(
         self,
+        fast: params.FastOption = 0,
+        slow: params.SlowOption = 0,
+        tier: Annotated[list[str] | None, params.tier_option(TIERS)] = None,
         include: params.IncludeOption = None,
         exclude: params.ExcludeOption = None,
         plan: params.PlanOption = False,
@@ -30,6 +35,9 @@ class ShipBakebook(Bakebook):
             self.ctx,
             "ship",
             self._get_ship_steps,
+            fast=fast,
+            slow=slow,
+            tier=tier,
             include=include,
             exclude=exclude,
             plan=plan,
@@ -77,6 +85,159 @@ class LockedBakebook(ShipBakebook):
 class FailingBakebook(ShipBakebook):
     def _get_ship_steps(self) -> Steps[Step]:
         return super()._get_ship_steps().replace("build", run=failing(3))
+
+
+class TieredBakebook(ShipBakebook):
+    def _get_ship_steps(self) -> Steps[Step]:
+        return Steps(
+            {
+                "build": Step(self._echo("build"), at="build", tier="fast"),
+                "lint": Step(self._echo("lint"), at="check", tier="fast"),
+                "test": Step(self._echo("test"), at="check", tier="medium"),
+                "e2e": Step(self._echo("e2e"), at="check", tier="slow", after="test"),
+            },
+            checkpoints=["build", "check"],
+            tiers=TIERS,
+            default_tier="medium",
+        )
+
+
+@pytest.mark.parametrize(
+    ("args", "expected"),
+    [
+        ([], ["build", "lint", "test"]),
+        (["-s"], ["build", "lint", "test", "e2e"]),
+        (["-sss"], ["build", "lint", "test", "e2e"]),
+        (["-f"], ["build", "lint"]),
+        (["-fff"], ["build", "lint"]),
+        (["-s", "-f"], ["build", "lint", "test"]),
+        (["--tier", "slow", "--tier", "fast"], ["build", "lint", "e2e"]),
+        (["--tier", "fast", "--tier", "fast"], ["build", "lint"]),
+    ],
+    ids=["default", "slow", "slow-past-top", "fast", "fast-past-bottom", "cancel", "tiers", "dup"],
+)
+def test_tier_selection_moves_from_the_default_or_picks_tiers_exactly(
+    real_ctx: Context, args: list[str], expected: list[str]
+) -> None:
+    result = invoke(TieredBakebook(), args, real_ctx)
+
+    assert result.exit_code == 0, result.output
+    assert commands_ran(result.output) == expected
+
+
+@pytest.mark.parametrize(
+    ("bakebook", "args", "message"),
+    [
+        (
+            TieredBakebook(),
+            ["--tier", "fast", "-s"],
+            "--tier picks tiers outright, so -s and -f cannot be used with it.",
+        ),
+        (
+            TieredBakebook(),
+            ["--tier", "slwo"],
+            "No tier named 'slwo'. Did you mean 'slow'? Tiers: fast, medium, slow.",
+        ),
+        (ShipBakebook(), ["--tier", "fast"], "This command has no tiers, so --tier cannot apply."),
+    ],
+    ids=["with-slow", "unknown", "without-tiers"],
+)
+def test_a_wrong_tier_option_fails_before_any_step_runs(
+    real_ctx: Context, bakebook: ShipBakebook, args: list[str], message: str
+) -> None:
+    result = invoke(bakebook, args, real_ctx)
+
+    assert result.exit_code == 2
+    assert commands_ran(result.output) == []
+    assert message in " ".join(result.output.split())
+
+
+def test_slow_and_fast_do_nothing_on_a_command_without_tiers(real_ctx: Context) -> None:
+    result = invoke(FlatBakebook(), ["-f"], real_ctx)
+
+    assert result.exit_code == 0, result.output
+    assert commands_ran(result.output) == ["second", "first"]
+
+
+def test_a_step_named_by_include_runs_whatever_its_tier(real_ctx: Context) -> None:
+    result = invoke(TieredBakebook(), ["-f", "--include", "e2e"], real_ctx)
+
+    assert result.exit_code == 0, result.output
+    assert commands_ran(result.output) == ["e2e"]
+    [tally] = real_ctx.summary.entries
+    assert "not run" not in plain_text(tally)
+
+
+def test_exclude_drops_a_waited_for_step_and_its_waiter_still_runs(real_ctx: Context) -> None:
+    result = invoke(TieredBakebook(), ["-s", "--exclude", "test"], real_ctx)
+
+    assert result.exit_code == 0, result.output
+    assert commands_ran(result.output) == ["build", "lint", "e2e"]
+
+
+def test_the_tally_counts_steps_left_out_by_tier_as_not_run(real_ctx: Context) -> None:
+    invoke(TieredBakebook(), ["-f"], real_ctx)
+
+    [tally] = real_ctx.summary.entries
+    assert plain_text(tally).startswith("ship  2 passed, 2 not run in ")
+
+
+def test_the_tally_has_no_not_run_when_every_tier_ran(real_ctx: Context) -> None:
+    invoke(TieredBakebook(), ["-s"], real_ctx)
+
+    [tally] = real_ctx.summary.entries
+    assert plain_text(tally).startswith("ship  4 passed in ")
+
+
+def test_plan_starts_with_the_tier_line_and_shows_each_step_tier(real_ctx: Context) -> None:
+    result = invoke(TieredBakebook(), ["--plan"], real_ctx)
+
+    assert result.exit_code == 0, result.output
+    assert result.output.splitlines() == [
+        "TIERS  ● fast  ● medium  ○ slow",
+        "",
+        "CHECKPOINT    STEP   TIER    WAITS FOR  SELECTED",
+        "build         build  fast    -          yes",
+        "check         lint   fast    -          yes",
+        "              test   medium  -          yes",
+        "              e2e    slow    test       no",
+    ]
+    assert commands_ran(result.output) == []
+
+
+def test_plan_with_include_says_include_picks_the_steps(real_ctx: Context) -> None:
+    result = invoke(TieredBakebook(), ["--plan", "--include", "e2e"], real_ctx)
+
+    assert result.output.splitlines()[0] == (
+        "TIERS  fast, medium, slow  (--include picks the steps, whatever their tier)"
+    )
+
+
+def test_plan_tier_line_without_unicode_marks_tiers_in_ascii(
+    real_ctx: Context, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(step_runner, "supports_unicode", lambda: False)
+
+    result = invoke(TieredBakebook(), ["--plan", "-f"], real_ctx)
+
+    assert result.output.splitlines()[0] == "TIERS  * fast  - medium  - slow"
+
+
+def test_plan_tier_line_bolds_the_selected_tiers_and_dims_the_rest(
+    real_ctx: Context, colour_out: io.StringIO
+) -> None:
+    invoke(TieredBakebook(), ["--plan"], real_ctx)
+
+    assert colour_out.getvalue().splitlines()[0] == (
+        f"{DIM}TIERS{RESET}  {BOLD}● fast{RESET}  {BOLD}● medium{RESET}  {DIM}○ slow{RESET}"
+    )
+
+
+def test_help_lists_the_tier_names(real_ctx: Context) -> None:
+    result = invoke(TieredBakebook(), ["--help"], real_ctx)
+
+    # the help box wraps the text and draws its edges between the words
+    assert "(repeatable): fast, medium, slow" in " ".join(result.output.replace("│", "").split())
 
 
 def test_own_command_runs_steps_by_checkpoint_and_adds_a_tally(real_ctx: Context) -> None:

@@ -30,7 +30,7 @@ from bake.ui.summary import RunSummary, StepsResult
 from bakelib.utils._concurrency import auto_concurrency
 
 from .machine_lock import machine_lock
-from .steps import Skip, Step, Steps, StepsError, StepT, Warn
+from .steps import Skip, Step, Steps, StepsError, StepT, Warn, _suggest
 
 __all__ = [
     "PlannedStep",
@@ -59,6 +59,8 @@ class PlannedStep:
     batch: int | None = None
     # what the step wrote it waits for (after= and extend), not what declared order adds
     waits_for: tuple[str, ...] = ()
+    # out of the selected tiers: the tally counts it as not run
+    tier_left_out: bool = False
 
 
 # around the row, not inside it: what it prints must not fold into a passing step
@@ -120,15 +122,40 @@ def plan_steps(
     return sorted(planned, key=lambda item: item.step.resolved_priority)
 
 
+def _selected_tiers(
+    steps: Steps[Step], *, fast: int, slow: int, tier: Sequence[str] | None
+) -> tuple[str, ...] | None:
+    if not steps.tiers:
+        if tier:
+            raise StepsError("This command has no tiers, so --tier cannot apply.")
+        return None
+    if tier:
+        if fast or slow:
+            raise StepsError("--tier picks tiers outright, so -s and -f cannot be used with it.")
+        for name in tier:
+            if name not in steps.tiers:
+                raise StepsError(
+                    f"No tier named {name!r}.{_suggest(name, steps.tiers)} "
+                    f"Tiers: {', '.join(steps.tiers)}."
+                )
+        return tuple(name for name in steps.tiers if name in tier)
+    # each -s reaches one tier higher, each -f one lower, never past either end
+    top = steps.tiers.index(steps.default_tier) + slow - fast
+    return steps.tiers[: max(0, min(top, len(steps.tiers) - 1)) + 1]
+
+
 def _plan_by_checkpoint(
     steps: Steps[Step],
     *,
+    tiers: Collection[str] | None = None,
     include: Sequence[str] | None = None,
     exclude: Sequence[str] | None = None,
 ) -> list[PlannedStep]:
     # ordered first, so a placement error shows before a misspelt --include
     order = steps.run_order()
-    selected = _selection(list(steps), tiers=None, include=include, exclude=exclude)
+    # a step named by --include runs whatever its tier
+    by_tier = None if include else tiers
+    selected = _selection(list(steps), tiers=by_tier, include=include, exclude=exclude)
     return [
         PlannedStep(
             name,
@@ -136,10 +163,27 @@ def _plan_by_checkpoint(
             selected(name, steps[name]),
             batch=index,
             waits_for=steps.waits_for(name),
+            tier_left_out=by_tier is not None and steps[name].tier not in by_tier,
         )
         for index, batch in enumerate(order)
         for name in batch
     ]
+
+
+def _describe_tiers(tiers: Sequence[str], selected: Collection[str] | None) -> Text:
+    line = Text()
+    line.append("TIERS", style="dim")
+    if selected is None:
+        line.append(
+            f"  {', '.join(tiers)}  (--include picks the steps, whatever their tier)", style="dim"
+        )
+        return line
+    on, off = ("\u25cf", "\u25cb") if supports_unicode() else ("*", "-")
+    for tier in tiers:
+        chosen = tier in selected
+        line.append("  ")
+        line.append(f"{on if chosen else off} {tier}", style="bold" if chosen else "dim")
+    return line
 
 
 def plan_steps_or_exit(
@@ -206,11 +250,14 @@ def _brackets(plan: Sequence[PlannedStep]) -> list[str]:
     return brackets
 
 
-def describe_checkpoint_plan(plan: Sequence[PlannedStep], checkpoints: Sequence[str]) -> Text:
+def describe_checkpoint_plan(
+    plan: Sequence[PlannedStep], checkpoints: Sequence[str], tiers: Sequence[str] = ()
+) -> Text:
     locked = any(item.step.machine_lock for item in plan)
     header = [
         *(["CHECKPOINT"] if checkpoints else []),
         "  STEP",
+        *(["TIER"] if tiers else []),
         "WAITS FOR",
         *(["LOCK"] if locked else []),
         "SELECTED",
@@ -223,6 +270,7 @@ def describe_checkpoint_plan(plan: Sequence[PlannedStep], checkpoints: Sequence[
                 # named once, where its steps begin
                 *([item.step.at or "" if item.step.at != shown else ""] if checkpoints else []),
                 f"{bracket} {item.name}",
+                *([item.step.tier or "-"] if tiers else []),
                 ", ".join(item.waits_for) or "-",
                 *([item.step.machine_lock or "-"] if locked else []),
                 "yes" if item.selected else "no",
@@ -513,7 +561,7 @@ def run_steps(
 ) -> StepsResult:
     selected = [item for item in plan if item.selected]
     width = name_width if name_width is not None else RowWidth(row_name_width(plan))
-    result = StepsResult()
+    result = StepsResult(not_run=[item.name for item in plan if item.tier_left_out])
     t0 = time.monotonic()
     try:
         for batch in _batches(selected):
@@ -561,6 +609,8 @@ def _tally_message(command: str, result: StepsResult) -> str:
         counts.append(f"[red]{len(result.failed)} failed[/red]")
     if result.skipped:
         counts.append(f"[yellow]{len(result.skipped)} skipped[/yellow]")
+    if result.not_run:
+        counts.append(f"[dim]{len(result.not_run)} not run[/dim]")
     first = (
         f"{escape(command)}  {', '.join(counts)}[dim] in {format_duration(result.seconds)}[/dim]"
     )
@@ -625,6 +675,9 @@ def run_stepped(
     command: str,
     get_steps: Callable[[], Steps[StepT]],
     *,
+    fast: int = 0,
+    slow: int = 0,
+    tier: Sequence[str] | None = None,
     include: Sequence[str] | None = None,
     exclude: Sequence[str] | None = None,
     plan: bool = False,
@@ -633,13 +686,19 @@ def run_stepped(
 ) -> None:
     try:
         steps = get_steps()
-        planned = _plan_by_checkpoint(steps, include=include, exclude=exclude)  # ty: ignore[invalid-argument-type]
+        tiers = _selected_tiers(steps, fast=fast, slow=slow, tier=tier)  # ty: ignore[invalid-argument-type]
+        planned = _plan_by_checkpoint(steps, tiers=tiers, include=include, exclude=exclude)  # ty: ignore[invalid-argument-type]
     except StepsError as exc:
-        # every placement error shows here, before any step runs: one line, no traceback
+        # every placement and selection error shows here, before any step runs: one line
         console.error(str(exc), **console.VERBATIM)
         raise typer.Exit(2) from None
     if plan:
-        console.echo(describe_checkpoint_plan(planned, steps.checkpoints), **console.VERBATIM)
+        table = describe_checkpoint_plan(planned, steps.checkpoints, steps.tiers)
+        if steps.tiers:
+            table = Text("\n\n").join(
+                [_describe_tiers(steps.tiers, None if include else tiers), table]
+            )
+        console.echo(table, **console.VERBATIM)
         return
     run_stepped_command(
         ctx,

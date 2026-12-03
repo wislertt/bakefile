@@ -147,10 +147,32 @@ def _suggest(name: str, options: Iterable[str]) -> str:
 
 class Steps(Mapping[str, StepT]):
     def __init__(
-        self, steps: Mapping[str, StepT] | None = None, *, checkpoints: Sequence[str] = ()
+        self,
+        steps: Mapping[str, StepT] | None = None,
+        *,
+        checkpoints: Sequence[str] = (),
+        tiers: Sequence[str] = (),
+        default_tier: str | None = None,
     ) -> None:
-        if repeated := [name for name, count in Counter(checkpoints).items() if count > 1]:
-            raise StepsError(f"Checkpoints repeat a name: {', '.join(map(repr, repeated))}.")
+        for kind, names in (("Checkpoints", checkpoints), ("Tiers", tiers)):
+            if repeated := [name for name, count in Counter(names).items() if count > 1]:
+                raise StepsError(f"{kind} repeat a name: {', '.join(map(repr, repeated))}.")
+        self._tiers = tuple(tiers)
+        if not tiers and default_tier is not None:
+            raise StepsError(
+                f"This command has no tiers, so its default tier cannot be {default_tier!r}."
+            )
+        if tiers and default_tier is None:
+            raise StepsError(
+                f"A command with tiers needs a default: give it default_tier=. "
+                f"{self._listed_tiers()}"
+            )
+        if default_tier is not None and default_tier not in tiers:
+            raise StepsError(
+                f"Default tier {default_tier!r} is no tier.{_suggest(default_tier, tiers)} "
+                f"{self._listed_tiers()}"
+            )
+        self._default_tier = default_tier
         self._steps: dict[str, StepT] = {}
         self._checkpoints: list[str] = list(checkpoints)
         # waits added by extend, kept apart from the step's own after= so it keeps its place
@@ -161,6 +183,14 @@ class Steps(Mapping[str, StepT]):
     @property
     def checkpoints(self) -> tuple[str, ...]:
         return tuple(self._checkpoints)
+
+    @property
+    def tiers(self) -> tuple[str, ...]:
+        return self._tiers
+
+    @property
+    def default_tier(self) -> str | None:
+        return self._default_tier
 
     def __getitem__(self, name: str) -> StepT:
         return self._steps[name]
@@ -257,6 +287,8 @@ class Steps(Mapping[str, StepT]):
         return tuple(dict.fromkeys((*_names(step.after), *self._added_waits.get(name, ()))))
 
     def run_order(self) -> list[tuple[str, ...]]:
+        for name, step in self._steps.items():
+            self._check_tier(name, step)
         batches: list[tuple[str, ...]] = []
         for checkpoint in self._checkpoints or [None]:
             members = [name for name, step in self._steps.items() if step.at == checkpoint]
@@ -337,7 +369,25 @@ class Steps(Mapping[str, StepT]):
             # a step at an earlier checkpoint has already finished: nothing to wait for
         return tuple(inside)
 
+    def _check_tier(self, name: str, step: Step) -> None:
+        if not self._tiers:
+            if step.tier is not None:
+                raise StepsError(f"This command has no tiers, so {name!r} cannot use tier=.")
+        elif step.tier is None:
+            raise StepsError(f"Step {name!r} has no tier: give it tier=. {self._listed_tiers()}")
+        elif step.tier not in self._tiers:
+            raise StepsError(
+                f"Step {name!r} has tier {step.tier!r}, which is no tier."
+                f"{_suggest(step.tier, self._tiers)} {self._listed_tiers()}"
+            )
+
+    def _listed_tiers(self) -> str:
+        return f"Tiers: {', '.join(self._tiers) or '(none)'}."
+
     def _check_place(self, name: str, step: Step) -> None:
+        # tierless is checked in run_order: the priority path still adds tiered steps without tiers
+        if self._tiers:
+            self._check_tier(name, step)
         if not self._checkpoints:
             if step.at is not None:
                 raise StepsError(f"This command has no checkpoints, so {name!r} cannot use at=.")

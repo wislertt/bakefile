@@ -33,6 +33,8 @@ class StepsResult:
     skipped: list[str] = field(default_factory=list)
     seconds: float = 0.0
     interrupted: bool = False
+    # left out by tier: never started, so neither passed nor skipped
+    not_run: list[str] = field(default_factory=list)
 
 
 @dataclass(frozen=True, slots=True)
@@ -132,6 +134,7 @@ class RunSummary:
                     skipped=list(steps["skipped"]),
                     seconds=steps["seconds"],
                     interrupted=steps["interrupted"],
+                    not_run=list(steps.get("not_run", ())),
                 )
                 for steps in content["step_results"]
             ]

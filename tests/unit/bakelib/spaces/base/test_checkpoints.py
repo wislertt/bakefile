@@ -278,3 +278,92 @@ class TestAddCheckpoint:
     def test_a_repeated_checkpoint_name_is_an_error(self) -> None:
         with pytest.raises(StepsError, match="Checkpoint 'main' already exists"):
             _steps().add_checkpoint("main", after="pre")
+
+
+TIERS = ("fast", "medium", "slow")
+
+
+def _tiered(steps: dict[str, Step] | None = None) -> Steps[Step]:
+    return Steps(steps, tiers=TIERS, default_tier="medium")
+
+
+class TestTiers:
+    def test_a_command_keeps_its_tiers_in_declared_order_and_its_default(self) -> None:
+        steps = _tiered()
+
+        assert steps.tiers == TIERS
+        assert steps.default_tier == "medium"
+
+    def test_a_command_without_tiers_has_none(self) -> None:
+        steps = Steps()
+
+        assert steps.tiers == ()
+        assert steps.default_tier is None
+
+    def test_duplicate_tier_names_are_an_error(self) -> None:
+        with pytest.raises(StepsError, match="Tiers repeat a name: 'fast'"):
+            Steps(tiers=["fast", "slow", "fast"], default_tier="fast")
+
+    def test_tiers_without_a_default_tier_are_an_error(self) -> None:
+        with pytest.raises(StepsError, match=r"give it default_tier=\. Tiers: fast, medium, slow"):
+            Steps(tiers=TIERS)
+
+    def test_an_unknown_default_tier_suggests_the_closest(self) -> None:
+        with pytest.raises(
+            StepsError,
+            match=r"Default tier 'meduim' is no tier\. Did you mean 'medium'\? "
+            r"Tiers: fast, medium, slow",
+        ):
+            Steps(tiers=TIERS, default_tier="meduim")
+
+    def test_a_default_tier_without_tiers_is_an_error(self) -> None:
+        with pytest.raises(StepsError, match="no tiers, so its default tier cannot be 'fast'"):
+            Steps(default_tier="fast")
+
+    def test_a_step_takes_one_of_the_command_tiers(self) -> None:
+        steps = _tiered({"a": _step(tier="slow"), "b": _step(tier="fast")})
+
+        assert steps.run_order() == [("a",), ("b",)]
+
+    def test_an_unknown_step_tier_suggests_the_closest_and_lists_them(self) -> None:
+        with pytest.raises(
+            StepsError,
+            match=r"Step 'a' has tier 'slwo', which is no tier\. Did you mean 'slow'\? "
+            r"Tiers: fast, medium, slow",
+        ):
+            _tiered({"a": _step(tier="slwo")})
+
+    def test_a_step_without_a_tier_is_an_error_listing_the_tiers(self) -> None:
+        with pytest.raises(
+            StepsError, match=r"Step 'a' has no tier: give it tier=\. Tiers: fast, medium, slow"
+        ):
+            _tiered({"a": _step()})
+
+    def test_a_step_tier_on_a_command_without_tiers_fails_before_it_runs(self) -> None:
+        steps = Steps({"a": _step(tier="fast")})
+
+        with pytest.raises(StepsError, match="no tiers, so 'a' cannot use tier="):
+            steps.run_order()
+
+    def test_replace_with_an_unknown_tier_is_an_error(self) -> None:
+        steps = _tiered({"a": _step(tier="fast")})
+
+        with pytest.raises(StepsError, match="'a' has tier 'quick', which is no tier"):
+            steps.replace("a", tier="quick")
+
+    def test_replace_changing_the_tier_keeps_the_place(self) -> None:
+        steps = _tiered({"a": _step(tier="fast"), "b": _step(tier="fast")})
+        steps.replace("a", tier="slow")
+
+        assert steps.run_order() == [("a",), ("b",)]
+        assert steps["a"].tier == "slow"
+
+    def test_tiers_and_checkpoints_combine(self) -> None:
+        steps = Steps(
+            {"late": _step("post", tier="fast"), "early": _step("pre", tier="slow")},
+            checkpoints=CHECKPOINTS,
+            tiers=TIERS,
+            default_tier="fast",
+        )
+
+        assert steps.run_order() == [("early",), ("late",)]
