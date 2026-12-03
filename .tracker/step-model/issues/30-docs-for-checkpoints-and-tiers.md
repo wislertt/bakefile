@@ -6,8 +6,8 @@ Spec: [checkpoints and tiers](../spec-checkpoints.md). Decision record: ADR 0013
 
 **Blocked by:** 29
 
-**Status:** ready-for-agent
+**Status:** resolved
 
-- [ ] The stepped commands page describes checkpoints and tiers in place of priority and stages, with an example of a bakebook's own stepped command and of a child using `extend`.
-- [ ] The Spaces page tables list each step's checkpoint and tier.
-- [ ] The step model release notes and the site index say checkpoints, not stages.
+- [x] The stepped commands page describes checkpoints and tiers in place of priority and stages, with an example of a bakebook's own stepped command and of a child using `extend`.
+- [x] The Spaces page tables list each step's checkpoint and tier.
+- [x] The step model release notes and the site index say checkpoints, not stages.

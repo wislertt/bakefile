@@ -190,13 +190,13 @@ A custom Space is a Bakebook like any other - publish it as a package to share i
 
 `bake lint` runs named **lint steps**, each in the fast or the slow tier. Plain `bake lint` (and the pre-commit hook) runs the fast steps; `bake lint --slow` runs every step, as CI does. A step is slow unless its Space marks it fast, which a Space does only for a quick check that needs no network.
 
-`_get_lint_steps()` returns the steps as a `LintSteps` collection of name to `LintStep`, and each Space extends its parent's collection with `super()`. A step also has a priority, usually a named stage of `LintStage`: `PRE_FORMAT` (10), `FORMAT` (20) or `CHECK` (30, the default). `bake lint` runs the steps in priority order, and steps of one priority in the collection's order, which is base order. So every Space's formatters run before any Space's checks, whatever the base order, and a step can sit between two stages (`priority=LintStage.FORMAT + 5`).
+`_get_lint_steps()` returns the steps as a `LintSteps` collection of name to `LintStep`, and each Space extends its parent's collection with `super()`. Every step also names its checkpoint with `at=`: `pre-format`, `format` or `check`. `bake lint` runs the checkpoints in that order, and the steps of one checkpoint in the collection's order, which is base order. So every Space's formatters run before any Space's checks, whatever the base order.
 
-| Stage        | Steps                                                                                                                                                                 |
+| Checkpoint   | Steps                                                                                                                                                                 |
 | ------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `PRE_FORMAT` | `expired-migrations`, `pending-migrations`, `managed-content-drift`                                                                                                   |
-| `FORMAT`     | `oxfmt`, `toml-sort-mise`, `pep723-bakefile-lint`, `toml-sort-pyproject`, `ruff-format`, `ruff-check`, `cargo-sort`, `cargo-fmt`, `lint-script`                       |
-| `CHECK`      | `ty`, `deptry`, `clippy`, `typecheck-script`, `stray-lockfiles`, `jactionlint`, `jactionlint-online`, `docs-check`, `dvc-check`                                       |
+| `pre-format` | `expired-migrations`, `pending-migrations`, `managed-content-drift`                                                                                                   |
+| `format`     | `oxfmt`, `toml-sort-mise`, `pep723-bakefile-lint`, `toml-sort-pyproject`, `ruff-format`, `ruff-check`, `cargo-sort`, `cargo-fmt`, `lint-script`                       |
+| `check`      | `ty`, `deptry`, `clippy`, `typecheck-script`, `stray-lockfiles`, `jactionlint`, `jactionlint-online`, `docs-check`, `dvc-check`                                       |
 
 | Space                | Fast steps                                                                                                  | Slow steps           |
 | -------------------- | ----------------------------------------------------------------------------------------------------------- | -------------------- |
@@ -211,15 +211,16 @@ A custom Space is a Bakebook like any other - publish it as a package to share i
 
 \* Planned only for a `bakefile.py` with PEP 723 metadata.
 
-A step that only reads files is a **parallel step** (`parallel=True`): neighbouring parallel steps of one priority run at the same time. Any other step runs alone, and it is the default, so a forgotten flag costs speed and never two tools writing one file. Every built-in `PRE_FORMAT` and `CHECK` step is parallel and every `FORMAT` step runs alone, so the formatters run one at a time and the checks run together. `lint-script` runs alone because a repo's lint script may fix files; a repo whose script only reads replaces the step with `parallel=True`. A step that runs alone between two parallel steps of one priority splits them into two batches; give it another priority to keep them together.
+A step that only reads files is a **parallel step** (`parallel=True`): neighbouring parallel steps of one checkpoint run at the same time. Any other step runs alone, and it is the default, so a forgotten flag costs speed and never two tools writing one file. Every built-in `pre-format` and `check` step is parallel and every `format` step runs alone, so the formatters run one at a time and the checks run together. `lint-script` runs at `format` and alone because a repo's lint script may fix files; a repo whose script only reads replaces the step with `at="check", parallel=True`. A step that runs alone between two parallel steps of one checkpoint splits them into two batches; a step that writes files belongs at `format`.
 
-A project changes the steps in its own `_get_lint_steps()` with three verbs, each returning the collection:
+A project changes the steps in its own `_get_lint_steps()` with four verbs, each returning the collection:
 
 - `add({name: step, ...})` adds steps under new names and fails when a name already exists.
 - `replace(name, tier=..., run=...)` changes only what is passed and keeps the rest of the step; `replace(name, step)` restates the whole step.
 - `remove(name, ...)` drops one or more steps.
+- `extend(name, after=...)` makes an existing step also wait for other steps of its checkpoint, and keeps its place.
 
-`replace` and `remove` fail on a name that does not exist, and every error lists the existing names, so a typo never leaves the old step running.
+`replace`, `remove` and `extend` fail on a name that does not exist, and every error suggests the closest name and lists the existing ones, so a typo never leaves the old step running.
 
 ```python
 from bakelib import LintStep, LintSteps, PythonSpace
@@ -230,11 +231,17 @@ class MySpace(PythonSpace):
         steps = super()._get_lint_steps()
         steps.replace("ty", tier="slow")
         steps.remove("deptry")
-        steps.add({"check-schema": LintStep(lambda: self.ctx.run("uv run check-schema"), tier="fast")})
+        steps.add(
+            {
+                "check-schema": LintStep(
+                    lambda: self.ctx.run("uv run check-schema"), tier="fast", at="check", parallel=True
+                )
+            }
+        )
         return steps
 ```
 
-To place a step, prefer a priority: it names no other step, so it survives a rename upstream. Use `add({...}, after="name")` or `before="name"` (one of them) only for a spot between two steps of one priority; it fails when the name is unknown or when the new step's priority differs from that step's. A Space does not name a sibling Space's step, which is missing in a bakebook without that sibling; a repo's own bakebook may name anything it inherits.
+To place a step, prefer a checkpoint: `at=` names no other step, so it survives a rename upstream. Use `after=` or `extend` only for an order inside one checkpoint ([Placing a step](/bakelib/stepped-commands#placing-a-step)). A Space does not name a sibling Space's step, which is missing in a bakebook without that sibling; a repo's own bakebook may name anything it inherits.
 
 Override `_get_lint_steps()`, not `lint()` itself.
 
@@ -256,33 +263,35 @@ Each step prints one row, named by its key. On a terminal the row is live while 
 | Flag                             | Effect                                                                                           |
 | -------------------------------- | ------------------------------------------------------------------------------------------------ |
 | `-s`, `--slow`                   | Add the slow tier                                                                                |
-| `--tier NAME`                    | Run only that tier (`fast` or `slow`)                                                            |
-| `--include NAME`                 | Of the selected tiers, run only the steps matching this name or glob; repeat for more            |
+| `--tier NAME`                    | Run only that tier (`fast` or `slow`); repeat for both. Not with `-s`                            |
+| `--include NAME`                 | Run only the steps matching this name or glob, whatever their tier; repeat for more              |
 | `--exclude NAME`                 | Skip the steps matching this name or glob; repeat for more                                       |
-| `--plan`                         | Print every step in run order with its tier, priority, stage, how it runs, its machine lock and whether it is selected; run nothing |
+| `--plan`                         | Print the tiers and every step in run order, grouped by checkpoint; run nothing                  |
 | `--fail-fast` / `--no-fail-fast` | Stop at the first failed step, or keep going (the default)                                       |
 | `-c N`, `--concurrency N`        | How many parallel steps run at once: `0` (the default) is one per CPU, `1` runs every step in order |
 
-An `--include` or `--exclude` name that matches no step fails and lists the step names, so a typo never runs the step you meant to skip. `--include` narrows the selected tiers and does not add one: `bake lint --include clippy` runs nothing unless `-s` or `--tier slow` selects the slow tier, and `--plan` shows that. The tally counts as skipped only the steps never started after a `--fail-fast` stop; a step left out by tier, `--include` or `--exclude` is not counted. `--plan` and `bake -n lint` print no tally. Under `--fail-fast`, a failure among steps running at the same time lets the running ones finish and starts no new step. `-c` never changes the order `--plan` shows, only which neighbours overlap, and `bake -n lint` prints the steps one at a time. A command that needs the terminal (`interactive=True`) fails inside a parallel step.
+An `--include` or `--exclude` name that matches no step fails and lists the step names, so a typo never runs the step you meant to skip. A step named by `--include` runs whatever its tier: `bake lint --include clippy` runs `clippy` without `-s`. The tally counts as skipped the steps that returned `Skip` and the steps never started after a `--fail-fast` stop, and as "not run" the steps the selected tiers left out; a step left out by `--include` or `--exclude` is not counted. `--plan` and `bake -n lint` print no tally. Under `--fail-fast`, a failure among steps running at the same time lets the running ones finish and starts no new step. `-c` never changes the order `--plan` shows, only which neighbours overlap, and `bake -n lint` prints the steps one at a time. A command that needs the terminal (`interactive=True`) fails inside a parallel step.
 
 ```
 $ bake lint --plan --exclude "ruff-*"
-STEP                 TIER  PRIORITY  STAGE       RUNS      LOCK  SELECTED
-expired-migrations   fast  10        PRE_FORMAT  parallel  -     yes
-pending-migrations   fast  10        PRE_FORMAT  parallel  -     yes
-oxfmt                fast  20        FORMAT      alone     -     yes
-toml-sort-mise       fast  20        FORMAT      alone     -     yes
-toml-sort-pyproject  fast  20        FORMAT      alone     -     yes
-ruff-format          fast  20        FORMAT      alone     -     no
-ruff-check           fast  20        FORMAT      alone     -     no
-cargo-sort           fast  20        FORMAT      alone     -     yes
-cargo-fmt            fast  20        FORMAT      alone     -     yes
-ty                   fast  30        CHECK       parallel  -     yes
-deptry               fast  30        CHECK       parallel  -     yes
-clippy               slow  30        CHECK       parallel  -     no
+TIERS  ● fast  ○ slow
+
+CHECKPOINT    STEP                 TIER  WAITS FOR  SELECTED
+pre-format  ┌ expired-migrations   fast  -          yes
+            └ pending-migrations   fast  -          yes
+format        oxfmt                fast  -          yes
+              toml-sort-mise       fast  -          yes
+              toml-sort-pyproject  fast  -          yes
+              ruff-format          fast  -          no
+              ruff-check           fast  -          no
+              cargo-sort           fast  -          yes
+              cargo-fmt            fast  -          yes
+check       ┌ ty                   fast  -          yes
+            │ deptry               fast  -          yes
+            └ clippy               slow  -          no
 ```
 
-That is a Space built on `RustSpace` and `PythonSpace`. A step between two stages shows as an offset from the nearer one (`FORMAT+2`, `CHECK-5`). `RUNS` is `parallel`, `alone` or `interactive`, and `LOCK` is the step's machine lock or `-` (in `bake setup-dev --plan`, `brew` shows `interactive` and `brew`).
+That is a Space built on `RustSpace` and `PythonSpace`. A bracket joins the steps that run together, and `WAITS FOR` lists the waits a step wrote with `after=` or `extend`. A `LOCK` column appears when a step has a machine lock, as in `bake setup-dev --plan`. [The plan](/bakelib/stepped-commands#the-plan) explains every column.
 
 The flags are also Python arguments, for a command that runs lint itself:
 
@@ -309,39 +318,39 @@ A step that may prompt (a sudo password, a login) sets `interactive=True`. It is
 
 ## Setup-dev steps
 
-`bake setup-dev` is a stepped command like `bake lint`: it runs the named steps of `_get_setup_dev_steps()`, which returns a `SetupDevSteps` collection of name to `SetupDevStep`. Everything [lint steps](#lint-steps) says about the three verbs, placing a step, parallel steps, [machine locks and interactive steps](#machine-locks-and-interactive-steps), the rows and the tally holds here too. What differs is the tiers, the stages and two defaults.
+`bake setup-dev` is a stepped command like `bake lint`: it runs the named steps of `_get_setup_dev_steps()`, which returns a `SetupDevSteps` collection of name to `SetupDevStep`. Everything [lint steps](#lint-steps) says about the four verbs, placing a step, parallel steps, [machine locks and interactive steps](#machine-locks-and-interactive-steps), the rows and the tally holds here too. What differs is the tiers, the checkpoints and two defaults.
 
-A step is in one of three tiers, which say whether it runs: `platform` (work for the whole machine, such as `brew`), `tools` (the tools the project needs) or `project` (the default). Plain `bake setup-dev` runs all three, `-f` leaves out the platform tier and `-ff` the tools tier too.
+A step is in one of three tiers, which say whether it runs: `project` (the default), `tools` (the tools the project needs) or `platform` (work for the whole machine, such as `brew`). The default tier is `platform`, so plain `bake setup-dev` runs all three, `-f` leaves out the platform tier and `-ff` the tools tier too.
 
-A step's priority says when it runs, usually a named stage of `SetupDevStage`: `PRE` (10), `PLATFORM` (20), `TOOLS` (30), `PROJECT` (40) or `POST` (50). A step that sets no priority gets the stage of its tier, so a platform step never runs after the project install by accident, and a step whose tier is replaced moves with it. `PRE` means with the code and files as they are, before anything changes. `POST` is empty in bakelib and free for a project.
+A step's checkpoint says when it runs: `pre`, `platform`, `tools`, `project` or `post`. `pre` means with the code and files as they are, before anything changes. `post` is empty in bakelib and free for a project. A step names its checkpoint with `at=`; its tier does not set it, so a project step may run at `pre`.
 
-| Step                          | Space                 | Tier     | Stage         | Runs                                                                |
-| ----------------------------- | --------------------- | -------- | ------------- | ------------------------------------------------------------------- |
-| `apply-migrations`            | `BaseSpace`           | project  | `PRE`         | the [Migrations](#migrations) that apply                            |
-| `managed-content-sync`        | `ManagedContentSpace` | project  | `PRE`         | writes the managed files                                            |
-| `brew-update`                 | `BaseSpace`           | platform | `PLATFORM`    | `brew update`                                                       |
-| `brew-upgrade`                | `BaseSpace`           | platform | `PLATFORM`    | `brew upgrade --yes`                                                |
-| `brew-cleanup`                | `BaseSpace`           | platform | `PLATFORM`    | `brew cleanup`                                                      |
-| `mise`                        | `BaseSpace`           | platform | `PLATFORM`    | `brew install mise`                                                 |
-| `mise-tools`                  | `BaseSpace`           | tools    | `TOOLS - 5`   | `mise use` for each missing tool, then `mise install` and `upgrade` |
-| `uv-python-upgrade`           | `PythonSpace`         | tools    | `TOOLS`       | `uv python upgrade`                                                 |
-| `rustup`                      | `RustSpace`           | tools    | `TOOLS`       | `rustup update`, `rustup install stable`                            |
-| `submodules-sync`             | `SubmodulesSpace`     | tools    | `TOOLS`       | `git submodule update --init --recursive`                           |
-| `clean`                       | `BaseSpace`           | project  | `PROJECT - 5` | the clean                                                           |
-| `pre-commit-install`          | `BaseSpace`           | project  | `PROJECT`     | `pre-commit install`                                                |
-| `pep723-bakefile-sync`        | `BaseSpace`           | project  | `PROJECT`     | `bakefile sync --frozen`; planned only for a `bakefile.py` with PEP 723 metadata |
-| `install-dependencies`        | `BaseSpace`           | project  | `PROJECT`     | the commands of `_get_install_commands()`                           |
-| `fnox-age-key`                | `FnoxSpace`           | project  | `PROJECT`     | makes the age key when it is missing                                |
-| `fnox-bootstrap-secrets`      | `FnoxSpace`           | project  | `PROJECT`     | asks for each bootstrap secret not yet stored                       |
-| `dvc-remote`                  | `DvcSpace`            | project  | `PROJECT`     | sets the DVC remote, then probes it                                 |
-| `pre-commit-install-pre-push` | `DvcSpace`            | project  | `PROJECT`     | `pre-commit install --hook-type pre-push`                           |
+| Step                          | Space                 | Checkpoint | Tier     | Runs                                                                |
+| ----------------------------- | --------------------- | ---------- | -------- | ------------------------------------------------------------------- |
+| `apply-migrations`            | `BaseSpace`           | `pre`      | project  | the [Migrations](#migrations) that apply                            |
+| `managed-content-sync`        | `ManagedContentSpace` | `pre`      | project  | writes the managed files                                            |
+| `brew-update`                 | `BaseSpace`           | `platform` | platform | `brew update`                                                       |
+| `brew-upgrade`                | `BaseSpace`           | `platform` | platform | `brew upgrade --yes`                                                |
+| `brew-cleanup`                | `BaseSpace`           | `platform` | platform | `brew cleanup`                                                      |
+| `mise`                        | `BaseSpace`           | `platform` | platform | `brew install mise`                                                 |
+| `mise-tools`                  | `BaseSpace`           | `tools`    | tools    | `mise use` for each missing tool, then `mise install` and `upgrade` |
+| `uv-python-upgrade`           | `PythonSpace`         | `tools`    | tools    | `uv python upgrade`                                                 |
+| `rustup`                      | `RustSpace`           | `tools`    | tools    | `rustup update`, `rustup install stable`                            |
+| `submodules-sync`             | `SubmodulesSpace`     | `tools`    | tools    | `git submodule update --init --recursive`                           |
+| `clean`                       | `BaseSpace`           | `project`  | project  | the clean                                                           |
+| `pre-commit-install`          | `BaseSpace`           | `project`  | project  | `pre-commit install`                                                |
+| `pep723-bakefile-sync`        | `BaseSpace`           | `project`  | project  | `bakefile sync --frozen`; planned only for a `bakefile.py` with PEP 723 metadata |
+| `install-dependencies`        | `BaseSpace`           | `project`  | project  | the commands of `_get_install_commands()`                           |
+| `fnox-age-key`                | `FnoxSpace`           | `project`  | project  | makes the age key when it is missing                                |
+| `fnox-bootstrap-secrets`      | `FnoxSpace`           | `project`  | project  | asks for each bootstrap secret not yet stored                       |
+| `dvc-remote`                  | `DvcSpace`            | `project`  | project  | sets the DVC remote, then probes it                                 |
+| `pre-commit-install-pre-push` | `DvcSpace`            | `project`  | project  | `pre-commit install --hook-type pre-push`                           |
 
-- `mise-tools` and `clean` are anchor steps, five below their stage: a step lands after one and before the rest of its stage with a priority alone (`priority=SetupDevStage.TOOLS - 2`), naming no other step.
+- `mise-tools` and `clean` are first at their checkpoint and run alone: `mise-tools` provides `uv` and `rustup` for the tools steps after it, and `clean` may remove the environment the project steps fill. A step added at `tools` or `project` runs after them without naming them.
 - The parallel steps are the three tools steps after `mise-tools` and `pre-commit-install`, `pep723-bakefile-sync` and `install-dependencies`. Every other step runs alone, so a step added after the project batch (as `FnoxSpace` and `DvcSpace` do) starts once the install has ended.
 - The three brew steps and `mise` hold the machine lock `brew`, `rustup` holds `rustup` and `fnox-age-key` holds `fnox`. `brew-upgrade` (a cask upgrade may ask for the sudo password) and `fnox-bootstrap-secrets` are interactive steps.
 
 ```python
-from bakelib import PythonSpace, SetupDevStage, SetupDevStep, SetupDevSteps
+from bakelib import PythonSpace, SetupDevStep, SetupDevSteps
 
 
 class MySpace(PythonSpace):
@@ -351,11 +360,11 @@ class MySpace(PythonSpace):
         steps.replace("brew-upgrade", run=lambda: self.ctx.run("brew bundle"))
         steps.add(
             {
-                "apt-packages": SetupDevStep(self._apt_install, tier="platform"),
+                "apt-packages": SetupDevStep(self._apt_install, tier="platform", at="platform"),
                 "playwright": SetupDevStep(
-                    lambda: self.ctx.run("uv run playwright install"), parallel=True
+                    lambda: self.ctx.run("uv run playwright install"), at="project", parallel=True
                 ),
-                "seed-db": SetupDevStep(self._seed_db, priority=SetupDevStage.POST),
+                "seed-db": SetupDevStep(self._seed_db, at="post"),
             }
         )
         return steps
@@ -365,7 +374,7 @@ class MySpace(PythonSpace):
             self.ctx.run("sudo apt-get install -y graphviz", interactive=True)
 ```
 
-`replace("brew-upgrade", run=...)` keeps the step's tier, machine lock and interactive flag. A step takes no arguments: it reads what it needs from `self` and `self.ctx`, and the platform from `self.ctx.platform`. Override `_get_setup_dev_steps()`, not `setup_dev()` itself, and change what installs the project's dependencies in `_get_install_commands()`, which CI reads too.
+`replace("brew-upgrade", run=...)` keeps the step's tier, checkpoint, machine lock and interactive flag. A step takes no arguments: it reads what it needs from `self` and `self.ctx`, and the platform from `self.ctx.platform`. Override `_get_setup_dev_steps()`, not `setup_dev()` itself, and change what installs the project's dependencies in `_get_install_commands()`, which CI reads too.
 
 ### Step size and names
 
@@ -378,10 +387,10 @@ class MySpace(PythonSpace):
 | Flag                             | Effect                                                                                               |
 | -------------------------------- | ---------------------------------------------------------------------------------------------------- |
 | `-f`, `--fast`                   | Leave out the platform tier; `-ff` leaves out the tools tier too                                     |
-| `--tier NAME`                    | Run only that tier (`platform`, `tools` or `project`)                                                |
-| `--include NAME`                 | Of the selected tiers, run only the steps matching this name or glob; repeat for more                |
+| `--tier NAME`                    | Run only that tier (`project`, `tools` or `platform`); repeat for more. Not with `-f`                |
+| `--include NAME`                 | Run only the steps matching this name or glob, whatever their tier; repeat for more                  |
 | `--exclude NAME`                 | Skip the steps matching this name or glob; repeat for more                                           |
-| `--plan`                         | Print every step in run order with its tier, priority, stage, how it runs, its machine lock and whether it is selected; run nothing |
+| `--plan`                         | Print the tiers and every step in run order, grouped by checkpoint; run nothing                      |
 | `--fail-fast` / `--no-fail-fast` | Stop at the first failed step (the default), or keep going                                           |
 | `-c N`, `--concurrency N`        | How many parallel steps run at once: `0` (the default) is one per CPU, `1` runs every step in order  |
 
@@ -406,40 +415,42 @@ A run that chains both (`bake -c setup-dev assert-setup-dev`) ends with one tall
 
 ## Update steps
 
-`bake update` is a stepped command like setup-dev, with the same three tiers and the same five stage names in `UpdateStage`: `PRE` (10), `PLATFORM` (20), `TOOLS` (30), `PROJECT` (40) and `POST` (50). A Space returns its steps from `_get_update_steps()` as an `UpdateSteps` collection of `UpdateStep`, with the fields and the `add`, `replace` and `remove` verbs of a [setup-dev step](#setup-dev-steps).
+`bake update` is a stepped command like setup-dev, with the same three tiers, the same default tier and the same five checkpoints: `pre`, `platform`, `tools`, `project` and `post`. A Space returns its steps from `_get_update_steps()` as an `UpdateSteps` collection of `UpdateStep`, with the fields and the verbs of a [setup-dev step](#setup-dev-steps).
 
-`PRE` means with the code and files as they are, before anything is upgraded. `POST` is a process boundary: `bake update` runs every selected step below `POST`, then starts a second bake process, the hidden `bake post-update` command, which builds the steps again from the code the upgrades just installed and runs the ones at `POST` or above. So a step at `POST` applies the new version's Migrations and templates, not the outgoing ones. No second process starts when no selected step sits there.
+`pre` means with the code and files as they are, before anything is upgraded. `post` is a process boundary: `bake update` runs every selected step at the earlier checkpoints, then starts a second bake process, the hidden `bake post-update` command, which builds the steps again from the code the upgrades just installed and runs the ones at `post`. So a step at `post` applies the new version's Migrations and templates, not the outgoing ones. No second process starts when no selected step sits there.
 
-| Step                        | Space                   | Tier     | Stage         | Runs                                                                |
-| --------------------------- | ----------------------- | -------- | ------------- | ------------------------------------------------------------------- |
-| `managed-content-lock`      | `ManagedContentSpace`   | project  | `PRE`         | records the files' edits in `bake.lock`, with the outgoing templates |
-| `brew-update`               | `BaseSpace`             | platform | `PLATFORM`    | `brew update`                                                       |
-| `brew-upgrade`              | `BaseSpace`             | platform | `PLATFORM`    | `brew upgrade --yes`                                                |
-| `brew-cleanup`              | `BaseSpace`             | platform | `PLATFORM`    | `brew cleanup`                                                      |
-| `mise-upgrade`              | `BaseSpace`             | tools    | `TOOLS - 5`   | `mise upgrade`; a failure is a warning                              |
-| `rustup`                    | `RustSpace`             | tools    | `TOOLS - 5`   | `rustup update`                                                     |
-| `uv-python-upgrade`         | `BaseSpace`             | tools    | `TOOLS`       | `uv python upgrade`                                                 |
-| `uv-tool-upgrade`           | `BaseSpace`             | tools    | `TOOLS`       | `uv tool upgrade --all`                                             |
-| `action-pin-sources`        | `GitHubActionsSpace`    | project  | `PROJECT - 5` | bumps the action pins in `_get_action_pin_sources()`                |
-| `pre-commit-autoupdate`     | `BaseSpace`             | project  | `PROJECT`     | `pre-commit autoupdate`                                             |
-| `pep723-bakefile-upgrade`   | `BaseSpace`             | project  | `PROJECT`     | `bakefile lock --upgrade` and `bakefile sync`; planned only for a `bakefile.py` with PEP 723 metadata |
-| `uv-upgrade`                | `PythonSpace`           | project  | `PROJECT`     | `uv lock --upgrade`, `uv sync --all-extras --all-groups`            |
-| `cargo-update`              | `RustSpace`             | project  | `PROJECT`     | `cargo update`                                                      |
-| `rust-version-check`        | `RustSpace`             | project  | `PROJECT`     | warns when the project's Rust differs from stable                   |
-| `bun-update` / `npm-update` | `BunSpace` / `NpmSpace` | project  | `PROJECT`     | `bun update` / `npm update`                                         |
-| `submodules-update`         | `SubmodulesSpace`       | project  | `PROJECT`     | `git submodule update --init --recursive --remote`                  |
-| `actions-up`                | `GitHubActionsSpace`    | project  | `PROJECT`     | `actions-up --yes --min-age 3`                                      |
-| `apply-migrations`          | `BaseSpace`             | project  | `POST`        | applies each pending [Migration](#migrations) of the upgraded code  |
-| `managed-content-refresh`   | `ManagedContentSpace`   | project  | `POST`        | writes the managed files from the upgraded templates, fetching again |
+| Step                        | Space                   | Checkpoint | Tier     | Runs                                                                |
+| --------------------------- | ----------------------- | ---------- | -------- | ------------------------------------------------------------------- |
+| `managed-content-lock`      | `ManagedContentSpace`   | `pre`      | project  | records the files' edits in `bake.lock`, with the outgoing templates |
+| `brew-update`               | `BaseSpace`             | `platform` | platform | `brew update`                                                       |
+| `brew-upgrade`              | `BaseSpace`             | `platform` | platform | `brew upgrade --yes`                                                |
+| `brew-cleanup`              | `BaseSpace`             | `platform` | platform | `brew cleanup`                                                      |
+| `mise-upgrade`              | `BaseSpace`             | `tools`    | tools    | `mise upgrade`; a failure is a warning                              |
+| `rustup`                    | `RustSpace`             | `tools`    | tools    | `rustup update`                                                     |
+| `uv-python-upgrade`         | `BaseSpace`             | `tools`    | tools    | `uv python upgrade`                                                 |
+| `uv-tool-upgrade`           | `BaseSpace`             | `tools`    | tools    | `uv tool upgrade --all`                                             |
+| `action-pin-sources`        | `GitHubActionsSpace`    | `project`  | project  | bumps the action pins in `_get_action_pin_sources()`                |
+| `pre-commit-autoupdate`     | `BaseSpace`             | `project`  | project  | `pre-commit autoupdate`                                             |
+| `pep723-bakefile-upgrade`   | `BaseSpace`             | `project`  | project  | `bakefile lock --upgrade` and `bakefile sync`; planned only for a `bakefile.py` with PEP 723 metadata |
+| `uv-upgrade`                | `PythonSpace`           | `project`  | project  | `uv lock --upgrade`, `uv sync --all-extras --all-groups`            |
+| `cargo-update`              | `RustSpace`             | `project`  | project  | `cargo update`                                                      |
+| `rust-version-check`        | `RustSpace`             | `project`  | project  | warns when the project's Rust differs from stable                   |
+| `bun-update` / `npm-update` | `BunSpace` / `NpmSpace` | `project`  | project  | `bun update` / `npm update`                                         |
+| `submodules-update`         | `SubmodulesSpace`       | `project`  | project  | `git submodule update --init --recursive --remote`                  |
+| `actions-up`                | `GitHubActionsSpace`    | `project`  | project  | `actions-up --yes --min-age 3`                                      |
+| `apply-migrations`          | `BaseSpace`             | `post`     | project  | applies each pending [Migration](#migrations) of the upgraded code  |
+| `managed-content-refresh`   | `ManagedContentSpace`   | `post`     | project  | writes the managed files from the upgraded templates, fetching again |
 
-- `mise-upgrade`, `rustup` and `action-pin-sources` are anchor steps, five below their stage: `mise-upgrade` can replace `uv` itself, `rust-version-check` reads the toolchain `rustup` installs, and the action pins are bumped in their sources before `actions-up` rewrites the workflows.
-- The parallel steps are the two uv steps of the tools tier and every project step at `PROJECT`. Every other step runs alone, so a step a project adds after the project batch without `parallel=True` starts once the batch has ended.
+- `mise-upgrade` is first at `tools` and runs alone: it can replace `uv` itself, so the uv steps start after it.
+- `RustSpace` makes `uv-python-upgrade` and `uv-tool-upgrade` wait for `rustup` with `extend`, so `rustup` runs right after `mise-upgrade`. `rust-version-check` reads the toolchain `rustup` installs, and `project` comes after `tools`.
+- `GitHubActionsSpace` makes the project steps of its bases wait for `action-pin-sources` with `extend`, so the action pins are bumped in their sources before any project upgrade, and before `actions-up` rewrites the workflows.
+- The parallel steps are the two uv steps of the tools tier and every project step except `action-pin-sources`. Every other step runs alone, so a step a project adds at `project` without `parallel=True` starts once the batch before it has ended.
 - The three brew steps hold the machine lock `brew`, and `brew-upgrade` is an interactive step; `rustup` holds `rustup`.
 - `rustup` is a tools step, so `bake update -ff` leaves the Rust toolchain alone and makes no machine-wide change.
 - `mise-upgrade` returns `Warn` when `mise upgrade` fails, so the other steps still run and its row and the tally show the warning. Homebrew's mise cannot verify GitHub artifact attestations ([jdx/mise#16409](https://github.com/jdx/mise/issues/16409)); the step fails again once that is fixed.
 
 ```python
-from bakelib import PythonSpace, UpdateStage, UpdateStep, UpdateSteps
+from bakelib import PythonSpace, UpdateStep, UpdateSteps
 
 
 class MySpace(PythonSpace):
@@ -448,16 +459,16 @@ class MySpace(PythonSpace):
         steps.remove("pre-commit-autoupdate")
         steps.add(
             {
-                "snapshot-db": UpdateStep(self._snapshot_db, priority=UpdateStage.PRE),
-                # alone, so it starts once uv-upgrade and the rest of the project batch have ended
-                "regenerate-client": UpdateStep(lambda: self.ctx.run("uv run gen-client")),
-                "check-templates": UpdateStep(self._check_templates, priority=UpdateStage.POST),
+                "snapshot-db": UpdateStep(self._snapshot_db, at="pre"),
+                "regenerate-client": UpdateStep(lambda: self.ctx.run("uv run gen-client"), at="project"),
+                "check-templates": UpdateStep(self._check_templates, at="post"),
             }
         )
+        steps.extend("regenerate-client", after="uv-upgrade")
         return steps
 ```
 
-Override `_get_update_steps()`, not `update()` itself. A step is written once and the two processes are not its concern: its priority alone decides which one runs it.
+`regenerate-client` runs alone, after `uv-upgrade`. Override `_get_update_steps()`, not `update()` itself. A step is written once and the two processes are not its concern: its checkpoint alone decides which one runs it.
 
 ### Running update
 
@@ -465,7 +476,7 @@ Override `_get_update_steps()`, not `update()` itself. A step is written once an
 
 - After a fail-fast stop, `post-update` does not start. With `--no-fail-fast` it starts whatever failed before it, and `bake update` still exits 1.
 - The two processes end with one run summary and one tally (`update  14 passed in 41s`), printed by `bake update`, and `post-update` has no row of its own: the entries of `post-update` come after its own, and a step failed, or skipped after a fail-fast stop, counts in that tally whichever process it belongs to.
-- If `post-update` ends without reporting its steps, the tally counts only the steps below `POST` and an error entry says so and names the command that was started.
+- If `post-update` ends without reporting its steps, the tally counts only the steps before `post` and an error entry says so and names the command that was started.
 - `bake --dry-run update` prints the `bake post-update` command and does not start it.
 
 ## Version
