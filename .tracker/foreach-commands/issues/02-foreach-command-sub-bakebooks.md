@@ -6,10 +6,10 @@ Spec: [foreach commands](../spec.md).
 
 **Blocked by:** 01
 
-**Status:** ready-for-agent
+**Status:** resolved
 
-- [ ] `ForeachCommand` takes `sub_bakebooks`; a command limited to some SubBakebooks gets tasks only for those.
-- [ ] An entry that matches no SubBakebook of the MetaBakebook fails at load with a message naming the entry.
-- [ ] `--include`/`--exclude` apply after the command's set; a filter matching nothing in that set fails as today.
-- [ ] The root bakefile declares `foo` only in `examples/simple`.
-- [ ] The MetaBakebook docs describe the field and the selection order.
+- [x] `ForeachCommand` takes `sub_bakebooks`; a command limited to some SubBakebooks gets tasks only for those.
+- [x] An entry that matches no SubBakebook of the MetaBakebook fails at load with a message naming the entry.
+- [x] `--include`/`--exclude` apply after the command's set; a filter matching nothing in that set fails as today.
+- [x] The root bakefile declares `foo` only in `examples/simple`.
+- [x] The MetaBakebook docs describe the field and the selection order.

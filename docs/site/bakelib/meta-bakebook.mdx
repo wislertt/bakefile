@@ -107,6 +107,24 @@ bake foreach test              # error: 'test' is not a foreach command
 - A command whose entry sets no `concurrency` uses `foreach_concurrency`, an int that defaults to `0`. Set it to make a root run its SubBakebooks in order by default (Terraform layers, for example).
 - `verbose=True` (default `False`) says the command takes `-v`, as the [stepped commands](/bakelib/stepped-commands) `lint`, `setup-dev` and `update` do. Under `bake foreach -v`, foreach appends `-v` after the command's arguments, defaults included, only for such a command.
 
+### A foreach command's SubBakebooks
+
+A command that only some SubBakebooks have lists them in `sub_bakebooks`, as paths or globs written like the MetaBakebook's own; it defaults to all of them. `bake foreach build` then runs only where `build` exists, instead of failing in the rest:
+
+```python
+bakebook = MetaBakebook(
+    sub_bakebooks=["services/*", "infra"],
+    foreach_commands={
+        "lint": ForeachCommand(),
+        "build": ForeachCommand(sub_bakebooks=["services/*"]),
+    },
+)
+```
+
+- An entry must fall inside the MetaBakebook's `sub_bakebooks`: one that matches none of them (`"apps/web"` here) fails when the bakefile loads, with an error naming the entry. A glob matches one path segment per `*`, so `"services/*"` covers `services/auth` but not `services/auth/v2`.
+- Selection runs in order: a run starts from the command's SubBakebooks, then `--include` and `--exclude` narrow within them. A filter that matches nothing in the command's set fails the run, as it does for the whole set.
+- `_foreach` applies the same set.
+
 A subclass declares both as class attributes:
 
 ```python
