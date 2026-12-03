@@ -7,13 +7,13 @@ hash = "sha256:59eb99629084464ad3ac90c5e105bbcd2f0d6cf7e84f32d07e5b95a263bd97fb"
 
 [managed-content.".github/workflows/cd.yml"]
 template = "bakelib.spaces.github_actions:cd.yml"
-hash = "sha256:129900f50bc265d9bd0b1ed959b4d1a9a4580822482be590fe72df39de480b4f"
+hash = "sha256:63e23c7b2b01356a4bcf3ce946f1f97ef81dfd33dd94fa7e2adae17d98015d11"
 editable.checks = "    console-demo:\n        uses: $/.github/workflows/console-demo.yml\n"
 editable.deploy_without_env = "    publish-test-pypi:\n        needs: zerv-versioning\n        uses: $/.github/workflows/publish.yml\n        with:\n            version: ${{ fromJson(needs.zerv-versioning.outputs.versions).pep440 }}\n            registry: test-pypi\n            allow_fail: true # test-pypi is unreliable\n        # repository secrets; to use an environment, edit this job and drop the ignore\n        # jactionlint ignore=secrets-outside-env\n        secrets:\n            PYPI_API_TOKEN: ${{ secrets.TEST_PYPI_API_TOKEN }}\n"
 
 [managed-content.".github/workflows/ci.yml"]
 template = "bakelib.spaces.github_actions:ci.yml"
-hash = "sha256:5ce4a168c5221ab9a1c43958c076514e54d5cb0a6630c46f360338ab5ee1779b"
+hash = "sha256:38b3d07f0db0e2ebe101a2eacb4aa32e22cafa8dccf9d3ec736ed5df0010863f"
 editable.checks = "    console-demo:\n        uses: $/.github/workflows/console-demo.yml\n"
 editable.deploy_without_env = "    publish-test-pypi:\n        if: ${{ needs.check-pre-release.outputs.has_label == 'true' }}\n        needs: [zerv-versioning, check-pre-release]\n        uses: $/.github/workflows/publish.yml\n        with:\n            version: ${{ fromJson(needs.zerv-versioning.outputs.versions).pep440 }}\n            registry: test-pypi\n            allow_fail: true # test-pypi is unreliable\n        # repository secrets; to use an environment, edit this job and drop the ignore\n        # jactionlint ignore=secrets-outside-env\n        secrets:\n            PYPI_API_TOKEN: ${{ secrets.TEST_PYPI_API_TOKEN }}\n\n    # a release candidate: published with the pre-release tag, without waiting for the checks\n    publish-pypi:\n        if: ${{ needs.check-pre-release.outputs.is_valid == 'true' }}\n        needs: [zerv-versioning, check-pre-release]\n        uses: $/.github/workflows/publish.yml\n        with:\n            version: ${{ fromJson(needs.zerv-versioning.outputs.versions).pep440 }}\n            registry: pypi\n        # repository secrets; to use an environment, edit this job and drop the ignore\n        # jactionlint ignore=secrets-outside-env\n        secrets:\n            PYPI_API_TOKEN: ${{ secrets.PYPI_API_TOKEN }}\n"
 

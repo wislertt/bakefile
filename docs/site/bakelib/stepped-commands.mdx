@@ -315,20 +315,20 @@ All three commands take `-s` and `-f`. The default of `bake setup-dev` and `bake
 `--plan` is the way to see why a step sits where it does. It prints a tier line, then a table:
 
 ```
-$ bake console-demo stepped --plan
+$ bake demo stepped --plan
 TIERS  ● fast  ● medium  ○ slow
 
-CHECKPOINT    STEP       TIER    WAITS FOR  LOCK          SELECTED
-prepare       fetch      fast    -          -             yes
-              generate   fast    fetch      -             yes
-check         format     fast    -          console-demo  yes
-            ┌ lint       fast    -          -             yes
-            │ typecheck  medium  -          -             yes
-            └ docs       medium  -          -             yes
-              test       medium  -          -             yes
-              e2e        slow    test       -             no
-release       package    medium  -          -             yes
-              smoke      slow    package    -             no
+CHECKPOINT    STEP       TIER    WAITS FOR  LOCK  SELECTED
+prepare       fetch      fast    -          -     yes
+              generate   fast    fetch      -     yes
+check         format     fast    -          demo  yes
+            ┌ lint       fast    -          -     yes
+            │ typecheck  medium  -          -     yes
+            └ docs       medium  -          -     yes
+              test       medium  -          -     yes
+              e2e        slow    test       -     no
+release       package    medium  -          -     yes
+              smoke      slow    package    -     no
 ```
 
 - The tier line marks the selected tiers with `●` and the others with `○` (`*` and `-` without Unicode). With `--include` it says that include picks the steps instead.
@@ -462,4 +462,4 @@ publish       upload   slow  -          yes
 
 `schema` was added last, and it runs first at `check`, because `lint` and `unit` now wait for it. The two still run together.
 
-`ConsoleDemoBakebook.stepped` in this repo's `bakefile.py` is a working example with three tiers, a machine lock and a written wait. Run `bake console-demo stepped --plan`, then try `-s`, `-f` and `--tier` on it.
+`SteppedDemoBakebook` in this repo's `scripts/demo/stepped.py` is a working example with three tiers, a machine lock and a written wait. Run `bake demo stepped --plan`, then try `-s`, `-f` and `--tier` on it.
