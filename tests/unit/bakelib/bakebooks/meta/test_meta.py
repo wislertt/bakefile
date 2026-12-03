@@ -9,8 +9,9 @@ from typer.testing import CliRunner, Result
 
 from bake import CliTask, Context, command, context
 from bake.utils.settings import ENV__BAKE_CONCURRENCY_BUDGET
-from bakelib import BaseSpace, MetaBakebook
+from bakelib import BaseSpace, LintStep, LintSteps, MetaBakebook
 from bakelib.bakebooks.meta import ForeachCommand, SubBakebook
+from tests.utils.stepped import lint_steps
 
 
 class FakeRunner:
@@ -508,6 +509,89 @@ class TestAllowList:
         assert "lint" in result.output
         assert "update" in result.output
         assert runners == {"parallel": [], "sequential": []}
+
+
+@pytest.mark.usefixtures("project")
+class TestVerbose:
+    def test_verbose_shows_passing_output(self, runners: dict[str, list[FakeRunner]]) -> None:
+        bakebook = MetaBakebook(foreach_commands=DECLARED, sub_bakebooks=["apps/*"])
+
+        invoke(bakebook, ["foreach", "lint"])
+        result = invoke(bakebook, ["foreach", "-v", "lint"])
+
+        assert result.exit_code == 0, result.output
+        quiet, verbose = runners["parallel"]
+        assert quiet.kwargs.get("show_success_output", False) is False
+        assert verbose.kwargs["show_success_output"] is True
+
+    def test_verbose_appends_v_only_to_a_command_declared_verbose(
+        self, runners: dict[str, list[FakeRunner]]
+    ) -> None:
+        bakebook = MetaBakebook(
+            sub_bakebooks=["infra"],
+            foreach_commands={
+                "update": ForeachCommand(args=["-ff"], verbose=True),
+                "hello": ForeachCommand(),
+            },
+        )
+
+        invoke(bakebook, ["foreach", "-v", "update"])
+        invoke(bakebook, ["foreach", "--verbose", "update", "-f"])
+        invoke(bakebook, ["foreach", "-v", "hello"])
+        invoke(bakebook, ["foreach", "update"])
+
+        assert [commands(runner) for runner in runners["parallel"]] == [
+            [["bake", "-C", "infra", "update", "-ff", "-v"]],
+            [["bake", "-C", "infra", "update", "-f", "-v"]],
+            [["bake", "-C", "infra", "hello"]],
+            [["bake", "-C", "infra", "update", "-ff"]],
+        ]
+
+    def test_verbose_one_at_a_time_inside_a_step_keeps_passing_output(
+        self, runners: dict[str, list[FakeRunner]]
+    ) -> None:
+        class RootBakebook(MetaBakebook):
+            @command()
+            def lint_all(self) -> None:
+                with self.ctx.override_show_output(True), self.ctx.step("lint", collapse=True):
+                    self._foreach(["lint"], concurrency=1)
+
+        result = invoke(
+            RootBakebook(foreach_commands=DECLARED, sub_bakebooks=["apps/*"]), ["lint-all"]
+        )
+
+        assert result.exit_code == 0, result.output
+        (runner,) = runners["sequential"]
+        assert runner.kwargs["stream"] is False
+        assert runner.kwargs["show_success_output"] is True
+
+    def test_stepped_command_verbose_reaches_a_foreach_inside_a_step(
+        self, runners: dict[str, list[FakeRunner]]
+    ) -> None:
+        class RootSpace(BaseSpace, MetaBakebook):
+            def _get_lint_steps(self) -> LintSteps:
+                return lint_steps(
+                    {
+                        "examples": LintStep(
+                            lambda: self._foreach(["update"]), tier="fast", at="check"
+                        )
+                    }
+                )
+
+        bakebook = RootSpace(
+            sub_bakebooks=["infra"], foreach_commands={"update": ForeachCommand(verbose=True)}
+        )
+
+        quiet = invoke(bakebook, ["lint"])
+        verbose = invoke(bakebook, ["lint", "-v"])
+
+        assert quiet.exit_code == 0, quiet.output
+        assert verbose.exit_code == 0, verbose.output
+        folded, unfolded = runners["parallel"]
+        assert folded.kwargs.get("show_success_output", False) is False
+        assert commands(folded) == [["bake", "-C", "infra", "update"]]
+        assert unfolded.kwargs["show_success_output"] is True
+        assert commands(unfolded) == [["bake", "-C", "infra", "update", "-v"]]
 
 
 @pytest.mark.usefixtures("project")

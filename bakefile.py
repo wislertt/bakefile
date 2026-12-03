@@ -70,7 +70,7 @@ class MyBakebook(
     }
 
     foreach_commands: Mapping[str, ForeachCommand] = {
-        "update": ForeachCommand(args=["-ff"]),
+        "update": ForeachCommand(args=["-ff"], verbose=True),
         "hello": ForeachCommand(),
         "foo": ForeachCommand(),
     }
