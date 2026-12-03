@@ -6,11 +6,11 @@ Spec: [foreach commands](../spec.md). Glossary: **Foreach command**.
 
 **Blocked by:** None (can start immediately)
 
-**Status:** ready-for-agent
+**Status:** resolved
 
-- [ ] `bake foreach <undeclared>` exits 1, starts no runner, and lists the declared commands; an empty table says none are declared.
-- [ ] `_foreach` called from another command rejects an undeclared command the same way.
-- [ ] The root bakefile declares `update` (default `-ff`), `hello` and `foo`; the update step that updates the examples runs `update` with no fail fast and gets `-ff` from the table.
-- [ ] Existing MetaBakebook unit tests that run an undeclared command declare it.
-- [ ] The MetaBakebook docs describe foreach commands as the only commands foreach runs; the step-model release notes list the allow-list as a breaking change.
-- [ ] `bake demo all` still ends with its success line.
+- [x] `bake foreach <undeclared>` exits 1, starts no runner, and lists the declared commands; an empty table says none are declared.
+- [x] `_foreach` called from another command rejects an undeclared command the same way.
+- [x] The root bakefile declares `update` (default `-ff`), `hello` and `foo`; the update step that updates the examples runs `update` with no fail fast and gets `-ff` from the table.
+- [x] Existing MetaBakebook unit tests that run an undeclared command declare it.
+- [x] The MetaBakebook docs describe foreach commands as the only commands foreach runs; the step-model release notes list the allow-list as a breaking change.
+- [x] `bake demo all` still ends with its success line.

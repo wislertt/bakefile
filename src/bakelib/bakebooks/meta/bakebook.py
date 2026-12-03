@@ -70,6 +70,13 @@ class MetaBakebook(Bakebook):
     foreach_concurrency: int = 0
     foreach_commands: Annotated[Mapping[str, ForeachCommand], Field(default_factory=dict)]
 
+    def _check_declared(self, args: Sequence[str]) -> None:
+        name = args[0] if args else ""
+        if name in self.foreach_commands:
+            return
+        declared = ", ".join(self.foreach_commands) or "none declared"
+        raise _fail(f"{name!r} is not a foreach command. Foreach commands: {declared}")
+
     def _with_default_args(self, args: Sequence[str]) -> list[str]:
         default = self.foreach_commands.get(args[0]) if args else None
         # the user's arguments replace the defaults whole, so count flags never add up
@@ -126,6 +133,7 @@ class MetaBakebook(Bakebook):
         concurrency: int | None = None,
         fail_fast: bool = True,
     ) -> None:
+        self._check_declared(args)
         tasks = self._filter_tasks(
             self._get_tasks(self._with_default_args(args)), include or [], exclude or []
         )

@@ -20,6 +20,7 @@ A release candidate lets you try all of this before the final release: pin its e
 | `_get_lint_steps_before_format()`, `_get_setup_dev_steps_before_clean()`, `_get_update_steps_before_upgrade()`, `_get_update_steps_after_upgrade()` | a step [at a checkpoint](#the-fixed-spot-hooks) |
 | `_platform_tools_context()` or a `platform` parameter                                                         | [`self.ctx.platform`](#the-platform)                                                     |
 | `bake foreach --keep-going` or `_foreach(keep_going=True)`                                                    | [`--no-fail-fast`, `fail_fast=False`](#foreach)                                          |
+| `bake foreach <command>` or `_foreach([<command>, ...])` on a MetaBakebook                                    | an entry for `<command>` in [`foreach_commands`](#foreach)                               |
 | A script that reads exit code 2 from `bake lint`, `bake setup-dev` or `bake update`                           | [exit code 1](#exit-codes)                                                               |
 
 None of the removed names has a compatibility layer: an override of a removed method is never called, and nothing warns about it. Search your `bakefile.py` and your Space packages for each name in the left column.
@@ -309,6 +310,12 @@ def _apt_install(self) -> None:
 
 ## foreach
 
+`bake foreach` runs only the [foreach commands](/bakelib/meta-bakebook#foreach-commands) a MetaBakebook declares in `foreach_commands`. Any other command, from `bake foreach` or a direct `_foreach` call, exits 1 before any SubBakebook starts, with an error that lists the declared commands. A foreach command also gives the command its default arguments and concurrency. Declare every command you run across SubBakebooks:
+
+```python
+foreach_commands = {name: ForeachCommand() for name in ["lint", "test", "update"]}
+```
+
 `bake foreach --keep-going` is removed with no alias: it is an unknown option now. Fail fast stays the default.
 
 | Before                                   | After                                    |
@@ -319,7 +326,7 @@ def _apt_install(self) -> None:
 - `-c` now takes `0`, one per CPU, with the meaning it has in the stepped commands. `-c 1` still runs the SubBakebooks in order and `-c N` that many at once.
 - `foreach_concurrency` is an int that defaults to `0`. It defaulted to `None`.
 
-New, and not breaking: a [`foreach_commands` table](/bakelib/meta-bakebook#defaults-per-command) gives a command its default arguments and concurrency, and foreach shares one [concurrency budget](/bakelib/meta-bakebook#the-concurrency-budget) with the stepped commands it starts.
+New, and not breaking: foreach shares one [concurrency budget](/bakelib/meta-bakebook#the-concurrency-budget) with the stepped commands it starts.
 
 ## What behaves differently
 

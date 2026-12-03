@@ -16,6 +16,7 @@ from bake import (
 )
 from bakelib import (
     FnoxSpace,
+    ForeachCommand,
     LintStep,
     LintSteps,
     ManagedContentSpace,
@@ -66,6 +67,12 @@ class MyBakebook(
     #: Chicken-and-egg credentials for fnox's own providers (see FnoxSpace).
     fnox_bootstrap_secrets: ClassVar[Mapping[str, str]] = {
         "FNOX_BWS_ACCESS_TOKEN": "Bitwarden access token",
+    }
+
+    foreach_commands: Mapping[str, ForeachCommand] = {
+        "update": ForeachCommand(args=["-ff"]),
+        "hello": ForeachCommand(),
+        "foo": ForeachCommand(),
     }
 
     def test(self, durations: params.DurationsOption = None) -> None:
@@ -156,7 +163,7 @@ class MyBakebook(
         raise typer.Exit(1)
 
     def _update_examples(self) -> None:
-        self._foreach(["update", "-ff"], fail_fast=False)
+        self._foreach(["update"], fail_fast=False)
 
     @command()
     def uvx_install_bake_local(
