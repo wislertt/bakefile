@@ -11,9 +11,11 @@ import typer
 from bake import Context, console
 from bake.ui.logger import strip_ansi
 from bake.ui.look import MARKS
+from bake.ui.run.step import widen_step
 from bake.ui.summary import SummaryEntry
 from bake.utils.settings import (
     ENV__BAKE_CONCURRENCY_BUDGET,
+    ENV__BAKE_ROW_WIDTH,
     ENV__BAKE_RUN_SUMMARY_FILE,
     bake_settings,
 )
@@ -1012,3 +1014,32 @@ def test_the_rows_of_update_and_post_update_share_one_name_width(
     assert {len(row) for row in after} == {len(f"{MARKS.ok} ") + width}
     # an excluded step runs in neither process, so it sets the width of neither
     assert {len(row) for row in own} == {len(f"{MARKS.ok} ") + len("tools-anchor")}
+
+
+class WideningSpace(HandoverSpace):
+    def _get_update_steps(self) -> UpdateSteps:
+        # stands in for a step whose nested rows are wider than any step name
+        return super()._get_update_steps().add({"widens": UpdateStep(lambda: widen_step(40))})
+
+
+def test_update_tells_post_update_the_row_width_it_ended_with(real_ctx: Context) -> None:
+    child = PostUpdateProcess(_steps(passed=["post-a", "post-tools"]))
+
+    with real_ctx, patch.object(real_ctx, "run", side_effect=child.run):
+        WideningSpace().update(fast=1)
+
+    [kwargs] = child.started
+    assert kwargs["env"][ENV__BAKE_ROW_WIDTH] == "40"
+
+
+def test_post_update_pads_its_rows_to_the_width_update_ended_with(
+    real_ctx: Context, capsys: pytest.CaptureFixture, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv(ENV__BAKE_ROW_WIDTH, "30")
+
+    with real_ctx:
+        HandoverSpace().post_update(fast=1)
+
+    assert {len(row) for row in padded_step_rows(capsys.readouterr().err)} == {
+        len(f"{MARKS.ok} ") + 30
+    }

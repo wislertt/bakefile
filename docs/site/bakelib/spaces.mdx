@@ -195,12 +195,12 @@ A custom Space is a Bakebook like any other - publish it as a package to share i
 | Stage        | Steps                                                                                                                                                                 |
 | ------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `PRE_FORMAT` | `expired-migrations`, `pending-migrations`, `managed-content-drift`                                                                                                   |
-| `FORMAT`     | `oxfmt`, `toml-sort-mise`, `bakefile-lint`, `toml-sort-pyproject`, `ruff-format`, `ruff-check`, `cargo-sort`, `cargo-fmt`, `lint-script`                              |
+| `FORMAT`     | `oxfmt`, `toml-sort-mise`, `pep723-bakefile-lint`, `toml-sort-pyproject`, `ruff-format`, `ruff-check`, `cargo-sort`, `cargo-fmt`, `lint-script`                       |
 | `CHECK`      | `ty`, `deptry`, `clippy`, `typecheck-script`, `stray-lockfiles`, `jactionlint`, `jactionlint-online`, `docs-check`, `dvc-check`                                       |
 
 | Space                | Fast steps                                                                                                  | Slow steps           |
 | -------------------- | ----------------------------------------------------------------------------------------------------------- | -------------------- |
-| `BaseSpace`          | `expired-migrations`, `pending-migrations`, `oxfmt`, `toml-sort-mise`, `bakefile-lint`                      |                      |
+| `BaseSpace`          | `expired-migrations`, `pending-migrations`, `oxfmt`, `toml-sort-mise`, `pep723-bakefile-lint`*              |                      |
 | `ManagedContentSpace` | `managed-content-drift`                                                                                     |                      |
 | `PythonSpace`        | `toml-sort-pyproject`, `ruff-format`, `ruff-check`, `ty`, `deptry`                                          |                      |
 | `RustSpace`          | `cargo-sort`, `cargo-fmt`                                                                                   | `clippy`             |
@@ -208,6 +208,8 @@ A custom Space is a Bakebook like any other - publish it as a package to share i
 | `DvcSpace`           | `dvc-check`                                                                                                 |                      |
 | `BaseNodeSpace`      | `stray-lockfiles`, `lint-script`, `typecheck-script`                                                        |                      |
 | `MintlifySpace`      |                                                                                                             | `docs-check`         |
+
+\* Planned only for a `bakefile.py` with PEP 723 metadata.
 
 A step that only reads files is a **parallel step** (`parallel=True`): neighbouring parallel steps of one priority run at the same time. Any other step runs alone, and it is the default, so a forgotten flag costs speed and never two tools writing one file. Every built-in `PRE_FORMAT` and `CHECK` step is parallel and every `FORMAT` step runs alone, so the formatters run one at a time and the checks run together. `lint-script` runs alone because a repo's lint script may fix files; a repo whose script only reads replaces the step with `parallel=True`. A step that runs alone between two parallel steps of one priority splits them into two batches; give it another priority to keep them together.
 
@@ -270,7 +272,6 @@ expired-migrations   fast  10        PRE_FORMAT  parallel  -     yes
 pending-migrations   fast  10        PRE_FORMAT  parallel  -     yes
 oxfmt                fast  20        FORMAT      alone     -     yes
 toml-sort-mise       fast  20        FORMAT      alone     -     yes
-bakefile-lint        fast  20        FORMAT      alone     -     yes
 toml-sort-pyproject  fast  20        FORMAT      alone     -     yes
 ruff-format          fast  20        FORMAT      alone     -     no
 ruff-check           fast  20        FORMAT      alone     -     no

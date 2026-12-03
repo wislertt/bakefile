@@ -10,6 +10,7 @@ from typing import Any
 
 import typer
 from rich.live import Live
+from rich.text import Text
 
 from bake.ui import console
 from bake.ui.look import print_lines
@@ -35,7 +36,7 @@ from bake.ui.run.main import (
     run_relayed,
     wait_interruptibly,
 )
-from bake.ui.run.step import _INDENT, current_step, step_depth
+from bake.ui.run.step import _INDENT, StepWindow, current_step, step_depth, widen_step
 
 
 @dataclass(frozen=True, slots=True)
@@ -99,24 +100,35 @@ class CliTaskRunner:
         # inside a step the rows sit under it, and line up with its row where they can
         self._indent = _INDENT * step_depth()
         self._name_width = max(0, outer.name_width - self._indent) if outer is not None else 0
+        # a step's live row holds the rows, so the step's row stays above them
+        window = outer.window if outer is not None else None
+        self._window = window if isinstance(window, StepWindow) else None
         self._display = self._make_display()
         self._t0 = 0.0
 
     def run(self) -> None:
         self.completed = []
         self._display = self._make_display()
+        if current_step() is not None:
+            widen_step(self._indent + max((len(task.name) for task in self.tasks), default=0))
         if self.dry_run:
-            print_lines(console.err, self._display.dry_run())
+            self._print(self._display.dry_run())
             return
         self._t0 = time.monotonic()
         self._run_tasks()
         if self.show_summary:
-            print_lines(console.err, self._display.summary(self._now()))
+            self._print(self._display.summary(self._now()))
         if any(item.result.returncode for item in self.completed):
             raise typer.Exit(1)
 
     def _run_tasks(self) -> None:
         raise NotImplementedError
+
+    def _print(self, lines: list[Text]) -> None:
+        if self._window is not None:
+            self._window.keep(lines)
+        else:
+            print_lines(console.err, lines)
 
     def _make_display(self) -> BatchDisplay:
         return self._new_display()
@@ -149,7 +161,7 @@ class CliTaskRunner:
                     return
                 with state_lock:
                     lines = self._display.apply(event)
-                print_lines(console.err, lines)
+                self._print(lines)
 
         def started(proc: subprocess.Popen[bytes]) -> None:
             with state_lock:
@@ -204,6 +216,8 @@ class CliTaskRunner:
         executor.shutdown()
 
     def _live(self, lock: threading.Lock) -> AbstractContextManager[object]:
+        if self._window is not None:
+            return self._window.nest(self._display, lock, self._now)
         if not console.err.is_interactive:
             return nullcontext()
         return self._make_live(lock)
@@ -300,7 +314,8 @@ class SequentialCliTaskRunner(CliTaskRunner):
 
     def _collapses(self) -> bool:
         # the window needs a live area; elsewhere a collapsed batch streams like the default
-        return self.collapse and console.err.is_interactive
+        # inside a step's live row, raw output would break the row, so the batch collapses there
+        return self._window is not None or (self.collapse and console.err.is_interactive)
 
     def _run_inherited(self, task: CliTask) -> int:
         # output streams straight to the terminal, so the display never sees it

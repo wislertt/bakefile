@@ -35,8 +35,7 @@ class _LintSpace(_MigrationsSpace):
         )
 
     def _lint_standalone_bakefile(self) -> None:
-        if self.ctx.obj.is_standalone_bakefile:
-            self.ctx.run("bakefile lint")
+        self.ctx.run("bakefile lint")
 
     @command(help="Run linters and formatters")
     def lint(
@@ -73,7 +72,11 @@ class _LintSpace(_MigrationsSpace):
                 "oxfmt": formatter(self._oxfmt),
                 "toml-sort-mise": formatter(self._toml_sort_mise),
                 # a writer: bakefile lint runs ruff format and ruff check --fix on bakefile.py
-                "bakefile-lint": formatter(self._lint_standalone_bakefile),
+                **(
+                    {"pep723-bakefile-lint": formatter(self._lint_standalone_bakefile)}
+                    if self.ctx.obj.is_standalone_bakefile
+                    else {}
+                ),
             }
         )
 

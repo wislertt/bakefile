@@ -1,10 +1,11 @@
+import subprocess
 from typing import ClassVar
 
 import pytest
 
 from bake import Context
 from bake.ui.look import MARKS
-from bakelib import BaseSpace, Pass, Skip, UpdateStep, UpdateSteps, Warn
+from bakelib import BaseSpace, Skip, UpdateStep, UpdateSteps, Warn
 from bakelib.spaces.base.step_runner import WARNING_OUTPUT_LINES, warning_output
 from bakelib.spaces.base.steps import Steps
 from tests.utils.stepped import plain_text, step_rows
@@ -16,7 +17,9 @@ class OutcomeSpace(BaseSpace):
     def _get_update_steps(self) -> UpdateSteps:
         return Steps(
             {
-                "passes": UpdateStep(Pass, parallel=self.parallel),
+                "returns-a-process": UpdateStep(
+                    lambda: subprocess.CompletedProcess("true", 0), parallel=self.parallel
+                ),
                 "returns-none": UpdateStep(lambda: None, parallel=self.parallel),
                 "skips": UpdateStep(lambda: Skip("nothing to do"), parallel=self.parallel),
                 "warns": UpdateStep(
@@ -43,10 +46,10 @@ def test_each_outcome_a_step_returns_shows_on_its_row_and_in_the_tally(
 
     assert sorted(step_rows(capsys.readouterr().err)) == sorted(
         [
-            f"{MARKS.ok} passes",
+            f"{MARKS.ok} returns-a-process",
             f"{MARKS.ok} returns-none",
             # the reason sits where the time of the other rows starts
-            f"{MARKS.skip} {'skips':<{len('summary-warns')}}  nothing to do",
+            f"{MARKS.skip} {'skips':<{len('returns-a-process')}}  nothing to do",
             f"{MARKS.warn} warns",
             f"{MARKS.warn} summary-warns",
         ]

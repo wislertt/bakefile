@@ -22,6 +22,7 @@ from tests.utils.stepped import (
     ManagedAfterStack,
     ManagedFirst,
     MarkerSpace,
+    standalone_bakefile,
 )
 
 OXFMT_CMD = 'oxfmt "**/'
@@ -126,7 +127,6 @@ BASE_STEPS = {
     "pending-migrations": FAST_PRE_FORMAT,
     "oxfmt": FAST_FORMAT,
     "toml-sort-mise": FAST_FORMAT,
-    "bakefile-lint": FAST_FORMAT,
 }
 MANAGED_STEPS = {**BASE_STEPS, "managed-content-drift": FAST_PRE_FORMAT}
 
@@ -187,3 +187,13 @@ def test_built_in_lint_steps_have_the_audited_tier_stage_and_parallel_flag(
     assert rows[0] == ["STEP", "TIER", "PRIORITY", "STAGE", "RUNS", "LOCK", "SELECTED"]
     assert {name: (tier, stage, runs) for name, tier, _, stage, runs, _, _ in rows[1:]} == expected
     assert {lock for *_, lock, _ in rows[1:]} == {"-"}
+
+
+@pytest.mark.parametrize("standalone", [True, False])
+def test_the_pep723_bakefile_step_is_planned_only_for_a_bakefile_with_pep723_metadata(
+    standalone: bool, mock_ctx: Context, capsys: pytest.CaptureFixture
+) -> None:
+    with mock_ctx, standalone_bakefile(mock_ctx, standalone):
+        BaseSpace().lint(plan=True)
+
+    assert ("pep723-bakefile-lint" in capsys.readouterr().out) is standalone

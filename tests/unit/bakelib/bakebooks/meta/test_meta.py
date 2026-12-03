@@ -152,6 +152,11 @@ class TestSubBakebooks:
         (runner,) = runners["parallel"]
         assert [task.name for task in runner.tasks] == ["apps/api", "apps/web", "infra"]
 
+    def test_names_are_the_rows_foreach_prints_for_a_step_to_plan_its_width(self) -> None:
+        bakebook = MetaBakebook(sub_bakebooks=["apps/*", "infra", "apps/web"])
+
+        assert bakebook._sub_bakebook_names() == ("apps/api", "apps/web", "infra")
+
     def test_glob_entry_env_applies_to_every_match(
         self, runners: dict[str, list[FakeRunner]]
     ) -> None:

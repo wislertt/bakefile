@@ -99,6 +99,9 @@ class BatchDisplay:
         # name_width lines an entry up with rows printed by other displays
         self._name_width = max([name_width, *(len(entry.name) for entry in entries)])
 
+    def widen(self, name_width: int) -> None:
+        self._name_width = max(self._name_width, name_width)
+
     def apply(self, event: Event) -> list[Text]:
         state = self._states[event.index]
         match event:

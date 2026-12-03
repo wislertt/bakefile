@@ -15,7 +15,7 @@ from bake.ui.logger import strip_ansi
 from bake.ui.look import MARKS
 from bake.utils.settings import ENV__BAKE_CONCURRENCY_BUDGET, bake_settings
 from bakelib import BaseSpace, LintStage, LintStep, LintSteps
-from bakelib.spaces.base.steps import Steps
+from bakelib.spaces.base.steps import StepFunction, Steps
 from tests.utils.stepped import (
     failing,
     padded_step_rows,
@@ -32,18 +32,30 @@ def _space(steps: dict[str, LintStep]) -> BaseSpace:
     return Space()
 
 
-def _check(run: Callable[[], object], priority: int | None = None) -> LintStep:
+def _check(run: StepFunction, priority: int | None = None) -> LintStep:
     return LintStep(run, tier="fast", parallel=True, priority=priority)
 
 
-def _alone(run: Callable[[], object], priority: int | None = None) -> LintStep:
+def _alone(run: StepFunction, priority: int | None = None) -> LintStep:
     return LintStep(run, tier="fast", priority=priority)
 
 
-def _meeting(parties: int) -> Callable[[], object]:
+def _meeting(parties: int) -> StepFunction:
     # passes only while every other party is running too
     barrier = threading.Barrier(parties, timeout=MEET_SECONDS)
-    return lambda: barrier.wait()
+
+    def meet() -> None:
+        barrier.wait()
+
+    return meet
+
+
+def _in_turn(*runs: Callable[[], object]) -> StepFunction:
+    def run() -> None:
+        for each in runs:
+            each()
+
+    return run
 
 
 class _Timeline:
@@ -135,11 +147,11 @@ def test_lint_runs_a_step_that_is_not_parallel_alone_between_its_parallel_neighb
     timeline = _Timeline()
     meet_before, meet_after = _meeting(2), _meeting(2)
     steps = {
-        "before-a": _check(lambda: (meet_before(), timeline.step("before-a")())),
-        "before-b": _check(lambda: (meet_before(), timeline.step("before-b")())),
+        "before-a": _check(_in_turn(meet_before, timeline.step("before-a"))),
+        "before-b": _check(_in_turn(meet_before, timeline.step("before-b"))),
         "barrier": _alone(timeline.step("barrier")),
-        "after-a": _check(lambda: (timeline.step("after-a")(), meet_after())),
-        "after-b": _check(lambda: (timeline.step("after-b")(), meet_after())),
+        "after-a": _check(_in_turn(timeline.step("after-a"), meet_after)),
+        "after-b": _check(_in_turn(timeline.step("after-b"), meet_after)),
     }
     with real_ctx:
         _space(steps).lint(concurrency=4)
@@ -182,7 +194,7 @@ def test_lint_gives_a_step_on_a_worker_thread_the_command_context(real_ctx: Cont
 
     class Space(BaseSpace):
         def _get_lint_steps(self) -> LintSteps:
-            see = _check(lambda: (meet(), seen.append(self.ctx)))
+            see = _check(_in_turn(meet, lambda: seen.append(self.ctx)))
             return Steps({"check-a": see, "check-b": see})
 
     with real_ctx:
@@ -224,7 +236,7 @@ def test_lint_keeps_going_in_a_batch_and_lists_the_failed_steps_in_plan_order(
     real_ctx: Context,
 ) -> None:
     steps = {
-        "fails-late": _check(lambda: (time.sleep(0.1), failing(3)())),
+        "fails-late": _check(_in_turn(lambda: time.sleep(0.1), failing(3))),
         "passes": _check(lambda: None),
         "fails-early": _check(failing(2)),
     }

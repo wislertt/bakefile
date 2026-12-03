@@ -1,4 +1,5 @@
 import dataclasses
+import subprocess
 from collections.abc import Callable, Iterator, Mapping
 from dataclasses import KW_ONLY, dataclass
 from enum import IntEnum
@@ -24,11 +25,6 @@ class StepsError(ValueError):
 
 
 @dataclass(frozen=True)
-class Pass:
-    pass
-
-
-@dataclass(frozen=True)
 class Skip:
     reason: str
 
@@ -41,8 +37,10 @@ class Warn:
     hint: str = ""
 
 
-# what a step's function returns; any other value, None included, reads as Pass
-StepOutcome = Pass | Skip | Warn
+# what a step's function returns; any other value, None included, reads as a pass
+StepOutcome = Skip | Warn
+# a lambda around ctx.run returns its CompletedProcess, which reads as a pass
+StepFunction = Callable[[], StepOutcome | subprocess.CompletedProcess[Any] | None]
 
 
 @dataclass(frozen=True)
@@ -84,7 +82,7 @@ def _stage_of_each_tier(stages: type[IntEnum]) -> Mapping[str, int]:
 class Step:
     _default_priorities: ClassVar[Mapping[str, int]] = MappingProxyType({})
 
-    run: Callable[[], object]
+    run: StepFunction
     _: KW_ONLY
     tier: str
     priority: int | None = None
@@ -92,6 +90,8 @@ class Step:
     parallel: bool = False
     machine_lock: str | None = None
     interactive: bool = False
+    # the rows it prints under its own, e.g. a foreach's: the plan pads every row to fit them
+    nested_rows: tuple[str, ...] = ()
 
     def __post_init__(self) -> None:
         if self.interactive and self.parallel:

@@ -27,6 +27,7 @@ LintStep(
     parallel=True,  # safe to overlap with its neighbours
     machine_lock=None,  # a name held across bake processes
     interactive=False,  # may prompt
+    nested_rows=(),  # rows it prints under its own
 )
 ```
 
@@ -38,6 +39,7 @@ LintStep(
 | `parallel`     | `False`                                    | Whether the step may run at the same time as the parallel steps next to it                                          |
 | `machine_lock` | `None`                                     | A name the step holds while it runs, in every bake process of the user ([machine locks](/bakelib/spaces#machine-locks-and-interactive-steps)) |
 | `interactive`  | `False`                                    | The step may prompt, so it stays an open block and cannot be `parallel`                                             |
+| `nested_rows`  | `()`                                       | The names of the rows the step prints under its own, such as a `foreach`'s. Every row of the run is padded to fit them, so the times line up from the first row |
 
 Steps do not pass values to each other. [Step size and names](/bakelib/spaces#step-size-and-names) says how large a step should be and what to call it.
 
@@ -47,29 +49,33 @@ A step ends in one of four outcomes, shown on its row and counted in the tally:
 
 | Outcome | Row                    | The step                                                                                         | The run                                        |
 | ------- | ---------------------- | ------------------------------------------------------------------------------------------------ | ---------------------------------------------- |
-| passed  | `✓ name  time`         | returns `Pass()`, or anything else, `None` included                                               | goes on                                        |
+| passed  | `✓ name  time`         | returns `None`, or the `CompletedProcess` of a lambda around `ctx.run`                           | goes on                                        |
 | warned  | `! name  time`         | returns `Warn(...)`, or something inside it adds a [run summary](/concepts/context#run-summary) warning | goes on, and the exit code stays 0             |
 | skipped | `- name  reason  time` | returns `Skip(reason)`                                                                           | goes on                                        |
 | failed  | `✗ name  exit N  time` | raises, or a command it runs fails                                                               | stops under fail fast, and the command exits 1 |
 
+A step's function is typed `Callable[[], Skip | Warn | CompletedProcess | None]`, so a type checker catches a step that returns `Skip` instead of `Skip("...")`, or a value bake does not read. A `def` step without a `return` returns `None`; a helper whose result the step does not need is called from a `def` step that drops it.
+
 The exit code separates a warning from a failure. Whether a failure stops the run is the run's `--fail-fast`, never the step's choice, so there is no "failed but carry on" outcome: a step whose failure does not matter returns `Warn`.
 
+To fail a step, raise: `typer.Exit(code)`, or let a failing `ctx.run` raise. A [run summary](/concepts/context#run-summary) error added inside a step only adds an entry and leaves the row, the tally and the exit code alone, so a step that adds one and returns still passes. Unlike a warning, an error entry never marks a step, because then a call would change the exit code depending on whether it ran inside a step.
+
 ```python
-from bakelib import Pass, Skip, StepOutcome, Warn
+from bakelib import Skip, StepOutcome, Warn
 
 
-def _upgrade_tools(self) -> StepOutcome:
+def _upgrade_tools(self) -> StepOutcome | None:
     if not self._tools_file().exists():
         return Skip("no tools file")
     result = self.ctx.run("tool upgrade", check=False, capture_output=True)
     if result.returncode:
         return Warn("tool upgrade failed", output=result.stdout + result.stderr, hint="see the tool's docs")
-    return Pass()
+    return None
 ```
 
 `Warn(message, output=..., hint=...)` adds one run summary warning: the message, the part of `output` that says why, then the hint. From `output` it keeps at most 10 lines, starting at the first line that mentions an error (the last lines when none does), without colour codes, blank lines or the earlier frames of a progress bar. A row that folds on a pass drops its output, so this is how the reason reaches the summary.
 
-A step that never applies to a kind of repo is left out of the collection rather than skipped: `BaseSpace` adds `pep723-bakefile-upgrade` only when `bakefile.py` has PEP 723 metadata, so a project-level repo never sees it, in `--plan` either. `Skip` is for a step that applies but has nothing to do on this run.
+A step that never applies to a kind of repo is left out of the collection rather than skipped: `BaseSpace` adds `pep723-bakefile-lint`, `pep723-bakefile-sync` and `pep723-bakefile-upgrade` only when `bakefile.py` has PEP 723 metadata, so a project-level repo never sees it, in `--plan` either. `Skip` is for a step that applies but has nothing to do on this run.
 
 ## Tier and priority
 
@@ -246,7 +252,7 @@ The three commands share these flags, and each is also a Python argument (`self.
 - `--plan` is the way to see why a step sits where it does. A priority between two stages prints as an offset from the nearer one (`TOOLS-5`, `FORMAT+2`). `RUNS` is `parallel`, `alone` or `interactive`, and `LOCK` is the step's machine lock or `-`.
 - A dry run (`bake -n lint`) prints every step's commands one at a time, takes no machine lock and adds no tally.
 
-Each step prints one row, named by its key. On a terminal the row is live while the step runs and folds to `✓ name  time` on a pass; a failed step keeps its full output under its row. Rows a step opens inside itself (a nested `ctx.step`, or the rows of a `foreach` it runs) are indented under it. In a step shown as an open block (an interactive step), a command that passes prints no result line of its own, as its step's row reports it; `-v` prints them. The command ends with a tally, the last line of the run, and exits 1 when any step failed, whatever that step's own exit code:
+Each step prints one row, named by its key. On a terminal the row is live while the step runs and folds to `✓ name  time` on a pass; a failed step keeps its full output under its row. Rows a step opens inside itself (a nested `ctx.step`, or the rows of a `foreach` it runs) are indented under it, and on a terminal the step's row stays above them. Name a step's nested rows in `nested_rows` (a `MetaBakebook` gives its SubBakebook names with `self._sub_bakebook_names()`) and every row lines up from the first; a nested row it does not name, longer than every step name, moves the time column right for that step and the rows after it. In a step shown as an open block (an interactive step), a command that passes prints no result line of its own, as its step's row reports it; `-v` prints them. The command ends with a tally, the last line of the run, and exits 1 when any step failed, whatever that step's own exit code:
 
 ```
 ✓ one    0.0s

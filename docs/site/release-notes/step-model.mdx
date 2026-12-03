@@ -353,9 +353,9 @@ Steps marked parallel run together, one per CPU by default: the read-only checks
 - The group headers are gone: "Setting up platform tools", "Setting up tools" and "Setting up project" in setup-dev, and "Upgrading platform tools", "Upgrading tools" and "Upgrading project" in update. So are the inner "Syncing managed content", "Cleaning" and "Applying migrations" steps. Every command prints one flat list of rows, one per step, named by the step's key.
 - On a terminal a passing step folds to `✓ name  time`. `bake -v lint`, piped output and CI show each step in full, and GitHub Actions folds each step into its own group.
 - The run ends with a tally (`✓ setup-dev  12 passed in 48s`), printed as the last output, also on a failure and on Ctrl-C.
-- A step's function may return `Pass()`, `Skip(reason)` or `Warn(message, output=..., hint=...)`, all from `bakelib` ([What a step reports](/bakelib/stepped-commands#what-a-step-reports)). A warned step shows `! name` and leaves the exit code at 0, a skipped one shows `- name  reason`, and the tally counts both (`! update  15 passed, 1 warned in 42.6s`). A `self.ctx.summary.warning(...)` from inside a step marks that step as warned too.
+- A step's function may return `Skip(reason)` or `Warn(message, output=..., hint=...)`, all from `bakelib` ([What a step reports](/bakelib/stepped-commands#what-a-step-reports)). A warned step shows `! name` and leaves the exit code at 0, a skipped one shows `- name  reason`, and the tally counts both (`! update  15 passed, 1 warned in 42.6s`). A `self.ctx.summary.warning(...)` from inside a step marks that step as warned too.
 - `mise-upgrade` warns instead of failing when `mise upgrade` fails, with the end of mise's output in the warning.
-- `pep723-bakefile-sync` (setup-dev) and `pep723-bakefile-upgrade` (update) are planned only when `bakefile.py` has PEP 723 metadata.
+- `pep723-bakefile-lint` (lint), `pep723-bakefile-sync` (setup-dev) and `pep723-bakefile-upgrade` (update) are planned only when `bakefile.py` has PEP 723 metadata.
 - Rows a step opens inside itself, such as the rows of a `foreach` it runs, are indented under it. An interactive step prints no result line for a command that passed, since the step's row reports it; `-v` prints them.
 
 ### New flags

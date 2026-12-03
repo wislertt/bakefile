@@ -222,7 +222,7 @@ A named, timed unit of a command's work with its own pass or fail line. A **step
 _Avoid_: group (`group_name` names a CLI help group; in CI a group only folds output), section, phase, task (a bake command)
 
 **Step outcome**:
-How a **step** ended: passed, warned, skipped or failed. A stepped command's step returns `Pass`, `Skip` or `Warn` (anything else is a pass) and fails by raising. Only a failure sets a non-zero exit code.
+How a **step** ended: passed, warned, skipped or failed. A stepped command's step returns `Skip` or `Warn` (anything else, `None` included, is a pass) and fails by raising. Only a failure sets a non-zero exit code.
 _Avoid_: step result (the batch runner's result line), status (bare)
 
 **Run summary**:

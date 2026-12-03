@@ -87,11 +87,15 @@ def test_a_step_holds_its_machine_lock_only_while_it_runs(real_ctx: Context) -> 
     assert not _is_held("brew")
 
 
+def _crash() -> None:
+    raise ZeroDivisionError
+
+
 def test_a_failed_step_releases_its_machine_lock(real_ctx: Context) -> None:
     class FailingLockSpace(BaseSpace):
         def _get_lint_steps(self) -> LintSteps:
             return Steps(
-                {"brew": LintStep(lambda: 1 / 0, tier="fast", machine_lock="brew")},
+                {"brew": LintStep(_crash, tier="fast", machine_lock="brew")},
             )
 
     with real_ctx, pytest.raises(typer.Exit):

@@ -19,6 +19,7 @@ from bake._params import fast_option
 from bake.ui.run.step import INTERRUPTED_EXIT_CODE
 from bake.utils.settings import (
     ENV__BAKE_CONCURRENCY_BUDGET,
+    ENV__BAKE_ROW_WIDTH,
     ENV__BAKE_RUN_SUMMARY_FILE,
     PlatformType,
 )
@@ -40,6 +41,7 @@ from ._lint import _LintSpace
 from .machine_lock import BREW_MACHINE_LOCK
 from .step_runner import (
     PlannedStep,
+    RowWidth,
     StepAround,
     StepsResult,
     plan_steps_or_exit,
@@ -51,12 +53,10 @@ from .steps import (
     PLATFORM_TIER,
     TOOLS_TIER,
     CiStep,
-    Pass,
     SetupDevStage,
     SetupDevStep,
     SetupDevSteps,
     SetupDevTier,
-    StepOutcome,
     Steps,
     StepT,
     UpdateStage,
@@ -301,10 +301,10 @@ class _ToolsSpace(_LintSpace):
         for install_command in self._get_install_commands():
             self.ctx.run(install_command)
 
-    def _upgrade_mise_tools(self) -> StepOutcome:
+    def _upgrade_mise_tools(self) -> Warn | None:
         result = self.ctx.run("mise upgrade", check=False, capture_output=True)
         if result.returncode == 0:
-            return Pass()
+            return None
         if result.returncode == INTERRUPTED_EXIT_CODE:
             raise typer.Exit(result.returncode)
         # TODO: let this fail again once brew's mise can verify attestations: https://github.com/jdx/mise/issues/16409
@@ -366,7 +366,7 @@ class _ToolsSpace(_LintSpace):
         *,
         show_plan: bool = False,
         then: Callable[[StepsResult], None] | None = None,
-        name_width: int | None = None,
+        name_width: RowWidth | None = None,
     ) -> None:
         run_stepped_command(
             self.ctx,
@@ -503,11 +503,11 @@ class _ToolsSpace(_LintSpace):
                 result.skipped += handed_over
             else:
                 # keep going: the steps of post-update run after a failure, which still counts
-                self._start_post_update(result, flags)
+                self._start_post_update(result, flags, width)
 
         own = [item for item in planned if not _runs_in_post_update(item)]
         # post-update plans the same steps, so the rows of both processes line up
-        width = row_name_width(planned)
+        width = RowWidth(row_name_width(planned))
         self._run_tiered_command(
             "update", own, UpdateStage, flags, then=hand_over, name_width=width
         )
@@ -525,11 +525,11 @@ class _ToolsSpace(_LintSpace):
         flags = _StepFlags(fast, tier, include, exclude, fail_fast, concurrency)
         planned = self._plan_tiered_steps(self._get_update_steps, flags)
         after = [item for item in planned if _runs_in_post_update(item)]
-        self._run_tiered_command(
-            "post-update", after, UpdateStage, flags, name_width=row_name_width(planned)
-        )
+        # wider than its plan when a row of update was
+        width = RowWidth(max(row_name_width(planned), int(os.environ.get(ENV__BAKE_ROW_WIDTH, 0))))
+        self._run_tiered_command("post-update", after, UpdateStage, flags, name_width=width)
 
-    def _start_post_update(self, result: StepsResult, flags: _StepFlags) -> None:
+    def _start_post_update(self, result: StepsResult, flags: _StepFlags, width: RowWidth) -> None:
         # one log for both processes: the new one is told to colour only where this one does
         env: dict[str, str | None] = (
             {} if console.err.color_system else dict.fromkeys(_FORCE_COLOR_VARIABLES)
@@ -544,6 +544,7 @@ class _ToolsSpace(_LintSpace):
             env[ENV__BAKE_RUN_SUMMARY_FILE] = str(summary_file)
             if budget := os.environ.get(ENV__BAKE_CONCURRENCY_BUDGET):
                 env[ENV__BAKE_CONCURRENCY_BUDGET] = budget
+            env[ENV__BAKE_ROW_WIDTH] = str(width.value)
             started = time.monotonic()
             exit_code = 1
             try:

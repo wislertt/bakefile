@@ -115,6 +115,9 @@ class GitHubActionsSpace(ManagedContentSpace, CiVars):
             console.success(f"Updated {path}")
         return changed
 
+    def _run_action_pin_sources_step(self) -> None:
+        self._bump_action_pin_sources()
+
     def _get_update_steps(self) -> UpdateSteps:
         return (
             super()
@@ -123,7 +126,7 @@ class GitHubActionsSpace(ManagedContentSpace, CiVars):
                 {
                     # an anchor: sources first, so the rendered pins land on the new defaults
                     "action-pin-sources": UpdateStep(
-                        self._bump_action_pin_sources, priority=UpdateStage.PROJECT - 5
+                        self._run_action_pin_sources_step, priority=UpdateStage.PROJECT - 5
                     ),
                     "actions-up": UpdateStep(self._actions_up, parallel=True),
                 }

@@ -28,7 +28,7 @@ from bakelib import (
     UpdateStep,
     UpdateSteps,
 )
-from bakelib.spaces.base.steps import Steps
+from bakelib.spaces.base.steps import StepFunction, Steps
 
 
 def failing(code: int) -> Callable[[], None]:
@@ -79,7 +79,7 @@ class NoLive:
 
 
 class SteppedSpace(BaseSpace):
-    def _echo(self, name: str) -> Callable[[], object]:
+    def _echo(self, name: str) -> StepFunction:
         # a dry-run command prints its line and starts no process
         return lambda: self.ctx.run(f"echo {name}", dry_run=True)
 
@@ -125,7 +125,7 @@ class SteppedSpace(BaseSpace):
 
 
 class MarkerSpace(BaseSpace):
-    def _marker(self, spot: str) -> Callable[[], object]:
+    def _marker(self, spot: str) -> StepFunction:
         return lambda: self.ctx.run(f"echo {spot}")
 
     def _echo_step(self, spot: str, priority: int | None = None) -> LintStep:

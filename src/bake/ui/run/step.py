@@ -7,6 +7,7 @@ from contextvars import ContextVar
 from dataclasses import dataclass
 
 import typer
+from rich.console import Console, ConsoleOptions, RenderableType, RenderResult
 from rich.live import Live
 from rich.text import Text
 
@@ -20,6 +21,7 @@ from bake.ui.look import (
     result_line,
     start_line,
     to_ansi,
+    to_plain,
 )
 from bake.ui.run.display import (
     MAX_LIVE_WIDTH,
@@ -28,7 +30,6 @@ from bake.ui.run.display import (
     EntryEnded,
     EntryStarted,
     EntryWrote,
-    LiveFrame,
 )
 from bake.utils.settings import bake_settings
 
@@ -48,10 +49,11 @@ __all__ = [
     "mark_step",
     "step",
     "step_depth",
+    "widen_step",
 ]
 
 
-def _make_live(frame: LiveFrame) -> Live:
+def _make_live(frame: RenderableType) -> Live:
     return Live(
         frame,
         console=console.err,
@@ -135,6 +137,25 @@ class Window:
     def resume(self) -> None:
         pass
 
+    def widen(self, name_width: int) -> None:
+        _ = name_width
+
+
+@dataclass(frozen=True, slots=True)
+class _Nested:
+    display: BatchDisplay
+    lock: threading.Lock
+    now: Callable[[], float]
+
+
+class _StepFrame:
+    def __init__(self, window: "StepWindow") -> None:
+        self._window = window
+
+    def __rich_console__(self, console: Console, options: ConsoleOptions) -> RenderResult:
+        lines = self._window.frame(options.max_width, console.size.height)
+        yield from (to_plain(line) for line in lines) if console.no_color else lines
+
 
 class StepWindow(Window):
     def __init__(self, name: str, *, name_width: int = 0, indent: int = 0) -> None:
@@ -148,6 +169,9 @@ class StepWindow(Window):
         display.apply(EntryStarted(0, 0.0))
         super().__init__(display, 0, threading.Lock())
         self._shown = display
+        # the rows of a batch run inside the step: printed under the step's row when it ends
+        self._kept: list[Text] = []
+        self._nested: _Nested | None = None
         self._t0 = time.monotonic()
         self.resume()
 
@@ -156,8 +180,40 @@ class StepWindow(Window):
 
     def resume(self) -> None:
         # a new Live: a restarted one first erases as many lines as it drew before, now output
-        self._live = _make_live(LiveFrame(self._shown, self._lock, self._now))
+        self._live = _make_live(_StepFrame(self))
         self._live.start()
+
+    def widen(self, name_width: int) -> None:
+        with self._lock:
+            self._shown.widen(name_width)
+
+    def keep(self, lines: list[Text]) -> None:
+        with self._lock:
+            self._kept += lines
+
+    @contextmanager
+    def nest(
+        self, display: BatchDisplay, lock: threading.Lock, now: Callable[[], float]
+    ) -> Generator[None]:
+        # one live area: the batch's running rows draw under the step's row
+        self._nested = _Nested(display, lock, now)
+        try:
+            yield
+        finally:
+            self._nested = None
+
+    def frame(self, width: int, height: int) -> list[Text]:
+        with self._lock:
+            own = self._shown.frame(width, height, self._now())
+            kept = list(self._kept)
+        nested = self._nested
+        running: list[Text] = []
+        if nested is not None:
+            with nested.lock:
+                running = nested.display.frame(width, height, nested.now())
+        # the latest finished rows, as many as the terminal has room for
+        room = max(0, height - 1 - len(own) - len(running))
+        return [*own, *kept[len(kept) - min(room, len(kept)) :], *running]
 
     def close(
         self, exit_code: int, seconds: float, status: RowStatus = "passed", note: str = ""
@@ -165,6 +221,7 @@ class StepWindow(Window):
         self._live.stop()
         with self._lock:
             lines = self._shown.apply(EntryEnded(0, exit_code, seconds, status, note))
+            lines += self._kept
         if exit_code:
             lines += gutter_block(self.record)
         print_lines(console.err, lines)
@@ -212,6 +269,16 @@ def mark_step(status: RowStatus, note: str = "") -> None:
         if outer.status == "passed":
             outer.status = "warned"
         outer = outer.outer
+
+
+def widen_step(name_width: int) -> None:
+    # a nested row wider than its step moves the step's time, and the rows after it, to line up
+    step = _current.get()
+    if step is None or name_width <= step.name_width:
+        return
+    step.name_width = name_width
+    if step.window is not None:
+        step.window.widen(name_width)
 
 
 def exit_code_of(exc: BaseException) -> int:

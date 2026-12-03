@@ -104,6 +104,9 @@ class MetaBakebook(Bakebook):
                 )
         return list(tasks.values())
 
+    def _sub_bakebook_names(self) -> tuple[str, ...]:
+        return tuple(task.name for task in self._get_tasks([]))
+
     def _filter_tasks(
         self, tasks: list[CliTask], include: list[str], exclude: list[str]
     ) -> list[CliTask]:

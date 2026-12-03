@@ -17,7 +17,13 @@ from bake import Context
 from bake.ui import console
 from bake.ui.look import MARKS, RowStatus, format_duration
 from bake.ui.run.main import wait_interruptibly
-from bake.ui.run.step import INTERRUPTED_EXIT_CODE, current_step, exit_code_of, mark_step
+from bake.ui.run.step import (
+    _INDENT,
+    INTERRUPTED_EXIT_CODE,
+    current_step,
+    exit_code_of,
+    mark_step,
+)
 from bake.ui.run.step_batch import StepBatch
 from bake.ui.style import BLUE
 from bake.ui.summary import RunSummary, StepsResult
@@ -55,6 +61,12 @@ StepAround = Callable[[PlannedStep], AbstractContextManager[None]]
 
 def _no_around(_item: PlannedStep) -> AbstractContextManager[None]:
     return nullcontext()
+
+
+@dataclass(slots=True)
+class RowWidth:
+    # grows when a step's nested rows are wider, so the rows after them line up too
+    value: int = 0
 
 
 class StepsInterrupted(KeyboardInterrupt):
@@ -227,16 +239,21 @@ def _run_step_showing_its_traceback(
         raise
 
 
-def _run_alone(ctx: Context, name: str, step: Step, *, name_width: int) -> tuple[int, RowStatus]:
+def _run_alone(ctx: Context, name: str, step: Step, *, width: RowWidth) -> tuple[int, RowStatus]:
     # a folded row would hide the prompt of a step that may ask
     collapse = ctx.verbosity == 0 and not step.interactive
+    row = None
     try:
-        with ctx.step(name, collapse=collapse, name_width=name_width):
+        with ctx.step(name, collapse=collapse, name_width=width.value):
+            row = current_step()
             _run_step_showing_its_traceback(ctx, step)
             status = _row_status()
     except (typer.Exit, SystemExit, Exception) as exc:
         # the same reading as the step's own row
         return exit_code_of(exc), "passed"
+    finally:
+        if row is not None:
+            width.value = max(width.value, row.name_width)
     return 0, status
 
 
@@ -269,13 +286,13 @@ def _run_one(
     item: PlannedStep,
     result: StepsResult,
     *,
-    name_width: int,
+    width: RowWidth,
     around: StepAround,
 ) -> None:
     status: RowStatus = "passed"
     try:
         with around(item):
-            code, status = _run_alone(ctx, item.name, item.step, name_width=name_width)
+            code, status = _run_alone(ctx, item.name, item.step, width=width)
     except KeyboardInterrupt:
         result.failed.append((item.name, INTERRUPTED_EXIT_CODE))
         raise
@@ -354,8 +371,15 @@ def _run_together(
 
 
 def row_name_width(plan: Sequence[PlannedStep]) -> int:
-    # one width for every row of the run
-    return max((len(item.name) for item in plan if item.selected), default=0)
+    # one width for every row of the run, nested rows sitting one indent in
+    return max(
+        (
+            max([len(item.name), *(_INDENT + len(row) for row in item.step.nested_rows)])
+            for item in plan
+            if item.selected
+        ),
+        default=0,
+    )
 
 
 def run_steps(
@@ -365,11 +389,10 @@ def run_steps(
     fail_fast: bool,
     concurrency: int = 0,
     around: StepAround = _no_around,
-    name_width: int | None = None,
+    name_width: RowWidth | None = None,
 ) -> StepsResult:
     selected = [item for item in plan if item.selected]
-    if name_width is None:
-        name_width = row_name_width(plan)
+    width = name_width if name_width is not None else RowWidth(row_name_width(plan))
     result = StepsResult()
     t0 = time.monotonic()
     try:
@@ -383,7 +406,7 @@ def run_steps(
                     if fail_fast and result.failed:
                         result.skipped.append(item.name)
                     else:
-                        _run_one(ctx, item, result, name_width=name_width, around=around)
+                        _run_one(ctx, item, result, width=width, around=around)
             else:
                 _run_together(
                     ctx,
@@ -391,7 +414,7 @@ def run_steps(
                     result,
                     workers=workers,
                     fail_fast=fail_fast,
-                    name_width=name_width,
+                    name_width=width.value,
                     around=around,
                 )
     except KeyboardInterrupt:
@@ -446,7 +469,7 @@ def run_stepped_command(
     concurrency: int = 0,
     around: StepAround = _no_around,
     then: Callable[[StepsResult], None] | None = None,
-    name_width: int | None = None,
+    name_width: RowWidth | None = None,
 ) -> None:
     if show_plan:
         console.echo("\n".join(describe_plan(plan, stages)), **console.VERBATIM)

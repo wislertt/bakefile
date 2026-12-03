@@ -325,8 +325,8 @@ Left as it is:
 
 ### Step outcomes, after the second real `bake update`
 
-- A step's function returns `Pass()`, `Skip(reason)` or `Warn(message, output=..., hint=...)`; any other value is a pass and an exception is a failure. Rows show `✓`, `- name  reason`, `!` and `✗`, and the tally counts warned steps (a warning tally when none failed). A run summary warning added inside a step marks that step and the steps around it as warned. Only a failure sets a non-zero exit code; whether it stops the run stays `--fail-fast`. ADR 0013 records the choice.
+- A step's function returns `Skip(reason)` or `Warn(message, output=..., hint=...)`; any other value is a pass and an exception is a failure. Rows show `✓`, `- name  reason`, `!` and `✗`, and the tally counts warned steps (a warning tally when none failed). A run summary warning added inside a step marks that step and the steps around it as warned. Only a failure sets a non-zero exit code; whether it stops the run stays `--fail-fast`. ADR 0013 records the choice.
 - `Warn` output is cut the same way for every step: from the first line that mentions an error (else the last lines), at most 10 lines, without colour codes, blank lines or earlier progress frames. Summary detail lines wrap under their indent on a terminal.
 - `mise-upgrade` returns `Warn` with a hint that links the upstream issue, instead of adding the warning itself.
-- `bakefile-upgrade` and setup-dev's `bakefile-sync` are renamed `pep723-bakefile-upgrade` and `pep723-bakefile-sync`, and both are planned only for a `bakefile.py` with PEP 723 metadata. This replaces their rows of the audit tables in ticket 06.
+- `bakefile-upgrade`, setup-dev's `bakefile-sync` and lint's `bakefile-lint` are renamed `pep723-bakefile-upgrade`, `pep723-bakefile-sync` and `pep723-bakefile-lint`, and all three are planned only for a `bakefile.py` with PEP 723 metadata. This replaces their rows of the audit tables in ticket 06.
 - Rows opened inside a step (a nested step, a `foreach` run from a step) are indented under it. In an open step at verbosity 0, a command that passes prints no result line, and an open block ends without a blank line.

@@ -31,7 +31,6 @@ EXPORTS = {
     "UpdateStage",
     "UpdateStep",
     "UpdateSteps",
-    "Pass",
     "Skip",
     "Warn",
     "StepOutcome",
