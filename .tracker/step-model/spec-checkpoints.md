@@ -58,6 +58,7 @@ A stepped command declares named **checkpoints** that run in series, and every s
 36. As an update user, I want the steps at `post` to run in the second bake process, so that they run on the upgraded code as today.
 37. As a Space author, I want every bakelib Space's steps placed by checkpoint, so that the built-in Spaces show the pattern to copy.
 38. As a reader of the docs, I want the stepped commands page and the release notes to describe checkpoints, tiers and `extend`, so that I learn the model in use.
+39. As a bakefile developer, I want `bake console-demo` to run a stepped command with the real selection flags and `--plan`, plus fixed scenes in `demo all`, so that I can see every stepped output by eye and try the flags by hand.
 
 ## Implementation Decisions
 
@@ -96,6 +97,12 @@ The runner runs the planned order; the steps that share a round and are parallel
 - `--help` lists the tier names for `--tier`.
 - In update, the steps at `post` run in `post-update`, replacing the priority boundary.
 
+**Console demo**
+
+- `ConsoleDemoBakebook` in `bakefile.py` gains a `stepped` command in the `console-demo` group, built only from the public run function and `Steps`, so it doubles as the example to copy. It exposes the real `-s`, `-f`, `--tier`, `--include`, `--exclude` and `--plan` options (so `bake console-demo stepped -s --plan` works by hand).
+- Its steps are shell commands of a few seconds, no real tools. They cover: checkpoints in series, a parallel batch with shared live rows, an alone step, a written `after=`, a step with a machine lock, and three tiers (fast, medium, slow; default medium) so that the default run leaves steps out.
+- Fixed scenes call the same command with preset options: `stepped` (passes), `stepped-fail` (one batch step fails), `stepped-plan` (`--plan` with the tier line, brackets, waits, lock and dimmed rows), `stepped-not-run` (the "not run" tally), `stepped-flat` (no checkpoints or tiers, declared order) and `stepped-error-fail` (a misspelt `at=` raises its error, with a suggestion, before any step runs). Every scene runs in `demo all` under the `-fail` suffix convention.
+
 **Docs**
 
 ADR 0013 and the glossary are already updated. The stepped commands page, the Spaces page tables, the release notes and the site index change from priority and stages to checkpoints, tiers and `extend`.
@@ -107,6 +114,7 @@ ADR 0013 and the glossary are already updated. The stepped commands page, the Sp
 - **Seam 2, a stepped command run end to end** (prior art: the lint, setup-dev and update stepped tests, and the CLI tests that use `CliRunner`). A test bakebook declares its own stepped command through the public run function. Cover: `--plan` text for checkpoints, brackets, tier line, written waits, dimmed rows; default tier, `-s`, `-ss` past the top, `-f`, `-ff` past the bottom, `-s -f`; repeatable `--tier`, duplicate `--tier`, `--tier` with `-s`, unknown `--tier`, `--tier` without tiers; `--include` across tiers, `--exclude` of a waited-for step; the "not run" count in the tally, and its absence with `--include` or when everything ran; a command without checkpoints or tiers; an error raised before any step runs.
 - Lint, setup-dev and update keep their existing command tests, rewritten from priorities to checkpoints, so `bake lint`, `bake lint -s`, `bake setup-dev -f` and `bake update -ff` select and order the same steps as today. The `post` boundary is tested with the existing two-process update tests.
 - Tests that only test priority and stages are deleted with that code.
+- The console demo is checked by running `bake console-demo all` (every scene passes or fails as meant) and by eye; it gets no unit tests of its own.
 - Tests follow `tests/README.md` and `CODING_STANDARDS.md`; the autouse guard against real platform and tools steps stays as it is.
 
 ## Out of Scope
@@ -116,7 +124,7 @@ ADR 0013 and the glossary are already updated. The stepped commands page, the Sp
 - A child checkpoint placed before the first checkpoint.
 - Typed checkpoint or tier names (an enum or `Literal` per command); names stay strings, with closest-name suggestions.
 - Changes to the machine lock, interactive steps, step outcomes, `foreach` or the release candidate workflow.
-- The prototype's `lint2`, `ship` and demo bakebooks, which stay on the prototype branch.
+- The prototype's `lint2`, `ship` and pipeline bakebooks, which stay on the prototype branch. The console demo scenes are written fresh, not ported from them.
 
 ## Further Notes
 
