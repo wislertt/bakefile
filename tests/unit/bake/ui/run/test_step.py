@@ -71,9 +71,7 @@ def _raw_line(buf: io.StringIO, plain_start: str) -> str:
 
 
 class TestStep:
-    def test_pass_opens_with_the_name_and_ends_with_a_result_line_and_a_blank_line(
-        self, err: io.StringIO
-    ) -> None:
+    def test_pass_opens_with_the_name_and_ends_with_its_result_line(self, err: io.StringIO) -> None:
         with console.step("Setting up tools"):
             run("true")
 
@@ -82,14 +80,15 @@ class TestStep:
         assert lines[1] == f"{MARKS.cmd} true"
         assert re.fullmatch(rf"{MARKS.ok} true  {TIME}", lines[2])
         assert re.fullmatch(rf"{MARKS.ok} Setting up tools  {TIME}", lines[3])
-        assert lines[4:] == [""]
+        # the result line ends the block, so no blank line follows it
+        assert lines[4:] == []
 
     def test_failing_command_fails_the_step_and_re_raises(self, err: io.StringIO) -> None:
         with pytest.raises(typer.Exit) as exc_info, console.step("Setting up tools"):
             run("exit 3")
 
         assert exc_info.value.exit_code == 3
-        assert re.fullmatch(rf"{MARKS.fail} Setting up tools  exit 3  {TIME}", _lines(err)[-2])
+        assert re.fullmatch(rf"{MARKS.fail} Setting up tools  exit 3  {TIME}", _lines(err)[-1])
 
     @pytest.mark.parametrize(
         ("exc", "code"),
@@ -107,13 +106,13 @@ class TestStep:
         with pytest.raises(type(exc)), console.step("Build"):
             raise exc
 
-        assert re.fullmatch(rf"{MARKS.fail} Build  exit {code}  {TIME}", _lines(err)[-2])
+        assert re.fullmatch(rf"{MARKS.fail} Build  exit {code}  {TIME}", _lines(err)[-1])
 
     def test_sys_exit_without_a_code_passes_the_step(self, err: io.StringIO) -> None:
         with pytest.raises(SystemExit), console.step("Build"):
             raise SystemExit
 
-        assert re.fullmatch(rf"{MARKS.ok} Build  {TIME}", _lines(err)[-2])
+        assert re.fullmatch(rf"{MARKS.ok} Build  {TIME}", _lines(err)[-1])
 
     def test_command_name_is_dimmed_inside_a_step_only(self, err: io.StringIO) -> None:
         run("true", echo_cmd="outside")
@@ -124,15 +123,46 @@ class TestStep:
         assert f"{DIM}inside" in _raw_line(err, f"{MARKS.ok} inside")
         assert f"{BOLD}Build" in _raw_line(err, f"{MARKS.ok} Build")
 
-    def test_nested_steps_print_flat(self, err: io.StringIO) -> None:
+    def test_a_nested_step_is_indented_under_the_step_around_it(self, err: io.StringIO) -> None:
         with console.step("outer"), console.step("inner"):
             pass
 
-        lines = [line for line in _lines(err) if line]
+        lines = _lines(err)
         assert lines[0] == f"{MARKS.start} outer"
-        assert lines[1] == f"{MARKS.start} inner"
-        assert re.fullmatch(rf"{MARKS.ok} inner  {TIME}", lines[2])
+        assert lines[1] == f"  {MARKS.start} inner"
+        assert re.fullmatch(rf"  {MARKS.ok} inner  {TIME}", lines[2])
         assert re.fullmatch(rf"{MARKS.ok} outer  {TIME}", lines[3])
+
+    def test_a_step_marked_warned_ends_with_a_warning_row(self, err: io.StringIO) -> None:
+        with console.step("Build"):
+            step_module.mark_step("warned")
+
+        assert re.fullmatch(rf"{MARKS.warn} Build  {TIME}", _lines(err)[-1])
+
+    def test_a_step_marked_skipped_ends_with_a_skipped_row_and_its_reason(
+        self, err: io.StringIO
+    ) -> None:
+        with console.step("Build"):
+            step_module.mark_step("skipped", "nothing to build")
+
+        assert re.fullmatch(rf"{MARKS.skip} Build  nothing to build  {TIME}", _lines(err)[-1])
+
+    def test_a_warning_inside_a_nested_step_warns_the_steps_around_it(
+        self, err: io.StringIO
+    ) -> None:
+        with console.step("outer"), console.step("inner"):
+            step_module.mark_step("warned")
+
+        lines = _lines(err)
+        assert re.fullmatch(rf"  {MARKS.warn} inner  {TIME}", lines[-2])
+        assert re.fullmatch(rf"{MARKS.warn} outer  {TIME}", lines[-1])
+
+    def test_a_failure_outranks_a_warning(self, err: io.StringIO) -> None:
+        with pytest.raises(typer.Exit), console.step("Build"):
+            step_module.mark_step("warned")
+            raise typer.Exit(2)
+
+        assert re.fullmatch(rf"{MARKS.fail} Build  exit 2  {TIME}", _lines(err)[-1])
 
     def test_the_step_ends_after_the_block(self, err: io.StringIO) -> None:
         with console.step("Build"):
@@ -307,8 +337,8 @@ class TestStepGitHubActions:
 
         lines = [line for line in _lines(gha) if line]
         assert lines[0] == "::group::outer"
-        assert lines[1] == f"{MARKS.start} inner"
-        assert re.fullmatch(rf"{MARKS.ok} inner  {TIME}", lines[2])
+        assert lines[1] == f"  {MARKS.start} inner"
+        assert re.fullmatch(rf"  {MARKS.ok} inner  {TIME}", lines[2])
         assert lines[3] == "::endgroup::"
         assert re.fullmatch(rf"{MARKS.ok} outer  {TIME}", lines[4])
 
@@ -323,6 +353,34 @@ class TestStepGitHubActions:
 
 
 class TestCtxStep:
+    def test_an_open_step_shows_no_result_line_for_a_command_that_passed(
+        self, err: io.StringIO
+    ) -> None:
+        with context().step("Build"):
+            run("true")
+
+        lines = _lines(err)
+        assert lines[:2] == [f"{MARKS.start} Build", f"{MARKS.cmd} true"]
+        # the step's row says it passed
+        assert re.fullmatch(rf"{MARKS.ok} Build  {TIME}", lines[2])
+        assert lines[3:] == []
+
+    def test_an_open_step_keeps_the_result_line_of_a_command_that_failed(
+        self, err: io.StringIO
+    ) -> None:
+        with pytest.raises(typer.Exit), context().step("Build"):
+            run("exit 3")
+
+        assert any(
+            re.fullmatch(rf"{MARKS.fail} exit 3  exit 3  {TIME}", line) for line in _lines(err)
+        )
+
+    def test_verbose_shows_the_result_line_of_every_command(self, err: io.StringIO) -> None:
+        with context(verbosity=1).step("Build"):
+            run("true")
+
+        assert re.fullmatch(rf"{MARKS.ok} true  {TIME}", _lines(err)[2])
+
     def test_dry_run_prints_the_step_and_the_command_lines(
         self, live: list[str], err: io.StringIO
     ) -> None:

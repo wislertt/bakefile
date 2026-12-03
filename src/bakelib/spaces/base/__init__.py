@@ -6,12 +6,16 @@ from .steps import (
     LintStage,
     LintStep,
     LintSteps,
+    Pass,
     SetupDevStage,
     SetupDevStep,
     SetupDevSteps,
+    Skip,
+    StepOutcome,
     UpdateStage,
     UpdateStep,
     UpdateSteps,
+    Warn,
 )
 
 __all__ = [
@@ -22,10 +26,14 @@ __all__ = [
     "LintSteps",
     "ManagedContentSpace",
     "Migration",
+    "Pass",
     "SetupDevStage",
     "SetupDevStep",
     "SetupDevSteps",
+    "Skip",
+    "StepOutcome",
     "UpdateStage",
     "UpdateStep",
     "UpdateSteps",
+    "Warn",
 ]

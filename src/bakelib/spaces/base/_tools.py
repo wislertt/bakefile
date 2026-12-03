@@ -51,19 +51,21 @@ from .steps import (
     PLATFORM_TIER,
     TOOLS_TIER,
     CiStep,
+    Pass,
     SetupDevStage,
     SetupDevStep,
     SetupDevSteps,
     SetupDevTier,
+    StepOutcome,
     Steps,
     StepT,
     UpdateStage,
     UpdateStep,
     UpdateSteps,
+    Warn,
 )
 
 _FORCE_COLOR_VARIABLES = ("FORCE_COLOR", "CLICOLOR_FORCE")
-_MISE_FAILURE_LINES = 10
 
 _FastOption = Annotated[
     int, fast_option(help="Skip steps: -f skips the platform tier, -ff also skips tools")
@@ -280,7 +282,11 @@ class _ToolsSpace(_LintSpace):
                     self._clean_for_setup_dev, priority=SetupDevStage.PROJECT - 5
                 ),
                 "pre-commit-install": project(lambda: self.ctx.run("pre-commit install")),
-                "bakefile-sync": project(self._sync_standalone_bakefile),
+                **(
+                    {"pep723-bakefile-sync": project(self._sync_bakefile_level)}
+                    if self.ctx.obj.is_standalone_bakefile
+                    else {}
+                ),
                 "install-dependencies": project(self._run_install_commands),
             }
         )
@@ -288,38 +294,35 @@ class _ToolsSpace(_LintSpace):
     def _clean_for_setup_dev(self) -> None:
         self.clean(exclude_patterns=None, default_excludes=True)
 
-    def _sync_standalone_bakefile(self) -> None:
-        if self.ctx.obj.is_standalone_bakefile:
-            self.ctx.run("bakefile sync --frozen")
+    def _sync_bakefile_level(self) -> None:
+        self.ctx.run("bakefile sync --frozen")
 
     def _run_install_commands(self) -> None:
         for install_command in self._get_install_commands():
             self.ctx.run(install_command)
 
-    def _upgrade_mise_tools(self) -> None:
+    def _upgrade_mise_tools(self) -> StepOutcome:
         result = self.ctx.run("mise upgrade", check=False, capture_output=True)
         if result.returncode == 0:
-            return
+            return Pass()
         if result.returncode == INTERRUPTED_EXIT_CODE:
             raise typer.Exit(result.returncode)
         # TODO: let this fail again once brew's mise can verify attestations: https://github.com/jdx/mise/issues/16409
-        output = "\n".join(part.strip() for part in (result.stdout, result.stderr) if part)
-        # the row passed, so its output is gone: the last lines say why
-        reason = output.splitlines()[-_MISE_FAILURE_LINES:]
-        self.ctx.summary.warning(
-            "\n".join(
-                [
-                    "mise upgrade failed, so some tools may be out of date; "
-                    "the other steps still ran",
-                    *reason,
-                ]
-            ),
-            markup=False,
+        return Warn(
+            "mise upgrade failed, so some tools may be out of date; the other steps still ran",
+            output="\n".join(part for part in (result.stdout, result.stderr) if part),
+            hint="known issue with Homebrew's mise: https://github.com/jdx/mise/issues/16409",
         )
 
     def _get_update_steps(self) -> UpdateSteps:
         tools = partial(UpdateStep, tier=TOOLS_TIER, parallel=True)
         project = partial(UpdateStep, parallel=True)
+        # only a bakefile with PEP 723 metadata has a lock and an environment of its own
+        bakefile_level = (
+            {"pep723-bakefile-upgrade": project(self._upgrade_bakefile_level)}
+            if self.ctx.obj.is_standalone_bakefile
+            else {}
+        )
         return UpdateSteps(
             {
                 **self._brew_steps(
@@ -336,17 +339,16 @@ class _ToolsSpace(_LintSpace):
                     lambda: self.ctx.run("uv tool upgrade --all", env=_global_keyring_env())
                 ),
                 "pre-commit-autoupdate": project(lambda: self.ctx.run("pre-commit autoupdate")),
-                "bakefile-upgrade": project(self._upgrade_standalone_bakefile),
+                **bakefile_level,
                 "apply-migrations": UpdateStep(
                     self._apply_pending_migrations, priority=UpdateStage.POST
                 ),
             }
         )
 
-    def _upgrade_standalone_bakefile(self) -> None:
-        if self.ctx.obj.is_standalone_bakefile:
-            self.ctx.run("bakefile lock --upgrade")
-            self.ctx.run("bakefile sync")
+    def _upgrade_bakefile_level(self) -> None:
+        self.ctx.run("bakefile lock --upgrade")
+        self.ctx.run("bakefile sync")
 
     def _plan_tiered_steps(
         self, get_steps: Callable[[], Steps[Any]], flags: _StepFlags
@@ -574,6 +576,7 @@ class _ToolsSpace(_LintSpace):
             return
         for steps in reported:
             result.passed += steps.passed
+            result.warned += steps.warned
             result.failed += steps.failed
             result.skipped += steps.skipped
             result.interrupted = result.interrupted or steps.interrupted

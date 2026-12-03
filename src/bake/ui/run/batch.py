@@ -6,6 +6,7 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import AbstractContextManager, nullcontext
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 import typer
 from rich.live import Live
@@ -34,6 +35,7 @@ from bake.ui.run.main import (
     run_relayed,
     wait_interruptibly,
 )
+from bake.ui.run.step import _INDENT, current_step, step_depth
 
 
 @dataclass(frozen=True, slots=True)
@@ -93,6 +95,10 @@ class CliTaskRunner:
         self.fail_fast = fail_fast
         self.show_summary = show_summary
         self.completed: list[CompletedCliTask] = []
+        outer = current_step()
+        # inside a step the rows sit under it, and line up with its row where they can
+        self._indent = _INDENT * step_depth()
+        self._name_width = max(0, outer.name_width - self._indent) if outer is not None else 0
         self._display = self._make_display()
         self._t0 = 0.0
 
@@ -113,11 +119,15 @@ class CliTaskRunner:
         raise NotImplementedError
 
     def _make_display(self) -> BatchDisplay:
-        return BatchDisplay(self._entries())
+        return self._new_display()
+
+    def _new_display(self, **options: Any) -> BatchDisplay:
+        return BatchDisplay(
+            self._entries(), name_width=self._name_width, indent=self._indent, **options
+        )
 
     def _captured_display(self) -> BatchDisplay:
-        return BatchDisplay(
-            self._entries(),
+        return self._new_display(
             show_success_output=self.show_success_output,
             show_fail_output=self.show_fail_output,
         )
@@ -270,9 +280,9 @@ class SequentialCliTaskRunner(CliTaskRunner):
         if not self.stream:
             return self._captured_display()
         if self._collapses():
-            return BatchDisplay(self._entries(), window=COLLAPSE_LINES)
+            return self._new_display(window=COLLAPSE_LINES)
         # with the spinner, the start line waits for the entry's first output
-        return BatchDisplay(self._entries(), show_start=not _can_spin())
+        return self._new_display(show_start=not _can_spin())
 
     def _run_tasks(self) -> None:
         if not self.stream or self._collapses():

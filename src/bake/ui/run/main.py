@@ -719,6 +719,7 @@ class _RunView:
         step = current_step()
         # a collapsing step owns the live area: its commands write into the step's window
         self._window = step.window if step is not None else None
+        self._quiet_pass = step is not None and step.quiet_commands
         # the window replaces the stream, so it needs a live area but no pty
         self._collapse = self._window is None and collapse and console.err.is_interactive
         self._display = BatchDisplay(
@@ -778,6 +779,9 @@ class _RunView:
             # the window was paused, so the command's lines also print above it
             if not self._interactive:
                 return
+        if self._quiet_pass and not failed:
+            # the step's own row says it passed
+            return
         # a collapsed failure is never silent: its output was only ever in the window
         if not (self._echo or (failed and (check or self._collapse))):
             return
@@ -798,7 +802,7 @@ class _RunView:
         self._window.command_ended(
             fit_result(self._name, result.returncode, seconds),
             keep_output=failed and check,
-            show=self._echo or failed,
+            show=(self._echo and not self._quiet_pass) or failed,
         )
 
     def _wrote(self, line: str) -> None:

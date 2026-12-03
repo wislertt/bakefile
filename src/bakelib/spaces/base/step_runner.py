@@ -1,3 +1,4 @@
+import re
 import threading
 import time
 import traceback
@@ -10,19 +11,20 @@ from fnmatch import fnmatchcase
 
 import typer
 from rich.markup import escape
+from rich.text import Text
 
 from bake import Context
 from bake.ui import console
-from bake.ui.look import MARKS, format_duration
+from bake.ui.look import MARKS, RowStatus, format_duration
 from bake.ui.run.main import wait_interruptibly
-from bake.ui.run.step import INTERRUPTED_EXIT_CODE, current_step, exit_code_of
+from bake.ui.run.step import INTERRUPTED_EXIT_CODE, current_step, exit_code_of, mark_step
 from bake.ui.run.step_batch import StepBatch
 from bake.ui.style import BLUE
 from bake.ui.summary import RunSummary, StepsResult
 from bakelib.utils._concurrency import auto_concurrency
 
 from .machine_lock import machine_lock
-from .steps import Step, StepsError
+from .steps import Skip, Step, StepsError, Warn
 
 __all__ = [
     "PlannedStep",
@@ -35,6 +37,9 @@ __all__ = [
     "run_stepped_command",
     "run_steps",
 ]
+
+WARNING_OUTPUT_LINES = 10
+_ERROR_LINE = re.compile(r"\berror\b", re.IGNORECASE)
 
 
 @dataclass(frozen=True)
@@ -151,10 +156,39 @@ def _say_outside_the_row(message: str) -> None:
     console.err.print(message, style=BLUE, **console.VERBATIM)
 
 
+def warning_output(output: str) -> list[str]:
+    # split on newlines only: a progress bar redraws with \r, and only its last state showed
+    lines = [Text.from_ansi(line.rsplit("\r", 1)[-1]).plain.rstrip() for line in output.split("\n")]
+    lines = [line for line in lines if line.strip()]
+    # the lines before the first error are usually progress; without one, the end says why
+    tail = max(0, len(lines) - WARNING_OUTPUT_LINES)
+    start = next((i for i, line in enumerate(lines) if _ERROR_LINE.search(line)), tail)
+    kept = lines[start : start + WARNING_OUTPUT_LINES]
+    if hidden := len(lines) - start - len(kept):
+        kept.append(f"{MARKS.ellipsis} {hidden} more lines")
+    return kept
+
+
+def _warning_text(warn: Warn) -> str:
+    hint = [warn.hint] if warn.hint else []
+    return "\n".join([warn.message, *warning_output(warn.output), *hint])
+
+
+def _report(ctx: Context, outcome: object) -> None:
+    match outcome:
+        case Skip(reason=reason):
+            mark_step("skipped", reason)
+        case Warn():
+            # the summary marks the step's row as warned
+            ctx.summary.warning(_warning_text(outcome), markup=False)
+        case _:
+            pass
+
+
 def _run_step(ctx: Context, step: Step, stop: threading.Event | None = None) -> None:
     # a dry run changes nothing on the machine, so it neither waits nor makes others wait
     if step.machine_lock is None or ctx.dry_run:
-        step.run()
+        _report(ctx, step.run())
         return
     row = current_step()
     # a row held until its step ends would show the waiting line only when the wait is over
@@ -162,7 +196,23 @@ def _run_step(ctx: Context, step: Step, stop: threading.Event | None = None) -> 
     # taken inside the step's row, so the wait shows there and counts in its time
     say = _say_outside_the_row if held else None
     with machine_lock(step.machine_lock, say=say, stop=stop):
-        step.run()
+        _report(ctx, step.run())
+
+
+def _row_status() -> RowStatus:
+    row = current_step()
+    return row.status if row is not None else "passed"
+
+
+def _record(result: StepsResult, name: str, code: int, status: RowStatus) -> None:
+    if code:
+        result.failed.append((name, code))
+    elif status == "warned":
+        result.warned.append(name)
+    elif status == "skipped":
+        result.skipped.append(name)
+    else:
+        result.passed.append(name)
 
 
 def _run_step_showing_its_traceback(
@@ -177,16 +227,17 @@ def _run_step_showing_its_traceback(
         raise
 
 
-def _run_alone(ctx: Context, name: str, step: Step, *, name_width: int) -> int:
+def _run_alone(ctx: Context, name: str, step: Step, *, name_width: int) -> tuple[int, RowStatus]:
     # a folded row would hide the prompt of a step that may ask
     collapse = ctx.verbosity == 0 and not step.interactive
     try:
         with ctx.step(name, collapse=collapse, name_width=name_width):
             _run_step_showing_its_traceback(ctx, step)
+            status = _row_status()
     except (typer.Exit, SystemExit, Exception) as exc:
         # the same reading as the step's own row
-        return exit_code_of(exc)
-    return 0
+        return exit_code_of(exc), "passed"
+    return 0, status
 
 
 def _batches(selected: Sequence[PlannedStep]) -> list[list[PlannedStep]]:
@@ -221,18 +272,16 @@ def _run_one(
     name_width: int,
     around: StepAround,
 ) -> None:
+    status: RowStatus = "passed"
     try:
         with around(item):
-            code = _run_alone(ctx, item.name, item.step, name_width=name_width)
+            code, status = _run_alone(ctx, item.name, item.step, name_width=name_width)
     except KeyboardInterrupt:
         result.failed.append((item.name, INTERRUPTED_EXIT_CODE))
         raise
     except (typer.Exit, SystemExit, Exception) as exc:
         code = _around_failed(exc)
-    if code:
-        result.failed.append((item.name, code))
-    else:
-        result.passed.append(item.name)
+    _record(result, item.name, code, status)
 
 
 def _run_together(
@@ -248,12 +297,14 @@ def _run_together(
     stop = threading.Event()
     # None while a step runs; a step that never started has no entry
     codes: dict[str, int | None] = {}
+    statuses: dict[str, RowStatus] = {}
 
     def run_in_row(display: StepBatch, item: PlannedStep) -> int:
         try:
             with display.step(item.name):
                 try:
                     _run_step_showing_its_traceback(ctx, item.step, stop)
+                    statuses[item.name] = _row_status()
                 except BaseException as exc:
                     # set before the row ends, so no worker starts a step after this failure shows
                     if fail_fast and exit_code_of(exc):
@@ -296,12 +347,10 @@ def _run_together(
         for name in names:
             if name not in final:
                 result.skipped.append(name)
-            elif final[name] is None:
+            elif (code := final[name]) is None:
                 result.failed.append((name, INTERRUPTED_EXIT_CODE))
-            elif code := final[name]:
-                result.failed.append((name, code))
             else:
-                result.passed.append(name)
+                _record(result, name, code, statuses.get(name, "passed"))
 
 
 def row_name_width(plan: Sequence[PlannedStep]) -> int:
@@ -346,7 +395,12 @@ def run_steps(
                     around=around,
                 )
     except KeyboardInterrupt:
-        seen = {*result.passed, *result.skipped, *(name for name, _ in result.failed)}
+        seen = {
+            *result.passed,
+            *result.warned,
+            *result.skipped,
+            *(name for name, _ in result.failed),
+        }
         result.skipped += [item.name for item in selected if item.name not in seen]
         result.seconds = time.monotonic() - t0
         result.interrupted = True
@@ -358,6 +412,8 @@ def run_steps(
 
 def _tally_message(command: str, result: StepsResult) -> str:
     counts = [f"[green]{len(result.passed)} passed[/green]"]
+    if result.warned:
+        counts.append(f"[yellow]{len(result.warned)} warned[/yellow]")
     if result.failed:
         counts.append(f"[red]{len(result.failed)} failed[/red]")
     if result.skipped:

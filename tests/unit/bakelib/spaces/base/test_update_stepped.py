@@ -72,7 +72,14 @@ def _update_ran(
 
 
 def _steps(**fields: Any) -> dict[str, Any]:
-    result = {"passed": [], "failed": [], "skipped": [], "seconds": 0.5, "interrupted": False}
+    result = {
+        "passed": [],
+        "warned": [],
+        "failed": [],
+        "skipped": [],
+        "seconds": 0.5,
+        "interrupted": False,
+    }
     return {"entries": [], "step_results": [result | fields]}
 
 
@@ -755,16 +762,19 @@ def test_update_locks_managed_content_before_any_upgrade_and_refreshes_it_in_pos
 
 
 @pytest.mark.parametrize("standalone", [True, False])
-def test_bakefile_upgrade_step_runs_only_for_a_standalone_bakefile(
+def test_the_pep723_bakefile_step_is_planned_only_for_a_bakefile_with_pep723_metadata(
     standalone: bool, mock_ctx: Context, capsys: pytest.CaptureFixture
 ) -> None:
     with mock_ctx, standalone_bakefile(mock_ctx, standalone):
         BaseSpace().update(fast=2)
+        BaseSpace().update(plan=True)
 
-    err = strip_ansi(capsys.readouterr().err)
+    captured = capsys.readouterr()
+    err = strip_ansi(captured.err)
     assert "pre-commit autoupdate" in err
     assert ("bakefile lock --upgrade" in err) is standalone
     assert ("bakefile sync" in err) is standalone
+    assert ("pep723-bakefile-upgrade" in captured.out) is standalone
 
 
 def test_update_runs_the_platform_then_the_tools_then_the_project_steps(
@@ -856,7 +866,6 @@ BASE_STEPS = {
     "uv-python-upgrade": ("tools", "TOOLS", *PARALLEL),
     "uv-tool-upgrade": ("tools", "TOOLS", *PARALLEL),
     "pre-commit-autoupdate": ("project", "PROJECT", *PARALLEL),
-    "bakefile-upgrade": ("project", "PROJECT", *PARALLEL),
     "apply-migrations": ("project", "POST", *ALONE),
 }
 MANAGED_STEPS = {
@@ -931,7 +940,6 @@ def test_built_in_update_steps_run_in_the_audited_order(
         "uv-tool-upgrade",
         "action-pin-sources",
         "pre-commit-autoupdate",
-        "bakefile-upgrade",
         "bun-update",
         "uv-upgrade",
         "cargo-update",
@@ -943,8 +951,10 @@ def test_built_in_update_steps_run_in_the_audited_order(
     ]
 
 
-def test_update_carries_on_with_a_warning_when_mise_upgrade_fails(real_ctx: Context) -> None:
-    output = "\n".join(f"line {number}" for number in range(1, 13))
+def test_update_carries_on_with_a_warning_when_mise_upgrade_fails(
+    real_ctx: Context, capsys: pytest.CaptureFixture
+) -> None:
+    output = "mise checking tracked configs  resolving\n\nmise ERROR Failed to install tools\n"
     failed = subprocess.CompletedProcess("mise upgrade", 1, stdout=output, stderr="")
 
     with real_ctx, patch.object(real_ctx, "run", return_value=failed):
@@ -952,12 +962,15 @@ def test_update_carries_on_with_a_warning_when_mise_upgrade_fails(real_ctx: Cont
 
     warning, tally = real_ctx.summary.entries
     assert warning.severity == "warning"
-    # the folded row dropped the output, so the entry keeps the end of it
-    first, *reason = plain_text(warning).splitlines()
-    assert first.startswith("mise upgrade failed")
-    assert reason == [f"line {number}" for number in range(3, 13)]
-    assert tally.severity == "success"
-    assert plain_text(tally).startswith("update  1 passed in ")
+    # the folded row dropped the output, so the entry keeps the part from the first error
+    assert plain_text(warning).splitlines() == [
+        "mise upgrade failed, so some tools may be out of date; the other steps still ran",
+        "mise ERROR Failed to install tools",
+        "known issue with Homebrew's mise: https://github.com/jdx/mise/issues/16409",
+    ]
+    assert step_rows(capsys.readouterr().err) == [f"{MARKS.warn} mise-upgrade"]
+    assert tally.severity == "warning"
+    assert plain_text(tally).startswith("update  0 passed, 1 warned in ")
 
 
 def test_update_stops_when_mise_upgrade_is_interrupted(real_ctx: Context) -> None:

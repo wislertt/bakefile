@@ -328,7 +328,7 @@ A step's priority says when it runs, usually a named stage of `SetupDevStage`: `
 | `submodules-sync`             | `SubmodulesSpace`     | tools    | `TOOLS`       | `git submodule update --init --recursive`                           |
 | `clean`                       | `BaseSpace`           | project  | `PROJECT - 5` | the clean                                                           |
 | `pre-commit-install`          | `BaseSpace`           | project  | `PROJECT`     | `pre-commit install`                                                |
-| `bakefile-sync`               | `BaseSpace`           | project  | `PROJECT`     | `bakefile sync --frozen`, only for a standalone `bakefile.py`       |
+| `pep723-bakefile-sync`        | `BaseSpace`           | project  | `PROJECT`     | `bakefile sync --frozen`; planned only for a `bakefile.py` with PEP 723 metadata |
 | `install-dependencies`        | `BaseSpace`           | project  | `PROJECT`     | the commands of `_get_install_commands()`                           |
 | `fnox-age-key`                | `FnoxSpace`           | project  | `PROJECT`     | makes the age key when it is missing                                |
 | `fnox-bootstrap-secrets`      | `FnoxSpace`           | project  | `PROJECT`     | asks for each bootstrap secret not yet stored                       |
@@ -336,7 +336,7 @@ A step's priority says when it runs, usually a named stage of `SetupDevStage`: `
 | `pre-commit-install-pre-push` | `DvcSpace`            | project  | `PROJECT`     | `pre-commit install --hook-type pre-push`                           |
 
 - `mise-tools` and `clean` are anchor steps, five below their stage: a step lands after one and before the rest of its stage with a priority alone (`priority=SetupDevStage.TOOLS - 2`), naming no other step.
-- The parallel steps are the three tools steps after `mise-tools` and `pre-commit-install`, `bakefile-sync` and `install-dependencies`. Every other step runs alone, so a step added after the project batch (as `FnoxSpace` and `DvcSpace` do) starts once the install has ended.
+- The parallel steps are the three tools steps after `mise-tools` and `pre-commit-install`, `pep723-bakefile-sync` and `install-dependencies`. Every other step runs alone, so a step added after the project batch (as `FnoxSpace` and `DvcSpace` do) starts once the install has ended.
 - The three brew steps and `mise` hold the machine lock `brew`, `rustup` holds `rustup` and `fnox-age-key` holds `fnox`. `brew-upgrade` (a cask upgrade may ask for the sudo password) and `fnox-bootstrap-secrets` are interactive steps.
 
 ```python
@@ -391,12 +391,11 @@ The flags behave as in [lint](#running-lint), with one difference: setup-dev sto
 ✓ managed-content-sync  0.0s
 ✓ clean                 0.3s
 ✓ pre-commit-install    0.4s
-✓ bakefile-sync         0.0s
 ✗ install-dependencies  exit 1  0.5s
   │ ❯ uv sync --all-extras --all-groups --frozen
   │ ...
 
-✗ setup-dev  5 passed, 1 failed in 1.4s
+✗ setup-dev  4 passed, 1 failed in 1.4s
     ✗ install-dependencies (exit 1)
 ```
 
@@ -416,13 +415,13 @@ A run that chains both (`bake -c setup-dev assert-setup-dev`) ends with one tall
 | `brew-update`               | `BaseSpace`             | platform | `PLATFORM`    | `brew update`                                                       |
 | `brew-upgrade`              | `BaseSpace`             | platform | `PLATFORM`    | `brew upgrade --yes`                                                |
 | `brew-cleanup`              | `BaseSpace`             | platform | `PLATFORM`    | `brew cleanup`                                                      |
-| `mise-upgrade`              | `BaseSpace`             | tools    | `TOOLS - 5`   | `mise upgrade`                                                      |
+| `mise-upgrade`              | `BaseSpace`             | tools    | `TOOLS - 5`   | `mise upgrade`; a failure is a warning                              |
 | `rustup`                    | `RustSpace`             | tools    | `TOOLS - 5`   | `rustup update`                                                     |
 | `uv-python-upgrade`         | `BaseSpace`             | tools    | `TOOLS`       | `uv python upgrade`                                                 |
 | `uv-tool-upgrade`           | `BaseSpace`             | tools    | `TOOLS`       | `uv tool upgrade --all`                                             |
 | `action-pin-sources`        | `GitHubActionsSpace`    | project  | `PROJECT - 5` | bumps the action pins in `_get_action_pin_sources()`                |
 | `pre-commit-autoupdate`     | `BaseSpace`             | project  | `PROJECT`     | `pre-commit autoupdate`                                             |
-| `bakefile-upgrade`          | `BaseSpace`             | project  | `PROJECT`     | `bakefile lock --upgrade` and `bakefile sync`, only for a standalone `bakefile.py` |
+| `pep723-bakefile-upgrade`   | `BaseSpace`             | project  | `PROJECT`     | `bakefile lock --upgrade` and `bakefile sync`; planned only for a `bakefile.py` with PEP 723 metadata |
 | `uv-upgrade`                | `PythonSpace`           | project  | `PROJECT`     | `uv lock --upgrade`, `uv sync --all-extras --all-groups`            |
 | `cargo-update`              | `RustSpace`             | project  | `PROJECT`     | `cargo update`                                                      |
 | `rust-version-check`        | `RustSpace`             | project  | `PROJECT`     | warns when the project's Rust differs from stable                   |
@@ -436,6 +435,7 @@ A run that chains both (`bake -c setup-dev assert-setup-dev`) ends with one tall
 - The parallel steps are the two uv steps of the tools tier and every project step at `PROJECT`. Every other step runs alone, so a step a project adds after the project batch without `parallel=True` starts once the batch has ended.
 - The three brew steps hold the machine lock `brew`, and `brew-upgrade` is an interactive step; `rustup` holds `rustup`.
 - `rustup` is a tools step, so `bake update -ff` leaves the Rust toolchain alone and makes no machine-wide change.
+- `mise-upgrade` returns `Warn` when `mise upgrade` fails, so the other steps still run and its row and the tally show the warning. Homebrew's mise cannot verify GitHub artifact attestations ([jdx/mise#16409](https://github.com/jdx/mise/issues/16409)); the step fails again once that is fixed.
 
 ```python
 from bakelib import PythonSpace, UpdateStage, UpdateStep, UpdateSteps

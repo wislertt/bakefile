@@ -183,6 +183,7 @@ def test_a_process_given_a_summary_file_writes_its_entries_and_step_results_and_
         "step_results": [
             {
                 "passed": ["a"],
+                "warned": [],
                 "failed": [["b", 2]],
                 "skipped": ["c"],
                 "seconds": 1.5,

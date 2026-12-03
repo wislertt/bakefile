@@ -97,6 +97,19 @@ class TestParallelResultLines:
         assert re.fullmatch(rf"✓ b      {TIME}", lines[1])
         assert "hidden" not in "\n".join(lines)
 
+    def test_inside_a_step_the_rows_sit_under_it_and_line_up_with_its_row(
+        self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
+    ) -> None:
+        fake_commands(monkeypatch)
+
+        with rc.console.step("outer", name_width=12):
+            ParallelCliTaskRunner([task("alpha"), task("b")], max_workers=1).run()
+
+        lines = printed(capsys)
+        assert re.fullmatch(rf"  ✓ alpha       {TIME}", lines[1])
+        assert re.fullmatch(rf"  ✓ b           {TIME}", lines[2])
+        assert re.fullmatch(rf"✓ outer         {TIME}", lines[-1])
+
     def test_failed_entry_prints_its_output_under_a_gutter_in_written_order(
         self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
     ) -> None:

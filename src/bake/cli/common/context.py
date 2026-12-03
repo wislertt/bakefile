@@ -74,7 +74,14 @@ class Context(typer.Context):
     def step(
         self, name: str, *, collapse: bool = False, name_width: int = 0
     ) -> AbstractContextManager[None]:
-        return _step(name, collapse=collapse, dry_run=self.obj.dry_run, name_width=name_width)
+        return _step(
+            name,
+            collapse=collapse,
+            dry_run=self.obj.dry_run,
+            name_width=name_width,
+            # -v shows each command's own result line
+            quiet_commands=self.verbosity == 0,
+        )
 
     @overload
     def run(

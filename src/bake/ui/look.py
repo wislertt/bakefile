@@ -1,6 +1,7 @@
 import sys
 from collections.abc import Iterable
 from dataclasses import dataclass
+from typing import Literal
 
 from rich.color import ColorSystem
 from rich.console import Console, ConsoleOptions
@@ -15,6 +16,7 @@ __all__ = [
     "UNICODE_MARKS",
     "GutterLine",
     "Marks",
+    "RowStatus",
     "cmd_line",
     "format_duration",
     "gutter_block",
@@ -34,6 +36,7 @@ class Marks:
     ok: str
     fail: str
     warn: str
+    skip: str
     cmd: str
     gutter: str
     ellipsis: str
@@ -45,6 +48,7 @@ UNICODE_MARKS = Marks(
     ok="✓",
     fail="✗",
     warn="!",
+    skip="-",
     cmd="❯",  # noqa: RUF001
     gutter="│",
     ellipsis="…",
@@ -55,6 +59,7 @@ ASCII_MARKS = Marks(
     ok="+",
     fail="x",
     warn="!",
+    skip="-",
     cmd=">",
     gutter="|",
     ellipsis="...",
@@ -67,6 +72,9 @@ def supports_unicode() -> bool:
 
 
 MARKS = UNICODE_MARKS if supports_unicode() else ASCII_MARKS
+
+# how a row that exited 0 ended: a non-zero exit is always a failure
+RowStatus = Literal["passed", "warned", "skipped"]
 
 
 def format_duration(seconds: float) -> str:
@@ -87,26 +95,38 @@ def result_line(
     *,
     name_width: int = 0,
     name_style: str = "bold",
+    status: RowStatus = "passed",
+    note: str = "",
+    indent: int = 0,
     marks: Marks = MARKS,
 ) -> Text:
-    ok = exit_code == 0
-    line = Text()
-    line.append(marks.ok if ok else marks.fail, style="green" if ok else "red")
+    line = Text(" " * indent)
+    if exit_code:
+        line.append(marks.fail, style="red")
+    elif status == "warned":
+        line.append(marks.warn, style="yellow")
+    elif status == "skipped":
+        line.append(marks.skip, style="dim")
+    else:
+        line.append(marks.ok, style="green")
     line.append(" ")
     line.append(name, style=name_style)
     line.append(_pad(name, name_width))
     line.append("  ")
-    if not ok:
+    if exit_code:
         line.append(f"exit {exit_code}", style="red")
+        line.append("  ")
+    elif note:
+        line.append(note, style="dim")
         line.append("  ")
     line.append(format_duration(seconds), style="dim")
     return line
 
 
 def start_line(
-    name: str, command: str | None, *, name_width: int = 0, marks: Marks = MARKS
+    name: str, command: str | None, *, name_width: int = 0, indent: int = 0, marks: Marks = MARKS
 ) -> Text:
-    line = Text()
+    line = Text(" " * indent)
     line.append(marks.start, style="blue")
     line.append(" ")
     line.append(name, style="bold")

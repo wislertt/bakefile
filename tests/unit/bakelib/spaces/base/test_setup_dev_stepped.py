@@ -345,13 +345,17 @@ def test_setup_dev_runs_the_built_in_project_steps_in_order(
     )
 
 
-def test_bakefile_sync_step_skips_a_bakefile_that_is_not_standalone(
-    mock_ctx: Context, capsys: pytest.CaptureFixture
+@pytest.mark.parametrize("standalone", [True, False])
+def test_the_pep723_bakefile_step_is_planned_only_for_a_bakefile_with_pep723_metadata(
+    standalone: bool, mock_ctx: Context, capsys: pytest.CaptureFixture
 ) -> None:
-    with mock_ctx, standalone_bakefile(mock_ctx, False):
+    with mock_ctx, standalone_bakefile(mock_ctx, standalone):
         PythonSpace().setup_dev(fast=2)
+        PythonSpace().setup_dev(plan=True)
 
-    assert "bakefile sync" not in strip_ansi(capsys.readouterr().err)
+    captured = capsys.readouterr()
+    assert ("bakefile sync" in strip_ansi(captured.err)) is standalone
+    assert ("pep723-bakefile-sync" in captured.out) is standalone
 
 
 def test_setup_dev_runs_the_platform_then_the_tools_steps(
@@ -548,7 +552,6 @@ BASE_STEPS = {
     "mise-tools": ("tools", "TOOLS-5", *ALONE),
     "clean": ("project", "PROJECT-5", *ALONE),
     "pre-commit-install": ("project", "PROJECT", *PARALLEL),
-    "bakefile-sync": ("project", "PROJECT", *PARALLEL),
     "install-dependencies": ("project", "PROJECT", *PARALLEL),
 }
 MANAGED_STEPS = {**BASE_STEPS, "managed-content-sync": ("project", "PRE", *ALONE)}
@@ -619,7 +622,6 @@ def test_built_in_setup_dev_steps_run_in_the_audited_order(
         "submodules-sync",
         "clean",
         "pre-commit-install",
-        "bakefile-sync",
         "install-dependencies",
         "fnox-age-key",
         "fnox-bootstrap-secrets",

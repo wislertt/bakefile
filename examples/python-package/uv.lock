@@ -40,6 +40,7 @@ version = "0.0.0"
 source = { editable = "../../" }
 dependencies = [
     { name = "beautysh" },
+    { name = "filelock" },
     { name = "loguru" },
     { name = "orjson" },
     { name = "pydantic" },
@@ -66,6 +67,8 @@ lib = [
 requires-dist = [
     { name = "beautysh", specifier = ">=6.4.2" },
     { name = "beautysh", marker = "extra == 'locked'", specifier = "==6.4.3" },
+    { name = "filelock", specifier = ">=4.3.2" },
+    { name = "filelock", marker = "extra == 'locked'", specifier = "==4.3.2" },
     { name = "keyring", marker = "extra == 'lib'", specifier = ">=25.7.0" },
     { name = "loguru", specifier = ">=0.7.3" },
     { name = "loguru", marker = "extra == 'locked'", specifier = "==0.8.0" },

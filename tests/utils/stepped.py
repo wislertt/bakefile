@@ -52,7 +52,7 @@ def padded_step_rows(err: str) -> list[str]:
     return [
         line.rsplit("  ", 1)[0]
         for line in strip_ansi(err).splitlines()
-        if line.startswith((MARKS.ok, MARKS.fail))
+        if line.startswith((MARKS.ok, MARKS.fail, f"{MARKS.warn} ", f"{MARKS.skip} "))
     ]
 
 

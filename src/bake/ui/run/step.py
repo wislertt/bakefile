@@ -13,6 +13,7 @@ from rich.text import Text
 from bake.ui import console
 from bake.ui.look import (
     MARKS,
+    RowStatus,
     cmd_line,
     gutter_block,
     print_lines,
@@ -44,7 +45,9 @@ __all__ = [
     "current_step",
     "exit_code_of",
     "fit_result",
+    "mark_step",
     "step",
+    "step_depth",
 ]
 
 
@@ -59,13 +62,28 @@ def _make_live(frame: LiveFrame) -> Live:
     )
 
 
-def fit_result(name: str, exit_code: int, seconds: float, *, name_width: int = 0) -> Text:
+def fit_result(
+    name: str,
+    exit_code: int,
+    seconds: float,
+    *,
+    name_width: int = 0,
+    status: RowStatus = "passed",
+    note: str = "",
+) -> Text:
     # cut the name, not the `exit N  time` tail, so the line fits under the gutter
-    tail = len(result_line("", exit_code, seconds).plain)
+    tail = len(result_line("", exit_code, seconds, status=status, note=note).plain)
     room = min(console.err.size.width, MAX_LIVE_WIDTH) - GUTTER_WIDTH - tail
     if len(name) > room:
         name = name[: max(10, room) - len(MARKS.ellipsis)] + MARKS.ellipsis
-    return result_line(name, exit_code, seconds, name_width=min(name_width, max(10, room)))
+    return result_line(
+        name,
+        exit_code,
+        seconds,
+        name_width=min(name_width, max(10, room)),
+        status=status,
+        note=note,
+    )
 
 
 class Window:
@@ -119,12 +137,13 @@ class Window:
 
 
 class StepWindow(Window):
-    def __init__(self, name: str, *, name_width: int = 0) -> None:
+    def __init__(self, name: str, *, name_width: int = 0, indent: int = 0) -> None:
         display = BatchDisplay(
             [Entry(name, None)],
             window=COLLAPSE_LINES,
             show_fail_output=False,
             name_width=name_width,
+            indent=indent,
         )
         display.apply(EntryStarted(0, 0.0))
         super().__init__(display, 0, threading.Lock())
@@ -140,10 +159,12 @@ class StepWindow(Window):
         self._live = _make_live(LiveFrame(self._shown, self._lock, self._now))
         self._live.start()
 
-    def close(self, exit_code: int, seconds: float) -> None:
+    def close(
+        self, exit_code: int, seconds: float, status: RowStatus = "passed", note: str = ""
+    ) -> None:
         self._live.stop()
         with self._lock:
-            lines = self._shown.apply(EntryEnded(0, exit_code, seconds))
+            lines = self._shown.apply(EntryEnded(0, exit_code, seconds, status, note))
         if exit_code:
             lines += gutter_block(self.record)
         print_lines(console.err, lines)
@@ -152,9 +173,16 @@ class StepWindow(Window):
         return time.monotonic() - self._t0
 
 
-@dataclass(frozen=True, slots=True)
+@dataclass(slots=True)
 class _Step:
     window: Window | None
+    outer: "_Step | None" = None
+    # rows opened inside this step line up with its own
+    name_width: int = 0
+    # an open step whose row reports the commands that pass, as a folded row does
+    quiet_commands: bool = False
+    status: RowStatus = "passed"
+    note: str = ""
 
 
 _current: ContextVar[_Step | None] = ContextVar("bake_step", default=None)
@@ -162,6 +190,28 @@ _current: ContextVar[_Step | None] = ContextVar("bake_step", default=None)
 
 def current_step() -> _Step | None:
     return _current.get()
+
+
+def step_depth() -> int:
+    depth, step = 0, _current.get()
+    while step is not None:
+        depth, step = depth + 1, step.outer
+    return depth
+
+
+def mark_step(status: RowStatus, note: str = "") -> None:
+    step = _current.get()
+    if step is None:
+        return
+    step.status, step.note = status, note
+    if status != "warned":
+        return
+    # a warning anywhere inside a step is a warning of that step too
+    outer = step.outer
+    while outer is not None:
+        if outer.status == "passed":
+            outer.status = "warned"
+        outer = outer.outer
 
 
 def exit_code_of(exc: BaseException) -> int:
@@ -180,21 +230,30 @@ def exit_code_of(exc: BaseException) -> int:
             return 1
 
 
+# the spaces a row moves right for each step around it
+_INDENT = 2
+
+
 def _print_marker(marker: str) -> None:
     console.err.print(marker, **console.VERBATIM)
 
 
 def _open(
-    name: str, folded: Window | None, group: bool, collapse: bool, name_width: int
+    name: str,
+    folded: Window | None,
+    group: bool,
+    collapse: bool,
+    name_width: int,
+    indent: int = 0,
 ) -> StepWindow | None:
     if folded is not None:
         folded.wrote(to_ansi(start_line(name, None)))
     elif group:
         _print_marker(f"::group::{name}")
     elif collapse and console.err.is_interactive:
-        return StepWindow(name, name_width=name_width)
+        return StepWindow(name, name_width=name_width, indent=indent)
     else:
-        print_lines(console.err, [start_line(name, None)])
+        print_lines(console.err, [start_line(name, None, indent=indent)])
     return None
 
 
@@ -204,16 +263,24 @@ def _close(
     seconds: float,
     own: StepWindow | None,
     group: bool,
-    name_width: int,
+    row: _Step,
+    indent: int = 0,
 ) -> None:
     if own is not None:
-        own.close(exit_code, seconds)
-    else:
-        if group:
-            _print_marker("::endgroup::")
-        print_lines(console.err, [result_line(name, exit_code, seconds, name_width=name_width)])
-        # a block ends with a blank line; a collapsed step is a row, and rows stack
-        console.err.print()
+        own.close(exit_code, seconds, row.status, row.note)
+        return
+    if group:
+        _print_marker("::endgroup::")
+    line = result_line(
+        name,
+        exit_code,
+        seconds,
+        name_width=row.name_width,
+        status=row.status,
+        note=row.note,
+        indent=indent,
+    )
+    print_lines(console.err, [line])
 
 
 def _end(
@@ -223,17 +290,21 @@ def _end(
     folded: Window | None,
     own: StepWindow | None,
     group: bool,
-    name_width: int,
+    row: _Step,
+    indent: int = 0,
 ) -> None:
-    if folded is not None:
-        folded.wrote(to_ansi(fit_result(name, exit_code, seconds, name_width=name_width)))
-    else:
-        _close(name, exit_code, seconds, own, group, name_width)
+    if folded is None:
+        _close(name, exit_code, seconds, own, group, row, indent)
+        return
+    line = fit_result(
+        name, exit_code, seconds, name_width=row.name_width, status=row.status, note=row.note
+    )
+    folded.wrote(to_ansi(line))
 
 
 @contextmanager
-def _entered(window: Window | None, ended: Callable[[int], None]) -> Generator[None]:
-    token = _current.set(_Step(window))
+def _entered(row: _Step, ended: Callable[[int, _Step], None]) -> Generator[None]:
+    token = _current.set(row)
     exit_code = 0
     try:
         yield
@@ -242,22 +313,34 @@ def _entered(window: Window | None, ended: Callable[[int], None]) -> Generator[N
         raise
     finally:
         _current.reset(token)
-        ended(exit_code)
+        ended(exit_code, row)
 
 
 @contextmanager
 def step(
-    name: str, *, collapse: bool = False, dry_run: bool = False, name_width: int = 0
+    name: str,
+    *,
+    collapse: bool = False,
+    dry_run: bool = False,
+    name_width: int = 0,
+    quiet_commands: bool = False,
 ) -> Generator[None]:
     outer = _current.get()
     t0 = time.monotonic()
     folded = outer.window if outer is not None else None
     group = outer is None and bake_settings.github_actions
+    indent = 0 if folded is not None else _INDENT * step_depth()
     # a dry run prints each command, which a collapsing window would hide
-    own = _open(name, folded, group, collapse and not dry_run, name_width)
+    own = _open(name, folded, group, collapse and not dry_run, name_width, indent)
+    row = _Step(
+        own or folded,
+        outer,
+        name_width,
+        quiet_commands=quiet_commands and own is None and folded is None and not group,
+    )
 
-    def ended(exit_code: int) -> None:
-        _end(name, exit_code, time.monotonic() - t0, folded, own, group, name_width)
+    def ended(exit_code: int, row: _Step) -> None:
+        _end(name, exit_code, time.monotonic() - t0, folded, own, group, row, indent)
 
-    with _entered(own or folded, ended):
+    with _entered(row, ended):
         yield

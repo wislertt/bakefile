@@ -331,6 +331,8 @@ self.ctx.summary.warning(
 )  # also .success, .info, .error; markup=False for raw text
 ```
 
+A warning added while a step runs also marks that step's row, and the rows of the steps around it, as warned (`! name`).
+
 The run summary lives on the `BakefileObject` of one bake invocation (`ctx.obj.summary`, a `RunSummary` from `bake/ui/summary.py`), so nested and chained commands share it and a mock context starts empty. `bake`'s `main()` prints it in a `finally`, to stderr, after one blank line; it prints the traceback of an unhandled exception itself first, so the summary stays last. Read `ctx.summary.entries` in a test.
 
 A bake process that finds the internal variable `_BAKE_RUN_SUMMARY_FILE` set prints no summary: it writes its entries and the step results of its tallies to that file as JSON at exit (`RunSummary.write`), and the bake that started it takes them into its own summary (`RunSummary.absorb`). `bake update` does this with `post-update`. A stepped command adds its tally with `summary.tally(message, steps)`, which keeps the `StepsResult` on the entry for that handover.

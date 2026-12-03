@@ -286,12 +286,11 @@ def test_lint_batch_in_a_log_prints_each_step_whole_and_in_plan_order(
         "● slow",
         f"{MARKS.cmd} sleep 0.3; echo from-slow",
         "from-slow",
-        "✓ sleep 0.3; echo from-slow",
+        # the step's row reports the commands that passed
         "✓ slow ",
         "● quick",
         f"{MARKS.cmd} echo from-quick",
         "from-quick",
-        "✓ echo from-quick",
         "✓ quick",
     ]
 

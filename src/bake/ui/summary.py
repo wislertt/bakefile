@@ -4,6 +4,8 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Literal
 
+from rich.text import Text
+
 from bake.ui import console
 
 Severity = Literal["success", "info", "warning", "error"]
@@ -23,6 +25,7 @@ __all__ = ["RunSummary", "Severity", "StepsResult", "SummaryEntry"]
 @dataclass
 class StepsResult:
     passed: list[str] = field(default_factory=list)
+    warned: list[str] = field(default_factory=list)
     failed: list[tuple[str, int]] = field(default_factory=list)
     skipped: list[str] = field(default_factory=list)
     seconds: float = 0.0
@@ -53,13 +56,24 @@ class RunSummary:
         self._entries.append(SummaryEntry("info", message, markup))
 
     def warning(self, message: str, *, markup: bool = True) -> None:
+        # lazy: bake.ui.run imports console, which this module imports
+        from bake.ui.run.step import mark_step
+
         self._entries.append(SummaryEntry("warning", message, markup))
+        # the row of the step that raised it must not read as a clean pass
+        mark_step("warned")
 
     def error(self, message: str, *, markup: bool = True) -> None:
         self._entries.append(SummaryEntry("error", message, markup))
 
     def tally(self, message: str, steps: StepsResult, *, markup: bool = True) -> None:
-        severity: Severity = "error" if steps.failed or steps.interrupted else "success"
+        severity: Severity = (
+            "error"
+            if steps.failed or steps.interrupted
+            else "warning"
+            if steps.warned
+            else "success"
+        )
         self._entries.append(SummaryEntry(severity, message, markup, steps))
 
     def write(self, path: Path) -> None:
@@ -86,6 +100,7 @@ class RunSummary:
             results = [
                 StepsResult(
                     passed=list(steps["passed"]),
+                    warned=list(steps["warned"]),
                     failed=[(name, code) for name, code in steps["failed"]],
                     skipped=list(steps["skipped"]),
                     seconds=steps["seconds"],
@@ -112,12 +127,18 @@ def _print_entry(entry: SummaryEntry) -> None:
     first, *rest = entry.message.split("\n")
     # emoji follows markup, so raw text keeps a `:name:` as typed
     _PRINTERS[entry.severity](first, markup=entry.markup, emoji=entry.markup)
-    if rest:
-        # separate from the first line, which is all a GitHub Actions annotation carries
-        console.echo(
-            "\n".join(f"{_INDENT}{line}" for line in rest),
-            stderr=True,
-            markup=entry.markup,
-            emoji=entry.markup,
-            highlight=False,
+    # separate from the first line, which is all a GitHub Actions annotation carries
+    for line in rest:
+        text = console.err.render_str(
+            line, markup=entry.markup, emoji=entry.markup, highlight=False
         )
+        for part in _wrapped(text):
+            console.echo(Text(_INDENT).append_text(part), stderr=True, crop=False, soft_wrap=True)
+
+
+def _wrapped(text: Text) -> list[Text]:
+    # a wrapped line stays under the indent; a log keeps each line whole
+    if not console.err.is_interactive:
+        return [text]
+    width = max(10, console.err.size.width - len(_INDENT))
+    return list(text.wrap(console.err, width, overflow="fold"))

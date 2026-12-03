@@ -221,6 +221,10 @@ _Avoid_: task group, job, fan-out, task (bare, for one entry)
 A named, timed unit of a command's work with its own pass or fail line. A **stepped command** runs its named steps; any command opens one with `with ctx.step(name):`. Steps can nest, and a passing step can fold to that one line.
 _Avoid_: group (`group_name` names a CLI help group; in CI a group only folds output), section, phase, task (a bake command)
 
+**Step outcome**:
+How a **step** ended: passed, warned, skipped or failed. A stepped command's step returns `Pass`, `Skip` or `Warn` (anything else is a pass) and fails by raising. Only a failure sets a non-zero exit code.
+_Avoid_: step result (the batch runner's result line), status (bare)
+
 **Run summary**:
 The lines a command sets aside during one bake invocation, which bake prints together, in the order they were added, as the last output before it exits. Each is an **entry** with a severity.
 _Avoid_: summary alone (the batch runner has its own summary line)

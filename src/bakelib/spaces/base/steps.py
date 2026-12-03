@@ -24,6 +24,28 @@ class StepsError(ValueError):
 
 
 @dataclass(frozen=True)
+class Pass:
+    pass
+
+
+@dataclass(frozen=True)
+class Skip:
+    reason: str
+
+
+@dataclass(frozen=True)
+class Warn:
+    message: str
+    # what the step's commands printed: cleaned and cut down for the summary
+    output: str = ""
+    hint: str = ""
+
+
+# what a step's function returns; any other value, None included, reads as Pass
+StepOutcome = Pass | Skip | Warn
+
+
+@dataclass(frozen=True)
 class CiStep:
     phase: CiPhase
     text: str
