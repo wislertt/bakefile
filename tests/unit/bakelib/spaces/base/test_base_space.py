@@ -628,7 +628,10 @@ class TestLint:
             TypoSpace().lint()
 
         assert exc_info.value.exit_code == 2
-        assert "No step named 'oxfnt'. Existing steps:" in capsys.readouterr().err
+        assert (
+            "No step named 'oxfnt'. Did you mean 'oxfmt'? Existing steps:"
+            in capsys.readouterr().err
+        )
 
     def test_lint_runs_bakefile_lint_when_standalone(self, mock_ctx: Context) -> None:
         base_space = MinimalTestSpace()

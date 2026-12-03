@@ -1,22 +1,22 @@
 from collections.abc import Mapping
 from dataclasses import FrozenInstanceError
-from typing import ClassVar
 
 import pytest
 
-from bakelib.spaces.base.steps import LintStage, LintStep, LintSteps, Step, Steps
+from bakelib.spaces.base.steps import LINT_TIERS, LintStep, LintSteps, Step
 
 
 def _noop() -> None: ...
 
 
 class TestStep:
-    def test_step_defaults_to_alone_with_no_priority_lock_or_prompt(self) -> None:
+    def test_step_defaults_to_alone_with_no_place_lock_or_prompt(self) -> None:
         step = Step(_noop, tier="any")
 
         assert step.run is _noop
         assert step.tier == "any"
-        assert step.priority is None
+        assert step.at is None
+        assert step.after == ()
         assert step.parallel is False
         assert step.machine_lock is None
         assert step.interactive is False
@@ -31,32 +31,22 @@ class TestStep:
         with pytest.raises(ValueError, match="interactive step cannot be parallel"):
             LintStep(_noop, interactive=True, parallel=True)
 
-    def test_lint_stages_leave_gaps(self) -> None:
-        assert (LintStage.PRE_FORMAT, LintStage.FORMAT, LintStage.CHECK) == (10, 20, 30)
-
     def test_lint_step_is_slow_unless_marked_fast(self) -> None:
         assert LintStep(_noop).tier == "slow"
-
-    @pytest.mark.parametrize("tier", ["fast", "slow"])
-    def test_lint_step_priority_resolves_to_check_when_unset(self, tier: str) -> None:
-        step = LintStep(_noop, tier=tier)  # ty: ignore[invalid-argument-type]
-
-        assert step.priority is None
-        assert step.resolved_priority == 30
-
-    def test_explicit_priority_wins_over_the_tier_default(self) -> None:
-        assert LintStep(_noop, priority=LintStage.FORMAT + 5).resolved_priority == 25
 
 
 A = LintStep(_noop, tier="fast")
 B = LintStep(_noop, tier="fast")
 C = LintStep(_noop)
-FORMATTER = LintStep(_noop, tier="fast", priority=LintStage.FORMAT)
 NAMES = r"Existing steps: a, b\."
 
 
+def _lint_steps(steps: Mapping[str, LintStep] | None = None) -> LintSteps:
+    return LintSteps(steps, tiers=LINT_TIERS, default_tier="fast")
+
+
 def _steps() -> LintSteps:
-    return LintSteps({"a": A, "b": B})
+    return _lint_steps({"a": A, "b": B})
 
 
 class TestStepsReading:
@@ -76,11 +66,11 @@ class TestStepsReading:
         assert not isinstance(_steps(), dict)
 
     def test_steps_starts_empty_without_arguments(self) -> None:
-        assert list(LintSteps()) == []
+        assert list(_lint_steps()) == []
 
     def test_steps_does_not_share_the_mapping_it_was_built_from(self) -> None:
         source = {"a": A}
-        steps = LintSteps(source)
+        steps = _lint_steps(source)
 
         steps.add({"b": B})
 
@@ -97,12 +87,6 @@ class TestStepsAdd:
         assert list(steps) == ["a", "b", "c", "d"]
         assert steps["c"] is C
 
-    def test_add_after_places_the_steps_right_after_the_anchor(self) -> None:
-        assert list(_steps().add({"c": C, "d": A}, after="a")) == ["a", "c", "d", "b"]
-
-    def test_add_before_places_the_steps_right_before_the_anchor(self) -> None:
-        assert list(_steps().add({"c": C, "d": A}, before="b")) == ["a", "c", "d", "b"]
-
     def test_add_under_an_existing_name_fails(self) -> None:
         steps = _steps()
 
@@ -112,42 +96,11 @@ class TestStepsAdd:
         assert list(steps) == ["a", "b"]
         assert steps["b"] is B
 
-    def test_add_after_an_unknown_anchor_fails(self) -> None:
-        with pytest.raises(ValueError, match=rf"No step named 'z'\. {NAMES}"):
-            _steps().add({"c": C}, after="z")
-
-    def test_add_before_an_unknown_anchor_fails(self) -> None:
-        with pytest.raises(ValueError, match=rf"No step named 'z'\. {NAMES}"):
-            _steps().add({"c": C}, before="z")
-
-    def test_add_with_both_anchors_fails(self) -> None:
-        with pytest.raises(ValueError, match=rf"Pass after or before, not both\. {NAMES}"):
-            _steps().add({"c": C}, after="a", before="b")
-
-    def test_add_at_an_anchor_of_another_priority_fails(self) -> None:
-        steps = _steps()
-
-        with pytest.raises(
-            ValueError,
-            match=r"Step 'fmt' has priority 20 but 'a' has priority 30, "
-            rf"so its position would be ignored\. {NAMES}",
-        ):
-            steps.add({"fmt": FORMATTER}, after="a")
-
-        assert list(steps) == ["a", "b"]
-
-    def test_step_added_after_an_anchor_stays_when_the_anchor_is_removed(self) -> None:
-        steps = _steps().add({"c": C}, after="a")
-
-        steps.remove("a")
-
-        assert list(steps) == ["c", "b"]
-
 
 class TestStepsReplace:
     def test_replace_with_changes_keeps_every_other_attribute_and_the_position(self) -> None:
-        locked = LintStep(_noop, tier="fast", priority=15, machine_lock="brew", interactive=True)
-        steps = LintSteps({"a": locked, "b": B})
+        locked = LintStep(_noop, tier="fast", machine_lock="brew", interactive=True)
+        steps = _lint_steps({"a": locked, "b": B})
 
         def other() -> None: ...
 
@@ -155,9 +108,7 @@ class TestStepsReplace:
 
         assert returned is steps
         assert list(steps) == ["a", "b"]
-        assert steps["a"] == LintStep(
-            other, tier="fast", priority=15, machine_lock="brew", interactive=True
-        )
+        assert steps["a"] == LintStep(other, tier="fast", machine_lock="brew", interactive=True)
 
     def test_replace_with_a_whole_step_restates_it_in_place(self) -> None:
         steps = _steps().replace("a", C)
@@ -176,22 +127,6 @@ class TestStepsReplace:
     def test_replace_with_nothing_fails(self) -> None:
         with pytest.raises(ValueError, match=rf"Pass a whole step or changes\. {NAMES}"):
             _steps().replace("a")
-
-    def test_replacing_the_tier_moves_a_step_unless_its_priority_is_set(self) -> None:
-        class StagedStep(Step):
-            _default_priorities: ClassVar[Mapping[str, int]] = {"early": 10, "late": 20}
-
-        steps = Steps(
-            {
-                "moves": StagedStep(_noop, tier="late"),
-                "pinned": StagedStep(_noop, tier="late", priority=7),
-            }
-        )
-
-        steps.replace("moves", tier="early").replace("pinned", tier="early")
-
-        assert steps["moves"].resolved_priority == 10
-        assert steps["pinned"].resolved_priority == 7
 
 
 class TestStepsRemove:

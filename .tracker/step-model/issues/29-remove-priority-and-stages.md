@@ -6,8 +6,8 @@ Spec: [checkpoints and tiers](../spec-checkpoints.md). Decision record: ADR 0013
 
 **Blocked by:** 26, 27, 28
 
-**Status:** ready-for-agent
+**Status:** resolved
 
-- [ ] `Step` has no `priority`; `LintStage`, `SetupDevStage` and `UpdateStage` are no longer exported or defined.
-- [ ] `add` has no positioning arguments.
-- [ ] Tests that only covered priority and stages are deleted; `bake lint` and `bake test` pass.
+- [x] `Step` has no `priority`; `LintStage`, `SetupDevStage` and `UpdateStage` are no longer exported or defined.
+- [x] `add` has no positioning arguments.
+- [x] Tests that only covered priority and stages are deleted; `bake lint` and `bake test` pass.

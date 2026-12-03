@@ -175,7 +175,7 @@ def test_update_cli_ends_with_one_error_line_for_a_hook_that_names_no_step(
     assert result.exit_code == 2
     assert isinstance(result.exception, SystemExit)
     assert strip_ansi(result.output).splitlines() == [
-        f"{MARKS.fail} No step named 'tols-a'. {EXISTING_STEPS}"
+        f"{MARKS.fail} No step named 'tols-a'. Did you mean 'tools-a'? {EXISTING_STEPS}"
     ]
 
 

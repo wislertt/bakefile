@@ -244,6 +244,21 @@ class TestChangingSteps:
         with pytest.raises(StepsError, match="'a' is at 'pots', which is no checkpoint"):
             steps.replace("a", at="pots")
 
+    def test_replace_of_a_misspelt_step_suggests_the_closest(self) -> None:
+        steps = _steps({"alpha": _step("main"), "beta": _step("main")})
+
+        with pytest.raises(
+            StepsError,
+            match=r"No step named 'alpa'\. Did you mean 'alpha'\? Existing steps: alpha, beta\.",
+        ):
+            steps.replace("alpa", at="pre")
+
+    def test_remove_of_a_misspelt_step_suggests_the_closest(self) -> None:
+        steps = _steps({"alpha": _step("main"), "beta": _step("main")})
+
+        with pytest.raises(StepsError, match=r"No step named 'bta'\. Did you mean 'beta'\?"):
+            steps.remove("bta")
+
 
 class TestAddCheckpoint:
     @pytest.mark.parametrize(
@@ -339,11 +354,15 @@ class TestTiers:
         ):
             _tiered({"a": _step()})
 
-    def test_a_step_tier_on_a_command_without_tiers_fails_before_it_runs(self) -> None:
-        steps = Steps({"a": _step(tier="fast")})
+    def test_a_step_tier_on_a_command_without_tiers_fails_when_added(self) -> None:
+        with pytest.raises(StepsError, match="no tiers, so 'a' cannot use tier="):
+            Steps({"a": _step(tier="fast")})
+
+    def test_replace_giving_a_tier_on_a_command_without_tiers_fails_when_called(self) -> None:
+        steps = Steps({"a": _step()})
 
         with pytest.raises(StepsError, match="no tiers, so 'a' cannot use tier="):
-            steps.run_order()
+            steps.replace("a", tier="fast")
 
     def test_replace_with_an_unknown_tier_is_an_error(self) -> None:
         steps = _tiered({"a": _step(tier="fast")})

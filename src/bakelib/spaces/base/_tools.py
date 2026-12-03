@@ -5,11 +5,10 @@ import tempfile
 import time
 from collections.abc import Callable, Generator, Sequence
 from contextlib import AbstractContextManager, contextmanager
-from dataclasses import dataclass, replace
-from enum import IntEnum
+from dataclasses import dataclass
 from functools import partial
 from pathlib import Path
-from typing import Annotated, Any
+from typing import Annotated
 
 import orjson
 import typer
@@ -47,13 +46,11 @@ from .step_runner import (
     SteppedPlan,
     StepsResult,
     plan_stepped_or_exit,
-    plan_steps_or_exit,
     row_name_width,
     run_stepped,
     run_stepped_command,
 )
 from .steps import (
-    MACHINE_TIERS,
     PLATFORM_TIER,
     SETUP_DEV_CHECKPOINTS,
     SETUP_DEV_TIERS,
@@ -65,7 +62,6 @@ from .steps import (
     CiStep,
     SetupDevStep,
     SetupDevSteps,
-    SetupDevTier,
     Steps,
     StepT,
     UpdateStep,
@@ -77,9 +73,6 @@ _FORCE_COLOR_VARIABLES = ("FORCE_COLOR", "CLICOLOR_FORCE")
 
 _FastOption = Annotated[
     int, fast_option(help="Skip steps: -f skips the platform tier, -ff also skips tools")
-]
-_TierOption = Annotated[
-    SetupDevTier | None, typer.Option("--tier", help="Run only the steps of this tier")
 ]
 _SetupDevTierOption = Annotated[list[str] | None, tier_option(SETUP_DEV_TIERS)]
 
@@ -142,38 +135,6 @@ class _UpdateFlags:
         return args
 
 
-@dataclass(frozen=True)
-class _StepFlags:
-    fast: int = 0
-    tier: SetupDevTier | None = None
-    include: Sequence[str] | None = None
-    exclude: Sequence[str] | None = None
-    fail_fast: bool = True
-    concurrency: int = 0
-
-    @property
-    def tiers(self) -> tuple[str, ...]:
-        # -f drops the platform tier and -ff the tools tier too; --tier runs that tier alone
-        if self.tier is not None:
-            return (self.tier,)
-        return MACHINE_TIERS[min(self.fast, len(MACHINE_TIERS) - 1) :]
-
-    def as_args(self) -> list[str]:
-        args: list[str] = []
-        if self.fast:
-            args.append("-" + "f" * self.fast)
-        if self.tier is not None:
-            args += ["--tier", self.tier]
-        for option, patterns in (("--include", self.include), ("--exclude", self.exclude)):
-            for pattern in patterns or ():
-                args += [option, pattern]
-        if not self.fail_fast:
-            args.append("--no-fail-fast")
-        if self.concurrency:
-            args += ["--concurrency", str(self.concurrency)]
-        return args
-
-
 class _ToolsSpace(_LintSpace):
     def _get_supported_platforms(self) -> set[PlatformType]:
         return {"macos"}
@@ -189,17 +150,6 @@ class _ToolsSpace(_LintSpace):
             if step.tier == PLATFORM_TIER and step.parallel:
                 steps.replace(name, parallel=False)
         return steps
-
-    def _alone_on_an_unsupported_platform(self, plan: list[PlannedStep]) -> list[PlannedStep]:
-        if self._platform_supported():
-            return plan
-        # the dry-run override is process-wide, so a platform step must not share a batch
-        return [
-            replace(item, step=replace(item.step, parallel=False))
-            if item.step.tier == PLATFORM_TIER
-            else item
-            for item in plan
-        ]
 
     def _announce_platform(self) -> None:
         if self.ctx.verbosity:
@@ -401,30 +351,19 @@ class _ToolsSpace(_LintSpace):
         self.ctx.run("bakefile lock --upgrade")
         self.ctx.run("bakefile sync")
 
-    def _plan_tiered_steps(
-        self, get_steps: Callable[[], Steps[Any]], flags: _StepFlags
-    ) -> list[PlannedStep]:
-        return plan_steps_or_exit(
-            get_steps, tiers=flags.tiers, include=flags.include, exclude=flags.exclude
-        )
-
-    def _run_stepped_command_with_platform(
+    def _run_update_part(
         self,
         command: str,
         planned: list[PlannedStep],
-        stages: type[IntEnum],
-        flags: _StepFlags | _UpdateFlags,
+        flags: _UpdateFlags,
         *,
-        show_plan: bool = False,
         then: Callable[[StepsResult], None] | None = None,
         name_width: RowWidth | None = None,
     ) -> None:
         run_stepped_command(
             self.ctx,
             command,
-            planned if show_plan else self._alone_on_an_unsupported_platform(planned),
-            stages,
-            show_plan=show_plan,
+            planned,
             fail_fast=flags.fail_fast,
             concurrency=flags.concurrency,
             around=self._platform_step_context(),
@@ -572,9 +511,7 @@ class _ToolsSpace(_LintSpace):
         own = [item for item in planned if not _runs_in_post_update(item)]
         # post-update plans the same steps, so the rows of both processes line up
         width = RowWidth(row_name_width(planned))
-        self._run_stepped_command_with_platform(
-            "update", own, IntEnum, flags, then=hand_over, name_width=width
-        )
+        self._run_update_part("update", own, flags, then=hand_over, name_width=width)
 
     @command(name="post-update", hidden=True, help="Finish `bake update` with the upgraded code")
     def post_update(
@@ -591,13 +528,11 @@ class _ToolsSpace(_LintSpace):
         after = [item for item in planned if _runs_in_post_update(item)]
         # wider than its plan when a row of update was
         width = RowWidth(max(row_name_width(planned), int(os.environ.get(ENV__BAKE_ROW_WIDTH, 0))))
-        self._run_stepped_command_with_platform(
-            "post-update", after, IntEnum, flags, name_width=width
-        )
+        self._run_update_part("post-update", after, flags, name_width=width)
 
     def _plan_update(self, flags: _UpdateFlags) -> SteppedPlan:
         return plan_stepped_or_exit(
-            self._get_update_steps,
+            lambda: self._platform_steps_alone_if_unsupported(self._get_update_steps()),
             fast=flags.fast,
             tier=flags.tier,
             include=flags.include,

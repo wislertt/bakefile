@@ -2,11 +2,10 @@ import re
 import threading
 import time
 import traceback
-from collections.abc import Callable, Collection, Mapping, Sequence
+from collections.abc import Callable, Collection, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import AbstractContextManager, nullcontext
 from dataclasses import dataclass
-from enum import IntEnum
 from fnmatch import fnmatchcase
 
 import typer
@@ -39,10 +38,7 @@ __all__ = [
     "StepsResult",
     "add_tally",
     "describe_checkpoint_plan",
-    "describe_plan",
     "plan_stepped_or_exit",
-    "plan_steps",
-    "plan_steps_or_exit",
     "run_stepped",
     "run_stepped_command",
     "run_steps",
@@ -57,8 +53,8 @@ class PlannedStep:
     name: str
     step: Step
     selected: bool
-    # the batch it shares with its neighbours; without one, its priority groups it
-    batch: int | None = None
+    # the batch it shares with its neighbours
+    batch: int
     # what the step wrote it waits for (after= and extend), not what declared order adds
     waits_for: tuple[str, ...] = ()
     # out of the selected tiers: the tally counts it as not run
@@ -109,19 +105,6 @@ def _selection(
         return not any(fnmatchcase(name, pattern) for pattern in exclude)
 
     return selected
-
-
-def plan_steps(
-    steps: Mapping[str, Step],
-    *,
-    tiers: Collection[str],
-    include: Sequence[str] | None = None,
-    exclude: Sequence[str] | None = None,
-) -> list[PlannedStep]:
-    selected = _selection(list(steps), tiers=tiers, include=include, exclude=exclude)
-    planned = [PlannedStep(name, step, selected(name, step)) for name, step in steps.items()]
-    # sorted is stable, so steps of one priority keep the collection's order
-    return sorted(planned, key=lambda item: item.step.resolved_priority)
 
 
 def _selected_tiers(
@@ -186,55 +169,6 @@ def _describe_tiers(tiers: Sequence[str], selected: Collection[str] | None) -> T
         line.append("  ")
         line.append(f"{on if chosen else off} {tier}", style="bold" if chosen else "dim")
     return line
-
-
-def plan_steps_or_exit(
-    get_steps: Callable[[], Mapping[str, Step]],
-    *,
-    tiers: Collection[str],
-    include: Sequence[str] | None = None,
-    exclude: Sequence[str] | None = None,
-) -> list[PlannedStep]:
-    try:
-        return plan_steps(get_steps(), tiers=tiers, include=include, exclude=exclude)
-    except StepsError as exc:
-        # a misspelt step name is the user's to fix: one line that lists the names, no traceback
-        console.error(str(exc), **console.VERBATIM)
-        raise typer.Exit(2) from None
-
-
-def _stage_name(priority: int, stages: type[IntEnum]) -> str:
-    # a tie goes to the later stage: anchor steps sit five below theirs
-    stage = min(stages, key=lambda s: (abs(priority - s), -s))
-    offset = priority - stage
-    return stage.name if not offset else f"{stage.name}{offset:+d}"
-
-
-def _how_it_runs(step: Step) -> str:
-    if step.interactive:
-        return "interactive"
-    return "parallel" if step.parallel else "alone"
-
-
-def describe_plan(plan: Sequence[PlannedStep], stages: type[IntEnum]) -> list[str]:
-    rows = [("STEP", "TIER", "PRIORITY", "STAGE", "RUNS", "LOCK", "SELECTED")]
-    rows += [
-        (
-            item.name,
-            item.step.tier or "-",
-            str(item.step.resolved_priority),
-            _stage_name(item.step.resolved_priority, stages),
-            _how_it_runs(item.step),
-            item.step.machine_lock or "-",
-            "yes" if item.selected else "no",
-        )
-        for item in plan
-    ]
-    widths = [max(len(row[i]) for row in rows) for i in range(len(rows[0]))]
-    return [
-        "  ".join(cell.ljust(width) for cell, width in zip(row, widths, strict=True)).rstrip()
-        for row in rows
-    ]
 
 
 def _brackets(plan: Sequence[PlannedStep]) -> list[str]:
@@ -423,12 +357,8 @@ def _run_alone(ctx: Context, name: str, step: Step, *, width: RowWidth) -> tuple
     return 0, status
 
 
-def _batch_key(item: PlannedStep) -> int:
-    return item.batch if item.batch is not None else item.step.resolved_priority
-
-
 def _batches(selected: Sequence[PlannedStep]) -> list[list[PlannedStep]]:
-    # neighbouring parallel steps of one priority run together; any other step is a barrier
+    # the parallel steps of one planned batch run together; any other step is a barrier
     batches: list[list[PlannedStep]] = []
     for item in selected:
         last = batches[-1][-1] if batches else None
@@ -436,7 +366,7 @@ def _batches(selected: Sequence[PlannedStep]) -> list[list[PlannedStep]]:
             last is not None
             and item.step.parallel
             and last.step.parallel
-            and _batch_key(item) == _batch_key(last)
+            and item.batch == last.batch
         ):
             batches[-1].append(item)
         else:
@@ -634,18 +564,13 @@ def run_stepped_command(
     ctx: Context,
     command: str,
     plan: Sequence[PlannedStep],
-    stages: type[IntEnum],
     *,
-    show_plan: bool,
     fail_fast: bool,
     concurrency: int = 0,
     around: StepAround = _no_around,
     then: Callable[[StepsResult], None] | None = None,
     name_width: RowWidth | None = None,
 ) -> None:
-    if show_plan:
-        console.echo("\n".join(describe_plan(plan, stages)), **console.VERBATIM)
-        return
     result: StepsResult | None = None
     try:
         try:
@@ -727,13 +652,10 @@ def run_stepped(
     if plan:
         stepped.show()
         return
-    planned = stepped.planned
     run_stepped_command(
         ctx,
         command,
-        planned,
-        IntEnum,
-        show_plan=False,
+        stepped.planned,
         fail_fast=fail_fast,
         concurrency=concurrency,
         around=around,
