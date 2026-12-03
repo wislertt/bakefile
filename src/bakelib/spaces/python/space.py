@@ -11,7 +11,6 @@ from bakelib._params import DurationsOption
 from bakelib.spaces.base import (
     BaseSpace,
     CiStep,
-    LintStage,
     LintSteps,
     SetupDevStep,
     SetupDevSteps,
@@ -94,8 +93,8 @@ class PythonSpace(BaseSpace):
         return tools
 
     def _get_lint_steps(self) -> LintSteps:
-        formatter = partial(self._command_lint_step, tier="fast", priority=LintStage.FORMAT)
-        check = partial(self._command_lint_step, tier="fast", parallel=True)
+        formatter = partial(self._command_lint_step, tier="fast", at="format")
+        check = partial(self._command_lint_step, tier="fast", at="check", parallel=True)
         return (
             super()
             ._get_lint_steps()

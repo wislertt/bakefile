@@ -11,7 +11,7 @@ from bake.ui.look import MARKS
 from bake.ui.run.batch import CliTask, ParallelCliTaskRunner, SequentialCliTaskRunner
 from bake.ui.run.step import StepWindow, current_step
 from bakelib import BaseSpace, LintStep, LintSteps
-from bakelib.spaces.base.steps import Steps
+from tests.utils.stepped import lint_steps
 
 batch_module = importlib.import_module("bake.ui.run.batch")
 
@@ -33,11 +33,11 @@ class NestingSpace(BaseSpace):
             ParallelCliTaskRunner(tasks, max_workers=1, show_summary=False).run()
 
     def _get_lint_steps(self) -> LintSteps:
-        return Steps(
+        return lint_steps(
             {
-                "short": LintStep(lambda: None, tier="fast"),
-                "nests": LintStep(self._nest, tier="fast"),
-                "after": LintStep(lambda: None, tier="fast"),
+                "short": LintStep(lambda: None, tier="fast", at="check"),
+                "nests": LintStep(self._nest, tier="fast", at="check"),
+                "after": LintStep(lambda: None, tier="fast", at="check"),
             }
         )
 

@@ -14,7 +14,6 @@ from tenacity import RetryCallState, retry, retry_if_exception_type, stop_after_
 from bake import Context, StrOrNoneCompletedProcess, console, style
 from bakelib.spaces.base import (
     BaseSpace,
-    LintStage,
     LintSteps,
     SetupDevStep,
     SetupDevSteps,
@@ -216,7 +215,7 @@ class RustSpace(BaseSpace):
         return super()._get_ci_cache_key_files() | {"Cargo.lock"}
 
     def _get_lint_steps(self) -> LintSteps:
-        formatter = partial(self._command_lint_step, tier="fast", priority=LintStage.FORMAT)
+        formatter = partial(self._command_lint_step, tier="fast", at="format")
         return (
             super()
             ._get_lint_steps()
@@ -228,6 +227,7 @@ class RustSpace(BaseSpace):
                     ),
                     "clippy": self._command_lint_step(
                         "cargo +nightly clippy --all-targets --all-features -- -D warnings",
+                        at="check",
                         parallel=True,
                     ),
                 }

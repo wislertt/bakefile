@@ -12,7 +12,6 @@ from bakelib.utils.gitignore import GITHUB, Upstream, render_lines, stack_sectio
 
 from .space import BaseSpace
 from .steps import (
-    LintStage,
     LintStep,
     LintSteps,
     SetupDevStage,
@@ -113,7 +112,7 @@ class ManagedContentSpace(BaseSpace):
         drift = LintStep(
             self._check_managed_content_drift,
             tier="fast",
-            priority=LintStage.PRE_FORMAT,
+            at="pre-format",
             parallel=True,
         )
         return super()._get_lint_steps().add({"managed-content-drift": drift})

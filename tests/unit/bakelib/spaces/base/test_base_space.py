@@ -547,8 +547,10 @@ class RepoStepsSpace(MinimalTestSpace):
             ._get_lint_steps()
             .add(
                 {
-                    "repo-slow": LintStep(lambda: self.ctx.run("repo-slow")),
-                    "repo-fast": LintStep(lambda: self.ctx.run("repo-fast"), tier="fast"),
+                    "repo-slow": LintStep(lambda: self.ctx.run("repo-slow"), at="check"),
+                    "repo-fast": LintStep(
+                        lambda: self.ctx.run("repo-fast"), tier="fast", at="check"
+                    ),
                 }
             )
         )
@@ -577,7 +579,7 @@ class TestLint:
         err = _lint_err(RepoStepsSpace(), mock_ctx, capsys, slow)
         assert err.index("oxfmt") < err.index("repo-fast")
 
-    def test_lint_slow_runs_steps_of_one_priority_in_collection_order_across_tiers(
+    def test_lint_slow_runs_steps_of_one_checkpoint_in_declared_order_across_tiers(
         self, mock_ctx: Context, capsys: pytest.CaptureFixture
     ) -> None:
         err = _lint_err(RepoStepsSpace(), mock_ctx, capsys, 1)
@@ -593,7 +595,7 @@ class TestLint:
         assert "oxfmt" not in _lint_err(SlowOxfmtSpace(), mock_ctx, capsys, 0)
         assert "oxfmt" in _lint_err(SlowOxfmtSpace(), mock_ctx, capsys, 1)
 
-    def test_replacing_what_a_step_runs_keeps_its_tier_and_stage(
+    def test_replacing_what_a_step_runs_keeps_its_tier_and_checkpoint(
         self, mock_ctx: Context, capsys: pytest.CaptureFixture
     ) -> None:
         class OtherFormatterSpace(RepoStepsSpace):

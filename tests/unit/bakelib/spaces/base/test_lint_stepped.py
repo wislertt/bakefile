@@ -10,13 +10,13 @@ from bake.cli.common.context import context
 from bake.ui.logger import strip_ansi
 from bake.ui.look import MARKS
 from bake.utils.settings import bake_settings
-from bakelib import BaseSpace, LintStage, LintStep, LintSteps
-from bakelib.spaces.base.steps import Steps
+from bakelib import BaseSpace, LintStep, LintSteps
 from tests.utils.stepped import (
     SteppedSpace,
     commands_ran,
     failing,
     invoke,
+    lint_steps,
     padded_step_rows,
     plain_text,
 )
@@ -39,17 +39,14 @@ class PlanSpace(SteppedSpace):
             ._get_lint_steps()
             .add(
                 {
-                    "pre": LintStep(
-                        self._echo("pre"),
-                        tier="fast",
-                        priority=LintStage.PRE_FORMAT,
-                        parallel=True,
-                    ),
-                    "past-format": LintStep(
-                        self._echo("past"), priority=LintStage.FORMAT + 2, machine_lock="rustup"
-                    ),
+                    "pre": LintStep(self._echo("pre"), tier="fast", at="pre-format", parallel=True),
+                    "past-format": LintStep(self._echo("past"), at="format", machine_lock="rustup"),
                     "anchor": LintStep(
-                        self._echo("anchor"), tier="fast", priority=25, interactive=True
+                        self._echo("anchor"),
+                        tier="fast",
+                        at="check",
+                        after="check-b",
+                        interactive=True,
                     ),
                 }
             )
@@ -58,10 +55,12 @@ class PlanSpace(SteppedSpace):
 
 class ShellSpace(BaseSpace):
     def _get_lint_steps(self) -> LintSteps:
-        return Steps(
+        return lint_steps(
             {
-                "passes": LintStep(lambda: self.ctx.run("echo fine"), tier="fast"),
-                "fails-longer": LintStep(lambda: self.ctx.run("echo boom; exit 3"), tier="fast"),
+                "passes": LintStep(lambda: self.ctx.run("echo fine"), tier="fast", at="check"),
+                "fails-longer": LintStep(
+                    lambda: self.ctx.run("echo boom; exit 3"), tier="fast", at="check"
+                ),
             }
         )
 
@@ -72,7 +71,7 @@ def _lint_ran(capsys: pytest.CaptureFixture, ctx: Context, **kwargs: Any) -> lis
     return commands_ran(capsys.readouterr().err)
 
 
-def test_lint_prints_a_row_per_step_in_priority_order_and_adds_a_passing_tally(
+def test_lint_prints_a_row_per_step_in_checkpoint_order_and_adds_a_passing_tally(
     real_ctx: Context, capsys: pytest.CaptureFixture
 ) -> None:
     with real_ctx:
@@ -83,7 +82,7 @@ def test_lint_prints_a_row_per_step_in_priority_order_and_adds_a_passing_tally(
     assert padded_step_rows(err) == ["✓ format-a", "✓ check-a ", "✓ check-b "]
     [entry] = real_ctx.summary.entries
     assert entry.severity == "success"
-    assert plain_text(entry).startswith("lint  3 passed in ")
+    assert plain_text(entry).startswith("lint  3 passed, 1 not run in ")
 
 
 def test_lint_keeps_going_after_a_failure_and_exits_1_with_the_failed_steps_in_the_tally(
@@ -103,7 +102,7 @@ def test_lint_keeps_going_after_a_failure_and_exits_1_with_the_failed_steps_in_t
     [entry] = real_ctx.summary.entries
     assert entry.severity == "error"
     first, *rest = plain_text(entry).splitlines()
-    assert first.startswith("lint  1 passed, 2 failed in ")
+    assert first.startswith("lint  1 passed, 2 failed, 1 not run in ")
     assert rest == ["  ✗ format-a (exit 3)", "  ✗ check-a (exit 1)"]
 
 
@@ -112,13 +111,16 @@ def test_lint_slow_adds_the_slow_tier(real_ctx: Context, capsys: pytest.CaptureF
 
 
 def test_lint_tier_runs_only_that_tier(real_ctx: Context, capsys: pytest.CaptureFixture) -> None:
-    assert _lint_ran(capsys, real_ctx, tier="slow") == ["slow-check"]
+    assert _lint_ran(capsys, real_ctx, tier=["slow"]) == ["slow-check"]
 
 
-def test_lint_include_keeps_only_the_matching_steps_of_the_selected_tiers(
+def test_lint_include_keeps_the_matching_steps_whatever_their_tier(
     real_ctx: Context, capsys: pytest.CaptureFixture
 ) -> None:
-    assert _lint_ran(capsys, real_ctx, include=["check-*", "slow-check"]) == ["check-a", "check-b"]
+    assert _lint_ran(capsys, real_ctx, include=["check-a", "slow-check"]) == [
+        "check-a",
+        "slow-check",
+    ]
 
 
 def test_lint_exclude_drops_the_matching_steps(
@@ -165,7 +167,7 @@ def test_lint_counts_no_skipped_step_when_it_keeps_going(real_ctx: Context) -> N
         FailingSpace().lint(exclude=["check-b"])
 
     [entry] = real_ctx.summary.entries
-    assert plain_text(entry).splitlines()[0].startswith("lint  0 passed, 2 failed in ")
+    assert plain_text(entry).splitlines()[0].startswith("lint  0 passed, 2 failed, 1 not run in ")
 
 
 def test_lint_fail_fast_stops_at_the_first_failure_and_counts_the_rest_as_skipped(
@@ -178,7 +180,7 @@ def test_lint_fail_fast_stops_at_the_first_failure_and_counts_the_rest_as_skippe
     assert padded_step_rows(capsys.readouterr().err) == ["✗ format-a  exit 3"]
     [entry] = real_ctx.summary.entries
     first, *rest = plain_text(entry).splitlines()
-    assert first.startswith("lint  0 passed, 1 failed, 2 skipped in ")
+    assert first.startswith("lint  0 passed, 1 failed, 2 skipped, 1 not run in ")
     assert rest == ["  ✗ format-a (exit 3)"]
 
 
@@ -190,14 +192,16 @@ def test_lint_plan_prints_every_step_in_run_order_and_runs_nothing(
 
     captured = capsys.readouterr()
     assert captured.out.splitlines() == [
-        "STEP         TIER  PRIORITY  STAGE       RUNS         LOCK    SELECTED",
-        "pre          fast  10        PRE_FORMAT  parallel     -       yes",
-        "format-a     fast  20        FORMAT      alone        -       yes",
-        "past-format  slow  22        FORMAT+2    alone        rustup  no",
-        "anchor       fast  25        CHECK-5     interactive  -       yes",
-        "check-a      fast  30        CHECK       alone        -       yes",
-        "slow-check   slow  30        CHECK       alone        -       no",
-        "check-b      fast  30        CHECK       alone        -       no",
+        "TIERS  \u25cf fast  \u25cb slow",
+        "",
+        "CHECKPOINT    STEP         TIER  WAITS FOR  LOCK    SELECTED",
+        "pre-format    pre          fast  -          -       yes",
+        "format        format-a     fast  -          -       yes",
+        "              past-format  slow  -          rustup  no",
+        "check         check-a      fast  -          -       yes",
+        "              slow-check   slow  -          -       no",
+        "              check-b      fast  -          -       no",
+        "              anchor       fast  check-b    -       yes",
     ]
     assert captured.err == ""
     assert real_ctx.summary.entries == ()
@@ -230,7 +234,7 @@ def test_lint_adds_an_interrupted_tally_on_ctrl_c(real_ctx: Context) -> None:
     [entry] = real_ctx.summary.entries
     assert entry.severity == "error"
     first, *rest = plain_text(entry).splitlines()
-    assert first.startswith("lint  1 passed, 1 failed, 1 skipped in ")
+    assert first.startswith("lint  1 passed, 1 failed, 1 skipped, 1 not run in ")
     assert first.endswith(" (interrupted)")
     assert rest == ["  ✗ check-a (exit 130)"]
 
@@ -287,11 +291,13 @@ def test_lint_cli_takes_tier_and_plan(real_ctx: Context) -> None:
     result = invoke(SteppedSpace(), ["lint", "--tier", "slow", "--plan"], real_ctx)
 
     assert result.exit_code == 0
-    assert [line.split() for line in result.output.splitlines()[1:]] == [
-        ["format-a", "fast", "20", "FORMAT", "alone", "-", "no"],
-        ["check-a", "fast", "30", "CHECK", "alone", "-", "no"],
-        ["slow-check", "slow", "30", "CHECK", "alone", "-", "yes"],
-        ["check-b", "fast", "30", "CHECK", "alone", "-", "no"],
+    lines = result.output.splitlines()
+    assert lines[0] == "TIERS  \u25cb fast  \u25cf slow"
+    assert [line.split() for line in lines[3:]] == [
+        ["format", "format-a", "fast", "-", "no"],
+        ["check", "check-a", "fast", "-", "no"],
+        ["slow-check", "slow", "-", "yes"],
+        ["check-b", "fast", "-", "no"],
     ]
 
 

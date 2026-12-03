@@ -16,6 +16,7 @@ LintTier = Literal["fast", "slow"]
 SetupDevTier = Literal["platform", "tools", "project"]
 UpdateTier = SetupDevTier
 LINT_TIERS: tuple[LintTier, ...] = get_args(LintTier)
+LINT_CHECKPOINTS = ("pre-format", "format", "check")
 MACHINE_TIERS: tuple[SetupDevTier, ...] = get_args(SetupDevTier)
 PLATFORM_TIER: SetupDevTier = "platform"
 TOOLS_TIER: SetupDevTier = "tools"

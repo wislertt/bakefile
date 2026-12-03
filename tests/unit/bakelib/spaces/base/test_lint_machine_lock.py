@@ -19,7 +19,7 @@ from bake.ui.look import MARKS
 from bakelib import BaseSpace, LintStep, LintSteps
 from bakelib.spaces.base import machine_lock as machine_lock_module
 from bakelib.spaces.base.machine_lock import machine_lock
-from bakelib.spaces.base.steps import Steps
+from tests.utils.stepped import lint_steps
 
 
 def _is_held(name: str) -> bool:
@@ -45,11 +45,13 @@ def _lock_space(held: dict[str, bool]) -> BaseSpace:
 
     class LockSpace(BaseSpace):
         def _get_lint_steps(self) -> LintSteps:
-            return Steps(
+            return lint_steps(
                 {
-                    "brew": LintStep(record("brew"), tier="fast", machine_lock="brew"),
-                    "plain": LintStep(record("plain"), tier="fast"),
-                    "rustup": LintStep(record("rustup"), tier="fast", machine_lock="rustup"),
+                    "brew": LintStep(record("brew"), tier="fast", at="check", machine_lock="brew"),
+                    "plain": LintStep(record("plain"), tier="fast", at="check"),
+                    "rustup": LintStep(
+                        record("rustup"), tier="fast", at="check", machine_lock="rustup"
+                    ),
                 }
             )
 
@@ -94,8 +96,8 @@ def _crash() -> None:
 def test_a_failed_step_releases_its_machine_lock(real_ctx: Context) -> None:
     class FailingLockSpace(BaseSpace):
         def _get_lint_steps(self) -> LintSteps:
-            return Steps(
-                {"brew": LintStep(_crash, tier="fast", machine_lock="brew")},
+            return lint_steps(
+                {"brew": LintStep(_crash, tier="fast", at="check", machine_lock="brew")},
             )
 
     with real_ctx, pytest.raises(typer.Exit):
@@ -140,12 +142,13 @@ def test_ctrl_c_ends_a_parallel_step_that_waits_for_its_machine_lock(
 
     class WaitingSpace(BaseSpace):
         def _get_lint_steps(self) -> LintSteps:
-            return Steps(
+            return lint_steps(
                 {
-                    "interrupts": LintStep(interrupt, tier="fast", parallel=True),
+                    "interrupts": LintStep(interrupt, tier="fast", at="check", parallel=True),
                     "waits": LintStep(
                         lambda: ran.append("waits"),
                         tier="fast",
+                        at="check",
                         parallel=True,
                         machine_lock="brew",
                     ),
@@ -181,12 +184,13 @@ def test_a_dry_run_takes_no_machine_lock(tmp_path: Path, held_elsewhere: threadi
 
 class PromptSpace(BaseSpace):
     def _get_lint_steps(self) -> LintSteps:
-        return Steps(
+        return lint_steps(
             {
-                "quiet": LintStep(lambda: self.ctx.run("echo fine"), tier="fast"),
+                "quiet": LintStep(lambda: self.ctx.run("echo fine"), tier="fast", at="check"),
                 "prompts": LintStep(
                     lambda: self.ctx.run("echo asked", interactive=True),
                     tier="fast",
+                    at="check",
                     interactive=True,
                 ),
             }

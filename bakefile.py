@@ -392,7 +392,7 @@ class MyBakebook(
         return (
             super()
             ._get_lint_steps()
-            .add({"locked-pins": LintStep(self._guard_locked_pins, parallel=True)})
+            .add({"locked-pins": LintStep(self._guard_locked_pins, at="check", parallel=True)})
         )
 
     def _guard_locked_pins(self) -> None:
