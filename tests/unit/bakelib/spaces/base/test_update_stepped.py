@@ -934,3 +934,25 @@ def test_built_in_update_steps_run_in_the_audited_order(
         "apply-migrations",
         "managed-content-refresh",
     ]
+
+
+def test_update_carries_on_with_a_warning_when_mise_upgrade_fails(real_ctx: Context) -> None:
+    with real_ctx, patch.object(real_ctx, "run", side_effect=typer.Exit(1)):
+        BaseSpace().update(include=["mise-upgrade"])
+
+    warning, tally = real_ctx.summary.entries
+    assert warning.severity == "warning"
+    assert "mise upgrade failed" in plain_text(warning)
+    assert tally.severity == "success"
+    assert plain_text(tally).startswith("update  1 passed in ")
+
+
+def test_update_stops_when_mise_upgrade_is_interrupted(real_ctx: Context) -> None:
+    with (
+        real_ctx,
+        patch.object(real_ctx, "run", side_effect=typer.Exit(130)),
+        pytest.raises(typer.Exit),
+    ):
+        BaseSpace().update(include=["mise-upgrade"])
+
+    assert [entry.severity for entry in real_ctx.summary.entries] == ["error"]

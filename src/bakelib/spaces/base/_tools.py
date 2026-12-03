@@ -283,6 +283,17 @@ class _ToolsSpace(_LintSpace):
         for install_command in self._get_install_commands():
             self.ctx.run(install_command)
 
+    def _upgrade_mise_tools(self) -> None:
+        try:
+            self.ctx.run("mise upgrade")
+        except typer.Exit as exc:
+            if exc.exit_code == INTERRUPTED_EXIT_CODE:
+                raise
+            # TODO: let this fail again once brew's mise can verify attestations: https://github.com/jdx/mise/issues/16409
+            self.ctx.summary.warning(
+                "mise upgrade failed, so some tools may be out of date; the other steps still ran"
+            )
+
     def _get_update_steps(self) -> UpdateSteps:
         tools = partial(UpdateStep, tier=TOOLS_TIER, parallel=True)
         project = partial(UpdateStep, parallel=True)
@@ -297,7 +308,7 @@ class _ToolsSpace(_LintSpace):
                 ),
                 # an anchor: it can replace uv itself, so the uv steps start after it
                 "mise-upgrade": UpdateStep(
-                    lambda: self.ctx.run("mise upgrade"),
+                    self._upgrade_mise_tools,
                     tier=TOOLS_TIER,
                     priority=UpdateStage.TOOLS - 5,
                 ),
