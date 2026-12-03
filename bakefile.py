@@ -29,10 +29,13 @@ from bakelib import (
     PythonLibSpace,
     RenovateSpace,
     SecurityGitHubActionsSpace,
+    Step,
+    Steps,
     UpdateStep,
     UpdateSteps,
     ZervFlowGitHubActionsSpace,
     params,
+    run_stepped,
 )
 from bakelib.spaces.github_actions import (
     ZERV_FLOW_PYTHON_LIB,
@@ -72,6 +75,7 @@ DEMO_LONG_FAILING = (
     'for i in $(seq 1 12); do echo "step $i/16: building module_$i"; sleep 0.15; done;'
     " echo 'error: module_12 failed to compile' >&2; exit 2"
 )
+DEMO_TIERS = ("fast", "medium", "slow")
 
 
 def demo_tasks(scripts: dict[str, str]) -> list[CliTask]:
@@ -255,6 +259,157 @@ class ConsoleDemoBakebook(Bakebook):
             self._demo_tools()
             self._demo_project()
 
+    def _get_demo_steps(self) -> Steps[Step]:
+        return Steps(
+            {
+                "fetch": Step(
+                    lambda: self.ctx.run("echo fetching; sleep 0.6; echo fetched"),
+                    at="prepare",
+                    tier="fast",
+                ),
+                "generate": Step(
+                    lambda: self.ctx.run("sleep 0.4; echo generated"),
+                    at="prepare",
+                    tier="fast",
+                    after="fetch",
+                ),
+                "format": Step(
+                    lambda: self.ctx.run("sleep 0.5; echo formatted"),
+                    at="check",
+                    tier="fast",
+                    machine_lock="console-demo",
+                ),
+                "lint": Step(
+                    lambda: self.ctx.run(DEMO_PASSING["simple"]),
+                    at="check",
+                    tier="fast",
+                    parallel=True,
+                ),
+                "typecheck": Step(
+                    lambda: self.ctx.run(DEMO_PASSING["python_package"]),
+                    at="check",
+                    tier="medium",
+                    parallel=True,
+                ),
+                "docs": Step(
+                    lambda: self.ctx.run(DEMO_PASSING["docs"]),
+                    at="check",
+                    tier="medium",
+                    parallel=True,
+                ),
+                "test": Step(
+                    lambda: self.ctx.run("echo collecting; sleep 0.8; echo '12 passed'"),
+                    at="check",
+                    tier="medium",
+                ),
+                "e2e": Step(
+                    lambda: self.ctx.run("sleep 1.2; echo 'browser suite passed'"),
+                    at="check",
+                    tier="slow",
+                    after="test",
+                ),
+                "package": Step(
+                    lambda: self.ctx.run("sleep 0.5; echo 'built dist/'"),
+                    at="release",
+                    tier="medium",
+                ),
+                "smoke": Step(
+                    lambda: self.ctx.run("sleep 0.7; echo 'smoke test passed'"),
+                    at="release",
+                    tier="slow",
+                    after="package",
+                ),
+            },
+            checkpoints=["prepare", "check", "release"],
+            tiers=DEMO_TIERS,
+            default_tier="medium",
+        )
+
+    @command(
+        name="stepped",
+        group_name=DEMO,
+        help="A stepped command: checkpoints, a parallel batch, a lock and three tiers",
+    )
+    def demo_stepped(
+        self,
+        fast: params.FastOption = 0,
+        slow: params.SlowOption = 0,
+        tier: Annotated[list[str] | None, params.tier_option(DEMO_TIERS)] = None,
+        include: params.IncludeOption = None,
+        exclude: params.ExcludeOption = None,
+        plan: params.PlanOption = False,
+        fail_fast: params.FailFastOption = False,
+        concurrency: params.ConcurrencyOption = 0,
+    ) -> None:
+        run_stepped(
+            self.ctx,
+            "stepped",
+            self._get_demo_steps,
+            fast=fast,
+            slow=slow,
+            tier=tier,
+            include=include,
+            exclude=exclude,
+            plan=plan,
+            fail_fast=fail_fast,
+            concurrency=concurrency,
+        )
+
+    @command(name="stepped-fail", group_name=DEMO, help="A stepped command, one batch step fails")
+    def demo_stepped_fail(self) -> None:
+        run_stepped(
+            self.ctx,
+            "stepped-fail",
+            lambda: self._get_demo_steps().replace(
+                "typecheck", run=lambda: self.ctx.run(DEMO_FAILING)
+            ),
+        )
+
+    @command(name="stepped-plan", group_name=DEMO, help="The --plan table of a stepped command")
+    def demo_stepped_plan(self) -> None:
+        self.demo_stepped(plan=True)
+
+    @command(
+        name="stepped-not-run",
+        group_name=DEMO,
+        help="A stepped command under -f, its tally counts the steps left out",
+    )
+    def demo_stepped_not_run(self) -> None:
+        self.demo_stepped(fast=1)
+
+    @command(
+        name="stepped-flat",
+        group_name=DEMO,
+        help="A stepped command without checkpoints or tiers, in declared order",
+    )
+    def demo_stepped_flat(self) -> None:
+        run_stepped(
+            self.ctx,
+            "stepped-flat",
+            lambda: Steps(
+                {
+                    "build": Step(lambda: self.ctx.run("sleep 0.4; echo built")),
+                    "lint": Step(lambda: self.ctx.run(DEMO_PASSING["simple"]), parallel=True),
+                    "docs": Step(lambda: self.ctx.run(DEMO_PASSING["docs"]), parallel=True),
+                    "test": Step(lambda: self.ctx.run("sleep 0.6; echo '12 passed'")),
+                }
+            ),
+        )
+
+    @command(
+        name="stepped-error-fail",
+        group_name=DEMO,
+        help="A stepped command with a misspelt at=, failing before any step runs",
+    )
+    def demo_stepped_error_fail(self) -> None:
+        run_stepped(
+            self.ctx,
+            "stepped-error-fail",
+            lambda: self._get_demo_steps().add(
+                {"tag": Step(lambda: self.ctx.run("echo tagged"), at="relase", tier="medium")}
+            ),
+        )
+
     @command(
         name="all", group_name=DEMO, help="Every scene in turn, each passing or failing as meant"
     )
@@ -282,6 +437,12 @@ class ConsoleDemoBakebook(Bakebook):
             "sequential-collapse": self.demo_sequential_collapse,
             "sequential-collapse-fail": self.demo_sequential_collapse_fail,
             "dry-run": self.demo_dry_run,
+            "stepped": self.demo_stepped,
+            "stepped-fail": self.demo_stepped_fail,
+            "stepped-plan": self.demo_stepped_plan,
+            "stepped-not-run": self.demo_stepped_not_run,
+            "stepped-flat": self.demo_stepped_flat,
+            "stepped-error-fail": self.demo_stepped_error_fail,
         }
         wrong = []
         for name, scene in scenes.items():
