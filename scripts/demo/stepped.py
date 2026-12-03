@@ -2,7 +2,13 @@ from typing import Annotated
 
 from bake import Bakebook, command
 from bakelib import Step, Steps, params, run_stepped
-from scripts.demo._common import DEMO, DEMO_FAILING, DEMO_PASSING
+from scripts.demo._common import (
+    DEMO,
+    DEMO_FAILING,
+    DEMO_PASSING,
+    show_command,
+    stepped_line,
+)
 
 DEMO_TIERS = ("fast", "medium", "slow")
 
@@ -89,7 +95,22 @@ class SteppedDemoBakebook(Bakebook):
         plan: params.PlanOption = False,
         fail_fast: params.FailFastOption = False,
         concurrency: params.ConcurrencyOption = 0,
+        verbose: params.StepsVerboseOption = False,
     ) -> None:
+        show_command(
+            stepped_line(
+                "stepped",
+                fast=fast,
+                slow=slow,
+                tier=tier,
+                include=include,
+                exclude=exclude,
+                plan=plan,
+                fail_fast=fail_fast,
+                concurrency=concurrency,
+                verbose=verbose,
+            )
+        )
         run_stepped(
             self.ctx,
             "stepped",
@@ -102,10 +123,12 @@ class SteppedDemoBakebook(Bakebook):
             plan=plan,
             fail_fast=fail_fast,
             concurrency=concurrency,
+            verbose=verbose,
         )
 
     @command(name="stepped-fail", group_name=DEMO, help="A stepped command, one batch step fails")
     def demo_stepped_fail(self) -> None:
+        show_command(stepped_line("stepped-fail"))
         run_stepped(
             self.ctx,
             "stepped-fail",
@@ -114,24 +137,13 @@ class SteppedDemoBakebook(Bakebook):
             ),
         )
 
-    @command(name="stepped-plan", group_name=DEMO, help="The --plan table of a stepped command")
-    def demo_stepped_plan(self) -> None:
-        self.demo_stepped(plan=True)
-
-    @command(
-        name="stepped-not-run",
-        group_name=DEMO,
-        help="A stepped command under -f, its tally counts the steps left out",
-    )
-    def demo_stepped_not_run(self) -> None:
-        self.demo_stepped(fast=1)
-
     @command(
         name="stepped-flat",
         group_name=DEMO,
         help="A stepped command without checkpoints or tiers, in declared order",
     )
     def demo_stepped_flat(self) -> None:
+        show_command(stepped_line("stepped-flat"))
         run_stepped(
             self.ctx,
             "stepped-flat",
@@ -151,6 +163,7 @@ class SteppedDemoBakebook(Bakebook):
         help="A stepped command with a misspelt at=, failing before any step runs",
     )
     def demo_stepped_error_fail(self) -> None:
+        show_command(stepped_line("stepped-error-fail"))
         run_stepped(
             self.ctx,
             "stepped-error-fail",
