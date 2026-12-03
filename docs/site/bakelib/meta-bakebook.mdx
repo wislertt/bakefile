@@ -45,6 +45,8 @@ A SubBakebook can be a `MetaBakebook` itself, so `bake foreach` nests.
 
 A SubBakebook that lacks the command fails like any other failure. The run ends with a summary and exits non-zero when any SubBakebook failed.
 
+Under a dry run (`bake -n foreach update`), foreach still starts every SubBakebook, each as its own dry run: `bake -C <dir> -n <command> [args]`. Each SubBakebook prints what it would do, not only the command line foreach would start. A SubBakebook's dry-run output is shown like any other output (streamed with `-c 1`, under its row when it fails).
+
 Each SubBakebook is its own bake run, so its [run summary](/concepts/context#run-summary) (the tally of a stepped command, for example) is the last part of its entry's output: shown with the rest of that output, under the entry's row when it failed and in the stream with `-c 1`. The root does not gather them into its own run summary.
 
 On a terminal, each running SubBakebook owns one line, redrawn in place: a spinner, its name, the last line of its output (its command until it writes any) and its elapsed time. A line that ends turns into its result:
@@ -139,7 +141,7 @@ bakebook = RootSpace(sub_bakebooks=["packages/*"])
 
 ## From your own command
 
-`bake foreach` is a thin wrapper around the protected step `_foreach(args, *, include=None, exclude=None, concurrency=None, fail_fast=True)`, so any command of a subclass can run a batch over the SubBakebooks without parsing CLI flags. It behaves exactly as `bake foreach` with the same options: it honours `--dry-run`, applies the `foreach_commands` table, and uses the command's concurrency from the table, then `foreach_concurrency`, when `concurrency` is not given.
+`bake foreach` is a thin wrapper around the protected step `_foreach(args, *, include=None, exclude=None, concurrency=None, fail_fast=True)`, so any command of a subclass can run a batch over the SubBakebooks without parsing CLI flags. It behaves exactly as `bake foreach` with the same options: it passes `--dry-run` on to each SubBakebook, applies the `foreach_commands` table, and uses the command's concurrency from the table, then `foreach_concurrency`, when `concurrency` is not given.
 
 ```python
 from bake import command
