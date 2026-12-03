@@ -70,9 +70,11 @@ class MyBakebook(
     }
 
     foreach_commands: Mapping[str, ForeachCommand] = {
-        "update": ForeachCommand(args=["-ff"]),
+        "update": ForeachCommand(args=["-ff"], verbose=True),
         "hello": ForeachCommand(),
         "foo": ForeachCommand(sub_bakebooks=["examples/simple"]),
+        "warm": ForeachCommand(verbose=True),
+        "check": ForeachCommand(),
     }
 
     def test(self, durations: params.DurationsOption = None) -> None:

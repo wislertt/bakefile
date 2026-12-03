@@ -6,10 +6,10 @@ Spec: [foreach commands](../spec.md). Decision record: ADR 0014.
 
 **Blocked by:** 01, 04
 
-**Status:** ready-for-agent
+**Status:** resolved
 
-- [ ] `foreach` takes `-v`/`--verbose`; with it the runner shows passing output.
-- [ ] `ForeachCommand` takes `verbose` (default false); `-v` is appended to the child command only when it is set.
-- [ ] A foreach run inside a step of a stepped command run with `-v` shows passing output.
-- [ ] The root bakefile declares `update` verbose.
-- [ ] The MetaBakebook docs describe `-v` and `verbose`.
+- [x] `foreach` takes `-v`/`--verbose`; with it the runner shows passing output.
+- [x] `ForeachCommand` takes `verbose` (default false); `-v` is appended to the child command only when it is set.
+- [x] A foreach run inside a step of a stepped command run with `-v` shows passing output.
+- [x] The root bakefile declares `update` verbose.
+- [x] The MetaBakebook docs describe `-v` and `verbose`.
