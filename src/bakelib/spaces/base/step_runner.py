@@ -336,7 +336,7 @@ def _run_step_showing_its_traceback(
 
 def _run_alone(ctx: Context, name: str, step: Step, *, width: RowWidth) -> tuple[int, RowStatus]:
     # a folded row would hide the prompt of a step that may ask
-    collapse = ctx.verbosity == 0 and not step.interactive
+    collapse = not ctx.show_output and not step.interactive
     row = None
     try:
         with ctx.step(name, collapse=collapse, name_width=width.value):
@@ -443,7 +443,7 @@ def _run_together(
     names = [item.name for item in batch]
     codes_at_interrupt: dict[str, int | None] | None = None
     try:
-        with StepBatch(names, collapse=ctx.verbosity == 0, name_width=name_width) as display:
+        with StepBatch(names, collapse=not ctx.show_output, name_width=name_width) as display:
             try:
                 for future in [executor.submit(work, display, item) for item in batch]:
                     wait_interruptibly(future.result)
@@ -565,29 +565,32 @@ def run_stepped_command(
     around: StepAround = _no_around,
     then: Callable[[StepsResult], None] | None = None,
     name_width: RowWidth | None = None,
+    verbose: bool = False,
 ) -> None:
     result: StepsResult | None = None
-    try:
+    # a stepped command that a verbose one's step starts stays unfolded too
+    with ctx.override_show_output(ctx.show_output or verbose):
         try:
-            result = run_steps(
-                ctx,
-                plan,
-                fail_fast=fail_fast,
-                concurrency=concurrency,
-                around=around,
-                name_width=name_width,
-            )
-        except StepsInterrupted as exc:
-            result = exc.result
-            raise
+            try:
+                result = run_steps(
+                    ctx,
+                    plan,
+                    fail_fast=fail_fast,
+                    concurrency=concurrency,
+                    around=around,
+                    name_width=name_width,
+                )
+            except StepsInterrupted as exc:
+                result = exc.result
+                raise
+            finally:
+                # also after an interrupt or a failure: it may have steps of its own to count
+                if result is not None and then is not None:
+                    then(result)
         finally:
-            # also after an interrupt or a failure: it may have steps of its own to count
-            if result is not None and then is not None:
-                then(result)
-    finally:
-        # a dry run ran nothing, so it has no result to report
-        if result is not None and not ctx.dry_run:
-            add_tally(ctx.summary, command, result)
+            # a dry run ran nothing, so it has no result to report
+            if result is not None and not ctx.dry_run:
+                add_tally(ctx.summary, command, result)
     if result.failed:
         raise typer.Exit(1)
 
@@ -640,6 +643,7 @@ def run_stepped(
     fail_fast: bool = False,
     concurrency: int = 0,
     around: StepAround = _no_around,
+    verbose: bool = False,
 ) -> None:
     stepped = plan_stepped_or_exit(
         get_steps, fast=fast, slow=slow, tier=tier, include=include, exclude=exclude
@@ -654,4 +658,5 @@ def run_stepped(
         fail_fast=fail_fast,
         concurrency=concurrency,
         around=around,
+        verbose=verbose,
     )

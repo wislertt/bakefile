@@ -249,6 +249,13 @@ def test_setup_dev_cli_takes_the_selection_flags(real_ctx: Context) -> None:
     assert commands_ran(result.output) == ["tools-anchor", "tools-a", "project-a"]
 
 
+def test_setup_dev_cli_takes_verbose(real_ctx: Context) -> None:
+    result = invoke(SteppedSpace(), ["setup-dev", "-v", "--tier", "tools"], real_ctx)
+
+    assert result.exit_code == 0, result.output
+    assert commands_ran(result.output) == ["tools-anchor", "tools-a"]
+
+
 def test_setup_dev_cli_takes_tier_more_than_once_with_plan(real_ctx: Context) -> None:
     result = invoke(
         SteppedSpace(), ["setup-dev", "--tier", "tools", "--tier", "project", "--plan"], real_ctx

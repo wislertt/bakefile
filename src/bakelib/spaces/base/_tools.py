@@ -28,6 +28,7 @@ from bakelib._params import (
     FailFastOption,
     IncludeOption,
     PlanOption,
+    StepsVerboseOption,
     tier_option,
 )
 from bakelib.utils._mise import (
@@ -121,6 +122,7 @@ class _UpdateFlags:
     exclude: Sequence[str] | None = None
     fail_fast: bool = True
     concurrency: int = 0
+    verbose: bool = False
 
     def as_args(self) -> list[str]:
         args: list[str] = []
@@ -139,6 +141,8 @@ class _UpdateFlags:
             args.append("--no-fail-fast")
         if self.concurrency:
             args += ["--concurrency", str(self.concurrency)]
+        if self.verbose:
+            args.append("-v")
         return args
 
 
@@ -365,6 +369,7 @@ class _ToolsSpace(_LintSpace):
             around=self._platform_step_context(),
             then=then,
             name_width=name_width,
+            verbose=flags.verbose,
         )
 
     @command(help="Setup development environment")
@@ -378,6 +383,7 @@ class _ToolsSpace(_LintSpace):
         plan: PlanOption = False,
         fail_fast: FailFastOption = True,
         concurrency: ConcurrencyOption = 0,
+        verbose: StepsVerboseOption = False,
     ) -> None:
         run_stepped(
             self.ctx,
@@ -392,6 +398,7 @@ class _ToolsSpace(_LintSpace):
             fail_fast=fail_fast,
             concurrency=concurrency,
             around=self._platform_step_context(),
+            verbose=verbose,
         )
 
     def _assert_which_path(
@@ -484,8 +491,9 @@ class _ToolsSpace(_LintSpace):
         plan: PlanOption = False,
         fail_fast: FailFastOption = True,
         concurrency: ConcurrencyOption = 0,
+        verbose: StepsVerboseOption = False,
     ) -> None:
-        flags = _UpdateFlags(fast, slow, tier, include, exclude, fail_fast, concurrency)
+        flags = _UpdateFlags(fast, slow, tier, include, exclude, fail_fast, concurrency, verbose)
         stepped = self._plan_update(flags)
         if plan:
             stepped.show()
@@ -521,8 +529,9 @@ class _ToolsSpace(_LintSpace):
         exclude: ExcludeOption = None,
         fail_fast: FailFastOption = True,
         concurrency: ConcurrencyOption = 0,
+        verbose: StepsVerboseOption = False,
     ) -> None:
-        flags = _UpdateFlags(fast, slow, tier, include, exclude, fail_fast, concurrency)
+        flags = _UpdateFlags(fast, slow, tier, include, exclude, fail_fast, concurrency, verbose)
         stepped = self._plan_update(flags)
         planned = stepped.planned
         _, after = _split_at_post(stepped)

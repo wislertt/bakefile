@@ -50,6 +50,10 @@ PlanOption = Annotated[
 FailFastOption = Annotated[
     bool, typer.Option("--fail-fast/--no-fail-fast", help="Stop at the first failed step")
 ]
+StepsVerboseOption = Annotated[
+    bool,
+    typer.Option("-v", "--verbose", help="Show every step's output, passing ones included"),
+]
 ConcurrencyOption = Annotated[
     int,
     typer.Option(
@@ -76,6 +80,7 @@ __all__ = [
     "PublishTokenOption",
     "PublishVersionOption",
     "SlowOption",
+    "StepsVerboseOption",
     "TierOption",
     "VerboseBoolOption",
     "fast_bool_option",

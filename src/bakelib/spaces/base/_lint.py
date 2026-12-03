@@ -10,6 +10,7 @@ from bakelib._params import (
     FailFastOption,
     IncludeOption,
     PlanOption,
+    StepsVerboseOption,
     tier_option,
 )
 
@@ -45,6 +46,7 @@ class _LintSpace(_MigrationsSpace):
         plan: PlanOption = False,
         fail_fast: FailFastOption = False,
         concurrency: ConcurrencyOption = 0,
+        verbose: StepsVerboseOption = False,
     ) -> None:
         run_stepped(
             self.ctx,
@@ -58,6 +60,7 @@ class _LintSpace(_MigrationsSpace):
             plan=plan,
             fail_fast=fail_fast,
             concurrency=concurrency,
+            verbose=verbose,
         )
 
     def _get_lint_steps(self) -> LintSteps:

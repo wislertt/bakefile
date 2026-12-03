@@ -341,10 +341,52 @@ def test_lint_on_a_terminal_folds_a_pass_to_its_row_and_keeps_a_failure_under_th
     assert "fine" not in "".join(lines)
 
 
-def test_lint_verbose_shows_every_step_in_full(tmp_path: Path, terminal: io.StringIO) -> None:
-    with context(chdir=tmp_path, dry_run=False, verbosity=1), pytest.raises(typer.Exit):
-        ShellSpace().lint()
+def test_lint_verbose_shows_every_step_in_full(real_ctx: Context, terminal: io.StringIO) -> None:
+    with real_ctx, pytest.raises(typer.Exit):
+        ShellSpace().lint(verbose=True)
 
     lines = strip_ansi(terminal.getvalue()).splitlines()
     assert "● passes" in lines
     assert f"{MARKS.cmd} echo fine" in lines
+
+
+class ParallelShellSpace(BaseSpace):
+    def _get_lint_steps(self) -> LintSteps:
+        return lint_steps(
+            {
+                name: LintStep(
+                    lambda name=name: self.ctx.run(f"echo {name}-said"),
+                    tier="fast",
+                    at="check",
+                    parallel=True,
+                )
+                for name in ("one", "two")
+            }
+        )
+
+
+def test_lint_verbose_unfolds_a_parallel_batch(real_ctx: Context, terminal: io.StringIO) -> None:
+    with real_ctx:
+        ParallelShellSpace().lint(verbose=True, concurrency=2)
+
+    text = strip_ansi(terminal.getvalue())
+    assert f"{MARKS.cmd} echo one-said" in text
+    assert f"{MARKS.cmd} echo two-said" in text
+
+
+def test_global_verbosity_alone_keeps_passing_steps_folded(
+    tmp_path: Path, terminal: io.StringIO
+) -> None:
+    with context(chdir=tmp_path, dry_run=False, verbosity=3), pytest.raises(typer.Exit):
+        ShellSpace().lint()
+
+    lines = strip_ansi(terminal.getvalue()).splitlines()
+    assert lines[0].rsplit("  ", 1)[0] == "✓ passes      "
+    assert "fine" not in "".join(lines)
+
+
+def test_lint_cli_takes_verbose(real_ctx: Context) -> None:
+    result = invoke(ShellSpace(), ["lint", "-v", "--exclude", "fails-longer"], real_ctx)
+
+    assert result.exit_code == 0
+    assert f"{MARKS.cmd} echo fine" in strip_ansi(result.output)
