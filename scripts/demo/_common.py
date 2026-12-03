@@ -1,4 +1,7 @@
-from bake import CliTask
+import shlex
+from collections.abc import Sequence
+
+from bake import CliTask, console
 
 DEMO = "demo"
 DEMO_FAILING = (
@@ -28,3 +31,45 @@ def demo_tasks(scripts: dict[str, str]) -> list[CliTask]:
     return [
         CliTask(f"examples/{name.replace('_', '-')}", script) for name, script in scripts.items()
     ]
+
+
+# counted so `bake demo all` can fail a scene that printed no `$ ...` line
+_shown_lines: list[str] = []
+
+
+def show_command(line: str, *, api: str | None = None) -> None:
+    console.echo(f"$ {line}", stderr=True, style="bold", markup=False, highlight=False)
+    if api:
+        console.echo(api, stderr=True, style="dim", markup=False, highlight=False)
+    _shown_lines.append(line)
+
+
+def shown_count() -> int:
+    return len(_shown_lines)
+
+
+def stepped_line(
+    scene: str,
+    *,
+    fast: int = 0,
+    slow: int = 0,
+    tier: Sequence[str] | None = None,
+    include: Sequence[str] | None = None,
+    exclude: Sequence[str] | None = None,
+    plan: bool = False,
+    fail_fast: bool = False,
+    concurrency: int = 0,
+    verbose: bool = False,
+) -> str:
+    flags = [
+        *(["-" + "f" * fast] if fast else []),
+        *(["-" + "s" * slow] if slow else []),
+        *(f"--tier {shlex.quote(name)}" for name in tier or ()),
+        *(f"--include {shlex.quote(name)}" for name in include or ()),
+        *(f"--exclude {shlex.quote(name)}" for name in exclude or ()),
+        *(["--plan"] if plan else []),
+        *(["--fail-fast"] if fail_fast else []),
+        *([f"-c {concurrency}"] if concurrency else []),
+        *(["-v"] if verbose else []),
+    ]
+    return " ".join(["bake demo", scene, *flags])

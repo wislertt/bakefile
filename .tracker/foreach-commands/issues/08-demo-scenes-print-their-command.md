@@ -6,10 +6,10 @@ Spec: [foreach commands](../spec.md).
 
 **Blocked by:** 04
 
-**Status:** ready-for-agent
+**Status:** resolved
 
-- [ ] Every existing scene prints its `$ ...` line, in its own command and in `bake demo all`.
-- [ ] `stepped-plan` and `stepped-meta-plan` go; `bake demo stepped --plan` and `bake demo stepped-meta --plan` replace them.
-- [ ] `bake demo stepped -v` and `bake demo stepped-meta -v` work, and `demo all` plays a `-v` scene for each.
-- [ ] Scenes with different steps (`stepped-fail`, `stepped-flat` and the like) stay separate commands.
-- [ ] `bake demo all` fails when a scene printed no `$ ...` line, and ends with its success line otherwise.
+- [x] Every existing scene prints its `$ ...` line, in its own command and in `bake demo all`.
+- [x] `stepped-plan` and `stepped-meta-plan` go; `bake demo stepped --plan` and `bake demo stepped-meta --plan` replace them.
+- [x] `bake demo stepped -v` and `bake demo stepped-meta -v` work, and `demo all` plays a `-v` scene for each.
+- [x] Scenes with different steps (`stepped-fail`, `stepped-flat` and the like) stay separate commands.
+- [x] `bake demo all` fails when a scene printed no `$ ...` line, and ends with its success line otherwise.

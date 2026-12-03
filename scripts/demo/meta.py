@@ -1,6 +1,6 @@
 from bake import command
 from bakelib import MetaBakebook, Step, Steps, params, run_stepped
-from scripts.demo._common import DEMO, DEMO_PASSING
+from scripts.demo._common import DEMO, DEMO_PASSING, show_command, stepped_line
 
 
 class MetaDemoBakebook(MetaBakebook):
@@ -20,10 +20,12 @@ class MetaDemoBakebook(MetaBakebook):
 
     @command(name="foreach", group_name=DEMO, help="foreach on examples/, in parallel")
     def demo_foreach(self) -> None:
+        show_command("bake demo foreach", api='self._foreach(["hello"])')
         self._foreach(["hello"])
 
     @command(name="foreach-sequential", group_name=DEMO, help="foreach on examples/, one by one")
     def demo_foreach_sequential(self) -> None:
+        show_command("bake demo foreach-sequential", api='self._foreach(["hello"], concurrency=1)')
         self._foreach(["hello"], concurrency=1)
 
     @command(
@@ -32,6 +34,7 @@ class MetaDemoBakebook(MetaBakebook):
         help="foreach on examples/ with a command only one of them has",
     )
     def demo_foreach_fail(self) -> None:
+        show_command("bake demo foreach-fail", api='self._foreach(["foo"], fail_fast=False)')
         self._foreach(["foo"], fail_fast=False)
 
     @command(
@@ -39,9 +42,10 @@ class MetaDemoBakebook(MetaBakebook):
         group_name=DEMO,
         help="A stepped command whose step runs foreach, its rows nested under the step",
     )
-    def demo_stepped_meta(self, plan: params.PlanOption = False) -> None:
-        run_stepped(self.ctx, "stepped-meta", self._get_meta_demo_steps, plan=plan)
-
-    @command(name="stepped-meta-plan", group_name=DEMO, help="The --plan table of stepped-meta")
-    def demo_stepped_meta_plan(self) -> None:
-        self.demo_stepped_meta(plan=True)
+    def demo_stepped_meta(
+        self,
+        plan: params.PlanOption = False,
+        verbose: params.StepsVerboseOption = False,
+    ) -> None:
+        show_command(stepped_line("stepped-meta", plan=plan, verbose=verbose))
+        run_stepped(self.ctx, "stepped-meta", self._get_meta_demo_steps, plan=plan, verbose=verbose)
