@@ -647,6 +647,20 @@ class TestForeachCommandSubBakebooks:
         with pytest.raises(ValidationError, match="'services/web'"):
             RootBakebook(sub_bakebooks=["apps/*"])
 
+    def test_entry_inside_a_glob_that_matches_no_sub_bakebook_fails_before_any_runner(
+        self, runners: dict[str, list[FakeRunner]]
+    ) -> None:
+        bakebook = MetaBakebook(
+            sub_bakebooks=["apps/*", "infra"],
+            foreach_commands={"build": ForeachCommand(sub_bakebooks=["apps/web", "apps/nope"])},
+        )
+
+        result = invoke(bakebook, ["foreach", "build"])
+
+        assert result.exit_code == 1
+        assert "'apps/nope'" in result.output
+        assert runners == {"parallel": [], "sequential": []}
+
     def test_include_and_exclude_narrow_within_the_commands_sub_bakebooks(
         self, runners: dict[str, list[FakeRunner]]
     ) -> None:

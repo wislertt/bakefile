@@ -3,7 +3,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from fnmatch import fnmatchcase
 from pathlib import Path
-from typing import Annotated, Any
+from typing import Annotated
 
 import typer
 from pydantic import Field, model_validator
@@ -59,13 +59,17 @@ def _sub_bakebook_name(bakefile: Path) -> str:
     return bakefile.as_posix()
 
 
-def _parts(path: str) -> list[str]:
+def _as_sub_bakebook(entry: "str | SubBakebook") -> SubBakebook:
+    return entry if isinstance(entry, SubBakebook) else SubBakebook(entry)
+
+
+def _path_segments(path: str) -> list[str]:
     return _sub_bakebook_name(Path(path)).split("/")
 
 
 def _overlaps(path: str, pattern: str) -> bool:
     # segment by segment, so a glob never crosses a "/", as in the SubBakebook globs
-    left, right = _parts(path), _parts(pattern)
+    left, right = _path_segments(path), _path_segments(pattern)
     return len(left) == len(right) and all(
         fnmatchcase(a, b) or fnmatchcase(b, a) for a, b in zip(left, right, strict=True)
     )
@@ -83,9 +87,13 @@ def _fail(message: str) -> typer.Exit:
     return typer.Exit(1)
 
 
+class _ForeachHelpCommand(BakeCommand):
+    pass
+
+
 def _help_command(bakebook: "MetaBakebook") -> type[BakeCommand]:
     # the table is per bakebook, so the help is built when shown, not when declared
-    class ForeachHelpCommand(BakeCommand):
+    class ForeachHelpCommand(_ForeachHelpCommand):
         def collect_usage_pieces(self, ctx: ClickContext) -> list[str]:
             names = list(bakebook.foreach_commands)
             command = "{" + "|".join(names) + "}" if names else "COMMAND"
@@ -115,7 +123,7 @@ class MetaBakebook(Bakebook):
 
     @model_validator(mode="after")
     def _check_foreach_sub_bakebooks(self) -> "MetaBakebook":
-        own = [e.path if isinstance(e, SubBakebook) else e for e in self.sub_bakebooks]
+        own = [_as_sub_bakebook(e).path for e in self.sub_bakebooks]
         for name, foreach_command in self.foreach_commands.items():
             for entry in foreach_command.sub_bakebooks:
                 if not any(_overlaps(entry, path) for path in own):
@@ -126,7 +134,7 @@ class MetaBakebook(Bakebook):
         return self
 
     def _register_command(self, method: CommandFunction, cmd_kwargs: CommandKwargs) -> None:
-        if method.__name__ == "foreach":
+        if cmd_kwargs.cls is _ForeachHelpCommand:
             cmd_kwargs = replace(cmd_kwargs, cls=_help_command(self))
         super()._register_command(method, cmd_kwargs)
 
@@ -143,7 +151,7 @@ class MetaBakebook(Bakebook):
             lines.append(f"  {name.ljust(width)}  {'; '.join(details)}")
         paths: dict[str, None] = {}
         for entry in self.sub_bakebooks:
-            path = entry.path if isinstance(entry, SubBakebook) else entry
+            path = _as_sub_bakebook(entry).path
             # the help still shows when an entry is wrong, so the user can see which one
             names = [_sub_bakebook_name(b) for b in _find_bakefiles(path)]
             paths.update(dict.fromkeys(names or [f"{path} (matches nothing)"]))
@@ -157,6 +165,12 @@ class MetaBakebook(Bakebook):
         entries = self.foreach_commands[name].sub_bakebooks
         if not entries:
             return tasks
+        for entry in entries:
+            # the load check compares text only: "apps/nope" passes it against "apps/*"
+            if not any(_overlaps(t.name, entry) for t in tasks):
+                raise _fail(
+                    f"Foreach command {name!r}: SubBakebook {entry!r} matches no SubBakebook"
+                )
         return [t for t in tasks if any(_overlaps(t.name, entry) for entry in entries)]
 
     def _check_declared(self, args: Sequence[str]) -> None:
@@ -166,7 +180,7 @@ class MetaBakebook(Bakebook):
         declared = ", ".join(self.foreach_commands) or "none declared"
         raise _fail(f"{name!r} is not a foreach command. Foreach commands: {declared}")
 
-    def _with_default_args(self, args: Sequence[str]) -> list[str]:
+    def _sub_bakebook_args(self, args: Sequence[str]) -> list[str]:
         default = self.foreach_commands.get(args[0]) if args else None
         # the user's arguments replace the defaults whole, so count flags never add up
         given = list(args) if default is None or len(args) > 1 else [*args, *default.args]
@@ -186,7 +200,7 @@ class MetaBakebook(Bakebook):
     def _get_tasks(self, args: list[str]) -> list[CliTask]:
         tasks: dict[str, CliTask] = {}
         for entry in self.sub_bakebooks:
-            sub = entry if isinstance(entry, SubBakebook) else SubBakebook(entry)
+            sub = _as_sub_bakebook(entry)
             bakefiles = _find_bakefiles(sub.path)
             if not bakefiles:
                 raise _fail(f"SubBakebook {sub.path!r} matches no bakefile.py")
@@ -227,10 +241,9 @@ class MetaBakebook(Bakebook):
         self._check_declared(args)
         # each SubBakebook does its own dry run, so the user sees what it would do
         dry_run = ["-n"] if self.ctx.dry_run else []
-        # the command's own SubBakebooks first, then the filters narrow within them
         tasks = self._filter_tasks(
             self._command_tasks(
-                args[0], self._get_tasks([*dry_run, *self._with_default_args(args)])
+                args[0], self._get_tasks([*dry_run, *self._sub_bakebook_args(args)])
             ),
             include or [],
             exclude or [],
@@ -246,11 +259,13 @@ class MetaBakebook(Bakebook):
         show_output = self.ctx.show_output
         if budget == 1:
             # outside a step output streams whole; inside, a streamed batch folds passing runs
-            keep: dict[str, Any] = (
-                {"stream": False, "show_success_output": True} if show_output and in_step else {}
-            )
+            keep_output = show_output and in_step
             runner = SequentialCliTaskRunner(
-                tasks, fail_fast=fail_fast, show_summary=show_summary, **keep
+                tasks,
+                fail_fast=fail_fast,
+                show_summary=show_summary,
+                stream=not keep_output,
+                show_success_output=True if keep_output else None,
             )
         else:
             runner = ParallelCliTaskRunner(
@@ -265,6 +280,7 @@ class MetaBakebook(Bakebook):
     @command(
         help="Run a bake command in each SubBakebook, each in its own bake process",
         context_settings={"allow_interspersed_args": False},
+        cls=_ForeachHelpCommand,
     )
     def foreach(
         self,

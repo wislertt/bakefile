@@ -71,7 +71,6 @@ class BakefileObject:
     bakebook: "Bakebook | None" = None
     bake_log_verbosity: int = DEFAULT_BAKE_LOG_VERBOSITY
     dry_run: bool = DEFAULT_DRY_RUN
-    # a stepped command's own -v: every step of the run shows its output, unfolded
     show_output: bool = False
     bake_log: str = DEFAULT_BAKE_LOG
     bake_log_pretty: bool = DEFAULT_BAKE_LOG_PRETTY
