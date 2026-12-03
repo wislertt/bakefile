@@ -16,6 +16,7 @@ from bake.ui.run.display import BatchDisplay, Entry, EntryEnded, EntryStarted, L
 from bake.ui.run.main import _kill_process_tree
 from bake.ui.run.step import (
     _INDENT,
+    ROW_LINES,
     Window,
     _end,
     _entered,
@@ -27,10 +28,7 @@ from bake.ui.run.step import (
 )
 from bake.utils.settings import bake_settings
 
-__all__ = ["ROW_LINES", "StepBatch"]
-
-# fewer than a step alone gets: the rows that run together share the screen
-ROW_LINES = 3
+__all__ = ["StepBatch"]
 
 
 class _Row(Window):

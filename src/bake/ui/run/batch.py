@@ -36,7 +36,7 @@ from bake.ui.run.main import (
     run_relayed,
     wait_interruptibly,
 )
-from bake.ui.run.step import _INDENT, StepWindow, current_step, step_depth, widen_step
+from bake.ui.run.step import _INDENT, ROW_LINES, StepWindow, current_step, step_depth, widen_step
 
 
 @dataclass(frozen=True, slots=True)
@@ -138,10 +138,11 @@ class CliTaskRunner:
             self._entries(), name_width=self._name_width, indent=self._indent, **options
         )
 
-    def _captured_display(self) -> BatchDisplay:
+    def _captured_display(self, **options: Any) -> BatchDisplay:
         return self._new_display(
             show_success_output=self.show_success_output,
             show_fail_output=self.show_fail_output,
+            **options,
         )
 
     def _run_captured(self, workers: int) -> None:
@@ -250,7 +251,8 @@ class ParallelCliTaskRunner(CliTaskRunner):
         super().__init__(tasks, dry_run=dry_run, show_summary=show_summary, fail_fast=fail_fast)
 
     def _make_display(self) -> BatchDisplay:
-        return self._captured_display()
+        # inside a step its rows draw in the step's live area, with their latest lines as a step's
+        return self._captured_display(window=ROW_LINES if self._window is not None else 0)
 
     def _run_tasks(self) -> None:
         self._run_captured(min(self.max_workers or (os.cpu_count() or 4), len(self.tasks)))

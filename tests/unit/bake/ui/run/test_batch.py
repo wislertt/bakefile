@@ -110,6 +110,29 @@ class TestParallelResultLines:
         assert re.fullmatch(rf"  ✓ b           {TIME}", lines[2])
         assert re.fullmatch(rf"✓ outer         {TIME}", lines[-1])
 
+    def test_inside_a_collapsing_step_each_running_row_shows_its_latest_lines(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        frames: list[list[str]] = []
+        windows: list[rc.StepWindow] = []
+
+        def _run_lines(_cmd, *, on_line, **_):
+            for line in ["one", "two", "three", "four"]:
+                on_line(line)
+            frames.append([line.plain for line in windows[0].frame(80, 24)])
+            return 0
+
+        monkeypatch.setattr(rc, "run_lines", _run_lines)
+        monkeypatch.setattr(rc.console, "err", _terminal(io.StringIO(), no_color=False))
+
+        with rc.console.step("outer", collapse=True):
+            row = rc.current_step()
+            assert row is not None and isinstance(row.window, rc.StepWindow)
+            windows.append(row.window)
+            ParallelCliTaskRunner([task("a")], show_summary=False).run()
+
+        assert frames[0][-3:] == ["  │ two", "  │ three", "  │ four"]
+
     def test_failed_entry_prints_its_output_under_a_gutter_in_written_order(
         self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
     ) -> None:

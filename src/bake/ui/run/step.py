@@ -34,6 +34,8 @@ from bake.ui.run.display import (
 from bake.utils.settings import bake_settings
 
 COLLAPSE_LINES = 8
+# fewer than a step alone gets: the rows that run together share the screen
+ROW_LINES = 3
 GUTTER_WIDTH = 4
 
 INTERRUPTED_EXIT_CODE = 130
@@ -41,6 +43,7 @@ INTERRUPTED_EXIT_CODE = 130
 __all__ = [
     "COLLAPSE_LINES",
     "INTERRUPTED_EXIT_CODE",
+    "ROW_LINES",
     "StepWindow",
     "Window",
     "current_step",
@@ -210,7 +213,8 @@ class StepWindow(Window):
         running: list[Text] = []
         if nested is not None:
             with nested.lock:
-                running = nested.display.frame(width, height, nested.now())
+                # the rows share what the step's own lines leave of the terminal
+                running = nested.display.frame(width, max(2, height - len(own)), nested.now())
         # the latest finished rows, as many as the terminal has room for
         room = max(0, height - 1 - len(own) - len(running))
         return [*own, *kept[len(kept) - min(room, len(kept)) :], *running]
