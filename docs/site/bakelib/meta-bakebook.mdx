@@ -137,6 +137,31 @@ class LayersBakebook(MetaBakebook):
 bakebook = LayersBakebook(sub_bakebooks=["network", "cluster", "apps"])
 ```
 
+### What the help shows
+
+`bake foreach --help` lists what you can run. The usage line names the declared commands, and the end of the help lists each one with its default arguments, its concurrency when set and its SubBakebooks, then the SubBakebook paths found on disk. For `sub_bakebooks=["services/*", "infra"]` and the table `{"update": ForeachCommand(args=["-ff"]), "lint": ForeachCommand(concurrency=1), "build": ForeachCommand(sub_bakebooks=["services/*"])}`:
+
+```text
+Usage: bake foreach [OPTIONS] {update|lint|build} [ARGS]...
+
+...
+
+Foreach commands:
+  update  default args: -ff; SubBakebooks: all
+  lint    default args: none; concurrency: 1; SubBakebooks: all
+  build   default args: none; SubBakebooks: services/*
+
+SubBakebook paths:
+  services/auth
+  services/billing
+  infra
+
+Arguments typed after the command replace its default args whole.
+```
+
+- An empty table shows `Foreach commands: none declared`.
+- A SubBakebook entry that matches no bakefile does not fail the help: it shows as `services/* (matches nothing)`, while a run still fails on it.
+
 ## The concurrency budget
 
 A stepped command such as `bake lint` runs its parallel steps one per CPU too, so `bake foreach lint` could start CPUs times CPUs processes. foreach shares one budget instead:

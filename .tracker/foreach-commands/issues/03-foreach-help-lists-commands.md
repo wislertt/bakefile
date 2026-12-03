@@ -6,11 +6,11 @@ Spec: [foreach commands](../spec.md).
 
 **Blocked by:** 02
 
-**Status:** ready-for-agent
+**Status:** resolved
 
-- [ ] The usage line shows the declared command names.
-- [ ] The epilog lists each command's default arguments, concurrency (when set) and SubBakebooks, and the resolved SubBakebook paths.
-- [ ] An empty table shows "none declared".
-- [ ] The help states that typed arguments replace the default arguments.
-- [ ] A SubBakebook entry matching no bakefile does not fail the help; it is shown as matching nothing.
-- [ ] The MetaBakebook docs show the help.
+- [x] The usage line shows the declared command names.
+- [x] The epilog lists each command's default arguments, concurrency (when set) and SubBakebooks, and the resolved SubBakebook paths.
+- [x] An empty table shows "none declared".
+- [x] The help states that typed arguments replace the default arguments.
+- [x] A SubBakebook entry matching no bakefile does not fail the help; it is shown as matching nothing.
+- [x] The MetaBakebook docs show the help.

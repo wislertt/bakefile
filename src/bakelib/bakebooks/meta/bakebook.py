@@ -7,9 +7,11 @@ from typing import Annotated
 
 import typer
 from pydantic import Field, model_validator
+from rich.markup import escape
 
 from bake import (
     Bakebook,
+    BakeCommand,
     CliTask,
     ParallelCliTaskRunner,
     SequentialCliTaskRunner,
@@ -17,6 +19,8 @@ from bake import (
     console,
     spawn_env,
 )
+from bake._typer_compat import ClickContext, HelpFormatter
+from bake.bakebook.bakebook import CommandFunction, CommandKwargs
 from bake.ui.run.step import current_step
 from bake.utils.constants import DEFAULT_FILE_NAME
 from bake.utils.settings import ENV__BAKE_CONCURRENCY_BUDGET
@@ -78,6 +82,31 @@ def _fail(message: str) -> typer.Exit:
     return typer.Exit(1)
 
 
+def _help_command(bakebook: "MetaBakebook") -> type[BakeCommand]:
+    # the table is per bakebook, so the help is built when shown, not when declared
+    class ForeachHelpCommand(BakeCommand):
+        def collect_usage_pieces(self, ctx: ClickContext) -> list[str]:
+            names = list(bakebook.foreach_commands)
+            command = "{" + "|".join(names) + "}" if names else "COMMAND"
+            pieces = [self.options_metavar] if self.options_metavar else []
+            for param in self.get_params(ctx):
+                is_args = param.name == "args"
+                pieces += [command, "[ARGS]..."] if is_args else param.get_usage_pieces(ctx)
+            return pieces
+
+        def format_help(self, ctx: ClickContext, formatter: HelpFormatter) -> None:
+            paragraphs = bakebook._foreach_help()
+            if self.rich_markup_mode is None:
+                # \b keeps click from rewrapping the lines of a paragraph
+                paragraphs = ["\b\n" + p for p in paragraphs]
+            else:
+                paragraphs = [escape(p) for p in paragraphs]
+            self.epilog = "\n\n".join(paragraphs)
+            super().format_help(ctx, formatter)
+
+    return ForeachHelpCommand
+
+
 class MetaBakebook(Bakebook):
     sub_bakebooks: Annotated[list[str | SubBakebook], Field(default_factory=list)]
     foreach_concurrency: int = 0
@@ -94,6 +123,34 @@ class MetaBakebook(Bakebook):
                         f"of the MetaBakebook's SubBakebooks"
                     )
         return self
+
+    def _register_command(self, method: CommandFunction, cmd_kwargs: CommandKwargs) -> None:
+        if method.__name__ == "foreach":
+            cmd_kwargs = replace(cmd_kwargs, cls=_help_command(self))
+        super()._register_command(method, cmd_kwargs)
+
+    def _foreach_help(self) -> list[str]:
+        lines = [
+            "Foreach commands:" if self.foreach_commands else "Foreach commands: none declared"
+        ]
+        width = max(map(len, self.foreach_commands), default=0)
+        for name, foreach_command in self.foreach_commands.items():
+            details = [f"default args: {' '.join(foreach_command.args) or 'none'}"]
+            if foreach_command.concurrency is not None:
+                details.append(f"concurrency: {foreach_command.concurrency}")
+            details.append(f"SubBakebooks: {', '.join(foreach_command.sub_bakebooks) or 'all'}")
+            lines.append(f"  {name.ljust(width)}  {'; '.join(details)}")
+        paths: dict[str, None] = {}
+        for entry in self.sub_bakebooks:
+            path = entry.path if isinstance(entry, SubBakebook) else entry
+            # the help still shows when an entry is wrong, so the user can see which one
+            names = [_sub_bakebook_name(b) for b in _find_bakefiles(path)]
+            paths.update(dict.fromkeys(names or [f"{path} (matches nothing)"]))
+        return [
+            "\n".join(lines),
+            "\n".join(["SubBakebook paths:", *(f"  {path}" for path in paths)]),
+            "Arguments typed after the command replace its default args whole.",
+        ]
 
     def _command_tasks(self, name: str, tasks: list[CliTask]) -> list[CliTask]:
         entries = self.foreach_commands[name].sub_bakebooks

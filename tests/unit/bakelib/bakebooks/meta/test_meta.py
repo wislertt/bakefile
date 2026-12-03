@@ -10,6 +10,7 @@ from pydantic import ValidationError
 from typer.testing import CliRunner, Result
 
 from bake import CliTask, Context, command, context
+from bake.ui.logger import strip_ansi
 from bake.utils.settings import ENV__BAKE_CONCURRENCY_BUDGET
 from bakelib import BaseSpace, MetaBakebook
 from bakelib.bakebooks.meta import ForeachCommand, SubBakebook
@@ -605,6 +606,62 @@ class TestForeachCommandSubBakebooks:
 
         (runner,) = runners["parallel"]
         assert commands(runner) == [["bake", "-C", "infra", "build"]]
+
+
+def help_text(bakebook: MetaBakebook) -> str:
+    result = invoke(bakebook, ["foreach", "--help"])
+    assert result.exit_code == 0, result.output
+    return " ".join(strip_ansi(result.output).split())
+
+
+@pytest.mark.usefixtures("project")
+class TestForeachHelp:
+    def test_usage_line_shows_the_declared_command_names(self) -> None:
+        bakebook = MetaBakebook(
+            sub_bakebooks=["apps/*"],
+            foreach_commands={"update": ForeachCommand(), "hello": ForeachCommand()},
+        )
+
+        assert "foreach [OPTIONS] {update|hello} [ARGS]..." in help_text(bakebook)
+
+    def test_lists_each_commands_default_arguments_concurrency_and_sub_bakebooks(self) -> None:
+        bakebook = MetaBakebook(
+            sub_bakebooks=["apps/*", "infra"],
+            foreach_commands={
+                "update": ForeachCommand(args=["-ff"], concurrency=1),
+                "build": ForeachCommand(sub_bakebooks=["apps/web", "infra"]),
+            },
+        )
+
+        text = help_text(bakebook)
+
+        assert "update default args: -ff; concurrency: 1; SubBakebooks: all" in text
+        assert "build default args: none; SubBakebooks: apps/web, infra" in text
+
+    def test_empty_table_shows_none_declared(self) -> None:
+        text = help_text(MetaBakebook(sub_bakebooks=["apps/*"]))
+
+        assert "foreach [OPTIONS] COMMAND [ARGS]..." in text
+        assert "Foreach commands: none declared" in text
+
+    def test_lists_the_resolved_sub_bakebook_paths(self) -> None:
+        bakebook = MetaBakebook(sub_bakebooks=["apps/*", "infra/bakefile.py"])
+
+        assert "SubBakebook paths: apps/api apps/web infra" in help_text(bakebook)
+
+    def test_entry_matching_no_bakefile_is_shown_as_matching_nothing(self) -> None:
+        bakebook = MetaBakebook(sub_bakebooks=["infra", "services/*"])
+
+        assert "SubBakebook paths: infra services/* (matches nothing)" in help_text(bakebook)
+
+    def test_states_that_typed_arguments_replace_the_default_arguments(self) -> None:
+        bakebook = MetaBakebook(
+            sub_bakebooks=["infra"], foreach_commands={"update": ForeachCommand(args=["-ff"])}
+        )
+
+        assert "Arguments typed after the command replace its default args whole" in help_text(
+            bakebook
+        )
 
 
 @pytest.mark.usefixtures("project")
