@@ -364,7 +364,13 @@ def _end(
     group: bool,
     row: _Step,
     indent: int = 0,
+    dry_run: bool = False,
 ) -> None:
+    # a dry run ran nothing to pass, so a passed step ends without a result line
+    if dry_run and exit_code == 0 and row.status == "passed":
+        if group:
+            _print_marker("::endgroup::")
+        return
     if folded is None:
         _close(name, exit_code, seconds, own, group, row, indent)
         return
@@ -413,7 +419,7 @@ def step(
     )
 
     def ended(exit_code: int, row: _Step) -> None:
-        _end(name, exit_code, time.monotonic() - t0, folded, own, group, row, indent)
+        _end(name, exit_code, time.monotonic() - t0, folded, own, group, row, indent, dry_run)
 
     with _entered(row, ended):
         yield

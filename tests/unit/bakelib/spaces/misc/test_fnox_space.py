@@ -200,7 +200,9 @@ def _patch_fnox_store(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     # point FnoxCache class overrides at a disposable age key + store
     monkeypatch.chdir(tmp_path)
     key_file = tmp_path / "age.txt"
-    subprocess.run(["age-keygen", "-o", str(key_file)], capture_output=True, check=True)
+    subprocess.run(
+        ["age-keygen", "-pq=false", "-o", str(key_file)], capture_output=True, check=True
+    )
     monkeypatch.setattr(FnoxCache, "age_key_file", key_file)
     monkeypatch.setattr(FnoxCache, "cache_file", tmp_path / "fnox.local.toml")
 

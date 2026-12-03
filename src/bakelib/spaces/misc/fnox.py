@@ -105,7 +105,8 @@ class FnoxSpace(SecretUtils[T], BaseSpace):
         with self.ctx.step("Generating age key"):
             if not self.ctx.dry_run:
                 key_file.parent.mkdir(parents=True, exist_ok=True)
-            self.ctx.run(["age-keygen", "-o", str(key_file)])
+            # age 1.4 makes post-quantum keys by default, which fnox cannot read yet
+            self.ctx.run(["age-keygen", "-pq=false", "-o", str(key_file)])
         console.success(f"age key: {key_file}")
 
     def _assert_age_key(self) -> None:

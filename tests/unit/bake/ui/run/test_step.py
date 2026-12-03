@@ -193,7 +193,23 @@ class TestStepCollapse:
         lines = _lines(err)
         assert lines[0] == f"{MARKS.start} Build"
         assert lines[1] == f"{MARKS.cmd} exit 2"
-        assert re.fullmatch(rf"{MARKS.ok} Build  {TIME}", lines[2])
+        assert lines[2:] == []
+
+    @pytest.mark.usefixtures("live")
+    def test_dry_run_failure_still_prints_the_result_line(self, err: io.StringIO) -> None:
+        with pytest.raises(typer.Exit), console.step("Build", dry_run=True):
+            raise typer.Exit(3)
+
+        lines = _lines(err)
+        assert lines[0] == f"{MARKS.start} Build"
+        assert re.fullmatch(rf"{MARKS.fail} Build  exit 3  {TIME}", lines[1])
+
+    @pytest.mark.usefixtures("live")
+    def test_dry_run_keeps_a_skipped_result_line(self, err: io.StringIO) -> None:
+        with console.step("Build", dry_run=True):
+            step_module.mark_step("skipped", "up to date")
+
+        assert _lines(err)[1].startswith(f"{MARKS.skip} Build  up to date")
 
     @pytest.mark.usefixtures("live")
     def test_failure_shows_passed_results_and_the_failing_output_under_the_gutter(
@@ -393,4 +409,4 @@ class TestCtxStep:
         lines = _lines(err)
         assert lines[0] == f"{MARKS.start} Build"
         assert lines[1] == f"{MARKS.cmd} exit 2"
-        assert re.fullmatch(rf"{MARKS.ok} Build  {TIME}", lines[2])
+        assert lines[2:] == []

@@ -217,7 +217,7 @@ class TestDvcRemoteVerbs:
             space.dvc_ping()
         err = strip_ansi(capsys.readouterr().err)
         assert "dvc ls-url s3://test-bucket\n" in err
-        assert f"{MARKS.ok} Probing dvc remote" in err
+        assert f"{MARKS.start} Probing dvc remote" in err
 
 
 class TestDvcGc:
@@ -647,7 +647,7 @@ class TestLifecycleHooks:
             space.assert_setup_dev(fast=1)
         err = strip_ansi(capsys.readouterr().err)
         assert "dvc ls-url s3://test-bucket\n" in err
-        assert f"{MARKS.ok} Probing dvc remote" in err
+        assert f"{MARKS.start} Probing dvc remote" in err
 
 
 class TestFetchDegradation:
