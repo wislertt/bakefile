@@ -503,7 +503,7 @@ class TestFindProjectPythonEdgeCases:
 
         mock_result = MagicMock(spec=subprocess.CompletedProcess)
         mock_result.returncode = 0
-        mock_result.stdout = "/usr/bin/python3"
+        mock_result.stdout = "/usr/bin/python3.12"
         mock_result.stderr = "Found `python3.12` at `/usr/bin/python3.12` (custom)"
 
         with patch("bake.manage.find_python.run_uv", return_value=mock_result):
@@ -542,6 +542,21 @@ class TestFindProjectPythonEdgeCases:
                 logs,
                 ["Python path mismatch between log and stdout", "No project Python found"],
             )
+
+    def test_find_project_python_skips_active_venv_uv_rejected(self, tmp_path: Path) -> None:
+        mock_result = MagicMock(spec=subprocess.CompletedProcess)
+        mock_result.returncode = 0
+        mock_result.stdout = "/proj/.venv/bin/python\n"
+        mock_result.stderr = (
+            "DEBUG Found `cpython-3.15.2` at `/repo/.venv/bin/python`"
+            " (active virtual environment)\n"
+            "DEBUG Skipping interpreter at `/repo/.venv/bin/python` from active virtual"
+            " environment: does not satisfy request `3.14`\n"
+            "DEBUG Found `cpython-3.14.10` at `/proj/.venv/bin/python` (virtual environment)\n"
+        )
+
+        with patch("bake.manage.find_python.run_uv", return_value=mock_result):
+            assert _find_project_python(tmp_path) == Path("/proj/.venv/bin/python")
 
 
 class TestFindProjectRoot:

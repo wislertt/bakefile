@@ -18,12 +18,13 @@ from scripts.demo._common import (
     DEMO_WITH_FAILURE,
     demo_tasks,
 )
+from scripts.demo.meta import MetaDemoBakebook
 from scripts.demo.stepped import SteppedDemoBakebook
 
 __all__ = ["DemoBakebook"]
 
 
-class DemoBakebook(SteppedDemoBakebook):
+class DemoBakebook(SteppedDemoBakebook, MetaDemoBakebook):
     def get_group_kwargs(self) -> dict[str, GroupKwargs]:
         return {**super().get_group_kwargs(), DEMO: GroupKwargs(help="Play each demo scene")}
 
@@ -231,6 +232,11 @@ class DemoBakebook(SteppedDemoBakebook):
             "stepped-not-run": self.demo_stepped_not_run,
             "stepped-flat": self.demo_stepped_flat,
             "stepped-error-fail": self.demo_stepped_error_fail,
+            "foreach": self.demo_foreach,
+            "foreach-sequential": self.demo_foreach_sequential,
+            "foreach-fail": self.demo_foreach_fail,
+            "stepped-meta": self.demo_stepped_meta,
+            "stepped-meta-plan": self.demo_stepped_meta_plan,
         }
         wrong = []
         for name, scene in scenes.items():

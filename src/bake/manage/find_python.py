@@ -125,27 +125,28 @@ def _find_project_python(project_root: Path) -> Path | None:
     # where source is "active virtual environment" or "virtual environment"
     stderr = result.stderr.strip()
     pattern = r"Found `[^`]+` at `([^`]+)` \(([^)]+)\)"
-    match = re.search(pattern, stderr)
+    matches = list(re.finditer(pattern, stderr))
 
-    if not (result.returncode == 0 and match):
+    if not (result.returncode == 0 and matches):
+        logger.debug(_NO_PROJECT_PYTHON_MSG)
+        return None
+
+    python_path_from_stdout = Path(result.stdout.strip())
+    # uv logs each interpreter it tries, e.g. an active venv it then skips; stdout is the pick
+    match = next((m for m in matches if Path(m.group(1)) == python_path_from_stdout), None)
+    if match is None:
+        logger.debug(
+            "Python path mismatch between log and stdout",
+            extra={
+                "python_paths_from_log": [m.group(1) for m in matches],
+                "python_path_from_stdout": python_path_from_stdout,
+            },
+        )
         logger.debug(_NO_PROJECT_PYTHON_MSG)
         return None
 
     source = match.group(2)
     if source not in {"active virtual environment", "virtual environment"}:
-        logger.debug(_NO_PROJECT_PYTHON_MSG)
-        return None
-
-    python_path_from_log = Path(match.group(1))
-    python_path_from_stdout = Path(result.stdout.strip())
-    if python_path_from_log != python_path_from_stdout:
-        logger.debug(
-            "Python path mismatch between log and stdout",
-            extra={
-                "python_path_from_log": python_path_from_log,
-                "python_path_from_stdout": python_path_from_stdout,
-            },
-        )
         logger.debug(_NO_PROJECT_PYTHON_MSG)
         return None
 
