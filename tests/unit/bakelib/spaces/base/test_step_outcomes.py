@@ -55,18 +55,18 @@ def test_each_outcome_a_step_returns_shows_on_its_row_and_in_the_tally(
         ]
     )
     *warnings, tally = real_ctx.summary.entries
-    assert sorted(plain_text(entry) for entry in warnings) == [
-        "it went half way\nerror: why\nsee docs",
-        "raised inside",
+    assert sorted((plain_text(entry), entry.output, entry.under) for entry in warnings) == [
+        ("it went half way\nsee docs", ("error: why",), "warns"),
+        ("raised inside", (), None),
     ]
     assert tally.severity == "warning"
     assert plain_text(tally).startswith("update  2 passed, 2 warned, 1 skipped in ")
 
 
-def test_the_output_of_a_warning_starts_at_the_first_error_line() -> None:
+def test_the_output_of_a_warning_starts_at_the_first_error_line_and_keeps_its_colours() -> None:
     output = "resolving\n\x1b[31mmise ERROR failed\x1b[0m\n\nwhy it failed\n"
 
-    assert warning_output(output) == ["mise ERROR failed", "why it failed"]
+    assert warning_output(output) == ["\x1b[31mmise ERROR failed\x1b[0m", "why it failed"]
 
 
 def test_the_output_of_a_warning_keeps_only_the_last_frame_of_a_progress_line() -> None:
@@ -86,3 +86,9 @@ def test_the_output_of_a_long_error_is_cut_and_says_how_much_is_left() -> None:
 
     assert kept[:WARNING_OUTPUT_LINES] == lines[:WARNING_OUTPUT_LINES]
     assert kept[WARNING_OUTPUT_LINES:] == [f"{MARKS.ellipsis} 3 more lines"]
+
+
+def test_one_line_left_of_a_long_error_is_counted_as_one_line() -> None:
+    lines = ["error: first", *(f"detail {number}" for number in range(WARNING_OUTPUT_LINES))]
+
+    assert warning_output("\n".join(lines))[-1] == f"{MARKS.ellipsis} 1 more line"

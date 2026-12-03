@@ -73,7 +73,7 @@ def _upgrade_tools(self) -> StepOutcome | None:
     return None
 ```
 
-`Warn(message, output=..., hint=...)` adds one run summary warning: the message, the part of `output` that says why, then the hint. From `output` it keeps at most 10 lines, starting at the first line that mentions an error (the last lines when none does), without colour codes, blank lines or the earlier frames of a progress bar. A row that folds on a pass drops its output, so this is how the reason reaches the summary.
+`Warn(message, output=..., hint=...)` adds one run summary warning: the message, the part of `output` that says why, then the hint. From `output` it keeps at most 10 lines, starting at the first line that mentions an error (the last lines when none does), without blank lines or the earlier frames of a progress bar. The summary prints the warning under the command's tally, as `! step-name: message`, then the hint, then those lines dimmed in their own colours. A warning the step adds itself with `ctx.summary.warning` still marks its row, but prints in the order it was added. A row that folds on a pass drops its output, so this is how the reason reaches the summary.
 
 A step that never applies to a kind of repo is left out of the collection rather than skipped: `BaseSpace` adds `pep723-bakefile-lint`, `pep723-bakefile-sync` and `pep723-bakefile-upgrade` only when `bakefile.py` has PEP 723 metadata, so a project-level repo never sees it, in `--plan` either. `Skip` is for a step that applies but has nothing to do on this run.
 

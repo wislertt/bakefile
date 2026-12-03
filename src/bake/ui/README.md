@@ -120,7 +120,7 @@ The current step lives in a `contextvar` (`bake/ui/run/step.py`), so `run()` see
 
 `StepBatch(names, collapse=..., name_width=...)` (`bake/ui/run/step_batch.py`) shows steps that run at the same time, since only one live display can exist. Enter it on the main thread, then run each step on its own thread inside `with batch.step(name):`, which makes the step current in that thread.
 
-- `collapse=True` on an interactive terminal: one live display with a line per running step (its name and its last line of output). A step that ends prints its result line above the display, in finish order, and a failure prints its record under the gutter as a collapsing step does.
+- `collapse=True` on an interactive terminal: one live display with a line per running step and up to 3 of its latest output lines under it (`ROW_LINES`), fewer when the running steps would not fit the terminal; a step with no room for any keeps its last line on its own line. A step that ends prints its result line above the display, in finish order, and a failure prints its record under the gutter as a collapsing step does.
 - Elsewhere (a log, GitHub Actions, `collapse=False`, inside another step): each step's output is held and printed whole when it ends, in the order of `names`, in the shape `step()` gives it there (`● name`, the lines, the result line; a `::group::` in GitHub Actions; folded into the outer step's window).
 - Every `run()` in a batch step reads its output through pipes into the step's row. `interactive=True` raises, because the terminal is shared. Output printed straight to the console (`console.echo`, `script_block`, a warning) is not held and prints at once.
 - Ctrl-C (a `KeyboardInterrupt` leaving the `with` block) prints no more rows and kills the commands the steps are running.
@@ -156,7 +156,7 @@ built
 ```
 
 - Only on an interactive console (`console.err.is_interactive`; no pty needed, so Windows too). Elsewhere it streams as `collapse=False` does.
-- stdout and stderr are read on two pipes, line by line, into the display (`BatchDisplay(window=8)`); the window shows their last 8 lines in arrival order, fewer on a short terminal, cut with `…`, a `\r` progress line at its last state. `capture_output=True` still returns them apart.
+- stdout and stderr are read on two pipes, line by line, into the display (`BatchDisplay(window=8)`); the window shows their last 8 lines in arrival order, fewer on a short terminal or when several entries run (each running entry keeps its line, and the output lines are shared out), cut with `…`, a `\r` progress line at its last state. `capture_output=True` still returns them apart.
 - A pass leaves the result line. `echo=False` draws no window and leaves nothing on a pass. A failure leaves the result line and the full output under the `│` gutter, also with `echo=False` or `check=False`, since the output was only ever in the window; `redact=True` keeps it to the result line.
 - `run_script(collapse=True)` names the window by the script's title; `run_uv(collapse=True)` streams by default.
 

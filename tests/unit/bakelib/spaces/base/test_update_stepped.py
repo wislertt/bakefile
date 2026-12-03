@@ -966,10 +966,10 @@ def test_update_carries_on_with_a_warning_when_mise_upgrade_fails(
     assert warning.severity == "warning"
     # the folded row dropped the output, so the entry keeps the part from the first error
     assert plain_text(warning).splitlines() == [
-        "mise upgrade failed, so some tools may be out of date; the other steps still ran",
-        "mise ERROR Failed to install tools",
+        "mise upgrade failed, so some tools may be out of date",
         "known issue with Homebrew's mise: https://github.com/jdx/mise/issues/16409",
     ]
+    assert warning.output == ("mise ERROR Failed to install tools",)
     assert step_rows(capsys.readouterr().err) == [f"{MARKS.warn} mise-upgrade"]
     assert tally.severity == "warning"
     assert plain_text(tally).startswith("update  0 passed, 1 warned in ")

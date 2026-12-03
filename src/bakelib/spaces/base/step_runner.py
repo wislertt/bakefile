@@ -170,29 +170,35 @@ def _say_outside_the_row(message: str) -> None:
 
 def warning_output(output: str) -> list[str]:
     # split on newlines only: a progress bar redraws with \r, and only its last state showed
-    lines = [Text.from_ansi(line.rsplit("\r", 1)[-1]).plain.rstrip() for line in output.split("\n")]
-    lines = [line for line in lines if line.strip()]
+    frames = [line.rsplit("\r", 1)[-1].rstrip() for line in output.split("\n")]
+    # colour codes stay: the summary prints the output dimmed in its own colours
+    lines = [line for line in frames if _visible(line).strip()]
     # the lines before the first error are usually progress; without one, the end says why
     tail = max(0, len(lines) - WARNING_OUTPUT_LINES)
-    start = next((i for i, line in enumerate(lines) if _ERROR_LINE.search(line)), tail)
+    start = next((i for i, line in enumerate(lines) if _ERROR_LINE.search(_visible(line))), tail)
     kept = lines[start : start + WARNING_OUTPUT_LINES]
     if hidden := len(lines) - start - len(kept):
-        kept.append(f"{MARKS.ellipsis} {hidden} more lines")
+        kept.append(f"{MARKS.ellipsis} {hidden} more line{'s' if hidden > 1 else ''}")
     return kept
 
 
-def _warning_text(warn: Warn) -> str:
-    hint = [warn.hint] if warn.hint else []
-    return "\n".join([warn.message, *warning_output(warn.output), *hint])
+def _visible(line: str) -> str:
+    return Text.from_ansi(line).plain
 
 
 def _report(ctx: Context, outcome: object) -> None:
     match outcome:
         case Skip(reason=reason):
             mark_step("skipped", reason)
-        case Warn():
-            # the summary marks the step's row as warned
-            ctx.summary.warning(_warning_text(outcome), markup=False)
+        case Warn(message=message, output=output, hint=hint):
+            # called inside the step's own row, so its name is the one this command's tally counts
+            row = current_step()
+            ctx.summary.warning(
+                "\n".join([message, *([hint] if hint else [])]),
+                markup=False,
+                output=tuple(warning_output(output)),
+                under=row.name if row is not None else None,
+            )
         case _:
             pass
 

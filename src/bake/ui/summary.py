@@ -4,9 +4,12 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Literal
 
+from rich.markup import escape
 from rich.text import Text
 
 from bake.ui import console
+from bake.ui.look import MARKS, unstyled
+from bake.utils.settings import bake_settings
 
 Severity = Literal["success", "info", "warning", "error"]
 
@@ -39,6 +42,10 @@ class SummaryEntry:
     markup: bool = True
     # set on a tally: what a parent process merges into its own tally
     steps: StepsResult | None = field(default=None, compare=False)
+    # set by the caller: the entry prints under the tally that counts this name, named after it
+    under: str | None = None
+    # command output, colour codes kept: printed dimmed under the message
+    output: tuple[str, ...] = ()
 
 
 class RunSummary:
@@ -55,11 +62,18 @@ class RunSummary:
     def info(self, message: str, *, markup: bool = True) -> None:
         self._entries.append(SummaryEntry("info", message, markup))
 
-    def warning(self, message: str, *, markup: bool = True) -> None:
+    def warning(
+        self,
+        message: str,
+        *,
+        markup: bool = True,
+        output: tuple[str, ...] = (),
+        under: str | None = None,
+    ) -> None:
         # lazy: bake.ui.run imports console, which this module imports
         from bake.ui.run.step import mark_step
 
-        self._entries.append(SummaryEntry("warning", message, markup))
+        self._entries.append(SummaryEntry("warning", message, markup, under=under, output=output))
         # the row of the step that raised it must not read as a clean pass
         mark_step("warned")
 
@@ -80,7 +94,13 @@ class RunSummary:
         # a tally goes as its step results: the reading process words the merged tally itself
         content = {
             "entries": [
-                {"severity": entry.severity, "message": entry.message, "markup": entry.markup}
+                {
+                    "severity": entry.severity,
+                    "message": entry.message,
+                    "markup": entry.markup,
+                    "under": entry.under,
+                    "output": list(entry.output),
+                }
                 for entry in self._entries
                 if entry.steps is None
             ],
@@ -94,7 +114,14 @@ class RunSummary:
         try:
             content = json.loads(path.read_text(encoding="utf-8"))
             entries = [
-                SummaryEntry(entry["severity"], entry["message"], entry["markup"])
+                SummaryEntry(
+                    entry["severity"],
+                    entry["message"],
+                    entry["markup"],
+                    # a bake from before these fields writes neither
+                    under=entry.get("under"),
+                    output=tuple(entry.get("output", ())),
+                )
                 for entry in content["entries"]
             ]
             results = [
@@ -117,28 +144,100 @@ class RunSummary:
     def print(self) -> None:
         if not self._entries:
             return
+        under = self._under_tallies()
+        nested = {id(child) for children in under.values() for child in children}
         console.err.print()
-        for entry in self._entries:
+        for index, entry in enumerate(self._entries):
+            if id(entry) in nested:
+                continue
             _print_entry(entry)
+            for child in under.get(index, []):
+                _print_entry(child, nested=True)
         console.flush()
 
+    def _under_tallies(self) -> dict[int, list[SummaryEntry]]:
+        # an entry goes under the first tally after it that counts the name it was given
+        under: dict[int, list[SummaryEntry]] = {}
+        for index, entry in enumerate(self._entries):
+            if entry.under is None:
+                continue
+            for later, tally in enumerate(self._entries[index + 1 :], index + 1):
+                if tally.steps is not None and entry.under in _step_names(tally.steps):
+                    under.setdefault(later, []).append(entry)
+                    break
+        return under
 
-def _print_entry(entry: SummaryEntry) -> None:
+
+def _step_names(steps: StepsResult) -> set[str]:
+    return {*steps.passed, *steps.warned, *steps.skipped, *(name for name, _ in steps.failed)}
+
+
+def _print_entry(entry: SummaryEntry, *, nested: bool = False) -> None:
     first, *rest = entry.message.split("\n")
-    # emoji follows markup, so raw text keeps a `:name:` as typed
-    _PRINTERS[entry.severity](first, markup=entry.markup, emoji=entry.markup)
+    indent = _INDENT * 2 if nested else _INDENT
+    if nested:
+        _print_nested_first(entry, first)
+    else:
+        # emoji follows markup, so raw text keeps a `:name:` as typed
+        _PRINTERS[entry.severity](first, markup=entry.markup, emoji=entry.markup)
     # separate from the first line, which is all a GitHub Actions annotation carries
     for line in rest:
         text = console.err.render_str(
             line, markup=entry.markup, emoji=entry.markup, highlight=False
         )
-        for part in _wrapped(text):
-            console.echo(Text(_INDENT).append_text(part), stderr=True, crop=False, soft_wrap=True)
+        for part in _wrapped(text, indent):
+            _echo(Text(indent).append_text(part))
+    for line in entry.output:
+        text = _cut(Text.from_ansi(line), indent)
+        text.stylize("dim")
+        _echo(Text(indent).append_text(text))
 
 
-def _wrapped(text: Text) -> list[Text]:
+def _print_nested_first(entry: SummaryEntry, first: str) -> None:
+    step = entry.under or ""
+    if bake_settings.github_actions:
+        # an annotation stands alone, so it names its step and keeps the line start
+        named = f"{escape(step) if entry.markup else step}: {first}"
+        _PRINTERS[entry.severity](named, markup=entry.markup, emoji=entry.markup)
+        return
+    err = console.err
+    line = Text(_INDENT)
+    line.append(MARKS.warn, style=unstyled(err, "bold yellow"))
+    line.append(" ")
+    line.append(f"{step}: ", style=unstyled(err, "bold yellow"))
+    line.append_text(
+        err.render_str(
+            first,
+            markup=entry.markup,
+            emoji=entry.markup,
+            highlight=False,
+            style=unstyled(err, "yellow"),
+        )
+    )
+    head, *tail = _wrapped(line, _INDENT * 2)
+    _echo(head)
+    for part in tail:
+        _echo(Text(_INDENT * 2).append_text(part))
+
+
+def _echo(text: Text) -> None:
+    console.echo(text, stderr=True, crop=False, soft_wrap=True)
+
+
+def _wrapped(text: Text, indent: str) -> list[Text]:
     # a wrapped line stays under the indent; a log keeps each line whole
     if not console.err.is_interactive:
         return [text]
-    width = max(10, console.err.size.width - len(_INDENT))
+    width = max(10, console.err.size.width - len(indent))
     return list(text.wrap(console.err, width, overflow="fold"))
+
+
+def _cut(text: Text, indent: str) -> Text:
+    # output is evidence, not the message: on a terminal a line ends at the edge, a log keeps it
+    width = max(10, console.err.size.width - len(indent))
+    if not console.err.is_interactive or text.cell_len <= width:
+        return text
+    ellipsis = MARKS.ellipsis
+    text.truncate(width - len(ellipsis))
+    text.append(ellipsis)
+    return text

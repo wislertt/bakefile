@@ -27,7 +27,10 @@ from bake.ui.run.step import (
 )
 from bake.utils.settings import bake_settings
 
-__all__ = ["StepBatch"]
+__all__ = ["ROW_LINES", "StepBatch"]
+
+# fewer than a step alone gets: the rows that run together share the screen
+ROW_LINES = 3
 
 
 class _Row(Window):
@@ -67,6 +70,7 @@ class StepBatch:
         display = BatchDisplay(
             [Entry(name, None) for name in names],
             show_fail_output=False,
+            window=ROW_LINES,
             name_width=name_width,
             indent=self._indent,
         )
@@ -131,7 +135,9 @@ class StepBatch:
         def ended(exit_code: int, entered: _Step) -> None:
             self._step_ended(index, row, exit_code, started, entered)
 
-        entered = _Step(row, self._outer, self._name_width, quiet_commands=self._quiet_commands)
+        entered = _Step(
+            row, name, self._outer, self._name_width, quiet_commands=self._quiet_commands
+        )
         with _entered(entered, ended):
             yield
 

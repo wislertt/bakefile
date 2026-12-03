@@ -124,11 +124,15 @@ class BatchDisplay:
         width = min(width, MAX_LIVE_WIDTH)
         cap = max(1, height - 1)
         shown = running if len(running) <= cap else running[: cap - 1]
+        hidden = len(running) - len(shown)
+        # the output under each row shrinks so that every running row stays on screen
+        room = cap - len(shown) - (1 if hidden else 0)
+        rows = min(self.window, room // len(shown)) if shown else 0
         lines: list[Text] = []
         for state in shown:
-            lines.append(self._live_line(state, width, now))
-            lines += self._window_lines(state, width, height)
-        if hidden := len(running) - len(shown):
+            lines.append(self._live_line(state, width, now, windowed=rows > 0))
+            lines += self._window_lines(state, width, rows)
+        if hidden:
             lines.append(Text(f"  {self.marks.ellipsis} {hidden} more running", style="dim"))
         return lines
 
@@ -193,7 +197,7 @@ class BatchDisplay:
             marks=self.marks,
         )
 
-    def _live_line(self, state: _State, width: int, now: float) -> Text:
+    def _live_line(self, state: _State, width: int, now: float, *, windowed: bool) -> Text:
         assert state.started_at is not None
         spinner = self.marks.spinner
         avail = max(1, width - self.indent - 2 - 1 - TIME_WIDTH)  # mark and space, gap, time
@@ -208,7 +212,7 @@ class BatchDisplay:
         if detail_width >= 4:
             command = state.entry.command
             # with a window the output shows below, so the line keeps the command
-            last = "" if self.window else _last_visible(state.lines)
+            last = "" if windowed else _last_visible(state.lines)
             detail = last or (f"$ {command}" if command else "")
             fitted = self._fit(Text(detail, style="dim"), detail_width)
             line.append("  ")
@@ -218,8 +222,7 @@ class BatchDisplay:
         line.append(format_duration(now - state.started_at).rjust(TIME_WIDTH), style="dim")
         return line
 
-    def _window_lines(self, state: _State, width: int, height: int) -> list[Text]:
-        rows = min(self.window, max(0, height - 2))
+    def _window_lines(self, state: _State, width: int, rows: int) -> list[Text]:
         if not rows:
             return []
         lines = []

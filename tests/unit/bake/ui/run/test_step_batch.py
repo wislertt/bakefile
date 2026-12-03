@@ -10,6 +10,7 @@ import typer
 from bake.ui import console, run
 from bake.ui.logger.capsys import strip_ansi
 from bake.ui.look import MARKS
+from bake.ui.run.step import Window, current_step
 from bake.ui.run.step_batch import StepBatch
 
 step_module = importlib.import_module("bake.ui.run.step")
@@ -52,6 +53,12 @@ def live(monkeypatch: pytest.MonkeyPatch, err: io.StringIO) -> io.StringIO:
     return err
 
 
+def current_step_window() -> Window:
+    row = current_step()
+    assert row is not None and row.window is not None
+    return row.window
+
+
 def _lines(buf: io.StringIO) -> list[str]:
     return strip_ansi(buf.getvalue()).splitlines()
 
@@ -80,6 +87,35 @@ class TestStepBatch:
         assert re.fullmatch(rf"{MARKS.ok} a       {TIME}", lines[0])
         assert re.fullmatch(rf"{MARKS.ok} b       {TIME}", lines[1])
         assert len(lines) == 2
+
+    def test_while_steps_run_together_each_row_shows_its_latest_lines_under_it(
+        self, live: io.StringIO, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        _ = live
+        frames: list[object] = []
+        monkeypatch.setattr(
+            step_batch_module, "_make_live", lambda frame: frames.append(frame) or _NoLive(frame)
+        )
+        screen = io.StringIO()
+        seen: list[str] = []
+
+        with StepBatch(["a", "b"], collapse=True) as batch, batch.step("a"):
+            window = current_step_window()
+            for number in range(5):
+                window.wrote(f"a line {number}")
+            with batch.step("b"):
+                current_step_window().wrote("b line")
+                console.Console(file=screen, width=80, height=24).print(frames[0])
+                seen = screen.getvalue().splitlines()
+
+        assert [line.split()[1:] for line in seen] == [
+            ["a", "0.0s"],
+            ["a", "line", "2"],
+            ["a", "line", "3"],
+            ["a", "line", "4"],
+            ["b", "0.0s"],
+            ["b", "line"],
+        ]
 
     def test_collapsed_batch_keeps_a_failed_step_record_under_the_gutter(
         self, live: io.StringIO

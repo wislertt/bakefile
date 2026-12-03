@@ -233,6 +233,7 @@ class StepWindow(Window):
 @dataclass(slots=True)
 class _Step:
     window: Window | None
+    name: str = ""
     outer: "_Step | None" = None
     # rows opened inside this step line up with its own
     name_width: int = 0
@@ -401,6 +402,7 @@ def step(
     own = _open(name, folded, group, collapse and not dry_run, name_width, indent)
     row = _Step(
         own or folded,
+        name,
         outer,
         name_width,
         quiet_commands=quiet_commands and own is None and folded is None and not group,

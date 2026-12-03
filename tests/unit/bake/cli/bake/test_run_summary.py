@@ -177,8 +177,16 @@ def test_a_process_given_a_summary_file_writes_its_entries_and_step_results_and_
                 "severity": "warning",
                 "message": "held [bold]back[/bold]\nsecond line",
                 "markup": False,
+                "under": None,
+                "output": [],
             },
-            {"severity": "info", "message": "after the tally", "markup": True},
+            {
+                "severity": "info",
+                "message": "after the tally",
+                "markup": True,
+                "under": None,
+                "output": [],
+            },
         ],
         "step_results": [
             {

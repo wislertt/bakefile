@@ -309,7 +309,7 @@ class _ToolsSpace(_LintSpace):
             raise typer.Exit(result.returncode)
         # TODO: let this fail again once brew's mise can verify attestations: https://github.com/jdx/mise/issues/16409
         return Warn(
-            "mise upgrade failed, so some tools may be out of date; the other steps still ran",
+            "mise upgrade failed, so some tools may be out of date",
             output="\n".join(part for part in (result.stdout, result.stderr) if part),
             hint="known issue with Homebrew's mise: https://github.com/jdx/mise/issues/16409",
         )
