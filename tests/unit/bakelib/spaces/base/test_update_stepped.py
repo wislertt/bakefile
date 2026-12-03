@@ -1087,34 +1087,10 @@ def test_built_in_update_steps_run_in_the_audited_order(
     ]
 
 
-def test_update_carries_on_with_a_warning_when_mise_upgrade_fails(
-    real_ctx: Context, capsys: pytest.CaptureFixture
-) -> None:
-    output = "mise checking tracked configs  resolving\n\nmise ERROR Failed to install tools\n"
-    failed = subprocess.CompletedProcess("mise upgrade", 1, stdout=output, stderr="")
-
-    with real_ctx, patch.object(real_ctx, "run", return_value=failed):
-        BaseSpace().update(include=["mise-upgrade"])
-
-    warning, tally = real_ctx.summary.entries
-    assert warning.severity == "warning"
-    # the folded row dropped the output, so the entry keeps the part from the first error
-    assert plain_text(warning).splitlines() == [
-        "mise upgrade failed, so some tools may be out of date",
-        "known issue with Homebrew's mise: https://github.com/jdx/mise/issues/16409",
-    ]
-    assert warning.output == ("mise ERROR Failed to install tools",)
-    assert step_rows(capsys.readouterr().err) == [f"{MARKS.warn} mise-upgrade"]
-    assert tally.severity == "warning"
-    assert plain_text(tally).startswith("update  0 passed, 1 warned in ")
-
-
-def test_update_stops_when_mise_upgrade_is_interrupted(real_ctx: Context) -> None:
+def test_update_stops_when_mise_upgrade_fails(real_ctx: Context) -> None:
     with (
         real_ctx,
-        patch.object(
-            real_ctx, "run", return_value=subprocess.CompletedProcess("mise upgrade", 130)
-        ),
+        patch.object(real_ctx, "run", side_effect=typer.Exit(1)),
         pytest.raises(typer.Exit),
     ):
         BaseSpace().update(include=["mise-upgrade"])

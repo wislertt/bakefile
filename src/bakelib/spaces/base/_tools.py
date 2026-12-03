@@ -67,7 +67,6 @@ from .steps import (
     StepT,
     UpdateStep,
     UpdateSteps,
-    Warn,
 )
 
 _FORCE_COLOR_VARIABLES = ("FORCE_COLOR", "CLICOLOR_FORCE")
@@ -306,19 +305,6 @@ class _ToolsSpace(_LintSpace):
         for install_command in self._get_install_commands():
             self.ctx.run(install_command)
 
-    def _upgrade_mise_tools(self) -> Warn | None:
-        result = self.ctx.run("mise upgrade", check=False, capture_output=True)
-        if result.returncode == 0:
-            return None
-        if result.returncode == INTERRUPTED_EXIT_CODE:
-            raise typer.Exit(result.returncode)
-        # TODO: let this fail again once brew's mise can verify attestations: https://github.com/jdx/mise/issues/16409
-        return Warn(
-            "mise upgrade failed, so some tools may be out of date",
-            output="\n".join(part for part in (result.stdout, result.stderr) if part),
-            hint="known issue with Homebrew's mise: https://github.com/jdx/mise/issues/16409",
-        )
-
     def _get_update_steps(self) -> UpdateSteps:
         tools = partial(UpdateStep, tier=TOOLS_TIER, at="tools", parallel=True)
         project = partial(UpdateStep, at="project", parallel=True)
@@ -339,7 +325,9 @@ class _ToolsSpace(_LintSpace):
                     )
                 ),
                 # alone and first: it can replace uv itself, so the uv steps start after it
-                "mise-upgrade": UpdateStep(self._upgrade_mise_tools, tier=TOOLS_TIER, at="tools"),
+                "mise-upgrade": UpdateStep(
+                    lambda: self.ctx.run("mise upgrade"), tier=TOOLS_TIER, at="tools"
+                ),
                 "uv-python-upgrade": tools(lambda: self.ctx.run("uv python upgrade")),
                 "uv-tool-upgrade": tools(
                     lambda: self.ctx.run("uv tool upgrade --all", env=_global_keyring_env())

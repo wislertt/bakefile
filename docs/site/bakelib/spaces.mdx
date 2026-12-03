@@ -448,7 +448,6 @@ A run that chains both (`bake -c setup-dev assert-setup-dev`) ends with one tall
 - The parallel steps are the two uv steps of the tools tier and every project step except `action-pin-sources`. Every other step runs alone, so a step a project adds at `project` without `parallel=True` starts once the batch before it has ended.
 - The three brew steps hold the machine lock `brew`, and `brew-upgrade` is an interactive step; `rustup` holds `rustup`.
 - `rustup` is a tools step, so `bake update -ff` leaves the Rust toolchain alone and makes no machine-wide change.
-- `mise-upgrade` returns `Warn` when `mise upgrade` fails, so the other steps still run and its row and the tally show the warning. Homebrew's mise cannot verify GitHub artifact attestations ([jdx/mise#16409](https://github.com/jdx/mise/issues/16409)); the step fails again once that is fixed.
 
 ```python
 from bakelib import PythonSpace, UpdateStep, UpdateSteps
