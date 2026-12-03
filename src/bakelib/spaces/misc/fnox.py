@@ -72,10 +72,10 @@ class FnoxSpace(SecretUtils[T], BaseSpace):
                 {
                     # check-then-keygen races when several fnox repos set up at once
                     "fnox-age-key": SetupDevStep(
-                        self._ensure_age_key, machine_lock=FNOX_MACHINE_LOCK
+                        self._ensure_age_key, at="project", machine_lock=FNOX_MACHINE_LOCK
                     ),
                     "fnox-bootstrap-secrets": SetupDevStep(
-                        self._ensure_bootstrap_secrets, interactive=True
+                        self._ensure_bootstrap_secrets, at="project", interactive=True
                     ),
                 }
             )

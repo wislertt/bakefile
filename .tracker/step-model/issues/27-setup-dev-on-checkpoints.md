@@ -6,8 +6,8 @@ Spec: [checkpoints and tiers](../spec-checkpoints.md). Decision record: ADR 0013
 
 **Blocked by:** 25
 
-**Status:** ready-for-agent
+**Status:** resolved
 
-- [ ] Every Space's setup-dev steps use `at=`, no priority; steps that took their tier's stage by default now name that checkpoint.
-- [ ] `bake setup-dev --plan`, `-f --plan` and `-ff --plan` list the same steps in the same order as before (plan only: never a real platform or tools run).
-- [ ] The existing setup-dev command tests pass, rewritten to checkpoints.
+- [x] Every Space's setup-dev steps use `at=`, no priority; steps that took their tier's stage by default now name that checkpoint.
+- [x] `bake setup-dev --plan`, `-f --plan` and `-ff --plan` list the same steps in the same order as before (plan only: never a real platform or tools run).
+- [x] The existing setup-dev command tests pass, rewritten to checkpoints.

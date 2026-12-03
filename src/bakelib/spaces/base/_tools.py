@@ -49,18 +49,20 @@ from .step_runner import (
     plan_stepped_or_exit,
     plan_steps_or_exit,
     row_name_width,
+    run_stepped,
     run_stepped_command,
 )
 from .steps import (
     MACHINE_TIERS,
     PLATFORM_TIER,
+    SETUP_DEV_CHECKPOINTS,
+    SETUP_DEV_TIERS,
     TOOLS_TIER,
     UPDATE_CHECKPOINTS,
     UPDATE_DEFAULT_TIER,
     UPDATE_POST_CHECKPOINT,
     UPDATE_TIERS,
     CiStep,
-    SetupDevStage,
     SetupDevStep,
     SetupDevSteps,
     SetupDevTier,
@@ -79,6 +81,7 @@ _FastOption = Annotated[
 _TierOption = Annotated[
     SetupDevTier | None, typer.Option("--tier", help="Run only the steps of this tier")
 ]
+_SetupDevTierOption = Annotated[list[str] | None, tier_option(SETUP_DEV_TIERS)]
 
 
 def orjson_default(obj):
@@ -177,6 +180,15 @@ class _ToolsSpace(_LintSpace):
 
     def _platform_supported(self) -> bool:
         return self.ctx.platform in self._get_supported_platforms()
+
+    def _platform_steps_alone_if_unsupported(self, steps: Steps[StepT]) -> Steps[StepT]:
+        if self._platform_supported():
+            return steps
+        # the dry-run override is process-wide, so a platform step must not share a batch
+        for name, step in list(steps.items()):
+            if step.tier == PLATFORM_TIER and step.parallel:
+                steps.replace(name, parallel=False)
+        return steps
 
     def _alone_on_an_unsupported_platform(self, plan: list[PlannedStep]) -> list[PlannedStep]:
         if self._platform_supported():
@@ -299,24 +311,20 @@ class _ToolsSpace(_LintSpace):
         }
 
     def _get_setup_dev_steps(self) -> SetupDevSteps:
-        platform = partial(SetupDevStep, tier=PLATFORM_TIER, machine_lock=BREW_MACHINE_LOCK)
-        project = partial(SetupDevStep, parallel=True)
+        platform = partial(
+            SetupDevStep, tier=PLATFORM_TIER, at="platform", machine_lock=BREW_MACHINE_LOCK
+        )
+        project = partial(SetupDevStep, at="project", parallel=True)
         return SetupDevSteps(
             {
-                "apply-migrations": SetupDevStep(
-                    self._apply_pending_migrations, priority=SetupDevStage.PRE
-                ),
+                "apply-migrations": SetupDevStep(self._apply_pending_migrations, at="pre"),
                 **self._brew_steps(platform),
                 # brew install fails on a concurrent brew run, so it takes brew's lock too
                 "mise": platform(lambda: setup_mise(self.ctx)),
-                # an anchor: it provides uv and rustup for the tools steps after it
-                "mise-tools": SetupDevStep(
-                    self._install_mise_tools, tier=TOOLS_TIER, priority=SetupDevStage.TOOLS - 5
-                ),
-                # an anchor: it may remove the venv, so the project steps come after it
-                "clean": SetupDevStep(
-                    self._clean_for_setup_dev, priority=SetupDevStage.PROJECT - 5
-                ),
+                # first at tools and alone: it provides uv and rustup for the tools steps after it
+                "mise-tools": SetupDevStep(self._install_mise_tools, tier=TOOLS_TIER, at="tools"),
+                # first at project and alone: it may remove the venv the project steps fill
+                "clean": SetupDevStep(self._clean_for_setup_dev, at="project"),
                 "pre-commit-install": project(lambda: self.ctx.run("pre-commit install")),
                 **(
                     {"pep723-bakefile-sync": project(self._sync_bakefile_level)}
@@ -324,7 +332,10 @@ class _ToolsSpace(_LintSpace):
                     else {}
                 ),
                 "install-dependencies": project(self._run_install_commands),
-            }
+            },
+            checkpoints=SETUP_DEV_CHECKPOINTS,
+            tiers=SETUP_DEV_TIERS,
+            default_tier=PLATFORM_TIER,
         )
 
     def _clean_for_setup_dev(self) -> None:
@@ -425,17 +436,25 @@ class _ToolsSpace(_LintSpace):
     def setup_dev(
         self,
         fast: _FastOption = 0,
-        tier: _TierOption = None,
+        tier: _SetupDevTierOption = None,
         include: IncludeOption = None,
         exclude: ExcludeOption = None,
         plan: PlanOption = False,
         fail_fast: FailFastOption = True,
         concurrency: ConcurrencyOption = 0,
     ) -> None:
-        flags = _StepFlags(fast, tier, include, exclude, fail_fast, concurrency)
-        planned = self._plan_tiered_steps(self._get_setup_dev_steps, flags)
-        self._run_stepped_command_with_platform(
-            "setup-dev", planned, SetupDevStage, flags, show_plan=plan
+        run_stepped(
+            self.ctx,
+            "setup-dev",
+            lambda: self._platform_steps_alone_if_unsupported(self._get_setup_dev_steps()),
+            fast=fast,
+            tier=tier,
+            include=include,
+            exclude=exclude,
+            plan=plan,
+            fail_fast=fail_fast,
+            concurrency=concurrency,
+            around=self._platform_step_context(),
         )
 
     def _assert_which_path(

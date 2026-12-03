@@ -37,7 +37,9 @@ class SubmodulesSpace(BaseSpace):
         return super()._get_update_steps().add({"submodules-update": update})
 
     def _get_setup_dev_steps(self) -> SetupDevSteps:
-        sync = SetupDevStep(lambda: self._sync_submodules(frozen=True), tier="tools", parallel=True)
+        sync = SetupDevStep(
+            lambda: self._sync_submodules(frozen=True), tier="tools", at="tools", parallel=True
+        )
         return super()._get_setup_dev_steps().add({"submodules-sync": sync})
 
     def _assert_tools(self) -> None:

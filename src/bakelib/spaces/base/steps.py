@@ -128,6 +128,11 @@ class SetupDevStep(Step):
     tier: SetupDevTier = "project"
 
 
+SETUP_DEV_CHECKPOINTS = ("pre", "platform", "tools", "project", "post")
+# cheapest first: each -f drops the last one
+SETUP_DEV_TIERS: tuple[SetupDevTier, ...] = ("project", "tools", "platform")
+
+
 @dataclass(frozen=True)
 class UpdateStep(Step):
     _default_priorities: ClassVar[Mapping[str, int]] = _stage_of_each_tier(UpdateStage)

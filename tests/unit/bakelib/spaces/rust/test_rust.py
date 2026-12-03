@@ -99,7 +99,7 @@ class TestRustSpace:
     ) -> None:
         space = RustSpace()
         with mock_ctx:
-            space.setup_dev(tier="tools")
+            space.setup_dev(tier=["tools"])
         captured = capsys.readouterr()
         assert "rustup update" in captured.err
 

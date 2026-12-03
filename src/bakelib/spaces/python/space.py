@@ -179,7 +179,7 @@ class PythonSpace(BaseSpace):
 
     def _get_setup_dev_steps(self) -> SetupDevSteps:
         upgrade = SetupDevStep(
-            lambda: self.ctx.run("uv python upgrade"), tier="tools", parallel=True
+            lambda: self.ctx.run("uv python upgrade"), tier="tools", at="tools", parallel=True
         )
         return super()._get_setup_dev_steps().add({"uv-python-upgrade": upgrade})
 
