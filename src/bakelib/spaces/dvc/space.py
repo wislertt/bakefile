@@ -183,7 +183,7 @@ class DvcSpace(SecretUtils[str | None], ManagedContentSpace):
         return (
             super()
             ._get_lint_steps()
-            .add({"dvc-check": LintStep(self.dvc_check, tier="fast", parallel=True)})
+            .add({"dvc-check": LintStep(self.dvc_check, tier="fast", at="check", parallel=True)})
         )
 
     @command(

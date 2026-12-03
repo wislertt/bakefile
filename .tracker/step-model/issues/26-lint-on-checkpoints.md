@@ -6,8 +6,8 @@ Spec: [checkpoints and tiers](../spec-checkpoints.md). Decision record: ADR 0013
 
 **Blocked by:** 25
 
-**Status:** ready-for-agent
+**Status:** resolved
 
-- [ ] Every Space's lint steps use `at=` (and `after=` where order inside a checkpoint matters), no priority.
-- [ ] `bake lint --plan` and `bake lint -s --plan` in this repo list the same steps in the same order and batches as before.
-- [ ] The existing lint command tests pass, rewritten from priorities and stages to checkpoints.
+- [x] Every Space's lint steps use `at=` (and `after=` where order inside a checkpoint matters), no priority.
+- [x] `bake lint --plan` and `bake lint -s --plan` in this repo list the same steps in the same order and batches as before.
+- [x] The existing lint command tests pass, rewritten from priorities and stages to checkpoints.

@@ -1,4 +1,4 @@
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from contextlib import AbstractContextManager
 from typing import ClassVar
 from unittest.mock import PropertyMock, patch
@@ -16,7 +16,6 @@ from bake.utils.settings import PlatformType
 from bakelib import (
     BaseSpace,
     DvcSpace,
-    LintStage,
     LintStep,
     LintSteps,
     ManagedContentSpace,
@@ -28,11 +27,17 @@ from bakelib import (
     UpdateSteps,
 )
 from bakelib.spaces.base.steps import (
+    LINT_CHECKPOINTS,
+    LINT_TIERS,
     SETUP_DEV_CHECKPOINTS,
     SETUP_DEV_TIERS,
     StepFunction,
     Steps,
 )
+
+
+def lint_steps(steps: Mapping[str, LintStep] | None = None) -> LintSteps:
+    return LintSteps(steps, checkpoints=LINT_CHECKPOINTS, tiers=LINT_TIERS, default_tier="fast")
 
 
 def failing(code: int) -> Callable[[], None]:
@@ -94,14 +99,12 @@ class SteppedSpace(BaseSpace):
         return lambda: self.ctx.run(f"echo {name}", dry_run=True)
 
     def _get_lint_steps(self) -> LintSteps:
-        return Steps(
+        return lint_steps(
             {
-                "check-a": LintStep(self._echo("check-a"), tier="fast"),
-                "format-a": LintStep(
-                    self._echo("format-a"), tier="fast", priority=LintStage.FORMAT
-                ),
-                "slow-check": LintStep(self._echo("slow-check")),
-                "check-b": LintStep(self._echo("check-b"), tier="fast"),
+                "check-a": LintStep(self._echo("check-a"), tier="fast", at="check"),
+                "format-a": LintStep(self._echo("format-a"), tier="fast", at="format"),
+                "slow-check": LintStep(self._echo("slow-check"), at="check"),
+                "check-b": LintStep(self._echo("check-b"), tier="fast", at="check"),
             }
         )
 
@@ -140,18 +143,19 @@ class MarkerSpace(BaseSpace):
     def _marker(self, spot: str) -> StepFunction:
         return lambda: self.ctx.run(f"echo {spot}")
 
-    def _echo_step(self, spot: str, priority: int | None = None) -> LintStep:
-        return LintStep(self._marker(spot), tier="fast", priority=priority)
+    def _echo_step(self, spot: str, at: str = "check") -> LintStep:
+        return LintStep(self._marker(spot), tier="fast", at=at)
 
     def _get_lint_steps(self) -> LintSteps:
         return (
             super()
             ._get_lint_steps()
+            .add_checkpoint("after-format", after="format")
             .add(
                 {
                     "marker-check": self._echo_step("check"),
-                    "marker-after-format": self._echo_step("after-format", LintStage.FORMAT + 5),
-                    "marker-pre-format": self._echo_step("pre-format", LintStage.PRE_FORMAT),
+                    "marker-after-format": self._echo_step("after-format", "after-format"),
+                    "marker-pre-format": self._echo_step("pre-format", "pre-format"),
                 }
             )
         )

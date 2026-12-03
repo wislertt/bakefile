@@ -14,10 +14,11 @@ from bake import Context, console
 from bake.ui.logger import strip_ansi
 from bake.ui.look import MARKS
 from bake.utils.settings import ENV__BAKE_CONCURRENCY_BUDGET, bake_settings
-from bakelib import BaseSpace, LintStage, LintStep, LintSteps
-from bakelib.spaces.base.steps import StepFunction, Steps
+from bakelib import BaseSpace, LintStep, LintSteps
+from bakelib.spaces.base.steps import StepFunction
 from tests.utils.stepped import (
     failing,
+    lint_steps,
     padded_step_rows,
 )
 
@@ -27,17 +28,17 @@ MEET_SECONDS = 5
 def _space(steps: dict[str, LintStep]) -> BaseSpace:
     class Space(BaseSpace):
         def _get_lint_steps(self) -> LintSteps:
-            return Steps(steps)
+            return lint_steps(steps)
 
     return Space()
 
 
-def _check(run: StepFunction, priority: int | None = None) -> LintStep:
-    return LintStep(run, tier="fast", parallel=True, priority=priority)
+def _check(run: StepFunction, at: str = "check") -> LintStep:
+    return LintStep(run, tier="fast", at=at, parallel=True)
 
 
-def _alone(run: StepFunction, priority: int | None = None) -> LintStep:
-    return LintStep(run, tier="fast", priority=priority)
+def _alone(run: StepFunction, at: str = "check") -> LintStep:
+    return LintStep(run, tier="fast", at=at)
 
 
 def _meeting(parties: int) -> StepFunction:
@@ -161,13 +162,13 @@ def test_lint_runs_a_step_that_is_not_parallel_alone_between_its_parallel_neighb
     assert _tally(real_ctx)[0].startswith("lint  5 passed in ")
 
 
-def test_lint_runs_parallel_steps_of_two_priorities_one_priority_after_the_other(
+def test_lint_runs_parallel_steps_of_two_checkpoints_one_checkpoint_after_the_other(
     real_ctx: Context,
 ) -> None:
     timeline = _Timeline()
     steps = {
         "late": _check(timeline.step("late")),
-        "early": _check(timeline.step("early"), priority=LintStage.CHECK - 5),
+        "early": _check(timeline.step("early"), at="format"),
     }
     with real_ctx:
         _space(steps).lint(concurrency=4)
@@ -178,7 +179,9 @@ def test_lint_runs_parallel_steps_of_two_priorities_one_priority_after_the_other
 def test_lint_runs_parallel_steps_with_one_machine_lock_one_at_a_time(real_ctx: Context) -> None:
     timeline = _Timeline()
     steps = {
-        name: LintStep(timeline.step(name, 0.2), tier="fast", parallel=True, machine_lock="tool")
+        name: LintStep(
+            timeline.step(name, 0.2), tier="fast", at="check", parallel=True, machine_lock="tool"
+        )
         for name in ("a", "b")
     }
     with real_ctx:
@@ -195,7 +198,7 @@ def test_lint_gives_a_step_on_a_worker_thread_the_command_context(real_ctx: Cont
     class Space(BaseSpace):
         def _get_lint_steps(self) -> LintSteps:
             see = _check(_in_turn(meet, lambda: seen.append(self.ctx)))
-            return Steps({"check-a": see, "check-b": see})
+            return lint_steps({"check-a": see, "check-b": see})
 
     with real_ctx:
         Space().lint(concurrency=2)
@@ -221,7 +224,7 @@ def test_lint_fail_fast_lets_the_running_steps_of_a_batch_finish_and_starts_no_n
         "fails": _check(fail_once_the_other_runs),
         "slow": _check(slow),
         "never": _check(timeline.step("never")),
-        "later-stage": _alone(timeline.step("later-stage"), priority=LintStage.CHECK + 5),
+        "after-the-batch": _alone(timeline.step("after-the-batch")),
     }
     with real_ctx, pytest.raises(typer.Exit):
         _space(steps).lint(concurrency=2, fail_fast=True)
@@ -254,11 +257,11 @@ def test_lint_batch_on_a_terminal_is_a_row_per_step_with_a_failure_under_the_gut
 ) -> None:
     class Space(BaseSpace):
         def _get_lint_steps(self) -> LintSteps:
-            return Steps(
+            return lint_steps(
                 {
                     "passes": _check(lambda: self.ctx.run("echo fine")),
                     "fails-longer": _check(lambda: self.ctx.run("echo boom; exit 3")),
-                    "alone": _alone(lambda: self.ctx.run("echo alone"), priority=40),
+                    "alone": _alone(lambda: self.ctx.run("echo alone")),
                 }
             )
 
@@ -283,7 +286,7 @@ def test_lint_batch_in_a_log_prints_each_step_whole_and_in_plan_order(
 ) -> None:
     class Space(BaseSpace):
         def _get_lint_steps(self) -> LintSteps:
-            return Steps(
+            return lint_steps(
                 {
                     "slow": _check(lambda: self.ctx.run("sleep 0.3; echo from-slow")),
                     "quick": _check(lambda: self.ctx.run("echo from-quick")),
@@ -364,7 +367,7 @@ def test_lint_dry_run_prints_parallel_steps_in_plan_order(
 ) -> None:
     class Space(BaseSpace):
         def _get_lint_steps(self) -> LintSteps:
-            return Steps(
+            return lint_steps(
                 {
                     name: _check(lambda name=name: self.ctx.run(f"echo {name}"))
                     for name in ("a", "b", "c")
@@ -403,11 +406,11 @@ def test_lint_ctrl_c_in_a_batch_ends_its_commands_and_adds_an_interrupted_tally(
                 both_run()
                 self.ctx.run("sleep 30")
 
-            return Steps(
+            return lint_steps(
                 {
                     "interrupts": _check(interrupt),
                     "sleeps": _check(sleep),
-                    "after": _alone(lambda: None, priority=LintStage.CHECK + 5),
+                    "after": _alone(lambda: None),
                 }
             )
 
@@ -427,7 +430,7 @@ def test_lint_cli_takes_concurrency_and_plans_the_same_order_with_it(real_ctx: C
     space = _space(
         {
             "check-a": _check(timeline.step("check-a")),
-            "format": _alone(timeline.step("format"), priority=LintStage.FORMAT),
+            "format": _alone(timeline.step("format"), at="format"),
             "check-b": _check(timeline.step("check-b")),
         }
     )
@@ -438,7 +441,7 @@ def test_lint_cli_takes_concurrency_and_plans_the_same_order_with_it(real_ctx: C
 
     assert plain.exit_code == serial.exit_code == ran.exit_code == 0
     assert plain.output == serial.output
-    assert [line.split()[0] for line in plain.output.splitlines()[1:]] == [
+    assert [line.split()[-4] for line in plain.output.splitlines()[3:]] == [
         "format",
         "check-a",
         "check-b",

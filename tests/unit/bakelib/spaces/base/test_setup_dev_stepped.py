@@ -30,7 +30,7 @@ from bakelib import (
     SubmodulesSpace,
 )
 from bakelib.spaces.base import machine_lock as machine_lock_module
-from bakelib.spaces.base.steps import SetupDevTier, Steps
+from bakelib.spaces.base.steps import SetupDevTier
 from tests.utils.stepped import (
     ConfiguredDvcSpace,
     ManagedAfterStack,
@@ -42,6 +42,7 @@ from tests.utils.stepped import (
     commands_ran,
     failing,
     invoke,
+    lint_steps,
     plain_text,
     setup_dev_steps,
     standalone_bakefile,
@@ -561,7 +562,7 @@ def test_a_parallel_step_waiting_for_a_machine_lock_says_so_while_it_waits(
 
 class LintedSpace(SteppedSpace):
     def _get_lint_steps(self) -> LintSteps:
-        return Steps({"check": LintStep(lambda: None, tier="fast")})
+        return lint_steps({"check": LintStep(lambda: None, tier="fast", at="check")})
 
     def _get_required_cli_tools(self) -> dict[str, set[Path] | None]:
         return {}

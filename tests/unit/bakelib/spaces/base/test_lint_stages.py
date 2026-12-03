@@ -8,7 +8,6 @@ from bake.ui.logger import strip_ansi
 from bakelib import (
     BaseSpace,
     GitHubActionsSpace,
-    LintStage,
     LintSteps,
     ManagedContentSpace,
     MintlifySpace,
@@ -47,7 +46,7 @@ def test_lint_runs_a_pre_format_step_before_any_formatter(
 
 
 @BOTH_ORDERS
-def test_lint_runs_a_step_without_a_priority_after_every_formatter(
+def test_lint_runs_a_check_step_after_every_formatter(
     space: type[BaseSpace], mock_ctx: Context, capsys: pytest.CaptureFixture
 ) -> None:
     err = _lint_err(space(), mock_ctx, capsys)
@@ -56,7 +55,7 @@ def test_lint_runs_a_step_without_a_priority_after_every_formatter(
 
 
 @BOTH_ORDERS
-def test_lint_runs_a_step_placed_past_a_stage_between_that_stage_and_the_next(
+def test_lint_runs_a_step_at_an_added_checkpoint_between_its_neighbours(
     space: type[BaseSpace], mock_ctx: Context, capsys: pytest.CaptureFixture
 ) -> None:
     err = _lint_err(space(), mock_ctx, capsys)
@@ -65,34 +64,18 @@ def test_lint_runs_a_step_placed_past_a_stage_between_that_stage_and_the_next(
     assert err.index("echo after-format") < err.index("echo check")
 
 
-def test_lint_runs_steps_of_one_priority_in_collection_order(
+def test_lint_runs_steps_of_one_checkpoint_in_declared_order_unless_one_waits(
     mock_ctx: Context, capsys: pytest.CaptureFixture
 ) -> None:
     class Placed(MarkerSpace):
         def _get_lint_steps(self) -> LintSteps:
             steps = super()._get_lint_steps()
-            steps.add({"last": self._echo_step("last")})
-            steps.add({"placed": self._echo_step("placed")}, before="marker-check")
-            return steps
+            steps.add({"last": self._echo_step("last"), "placed": self._echo_step("placed")})
+            return steps.extend("marker-check", after="placed")
 
     err = _lint_err(Placed(), mock_ctx, capsys)
 
     assert err.index("echo placed") < err.index("echo check") < err.index("echo last")
-
-
-def test_lint_runs_a_hook_that_returns_a_plain_dict(
-    mock_ctx: Context, capsys: pytest.CaptureFixture
-) -> None:
-    class PlainDict(MarkerSpace):
-        def _get_lint_steps(self) -> LintSteps:
-            return {  # ty: ignore[invalid-explicit-return]
-                "late": self._echo_step("late"),
-                "early": self._echo_step("early", LintStage.PRE_FORMAT),
-            }
-
-    err = _lint_err(PlainDict(), mock_ctx, capsys)
-
-    assert err.index("echo early") < err.index("echo late")
 
 
 def test_base_space_has_no_before_format_hook() -> None:
@@ -118,10 +101,10 @@ def test_lint_checks_managed_content_drift_before_any_formatter(
     assert err.index("oxfmt.config.ts: drift") < err.index(OXFMT_CMD)
 
 
-FAST_PRE_FORMAT = ("fast", "PRE_FORMAT", "parallel")
-FAST_FORMAT = ("fast", "FORMAT", "alone")
-FAST_CHECK = ("fast", "CHECK", "parallel")
-SLOW_CHECK = ("slow", "CHECK", "parallel")
+FAST_PRE_FORMAT = ("pre-format", "fast", "batch")
+FAST_FORMAT = ("format", "fast", "alone")
+FAST_CHECK = ("check", "fast", "batch")
+SLOW_CHECK = ("check", "slow", "batch")
 BASE_STEPS = {
     "expired-migrations": FAST_PRE_FORMAT,
     "pending-migrations": FAST_PRE_FORMAT,
@@ -129,6 +112,24 @@ BASE_STEPS = {
     "toml-sort-mise": FAST_FORMAT,
 }
 MANAGED_STEPS = {**BASE_STEPS, "managed-content-drift": FAST_PRE_FORMAT}
+BRACKETS = {"\u250c", "\u2502", "\u2514", "/", "|", "\\"}
+
+
+def _plan_rows(out: str) -> dict[str, tuple[str, str, str]]:
+    lines = strip_ansi(out).splitlines()
+    assert lines[0].split() == ["TIERS", "\u25cf", "fast", "\u25cb", "slow"]
+    assert lines[2].split() == ["CHECKPOINT", "STEP", "TIER", "WAITS", "FOR", "SELECTED"]
+    rows: dict[str, tuple[str, str, str]] = {}
+    checkpoint = ""
+    for line in lines[3:]:
+        cells = line.split()
+        if not line.startswith(" "):
+            checkpoint, *cells = cells
+        runs = "batch" if cells[0] in BRACKETS else "alone"
+        name, tier, waits, _ = cells[1:] if runs == "batch" else cells
+        assert waits == "-"
+        rows[name] = (checkpoint, tier, runs)
+    return rows
 
 
 @pytest.mark.parametrize(
@@ -153,7 +154,8 @@ MANAGED_STEPS = {**BASE_STEPS, "managed-content-drift": FAST_PRE_FORMAT}
                 **BASE_STEPS,
                 "cargo-sort": FAST_FORMAT,
                 "cargo-fmt": FAST_FORMAT,
-                "clippy": SLOW_CHECK,
+                # parallel, but alone in its checkpoint, so it has no bracket
+                "clippy": ("check", "slow", "alone"),
             },
         ),
         (
@@ -169,12 +171,12 @@ MANAGED_STEPS = {**BASE_STEPS, "managed-content-drift": FAST_PRE_FORMAT}
             GitHubActionsSpace,
             {**MANAGED_STEPS, "jactionlint": FAST_CHECK, "jactionlint-online": SLOW_CHECK},
         ),
-        (MintlifySpace, {**BASE_STEPS, "docs-check": SLOW_CHECK}),
-        (ConfiguredDvcSpace, {**MANAGED_STEPS, "dvc-check": FAST_CHECK}),
+        (MintlifySpace, {**BASE_STEPS, "docs-check": ("check", "slow", "alone")}),
+        (ConfiguredDvcSpace, {**MANAGED_STEPS, "dvc-check": ("check", "fast", "alone")}),
     ],
     ids=lambda value: value.__name__ if isinstance(value, type) else "",
 )
-def test_built_in_lint_steps_have_the_audited_tier_stage_and_parallel_flag(
+def test_built_in_lint_steps_have_the_audited_checkpoint_tier_and_batch(
     space: type[BaseSpace],
     expected: dict[str, tuple[str, str, str]],
     mock_ctx: Context,
@@ -183,10 +185,9 @@ def test_built_in_lint_steps_have_the_audited_tier_stage_and_parallel_flag(
     with mock_ctx:
         space().lint(plan=True)
 
-    rows = [line.split() for line in capsys.readouterr().out.splitlines()]
-    assert rows[0] == ["STEP", "TIER", "PRIORITY", "STAGE", "RUNS", "LOCK", "SELECTED"]
-    assert {name: (tier, stage, runs) for name, tier, _, stage, runs, _, _ in rows[1:]} == expected
-    assert {lock for *_, lock, _ in rows[1:]} == {"-"}
+    out = capsys.readouterr().out
+    assert _plan_rows(out) == expected
+    assert "LOCK" not in out
 
 
 @pytest.mark.parametrize("standalone", [True, False])

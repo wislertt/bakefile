@@ -58,9 +58,11 @@ class GitHubActionsSpace(ManagedContentSpace, CiVars):
             ._get_lint_steps()
             .add(
                 {
-                    "jactionlint": LintStep(self._jactionlint, tier="fast", parallel=True),
+                    "jactionlint": LintStep(
+                        self._jactionlint, tier="fast", at="check", parallel=True
+                    ),
                     "jactionlint-online": LintStep(
-                        lambda: self._jactionlint("--online"), parallel=True
+                        lambda: self._jactionlint("--online"), at="check", parallel=True
                     ),
                 }
             )
