@@ -357,7 +357,7 @@ class _ToolsSpace(_LintSpace):
             get_steps, tiers=flags.tiers, include=flags.include, exclude=flags.exclude
         )
 
-    def _run_tiered_command(
+    def _run_stepped_command_with_platform(
         self,
         command: str,
         planned: list[PlannedStep],
@@ -394,7 +394,9 @@ class _ToolsSpace(_LintSpace):
     ) -> None:
         flags = _StepFlags(fast, tier, include, exclude, fail_fast, concurrency)
         planned = self._plan_tiered_steps(self._get_setup_dev_steps, flags)
-        self._run_tiered_command("setup-dev", planned, SetupDevStage, flags, show_plan=plan)
+        self._run_stepped_command_with_platform(
+            "setup-dev", planned, SetupDevStage, flags, show_plan=plan
+        )
 
     def _assert_which_path(
         self,
@@ -489,7 +491,9 @@ class _ToolsSpace(_LintSpace):
         flags = _StepFlags(fast, tier, include, exclude, fail_fast, concurrency)
         planned = self._plan_tiered_steps(self._get_update_steps, flags)
         if plan:
-            self._run_tiered_command("update", planned, UpdateStage, flags, show_plan=True)
+            self._run_stepped_command_with_platform(
+                "update", planned, UpdateStage, flags, show_plan=True
+            )
             return
         handed_over = [
             item.name for item in planned if item.selected and _runs_in_post_update(item)
@@ -508,7 +512,7 @@ class _ToolsSpace(_LintSpace):
         own = [item for item in planned if not _runs_in_post_update(item)]
         # post-update plans the same steps, so the rows of both processes line up
         width = RowWidth(row_name_width(planned))
-        self._run_tiered_command(
+        self._run_stepped_command_with_platform(
             "update", own, UpdateStage, flags, then=hand_over, name_width=width
         )
 
@@ -527,7 +531,9 @@ class _ToolsSpace(_LintSpace):
         after = [item for item in planned if _runs_in_post_update(item)]
         # wider than its plan when a row of update was
         width = RowWidth(max(row_name_width(planned), int(os.environ.get(ENV__BAKE_ROW_WIDTH, 0))))
-        self._run_tiered_command("post-update", after, UpdateStage, flags, name_width=width)
+        self._run_stepped_command_with_platform(
+            "post-update", after, UpdateStage, flags, name_width=width
+        )
 
     def _start_post_update(self, result: StepsResult, flags: _StepFlags, width: RowWidth) -> None:
         # one log for both processes: the new one is told to colour only where this one does
