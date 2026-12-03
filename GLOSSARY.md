@@ -56,6 +56,10 @@ _Avoid_: orchestrator (a factory part), workspace, monorepo, collection, member,
 The Bakebook of a `bakefile.py` below a MetaBakebook, which `bake foreach` runs in its own `bake -C <dir>` process, never importing it. In code, `SubBakebook(path, env)` declares one or more by directory, glob or `.py` path, with optional env vars; it is not a Bakebook class. Written sub-Bakebook in running prose.
 _Avoid_: child bakefile, child, member, workspace, subproject
 
+**Foreach command**:
+A command a MetaBakebook declares for `bake foreach`, with its default arguments and the SubBakebooks it exists in. `bake foreach` runs only these; any other command is an error.
+_Avoid_: allowed command, sub-command (that is a CLI subcommand)
+
 **Service**:
 Something a project builds and deploys instead of publishing, such as infra or a container image. `BaseServiceUtils` gives any Bakebook the service commands (`build`, `deploy`, `assert-deploy`, `destroy`, `bd`); `BaseVersionedServiceSpace` adds one version, resolved once in `bd` and passed to both `build` and `deploy`, for a service that ships an artifact.
 _Avoid_: ServiceSpaceMixin, `BaseServiceSpace`, app
