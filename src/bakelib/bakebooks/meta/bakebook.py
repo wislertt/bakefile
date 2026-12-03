@@ -126,8 +126,12 @@ class MetaBakebook(Bakebook):
         concurrency: int | None = None,
         fail_fast: bool = True,
     ) -> None:
+        # each SubBakebook does its own dry run, so the user sees what it would do
+        dry_run = ["-n"] if self.ctx.dry_run else []
         tasks = self._filter_tasks(
-            self._get_tasks(self._with_default_args(args)), include or [], exclude or []
+            self._get_tasks([*dry_run, *self._with_default_args(args)]),
+            include or [],
+            exclude or [],
         )
         budget = self._concurrency(args, concurrency) or auto_concurrency()
         at_once = max(1, min(budget, len(tasks)))
@@ -137,13 +141,10 @@ class MetaBakebook(Bakebook):
         # inside a step, that step's row is the result: a second tally reads as a second run
         show_summary = current_step() is None
         if budget == 1:
-            runner = SequentialCliTaskRunner(
-                tasks, dry_run=self.ctx.dry_run, fail_fast=fail_fast, show_summary=show_summary
-            )
+            runner = SequentialCliTaskRunner(tasks, fail_fast=fail_fast, show_summary=show_summary)
         else:
             runner = ParallelCliTaskRunner(
                 tasks,
-                dry_run=self.ctx.dry_run,
                 max_workers=at_once,
                 fail_fast=fail_fast,
                 show_summary=show_summary,

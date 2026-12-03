@@ -6,8 +6,8 @@ Spec: [foreach commands](../spec.md).
 
 **Blocked by:** None (can start immediately)
 
-**Status:** ready-for-agent
+**Status:** resolved
 
-- [ ] Under a dry run, each child command line carries the dry-run flag and the child process is started.
-- [ ] Without a dry run, no child command line carries it.
-- [ ] The MetaBakebook docs describe the dry run.
+- [x] Under a dry run, each child command line carries the dry-run flag and the child process is started.
+- [x] Without a dry run, no child command line carries it.
+- [x] The MetaBakebook docs describe the dry run.
