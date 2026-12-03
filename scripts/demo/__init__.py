@@ -276,7 +276,7 @@ class DemoBakebook(SteppedDemoBakebook, MetaDemoBakebook):
             "stepped-error-fail": self.demo_stepped_error_fail,
             "foreach": self.demo_foreach,
             "foreach-sequential": self.demo_foreach_sequential,
-            "foreach-fail": self.demo_foreach_fail,
+            "foreach-subset": self.demo_foreach_subset,
             "stepped-meta": self.demo_stepped_meta,
             "stepped-meta -v": lambda: self.demo_stepped_meta(verbose=True),
             "stepped-meta --plan": lambda: self.demo_stepped_meta(plan=True),

@@ -29,8 +29,9 @@ class MyBakebook(Bakebook):
     def update(
         self,
         fast: params.FastOption = 0,
+        verbose: params.VerboseBoolOption = False,
     ) -> None:
-        _ = fast
+        _ = fast, verbose
         self.ctx.run("bakefile lock --upgrade")
         self.ctx.run("bakefile sync")
 

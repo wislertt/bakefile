@@ -8,9 +8,14 @@ from bake.ui import run
 from bake.utils.settings import ENV__BAKE_CONCURRENCY_BUDGET
 
 ROOT_BAKEFILE = """
-from bakelib import MetaBakebook, SubBakebook
+from bakelib import ForeachCommand, MetaBakebook, SubBakebook
 
-bakebook = MetaBakebook(sub_bakebooks=[SubBakebook("a", env={"GREETING": "from-root"}), "b"])
+bakebook = MetaBakebook(
+    sub_bakebooks=[SubBakebook("a", env={"GREETING": "from-root"}), "b"],
+    foreach_commands={
+        name: ForeachCommand() for name in ["stamp", "remark", "boom", "only-a"]
+    },
+)
 """
 
 SUB_BAKEFILE = """

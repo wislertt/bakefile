@@ -29,13 +29,13 @@ class MetaDemoBakebook(MetaBakebook):
         self._foreach(["hello"], concurrency=1)
 
     @command(
-        name="foreach-fail",
+        name="foreach-subset",
         group_name=DEMO,
-        help="foreach on examples/ with a command only one of them has",
+        help="foreach of foo, which only examples/simple declares",
     )
-    def demo_foreach_fail(self) -> None:
-        show_command("bake demo foreach-fail", api='self._foreach(["foo"], fail_fast=False)')
-        self._foreach(["foo"], fail_fast=False)
+    def demo_foreach_subset(self) -> None:
+        show_command("bake demo foreach-subset", api='self._foreach(["foo"])')
+        self._foreach(["foo"])
 
     @command(
         name="stepped-meta",
