@@ -102,13 +102,13 @@ Running tests
 ● Setting up tools
 ❯ mise install
 mise all tools are installed
-✓ mise install  0.5s                       ← dimmed name; ctx.step leaves it out at verbosity 0
+✓ mise install  0.5s                       ← dimmed name; ctx.step leaves it out
 ✓ Setting up tools  1.8s                   ← bold name
 ```
 
 A step that exits 0 can end two more ways, set with `mark_step(status, note)` from `bake/ui/run/step.py` while it runs: `warned` (`! name  time`, yellow) and `skipped` (`- name  note  time`, dim). A `RunSummary.warning` added inside a step marks it, and every step around it, as warned. A non-zero exit always shows `✗`.
 
-`ctx.step` passes `quiet_commands` at verbosity 0: in a step shown as an open block (not collapsed, not folded into another, not a GitHub Actions group), a command that passes prints no result line, as the step's own line reports it. A failing command keeps its line.
+`ctx.step` always passes `quiet_commands`, whatever the log verbosity (`bake -v` sets the log level only, ADR 0014): in a step shown as an open block (not collapsed, not folded into another, not a GitHub Actions group), a command that passes prints no result line, as the step's own line reports it. A failing command keeps its line. A plain command that wants to show every result line declares its own output flag and opens a `console.step(name)` without `quiet_commands`.
 
 The current step lives in a `contextvar` (`bake/ui/run/step.py`), so `run()` sees it without a `ctx`.
 

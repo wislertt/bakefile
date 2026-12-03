@@ -247,7 +247,7 @@ Override `_get_lint_steps()`, not `lint()` itself.
 
 ### Running lint
 
-Each step prints one row, named by its key. On a terminal the row is live while the step runs and folds to `✓ name  time` on a pass; a failed step keeps its full output under its row. Steps that run at the same time share one live display, a row each showing the step's last line of output, and a row folds as its step ends. Piped output and `bake -v lint` show every step in full, and GitHub Actions folds each step into its own group; there, steps that ran at the same time print one after another in plan order, each whole once it has ended. A `console.success` or `console.info` message from a step belongs to its row (gone on a pass, under the row on a failure), and a `console.warning` or `console.error` prints at once, above the row. Lint keeps going after a failure, so one run shows everything to fix, then exits 1 if any step failed, whatever that step's own exit code. The tally is the last line of the run:
+Each step prints one row, named by its key. On a terminal the row is live while the step runs and folds to `✓ name  time` on a pass; a failed step keeps its full output under its row. Steps that run at the same time share one live display, a row each showing the step's last line of output, and a row folds as its step ends. Piped output and `bake lint -v` show every step in full, and GitHub Actions folds each step into its own group; there, steps that ran at the same time print one after another in plan order, each whole once it has ended. A `console.success` or `console.info` message from a step belongs to its row (gone on a pass, under the row on a failure), and a `console.warning` or `console.error` prints at once, above the row. Lint keeps going after a failure, so one run shows everything to fix, then exits 1 if any step failed, whatever that step's own exit code. The tally is the last line of the run:
 
 ```
 ✓ oxfmt        0.2s
@@ -269,8 +269,9 @@ Each step prints one row, named by its key. On a terminal the row is live while 
 | `--plan`                         | Print the tiers and every step in run order, grouped by checkpoint; run nothing                  |
 | `--fail-fast` / `--no-fail-fast` | Stop at the first failed step, or keep going (the default)                                       |
 | `-c N`, `--concurrency N`        | How many parallel steps run at once: `0` (the default) is one per CPU, `1` runs every step in order |
+| `-v`, `--verbose`                | Show every step's output, passing ones included: no step or batch row folds                      |
 
-An `--include` or `--exclude` name that matches no step fails and lists the step names, so a typo never runs the step you meant to skip. A step named by `--include` runs whatever its tier: `bake lint --include clippy` runs `clippy` without `-s`. The tally counts as skipped the steps that returned `Skip` and the steps never started after a `--fail-fast` stop, and as "not run" the steps the selected tiers left out; a step left out by `--include` or `--exclude` is not counted. `--plan` and `bake -n lint` print no tally. Under `--fail-fast`, a failure among steps running at the same time lets the running ones finish and starts no new step. `-c` never changes the order `--plan` shows, only which neighbours overlap, and `bake -n lint` prints the steps one at a time. A command that needs the terminal (`interactive=True`) fails inside a parallel step.
+An `--include` or `--exclude` name that matches no step fails and lists the step names, so a typo never runs the step you meant to skip. A step named by `--include` runs whatever its tier: `bake lint --include clippy` runs `clippy` without `-s`. The tally counts as skipped the steps that returned `Skip` and the steps never started after a `--fail-fast` stop, and as "not run" the steps the selected tiers left out; a step left out by `--include` or `--exclude` is not counted. `--plan` and `bake -n lint` print no tally. Under `--fail-fast`, a failure among steps running at the same time lets the running ones finish and starts no new step. `-c` never changes the order `--plan` shows, only which neighbours overlap, and `bake -n lint` prints the steps one at a time. `-v` after the command unfolds every step of the run, and of any stepped command a step starts; the global `bake -v` before the command sets the log level only and leaves passing steps folded. A command that needs the terminal (`interactive=True`) fails inside a parallel step.
 
 ```
 $ bake lint --plan --exclude "ruff-*"
@@ -394,6 +395,7 @@ class MySpace(PythonSpace):
 | `--plan`                         | Print the tiers and every step in run order, grouped by checkpoint; run nothing                      |
 | `--fail-fast` / `--no-fail-fast` | Stop at the first failed step (the default), or keep going                                           |
 | `-c N`, `--concurrency N`        | How many parallel steps run at once: `0` (the default) is one per CPU, `1` runs every step in order  |
+| `-v`, `--verbose`                | Show every step's output, passing ones included: no step or batch row folds                          |
 
 The flags behave as in [lint](#running-lint), with one difference: setup-dev stops at the first failure, so a later step never runs on a broken state, and the tally counts the steps it never started as skipped. It exits 1 when a step failed.
 
@@ -472,7 +474,7 @@ class MySpace(PythonSpace):
 
 ### Running update
 
-`bake update` takes the flags of [setup-dev](#running-setup-dev), with the same meanings and the same default of stopping at the first failure. The tier flags, `--include`, `--exclude`, `--fail-fast` and `--concurrency` are passed on to `bake post-update`, so a selection covers the steps of both processes, and `--plan` lists them all.
+`bake update` takes the flags of [setup-dev](#running-setup-dev), with the same meanings and the same default of stopping at the first failure. The tier flags, `--include`, `--exclude`, `--fail-fast`, `--concurrency` and `-v` are passed on to `bake post-update`, so a selection covers the steps of both processes, and `--plan` lists them all.
 
 - After a fail-fast stop, `post-update` does not start. With `--no-fail-fast` it starts whatever failed before it, and `bake update` still exits 1.
 - The two processes end with one run summary and one tally (`update  14 passed in 41s`), printed by `bake update`, and `post-update` has no row of its own: the entries of `post-update` come after its own, and a step failed, or skipped after a fail-fast stop, counts in that tally whichever process it belongs to.

@@ -6,11 +6,11 @@ Spec: [foreach commands](../spec.md). Decision record: ADR 0014.
 
 **Blocked by:** None (can start immediately)
 
-**Status:** ready-for-agent
+**Status:** resolved
 
-- [ ] The three stepped commands take `-v`/`--verbose`, a plain on flag; with it, no step or batch row folds.
-- [ ] The run's output setting is held per run where a step can read it (ticket 05 needs it for a foreach inside a step), not as a process-wide global.
-- [ ] Global verbosity alone leaves passing steps folded.
-- [ ] `ctx.step` keeps a passing command's result line quiet in an open block whatever the log verbosity.
-- [ ] Tested once through the shared step runner on one command, plus a check that each of the three accepts `-v`; the `ctx.step` rule in the console run tests.
-- [ ] The stepped command docs and the console output docs describe `-v`; the release notes list "global `-v` no longer unfolds steps" as breaking.
+- [x] The three stepped commands take `-v`/`--verbose`, a plain on flag; with it, no step or batch row folds.
+- [x] The run's output setting is held per run where a step can read it (ticket 05 needs it for a foreach inside a step), not as a process-wide global.
+- [x] Global verbosity alone leaves passing steps folded.
+- [x] `ctx.step` keeps a passing command's result line quiet in an open block whatever the log verbosity.
+- [x] Tested once through the shared step runner on one command, plus a check that each of the three accepts `-v`; the `ctx.step` rule in the console run tests.
+- [x] The stepped command docs and the console output docs describe `-v`; the release notes list "global `-v` no longer unfolds steps" as breaking.

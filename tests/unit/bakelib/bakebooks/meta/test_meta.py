@@ -284,13 +284,32 @@ class TestRunner:
         assert result.exit_code != 0
         assert runners["parallel"] == []
 
-    def test_dry_run_reaches_the_runner(self, runners: dict[str, list[FakeRunner]]) -> None:
+    def test_dry_run_starts_each_sub_bakebook_as_its_own_dry_run(
+        self, runners: dict[str, list[FakeRunner]]
+    ) -> None:
         bakebook = MetaBakebook(foreach_commands=DECLARED, sub_bakebooks=["apps/*"])
 
-        invoke(bakebook, ["foreach", "lint"], ctx=context(dry_run=True))
+        result = invoke(bakebook, ["foreach", "lint", "--fix"], ctx=context(dry_run=True))
 
+        assert result.exit_code == 0, result.output
         (runner,) = runners["parallel"]
-        assert runner.kwargs["dry_run"] is True
+        assert commands(runner) == [
+            ["bake", "-C", "apps/api", "-n", "lint", "--fix"],
+            ["bake", "-C", "apps/web", "-n", "lint", "--fix"],
+        ]
+        assert runner.kwargs.get("dry_run", False) is False
+
+    def test_without_a_dry_run_no_child_gets_the_dry_run_flag(
+        self, runners: dict[str, list[FakeRunner]]
+    ) -> None:
+        bakebook = MetaBakebook(foreach_commands=DECLARED, sub_bakebooks=["apps/*"])
+
+        result = invoke(bakebook, ["foreach", "lint"])
+
+        assert result.exit_code == 0, result.output
+        (runner,) = runners["parallel"]
+        assert all("-n" not in command for command in commands(runner))
+        assert runner.kwargs.get("dry_run", False) is False
 
     def test_mixes_into_a_root_space(self, runners: dict[str, list[FakeRunner]]) -> None:
         class RootSpace(BaseSpace, MetaBakebook):
@@ -367,7 +386,11 @@ class TestForeachStep:
 
         assert result.exit_code == 0, result.output
         (runner,) = runners["sequential"]
-        assert runner.kwargs["dry_run"] is True
+        assert commands(runner) == [
+            ["bake", "-C", "apps/api", "-n", "lint"],
+            ["bake", "-C", "apps/web", "-n", "lint"],
+        ]
+        assert runner.kwargs.get("dry_run", False) is False
         assert runner.kwargs["fail_fast"] is True
 
 

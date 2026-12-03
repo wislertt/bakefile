@@ -42,6 +42,19 @@ class Context(typer.Context):
         finally:
             self.obj.dry_run = original
 
+    @property
+    def show_output(self) -> bool:
+        return self.obj.show_output
+
+    @contextmanager
+    def override_show_output(self, show_output: bool) -> Generator[None, None, None]:
+        original = self.obj.show_output
+        self.obj.show_output = show_output
+        try:
+            yield
+        finally:
+            self.obj.show_output = original
+
     @contextmanager
     def in_thread(self) -> Generator[None, None, None]:
         # the current context is kept per thread, so a worker thread has none until it is pushed
@@ -79,8 +92,7 @@ class Context(typer.Context):
             collapse=collapse,
             dry_run=self.obj.dry_run,
             name_width=name_width,
-            # -v shows each command's own result line
-            quiet_commands=self.verbosity == 0,
+            quiet_commands=True,
         )
 
     @overload

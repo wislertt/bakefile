@@ -294,6 +294,7 @@ def test_update_runs_the_steps_below_post_then_starts_post_update(
         ({"tier": ["project", "tools"]}, "--tier project --tier tools"),
         ({"fail_fast": False}, "--no-fail-fast"),
         ({"concurrency": 3}, "--concurrency 3"),
+        ({"verbose": True}, "-v"),
         (
             {"include": ["post-*", "pre"], "exclude": ["post-tools"]},
             "--include 'post-*' --include pre --exclude post-tools",
@@ -771,6 +772,19 @@ def test_post_update_cli_takes_the_flags_update_passes_on(real_ctx: Context) -> 
 
     assert result.exit_code == 0, result.output
     assert commands_ran(result.output) == ["post-tools"]
+
+
+def test_update_cli_takes_verbose(real_ctx: Context) -> None:
+    result = invoke(HandoverSpace(), ["update", "-v", "--tier", "tools", "--plan"], real_ctx)
+
+    assert result.exit_code == 0, result.output
+
+
+def test_post_update_cli_takes_verbose(real_ctx: Context) -> None:
+    result = invoke(HandoverSpace(), ["post-update", "-v", "-ff"], real_ctx)
+
+    assert result.exit_code == 0, result.output
+    assert commands_ran(result.output) == ["post-a"]
 
 
 def test_update_cli_s_adds_back_a_tier_that_ff_dropped(real_ctx: Context) -> None:

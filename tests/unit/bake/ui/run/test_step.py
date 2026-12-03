@@ -391,11 +391,16 @@ class TestCtxStep:
             re.fullmatch(rf"{MARKS.fail} exit 3  exit 3  {TIME}", line) for line in _lines(err)
         )
 
-    def test_verbose_shows_the_result_line_of_every_command(self, err: io.StringIO) -> None:
-        with context(verbosity=1).step("Build"):
+    @pytest.mark.parametrize("verbosity", [1, 3])
+    def test_log_verbosity_leaves_the_result_line_of_a_passing_command_quiet(
+        self, verbosity: int, err: io.StringIO
+    ) -> None:
+        with context(verbosity=verbosity).step("Build"):
             run("true")
 
-        assert re.fullmatch(rf"{MARKS.ok} true  {TIME}", _lines(err)[2])
+        lines = _lines(err)
+        assert lines[1] == f"{MARKS.cmd} true"
+        assert re.fullmatch(rf"{MARKS.ok} Build  {TIME}", lines[2])
 
     def test_dry_run_prints_the_step_and_the_command_lines(
         self, live: list[str], err: io.StringIO
