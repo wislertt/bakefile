@@ -15,6 +15,15 @@ from bake.ui.look import MARKS
 from bake.ui.summary import SummaryEntry
 from bake.utils.settings import PlatformType
 from bakelib import (
+    LINT_CHECKPOINTS,
+    LINT_DEFAULT_TIER,
+    LINT_TIERS,
+    SETUP_DEV_CHECKPOINTS,
+    SETUP_DEV_DEFAULT_TIER,
+    SETUP_DEV_TIERS,
+    UPDATE_CHECKPOINTS,
+    UPDATE_DEFAULT_TIER,
+    UPDATE_TIERS,
     BaseSpace,
     DvcSpace,
     LintStep,
@@ -26,21 +35,13 @@ from bakelib import (
     UpdateStep,
     UpdateSteps,
 )
-from bakelib.spaces.base.steps import (
-    LINT_CHECKPOINTS,
-    LINT_TIERS,
-    SETUP_DEV_CHECKPOINTS,
-    SETUP_DEV_TIERS,
-    UPDATE_CHECKPOINTS,
-    UPDATE_DEFAULT_TIER,
-    UPDATE_TIERS,
-    StepFunction,
-    Steps,
-)
+from bakelib.spaces.base.steps import StepFunction, Steps
 
 
 def lint_steps(steps: Mapping[str, LintStep] | None = None) -> LintSteps:
-    return LintSteps(steps, checkpoints=LINT_CHECKPOINTS, tiers=LINT_TIERS, default_tier="fast")
+    return LintSteps(
+        steps, checkpoints=LINT_CHECKPOINTS, tiers=LINT_TIERS, default_tier=LINT_DEFAULT_TIER
+    )
 
 
 def failing(code: int) -> Callable[[], None]:
@@ -74,7 +75,10 @@ def step_rows(err: str) -> list[str]:
 
 def setup_dev_steps(steps: dict[str, SetupDevStep]) -> SetupDevSteps:
     return Steps(
-        steps, checkpoints=SETUP_DEV_CHECKPOINTS, tiers=SETUP_DEV_TIERS, default_tier="platform"
+        steps,
+        checkpoints=SETUP_DEV_CHECKPOINTS,
+        tiers=SETUP_DEV_TIERS,
+        default_tier=SETUP_DEV_DEFAULT_TIER,
     )
 
 
@@ -88,8 +92,8 @@ def update_steps(steps: Mapping[str, UpdateStep]) -> UpdateSteps:
     )
 
 
-def invoke(space: Bakebook, args: list[str], ctx: Context) -> Result:
-    return CliRunner().invoke(space._app, args, obj=ctx.obj)
+def invoke(bakebook: Bakebook, args: list[str], ctx: Context) -> Result:
+    return CliRunner().invoke(bakebook._app, args, obj=ctx.obj)
 
 
 def standalone_bakefile(ctx: Context, standalone: bool) -> AbstractContextManager[object]:

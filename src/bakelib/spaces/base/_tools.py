@@ -53,6 +53,7 @@ from .step_runner import (
 from .steps import (
     PLATFORM_TIER,
     SETUP_DEV_CHECKPOINTS,
+    SETUP_DEV_DEFAULT_TIER,
     SETUP_DEV_TIERS,
     TOOLS_TIER,
     UPDATE_CHECKPOINTS,
@@ -292,7 +293,7 @@ class _ToolsSpace(_LintSpace):
             },
             checkpoints=SETUP_DEV_CHECKPOINTS,
             tiers=SETUP_DEV_TIERS,
-            default_tier=PLATFORM_TIER,
+            default_tier=SETUP_DEV_DEFAULT_TIER,
         )
 
     def _clean_for_setup_dev(self) -> None:

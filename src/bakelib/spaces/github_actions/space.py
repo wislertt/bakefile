@@ -8,6 +8,7 @@ import typer
 from bake import Context, console
 from bakelib.bakebooks.misc import CiVars
 from bakelib.spaces.base import (
+    PROJECT_CHECKPOINT,
     LintStep,
     LintSteps,
     ManagedContentSpace,
@@ -121,7 +122,7 @@ class GitHubActionsSpace(ManagedContentSpace, CiVars):
 
     def _get_update_steps(self) -> UpdateSteps:
         steps = super()._get_update_steps()
-        project = [name for name, step in steps.items() if step.at == "project"]
+        project = [name for name, step in steps.items() if step.at == PROJECT_CHECKPOINT]
         steps.add(
             {
                 "action-pin-sources": UpdateStep(self._run_action_pin_sources_step, at="project"),

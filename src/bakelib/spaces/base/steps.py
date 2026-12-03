@@ -12,8 +12,9 @@ CiWorkflow = Literal["test", "pre-commit"]
 LintTier = Literal["fast", "slow"]
 SetupDevTier = Literal["project", "tools", "platform"]
 UpdateTier = SetupDevTier
-LINT_TIERS: tuple[LintTier, ...] = get_args(LintTier)
 LINT_CHECKPOINTS = ("pre-format", "format", "check")
+LINT_TIERS: tuple[LintTier, ...] = get_args(LintTier)
+LINT_DEFAULT_TIER: LintTier = "fast"
 PLATFORM_TIER: SetupDevTier = "platform"
 TOOLS_TIER: SetupDevTier = "tools"
 
@@ -83,8 +84,10 @@ class SetupDevStep(Step):
 
 
 SETUP_DEV_CHECKPOINTS = ("pre", "platform", "tools", "project", "post")
-# cheapest first: each -f drops the last one
-SETUP_DEV_TIERS: tuple[SetupDevTier, ...] = ("project", "tools", "platform")
+PROJECT_CHECKPOINT = "project"
+# cheapest first: -f drops platform, -ff drops tools too
+SETUP_DEV_TIERS: tuple[SetupDevTier, ...] = get_args(SetupDevTier)
+SETUP_DEV_DEFAULT_TIER = PLATFORM_TIER
 
 
 @dataclass(frozen=True)
@@ -93,10 +96,9 @@ class UpdateStep(Step):
     tier: UpdateTier = "project"
 
 
-UPDATE_CHECKPOINTS = ("pre", "platform", "tools", "project", "post")
-# cheapest first: -f drops platform, -ff drops tools too
-UPDATE_TIERS = ("project", "tools", "platform")
-UPDATE_DEFAULT_TIER = "platform"
+UPDATE_CHECKPOINTS = SETUP_DEV_CHECKPOINTS
+UPDATE_TIERS = SETUP_DEV_TIERS
+UPDATE_DEFAULT_TIER = SETUP_DEV_DEFAULT_TIER
 # the process boundary: its steps run in `post-update`, on the upgraded code
 UPDATE_POST_CHECKPOINT = "post"
 
@@ -142,8 +144,7 @@ class Steps(Mapping[str, StepT]):
             )
         if default_tier is not None and default_tier not in tiers:
             raise StepsError(
-                f"Default tier {default_tier!r} is no tier.{_suggest(default_tier, tiers)} "
-                f"{self._listed_tiers()}"
+                f"Default tier {default_tier!r} is no tier.{self._tier_hint(default_tier)}"
             )
         self._default_tier = default_tier
         self._steps: dict[str, StepT] = {}
@@ -325,8 +326,15 @@ class Steps(Mapping[str, StepT]):
         elif step.tier not in self._tiers:
             raise StepsError(
                 f"Step {name!r} has tier {step.tier!r}, which is no tier."
-                f"{_suggest(step.tier, self._tiers)} {self._listed_tiers()}"
+                f"{self._tier_hint(step.tier)}"
             )
+
+    def require_tier(self, name: str) -> None:
+        if name not in self._tiers:
+            raise StepsError(f"No tier named {name!r}.{self._tier_hint(name)}")
+
+    def _tier_hint(self, name: str) -> str:
+        return f"{_suggest(name, self._tiers)} {self._listed_tiers()}"
 
     def _listed_tiers(self) -> str:
         return f"Tiers: {', '.join(self._tiers) or '(none)'}."

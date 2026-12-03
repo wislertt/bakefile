@@ -5,6 +5,16 @@ from unittest.mock import patch
 import pytest
 
 EXPORTS = {
+    "LINT_CHECKPOINTS",
+    "LINT_DEFAULT_TIER",
+    "LINT_TIERS",
+    "PROJECT_CHECKPOINT",
+    "SETUP_DEV_CHECKPOINTS",
+    "SETUP_DEV_DEFAULT_TIER",
+    "SETUP_DEV_TIERS",
+    "UPDATE_CHECKPOINTS",
+    "UPDATE_DEFAULT_TIER",
+    "UPDATE_TIERS",
     "BaseEnv",
     "BaseLibSpace",
     "BaseNodeSpace",

@@ -244,7 +244,7 @@ class RustSpace(BaseSpace):
             ._get_update_steps()
             .add(
                 {
-                    # at tools: rust-version-check reads the toolchain it installs
+                    # at a checkpoint before project, so rust-version-check reads the new toolchain
                     "rustup": UpdateStep(
                         lambda: run_rustup_update(self.ctx.run),
                         tier="tools",

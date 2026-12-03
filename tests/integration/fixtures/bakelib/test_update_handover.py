@@ -15,12 +15,14 @@ import os
 from pathlib import Path
 
 from bake import command
-from bakelib import BaseSpace, UpdateStep, UpdateSteps
-from bakelib.spaces.base.steps import (
+from bakelib import (
     UPDATE_CHECKPOINTS,
     UPDATE_DEFAULT_TIER,
     UPDATE_TIERS,
+    BaseSpace,
     Steps,
+    UpdateStep,
+    UpdateSteps,
 )
 
 

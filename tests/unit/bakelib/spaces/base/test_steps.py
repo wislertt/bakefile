@@ -3,7 +3,7 @@ from dataclasses import FrozenInstanceError
 
 import pytest
 
-from bakelib.spaces.base.steps import LINT_TIERS, LintStep, LintSteps, Step
+from bakelib import LINT_TIERS, LintStep, LintSteps, Step
 
 
 def _noop() -> None: ...

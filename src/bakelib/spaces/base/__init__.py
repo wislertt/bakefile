@@ -3,6 +3,16 @@ from .migration import Migration
 from .space import BaseSpace
 from .step_runner import run_stepped
 from .steps import (
+    LINT_CHECKPOINTS,
+    LINT_DEFAULT_TIER,
+    LINT_TIERS,
+    PROJECT_CHECKPOINT,
+    SETUP_DEV_CHECKPOINTS,
+    SETUP_DEV_DEFAULT_TIER,
+    SETUP_DEV_TIERS,
+    UPDATE_CHECKPOINTS,
+    UPDATE_DEFAULT_TIER,
+    UPDATE_TIERS,
     CiStep,
     LintStep,
     LintSteps,
@@ -18,6 +28,16 @@ from .steps import (
 )
 
 __all__ = [
+    "LINT_CHECKPOINTS",
+    "LINT_DEFAULT_TIER",
+    "LINT_TIERS",
+    "PROJECT_CHECKPOINT",
+    "SETUP_DEV_CHECKPOINTS",
+    "SETUP_DEV_DEFAULT_TIER",
+    "SETUP_DEV_TIERS",
+    "UPDATE_CHECKPOINTS",
+    "UPDATE_DEFAULT_TIER",
+    "UPDATE_TIERS",
     "BaseSpace",
     "CiStep",
     "LintStep",

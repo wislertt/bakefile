@@ -15,6 +15,16 @@ from bakelib.bakebooks.misc import BaseServiceUtils, CiVars, CleanUtils
 from bakelib.bakebooks.secret import SecretUtils
 from bakelib.managed_content import ManagedFile
 from bakelib.spaces.base import (
+    LINT_CHECKPOINTS,
+    LINT_DEFAULT_TIER,
+    LINT_TIERS,
+    PROJECT_CHECKPOINT,
+    SETUP_DEV_CHECKPOINTS,
+    SETUP_DEV_DEFAULT_TIER,
+    SETUP_DEV_TIERS,
+    UPDATE_CHECKPOINTS,
+    UPDATE_DEFAULT_TIER,
+    UPDATE_TIERS,
     BaseSpace,
     CiStep,
     LintStep,
@@ -55,6 +65,16 @@ from bakelib.utils import suppress
 __version__ = _get_version()
 
 __all__ = [
+    "LINT_CHECKPOINTS",
+    "LINT_DEFAULT_TIER",
+    "LINT_TIERS",
+    "PROJECT_CHECKPOINT",
+    "SETUP_DEV_CHECKPOINTS",
+    "SETUP_DEV_DEFAULT_TIER",
+    "SETUP_DEV_TIERS",
+    "UPDATE_CHECKPOINTS",
+    "UPDATE_DEFAULT_TIER",
+    "UPDATE_TIERS",
     "BaseEnv",
     "BaseLibSpace",
     "BaseNodeSpace",

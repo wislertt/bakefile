@@ -53,7 +53,7 @@ class PlannedStep:
     name: str
     step: Step
     selected: bool
-    # the batch it shares with its neighbours
+    # its run_order batch: neighbouring parallel steps run together only when it matches
     batch: int
     # what the step wrote it waits for (after= and extend), not what declared order adds
     waits_for: tuple[str, ...] = ()
@@ -118,11 +118,7 @@ def _selected_tiers(
         if fast or slow:
             raise StepsError("--tier picks tiers outright, so -s and -f cannot be used with it.")
         for name in tier:
-            if name not in steps.tiers:
-                raise StepsError(
-                    f"No tier named {name!r}.{_suggest(name, steps.tiers)} "
-                    f"Tiers: {', '.join(steps.tiers)}."
-                )
+            steps.require_tier(name)
         return tuple(name for name in steps.tiers if name in tier)
     # each -s reaches one tier higher, each -f one lower, never past either end
     top = steps.tiers.index(steps.default_tier) + slow - fast
@@ -203,7 +199,6 @@ def describe_checkpoint_plan(
     for item, bracket in zip(plan, _brackets(plan), strict=True):
         rows.append(
             [
-                # named once, where its steps begin
                 *([item.step.at or "" if item.step.at != shown else ""] if checkpoints else []),
                 f"{bracket} {item.name}",
                 *([item.step.tier or "-"] if tiers else []),
