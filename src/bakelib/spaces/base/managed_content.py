@@ -15,7 +15,6 @@ from .steps import (
     LintStage,
     LintStep,
     LintSteps,
-    SetupDevStage,
     SetupDevStep,
     SetupDevSteps,
     UpdateStage,
@@ -121,8 +120,7 @@ class ManagedContentSpace(BaseSpace):
     def _get_setup_dev_steps(self) -> SetupDevSteps:
         # with the files as they are, before anything changes: it needs no installed tool
         sync = SetupDevStep(
-            lambda: self._run_managed_sync(dry_run=self.ctx.dry_run, force=False),
-            priority=SetupDevStage.PRE,
+            lambda: self._run_managed_sync(dry_run=self.ctx.dry_run, force=False), at="pre"
         )
         return super()._get_setup_dev_steps().add({"managed-content-sync": sync})
 

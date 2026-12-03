@@ -196,7 +196,11 @@ class RustSpace(BaseSpace):
     def _get_setup_dev_steps(self) -> SetupDevSteps:
         # rustup races on a concurrent run in another bake process
         rustup = SetupDevStep(
-            self._setup_rustup, tier="tools", parallel=True, machine_lock=RUSTUP_MACHINE_LOCK
+            self._setup_rustup,
+            tier="tools",
+            at="tools",
+            parallel=True,
+            machine_lock=RUSTUP_MACHINE_LOCK,
         )
         return super()._get_setup_dev_steps().add({"rustup": rustup})
 

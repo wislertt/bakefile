@@ -164,10 +164,11 @@ class DvcSpace(SecretUtils[str | None], ManagedContentSpace):
             .add(
                 {
                     # alone: it may need the environment install-dependencies built
-                    "dvc-remote": SetupDevStep(self._setup_dvc_remote),
+                    "dvc-remote": SetupDevStep(self._setup_dvc_remote, at="project"),
                     # bakelib installs only the pre-commit stage
                     "pre-commit-install-pre-push": SetupDevStep(
-                        lambda: self.ctx.run("pre-commit install --hook-type pre-push")
+                        lambda: self.ctx.run("pre-commit install --hook-type pre-push"),
+                        at="project",
                     ),
                 }
             )

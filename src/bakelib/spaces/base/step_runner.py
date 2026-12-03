@@ -683,6 +683,7 @@ def run_stepped(
     plan: bool = False,
     fail_fast: bool = False,
     concurrency: int = 0,
+    around: StepAround = _no_around,
 ) -> None:
     try:
         steps = get_steps()
@@ -708,4 +709,5 @@ def run_stepped(
         show_plan=False,
         fail_fast=fail_fast,
         concurrency=concurrency,
+        around=around,
     )

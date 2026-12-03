@@ -418,7 +418,7 @@ class TestBaseLibSpaceSetupTools:
     ) -> None:
         space = MinimalTestLibSpace()
         with mock_ctx:
-            space.setup_dev(tier="tools")
+            space.setup_dev(tier=["tools"])
         captured = capsys.readouterr()
         err = strip_ansi(captured.err)
 

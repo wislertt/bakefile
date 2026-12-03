@@ -21,14 +21,18 @@ from bakelib import (
     LintSteps,
     ManagedContentSpace,
     PythonSpace,
-    SetupDevStage,
     SetupDevStep,
     SetupDevSteps,
     UpdateStage,
     UpdateStep,
     UpdateSteps,
 )
-from bakelib.spaces.base.steps import StepFunction, Steps
+from bakelib.spaces.base.steps import (
+    SETUP_DEV_CHECKPOINTS,
+    SETUP_DEV_TIERS,
+    StepFunction,
+    Steps,
+)
 
 
 def failing(code: int) -> Callable[[], None]:
@@ -58,6 +62,12 @@ def padded_step_rows(err: str) -> list[str]:
 
 def step_rows(err: str) -> list[str]:
     return [row.rstrip() for row in padded_step_rows(err)]
+
+
+def setup_dev_steps(steps: dict[str, SetupDevStep]) -> SetupDevSteps:
+    return Steps(
+        steps, checkpoints=SETUP_DEV_CHECKPOINTS, tiers=SETUP_DEV_TIERS, default_tier="platform"
+    )
 
 
 def invoke(space: Bakebook, args: list[str], ctx: Context) -> Result:
@@ -96,16 +106,18 @@ class SteppedSpace(BaseSpace):
         )
 
     def _get_setup_dev_steps(self) -> SetupDevSteps:
-        return Steps(
+        return setup_dev_steps(
             {
-                "project-a": SetupDevStep(self._echo("project-a")),
-                "tools-a": SetupDevStep(self._echo("tools-a"), tier="tools"),
-                "platform-a": SetupDevStep(self._echo("platform-a"), tier="platform"),
-                "pre": SetupDevStep(self._echo("pre"), priority=SetupDevStage.PRE),
-                "project-b": SetupDevStep(self._echo("project-b")),
-                "tools-anchor": SetupDevStep(
-                    self._echo("tools-anchor"), tier="tools", priority=SetupDevStage.TOOLS - 5
+                "project-a": SetupDevStep(self._echo("project-a"), at="project"),
+                "tools-a": SetupDevStep(
+                    self._echo("tools-a"), tier="tools", at="tools", after="tools-anchor"
                 ),
+                "platform-a": SetupDevStep(
+                    self._echo("platform-a"), tier="platform", at="platform"
+                ),
+                "pre": SetupDevStep(self._echo("pre"), at="pre"),
+                "project-b": SetupDevStep(self._echo("project-b"), at="project"),
+                "tools-anchor": SetupDevStep(self._echo("tools-anchor"), tier="tools", at="tools"),
             }
         )
 
@@ -150,21 +162,16 @@ class MarkerSpace(BaseSpace):
             ._get_setup_dev_steps()
             .add(
                 {
-                    "marker-project": SetupDevStep(self._marker("project")),
-                    "marker-before-clean": SetupDevStep(
-                        self._marker("before-clean"), priority=SetupDevStage.PROJECT - 7
-                    ),
-                    "marker-after-clean": SetupDevStep(
-                        self._marker("after-clean"), priority=SetupDevStage.PROJECT - 2
-                    ),
+                    "marker-pre": SetupDevStep(self._marker("at-pre"), at="pre"),
                     "marker-tools": SetupDevStep(
-                        self._marker("after-mise-tools"),
-                        tier="tools",
-                        priority=SetupDevStage.TOOLS - 2,
+                        self._marker("at-tools"), tier="tools", at="tools"
                     ),
-                    "marker-post": SetupDevStep(self._marker("post"), priority=SetupDevStage.POST),
+                    "marker-before-clean": SetupDevStep(self._marker("before-clean"), at="project"),
+                    "marker-project": SetupDevStep(self._marker("at-project"), at="project"),
+                    "marker-post": SetupDevStep(self._marker("at-post"), at="post"),
                 }
             )
+            .extend("clean", after="marker-before-clean")
         )
 
     def _get_update_steps(self) -> UpdateSteps:
@@ -222,17 +229,19 @@ class PlatformSpace(BaseSpace):
         return lambda: self.seen.append((name, self.ctx.platform, self.ctx.dry_run))
 
     def _get_setup_dev_steps(self) -> SetupDevSteps:
-        return Steps(
+        return setup_dev_steps(
             {
-                "pre": SetupDevStep(self._record("pre"), priority=SetupDevStage.PRE),
-                "platform-a": SetupDevStep(self._record("platform-a"), tier="platform"),
+                "pre": SetupDevStep(self._record("pre"), at="pre"),
+                "platform-a": SetupDevStep(
+                    self._record("platform-a"), tier="platform", at="platform"
+                ),
                 "platform-b": SetupDevStep(
-                    self._record("platform-b"), tier="platform", parallel=True
+                    self._record("platform-b"), tier="platform", at="platform", parallel=True
                 ),
                 "at-platform": SetupDevStep(
-                    self._record("at-platform"), priority=SetupDevStage.PLATFORM, parallel=True
+                    self._record("at-platform"), at="platform", parallel=True
                 ),
-                "tools-a": SetupDevStep(self._record("tools-a"), tier="tools"),
+                "tools-a": SetupDevStep(self._record("tools-a"), tier="tools", at="tools"),
             }
         )
 

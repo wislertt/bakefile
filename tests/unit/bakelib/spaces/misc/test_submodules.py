@@ -70,7 +70,7 @@ class TestSetupDevSteps:
     ) -> None:
         space = SubmodulesSpace()
         with mock_ctx:
-            space.setup_dev(tier="tools")
+            space.setup_dev(tier=["tools"])
         captured = capsys.readouterr()
         err = strip_ansi(captured.err)
         # Should contain submodule command without --remote
