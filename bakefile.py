@@ -502,9 +502,11 @@ class MyBakebook(
             ._get_update_steps()
             .add(
                 {
-                    "locked-pins-update": UpdateStep(self._update_locked_pins),
+                    "locked-pins-update": UpdateStep(self._update_locked_pins, at="project"),
                     "examples-update": UpdateStep(
-                        self._update_examples, nested_rows=self._sub_bakebook_names()
+                        self._update_examples,
+                        at="project",
+                        nested_rows=self._sub_bakebook_names(),
                     ),
                 }
             )

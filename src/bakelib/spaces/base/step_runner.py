@@ -34,11 +34,13 @@ from .steps import Skip, Step, Steps, StepsError, StepT, Warn, _suggest
 
 __all__ = [
     "PlannedStep",
+    "SteppedPlan",
     "StepsInterrupted",
     "StepsResult",
     "add_tally",
     "describe_checkpoint_plan",
     "describe_plan",
+    "plan_stepped_or_exit",
     "plan_steps",
     "plan_steps_or_exit",
     "run_stepped",
@@ -670,6 +672,40 @@ def run_stepped_command(
         raise typer.Exit(1)
 
 
+@dataclass(frozen=True)
+class SteppedPlan:
+    steps: Steps[Step]
+    planned: list[PlannedStep]
+    # None when no tier filter applies: no tiers, or --include picks the steps
+    tiers: tuple[str, ...] | None
+
+    def show(self) -> None:
+        table = describe_checkpoint_plan(self.planned, self.steps.checkpoints, self.steps.tiers)
+        if self.steps.tiers:
+            table = Text("\n\n").join([_describe_tiers(self.steps.tiers, self.tiers), table])
+        console.echo(table, **console.VERBATIM)
+
+
+def plan_stepped_or_exit(
+    get_steps: Callable[[], Steps[StepT]],
+    *,
+    fast: int = 0,
+    slow: int = 0,
+    tier: Sequence[str] | None = None,
+    include: Sequence[str] | None = None,
+    exclude: Sequence[str] | None = None,
+) -> SteppedPlan:
+    try:
+        steps = get_steps()
+        tiers = _selected_tiers(steps, fast=fast, slow=slow, tier=tier)  # ty: ignore[invalid-argument-type]
+        planned = _plan_by_checkpoint(steps, tiers=tiers, include=include, exclude=exclude)  # ty: ignore[invalid-argument-type]
+    except StepsError as exc:
+        # every placement and selection error shows here, before any step runs: one line
+        console.error(str(exc), **console.VERBATIM)
+        raise typer.Exit(2) from None
+    return SteppedPlan(steps, planned, None if include else tiers)  # ty: ignore[invalid-argument-type]
+
+
 def run_stepped(
     ctx: Context,
     command: str,
@@ -685,22 +721,13 @@ def run_stepped(
     concurrency: int = 0,
     around: StepAround = _no_around,
 ) -> None:
-    try:
-        steps = get_steps()
-        tiers = _selected_tiers(steps, fast=fast, slow=slow, tier=tier)  # ty: ignore[invalid-argument-type]
-        planned = _plan_by_checkpoint(steps, tiers=tiers, include=include, exclude=exclude)  # ty: ignore[invalid-argument-type]
-    except StepsError as exc:
-        # every placement and selection error shows here, before any step runs: one line
-        console.error(str(exc), **console.VERBATIM)
-        raise typer.Exit(2) from None
+    stepped = plan_stepped_or_exit(
+        get_steps, fast=fast, slow=slow, tier=tier, include=include, exclude=exclude
+    )
     if plan:
-        table = describe_checkpoint_plan(planned, steps.checkpoints, steps.tiers)
-        if steps.tiers:
-            table = Text("\n\n").join(
-                [_describe_tiers(steps.tiers, None if include else tiers), table]
-            )
-        console.echo(table, **console.VERBATIM)
+        stepped.show()
         return
+    planned = stepped.planned
     run_stepped_command(
         ctx,
         command,

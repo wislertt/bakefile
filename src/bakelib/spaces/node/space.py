@@ -135,7 +135,7 @@ class BunSpace(BaseNodeSpace):
         return super()._get_ci_cache_key_files() | {"bun.lock", PACKAGE_JSON}
 
     def _get_update_steps(self) -> UpdateSteps:
-        update = UpdateStep(lambda: self.ctx.run("bun update"), parallel=True)
+        update = UpdateStep(lambda: self.ctx.run("bun update"), at="project", parallel=True)
         return super()._get_update_steps().add({"bun-update": update})
 
 
@@ -160,5 +160,5 @@ class NpmSpace(BaseNodeSpace):
         return super()._get_ci_cache_key_files() | {"package-lock.json", PACKAGE_JSON}
 
     def _get_update_steps(self) -> UpdateSteps:
-        update = UpdateStep(lambda: self.ctx.run("npm update"), parallel=True)
+        update = UpdateStep(lambda: self.ctx.run("npm update"), at="project", parallel=True)
         return super()._get_update_steps().add({"npm-update": update})

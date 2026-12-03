@@ -15,26 +15,28 @@ import os
 from pathlib import Path
 
 from bake import command
-from bakelib import BaseSpace, UpdateStage, UpdateStep, UpdateSteps
-from bakelib.spaces.base.steps import Steps
+from bakelib import BaseSpace, UpdateStep, UpdateSteps
+from bakelib.spaces.base.steps import (
+    UPDATE_CHECKPOINTS,
+    UPDATE_DEFAULT_TIER,
+    UPDATE_TIERS,
+    Steps,
+)
 
 
 class HandoverSpace(BaseSpace):
     def _get_update_steps(self) -> UpdateSteps:
         return Steps(
             {
-                "greet": UpdateStep(lambda: self.ctx.run("echo greet")),
-                "remark": UpdateStep(lambda: self._remark("update")),
-                "greet-after": UpdateStep(
-                    lambda: self.ctx.run("echo greet-after"), priority=UpdateStage.POST
-                ),
-                "remark-after": UpdateStep(
-                    lambda: self._remark("post-update"), priority=UpdateStage.POST
-                ),
-                "nested-bake": UpdateStep(
-                    lambda: self.ctx.run("bake seen"), priority=UpdateStage.POST
-                ),
-            }
+                "greet": UpdateStep(lambda: self.ctx.run("echo greet"), at="project"),
+                "remark": UpdateStep(lambda: self._remark("update"), at="project"),
+                "greet-after": UpdateStep(lambda: self.ctx.run("echo greet-after"), at="post"),
+                "remark-after": UpdateStep(lambda: self._remark("post-update"), at="post"),
+                "nested-bake": UpdateStep(lambda: self.ctx.run("bake seen"), at="post"),
+            },
+            checkpoints=UPDATE_CHECKPOINTS,
+            tiers=UPDATE_TIERS,
+            default_tier=UPDATE_DEFAULT_TIER,
         )
 
     def _remark(self, process: str) -> None:

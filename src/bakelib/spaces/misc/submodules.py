@@ -31,7 +31,9 @@ class SubmodulesSpace(BaseSpace):
         self._sync_submodules(frozen=frozen)
 
     def _get_update_steps(self) -> UpdateSteps:
-        update = UpdateStep(lambda: self._sync_submodules(frozen=False), parallel=True)
+        update = UpdateStep(
+            lambda: self._sync_submodules(frozen=False), at="project", parallel=True
+        )
         return super()._get_update_steps().add({"submodules-update": update})
 
     def _get_setup_dev_steps(self) -> SetupDevSteps:

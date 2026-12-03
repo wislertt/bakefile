@@ -219,7 +219,7 @@ class PythonSpace(BaseSpace):
         return {**super()._get_ci_test_inputs(), **PYTHON_TEST_INPUTS}
 
     def _get_update_steps(self) -> UpdateSteps:
-        upgrade = UpdateStep(self._upgrade_dependencies, parallel=True)
+        upgrade = UpdateStep(self._upgrade_dependencies, at="project", parallel=True)
         return super()._get_update_steps().add({"uv-upgrade": upgrade})
 
     def _upgrade_dependencies(self) -> None:

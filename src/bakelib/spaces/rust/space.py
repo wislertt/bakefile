@@ -17,7 +17,6 @@ from bakelib.spaces.base import (
     LintSteps,
     SetupDevStep,
     SetupDevSteps,
-    UpdateStage,
     UpdateStep,
     UpdateSteps,
 )
@@ -239,17 +238,17 @@ class RustSpace(BaseSpace):
         )
 
     def _get_update_steps(self) -> UpdateSteps:
-        project = partial(UpdateStep, parallel=True)
-        return (
+        project = partial(UpdateStep, at="project", parallel=True)
+        steps = (
             super()
             ._get_update_steps()
             .add(
                 {
-                    # an anchor: rust-version-check reads the toolchain it installs
+                    # at tools: rust-version-check reads the toolchain it installs
                     "rustup": UpdateStep(
                         lambda: run_rustup_update(self.ctx.run),
                         tier="tools",
-                        priority=UpdateStage.TOOLS - 5,
+                        at="tools",
                         machine_lock=RUSTUP_MACHINE_LOCK,
                     ),
                     "cargo-update": project(lambda: self.ctx.run("cargo update")),
@@ -259,6 +258,10 @@ class RustSpace(BaseSpace):
                 }
             )
         )
+        # right after mise-upgrade, which provides rustup, and before the uv tools batch
+        for name in ("uv-python-upgrade", "uv-tool-upgrade"):
+            steps.extend(name, after="rustup")
+        return steps
 
     def _get_cargo(self) -> dict[str, Any]:
         cargo_toml = Path(CARGO_TOML)
