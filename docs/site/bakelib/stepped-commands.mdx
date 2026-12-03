@@ -90,7 +90,7 @@ A command declares its tiers in order, cheapest first, and a **default tier**. A
 | Command               | Tiers                          | Plain run          | Flags                                                                 |
 | --------------------- | ------------------------------ | ------------------ | --------------------------------------------------------------------- |
 | `lint`                | `fast`, `slow`                 | `fast`             | `-s` adds `slow`                                                      |
-| `setup-dev`, `update` | `project`, `tools`, `platform` | all three          | `-f` leaves out `platform`, `-ff` leaves out `tools` too              |
+| `setup-dev`, `update` | `project`, `tools`, `platform` | all three          | `-f` leaves out `platform`, `-ff` leaves out `tools` too; `-s` adds one back |
 
 So `bake lint --tier slow` runs only the slow steps, and `bake update --tier tools --tier platform` runs every step but the project ones. `--help` lists the tier names after `--tier`. An unknown name fails and suggests the closest one:
 
@@ -117,7 +117,7 @@ When a command has checkpoints, every step names one with `at=`. A step without 
 
 A command without checkpoints runs its steps in declared order, and `at=` on one of its steps is an error.
 
-In update, `post` is also a process boundary: the steps there run in a second bake process, on the code the upgrades installed ([update steps](/bakelib/spaces#update-steps)).
+In update, `post` is also a process boundary: the steps there, and at any checkpoint a Space adds after it, run in a second bake process, on the code the upgrades installed ([update steps](/bakelib/spaces#update-steps)).
 
 ## How a run is ordered
 
@@ -302,7 +302,7 @@ The three commands share these flags, and each is also a Python argument (`self.
 | `--fail-fast` / `--no-fail-fast` | Stop at the first failed step, or keep going                                                         |
 | `-c N`, `--concurrency N`        | How many parallel steps run at once: `0` (the default) is one per CPU, `1` runs every step in order  |
 
-`bake lint` has `-s` and `-f`; `bake setup-dev` and `bake update` have `-f` only, since their default is already their top tier.
+All three commands take `-s` and `-f`. The default of `bake setup-dev` and `bake update` is already their top tier, so there `-s` changes the selection only after `-f` (`-ff -s` runs the same steps as `-f`), or when a Space declares a lower default tier.
 
 - Lint keeps going after a failure, so one run shows everything to fix. Setup-dev and update stop at the first failure, so a later step never runs on a broken state. `--fail-fast` and `--no-fail-fast` flip either default.
 - Under fail fast, a failure among steps running at the same time lets the running ones finish and starts no new step.

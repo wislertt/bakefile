@@ -93,7 +93,7 @@ def _selection(
         for pattern in patterns:
             if not any(fnmatchcase(name, pattern) for name in names):
                 raise StepsError(
-                    f"--{option} {pattern!r} matches no step. "
+                    f"--{option} {pattern!r} matches no step.{_suggest(pattern, names)} "
                     f"Existing steps: {', '.join(names) or '(none)'}."
                 )
 

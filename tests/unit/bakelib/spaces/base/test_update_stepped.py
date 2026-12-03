@@ -158,7 +158,8 @@ def test_update_cli_ends_with_one_error_line_for_a_name_that_matches_no_step(
     assert result.exit_code == 2
     assert isinstance(result.exception, SystemExit)
     assert strip_ansi(result.output).splitlines() == [
-        f"{MARKS.fail} --{option} 'tols-a' matches no step. {EXISTING_STEPS}"
+        f"{MARKS.fail} --{option} 'tols-a' matches no step. "
+        f"Did you mean 'tools-a'? {EXISTING_STEPS}"
     ]
     assert real_ctx.summary.entries == ()
 
@@ -288,6 +289,7 @@ def test_update_runs_the_steps_below_post_then_starts_post_update(
     [
         ({"fast": 1}, "-f"),
         ({"fast": 2}, "-ff"),
+        ({"fast": 2, "slow": 1}, "-ff -s"),
         ({"tier": ["project"]}, "--tier project"),
         ({"tier": ["project", "tools"]}, "--tier project --tier tools"),
         ({"fail_fast": False}, "--no-fail-fast"),
@@ -653,6 +655,36 @@ def test_post_update_runs_only_the_steps_at_post_and_adds_its_own_tally(
     assert plain_text(entry).startswith("post-update  2 passed in ")
 
 
+class AfterPostSpace(HandoverSpace):
+    def _get_update_steps(self) -> UpdateSteps:
+        return (
+            super()
+            ._get_update_steps()
+            .add_checkpoint("after-post", after="post")
+            .add({"after-post-a": UpdateStep(self._echo("after-post-a"), at="after-post")})
+        )
+
+
+def test_update_hands_a_step_at_a_checkpoint_after_post_over_to_post_update(
+    mock_ctx: Context, capsys: pytest.CaptureFixture
+) -> None:
+    with mock_ctx, patch.object(bake_settings, "platform", "macos"):
+        AfterPostSpace().update()
+
+    err = capsys.readouterr().err
+    assert commands_ran(err) == ALL_IN_ORDER
+    assert _handovers(err, mock_ctx) == [""]
+
+
+def test_post_update_runs_the_steps_at_a_checkpoint_after_post_too(
+    real_ctx: Context, capsys: pytest.CaptureFixture
+) -> None:
+    with real_ctx, patch.object(bake_settings, "platform", "macos"):
+        AfterPostSpace().post_update()
+
+    assert commands_ran(capsys.readouterr().err) == ["post-a", "post-tools", "after-post-a"]
+
+
 @pytest.mark.parametrize(
     ("kwargs", "expected"),
     [
@@ -739,6 +771,27 @@ def test_post_update_cli_takes_the_flags_update_passes_on(real_ctx: Context) -> 
 
     assert result.exit_code == 0, result.output
     assert commands_ran(result.output) == ["post-tools"]
+
+
+def test_update_cli_s_adds_back_a_tier_that_ff_dropped(real_ctx: Context) -> None:
+    with patch.object(bake_settings, "platform", "macos"):
+        result = invoke(SteppedSpace(), ["update", "-ff", "-s"], real_ctx)
+
+    assert result.exit_code == 0, result.output
+    assert commands_ran(result.output) == [
+        "pre",
+        "tools-anchor",
+        "tools-a",
+        "project-a",
+        "project-b",
+    ]
+
+
+def test_post_update_cli_takes_s(real_ctx: Context) -> None:
+    result = invoke(HandoverSpace(), ["post-update", "-ff", "-s"], real_ctx)
+
+    assert result.exit_code == 0, result.output
+    assert commands_ran(result.output) == ["post-a", "post-tools"]
 
 
 class ChildSpace(HandoverSpace):

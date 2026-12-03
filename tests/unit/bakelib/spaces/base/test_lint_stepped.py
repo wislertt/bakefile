@@ -141,7 +141,8 @@ def test_lint_cli_ends_with_one_error_line_for_a_name_that_matches_no_step(
     assert result.exit_code == 2
     assert isinstance(result.exception, SystemExit)
     assert strip_ansi(result.output).splitlines() == [
-        f"{MARKS.fail} --{option} 'chekc-a' matches no step. {EXISTING_STEPS}"
+        f"{MARKS.fail} --{option} 'chekc-a' matches no step. "
+        f"Did you mean 'check-a'? {EXISTING_STEPS}"
     ]
     assert real_ctx.summary.entries == ()
 

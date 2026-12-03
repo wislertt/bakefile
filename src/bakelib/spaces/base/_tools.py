@@ -14,7 +14,7 @@ import orjson
 import typer
 
 from bake import command, console
-from bake._params import fast_option
+from bake._params import SlowOption, fast_option
 from bake.ui.run.step import INTERRUPTED_EXIT_CODE
 from bake.utils.settings import (
     ENV__BAKE_CONCURRENCY_BUDGET,
@@ -101,8 +101,12 @@ def _global_keyring_env() -> dict[str, str]:
     return {}
 
 
-def _runs_in_post_update(item: PlannedStep) -> bool:
-    return item.step.at == UPDATE_POST_CHECKPOINT
+def _split_at_post(stepped: SteppedPlan) -> tuple[list[PlannedStep], list[PlannedStep]]:
+    # a checkpoint a child adds after post also needs the upgraded code
+    later = stepped.steps.checkpoints[stepped.steps.checkpoints.index(UPDATE_POST_CHECKPOINT) :]
+    own = [item for item in stepped.planned if item.step.at not in later]
+    post = [item for item in stepped.planned if item.step.at in later]
+    return own, post
 
 
 _UpdateTierOption = Annotated[list[str] | None, tier_option(UPDATE_TIERS)]
@@ -111,6 +115,7 @@ _UpdateTierOption = Annotated[list[str] | None, tier_option(UPDATE_TIERS)]
 @dataclass(frozen=True)
 class _UpdateFlags:
     fast: int = 0
+    slow: int = 0
     tier: Sequence[str] | None = None
     include: Sequence[str] | None = None
     exclude: Sequence[str] | None = None
@@ -121,6 +126,8 @@ class _UpdateFlags:
         args: list[str] = []
         if self.fast:
             args.append("-" + "f" * self.fast)
+        if self.slow:
+            args.append("-" + "s" * self.slow)
         for option, values in (
             ("--tier", self.tier),
             ("--include", self.include),
@@ -375,6 +382,7 @@ class _ToolsSpace(_LintSpace):
     def setup_dev(
         self,
         fast: _FastOption = 0,
+        slow: SlowOption = 0,
         tier: _SetupDevTierOption = None,
         include: IncludeOption = None,
         exclude: ExcludeOption = None,
@@ -387,6 +395,7 @@ class _ToolsSpace(_LintSpace):
             "setup-dev",
             lambda: self._platform_steps_alone_if_unsupported(self._get_setup_dev_steps()),
             fast=fast,
+            slow=slow,
             tier=tier,
             include=include,
             exclude=exclude,
@@ -479,6 +488,7 @@ class _ToolsSpace(_LintSpace):
     def update(
         self,
         fast: _FastOption = 0,
+        slow: SlowOption = 0,
         tier: _UpdateTierOption = None,
         include: IncludeOption = None,
         exclude: ExcludeOption = None,
@@ -486,13 +496,13 @@ class _ToolsSpace(_LintSpace):
         fail_fast: FailFastOption = True,
         concurrency: ConcurrencyOption = 0,
     ) -> None:
-        flags = _UpdateFlags(fast, tier, include, exclude, fail_fast, concurrency)
+        flags = _UpdateFlags(fast, slow, tier, include, exclude, fail_fast, concurrency)
         stepped = self._plan_update(flags)
         if plan:
             stepped.show()
             return
         planned = stepped.planned
-        post = [item for item in planned if _runs_in_post_update(item)]
+        own, post = _split_at_post(stepped)
         handed_over = [item.name for item in post if item.selected]
         # post-update counts these itself only when it starts
         post_not_run = [item.name for item in post if item.tier_left_out]
@@ -508,7 +518,6 @@ class _ToolsSpace(_LintSpace):
                 # keep going: the steps of post-update run after a failure, which still counts
                 self._start_post_update(result, flags, width)
 
-        own = [item for item in planned if not _runs_in_post_update(item)]
         # post-update plans the same steps, so the rows of both processes line up
         width = RowWidth(row_name_width(planned))
         self._run_update_part("update", own, flags, then=hand_over, name_width=width)
@@ -517,15 +526,17 @@ class _ToolsSpace(_LintSpace):
     def post_update(
         self,
         fast: _FastOption = 0,
+        slow: SlowOption = 0,
         tier: _UpdateTierOption = None,
         include: IncludeOption = None,
         exclude: ExcludeOption = None,
         fail_fast: FailFastOption = True,
         concurrency: ConcurrencyOption = 0,
     ) -> None:
-        flags = _UpdateFlags(fast, tier, include, exclude, fail_fast, concurrency)
-        planned = self._plan_update(flags).planned
-        after = [item for item in planned if _runs_in_post_update(item)]
+        flags = _UpdateFlags(fast, slow, tier, include, exclude, fail_fast, concurrency)
+        stepped = self._plan_update(flags)
+        planned = stepped.planned
+        _, after = _split_at_post(stepped)
         # wider than its plan when a row of update was
         width = RowWidth(max(row_name_width(planned), int(os.environ.get(ENV__BAKE_ROW_WIDTH, 0))))
         self._run_update_part("post-update", after, flags, name_width=width)
@@ -534,6 +545,7 @@ class _ToolsSpace(_LintSpace):
         return plan_stepped_or_exit(
             lambda: self._platform_steps_alone_if_unsupported(self._get_update_steps()),
             fast=flags.fast,
+            slow=flags.slow,
             tier=flags.tier,
             include=flags.include,
             exclude=flags.exclude,

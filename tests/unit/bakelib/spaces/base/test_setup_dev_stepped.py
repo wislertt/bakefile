@@ -123,7 +123,8 @@ def test_setup_dev_cli_ends_with_one_error_line_for_a_name_that_matches_no_step(
     assert result.exit_code == 2
     assert isinstance(result.exception, SystemExit)
     assert strip_ansi(result.output).splitlines() == [
-        f"{MARKS.fail} --{option} 'tols-a' matches no step. {EXISTING_STEPS}"
+        f"{MARKS.fail} --{option} 'tols-a' matches no step. "
+        f"Did you mean 'tools-a'? {EXISTING_STEPS}"
     ]
     assert real_ctx.summary.entries == ()
 
@@ -261,6 +262,35 @@ def test_setup_dev_cli_takes_tier_more_than_once_with_plan(real_ctx: Context) ->
     assert commands_ran(result.output) == []
 
 
+class ProjectDefaultSpace(SteppedSpace):
+    def _get_setup_dev_steps(self) -> SetupDevSteps:
+        steps = super()._get_setup_dev_steps()
+        return SetupDevSteps(
+            dict(steps), checkpoints=steps.checkpoints, tiers=steps.tiers, default_tier="project"
+        )
+
+
+@pytest.mark.parametrize(
+    ("space", "args", "expected"),
+    [
+        (ProjectDefaultSpace, ["-s"], ["pre", "tools-anchor", "tools-a", "project-a", "project-b"]),
+        (ProjectDefaultSpace, ["-ss"], ALL_IN_ORDER),
+        (ProjectDefaultSpace, ["-sss"], ALL_IN_ORDER),
+        (SteppedSpace, ["-s"], ALL_IN_ORDER),
+        (SteppedSpace, ["-ff", "-s"], ["pre", "tools-anchor", "tools-a", "project-a", "project-b"]),
+    ],
+    ids=["one tier up", "two tiers up", "clamped", "default at the top", "with -ff"],
+)
+def test_setup_dev_cli_s_adds_one_tier_above_the_default(
+    space: type[SteppedSpace], args: list[str], expected: list[str], real_ctx: Context
+) -> None:
+    with patch.object(bake_settings, "platform", "macos"):
+        result = invoke(space(), ["setup-dev", *args], real_ctx)
+
+    assert result.exit_code == 0, result.output
+    assert commands_ran(result.output) == expected
+
+
 @pytest.mark.parametrize(
     ("args", "error"),
     [
@@ -272,8 +302,12 @@ def test_setup_dev_cli_takes_tier_more_than_once_with_plan(real_ctx: Context) ->
             ["--tier", "tools", "-f"],
             "--tier picks tiers outright, so -s and -f cannot be used with it.",
         ),
+        (
+            ["--tier", "tools", "-s"],
+            "--tier picks tiers outright, so -s and -f cannot be used with it.",
+        ),
     ],
-    ids=["unknown", "with -f"],
+    ids=["unknown", "with -f", "with -s"],
 )
 def test_setup_dev_cli_ends_with_one_error_line_for_a_tier_it_cannot_pick(
     args: list[str], error: str, real_ctx: Context

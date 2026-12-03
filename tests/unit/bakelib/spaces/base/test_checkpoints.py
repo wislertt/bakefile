@@ -104,9 +104,25 @@ class TestAfter:
         with pytest.raises(
             StepsError,
             match=r"'b' waits for 'aa', which does not exist\. Did you mean 'a'\? "
-            r"Existing steps: a, b\.",
+            r"Existing steps: a\.$",
         ):
             _steps({"a": _step("main"), "b": _step("main", after="aa")})
+
+    def test_a_missing_wait_lists_the_other_steps_of_the_same_add_call(self) -> None:
+        with pytest.raises(StepsError, match=r"Existing steps: x, a, c\.$"):
+            _steps({"x": _step("main")}).add(
+                {"a": _step("main"), "b": _step("main", after="zz"), "c": _step("main")}
+            )
+
+    def test_a_step_waiting_for_itself_fails_where_it_is_added(self) -> None:
+        with pytest.raises(StepsError, match=r"^Step 'a' waits for itself\. "):
+            _steps({"a": _step("main", after="a")})
+
+    def test_a_step_waiting_for_itself_fails_where_it_is_replaced(self) -> None:
+        steps = _steps({"a": _step("main")})
+
+        with pytest.raises(StepsError, match=r"^Step 'a' waits for itself\. "):
+            steps.replace("a", after="a")
 
     def test_after_may_name_a_step_of_the_same_add_call(self) -> None:
         steps = _steps({"x": _step("main")}).add(
@@ -145,6 +161,12 @@ class TestExtend:
 
         with pytest.raises(StepsError, match=r"waits for 'betta'.*Did you mean 'beta'\?"):
             steps.extend("alpha", after="betta")
+
+    def test_extend_making_a_step_wait_for_itself_fails_when_called(self) -> None:
+        steps = _steps({"a": _step("main"), "b": _step("main")})
+
+        with pytest.raises(StepsError, match=r"^Step 'a' waits for itself\. "):
+            steps.extend("a", after=("b", "a"))
 
     def test_extend_of_a_misspelt_step_fails_when_called(self) -> None:
         steps = _steps({"alpha": _step("main")})

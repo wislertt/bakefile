@@ -364,7 +364,7 @@ Steps marked parallel run together, one per CPU by default: the read-only checks
 
 ### Update's second process
 
-`bake update` starts `bake post-update` only when a selected step sits at `post`, and passes its tier flags, `--include`, `--exclude`, `--no-fail-fast` and `--concurrency` on. After a fail-fast stop it does not start. The two processes print one run summary and one tally, and `post-update` shows no row of its own. `bake -v`, `--bake-log` and `--no-log-pretty` carry over to it.
+`bake update` starts `bake post-update` only when a selected step sits at `post` or at a checkpoint added after it, and passes its tier flags, `--include`, `--exclude`, `--no-fail-fast` and `--concurrency` on. After a fail-fast stop it does not start. The two processes print one run summary and one tally, and `post-update` shows no row of its own. `bake -v`, `--bake-log` and `--no-log-pretty` carry over to it.
 
 ### Output
 
@@ -380,7 +380,7 @@ Steps marked parallel run together, one per CPU by default: the read-only checks
 
 `--tier`, `--include`, `--exclude`, `--plan`, `--fail-fast` / `--no-fail-fast` and `-c` on all three commands ([Running one](/bakelib/stepped-commands#running-one)). `--plan` prints a line with the selected tiers, then every step grouped by checkpoint, with a bracket joining the steps that run together, its tier, the steps it waits for, its machine lock and whether it is selected ([The plan](/bakelib/stepped-commands#the-plan)). Points that surprise:
 
-- `-s` and `-f` move the selection one tier up or down from the command's default tier. `--tier` picks tiers exactly, may repeat (`--tier tools --tier platform`), and cannot be used with `-s` or `-f`.
+- `-s` and `-f` move the selection one tier up or down from the command's default tier, in `bake lint`, `bake setup-dev` and `bake update` alike. `--tier` picks tiers exactly, may repeat (`--tier tools --tier platform`), and cannot be used with `-s` or `-f`.
 - A step named by `--include` runs whatever its tier: `bake lint --include clippy` runs `clippy`, a slow step, without `-s`.
 - An `--include` or `--exclude` name that matches no step fails with one error line that lists the step names and exit code 2, and so does a hook that names a step that does not exist. A root bakefile that passes `--exclude docs-check` to every child through `foreach` fails in the children without that step; filter by tier there.
 - The tally counts the steps the selected tiers left out as "not run" (`✓ lint  11 passed, 3 not run in 3.5s`).

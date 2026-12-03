@@ -110,6 +110,14 @@ def _suggest(name: str, options: Iterable[str]) -> str:
     return f" Did you mean {close[0]!r}?" if close else ""
 
 
+def _check_not_waiting_for_itself(name: str, waits: Sequence[str]) -> None:
+    if name in waits:
+        raise StepsError(
+            f"Step {name!r} waits for itself. Name only other steps in after=, "
+            f"or drop {name!r} from it."
+        )
+
+
 class Steps(Mapping[str, StepT]):
     def __init__(
         self,
@@ -177,7 +185,8 @@ class Steps(Mapping[str, StepT]):
             for other in _names(step.after):
                 # steps of one add call may name each other
                 if other not in self._steps and other not in steps:
-                    raise self._missing_wait(name, other, [*self._steps, *steps])
+                    others = [step_name for step_name in steps if step_name != name]
+                    raise self._missing_wait(name, other, [*self._steps, *others])
         self._steps.update(steps)
         return self
 
@@ -203,6 +212,7 @@ class Steps(Mapping[str, StepT]):
     def extend(self, name: str, *, after: str | Sequence[str]) -> Self:
         self._require(name)
         added = _names(after)
+        _check_not_waiting_for_itself(name, added)
         for other in added:
             # checked here, so a misspelt name fails on the line that wrote it
             if other not in self._steps:
@@ -323,6 +333,7 @@ class Steps(Mapping[str, StepT]):
 
     def _check_place(self, name: str, step: Step) -> None:
         self._check_tier(name, step)
+        _check_not_waiting_for_itself(name, _names(step.after))
         if not self._checkpoints:
             if step.at is not None:
                 raise StepsError(f"This command has no checkpoints, so {name!r} cannot use at=.")

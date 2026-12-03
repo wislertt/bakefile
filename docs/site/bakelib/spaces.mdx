@@ -387,7 +387,8 @@ class MySpace(PythonSpace):
 | Flag                             | Effect                                                                                               |
 | -------------------------------- | ---------------------------------------------------------------------------------------------------- |
 | `-f`, `--fast`                   | Leave out the platform tier; `-ff` leaves out the tools tier too                                     |
-| `--tier NAME`                    | Run only that tier (`project`, `tools` or `platform`); repeat for more. Not with `-f`                |
+| `-s`, `--slow`                   | Select one tier more; the default is already the top tier, so it only adds back what `-f` left out   |
+| `--tier NAME`                    | Run only that tier (`project`, `tools` or `platform`); repeat for more. Not with `-s` or `-f`        |
 | `--include NAME`                 | Run only the steps matching this name or glob, whatever their tier; repeat for more                  |
 | `--exclude NAME`                 | Skip the steps matching this name or glob; repeat for more                                           |
 | `--plan`                         | Print the tiers and every step in run order, grouped by checkpoint; run nothing                      |
@@ -417,7 +418,7 @@ A run that chains both (`bake -c setup-dev assert-setup-dev`) ends with one tall
 
 `bake update` is a stepped command like setup-dev, with the same three tiers, the same default tier and the same five checkpoints: `pre`, `platform`, `tools`, `project` and `post`. A Space returns its steps from `_get_update_steps()` as an `UpdateSteps` collection of `UpdateStep`, with the fields and the verbs of a [setup-dev step](#setup-dev-steps).
 
-`pre` means with the code and files as they are, before anything is upgraded. `post` is a process boundary: `bake update` runs every selected step at the earlier checkpoints, then starts a second bake process, the hidden `bake post-update` command, which builds the steps again from the code the upgrades just installed and runs the ones at `post`. So a step at `post` applies the new version's Migrations and templates, not the outgoing ones. No second process starts when no selected step sits there.
+`pre` means with the code and files as they are, before anything is upgraded. `post` is a process boundary: `bake update` runs every selected step at the earlier checkpoints, then starts a second bake process, the hidden `bake post-update` command, which builds the steps again from the code the upgrades just installed and runs the ones at `post` or at a checkpoint added after it. So a step at `post` applies the new version's Migrations and templates, not the outgoing ones. No second process starts when no selected step sits there.
 
 | Step                        | Space                   | Checkpoint | Tier     | Runs                                                                |
 | --------------------------- | ----------------------- | ---------- | -------- | ------------------------------------------------------------------- |
