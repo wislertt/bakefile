@@ -15,7 +15,7 @@ from rich.text import Text
 
 from bake import Context
 from bake.ui import console
-from bake.ui.look import MARKS, RowStatus, format_duration
+from bake.ui.look import MARKS, RowStatus, format_duration, supports_unicode
 from bake.ui.run.main import wait_interruptibly
 from bake.ui.run.step import (
     _INDENT,
@@ -57,6 +57,8 @@ class PlannedStep:
     selected: bool
     # the batch it shares with its neighbours; without one, its priority groups it
     batch: int | None = None
+    # what the step wrote it waits for (after= and extend), not what declared order adds
+    waits_for: tuple[str, ...] = ()
 
 
 # around the row, not inside it: what it prints must not fold into a passing step
@@ -128,7 +130,13 @@ def _plan_by_checkpoint(
     order = steps.run_order()
     selected = _selection(list(steps), tiers=None, include=include, exclude=exclude)
     return [
-        PlannedStep(name, steps[name], selected(name, steps[name]), batch=index)
+        PlannedStep(
+            name,
+            steps[name],
+            selected(name, steps[name]),
+            batch=index,
+            waits_for=steps.waits_for(name),
+        )
         for index, batch in enumerate(order)
         for name in batch
     ]
@@ -183,24 +191,75 @@ def describe_plan(plan: Sequence[PlannedStep], stages: type[IntEnum]) -> list[st
     ]
 
 
-def describe_checkpoint_plan(plan: Sequence[PlannedStep], checkpoints: Sequence[str]) -> list[str]:
-    columns = ["STEP", "RUNS", "LOCK", "SELECTED"]
-    rows = [(["CHECKPOINT"] if checkpoints else []) + columns]
-    rows += [
-        ([item.step.at or "-"] if checkpoints else [])
-        + [
-            item.name,
-            _how_it_runs(item.step),
-            item.step.machine_lock or "-",
-            "yes" if item.selected else "no",
-        ]
-        for item in plan
+def _brackets(plan: Sequence[PlannedStep]) -> list[str]:
+    top, middle, bottom = ("\u250c", "\u2502", "\u2514") if supports_unicode() else ("/", "|", "\\")
+
+    def together(first: int, second: int) -> bool:
+        if not 0 <= first < second < len(plan):
+            return False
+        return plan[first].batch is not None and plan[first].batch == plan[second].batch
+
+    brackets = []
+    for index in range(len(plan)):
+        above, below = together(index - 1, index), together(index, index + 1)
+        brackets.append(middle if above and below else bottom if above else top if below else " ")
+    return brackets
+
+
+def describe_checkpoint_plan(plan: Sequence[PlannedStep], checkpoints: Sequence[str]) -> Text:
+    locked = any(item.step.machine_lock for item in plan)
+    header = [
+        *(["CHECKPOINT"] if checkpoints else []),
+        "  STEP",
+        "WAITS FOR",
+        *(["LOCK"] if locked else []),
+        "SELECTED",
     ]
-    widths = [max(len(row[i]) for row in rows) for i in range(len(rows[0]))]
-    return [
-        "  ".join(cell.ljust(width) for cell, width in zip(row, widths, strict=True)).rstrip()
-        for row in rows
-    ]
+    rows: list[list[str]] = []
+    shown = None
+    for item, bracket in zip(plan, _brackets(plan), strict=True):
+        rows.append(
+            [
+                # named once, where its steps begin
+                *([item.step.at or "" if item.step.at != shown else ""] if checkpoints else []),
+                f"{bracket} {item.name}",
+                ", ".join(item.waits_for) or "-",
+                *([item.step.machine_lock or "-"] if locked else []),
+                "yes" if item.selected else "no",
+            ]
+        )
+        shown = item.step.at
+    widths = [max(len(row[i]) for row in (header, *rows)) for i in range(len(header))]
+    step_column = header.index("  STEP")
+    waits_column = header.index("WAITS FOR")
+    chosen = {item.name for item in plan if item.selected}
+    lines = [Text("  ".join(cell.ljust(widths[i]) for i, cell in enumerate(header)), style="dim")]
+    for item, row in zip(plan, rows, strict=True):
+        line = Text()
+        name_start = 0
+        for column, cell in enumerate(row):
+            padding = " " * (widths[column] - len(cell) + 2)
+            if column < step_column:
+                line.append(cell, style=BLUE)
+            elif column == step_column:
+                line.append(cell[:2], style=BLUE)
+                name_start = len(line)
+                line.append(cell[2:], style="bold")
+            elif column == waits_column and cell != "-":
+                for index, waited in enumerate(item.waits_for):
+                    line.append(", " if index else "")
+                    # a waited-for step that will not run costs nothing: dim
+                    line.append(waited, style="" if waited in chosen else "dim")
+            else:
+                line.append(cell, style="dim" if cell == "-" else "")
+            line.append(padding)
+        if not item.selected:
+            # a step left out reads like a skipped row; checkpoint and bracket belong to the group
+            line.stylize("dim", name_start)
+        lines.append(line)
+    for line in lines:
+        line.rstrip()
+    return Text("\n").join(lines)
 
 
 def _show_traceback(exc: Exception) -> None:
@@ -580,9 +639,7 @@ def run_stepped(
         console.error(str(exc), **console.VERBATIM)
         raise typer.Exit(2) from None
     if plan:
-        console.echo(
-            "\n".join(describe_checkpoint_plan(planned, steps.checkpoints)), **console.VERBATIM
-        )
+        console.echo(describe_checkpoint_plan(planned, steps.checkpoints), **console.VERBATIM)
         return
     run_stepped_command(
         ctx,

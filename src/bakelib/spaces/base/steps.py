@@ -252,6 +252,10 @@ class Steps(Mapping[str, StepT]):
         self._checkpoints.insert(self._checkpoints.index(after) + 1, name)
         return self
 
+    def waits_for(self, name: str) -> tuple[str, ...]:
+        step = self._require(name)
+        return tuple(dict.fromkeys((*_names(step.after), *self._added_waits.get(name, ()))))
+
     def run_order(self) -> list[tuple[str, ...]]:
         batches: list[tuple[str, ...]] = []
         for checkpoint in self._checkpoints or [None]:
@@ -319,7 +323,7 @@ class Steps(Mapping[str, StepT]):
         # checked again here: replace can change at=, and a removed step leaves its waiters behind
         self._check_place(name, step)
         inside: list[str] = []
-        for other in dict.fromkeys((*_names(step.after), *self._added_waits.get(name, ()))):
+        for other in self.waits_for(name):
             if other not in self._steps:
                 raise StepsError(f"Step {name!r} waits for {other!r}, which was removed.")
             other_at = self._steps[other].at
