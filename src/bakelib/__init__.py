@@ -26,11 +26,14 @@ from bakelib.spaces.base import (
     SetupDevStep,
     SetupDevSteps,
     Skip,
+    Step,
     StepOutcome,
+    Steps,
     UpdateStage,
     UpdateStep,
     UpdateSteps,
     Warn,
+    run_stepped,
 )
 from bakelib.spaces.dvc import DvcSpace, MediaDvcSpace
 from bakelib.spaces.github_actions import (
@@ -96,7 +99,9 @@ __all__ = [
     "SetupDevSteps",
     "Skip",
     "StagingEnvBakebook",
+    "Step",
     "StepOutcome",
+    "Steps",
     "SubBakebook",
     "SubmodulesSpace",
     "TrivySpace",
@@ -108,5 +113,6 @@ __all__ = [
     "__version__",
     "get_bakebook",
     "params",
+    "run_stepped",
     "suppress",
 ]

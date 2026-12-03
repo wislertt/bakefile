@@ -30,16 +30,18 @@ from bake.ui.summary import RunSummary, StepsResult
 from bakelib.utils._concurrency import auto_concurrency
 
 from .machine_lock import machine_lock
-from .steps import Skip, Step, StepsError, Warn
+from .steps import Skip, Step, Steps, StepsError, StepT, Warn
 
 __all__ = [
     "PlannedStep",
     "StepsInterrupted",
     "StepsResult",
     "add_tally",
+    "describe_checkpoint_plan",
     "describe_plan",
     "plan_steps",
     "plan_steps_or_exit",
+    "run_stepped",
     "run_stepped_command",
     "run_steps",
 ]
@@ -53,6 +55,8 @@ class PlannedStep:
     name: str
     step: Step
     selected: bool
+    # the batch it shares with its neighbours; without one, its priority groups it
+    batch: int | None = None
 
 
 # around the row, not inside it: what it prints must not fold into a passing step
@@ -75,6 +79,32 @@ class StepsInterrupted(KeyboardInterrupt):
         self.result = result
 
 
+def _selection(
+    names: Collection[str],
+    *,
+    tiers: Collection[str] | None,
+    include: Sequence[str] | None,
+    exclude: Sequence[str] | None,
+) -> Callable[[str, Step], bool]:
+    include, exclude = include or [], exclude or []
+    for option, patterns in (("include", include), ("exclude", exclude)):
+        for pattern in patterns:
+            if not any(fnmatchcase(name, pattern) for name in names):
+                raise StepsError(
+                    f"--{option} {pattern!r} matches no step. "
+                    f"Existing steps: {', '.join(names) or '(none)'}."
+                )
+
+    def selected(name: str, step: Step) -> bool:
+        if tiers is not None and step.tier not in tiers:
+            return False
+        if include and not any(fnmatchcase(name, pattern) for pattern in include):
+            return False
+        return not any(fnmatchcase(name, pattern) for pattern in exclude)
+
+    return selected
+
+
 def plan_steps(
     steps: Mapping[str, Step],
     *,
@@ -82,25 +112,26 @@ def plan_steps(
     include: Sequence[str] | None = None,
     exclude: Sequence[str] | None = None,
 ) -> list[PlannedStep]:
-    include, exclude = include or [], exclude or []
-    for option, patterns in (("include", include), ("exclude", exclude)):
-        for pattern in patterns:
-            if not any(fnmatchcase(name, pattern) for name in steps):
-                raise StepsError(
-                    f"--{option} {pattern!r} matches no step. "
-                    f"Existing steps: {', '.join(steps) or '(none)'}."
-                )
-
-    def selected(name: str, step: Step) -> bool:
-        if step.tier not in tiers:
-            return False
-        if include and not any(fnmatchcase(name, pattern) for pattern in include):
-            return False
-        return not any(fnmatchcase(name, pattern) for pattern in exclude)
-
+    selected = _selection(list(steps), tiers=tiers, include=include, exclude=exclude)
     planned = [PlannedStep(name, step, selected(name, step)) for name, step in steps.items()]
     # sorted is stable, so steps of one priority keep the collection's order
     return sorted(planned, key=lambda item: item.step.resolved_priority)
+
+
+def _plan_by_checkpoint(
+    steps: Steps[Step],
+    *,
+    include: Sequence[str] | None = None,
+    exclude: Sequence[str] | None = None,
+) -> list[PlannedStep]:
+    # ordered first, so a placement error shows before a misspelt --include
+    order = steps.run_order()
+    selected = _selection(list(steps), tiers=None, include=include, exclude=exclude)
+    return [
+        PlannedStep(name, steps[name], selected(name, steps[name]), batch=index)
+        for index, batch in enumerate(order)
+        for name in batch
+    ]
 
 
 def plan_steps_or_exit(
@@ -136,13 +167,33 @@ def describe_plan(plan: Sequence[PlannedStep], stages: type[IntEnum]) -> list[st
     rows += [
         (
             item.name,
-            item.step.tier,
+            item.step.tier or "-",
             str(item.step.resolved_priority),
             _stage_name(item.step.resolved_priority, stages),
             _how_it_runs(item.step),
             item.step.machine_lock or "-",
             "yes" if item.selected else "no",
         )
+        for item in plan
+    ]
+    widths = [max(len(row[i]) for row in rows) for i in range(len(rows[0]))]
+    return [
+        "  ".join(cell.ljust(width) for cell, width in zip(row, widths, strict=True)).rstrip()
+        for row in rows
+    ]
+
+
+def describe_checkpoint_plan(plan: Sequence[PlannedStep], checkpoints: Sequence[str]) -> list[str]:
+    columns = ["STEP", "RUNS", "LOCK", "SELECTED"]
+    rows = [(["CHECKPOINT"] if checkpoints else []) + columns]
+    rows += [
+        ([item.step.at or "-"] if checkpoints else [])
+        + [
+            item.name,
+            _how_it_runs(item.step),
+            item.step.machine_lock or "-",
+            "yes" if item.selected else "no",
+        ]
         for item in plan
     ]
     widths = [max(len(row[i]) for row in rows) for i in range(len(rows[0]))]
@@ -263,6 +314,10 @@ def _run_alone(ctx: Context, name: str, step: Step, *, width: RowWidth) -> tuple
     return 0, status
 
 
+def _batch_key(item: PlannedStep) -> int:
+    return item.batch if item.batch is not None else item.step.resolved_priority
+
+
 def _batches(selected: Sequence[PlannedStep]) -> list[list[PlannedStep]]:
     # neighbouring parallel steps of one priority run together; any other step is a barrier
     batches: list[list[PlannedStep]] = []
@@ -272,7 +327,7 @@ def _batches(selected: Sequence[PlannedStep]) -> list[list[PlannedStep]]:
             last is not None
             and item.step.parallel
             and last.step.parallel
-            and item.step.resolved_priority == last.step.resolved_priority
+            and _batch_key(item) == _batch_key(last)
         ):
             batches[-1].append(item)
         else:
@@ -504,3 +559,37 @@ def run_stepped_command(
             add_tally(ctx.summary, command, result)
     if result.failed:
         raise typer.Exit(1)
+
+
+def run_stepped(
+    ctx: Context,
+    command: str,
+    get_steps: Callable[[], Steps[StepT]],
+    *,
+    include: Sequence[str] | None = None,
+    exclude: Sequence[str] | None = None,
+    plan: bool = False,
+    fail_fast: bool = False,
+    concurrency: int = 0,
+) -> None:
+    try:
+        steps = get_steps()
+        planned = _plan_by_checkpoint(steps, include=include, exclude=exclude)  # ty: ignore[invalid-argument-type]
+    except StepsError as exc:
+        # every placement error shows here, before any step runs: one line, no traceback
+        console.error(str(exc), **console.VERBATIM)
+        raise typer.Exit(2) from None
+    if plan:
+        console.echo(
+            "\n".join(describe_checkpoint_plan(planned, steps.checkpoints)), **console.VERBATIM
+        )
+        return
+    run_stepped_command(
+        ctx,
+        command,
+        planned,
+        IntEnum,
+        show_plan=False,
+        fail_fast=fail_fast,
+        concurrency=concurrency,
+    )

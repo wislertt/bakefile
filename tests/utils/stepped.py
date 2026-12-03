@@ -8,7 +8,7 @@ import typer
 from rich.text import Text
 from typer.testing import CliRunner, Result
 
-from bake import Context
+from bake import Bakebook, Context
 from bake.ui.logger import strip_ansi
 from bake.ui.look import MARKS
 from bake.ui.summary import SummaryEntry
@@ -60,7 +60,7 @@ def step_rows(err: str) -> list[str]:
     return [row.rstrip() for row in padded_step_rows(err)]
 
 
-def invoke(space: BaseSpace, args: list[str], ctx: Context) -> Result:
+def invoke(space: Bakebook, args: list[str], ctx: Context) -> Result:
     return CliRunner().invoke(space._app, args, obj=ctx.obj)
 
 

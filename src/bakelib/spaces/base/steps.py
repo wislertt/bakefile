@@ -1,8 +1,11 @@
 import dataclasses
 import subprocess
-from collections.abc import Callable, Iterator, Mapping
+from collections import Counter
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import KW_ONLY, dataclass
+from difflib import get_close_matches
 from enum import IntEnum
+from graphlib import CycleError, TopologicalSorter
 from types import MappingProxyType
 from typing import Any, ClassVar, Literal, Self, TypeVar, get_args
 
@@ -84,8 +87,10 @@ class Step:
 
     run: StepFunction
     _: KW_ONLY
-    tier: str
+    tier: str | None = None
     priority: int | None = None
+    at: str | None = None
+    after: str | tuple[str, ...] = ()
     # alone unless it says otherwise: a forgotten flag costs speed, not a race
     parallel: bool = False
     machine_lock: str | None = None
@@ -102,7 +107,7 @@ class Step:
         # resolved on read, so a step whose tier is replaced moves to that tier's stage
         if self.priority is not None:
             return self.priority
-        return self._default_priorities[self.tier]
+        return self._default_priorities[self.tier or ""]
 
 
 @dataclass(frozen=True)
@@ -131,9 +136,31 @@ class UpdateStep(Step):
     tier: UpdateTier = "project"
 
 
+def _names(value: str | Sequence[str]) -> tuple[str, ...]:
+    return (value,) if isinstance(value, str) else tuple(value)
+
+
+def _suggest(name: str, options: Iterable[str]) -> str:
+    close = get_close_matches(name, list(options), n=1)
+    return f" Did you mean {close[0]!r}?" if close else ""
+
+
 class Steps(Mapping[str, StepT]):
-    def __init__(self, steps: Mapping[str, StepT] | None = None) -> None:
-        self._steps: dict[str, StepT] = dict(steps or {})
+    def __init__(
+        self, steps: Mapping[str, StepT] | None = None, *, checkpoints: Sequence[str] = ()
+    ) -> None:
+        if repeated := [name for name, count in Counter(checkpoints).items() if count > 1]:
+            raise StepsError(f"Checkpoints repeat a name: {', '.join(map(repr, repeated))}.")
+        self._steps: dict[str, StepT] = {}
+        self._checkpoints: list[str] = list(checkpoints)
+        # waits added by extend, kept apart from the step's own after= so it keeps its place
+        self._added_waits: dict[str, tuple[str, ...]] = {}
+        if steps:
+            self.add(steps)
+
+    @property
+    def checkpoints(self) -> tuple[str, ...]:
+        return tuple(self._checkpoints)
 
     def __getitem__(self, name: str) -> StepT:
         return self._steps[name]
@@ -156,9 +183,14 @@ class Steps(Mapping[str, StepT]):
     ) -> Self:
         if after is not None and before is not None:
             raise self._error("Pass after or before, not both.")
-        for name in steps:
+        for name, step in steps.items():
             if name in self._steps:
                 raise self._error(f"Step {name!r} already exists.")
+            self._check_place(name, step)
+            for other in _names(step.after):
+                # steps of one add call may name each other
+                if other not in self._steps and other not in steps:
+                    raise self._missing_wait(name, other, [*self._steps, *steps])
         anchor = after if after is not None else before
         if anchor is None:
             self._steps.update(steps)
@@ -185,7 +217,9 @@ class Steps(Mapping[str, StepT]):
             raise self._error("Pass a whole step or changes, not both.")
         if step is None and not changes:
             raise self._error("Pass a whole step or changes.")
-        self._steps[name] = step if step is not None else dataclasses.replace(current, **changes)
+        new = step if step is not None else dataclasses.replace(current, **changes)
+        self._check_place(name, new)
+        self._steps[name] = new
         return self
 
     def remove(self, *names: str) -> Self:
@@ -193,7 +227,135 @@ class Steps(Mapping[str, StepT]):
             self._require(name)
         for name in names:
             self._steps.pop(name, None)
+            self._added_waits.pop(name, None)
         return self
+
+    def extend(self, name: str, *, after: str | Sequence[str]) -> Self:
+        if name not in self._steps:
+            raise self._error(f"No step named {name!r}.{_suggest(name, self._steps)}")
+        added = _names(after)
+        for other in added:
+            # checked here, so a misspelt name fails on the line that wrote it
+            if other not in self._steps:
+                raise self._missing_wait(name, other, self._steps)
+        self._added_waits[name] = (*self._added_waits.get(name, ()), *added)
+        return self
+
+    def add_checkpoint(self, name: str, *, after: str) -> Self:
+        if name in self._checkpoints:
+            raise StepsError(f"Checkpoint {name!r} already exists. {self._listed_checkpoints()}")
+        if after not in self._checkpoints:
+            raise StepsError(
+                f"No checkpoint named {after!r}.{_suggest(after, self._checkpoints)} "
+                f"{self._listed_checkpoints()}"
+            )
+        self._checkpoints.insert(self._checkpoints.index(after) + 1, name)
+        return self
+
+    def run_order(self) -> list[tuple[str, ...]]:
+        batches: list[tuple[str, ...]] = []
+        for checkpoint in self._checkpoints or [None]:
+            members = [name for name, step in self._steps.items() if step.at == checkpoint]
+            for ready in self._rounds(members):
+                together = tuple(name for name in ready if self._steps[name].parallel)
+                if together:
+                    batches.append(together)
+                batches += [(name,) for name in ready if not self._steps[name].parallel]
+        return batches
+
+    def _rounds(self, members: Sequence[str]) -> list[list[str]]:
+        written = {name: self._waits_inside(name) for name in members}
+        unnamed = [name for name in members if not _names(self._steps[name].after)]
+        sequence: list[str] = []
+        seen: set[str] = set()
+
+        def place(name: str) -> None:
+            if name in seen:
+                return
+            seen.add(name)
+            # a written wait beats declared order: what a step waits for moves up to run first
+            for other in written[name]:
+                place(other)
+            if name in unnamed:
+                sequence.append(name)
+
+        for name in unnamed:
+            place(name)
+        waits = dict(written)
+        group: list[str] = []
+        group_waits: tuple[str, ...] = ()
+        for name in sequence:
+            if not (group and self._steps[name].parallel and self._steps[group[-1]].parallel):
+                # the step after a group waits for all of it
+                group_waits, group = tuple(group), []
+            group.append(name)
+            waits[name] = (*group_waits, *written[name])
+        position = {name: index for index, name in enumerate(sequence)}
+        declared = {name: index for index, name in enumerate(members)}
+        sorter = TopologicalSorter(waits)
+        try:
+            sorter.prepare()
+        except CycleError as exc:
+            loop = " -> ".join(reversed(exc.args[1]))
+            raise StepsError(f"Steps wait for each other in a loop: {loop}.") from None
+        rounds: list[list[str]] = []
+        while sorter.is_active():
+            ready = sorter.get_ready()
+            # parallel steps lead their round, so they share one batch
+            rounds.append(
+                sorted(
+                    ready,
+                    key=lambda name: (
+                        not self._steps[name].parallel,
+                        position.get(name, len(position) + declared[name]),
+                    ),
+                )
+            )
+            sorter.done(*ready)
+        return rounds
+
+    def _waits_inside(self, name: str) -> tuple[str, ...]:
+        step = self._steps[name]
+        # checked again here: replace can change at=, and a removed step leaves its waiters behind
+        self._check_place(name, step)
+        inside: list[str] = []
+        for other in dict.fromkeys((*_names(step.after), *self._added_waits.get(name, ()))):
+            if other not in self._steps:
+                raise StepsError(f"Step {name!r} waits for {other!r}, which was removed.")
+            other_at = self._steps[other].at
+            if other_at == step.at:
+                inside.append(other)
+            elif self._checkpoints.index(other_at) > self._checkpoints.index(step.at):  # ty: ignore[invalid-argument-type]
+                raise StepsError(
+                    f"Step {name!r} is at {step.at!r} but waits for {other!r}, "
+                    f"which is at the later checkpoint {other_at!r}."
+                )
+            # a step at an earlier checkpoint has already finished: nothing to wait for
+        return tuple(inside)
+
+    def _check_place(self, name: str, step: Step) -> None:
+        if not self._checkpoints:
+            if step.at is not None:
+                raise StepsError(f"This command has no checkpoints, so {name!r} cannot use at=.")
+        elif step.at is None:
+            raise StepsError(
+                f"Step {name!r} has no checkpoint: give it at=. {self._listed_checkpoints()}"
+            )
+        elif step.at not in self._checkpoints:
+            raise StepsError(
+                f"Step {name!r} is at {step.at!r}, which is no checkpoint."
+                f"{_suggest(step.at, self._checkpoints)} {self._listed_checkpoints()}"
+            )
+
+    def _listed_checkpoints(self) -> str:
+        return f"Checkpoints: {', '.join(self._checkpoints) or '(none)'}."
+
+    def _missing_wait(self, name: str, other: str, existing: Iterable[str]) -> StepsError:
+        existing = list(existing)
+        return StepsError(
+            f"Step {name!r} waits for {other!r}, which does not exist.{_suggest(other, existing)} "
+            f"Existing steps: {', '.join(existing) or '(none)'}."
+        )
 
     def _require(self, name: str) -> StepT:
         if name not in self._steps:

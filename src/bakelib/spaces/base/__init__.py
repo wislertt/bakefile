@@ -1,6 +1,7 @@
 from .managed_content import ManagedContentSpace
 from .migration import Migration
 from .space import BaseSpace
+from .step_runner import run_stepped
 from .steps import (
     CiStep,
     LintStage,
@@ -10,7 +11,9 @@ from .steps import (
     SetupDevStep,
     SetupDevSteps,
     Skip,
+    Step,
     StepOutcome,
+    Steps,
     UpdateStage,
     UpdateStep,
     UpdateSteps,
@@ -29,9 +32,12 @@ __all__ = [
     "SetupDevStep",
     "SetupDevSteps",
     "Skip",
+    "Step",
     "StepOutcome",
+    "Steps",
     "UpdateStage",
     "UpdateStep",
     "UpdateSteps",
     "Warn",
+    "run_stepped",
 ]
