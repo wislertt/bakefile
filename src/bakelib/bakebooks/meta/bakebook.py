@@ -3,10 +3,10 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from fnmatch import fnmatchcase
 from pathlib import Path
-from typing import Annotated
+from typing import Annotated, Any
 
 import typer
-from pydantic import Field
+from pydantic import Field, model_validator
 
 from bake import (
     Bakebook,
@@ -33,6 +33,8 @@ class SubBakebook:
 class ForeachCommand:
     args: Sequence[str] = ()
     concurrency: int | None = None
+    sub_bakebooks: Sequence[str] = ()
+    verbose: bool = False
 
 
 def _find_bakefiles(pattern: str) -> list[Path]:
@@ -53,6 +55,18 @@ def _sub_bakebook_name(bakefile: Path) -> str:
     return bakefile.as_posix()
 
 
+def _parts(path: str) -> list[str]:
+    return _sub_bakebook_name(Path(path)).split("/")
+
+
+def _overlaps(path: str, pattern: str) -> bool:
+    # segment by segment, so a glob never crosses a "/", as in the SubBakebook globs
+    left, right = _parts(path), _parts(pattern)
+    return len(left) == len(right) and all(
+        fnmatchcase(a, b) or fnmatchcase(b, a) for a, b in zip(left, right, strict=True)
+    )
+
+
 def _bake_args(bakefile: Path) -> list[str]:
     args = ["bake", "-C", bakefile.parent.as_posix()]
     if bakefile.name != DEFAULT_FILE_NAME:
@@ -70,6 +84,24 @@ class MetaBakebook(Bakebook):
     foreach_concurrency: int = 0
     foreach_commands: Annotated[Mapping[str, ForeachCommand], Field(default_factory=dict)]
 
+    @model_validator(mode="after")
+    def _check_foreach_sub_bakebooks(self) -> "MetaBakebook":
+        own = [e.path if isinstance(e, SubBakebook) else e for e in self.sub_bakebooks]
+        for name, foreach_command in self.foreach_commands.items():
+            for entry in foreach_command.sub_bakebooks:
+                if not any(_overlaps(entry, path) for path in own):
+                    raise ValueError(
+                        f"Foreach command {name!r}: SubBakebook {entry!r} matches none "
+                        f"of the MetaBakebook's SubBakebooks"
+                    )
+        return self
+
+    def _command_tasks(self, name: str, tasks: list[CliTask]) -> list[CliTask]:
+        entries = self.foreach_commands[name].sub_bakebooks
+        if not entries:
+            return tasks
+        return [t for t in tasks if any(_overlaps(t.name, entry) for entry in entries)]
+
     def _check_declared(self, args: Sequence[str]) -> None:
         name = args[0] if args else ""
         if name in self.foreach_commands:
@@ -80,9 +112,11 @@ class MetaBakebook(Bakebook):
     def _with_default_args(self, args: Sequence[str]) -> list[str]:
         default = self.foreach_commands.get(args[0]) if args else None
         # the user's arguments replace the defaults whole, so count flags never add up
-        if default is None or len(args) > 1:
-            return list(args)
-        return [*args, *default.args]
+        given = list(args) if default is None or len(args) > 1 else [*args, *default.args]
+        # a command without -v would fail with "No such option"
+        if self.ctx.show_output and default is not None and default.verbose:
+            given.append("-v")
+        return given
 
     def _concurrency(self, args: Sequence[str], concurrency: int | None) -> int:
         if concurrency is not None:
@@ -136,8 +170,11 @@ class MetaBakebook(Bakebook):
         self._check_declared(args)
         # each SubBakebook does its own dry run, so the user sees what it would do
         dry_run = ["-n"] if self.ctx.dry_run else []
+        # the command's own SubBakebooks first, then the filters narrow within them
         tasks = self._filter_tasks(
-            self._get_tasks([*dry_run, *self._with_default_args(args)]),
+            self._command_tasks(
+                args[0], self._get_tasks([*dry_run, *self._with_default_args(args)])
+            ),
             include or [],
             exclude or [],
         )
@@ -147,15 +184,24 @@ class MetaBakebook(Bakebook):
         share = {ENV__BAKE_CONCURRENCY_BUDGET: str(max(1, budget // at_once))}
         tasks = [replace(task, env={**(task.env or {}), **share}) for task in tasks]
         # inside a step, that step's row is the result: a second tally reads as a second run
-        show_summary = current_step() is None
+        in_step = current_step() is not None
+        show_summary = not in_step
+        show_output = self.ctx.show_output
         if budget == 1:
-            runner = SequentialCliTaskRunner(tasks, fail_fast=fail_fast, show_summary=show_summary)
+            # outside a step output streams whole; inside, a streamed batch folds passing runs
+            keep: dict[str, Any] = (
+                {"stream": False, "show_success_output": True} if show_output and in_step else {}
+            )
+            runner = SequentialCliTaskRunner(
+                tasks, fail_fast=fail_fast, show_summary=show_summary, **keep
+            )
         else:
             runner = ParallelCliTaskRunner(
                 tasks,
                 max_workers=at_once,
                 fail_fast=fail_fast,
                 show_summary=show_summary,
+                show_success_output=show_output,
             )
         runner.run()
 
@@ -195,7 +241,17 @@ class MetaBakebook(Bakebook):
                 "--fail-fast/--no-fail-fast", help="Start no SubBakebook after one has failed"
             ),
         ] = True,
+        verbose: Annotated[
+            bool,
+            typer.Option(
+                "-v",
+                "--verbose",
+                help="Show each SubBakebook's output, passing ones included; "
+                "a command declared verbose also gets -v",
+            ),
+        ] = False,
     ) -> None:
-        self._foreach(
-            args, include=include, exclude=exclude, concurrency=concurrency, fail_fast=fail_fast
-        )
+        with self.ctx.override_show_output(self.ctx.show_output or verbose):
+            self._foreach(
+                args, include=include, exclude=exclude, concurrency=concurrency, fail_fast=fail_fast
+            )

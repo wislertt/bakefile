@@ -168,7 +168,7 @@ bakebook = LeafBakebook()
 """
 
 
-def test_foreach_sub_bakebooks_wait_for_each_others_machine_lock(
+def test_foreach_shows_one_sub_bakebook_waiting_for_the_others_machine_lock(
     tmp_path: Path, isolate_virtual_env: None, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     _ = isolate_virtual_env
@@ -178,7 +178,8 @@ def test_foreach_sub_bakebooks_wait_for_each_others_machine_lock(
         (tmp_path / name).mkdir()
         (tmp_path / name / "bakefile.py").write_text(textwrap.dedent(LOCK_SUB_BAKEFILE))
 
-    assert bake(tmp_path, "foreach", "warm") == 0
+    output = bake_output(tmp_path, "foreach", "-v", "warm")
 
+    assert output.count('waiting for machine lock "it-cache"') == 1
     fills = [json.loads((tmp_path / name / "fill.json").read_text()) for name in ["a", "b"]]
     assert not overlaps(*fills)

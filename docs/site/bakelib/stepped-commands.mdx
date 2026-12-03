@@ -310,7 +310,7 @@ All three commands take `-s` and `-f`. The default of `bake setup-dev` and `bake
 - A step named by `--include` runs whatever its tier: `bake lint --include clippy` runs `clippy`, a slow step, without `-s`. `--exclude` applies after `--include`.
 - An `--include` or `--exclude` name that matches no step ends the command with one error line that lists the step names and exit code 2. A hook that names a step that does not exist, an unknown `--tier` and every placement error end it the same way.
 - A dry run (`bake -n lint`) prints every step's commands one at a time, takes no machine lock and adds no tally.
-- `-v` after the command (`bake lint -v`) unfolds every step and batch of the run, and of a stepped command one of its steps starts. The global `bake -v` before the command sets the log level only: `bake -v lint` keeps passing steps folded.
+- `-v` after the command (`bake lint -v`) unfolds every step and batch of the run, of a stepped command one of its steps starts, and of a [`foreach`](/bakelib/meta-bakebook#bake-foreach) one of its steps runs. The global `bake -v` before the command sets the log level only: `bake -v lint` keeps passing steps folded.
 
 ### The plan
 
