@@ -18,15 +18,37 @@ class MetaDemoBakebook(MetaBakebook):
             }
         )
 
-    @command(name="foreach", group_name=DEMO, help="foreach on examples/, in parallel")
+    @command(name="foreach", group_name=DEMO, help="foreach of hello on examples/, in parallel")
     def demo_foreach(self) -> None:
-        show_command("bake demo foreach", api='self._foreach(["hello"])')
-        self._foreach(["hello"])
+        show_command("bake foreach hello")
+        self.foreach(["hello"])
 
-    @command(name="foreach-sequential", group_name=DEMO, help="foreach on examples/, one by one")
+    @command(
+        name="foreach-sequential", group_name=DEMO, help="foreach of hello on examples/, one by one"
+    )
     def demo_foreach_sequential(self) -> None:
-        show_command("bake demo foreach-sequential", api='self._foreach(["hello"], concurrency=1)')
-        self._foreach(["hello"], concurrency=1)
+        show_command("bake foreach -c 1 hello")
+        self.foreach(["hello"], concurrency=1)
+
+    @command(
+        name="foreach-verbose",
+        group_name=DEMO,
+        help="foreach of hello with -v, passing output shown",
+    )
+    def demo_foreach_verbose(self) -> None:
+        show_command("bake foreach -v hello")
+        self.foreach(["hello"], verbose=True)
+
+    @command(
+        name="foreach-defaults",
+        group_name=DEMO,
+        help="foreach of update under dry run, its default -ff added",
+    )
+    def demo_foreach_defaults(self) -> None:
+        # one by one, so each SubBakebook's line shows the -ff its args gained
+        show_command("bake -n foreach -c 1 update")
+        with self.ctx.override_dry_run(True):
+            self.foreach(["update"], concurrency=1)
 
     @command(
         name="foreach-subset",
@@ -34,8 +56,35 @@ class MetaDemoBakebook(MetaBakebook):
         help="foreach of foo, which only examples/simple declares",
     )
     def demo_foreach_subset(self) -> None:
-        show_command("bake demo foreach-subset", api='self._foreach(["foo"])')
-        self._foreach(["foo"])
+        show_command("bake foreach foo")
+        self.foreach(["foo"])
+
+    @command(
+        name="foreach-fail",
+        group_name=DEMO,
+        help="foreach of check with --no-fail-fast: one SubBakebook fails, the other goes on",
+    )
+    def demo_foreach_fail(self) -> None:
+        show_command("bake foreach --no-fail-fast check")
+        self.foreach(["check"], fail_fast=False)
+
+    @command(
+        name="foreach-undeclared",
+        group_name=DEMO,
+        help="foreach of build, not a foreach command, rejected before any process starts",
+    )
+    def demo_foreach_undeclared(self) -> None:
+        show_command("bake foreach build")
+        self.foreach(["build"])
+
+    @command(
+        name="foreach-lock",
+        group_name=DEMO,
+        help="foreach of warm with -v: one SubBakebook waits for the other's machine lock",
+    )
+    def demo_foreach_lock(self) -> None:
+        show_command("bake foreach -v warm")
+        self.foreach(["warm"], verbose=True)
 
     @command(
         name="stepped-meta",

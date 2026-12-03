@@ -276,11 +276,18 @@ class DemoBakebook(SteppedDemoBakebook, MetaDemoBakebook):
             "stepped-error-fail": self.demo_stepped_error_fail,
             "foreach": self.demo_foreach,
             "foreach-sequential": self.demo_foreach_sequential,
+            "foreach-verbose": self.demo_foreach_verbose,
+            "foreach-defaults": self.demo_foreach_defaults,
             "foreach-subset": self.demo_foreach_subset,
+            "foreach-fail": self.demo_foreach_fail,
+            "foreach-undeclared": self.demo_foreach_undeclared,
+            "foreach-lock": self.demo_foreach_lock,
             "stepped-meta": self.demo_stepped_meta,
             "stepped-meta -v": lambda: self.demo_stepped_meta(verbose=True),
             "stepped-meta --plan": lambda: self.demo_stepped_meta(plan=True),
         }
+        # fails as meant without the -fail suffix: the name says what it shows
+        meant_to_fail = {"foreach-undeclared"}
         wrong = []
         silent = []
         for name, scene in scenes.items():
@@ -291,7 +298,7 @@ class DemoBakebook(SteppedDemoBakebook, MetaDemoBakebook):
                 failed = False
             except typer.Exit as exc:
                 failed = exc.exit_code != 0
-            if failed != name.split()[0].endswith("-fail"):
+            if failed != (name.split()[0].endswith("-fail") or name in meant_to_fail):
                 wrong.append(name)
             if shown_count() == shown:
                 silent.append(name)

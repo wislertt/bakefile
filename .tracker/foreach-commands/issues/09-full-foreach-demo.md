@@ -6,9 +6,9 @@ Spec: [foreach commands](../spec.md).
 
 **Blocked by:** 02, 05, 06, 07, 08
 
-**Status:** ready-for-agent
+**Status:** resolved
 
-- [ ] Scenes: `foreach` (hello, parallel), `foreach-sequential`, `foreach-verbose`, `foreach-defaults` (update under dry run), `foreach-subset` (foo), `foreach-fail` (check, no fail fast), `foreach-undeclared`, `foreach-lock` (warm).
-- [ ] Each prints the real `bake foreach ...` line (or `bake -n foreach ...`) that reproduces it.
-- [ ] `foreach-lock` shows one SubBakebook waiting for the machine lock and a step running alone beside a parallel batch.
-- [ ] All are in `bake demo all`, which passes or fails each as meant and ends with its success line.
+- [x] Scenes: `foreach` (hello, parallel), `foreach-sequential`, `foreach-verbose`, `foreach-defaults` (update under dry run), `foreach-subset` (foo), `foreach-fail` (check, no fail fast), `foreach-undeclared`, `foreach-lock` (warm).
+- [x] Each prints the real `bake foreach ...` line (or `bake -n foreach ...`) that reproduces it.
+- [x] `foreach-lock` shows one SubBakebook waiting for the machine lock and a step running alone beside a parallel batch.
+- [x] All are in `bake demo all`, which passes or fails each as meant and ends with its success line.
