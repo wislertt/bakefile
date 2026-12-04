@@ -126,7 +126,6 @@ The examples gain a stepped `warm` command whose first step holds a shared machi
 - A lock held per SubBakebook across runs (a "bakebook-level lock"). Running alone within one run and the machine lock across runs are the two concepts, and the demo shows both.
 - An output flag for plain commands that open `ctx.step`; each declares its own if it wants one.
 - Accepting the global `-v` after a command name.
-- Renaming the CI workflow or job from console-demo to demo.
 - Any real `bake setup-dev` or `bake update` in the platform or tools tier while building or testing this (only `--plan` or `--dry-run`), and weakening the `no_real_platform_tools` guard.
 
 ## Further Notes

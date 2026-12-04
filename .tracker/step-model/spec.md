@@ -45,7 +45,7 @@ Lint is built first, then setup-dev and update. The first release candidate is p
 11. As a Space author, I want my step to get its tier's default priority when I set none, so that a platform step never runs after the project install by accident.
 12. As a repo author, I want changing a replaced step's tier to move it to that tier's stage, so that tier and timing stay consistent unless I set a priority.
 13. As a repo author, I want the hook's return type to be a named type that my type checker understands, so that a wrong shape is flagged before I run anything.
-14. As a repo author with no type checker, I want a hook that still returns a plain dict to keep working, so that the new type does not break my repo for a style point.
+14. (Superseded: a dict hook fails, see the decisions.) As a repo author with no type checker, I want a hook that still returns a plain dict to keep working, so that the new type does not break my repo for a style point.
 15. As a repo author, I want my steps to take no arguments and read what they need from `self` and `self.ctx`, so that every step has one shape.
 16. As a repo author, I want a step that needs the platform to read it from the context, so that the same step works in any tier.
 17. As a Space author migrating from the old API, I want release notes with a before and after for each removed override point, so that I can rewrite my overrides once.
@@ -143,7 +143,7 @@ Lint is built first, then setup-dev and update. The first release candidate is p
 - Every error lists the existing names.
 - A positional add is resolved into the collection's order when it runs. A later removal of the anchor leaves the added step in place.
 - A hook builds a new collection on every call and never returns a shared or cached one.
-- The runner only reads the hook's result, so a hook that returns a plain dict still runs. No wrapping and no check.
+- Superseded by [checkpoints and tiers](spec-checkpoints.md): the runner reads the collection's tiers and order, so a hook that returns a plain dict fails with `AttributeError`.
 - The dict spread goes from every built-in Space, this repo's bakefile and the docs.
 
 ### The runner (tickets 02, 06, 08)
@@ -319,16 +319,16 @@ Left as it is:
 ### Output fixes after the first real `bake update`
 
 - The `brew` step is three steps in setup-dev and update: `brew-update`, `brew-upgrade` (the only interactive one) and `brew-cleanup`. `brew list` and `brew leaves` no longer run. This replaces the `brew` row of the audit tables in ticket 06.
-- The "Detected platform" line prints only with `-v`; the unsupported-platform warning is unchanged.
+- The "Detected platform" line prints only with the command's `-v` (or the global log level); the unsupported-platform warning is unchanged.
 - `action-pin-sources` runs `actions-up` through the context, so its output stays in the step's row.
 - A `foreach` started inside a step prints its rows and no tally of its own.
 - `update` and `post-update` pad their rows to one width, the longest selected step name of the whole plan.
-- `mise-upgrade` passes with a warning when `mise upgrade` fails, and the warning carries the last lines of mise's output.
+- `mise-upgrade` passed with a warning when `mise upgrade` failed, while Homebrew's mise was broken. Superseded: it fails again now that the fix shipped.
 
 ### Step outcomes, after the second real `bake update`
 
 - A step's function returns `Skip(reason)` or `Warn(message, output=..., hint=...)`; any other value is a pass and an exception is a failure. Rows show `✓`, `- name  reason`, `!` and `✗`, and the tally counts warned steps (a warning tally when none failed). A run summary warning added inside a step marks that step and the steps around it as warned. Only a failure sets a non-zero exit code; whether it stops the run stays `--fail-fast`. ADR 0013 records the choice.
 - `Warn` output is cut the same way for every step: from the first line that mentions an error (else the last lines), at most 10 lines, without colour codes, blank lines or earlier progress frames. Summary detail lines wrap under their indent on a terminal.
-- `mise-upgrade` returns `Warn` with a hint that links the upstream issue, instead of adding the warning itself.
+- `mise-upgrade` returned `Warn` with a hint that linked the upstream issue. Superseded: it fails again now that Homebrew's mise is fixed.
 - `bakefile-upgrade`, setup-dev's `bakefile-sync` and lint's `bakefile-lint` are renamed `pep723-bakefile-upgrade`, `pep723-bakefile-sync` and `pep723-bakefile-lint`, and all three are planned only for a `bakefile.py` with PEP 723 metadata. This replaces their rows of the audit tables in ticket 06.
 - Rows opened inside a step (a nested step, a `foreach` run from a step) are indented under it. In an open step at verbosity 0, a command that passes prints no result line, and an open block ends without a blank line.

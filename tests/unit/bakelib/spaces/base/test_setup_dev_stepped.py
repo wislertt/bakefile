@@ -496,6 +496,15 @@ def test_a_verbose_run_prints_the_detected_platform_once(
     assert capsys.readouterr().out.count("Detected platform: macos") == 1
 
 
+def test_the_command_verbose_flag_prints_the_detected_platform(
+    platform_space: PlatformSpace, real_ctx: Context, capsys: pytest.CaptureFixture
+) -> None:
+    with real_ctx, patch.object(bake_settings, "platform", "macos"):
+        platform_space.setup_dev(verbose=True)
+
+    assert capsys.readouterr().out.count("Detected platform: macos") == 1
+
+
 def test_a_space_can_support_another_platform(
     real_ctx: Context, capsys: pytest.CaptureFixture
 ) -> None:

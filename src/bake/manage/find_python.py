@@ -239,9 +239,7 @@ def _resolve_standalone_python(bakefile_path: Path, cli_module: str) -> Path | N
 
 
 def _find_or_create_standalone_python(bakefile_path: Path, cli_module: str) -> Path | None:
-    # Step 1: Try to find existing bakefile-level Python, but only trust it if its
-    # env has the package. `uv python find --script` validates the interpreter,
-    # not the installed packages, so a gutted env passes discovery.
+    # `uv python find --script` checks the interpreter, not the packages, so a gutted env passes
     python_path = _find_bakefile_python(bakefile_path)
     package = cli_module.partition(".")[0]
     if python_path and _can_find_package(python_path, package):

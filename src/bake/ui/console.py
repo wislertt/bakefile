@@ -32,8 +32,7 @@ def _force_interactive(stream: TextIO) -> bool | None:
     # A forced terminal in GitHub Actions is still a log: never redraw lines in place.
     if bake_settings.github_actions:
         return False
-    # FORCE_COLOR, which bake sets for the commands it runs, makes rich read a pipe as a
-    # terminal: right for colour, wrong for redrawing. TTY_INTERACTIVE stays rich's to read.
+    # bake's FORCE_COLOR makes rich read a pipe as a terminal: right for colour, not redrawing
     if "TTY_INTERACTIVE" not in os.environ and not stream.isatty():
         return False
     return None

@@ -163,8 +163,8 @@ class _ToolsSpace(_LintSpace):
         return steps
 
     def _announce_platform(self) -> None:
-        if self.ctx.verbosity:
-            # between folded rows it reads as noise
+        # between folded rows it reads as noise
+        if self.ctx.verbosity or self.ctx.show_output:
             console.echo(f"Detected platform: {self.ctx.platform}")
         if not self._platform_supported():
             console.warning(
@@ -586,8 +586,7 @@ class _ToolsSpace(_LintSpace):
             started = time.monotonic()
             exit_code = 1
             try:
-                # a fresh process imports what the upgrades installed; it gets the terminal,
-                # and no row of its own: its steps read as steps of update
+                # a fresh process imports what the upgrades installed; its steps read as update's
                 exit_code = self.ctx.run(
                     command, interactive=True, env=env, check=False, echo=False
                 ).returncode

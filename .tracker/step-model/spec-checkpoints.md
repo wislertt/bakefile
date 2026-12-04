@@ -67,7 +67,7 @@ A stepped command declares named **checkpoints** that run in series, and every s
 - `Step` loses `priority` and gains `at` (a checkpoint name, or none) and `after` (one name or several). Its tier is a string checked against the command's tiers; a command without tiers takes steps with no tier.
 - The typed step classes (`LintStep`, `SetupDevStep`, `UpdateStep`) stay, with their default tiers. The stage enums, the tier-to-stage default, `resolved_priority` and `add(after=/before=)` positioning are removed.
 - `Steps` takes optional `checkpoints`, optional `tiers` and a `default_tier` that is required when tiers are given and must be one of them. Duplicate checkpoint or tier names are errors.
-- The verbs are `add`, `replace`, `remove` and `extend(name, after=...)`. `extend` checks every name when called and records the waits apart from the step's own `after`, so the step keeps its declared place. The record of added waits is not a public field.
+- The verbs are `add`, `replace`, `remove` and `extend(name, after=...)`. `extend` checks every name when called and adds the waits to the step's own `after`; the step keeps its declared place, since a wait never moves the waiting step. `replace(name, after=...)` sets every wait, including those `extend` added.
 - A child adds a checkpoint with `add_checkpoint(name, after=existing)`; an unknown or repeated name is an error.
 - Bakelib builds each command's base collection with its checkpoints and tiers: lint (pre-format, format, check; fast, slow; default fast), setup-dev and update (pre, platform, tools, project, post; project, tools, platform; default platform). Tier order becomes cheapest first, so setup-dev's and update's tier tuple is reversed from today's widest-first.
 
@@ -75,8 +75,8 @@ A stepped command declares named **checkpoints** that run in series, and every s
 
 For each checkpoint in order:
 
-1. Written waits are `after` plus waits added by `extend`. A wait on an earlier checkpoint is dropped, one on a later checkpoint is an error, one on a missing step is an error.
-2. Steps with no `after` form a sequence in declared order; placing a step first places, recursively, the steps it waits for (a written wait beats declared order).
+1. Written waits are `after`, which holds the waits added by `extend`. A wait on an earlier checkpoint is dropped, one on a later checkpoint is an error, one on a missing step is an error.
+2. Every step, with `after` or not, takes its place in a sequence in declared order; placing a step first places, recursively, the steps it waits for (a written wait beats declared order).
 3. In that sequence, a run of neighbouring parallel steps is a group, and the step after a group waits for all of it.
 4. A topological sort gives rounds; within a round, parallel steps come first, then sequence position. A cycle among written waits is an error listing the loop, without the list of existing steps.
 

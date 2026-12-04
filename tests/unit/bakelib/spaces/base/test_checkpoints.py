@@ -193,6 +193,13 @@ class TestExtend:
 
         assert steps["c"].after == ("a", "b")
 
+    def test_replace_after_sets_every_wait_including_one_extend_added(self) -> None:
+        steps = _steps({"a": _step("main"), "b": _step("main"), "c": _step("main")})
+
+        steps.extend("c", after="b").replace("c", after="a")
+
+        assert steps["c"].after == "a"
+
 
 class TestParallel:
     def test_neighbouring_parallel_steps_run_together(self) -> None:

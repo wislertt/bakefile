@@ -179,7 +179,7 @@ Now `gen-docs` runs with the formatters and the two checks run together, about t
 A hook returns a `Steps` collection. It reads like a mapping (`steps["ty"]`, `"ty" in steps`, `len(steps)`, iteration in order) and changes only through four verbs, each of which returns the collection:
 
 - `add({name: step, ...})` adds steps under new names, after the existing ones.
-- `replace(name, tier=..., run=...)` changes only what is passed and keeps the rest of the step. `replace(name, step)` restates the whole step. One form per call.
+- `replace(name, tier=..., run=...)` changes only what is passed and keeps the rest of the step. `replace(name, step)` restates the whole step. One form per call. `replace(name, after=...)` sets every wait, dropping any an `extend` added; use `extend` to add one.
 - `remove(name, ...)` drops one or more steps.
 - `extend(name, after=...)` makes an existing step also wait for one or more steps, and keeps its declared place ([Placing a step](#placing-a-step)).
 

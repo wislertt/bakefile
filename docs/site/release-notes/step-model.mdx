@@ -242,7 +242,7 @@ class MySpace(PythonSpace):
 | no way to make a parent's step wait for yours | `steps.extend("name", after="yours")` | fails when either name does not exist; the step keeps its place |
 
 - The collection still reads like a mapping: `steps["ty"]`, `"ty" in steps`, `len(steps)` and iteration work. Item assignment and `del` are what go, and `{**steps}` gives a plain dict without the verbs.
-- A hook that still returns a plain dict runs, since the command only reads the result. A type checker flags it against the new annotation, and a child that calls `.add(...)` on that dict fails with `AttributeError`.
+- A hook that still returns a plain dict fails with `AttributeError`: the command reads the collection's tiers and order. A type checker flags it against the new annotation first.
 - A step renamed or removed upstream now stops the command with an error that lists the existing names, in every repo whose hook names it. Before, the hook passed and did the wrong thing.
 
 ## The fixed-spot hooks
