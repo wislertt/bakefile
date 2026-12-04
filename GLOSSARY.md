@@ -169,6 +169,10 @@ _Avoid_: adoption, import
 A difference between the managed content on disk and what its Spaces would write now.
 _Avoid_: out of sync, stale
 
+**Files-only Space**:
+A Space whose only job is writing managed files, such as zerv flow, security or Renovate, so a bakebook can list it only while managed content is on.
+_Avoid_: managed-content Space, file Space
+
 ## CI
 
 **Zerv flow**:

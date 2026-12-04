@@ -250,7 +250,7 @@ steps.add(
         "hooks-path": SetupDevStep(
             lambda: self.ctx.run("git config core.hooksPath .hooks"),
             at="project",
-            after="pre-commit-install",
+            after="install-dependencies",
         )
     }
 )
@@ -260,7 +260,7 @@ steps.add(
 - A name at a later checkpoint is an error, since the step cannot wait for it.
 - A name that does not exist fails where you wrote it, with the closest name and the existing ones. Steps of one `add` call may name each other.
 - Every step keeps its declared place, `after=` or not: a wait only holds a step back until what it names has finished. A step you add is declared after the parent's, so it runs late in its checkpoint; to run it earlier, give it a checkpoint of its own.
-- `hooks-path` above runs alone, after the batch of `pre-commit-install` and `install-dependencies`, so it does not split it.
+- `hooks-path` above runs alone, after the batch `install-dependencies` is in, so it does not split it.
 
 **Use `extend` to make an existing step wait for yours.** It adds names to the `after=` of a parent's step without replacing it, and the step keeps its declared place. This is how `GitHubActionsSpace` makes every project upgrade wait for `action-pin-sources`:
 
@@ -287,7 +287,7 @@ Waits that form a loop fail with the loop spelled out, and so does a removed ste
 
 **Add a checkpoint of your own** with `add_checkpoint(name, after=existing)`, for a phase the parent does not have. An unknown or repeated name is an error. A new checkpoint goes after an existing one, never before the first.
 
-**A Space does not name a sibling Space's step.** A Space knows the steps of its own bases and nothing of the Spaces a bakebook lists beside it, so a name from a sibling fails in every bakebook without that sibling. Between siblings, place by checkpoint: `ManagedContentSpace` puts its drift check at lint's `pre-format` and so runs before the formatters of `PythonSpace`, `RustSpace` and any Space written later, without naming one. A repo's own bakebook inherits from every Space it lists, so it may name any of their steps.
+**A Space does not name a sibling Space's step.** A Space knows the steps of its own bases and nothing of the Spaces a bakebook lists beside it, so a name from a sibling fails in every bakebook without that sibling. Between siblings, place by checkpoint: `GitHubActionsSpace` puts `jactionlint` at lint's `check` and so runs after the formatters of `PythonSpace`, `RustSpace` and any Space written later, without naming one. A repo's own bakebook inherits from every Space it lists, so it may name any of their steps.
 
 ## Running one
 
