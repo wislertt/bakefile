@@ -71,6 +71,9 @@ class ZervFlowPythonBunSpace(ManagedFlow, PythonSpace, BunSpace):
     zerv_flow = ZERV_FLOW
 
 
+class ZervFlowPythonPreCommitSpace(ZervFlowPythonSpace, PreCommitSpace): ...
+
+
 class ZervFlowPythonNoSonarSpace(ZervFlowPythonSpace):
     def _get_ci_steps(self) -> dict[str, CiStep]:
         steps = super()._get_ci_steps()
@@ -140,6 +143,7 @@ SUITE = TemplateSuite(
         ZervFlowNpmSpace,
         ZervFlowRustSpace,
         ZervFlowPythonBunSpace,
+        ZervFlowPythonPreCommitSpace,
         ZervFlowPythonNoSonarSpace,
         ZervFlowMinimalSpace,
         ZervFlowGatesSpace,
@@ -184,7 +188,7 @@ def test_every_workflow_template_has_a_pedantic_case() -> None:
     assert templates == {
         "cd.yml",
         "ci.yml",
-        "pre-commit.yml",
+        "lint.yml",
         "publish.yml",
         "security.yml",
         "semantic-pull-request.yml",

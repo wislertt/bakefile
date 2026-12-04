@@ -22,6 +22,7 @@ from bakelib.managed_content import ManagedContentError, ManagedFile
 from bakelib.managed_content.engine import _distribution
 from bakelib.refreshable_cache.fnox import FNOX_LOCAL_FILE, _ensure_gitignored
 from bakelib.spaces.base import BaseSpace
+from bakelib.spaces.git_hooks import PreCommitSpace
 from bakelib.spaces.github_actions import (
     ZERV_FLOW_PYTHON_LIB,
     GitHubActionsSpace,
@@ -1867,7 +1868,7 @@ class RustAfterManagedSpace(RustSpace):
 
 
 SECURITY_PATH = ".github/workflows/security.yml"
-PRE_COMMIT_PATH = ".github/workflows/pre-commit.yml"
+LINT_PATH = ".github/workflows/lint.yml"
 PUBLISH_PATH = ".github/workflows/publish.yml"
 TEST_PATH = ".github/workflows/test.yml"
 
@@ -1878,14 +1879,18 @@ class RepoWorkflowsSpace(ZervFlowGitHubActionsSpace, PythonLibSpace):
     zerv_flow = ZERV_FLOW_PYTHON_LIB
 
 
-FLOW_WORKFLOW_PATHS = {TEST_PATH, PRE_COMMIT_PATH, PUBLISH_PATH}
+class HookToolWorkflowsSpace(RepoWorkflowsSpace, PreCommitSpace): ...
+
+
+FLOW_WORKFLOW_PATHS = {TEST_PATH, LINT_PATH, PUBLISH_PATH}
 
 
 PINNED_SHA = re.compile(r"@[0-9a-f]{40}\b")
 REPO_JOBS_MARKER = "    # (editable) more jobs below\n"
 WORKFLOWS = [
     pytest.param(ManagedSecuritySpace, SECURITY_PATH, id="security"),
-    pytest.param(RepoWorkflowsSpace, PRE_COMMIT_PATH, id="pre-commit"),
+    pytest.param(RepoWorkflowsSpace, LINT_PATH, id="lint"),
+    pytest.param(HookToolWorkflowsSpace, LINT_PATH, id="lint-with-hook-tool"),
     pytest.param(RepoWorkflowsSpace, PUBLISH_PATH, id="publish"),
     pytest.param(RepoWorkflowsSpace, TEST_PATH, id="test"),
 ]
@@ -1895,7 +1900,7 @@ PINNED_WORKFLOWS = [
 ]
 REPO_STEPS_MARKER = "            # (editable) more steps below\n"
 STEPS_WORKFLOWS = [
-    pytest.param(RepoWorkflowsSpace, PRE_COMMIT_PATH, "pre_commit_steps", id="pre-commit"),
+    pytest.param(RepoWorkflowsSpace, LINT_PATH, "lint_steps", id="lint"),
     pytest.param(RepoWorkflowsSpace, PUBLISH_PATH, "publish_steps", id="publish"),
     pytest.param(RepoWorkflowsSpace, TEST_PATH, "test_steps", id="test"),
     pytest.param(ManagedSecuritySpace, SECURITY_PATH, "trivy_scan_steps", id="security-trivy"),
@@ -2059,24 +2064,36 @@ class TestWorkflows:
         assert runs_on
         assert all(line.endswith(" # (editable)") for line in runs_on)
 
-    def test_pre_commit_workflow_skips_the_lint_hook_and_runs_the_slow_lint(
+    def test_lint_workflow_runs_the_slow_lint_and_no_hook_tool_without_one(
         self, ctx: Context, project: Path
     ) -> None:
         with ctx:
             RepoWorkflowsSpace().managed_content_sync()
 
-        written = (project / PRE_COMMIT_PATH).read_text()
-        assert written.startswith(f"# {HEADER}\nname: pre-commit\n\non:\n    workflow_call:\n\n")
+        written = (project / LINT_PATH).read_text()
+        assert written.startswith(f"# {HEADER}\nname: lint\n\non:\n    workflow_call:\n\n")
         assert (
             "jobs:\n"
-            "    pre-commit:\n        name: pre-commit\n"
+            "    lint:\n        name: lint\n"
             "        runs-on: ubuntu-latest # (editable)\n"
             "        timeout-minutes: 30 # (editable)\n"
             "        steps:\n"
         ) in written
-        assert "              run: SKIP=lint pre-commit run --all-files\n" in written
         assert "              run: bake lint --slow\n" in written
+        assert "pre-commit" not in written
         assert written.endswith(REPO_JOBS_MARKER)
+
+    def test_lint_workflow_runs_and_caches_the_hook_tool_before_the_slow_lint(
+        self, ctx: Context, project: Path
+    ) -> None:
+        with ctx:
+            HookToolWorkflowsSpace().managed_content_sync()
+
+        written = (project / LINT_PATH).read_text()
+        hook_run = written.index("              run: SKIP=lint pre-commit run --all-files\n")
+        assert hook_run < written.index("              run: bake lint --slow\n")
+        assert written.index("~/.cache/pre-commit") < hook_run
+        assert "hashFiles('.pre-commit-config.yaml')" in written
 
     def test_publish_workflow_runs_bake_publish_with_the_called_version(
         self, ctx: Context, project: Path
