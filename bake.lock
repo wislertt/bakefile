@@ -44,8 +44,8 @@ hash = "sha256:592de074b718f71f96b7fb150b82a22515a0afec10f16adc039d519c8afc63e1"
 editable.repo = "### Claude Code ###\n# Internal tracking cache\n.claude/tsc-cache/\n\n.playwright-mcp\n*.local.toml\n.scratch\n\n# bakelib's lib package, not a build folder\n!src/bakelib/spaces/lib/\n!tests/unit/bakelib/spaces/lib/\n"
 
 [managed-content.".pre-commit-config.yaml"]
-template = "bakelib.spaces.base:pre-commit-config.yaml"
-hash = "sha256:b07d1f1019dad47981049166c3f65850ed3a0bf5682346f9a3f8a4cd243e8714"
+template = "bakelib.spaces.git_hooks:pre-commit-config.yaml"
+hash = "sha256:fcd9a6c21fd05df6a45bc3581612d0e75e6de24a114c5dbd298644c57fa5acf3"
 editable.check_yaml_options = "            # managed-content templates hold tags, so they are not valid YAML\n            exclude: /managed/\n"
 
 [managed-content.".releaserc.mjs"]

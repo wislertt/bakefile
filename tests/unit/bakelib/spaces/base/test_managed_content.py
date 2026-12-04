@@ -155,7 +155,6 @@ class TestSwitchOff:
         err = strip_ansi(capsys.readouterr().err)
         assert "managed" not in err
         assert "bake.lock" not in err
-        assert "pre-commit install" in err
         assert OXFMT_CMD in err
 
     @pytest.mark.parametrize("space", [BaseSpace, GitHubActionsSpace])
@@ -846,7 +845,6 @@ class TestSetupDev:
 
         err = strip_ansi(capsys.readouterr().err)
         assert err.index("would write oxfmt.config.ts") < err.index("git clean")
-        assert err.index("git clean") < err.index("pre-commit install")
         assert list(project.iterdir()) == []
 
     def test_writes_managed_files(self, ctx: Context, project: Path) -> None:
@@ -891,7 +889,6 @@ class TestHookComposition:
         lock = tomllib.loads((project / "bake.lock").read_text())
         assert sorted(lock["managed-content"]) == [
             ".gitignore",
-            ".pre-commit-config.yaml",
             "left.ts",
             "oxfmt.config.ts",
             "right.ts",
@@ -1821,7 +1818,7 @@ class ManagedRenovateOnlySpace(RenovateSpace):
     bake_manage_content = True
 
 
-BASE_FILES = {".gitignore", ".pre-commit-config.yaml", "oxfmt.config.ts"}
+BASE_FILES = {".gitignore", "oxfmt.config.ts"}
 
 
 class TestGitHubActionsSplit:
@@ -3098,7 +3095,6 @@ class TestUpdate:
 
         assert ci.read_text() == bumped
         assert locked_before_first_command[0]["editable"] == {"version": "1.1"}
-        assert commands[0] == "pre-commit autoupdate"
         assert commands[-1] == f"bake --chdir {shlex.quote(str(project))} post-update -ff"
 
     def test_post_update_syncs_with_refresh(

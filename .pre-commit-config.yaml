@@ -30,5 +30,6 @@ repos:
             entry: bake lint
             language: system
             pass_filenames: false
+            stages: [pre-commit]
             # (editable) lint options
           # (editable) repo hooks, or more repos below

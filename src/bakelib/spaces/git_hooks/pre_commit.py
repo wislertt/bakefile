@@ -1,0 +1,88 @@
+import re
+from pathlib import Path
+from typing import ClassVar
+
+from bakelib.managed_content import ManagedFile
+from bakelib.spaces.base import (
+    LINT_GIT_HOOK,
+    BaseSpace,
+    GitHook,
+    GitStage,
+    SetupDevStep,
+    SetupDevSteps,
+    UpdateStep,
+    UpdateSteps,
+)
+
+PRE_COMMIT_CONFIG = ".pre-commit-config.yaml"
+
+
+def _hook_text(hook_id: str, hook: GitHook) -> str:
+    block = re.sub(r"[^a-z0-9]+", "_", hook_id.lower()) + "_options"
+    return (
+        f"- id: {hook_id}\n"
+        f"  name: {hook_id}\n"
+        f"  entry: {hook.command}\n"
+        "  language: system\n"
+        "  pass_filenames: false\n"
+        f"  stages: [{', '.join(hook.stages)}]\n"
+        f"  # (editable) {hook_id} options\n"
+        f"{{% editable {block} %}}\n"
+        "{% endeditable %}\n"
+    )
+
+
+class PreCommitSpace(BaseSpace):
+    hook_tool: ClassVar[str | None] = "pre-commit"
+
+    def _get_hook_tool_ci_command(self) -> str | None:
+        # CI runs lint on its own
+        return f"SKIP={LINT_GIT_HOOK} pre-commit run --all-files"
+
+    def _get_mise_tools(self) -> set[str]:
+        return {*super()._get_mise_tools(), "pipx:pre-commit"}
+
+    def _get_required_cli_tools(self) -> dict[str, set[Path] | None]:
+        return {**super()._get_required_cli_tools(), "pre-commit": None}
+
+    def _get_managed_files(self) -> dict[str, ManagedFile]:
+        return {**super()._get_managed_files(), PRE_COMMIT_CONFIG: self._pre_commit_config()}
+
+    def _pre_commit_config(self) -> ManagedFile:
+        config = ManagedFile(__package__, "pre-commit-config.yaml")
+        # sorted, so the file does not depend on base order
+        for hook_id, hook in sorted(self._get_git_hooks().items()):
+            config = config.insert("pre_commit_hooks", _hook_text(hook_id, hook))
+        for hook_id, text in sorted(self._get_pre_commit_hooks().items()):
+            block = "hook_" + re.sub(r"[^a-z0-9_]", "_", hook_id.lower())
+            config = config.insert(
+                "pre_commit_hooks",
+                f"# (editable) {hook_id} hook\n{{% editable {block} %}}\n{text.rstrip()}\n"
+                "{% endeditable %}\n",
+            )
+        return config
+
+    def _git_stages(self) -> list[GitStage]:
+        return sorted({stage for hook in self._get_git_hooks().values() for stage in hook.stages})
+
+    def _install_hook_scripts(self) -> None:
+        hook_types = " ".join(f"--hook-type {stage}" for stage in self._git_stages())
+        self.ctx.run(f"pre-commit install {hook_types}")
+
+    def _get_setup_dev_steps(self) -> SetupDevSteps:
+        steps = super()._get_setup_dev_steps()
+        if not self._git_stages():
+            return steps
+        return steps.add(
+            {
+                "pre-commit-install": SetupDevStep(
+                    self._install_hook_scripts, at="project", parallel=True
+                )
+            }
+        )
+
+    def _get_update_steps(self) -> UpdateSteps:
+        autoupdate = UpdateStep(
+            lambda: self.ctx.run("pre-commit autoupdate"), at="project", parallel=True
+        )
+        return super()._get_update_steps().add({"pre-commit-autoupdate": autoupdate})

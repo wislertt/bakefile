@@ -22,6 +22,7 @@ from bakelib import (
     LintStep,
     LintSteps,
     NpmSpace,
+    PreCommitSpace,
     PythonSpace,
     RustSpace,
     SetupDevStep,
@@ -383,7 +384,6 @@ def test_a_sibling_space_places_setup_dev_steps_by_checkpoint_whatever_the_base_
         "echo at-tools",
         "echo before-clean",
         "git clean",
-        "pre-commit install",
         UV_SYNC,
         "echo at-project",
         "echo at-post",
@@ -414,12 +414,7 @@ def test_setup_dev_runs_the_built_in_project_steps_in_order(
         PythonSpace().setup_dev(fast=2)
 
     err = strip_ansi(capsys.readouterr().err)
-    assert (
-        err.index("git clean")
-        < err.index("pre-commit install")
-        < err.index("bakefile sync --frozen")
-        < err.index(UV_SYNC)
-    )
+    assert err.index("git clean") < err.index("bakefile sync --frozen") < err.index(UV_SYNC)
 
 
 @pytest.mark.parametrize("standalone", [True, False])
@@ -634,7 +629,6 @@ BASE_STEPS = {
     "mise": ("platform", "platform", *BREW),
     "mise-tools": ("tools", "tools", *ALONE),
     "clean": ("project", "project", *ALONE),
-    "pre-commit-install": ("project", "project", *PARALLEL),
     "install-dependencies": ("project", "project", *PARALLEL),
 }
 MANAGED_STEPS = {**BASE_STEPS, "managed-content-sync": ("project", "pre", *ALONE)}
@@ -650,6 +644,7 @@ MANAGED_STEPS = {**BASE_STEPS, "managed-content-sync": ("project", "pre", *ALONE
         (SubmodulesSpace, {**BASE_STEPS, "submodules-sync": ("tools", "tools", *PARALLEL)}),
         (NpmSpace, BASE_STEPS),
         (GitHubActionsSpace, BASE_STEPS),
+        (PreCommitSpace, {**BASE_STEPS, "pre-commit-install": ("project", "project", *PARALLEL)}),
         (
             FnoxSpace,
             {
@@ -687,7 +682,9 @@ def test_built_in_setup_dev_steps_match_the_audit(
 def test_built_in_setup_dev_steps_run_in_the_audited_order(
     mock_ctx: Context, capsys: pytest.CaptureFixture
 ) -> None:
-    class Everything(ConfiguredDvcSpace, FnoxSpace, SubmodulesSpace, RustSpace, PythonSpace):
+    class Everything(
+        ConfiguredDvcSpace, FnoxSpace, SubmodulesSpace, RustSpace, PythonSpace, PreCommitSpace
+    ):
         bake_manage_content = True
 
     with mock_ctx:
@@ -708,8 +705,8 @@ def test_built_in_setup_dev_steps_run_in_the_audited_order(
         "            │ rustup                       tools     -          rustup  yes",
         "            └ submodules-sync              tools     -          -       yes",
         "project       clean                        project   -          -       yes",
-        "            ┌ pre-commit-install           project   -          -       yes",
-        "            └ install-dependencies         project   -          -       yes",
+        "            ┌ install-dependencies         project   -          -       yes",
+        "            └ pre-commit-install           project   -          -       yes",
         "              fnox-age-key                 project   -          fnox    yes",
         "              fnox-bootstrap-secrets       project   -          -       yes",
         "              dvc-remote                   project   -          -       yes",

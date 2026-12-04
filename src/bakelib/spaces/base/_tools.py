@@ -200,7 +200,6 @@ class _ToolsSpace(_LintSpace):
             "pipx:bakefile[extras=locked]",
             "pipx:toml-sort",
             "pipx:zerv-version",
-            "pipx:pre-commit",
             "uv",
         }
 
@@ -211,7 +210,6 @@ class _ToolsSpace(_LintSpace):
             "bakefile": None,
             "bun": None,
             "bunx": None,
-            "pre-commit": None,
             "uv": None,
             "zerv": None,
         }
@@ -279,7 +277,6 @@ class _ToolsSpace(_LintSpace):
                 "mise-tools": SetupDevStep(self._install_mise_tools, tier=TOOLS_TIER, at="tools"),
                 # first at project and alone: it may remove the venv the project steps fill
                 "clean": SetupDevStep(self._clean_for_setup_dev, at="project"),
-                "pre-commit-install": project(lambda: self.ctx.run("pre-commit install")),
                 **(
                     {"pep723-bakefile-sync": project(self._sync_bakefile_level)}
                     if self.ctx.obj.is_standalone_bakefile
@@ -329,7 +326,6 @@ class _ToolsSpace(_LintSpace):
                 "uv-tool-upgrade": tools(
                     lambda: self.ctx.run("uv tool upgrade --all", env=_global_keyring_env())
                 ),
-                "pre-commit-autoupdate": project(lambda: self.ctx.run("pre-commit autoupdate")),
                 **bakefile_level,
                 "apply-migrations": UpdateStep(
                     self._apply_pending_migrations, at=UPDATE_POST_CHECKPOINT

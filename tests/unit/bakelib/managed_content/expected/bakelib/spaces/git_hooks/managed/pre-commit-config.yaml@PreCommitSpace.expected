@@ -28,12 +28,6 @@ repos:
             entry: bake lint
             language: system
             pass_filenames: false
+            stages: [pre-commit]
             # (editable) lint options
-          # (editable) dvc-push hook
-          - id: dvc-push
-            name: bake dvc push
-            entry: bake dvc push
-            language: system
-            pass_filenames: false
-            stages: [pre-push]
           # (editable) repo hooks, or more repos below

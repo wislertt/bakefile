@@ -1,4 +1,3 @@
-import re
 import warnings
 from pathlib import Path
 from typing import Annotated, Any, ClassVar
@@ -52,7 +51,6 @@ class _ManagedContentSpace(_ToolsSpace):
         return {
             GITIGNORE: ManagedFile(__package__, "gitignore"),
             "oxfmt.config.ts": ManagedFile(__package__, "oxfmt-config.ts"),
-            ".pre-commit-config.yaml": self._pre_commit_config(),
         }
 
     def _get_gitignore_templates(self) -> set[str]:
@@ -81,20 +79,9 @@ class _ManagedContentSpace(_ToolsSpace):
             "**/.ssh/known_hosts",
         }
 
+    # raw pre-commit YAML, read by PreCommitSpace until DvcSpace declares a git hook
     def _get_pre_commit_hooks(self) -> dict[str, str]:
         return {}
-
-    def _pre_commit_config(self) -> ManagedFile:
-        config = ManagedFile(__package__, "pre-commit-config.yaml")
-        # sorted, so the file does not depend on base order
-        for hook_id, text in sorted(self._get_pre_commit_hooks().items()):
-            block = "hook_" + re.sub(r"[^a-z0-9_]", "_", hook_id.lower())
-            config = config.insert(
-                "pre_commit_hooks",
-                f"# (editable) {hook_id} hook\n{{% editable {block} %}}\n{text.rstrip()}\n"
-                "{% endeditable %}\n",
-            )
-        return config
 
     def _get_managed_values(self, fetch: Fetch) -> dict[str, str]:
         gitignore = self._get_managed_files().get(GITIGNORE)

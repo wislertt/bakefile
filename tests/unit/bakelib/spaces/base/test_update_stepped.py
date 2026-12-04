@@ -25,6 +25,7 @@ from bakelib import (
     FnoxSpace,
     GitHubActionsSpace,
     NpmSpace,
+    PreCommitSpace,
     PythonSpace,
     RustSpace,
     SubmodulesSpace,
@@ -863,14 +864,11 @@ def test_a_sibling_space_places_update_steps_by_checkpoint_whatever_the_base_ord
         "uv python upgrade",
         "uv tool upgrade --all",
         "echo after-mise-upgrade",
-        "pre-commit autoupdate",
         "uv lock --upgrade",
         "uv sync --all-extras --all-groups",
         "post-update -f",
     ]
     assert [err.index(text) for text in order] == sorted(err.index(text) for text in order)
-    # inside a checkpoint the declared order decides, so only the checkpoint is promised
-    assert err.index("pre-commit autoupdate") < err.index("echo project")
     assert err.index("echo project") < err.index("post-update -f")
     assert "echo after-upgrade" not in err
 
@@ -917,7 +915,6 @@ def test_the_pep723_bakefile_step_is_planned_only_for_a_bakefile_with_pep723_met
 
     captured = capsys.readouterr()
     err = strip_ansi(captured.err)
-    assert "pre-commit autoupdate" in err
     assert ("bakefile lock --upgrade" in err) is standalone
     assert ("bakefile sync" in err) is standalone
     assert ("pep723-bakefile-upgrade" in captured.out) is standalone
@@ -936,7 +933,6 @@ def test_update_runs_the_platform_then_the_tools_then_the_project_steps(
         "mise upgrade",
         "uv python upgrade",
         "uv tool upgrade --all",
-        "pre-commit autoupdate",
         "post-update",
     ]
     assert [err.index(text) for text in order] == sorted(err.index(text) for text in order)
@@ -1011,7 +1007,6 @@ BASE_STEPS = {
     "mise-upgrade": ("tools", "tools", *ALONE),
     "uv-python-upgrade": ("tools", "tools", *PARALLEL),
     "uv-tool-upgrade": ("tools", "tools", *PARALLEL),
-    "pre-commit-autoupdate": ("project", "project", *PARALLEL),
     "apply-migrations": ("project", "post", *ALONE),
 }
 MANAGED_STEPS = {
@@ -1049,6 +1044,10 @@ MANAGED_STEPS = {
         ),
         (FnoxSpace, BASE_STEPS),
         (ConfiguredDvcSpace, BASE_STEPS),
+        (
+            PreCommitSpace,
+            {**BASE_STEPS, "pre-commit-autoupdate": ("project", "project", *PARALLEL)},
+        ),
     ],
     ids=lambda value: value.__name__ if isinstance(value, type) else "",
 )
@@ -1072,7 +1071,9 @@ def test_built_in_update_steps_match_the_audit(
 def test_built_in_update_steps_run_in_the_audited_order(
     mock_ctx: Context, capsys: pytest.CaptureFixture
 ) -> None:
-    class Everything(GitHubActionsSpace, SubmodulesSpace, RustSpace, PythonSpace, BunSpace):
+    class Everything(
+        GitHubActionsSpace, SubmodulesSpace, RustSpace, PythonSpace, BunSpace, PreCommitSpace
+    ):
         bake_manage_content = True
 
     with mock_ctx:

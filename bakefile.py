@@ -21,6 +21,7 @@ from bakelib import (
     LintSteps,
     MetaBakebook,
     MintlifySpace,
+    PreCommitSpace,
     PythonLibSpace,
     RenovateSpace,
     SecurityGitHubActionsSpace,
@@ -62,6 +63,7 @@ class MyBakebook(
     MintlifySpace,
     DemoBakebook,
     MetaBakebook,
+    PreCommitSpace,
 ):
     bake_manage_content = True
     bake_log: str = DEFAULT_BAKE_LOG

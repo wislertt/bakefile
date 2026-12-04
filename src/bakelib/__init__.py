@@ -27,6 +27,7 @@ from bakelib.spaces.base import (
     UPDATE_TIERS,
     BaseSpace,
     CiStep,
+    GitHook,
     LintStep,
     LintSteps,
     Migration,
@@ -42,6 +43,7 @@ from bakelib.spaces.base import (
     run_stepped,
 )
 from bakelib.spaces.dvc import DvcSpace, MediaDvcSpace
+from bakelib.spaces.git_hooks import PreCommitSpace
 from bakelib.spaces.github_actions import (
     GitHubActionsSpace,
     SecurityGitHubActionsSpace,
@@ -91,6 +93,7 @@ __all__ = [
     "FnoxSpace",
     "ForeachCommand",
     "GcpLandingZoneEnv",
+    "GitHook",
     "GitHubActionsSpace",
     "LintStep",
     "LintSteps",
@@ -100,6 +103,7 @@ __all__ = [
     "Migration",
     "MintlifySpace",
     "NpmSpace",
+    "PreCommitSpace",
     "ProdEnvBakebook",
     "PythonLibSpace",
     "PythonSpace",

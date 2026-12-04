@@ -285,7 +285,6 @@ class TestUpdateMigrations:
         options = "--global --file-name tasks.py --book-name bakebook2"
         post_update = f"bake --chdir {sub_dir} {options} post-update -ff"
         assert err.rstrip().endswith(post_update)
-        assert err.index("pre-commit autoupdate") < err.index(post_update)
         # the running process holds the outgoing version's Migrations
         assert "mise unuse old-tool" not in err
         assert "mc sync" not in err

@@ -5,6 +5,7 @@ import pytest
 from bakelib.managed_content.testing import STAND_IN_GITIGNORE, TemplateCase, TemplateSuite
 from bakelib.spaces.base import CiStep
 from bakelib.spaces.dvc import DvcSpace
+from bakelib.spaces.git_hooks import PreCommitSpace
 from bakelib.spaces.github_actions import (
     ZERV_CD_VERSIONING,
     ZERV_CHECK_DEPLOY_ENV_LABELS,
@@ -91,6 +92,9 @@ class ZervFlowGatesSpace(ZervFlowGitHubActionsSpace):
     )
 
 
+class DvcPreCommitSpace(DvcSpace, PreCommitSpace): ...
+
+
 STEPS_JOB = """\
 name: build
 runs-on: ubuntu-24.04
@@ -135,6 +139,7 @@ SUITE = TemplateSuite(
         ZervFlowMinimalSpace,
         ZervFlowGatesSpace,
         ZervFlowStepsSpace,
+        DvcPreCommitSpace,
     ],
 )
 CASES = SUITE.cases()

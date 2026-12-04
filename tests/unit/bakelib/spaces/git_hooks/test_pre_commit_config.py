@@ -1,4 +1,5 @@
 import contextlib
+import tomllib
 from pathlib import Path
 
 import pytest
@@ -6,13 +7,13 @@ import yaml
 
 from bake import Context
 from bake.cli.common.context import context
-from bakelib.spaces.base import BaseSpace
+from bakelib import GitHook, ManagedFile, PreCommitSpace
 from bakelib.spaces.dvc import DvcSpace
 
 CONFIG = ".pre-commit-config.yaml"
 
 
-class ManagedSpace(BaseSpace):
+class ManagedSpace(PreCommitSpace):
     bake_manage_content = True
 
 
@@ -49,28 +50,17 @@ class TestDefaults:
         }
 
 
-TYPECHECK_HOOK = """- id: typecheck
-  name: typecheck
-  entry: bake typecheck
-  language: system
-  pass_filenames: false
-"""
-DOCS_HOOK = """- id: docs
-  name: docs
-  entry: bake docs
-  language: system
-  pass_filenames: false
-"""
-
-
 class TypecheckSpace(ManagedSpace):
-    def _get_pre_commit_hooks(self) -> dict[str, str]:
-        return {**super()._get_pre_commit_hooks(), "typecheck": TYPECHECK_HOOK}
+    def _get_git_hooks(self) -> dict[str, GitHook]:
+        return {**super()._get_git_hooks(), "typecheck": GitHook("bake typecheck", ("pre-commit",))}
 
 
 class DocsSpace(ManagedSpace):
-    def _get_pre_commit_hooks(self) -> dict[str, str]:
-        return {**super()._get_pre_commit_hooks(), "docs": DOCS_HOOK}
+    def _get_git_hooks(self) -> dict[str, GitHook]:
+        return {
+            **super()._get_git_hooks(),
+            "docs": GitHook("bake docs", ("pre-commit", "pre-push")),
+        }
 
 
 class TypecheckThenDocs(TypecheckSpace, DocsSpace):
@@ -82,11 +72,50 @@ class DocsThenTypecheck(DocsSpace, TypecheckSpace):
 
 
 class TestSpaceHooks:
-    def test_space_adds_a_local_hook_after_lint(self, ctx: Context, project: Path) -> None:
+    def test_each_declared_git_hook_runs_once_on_the_whole_repo_at_its_stages(
+        self, ctx: Context, project: Path
+    ) -> None:
+        with ctx:
+            DocsSpace().managed_content_sync()
+
+        config = yaml.safe_load((project / CONFIG).read_text())
+        (local,) = [repo for repo in config["repos"] if repo["repo"] == "local"]
+        assert local["hooks"] == [
+            {
+                "id": "docs",
+                "name": "docs",
+                "entry": "bake docs",
+                "language": "system",
+                "pass_filenames": False,
+                "stages": ["pre-commit", "pre-push"],
+            },
+            {
+                "id": "lint",
+                "name": "lint",
+                "entry": "bake lint",
+                "language": "system",
+                "pass_filenames": False,
+                "stages": ["pre-commit"],
+            },
+        ]
+
+    def test_options_of_a_declared_git_hook_survive_a_sync(
+        self, ctx: Context, project: Path
+    ) -> None:
+        config = project / CONFIG
         with ctx:
             TypecheckSpace().managed_content_sync()
+            config.write_text(
+                config.read_text().replace(
+                    "# (editable) typecheck options\n",
+                    "# (editable) typecheck options\n            verbose: true\n",
+                )
+            )
+            TypecheckSpace().managed_content_sync()
 
-        assert _hooks(project)["local"] == ["lint", "typecheck"]
+        loaded = yaml.safe_load(config.read_text())
+        hooks = {hook["id"]: hook for repo in loaded["repos"] for hook in repo["hooks"]}
+        assert hooks["typecheck"]["verbose"] is True
 
     def test_hooks_from_two_spaces_do_not_depend_on_base_order(
         self, ctx: Context, project: Path, tmp_path_factory: pytest.TempPathFactory
@@ -97,20 +126,11 @@ class TestSpaceHooks:
         with contextlib.chdir(other), context(chdir=other, dry_run=False):
             DocsThenTypecheck().managed_content_sync()
 
-        assert _hooks(project)["local"] == ["lint", "docs", "typecheck"]
+        assert _hooks(project)["local"] == ["docs", "lint", "typecheck"]
         assert (project / CONFIG).read_text() == (other / CONFIG).read_text()
 
-    def test_edit_to_a_space_hook_survives_a_sync(self, ctx: Context, project: Path) -> None:
-        config = project / CONFIG
-        with ctx:
-            TypecheckSpace().managed_content_sync()
-            config.write_text(config.read_text().replace("bake typecheck", "bake typecheck -v"))
-            TypecheckSpace().managed_content_sync()
 
-        assert "entry: bake typecheck -v" in config.read_text()
-
-
-class ManagedDvcSpace(DvcSpace):
+class ManagedDvcSpace(DvcSpace, PreCommitSpace):
     bake_manage_content = True
     dvc_remote_name = "origin"
     dvc_remote_url = "s3://test-bucket/path"
@@ -131,6 +151,69 @@ class TestDvcSpace:
             "pass_filenames": False,
             "stages": ["pre-push"],
         }
+
+
+BEFORE_THE_MOVE_LINT = """\
+          - id: lint
+            name: lint
+            entry: bake lint
+            language: system
+            pass_filenames: false
+            # (editable) lint options
+{% editable lint_options %}
+{% endeditable %}
+          {% hook pre_commit_hooks %}
+"""
+
+
+class BeforeTheMoveSpace(ManagedSpace):
+    # the template as BaseSpace shipped it: lint fixed in the text, under the base package
+    def _get_managed_files(self) -> dict[str, ManagedFile]:
+        current = ManagedFile("bakelib.spaces.git_hooks", "pre-commit-config.yaml")
+        text = current.read_template().replace(
+            "          {% hook pre_commit_hooks %}\n", BEFORE_THE_MOVE_LINT
+        )
+        old = ManagedFile.from_text(
+            text, package="bakelib.spaces.base", name="pre-commit-config.yaml"
+        )
+        return {**super()._get_managed_files(), CONFIG: old}
+
+
+class TestTemplateMove:
+    def test_a_config_bakelib_wrote_before_the_move_syncs_with_its_edits(
+        self, ctx: Context, project: Path
+    ) -> None:
+        config = project / CONFIG
+        with ctx:
+            BeforeTheMoveSpace().managed_content_sync()
+            text = config.read_text()
+            for hook in ("check-yaml", "lint"):
+                text = text.replace(
+                    f"# (editable) {hook} options\n",
+                    f"# (editable) {hook} options\n            exclude: ^fixtures/\n",
+                )
+            config.write_text(text)
+            BeforeTheMoveSpace().managed_content_sync()
+            ManagedSpace().managed_content_sync()
+
+        hooks = {
+            hook["id"]: hook
+            for repo in yaml.safe_load(config.read_text())["repos"]
+            for hook in repo["hooks"]
+        }
+        assert hooks["check-yaml"]["exclude"] == "^fixtures/"
+        assert hooks["lint"]["exclude"] == "^fixtures/"
+        assert hooks["lint"]["stages"] == ["pre-commit"]
+        lock = tomllib.loads((project / "bake.lock").read_text())["managed-content"][CONFIG]
+        assert lock["template"] == "bakelib.spaces.git_hooks:pre-commit-config.yaml"
+
+
+class TestManagedContentOff:
+    def test_the_project_owns_its_config(self, ctx: Context, project: Path) -> None:
+        with ctx:
+            PreCommitSpace().setup_dev(fast=2, exclude=["pre-commit-install", "clean"])
+
+        assert not (project / CONFIG).exists()
 
 
 class TestRepoEdits:

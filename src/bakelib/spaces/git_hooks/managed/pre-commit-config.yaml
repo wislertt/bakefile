@@ -34,14 +34,6 @@ repos:
 {% endeditable %}
     - repo: local
       hooks:
-          - id: lint
-            name: lint
-            entry: bake lint
-            language: system
-            pass_filenames: false
-            # (editable) lint options
-{% editable lint_options %}
-{% endeditable %}
           {% hook pre_commit_hooks %}
           # (editable) repo hooks, or more repos below
 {% editable repo %}

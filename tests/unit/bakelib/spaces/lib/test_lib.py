@@ -435,7 +435,6 @@ class TestBaseLibSpaceGetRequiredCliTools:
         # Parent tools from BaseSpace
         assert "bun" in tools
         assert "bakefile" in tools
-        assert "pre-commit" in tools
 
     def test_get_required_cli_tools_adds_zerv(self) -> None:
         space = MinimalTestLibSpace()
