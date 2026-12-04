@@ -123,7 +123,7 @@ class TestForeachForwarding:
         assert "Commands" in result.output
         assert runners == {"parallel": [], "sequential": []}
 
-    def test_foreach_flags_before_the_command_reach_the_runner_and_its_defaults_the_children(
+    def test_foreach_flags_before_the_command_reach_the_runner_and_its_defaults_each_sub_bakebook(
         self, runners: dict[str, list[FakeRunner]]
     ) -> None:
         bakebook = MetaBakebook(
@@ -347,7 +347,7 @@ class TestRunner:
         ]
         assert runner.kwargs.get("dry_run", False) is False
 
-    def test_without_a_dry_run_no_child_gets_the_dry_run_flag(
+    def test_without_a_dry_run_no_sub_bakebook_gets_the_dry_run_flag(
         self, runners: dict[str, list[FakeRunner]]
     ) -> None:
         bakebook = MetaBakebook(foreach_commands=DECLARED, sub_bakebooks=["apps/*"])
@@ -968,7 +968,7 @@ class TestForeachCommandOptions:
         ("typed", "expected"),
         [([], ["--fix", "-s", "--tier", "slow"]), (["--no-fix"], ["-s", "--tier", "slow"])],
     )
-    def test_function_builds_the_child_arguments_from_the_options_typed(
+    def test_function_builds_the_sub_bakebook_arguments_from_the_options_typed(
         self, runners: dict[str, list[FakeRunner]], typed: list[str], expected: list[str]
     ) -> None:
         bakebook = MetaBakebook(sub_bakebooks=["apps/*"], foreach_commands=LINT_WITH_OPTIONS)
