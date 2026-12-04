@@ -145,13 +145,29 @@ class TestStepBatch:
         assert lines[4:7] == [f"{MARKS.start} b", f"{MARKS.cmd} echo from-b", "from-b"]
         assert re.fullmatch(rf"{MARKS.ok} b  {TIME}", lines[7])
 
-    def test_batch_with_verbose_output_keeps_each_command_result_line(
+    def test_verbose_batch_leaves_a_passing_command_without_a_result_line(
         self, err: io.StringIO
+    ) -> None:
+        with StepBatch(["a", "b"], collapse=False) as batch:
+            _run_each_on_a_thread(batch, {"a": "echo from-a", "b": "echo from-b"})
+
+        lines = _lines(err)
+        assert lines[:3] == [f"{MARKS.start} a", f"{MARKS.cmd} echo from-a", "from-a"]
+        assert re.fullmatch(rf"{MARKS.ok} a  {TIME}", lines[3])
+        assert lines[4:7] == [f"{MARKS.start} b", f"{MARKS.cmd} echo from-b", "from-b"]
+        assert re.fullmatch(rf"{MARKS.ok} b  {TIME}", lines[7])
+        assert len(lines) == 8
+
+    def test_verbose_batch_on_a_terminal_leaves_a_passing_command_without_a_result_line(
+        self, live: io.StringIO
     ) -> None:
         with StepBatch(["a"], collapse=False) as batch:
             _run_each_on_a_thread(batch, {"a": "echo from-a"})
 
-        assert re.fullmatch(rf"{MARKS.ok} echo from-a  {TIME}", _lines(err)[3])
+        lines = _lines(live)
+        assert lines[:3] == [f"{MARKS.start} a", f"{MARKS.cmd} echo from-a", "from-a"]
+        assert re.fullmatch(rf"{MARKS.ok} a  {TIME}", lines[3])
+        assert len(lines) == 4
 
     def test_batch_inside_a_collapsing_step_folds_into_that_step(self, live: io.StringIO) -> None:
         with pytest.raises(typer.Exit), console.step("Outer", collapse=True):

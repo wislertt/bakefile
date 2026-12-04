@@ -81,10 +81,8 @@ class StepBatch:
         if self._folded is None and not self._group and collapse and console.err.is_interactive:
             self._live = _make_live(LiveFrame(display, self._lock, self._now))
         self._display = display if self._live is not None else None
-        # printed whole as an open block, so the row reports the commands that pass
-        self._quiet_commands = (
-            collapse and self._live is None and self._folded is None and not self._group
-        )
+        # printed whole as an open block, so the row reports the commands that pass, as in ctx.step
+        self._quiet_commands = self._live is None and self._folded is None and not self._group
         self._ended: dict[int, tuple[list[str], int, float, _Step]] = {}
         self._printed = 0
         self._procs: set[subprocess.Popen] = set()
