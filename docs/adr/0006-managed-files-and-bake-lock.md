@@ -1,5 +1,5 @@
 ---
-status: accepted, Plugins section partly superseded by ADR-0007, "Header and adoption" section partly superseded by ADR-0009, the toggle in "Ownership and rollout" superseded by ADR-0012
+status: accepted, Plugins section partly superseded by ADR-0007, "Header and adoption" section partly superseded by ADR-0009, the toggle in "Ownership and rollout" superseded by ADR-0012, then restored as a switch by ADR-0015
 ---
 
 # Managed files with editable blocks, state in `bake.lock`
@@ -63,7 +63,7 @@ Bake never runs a formatter: it renders, reads and writes plain text. Templates 
 
 ## Ownership and rollout
 
-Content is declared through hooks that child Spaces extend with `super()`, the same way mise tools compose. Bake overwrites its own content and never merges it: a hand edit outside editable blocks is drift. `setup-dev` and `update` write, and `lint` reports drift. The feature is behind a `bake_manage_content` toggle, off by default in beta, and no `bake.lock` is written while it is off. ADR 0012 replaces the toggle: managed content is `ManagedContentSpace`, on only when a bakebook lists it.
+Content is declared through hooks that child Spaces extend with `super()`, the same way mise tools compose. Bake overwrites its own content and never merges it: a hand edit outside editable blocks is drift. `setup-dev` and `update` write, and `lint` reports drift. The feature is behind a `bake_manage_content` toggle, off by default in beta, and no `bake.lock` is written while it is off. ADR 0012 replaced the toggle with `ManagedContentSpace`; ADR 0015 restores it as `bake_manage_content`, a class attribute off by default, with no environment variable.
 
 ## Considered Options
 

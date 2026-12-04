@@ -1,5 +1,5 @@
 ---
-status: accepted, supersedes the toggle in the "Ownership and rollout" section of ADR-0006
+status: superseded by ADR-0015; it superseded the toggle in the "Ownership and rollout" section of ADR-0006
 ---
 
 # Managed content is a Space listed in the class line

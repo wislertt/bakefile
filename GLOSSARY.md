@@ -124,13 +124,13 @@ _Avoid_: lock (bare), global lock, resource lock
 A **step** that may prompt. It runs alone and is shown with the terminal attached, not folded to one line.
 
 **CI step**:
-A named step a stack Space adds to the shared test or pre-commit workflow, such as Python's coverage upload; a project can drop one by name, and the secrets it needs go with it.
+A named step a stack Space adds to the shared test or lint workflow, such as Python's coverage upload; a project can drop one by name, and the secrets it needs go with it.
 _Avoid_: job (a CI step is one step inside a job)
 
 ## Managed content
 
 **Managed content**:
-Content in a project's files that a Space owns, so every project using that Space carries the same version. It takes one form: the managed file. A project has it only when its bakebook lists `ManagedContentSpace`, directly or through a Space built on it.
+Content in a project's files that a Space owns, so every project using that Space carries the same version. It takes one form: the managed file. A project has it only when its bakebook turns it on; while off, bake leaves the files and `bake.lock` as they are.
 _Avoid_: generated file, snippet
 
 **Managed file**:
@@ -152,10 +152,6 @@ _Avoid_: hole, editable (as a noun), region, managed block
 **Bakefile value**:
 A spot in a template that bake fills with text the Space gives in one mapping that child Spaces extend, rewritten on every write.
 _Avoid_: slot, placeholder, variable (bare)
-
-**Pre-commit hook**:
-A check pre-commit runs at a git stage, listed in the `.pre-commit-config.yaml` `ManagedContentSpace` manages; Spaces add their own local ones through `_get_pre_commit_hooks()` (`DvcSpace` adds `dvc-push`).
-_Avoid_: hook (bare), git hook (the script `pre-commit install` writes)
 
 **`bake.lock`**:
 The file at a project's root that records which managed files bake wrote and the editable blocks the project changed.
@@ -295,3 +291,17 @@ _Avoid_: glossary file, domain (for the file)
 **Glossary topic**:
 A named set of **Shared language** terms, shown as one subheading in each **Glossary context** that includes it.
 _Avoid_: glossary group, section, category
+
+## Git hooks
+
+**Git hook**:
+A command a Space declares to run at a git stage (pre-commit, pre-push), such as `bake lint` or DVC's `dvc-push`; the hook tool installs and runs it.
+_Avoid_: pre-commit hook (names one hook tool), hook (bare)
+
+**Hook tool**:
+The tool that installs and runs a project's git hooks, such as pre-commit, prek or hk; one Space provides it.
+_Avoid_: hook manager, hook runner
+
+**Hook script**:
+The script a hook tool writes into `.git/hooks/` for each git stage it installs.
+_Avoid_: git hook (the declared command)

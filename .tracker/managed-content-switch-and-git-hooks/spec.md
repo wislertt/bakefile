@@ -1,0 +1,182 @@
+# Spec: managed content switch and git hooks
+
+Status: ready-for-agent
+
+Branch: `feat/managed-content-switch-and-git-hooks`. Builds on #176 (adopt bakelib_next), which is on `develop` but not in any release (`v0.0.94` does not contain it). Decisions: ADR 0015 (managed content is a switch on `BaseSpace`), ADR 0016 (git hooks declared as data, one hook-tool Space runs them).
+
+## Problem Statement
+
+#176 made managed content its own Space, `ManagedContentSpace`, on only when a bakebook lists it, and built every Space that declares managed files on it. Most Spaces a project lists are such Spaces (GitHub Actions, and so security and zerv flow, Renovate, DVC), so managed content is on in nearly every repo and a project cannot turn it off for the whole repo. Detaching every file is the only escape, and it still leaves the `mc` commands and the managed-content steps running.
+
+The split also costs structure: the gitignore hooks sit half on `BaseSpace` and half on `ManagedContentSpace`, a project must list `ManagedContentSpace` after the Spaces built on it, and a Space that declares managed files without building on it is silently never read.
+
+Separately, pre-commit is wired into `BaseSpace`: its tool install, `pre-commit install`, `pre-commit autoupdate` and the managed pre-commit config. Spaces add hooks as raw pre-commit YAML, and `DvcSpace` installs its own `pre-push` stage. Moving to a better hook tool (prek, hk) would mean editing `BaseSpace`, DVC and the zerv flow CI. DVC's pre-push hook is load-bearing: `bake dvc gc --cloud` is safe only because the hook pushes data to the remote before the commit that points to it.
+
+## Solution
+
+- Managed content returns to `BaseSpace`, turned on by `bake_manage_content`, set in `bakefile.py` only, off by default. `ManagedContentSpace` goes away.
+- While it is off, bake leaves managed files and `bake.lock` alone, hides the `mc` group and runs no managed-content steps. A Space whose only job is writing files fails at load.
+- `BaseSpace` offers a hook-tool protocol: Spaces declare **git hooks** as tool-neutral data, and one **hook tool** Space installs and runs them. `PreCommitSpace` is the first hook tool; a later prek or hk Space replaces it without touching any other Space.
+- Bake checks at load that declared git hooks have a hook tool that can deliver them, and that there is only one hook tool.
+- The zerv flow `pre-commit` CI workflow becomes `lint`: `bake lint --slow`, plus the hook tool's checks when one is listed.
+
+## User Stories
+
+### Turning managed content on and off
+
+1. As a project, I want managed content off unless my `bakefile.py` turns it on, so that upgrading bakelib never starts writing files into my repo.
+2. As a project, I want to turn managed content on with one class attribute on my bakebook, so that the choice is visible in review.
+3. As a project, I want the switch set only in code, with no environment variable, so that CI and my machine cannot disagree on whether managed content is on.
+4. As a project upgrading from `v0.0.94`, I want my existing `bake_manage_content = True` to keep working, so that the upgrade needs no change in `bakefile.py`.
+5. As a project that tried #176 from `develop`, I want a plain import error for `ManagedContentSpace`, so that I know to set the switch instead.
+6. As a project, I want to turn managed content off for the whole repo while still listing GitHub Actions or DVC, so that I keep their commands and own my files.
+7. As a project with managed content off, I want bake to leave my managed files as they are, so that turning it off never deletes or rewrites anything.
+8. As a project with managed content off, I want bake to leave `bake.lock` as it is, so that turning it back on later picks up where it stopped.
+9. As a project turning managed content back on, I want the normal sync to compare my files with their templates and ask for `--force` where they differ, so that hand changes made while it was off are never silently overwritten.
+10. As a project with managed content off, I want no `mc` group in `bake --help`, so that help lists only commands that work.
+11. As a project with managed content off, I want `bake mc sync` and `bake mc lock` to fail with a message telling me how to turn it on, so that a typed command explains itself.
+12. As a project with managed content off, I want `bake lint` to run no drift check, so that files I own are never reported as drift.
+13. As a project with managed content off, I want `bake setup-dev` and `bake update` to run no sync, lock or refresh, so that they never touch my files.
+14. As a project with managed content on, I want the drift check before any formatter, the sync at the start of setup-dev, and lock and refresh around update's upgrades, as today, so that the move back into `BaseSpace` changes no behaviour.
+15. As a project with managed content off, I want a load error if I list zerv flow, security or Renovate, so that I never keep a Space that silently does nothing.
+16. As a project hitting that error, I want it to name the Space and both fixes (turn the switch on, or remove the Space), and for zerv flow to say `GitHubActionsSpace` keeps actionlint and pin bumps, so that I can fix it without reading docs.
+17. As a project with managed content on, I want to keep detaching single files, so that I can own one file without turning everything off.
+
+### Space authors and managed content
+
+18. As a Space author, I want every Space to have the managed-file, managed-value and gitignore methods, so that `super()` always works and a type checker sees my overrides.
+19. As a Space author, I want a stack Space's gitignore templates and lines to reach the managed `.gitignore` whenever managed content is on, so that I need no extra base to make them count.
+20. As a Space author, I want no rule about where a Space sits in a bakebook's bases for managed content to work, so that base order is not a trap.
+21. As a Space author writing a Space that only writes files, I want to mark it once, so that the load check covers it with no other change.
+
+### Declaring git hooks
+
+22. As a Space author, I want to declare a git hook as an id, a command and the git stages it runs at, so that my Space works with any hook tool.
+23. As a Space author, I want to extend the declared git hooks with `super()`, like other Space hooks, so that hooks from several Spaces combine.
+24. As a project, I want `bake lint` declared as a git hook at the pre-commit stage by `BaseSpace`, so that every hook tool runs lint on commit.
+25. As a project using DVC, I want `dvc-push` declared at the pre-push stage, so that any hook tool I list installs it.
+26. As a project using DVC, I want DVC to stop installing its own pre-push stage, so that the hook tool owns every hook script.
+27. As a project, I want every declared git hook to run once on the whole repo, without a file list, so that its behaviour does not depend on the hook tool.
+
+### The hook tool
+
+28. As a project, I want to list my hook tool (`PreCommitSpace`) in my bakebook myself, so that swapping to another tool is a one-line change.
+29. As a project, I want no Space I list to bring in a hook tool for me, so that the hook tool is always my explicit choice.
+30. As a project, I want `PreCommitSpace` to install pre-commit through mise and require its CLI, as `BaseSpace` does today, so that `setup-dev` leaves a working tool.
+31. As a project, I want `PreCommitSpace` to install a hook script for every git stage my declared hooks use, so that a pre-push hook is never declared but not installed.
+32. As a project, I want `bake update` to update pre-commit's pins, as today, so that hook versions stay current.
+33. As a project with managed content on, I want `PreCommitSpace` to manage `.pre-commit-config.yaml` with the shared file checks, gitleaks and every declared git hook, so that my config matches my Spaces.
+34. As a project, I want each declared git hook rendered with an editable options block, so that I can tune it (for example its `always_run` or `verbose`) without detaching the config.
+35. As a project that edited DVC's hook block before this change, I want the release notes to tell me to move my edit into the options block or sync with `--force`, so that the drift on upgrade is expected.
+36. As a project with managed content off and `PreCommitSpace` listed, I want it to install hooks and update pins while I own `.pre-commit-config.yaml`, so that I can keep my own pre-commit setup.
+37. As a project with a bare `BaseSpace` and no hook tool, I want my bakebook to load, lint to work, and no git hooks installed, so that a hook tool is optional.
+38. As a project, I want the pre-commit tool, install and autoupdate gone from bare `BaseSpace`, so that a repo without git hooks carries no pre-commit.
+
+### Load checks
+
+39. As a project, I want a load error if I list two hook tools, so that they never overwrite each other's hook scripts.
+40. As a project, I want a subclass of `PreCommitSpace` to count as one hook tool, so that customising it does not trip the two-tools check.
+41. As a project using DVC without a hook tool, I want a load error naming `dvc-push` and telling me to list `PreCommitSpace`, so that the pre-push protection cannot silently disappear.
+42. As a project with a hook tool and managed content off, I want a load error if a Space declares a git hook other than `lint`, so that a hook the tool cannot write into my config is never silently dropped.
+43. As a project, I want every load error raised when bake loads `bakefile.py`, not at the first command, so that a misconfigured bakebook fails before it runs anything.
+44. As a hook-tool author (a future prek or hk Space), I want to set one marker and implement the hook tool's own parts, so that every load check covers my Space with no change to `BaseSpace`.
+
+### CI
+
+45. As a project on zerv flow, I want one `lint` workflow that runs `bake lint --slow`, so that its name says what it checks whatever hook tool I use.
+46. As a project on zerv flow with a hook tool, I want the `lint` workflow to also run the hook tool's checks with the command the hook tool gives, so that zerv flow never hard-codes pre-commit.
+47. As a project on zerv flow without a hook tool, I want the `lint` workflow to skip the hook step and its cache, so that the workflow still works and lint still runs in CI.
+48. As a project on zerv flow, I want the old `pre-commit` workflow file removed on sync, so that CI does not run both.
+49. As a project upgrading, I want the release notes to tell me to change the required branch-protection check from `pre-commit` to `lint`, so that PRs do not wait on a check that never reports.
+50. As a stack Space author, I want to target CI steps at the `lint` workflow by name, as I did with `pre-commit`, so that existing CI steps keep working.
+
+### Docs and this repo
+
+51. As a reader of the docs, I want the managed content and Spaces pages to describe the switch, the hook-tool protocol and `PreCommitSpace`, so that the docs match the code.
+52. As a maintainer, I want this repo's own `bakefile.py` to turn managed content on and list `PreCommitSpace`, so that it dogfoods the new setup and `bake mc sync` reports up to date.
+
+## Implementation Decisions
+
+### Managed content switch
+
+- `bake_manage_content` is a boolean class variable on `BaseSpace`, default off, not a pydantic field, so no settings source or environment variable can set it.
+- `ManagedContentSpace`'s parts fold back into `BaseSpace`'s layers: the `mc` group and its `lock` and `sync` commands, assembling and syncing managed content, the three base managed files (`.gitignore`, `oxfmt.config.ts`; the pre-commit config moves to `PreCommitSpace`), managed values, and the gitignore templates, upstream and lines with the shared entries.
+- The named fixed-point steps from ADR 0013 stay (`managed-content-drift` at lint pre-format, `managed-content-sync` at setup-dev pre, `managed-content-lock` and `managed-content-refresh` at update pre and post) and are added only when the switch is on.
+- Off: the group kwargs mark the `mc` group hidden; its commands exit with the "managed content is off" error; nothing reads, writes, checks or deletes managed files or `bake.lock`.
+- `ManagedContentSpace`, its export and the load error for the leftover flag are deleted. `GitHubActionsSpace`, `RenovateSpace` and `DvcSpace` build on `BaseSpace` again.
+- A files-only marker (a class attribute, name settled in implementation) is set on `ZervFlowGitHubActionsSpace`, `SecurityGitHubActionsSpace` and `RenovateSpace`.
+- The hook for the final set of managed files that zerv flow overrides stays as it is.
+
+### Hook-tool protocol on `BaseSpace`
+
+Three members:
+
+1. A declaring method returning the git hooks by id. `BaseSpace` declares `lint` (command `bake lint`, stage pre-commit); Spaces extend it with `super()`.
+2. A `hook_tool` class variable, `None` on `BaseSpace`; a hook-tool Space sets its name.
+3. A method returning the hook tool's CI command, `None` on `BaseSpace`.
+
+A git hook is a small immutable value: an id (the mapping key), a command and one or more git stages. It always runs once on the whole repo.
+
+Rendering the hook tool's config and installing its stages stay inside the hook-tool Space; nothing else calls them. No abstract hook-tool base class.
+
+### Load checks
+
+All in `BaseSpace`'s subclass-init hook, reading only the protocol, the switch and the files-only marker:
+
+- More than one class in the bases sets `hook_tool` in its own namespace: error. Subclasses that inherit it do not count again.
+- A declared git hook other than `lint` and no hook tool: error, naming the hook.
+- A hook tool, managed content off, and a declared git hook other than `lint`: error.
+- Managed content off and a Space with the files-only marker: error.
+
+Declared git hooks are read from a bare instance as the template test helpers already do, so the check runs at class definition without running commands.
+
+### `PreCommitSpace`
+
+- A new Space in a git-hooks topic package among the Spaces (room for prek and hk later), exported from `bakelib`. Builds on `BaseSpace`, sets `hook_tool` to `"pre-commit"`, returns `SKIP=lint pre-commit run --all-files` as its CI command.
+- Owns the pre-commit mise tool and required CLI, a setup-dev step that installs a hook script for every stage the declared git hooks use, the update step that runs `pre-commit autoupdate`, and the managed `.pre-commit-config.yaml`.
+- Its template keeps the shared file checks and gitleaks as tool-specific content. Each declared git hook renders as fixed text (id, name, entry, system language, no file list, stages) plus one editable options block named after the hook id.
+- The pre-commit tool, CLI requirement, install step and autoupdate step leave `BaseSpace`.
+- The template's package changes, so its `bake.lock` key changes. #173 moved keys with a relock only; confirm the engine handles the move, and add a migration only if it does not.
+
+### DVC
+
+- `DvcSpace` declares `dvc-push` (command `bake dvc push`, stage pre-push) through the protocol, and drops its raw YAML hook and its own pre-push install step.
+
+### CI
+
+- The shared `pre-commit` workflow becomes `lint` everywhere: its file, job and check name, the CI workflow literal stack Spaces target, the default workflows of a CI step, and zerv flow's check job.
+- The workflow always runs `bake lint --slow`; the hook-run step and its cache appear only when the hook-tool CI command is not `None`, and run that command.
+- The `pre-commit` workflow file is no longer produced, so sync deletes it as a managed file bake stopped producing.
+
+### Docs and release notes
+
+- ADR 0015 and ADR 0016 written; ADR 0012 superseded; ADR 0006 status and rollout amended. Glossary updated (Managed content, Git hook, Hook tool, Hook script, CI step).
+- Docs: managed content and Spaces pages, the bakebook README example that builds on `ManagedContentSpace`, and this repo's `bakefile.py`.
+- Release notes cover: the switch is off by default and how to turn it on; files-only Spaces need it on; list `PreCommitSpace` to keep git hooks; the DVC hook block change; the `pre-commit` to `lint` workflow and the branch-protection update.
+
+## Testing Decisions
+
+Good tests here exercise behaviour a project sees: a bakebook class that loads or fails, the steps and commands a stepped command runs, the files a sync writes, and the CLI. They do not call private helpers or assert on how the protocol is assembled. Four existing seams cover everything; no new seam is needed.
+
+1. **Defining a bakebook class** (the same moment `bake` loads `bakefile.py`): each load error (two hook tools, declared hook without hook tool, hook tool with switch off and a declared hook, files-only Space with switch off) and each passing case (bare `BaseSpace`, `PreCommitSpace` alone with switch off, a subclass of `PreCommitSpace`, DVC with `PreCommitSpace` and switch on). Prior art: the leftover-flag load error tests in the managed content tests.
+2. **Stepped commands with tool calls faked** (`lint`, `setup-dev`, `update`): switch off runs no managed-content step; switch on keeps today's order; `PreCommitSpace` installs the pre-commit and pre-push stages with DVC; no hook-tool step on a bare `BaseSpace`; DVC issues no install of its own. Prior art: the stepped and fixed-point step tests.
+3. **Rendered managed files** (`TemplateSuite`, expected files, `jactionlint`): `.pre-commit-config.yaml` with `lint` and `dvc-push` from declarations; zerv flow `lint.yml` with and without a hook tool. `TemplateSuite` moves from `ManagedContentSpace` to `BaseSpace` with the switch on. Prior art: the pre-commit config tests and the shared CI template suites.
+4. **The bakebook's CLI app**: `mc` hidden from `--help` when off, and `bake mc sync` failing with the "managed content is off" error.
+
+Untouched files with the switch off: run seams 2 and 4 against a project folder that already has managed files and a `bake.lock`, and compare before and after.
+
+The lint tests that opted out of drift through the existing fixture switch to the switch where that now covers it.
+
+## Out of Scope
+
+- A prek or hk Space: only the protocol that lets them exist.
+- Declared git hooks that take a file list or file filters.
+- A managed-content switch per file: detaching covers it (ADR 0006).
+- Renaming the final-managed-files hook zerv flow overrides.
+- Changing what the shared file checks and gitleaks check.
+
+## Further Notes
+
+- `ManagedContentSpace` and the leftover-flag error were never released, so removing them breaks no released user; `bake_manage_content` users of `v0.0.94` keep working.
+- If #176 and this change ship in one release, fold these release notes into #176's so downstream repos see one upgrade path.
+- Watch the template key move for the pre-commit config and the deletion of the old workflow file: both are assumed to work through the normal relock and sync, and are the two places a migration might turn out to be needed.
