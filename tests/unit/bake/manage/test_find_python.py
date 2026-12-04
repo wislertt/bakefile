@@ -14,6 +14,7 @@ from bake.manage.find_python import (
     _find_project_python,
     _find_project_root,
     find_python_path,
+    resync_script_env,
 )
 from bake.ui import run, run_uv
 from bake.ui.logger import (
@@ -784,6 +785,64 @@ class TestFindPythonPathStandaloneEnvValidation:
             f"Script environment at {Path('/broken/env/bin/python')} is broken "
             "(cannot find bake). Re-syncing." in err
         )
+
+
+_INLINE_BAKEFILE = '# /// script\n# dependencies = ["bakefile"]\n# ///\n'
+
+
+class TestResyncScriptEnv:
+    def test_reinstalls_the_env_and_warns(
+        self, tmp_path: Path, capfd: pytest.CaptureFixture[str]
+    ) -> None:
+        bakefile_path = tmp_path / DEFAULT_FILE_NAME
+        bakefile_path.write_text(_INLINE_BAKEFILE)
+        (tmp_path / f"{DEFAULT_FILE_NAME}.lock").write_text("")
+        healed = Path("/healed/bin/python")
+
+        with (
+            patch("bake.manage.find_python.run_uv") as uv,
+            patch("bake.manage.find_python._find_bakefile_python", return_value=healed),
+        ):
+            result = resync_script_env(bakefile_path, Path("/broken/bin/python"), "bake.cli.bake")
+
+        assert result == healed
+        assert uv.call_args.args[0] == [
+            "sync",
+            "--script",
+            DEFAULT_FILE_NAME,
+            "--frozen",
+            "--reinstall",
+        ]
+        err = strip_ansi(capfd.readouterr().err)
+        assert (
+            f"Script environment at {Path('/broken/bin/python')} is broken "
+            "(cannot import bake.cli.bake). Re-syncing." in err
+        )
+
+    def test_a_failed_sync_returns_none(self, tmp_path: Path) -> None:
+        bakefile_path = tmp_path / DEFAULT_FILE_NAME
+        bakefile_path.write_text(_INLINE_BAKEFILE)
+        failure = subprocess.CalledProcessError(1, ["uv", "sync"])
+
+        with patch("bake.manage.find_python._create_bakefile_venv", side_effect=failure):
+            result = resync_script_env(bakefile_path, Path("/broken/bin/python"), "bake.cli.bake")
+
+        assert result is None
+
+    @pytest.mark.parametrize("content", [None, "print('no inline metadata')\n"])
+    def test_skips_a_missing_or_project_level_bakefile(
+        self, tmp_path: Path, content: str | None, capfd: pytest.CaptureFixture[str]
+    ) -> None:
+        bakefile_path = tmp_path / DEFAULT_FILE_NAME
+        if content is not None:
+            bakefile_path.write_text(content)
+
+        with patch("bake.manage.find_python._create_bakefile_venv") as create:
+            result = resync_script_env(bakefile_path, Path("/broken/bin/python"), "bake.cli.bake")
+
+        assert result is None
+        create.assert_not_called()
+        assert "Re-syncing" not in capfd.readouterr().err
 
 
 def test_find_python_path_counts_script_envs_in_the_envs_own_cache(

@@ -96,7 +96,8 @@ def _run_cli(python: Path, cli_module: str, *, env: dict[str, str], cwd: Path | 
     sys.stdout.flush()
     sys.stderr.flush()
     try:
-        return subprocess.run(
+        # argv is the user's own bake arguments, re-run in the script env without a shell
+        return subprocess.run(  # NOSONAR
             # -P: keep cwd off sys.path so its packages can't shadow the bakefile's imports
             [str(python), "-P", "-m", cli_module, *sys.argv[1:]],
             env=env,
