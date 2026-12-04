@@ -20,7 +20,6 @@ from bake.utils.settings import bake_settings
 from bakelib import (
     BaseSpace,
     GitHubActionsSpace,
-    ManagedContentSpace,
     Migration,
     PythonSpace,
 )
@@ -72,7 +71,8 @@ def space_with(migrations: dict[str, Migration], *, managed: bool = False) -> Ba
         def _get_migrations(self) -> dict[str, Migration]:
             return {**super()._get_migrations(), **migrations}
 
-    class ManagedMigratingSpace(MigratingSpace, ManagedContentSpace): ...
+    class ManagedMigratingSpace(MigratingSpace):
+        bake_manage_content = True
 
     return ManagedMigratingSpace() if managed else MigratingSpace()
 

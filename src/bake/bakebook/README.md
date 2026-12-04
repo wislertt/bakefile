@@ -339,7 +339,7 @@ A bake process that finds the internal variable `_BAKE_RUN_SUMMARY_FILE` set pri
 
 ### Hooks bakelib Spaces extend
 
-bakelib's `BaseSpace` gathers what a project needs through methods each Space extends with `super()`, so the order of bases does not matter. The gitignore methods are empty on `BaseSpace`, so a stack Space extends them without managed content; the pre-commit hook and managed file methods live on `ManagedContentSpace`, so a Space that extends one builds on it:
+bakelib's `BaseSpace` gathers what a project needs through methods each Space extends with `super()`, so the order of bases does not matter. Every Space has the gitignore, pre-commit hook and managed file methods; what they return reaches the managed files only while the bakebook sets `bake_manage_content = True`:
 
 | Method                       | Returns                                                 | Example                                                                                                                                                                                                                                                                                                                             |
 | ---------------------------- | ------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -352,10 +352,10 @@ bakelib's `BaseSpace` gathers what a project needs through methods each Space ex
 | `_get_zerv_flow_jobs()`      | a `ZervFlowJobs` that is the caller's to change         | on `ZervFlowGitHubActionsSpace` only: the default returns a deep copy of the `zerv_flow` class attribute (`ZERV_FLOW_BASE` unless a kind is picked, such as the shipped `ZERV_FLOW` or `ZERV_FLOW_PYTHON_LIB`) with the shared `test.yml` and `pre-commit.yml` filled from the stack methods, and a company Space adds a job on top |
 
 ```python
-from bakelib import ManagedContentSpace
+from bakelib import BaseSpace
 
 
-class TypecheckSpace(ManagedContentSpace):
+class TypecheckSpace(BaseSpace):
     def _get_pre_commit_hooks(self) -> dict[str, str]:
         hook = "- id: typecheck\n  name: typecheck\n  entry: bake typecheck\n  language: system\n  pass_filenames: false\n"
         return {**super()._get_pre_commit_hooks(), "typecheck": hook}

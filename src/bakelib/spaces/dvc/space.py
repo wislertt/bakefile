@@ -27,9 +27,9 @@ from bake import GroupKwargs, command, console, style
 from bake._params import fast_option
 from bakelib.bakebooks.secret import SecretUtils
 from bakelib.spaces.base import (
+    BaseSpace,
     LintStep,
     LintSteps,
-    ManagedContentSpace,
     SetupDevStep,
     SetupDevSteps,
 )
@@ -94,7 +94,7 @@ def _gc_args(days: int, depth: int, today: date, *, cloud: bool, dry: bool) -> l
     return args
 
 
-class DvcSpace(SecretUtils[str | None], ManagedContentSpace):
+class DvcSpace(SecretUtils[str | None], BaseSpace):
     """Space adding the ``bake dvc`` command group over a DVC remote.
 
     setup-dev converges `.dvc/config` to the remote attrs, probes the

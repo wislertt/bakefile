@@ -28,7 +28,6 @@ from bakelib import (
     DvcSpace,
     LintStep,
     LintSteps,
-    ManagedContentSpace,
     PythonSpace,
     SetupDevStep,
     SetupDevSteps,
@@ -223,15 +222,12 @@ BOTH_ORDERS = pytest.mark.parametrize(
 )
 
 
-class ManagedFirst(ManagedContentSpace, PythonSpace): ...
+class ManagedSpace(BaseSpace):
+    bake_manage_content = True
 
 
-class ManagedAfterStack(PythonSpace, ManagedContentSpace): ...
-
-
-BOTH_MANAGED_ORDERS = pytest.mark.parametrize(
-    "space", [ManagedFirst, ManagedAfterStack], ids=["managed-first", "managed-after-stack"]
-)
+class ManagedPythonSpace(PythonSpace):
+    bake_manage_content = True
 
 
 class PlatformSpace(BaseSpace):

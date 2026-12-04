@@ -9,7 +9,6 @@ from bakelib import (
     BaseSpace,
     GitHubActionsSpace,
     LintSteps,
-    ManagedContentSpace,
     MintlifySpace,
     NpmSpace,
     PythonSpace,
@@ -18,8 +17,8 @@ from bakelib import (
 from tests.utils.stepped import (
     BOTH_ORDERS,
     ConfiguredDvcSpace,
-    ManagedAfterStack,
-    ManagedFirst,
+    ManagedPythonSpace,
+    ManagedSpace,
     MarkerSpace,
     standalone_bakefile,
 )
@@ -82,11 +81,7 @@ def test_base_space_has_no_before_format_hook() -> None:
     assert not hasattr(BaseSpace, "_get_lint_steps_before_format")
 
 
-@pytest.mark.parametrize(
-    "space", [ManagedFirst, ManagedAfterStack], ids=["managed-first", "managed-after-stack"]
-)
 def test_lint_checks_managed_content_drift_before_any_formatter(
-    space: type[BaseSpace],
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     mock_ctx: Context,
@@ -94,7 +89,7 @@ def test_lint_checks_managed_content_drift_before_any_formatter(
 ) -> None:
     monkeypatch.chdir(tmp_path)
     with mock_ctx, pytest.raises(typer.Exit) as exc_info:
-        space().lint()
+        ManagedPythonSpace().lint()
 
     assert exc_info.value.exit_code == 1
     err = strip_ansi(capsys.readouterr().err)
@@ -136,7 +131,7 @@ def _plan_rows(out: str) -> dict[str, tuple[str, str, str]]:
     ("space", "expected"),
     [
         (BaseSpace, BASE_STEPS),
-        (ManagedContentSpace, MANAGED_STEPS),
+        (ManagedSpace, MANAGED_STEPS),
         (
             PythonSpace,
             {
@@ -169,10 +164,10 @@ def _plan_rows(out: str) -> dict[str, tuple[str, str, str]]:
         ),
         (
             GitHubActionsSpace,
-            {**MANAGED_STEPS, "jactionlint": FAST_CHECK, "jactionlint-online": SLOW_CHECK},
+            {**BASE_STEPS, "jactionlint": FAST_CHECK, "jactionlint-online": SLOW_CHECK},
         ),
         (MintlifySpace, {**BASE_STEPS, "docs-check": ("check", "slow", "alone")}),
-        (ConfiguredDvcSpace, {**MANAGED_STEPS, "dvc-check": ("check", "fast", "alone")}),
+        (ConfiguredDvcSpace, {**BASE_STEPS, "dvc-check": ("check", "fast", "alone")}),
     ],
     ids=lambda value: value.__name__ if isinstance(value, type) else "",
 )

@@ -254,13 +254,6 @@ class _ToolsSpace(_LintSpace):
     def _get_ci_test_inputs(self) -> dict[str, str]:
         return {}
 
-    # stack hooks, so a stack Space describes its .gitignore without managed content
-    def _get_gitignore_templates(self) -> set[str]:
-        return set()
-
-    def _get_gitignore_lines(self) -> set[str]:
-        return set()
-
     def _brew_steps(self, step: Callable[..., StepT]) -> dict[str, StepT]:
         return {
             "brew-update": step(lambda: self.ctx.run("brew update")),

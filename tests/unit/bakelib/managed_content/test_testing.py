@@ -14,10 +14,12 @@ HEADER = 'managed by bakefile; edit only the parts marked "editable"'
 
 KIT_SPACES = """
 from bakelib.managed_content import ManagedFile
-from bakelib.spaces.base import ManagedContentSpace
+from bakelib.spaces.base import BaseSpace
 
 
-class KitSpace(ManagedContentSpace):
+class KitSpace(BaseSpace):
+    bake_manage_content = True
+
     def _get_managed_files(self) -> dict[str, ManagedFile]:
         return {
             **super()._get_managed_files(),
@@ -33,10 +35,12 @@ TOOL_SPACES = """
 from abc import abstractmethod
 
 from bakelib.managed_content import ManagedFile
-from bakelib.spaces.base import ManagedContentSpace
+from bakelib.spaces.base import BaseSpace
 
 
-class ToolSpace(ManagedContentSpace):
+class ToolSpace(BaseSpace):
+    bake_manage_content = True
+
     @abstractmethod
     def tool_name(self) -> str: ...
 
@@ -291,10 +295,12 @@ FLAKY_SPACES = """
 from pathlib import Path
 
 from bakelib.managed_content import ManagedFile
-from bakelib.spaces.base import ManagedContentSpace
+from bakelib.spaces.base import BaseSpace
 
 
-class FlakySpace(ManagedContentSpace):
+class FlakySpace(BaseSpace):
+    bake_manage_content = True
+
     def _get_managed_files(self) -> dict[str, ManagedFile]:
         template = "b.yml" if Path("flaky.yml").exists() else "a.yml"
         return {**super()._get_managed_files(), "flaky.yml": ManagedFile(__package__, template)}

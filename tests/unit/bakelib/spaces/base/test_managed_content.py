@@ -21,7 +21,7 @@ from bake.ui.look import MARKS
 from bakelib.managed_content import ManagedContentError, ManagedFile
 from bakelib.managed_content.engine import _distribution
 from bakelib.refreshable_cache.fnox import FNOX_LOCAL_FILE, _ensure_gitignored
-from bakelib.spaces.base import BaseSpace, ManagedContentSpace
+from bakelib.spaces.base import BaseSpace
 from bakelib.spaces.github_actions import (
     ZERV_FLOW_PYTHON_LIB,
     GitHubActionsSpace,
@@ -53,7 +53,8 @@ OXFMT_EXPECTED = (
 FIXTURES = managed_fixtures.__name__
 
 
-class ManagedSpace(ManagedContentSpace): ...
+class ManagedSpace(BaseSpace):
+    bake_manage_content = True
 
 
 class OxfmtSpace(ManagedSpace):
@@ -66,7 +67,7 @@ class TwoFileSpace(ManagedSpace):
         return {**super()._get_managed_files(), "notes.md": ManagedFile(FIXTURES, "notes.md")}
 
 
-class FixtureSpace(ManagedContentSpace):
+class FixtureSpace(ManagedSpace):
     template: str = "v1.ts"
 
     def _get_managed_files(self) -> dict[str, ManagedFile]:
@@ -142,8 +143,8 @@ class TestSyncUpToDate:
         assert config.read_bytes() == before
 
 
-class TestWithoutManagedContentSpace:
-    def test_setup_dev_and_lint_touch_nothing_but_still_run_oxfmt_and_pre_commit(
+class TestSwitchOff:
+    def test_setup_dev_and_lint_run_no_managed_content_step(
         self, mock_ctx: Context, project: Path, capsys: pytest.CaptureFixture
     ) -> None:
         with mock_ctx:
@@ -157,32 +158,88 @@ class TestWithoutManagedContentSpace:
         assert "pre-commit install" in err
         assert OXFMT_CMD in err
 
-    def test_help_has_no_managed_content_group(self) -> None:
-        result = CliRunner().invoke(BaseSpace()._app, ["--help"])
+    @pytest.mark.parametrize("space", [BaseSpace, GitHubActionsSpace])
+    def test_lint_setup_dev_and_update_leave_managed_files_and_lock_as_they_are(
+        self, ctx: Context, project: Path, space: type[BaseSpace]
+    ) -> None:
+        with ctx:
+            ManagedSpace().managed_content_sync()
+        # any managed-content step would write the file back or relock
+        (project / "oxfmt.config.ts").unlink()
+        lock = project / "bake.lock"
+        lock.write_text(lock.read_text().replace("oxfmt.config.ts", "gone.ts"))
+        before = _snapshot(project)
+
+        with ctx:
+            _lint_exit_code(space(), ctx)
+            with patch.object(ctx, "run"):
+                space().setup_dev(fast=2)
+            with patch.object(ctx, "run", side_effect=PostUpdateProcess().run):
+                space().update(fast=2)
+            space().post_update()
+
+        assert _snapshot(project) == before
+
+    @pytest.mark.parametrize("space", [BaseSpace, GitHubActionsSpace])
+    def test_help_hides_the_managed_content_group(self, space: type[BaseSpace]) -> None:
+        result = CliRunner().invoke(space()._app, ["--help"])
 
         assert result.exit_code == 0, result.output
-        assert "managed-content" not in strip_ansi(result.output)
+        help_text = strip_ansi(result.output)
+        assert "managed-content" not in help_text
+        assert "mc" not in help_text.split()
 
     @pytest.mark.parametrize("group", ["managed-content", "mc"])
-    def test_mc_commands_do_not_exist(self, project: Path, group: str) -> None:
+    @pytest.mark.parametrize("command", ["sync", "lock"])
+    def test_mc_commands_exit_with_how_to_turn_it_on(
+        self, project: Path, group: str, command: str
+    ) -> None:
         obj = context(chdir=project).obj
-        result = CliRunner().invoke(BaseSpace()._app, [group, "sync"], obj=obj)
+        result = CliRunner().invoke(BaseSpace()._app, [group, command], obj=obj)
 
-        assert result.exit_code != 0
+        assert result.exit_code == 2
+        output = " ".join(strip_ansi(result.output).split())
+        assert "managed content is off" in output
+        assert "bake_manage_content = True" in output
         assert list(project.iterdir()) == []
 
-    def test_leftover_bake_manage_content_fails_at_load_naming_the_space(self) -> None:
-        with pytest.raises(TypeError, match="list `ManagedContentSpace`"):
+    def test_environment_variable_cannot_turn_it_on(
+        self, mock_ctx: Context, capsys: pytest.CaptureFixture, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setenv("BAKE_MANAGE_CONTENT", "true")
 
-            class _LeftoverFlagSpace(BaseSpace):
-                bake_manage_content: bool = True
+        with mock_ctx:
+            BaseSpace().lint()
+
+        assert "managed" not in strip_ansi(capsys.readouterr().err)
 
 
-def _sync_exit_code(space: ManagedContentSpace, **kwargs: bool) -> int:
+class TestSwitchOn:
+    def test_help_lists_the_managed_content_group(self) -> None:
+        result = CliRunner().invoke(ManagedSpace()._app, ["--help"])
+
+        assert result.exit_code == 0, result.output
+        assert "managed-content" in strip_ansi(result.output)
+
+    # pytest resets the warning filters bakelib sets at import
+    @pytest.mark.filterwarnings("ignore:Field name .bake_manage_content.")
+    def test_v0_0_94_annotated_switch_still_turns_it_on(
+        self, mock_ctx: Context, capsys: pytest.CaptureFixture
+    ) -> None:
+        class AnnotatedSpace(BaseSpace):
+            bake_manage_content: bool = True  # ty: ignore[incompatible-attribute-override]
+
+        with mock_ctx:
+            exit_code(AnnotatedSpace().lint)
+
+        assert "managed-content-drift" in strip_ansi(capsys.readouterr().err)
+
+
+def _sync_exit_code(space: BaseSpace, **kwargs: bool) -> int:
     return exit_code(lambda: space.managed_content_sync(**kwargs))
 
 
-def _lint_exit_code(space: ManagedContentSpace, ctx: Context) -> int:
+def _lint_exit_code(space: BaseSpace, ctx: Context) -> int:
     with patch.object(ctx, "run"):
         return exit_code(space.lint)
 
@@ -841,7 +898,7 @@ class TestHookComposition:
         ]
 
 
-def _single_file_space(path: str, template: str) -> ManagedContentSpace:
+def _single_file_space(path: str, template: str) -> BaseSpace:
     class SingleFileSpace(ManagedSpace):
         def _get_managed_files(self) -> dict[str, ManagedFile]:
             return {path: ManagedFile(FIXTURES, template)}
@@ -1035,7 +1092,9 @@ class TestCommandGroup:
         assert not (project / "oxfmt.config.ts").exists()
 
 
-class BlocksSpace(ManagedContentSpace):
+class BlocksSpace(BaseSpace):
+    bake_manage_content = True
+
     template: str = "blocks_v1.yml"
 
     def _get_managed_files(self) -> dict[str, ManagedFile]:
@@ -1149,7 +1208,7 @@ def make_template(tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.
     return make
 
 
-def _template_space(path: str, name: str) -> ManagedContentSpace:
+def _template_space(path: str, name: str) -> BaseSpace:
     class TemplateSpace(ManagedSpace):
         def _get_managed_files(self) -> dict[str, ManagedFile]:
             return {path: ManagedFile(TEMPLATE_PACKAGE, name)}
@@ -1632,7 +1691,8 @@ class TestRenovateConfig:
     def test_renovate_space_writes_renovate_config_keeping_repo_rules(
         self, ctx: Context, project: Path
     ) -> None:
-        class ManagedRenovateSpace(RenovateSpace): ...
+        class ManagedRenovateSpace(RenovateSpace):
+            bake_manage_content = True
 
         renovate = project / ".github" / "renovate.json5"
         with ctx:
@@ -1666,7 +1726,8 @@ SEMANTIC_PR_WORKFLOW = (
 SEMANTIC_PR_PATH = ".github/workflows/semantic-pull-request.yml"
 
 
-class ManagedZervSpace(ZervFlowGitHubActionsSpace): ...
+class ManagedZervSpace(ZervFlowGitHubActionsSpace):
+    bake_manage_content = True
 
 
 class TestZervFlowGitHubActionsSpace:
@@ -1748,13 +1809,16 @@ class TestCiCdWorkflows:
         assert set(_lock_entry(project, path)["editable"]) == ZERV_PIN_BLOCKS[path]
 
 
-class ManagedSecuritySpace(SecurityGitHubActionsSpace): ...
+class ManagedSecuritySpace(SecurityGitHubActionsSpace):
+    bake_manage_content = True
 
 
-class ManagedGitHubActionsSpace(GitHubActionsSpace): ...
+class ManagedGitHubActionsSpace(GitHubActionsSpace):
+    bake_manage_content = True
 
 
-class ManagedRenovateOnlySpace(RenovateSpace): ...
+class ManagedRenovateOnlySpace(RenovateSpace):
+    bake_manage_content = True
 
 
 BASE_FILES = {".gitignore", ".pre-commit-config.yaml", "oxfmt.config.ts"}
@@ -1780,7 +1844,7 @@ class TestGitHubActionsSplit:
         ],
     )
     def test_each_space_manages_only_its_own_files(
-        self, ctx: Context, project: Path, space: type[ManagedContentSpace], files: set[str]
+        self, ctx: Context, project: Path, space: type[BaseSpace], files: set[str]
     ) -> None:
         with ctx:
             space().managed_content_sync()
@@ -1789,16 +1853,20 @@ class TestGitHubActionsSplit:
         assert set(lock["managed-content"]) == BASE_FILES | files
 
 
-class ManagedPythonSpace(PythonSpace, ManagedContentSpace): ...
+class ManagedPythonSpace(PythonSpace):
+    bake_manage_content = True
 
 
-class ManagedPythonLibSpace(PythonLibSpace, ManagedContentSpace): ...
+class ManagedPythonLibSpace(PythonLibSpace):
+    bake_manage_content = True
 
 
-class ManagedRustSpace(RustSpace, ManagedContentSpace): ...
+class ManagedRustSpace(RustSpace):
+    bake_manage_content = True
 
 
-class RustAfterManagedSpace(ManagedContentSpace, RustSpace): ...
+class RustAfterManagedSpace(RustSpace):
+    bake_manage_content = True
 
 
 SECURITY_PATH = ".github/workflows/security.yml"
@@ -1808,6 +1876,8 @@ TEST_PATH = ".github/workflows/test.yml"
 
 
 class RepoWorkflowsSpace(ZervFlowGitHubActionsSpace, PythonLibSpace):
+    bake_manage_content = True
+
     zerv_flow = ZERV_FLOW_PYTHON_LIB
 
 
@@ -1979,7 +2049,7 @@ class TestWorkflows:
 
     @pytest.mark.parametrize(("space", "path"), PINNED_WORKFLOWS)
     def test_each_pin_and_runs_on_carries_its_editable_note(
-        self, ctx: Context, project: Path, space: type[ManagedContentSpace], path: str
+        self, ctx: Context, project: Path, space: type[BaseSpace], path: str
     ) -> None:
         with ctx:
             space().managed_content_sync()
@@ -2038,7 +2108,7 @@ class TestWorkflows:
 
     @pytest.mark.parametrize("space", [ManagedPythonSpace, ManagedPythonLibSpace])
     def test_python_spaces_write_no_github_workflow(
-        self, ctx: Context, project: Path, space: type[ManagedContentSpace]
+        self, ctx: Context, project: Path, space: type[BaseSpace]
     ) -> None:
         with ctx:
             space().managed_content_sync()
@@ -2048,7 +2118,7 @@ class TestWorkflows:
     @pytest.mark.parametrize(("space", "path"), PINNED_WORKFLOWS)
     @pytest.mark.parametrize("command", ["managed_content_sync", "lint"])
     def test_pin_bump_in_steps_survives(
-        self, ctx: Context, project: Path, space: type[ManagedContentSpace], path: str, command: str
+        self, ctx: Context, project: Path, space: type[BaseSpace], path: str, command: str
     ) -> None:
         workflow = project / path
         with ctx:
@@ -2064,7 +2134,7 @@ class TestWorkflows:
 
     @pytest.mark.parametrize(("space", "path"), PINNED_WORKFLOWS)
     def test_repo_only_job_after_the_last_marker_is_kept(
-        self, ctx: Context, project: Path, space: type[ManagedContentSpace], path: str
+        self, ctx: Context, project: Path, space: type[BaseSpace], path: str
     ) -> None:
         job = "    mine:\n        runs-on: ubuntu-latest\n        steps:\n            - run: true\n"
         workflow = project / path
@@ -2078,7 +2148,7 @@ class TestWorkflows:
 
     @pytest.mark.parametrize(("space", "path", "block"), STEPS_WORKFLOWS)
     def test_repo_step_after_the_last_step_is_kept_across_sync_and_upgrade(
-        self, ctx: Context, project: Path, space: type[ManagedContentSpace], path: str, block: str
+        self, ctx: Context, project: Path, space: type[BaseSpace], path: str, block: str
     ) -> None:
         base: Any = space
 
@@ -2459,7 +2529,7 @@ class TestGitignoreLines:
 SHA_1 = "1" * 40
 SHA_2 = "2" * 40
 # taken at import, before the autouse fixture swaps in the offline stand-in
-_DEFAULT_GITIGNORE_UPSTREAM = ManagedContentSpace._get_gitignore_upstream
+_DEFAULT_GITIGNORE_UPSTREAM = BaseSpace._get_gitignore_upstream
 
 
 class FakeGitHub:
@@ -2485,7 +2555,7 @@ class FakeGitHub:
 def github(monkeypatch: pytest.MonkeyPatch) -> FakeGitHub:
     fake = FakeGitHub()
     upstream = Upstream(latest_sha=fake.latest_sha, template=fake.template)
-    monkeypatch.setattr(ManagedContentSpace, "_get_gitignore_upstream", lambda _self: upstream)
+    monkeypatch.setattr(BaseSpace, "_get_gitignore_upstream", lambda _self: upstream)
     return fake
 
 
@@ -2534,9 +2604,7 @@ class TestGitignoreTemplates:
     def test_templates_come_from_github_gitignore_by_default(
         self, ctx: Context, project: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        monkeypatch.setattr(
-            ManagedContentSpace, "_get_gitignore_upstream", _DEFAULT_GITIGNORE_UPSTREAM
-        )
+        monkeypatch.setattr(BaseSpace, "_get_gitignore_upstream", _DEFAULT_GITIGNORE_UPSTREAM)
         listed = subprocess.CompletedProcess([], 0, stdout=f"{SHA_1}\trefs/heads/main\n")
         urls: list[str] = []
 
@@ -2979,7 +3047,7 @@ class TestGitignoreTemplates:
         ("space", "templates"),
         [
             pytest.param(
-                ManagedContentSpace,
+                BaseSpace,
                 {"Global/macOS", "Global/Windows", "Global/VisualStudioCode", "Python"},
                 id="managed-content",
             ),
@@ -3000,16 +3068,12 @@ class TestGitignoreTemplates:
             ),
         ],
     )
-    def test_space_default_templates(
-        self, space: type[ManagedContentSpace], templates: set[str]
-    ) -> None:
+    def test_space_default_templates(self, space: type[BaseSpace], templates: set[str]) -> None:
         assert space.__new__(space)._get_gitignore_templates() == templates
 
     def test_rust_space_adds_the_rust_analyzer_project_file(self) -> None:
         rust = ManagedRustSpace.__new__(ManagedRustSpace)._get_gitignore_lines()
-        assert rust - ManagedContentSpace.__new__(ManagedContentSpace)._get_gitignore_lines() == {
-            "rust-project.json"
-        }
+        assert rust - BaseSpace.__new__(BaseSpace)._get_gitignore_lines() == {"rust-project.json"}
 
 
 class TestUpdate:

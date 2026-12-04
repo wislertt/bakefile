@@ -4,7 +4,7 @@ import pytest
 
 from bake import Context
 from bake.ui.logger import strip_ansi
-from bakelib import ManagedContentSpace, PythonSpace, TrivySpace
+from bakelib import PythonSpace, TrivySpace
 
 
 def _err(capsys: pytest.CaptureFixture) -> str:
@@ -115,7 +115,8 @@ def test_scan_works_composed_with_a_language_space(
     assert {"trivy", "uv"} <= MyBakebook()._get_mise_tools()
 
 
-class ManagedTrivySpace(TrivySpace, ManagedContentSpace): ...
+class ManagedTrivySpace(TrivySpace):
+    bake_manage_content = True
 
 
 def test_manages_no_security_workflow() -> None:

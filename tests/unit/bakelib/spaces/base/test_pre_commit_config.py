@@ -6,13 +6,14 @@ import yaml
 
 from bake import Context
 from bake.cli.common.context import context
-from bakelib.spaces.base import ManagedContentSpace
+from bakelib.spaces.base import BaseSpace
 from bakelib.spaces.dvc import DvcSpace
 
 CONFIG = ".pre-commit-config.yaml"
 
 
-class ManagedSpace(ManagedContentSpace): ...
+class ManagedSpace(BaseSpace):
+    bake_manage_content = True
 
 
 @pytest.fixture
@@ -110,6 +111,7 @@ class TestSpaceHooks:
 
 
 class ManagedDvcSpace(DvcSpace):
+    bake_manage_content = True
     dvc_remote_name = "origin"
     dvc_remote_url = "s3://test-bucket/path"
 

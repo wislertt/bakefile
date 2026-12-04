@@ -1,16 +1,23 @@
 import re
+import warnings
 from pathlib import Path
-from typing import Annotated
+from typing import Annotated, Any, ClassVar
 
 import typer
 
-from bake import command
+from bake import command, console
 from bake.bakebook.bakebook import GroupKwargs
-from bakelib.managed_content import ManagedContent, ManagedFile, exit_on_error, read_file
+from bakelib.managed_content import (
+    EXIT_ERROR,
+    ManagedContent,
+    ManagedFile,
+    exit_on_error,
+    read_file,
+)
 from bakelib.utils import Fetch
 from bakelib.utils.gitignore import GITHUB, Upstream, render_lines, stack_section
 
-from .space import BaseSpace
+from ._tools import _ToolsSpace
 from .steps import (
     LintStep,
     LintSteps,
@@ -22,9 +29,25 @@ from .steps import (
 
 MANAGED_CONTENT_GROUP = "managed-content"
 GITIGNORE = ".gitignore"
+SWITCH = "bake_manage_content"
+
+# v0.0.94 bakefiles annotate it (`bake_manage_content: bool = True`); it still reads as the switch
+warnings.filterwarnings(
+    "ignore", message=rf'Field name "{SWITCH}" in ".*" shadows an attribute in parent'
+)
 
 
-class ManagedContentSpace(BaseSpace):
+class _ManagedContentSpace(_ToolsSpace):
+    # a ClassVar, not a field, so no environment variable or settings source can set it
+    bake_manage_content: ClassVar[bool] = False
+
+    @classmethod
+    def __pydantic_init_subclass__(cls, **kwargs: Any) -> None:
+        super().__pydantic_init_subclass__(**kwargs)
+        if (field := cls.model_fields.get(SWITCH)) is not None:
+            # the class default, never a value a settings source passes to the field
+            type.__setattr__(cls, SWITCH, bool(field.default))
+
     def _get_managed_files(self) -> dict[str, ManagedFile]:
         return {
             GITIGNORE: ManagedFile(__package__, "gitignore"),
@@ -34,7 +57,7 @@ class ManagedContentSpace(BaseSpace):
 
     def _get_gitignore_templates(self) -> set[str]:
         # every repo runs bakefile.py, which leaves __pycache__/ behind
-        return super()._get_gitignore_templates() | {
+        return {
             "Global/macOS",
             "Global/Windows",
             "Global/VisualStudioCode",
@@ -45,7 +68,7 @@ class ManagedContentSpace(BaseSpace):
         return GITHUB
 
     def _get_gitignore_lines(self) -> set[str]:
-        return super()._get_gitignore_lines() | {
+        return {
             ".env*",
             "*.local.md",
             "*.local.toml",
@@ -106,6 +129,8 @@ class ManagedContentSpace(BaseSpace):
         self._managed_content(fetch).sync(dry_run=dry_run, force=force)
 
     def _get_lint_steps(self) -> LintSteps:
+        if not self._manages_content():
+            return super()._get_lint_steps()
         # before any formatter, so drift is reported against the files as committed
         drift = LintStep(
             self._check_managed_content_drift,
@@ -116,6 +141,8 @@ class ManagedContentSpace(BaseSpace):
         return super()._get_lint_steps().add({"managed-content-drift": drift})
 
     def _get_setup_dev_steps(self) -> SetupDevSteps:
+        if not self._manages_content():
+            return super()._get_setup_dev_steps()
         # with the files as they are, before anything changes: it needs no installed tool
         sync = SetupDevStep(
             lambda: self._run_managed_sync(dry_run=self.ctx.dry_run, force=False), at="pre"
@@ -123,6 +150,8 @@ class ManagedContentSpace(BaseSpace):
         return super()._get_setup_dev_steps().add({"managed-content-sync": sync})
 
     def _get_update_steps(self) -> UpdateSteps:
+        if not self._manages_content():
+            return super()._get_update_steps()
         # lock with the outgoing templates, before upgrades replace them
         lock = UpdateStep(self._run_managed_lock, at="pre")
         refresh = UpdateStep(
@@ -143,12 +172,28 @@ class ManagedContentSpace(BaseSpace):
     def get_group_kwargs(self) -> dict[str, GroupKwargs]:
         group_kwargs = super().get_group_kwargs()
         group_kwargs[MANAGED_CONTENT_GROUP] = GroupKwargs(
-            help="Write and check files Spaces manage (alias: mc)", aliases=("mc",)
+            help="Write and check files Spaces manage (alias: mc)",
+            aliases=("mc",),
+            hidden=not self._manages_content(),
         )
         return group_kwargs
 
+    @classmethod
+    def _manages_content(cls) -> bool:
+        return cls.bake_manage_content
+
+    def _require_managed_content(self) -> None:
+        if self._manages_content():
+            return
+        console.error(
+            "managed content is off: set `bake_manage_content = True` on your bakebook class "
+            "in bakefile.py"
+        )
+        raise typer.Exit(EXIT_ERROR)
+
     @command(name="lock", group_name=MANAGED_CONTENT_GROUP, help="Rebuild bake.lock from the files")
     def managed_content_lock(self) -> None:
+        self._require_managed_content()
         self._run_managed_lock(rebuild=True)
 
     @command(name="sync", group_name=MANAGED_CONTENT_GROUP, help="Write managed files")
@@ -168,4 +213,5 @@ class ManagedContentSpace(BaseSpace):
             ),
         ] = False,
     ) -> None:
+        self._require_managed_content()
         self._run_managed_sync(dry_run=dry_run or self.ctx.dry_run, force=force, refresh=refresh)

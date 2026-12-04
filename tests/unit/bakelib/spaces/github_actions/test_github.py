@@ -45,7 +45,6 @@ def _mise_tools_run(tools: list[str], calls: list[tuple[str, dict[str, object]]]
     return capture_run
 
 
-@pytest.mark.usefixtures("no_managed_content_drift")
 class TestGitHubActionsSpace:
     def test_get_mise_tools_includes_github_tools(self) -> None:
         github_actions_space = GitHubActionsSpace()

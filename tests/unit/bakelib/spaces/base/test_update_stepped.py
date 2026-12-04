@@ -24,7 +24,6 @@ from bakelib import (
     BunSpace,
     FnoxSpace,
     GitHubActionsSpace,
-    ManagedContentSpace,
     NpmSpace,
     PythonSpace,
     RustSpace,
@@ -34,9 +33,10 @@ from bakelib import (
 )
 from tests.utils.post_update import PostUpdateProcess
 from tests.utils.stepped import (
-    BOTH_MANAGED_ORDERS,
     BOTH_ORDERS,
     ConfiguredDvcSpace,
+    ManagedPythonSpace,
+    ManagedSpace,
     PlatformSpace,
     SteppedSpace,
     commands_ran,
@@ -888,19 +888,18 @@ def test_a_sibling_space_step_at_post_runs_in_post_update(
     assert "pre-commit autoupdate" not in err
 
 
-@BOTH_MANAGED_ORDERS
 def test_update_locks_managed_content_before_any_upgrade_and_refreshes_it_in_post_update(
-    space: type[BaseSpace], project: Path, mock_ctx: Context, capsys: pytest.CaptureFixture
+    project: Path, mock_ctx: Context, capsys: pytest.CaptureFixture
 ) -> None:
     with mock_ctx, patch.object(bake_settings, "platform", "macos"):
-        space().update(plan=True)
+        ManagedPythonSpace().update(plan=True)
 
     names = [row["STEP"] for row in _plan_table(capsys.readouterr().out)]
     assert names[0] == "managed-content-lock"
     assert names[-2:] == ["apply-migrations", "managed-content-refresh"]
 
     with mock_ctx:
-        space().post_update()
+        ManagedPythonSpace().post_update()
 
     err = strip_ansi(capsys.readouterr().err)
     assert "would write oxfmt.config.ts" in err
@@ -1026,7 +1025,7 @@ MANAGED_STEPS = {
     ("space", "expected"),
     [
         (BaseSpace, BASE_STEPS),
-        (ManagedContentSpace, MANAGED_STEPS),
+        (ManagedSpace, MANAGED_STEPS),
         (PythonSpace, {**BASE_STEPS, "uv-upgrade": ("project", "project", *PARALLEL)}),
         (
             RustSpace,
@@ -1043,13 +1042,13 @@ MANAGED_STEPS = {
         (
             GitHubActionsSpace,
             {
-                **MANAGED_STEPS,
+                **BASE_STEPS,
                 "action-pin-sources": ("project", "project", *ALONE),
                 "actions-up": ("project", "project", *PARALLEL),
             },
         ),
         (FnoxSpace, BASE_STEPS),
-        (ConfiguredDvcSpace, MANAGED_STEPS),
+        (ConfiguredDvcSpace, BASE_STEPS),
     ],
     ids=lambda value: value.__name__ if isinstance(value, type) else "",
 )
@@ -1073,7 +1072,8 @@ def test_built_in_update_steps_match_the_audit(
 def test_built_in_update_steps_run_in_the_audited_order(
     mock_ctx: Context, capsys: pytest.CaptureFixture
 ) -> None:
-    class Everything(GitHubActionsSpace, SubmodulesSpace, RustSpace, PythonSpace, BunSpace): ...
+    class Everything(GitHubActionsSpace, SubmodulesSpace, RustSpace, PythonSpace, BunSpace):
+        bake_manage_content = True
 
     with mock_ctx:
         Everything().update(plan=True)

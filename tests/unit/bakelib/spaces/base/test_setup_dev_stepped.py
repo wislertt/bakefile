@@ -21,7 +21,6 @@ from bakelib import (
     GitHubActionsSpace,
     LintStep,
     LintSteps,
-    ManagedContentSpace,
     NpmSpace,
     PythonSpace,
     RustSpace,
@@ -33,8 +32,8 @@ from bakelib.spaces.base import machine_lock as machine_lock_module
 from bakelib.spaces.base.steps import SetupDevTier
 from tests.utils.stepped import (
     ConfiguredDvcSpace,
-    ManagedAfterStack,
-    ManagedFirst,
+    ManagedPythonSpace,
+    ManagedSpace,
     MarkerAfterStack,
     MarkerFirst,
     PlatformSpace,
@@ -392,14 +391,11 @@ def test_a_sibling_space_places_setup_dev_steps_by_checkpoint_whatever_the_base_
     assert [err.index(text) for text in order] == sorted(err.index(text) for text in order)
 
 
-@pytest.mark.parametrize(
-    "space", [ManagedFirst, ManagedAfterStack], ids=["managed-first", "managed-after-stack"]
-)
 def test_setup_dev_syncs_managed_content_before_the_platform_and_tools_steps(
-    space: type[BaseSpace], project: Path, mock_ctx: Context, capsys: pytest.CaptureFixture
+    project: Path, mock_ctx: Context, capsys: pytest.CaptureFixture
 ) -> None:
     with mock_ctx, patch.object(bake_settings, "platform", "macos"):
-        space().setup_dev()
+        ManagedPythonSpace().setup_dev()
 
     err = strip_ansi(capsys.readouterr().err)
     assert (
@@ -648,12 +644,12 @@ MANAGED_STEPS = {**BASE_STEPS, "managed-content-sync": ("project", "pre", *ALONE
     ("space", "expected"),
     [
         (BaseSpace, BASE_STEPS),
-        (ManagedContentSpace, MANAGED_STEPS),
+        (ManagedSpace, MANAGED_STEPS),
         (PythonSpace, {**BASE_STEPS, "uv-python-upgrade": ("tools", "tools", *PARALLEL)}),
         (RustSpace, {**BASE_STEPS, "rustup": ("tools", "tools", True, False, "rustup")}),
         (SubmodulesSpace, {**BASE_STEPS, "submodules-sync": ("tools", "tools", *PARALLEL)}),
         (NpmSpace, BASE_STEPS),
-        (GitHubActionsSpace, MANAGED_STEPS),
+        (GitHubActionsSpace, BASE_STEPS),
         (
             FnoxSpace,
             {
@@ -665,7 +661,7 @@ MANAGED_STEPS = {**BASE_STEPS, "managed-content-sync": ("project", "pre", *ALONE
         (
             ConfiguredDvcSpace,
             {
-                **MANAGED_STEPS,
+                **BASE_STEPS,
                 "dvc-remote": ("project", "project", *ALONE),
                 "pre-commit-install-pre-push": ("project", "project", *ALONE),
             },
@@ -691,7 +687,8 @@ def test_built_in_setup_dev_steps_match_the_audit(
 def test_built_in_setup_dev_steps_run_in_the_audited_order(
     mock_ctx: Context, capsys: pytest.CaptureFixture
 ) -> None:
-    class Everything(ConfiguredDvcSpace, FnoxSpace, SubmodulesSpace, RustSpace, PythonSpace): ...
+    class Everything(ConfiguredDvcSpace, FnoxSpace, SubmodulesSpace, RustSpace, PythonSpace):
+        bake_manage_content = True
 
     with mock_ctx:
         Everything().setup_dev(plan=True)

@@ -1,4 +1,3 @@
-from .managed_content import ManagedContentSpace
 from .migration import Migration
 from .space import BaseSpace
 from .step_runner import run_stepped
@@ -42,7 +41,6 @@ __all__ = [
     "CiStep",
     "LintStep",
     "LintSteps",
-    "ManagedContentSpace",
     "Migration",
     "SetupDevStep",
     "SetupDevSteps",

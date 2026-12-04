@@ -44,7 +44,6 @@ EXPORTS = {
     "StepOutcome",
     "Steps",
     "run_stepped",
-    "ManagedContentSpace",
     "ManagedFile",
     "MediaDvcSpace",
     "MetaBakebook",

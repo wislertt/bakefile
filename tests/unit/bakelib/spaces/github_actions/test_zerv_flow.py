@@ -15,7 +15,7 @@ from bake.cli.common.context import context
 from bake.ui.logger import strip_ansi
 from bakelib.managed_content import ManagedContentError, ManagedFile
 from bakelib.spaces import github_actions
-from bakelib.spaces.base import CiStep, ManagedContentSpace
+from bakelib.spaces.base import BaseSpace, CiStep
 from bakelib.spaces.github_actions import (
     ZERV_CD_VERSIONING,
     ZERV_CHECK_DEPLOY_ENV_LABELS,
@@ -97,10 +97,14 @@ PRE_COMMIT_JOB = "uses: ./.github/workflows/pre-commit.yml\n"
 PUBLISH_PYPI_JOB = "needs: zerv-versioning\nuses: ./.github/workflows/publish.yml\n"
 
 
-class FlowOnly(ZervFlowGitHubActionsSpace): ...
+class ManagedFlow(ZervFlowGitHubActionsSpace):
+    bake_manage_content = True
 
 
-class PythonJobs(ZervFlowGitHubActionsSpace):
+class FlowOnly(ManagedFlow): ...
+
+
+class PythonJobs(ManagedFlow):
     def _get_zerv_flow_jobs(self) -> ZervFlowJobs:
         jobs = super()._get_zerv_flow_jobs()
         for workflow in (jobs.ci, jobs.cd):
@@ -131,10 +135,11 @@ class FlowLib(PublishJobs, PythonLibSpace): ...
 class LibFlowLast(PythonLibSpace, PublishJobs): ...
 
 
-class FlowWithPythonLib(ZervFlowGitHubActionsSpace, PythonLibSpace): ...
+class FlowWithPythonLib(ManagedFlow, PythonLibSpace): ...
 
 
-class PythonNoFlow(PythonLibSpace, ManagedContentSpace): ...
+class PythonNoFlow(PythonLibSpace):
+    bake_manage_content = True
 
 
 class ShowsCiExtra(FlowOnly):
@@ -227,7 +232,9 @@ class ClaimsReleaserc(ClaimsFlowPath):
     claimed: ClassVar[str] = ".releaserc.mjs"
 
 
-class OtherOwner(ManagedContentSpace):
+class OtherOwner(BaseSpace):
+    bake_manage_content = True
+
     def _get_managed_files(self) -> dict[str, ManagedFile]:
         return {
             **super()._get_managed_files(),
@@ -235,7 +242,7 @@ class OtherOwner(ManagedContentSpace):
         }
 
 
-class DeclaresTestWorkflow(ZervFlowGitHubActionsSpace):
+class DeclaresTestWorkflow(ManagedFlow):
     def _get_zerv_flow_jobs(self) -> ZervFlowJobs:
         jobs = super()._get_zerv_flow_jobs()
         jobs.workflows[TEST_WORKFLOW] = ManagedFile(github_actions.__name__, "test.yml")
@@ -379,15 +386,13 @@ def _files(project: Path) -> dict[str, str]:
     }
 
 
-def _sync(space_cls: type[ManagedContentSpace], project: Path) -> dict[str, str]:
+def _sync(space_cls: type[BaseSpace], project: Path) -> dict[str, str]:
     with _in_project(project):
         space_cls().managed_content_sync()
     return _files(project)
 
 
-def _sync_error(
-    space_cls: type[ManagedContentSpace], project: Path, capsys: pytest.CaptureFixture
-) -> str:
+def _sync_error(space_cls: type[BaseSpace], project: Path, capsys: pytest.CaptureFixture) -> str:
     with _in_project(project):
         before = _files(project)
         code = exit_code(space_cls().managed_content_sync)
@@ -448,7 +453,7 @@ class TestSections:
 
     @pytest.mark.parametrize(("first", "last"), [(FlowFirst, FlowLast), (FlowLib, LibFlowLast)])
     def test_both_base_orders_render_identical_files(
-        self, tmp_path: Path, first: type[ManagedContentSpace], last: type[ManagedContentSpace]
+        self, tmp_path: Path, first: type[BaseSpace], last: type[BaseSpace]
     ) -> None:
         assert _sync(first, tmp_path / "first") == _sync(last, tmp_path / "last")
 
@@ -550,7 +555,7 @@ class TestDeclaringJobs:
         self,
         tmp_path: Path,
         capsys: pytest.CaptureFixture,
-        space_cls: type[ManagedContentSpace],
+        space_cls: type[BaseSpace],
         path: str,
     ) -> None:
         err = _sync_error(space_cls, tmp_path, capsys)
@@ -560,7 +565,7 @@ class TestDeclaringJobs:
 
     @pytest.mark.parametrize("space_cls", [FlowBeforeOtherOwner, OtherOwnerBeforeFlow])
     def test_a_reusable_workflow_another_space_manages_fails_in_either_base_order(
-        self, tmp_path: Path, capsys: pytest.CaptureFixture, space_cls: type[ManagedContentSpace]
+        self, tmp_path: Path, capsys: pytest.CaptureFixture, space_cls: type[BaseSpace]
     ) -> None:
         err = _sync_error(space_cls, tmp_path, capsys)
 
@@ -745,7 +750,7 @@ class TestVersioning:
         self,
         tmp_path: Path,
         capsys: pytest.CaptureFixture,
-        space_cls: type[ManagedContentSpace],
+        space_cls: type[BaseSpace],
         job: str,
         section: str,
     ) -> None:
@@ -906,7 +911,7 @@ class TestGates:
         self,
         tmp_path: Path,
         capsys: pytest.CaptureFixture,
-        space_cls: type[ManagedContentSpace],
+        space_cls: type[BaseSpace],
         job: str,
         places: tuple[str, ...],
     ) -> None:
@@ -934,7 +939,7 @@ class DeclaresLint(ShowsCiDeploy):
         return jobs
 
 
-def _edit_last_block(project: Path, space_cls: type[ManagedContentSpace], job: str) -> None:
+def _edit_last_block(project: Path, space_cls: type[BaseSpace], job: str) -> None:
     _sync(space_cls, project)
     workflow = project / CI
     workflow.write_text(workflow.read_text() + f"    {job}:\n        uses: a.yml\n")
@@ -1126,7 +1131,7 @@ class SamePinBlockFromTwoJobs(FlowOnly):
         return jobs
 
 
-def _edit(project: Path, space_cls: type[ManagedContentSpace], old: str, new: str) -> None:
+def _edit(project: Path, space_cls: type[BaseSpace], old: str, new: str) -> None:
     workflow = project / CI
     text = workflow.read_text()
     assert text.count(old) == 1
@@ -1408,7 +1413,7 @@ COMPANY_SERVICE = ZervFlowJobs(
 NO_VERSIONING_SET = ZervFlowJobs(ci=ZervFlowWorkflow(extra=[AFFECTED_PROJECTS]))
 
 
-class PicksPythonLib(ZervFlowGitHubActionsSpace, PythonSpace):
+class PicksPythonLib(ManagedFlow, PythonSpace):
     zerv_flow = PYTHON_LIB
 
 
@@ -1416,7 +1421,7 @@ class PicksBase(FlowOnly):
     zerv_flow = ZERV_FLOW_BASE
 
 
-class AddsOnTopOfPythonLib(ZervFlowGitHubActionsSpace):
+class AddsOnTopOfPythonLib(ManagedFlow):
     zerv_flow = PYTHON_LIB
 
     def _get_zerv_flow_jobs(self) -> ZervFlowJobs:
@@ -1427,7 +1432,7 @@ class AddsOnTopOfPythonLib(ZervFlowGitHubActionsSpace):
         return jobs
 
 
-class CompanyServiceSpace(ZervFlowGitHubActionsSpace):
+class CompanyServiceSpace(ManagedFlow):
     zerv_flow = COMPANY_SERVICE
 
 
@@ -1441,7 +1446,7 @@ class CompanyRepoWithOwnKind(CompanyServiceSpace, PythonSpace):
     zerv_flow = PYTHON_LIB
 
 
-class PythonLibAfterPython(PythonSpace, ZervFlowGitHubActionsSpace):
+class PythonLibAfterPython(PythonSpace, ManagedFlow):
     zerv_flow = PYTHON_LIB
 
 
@@ -1544,7 +1549,7 @@ class TestKinds:
         [(CompanyServiceRepo, CompanyServiceRepoFlowLast), (PicksPythonLib, PythonLibAfterPython)],
     )
     def test_a_picked_kind_renders_the_same_in_both_base_orders(
-        self, tmp_path: Path, first: type[ManagedContentSpace], last: type[ManagedContentSpace]
+        self, tmp_path: Path, first: type[BaseSpace], last: type[BaseSpace]
     ) -> None:
         first_files = _sync(first, tmp_path / "first")
         last_files = _sync(last, tmp_path / "last")
@@ -1613,11 +1618,11 @@ COMPANY_LIB = ZervFlowJobs(
 )
 
 
-class PicksShippedPython(PythonSpace, ZervFlowGitHubActionsSpace):
+class PicksShippedPython(PythonSpace, ManagedFlow):
     zerv_flow = ZERV_FLOW
 
 
-class PicksShippedPythonLib(PythonLibSpace, ZervFlowGitHubActionsSpace):
+class PicksShippedPythonLib(PythonLibSpace, ManagedFlow):
     zerv_flow = ZERV_FLOW_PYTHON_LIB
 
 
@@ -1634,7 +1639,7 @@ class ChangesShippedPythonLib(PicksShippedPythonLib):
         return jobs
 
 
-class PicksCompanyLib(ZervFlowGitHubActionsSpace, PythonLibSpace):
+class PicksCompanyLib(ManagedFlow, PythonLibSpace):
     zerv_flow = COMPANY_LIB
 
 
@@ -1666,7 +1671,7 @@ class TestShippedPythonKinds:
 
     @pytest.mark.parametrize("space_cls", [PicksShippedPython, PicksShippedPythonLib])
     def test_a_second_sync_of_a_picked_kind_writes_nothing(
-        self, tmp_path: Path, capsys: pytest.CaptureFixture, space_cls: type[ManagedContentSpace]
+        self, tmp_path: Path, capsys: pytest.CaptureFixture, space_cls: type[BaseSpace]
     ) -> None:
         files = _sync(space_cls, tmp_path)
         capsys.readouterr()
@@ -1762,11 +1767,11 @@ LINT_DOCS = """\
 """
 
 
-class BunOnFlow(ZervFlowGitHubActionsSpace, BunSpace):
+class BunOnFlow(ManagedFlow, BunSpace):
     zerv_flow = ZERV_FLOW
 
 
-class PythonOnFlow(ZervFlowGitHubActionsSpace, PythonSpace):
+class PythonOnFlow(ManagedFlow, PythonSpace):
     zerv_flow = ZERV_FLOW
 
 
@@ -1777,7 +1782,7 @@ class PythonWithoutSonar(PythonOnFlow):
         return steps
 
 
-class PythonAndBunOnFlow(ZervFlowGitHubActionsSpace, PythonSpace, BunSpace):
+class PythonAndBunOnFlow(ManagedFlow, PythonSpace, BunSpace):
     zerv_flow = ZERV_FLOW
 
 
