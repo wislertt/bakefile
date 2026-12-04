@@ -510,7 +510,11 @@ def _bakelib_spaces() -> list[type[BaseSpace]]:
 
 
 def _bakebook_of(space_cls: type[BaseSpace]) -> BaseSpace:
-    stubs = {name: lambda *_, **__: None for name in space_cls.__abstractmethods__}
+    stubs: dict[str, object] = {
+        name: lambda *_, **__: None for name in space_cls.__abstractmethods__
+    }
+    # the stand-in is the Space itself, not a bakebook listing it
+    stubs["files_only"] = space_cls.files_only
     concrete = type(f"Concrete{space_cls.__name__}", (space_cls,), stubs)
     # skips construction, where some Spaces require project fields such as a DVC remote
     bakebook = concrete.__new__(concrete)

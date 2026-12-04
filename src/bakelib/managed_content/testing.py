@@ -308,7 +308,11 @@ def _package_dirs(package: str) -> list[Path]:
 def _concrete(space_cls: type[BaseSpace]) -> type[BaseSpace]:
     if not inspect.isabstract(space_cls):
         return space_cls
-    stubs = {name: lambda *_, **__: None for name in space_cls.__abstractmethods__}
+    stubs: dict[str, object] = {
+        name: lambda *_, **__: None for name in space_cls.__abstractmethods__
+    }
+    # the stand-in is the Space itself, not a bakebook listing it
+    stubs["files_only"] = space_cls.files_only
     return type(f"Concrete{space_cls.__name__}", (space_cls,), stubs)
 
 

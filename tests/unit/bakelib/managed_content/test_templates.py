@@ -43,27 +43,31 @@ def _snapshot_template(sha: str, path: str) -> str:
 GITHUB_GITIGNORE_SNAPSHOT = Upstream(latest_sha=lambda: SNAPSHOT_SHA, template=_snapshot_template)
 
 
-class ZervFlowPythonSpace(ZervFlowGitHubActionsSpace, PythonSpace):
+class ManagedFlow(ZervFlowGitHubActionsSpace):
+    bake_manage_content = True
+
+
+class ZervFlowPythonSpace(ManagedFlow, PythonSpace):
     zerv_flow = ZERV_FLOW
 
 
-class ZervFlowPythonLibSpace(ZervFlowGitHubActionsSpace, PythonLibSpace):
+class ZervFlowPythonLibSpace(ManagedFlow, PythonLibSpace):
     zerv_flow = ZERV_FLOW_PYTHON_LIB
 
 
-class ZervFlowBunSpace(ZervFlowGitHubActionsSpace, BunSpace):
+class ZervFlowBunSpace(ManagedFlow, BunSpace):
     zerv_flow = ZERV_FLOW
 
 
-class ZervFlowNpmSpace(ZervFlowGitHubActionsSpace, NpmSpace):
+class ZervFlowNpmSpace(ManagedFlow, NpmSpace):
     zerv_flow = ZERV_FLOW
 
 
-class ZervFlowRustSpace(ZervFlowGitHubActionsSpace, RustSpace):
+class ZervFlowRustSpace(ManagedFlow, RustSpace):
     zerv_flow = ZERV_FLOW
 
 
-class ZervFlowPythonBunSpace(ZervFlowGitHubActionsSpace, PythonSpace, BunSpace):
+class ZervFlowPythonBunSpace(ManagedFlow, PythonSpace, BunSpace):
     zerv_flow = ZERV_FLOW
 
 
@@ -74,14 +78,14 @@ class ZervFlowPythonNoSonarSpace(ZervFlowPythonSpace):
         return steps
 
 
-class ZervFlowMinimalSpace(ZervFlowGitHubActionsSpace):
+class ZervFlowMinimalSpace(ManagedFlow):
     zerv_flow = ZervFlowJobs(
         ci=ZervFlowWorkflow(versioning=ZERV_CI_VERSIONING_MINIMAL),
         cd=ZervFlowWorkflow(versioning=ZERV_CD_VERSIONING),
     )
 
 
-class ZervFlowGatesSpace(ZervFlowGitHubActionsSpace):
+class ZervFlowGatesSpace(ManagedFlow):
     zerv_flow = ZervFlowJobs(
         ci=ZervFlowWorkflow(
             versioning=ZERV_CI_VERSIONING,
@@ -112,7 +116,7 @@ steps:
 """
 
 
-class ZervFlowStepsSpace(ZervFlowGitHubActionsSpace):
+class ZervFlowStepsSpace(ManagedFlow):
     zerv_flow = ZervFlowJobs(
         ci=ZervFlowWorkflow(
             versioning=ZERV_CI_VERSIONING,

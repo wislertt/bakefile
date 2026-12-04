@@ -311,6 +311,7 @@ _FLOW_OF_SYNC: ContextVar[tuple[object, _Flow] | None] = ContextVar(
 
 
 class ZervFlowGitHubActionsSpace(GitHubActionsSpace):
+    files_only: ClassVar[bool] = True
     zerv_flow: ClassVar[ZervFlowJobs] = ZERV_FLOW_BASE
     release_branch: ClassVar[str] = "main"
 
