@@ -2,9 +2,9 @@ import re
 import threading
 import time
 import traceback
-from collections.abc import Callable, Collection, Sequence
+from collections.abc import Callable, Collection, Generator, Sequence
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import AbstractContextManager, nullcontext
+from contextlib import AbstractContextManager, contextmanager, nullcontext
 from dataclasses import dataclass
 from fnmatch import fnmatchcase
 
@@ -34,7 +34,6 @@ from .steps import Skip, Step, Steps, StepsError, StepT, Warn, _suggest
 __all__ = [
     "PlannedStep",
     "SteppedPlan",
-    "StepsInterrupted",
     "StepsResult",
     "add_tally",
     "describe_checkpoint_plan",
@@ -45,6 +44,8 @@ __all__ = [
 ]
 
 WARNING_OUTPUT_LINES = 10
+_STEP_COLUMN = "  STEP"
+_WAITS_COLUMN = "WAITS FOR"
 _ERROR_LINE = re.compile(r"\berror\b", re.IGNORECASE)
 
 
@@ -73,12 +74,6 @@ def _no_around(_item: PlannedStep) -> AbstractContextManager[None]:
 class RowWidth:
     # grows when a step's nested rows are wider, so the rows after them line up too
     value: int = 0
-
-
-class StepsInterrupted(KeyboardInterrupt):
-    def __init__(self, result: StepsResult) -> None:
-        super().__init__()
-        self.result = result
 
 
 def _selection(
@@ -183,18 +178,20 @@ def _brackets(plan: Sequence[PlannedStep]) -> list[str]:
     return [bracket(together(i - 1, i), together(i, i + 1)) for i in range(len(plan))]
 
 
-def describe_checkpoint_plan(
-    plan: Sequence[PlannedStep], checkpoints: Sequence[str], tiers: Sequence[str] = ()
-) -> Text:
-    locked = any(item.step.machine_lock for item in plan)
-    header = [
+def _plan_header(checkpoints: bool, tiers: bool, locked: bool) -> list[str]:
+    return [
         *(["CHECKPOINT"] if checkpoints else []),
-        "  STEP",
+        _STEP_COLUMN,
         *(["TIER"] if tiers else []),
-        "WAITS FOR",
+        _WAITS_COLUMN,
         *(["LOCK"] if locked else []),
         "SELECTED",
     ]
+
+
+def _plan_rows(
+    plan: Sequence[PlannedStep], checkpoints: bool, tiers: bool, locked: bool
+) -> list[list[str]]:
     rows: list[list[str]] = []
     shown = None
     for item, bracket in zip(plan, _brackets(plan), strict=True):
@@ -210,34 +207,59 @@ def describe_checkpoint_plan(
             ]
         )
         shown = item.step.at
+    return rows
+
+
+def _append_waits(line: Text, item: PlannedStep, chosen: Collection[str]) -> None:
+    for index, waited in enumerate(item.waits_for):
+        line.append(", " if index else "")
+        # a waited-for step that will not run costs nothing: dim
+        line.append(waited, style="" if waited in chosen else "dim")
+
+
+def _plan_line(
+    item: PlannedStep,
+    header: Sequence[str],
+    row: Sequence[str],
+    widths: Sequence[int],
+    chosen: Collection[str],
+) -> Text:
+    line = Text()
+    name_start = 0
+    before_step = True
+    for title, cell, width in zip(header, row, widths, strict=True):
+        if title == _STEP_COLUMN:
+            before_step = False
+            line.append(cell[:2], style=BLUE)
+            name_start = len(line)
+            line.append(cell[2:], style="bold")
+        elif before_step:
+            line.append(cell, style=BLUE)
+        elif cell == "-":
+            line.append(cell, style="dim")
+        elif title == _WAITS_COLUMN:
+            _append_waits(line, item, chosen)
+        else:
+            line.append(cell)
+        line.append(" " * (width - len(cell) + 2))
+    if not item.selected:
+        # a step left out reads like a skipped row; checkpoint and bracket belong to the group
+        line.stylize("dim", name_start)
+    return line
+
+
+def describe_checkpoint_plan(
+    plan: Sequence[PlannedStep], checkpoints: Sequence[str], tiers: Sequence[str] = ()
+) -> Text:
+    locked = any(item.step.machine_lock for item in plan)
+    header = _plan_header(bool(checkpoints), bool(tiers), locked)
+    rows = _plan_rows(plan, bool(checkpoints), bool(tiers), locked)
     widths = [max(len(row[i]) for row in (header, *rows)) for i in range(len(header))]
-    step_column = header.index("  STEP")
-    waits_column = header.index("WAITS FOR")
     chosen = {item.name for item in plan if item.selected}
     lines = [Text("  ".join(cell.ljust(widths[i]) for i, cell in enumerate(header)), style="dim")]
-    for item, row in zip(plan, rows, strict=True):
-        line = Text()
-        name_start = 0
-        for column, cell in enumerate(row):
-            padding = " " * (widths[column] - len(cell) + 2)
-            if column < step_column:
-                line.append(cell, style=BLUE)
-            elif column == step_column:
-                line.append(cell[:2], style=BLUE)
-                name_start = len(line)
-                line.append(cell[2:], style="bold")
-            elif column == waits_column and cell != "-":
-                for index, waited in enumerate(item.waits_for):
-                    line.append(", " if index else "")
-                    # a waited-for step that will not run costs nothing: dim
-                    line.append(waited, style="" if waited in chosen else "dim")
-            else:
-                line.append(cell, style="dim" if cell == "-" else "")
-            line.append(padding)
-        if not item.selected:
-            # a step left out reads like a skipped row; checkpoint and bracket belong to the group
-            line.stylize("dim", name_start)
-        lines.append(line)
+    lines += [
+        _plan_line(item, header, row, widths, chosen) for item, row in zip(plan, rows, strict=True)
+    ]
     for line in lines:
         line.rstrip()
     return Text("\n").join(lines)
@@ -322,12 +344,24 @@ def _record(result: StepsResult, name: str, code: int, status: RowStatus) -> Non
         result.passed.append(name)
 
 
+@contextmanager
+def _exit_fails_the_step() -> Generator[None]:
+    # a step's sys.exit fails that step, not the whole run
+    try:
+        yield
+    except BaseException as exc:
+        if not isinstance(exc, SystemExit):
+            raise
+        raise typer.Exit(exit_code_of(exc)) from exc
+
+
 def _run_step_showing_its_traceback(
     ctx: Context, step: Step, stop: threading.Event | None = None
 ) -> None:
     try:
-        _run_step(ctx, step, stop)
-    except (typer.Exit, SystemExit):
+        with _exit_fails_the_step():
+            _run_step(ctx, step, stop)
+    except typer.Exit:
         raise
     except Exception as exc:
         _show_traceback(exc)
@@ -343,7 +377,7 @@ def _run_alone(ctx: Context, name: str, step: Step, *, width: RowWidth) -> tuple
             row = current_step()
             _run_step_showing_its_traceback(ctx, step)
             status = _row_status()
-    except (typer.Exit, SystemExit, Exception) as exc:
+    except Exception as exc:
         # the same reading as the step's own row
         return exit_code_of(exc), "passed"
     finally:
@@ -386,14 +420,68 @@ def _run_one(
 ) -> None:
     status: RowStatus = "passed"
     try:
-        with around(item):
+        with _exit_fails_the_step(), around(item):
             code, status = _run_alone(ctx, item.name, item.step, width=width)
     except KeyboardInterrupt:
         result.failed.append((item.name, INTERRUPTED_EXIT_CODE))
         raise
-    except (typer.Exit, SystemExit, Exception) as exc:
+    except Exception as exc:
         code = _around_failed(exc)
     _record(result, item.name, code, status)
+
+
+@dataclass
+class _Together:
+    ctx: Context
+    fail_fast: bool
+    around: StepAround
+    stop: threading.Event
+    # None while a step runs; a step that never started has no entry
+    codes: dict[str, int | None]
+    statuses: dict[str, RowStatus]
+
+    def run_in_row(self, display: StepBatch, item: PlannedStep) -> int:
+        try:
+            with display.step(item.name):
+                try:
+                    _run_step_showing_its_traceback(self.ctx, item.step, self.stop)
+                    self.statuses[item.name] = _row_status()
+                except BaseException as exc:
+                    # set before the row ends, so no worker starts a step after this failure shows
+                    if self.fail_fast and exit_code_of(exc):
+                        self.stop.set()
+                    raise
+        except Exception as exc:
+            return exit_code_of(exc)
+        return 0
+
+    def work(self, display: StepBatch, item: PlannedStep) -> None:
+        if self.stop.is_set():
+            return
+        self.codes[item.name] = None
+        try:
+            with self.ctx.in_thread(), _exit_fails_the_step(), self.around(item):
+                code = self.run_in_row(display, item)
+        except Exception as exc:
+            code = _around_failed(exc)
+        if self.fail_fast and code:
+            self.stop.set()
+        self.codes[item.name] = code
+
+
+def _record_together(
+    result: StepsResult,
+    names: Sequence[str],
+    codes: dict[str, int | None],
+    statuses: dict[str, RowStatus],
+) -> None:
+    for name in names:
+        if name not in codes:
+            result.skipped.append(name)
+        elif (code := codes[name]) is None:
+            result.failed.append((name, INTERRUPTED_EXIT_CODE))
+        else:
+            _record(result, name, code, statuses.get(name, "passed"))
 
 
 def _run_together(
@@ -406,63 +494,25 @@ def _run_together(
     name_width: int,
     around: StepAround,
 ) -> None:
-    stop = threading.Event()
-    # None while a step runs; a step that never started has no entry
-    codes: dict[str, int | None] = {}
-    statuses: dict[str, RowStatus] = {}
-
-    def run_in_row(display: StepBatch, item: PlannedStep) -> int:
-        try:
-            with display.step(item.name):
-                try:
-                    _run_step_showing_its_traceback(ctx, item.step, stop)
-                    statuses[item.name] = _row_status()
-                except BaseException as exc:
-                    # set before the row ends, so no worker starts a step after this failure shows
-                    if fail_fast and exit_code_of(exc):
-                        stop.set()
-                    raise
-        except (typer.Exit, SystemExit, Exception) as exc:
-            return exit_code_of(exc)
-        return 0
-
-    def work(display: StepBatch, item: PlannedStep) -> None:
-        if stop.is_set():
-            return
-        codes[item.name] = None
-        try:
-            with ctx.in_thread(), around(item):
-                code = run_in_row(display, item)
-        except (typer.Exit, SystemExit, Exception) as exc:
-            code = _around_failed(exc)
-        if fail_fast and code:
-            stop.set()
-        codes[item.name] = code
-
+    together = _Together(ctx, fail_fast, around, threading.Event(), {}, {})
     executor = ThreadPoolExecutor(max_workers=workers)
     names = [item.name for item in batch]
     codes_at_interrupt: dict[str, int | None] | None = None
     try:
         with StepBatch(names, collapse=not ctx.show_output, name_width=name_width) as display:
             try:
-                for future in [executor.submit(work, display, item) for item in batch]:
+                for future in [executor.submit(together.work, display, item) for item in batch]:
                     wait_interruptibly(future.result)
             except KeyboardInterrupt:
-                stop.set()
+                together.stop.set()
                 # read before the display ends the running commands, which then exit non-zero
-                codes_at_interrupt = dict(codes)
+                codes_at_interrupt = dict(together.codes)
                 executor.shutdown(wait=False, cancel_futures=True)
                 raise
         executor.shutdown()
     finally:
-        final = codes if codes_at_interrupt is None else codes_at_interrupt
-        for name in names:
-            if name not in final:
-                result.skipped.append(name)
-            elif (code := final[name]) is None:
-                result.failed.append((name, INTERRUPTED_EXIT_CODE))
-            else:
-                _record(result, name, code, statuses.get(name, "passed"))
+        final = together.codes if codes_at_interrupt is None else codes_at_interrupt
+        _record_together(result, names, final, together.statuses)
 
 
 def row_name_width(plan: Sequence[PlannedStep]) -> int:
@@ -477,6 +527,44 @@ def row_name_width(plan: Sequence[PlannedStep]) -> int:
     )
 
 
+def _run_batch(
+    ctx: Context,
+    batch: Sequence[PlannedStep],
+    result: StepsResult,
+    *,
+    fail_fast: bool,
+    concurrency: int,
+    width: RowWidth,
+    around: StepAround,
+) -> None:
+    workers = min(concurrency or auto_concurrency(), len(batch))
+    if fail_fast and result.failed:
+        result.skipped += [item.name for item in batch]
+    elif workers == 1 or ctx.dry_run:
+        # a dry run starts no command, and its lines print in plan order
+        for item in batch:
+            if fail_fast and result.failed:
+                result.skipped.append(item.name)
+            else:
+                _run_one(ctx, item, result, width=width, around=around)
+    else:
+        _run_together(
+            ctx,
+            batch,
+            result,
+            workers=workers,
+            fail_fast=fail_fast,
+            name_width=width.value,
+            around=around,
+        )
+
+
+def _count_interrupted(result: StepsResult, selected: Sequence[PlannedStep]) -> None:
+    seen = {*result.passed, *result.warned, *result.skipped, *(name for name, _ in result.failed)}
+    result.skipped += [item.name for item in selected if item.name not in seen]
+    result.interrupted = True
+
+
 def run_steps(
     ctx: Context,
     plan: Sequence[PlannedStep],
@@ -485,46 +573,31 @@ def run_steps(
     concurrency: int = 0,
     around: StepAround = _no_around,
     name_width: RowWidth | None = None,
+    result: StepsResult | None = None,
 ) -> StepsResult:
     selected = [item for item in plan if item.selected]
     width = name_width if name_width is not None else RowWidth(row_name_width(plan))
-    result = StepsResult(not_run=[item.name for item in plan if item.tier_left_out])
+    # the caller's own result still holds the counts when Ctrl-C ends the run
+    result = result if result is not None else StepsResult()
+    result.not_run = [item.name for item in plan if item.tier_left_out]
     t0 = time.monotonic()
     try:
         for batch in _batches(selected):
-            workers = min(concurrency or auto_concurrency(), len(batch))
-            if fail_fast and result.failed:
-                result.skipped += [item.name for item in batch]
-            elif workers == 1 or ctx.dry_run:
-                # a dry run starts no command, and its lines print in plan order
-                for item in batch:
-                    if fail_fast and result.failed:
-                        result.skipped.append(item.name)
-                    else:
-                        _run_one(ctx, item, result, width=width, around=around)
-            else:
-                _run_together(
-                    ctx,
-                    batch,
-                    result,
-                    workers=workers,
-                    fail_fast=fail_fast,
-                    name_width=width.value,
-                    around=around,
-                )
+            _run_batch(
+                ctx,
+                batch,
+                result,
+                fail_fast=fail_fast,
+                concurrency=concurrency,
+                width=width,
+                around=around,
+            )
     except KeyboardInterrupt:
-        seen = {
-            *result.passed,
-            *result.warned,
-            *result.skipped,
-            *(name for name, _ in result.failed),
-        }
-        result.skipped += [item.name for item in selected if item.name not in seen]
-        result.seconds = time.monotonic() - t0
-        result.interrupted = True
+        _count_interrupted(result, selected)
         # raised, not returned: a caller that ignores the result must still stop on Ctrl-C
-        raise StepsInterrupted(result) from None
-    result.seconds = time.monotonic() - t0
+        raise
+    finally:
+        result.seconds = time.monotonic() - t0
     return result
 
 
@@ -567,29 +640,33 @@ def run_stepped_command(
     name_width: RowWidth | None = None,
     verbose: bool = False,
 ) -> None:
-    result: StepsResult | None = None
+    result = StepsResult()
+    # left False when the runner itself fails: then there is nothing to count
+    counted = False
     # a stepped command that a verbose one's step starts stays unfolded too
     with ctx.override_show_output(ctx.show_output or verbose):
         try:
             try:
-                result = run_steps(
+                run_steps(
                     ctx,
                     plan,
                     fail_fast=fail_fast,
                     concurrency=concurrency,
                     around=around,
                     name_width=name_width,
+                    result=result,
                 )
-            except StepsInterrupted as exc:
-                result = exc.result
+                counted = True
+            except KeyboardInterrupt:
+                counted = True
                 raise
             finally:
                 # also after an interrupt or a failure: it may have steps of its own to count
-                if result is not None and then is not None:
+                if counted and then is not None:
                     then(result)
         finally:
             # a dry run ran nothing, so it has no result to report
-            if result is not None and not ctx.dry_run:
+            if counted and not ctx.dry_run:
                 add_tally(ctx.summary, command, result)
     if result.failed:
         raise typer.Exit(1)

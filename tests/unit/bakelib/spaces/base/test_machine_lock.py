@@ -12,7 +12,6 @@ import pytest
 
 from bakelib.spaces.base import machine_lock as machine_lock_module
 from bakelib.spaces.base.machine_lock import (
-    MachineLockWaitStopped,
     _pid_alive,
     machine_lock,
     machine_locks_dir,
@@ -166,8 +165,7 @@ def test_a_waiter_stops_waiting_soon_after_it_is_told_to(cache_home: Path) -> No
         thread.join(timeout=2)
         assert not thread.is_alive()
 
-    assert [type(exc) for exc in ended] == [MachineLockWaitStopped]
-    assert isinstance(ended[0], KeyboardInterrupt)
+    assert [type(exc) for exc in ended] == [KeyboardInterrupt]
 
 
 def test_a_waiter_says_another_bake_process_when_the_recorded_pid_is_not_alive(

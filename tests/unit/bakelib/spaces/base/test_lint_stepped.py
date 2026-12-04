@@ -1,4 +1,5 @@
 import io
+import sys
 from pathlib import Path
 from typing import Any
 
@@ -238,6 +239,25 @@ def test_lint_adds_an_interrupted_tally_on_ctrl_c(real_ctx: Context) -> None:
     assert first.startswith("lint  1 passed, 1 failed, 1 skipped, 1 not run in ")
     assert first.endswith(" (interrupted)")
     assert rest == ["  ✗ check-a (exit 130)"]
+
+
+@pytest.mark.parametrize("name", ["format-a", "check-a"])
+def test_lint_counts_a_step_that_calls_sys_exit_as_failed_and_keeps_going(
+    real_ctx: Context, capsys: pytest.CaptureFixture, name: str
+) -> None:
+    def exits() -> None:
+        sys.exit(4)
+
+    class Exits(SteppedSpace):
+        def _get_lint_steps(self) -> LintSteps:
+            return super()._get_lint_steps().replace(name, run=exits)
+
+    with real_ctx, pytest.raises(typer.Exit) as exc_info:
+        Exits().lint()
+
+    assert exc_info.value.exit_code == 1
+    assert f"{name} (exit 4)" in plain_text(real_ctx.summary.entries[0])
+    assert len(commands_ran(capsys.readouterr().err)) == 2
 
 
 def test_lint_shows_the_error_of_a_step_that_raises_and_keeps_going(

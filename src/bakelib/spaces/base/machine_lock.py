@@ -20,7 +20,6 @@ __all__ = [
     "FNOX_MACHINE_LOCK",
     "RUSTUP_MACHINE_LOCK",
     "WAIT_REPEAT_SECONDS",
-    "MachineLockWaitStopped",
     "machine_lock",
     "machine_locks_dir",
 ]
@@ -36,10 +35,6 @@ _NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
 _NO_DETAILS = "another bake process"
 _STILL_ACTIVE = 259
 _PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
-
-
-class MachineLockWaitStopped(KeyboardInterrupt):
-    pass
 
 
 def machine_locks_dir() -> Path:
@@ -107,6 +102,34 @@ def _describe_holder(path: Path) -> str:
     return f"pid {pid} ({command} in {folder})"
 
 
+def _wait(
+    lock: FileLock,
+    name: str,
+    holder_path: Path,
+    *,
+    repeat_seconds: float,
+    say: Callable[[str], None],
+    stop: threading.Event | None,
+) -> None:
+    t0 = time.monotonic()
+    waiting = f'waiting for machine lock "{name}": held by '
+    say(waiting + _describe_holder(holder_path))
+    said_at = t0
+    while True:
+        # a worker thread gets no KeyboardInterrupt, so the run that was interrupted sets stop
+        if stop is None:
+            time.sleep(_POLL_SECONDS)
+        elif stop.wait(_POLL_SECONDS):
+            raise KeyboardInterrupt
+        try:
+            lock.acquire(timeout=0)
+            return
+        except Timeout:
+            if time.monotonic() - said_at >= repeat_seconds:
+                said_at = time.monotonic()
+                say(f"{waiting}{_describe_holder(holder_path)}, {format_duration(said_at - t0)}")
+
+
 @contextmanager
 def machine_lock(
     name: str,
@@ -126,27 +149,10 @@ def machine_lock(
     holder_path = locks_dir / f"{name}.holder"
     # the OS lock only: a soft lock would outlive a killed holder
     lock = FileLock(locks_dir / f"{name}.lock", preserve_lock_file=True, fallback_to_soft=False)
-    t0 = time.monotonic()
     try:
         lock.acquire(timeout=0)
     except Timeout:
-        waiting = f'waiting for machine lock "{name}": held by '
-        say(waiting + _describe_holder(holder_path))
-        said_at = t0
-        while True:
-            # a worker thread gets no KeyboardInterrupt, so the run that was interrupted sets stop
-            if stop is None:
-                time.sleep(_POLL_SECONDS)
-            elif stop.wait(_POLL_SECONDS):
-                raise MachineLockWaitStopped from None
-            try:
-                lock.acquire(timeout=0)
-                break
-            except Timeout:
-                if time.monotonic() - said_at >= repeat_seconds:
-                    said_at = time.monotonic()
-                    holder = _describe_holder(holder_path)
-                    say(f"{waiting}{holder}, {format_duration(said_at - t0)}")
+        _wait(lock, name, holder_path, repeat_seconds=repeat_seconds, say=say, stop=stop)
     try:
         _write_holder(holder_path)
         yield
