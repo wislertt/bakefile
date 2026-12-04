@@ -273,6 +273,25 @@ class TestChangingSteps:
         with pytest.raises(StepsError, match="'b' waits for 'a', which was removed"):
             steps.run_order()
 
+    def test_replace_with_after_naming_a_missing_step_fails_where_it_is_written(self) -> None:
+        steps = _steps({"fetch": _step("main"), "build": _step("main")})
+
+        with pytest.raises(
+            StepsError,
+            match=r"'build' waits for 'fecth', which does not exist\. Did you mean 'fetch'\? "
+            r"Existing steps: fetch, build\.$",
+        ):
+            steps.replace("build", after="fecth")
+
+        assert steps.waits_for("build") == ()
+
+    def test_replace_keeps_a_wait_for_a_removed_step_until_planning(self) -> None:
+        steps = _steps({"a": _step("main"), "b": _step("main", after="a")}).remove("a")
+        steps.replace("b", parallel=True)
+
+        with pytest.raises(StepsError, match="'b' waits for 'a', which was removed"):
+            steps.run_order()
+
     def test_replace_moving_a_step_to_another_checkpoint_moves_it(self) -> None:
         steps = _steps({"a": _step("main"), "b": _step("main")}).replace("b", at="pre")
 

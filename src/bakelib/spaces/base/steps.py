@@ -202,6 +202,11 @@ class Steps(Mapping[str, StepT]):
             raise self._error("Pass a whole step or changes.")
         new = step if step is not None else dataclasses.replace(current, **changes)
         self._check_place(name, new)
+        kept = _names(current.after)
+        for other in _names(new.after):
+            # only new names: a kept wait for a removed step is reported at planning
+            if other not in kept and other not in self._steps:
+                raise self._missing_wait(name, other, self._steps)
         self._steps[name] = new
         return self
 
