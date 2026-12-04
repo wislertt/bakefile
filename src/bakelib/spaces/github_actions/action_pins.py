@@ -1,7 +1,7 @@
 import re
 import subprocess
 import tempfile
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from pathlib import Path
 
 # the part of a `uses:` before its `@`: owner, repository and an optional path in it
@@ -41,7 +41,15 @@ def _source_files(paths: Iterable[Path]) -> list[Path]:
     return list(dict.fromkeys(files))
 
 
-def bump_action_pins(paths: Iterable[Path], min_age_days: int) -> list[Path]:
+def _run_actions_up(command: list[str]) -> None:
+    subprocess.run(command, check=True)
+
+
+def bump_action_pins(
+    paths: Iterable[Path],
+    min_age_days: int,
+    run: Callable[[list[str]], object] = _run_actions_up,
+) -> list[Path]:
     texts = {path: path.read_text() for path in _source_files(paths)}
     pins = list(
         dict.fromkeys(_unquoted_pin(m) for text in texts.values() for m in _PIN.finditer(text))
@@ -51,10 +59,7 @@ def bump_action_pins(paths: Iterable[Path], min_age_days: int) -> list[Path]:
     with tempfile.TemporaryDirectory() as tmp:
         workflow = Path(tmp) / "pins.yml"
         workflow.write_text(_scratch_workflow(pins))
-        subprocess.run(
-            ["actions-up", "--dir", tmp, "-r", "--yes", "--min-age", str(min_age_days)],
-            check=True,
-        )
+        run(["actions-up", "--dir", tmp, "-r", "--yes", "--min-age", str(min_age_days)])
         bumped = [_unquoted_pin(m) for m in _PIN.finditer(workflow.read_text())]
     if len(bumped) != len(pins):
         raise RuntimeError(

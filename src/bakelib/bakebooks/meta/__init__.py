@@ -1,3 +1,3 @@
-from .bakebook import MetaBakebook, SubBakebook
+from .bakebook import ForeachCommand, MetaBakebook, SubBakebook
 
-__all__ = ["MetaBakebook", "SubBakebook"]
+__all__ = ["ForeachCommand", "MetaBakebook", "SubBakebook"]

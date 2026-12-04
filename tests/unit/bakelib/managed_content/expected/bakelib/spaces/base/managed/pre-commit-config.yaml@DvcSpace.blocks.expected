@@ -1,6 +1,11 @@
-pre_commit_hooks_rev
-check_yaml
-max_kb
-gitleaks_rev
+exclude
+pin_pre_commit_pre_commit_hooks
+trailing_whitespace_options
+end_of_file_fixer_options
+check_yaml_options
+check_added_large_files_options
+pin_gitleaks_gitleaks
+gitleaks_options
+lint_options
 hook_dvc_push
 repo

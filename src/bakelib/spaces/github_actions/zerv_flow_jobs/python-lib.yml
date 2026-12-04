@@ -1,0 +1,10 @@
+publish-pypi:
+    needs: zerv-versioning
+    uses: $/.github/workflows/publish.yml
+    with:
+        version: ${{ fromJson(needs.zerv-versioning.outputs.versions).pep440 }}
+        registry: pypi
+    # repository secrets; to use an environment, take this job over in the section's block and drop the ignore
+    # jactionlint ignore=secrets-outside-env
+    secrets:
+        PYPI_API_TOKEN: ${{ secrets.PYPI_API_TOKEN }}

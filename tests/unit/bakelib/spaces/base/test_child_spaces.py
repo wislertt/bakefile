@@ -10,7 +10,7 @@ from bake import Context
 from bake.cli.common.context import context
 from bake.ui.logger import strip_ansi
 from bakelib.managed_content import ManagedContentError, ManagedFile
-from bakelib.spaces.base import BaseSpace
+from bakelib.spaces.base import ManagedContentSpace
 from tests.unit.bakelib.spaces.base import managed_fixtures
 from tests.utils.cli import exit_code
 
@@ -68,17 +68,14 @@ DOCS_RENDERED = (
 JOBS_TAIL = "    # (editable) more jobs below\n"
 
 
-class ParentSpace(BaseSpace):
-    bake_manage_content: bool = True
+class ParentSpace(ManagedContentSpace):
     template: str = "hooks.yml"
 
     def _get_managed_files(self) -> dict[str, ManagedFile]:
         return {CI: ManagedFile(FIXTURES, self.template)}
 
 
-class StringParentSpace(BaseSpace):
-    bake_manage_content: bool = True
-
+class StringParentSpace(ManagedContentSpace):
     def _get_managed_files(self) -> dict[str, ManagedFile]:
         text = (Path(managed_fixtures.__file__).parent / "managed" / "hooks.yml").read_text()
         return {CI: ManagedFile.from_text(text, package=FIXTURES, name="hooks.yml")}
@@ -127,7 +124,7 @@ def ctx(project: Path) -> Context:
     return context(chdir=project, dry_run=False)
 
 
-def _sync(space: BaseSpace, project: Path) -> str:
+def _sync(space: ManagedContentSpace, project: Path) -> str:
     space.managed_content_sync()
     return (project / CI).read_text()
 
@@ -153,7 +150,7 @@ class TestInsert:
         ],
     )
     def test_inserts_from_two_children_land_in_mro_order(
-        self, ctx: Context, project: Path, space: type[BaseSpace], jobs: str
+        self, ctx: Context, project: Path, space: type[ManagedContentSpace], jobs: str
     ) -> None:
         with ctx:
             written = _sync(space(), project)
@@ -308,8 +305,9 @@ class TestMistakes:
             parent.set_default("build", "- run: y\n")
 
     @pytest.mark.parametrize(("change", "message"), MISTAKES)
-    @pytest.mark.parametrize("command", ["sync", "lint"])
-    def test_command_exits_2_with_nothing_written(
+    # lint exits 1 for any failed step, whatever the step's own exit code
+    @pytest.mark.parametrize(("command", "expected"), [("sync", 2), ("lint", 1)])
+    def test_command_fails_with_nothing_written(
         self,
         ctx: Context,
         project: Path,
@@ -317,12 +315,13 @@ class TestMistakes:
         change: Callable[[ManagedFile], ManagedFile],
         message: str,
         command: str,
+        expected: int,
     ) -> None:
         space = _child(change)()
         with ctx, patch.object(ctx, "run"):
             code = exit_code(space.managed_content_sync if command == "sync" else space.lint)
 
-        assert code == 2
+        assert code == expected
         assert list(project.iterdir()) == []
         assert message in strip_ansi(capsys.readouterr().err)
 

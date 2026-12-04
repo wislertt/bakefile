@@ -5,11 +5,17 @@ from pathlib import Path
 import pytest
 
 from bake.ui import run
+from bake.utils.settings import ENV__BAKE_CONCURRENCY_BUDGET
 
 ROOT_BAKEFILE = """
-from bakelib import MetaBakebook, SubBakebook
+from bakelib import ForeachCommand, MetaBakebook, SubBakebook
 
-bakebook = MetaBakebook(sub_bakebooks=[SubBakebook("a", env={"GREETING": "from-root"}), "b"])
+bakebook = MetaBakebook(
+    sub_bakebooks=[SubBakebook("a", env={"GREETING": "from-root"}), "b"],
+    foreach_commands={
+        name: ForeachCommand() for name in ["stamp", "remark", "boom", "only-a"]
+    },
+)
 """
 
 SUB_BAKEFILE = """
@@ -28,7 +34,12 @@ class LeafBakebook(Bakebook):
         start = time.time()
         time.sleep(1)
         record = {"start": start, "end": time.time(), "greeting": os.environ.get("GREETING")}
+        record["budget"] = os.environ.get("{budget_variable}")
         Path("stamp.json").write_text(json.dumps({**record, "note": note}))
+
+    @command()
+    def remark(self) -> None:
+        self.ctx.summary.info(f"remark from {Path.cwd().name}")
 
     @command()
     def boom(self) -> None:
@@ -56,7 +67,10 @@ def monorepo(tmp_path: Path, isolate_virtual_env: None) -> Path:
     (tmp_path / "bakefile.py").write_text(textwrap.dedent(ROOT_BAKEFILE))
     for name, extra in [("a", ONLY_A), ("b", "")]:
         (tmp_path / name).mkdir()
-        (tmp_path / name / "bakefile.py").write_text(SUB_BAKEFILE.replace("{extra}", extra))
+        text = SUB_BAKEFILE.replace("{extra}", extra)
+        (tmp_path / name / "bakefile.py").write_text(
+            text.replace("{budget_variable}", ENV__BAKE_CONCURRENCY_BUDGET)
+        )
     return tmp_path
 
 
@@ -88,6 +102,7 @@ def test_foreach_runs_each_sub_bakebook_in_its_own_bake_process(monorepo: Path) 
     # -c 1 runs one SubBakebook at a time
     assert bake(monorepo, "foreach", "-c", "1", "stamp") == 0
     assert not overlaps(stamp(monorepo, "a"), stamp(monorepo, "b"))
+    assert stamp(monorepo, "a")["budget"] == stamp(monorepo, "b")["budget"] == "1"
 
     # --include / --exclude pick SubBakebooks by path (=* dodges Windows arg expansion)
     (monorepo / "a" / "stamp.json").unlink()
@@ -99,7 +114,7 @@ def test_foreach_runs_each_sub_bakebook_in_its_own_bake_process(monorepo: Path) 
     # A SubBakebook missing the command fails like any failure
     assert bake(monorepo, "foreach", "only-a") != 0
 
-    # Without --keep-going no SubBakebook starts after a failure
+    # Without --no-fail-fast no SubBakebook starts after a failure
     (monorepo / "a" / "fail").touch()
     assert bake(monorepo, "foreach", "-c", "1", "boom") != 0
     assert (monorepo / "a" / "boom.txt").exists()
@@ -111,3 +126,62 @@ def test_foreach_runs_each_sub_bakebook_in_its_own_bake_process(monorepo: Path) 
     assert "\r" not in output
     gutter = [line.strip() for line in output.splitlines() if line.startswith("  │ ")]
     assert gutter[:3] == ["│ first out", "│ then err", "│ last out"]
+
+    # each SubBakebook prints its own run summary inside its entry's output
+    lines = bake_output(monorepo, "foreach", "-c", "1", "remark").splitlines()
+    remarks = [i for i, line in enumerate(lines) if "remark from" in line]
+    results = [i for i, line in enumerate(lines) if line.startswith("✓")]
+    assert [lines[i].split("remark from ")[1] for i in remarks] == ["a", "b"]
+    assert remarks[0] < results[0] < remarks[1] < results[1]
+
+
+LOCK_ROOT_BAKEFILE = """
+from bakelib import ForeachCommand, MetaBakebook
+
+bakebook = MetaBakebook(sub_bakebooks=["a", "b"], foreach_commands={"warm": ForeachCommand()})
+"""
+
+LOCK_SUB_BAKEFILE = """
+import json
+import time
+from pathlib import Path
+
+from bake import Bakebook, command
+from bakelib import Step, Steps, run_stepped
+
+
+def fill() -> None:
+    start = time.time()
+    time.sleep(1)
+    Path("fill.json").write_text(json.dumps({"start": start, "end": time.time()}))
+
+
+class LeafBakebook(Bakebook):
+    @command()
+    def warm(self) -> None:
+        run_stepped(
+            self.ctx, "warm", lambda: Steps({"fill": Step(fill, machine_lock="it-cache")})
+        )
+
+
+bakebook = LeafBakebook()
+"""
+
+
+def test_foreach_shows_one_sub_bakebook_waiting_for_the_others_machine_lock(
+    tmp_path: Path, isolate_virtual_env: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _ = isolate_virtual_env
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
+    # captured output runs on a pty: without this every redraw of the live rows is counted
+    monkeypatch.setenv("TTY_INTERACTIVE", "0")
+    (tmp_path / "bakefile.py").write_text(textwrap.dedent(LOCK_ROOT_BAKEFILE))
+    for name in ["a", "b"]:
+        (tmp_path / name).mkdir()
+        (tmp_path / name / "bakefile.py").write_text(textwrap.dedent(LOCK_SUB_BAKEFILE))
+
+    output = bake_output(tmp_path, "foreach", "-v", "warm")
+
+    assert output.count('waiting for machine lock "it-cache"') == 1
+    fills = [json.loads((tmp_path / name / "fill.json").read_text()) for name in ["a", "b"]]
+    assert not overlaps(*fills)

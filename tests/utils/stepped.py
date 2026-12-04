@@ -1,0 +1,277 @@
+from collections.abc import Callable, Mapping
+from contextlib import AbstractContextManager
+from functools import partial
+from typing import ClassVar
+from unittest.mock import PropertyMock, patch
+
+import pytest
+import typer
+from rich.text import Text
+from typer.testing import CliRunner, Result
+
+from bake import Bakebook, Context
+from bake.ui.logger import strip_ansi
+from bake.ui.look import MARKS
+from bake.ui.summary import SummaryEntry
+from bake.utils.settings import PlatformType
+from bakelib import (
+    LINT_CHECKPOINTS,
+    LINT_DEFAULT_TIER,
+    LINT_TIERS,
+    SETUP_DEV_CHECKPOINTS,
+    SETUP_DEV_DEFAULT_TIER,
+    SETUP_DEV_TIERS,
+    UPDATE_CHECKPOINTS,
+    UPDATE_DEFAULT_TIER,
+    UPDATE_TIERS,
+    BaseSpace,
+    DvcSpace,
+    LintStep,
+    LintSteps,
+    ManagedContentSpace,
+    PythonSpace,
+    SetupDevStep,
+    SetupDevSteps,
+    UpdateStep,
+    UpdateSteps,
+)
+from bakelib.spaces.base.steps import StepFunction, Steps
+
+
+def lint_steps(steps: Mapping[str, LintStep] | None = None) -> LintSteps:
+    return LintSteps(
+        steps, checkpoints=LINT_CHECKPOINTS, tiers=LINT_TIERS, default_tier=LINT_DEFAULT_TIER
+    )
+
+
+def failing(code: int) -> Callable[[], None]:
+    def run() -> None:
+        raise typer.Exit(code)
+
+    return run
+
+
+def plain_text(entry: SummaryEntry) -> str:
+    return Text.from_markup(entry.message).plain if entry.markup else entry.message
+
+
+def commands_ran(err: str) -> list[str]:
+    echo = f"{MARKS.cmd} echo "
+    return [line.split(echo)[1] for line in strip_ansi(err).splitlines() if echo in line]
+
+
+def padded_step_rows(err: str) -> list[str]:
+    # the padding stays, so a test can see every row of a run share one name width
+    return [
+        line.rsplit("  ", 1)[0]
+        for line in strip_ansi(err).splitlines()
+        if line.startswith((MARKS.ok, MARKS.fail, f"{MARKS.warn} ", f"{MARKS.skip} "))
+    ]
+
+
+def step_rows(err: str) -> list[str]:
+    return [row.rstrip() for row in padded_step_rows(err)]
+
+
+def setup_dev_steps(steps: dict[str, SetupDevStep]) -> SetupDevSteps:
+    return Steps(
+        steps,
+        checkpoints=SETUP_DEV_CHECKPOINTS,
+        tiers=SETUP_DEV_TIERS,
+        default_tier=SETUP_DEV_DEFAULT_TIER,
+    )
+
+
+def update_steps(steps: Mapping[str, UpdateStep]) -> UpdateSteps:
+    # a test Space that starts from scratch still needs update's checkpoints and tiers
+    return Steps(
+        steps,
+        checkpoints=UPDATE_CHECKPOINTS,
+        tiers=UPDATE_TIERS,
+        default_tier=UPDATE_DEFAULT_TIER,
+    )
+
+
+def invoke(bakebook: Bakebook, args: list[str], ctx: Context) -> Result:
+    return CliRunner().invoke(bakebook._app, args, obj=ctx.obj)
+
+
+def standalone_bakefile(ctx: Context, standalone: bool) -> AbstractContextManager[object]:
+    return patch.object(
+        type(ctx.obj), "is_standalone_bakefile", new_callable=PropertyMock, return_value=standalone
+    )
+
+
+class NoLive:
+    def __init__(self, _frame: object) -> None: ...
+
+    def start(self) -> None: ...
+
+    def stop(self) -> None: ...
+
+
+class SteppedSpace(BaseSpace):
+    def _echo(self, name: str) -> StepFunction:
+        # a dry-run command prints its line and starts no process
+        return lambda: self.ctx.run(f"echo {name}", dry_run=True)
+
+    def _get_lint_steps(self) -> LintSteps:
+        return lint_steps(
+            {
+                "check-a": LintStep(self._echo("check-a"), tier="fast", at="check"),
+                "format-a": LintStep(self._echo("format-a"), tier="fast", at="format"),
+                "slow-check": LintStep(self._echo("slow-check"), at="check"),
+                "check-b": LintStep(self._echo("check-b"), tier="fast", at="check"),
+            }
+        )
+
+    def _get_setup_dev_steps(self) -> SetupDevSteps:
+        return setup_dev_steps(
+            {
+                "project-a": SetupDevStep(self._echo("project-a"), at="project"),
+                "tools-a": SetupDevStep(
+                    self._echo("tools-a"), tier="tools", at="tools", after="tools-anchor"
+                ),
+                "platform-a": SetupDevStep(
+                    self._echo("platform-a"), tier="platform", at="platform"
+                ),
+                "pre": SetupDevStep(self._echo("pre"), at="pre"),
+                "project-b": SetupDevStep(self._echo("project-b"), at="project"),
+                "tools-anchor": SetupDevStep(self._echo("tools-anchor"), tier="tools", at="tools"),
+            }
+        )
+
+    def _get_update_steps(self) -> UpdateSteps:
+        return update_steps(
+            {
+                "project-a": UpdateStep(self._echo("project-a"), at="project"),
+                "tools-a": UpdateStep(
+                    self._echo("tools-a"), tier="tools", at="tools", after="tools-anchor"
+                ),
+                "platform-a": UpdateStep(self._echo("platform-a"), tier="platform", at="platform"),
+                "pre": UpdateStep(self._echo("pre"), at="pre"),
+                "project-b": UpdateStep(self._echo("project-b"), at="project"),
+                "tools-anchor": UpdateStep(self._echo("tools-anchor"), tier="tools", at="tools"),
+            }
+        )
+
+
+class MarkerSpace(BaseSpace):
+    def _marker(self, spot: str) -> StepFunction:
+        return lambda: self.ctx.run(f"echo {spot}")
+
+    def _echo_step(self, spot: str, at: str = "check") -> LintStep:
+        return LintStep(self._marker(spot), tier="fast", at=at)
+
+    def _get_lint_steps(self) -> LintSteps:
+        return (
+            super()
+            ._get_lint_steps()
+            .add_checkpoint("after-format", after="format")
+            .add(
+                {
+                    "marker-check": self._echo_step("check"),
+                    "marker-after-format": self._echo_step("after-format", "after-format"),
+                    "marker-pre-format": self._echo_step("pre-format", "pre-format"),
+                }
+            )
+        )
+
+    def _get_setup_dev_steps(self) -> SetupDevSteps:
+        return (
+            super()
+            ._get_setup_dev_steps()
+            .add(
+                {
+                    "marker-pre": SetupDevStep(self._marker("at-pre"), at="pre"),
+                    "marker-tools": SetupDevStep(
+                        self._marker("at-tools"), tier="tools", at="tools"
+                    ),
+                    "marker-before-clean": SetupDevStep(self._marker("before-clean"), at="project"),
+                    "marker-project": SetupDevStep(self._marker("at-project"), at="project"),
+                    "marker-post": SetupDevStep(self._marker("at-post"), at="post"),
+                }
+            )
+            .extend("clean", after="marker-before-clean")
+        )
+
+    def _get_update_steps(self) -> UpdateSteps:
+        return (
+            super()
+            ._get_update_steps()
+            .add(
+                {
+                    "marker-project": UpdateStep(self._marker("project"), at="project"),
+                    "marker-pre": UpdateStep(self._marker("before-any-upgrade"), at="pre"),
+                    "marker-tools": UpdateStep(
+                        self._marker("after-mise-upgrade"), tier="tools", at="tools"
+                    ),
+                    "marker-post": UpdateStep(self._marker("after-upgrade"), at="post"),
+                }
+            )
+        )
+
+
+class MarkerFirst(MarkerSpace, PythonSpace): ...
+
+
+class MarkerAfterStack(PythonSpace, MarkerSpace): ...
+
+
+BOTH_ORDERS = pytest.mark.parametrize(
+    "space", [MarkerFirst, MarkerAfterStack], ids=["marker-first", "marker-after-stack"]
+)
+
+
+class ManagedFirst(ManagedContentSpace, PythonSpace): ...
+
+
+class ManagedAfterStack(PythonSpace, ManagedContentSpace): ...
+
+
+BOTH_MANAGED_ORDERS = pytest.mark.parametrize(
+    "space", [ManagedFirst, ManagedAfterStack], ids=["managed-first", "managed-after-stack"]
+)
+
+
+class PlatformSpace(BaseSpace):
+    seen: ClassVar[list[tuple[str, PlatformType, bool]]] = []
+
+    def _record(self, name: str) -> Callable[[], None]:
+        return lambda: self.seen.append((name, self.ctx.platform, self.ctx.dry_run))
+
+    def _get_setup_dev_steps(self) -> SetupDevSteps:
+        return setup_dev_steps(
+            {
+                "pre": SetupDevStep(self._record("pre"), at="pre"),
+                "platform-a": SetupDevStep(
+                    self._record("platform-a"), tier="platform", at="platform"
+                ),
+                "platform-b": SetupDevStep(
+                    self._record("platform-b"), tier="platform", at="platform", parallel=True
+                ),
+                "at-platform": SetupDevStep(
+                    self._record("at-platform"), at="platform", parallel=True
+                ),
+                "tools-a": SetupDevStep(self._record("tools-a"), tier="tools", at="tools"),
+            }
+        )
+
+    def _get_update_steps(self) -> UpdateSteps:
+        platform = partial(UpdateStep, at="platform", parallel=True)
+        return update_steps(
+            {
+                "pre": UpdateStep(self._record("pre"), at="pre"),
+                "platform-a": UpdateStep(
+                    self._record("platform-a"), tier="platform", at="platform"
+                ),
+                "platform-b": platform(self._record("platform-b"), tier="platform"),
+                "at-platform": platform(self._record("at-platform")),
+                "tools-a": UpdateStep(self._record("tools-a"), tier="tools", at="tools"),
+            }
+        )
+
+
+class ConfiguredDvcSpace(DvcSpace):
+    dvc_remote_name = "origin"
+    dvc_remote_url = "s3://test-bucket/path"

@@ -32,7 +32,7 @@ from bake.ui.run.display import (
 )
 from bake.ui.run.splitter import OutputSplitter, _process_is_exiting
 from bake.ui.run.step import COLLAPSE_LINES, _make_live, current_step, fit_result
-from bake.utils.settings import ENV__BAKE_REINVOKED, bake_settings
+from bake.utils.settings import ENV__BAKE_NESTED, INTERNAL_ENV_PREFIX, bake_settings
 
 # CompletedProcess is invariant in T, so this is a str|None union, not [str | None].
 StrOrNoneCompletedProcess = subprocess.CompletedProcess[str] | subprocess.CompletedProcess[None]
@@ -528,7 +528,7 @@ def run_lines(
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
             shell=shell,
-            env=_prepare_subprocess_env(env),
+            env=_prepare_subprocess_env(env, held=True),
             start_new_session=True,
         )
     assert proc.stdout is not None
@@ -570,7 +570,7 @@ def run_relayed(
 _WAIT_SLICE = 0.1
 
 
-def _wait_interruptibly(wait: Callable[[float], object]) -> None:
+def wait_interruptibly(wait: Callable[[float], object]) -> None:
     while True:
         try:
             wait(_WAIT_SLICE)
@@ -719,6 +719,7 @@ class _RunView:
         step = current_step()
         # a collapsing step owns the live area: its commands write into the step's window
         self._window = step.window if step is not None else None
+        self._quiet_pass = step is not None and step.quiet_commands
         # the window replaces the stream, so it needs a live area but no pty
         self._collapse = self._window is None and collapse and console.err.is_interactive
         self._display = BatchDisplay(
@@ -778,6 +779,9 @@ class _RunView:
             # the window was paused, so the command's lines also print above it
             if not self._interactive:
                 return
+        if self._quiet_pass and not failed:
+            # the step's own row says it passed
+            return
         # a collapsed failure is never silent: its output was only ever in the window
         if not (self._echo or (failed and (check or self._collapse))):
             return
@@ -798,7 +802,7 @@ class _RunView:
         self._window.command_ended(
             fit_result(self._name, result.returncode, seconds),
             keep_output=failed and check,
-            show=self._echo or failed,
+            show=(self._echo and not self._quiet_pass) or failed,
         )
 
     def _wrote(self, line: str) -> None:
@@ -816,6 +820,13 @@ class _RunView:
 
     def _now(self) -> float:
         return time.monotonic() - self._t0
+
+
+def _register_with_step(proc: subprocess.Popen) -> None:
+    # off the main thread no SIGINT guard runs, so the step's display ends the command on Ctrl-C
+    step = current_step()
+    if step is not None and step.window is not None:
+        step.window.process_started(proc)
 
 
 def _ignore_line(_line: str) -> None:
@@ -836,7 +847,7 @@ def _run_collapsed(
     **kwargs: Unpack[PopenKwargs],
 ) -> StrOrNoneCompletedProcess:
     encoding = _encoding or "utf-8"
-    env = _prepare_subprocess_env(env, color=color)
+    env = _prepare_subprocess_env(env, color=color, held=True)
     with _subprocess_create_lock:
         proc = subprocess.Popen(
             cmd,
@@ -848,6 +859,7 @@ def _run_collapsed(
             start_new_session=True,
             **kwargs,
         )
+    _register_with_step(proc)
     chunks: tuple[bytearray, bytearray] = (bytearray(), bytearray())
 
     def _read(pipe: IO[bytes], chunk: bytearray) -> None:
@@ -1023,9 +1035,14 @@ def _apply_color_env(merged_env: dict[str, str], env: SubprocessEnv | None, colo
         merged_env.setdefault("CLICOLOR_FORCE", "1")
 
 
-def _prepare_subprocess_env(env: SubprocessEnv | None = None, color: bool = True) -> dict[str, str]:
-    merged_env = os.environ.copy()
-    merged_env.pop(ENV__BAKE_REINVOKED, None)
+def _prepare_subprocess_env(
+    env: SubprocessEnv | None = None, color: bool = True, held: bool = False
+) -> dict[str, str]:
+    # An internal variable reaches a child only as set here or through the caller env below.
+    merged_env = {k: v for k, v in os.environ.items() if not k.startswith(INTERNAL_ENV_PREFIX)}
+    # a bake whose output this one holds, in a captured run or a step's row, is nested in it
+    if held or bake_settings.bake_nested or current_step() is not None:
+        merged_env[ENV__BAKE_NESTED] = "1"
 
     # Color defaults first, so the caller env below can override them.
     _apply_color_env(merged_env, env=env, color=color)
@@ -1117,7 +1134,7 @@ def _setup_pty_stream(
         _set_pty_winsize(stdout_fd, winsize)
         _set_pty_winsize(stderr_fd, winsize)
 
-        env = _prepare_subprocess_env(env, color=color)
+        env = _prepare_subprocess_env(env, color=color, held=capture_output)
         user_preexec: Callable[[], Any] | None = kwargs.get("preexec_fn")
 
         def _preexec() -> None:
@@ -1190,7 +1207,7 @@ def _setup_pipe_stream(
     # subprocess.Popen is not thread-safe, protect with lock
     # See: https://bugs.python.org/issue2320
     with _subprocess_create_lock:
-        env = _prepare_subprocess_env(env, color=color)
+        env = _prepare_subprocess_env(env, color=color, held=capture_output)
         proc = subprocess.Popen(
             cmd,
             cwd=cwd,
@@ -1464,7 +1481,7 @@ def _run_without_split(
     # communicate() already waits for pipe EOF unconditionally (subprocess parity)
     _ = drain_timeout
     # Prepare environment (merges with system env to preserve SYSTEMROOT on Windows)
-    env = _prepare_subprocess_env(env, color=color)
+    env = _prepare_subprocess_env(env, color=color, held=capture_output)
 
     # Use Popen instead of run() for better cleanup control on KeyboardInterrupt
     with _subprocess_create_lock:
@@ -1478,6 +1495,7 @@ def _run_without_split(
             start_new_session=True,
             **kwargs,
         )
+    _register_with_step(proc)
 
     with (
         _sigint_guard(proc),

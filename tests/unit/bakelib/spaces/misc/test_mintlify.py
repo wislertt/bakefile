@@ -51,11 +51,20 @@ class TestDocs:
 
 
 class TestLint:
-    def test_lint_checks_broken_links(
+    def test_lint_skips_broken_links(
         self, mock_ctx: Context, capsys: pytest.CaptureFixture
     ) -> None:
         with mock_ctx:
             MintlifySpace().lint()
+        err = strip_ansi(capsys.readouterr().err)
+        assert "oxfmt" in err
+        assert "mint broken-links" not in err
+
+    def test_lint_slow_checks_broken_links(
+        self, mock_ctx: Context, capsys: pytest.CaptureFixture
+    ) -> None:
+        with mock_ctx:
+            MintlifySpace().lint(slow=1)
         err = strip_ansi(capsys.readouterr().err)
         assert "oxfmt" in err
         assert "mint broken-links" in err

@@ -13,7 +13,8 @@ from bakelib.refreshable_cache.registry import (
     SecretUtilsFnoxCacheRegistry,
 )
 from bakelib.refreshable_cache.utils import FetchDeclinedError, FetchFn, can_prompt
-from bakelib.spaces.base import BaseSpace
+from bakelib.spaces.base import BaseSpace, SetupDevStep, SetupDevSteps
+from bakelib.spaces.base.machine_lock import FNOX_MACHINE_LOCK
 
 T = TypeVar("T")
 
@@ -63,10 +64,22 @@ class FnoxSpace(SecretUtils[T], BaseSpace):
         tools["fnox"] = None
         return tools
 
-    def _setup_project(self) -> None:
-        super()._setup_project()
-        self._ensure_age_key()
-        self._ensure_bootstrap_secrets()
+    def _get_setup_dev_steps(self) -> SetupDevSteps:
+        return (
+            super()
+            ._get_setup_dev_steps()
+            .add(
+                {
+                    # check-then-keygen races when several fnox repos set up at once
+                    "fnox-age-key": SetupDevStep(
+                        self._ensure_age_key, at="project", machine_lock=FNOX_MACHINE_LOCK
+                    ),
+                    "fnox-bootstrap-secrets": SetupDevStep(
+                        self._ensure_bootstrap_secrets, at="project", interactive=True
+                    ),
+                }
+            )
+        )
 
     def assert_setup_dev(
         self,
@@ -92,7 +105,8 @@ class FnoxSpace(SecretUtils[T], BaseSpace):
         with self.ctx.step("Generating age key"):
             if not self.ctx.dry_run:
                 key_file.parent.mkdir(parents=True, exist_ok=True)
-            self.ctx.run(["age-keygen", "-o", str(key_file)])
+            # TODO: drop -pq=false once fnox 1.52.0 ships post-quantum age keys: https://github.com/jdx/fnox/pull/1297
+            self.ctx.run(["age-keygen", "-pq=false", "-o", str(key_file)])
         console.success(f"age key: {key_file}")
 
     def _assert_age_key(self) -> None:

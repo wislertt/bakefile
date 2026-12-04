@@ -217,7 +217,7 @@ class TestDvcRemoteVerbs:
             space.dvc_ping()
         err = strip_ansi(capsys.readouterr().err)
         assert "dvc ls-url s3://test-bucket\n" in err
-        assert f"{MARKS.ok} Probing dvc remote" in err
+        assert f"{MARKS.start} Probing dvc remote" in err
 
 
 class TestDvcGc:
@@ -601,8 +601,9 @@ class TestAssertDvcRemoteFailure:
         assert "(s3://test-bucket)" in err
 
 
+@pytest.mark.usefixtures("no_managed_content_drift")
 class TestLifecycleHooks:
-    def test_setup_project_ensures_remote_and_pre_push_hook(
+    def test_setup_dev_ensures_remote_and_pre_push_hook(
         self,
         mock_ctx: Context,
         capsys: pytest.CaptureFixture,
@@ -612,7 +613,7 @@ class TestLifecycleHooks:
         monkeypatch.chdir(tmp_path)
         space = DvcSpaceImpl()
         with mock_ctx:
-            space._setup_project()
+            space.setup_dev(fast=2)
         err = strip_ansi(capsys.readouterr().err)
         assert "dvc init" in err
         assert "remote add origin" in err
@@ -646,7 +647,7 @@ class TestLifecycleHooks:
             space.assert_setup_dev(fast=1)
         err = strip_ansi(capsys.readouterr().err)
         assert "dvc ls-url s3://test-bucket\n" in err
-        assert f"{MARKS.ok} Probing dvc remote" in err
+        assert f"{MARKS.start} Probing dvc remote" in err
 
 
 class TestFetchDegradation:

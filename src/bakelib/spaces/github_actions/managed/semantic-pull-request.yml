@@ -1,15 +1,24 @@
-name: ci
+name: semantic-pull-request
 
 on:
+    # (editable) events
+{% editable events %}
     pull_request:
         types: [opened, edited, synchronize, reopened]
+{% endeditable %}
 
+# (editable) permissions
+{% editable permissions %}
 permissions:
     pull-requests: read # read the pull request title
+{% endeditable %}
 
+# (editable) concurrency
+{% editable concurrency %}
 concurrency:
     group: semantic-pull-request-${{ github.event.pull_request.number || github.ref }}
     cancel-in-progress: true
+{% endeditable %}
 
 jobs:
     semantic-pull-request:
@@ -19,10 +28,14 @@ jobs:
         steps:
             - name: validate-pr-title
               # (editable) pin
-              uses: amannn/action-semantic-pull-request@{% editable semantic_pull_request_action %}66e72920af32222769c386d81f89656ebcb6d6d5 # v6.1.4{% endeditable %}
+              uses: amannn/action-semantic-pull-request@{% editable pin_semantic_pull_request_amannn_action_semantic_pull_request %}66e72920af32222769c386d81f89656ebcb6d6d5 # v6.1.4{% endeditable %}
               env:
                   GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
             # (editable) more steps below
 {% editable semantic_pull_request_steps %}
+{% endeditable %}
+
+    # (editable) more jobs below
+{% editable jobs %}
 {% endeditable %}

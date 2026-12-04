@@ -9,6 +9,7 @@
 - Architecture and load flow: `docs/reference/architecture.md`.
 - Bakebook class, commands, env vars, context: `src/bake/bakebook/README.md`. Console output helpers: `src/bake/ui/README.md`. Logging config: `src/bake/ui/logger/README.md`.
 - GitHub Actions caching: `CONTRIBUTING.md`.
+- Before writing or changing a managed-content template: "Rules for templates" in `docs/site/bakelib/managed-content.mdx`.
 - When something fails or behaves oddly: `docs/troubleshooting/`.
 - Before writing tests: `tests/README.md`.
 - Commands: `bake --help` (`bake lint`, `bake test`, `bake test-integration`).

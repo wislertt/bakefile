@@ -56,6 +56,10 @@ _Avoid_: orchestrator (a factory part), workspace, monorepo, collection, member,
 The Bakebook of a `bakefile.py` below a MetaBakebook, which `bake foreach` runs in its own `bake -C <dir>` process, never importing it. In code, `SubBakebook(path, env)` declares one or more by directory, glob or `.py` path, with optional env vars; it is not a Bakebook class. Written sub-Bakebook in running prose.
 _Avoid_: child bakefile, child, member, workspace, subproject
 
+**Foreach command**:
+A command a MetaBakebook declares for `bake foreach`, with its default arguments and the SubBakebooks it exists in. Each is a subcommand of `bake foreach`, which runs only these; any other command is a usage error.
+_Avoid_: allowed command
+
 **Service**:
 Something a project builds and deploys instead of publishing, such as infra or a container image. `BaseServiceUtils` gives any Bakebook the service commands (`build`, `deploy`, `assert-deploy`, `destroy`, `bd`); `BaseVersionedServiceSpace` adds one version, resolved once in `bd` and passed to both `build` and `deploy`, for a service that ships an artifact.
 _Avoid_: ServiceSpaceMixin, `BaseServiceSpace`, app
@@ -80,14 +84,53 @@ _Avoid_: `bakefile` (bare)
 **bakelib**:
 The optional library of prebuilt Spaces and utilities, installed with the `lib` extra. An extension built on `bake`; `bake` never imports it.
 
+**Downstream repo**:
+A repo whose `bakefile.py` uses bakelib, such as zerv or portfolio.
+_Avoid_: child repo (child names a subclass Space), consumer repo
+
+**Staging package**:
+A downstream repo's `bakelib_next/` package, holding bakelib changes the repo already uses until a bakefile release ships them; deleted after that release.
+_Avoid_: shim, vendored bakelib
+
 **Stray lockfile**:
 A lockfile of a package manager other than the one a Node Space names (a `package-lock.json` in a `BunSpace` repo). `bake lint` fails on it; the Space never picks its package manager from the lockfiles it finds.
 _Avoid_: lockfile detection
 
+**Lint step**:
+A **step** of `bake lint`: a named check, in the fast **tier** (every `bake lint`, so on every commit) or the slow tier (only `bake lint --slow`, as in CI). A step is slow unless its Space marks it fast because it is quick and needs no network; a project can move or drop a step by name.
+_Avoid_: lint hook, check (bare)
+
+**Stepped command**:
+A command built from a set of named **steps** that a project can add to, replace or drop by name (lint, setup-dev, update).
+
+**Tier**:
+Whether a **step** runs. Each **stepped command** may have its own ordered tiers (lint: fast, slow; setup-dev and update: project, tools, platform), and a run selects every tier up to a point.
+
+**Default tier**:
+The highest **tier** a run of a **stepped command** selects when not told otherwise (lint: fast; setup-dev and update: platform).
+
+**Checkpoint**:
+A named point in a **stepped command**'s run: its **steps** start only after every step at the earlier checkpoints has finished (lint: pre-format, format, check; setup-dev and update: pre, platform, tools, project, post). Spaces that do not know each other place steps at the same checkpoint. In update, post is also a process boundary: its steps run in a second bake process, on the code the upgrades installed.
+_Avoid_: stage, priority, hook, fixed-point step
+
+**Parallel step**:
+A **step** marked safe to run at the same time as the parallel steps next to it in the same **checkpoint**, within one run. A step not marked parallel runs alone: no other step of that run executes meanwhile. It says nothing about other bake processes.
+
+**Machine lock**:
+A name a **step** holds while it runs, shared by every bake process of the current user on the machine; a second step asking for the same name waits. For steps that change state outside the project, such as `brew` or `rustup`.
+_Avoid_: lock (bare), global lock, resource lock
+
+**Interactive step**:
+A **step** that may prompt. It runs alone and is shown with the terminal attached, not folded to one line.
+
+**CI step**:
+A named step a stack Space adds to the shared test or pre-commit workflow, such as Python's coverage upload; a project can drop one by name, and the secrets it needs go with it.
+_Avoid_: job (a CI step is one step inside a job)
+
 ## Managed content
 
 **Managed content**:
-Content in a project's files that a Space owns, so every project using that Space carries the same version. It takes one form: the managed file.
+Content in a project's files that a Space owns, so every project using that Space carries the same version. It takes one form: the managed file. A project has it only when its bakebook lists `ManagedContentSpace`, directly or through a Space built on it.
 _Avoid_: generated file, snippet
 
 **Managed file**:
@@ -111,7 +154,7 @@ A spot in a template that bake fills with text the Space gives in one mapping th
 _Avoid_: slot, placeholder, variable (bare)
 
 **Pre-commit hook**:
-A check pre-commit runs at a git stage, listed in the `.pre-commit-config.yaml` `BaseSpace` manages; Spaces add their own local ones through `_get_pre_commit_hooks()` (`DvcSpace` adds `dvc-push`).
+A check pre-commit runs at a git stage, listed in the `.pre-commit-config.yaml` `ManagedContentSpace` manages; Spaces add their own local ones through `_get_pre_commit_hooks()` (`DvcSpace` adds `dvc-push`).
 _Avoid_: hook (bare), git hook (the script `pre-commit install` writes)
 
 **`bake.lock`**:
@@ -119,8 +162,12 @@ The file at a project's root that records which managed files bake wrote and the
 _Avoid_: lock (bare), lockfile, manifest, state file
 
 **Detached file**:
-A managed file a project has taken over by hand: its Spaces still declare it, but bake neither writes, checks nor deletes it.
-_Avoid_: unmanaged file, ejected file
+A managed file the project owns by hand: its Spaces still declare it, but bake neither writes, checks nor deletes it.
+_Avoid_: unmanaged file, ejected file, taken over (the other direction, see Takeover)
+
+**Takeover**:
+Bake starting to manage a file that exists without the managed header. A file that matches the template outside its editable blocks is taken over with their contents kept; any other file only with `--force`, which writes the defaults.
+_Avoid_: adoption, import
 
 **Drift**:
 A difference between the managed content on disk and what its Spaces would write now.
@@ -158,6 +205,14 @@ _Avoid_: tag version, default version
 A file a Space reads its version from, declared through `_get_version_sources()` (`pyproject.toml` for `PythonSpace`, `Cargo.toml` for `RustSpace`). When a Space composes several, all must agree or reading the version fails; the **Git version** is used only when there is none, and never takes part in the check.
 _Avoid_: version provider, version file (as a term)
 
+**Beta**:
+A pre-release version of bakefile published to PyPI from the labelled pull request of the `develop` branch into a `release/N` branch, which a downstream repo gets only by pinning its exact version. It comes before the **Release candidate** of the same patch.
+_Avoid_: preview, pre-release (bare)
+
+**Release candidate**:
+A pre-release version of bakefile published to PyPI from a `release/N` branch's labelled pull request into `main`, which a downstream repo gets only by pinning its exact version.
+_Avoid_: preview, pre-release (bare)
+
 ## Migrations
 
 **Migration**:
@@ -171,8 +226,16 @@ Several commands run as one unit, in parallel or in order, each under its own na
 _Avoid_: task group, job, fan-out, task (bare, for one entry)
 
 **Step**:
-A named, timed block of a command, opened with `with ctx.step(name):`, that prints `●` on entry and ends with its own pass or fail result line. Steps can nest, and with `collapse=True` a passing step folds to that one line.
-_Avoid_: group (`group_name` names a CLI help group; in CI a group only folds output), stage, section, phase, task (a bake command)
+A named, timed unit of a command's work with its own pass or fail line. A **stepped command** runs its named steps; any command opens one with `with ctx.step(name):`. Steps can nest, and a passing step can fold to that one line.
+_Avoid_: group (`group_name` names a CLI help group; in CI a group only folds output), section, phase, task (a bake command)
+
+**Step outcome**:
+How a **step** ended: passed, warned, skipped or failed. A stepped command's step returns `Skip` or `Warn` (anything else, `None` included, is a pass) and fails by raising. Only a failure sets a non-zero exit code.
+_Avoid_: step result (the batch runner's result line), status (bare)
+
+**Run summary**:
+The lines a command sets aside during one bake invocation, which bake prints together, in the order they were added, as the last output before it exits. Each is an **entry** with a severity.
+_Avoid_: summary alone (the batch runner has its own summary line)
 
 ## Python environments
 

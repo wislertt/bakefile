@@ -1,9 +1,10 @@
 from pathlib import Path
 from unittest.mock import patch
 
+import pytest
 import typer
 
-from bake.utils.constants import CMD_BAKEFILE, CMD_LINT
+from bake.utils.constants import CMD_BAKEFILE, CMD_LINT, DEFAULT_FILE_NAME
 from tests.conftest import RunCli
 
 
@@ -104,3 +105,21 @@ def test_lint_reports_error_when_linter_fails(empty_project_folder: Path, run_cl
 
     assert result.exit_code == 1
     assert "Linting failed" in result.err
+
+
+@pytest.mark.parametrize("only_bakefile", [False, True])
+def test_lint_ty_resolves_sibling_package(
+    empty_project_folder: Path, run_cli: RunCli, only_bakefile: bool
+) -> None:
+    staging = empty_project_folder / "staging_pkg"
+    staging.mkdir()
+    (staging / "__init__.py").write_text('def greet() -> str:\n    return "hi"\n')
+    bakefile_path = empty_project_folder / DEFAULT_FILE_NAME
+    bakefile_path.write_text(
+        bakefile_path.read_text() + "\nfrom staging_pkg import greet\n\nGREETING: str = greet()\n"
+    )
+    args = [CMD_LINT, "--no-ruff-format", "--no-ruff-check", *(["-b"] if only_bakefile else [])]
+
+    result = run_cli(command=CMD_BAKEFILE, dir_path=empty_project_folder, args=args)
+
+    assert result.exit_code == 0, result.err

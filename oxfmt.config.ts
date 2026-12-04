@@ -5,8 +5,9 @@ export default {
     trailingComma: "es5",
     printWidth: 105,
     ignorePatterns: [
-        // (editable)
+        // (editable) ignore patterns
         // managed-content template sources: bake renders them, so oxfmt must not reformat them
         "**/managed/",
     ],
+    // (editable) more options
 }

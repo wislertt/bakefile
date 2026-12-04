@@ -14,13 +14,13 @@ RESOLVE_TEMPLATES = textwrap.dedent(
     import bakelib
 
     assert bakelib.__file__.startswith(sys.argv[1]), bakelib.__file__
-    from bakelib.spaces.base import BaseSpace
+    from bakelib.spaces.base import ManagedContentSpace
 
     for name in bakelib.__all__:
         space_cls = getattr(bakelib, name)
         if (
             isinstance(space_cls, type)
-            and issubclass(space_cls, BaseSpace)
+            and issubclass(space_cls, ManagedContentSpace)
             and not inspect.isabstract(space_cls)
         ):
             for path, managed_file in space_cls.__new__(space_cls)._get_managed_files().items():

@@ -19,7 +19,9 @@ _TEMPLATES = "# Templates: "
 _HOW_TO_CHANGE = "# To change the templates, override _get_gitignore_templates() in bakefile.py\n"
 _END = "# End of github/gitignore section, sha256:"
 # the template's fixed line above its editable block; the section sits before it
-_EDITABLE = "\n# (editable)\n"
+_EDITABLE = "\n# (editable) more entries below\n"
+# files synced before the marker had a label
+_EDITABLE_UNLABELLED = "\n# (editable)\n"
 _COMMIT = re.compile(rf"^{re.escape(_START)}(?P<sha>[0-9a-f]{{40}})$", re.MULTILINE)
 _SECTION = re.compile(
     rf"^(?P<digested>{re.escape(_START)}(?P<sha>[0-9a-f]{{40}})\n"
@@ -137,7 +139,9 @@ def stack_section(
     if not paths:
         return ""
     # a section copy in the editable block or in a headerless hand file is not the cache
-    managed, found, _ = (current or "").partition(_EDITABLE)
+    current = current or ""
+    marker = _EDITABLE if _EDITABLE in current else _EDITABLE_UNLABELLED
+    managed, found, _ = current.partition(marker)
     managed = f"{managed}\n" if found else ""
     section = read_section(managed)
     if (

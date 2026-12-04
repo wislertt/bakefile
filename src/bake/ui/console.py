@@ -1,6 +1,8 @@
+import os
+import sys
 import textwrap
 from contextlib import AbstractContextManager, contextmanager
-from typing import Any, Literal, NotRequired
+from typing import Any, Literal, NotRequired, TextIO
 
 import rich
 import rich.style
@@ -11,7 +13,7 @@ from rich.rule import Rule
 from rich.text import Text
 from typing_extensions import TypedDict, Unpack
 
-from bake.ui.look import MARKS, supports_unicode, to_plain, unstyled
+from bake.ui.look import MARKS, supports_unicode, to_ansi, to_plain, unstyled
 from bake.ui.style import BLUE, BOLD_BLUE, BOLD_GREEN
 from bake.utils.settings import bake_settings
 
@@ -25,10 +27,16 @@ _FORCE_TERMINAL_DEFAULT = (
     True if bake_settings.github_actions else None
 )
 
-_FORCE_INTERACTIVE_DEFAULT = (
+
+def _force_interactive(stream: TextIO) -> bool | None:
     # A forced terminal in GitHub Actions is still a log: never redraw lines in place.
-    False if bake_settings.github_actions else None
-)
+    if bake_settings.github_actions:
+        return False
+    # bake's FORCE_COLOR makes rich read a pipe as a terminal: right for colour, not redrawing
+    if "TTY_INTERACTIVE" not in os.environ and not stream.isatty():
+        return False
+    return None
+
 
 _LEGACY_WINDOWS_DEFAULT = (
     # Force disable legacy Windows mode in GitHub Actions to use ANSI codes.
@@ -41,6 +49,7 @@ ARROW = MARKS.cmd
 BLOCK_WIDTH = 70
 
 __all__ = [
+    "VERBATIM",
     "block",
     "cmd",
     "echo",
@@ -80,6 +89,16 @@ class PrintKwargs(TypedDict):
     new_line_start: NotRequired[bool]
     style: NotRequired[str | rich.style.Style | None]
     emoji: NotRequired[bool | None]
+
+
+class _VerbatimKwargs(TypedDict):
+    markup: bool
+    highlight: bool
+    emoji: bool
+
+
+# for text that must print as written: no tag, shortcode or number is read into it
+VERBATIM: _VerbatimKwargs = {"markup": False, "highlight": False, "emoji": False}
 
 
 class Console(RichConsole):
@@ -124,14 +143,14 @@ out = Console(
     stderr=False,
     no_color=not bake_settings.colors_enabled(),
     force_terminal=_FORCE_TERMINAL_DEFAULT,
-    force_interactive=_FORCE_INTERACTIVE_DEFAULT,
+    force_interactive=_force_interactive(sys.stdout),
     legacy_windows=_LEGACY_WINDOWS_DEFAULT,
 )
 err = Console(
     stderr=True,
     no_color=not bake_settings.colors_enabled(),
     force_terminal=_FORCE_TERMINAL_DEFAULT,
-    force_interactive=_FORCE_INTERACTIVE_DEFAULT,
+    force_interactive=_force_interactive(sys.stderr),
     legacy_windows=_LEGACY_WINDOWS_DEFAULT,
 )
 plain_out = Console(no_color=True, stderr=False)
@@ -186,6 +205,7 @@ def _print_message(
     *,
     no_color: bool,
     message_style: str | None = None,
+    fold: bool = False,
     **kwargs: Unpack[PrintKwargs],
 ) -> None:
     # The highlighter would recolour numbers and paths inside a one-colour line.
@@ -194,7 +214,31 @@ def _print_message(
         kwargs.setdefault("markup", False)
     if message_style and not console.no_color:
         kwargs.setdefault("style", message_style)
+    if fold and _fold_into_step(console, chrome, message, kwargs):
+        return
     console.print(*chrome, message, **kwargs)
+
+
+def _fold_into_step(
+    console: Console, chrome: list[Text], message: Any, kwargs: PrintKwargs
+) -> bool:
+    # lazy: bake.ui.run imports this module
+    from bake.ui.run.step import current_step
+
+    step = current_step()
+    if step is None or step.window is None:
+        return False
+    # a step that shows as one row keeps its messages with its output: gone on a pass
+    text = console.render_str(
+        str(message),
+        style=kwargs.get("style") or "",
+        emoji=kwargs.get("emoji"),
+        markup=kwargs.get("markup"),
+        highlight=kwargs.get("highlight"),
+    )
+    for line in Text(" ").join([*chrome, text]).split():
+        step.window.wrote(to_ansi(line))
+    return True
 
 
 def _marked(
@@ -205,13 +249,20 @@ def _marked(
     stderr: bool,
     no_color: bool,
     message_style: str | None = None,
+    fold: bool = False,
     **kwargs: Unpack[PrintKwargs],
 ) -> None:
     console = _get_console(stderr, no_color=no_color)
     # Text bypasses rich markup/highlight kwargs.
     mark_text = Text(mark, style=unstyled(console, mark_style))
     _print_message(
-        console, [mark_text], message, no_color=no_color, message_style=message_style, **kwargs
+        console,
+        [mark_text],
+        message,
+        no_color=no_color,
+        message_style=message_style,
+        fold=fold,
+        **kwargs,
     )
 
 
@@ -223,7 +274,13 @@ def success(
     **kwargs: Unpack[PrintKwargs],
 ) -> None:
     _marked(
-        message, mark=MARKS.ok, mark_style=BOLD_GREEN, stderr=stderr, no_color=no_color, **kwargs
+        message,
+        mark=MARKS.ok,
+        mark_style=BOLD_GREEN,
+        stderr=stderr,
+        no_color=no_color,
+        fold=stderr,
+        **kwargs,
     )
 
 
@@ -235,11 +292,14 @@ def info(
     no_color: bool = False,
     **kwargs: Unpack[PrintKwargs],
 ) -> None:
-    if label:
-        prefix(message, label=label, label_style=BLUE, stderr=stderr, no_color=no_color, **kwargs)
-        return
     console = _get_console(stderr, no_color=no_color)
-    _print_message(console, [], message, no_color=no_color, message_style=BLUE, **kwargs)
+    if label:
+        label_text = _get_prefix(console, emoji_code=None, label=label, label_style=BLUE)
+        _print_message(console, [label_text], message, no_color=no_color, fold=stderr, **kwargs)
+        return
+    _print_message(
+        console, [], message, no_color=no_color, message_style=BLUE, fold=stderr, **kwargs
+    )
 
 
 def _in_step() -> bool:
@@ -250,12 +310,12 @@ def _in_step() -> bool:
 
 
 def step(
-    name: str, *, collapse: bool = False, dry_run: bool = False
+    name: str, *, collapse: bool = False, dry_run: bool = False, name_width: int = 0
 ) -> AbstractContextManager[None]:
     # lazy: bake.ui.run imports this module
     from bake.ui.run.step import step as _step
 
-    return _step(name, collapse=collapse, dry_run=dry_run)
+    return _step(name, collapse=collapse, dry_run=dry_run, name_width=name_width)
 
 
 def echo(
@@ -368,16 +428,11 @@ def script_block(
         formatted = textwrap.dedent(script)
 
     # The script must copy cleanly: no markup, emoji, highlight or wrapping touches it.
-    print_kwargs: PrintKwargs = {
-        "highlight": False,
-        "markup": False,
-        "emoji": False,
-        "soft_wrap": True,
-    }
+    print_kwargs: PrintKwargs = {**VERBATIM, "soft_wrap": True}
     print_kwargs.update(kwargs)
     console = _get_console(stderr, no_color=no_color)
     script_text = formatted.strip("\n")
-    if bake_settings.github_actions and not _in_step():
+    if bake_settings.github_actions_workflow_commands() and not _in_step():
         # GitHub folds the group into one row; groups cannot nest, so block() keeps its rules.
         console.print(f"::group::{title}", **print_kwargs)
         console.print(script_text, **print_kwargs)
@@ -394,7 +449,7 @@ def warning(
     no_color: bool = False,
     **kwargs: Unpack[PrintKwargs],
 ) -> None:
-    if bake_settings.github_actions:
+    if bake_settings.github_actions_workflow_commands():
         console = _get_console(stderr, no_color=no_color)
         console.print(f"::warning::{message}", **kwargs)
         return
@@ -416,7 +471,7 @@ def error(
     no_color: bool = False,
     **kwargs: Unpack[PrintKwargs],
 ) -> None:
-    if bake_settings.github_actions:
+    if bake_settings.github_actions_workflow_commands():
         console = _get_console(stderr, no_color=no_color)
         console.print(f"::error::{message}", **kwargs)
         return
@@ -431,5 +486,8 @@ def flush() -> None:
 
 
 def github_action_add_mask(value: str, **kwargs: Unpack[PrintKwargs]) -> None:
+    # not github_actions_workflow_commands(): a nested bake masks too, or its secret reaches the log
     if bake_settings.github_actions:
-        out.print(f"::add-mask::{value}", **kwargs)
+        # any change Rich makes to the value (markup, emoji, highlight, wrap) masks another string
+        print_kwargs: PrintKwargs = {**kwargs, **VERBATIM, "soft_wrap": True}
+        out.print(f"::add-mask::{value}", **print_kwargs)

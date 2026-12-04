@@ -9,6 +9,37 @@
 - Before writing tests, read [tests/README.md](./tests/README.md).
 - Dependency bumps, with any small code changes they need, can go in any PR. Give a bump its own PR only when it needs large code changes.
 
+## Betas and release candidates
+
+A [beta](./GLOSSARY.md) and then a [release candidate](./GLOSSARY.md) let a downstream repo try breaking changes before they reach `main`. The `publish-pypi` job in `.github/workflows/ci.yml` publishes one to PyPI on every push to a pull request from `develop` or a `release/N` branch that carries the `pre-release` label, under the same condition that creates the pre-release tag. PyPI versions are permanent, and the job does not wait for the test or pre-commit jobs, so the order below matters.
+
+**The branches:**
+
+```text
+feature PRs ──squash──▶ develop
+develop ──PR, pre-release label──▶ release/N   beta:              0.0.95b1.post3
+release/N ──PR, pre-release label──▶ main      release candidate: 0.0.95rc1.post3, then the final release
+```
+
+`develop` lives for one feature effort: create it from `main`, and delete it once `release/N` reaches `main`.
+
+**Publishing:**
+
+1. Open the pull request (`develop` into `release/N` for betas, `release/N` into `main` for release candidates) without the label and get CI green.
+2. Add the `pre-release` label and rerun the ci workflow. That run publishes the first one.
+3. From then on every push to the pull request publishes a new one, a merged ticket branch included. Remove the label to pause publishing, and add it again to resume.
+4. To promote, squash-merge `develop` into `release/N`, then do the same on its pull request into `main`.
+
+The version is zerv's as it comes: the next patch, then `b1` on `develop` or `rc` plus the branch number on `release/N`, then `post` plus the commit distance, for example `0.0.95b1.post3` or `0.0.95rc1.post3`. PEP 440 orders them beta, release candidate, final. Published versions have gaps. A beta or release candidate gets its git tag and no GitHub release.
+
+**Before the first beta:** zerv and data-kit need final-version lower bounds for bakefile in their `pyproject.toml`. A lower bound that is itself a pre-release (`bakefile>=0.0.42a0`) makes uv accept pre-releases, so `uv lock --upgrade` would take a beta or release candidate unasked. Every other repo is safe: a final lower bound never resolves to a pre-release, and mise's `latest` skips them.
+
+**Trying one in a repo:**
+
+- Opt in with an exact pin in the project's dependencies: `bakefile[lib]==0.0.95b1.post3`. A stable global `bake` is enough, because it re-invokes under the `bakefile.py`'s Python and so runs the pre-release's code.
+- Leave by changing the pin to `>=` the final version: `bakefile[lib]>=0.0.95`.
+- For a global trial (the Global `bakefile.py`, or a repo that relies on the pipx copy), install the exact version: `mise use -g 'pipx:bakefile[extras=locked]@0.0.95b1.post3'`. Go back with the same command and `@latest`.
+
 ## CI caching
 
 ### GitHub Actions Cache Key Pattern

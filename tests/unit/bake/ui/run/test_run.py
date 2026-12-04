@@ -37,6 +37,7 @@ from bake.ui.logger.capsys import strip_ansi
 from bake.ui.look import MARKS
 from bake.ui.run import main
 from bake.ui.run.main import RunKwargs, RunScriptKwargs, RunUvKwargs
+from bake.ui.run.step import step as run_step
 from tests.utils.misc import flaky_on_macos_ci
 
 
@@ -2521,8 +2522,10 @@ class TestFailedCommandResultLine:
         assert re.fullmatch(rf"{MARKS.fail} echo boom; exit 3  exit 3  \d+\.\ds", err[-1])
 
     def test_captured_failure_ends_with_result_line_after_its_output(
-        self, capfd: pytest.CaptureFixture[str]
+        self, capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
     ) -> None:
+        # under `bake test` FORCE_COLOR makes the console interactive: a slow run drew two frames
+        monkeypatch.setattr(main.console.err, "is_interactive", False)
         _ = capfd.readouterr()
 
         with pytest.raises(typer.Exit) as exc_info:
@@ -2859,7 +2862,7 @@ class TestWaitInSlices:
         assert release.is_set()
         assert not thread.is_alive()
 
-    def test_wait_interruptibly_retries_until_the_wait_ends(self) -> None:
+    def testwait_interruptibly_retries_until_the_wait_ends(self) -> None:
         slices: list[float] = []
 
         def _wait(timeout: float) -> None:
@@ -2867,7 +2870,7 @@ class TestWaitInSlices:
             if len(slices) < 3:
                 raise TimeoutError
 
-        main._wait_interruptibly(_wait)
+        main.wait_interruptibly(_wait)
 
         assert slices == [main._WAIT_SLICE] * 3
 
@@ -3068,3 +3071,53 @@ class TestInteractive:
         thread.join()
 
         assert results == [0]
+
+
+class TestNestedBake:
+    # a child prints whether it was marked nested, read from its real environment
+    SHOW: ClassVar[list[str]] = [
+        sys.executable,
+        "-c",
+        "import os; print(os.environ.get('_BAKE_NESTED', 'top'))",
+    ]
+
+    @pytest.fixture(autouse=True)
+    def top_level(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.delenv("_BAKE_NESTED", raising=False)
+        monkeypatch.setattr(main.bake_settings, "bake_nested", False)
+
+    def captured(self, **kwargs: Any) -> str:
+        result = run(self.SHOW, capture_output=True, echo=False, **kwargs)
+        assert result.stdout is not None
+        return result.stdout.strip()
+
+    def test_a_command_whose_output_bake_holds_is_nested(self) -> None:
+        lines: list[str] = []
+        main.run_lines(self.SHOW, on_line=lines.append)
+        assert lines == ["1"]
+        assert self.captured() == "1"
+
+    def test_a_streamed_command_at_the_top_level_is_not_nested(
+        self, capfd: pytest.CaptureFixture[str]
+    ) -> None:
+        run(self.SHOW, echo=False)
+        assert capfd.readouterr().out.strip() == "top"
+
+    def test_a_streamed_command_inside_a_step_is_nested(
+        self, capfd: pytest.CaptureFixture[str]
+    ) -> None:
+        with run_step("outer"):
+            run(self.SHOW, echo=False)
+        assert "1" in capfd.readouterr().out.splitlines()
+
+    def test_a_nested_bake_passes_it_on_even_to_a_streamed_command(
+        self, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
+    ) -> None:
+        monkeypatch.setattr(main.bake_settings, "bake_nested", True)
+        run(self.SHOW, echo=False)
+        assert capfd.readouterr().out.strip() == "1"
+
+    def test_the_caller_env_can_take_it_off(self) -> None:
+        lines: list[str] = []
+        main.run_lines(self.SHOW, on_line=lines.append, env={"_BAKE_NESTED": None})
+        assert lines == ["top"]

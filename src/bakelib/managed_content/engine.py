@@ -327,6 +327,18 @@ class Template:
         body = self.render({}).removeprefix(self.header + "\n")
         return text.lstrip("\n") == body.lstrip("\n")
 
+    def read_without_header(self, text: str) -> dict[str, str] | None:
+        first = self.parts[0]
+        assert isinstance(first, str)
+        rest = first.removeprefix(self.header + "\n")
+        # the header may be followed by a blank line, which a hand file would not start with
+        blank = rest[: len(rest) - len(rest.lstrip("\n"))]
+        body = text.lstrip("\n")
+        reading = self.read(f"{self.header}\n{blank}{body}")
+        if reading is None or reading.changed_values:
+            return None
+        return reading.editable
+
     def changed(self, contents: Mapping[str, str]) -> dict[str, str]:
         return {
             name: value
@@ -735,6 +747,8 @@ def _block_contents(
             )
         if template.equals_defaults_without_header(current):
             return {}, ["taken over, it already equals what bake writes"]
+        if (found := template.read_without_header(current)) is not None:
+            return found, ["taken over, its editable blocks kept"]
         if force:
             return {}, []
         raise ManagedContentError(f"exists without the managed header; {FORCE_OR_DETACH_HINT}")
