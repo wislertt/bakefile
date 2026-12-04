@@ -1,7 +1,9 @@
+import functools
 import shlex
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
+from typing import ParamSpec, TypeVar
 
-from bake import CliTask, console
+from bake import CliTask, command, console
 
 DEMO = "demo"
 DEMO_FAILING = (
@@ -48,8 +50,32 @@ def shown_count() -> int:
     return len(_shown_lines)
 
 
-def stepped_line(
-    scene: str,
+# the scenes running now, innermost last, so a scene's `$ ...` line names its own command
+_scenes: list[str] = []
+P = ParamSpec("P")
+R = TypeVar("R")
+
+
+def scene(name: str, *, help: str) -> Callable[[Callable[P, R]], Callable[P, R]]:
+    def decorator(func: Callable[P, R]) -> Callable[P, R]:
+        @functools.wraps(func)
+        def in_scene(*args: P.args, **kwargs: P.kwargs) -> R:
+            _scenes.append(name)
+            try:
+                return func(*args, **kwargs)
+            finally:
+                _scenes.pop()
+
+        return command(name=name, group_name=DEMO, help=help)(in_scene)
+
+    return decorator
+
+
+def show_scene(*flags: str, api: str | None = None) -> None:
+    show_command(" ".join(["bake demo", _scenes[-1], *flags]), api=api)
+
+
+def stepped_flags(
     *,
     fast: int = 0,
     slow: int = 0,
@@ -60,8 +86,8 @@ def stepped_line(
     fail_fast: bool = False,
     concurrency: int = 0,
     verbose: bool = False,
-) -> str:
-    flags = [
+) -> list[str]:
+    return [
         *(["-" + "f" * fast] if fast else []),
         *(["-" + "s" * slow] if slow else []),
         *(f"--tier {shlex.quote(name)}" for name in tier or ()),
@@ -72,4 +98,3 @@ def stepped_line(
         *([f"-c {concurrency}"] if concurrency else []),
         *(["-v"] if verbose else []),
     ]
-    return " ".join(["bake demo", scene, *flags])

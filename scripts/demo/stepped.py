@@ -1,13 +1,13 @@
 from typing import Annotated
 
-from bake import Bakebook, command
+from bake import Bakebook
 from bakelib import Step, Steps, params, run_stepped
 from scripts.demo._common import (
-    DEMO,
     DEMO_FAILING,
     DEMO_PASSING,
-    show_command,
-    stepped_line,
+    scene,
+    show_scene,
+    stepped_flags,
 )
 
 DEMO_TIERS = ("fast", "medium", "slow")
@@ -80,10 +80,8 @@ class SteppedDemoBakebook(Bakebook):
             default_tier="medium",
         )
 
-    @command(
-        name="stepped",
-        group_name=DEMO,
-        help="A stepped command: checkpoints, a parallel batch, a lock and three tiers",
+    @scene(
+        "stepped", help="A stepped command: checkpoints, a parallel batch, a lock and three tiers"
     )
     def demo_stepped(
         self,
@@ -97,9 +95,8 @@ class SteppedDemoBakebook(Bakebook):
         concurrency: params.ConcurrencyOption = 0,
         verbose: params.StepsVerboseOption = False,
     ) -> None:
-        show_command(
-            stepped_line(
-                "stepped",
+        show_scene(
+            *stepped_flags(
                 fast=fast,
                 slow=slow,
                 tier=tier,
@@ -126,9 +123,9 @@ class SteppedDemoBakebook(Bakebook):
             verbose=verbose,
         )
 
-    @command(name="stepped-fail", group_name=DEMO, help="A stepped command, one batch step fails")
+    @scene("stepped-fail", help="A stepped command, one batch step fails")
     def demo_stepped_fail(self) -> None:
-        show_command(stepped_line("stepped-fail"))
+        show_scene()
         run_stepped(
             self.ctx,
             "stepped-fail",
@@ -137,13 +134,9 @@ class SteppedDemoBakebook(Bakebook):
             ),
         )
 
-    @command(
-        name="stepped-flat",
-        group_name=DEMO,
-        help="A stepped command without checkpoints or tiers, in declared order",
-    )
+    @scene("stepped-flat", help="A stepped command without checkpoints or tiers, in declared order")
     def demo_stepped_flat(self) -> None:
-        show_command(stepped_line("stepped-flat"))
+        show_scene()
         run_stepped(
             self.ctx,
             "stepped-flat",
@@ -157,13 +150,12 @@ class SteppedDemoBakebook(Bakebook):
             ),
         )
 
-    @command(
-        name="stepped-error-fail",
-        group_name=DEMO,
+    @scene(
+        "stepped-error-fail",
         help="A stepped command with a misspelt at=, failing before any step runs",
     )
     def demo_stepped_error_fail(self) -> None:
-        show_command(stepped_line("stepped-error-fail"))
+        show_scene()
         run_stepped(
             self.ctx,
             "stepped-error-fail",

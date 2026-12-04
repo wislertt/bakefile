@@ -17,7 +17,8 @@ from scripts.demo._common import (
     DEMO_TTY,
     DEMO_WITH_FAILURE,
     demo_tasks,
-    show_command,
+    scene,
+    show_scene,
     shown_count,
 )
 from scripts.demo.meta import MetaDemoBakebook
@@ -30,25 +31,19 @@ class DemoBakebook(SteppedDemoBakebook, MetaDemoBakebook):
     def get_group_kwargs(self) -> dict[str, GroupKwargs]:
         return {**super().get_group_kwargs(), DEMO: GroupKwargs(help="Play each demo scene")}
 
-    @command(name="parallel", group_name=DEMO, help="A parallel batch, all entries pass")
+    @scene("parallel", help="A parallel batch, all entries pass")
     def demo_parallel(self) -> None:
-        show_command("bake demo parallel", api="ParallelCliTaskRunner(tasks).run()")
+        show_scene(api="ParallelCliTaskRunner(tasks).run()")
         ParallelCliTaskRunner(demo_tasks(DEMO_PASSING)).run()
 
-    @command(name="parallel-fail", group_name=DEMO, help="A parallel batch, one entry fails")
+    @scene("parallel-fail", help="A parallel batch, one entry fails")
     def demo_parallel_fail(self) -> None:
-        show_command("bake demo parallel-fail", api="ParallelCliTaskRunner(tasks).run()")
+        show_scene(api="ParallelCliTaskRunner(tasks).run()")
         ParallelCliTaskRunner(demo_tasks(DEMO_WITH_FAILURE)).run()
 
-    @command(
-        name="parallel-many",
-        group_name=DEMO,
-        help="A parallel batch with more entries than terminal rows",
-    )
+    @scene("parallel-many", help="A parallel batch with more entries than terminal rows")
     def demo_parallel_many(self) -> None:
-        show_command(
-            "bake demo parallel-many", api="ParallelCliTaskRunner(tasks, max_workers=12).run()"
-        )
+        show_scene(api="ParallelCliTaskRunner(tasks, max_workers=12).run()")
         tasks = [
             CliTask(
                 f"examples/ex-{i:02d}",
@@ -59,76 +54,57 @@ class DemoBakebook(SteppedDemoBakebook, MetaDemoBakebook):
         tasks[7] = CliTask(tasks[7].name, "echo resolving; sleep 4; echo built")
         ParallelCliTaskRunner(tasks, max_workers=12).run()
 
-    @command(name="sequential", group_name=DEMO, help="A sequential batch, all entries pass")
+    @scene("sequential", help="A sequential batch, all entries pass")
     def demo_sequential(self) -> None:
-        show_command("bake demo sequential", api="SequentialCliTaskRunner(tasks).run()")
+        show_scene(api="SequentialCliTaskRunner(tasks).run()")
         SequentialCliTaskRunner(demo_tasks(DEMO_PASSING)).run()
 
-    @command(name="sequential-fail", group_name=DEMO, help="A sequential batch, one entry fails")
+    @scene("sequential-fail", help="A sequential batch, one entry fails")
     def demo_sequential_fail(self) -> None:
-        show_command("bake demo sequential-fail", api="SequentialCliTaskRunner(tasks).run()")
+        show_scene(api="SequentialCliTaskRunner(tasks).run()")
         SequentialCliTaskRunner(demo_tasks(DEMO_WITH_FAILURE)).run()
 
-    @command(
-        name="sequential-captured",
-        group_name=DEMO,
-        help="A sequential batch with stream=False, all entries pass",
-    )
+    @scene("sequential-captured", help="A sequential batch with stream=False, all entries pass")
     def demo_sequential_captured(self) -> None:
-        show_command(
-            "bake demo sequential-captured",
+        show_scene(
             api="SequentialCliTaskRunner(tasks, stream=False).run()",
         )
         SequentialCliTaskRunner(demo_tasks(DEMO_PASSING), stream=False).run()
 
-    @command(
-        name="sequential-captured-fail",
-        group_name=DEMO,
-        help="A sequential batch with stream=False, one entry fails",
-    )
+    @scene("sequential-captured-fail", help="A sequential batch with stream=False, one entry fails")
     def demo_sequential_captured_fail(self) -> None:
-        show_command(
-            "bake demo sequential-captured-fail",
+        show_scene(
             api="SequentialCliTaskRunner(tasks, stream=False).run()",
         )
         SequentialCliTaskRunner(demo_tasks(DEMO_WITH_FAILURE), stream=False).run()
 
-    @command(
-        name="sequential-collapse",
-        group_name=DEMO,
-        help="A sequential batch with collapse=True, all entries pass",
-    )
+    @scene("sequential-collapse", help="A sequential batch with collapse=True, all entries pass")
     def demo_sequential_collapse(self) -> None:
-        show_command(
-            "bake demo sequential-collapse",
+        show_scene(
             api="SequentialCliTaskRunner(tasks, collapse=True).run()",
         )
         tasks = demo_tasks({**DEMO_PASSING, "long": DEMO_LONG})
         SequentialCliTaskRunner(tasks, collapse=True).run()
 
-    @command(
-        name="sequential-collapse-fail",
-        group_name=DEMO,
-        help="A sequential batch with collapse=True, one entry fails",
+    @scene(
+        "sequential-collapse-fail", help="A sequential batch with collapse=True, one entry fails"
     )
     def demo_sequential_collapse_fail(self) -> None:
-        show_command(
-            "bake demo sequential-collapse-fail",
+        show_scene(
             api="SequentialCliTaskRunner(tasks, collapse=True).run()",
         )
         tasks = demo_tasks({**DEMO_PASSING, "long": DEMO_LONG_FAILING})
         SequentialCliTaskRunner(tasks, collapse=True).run()
 
-    @command(name="dry-run", group_name=DEMO, help="A parallel batch under --dry-run")
+    @scene("dry-run", help="A parallel batch under --dry-run")
     def demo_dry_run(self) -> None:
-        show_command("bake demo dry-run", api="ParallelCliTaskRunner(tasks, dry_run=True).run()")
+        show_scene(api="ParallelCliTaskRunner(tasks, dry_run=True).run()")
         tasks = demo_tasks({"simple": "bake update -ff", "python_package": "bake update -ff"})
         ParallelCliTaskRunner(tasks, dry_run=True).run()
 
-    @command(name="helpers", group_name=DEMO, help="Every console helper, colour on then off")
+    @scene("helpers", help="Every console helper, colour on then off")
     def demo_helpers(self) -> None:
-        show_command(
-            "bake demo helpers",
+        show_scene(
             api="console.success(...), console.block(...) and the other helpers",
         )
         for no_color in (False, True):
@@ -148,9 +124,9 @@ class DemoBakebook(SteppedDemoBakebook, MetaDemoBakebook):
             console.thin_line("thin_line", no_color=no_color)
             console.echo("after thin_line()", stderr=True, no_color=no_color)
 
-    @command(name="script", group_name=DEMO, help="A script block, copyable line by line")
+    @scene("script", help="A script block, copyable line by line")
     def demo_script(self) -> None:
-        show_command("bake demo script", api="console.script_block(title, script)")
+        show_scene(api="console.script_block(title, script)")
         console.script_block(
             "Script: deploy",
             """
@@ -162,37 +138,36 @@ class DemoBakebook(SteppedDemoBakebook, MetaDemoBakebook):
             """,
         )
 
-    @command(name="run", group_name=DEMO, help="A shell command of ctx.run that passes")
+    @scene("run", help="A shell command of ctx.run that passes")
     def demo_run(self) -> None:
-        show_command("bake demo run", api="ctx.run(...)")
+        show_scene(api="ctx.run(...)")
         self.ctx.run("echo resolving; sleep 0.3; echo built")
         self.ctx.run("sleep 0.8")
 
-    @command(name="run-fail", group_name=DEMO, help="A shell command of ctx.run that fails")
+    @scene("run-fail", help="A shell command of ctx.run that fails")
     def demo_run_fail(self) -> None:
-        show_command("bake demo run-fail", api="ctx.run(...)")
+        show_scene(api="ctx.run(...)")
         self.ctx.run(DEMO_FAILING, stream=False, capture_output=True, check=False)
         self.ctx.run(DEMO_FAILING)
 
-    @command(name="run-collapse", group_name=DEMO, help="ctx.run with collapse=True, passing")
+    @scene("run-collapse", help="ctx.run with collapse=True, passing")
     def demo_run_collapse(self) -> None:
-        show_command("bake demo run-collapse", api="ctx.run(..., collapse=True)")
+        show_scene(api="ctx.run(..., collapse=True)")
         self.ctx.run(DEMO_LONG, collapse=True)
         self.ctx.run(DEMO_PASSING["docs"], collapse=True)
 
-    @command(name="run-collapse-fail", group_name=DEMO, help="ctx.run with collapse=True, failing")
+    @scene("run-collapse-fail", help="ctx.run with collapse=True, failing")
     def demo_run_collapse_fail(self) -> None:
-        show_command("bake demo run-collapse-fail", api="ctx.run(..., collapse=True)")
+        show_scene(api="ctx.run(..., collapse=True)")
         self.ctx.run(DEMO_LONG_FAILING, collapse=True, check=False)
         self.ctx.run(DEMO_FAILING, collapse=True)
 
-    @command(
-        name="run-interactive",
-        group_name=DEMO,
+    @scene(
+        "run-interactive",
         help="ctx.run with interactive=True: the command gets bake's own terminal",
     )
     def demo_run_interactive(self) -> None:
-        show_command("bake demo run-interactive", api="ctx.run(..., interactive=True)")
+        show_scene(api="ctx.run(..., interactive=True)")
         self.ctx.run(DEMO_TTY, interactive=True)
         with self.ctx.step("Setting up tools", collapse=True):
             self.ctx.run(DEMO_LONG)
@@ -210,32 +185,30 @@ class DemoBakebook(SteppedDemoBakebook, MetaDemoBakebook):
             self.ctx.run("sleep 0.2; echo 'pre-commit installed'")
             self.ctx.run(DEMO_PASSING["docs"])
 
-    @command(name="step", group_name=DEMO, help="Two ctx.step blocks that pass")
+    @scene("step", help="Two ctx.step blocks that pass")
     def demo_step(self) -> None:
-        show_command("bake demo step", api="ctx.step(...)")
+        show_scene(api="ctx.step(...)")
         self._demo_tools()
         self._demo_project()
 
-    @command(name="step-fail", group_name=DEMO, help="A ctx.step block whose command fails")
+    @scene("step-fail", help="A ctx.step block whose command fails")
     def demo_step_fail(self) -> None:
-        show_command("bake demo step-fail", api="ctx.step(...)")
+        show_scene(api="ctx.step(...)")
         self._demo_tools(fail=True)
 
-    @command(name="step-collapse", group_name=DEMO, help="ctx.step with collapse=True, passing")
+    @scene("step-collapse", help="ctx.step with collapse=True, passing")
     def demo_step_collapse(self) -> None:
-        show_command("bake demo step-collapse", api="ctx.step(..., collapse=True)")
+        show_scene(api="ctx.step(..., collapse=True)")
         self._demo_tools(collapse=True)
 
-    @command(
-        name="step-collapse-fail", group_name=DEMO, help="ctx.step with collapse=True, failing"
-    )
+    @scene("step-collapse-fail", help="ctx.step with collapse=True, failing")
     def demo_step_collapse_fail(self) -> None:
-        show_command("bake demo step-collapse-fail", api="ctx.step(..., collapse=True)")
+        show_scene(api="ctx.step(..., collapse=True)")
         self._demo_tools(collapse=True, fail=True)
 
-    @command(name="step-nested", group_name=DEMO, help="ctx.step blocks inside a ctx.step")
+    @scene("step-nested", help="ctx.step blocks inside a ctx.step")
     def demo_step_nested(self) -> None:
-        show_command("bake demo step-nested", api="ctx.step(...) inside ctx.step(...)")
+        show_scene(api="ctx.step(...) inside ctx.step(...)")
         with self.ctx.step("setup-dev"):
             self._demo_tools()
             self._demo_project()
@@ -291,11 +264,11 @@ class DemoBakebook(SteppedDemoBakebook, MetaDemoBakebook):
         meant_to_fail = {"foreach-undeclared"}
         wrong = []
         silent = []
-        for name, scene in scenes.items():
+        for name, play in scenes.items():
             console.line(name)
             shown = shown_count()
             try:
-                scene()
+                play()
                 failed = False
             except typer.Exit as exc:
                 failed = exc.exit_code != 0
