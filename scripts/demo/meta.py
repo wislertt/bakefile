@@ -5,7 +5,7 @@ import typer.rich_utils
 
 from bake._typer_compat import UsageError
 from bakelib import MetaBakebook, Step, Steps, params, run_stepped
-from scripts.demo._common import DEMO_PASSING, pause, scene, show_command, show_scene, stepped_flags
+from scripts.demo._common import demo_passing, pause, scene, show_command, show_scene, stepped_flags
 
 
 class MetaDemoBakebook(MetaBakebook):
@@ -38,7 +38,7 @@ class MetaDemoBakebook(MetaBakebook):
                     parallel=True,
                     nested_rows=self._sub_bakebook_names(),
                 ),
-                "lint": Step(lambda: self.ctx.run(DEMO_PASSING["simple"]), parallel=True),
+                "lint": Step(lambda: self.ctx.run(demo_passing()["simple"]), parallel=True),
                 "package": Step(lambda: self.ctx.run(f"{pause(0.5)}; echo 'built dist/'")),
             }
         )

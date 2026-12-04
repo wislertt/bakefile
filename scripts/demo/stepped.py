@@ -3,8 +3,8 @@ from typing import Annotated
 from bake import Bakebook
 from bakelib import Step, Steps, params, run_stepped
 from scripts.demo._common import (
-    DEMO_FAILING,
-    DEMO_PASSING,
+    demo_failing,
+    demo_passing,
     pause,
     scene,
     show_scene,
@@ -36,19 +36,19 @@ class SteppedDemoBakebook(Bakebook):
                     machine_lock="demo",
                 ),
                 "lint": Step(
-                    lambda: self.ctx.run(DEMO_PASSING["simple"]),
+                    lambda: self.ctx.run(demo_passing()["simple"]),
                     at="check",
                     tier="fast",
                     parallel=True,
                 ),
                 "typecheck": Step(
-                    lambda: self.ctx.run(DEMO_PASSING["python_package"]),
+                    lambda: self.ctx.run(demo_passing()["python_package"]),
                     at="check",
                     tier="medium",
                     parallel=True,
                 ),
                 "docs": Step(
-                    lambda: self.ctx.run(DEMO_PASSING["docs"]),
+                    lambda: self.ctx.run(demo_passing()["docs"]),
                     at="check",
                     tier="medium",
                     parallel=True,
@@ -131,7 +131,7 @@ class SteppedDemoBakebook(Bakebook):
             self.ctx,
             "stepped-fail",
             lambda: self._get_demo_steps().replace(
-                "typecheck", run=lambda: self.ctx.run(DEMO_FAILING)
+                "typecheck", run=lambda: self.ctx.run(demo_failing())
             ),
         )
 
@@ -144,8 +144,8 @@ class SteppedDemoBakebook(Bakebook):
             lambda: Steps(
                 {
                     "build": Step(lambda: self.ctx.run(f"{pause(0.4)}; echo built")),
-                    "lint": Step(lambda: self.ctx.run(DEMO_PASSING["simple"]), parallel=True),
-                    "docs": Step(lambda: self.ctx.run(DEMO_PASSING["docs"]), parallel=True),
+                    "lint": Step(lambda: self.ctx.run(demo_passing()["simple"]), parallel=True),
+                    "docs": Step(lambda: self.ctx.run(demo_passing()["docs"]), parallel=True),
                     "test": Step(lambda: self.ctx.run(f"{pause(0.6)}; echo '12 passed'")),
                 }
             ),

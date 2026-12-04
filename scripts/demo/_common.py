@@ -8,36 +8,59 @@ from bake import CliTask, command, console
 DEMO = "demo"
 
 
+# off a terminal, or under `demo all --fast`, nothing waits: a log gains nothing from the pause
+_pausing = [console.err.is_interactive]
+
+
+def skip_pauses() -> None:
+    _pausing[0] = False
+
+
 def pause(seconds: float) -> str:
-    # the pause lets live rows show on a terminal; a log, as in CI, gains nothing from it
-    return f"sleep {seconds}" if console.err.is_interactive else "true"
+    return f"sleep {seconds}" if _pausing[0] else "true"
 
 
-DEMO_FAILING = (
-    f"echo out; {pause(0.3)}; echo 'warning: lockfile is stale' >&2; {pause(0.2)};"
-    " echo 'out again'; echo 'error: boom (from stderr)' >&2; exit 3"
-)
+def demo_failing() -> str:
+    return (
+        f"echo out; {pause(0.3)}; echo 'warning: lockfile is stale' >&2; {pause(0.2)};"
+        " echo 'out again'; echo 'error: boom (from stderr)' >&2; exit 3"
+    )
+
+
 # Shared by every batch scene, so each look is compared on the same entries.
-DEMO_PASSING = {
-    # quiet: prints nothing, so a streamed sequential run shows it as one result line
-    "quiet": pause(1),
-    "simple": (
-        f"{pause(0.8)}; printf '\\033[32mgreen\\033[0m raw output\\n'; {pause(0.4)}; echo done"
-    ),
-    "python_package": f"echo resolving; {pause(1.2)}; echo built",
-    "docs": (
-        f"{pause(0.6)}; for i in 1 2 3; do printf '\\rprogress %s/3' $i; {pause(0.3)}; done; echo"
-    ),
-}
-DEMO_WITH_FAILURE = {**DEMO_PASSING, "python_package": DEMO_FAILING}
+def demo_passing() -> dict[str, str]:
+    return {
+        # quiet: prints nothing, so a streamed sequential run shows it as one result line
+        "quiet": pause(1),
+        "simple": (
+            f"{pause(0.8)}; printf '\\033[32mgreen\\033[0m raw output\\n'; {pause(0.4)}; echo done"
+        ),
+        "python_package": f"echo resolving; {pause(1.2)}; echo built",
+        "docs": (
+            f"{pause(0.6)}; for i in 1 2 3; do printf '\\rprogress %s/3' $i; {pause(0.3)}; done;"
+            " echo"
+        ),
+    }
+
+
+def demo_with_failure() -> dict[str, str]:
+    return {**demo_passing(), "python_package": demo_failing()}
+
+
 # long enough to scroll the collapse window
-DEMO_LONG = f'for i in $(seq 1 16); do echo "step $i/16: building module_$i"; {pause(0.15)}; done'
+def demo_long() -> str:
+    return f'for i in $(seq 1 16); do echo "step $i/16: building module_$i"; {pause(0.15)}; done'
+
+
+def demo_long_failing() -> str:
+    return (
+        f'for i in $(seq 1 12); do echo "step $i/16: building module_$i"; {pause(0.15)}; done;'
+        " echo 'error: module_12 failed to compile' >&2; exit 2"
+    )
+
+
 # prints the terminal device, or `not a tty` without one (CI, piped)
 DEMO_TTY = "tty || true"
-DEMO_LONG_FAILING = (
-    f'for i in $(seq 1 12); do echo "step $i/16: building module_$i"; {pause(0.15)}; done;'
-    " echo 'error: module_12 failed to compile' >&2; exit 2"
-)
 
 
 def demo_tasks(scripts: dict[str, str]) -> list[CliTask]:
