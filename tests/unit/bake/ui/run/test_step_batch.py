@@ -1,6 +1,7 @@
 import importlib
 import io
 import re
+import sys
 import threading
 import time
 from contextlib import nullcontext
@@ -17,6 +18,7 @@ from bake.ui.run.step_batch import StepBatch
 step_module = importlib.import_module("bake.ui.run.step")
 step_batch_module = importlib.import_module("bake.ui.run.step_batch")
 TIME = r"\d+\.\ds"
+_SLEEP_THEN_SAY_SLEPT = [sys.executable, "-c", "import time; time.sleep(30); print('slept')"]
 
 
 class _NoLive:
@@ -203,7 +205,8 @@ class TestStepBatch:
         def late_step(batch: StepBatch) -> None:
             with batch.step("late"):
                 assert interrupted.wait(5)
-                exit_codes.append(run("sleep 30; echo slept", check=False).returncode)
+                # no shell: on Windows a kill right after start can miss a shell's child
+                exit_codes.append(run(_SLEEP_THEN_SAY_SLEPT, check=False).returncode)
 
         with pytest.raises(KeyboardInterrupt), StepBatch(["late"], collapse=True) as batch:
             worker = threading.Thread(target=late_step, args=(batch,))

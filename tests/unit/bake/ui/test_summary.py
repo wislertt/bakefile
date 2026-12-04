@@ -125,7 +125,15 @@ def test_a_long_detail_line_wraps_under_the_indent_on_a_terminal(
 
 def _console(monkeypatch: pytest.MonkeyPatch, *, interactive: bool, **kwargs) -> io.StringIO:
     buf = io.StringIO()
-    err = Console(file=buf, force_terminal=True, force_interactive=interactive, width=40, **kwargs)
+    # legacy_windows: rich would keep the last column free, so a Windows line ends one short
+    err = Console(
+        file=buf,
+        force_terminal=True,
+        force_interactive=interactive,
+        width=40,
+        legacy_windows=False,
+        **kwargs,
+    )
     monkeypatch.setattr(console, "err", err)
     return buf
 

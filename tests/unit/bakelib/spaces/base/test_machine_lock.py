@@ -1,5 +1,4 @@
 import os
-import signal
 import subprocess
 import sys
 import threading
@@ -115,7 +114,7 @@ def test_a_waiter_names_the_holder_and_repeats_with_the_elapsed_time(
 
     assert said[0] == (
         f'waiting for machine lock "brew": held by pid {holder.pid} '
-        f"(bake update in {tmp_path / 'zerv'})"
+        f"(bake update in {machine_lock_module._home_relative(tmp_path / 'zerv')})"
     )
     assert said[1].startswith(said[0] + ", 0.")
     assert said[1].endswith("s")
@@ -132,7 +131,7 @@ def test_the_lock_is_free_at_once_when_its_holder_is_killed(
     _until(lambda: said)
 
     killed_at = time.monotonic()
-    os.kill(holder.pid, signal.SIGKILL)
+    holder.kill()
     thread.join(timeout=10)
 
     assert got

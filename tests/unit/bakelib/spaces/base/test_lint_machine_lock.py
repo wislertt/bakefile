@@ -119,8 +119,10 @@ def test_a_step_waits_for_its_machine_lock_and_names_the_holder(
 
     assert time.monotonic() - t0 >= 0.3
     err = strip_ansi(capsys.readouterr().err)
+    # on Windows the temp folder is under the home folder, so it is shown from ~
+    folder = machine_lock_module._home_relative(Path.cwd())
     assert (
-        f'waiting for machine lock "brew": held by pid {os.getpid()} (bake update in {Path.cwd()})'
+        f'waiting for machine lock "brew": held by pid {os.getpid()} (bake update in {folder})'
     ) in err
     assert held["brew"] is True
     assert f"{MARKS.ok} brew" in err
