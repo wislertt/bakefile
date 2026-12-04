@@ -1,4 +1,5 @@
 import contextlib
+import hashlib
 import json
 import re
 import shlex
@@ -47,6 +48,8 @@ CD = ".github/workflows/cd.yml"
 TEST_WORKFLOW = ".github/workflows/test.yml"
 LINT_WORKFLOW = ".github/workflows/lint.yml"
 PUBLISH_WORKFLOW = ".github/workflows/publish.yml"
+OLD_PRE_COMMIT_WORKFLOW = ".github/workflows/pre-commit.yml"
+OLD_PRE_COMMIT_TEXT = "name: pre-commit\non:\n    workflow_call:\n"
 SEMANTIC_PR_WORKFLOW = ".github/workflows/semantic-pull-request.yml"
 RULE = "    # ====================================================\n"
 MORE_JOBS = "    # (editable) more jobs below\n"
@@ -971,6 +974,39 @@ class TestEditedBlocks:
 
 
 class TestUpgrade:
+    @staticmethod
+    def _with_old_pre_commit_workflow(project: Path, text: str) -> None:
+        # what a v0.0.94 sync left: the file and its bake.lock entry
+        _sync(FlowFirst, project)
+        (project / OLD_PRE_COMMIT_WORKFLOW).write_text(text)
+        digest = hashlib.sha256(OLD_PRE_COMMIT_TEXT.encode()).hexdigest()
+        with (project / "bake.lock").open("a") as lock:
+            lock.write(
+                f'\n[managed-content."{OLD_PRE_COMMIT_WORKFLOW}"]\n'
+                'template = "bakelib.spaces.github_actions:pre-commit.yml"\n'
+                f'hash = "sha256:{digest}"\n'
+            )
+
+    def test_sync_deletes_the_old_pre_commit_workflow(self, tmp_path: Path) -> None:
+        self._with_old_pre_commit_workflow(tmp_path, OLD_PRE_COMMIT_TEXT)
+
+        files = _sync(FlowFirst, tmp_path)
+
+        assert OLD_PRE_COMMIT_WORKFLOW not in files
+        assert LINT_WORKFLOW in files
+        assert OLD_PRE_COMMIT_WORKFLOW not in files["bake.lock"]
+
+    def test_sync_keeps_an_edited_old_pre_commit_workflow_as_the_project_own(
+        self, tmp_path: Path
+    ) -> None:
+        edited = OLD_PRE_COMMIT_TEXT + "# my own step\n"
+        self._with_old_pre_commit_workflow(tmp_path, edited)
+
+        files = _sync(FlowFirst, tmp_path)
+
+        assert files[OLD_PRE_COMMIT_WORKFLOW] == edited
+        assert OLD_PRE_COMMIT_WORKFLOW not in files["bake.lock"]
+
     @pytest.mark.parametrize("path", [CI, CD])
     def test_edited_blocks_of_the_previous_layout_drop_with_a_note(
         self, tmp_path: Path, path: str, capsys: pytest.CaptureFixture
