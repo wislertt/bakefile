@@ -34,10 +34,12 @@ class MyBakebook(PythonSpace):
                     machine_lock="examples-cache",
                 ),
                 "compile-bytecode": Step(
-                    lambda: self.ctx.run("sleep 0.5 && echo 'bytecode compiled'"), parallel=True
+                    lambda: self.ctx.run("sleep 0.5 && echo 'bytecode compiled'"),
+                    parallel=True,
                 ),
                 "collect-tests": Step(
-                    lambda: self.ctx.run("sleep 0.5 && echo 'tests collected'"), parallel=True
+                    lambda: self.ctx.run("sleep 0.5 && echo 'tests collected'"),
+                    parallel=True,
                 ),
                 "verify": Step(lambda: self.ctx.run("echo 'cache verified'")),
             }
@@ -46,7 +48,9 @@ class MyBakebook(PythonSpace):
     # fails on purpose, so the foreach demo has a real failure to show
     @command(help="Check the package is ready to release")
     def check(self) -> None:
-        console.error("python-package is not ready to release: version 0.1.0 is unreleased")
+        console.error(
+            "python-package is not ready to release: version 0.1.0 is unreleased",
+        )
         raise SystemExit(1)
 
 

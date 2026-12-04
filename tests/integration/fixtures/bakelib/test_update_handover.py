@@ -70,7 +70,8 @@ def test_update_prints_one_merged_tally_for_its_two_processes(project: Path) -> 
     lines = strip_ansi(result.stderr or "").rstrip().splitlines()
     tallies = [line for line in lines if " passed" in line]
     assert len(tallies) == 1
-    assert tallies[0].startswith("✓ update  5 passed in ")
+    # a warning added while a step runs marks that step warned
+    assert tallies[0].startswith("! update  3 passed, 2 warned in ")
     assert [line[2:] for line in lines[-3:-1]] == ["remark of update", "remark of post-update"]
     assert lines[-1] == tallies[0]
     assert lines[-4] == ""
