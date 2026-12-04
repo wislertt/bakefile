@@ -19,7 +19,7 @@ from bakelib.spaces.base.steps import CiWorkflow
 from bakelib.utils import Fetch
 
 from ._job_text import JOB_BODY_INDENT, as_lines, indent, pin_blocks
-from .shared_ci import PUBLISH, SHARED_WORKFLOWS, StackCi, fill_shared_workflows
+from .shared_ci import PUBLISH, SHARED_WORKFLOWS, HookToolRun, StackCi, fill_shared_workflows
 from .space import GitHubActionsSpace
 
 CI = ".github/workflows/ci.yml"
@@ -322,14 +322,17 @@ class ZervFlowGitHubActionsSpace(GitHubActionsSpace):
         return jobs
 
     def _fill_shared_workflows(self, jobs: ZervFlowJobs) -> None:
+        command = self._get_hook_tool_ci_command()
         stack = StackCi(
             install_commands=self._get_ci_install_commands(),
             cache_paths=self._get_ci_cache_paths(),
             steps=self._get_ci_steps(),
             test_matrix=self._get_ci_test_matrix(),
             test_inputs=self._get_ci_test_inputs(),
-            hook_tool=self.hook_tool,
-            hook_tool_ci_command=self._get_hook_tool_ci_command(),
+            # a CI command counts only from a hook tool
+            hook_tool_run=HookToolRun(self.hook_tool, command)
+            if self.hook_tool is not None and command is not None
+            else None,
         )
         for workflow, secrets in fill_shared_workflows(jobs.workflows, stack).items():
             caller = SHARED_CI_CALLERS[workflow]
