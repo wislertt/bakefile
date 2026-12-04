@@ -27,7 +27,7 @@ name, folder = sys.argv[1:]
 os.chdir(folder)
 sys.argv[1:] = ["update"]
 with machine_lock(name):
-    print("held", flush=True)
+    print("held", os.getpid(), flush=True)
     time.sleep(60)
 """
 
@@ -41,6 +41,9 @@ def cache_home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     return home
 
 
+_holder_pids: dict[subprocess.Popen[str], int] = {}
+
+
 @pytest.fixture
 def holder(cache_home: Path, tmp_path: Path) -> Generator[subprocess.Popen[str]]:
     # a second real process: an OS lock is only proven across processes
@@ -51,10 +54,14 @@ def holder(cache_home: Path, tmp_path: Path) -> Generator[subprocess.Popen[str]]
         [sys.executable, "-c", _HOLD, "brew", str(folder)], stdout=subprocess.PIPE, text=True
     )
     assert proc.stdout is not None
-    assert proc.stdout.readline().strip() == "held"
+    word, pid = proc.stdout.readline().split()
+    assert word == "held"
+    # on Windows a venv's python is a launcher, so the holder's own pid is not proc.pid
+    _holder_pids[proc] = int(pid)
     yield proc
     proc.kill()
     proc.wait()
+    del _holder_pids[proc]
 
 
 def _wait_in_thread(
@@ -113,7 +120,7 @@ def test_a_waiter_names_the_holder_and_repeats_with_the_elapsed_time(
     assert not got
 
     assert said[0] == (
-        f'waiting for machine lock "brew": held by pid {holder.pid} '
+        f'waiting for machine lock "brew": held by pid {_holder_pids[holder]} '
         f"(bake update in {machine_lock_module._home_relative(tmp_path / 'zerv')})"
     )
     assert said[1].startswith(said[0] + ", 0.")

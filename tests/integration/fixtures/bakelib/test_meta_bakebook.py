@@ -173,6 +173,8 @@ def test_foreach_shows_one_sub_bakebook_waiting_for_the_others_machine_lock(
 ) -> None:
     _ = isolate_virtual_env
     monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
+    # captured output runs on a pty: without this every redraw of the live rows is counted
+    monkeypatch.setenv("TTY_INTERACTIVE", "0")
     (tmp_path / "bakefile.py").write_text(textwrap.dedent(LOCK_ROOT_BAKEFILE))
     for name in ["a", "b"]:
         (tmp_path / name).mkdir()

@@ -14,9 +14,10 @@ BAKE = "bake"
 @pytest.mark.skipif(sys.platform == "win32", reason="examples integration is untested on Windows")
 def test_python_package(python_package_copy: Path) -> None:
     env = get_project_env(python_package_copy)
+    # -v: a passing step's output is shown only on request, and the asserts below read it
 
     result = run(
-        [BAKE, "setup-dev"],
+        [BAKE, "setup-dev", "-v"],
         cwd=python_package_copy,
         env=env,
         check=False,
@@ -30,7 +31,7 @@ def test_python_package(python_package_copy: Path) -> None:
     assert "packages" in stderr
 
     result = run(
-        [BAKE, "update"],
+        [BAKE, "update", "-v"],
         cwd=python_package_copy,
         env=env,
         capture_output=True,
