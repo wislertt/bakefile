@@ -76,6 +76,9 @@ class TestStepsReading:
 
         assert list(source) == ["a"]
 
+    def test_steps_repr_names_its_class_and_steps(self) -> None:
+        assert repr(_lint_steps({"a": A})) == f"Steps({{'a': {A!r}}})"
+
 
 class TestStepsAdd:
     def test_add_appends_in_the_given_order_and_returns_the_collection(self) -> None:

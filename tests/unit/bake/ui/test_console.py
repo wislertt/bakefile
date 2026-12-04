@@ -540,3 +540,38 @@ def test_a_console_on_a_pipe_keeps_forced_colour_but_redraws_only_when_asked(
     )
 
     assert result.stdout.strip() == expected
+
+
+class _Stream(io.StringIO):
+    def __init__(self, *, tty: bool) -> None:
+        super().__init__()
+        self._tty = tty
+
+    def isatty(self) -> bool:
+        return self._tty
+
+
+@pytest.mark.parametrize(
+    ("github_actions", "tty", "tty_interactive", "expected"),
+    [
+        (True, True, False, False),
+        (False, False, False, False),
+        (False, True, False, None),
+        (False, False, True, None),
+    ],
+    ids=["github actions", "pipe", "terminal", "pipe asked to redraw"],
+)
+def test_a_console_redraws_only_on_a_terminal_or_when_asked_and_never_in_github_actions(
+    monkeypatch: pytest.MonkeyPatch,
+    local_run: mock.MagicMock,
+    github_actions: bool,
+    tty: bool,
+    tty_interactive: bool,
+    expected: bool | None,
+) -> None:
+    local_run.github_actions = github_actions
+    monkeypatch.delenv("TTY_INTERACTIVE", raising=False)
+    if tty_interactive:
+        monkeypatch.setenv("TTY_INTERACTIVE", "1")
+
+    assert console._force_interactive(_Stream(tty=tty)) is expected

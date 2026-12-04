@@ -259,6 +259,26 @@ def test_lint_shows_the_error_of_a_step_that_raises_and_keeps_going(
     assert commands_ran(err) == ["check-a", "check-b"]
 
 
+def test_lint_on_a_terminal_shows_the_error_of_a_step_that_raises_under_its_row(
+    real_ctx: Context, terminal: io.StringIO
+) -> None:
+    def broken() -> None:
+        raise RuntimeError("no [config] found")
+
+    class Broken(SteppedSpace):
+        def _get_lint_steps(self) -> LintSteps:
+            return super()._get_lint_steps().replace("format-a", run=broken)
+
+    with real_ctx, pytest.raises(typer.Exit):
+        Broken().lint()
+
+    lines = strip_ansi(terminal.getvalue()).splitlines()
+    at = next(i for i, line in enumerate(lines) if line.startswith(f"{MARKS.fail} format-a"))
+    under = [line.strip() for line in lines[at + 1 :] if line.strip().startswith(MARKS.gutter)]
+    assert under[0] == f"{MARKS.gutter} Traceback (most recent call last):"
+    assert f"{MARKS.gutter} RuntimeError: no [config] found" in under
+
+
 def test_lint_opens_a_group_per_step_in_github_actions(
     real_ctx: Context, capsys: pytest.CaptureFixture, monkeypatch: pytest.MonkeyPatch
 ) -> None:

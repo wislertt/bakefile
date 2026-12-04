@@ -2,6 +2,7 @@ import importlib
 import io
 import re
 import subprocess
+import threading
 from collections.abc import Iterator
 
 import pytest
@@ -358,6 +359,18 @@ class TestStepGitHubActions:
         assert lines[3] == "::endgroup::"
         assert re.fullmatch(rf"{MARKS.ok} outer  {TIME}", lines[4])
 
+    def test_dry_run_step_that_passes_closes_its_group_without_a_result_line(
+        self, gha: io.StringIO
+    ) -> None:
+        with console.step("Build", dry_run=True):
+            run("true", dry_run=True)
+
+        assert [line for line in _lines(gha) if line] == [
+            "::group::Build",
+            f"{MARKS.cmd} true",
+            "::endgroup::",
+        ]
+
     def test_script_inside_a_step_does_not_open_a_nested_group(self, gha: io.StringIO) -> None:
         with console.step("outer"):
             console.script_block("deploy", "echo hi")
@@ -415,3 +428,18 @@ class TestCtxStep:
         assert lines[0] == f"{MARKS.start} Build"
         assert lines[1] == f"{MARKS.cmd} exit 2"
         assert lines[2:] == []
+
+
+class TestWindow:
+    def test_a_window_without_a_live_area_ignores_pause_resume_and_widen(
+        self, err: io.StringIO
+    ) -> None:
+        window = step_module.Window(None, 0, threading.Lock())
+
+        window.pause()
+        window.wrote("kept")
+        window.widen(40)
+        window.resume()
+
+        assert window.record == ["kept"]
+        assert err.getvalue() == ""

@@ -6,11 +6,15 @@ import threading
 import time
 from collections.abc import Callable, Generator
 from pathlib import Path
+from types import SimpleNamespace
+from typing import Any
 
 import pytest
 
+from bakelib.spaces.base import machine_lock as machine_lock_module
 from bakelib.spaces.base.machine_lock import (
     MachineLockWaitStopped,
+    _pid_alive,
     machine_lock,
     machine_locks_dir,
 )
@@ -179,6 +183,24 @@ def test_a_waiter_says_another_bake_process_when_the_recorded_pid_is_not_alive(
     assert said == ['waiting for machine lock "brew": held by another bake process']
 
 
+@pytest.mark.skipif(
+    sys.platform == "win32" or os.geteuid() == 0,
+    reason="needs a live process this user may not signal",
+)
+def test_a_waiter_names_a_holder_it_may_not_signal_as_alive(cache_home: Path) -> None:
+    said: list[str] = []
+    with machine_lock("brew"):
+        # pid 1 is always alive and belongs to root, so signalling it is refused
+        (cache_home / "bake" / "locks" / "brew.holder").write_text(
+            '{"pid": 1, "command": "bake update", "folder": "/x"}'
+        )
+        thread, _got = _wait_in_thread("brew", said)
+        _until(lambda: said)
+
+    thread.join(timeout=10)
+    assert said == ['waiting for machine lock "brew": held by pid 1 (bake update in /x)']
+
+
 def test_holder_details_take_no_part_in_who_gets_the_lock(cache_home: Path) -> None:
     locks = cache_home / "bake" / "locks"
     locks.mkdir(parents=True)
@@ -239,3 +261,38 @@ def test_a_name_that_is_not_a_plain_file_name_is_refused(cache_home: Path, name:
     _ = cache_home
     with pytest.raises(ValueError, match="machine lock name"), machine_lock(name):
         pass
+
+
+class _Kernel32:
+    def __init__(self, *, handle: int, exit_code: int) -> None:
+        self._handle = handle
+        self._exit_code = exit_code
+        self.closed: list[int] = []
+
+    def OpenProcess(self, _access: int, _inherit: bool, _pid: int) -> int:  # noqa: N802
+        return self._handle
+
+    def GetExitCodeProcess(self, _handle: int, code: Any) -> int:  # noqa: N802
+        code._obj.value = self._exit_code
+        return 1
+
+    def CloseHandle(self, handle: int) -> None:  # noqa: N802
+        self.closed.append(handle)
+
+
+@pytest.mark.parametrize(
+    ("handle", "exit_code", "alive"),
+    [(7, 259, True), (7, 0, False), (0, 259, False)],
+    ids=["still active", "exited", "no such process"],
+)
+def test_on_windows_a_pid_is_alive_while_its_exit_code_is_still_active(
+    monkeypatch: pytest.MonkeyPatch, handle: int, exit_code: int, alive: bool
+) -> None:
+    kernel32 = _Kernel32(handle=handle, exit_code=exit_code)
+    monkeypatch.setattr(machine_lock_module.sys, "platform", "win32")
+    monkeypatch.setattr(
+        machine_lock_module.ctypes, "windll", SimpleNamespace(kernel32=kernel32), raising=False
+    )
+
+    assert _pid_alive(1234) is alive
+    assert kernel32.closed == ([handle] if handle else [])

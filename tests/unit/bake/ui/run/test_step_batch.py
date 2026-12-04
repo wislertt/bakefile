@@ -2,6 +2,7 @@ import importlib
 import io
 import re
 import threading
+import time
 from contextlib import nullcontext
 
 import pytest
@@ -192,3 +193,27 @@ class TestStepBatch:
             batch.step("a"),
         ):
             run("true", interactive=True)
+
+    def test_a_command_started_after_ctrl_c_is_killed_and_its_step_prints_nothing(
+        self, err: io.StringIO
+    ) -> None:
+        interrupted = threading.Event()
+        exit_codes: list[int] = []
+
+        def late_step(batch: StepBatch) -> None:
+            with batch.step("late"):
+                assert interrupted.wait(5)
+                exit_codes.append(run("sleep 30; echo slept", check=False).returncode)
+
+        with pytest.raises(KeyboardInterrupt), StepBatch(["late"], collapse=True) as batch:
+            worker = threading.Thread(target=late_step, args=(batch,))
+            worker.start()
+            raise KeyboardInterrupt
+        started = time.monotonic()
+        interrupted.set()
+        worker.join(timeout=10)
+
+        assert time.monotonic() - started < 5
+        assert exit_codes and exit_codes[0] != 0
+        assert "slept" not in err.getvalue()
+        assert "late" not in _lines(err)

@@ -219,6 +219,22 @@ def test_a_long_output_line_ends_at_the_edge_of_a_terminal_and_stays_whole_in_a_
         assert line == f"  {long}"
 
 
+def test_a_long_nested_warning_wraps_under_its_step_on_a_terminal(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    buf = _console(monkeypatch, interactive=True, no_color=True)
+    summary = RunSummary()
+    summary.warning(" ".join(["word"] * 12), markup=False, under="mise-upgrade")
+    summary.tally("update  1 warned", StepsResult(warned=["mise-upgrade"]))
+
+    summary.print()
+
+    head, *tail = strip_ansi(buf.getvalue()).splitlines()[2:]
+    assert head.startswith(f"  {MARKS.warn} mise-upgrade: word")
+    assert tail
+    assert all(line.startswith("    word") and len(line) <= 40 for line in tail)
+
+
 def test_a_nested_warning_in_github_actions_is_an_annotation_that_names_its_step(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

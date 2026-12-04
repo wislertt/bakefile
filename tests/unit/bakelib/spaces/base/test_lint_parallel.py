@@ -235,6 +235,22 @@ def test_lint_fail_fast_lets_the_running_steps_of_a_batch_finish_and_starts_no_n
     assert rest == ["  ✗ fails (exit 3)"]
 
 
+def test_lint_fail_fast_one_at_a_time_skips_the_rest_of_the_batch(real_ctx: Context) -> None:
+    timeline = _Timeline()
+    steps = {
+        "fails": _check(failing(3)),
+        "never": _check(timeline.step("never")),
+        "never-either": _check(timeline.step("never-either")),
+    }
+    with real_ctx, pytest.raises(typer.Exit):
+        _space(steps).lint(concurrency=1, fail_fast=True)
+
+    assert timeline.events == []
+    first, *rest = _tally(real_ctx)
+    assert first.startswith("lint  0 passed, 1 failed, 2 skipped in ")
+    assert rest == ["  ✗ fails (exit 3)"]
+
+
 def test_lint_keeps_going_in_a_batch_and_lists_the_failed_steps_in_plan_order(
     real_ctx: Context,
 ) -> None:
