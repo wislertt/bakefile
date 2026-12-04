@@ -13,7 +13,7 @@ from rich.live import Live
 from rich.text import Text
 
 from bake.ui import console
-from bake.ui.look import print_lines
+from bake.ui.look import print_lines, to_ansi
 from bake.ui.run.display import (
     BatchDisplay,
     Entry,
@@ -37,6 +37,7 @@ from bake.ui.run.main import (
     wait_interruptibly,
 )
 from bake.ui.run.step import _INDENT, ROW_LINES, StepWindow, current_step, step_depth, widen_step
+from bake.utils.settings import bake_settings
 
 
 @dataclass(frozen=True, slots=True)
@@ -103,6 +104,10 @@ class CliTaskRunner:
         # a step's live row holds the rows, so the step's row stays above them
         window = outer.window if outer is not None else None
         self._window = window if isinstance(window, StepWindow) else None
+        # a step that prints whole when it ends, as a parallel one off a terminal, holds the rows
+        self._record = window if window is not None and not window.live else None
+        # a step outside opened the group already
+        self._group = outer is None and bake_settings.github_actions_workflow_commands()
         self._display = self._make_display()
         self._t0 = 0.0
 
@@ -127,6 +132,9 @@ class CliTaskRunner:
     def _print(self, lines: list[Text]) -> None:
         if self._window is not None:
             self._window.keep(lines)
+        elif self._record is not None:
+            for line in lines:
+                self._record.wrote(to_ansi(line))
         else:
             print_lines(console.err, lines)
 
@@ -142,6 +150,7 @@ class CliTaskRunner:
         return self._new_display(
             show_success_output=self.show_success_output,
             show_fail_output=self.show_fail_output,
+            group=self._group,
             **options,
         )
 

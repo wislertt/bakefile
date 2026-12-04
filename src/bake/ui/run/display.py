@@ -14,6 +14,7 @@ from bake.ui.look import (
     result_line,
     start_line,
     to_plain,
+    whole_lines,
 )
 
 MAX_LIVE_WIDTH = 100
@@ -82,6 +83,7 @@ class BatchDisplay:
         show_fail_output: bool = True,
         show_start: bool = False,
         window: int = 0,
+        group: bool = False,
         name_style: str = "bold",
         name_width: int = 0,
         indent: int = 0,
@@ -92,6 +94,7 @@ class BatchDisplay:
         self.indent = indent
         self.show_success_output = show_success_output
         self.window = window
+        self.group = group
         self.show_start = show_start
         self.show_fail_output = show_fail_output
         self.marks = marks
@@ -115,9 +118,16 @@ class BatchDisplay:
                 state.ended_at, state.exit_code = at, exit_code
                 state.status, state.note = status, note
                 lines = [self._result_line(state)]
-                if self._shows_output(state):
-                    lines += gutter_block(state.lines, marks=self.marks)
-                return lines
+                if not self._shows_output(state):
+                    return lines
+                if self.group:
+                    # GitHub folds the output under the entry's name, as it does a step's
+                    name = state.entry.name
+                    return [
+                        *whole_lines([f"::group::{name}", *state.lines, "::endgroup::"]),
+                        *lines,
+                    ]
+                return lines + gutter_block(state.lines, marks=self.marks)
 
     def frame(self, width: int, height: int, now: float) -> list[Text]:
         running = [s for s in self._states if s.started_at is not None and s.ended_at is None]

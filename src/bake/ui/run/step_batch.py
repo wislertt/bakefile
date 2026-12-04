@@ -63,7 +63,7 @@ class StepBatch:
         self._names = list(names)
         self._name_width = name_width
         self._folded = outer.window if outer is not None else None
-        self._group = outer is None and bake_settings.github_actions
+        self._group = outer is None and bake_settings.github_actions_workflow_commands()
         self._indent = 0 if self._folded is not None else _INDENT * step_depth()
         display = BatchDisplay(
             [Entry(name, None) for name in names],

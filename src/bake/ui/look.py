@@ -1,3 +1,4 @@
+import re
 import sys
 from collections.abc import Iterable
 from dataclasses import dataclass
@@ -20,6 +21,7 @@ __all__ = [
     "cmd_line",
     "format_duration",
     "gutter_block",
+    "is_lifted_command",
     "print_lines",
     "result_line",
     "start_line",
@@ -27,6 +29,7 @@ __all__ = [
     "to_ansi",
     "to_plain",
     "unstyled",
+    "whole_lines",
 ]
 
 
@@ -136,27 +139,42 @@ def start_line(
     return line
 
 
+# a group stays out: GitHub cannot nest one inside the group the outer bake opened
+_LIFTED_COMMAND = re.compile(r"::(?!(?:end)?group::)[a-z][a-z-]*(?: .*?)?::")
+
+
+def is_lifted_command(line: str) -> bool:
+    return _LIFTED_COMMAND.match(line) is not None
+
+
 class GutterLine(Text):
     # wraps only on an interactive terminal, so CI logs and files keep each line whole
-    def __init__(self, raw: str, *, marks: Marks = MARKS, styled: bool = True) -> None:
-        super().__init__("  ")
+    def __init__(
+        self, raw: str, *, marks: Marks = MARKS, styled: bool = True, gutter: bool | None = None
+    ) -> None:
         body = Text.from_ansi(raw.rsplit("\r", 1)[-1])
-        self.append(marks.gutter, style="dim" if styled else "")
-        self.append(" ")
+        if gutter is None:
+            # a workflow command works only at the start of a line, as an annotation or mask
+            gutter = not is_lifted_command(body.plain)
+        super().__init__("  " if gutter else "")
+        if gutter:
+            self.append(marks.gutter, style="dim" if styled else "")
+            self.append(" ")
         self.append_text(body if styled else Text(body.plain))
         self._raw = raw
         self._marks = marks
-        self._prefix_len = 3 + len(marks.gutter)
+        self._gutter = gutter
+        self._prefix_len = 3 + len(marks.gutter) if gutter else 0
 
     def plain_copy(self) -> "GutterLine":
-        return GutterLine(self._raw, marks=self._marks, styled=False)
+        return GutterLine(self._raw, marks=self._marks, styled=False, gutter=self._gutter)
 
     def __rich__(self) -> "_GutterRender":
         # console.print joins Text objects into one before rendering; this keeps the line apart.
         return _GutterRender(self)
 
     def __rich_console__(self, console: Console, options: ConsoleOptions) -> Iterable[Segment]:
-        if not console.is_interactive:
+        if not console.is_interactive or not self._gutter:
             yield from self.render(console)
             yield Segment.line()
             return
@@ -192,6 +210,11 @@ def to_ansi(line: Text) -> str:
 
 def gutter_block(lines: list[str], *, marks: Marks = MARKS) -> list[Text]:
     return [GutterLine(line, marks=marks) for line in lines]
+
+
+def whole_lines(lines: list[str]) -> list[Text]:
+    # inside a GitHub group, which frames them, lines go out as written
+    return [GutterLine(line, gutter=False) for line in lines]
 
 
 def unstyled(console: Console, style: str) -> str:

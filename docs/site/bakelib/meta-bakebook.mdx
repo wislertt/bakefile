@@ -74,7 +74,7 @@ A failed SubBakebook prints its output at once, stdout and stderr merged in the 
   ✗ services/billing (exit 3)
 ```
 
-Piped or in CI, nothing is redrawn: only the result lines, failure output and summary are printed. With `-c 1`, each SubBakebook's output streams raw between its start and result lines. Ctrl-C stops every running SubBakebook and leaves the terminal clean.
+Piped or in CI, nothing is redrawn: only the result lines, failure output and summary are printed. In GitHub Actions, a SubBakebook's shown output is a folded `::group::` named by its path, with its result line after the group, and each SubBakebook prints as a local run inside it. With `-c 1`, each SubBakebook's output streams raw between its start and result lines. Ctrl-C stops every running SubBakebook and leaves the terminal clean.
 
 ## Foreach commands
 

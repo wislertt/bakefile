@@ -106,7 +106,7 @@ mise all tools are installed
 ✓ Setting up tools  0.9s
 ```
 
-Steps nest and print flat. `collapse=True` folds every `ctx.run` of the step into one spinner line with the last 8 output lines below it, and leaves only `✓ name  time` after a pass. A failure prints the `✗` line, one result line per finished command and the failing command's full output under a `│` gutter. Without an interactive terminal, and under `bake -n`, the step prints as without `collapse`. In GitHub Actions the outermost step becomes a folded `::group::`, with its result line after the group.
+Steps nest and print flat. `collapse=True` folds every `ctx.run` of the step into one spinner line with the last 8 output lines below it, and leaves only `✓ name  time` after a pass. A failure prints the `✗` line, one result line per finished command and the failing command's full output under a `│` gutter. Without an interactive terminal, and under `bake -n`, the step prints as without `collapse`. In GitHub Actions the outermost step becomes a folded `::group::`, with its result line after the group. A `bake` run inside a step, or started by `foreach`, prints as it would locally inside that group: no groups or annotations of its own, since GitHub cannot nest groups.
 
 ## Run summary
 

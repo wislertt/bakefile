@@ -20,6 +20,7 @@ ENV__BAKE_REINVOKED = "_BAKE_REINVOKED"
 ENV__BAKE_RUN_SUMMARY_FILE = "_BAKE_RUN_SUMMARY_FILE"
 ENV__BAKE_CONCURRENCY_BUDGET = "_BAKE_CONCURRENCY_BUDGET"
 ENV__BAKE_ROW_WIDTH = "_BAKE_ROW_WIDTH"
+ENV__BAKE_NESTED = "_BAKE_NESTED"
 
 PlatformType = Literal["macos", "linux", "windows", "other"]
 
@@ -59,6 +60,7 @@ class BakeSettings(BaseSettings):
     no_color: bool = False
     platform: PlatformType = Field(default_factory=_detect_platform)
     bake_reinvoked: bool = Field(default=False, alias=ENV__BAKE_REINVOKED)
+    bake_nested: bool = Field(default=False, alias=ENV__BAKE_NESTED)
     bake_config_dir: Path | None = None
     xdg_config_home: Path | None = None
     bake_script_env_warn_limit: Annotated[int, Field(ge=0)] = 100
@@ -81,6 +83,10 @@ class BakeSettings(BaseSettings):
         if self.no_color:
             return False
         return os.environ.get(ENV_NO_COLOR, "") == ""
+
+    def github_actions_workflow_commands(self) -> bool:
+        # a nested bake prints as a local one: the bake around it holds the output and its group
+        return self.github_actions and not self.bake_nested
 
     def setup_bake_logging(
         self,

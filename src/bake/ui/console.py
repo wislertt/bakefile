@@ -433,7 +433,7 @@ def script_block(
     print_kwargs.update(kwargs)
     console = _get_console(stderr, no_color=no_color)
     script_text = formatted.strip("\n")
-    if bake_settings.github_actions and not _in_step():
+    if bake_settings.github_actions_workflow_commands() and not _in_step():
         # GitHub folds the group into one row; groups cannot nest, so block() keeps its rules.
         console.print(f"::group::{title}", **print_kwargs)
         console.print(script_text, **print_kwargs)
@@ -450,7 +450,7 @@ def warning(
     no_color: bool = False,
     **kwargs: Unpack[PrintKwargs],
 ) -> None:
-    if bake_settings.github_actions:
+    if bake_settings.github_actions_workflow_commands():
         console = _get_console(stderr, no_color=no_color)
         console.print(f"::warning::{message}", **kwargs)
         return
@@ -472,7 +472,7 @@ def error(
     no_color: bool = False,
     **kwargs: Unpack[PrintKwargs],
 ) -> None:
-    if bake_settings.github_actions:
+    if bake_settings.github_actions_workflow_commands():
         console = _get_console(stderr, no_color=no_color)
         console.print(f"::error::{message}", **kwargs)
         return
@@ -487,5 +487,8 @@ def flush() -> None:
 
 
 def github_action_add_mask(value: str, **kwargs: Unpack[PrintKwargs]) -> None:
+    # not github_actions_workflow_commands(): a nested bake masks too, or its secret reaches the log
     if bake_settings.github_actions:
-        out.print(f"::add-mask::{value}", **kwargs)
+        # any change Rich makes to the value (markup, emoji, highlight, wrap) masks another string
+        print_kwargs: PrintKwargs = {**kwargs, **VERBATIM, "soft_wrap": True}
+        out.print(f"::add-mask::{value}", **print_kwargs)

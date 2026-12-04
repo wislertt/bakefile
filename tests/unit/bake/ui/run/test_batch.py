@@ -25,6 +25,7 @@ from bake.ui.run.batch import (
     spawn_env,
 )
 from bake.ui.run.display import BatchDisplay, Entry, EntryStarted
+from bake.ui.run.step_batch import StepBatch
 
 # Import the module (not the re-exported classes) so monkeypatch can patch its globals.
 rc = importlib.import_module("bake.ui.run.batch")
@@ -811,3 +812,55 @@ class TestSequentialCollapse:
     def test_needs_stream(self) -> None:
         with pytest.raises(ValueError, match="stream=True"):
             SequentialCliTaskRunner([task("a")], stream=False, collapse=True)
+
+
+class TestGitHubActions:
+    @pytest.fixture(autouse=True)
+    def gha(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setattr(rc.bake_settings, "github_actions", True)
+        monkeypatch.setattr(rc.bake_settings, "bake_nested", False)
+
+    def test_failed_entry_output_folds_into_a_group_before_its_result_line(
+        self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
+    ) -> None:
+        fake_commands(monkeypatch, {"boom": (["out", "::error::broke"], 3)})
+
+        with pytest.raises(typer.Exit):
+            ParallelCliTaskRunner([task("ok"), task("boom")], show_summary=False).run()
+
+        lines = printed(capsys)
+        assert lines[lines.index("::group::boom") + 1 :][:3] == [
+            "out",
+            "::error::broke",
+            "::endgroup::",
+        ]
+        assert re.fullmatch(rf"✗ boom  exit 3  {TIME}", lines[lines.index("::endgroup::") + 1])
+        assert lines.count("::group::boom") == 1
+        assert not any(line.startswith("::group::ok") for line in lines)
+
+    def test_nested_bake_keeps_the_gutter_and_opens_no_group(
+        self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
+    ) -> None:
+        monkeypatch.setattr(rc.bake_settings, "bake_nested", True)
+        fake_commands(monkeypatch, {"boom": (["out"], 3)})
+
+        with pytest.raises(typer.Exit):
+            ParallelCliTaskRunner([task("boom")], show_summary=False).run()
+
+        lines = printed(capsys)
+        assert re.fullmatch(rf"✗ boom  exit 3  {TIME}", lines[0])
+        assert lines[1] == "  │ out"
+        assert not any(line.startswith("::") for line in lines)
+
+    def test_rows_inside_a_parallel_step_print_inside_its_group(
+        self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
+    ) -> None:
+        fake_commands(monkeypatch)
+
+        with StepBatch(["examples"]) as batch, batch.step("examples"):
+            ParallelCliTaskRunner([task("a"), task("b")], show_summary=False).run()
+
+        lines = printed(capsys)
+        assert lines[0] == "::group::examples"
+        assert [line.split()[:2] for line in lines[1:3]] == [["✓", "a"], ["✓", "b"]]
+        assert lines[3] == "::endgroup::"

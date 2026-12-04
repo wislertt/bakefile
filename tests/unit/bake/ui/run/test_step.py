@@ -348,6 +348,17 @@ class TestStepGitHubActions:
         monkeypatch.setattr(step_module.bake_settings, "github_actions", True)
         return err
 
+    def test_nested_bake_opens_no_group_inside_the_outer_bake_group(
+        self, monkeypatch: pytest.MonkeyPatch, gha: io.StringIO
+    ) -> None:
+        monkeypatch.setattr(step_module.bake_settings, "bake_nested", True)
+        with console.step("outer"):
+            pass
+
+        lines = [line for line in _lines(gha) if line]
+        assert lines[0] == f"{MARKS.start} outer"
+        assert not any(line.startswith("::") for line in lines)
+
     def test_outermost_step_is_a_group_with_its_result_after_it(self, gha: io.StringIO) -> None:
         with console.step("outer"), console.step("inner"):
             pass

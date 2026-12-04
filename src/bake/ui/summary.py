@@ -196,7 +196,7 @@ def _print_entry(entry: SummaryEntry, *, nested: bool = False) -> None:
 
 def _print_nested_first(entry: SummaryEntry, first: str) -> None:
     step = entry.under or ""
-    if bake_settings.github_actions:
+    if bake_settings.github_actions_workflow_commands():
         # an annotation stands alone, so it names its step and keeps the line start
         named = f"{escape(step) if entry.markup else step}: {first}"
         _PRINTERS[entry.severity](named, markup=entry.markup, emoji=entry.markup)

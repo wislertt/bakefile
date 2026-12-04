@@ -406,7 +406,7 @@ def step(
     outer = _current.get()
     t0 = time.monotonic()
     folded = outer.window if outer is not None else None
-    group = outer is None and bake_settings.github_actions
+    group = outer is None and bake_settings.github_actions_workflow_commands()
     indent = 0 if folded is not None else _INDENT * step_depth()
     # a dry run prints each command, which a collapsing window would hide
     own = _open(name, folded, group, collapse and not dry_run, name_width, indent)
