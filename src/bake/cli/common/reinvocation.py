@@ -65,33 +65,46 @@ def _reinvoke_with_detected_python(
     env = os.environ.copy()
     env[ENV__BAKE_REINVOKED] = "1"
 
+    returncode = _run_cli(target_python, cli_module, env=env, cwd=cwd)
+    if returncode == 0:
+        raise SystemExit(0)
+
+    # the pre-run check only finds the package, so a broken dependency shows up here
+    from bake.manage.find_python import _can_import, resync_script_env
+
+    if _can_import(target_python, cli_module):
+        raise SystemExit(returncode)
+    # the CLI could not import, so the bakefile never loaded and no task ran: safe to run again
+    healed_python = (
+        resync_script_env(bakefile_path, target_python, cli_module) if bakefile_path else None
+    )
+    if healed_python is not None:
+        returncode = _run_cli(healed_python, cli_module, env=env, cwd=cwd)
+        if returncode == 0 or _can_import(healed_python, cli_module):
+            raise SystemExit(returncode)
+    script_path = bakefile_path or DEFAULT_FILE_NAME
+    console.error(
+        f"Re-invoked CLI failed: the script environment at {target_python} is broken "
+        f"(cannot import {cli_module}).\n"
+        f"Run {style.code(f'uv sync --script {script_path}')} or delete the environment "
+        f"directory and retry."
+    )
+    raise SystemExit(returncode)
+
+
+def _run_cli(python: Path, cli_module: str, *, env: dict[str, str], cwd: Path | None) -> int:
     sys.stdout.flush()
     sys.stderr.flush()
     try:
-        result = subprocess.run(
+        return subprocess.run(
             # -P: keep cwd off sys.path so its packages can't shadow the bakefile's imports
-            [str(target_python), "-P", "-m", cli_module, *sys.argv[1:]],
+            [str(python), "-P", "-m", cli_module, *sys.argv[1:]],
             env=env,
             cwd=cwd,
-        )
+        ).returncode
     except KeyboardInterrupt as e:
         # User pressed Ctrl+C - exit cleanly with standard SIGINT exit code (128 + 2)
         raise SystemExit(130) from e
-
-    if result.returncode != 0:
-        # Defense in depth for the race where the env is corrupted between the
-        # find_python_path probe and this exec: re-check and print a remediation hint.
-        from bake.manage.find_python import _can_import
-
-        if not _can_import(target_python, cli_module):
-            script_path = bakefile_path or DEFAULT_FILE_NAME
-            console.error(
-                f"Re-invoked CLI failed: the script environment at {target_python} is broken "
-                f"(cannot import {cli_module}).\n"
-                f"Run {style.code(f'uv sync --script {script_path}')} or delete the environment "
-                f"directory and retry."
-            )
-    raise SystemExit(result.returncode)
 
 
 DetectStatus = Literal["no_bakefile", "no_project_python", "unified", "switch"]

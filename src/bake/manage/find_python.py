@@ -181,15 +181,16 @@ def _can_find_package(python_path: Path, package: str) -> bool:
     return result.returncode == 0
 
 
-def _create_bakefile_venv(bakefile_path: Path) -> Path | None:
+def _create_bakefile_venv(bakefile_path: Path, *, reinstall: bool = False) -> Path | None:
     """Create bakefile-level venv and return Python path."""
     lock_path = _find_bakefile_lock(bakefile_path)
+    reinstall_flag = ["--reinstall"] if reinstall else []
 
     if lock_path:
         # Use frozen sync if lock exists
         logger.debug("Syncing bakefile with frozen lock")
         run_uv(
-            ["sync", "--script", str(bakefile_path.name), "--frozen"],
+            ["sync", "--script", str(bakefile_path.name), "--frozen", *reinstall_flag],
             check=True,
             cwd=bakefile_path.parent,
             echo=False,
@@ -198,7 +199,7 @@ def _create_bakefile_venv(bakefile_path: Path) -> Path | None:
         # Create new lock and sync
         logger.debug("Creating bakefile lock and syncing")
         run_uv(
-            ["sync", "--script", str(bakefile_path.name)],
+            ["sync", "--script", str(bakefile_path.name), *reinstall_flag],
             check=True,
             cwd=bakefile_path.parent,
             echo=False,
@@ -211,6 +212,19 @@ def _create_bakefile_venv(bakefile_path: Path) -> Path | None:
         )
 
     return _find_bakefile_python(bakefile_path)
+
+
+def resync_script_env(bakefile_path: Path, broken_python: Path, cli_module: str) -> Path | None:
+    if not bakefile_path.exists() or not is_standalone_bakefile(bakefile_path):
+        return None
+    console.warning(
+        f"Script environment at {broken_python} is broken (cannot import {cli_module}). Re-syncing."
+    )
+    try:
+        # a package deleted from disk can leave its dist-info behind, which a plain sync trusts
+        return _create_bakefile_venv(bakefile_path, reinstall=True)
+    except subprocess.CalledProcessError:
+        return None
 
 
 def _create_project_venv(project_root: Path) -> Path | None:
