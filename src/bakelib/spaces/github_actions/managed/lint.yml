@@ -1,4 +1,4 @@
-name: pre-commit
+name: lint
 
 on:
     workflow_call:
@@ -19,29 +19,28 @@ defaults:
         shell: bash
 
 jobs:
-    pre-commit:
-        name: pre-commit
-        runs-on: {% editable pre_commit_runs_on %}ubuntu-latest{% endeditable %} # (editable)
-        timeout-minutes: {% editable pre_commit_timeout %}30{% endeditable %} # (editable)
+    lint:
+        name: lint
+        runs-on: {% editable lint_runs_on %}ubuntu-latest{% endeditable %} # (editable)
+        timeout-minutes: {% editable lint_timeout %}30{% endeditable %} # (editable)
         steps:
             - name: checkout
               # (editable) pin
-              uses: actions/checkout@{% editable pin_pre_commit_actions_checkout %}3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1{% endeditable %}
+              uses: actions/checkout@{% editable pin_lint_actions_checkout %}3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1{% endeditable %}
 
             {% hook before_tools %}
             - name: setup-mise
               # (editable) pin
-              uses: jdx/mise-action@{% editable pin_pre_commit_jdx_mise_action %}3277a0f272901982804abc53abd93520db809be4 # v5.4.0{% endeditable %}
+              uses: jdx/mise-action@{% editable pin_lint_jdx_mise_action %}3277a0f272901982804abc53abd93520db809be4 # v5.4.0{% endeditable %}
 
             - name: cache-deps
               env:
                   CACHE_KEY_PREFIX: deps-${{ github.workflow }}-${{ github.job }}-${{ runner.os }}
-                  CACHE_KEY_DEPS: ${{ hashFiles('.pre-commit-config.yaml', {{ bakefile.ci_cache_key_files }}) }}
+                  CACHE_KEY_DEPS: ${{ hashFiles({{ bakefile.ci_cache_key_files }}) }}
               # (editable) pin
-              uses: actions/cache@{% editable pin_pre_commit_actions_cache %}55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0{% endeditable %}
+              uses: actions/cache@{% editable pin_lint_actions_cache %}55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0{% endeditable %}
               with:
                   path: |
-                      ~/.cache/pre-commit
                       {% hook cache_paths %}
                   key: ${{ env.CACHE_KEY_PREFIX }}-${{ env.CACHE_KEY_DEPS }}-${{ github.run_id }}-${{ github.run_attempt }}
                   restore-keys: |
@@ -51,15 +50,13 @@ jobs:
 
             {% hook install %}
             {% hook after_install %}
-            - name: run-pre-commit
-              run: SKIP=lint pre-commit run --all-files
-
+            {% hook hook_tool_run %}
             - name: run-lint-slow
               run: bake lint --slow
 
             {% hook after_test %}
             # (editable) more steps below
-{% editable pre_commit_steps %}
+{% editable lint_steps %}
 {% endeditable %}
 
     # (editable) more jobs below

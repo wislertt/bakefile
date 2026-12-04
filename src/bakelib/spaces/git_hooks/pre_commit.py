@@ -6,6 +6,7 @@ from bakelib.managed_content import ManagedFile
 from bakelib.spaces.base import (
     LINT_GIT_HOOK,
     BaseSpace,
+    CiStep,
     GitHook,
     GitStage,
     SetupDevStep,
@@ -15,6 +16,22 @@ from bakelib.spaces.base import (
 )
 
 PRE_COMMIT_CONFIG = ".pre-commit-config.yaml"
+CACHE_KEY = "${{ env.CACHE_KEY_PREFIX }}-${{ env.CACHE_KEY_DEPS }}"
+# the key line would pass the line limit written out
+CACHE_PRE_COMMIT = """\
+- name: cache-pre-commit
+  env:
+      CACHE_KEY_PREFIX: pre-commit-${{ github.workflow }}-${{ github.job }}-${{ runner.os }}
+      CACHE_KEY_DEPS: ${{ hashFiles('.pre-commit-config.yaml') }}
+  uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+  with:
+      path: ~/.cache/pre-commit
+      key: <key>-${{ github.run_id }}-${{ github.run_attempt }}
+      restore-keys: |
+          <key>-${{ github.run_id }}-
+          <key>-
+          ${{ env.CACHE_KEY_PREFIX }}-
+""".replace("<key>", CACHE_KEY)
 
 
 def _hook_text(hook_id: str, hook: GitHook) -> str:
@@ -38,6 +55,10 @@ class PreCommitSpace(BaseSpace):
     def _get_hook_tool_ci_command(self) -> str | None:
         # CI runs lint on its own
         return f"SKIP={LINT_GIT_HOOK} pre-commit run --all-files"
+
+    def _get_ci_steps(self) -> dict[str, CiStep]:
+        cache = CiStep("after_install", CACHE_PRE_COMMIT, frozenset({"lint"}))
+        return {**super()._get_ci_steps(), "cache-pre-commit": cache}
 
     def _get_mise_tools(self) -> set[str]:
         return {*super()._get_mise_tools(), "pipx:pre-commit"}

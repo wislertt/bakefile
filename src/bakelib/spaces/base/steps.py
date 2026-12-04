@@ -8,7 +8,7 @@ from graphlib import CycleError, TopologicalSorter
 from typing import Any, Literal, Self, TypeVar, get_args
 
 CiPhase = Literal["before_tools", "after_install", "after_test"]
-CiWorkflow = Literal["test", "pre-commit"]
+CiWorkflow = Literal["test", "lint"]
 LintTier = Literal["fast", "slow"]
 SetupDevTier = Literal["project", "tools", "platform"]
 UpdateTier = SetupDevTier
@@ -48,7 +48,7 @@ StepFunction = Callable[[], StepOutcome | subprocess.CompletedProcess[Any] | Non
 class CiStep:
     phase: CiPhase
     text: str
-    workflows: frozenset[CiWorkflow] = frozenset({"test", "pre-commit"})
+    workflows: frozenset[CiWorkflow] = frozenset({"test", "lint"})
     secrets: frozenset[str] = frozenset()
 
 
