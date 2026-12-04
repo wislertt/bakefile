@@ -48,6 +48,12 @@ from scripts.locked_pins import (
 logger = logging.getLogger(__name__)
 
 
+def hello_args(
+    name: Annotated[str, typer.Option(help="Name each example greets")] = "world",
+) -> list[str]:
+    return ["--name", name]
+
+
 class MyBakebook(
     ZervFlowGitHubActionsSpace,
     SecurityGitHubActionsSpace,
@@ -71,7 +77,7 @@ class MyBakebook(
 
     foreach_commands: Mapping[str, ForeachCommand] = {
         "update": ForeachCommand(args=["-ff"], verbose=True),
-        "hello": ForeachCommand(),
+        "hello": ForeachCommand(args=hello_args),
         "foo": ForeachCommand(sub_bakebooks=["examples/simple"]),
         "warm": ForeachCommand(verbose=True),
         "check": ForeachCommand(),

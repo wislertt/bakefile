@@ -2,7 +2,7 @@ import os
 import re
 from collections.abc import Mapping
 from pathlib import Path
-from typing import Any
+from typing import Annotated, Any
 
 import pytest
 import typer
@@ -951,3 +951,105 @@ class TestConcurrencyBudget:
 
         assert result.exit_code != 0
         assert runners["parallel"] == []
+
+
+def lint_args(
+    fix: Annotated[bool, typer.Option("--fix/--no-fix", help="Fix what lint finds")] = True,
+) -> list[str]:
+    return [*(["--fix"] if fix else []), "-s", "--tier", "slow"]
+
+
+LINT_WITH_OPTIONS = {"lint": ForeachCommand(args=lint_args)}
+
+
+@pytest.mark.usefixtures("project")
+class TestForeachCommandOptions:
+    @pytest.mark.parametrize(
+        ("typed", "expected"),
+        [([], ["--fix", "-s", "--tier", "slow"]), (["--no-fix"], ["-s", "--tier", "slow"])],
+    )
+    def test_function_builds_the_child_arguments_from_the_options_typed(
+        self, runners: dict[str, list[FakeRunner]], typed: list[str], expected: list[str]
+    ) -> None:
+        bakebook = MetaBakebook(sub_bakebooks=["apps/*"], foreach_commands=LINT_WITH_OPTIONS)
+
+        result = invoke(bakebook, ["foreach", "lint", *typed])
+
+        assert result.exit_code == 0, result.output
+        (runner,) = runners["parallel"]
+        assert commands(runner) == [
+            ["bake", "-C", "apps/api", "lint", *expected],
+            ["bake", "-C", "apps/web", "lint", *expected],
+        ]
+
+    @pytest.mark.parametrize("typed", [["--tier", "fast"], ["src"]])
+    def test_anything_the_function_does_not_declare_is_a_usage_error_before_any_runner(
+        self, runners: dict[str, list[FakeRunner]], typed: list[str]
+    ) -> None:
+        bakebook = MetaBakebook(sub_bakebooks=["apps/*"], foreach_commands=LINT_WITH_OPTIONS)
+
+        result = invoke(bakebook, ["foreach", "lint", *typed])
+
+        assert result.exit_code == 2
+        assert runners == {"parallel": [], "sequential": []}
+
+    def test_verbose_appends_v_after_what_the_function_returns(
+        self, runners: dict[str, list[FakeRunner]]
+    ) -> None:
+        bakebook = MetaBakebook(
+            sub_bakebooks=["infra"],
+            foreach_commands={"lint": ForeachCommand(args=lint_args, verbose=True)},
+        )
+
+        result = invoke(bakebook, ["foreach", "-v", "lint", "--no-fix"])
+
+        assert result.exit_code == 0, result.output
+        (runner,) = runners["parallel"]
+        assert commands(runner) == [["bake", "-C", "infra", "lint", "-s", "--tier", "slow", "-v"]]
+
+    @pytest.mark.parametrize(
+        ("args", "expected"),
+        [(["lint"], ["--fix", "-s", "--tier", "slow"]), (["lint", "--quick"], ["--quick"])],
+    )
+    def test_foreach_step_runs_the_function_defaults_or_the_arguments_as_written(
+        self, runners: dict[str, list[FakeRunner]], args: list[str], expected: list[str]
+    ) -> None:
+        class RootBakebook(MetaBakebook):
+            @command()
+            def lint_all(self) -> None:
+                self._foreach(args)
+
+        result = invoke(
+            RootBakebook(sub_bakebooks=["infra"], foreach_commands=LINT_WITH_OPTIONS),
+            ["lint-all"],
+        )
+
+        assert result.exit_code == 0, result.output
+        (runner,) = runners["parallel"]
+        assert commands(runner) == [["bake", "-C", "infra", "lint", *expected]]
+
+    def test_help_lists_the_functions_options_and_no_default_arguments(self) -> None:
+        bakebook = MetaBakebook(
+            sub_bakebooks=["infra"],
+            foreach_commands={"lint": ForeachCommand(args=lint_args, concurrency=1)},
+        )
+
+        text = help_text(bakebook, ["foreach", "lint", "--help"])
+
+        assert "foreach lint [OPTIONS]" in text
+        assert "[ARGS]" not in text
+        assert re.search(r"│ --fix --no-fix .*Fix what lint finds \[default: fix\]", text)
+        assert "Concurrency: 1" in text
+        assert "SubBakebooks: all" in text
+        assert "Default arguments" not in text
+        assert "replace its default arguments" not in text
+
+    def test_group_help_summarises_the_command_without_a_default_argument_line(self) -> None:
+        bakebook = MetaBakebook(
+            sub_bakebooks=["apps/*"],
+            foreach_commands={"lint": ForeachCommand(args=lint_args, sub_bakebooks=["apps/web"])},
+        )
+
+        text = help_text(bakebook, ["foreach", "--help"])
+
+        assert "│ lint lint [OPTIONS]; in apps/web │" in text

@@ -104,6 +104,15 @@ class MetaDemoBakebook(MetaBakebook):
         self._bake_foreach("bake foreach -v warm")
 
     @command(
+        name="foreach-options",
+        group_name=DEMO,
+        help="foreach of hello with its own --name option, which builds each child's arguments",
+    )
+    def demo_foreach_options(self) -> None:
+        # -v, so each greeting shows the name the option passed on
+        self._bake_foreach("bake foreach -v hello --name bakers")
+
+    @command(
         name="stepped-meta",
         group_name=DEMO,
         help="A stepped command whose step runs foreach, its rows nested under the step",

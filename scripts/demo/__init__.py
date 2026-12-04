@@ -282,6 +282,7 @@ class DemoBakebook(SteppedDemoBakebook, MetaDemoBakebook):
             "foreach-fail": self.demo_foreach_fail,
             "foreach-undeclared": self.demo_foreach_undeclared,
             "foreach-lock": self.demo_foreach_lock,
+            "foreach-options": self.demo_foreach_options,
             "stepped-meta": self.demo_stepped_meta,
             "stepped-meta -v": lambda: self.demo_stepped_meta(verbose=True),
             "stepped-meta --plan": lambda: self.demo_stepped_meta(plan=True),

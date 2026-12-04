@@ -78,7 +78,7 @@ Piped or in CI, nothing is redrawn: only the result lines, failure output and su
 
 ## Foreach commands
 
-`foreach_commands` declares the only commands `bake foreach` runs, each with its default arguments, its concurrency, whether it takes `-v`, and an optional one-line `help`. Each becomes a subcommand of `bake foreach`. Any other command is a usage error: it exits 2 before any SubBakebook starts, with an error that lists the declared commands (or says none are declared, for an empty table). There is no escape hatch: declare a command to run it.
+`foreach_commands` declares the only commands `bake foreach` runs, each with its default arguments (or [its own options](#foreach-commands-with-options)), its concurrency, whether it takes `-v`, and an optional one-line `help`. Each becomes a subcommand of `bake foreach`. Any other command is a usage error: it exits 2 before any SubBakebook starts, with an error that lists the declared commands (or says none are declared, for an empty table). There is no escape hatch: declare a command to run it.
 
 
 ```python
@@ -126,6 +126,41 @@ bakebook = MetaBakebook(
 - An entry must fall inside the MetaBakebook's `sub_bakebooks`: one that matches none of them (`"apps/web"` here) fails when the bakefile loads, with an error naming the entry. A glob matches one path segment per `*`, so `"services/*"` covers `services/auth` but not `services/auth/v2`.
 - Selection runs in order: a run starts from the command's SubBakebooks, then `--include` and `--exclude` narrow within them. A filter that matches nothing in the command's set fails the run, as it does for the whole set.
 - `_foreach` applies the same set.
+
+### Foreach commands with options
+
+`args` also takes a function. Its parameters become the foreach command's own options and arguments, read by typer like any command's, and it returns the arguments for each SubBakebook. A `lint` that runs `--fix -s --tier slow` by default can then offer `--no-fix`:
+
+```python
+from typing import Annotated
+
+import typer
+
+from bakelib import ForeachCommand, MetaBakebook
+
+
+def lint_args(
+    fix: Annotated[bool, typer.Option("--fix/--no-fix", help="Fix what lint finds")] = True,
+) -> list[str]:
+    return [*(["--fix"] if fix else []), "-s", "--tier", "slow"]
+
+
+bakebook = MetaBakebook(
+    sub_bakebooks=["services/*"],
+    foreach_commands={"lint": ForeachCommand(args=lint_args, verbose=True)},
+)
+```
+
+```bash
+bake foreach lint              # bake lint --fix -s --tier slow in every SubBakebook
+bake foreach lint --no-fix     # bake lint -s --tier slow
+bake foreach -v lint --no-fix  # bake lint -s --tier slow -v: -v still goes after what the function returns
+bake foreach lint --tier fast  # exit 2: lint takes only --fix/--no-fix
+bake foreach lint --help       # lists --fix/--no-fix like any typer option
+```
+
+- Such a command takes only what the function declares: there is no pass-through, and anything else is a usage error (exit 2) before any SubBakebook starts.
+- `_foreach(["lint"])` runs the function with its defaults. Further arguments (`_foreach(["lint", "--quick"])`) go to each SubBakebook as written, replacing what the function would return.
 
 A subclass declares both as class attributes:
 
@@ -184,6 +219,7 @@ bakebook = LayersBakebook(sub_bakebooks=["network", "cluster", "apps"])
  before --help to pass it to each SubBakebook.
 ```
 
+- A command [with options](#foreach-commands-with-options) shows its options in its own help instead of default arguments and the replace rule, and its row in the group help reads `lint [OPTIONS]` in place of a default argument line.
 - An empty table shows `Foreach commands: none declared`, and no Commands panel.
 - A SubBakebook entry that matches no bakefile does not fail the help: it shows as `services/* (matches nothing)`, while a run still fails on it.
 - Without rich installed, the same help is plain text, with `Commands:` and `SubBakebooks:` sections.
@@ -215,7 +251,7 @@ bakebook = RootSpace(sub_bakebooks=["packages/*"])
 
 ## From your own command
 
-`bake foreach` is a thin wrapper around the protected step `_foreach(args, *, include=None, exclude=None, concurrency=None, fail_fast=True)`, so any command of a subclass can run a batch over the SubBakebooks without parsing CLI flags. It behaves exactly as `bake foreach` with the same options: it passes `--dry-run` on to each SubBakebook, rejects a command that is not a foreach command (exit 1, since no CLI usage is involved), applies the command's default arguments, and uses the command's concurrency from the table, then `foreach_concurrency`, when `concurrency` is not given.
+`bake foreach` is a thin wrapper around the protected step `_foreach(args, *, include=None, exclude=None, concurrency=None, fail_fast=True)`, so any command of a subclass can run a batch over the SubBakebooks without parsing CLI flags. It behaves exactly as `bake foreach` with the same options: it passes `--dry-run` on to each SubBakebook, rejects a command that is not a foreach command (exit 1, since no CLI usage is involved), applies the command's default arguments (a function's, called with its defaults), and uses the command's concurrency from the table, then `foreach_concurrency`, when `concurrency` is not given.
 
 ```python
 from collections.abc import Mapping
