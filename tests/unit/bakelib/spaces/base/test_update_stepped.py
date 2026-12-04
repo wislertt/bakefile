@@ -1043,7 +1043,10 @@ MANAGED_STEPS = {
             },
         ),
         (FnoxSpace, BASE_STEPS),
-        (ConfiguredDvcSpace, BASE_STEPS),
+        (
+            ConfiguredDvcSpace,
+            {**MANAGED_STEPS, "pre-commit-autoupdate": ("project", "project", *PARALLEL)},
+        ),
         (
             PreCommitSpace,
             {**BASE_STEPS, "pre-commit-autoupdate": ("project", "project", *PARALLEL)},

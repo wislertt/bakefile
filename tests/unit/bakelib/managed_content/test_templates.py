@@ -96,7 +96,8 @@ class ZervFlowGatesSpace(ManagedFlow):
     )
 
 
-class DvcPreCommitSpace(DvcSpace, PreCommitSpace): ...
+class DvcPreCommitSpace(DvcSpace, PreCommitSpace):
+    bake_manage_content = True
 
 
 STEPS_JOB = """\

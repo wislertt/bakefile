@@ -167,7 +167,7 @@ def _plan_rows(out: str) -> dict[str, tuple[str, str, str]]:
             {**BASE_STEPS, "jactionlint": FAST_CHECK, "jactionlint-online": SLOW_CHECK},
         ),
         (MintlifySpace, {**BASE_STEPS, "docs-check": ("check", "slow", "alone")}),
-        (ConfiguredDvcSpace, {**BASE_STEPS, "dvc-check": ("check", "fast", "alone")}),
+        (ConfiguredDvcSpace, {**MANAGED_STEPS, "dvc-check": ("check", "fast", "alone")}),
     ],
     ids=lambda value: value.__name__ if isinstance(value, type) else "",
 )

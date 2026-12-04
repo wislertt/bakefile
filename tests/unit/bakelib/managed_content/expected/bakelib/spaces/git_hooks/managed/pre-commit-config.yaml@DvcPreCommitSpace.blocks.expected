@@ -6,6 +6,6 @@ check_yaml_options
 check_added_large_files_options
 pin_gitleaks_gitleaks
 gitleaks_options
+dvc_push_options
 lint_options
-hook_dvc_push
 repo

@@ -1,6 +1,6 @@
 from typing import Any, ClassVar
 
-from ._git_hooks import _GitHooksSpace, check_one_hook_tool
+from ._git_hooks import _GitHooksSpace, check_git_hooks_have_a_hook_tool, check_one_hook_tool
 
 FILES_ONLY = "files_only"
 
@@ -14,6 +14,7 @@ class BaseSpace(_GitHooksSpace):
         super().__pydantic_init_subclass__(**kwargs)
         _check_files_only(cls)
         check_one_hook_tool(cls)
+        check_git_hooks_have_a_hook_tool(cls)
 
 
 def _check_files_only(cls: type[BaseSpace]) -> None:

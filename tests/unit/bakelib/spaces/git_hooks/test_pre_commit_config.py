@@ -143,9 +143,9 @@ class TestDvcSpace:
 
         config = yaml.safe_load((project / CONFIG).read_text())
         (local,) = [repo for repo in config["repos"] if repo["repo"] == "local"]
-        assert local["hooks"][1] == {
+        assert local["hooks"][0] == {
             "id": "dvc-push",
-            "name": "bake dvc push",
+            "name": "dvc-push",
             "entry": "bake dvc push",
             "language": "system",
             "pass_filenames": False,

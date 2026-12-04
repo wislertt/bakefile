@@ -28,6 +28,7 @@ from bakelib import (
     DvcSpace,
     LintStep,
     LintSteps,
+    PreCommitSpace,
     PythonSpace,
     SetupDevStep,
     SetupDevSteps,
@@ -268,6 +269,8 @@ class PlatformSpace(BaseSpace):
         )
 
 
-class ConfiguredDvcSpace(DvcSpace):
+# DVC declares a git hook, so it loads only with a hook tool that can write it
+class ConfiguredDvcSpace(DvcSpace, PreCommitSpace):
+    bake_manage_content = True
     dvc_remote_name = "origin"
     dvc_remote_url = "s3://test-bucket/path"

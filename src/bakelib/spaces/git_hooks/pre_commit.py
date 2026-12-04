@@ -53,13 +53,6 @@ class PreCommitSpace(BaseSpace):
         # sorted, so the file does not depend on base order
         for hook_id, hook in sorted(self._get_git_hooks().items()):
             config = config.insert("pre_commit_hooks", _hook_text(hook_id, hook))
-        for hook_id, text in sorted(self._get_pre_commit_hooks().items()):
-            block = "hook_" + re.sub(r"[^a-z0-9_]", "_", hook_id.lower())
-            config = config.insert(
-                "pre_commit_hooks",
-                f"# (editable) {hook_id} hook\n{{% editable {block} %}}\n{text.rstrip()}\n"
-                "{% endeditable %}\n",
-            )
         return config
 
     def _git_stages(self) -> list[GitStage]:

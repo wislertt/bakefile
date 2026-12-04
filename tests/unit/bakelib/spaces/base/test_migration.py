@@ -515,6 +515,7 @@ def _bakebook_of(space_cls: type[BaseSpace]) -> BaseSpace:
     }
     # the stand-in is the Space itself, not a bakebook listing it
     stubs["files_only"] = space_cls.files_only
+    stubs["_get_git_hooks"] = space_cls._get_git_hooks
     concrete = type(f"Concrete{space_cls.__name__}", (space_cls,), stubs)
     # skips construction, where some Spaces require project fields such as a DVC remote
     bakebook = concrete.__new__(concrete)
