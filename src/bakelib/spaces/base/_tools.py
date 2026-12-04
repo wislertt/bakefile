@@ -113,7 +113,7 @@ def _split_at_post(stepped: SteppedPlan) -> tuple[list[PlannedStep], list[Planne
 _UpdateTierOption = Annotated[list[str] | None, tier_option(UPDATE_TIERS)]
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, kw_only=True)
 class _UpdateFlags:
     fast: int = 0
     slow: int = 0
@@ -493,7 +493,16 @@ class _ToolsSpace(_LintSpace):
         concurrency: ConcurrencyOption = 0,
         verbose: StepsVerboseOption = False,
     ) -> None:
-        flags = _UpdateFlags(fast, slow, tier, include, exclude, fail_fast, concurrency, verbose)
+        flags = _UpdateFlags(
+            fast=fast,
+            slow=slow,
+            tier=tier,
+            include=include,
+            exclude=exclude,
+            fail_fast=fail_fast,
+            concurrency=concurrency,
+            verbose=verbose,
+        )
         stepped = self._plan_update(flags)
         if plan:
             stepped.show()
@@ -531,7 +540,16 @@ class _ToolsSpace(_LintSpace):
         concurrency: ConcurrencyOption = 0,
         verbose: StepsVerboseOption = False,
     ) -> None:
-        flags = _UpdateFlags(fast, slow, tier, include, exclude, fail_fast, concurrency, verbose)
+        flags = _UpdateFlags(
+            fast=fast,
+            slow=slow,
+            tier=tier,
+            include=include,
+            exclude=exclude,
+            fail_fast=fail_fast,
+            concurrency=concurrency,
+            verbose=verbose,
+        )
         stepped = self._plan_update(flags)
         planned = stepped.planned
         _, after = _split_at_post(stepped)
