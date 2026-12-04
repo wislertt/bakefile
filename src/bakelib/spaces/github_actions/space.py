@@ -35,6 +35,7 @@ class RemoveActionlint(Migration):
 
 
 class GitHubActionsSpace(BaseSpace, CiVars):
+    _kept_steps: ClassVar[str] = "jactionlint and pin bumps"
     # every bakelib workflow template passes pedantic; None lets .github/jactionlint.yaml decide
     jactionlint_profile: ClassVar[Literal["correctness", "default", "pedantic"] | None] = "pedantic"
 

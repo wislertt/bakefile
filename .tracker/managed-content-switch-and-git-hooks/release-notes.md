@@ -27,7 +27,7 @@ Upgrade path for downstream repos. If this ships in one release with #176 (adopt
 
 ## Files-only Spaces need the switch on
 
-`ZervFlowGitHubActionsSpace`, `SecurityGitHubActionsSpace` and `RenovateSpace` only write files. A bakebook that lists one with the switch off fails when bake loads `bakefile.py`. The error names the Space and both fixes: set `bake_manage_content = True`, or remove the Space. For zerv flow and security it adds that `GitHubActionsSpace` keeps their lint and update steps.
+`ZervFlowGitHubActionsSpace`, `SecurityGitHubActionsSpace` and `RenovateSpace` only write files. A bakebook that lists one with the switch off fails when bake loads `bakefile.py` and creates the bakebook (`bakebook = MyBakebook()`). The error names the Space and both fixes: set `bake_manage_content = True`, or remove the Space. For zerv flow and security it adds that `GitHubActionsSpace` keeps jactionlint and pin bumps, so you can list it instead.
 
 ## Git hooks: list `PreCommitSpace`
 
@@ -37,7 +37,7 @@ Upgrade path for downstream repos. If this ships in one release with #176 (adopt
 - `PreCommitSpace` installs a hook script for every git stage the declared git hooks use: `pre-commit install --hook-type pre-commit`, plus `--hook-type pre-push` with DVC.
 - With the switch off, `PreCommitSpace` still installs hooks and runs `pre-commit autoupdate`, and you own `.pre-commit-config.yaml`.
 - `.pre-commit-config.yaml` moved template, so its `bake.lock` key changes from `bakelib.spaces.base:pre-commit-config.yaml` to `bakelib.spaces.git_hooks:pre-commit-config.yaml`. A plain `bake mc sync` rewrites the key and keeps your editable blocks; no migration is needed. The only text change is `stages: [pre-commit]` on the `lint` hook.
-- Load errors: two hook tools; a declared git hook other than `lint` without a hook tool; a hook tool with the switch off and a declared git hook other than `lint`.
+- Load errors: two hook tools (when the bakebook class is defined); a declared git hook other than `lint` without a hook tool, and a hook tool with the switch off and a declared git hook other than `lint` (when `bakefile.py` creates the bakebook). The last two count the bakebook's own `_get_git_hooks()` too.
 
 ## DVC
 
@@ -59,8 +59,8 @@ Upgrade path for downstream repos. If this ships in one release with #176 (adopt
 ## For Space authors
 
 - Every Space has the managed-file, managed-value and gitignore methods (`_get_managed_files()`, `_get_managed_values()`, `_get_gitignore_templates()`, `_get_gitignore_lines()`), so `super()` always works. They reach the files only while the bakebook turns the switch on.
-- A Space that only writes files sets `files_only = True`. A shared Space built on a files-only Space (a company Space on `ZervFlowGitHubActionsSpace`) must set `files_only = True` in its own body, or turn the switch on itself; otherwise defining it fails at load. With the marker, the check moves to each bakebook that lists it.
+- A Space that only writes files sets `files_only = True`. The check runs on the bakebook `bakefile.py` creates, so a shared Space built on a files-only Space (a company Space on `ZervFlowGitHubActionsSpace`) needs nothing extra.
 - Git hooks are declared with `_get_git_hooks()`, a dict from id to `GitHook(command, stages)`, extended with `super()`. `_get_pre_commit_hooks()` and raw pre-commit YAML hooks are gone.
-- The hook-tool load checks skip a class that declares `_get_git_hooks()` in its own body. A Space built on `DvcSpace` without a hook tool must override `_get_git_hooks()` (a plain `super()` call is enough, as `MediaDvcSpace` does) to count as a Space; otherwise defining it fails at load.
+- The git-hook load checks run on the bakebook `bakefile.py` creates, so a Space that declares git hooks, one built on `DvcSpace` included, needs no hook tool or override of its own.
 - A hook-tool Space sets `hook_tool` to its name and returns its CI command from `_get_hook_tool_ci_command()`.
-- `TemplateSuite` sets `bake_manage_content = True` on every Space it renders.
+- `TemplateSuite` sets `bake_manage_content = True` on every Space it renders, and skips the git-hook load checks, since it renders one Space rather than a bakebook.

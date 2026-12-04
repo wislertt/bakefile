@@ -308,12 +308,7 @@ def _package_dirs(package: str) -> list[Path]:
 def _concrete(space_cls: type[BaseSpace]) -> type[BaseSpace]:
     if not inspect.isabstract(space_cls):
         return space_cls
-    stubs: dict[str, object] = {
-        name: lambda *_, **__: None for name in space_cls.__abstractmethods__
-    }
-    # the stand-in is the Space itself, not a bakebook listing it
-    stubs["files_only"] = space_cls.files_only
-    stubs["_get_git_hooks"] = space_cls._get_git_hooks
+    stubs = {name: lambda *_, **__: None for name in space_cls.__abstractmethods__}
     return type(f"Concrete{space_cls.__name__}", (space_cls,), stubs)
 
 
@@ -327,6 +322,8 @@ def _offline(
     stubs = {
         "bake_manage_content": True,
         "_get_gitignore_upstream": lambda _self: gitignore_upstream,
+        # renders one Space, not a bakebook, so a Space declaring git hooks needs no hook tool here
+        "_check_bakebook": lambda _self: None,
         **dict(attrs),
     }
     return type(f"Offline{space_cls.__name__}", (_concrete(space_cls),), stubs)

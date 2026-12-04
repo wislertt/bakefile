@@ -15,6 +15,8 @@ def project(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
 
 
 class PrePushSpace(PreCommitSpace):
+    bake_manage_content = True
+
     def _get_git_hooks(self) -> dict[str, GitHook]:
         return {**super()._get_git_hooks(), "check-push": GitHook("bake check", ("pre-push",))}
 

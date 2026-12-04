@@ -1,5 +1,6 @@
 import pytest
 
+from bake.utils.exceptions import BakebookError
 from bakelib.spaces.base import BaseSpace
 from bakelib.spaces.github_actions import (
     GitHubActionsSpace,
@@ -17,8 +18,8 @@ class TestSwitchOff:
     def test_a_bakebook_listing_a_files_only_space_fails_at_load(
         self, space: type[BaseSpace]
     ) -> None:
-        with pytest.raises(TypeError) as raised:
-            type("MyBakebook", (space,), {})
+        with pytest.raises(BakebookError) as raised:
+            type("MyBakebook", (space,), {})()
 
         message = str(raised.value)
         assert f"`{space.__name__}`" in message
@@ -26,20 +27,24 @@ class TestSwitchOff:
         assert f"remove `{space.__name__}`" in message
 
     def test_zerv_flow_error_says_github_actions_space_keeps_its_steps(self) -> None:
-        with pytest.raises(TypeError, match="list `GitHubActionsSpace` instead"):
+        class MyBakebook(ZervFlowGitHubActionsSpace, PythonSpace): ...
 
-            class MyBakebook(ZervFlowGitHubActionsSpace, PythonSpace): ...
+        with pytest.raises(BakebookError) as raised:
+            MyBakebook()
+
+        assert "`GitHubActionsSpace` keeps jactionlint and pin bumps" in str(raised.value)
 
     def test_renovate_error_names_no_space_to_keep(self) -> None:
-        with pytest.raises(TypeError) as raised:
+        class MyBakebook(RenovateSpace): ...
 
-            class MyBakebook(RenovateSpace): ...
+        with pytest.raises(BakebookError) as raised:
+            MyBakebook()
 
-        assert "instead" not in str(raised.value)
+        assert "keeps" not in str(raised.value)
 
     @pytest.mark.parametrize("space", [BaseSpace, GitHubActionsSpace])
     def test_spaces_that_do_more_than_write_files_load(self, space: type[BaseSpace]) -> None:
-        bakebook = type("MyBakebook", (space,), {})
+        bakebook = type("MyBakebook", (space,), {})()
 
         assert bakebook.bake_manage_content is False
 
@@ -47,23 +52,32 @@ class TestSwitchOff:
         class CompanyFilesSpace(BaseSpace):
             files_only = True
 
-        with pytest.raises(TypeError, match="remove `CompanyFilesSpace`"):
+        class MyBakebook(CompanyFilesSpace): ...
 
-            class MyBakebook(CompanyFilesSpace): ...
+        with pytest.raises(BakebookError, match="remove `CompanyFilesSpace`"):
+            MyBakebook()
 
     def test_a_space_built_on_a_files_only_space_carrying_the_marker_is_covered_too(self) -> None:
         class CompanyFlowSpace(ZervFlowGitHubActionsSpace):
             files_only = True
 
-        with pytest.raises(TypeError, match="remove `CompanyFlowSpace`"):
+        class MyBakebook(CompanyFlowSpace): ...
 
-            class MyBakebook(CompanyFlowSpace): ...
+        with pytest.raises(BakebookError, match="remove `CompanyFlowSpace`"):
+            MyBakebook()
+
+    def test_a_bakebook_setting_the_marker_itself_still_fails(self) -> None:
+        class MyBakebook(ZervFlowGitHubActionsSpace):
+            files_only = True
+
+        with pytest.raises(BakebookError, match="remove `ZervFlowGitHubActionsSpace`"):
+            MyBakebook()
 
 
 class TestSwitchOn:
     @pytest.mark.parametrize("space", FILES_ONLY_SPACES)
     def test_a_bakebook_listing_a_files_only_space_loads(self, space: type[BaseSpace]) -> None:
-        bakebook = type("MyBakebook", (space,), {"bake_manage_content": True})
+        bakebook = type("MyBakebook", (space,), {"bake_manage_content": True})()
 
         assert bakebook.bake_manage_content is True
 
@@ -72,7 +86,7 @@ class TestSwitchOn:
         class MyBakebook(ZervFlowGitHubActionsSpace):
             bake_manage_content: bool = True  # ty: ignore[incompatible-attribute-override]
 
-        assert MyBakebook.bake_manage_content is True
+        assert MyBakebook().bake_manage_content is True
 
     def test_a_space_set_on_by_a_shared_base_keeps_loading_in_subclasses(self) -> None:
         class CompanySpace(ZervFlowGitHubActionsSpace):
@@ -80,4 +94,4 @@ class TestSwitchOn:
 
         class MyBakebook(CompanySpace, PythonSpace): ...
 
-        assert MyBakebook.bake_manage_content is True
+        assert MyBakebook().bake_manage_content is True

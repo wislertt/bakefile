@@ -604,7 +604,3 @@ class MediaDvcSpace(DvcSpace):
     """DvcSpace for repos whose blob dirs are called ``media/``."""
 
     dvc_track_globs: ClassVar[tuple[str, ...]] = ("**/media",)
-
-    # declaring here marks a Space, so the hook-tool load check waits for the bakebook
-    def _get_git_hooks(self) -> dict[str, GitHook]:
-        return super()._get_git_hooks()

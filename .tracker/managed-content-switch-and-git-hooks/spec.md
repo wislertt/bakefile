@@ -121,14 +121,14 @@ Rendering the hook tool's config and installing its stages stay inside the hook-
 
 ### Load checks
 
-All in `BaseSpace`'s subclass-init hook, reading only the protocol, the switch and the files-only marker:
+Read only the protocol, the switch and the files-only marker. The two-tools check runs in `BaseSpace`'s subclass-init hook, at class definition; the others run when the bakebook is created (`bakebook = MyBakebook()` in `bakefile.py`, still at load), since only that instance is known to be a bakebook and not a Space:
 
 - More than one class in the bases sets `hook_tool` in its own namespace: error. Subclasses that inherit it do not count again.
 - A declared git hook other than `lint` and no hook tool: error, naming the hook.
 - A hook tool, managed content off, and a declared git hook other than `lint`: error.
 - Managed content off and a Space with the files-only marker: error.
 
-Declared git hooks are read from a bare instance as the template test helpers already do, so the check runs at class definition without running commands.
+Declared git hooks are read from the bakebook being created, so a bakebook's own override of `_get_git_hooks()` is checked like any Space's, and no command runs.
 
 ### `PreCommitSpace`
 

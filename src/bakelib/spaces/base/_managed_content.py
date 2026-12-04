@@ -29,6 +29,7 @@ from .steps import (
 MANAGED_CONTENT_GROUP = "managed-content"
 GITIGNORE = ".gitignore"
 SWITCH = "bake_manage_content"
+TURN_ON_MANAGED_CONTENT = f"set `{SWITCH} = True` on your bakebook class in bakefile.py"
 
 # v0.0.94 bakefiles annotate it (`bake_manage_content: bool = True`); it still reads as the switch
 warnings.filterwarnings(
@@ -168,10 +169,7 @@ class _ManagedContentSpace(_ToolsSpace):
     def _require_managed_content(self) -> None:
         if self._manages_content():
             return
-        console.error(
-            "managed content is off: set `bake_manage_content = True` on your bakebook class "
-            "in bakefile.py"
-        )
+        console.error(f"managed content is off: {TURN_ON_MANAGED_CONTENT}")
         raise typer.Exit(EXIT_ERROR)
 
     @command(name="lock", group_name=MANAGED_CONTENT_GROUP, help="Rebuild bake.lock from the files")

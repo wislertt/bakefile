@@ -24,7 +24,7 @@ The switch lives in code only: no environment variable or setting reads it, so C
 
 While it is off, bake leaves your managed files and `bake.lock` as they are: nothing is read, written, checked or deleted. `bake --help` hides the `managed-content` group, and `bake mc sync` and `bake mc lock` exit 2 with "managed content is off: set `bake_manage_content = True` on your bakebook class in bakefile.py". `setup-dev`, `update` and `lint` run none of the managed-content steps, so `bake lint` reports no drift. `bake lint` still runs oxfmt; the repo owns `oxfmt.config.ts`, `.gitignore` and, with `PreCommitSpace`, `.pre-commit-config.yaml` by hand. Turning it back on goes through the normal sync: a change you made outside the editable blocks while it was off stops sync with the `--force` hint instead of being overwritten.
 
-**Files-only Spaces need it on.** `ZervFlowGitHubActionsSpace`, `SecurityGitHubActionsSpace` and `RenovateSpace` only write files, so listing one with the switch off fails when bake loads `bakefile.py`. The error names the Space and both fixes: turn the switch on, or remove the Space. For zerv flow and security it adds that listing `GitHubActionsSpace` instead keeps its lint and update steps.
+**Files-only Spaces need it on.** `ZervFlowGitHubActionsSpace`, `SecurityGitHubActionsSpace` and `RenovateSpace` only write files, so a bakebook that lists one with the switch off fails when bake loads `bakefile.py` and creates it (`bakebook = MyBakebook()`). The error names the Space and both fixes: turn the switch on, or remove the Space. For zerv flow and security it adds that `GitHubActionsSpace` keeps jactionlint and pin bumps, so you can list it instead.
 
 **Git hooks need a hook tool.** A Space that declares a [git hook](#git-hooks) other than `lint` needs a hook tool in your bakebook, and the switch on so the hook tool can write the hook into its config. `DvcSpace` declares `dvc-push`, which keeps `bake dvc gc --cloud` safe, so a bakebook that lists `DvcSpace` also lists `PreCommitSpace` and sets `bake_manage_content = True`, or it fails at load.
 
@@ -141,8 +141,6 @@ CD_EVENTS = """\
 
 
 class CompanySpace(ZervFlowGitHubActionsSpace):
-    files_only = True
-
     def _get_managed_files(self):
         files = super()._get_managed_files()
         files[CD] = files[CD].set_default("events", CD_EVENTS)
@@ -151,7 +149,7 @@ class CompanySpace(ZervFlowGitHubActionsSpace):
 
 Write the text as it stands in the file, indented four spaces under `on:`.
 
-A Space built on a [files-only Space](#turning-it-on), as this one is on the zerv flow, sets `files_only = True` in its own body. That marks it as a files-only Space itself, so it loads whether or not the switch is on, and the check moves to each bakebook that lists it. Without it, defining the Space fails at load, since the Space has no switch of its own. Setting `bake_manage_content = True` on the shared Space instead also loads, but turns managed content on for every repo that lists it.
+A Space built on a [files-only Space](#turning-it-on), as this one is on the zerv flow, needs nothing more: the check runs on the bakebook a repo creates, so each repo that lists the Space turns the switch on itself.
 
 **A kind of flow as one value.** A kind of flow (a Python library, a company service) is one `ZervFlowJobs` value that you read top to bottom, and a bakebook or a company Space picks it with one class attribute, `zerv_flow`. `ZervFlowJobs`, `ZervFlowWorkflow`, `ZervFlowSection` and `ZervFlowJob` are exported from `bakelib.spaces.github_actions`. `ci` and `cd` are each a `ZervFlowWorkflow` with one section per keyword (`versioning`, `checks`, `deploy_with_env`, `deploy_without_env`, `extra`), and `workflows` maps a project path to the `ManagedFile` of a reusable workflow your jobs call. Every part is optional, and a section is written as a plain list or tuple of jobs (or as a `ZervFlowSection` when you also set `shown`). A `ZervFlowJob` is a name and the job's YAML text, the body under the job's key, written at column 0; the flow writes the key and indents the body. A section renders its jobs in list order. The jobs refer to zerv directly, such as `needs: zerv-versioning` and `${{ fromJson(needs.zerv-versioning.outputs.versions).pep440 }}`.
 
@@ -253,7 +251,6 @@ COMPANY_SERVICE = ZervFlowJobs(
 
 
 class CompanyServiceSpace(ZervFlowGitHubActionsSpace):
-    files_only = True
     zerv_flow = COMPANY_SERVICE
 ```
 
@@ -261,7 +258,7 @@ class CompanyServiceSpace(ZervFlowGitHubActionsSpace):
 - **Reusable workflows.** `workflows` lists the files your jobs call. Take bakelib's from `ZERV_WORKFLOWS` or `ZERV_PYTHON_LIB_WORKFLOWS`, and add your own with `{**ZERV_WORKFLOWS, ".github/workflows/docs.yml": ManagedFile(...)}`. A kind stores its own copy of the dict.
 - **A kind states its versioning set.** A workflow written without `versioning=` has an empty Versioning section, so name the set, as above.
 - **Shared pieces.** Kinds are built from job values and lists of jobs, such as `COMPANY_CHECKS` above, so two kinds reuse the same jobs. A job that needs arguments comes from a function that returns a `ZervFlowJob`, such as `deploy()` above, so the kind still reads as one value.
-- **A company Space.** A company Space sets `zerv_flow` for every repo that composes it, and a repo's own `zerv_flow` wins over its Space's. It sets `files_only = True` too, as [above](#the-zerv-flow), so it loads with managed content off and the check falls on each repo's bakebook. The order of your bakebook's bases does not change the output.
+- **A company Space.** A company Space sets `zerv_flow` for every repo that composes it, and a repo's own `zerv_flow` wins over its Space's. The files-only check falls on each repo's bakebook, as [above](#the-zerv-flow). The order of your bakebook's bases does not change the output.
 
 **Changes on top.** For one more job or one dropped job, override `_get_zerv_flow_jobs()`, the one hook on `ZervFlowGitHubActionsSpace`, instead of writing a new kind. A shipped kind is changed like any other. Its default returns a deep copy of `zerv_flow`, so the value is yours to change and the shared kind stays as it was for every other bakebook. A subclass extends it through `super()`, the way `_get_managed_files()` composes, and the attribute and the hook work together in one class:
 
@@ -543,13 +540,13 @@ Drop a Space's hook by removing its id from `super()._get_git_hooks()`.
 
 A **hook tool** installs and runs the declared hooks. `PreCommitSpace` is the one bakelib ships; no Space brings it in for you, so list it in your bakebook, and swapping to another hook tool later is a one-line change. It installs pre-commit through mise, installs a hook script for every git stage the declared hooks use (`pre-commit install --hook-type pre-commit --hook-type pre-push` with DVC) in `bake setup-dev`, and runs `pre-commit autoupdate` in `bake update`. A bare `BaseSpace` has no hook tool: it loads, `bake lint` works, and no git hooks are installed.
 
-Bake checks the hooks when it loads `bakefile.py`, before any command runs:
+Bake checks the hooks when it loads `bakefile.py`, before any command runs. Two hook tools fail when the bakebook class is defined; the other checks run when `bakefile.py` creates the bakebook (`bakebook = MyBakebook()`), so they see every hook the bakebook declares, its own included:
 
 - Two hook tools fail, since they would overwrite each other's hook scripts. A subclass of `PreCommitSpace` counts as the same tool.
 - A declared hook other than `lint` with no hook tool fails, naming the hook and telling you to list `PreCommitSpace`.
 - A hook tool with managed content off fails when a Space declares a hook other than `lint`, since the hook tool could not write it into a config you own.
 
-The checks run on your bakebook, not on the Spaces it lists. A class that declares `_get_git_hooks()` in its own body is a Space, as `TypecheckSpace` above is, and is not checked itself. A Space built on `DvcSpace` that lists no hook tool overrides `_get_git_hooks()` for that reason, with a plain `super()` call if it adds no hook, as `MediaDvcSpace` does; without it, defining the Space fails at load.
+A Space that declares a hook, such as `TypecheckSpace` above or one built on `DvcSpace`, needs no hook tool of its own: only the bakebook a repo creates is checked.
 
 A hook-tool Space sets the `hook_tool` class attribute to its name, renders the declared hooks into its own config, installs their stages, and returns the command CI runs from `_get_hook_tool_ci_command()`. Every load check covers it with no change to `BaseSpace`.
 
@@ -711,7 +708,7 @@ class CompanySpace(BaseSpace):
         return {**super()._get_managed_values(fetch), "team": self.team}
 ```
 
-The repo's bakebook turns managed content on, not the shared Space. If the Space does nothing but write files, set `files_only = True` on it, so a bakebook that lists it with the switch off fails at load instead of silently writing nothing.
+The repo's bakebook turns managed content on, not the shared Space. If the Space does nothing but write files, set `files_only = True` on it, so a bakebook that lists it with the switch off fails at load instead of silently writing nothing. A Space built on a files-only Space inherits the marker.
 
 The template lives at `<package>/managed/<name>` and is read through `importlib.resources`, so ship the `managed/` folder as package data. Bake reads the editable block and bakefile value names from the template text; give each value's text in `_get_managed_values()`.
 
