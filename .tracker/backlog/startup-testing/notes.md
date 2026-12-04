@@ -13,14 +13,24 @@ Found on 2026-12-04 while changing the script environment check (f6c5721) and ad
 
 ## The idea, in order
 
-1. **Startup trace.** An internal `_BAKE_STARTUP_TRACE=1` that records each startup phase and every subprocess bake starts before the task (probes, uv calls, the switch). The counts are deterministic, so tests can assert on them, for example "a healthy inline bakefile starts N subprocesses before the switch, and the env check does not import bake".
-2. **Baseline report.** Where startup time goes today, per scenario (Python import, probes, uv, the switch, loading the bakefile), to choose what to optimise.
-3. **Scenario matrix** as integration tests under `tests/integration/startup/`, run in CI by the existing `test-integration` job (Ubuntu, Windows, macOS). Each cell asserts the outcome and the trace counts, never wall time. Build each environment kind once per module to keep it to about 2 to 4 minutes per OS.
+Research behind the testing choices: [research/performance-testing-in-other-tools.md](research/performance-testing-in-other-tools.md) (mise, uv, ruff, ty, Python import guards, CodSpeed). Rule taken from it: gate only on deterministic numbers (modules loaded, processes started, instruction counts), print wall time but never assert on it.
+
+1. **Import-budget tests** (unit suite, every OS). Each test starts a fresh `python -I` subprocess, imports one entry point and checks `sys.modules`. Prior art: typer's `test_rich_import.py`, CPython `test_site.StartupImportTests`, matplotlib `test_lazy_imports`.
+    - **Launcher: allowlist.** Every loaded module must be in `sys.stdlib_module_names` (Python 3.10+) or the launcher's own module. Small, stable, and catches any third-party import, including ones nobody thought to forbid.
+    - **`bake` and `bakelib`: blocklist.** They load about 484 modules whose set shifts with Python and dependency versions, so an allowlist would churn on every `bake update`. Forbid the known heavy ones per entry point: `import bakelib` must not load `keyring`, `pathspec`, `tenacity`; `import bake` must not load `rich.traceback`, `loguru` (once option 3 lands).
+    - Not a module count: counts drift with versions too.
+    - On Python 3.15, also run once with `PYTHON_LAZY_IMPORTS=none` so a broken lazy import still fails (if PEP 810 lazy imports are used).
+2. **Startup trace.** An internal `_BAKE_STARTUP_TRACE=1` that records each startup phase and every subprocess bake starts before the task (probes, uv calls, the switch). The counts are deterministic, so tests can assert on them, for example "a healthy inline bakefile starts N subprocesses before the switch, and the env check does not import bake".
+3. **Baseline report.** Where startup time goes today, per scenario (Python import, probes, uv, the switch, loading the bakefile), to choose what to optimise.
+4. **Scenario matrix** as integration tests under `tests/integration/startup/`. Each cell asserts the outcome and the trace counts, never wall time. Build each environment kind once per module to keep it to about 2 to 4 minutes per OS. Isolated uv cache, never the developer's real environments (as mise's e2e suite isolates its fixtures).
+    - **Keep it off the critical path in CI.** In `.github/workflows/test.yml`, `test` and `test-integration` are already separate jobs with no `needs:`, so they run concurrently, each with an OS matrix (`fail-fast: false`, 30 min timeout). Add startup scenarios as their own concurrent job (`test-startup`) or as a second matrix axis of `test-integration` (for example `suite: [examples, startup]`), so wall time grows by the slowest shard, not the sum. Within a shard, `pytest-xdist` (already a dev dependency) can run cells in parallel if each cell gets its own temp dir and uv cache.
+    - **Full matrix on Ubuntu, a smaller set on macOS and Windows** (mise does the same: most e2e on Linux), to save CI minutes.
     - Bakefile: inline, project-level, global (`-g`), none.
     - Environment: fresh, healthy, gutted, missing a dependency, stale lock.
     - Entry: `bake`, `bakefile`, a nested bake (foreach, post-update).
-4. **Benchmark command**, local only (for example `bake bench-startup`): runs a scenario N times, alternating two builds, and reports median and spread per phase, with an optional `python -X importtime` profile.
-5. **Skill** (`startup-testing`): when to use it (changes to `bake/cli/common/reinvocation.py`, `bake/manage/find_python.py`, the CLI entry or import paths), which scenarios to run, how to compare benchmarks, and the safety rules (an isolated uv cache, never the developer's real environments).
+5. **Benchmark command**, local only (for example `bake bench-startup`): runs a scenario N times, alternating two builds, and reports median and spread per phase, with an optional `python -X importtime` profile (view with tuna). Build it before the launcher work, to measure before and after. Build on the PoC `bench.py` approach, not hyperfine: hyperfine cannot interleave the commands it compares ([sharkdp/hyperfine#21](https://github.com/sharkdp/hyperfine/issues/21), open).
+6. **CI benchmark, later and report-only.** Revisit after options 1 to 3 land. CodSpeed is affordable for open source (free Hobby plan with $50 credits a month, plus an Open Source program on application). Before adopting, confirm two things: whether its simulation mode counts the child process (its CLI docs and runner source disagree, see the research note), and that it leaves out system calls, which is where this Mac's slow file opens sit. Never gate on wall time; mise gates only on instruction counts, on a pinned runner.
+7. **Skill** (`startup-testing`): when to use it (changes to `bake/cli/common/reinvocation.py`, `bake/manage/find_python.py`, the CLI entry or import paths), which scenarios to run, how to compare benchmarks, and the safety rules (an isolated uv cache, never the developer's real environments).
 
 ## Findings so far (2026-12-04, investigation only, no code changed)
 
@@ -110,7 +120,8 @@ Behaviour that could change silently (what the scenario tests must pin):
 ## Open
 
 - No performance target yet: the trace and baseline report are meant to find it. Candidate after option 1 and 2: about 0.4s saved by the launcher plus about 0.2s from bakelib.
-- Order: trace and scenario tests first (they prove option 1 changed nothing), then option 1 (entry module outside `bake`), then option 2.
+- Order: import-budget tests, trace, scenario tests and the benchmark command first (they prove option 1 changed nothing and measure the gain), then option 1 (entry module outside `bake`), then option 2.
+- Scenario tests in CI: a separate `test-startup` job, or a `suite` matrix axis on `test-integration`.
 - Where the launcher lives and how it shares bakefile resolution and PEP 723 parsing with the Python code without importing `bake`.
 - Whether to investigate the slow file opens (endpoint security) separately.
 - Whether dropping pydantic_settings from `Bakebook` (option 4) is worth a design change, and whether it breaks users.
