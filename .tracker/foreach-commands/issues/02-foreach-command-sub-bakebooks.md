@@ -13,3 +13,7 @@ Spec: [foreach commands](../spec.md).
 - [x] `--include`/`--exclude` apply after the command's set; a filter matching nothing in that set fails as today.
 - [x] The root bakefile declares `foo` only in `examples/simple`.
 - [x] The MetaBakebook docs describe the field and the selection order.
+
+## Comments
+
+- An entry inside a glob that matches no SubBakebook (e.g. `examples/nope` against `examples/*`) passes the load check, which compares patterns only, and fails when the command runs, naming the entry (commit `ced6285`). This is deliberate: the load check reads no files, and the run time check catches what it lets through.

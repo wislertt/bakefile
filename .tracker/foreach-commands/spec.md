@@ -137,3 +137,4 @@ The examples gain a stepped `warm` command whose first step holds a shared machi
 - `-v` on a stepped command is free today: none of lint, setup-dev or update has a `-v` option.
 - The demo `foreach` scenes depend on the root bakefile's foreach commands, so `bake foreach --help` in this repo lists the demo commands next to `update`. They are real commands of the examples, so that is accurate.
 - The project Python fix for a skipped active venv (commit `5715687`) matters for running `examples/python-package` from a shell with this repo's venv active.
+- A foreach command's SubBakebook entry inside a glob that matches nothing (`examples/nope` against `examples/*`) passes the load check, which compares patterns, and fails at run time, deliberately (commit `ced6285`, ticket 02).
