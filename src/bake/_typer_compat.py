@@ -1,6 +1,8 @@
 # choke point for typer's private/vendored imports (typer._click, typer.core)
 
+import typer.core
 from typer import Abort, Exit, echo
+from typer._click.core import Command as ClickCommand
 from typer._click.core import Context as ClickContext
 from typer._click.exceptions import (
     BadArgumentUsage,
@@ -19,6 +21,7 @@ __all__ = [
     "Abort",
     "BadArgumentUsage",
     "BadParameter",
+    "ClickCommand",
     "ClickContext",
     "ClickException",
     "Exit",
@@ -33,5 +36,27 @@ __all__ = [
     "echo",
     "get_current_context",
     "pop_context",
+    "print_help_panel",
     "push_context",
+    "uses_rich_help",
 ]
+
+
+def uses_rich_help(markup_mode: MarkupMode) -> bool:
+    # read at call time, as typer does, so a test can turn rich off
+    return typer.core.HAS_RICH and markup_mode is not None
+
+
+def print_help_panel(title: str, lines: list[str]) -> None:
+    from rich.panel import Panel
+    from rich.text import Text
+    from typer import rich_utils
+
+    rich_utils._get_rich_console().print(
+        Panel(
+            Text("\n".join(lines)),
+            border_style=rich_utils.STYLE_OPTIONS_PANEL_BORDER,
+            title=title,
+            title_align=rich_utils.ALIGN_OPTIONS_PANEL,
+        )
+    )

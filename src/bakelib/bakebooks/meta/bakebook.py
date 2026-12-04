@@ -1,9 +1,9 @@
 import glob
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from fnmatch import fnmatchcase
 from pathlib import Path
-from typing import Annotated
+from typing import Annotated, ClassVar
 
 import typer
 from pydantic import Field, model_validator
@@ -15,12 +15,19 @@ from bake import (
     CliTask,
     ParallelCliTaskRunner,
     SequentialCliTaskRunner,
-    command,
     console,
     spawn_env,
 )
-from bake._typer_compat import ClickContext, HelpFormatter
-from bake.bakebook.bakebook import CommandFunction, CommandKwargs
+from bake._typer_compat import (
+    ClickCommand,
+    ClickContext,
+    HelpFormatter,
+    TyperGroup,
+    UsageError,
+    print_help_panel,
+    uses_rich_help,
+)
+from bake.bakebook.bakebook import CommandFunction, CommandKwargs, GroupKwargs
 from bake.ui.run.step import current_step
 from bake.utils.constants import DEFAULT_FILE_NAME
 from bake.utils.settings import ENV__BAKE_CONCURRENCY_BUDGET
@@ -39,6 +46,20 @@ class ForeachCommand:
     concurrency: int | None = None
     sub_bakebooks: Sequence[str] = ()
     verbose: bool = False
+    help: str | None = None
+
+
+FOREACH_GROUP = "foreach"
+_FOREACH_OPTIONS = "bakelib.foreach_options"
+
+
+@dataclass(frozen=True)
+class _ForeachOptions:
+    include: list[str]
+    exclude: list[str]
+    concurrency: int | None
+    fail_fast: bool
+    verbose: bool
 
 
 def _find_bakefiles(pattern: str) -> list[Path]:
@@ -87,33 +108,68 @@ def _fail(message: str) -> typer.Exit:
     return typer.Exit(1)
 
 
-class _ForeachHelpCommand(BakeCommand):
-    pass
+def _undeclared(name: str, declared: Sequence[str]) -> str:
+    names = ", ".join(declared) or "none declared"
+    return f"{name!r} is not a foreach command. Foreach commands: {names}"
 
 
-def _help_command(bakebook: "MetaBakebook") -> type[BakeCommand]:
-    # the table is per bakebook, so the help is built when shown, not when declared
-    class ForeachHelpCommand(_ForeachHelpCommand):
-        def collect_usage_pieces(self, ctx: ClickContext) -> list[str]:
-            names = list(bakebook.foreach_commands)
-            command = "{" + "|".join(names) + "}" if names else "COMMAND"
-            pieces = [self.options_metavar] if self.options_metavar else []
-            for param in self.get_params(ctx):
-                is_args = param.name == "args"
-                pieces += [command, "[ARGS]..."] if is_args else param.get_usage_pieces(ctx)
-            return pieces
+def _summary(name: str, foreach_command: ForeachCommand) -> str:
+    parts = [" ".join([name, *foreach_command.args])]
+    if foreach_command.sub_bakebooks:
+        parts.append(f"in {', '.join(foreach_command.sub_bakebooks)}")
+    if foreach_command.verbose:
+        parts.append("verbose")
+    return "; ".join(parts)
 
-        def format_help(self, ctx: ClickContext, formatter: HelpFormatter) -> None:
-            paragraphs = bakebook._foreach_help()
-            if self.rich_markup_mode is None:
-                # \b keeps click from rewrapping the lines of a paragraph
-                paragraphs = ["\b\n" + p for p in paragraphs]
-            else:
-                paragraphs = [escape(p) for p in paragraphs]
-            self.epilog = "\n\n".join(paragraphs)
+
+def _details(foreach_command: ForeachCommand) -> str:
+    lines = [f"Default arguments: {' '.join(foreach_command.args) or 'none'}"]
+    if foreach_command.concurrency is not None:
+        lines.append(f"Concurrency: {foreach_command.concurrency}")
+    lines.append(f"SubBakebooks: {', '.join(foreach_command.sub_bakebooks) or 'all'}")
+    lines.append(
+        "Verbose: yes, bake foreach -v also passes -v" if foreach_command.verbose else "Verbose: no"
+    )
+    return "\n\n".join(
+        [
+            "\n".join(lines),
+            "Arguments typed after the command replace its default arguments whole. "
+            "Put -- before --help to pass it to each SubBakebook.",
+        ]
+    )
+
+
+class _ForeachCommand(BakeCommand):
+    def format_help(self, ctx: ClickContext, formatter: HelpFormatter) -> None:
+        # the epilog is generated: never read as markup, and click keeps its first paragraph's lines
+        epilog = self.epilog or ""
+        self.epilog = escape(epilog) if uses_rich_help(self.rich_markup_mode) else "\b\n" + epilog
+        try:
             super().format_help(ctx, formatter)
+        finally:
+            self.epilog = epilog
 
-    return ForeachHelpCommand
+
+class _ForeachGroup(TyperGroup):
+    sub_bakebook_paths: ClassVar[Callable[[], list[str]]]
+
+    def resolve_command(
+        self, ctx: ClickContext, args: list[str]
+    ) -> tuple[str | None, ClickCommand | None, list[str]]:
+        name = args[0]
+        if name not in self.commands and not name.startswith("-"):
+            raise UsageError(_undeclared(name, list(self.commands)), ctx)
+        return super().resolve_command(ctx, args)
+
+    def format_help(self, ctx: ClickContext, formatter: HelpFormatter) -> None:
+        super().format_help(ctx, formatter)
+        paths = type(self).sub_bakebook_paths()
+        if uses_rich_help(self.rich_markup_mode):
+            print_help_panel("SubBakebooks", paths)
+            return
+        with formatter.section("SubBakebooks"):
+            # \b keeps click from rewrapping the paths into one line
+            formatter.write_text("\b\n" + "\n".join(paths))
 
 
 class MetaBakebook(Bakebook):
@@ -133,33 +189,72 @@ class MetaBakebook(Bakebook):
                     )
         return self
 
-    def _register_command(self, method: CommandFunction, cmd_kwargs: CommandKwargs) -> None:
-        if cmd_kwargs.cls is _ForeachHelpCommand:
-            cmd_kwargs = replace(cmd_kwargs, cls=_help_command(self))
-        super()._register_command(method, cmd_kwargs)
+    def get_group_kwargs(self) -> dict[str, GroupKwargs]:
+        help = "Run a foreach command in each SubBakebook, each in its own bake process"
+        if not self.foreach_commands:
+            help += "\n\nForeach commands: none declared"
+        group = type(
+            "ForeachGroup",
+            (_ForeachGroup,),
+            {"sub_bakebook_paths": staticmethod(self._sub_bakebook_help_paths)},
+        )
+        return {
+            **super().get_group_kwargs(),
+            FOREACH_GROUP: GroupKwargs(
+                cls=group, callback=self._foreach_options, no_args_is_help=True, help=help
+            ),
+        }
 
-    def _foreach_help(self) -> list[str]:
-        lines = [
-            "Foreach commands:" if self.foreach_commands else "Foreach commands: none declared"
-        ]
-        width = max(map(len, self.foreach_commands), default=0)
+    def _register_marked_methods(self) -> None:
+        super()._register_marked_methods()
+        self._get_or_create_group(FOREACH_GROUP)
         for name, foreach_command in self.foreach_commands.items():
-            details = [f"default args: {' '.join(foreach_command.args) or 'none'}"]
-            if foreach_command.concurrency is not None:
-                details.append(f"concurrency: {foreach_command.concurrency}")
-            details.append(f"SubBakebooks: {', '.join(foreach_command.sub_bakebooks) or 'all'}")
-            lines.append(f"  {name.ljust(width)}  {'; '.join(details)}")
+            self._register_command(
+                self._foreach_command(name),
+                CommandKwargs(
+                    name=name,
+                    group_name=FOREACH_GROUP,
+                    cls=_ForeachCommand,
+                    help=foreach_command.help or f"Run {name} in each SubBakebook",
+                    short_help=foreach_command.help or escape(_summary(name, foreach_command)),
+                    epilog=_details(foreach_command),
+                    context_settings={
+                        "ignore_unknown_options": True,
+                        "allow_interspersed_args": False,
+                    },
+                ),
+            )
+
+    def _foreach_command(self, name: str) -> CommandFunction:
+        def foreach_command(
+            args: Annotated[
+                list[str] | None,
+                typer.Argument(
+                    metavar="ARGS",
+                    help="Arguments for each SubBakebook, replacing the default ones",
+                ),
+            ] = None,
+        ) -> None:
+            options: _ForeachOptions = self.ctx.meta[_FOREACH_OPTIONS]
+            with self.ctx.override_show_output(self.ctx.show_output or options.verbose):
+                self._foreach(
+                    [name, *(args or [])],
+                    include=options.include,
+                    exclude=options.exclude,
+                    concurrency=options.concurrency,
+                    fail_fast=options.fail_fast,
+                )
+
+        return foreach_command
+
+    def _sub_bakebook_help_paths(self) -> list[str]:
         paths: dict[str, None] = {}
         for entry in self.sub_bakebooks:
             path = _as_sub_bakebook(entry).path
             # the help still shows when an entry is wrong, so the user can see which one
             names = [_sub_bakebook_name(b) for b in _find_bakefiles(path)]
             paths.update(dict.fromkeys(names or [f"{path} (matches nothing)"]))
-        return [
-            "\n".join(lines),
-            "\n".join(["SubBakebook paths:", *(f"  {path}" for path in paths)]),
-            "Arguments typed after the command replace its default args whole.",
-        ]
+        return list(paths)
 
     def _command_tasks(self, name: str, tasks: list[CliTask]) -> list[CliTask]:
         entries = self.foreach_commands[name].sub_bakebooks
@@ -175,10 +270,8 @@ class MetaBakebook(Bakebook):
 
     def _check_declared(self, args: Sequence[str]) -> None:
         name = args[0] if args else ""
-        if name in self.foreach_commands:
-            return
-        declared = ", ".join(self.foreach_commands) or "none declared"
-        raise _fail(f"{name!r} is not a foreach command. Foreach commands: {declared}")
+        if name not in self.foreach_commands:
+            raise _fail(_undeclared(name, list(self.foreach_commands)))
 
     def _sub_bakebook_args(self, args: Sequence[str]) -> list[str]:
         default = self.foreach_commands.get(args[0]) if args else None
@@ -277,20 +370,9 @@ class MetaBakebook(Bakebook):
             )
         runner.run()
 
-    @command(
-        help="Run a bake command in each SubBakebook, each in its own bake process",
-        context_settings={"allow_interspersed_args": False},
-        cls=_ForeachHelpCommand,
-    )
-    def foreach(
+    def _foreach_options(
         self,
-        args: Annotated[
-            list[str],
-            typer.Argument(
-                metavar="COMMAND [ARGS]...",
-                help="Command and arguments passed to each SubBakebook; foreach flags go before it",
-            ),
-        ],
+        ctx: typer.Context,
         include: Annotated[
             list[str] | None,
             typer.Option("--include", help="Run only SubBakebooks whose path matches this glob"),
@@ -324,7 +406,11 @@ class MetaBakebook(Bakebook):
             ),
         ] = False,
     ) -> None:
-        with self.ctx.override_show_output(self.ctx.show_output or verbose):
-            self._foreach(
-                args, include=include, exclude=exclude, concurrency=concurrency, fail_fast=fail_fast
-            )
+        # the foreach command reads them: click shares meta with every child context
+        ctx.meta[_FOREACH_OPTIONS] = _ForeachOptions(
+            include=include or [],
+            exclude=exclude or [],
+            concurrency=concurrency,
+            fail_fast=fail_fast,
+            verbose=verbose,
+        )

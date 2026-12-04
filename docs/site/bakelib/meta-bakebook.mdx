@@ -40,7 +40,7 @@ A SubBakebook can be a `MetaBakebook` itself, so `bake foreach` nests.
 
 ## bake foreach
 
-`bake foreach [flags] <command> [args]` runs `bake -C <dir> <command> [args]` for each SubBakebook. `<command>` must be a [foreach command](#foreach-commands). Its own flags end at the first plain word, so no `--` is needed and the SubBakebook's flags never clash with them:
+`bake foreach [flags] <command> [args]` runs `bake -C <dir> <command> [args]` for each SubBakebook. `bake foreach` is a command group and each [foreach command](#foreach-commands) is one of its subcommands. foreach's own flags go before the command name; everything after the name, unknown options included, goes to each SubBakebook, so the SubBakebook's flags never clash with them:
 
 - `--include <glob>`, `--exclude <glob>`: run only, or skip, SubBakebooks whose path matches; repeatable. A pattern that matches no SubBakebook fails the run.
 - `-c N`, `--concurrency N`: how many SubBakebooks run at once, with the meaning it has in [`bake lint`](/bakelib/spaces#running-lint): `0` is one per CPU (the default), `1` runs them one at a time with live output, `N` is that many.
@@ -78,7 +78,7 @@ Piped or in CI, nothing is redrawn: only the result lines, failure output and su
 
 ## Foreach commands
 
-`foreach_commands` declares the only commands `bake foreach` runs, each with its default arguments, its concurrency, and whether it takes `-v`. Any other command exits 1 before any SubBakebook starts, with an error that lists the declared commands (or says none are declared, for an empty table). There is no escape hatch: declare a command to run it.
+`foreach_commands` declares the only commands `bake foreach` runs, each with its default arguments, its concurrency, whether it takes `-v`, and an optional one-line `help`. Each becomes a subcommand of `bake foreach`. Any other command is a usage error: it exits 2 before any SubBakebook starts, with an error that lists the declared commands (or says none are declared, for an empty table). There is no escape hatch: declare a command to run it.
 
 
 ```python
@@ -87,7 +87,7 @@ from bakelib import ForeachCommand, MetaBakebook
 bakebook = MetaBakebook(
     sub_bakebooks=["services/*"],
     foreach_commands={
-        "update": ForeachCommand(args=["-ff"], verbose=True),
+        "update": ForeachCommand(args=["-ff"], verbose=True, help="Update every service"),
         "lint": ForeachCommand(concurrency=1),
     },
 )
@@ -100,7 +100,9 @@ bake foreach -v update         # bake update -ff -v, every SubBakebook's output 
 bake foreach -v lint           # bake lint (lint is not verbose), every SubBakebook's output shown
 bake foreach lint              # one SubBakebook at a time
 bake foreach -c 0 lint         # one per CPU: -c wins over the table
-bake foreach test              # error: 'test' is not a foreach command
+bake foreach test              # exit 2: 'test' is not a foreach command
+bake foreach update --help     # the help of the update foreach command
+bake foreach update -- --help  # bake update --help in every SubBakebook
 ```
 
 - The default arguments apply only when you pass none after the command. Any argument of yours replaces them all, so count flags such as `-f` never add up.
@@ -143,28 +145,48 @@ bakebook = LayersBakebook(sub_bakebooks=["network", "cluster", "apps"])
 
 ### What the help shows
 
-`bake foreach --help` lists what you can run. The usage line names the declared commands, and the end of the help lists each one with its default arguments, its concurrency when set and its SubBakebooks, then the SubBakebook paths found on disk. For `sub_bakebooks=["services/*", "infra"]` and the table `{"update": ForeachCommand(args=["-ff"]), "lint": ForeachCommand(concurrency=1), "build": ForeachCommand(sub_bakebooks=["services/*"])}`:
+`bake foreach --help` (or `bake foreach` alone) lists what you can run: foreach's own options, then the foreach commands in the Commands panel, then the SubBakebook paths found on disk. Each command's row shows its `help`, or else a summary: the line it runs by default, its SubBakebooks when not all, and `verbose`. For `sub_bakebooks=["services/*", "infra"]` and the table `{"update": ForeachCommand(args=["-ff"], verbose=True), "lint": ForeachCommand(help="Lint every SubBakebook"), "build": ForeachCommand(sub_bakebooks=["services/*"])}`:
 
 ```text
-Usage: bake foreach [OPTIONS] {update|lint|build} [ARGS]...
+ Usage: bake foreach [OPTIONS] COMMAND [ARGS]...
+
+ Run a foreach command in each SubBakebook, each in its own bake process
+
+╭─ Options ──────────────────────────────────────────────────────────╮
+│ ...                                                                │
+╰────────────────────────────────────────────────────────────────────╯
+╭─ Commands ─────────────────────────────────────────────────────────╮
+│ update  update -ff; verbose                                        │
+│ lint    Lint every SubBakebook                                     │
+│ build   build; in services/*                                       │
+╰────────────────────────────────────────────────────────────────────╯
+╭─ SubBakebooks ─────────────────────────────────────────────────────╮
+│ services/auth                                                      │
+│ services/billing                                                   │
+│ infra                                                              │
+╰────────────────────────────────────────────────────────────────────╯
+```
+
+`bake foreach <command> --help` shows one command: its `help`, then its default arguments, its concurrency when set, its SubBakebooks and whether it is verbose, and the rule that arguments typed after the command replace its default arguments whole:
+
+```text
+ Usage: bake foreach update [OPTIONS] [ARGS]...
+
+ Run update in each SubBakebook
 
 ...
 
-Foreach commands:
-  update  default args: -ff; SubBakebooks: all
-  lint    default args: none; concurrency: 1; SubBakebooks: all
-  build   default args: none; SubBakebooks: services/*
+ Default arguments: -ff
+ SubBakebooks: all
+ Verbose: yes, bake foreach -v also passes -v
 
-SubBakebook paths:
-  services/auth
-  services/billing
-  infra
-
-Arguments typed after the command replace its default args whole.
+ Arguments typed after the command replace its default arguments whole. Put --
+ before --help to pass it to each SubBakebook.
 ```
 
-- An empty table shows `Foreach commands: none declared`.
+- An empty table shows `Foreach commands: none declared`, and no Commands panel.
 - A SubBakebook entry that matches no bakefile does not fail the help: it shows as `services/* (matches nothing)`, while a run still fails on it.
+- Without rich installed, the same help is plain text, with `Commands:` and `SubBakebooks:` sections.
 
 ## The concurrency budget
 
@@ -193,7 +215,7 @@ bakebook = RootSpace(sub_bakebooks=["packages/*"])
 
 ## From your own command
 
-`bake foreach` is a thin wrapper around the protected step `_foreach(args, *, include=None, exclude=None, concurrency=None, fail_fast=True)`, so any command of a subclass can run a batch over the SubBakebooks without parsing CLI flags. It behaves exactly as `bake foreach` with the same options: it passes `--dry-run` on to each SubBakebook, rejects a command that is not a foreach command, applies the command's default arguments, and uses the command's concurrency from the table, then `foreach_concurrency`, when `concurrency` is not given.
+`bake foreach` is a thin wrapper around the protected step `_foreach(args, *, include=None, exclude=None, concurrency=None, fail_fast=True)`, so any command of a subclass can run a batch over the SubBakebooks without parsing CLI flags. It behaves exactly as `bake foreach` with the same options: it passes `--dry-run` on to each SubBakebook, rejects a command that is not a foreach command (exit 1, since no CLI usage is involved), applies the command's default arguments, and uses the command's concurrency from the table, then `foreach_concurrency`, when `concurrency` is not given.
 
 ```python
 from collections.abc import Mapping

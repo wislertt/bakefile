@@ -310,7 +310,7 @@ def _apt_install(self) -> None:
 
 ## foreach
 
-`bake foreach` runs only the [foreach commands](/bakelib/meta-bakebook#foreach-commands) a MetaBakebook declares in `foreach_commands`. Any other command, from `bake foreach` or a direct `_foreach` call, exits 1 before any SubBakebook starts, with an error that lists the declared commands. A foreach command also gives the command its default arguments and concurrency. Declare every command you run across SubBakebooks:
+`bake foreach` runs only the [foreach commands](/bakelib/meta-bakebook#foreach-commands) a MetaBakebook declares in `foreach_commands`. Any other command is a usage error before any SubBakebook starts, with an error that lists the declared commands: `bake foreach` exits 2, a direct `_foreach` call exits 1. `bake foreach` is now a command group with one subcommand per foreach command, so foreach's own flags go before the command name and `bake foreach <command> --help` shows that command's help (`bake foreach <command> -- --help` passes `--help` to each SubBakebook). A foreach command also gives the command its default arguments and concurrency. Declare every command you run across SubBakebooks:
 
 ```python
 foreach_commands = {name: ForeachCommand() for name in ["lint", "test", "update"]}

@@ -57,8 +57,8 @@ The Bakebook of a `bakefile.py` below a MetaBakebook, which `bake foreach` runs 
 _Avoid_: child bakefile, child, member, workspace, subproject
 
 **Foreach command**:
-A command a MetaBakebook declares for `bake foreach`, with its default arguments and the SubBakebooks it exists in. `bake foreach` runs only these; any other command is an error.
-_Avoid_: allowed command, sub-command (that is a CLI subcommand)
+A command a MetaBakebook declares for `bake foreach`, with its default arguments and the SubBakebooks it exists in. Each is a subcommand of `bake foreach`, which runs only these; any other command is a usage error.
+_Avoid_: allowed command
 
 **Service**:
 Something a project builds and deploys instead of publishing, such as infra or a container image. `BaseServiceUtils` gives any Bakebook the service commands (`build`, `deploy`, `assert-deploy`, `destroy`, `bd`); `BaseVersionedServiceSpace` adds one version, resolved once in `bd` and passed to both `build` and `deploy`, for a service that ships an artifact.
