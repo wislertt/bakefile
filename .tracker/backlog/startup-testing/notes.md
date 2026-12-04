@@ -28,7 +28,7 @@ Research behind the testing choices: [research/performance-testing-in-other-tool
     - Bakefile: inline, project-level, global (`-g`), none.
     - Environment: fresh, healthy, gutted, missing a dependency, stale lock.
     - Entry: `bake`, `bakefile`, a nested bake (foreach, post-update).
-5. **Benchmark command**, local only (for example `bake bench-startup`): runs a scenario N times, alternating two builds, and reports median and spread per phase, with an optional `python -X importtime` profile (view with tuna). Build it before the launcher work, to measure before and after. Build on the PoC `bench.py` approach, not hyperfine: hyperfine cannot interleave the commands it compares ([sharkdp/hyperfine#21](https://github.com/sharkdp/hyperfine/issues/21), open).
+5. **Benchmark command**, local only (for example `bake bench-startup`): runs a scenario N times, alternating two builds, and reports median and spread per phase, with an optional `python -X importtime` profile (view with tuna). Build it before the launcher work, to measure before and after. Build on the PoC [`poc/bench.py`](poc/bench.py) approach, not hyperfine: hyperfine cannot interleave the commands it compares ([sharkdp/hyperfine#21](https://github.com/sharkdp/hyperfine/issues/21), open).
 6. **CI benchmark, later and report-only.** Revisit after options 1 to 3 land. CodSpeed is affordable for open source (free Hobby plan with $50 credits a month, plus an Open Source program on application). Before adopting, confirm two things: whether its simulation mode counts the child process (its CLI docs and runner source disagree, see the research note), and that it leaves out system calls, which is where this Mac's slow file opens sit. Never gate on wall time; mise gates only on instruction counts, on a pinned runner.
 7. **Skill** (`startup-testing`): when to use it (changes to `bake/cli/common/reinvocation.py`, `bake/manage/find_python.py`, the CLI entry or import paths), which scenarios to run, how to compare benchmarks, and the safety rules (an isolated uv cache, never the developer's real environments).
 
@@ -76,11 +76,11 @@ Rough order of gains: launcher (option 1) about 0.4s, bakelib lazy imports (opti
 
 ### Proof of concept: Python launcher vs Rust launcher
 
-Throwaway, in `/tmp/bake-startup-poc/` (may be gone; easy to rebuild from this description):
+Throwaway code in [poc/](poc/) (kept for reference and as the start of the benchmark command; not production code):
 
 - `launcher.py`: stdlib only. Walk up from cwd to `bakefile.py`, reject a PEP 723 header (not covered), walk up to `pyproject.toml`, run `uv python find -v`, check the `Found ... at ...` line, start the child the same way bake does. `POC_DRY=1` exits before the child, to time the launcher alone.
-- `rlaunch/`: the same in Rust, std only, release build (about 500KB).
-- `bench.py`: runs every variant in turn (interleaved, so load hits all alike) N times, reports median, p10, p90. Run with `/usr/bin/python3 -I /tmp/bake-startup-poc/bench.py 20`.
+- `rlaunch/`: the same in Rust, std only, release build (about 500KB). Build with `cargo build --release` in `poc/rlaunch/` (`target/` is gitignored).
+- `bench.py`: runs every variant in turn (interleaved, so load hits all alike) N times, reports median, p10, p90. Compares against the `bake` on PATH (its interpreter runs `launcher.py`) and this repo's `.venv` (the child). Run from the repo root with `/usr/bin/python3 -I .tracker/backlog/startup-testing/poc/bench.py 20`. Build `rlaunch` first.
 
 Both launchers printed `bake --help` output identical to the current `bake`.
 
