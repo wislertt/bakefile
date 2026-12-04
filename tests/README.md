@@ -213,6 +213,7 @@ Available in `tests/conftest.py`:
 - `isolate_virtual_env` - Isolate from virtual environment
 - `prevent_reinvocation` - Prevent bake from reinvoking
 - `isolate_global_config_dir` (autouse) - Point `BAKE_CONFIG_DIR` and `XDG_CONFIG_HOME` (env vars and the already-loaded `bake_settings` fields) at an empty temp directory
+- `isolate_github_actions` (autouse) - Run every test as outside GitHub Actions, as on a dev machine: unset `GITHUB_ACTIONS` (so a `bake` the test starts prints the local output too), set `bake_settings.github_actions` to False, and undo the terminal that `console.out`, `console.err` and typer's help force in GitHub Actions at import. A test of the GitHub Actions output sets `bake_settings.github_actions` itself
 - `remove_test_script_envs` (autouse) - At teardown, delete the uv script environment of any standalone `bakefile.py` in the test's `tmp_path` (or one level below), so tests do not leak `environments-v2/bakefile-*` folders into the real uv cache
 - `no_rustup_temp_cleanup` (autouse, `tests/unit/conftest.py`) - Stub `_cleanup_rustup_temp_dirs`, so unit tests that reach `rustup update` never delete the real `~/.rustup/tmp` and `~/.rustup/downloads`
 - `isolate_machine_locks` (autouse, `tests/unit/conftest.py`) - Point `machine_locks_dir()` at a temp folder, so a step with a machine lock never waits on, or blocks, a real bake on this machine

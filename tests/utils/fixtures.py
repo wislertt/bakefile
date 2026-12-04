@@ -4,8 +4,9 @@ import textwrap
 from pathlib import Path
 
 import pytest
+import typer.rich_utils
 
-from bake.ui import run, run_uv
+from bake.ui import console, run, run_uv
 from bake.utils.constants import CMD_BAKEFILE, CMD_INIT, DEFAULT_FILE_NAME
 
 # Module-level so a test reloading bake.utils.settings cannot detach it from the object src reads
@@ -203,6 +204,19 @@ def isolate_global_config_dir(
     monkeypatch.setattr(bake_settings, "bake_config_dir", config_dir)
     monkeypatch.setattr(bake_settings, "xdg_config_home", config_dir)
     return config_dir
+
+
+@pytest.fixture(autouse=True)
+def isolate_github_actions(monkeypatch: pytest.MonkeyPatch) -> None:
+    # in CI the suite would read the GitHub Actions output; a test that wants it sets it itself
+    monkeypatch.delenv("GITHUB_ACTIONS", raising=False)
+    monkeypatch.setattr(bake_settings, "github_actions", False)
+    # typer forces a terminal for its help in GitHub Actions, read once at import
+    monkeypatch.setattr(typer.rich_utils, "FORCE_TERMINAL", None)
+    # console.out and console.err were built at import with a forced terminal and its colours
+    for stream in (console.out, console.err):
+        monkeypatch.setattr(stream, "_force_terminal", None)
+        monkeypatch.setattr(stream, "_color_system", stream._detect_color_system())
 
 
 @pytest.fixture(autouse=True)
