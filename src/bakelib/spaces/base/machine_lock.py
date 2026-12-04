@@ -85,7 +85,7 @@ def _home_relative(folder: Path) -> str:
 def _write_holder(path: Path) -> None:
     details = {
         "pid": os.getpid(),
-        "command": shlex.join(["bake", *sys.argv[1:]]),  # NOSONAR: shown when waiting, never run
+        "command": shlex.join(["bake", *sys.argv[1:]]),
         "folder": _home_relative(Path.cwd()),
     }
     # text for the waiting line only, so a failed write never costs the lock
