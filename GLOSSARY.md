@@ -173,6 +173,20 @@ _Avoid_: out of sync, stale
 A Space whose only job is writing managed files, such as zerv flow, security or Renovate, so a bakebook can list it only while managed content is on.
 _Avoid_: managed-content Space, file Space
 
+## Git hooks
+
+**Git hook**:
+A command a Space declares to run once on the whole repo at one or more git stages, such as `lint` at pre-commit or `dvc-push` at pre-push, written in no hook tool's format.
+_Avoid_: hook (bare), pre-commit hook (one hook tool's term)
+
+**Hook tool**:
+The one Space a bakebook lists to install and run its git hooks, such as `PreCommitSpace`; without one, no git hook runs.
+_Avoid_: hook manager, hook runner
+
+**Hook script**:
+The file in `.git/hooks/` that git runs at one stage, installed by the hook tool for every stage the git hooks use.
+_Avoid_: git hook (the declared command, not the file)
+
 ## CI
 
 **Zerv flow**:

@@ -835,6 +835,8 @@ Bake fails at load, before writing anything, on a malformed or near-miss tag (`{
 | Catch-all in a file that is not a workflow | `repo`                                                                       | `repo`                                     |
 | Template hook                              | what goes in, not who inserts it; a hook inside a block has the block's name | `pre_commit_hooks`, `gitleaks_env`         |
 
+When one job pins the same action twice, as a CI step inserted into a shared workflow can (a second `actions/cache` in `lint`), bake names the repeat with the next free number: `pin_lint_actions_cache_2`, then `_3`. The number follows the order the pins appear in, so moving a step above another swaps their stored pins.
+
 The zerv flow's ci and cd are the one exception to the `jobs` catch-all: each of their sections already ends in a block for the repo's own jobs, named after the section. Renaming a block drops every repo's stored edits to it, with a note on sync and the content in git diff, so list each rename in the release notes.
 
 **Comment markers.** Rendered files have no tags, so mark each block for the reader: `# (editable) pin` on the line above a pinned `uses:`, `# (editable) <what>` above a multi-line block (`# (editable) more steps below`), and a trailing `# (editable)` on a line with an inline block. Use the file's comment syntax (`// (editable)` in TypeScript and JSON5).
