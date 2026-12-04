@@ -164,6 +164,23 @@ def _can_import(python_path: Path, module: str) -> bool:
     return result.returncode == 0
 
 
+# find_spec reads the paths without running the package: an import of bake costs about a second
+_FIND_PACKAGE = (
+    "import importlib.util, sys; spec = importlib.util.find_spec(sys.argv[1]);"
+    # no origin: a folder left behind, which Python reads as an empty namespace package
+    " sys.exit(spec is None or spec.origin is None)"
+)
+
+
+def _can_find_package(python_path: Path, package: str) -> bool:
+    result = subprocess.run(
+        [str(python_path), "-I", "-c", _FIND_PACKAGE, package],
+        capture_output=True,
+        check=False,
+    )
+    return result.returncode == 0
+
+
 def _create_bakefile_venv(bakefile_path: Path) -> Path | None:
     """Create bakefile-level venv and return Python path."""
     lock_path = _find_bakefile_lock(bakefile_path)
@@ -222,18 +239,18 @@ def _resolve_standalone_python(bakefile_path: Path, cli_module: str) -> Path | N
 
 
 def _find_or_create_standalone_python(bakefile_path: Path, cli_module: str) -> Path | None:
-    # Step 1: Try to find existing bakefile-level Python, but only trust it if the
-    # CLI module is importable. `uv python find --script` validates the interpreter,
+    # Step 1: Try to find existing bakefile-level Python, but only trust it if its
+    # env has the package. `uv python find --script` validates the interpreter,
     # not the installed packages, so a gutted env passes discovery.
     python_path = _find_bakefile_python(bakefile_path)
-    if python_path and _can_import(python_path, cli_module):
+    package = cli_module.partition(".")[0]
+    if python_path and _can_find_package(python_path, package):
         return python_path
 
     if python_path:
         # console (not logger): heal must be visible at default verbosity 0
         console.warning(
-            f"Script environment at {python_path} is broken "
-            f"(cannot import {cli_module}). Re-syncing."
+            f"Script environment at {python_path} is broken (cannot find {package}). Re-syncing."
         )
 
     # Step 2: Create bakefile-level venv

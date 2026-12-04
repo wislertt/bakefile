@@ -8,6 +8,7 @@ from unittest.mock import MagicMock, patch
 import pytest
 
 from bake.manage.find_python import (
+    _can_find_package,
     _can_import,
     _find_bakefile_python,
     _find_project_python,
@@ -718,6 +719,31 @@ class TestCanImport:
         assert _can_import(Path(sys.executable), "bake_module_that_does_not_exist") is False
 
 
+class TestCanFindPackage:
+    def test_finds_an_installed_package(self) -> None:
+        assert _can_find_package(Path(sys.executable), "bake") is True
+
+    def test_misses_a_package_not_installed(self) -> None:
+        assert _can_find_package(Path(sys.executable), "bake_module_that_does_not_exist") is False
+
+    def test_misses_a_folder_left_without_the_package(self, tmp_path: Path) -> None:
+        venv = tmp_path / "venv"
+        run_uv(["venv", "--quiet", str(venv)])
+        site_packages = next(
+            candidate
+            for pattern in ("lib/python*/site-packages", "Lib/site-packages")
+            for candidate in venv.glob(pattern)
+        )
+        # an uninstall can leave the folder behind, which Python reads as a namespace package
+        (site_packages / "leftover" / "__pycache__").mkdir(parents=True)
+        python = (
+            next(venv.glob("bin/python"))
+            if sys.platform != "win32"
+            else venv / "Scripts" / "python.exe"
+        )
+        assert _can_find_package(python, "leftover") is False
+
+
 class TestFindPythonPathStandaloneEnvValidation:
     def test_returns_found_python_when_probe_passes(self, empty_project_folder: Path) -> None:
         """Healthy script env: probe passes, no re-sync."""
@@ -726,13 +752,13 @@ class TestFindPythonPathStandaloneEnvValidation:
 
         with (
             patch("bake.manage.find_python._find_bakefile_python", return_value=found),
-            patch("bake.manage.find_python._can_import", return_value=True) as probe,
+            patch("bake.manage.find_python._can_find_package", return_value=True) as probe,
             patch("bake.manage.find_python._create_bakefile_venv") as create,
         ):
             result = find_python_path(bakefile_path)
 
         assert result == found
-        probe.assert_called_once_with(found, "bake.cli.bake")
+        probe.assert_called_once_with(found, "bake")
         create.assert_not_called()
 
     def test_resyncs_when_found_python_cannot_import(
@@ -745,7 +771,7 @@ class TestFindPythonPathStandaloneEnvValidation:
 
         with (
             patch("bake.manage.find_python._find_bakefile_python", return_value=found),
-            patch("bake.manage.find_python._can_import", return_value=False),
+            patch("bake.manage.find_python._can_find_package", return_value=False),
             patch("bake.manage.find_python._create_bakefile_venv", return_value=created) as create,
         ):
             result = find_python_path(bakefile_path)
@@ -756,7 +782,7 @@ class TestFindPythonPathStandaloneEnvValidation:
         # str(Path(...)): output renders via Path str(), separator differs on Windows
         assert (
             f"Script environment at {Path('/broken/env/bin/python')} is broken "
-            "(cannot import bake.cli.bake). Re-syncing." in err
+            "(cannot find bake). Re-syncing." in err
         )
 
 
@@ -776,7 +802,7 @@ def test_find_python_path_counts_script_envs_in_the_envs_own_cache(
     python.parent.mkdir(parents=True)
     with (
         patch("bake.manage.find_python._find_bakefile_python", return_value=python),
-        patch("bake.manage.find_python._can_import", return_value=True),
+        patch("bake.manage.find_python._can_find_package", return_value=True),
     ):
         find_python_path(empty_project_folder / DEFAULT_FILE_NAME)
     assert "uv has 2 bakefile-* script environments" in strip_ansi(capfd.readouterr().err)
