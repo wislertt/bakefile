@@ -157,7 +157,7 @@ class _ToolsSpace(_LintSpace):
         if self._platform_supported():
             return steps
         # the dry-run override is process-wide, so a platform step must not share a batch
-        for name, step in list(steps.items()):
+        for name, step in steps.items():
             if step.tier == PLATFORM_TIER and step.parallel:
                 steps.replace(name, parallel=False)
         return steps
