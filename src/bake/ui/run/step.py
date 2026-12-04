@@ -135,10 +135,10 @@ class Window:
         _ = proc
 
     def pause(self) -> None:
-        pass
+        pass  # no live rows to stop: only StepWindow redraws
 
     def resume(self) -> None:
-        pass
+        pass  # no live rows to restart: only StepWindow redraws
 
     def widen(self, name_width: int) -> None:
         _ = name_width

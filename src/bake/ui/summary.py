@@ -83,13 +83,11 @@ class RunSummary:
         self._entries.append(SummaryEntry("error", message, markup))
 
     def tally(self, message: str, steps: StepsResult, *, markup: bool = True) -> None:
-        severity: Severity = (
-            "error"
-            if steps.failed or steps.interrupted
-            else "warning"
-            if steps.warned
-            else "success"
-        )
+        severity: Severity = "success"
+        if steps.failed or steps.interrupted:
+            severity = "error"
+        elif steps.warned:
+            severity = "warning"
         self._entries.append(SummaryEntry(severity, message, markup, steps))
 
     def write(self, path: Path) -> None:

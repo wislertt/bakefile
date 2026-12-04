@@ -175,11 +175,12 @@ def _brackets(plan: Sequence[PlannedStep]) -> list[str]:
             return False
         return plan[first].batch is not None and plan[first].batch == plan[second].batch
 
-    brackets = []
-    for index in range(len(plan)):
-        above, below = together(index - 1, index), together(index, index + 1)
-        brackets.append(middle if above and below else bottom if above else top if below else " ")
-    return brackets
+    def bracket(above: bool, below: bool) -> str:
+        if above:
+            return middle if below else bottom
+        return top if below else " "
+
+    return [bracket(together(i - 1, i), together(i, i + 1)) for i in range(len(plan))]
 
 
 def describe_checkpoint_plan(
@@ -197,9 +198,10 @@ def describe_checkpoint_plan(
     rows: list[list[str]] = []
     shown = None
     for item, bracket in zip(plan, _brackets(plan), strict=True):
+        checkpoint = (item.step.at or "") if item.step.at != shown else ""
         rows.append(
             [
-                *([item.step.at or "" if item.step.at != shown else ""] if checkpoints else []),
+                *([checkpoint] if checkpoints else []),
                 f"{bracket} {item.name}",
                 *([item.step.tier or "-"] if tiers else []),
                 ", ".join(item.waits_for) or "-",
@@ -288,8 +290,6 @@ def _report(ctx: Context, outcome: object) -> None:
                 output=tuple(warning_output(output)),
                 under=row.name if row is not None else None,
             )
-        case _:
-            pass
 
 
 def _run_step(ctx: Context, step: Step, stop: threading.Event | None = None) -> None:
