@@ -81,10 +81,22 @@ class TestAfter:
 
         assert steps.run_order() == [("a",), ("b",)]
 
-    def test_a_step_with_after_leaves_declared_order_and_runs_once_its_waits_end(self) -> None:
-        steps = _steps({"b": _step("main", after="a"), "a": _step("main"), "c": _step("main")})
+    def test_a_step_with_after_keeps_its_declared_place(self) -> None:
+        steps = _steps(
+            {
+                "a": _step("main"),
+                "b": _step("main"),
+                "c": _parallel("main"),
+                "d": _parallel("main", after="a"),
+            }
+        )
 
-        assert steps.run_order() == [("a",), ("c",), ("b",)]
+        assert steps.run_order() == [("a",), ("b",), ("c", "d")]
+
+    def test_a_waited_for_step_declared_later_moves_up_to_run_just_before(self) -> None:
+        steps = _steps({"b": _step("main", after="a"), "c": _step("main"), "a": _step("main")})
+
+        assert steps.run_order() == [("a",), ("b",), ("c",)]
 
     def test_after_naming_an_earlier_checkpoint_has_no_effect(self) -> None:
         steps = _steps({"a": _step("pre"), "b": _step("main"), "c": _step("main", after="a")})
@@ -174,13 +186,12 @@ class TestExtend:
         with pytest.raises(StepsError, match=r"No step named 'alpa'\. Did you mean 'alpha'\?"):
             steps.extend("alpa", after="alpha")
 
-    def test_extend_leaves_the_step_unchanged(self) -> None:
-        step = _step("main")
-        steps = _steps({"a": step, "b": _step("main")})
+    def test_extend_adds_to_the_step_own_after(self) -> None:
+        steps = _steps({"a": _step("main"), "b": _step("main"), "c": _step("main", after="a")})
 
-        steps.extend("a", after="b")
+        steps.extend("c", after="b")
 
-        assert steps["a"] is step
+        assert steps["c"].after == ("a", "b")
 
 
 class TestParallel:
@@ -356,6 +367,18 @@ class TestTiers:
     def test_a_default_tier_without_tiers_is_an_error(self) -> None:
         with pytest.raises(StepsError, match="no tiers, so its default tier cannot be 'fast'"):
             Steps(default_tier="fast")
+
+    def test_set_default_tier_changes_the_default_and_keeps_the_steps(self) -> None:
+        steps = _tiered({"a": _step(tier="fast"), "b": _step(tier="fast")}).extend("a", after="b")
+
+        steps.set_default_tier("slow")
+
+        assert steps.default_tier == "slow"
+        assert steps.waits_for("a") == ("b",)
+
+    def test_set_default_tier_to_an_unknown_tier_suggests_the_closest(self) -> None:
+        with pytest.raises(StepsError, match=r"No tier named 'slwo'\. Did you mean 'slow'\?"):
+            _tiered().set_default_tier("slwo")
 
     def test_a_step_takes_one_of_the_command_tiers(self) -> None:
         steps = _tiered({"a": _step(tier="slow"), "b": _step(tier="fast")})

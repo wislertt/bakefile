@@ -246,9 +246,9 @@ def test_own_command_runs_steps_by_checkpoint_and_adds_a_tally(real_ctx: Context
     assert result.exit_code == 0, result.output
     assert commands_ran(result.output) == [
         "build",
+        "test",
         "lint",
         "typecheck",
-        "test",
         "publish",
     ]
     [tally] = real_ctx.summary.entries
@@ -269,9 +269,9 @@ def test_own_command_plan_groups_steps_by_checkpoint_and_runs_nothing(real_ctx: 
     assert result.output.splitlines() == [
         "CHECKPOINT    STEP       WAITS FOR  SELECTED",
         "build         build      -          yes",
-        "check       ┌ lint       -          yes",
+        "check         test       build      yes",
+        "            ┌ lint       -          yes",
         "            └ typecheck  -          yes",
-        "              test       build      yes",
         "release       publish    -          no",
     ]
     assert commands_ran(result.output) == []
@@ -286,8 +286,8 @@ def test_own_command_plan_shows_extended_waits_a_lock_and_a_three_step_bracket(
     assert result.output.splitlines() == [
         "CHECKPOINT    STEP       WAITS FOR  LOCK   SELECTED",
         "build         build      -          -      yes",
-        "check         format     -          cargo  yes",
-        "              test       build      -      yes",
+        "check         test       build      -      yes",
+        "              format     -          cargo  yes",
         "            ┌ lint       format     -      yes",
         "            │ typecheck  -          -      yes",
         "            └ docs       -          -      yes",
@@ -310,7 +310,7 @@ def test_own_command_plan_styles_the_columns_and_dims_what_will_not_run(
 ) -> None:
     invoke(LockedBakebook(), ["--plan", "--exclude", "format"], real_ctx)
 
-    header, build, fmt, test, lint, *_ = colour_out.getvalue().splitlines()
+    header, build, test, fmt, lint, *_ = colour_out.getvalue().splitlines()
     assert header == f"{DIM}CHECKPOINT    STEP       WAITS FOR  LOCK   SELECTED{RESET}"
     assert build.startswith(f"{BLUE}build{RESET}       {BLUE}  {RESET}{BOLD}build{RESET}")
     assert f"{DIM}-{RESET}" in build

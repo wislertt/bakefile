@@ -271,10 +271,7 @@ def test_setup_dev_cli_takes_tier_more_than_once_with_plan(real_ctx: Context) ->
 
 class ProjectDefaultSpace(SteppedSpace):
     def _get_setup_dev_steps(self) -> SetupDevSteps:
-        steps = super()._get_setup_dev_steps()
-        return SetupDevSteps(
-            dict(steps), checkpoints=steps.checkpoints, tiers=steps.tiers, default_tier="project"
-        )
+        return super()._get_setup_dev_steps().set_default_tier("project")
 
 
 @pytest.mark.parametrize(

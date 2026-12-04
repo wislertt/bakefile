@@ -123,7 +123,7 @@ In update, `post` is also a process boundary: the steps there, and at any checkp
 
 1. Checkpoints run in declared order.
 2. Inside a checkpoint, steps run in the order they were added, which is base order: a parent's steps before its child's.
-3. A step that waits for another (`after=`, or `extend`) runs after it. The waited-for step moves up to run just before the first step that waits for it, whatever its declared place.
+3. A step that waits for another (`after=`, or `extend`) keeps its declared place and runs after it. Only a waited-for step declared later moves: it comes up to run just before the first step that waits for it.
 4. Neighbouring steps that are both `parallel` run at the same time, up to `--concurrency`. Any other step runs alone: nothing else of that run executes meanwhile.
 5. The selected tiers, `--include` and `--exclude` decide which planned steps run. They never change the order.
 
@@ -182,6 +182,8 @@ A hook returns a `Steps` collection. It reads like a mapping (`steps["ty"]`, `"t
 - `replace(name, tier=..., run=...)` changes only what is passed and keeps the rest of the step. `replace(name, step)` restates the whole step. One form per call.
 - `remove(name, ...)` drops one or more steps.
 - `extend(name, after=...)` makes an existing step also wait for one or more steps, and keeps its declared place ([Placing a step](#placing-a-step)).
+
+`set_default_tier(name)` changes which tiers a plain run selects, for a child that wants `bake lint` to run its slow steps too: `return super()._get_lint_steps().set_default_tier("slow")`. An unknown tier is an error.
 
 ```python
 from bakelib import LintStep, LintSteps, PythonSpace
@@ -257,10 +259,10 @@ steps.add(
 - A name at an earlier checkpoint is allowed and has no effect: that step has already finished.
 - A name at a later checkpoint is an error, since the step cannot wait for it.
 - A name that does not exist fails where you wrote it, with the closest name and the existing ones. Steps of one `add` call may name each other.
-- A step without `after=` keeps its declared place. A step with `after=` runs once what it waits for has finished.
+- Every step keeps its declared place, `after=` or not: a wait only holds a step back until what it names has finished. A step you add is declared after the parent's, so it runs late in its checkpoint; to run it earlier, give it a checkpoint of its own.
 - `hooks-path` above runs alone, after the batch of `pre-commit-install` and `install-dependencies`, so it does not split it.
 
-**Use `extend` to make an existing step wait for yours.** It adds waits to a parent's step without replacing it, and the step keeps its declared place. This is how `GitHubActionsSpace` makes every project upgrade wait for `action-pin-sources`:
+**Use `extend` to make an existing step wait for yours.** It adds names to the `after=` of a parent's step without replacing it, and the step keeps its declared place. This is how `GitHubActionsSpace` makes every project upgrade wait for `action-pin-sources`:
 
 ```python
 from bakelib import GitHubActionsSpace, UpdateStep, UpdateSteps
@@ -431,7 +433,7 @@ check       ┌ lint     fast  -          yes
 package       package  fast  -          yes
 ```
 
-- `Steps` takes the steps, then optional `checkpoints`, optional `tiers` and a `default_tier`, which is required when there are tiers and must be one of them. A repeated checkpoint or tier name is an error.
+- `Steps` takes the steps, then optional `checkpoints`, optional `tiers` and a `default_tier`, which is required when there are tiers and must be one of them. A repeated checkpoint or tier name is an error. A child changes the default with `set_default_tier(name)`.
 - `tier_option(SHIP_TIERS)` lists the tier names in `--help`. `params.TierOption` is the same option without the names.
 - `run_stepped` takes the hook, not the collection, so every run builds the steps fresh and a child's override of `_get_ship_steps()` applies.
 - A command with neither checkpoints nor tiers is `Steps({...})`: its steps run in declared order, and `-s` and `-f` do nothing.

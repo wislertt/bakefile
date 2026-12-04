@@ -149,8 +149,6 @@ class Steps(Mapping[str, StepT]):
         self._default_tier = default_tier
         self._steps: dict[str, StepT] = {}
         self._checkpoints: list[str] = list(checkpoints)
-        # waits added by extend, kept apart from the step's own after= so it keeps its place
-        self._added_waits: dict[str, tuple[str, ...]] = {}
         if steps:
             self.add(steps)
 
@@ -165,6 +163,11 @@ class Steps(Mapping[str, StepT]):
     @property
     def default_tier(self) -> str | None:
         return self._default_tier
+
+    def set_default_tier(self, name: str) -> Self:
+        self.require_tier(name)
+        self._default_tier = name
+        return self
 
     def __getitem__(self, name: str) -> StepT:
         return self._steps[name]
@@ -207,18 +210,18 @@ class Steps(Mapping[str, StepT]):
             self._require(name)
         for name in names:
             self._steps.pop(name, None)
-            self._added_waits.pop(name, None)
         return self
 
     def extend(self, name: str, *, after: str | Sequence[str]) -> Self:
-        self._require(name)
+        step = self._require(name)
         added = _names(after)
         _check_not_waiting_for_itself(name, added)
         for other in added:
             # checked here, so a misspelt name fails on the line that wrote it
             if other not in self._steps:
                 raise self._missing_wait(name, other, self._steps)
-        self._added_waits[name] = (*self._added_waits.get(name, ()), *added)
+        waits = tuple(dict.fromkeys((*_names(step.after), *added)))
+        self._steps[name] = dataclasses.replace(step, after=waits)
         return self
 
     def add_checkpoint(self, name: str, *, after: str) -> Self:
@@ -233,8 +236,7 @@ class Steps(Mapping[str, StepT]):
         return self
 
     def waits_for(self, name: str) -> tuple[str, ...]:
-        step = self._require(name)
-        return tuple(dict.fromkeys((*_names(step.after), *self._added_waits.get(name, ()))))
+        return tuple(dict.fromkeys(_names(self._require(name).after)))
 
     def run_order(self) -> list[tuple[str, ...]]:
         batches: list[tuple[str, ...]] = []
@@ -249,7 +251,6 @@ class Steps(Mapping[str, StepT]):
 
     def _rounds(self, members: Sequence[str]) -> list[list[str]]:
         written = {name: self._waits_inside(name) for name in members}
-        unnamed = [name for name in members if not _names(self._steps[name].after)]
         sequence: list[str] = []
         seen: set[str] = set()
 
@@ -257,13 +258,12 @@ class Steps(Mapping[str, StepT]):
             if name in seen:
                 return
             seen.add(name)
-            # a written wait beats declared order: what a step waits for moves up to run first
+            # a step declared after one that waits for it moves up to run just before
             for other in written[name]:
                 place(other)
-            if name in unnamed:
-                sequence.append(name)
+            sequence.append(name)
 
-        for name in unnamed:
+        for name in members:
             place(name)
         waits = dict(written)
         group: list[str] = []
@@ -275,7 +275,6 @@ class Steps(Mapping[str, StepT]):
             group.append(name)
             waits[name] = (*group_waits, *written[name])
         position = {name: index for index, name in enumerate(sequence)}
-        declared = {name: index for index, name in enumerate(members)}
         sorter = TopologicalSorter(waits)
         try:
             sorter.prepare()
@@ -289,10 +288,7 @@ class Steps(Mapping[str, StepT]):
             rounds.append(
                 sorted(
                     ready,
-                    key=lambda name: (
-                        not self._steps[name].parallel,
-                        position.get(name, len(position) + declared[name]),
-                    ),
+                    key=lambda name: (not self._steps[name].parallel, position[name]),
                 )
             )
             sorter.done(*ready)
