@@ -1,6 +1,6 @@
 # 27: Setup-dev on checkpoints
 
-Spec: [checkpoints and tiers](../spec-checkpoints.md). Decision record: ADR 0013. Prototype: branch `prototype/tier-priority-steps`.
+Spec: [checkpoints and tiers](../spec-checkpoints.md). Decision record: ADR 0013. Prototype: branch `prototype/tier-priority-steps` (deleted once the work shipped).
 
 **What to build:** `bake setup-dev` runs through the new path with checkpoints pre, platform, tools, project and post, and tiers project, tools and platform (cheapest first) with default platform. Every bakelib Space places its setup-dev steps by checkpoint, so `bake setup-dev`, `-f` and `-ff` select and order the same steps as before.
 

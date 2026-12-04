@@ -1,6 +1,6 @@
 # 28: Update on checkpoints, post as the process boundary
 
-Spec: [checkpoints and tiers](../spec-checkpoints.md). Decision record: ADR 0013. Prototype: branch `prototype/tier-priority-steps`.
+Spec: [checkpoints and tiers](../spec-checkpoints.md). Decision record: ADR 0013. Prototype: branch `prototype/tier-priority-steps` (deleted once the work shipped).
 
 **What to build:** `bake update` runs through the new path with the same checkpoints and tiers as setup-dev. The steps at `post` run in `post-update`, the second bake process, on the upgraded code, replacing the priority boundary.
 

@@ -1,6 +1,6 @@
 # 24: Plan table grouped by checkpoint
 
-Spec: [checkpoints and tiers](../spec-checkpoints.md). Decision record: ADR 0013. Prototype: branch `prototype/tier-priority-steps`.
+Spec: [checkpoints and tiers](../spec-checkpoints.md). Decision record: ADR 0013. Prototype: branch `prototype/tier-priority-steps` (deleted once the work shipped).
 
 **What to build:** `--plan` on a stepped command run through the new path shows where each step landed and why: the checkpoint once per section, a bracket joining the steps that run together, and what each step wrote it waits for.
 

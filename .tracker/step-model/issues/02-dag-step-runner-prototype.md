@@ -12,7 +12,7 @@ Does a dict of named steps with `after=` / `before=` edges, run by `graphlib.Top
 
 Edges work, but they are more than lint needs and they cause problems a simpler model does not have. The step model moves from `after=` / `before=` edges to **priority numbers** (prek's model). Settled with the user on 2026-12-02 after running both models on the real `bake lint`.
 
-Prototype: branch `prototype/dag-step-runner` (`src/bakelib/spaces/base/_prototype_step_runner.py`, a TEMP `bakebook2` / `bakebook3` at the bottom of `bakefile.py`; `bake -b bakebook2 lint2 --plan`, `-s -c 4`, `--fail NAME`). It first ran the edge model, then was reworked to priorities. In its final form the fields sit on the real `LintStep` (`priority`, `parallel`, with `LintStage` in `steps.py`), each Space sets them where it defines its steps, `_get_lint_steps_before_format` is gone, and plain `bake lint` sorts by priority.
+Prototype: branch `prototype/dag-step-runner` (deleted once the work shipped) (`src/bakelib/spaces/base/_prototype_step_runner.py`, a TEMP `bakebook2` / `bakebook3` at the bottom of `bakefile.py`; `bake -b bakebook2 lint2 --plan`, `-s -c 4`, `--fail NAME`). It first ran the edge model, then was reworked to priorities. In its final form the fields sit on the real `LintStep` (`priority`, `parallel`, with `LintStage` in `steps.py`), each Space sets them where it defines its steps, `_get_lint_steps_before_format` is gone, and plain `bake lint` sorts by priority.
 
 ### What the edge model showed
 

@@ -1,6 +1,6 @@
 # 14: Lint as a stepped command, serial
 
-Spec: [step model](../spec.md). The prototype on branch `prototype/dag-step-runner` is a reference, not code to merge.
+Spec: [step model](../spec.md). The prototype on branch `prototype/dag-step-runner` (deleted once the work shipped) is a reference, not code to merge.
 
 **What to build:** `bake lint` shows one row per step, keeps going after a failure, and ends with a tally. A developer selects steps by tier or name and can print the plan without running anything.
 

@@ -1,6 +1,6 @@
 # 25: Tiers declared per command
 
-Spec: [checkpoints and tiers](../spec-checkpoints.md). Decision record: ADR 0013. Prototype: branch `prototype/tier-priority-steps`.
+Spec: [checkpoints and tiers](../spec-checkpoints.md). Decision record: ADR 0013. Prototype: branch `prototype/tier-priority-steps` (deleted once the work shipped).
 
 **What to build:** A stepped command declares its tiers in order and a required default tier, and every stepped command selects tiers with the same flags: each `-s` adds one tier above the default, each `-f` drops one, `--tier` picks tiers exactly and may repeat, and a step named by `--include` runs whatever its tier. The user sees the selected tiers above the plan and the steps left out in the tally.
 

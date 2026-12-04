@@ -1,6 +1,6 @@
 # 23: A bakebook's own stepped command, ordered by checkpoints
 
-Spec: [checkpoints and tiers](../spec-checkpoints.md). Decision record: ADR 0013. Prototype: branch `prototype/tier-priority-steps`.
+Spec: [checkpoints and tiers](../spec-checkpoints.md). Decision record: ADR 0013. Prototype: branch `prototype/tier-priority-steps` (deleted once the work shipped).
 
 **What to build:** A plain bakebook declares its own stepped command: it builds a `Steps` collection with checkpoints, places each step with `at=`, orders steps inside a checkpoint with `after=`, lets a child make an existing step also wait with `extend`, adds a checkpoint of its own with `add_checkpoint(name, after=...)`, and runs it through a new public run function exported from `bakelib`. This is the expand step: lint, setup-dev and update keep their priority path untouched until 26 to 28.
 

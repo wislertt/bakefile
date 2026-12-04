@@ -1,6 +1,6 @@
 # 30: Docs for checkpoints and tiers
 
-Spec: [checkpoints and tiers](../spec-checkpoints.md). Decision record: ADR 0013. Prototype: branch `prototype/tier-priority-steps`.
+Spec: [checkpoints and tiers](../spec-checkpoints.md). Decision record: ADR 0013. Prototype: branch `prototype/tier-priority-steps` (deleted once the work shipped).
 
 **What to build:** A reader of the docs site learns the model in use: checkpoints, `at=`, `after=`, `extend`, `add_checkpoint`, declared tiers and the default tier, the selection flags, the plan table, and how a bakebook builds its own stepped command.
 

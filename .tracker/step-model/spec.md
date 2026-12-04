@@ -272,7 +272,7 @@ A good test here calls a command the way a project does and asserts on what a us
 - **To verify when implementing the machine lock:** that the holder details survive in a file beside the lock file (filelock is believed to truncate the lock file on each acquire attempt). OS file locks on a network home directory are untested.
 - **Left open by the prototype:** the failed command's name prints bold under the gutter, as loud as the step's own row. Decide when the output is built.
 - **Watch:** `clippy` and `ty` compete for CPU in a mixed Python and Rust repo.
-- **The prototype** is on branch `prototype/dag-step-runner`. It is a reference for the runner, the shared batch display and the context push in workers, not code to merge.
+- **The prototype** is on branch `prototype/dag-step-runner` (deleted once the work shipped). It is a reference for the runner, the shared batch display and the context push in workers, not code to merge.
 - **Accepted risk:** a step renamed or removed upstream stops the command in every repo whose hook names it, until that hook is fixed.
 - **The final release** is a squash merge of `release/1` into `main` with no `[MAJOR]` or `[MINOR]` marker, so it ships as the next patch.
 

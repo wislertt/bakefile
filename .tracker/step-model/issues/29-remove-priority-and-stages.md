@@ -1,6 +1,6 @@
 # 29: Remove priority and stages
 
-Spec: [checkpoints and tiers](../spec-checkpoints.md). Decision record: ADR 0013. Prototype: branch `prototype/tier-priority-steps`.
+Spec: [checkpoints and tiers](../spec-checkpoints.md). Decision record: ADR 0013. Prototype: branch `prototype/tier-priority-steps` (deleted once the work shipped).
 
 **What to build:** The old ordering is gone: no step has a priority, and the stage enums, the tier-to-stage default, `add(after=/before=)` positioning and the old run path are deleted with their exports and tests.
 

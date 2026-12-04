@@ -1,6 +1,6 @@
 # 14: Shared CI workflows
 
-**What to build:** Every project on the zerv flow gets one shared `test.yml` and `pre-commit.yml` filled from the stack Spaces it lists, so a Node or Rust repo needs no hand-written workflow and a new stack needs no new copy (spec: Shared CI workflows, user stories 44 to 54; prototype on branch `prototype/shared-ci`).
+**What to build:** Every project on the zerv flow gets one shared `test.yml` and `pre-commit.yml` filled from the stack Spaces it lists, so a Node or Rust repo needs no hand-written workflow and a new stack needs no new copy (spec: Shared CI workflows, user stories 44 to 54; prototype on branch `prototype/shared-ci` (deleted once the work shipped)).
 
 A CI step carries its secrets. Shape from the prototype, with secrets added after it:
 

@@ -2,7 +2,7 @@
 
 Status: ready-for-agent
 
-Follows [the step model spec](spec.md) and replaces its ordering: priority numbers and named stages give way to **checkpoints**. Decision record: [ADR 0013](../../docs/adr/0013-stepped-commands-order-by-checkpoints.md). Prototype: branch `prototype/tier-priority-steps` (commit `5946a9b`), with the research notes `step-ordering-in-other-tools.md` and `dependency-edge-apis.md` under `.tracker/step-model/research/` on that branch. Nothing has been released, so no compatibility is kept.
+Follows [the step model spec](spec.md) and replaces its ordering: priority numbers and named stages give way to **checkpoints**. Decision record: [ADR 0013](../../docs/adr/0013-stepped-commands-order-by-checkpoints.md). Prototype: branch `prototype/tier-priority-steps` (commit `5946a9b`, deleted once the work shipped). Research notes: `step-ordering-in-other-tools.md` and `dependency-edge-apis.md` under `.tracker/step-model/research/`. Nothing has been released, so no compatibility is kept.
 
 ## Problem Statement
 

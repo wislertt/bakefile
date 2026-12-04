@@ -28,7 +28,7 @@ status: accepted
 
 ## Considered Options
 
-Prototypes of the first three are on the branch `prototype/tier-priority-steps`.
+Prototypes of the first three are on the branch `prototype/tier-priority-steps` (deleted once the work shipped).
 
 - **Priority numbers with named stages (`LintStage.FORMAT + 5`)**, this ADR's first version. Rejected: a child had to know the parent's numbers, anchors sat "five below" their stage by convention, and a plain bakebook's own command needed an `IntEnum` to start.
 - **Named edges only, no checkpoints.** Rejected: a step must name another step, and a Space never knows a sibling's steps, so "before any formatter" could not be written.

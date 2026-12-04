@@ -4,7 +4,7 @@ Status: ready-for-agent
 
 Branch: `feat/adopt-bakelib-next`. One PR, one release. Tickets: [issues/](issues/) 01 to 15. Absorbs the former backlog notes `mintlify-docs-check-slow-lint` and `zerv-flow-self-reference` (deleted; see git history).
 
-Prototype: the shared CI workflows were checked with a throwaway PoC on branch `prototype/shared-ci` (`prototypes/shared_ci_poc.py`, rendered output in `prototypes/out/`), which rendered a Python repo, a Bun repo, a Python plus Bun repo and a Python repo without SonarQube through the real sync engine; `jactionlint` passed on all four.
+Prototype: the shared CI workflows were checked with a throwaway PoC on branch `prototype/shared-ci` (deleted once the work shipped) (`prototypes/shared_ci_poc.py`, rendered output in `prototypes/out/`), which rendered a Python repo, a Bun repo, a Python plus Bun repo and a Python repo without SonarQube through the real sync engine; `jactionlint` passed on all four.
 
 ## Problem Statement
 

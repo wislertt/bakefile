@@ -1,6 +1,6 @@
 # 31: Console demo for stepped commands
 
-Spec: [checkpoints and tiers](../spec-checkpoints.md) (story 39, "Console demo"). Decision record: ADR 0013. Prototype: branch `prototype/tier-priority-steps`.
+Spec: [checkpoints and tiers](../spec-checkpoints.md) (story 39, "Console demo"). Decision record: ADR 0013. Prototype: branch `prototype/tier-priority-steps` (deleted once the work shipped).
 
 **What to build:** `bake console-demo` shows every stepped-command output: a `stepped` command built from the public run function and `Steps`, with the real selection flags and `--plan`, plus fixed scenes that `demo all` plays in turn. A developer can watch rows, batches, the tally, the plan table and placement errors by eye, and try the flags by hand.
 
