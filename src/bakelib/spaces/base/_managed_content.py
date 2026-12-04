@@ -79,10 +79,6 @@ class _ManagedContentSpace(_ToolsSpace):
             "**/.ssh/known_hosts",
         }
 
-    # raw pre-commit YAML, read by PreCommitSpace until DvcSpace declares a git hook
-    def _get_pre_commit_hooks(self) -> dict[str, str]:
-        return {}
-
     def _get_managed_values(self, fetch: Fetch) -> dict[str, str]:
         gitignore = self._get_managed_files().get(GITIGNORE)
         if gitignore is None or gitignore.detached:

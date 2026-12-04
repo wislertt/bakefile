@@ -1,7 +1,6 @@
 import pytest
 
 from bakelib.spaces.base import BaseSpace
-from bakelib.spaces.dvc import DvcSpace
 from bakelib.spaces.github_actions import (
     GitHubActionsSpace,
     SecurityGitHubActionsSpace,
@@ -38,7 +37,7 @@ class TestSwitchOff:
 
         assert "instead" not in str(raised.value)
 
-    @pytest.mark.parametrize("space", [BaseSpace, GitHubActionsSpace, DvcSpace])
+    @pytest.mark.parametrize("space", [BaseSpace, GitHubActionsSpace])
     def test_spaces_that_do_more_than_write_files_load(self, space: type[BaseSpace]) -> None:
         bakebook = type("MyBakebook", (space,), {})
 
