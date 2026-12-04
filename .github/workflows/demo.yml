@@ -1,4 +1,4 @@
-name: console-demo
+name: demo
 
 on:
     workflow_call:
@@ -11,8 +11,8 @@ defaults:
         shell: bash
 
 jobs:
-    console-demo:
-        name: console-demo
+    demo:
+        name: demo
         runs-on: ubuntu-latest
         timeout-minutes: 10
         steps:

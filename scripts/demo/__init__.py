@@ -17,6 +17,7 @@ from scripts.demo._common import (
     DEMO_TTY,
     DEMO_WITH_FAILURE,
     demo_tasks,
+    pause,
     scene,
     show_scene,
     shown_count,
@@ -47,11 +48,11 @@ class DemoBakebook(SteppedDemoBakebook, MetaDemoBakebook):
         tasks = [
             CliTask(
                 f"examples/ex-{i:02d}",
-                f"for p in 10 40 70 100; do echo progress $p%; sleep {0.2 + (i % 4) * 0.3}; done",
+                f"for p in 10 40 70 100; do echo progress $p%; {pause(0.2 + (i % 4) * 0.3)}; done",
             )
             for i in range(40)
         ]
-        tasks[7] = CliTask(tasks[7].name, "echo resolving; sleep 4; echo built")
+        tasks[7] = CliTask(tasks[7].name, f"echo resolving; {pause(4)}; echo built")
         ParallelCliTaskRunner(tasks, max_workers=12).run()
 
     @scene("sequential", help="A sequential batch, all entries pass")
@@ -141,8 +142,8 @@ class DemoBakebook(SteppedDemoBakebook, MetaDemoBakebook):
     @scene("run", help="A shell command of ctx.run that passes")
     def demo_run(self) -> None:
         show_scene(api="ctx.run(...)")
-        self.ctx.run("echo resolving; sleep 0.3; echo built")
-        self.ctx.run("sleep 0.8")
+        self.ctx.run(f"echo resolving; {pause(0.3)}; echo built")
+        self.ctx.run(pause(0.8))
 
     @scene("run-fail", help="A shell command of ctx.run that fails")
     def demo_run_fail(self) -> None:
@@ -175,14 +176,14 @@ class DemoBakebook(SteppedDemoBakebook, MetaDemoBakebook):
 
     def _demo_tools(self, *, collapse: bool = False, fail: bool = False) -> None:
         with self.ctx.step("Setting up tools", collapse=collapse):
-            self.ctx.run("sleep 0.3; echo 'all tools are installed'")
-            self.ctx.run(DEMO_LONG if collapse else "sleep 0.4")
+            self.ctx.run(f"{pause(0.3)}; echo 'all tools are installed'")
+            self.ctx.run(DEMO_LONG if collapse else pause(0.4))
             if fail:
                 self.ctx.run(DEMO_LONG_FAILING if collapse else DEMO_FAILING)
 
     def _demo_project(self, *, collapse: bool = False) -> None:
         with self.ctx.step("Setting up project", collapse=collapse):
-            self.ctx.run("sleep 0.2; echo 'pre-commit installed'")
+            self.ctx.run(f"{pause(0.2)}; echo 'pre-commit installed'")
             self.ctx.run(DEMO_PASSING["docs"])
 
     @scene("step", help="Two ctx.step blocks that pass")

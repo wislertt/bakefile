@@ -5,6 +5,7 @@ from bakelib import Step, Steps, params, run_stepped
 from scripts.demo._common import (
     DEMO_FAILING,
     DEMO_PASSING,
+    pause,
     scene,
     show_scene,
     stepped_flags,
@@ -18,18 +19,18 @@ class SteppedDemoBakebook(Bakebook):
         return Steps(
             {
                 "fetch": Step(
-                    lambda: self.ctx.run("echo fetching; sleep 0.6; echo fetched"),
+                    lambda: self.ctx.run(f"echo fetching; {pause(0.6)}; echo fetched"),
                     at="prepare",
                     tier="fast",
                 ),
                 "generate": Step(
-                    lambda: self.ctx.run("sleep 0.4; echo generated"),
+                    lambda: self.ctx.run(f"{pause(0.4)}; echo generated"),
                     at="prepare",
                     tier="fast",
                     after="fetch",
                 ),
                 "format": Step(
-                    lambda: self.ctx.run("sleep 0.5; echo formatted"),
+                    lambda: self.ctx.run(f"{pause(0.5)}; echo formatted"),
                     at="check",
                     tier="fast",
                     machine_lock="demo",
@@ -53,23 +54,23 @@ class SteppedDemoBakebook(Bakebook):
                     parallel=True,
                 ),
                 "test": Step(
-                    lambda: self.ctx.run("echo collecting; sleep 0.8; echo '12 passed'"),
+                    lambda: self.ctx.run(f"echo collecting; {pause(0.8)}; echo '12 passed'"),
                     at="check",
                     tier="medium",
                 ),
                 "e2e": Step(
-                    lambda: self.ctx.run("sleep 1.2; echo 'browser suite passed'"),
+                    lambda: self.ctx.run(f"{pause(1.2)}; echo 'browser suite passed'"),
                     at="check",
                     tier="slow",
                     after="test",
                 ),
                 "package": Step(
-                    lambda: self.ctx.run("sleep 0.5; echo 'built dist/'"),
+                    lambda: self.ctx.run(f"{pause(0.5)}; echo 'built dist/'"),
                     at="release",
                     tier="medium",
                 ),
                 "smoke": Step(
-                    lambda: self.ctx.run("sleep 0.7; echo 'smoke test passed'"),
+                    lambda: self.ctx.run(f"{pause(0.7)}; echo 'smoke test passed'"),
                     at="release",
                     tier="slow",
                     after="package",
@@ -142,10 +143,10 @@ class SteppedDemoBakebook(Bakebook):
             "stepped-flat",
             lambda: Steps(
                 {
-                    "build": Step(lambda: self.ctx.run("sleep 0.4; echo built")),
+                    "build": Step(lambda: self.ctx.run(f"{pause(0.4)}; echo built")),
                     "lint": Step(lambda: self.ctx.run(DEMO_PASSING["simple"]), parallel=True),
                     "docs": Step(lambda: self.ctx.run(DEMO_PASSING["docs"]), parallel=True),
-                    "test": Step(lambda: self.ctx.run("sleep 0.6; echo '12 passed'")),
+                    "test": Step(lambda: self.ctx.run(f"{pause(0.6)}; echo '12 passed'")),
                 }
             ),
         )
