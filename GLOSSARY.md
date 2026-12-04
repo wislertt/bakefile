@@ -205,9 +205,13 @@ _Avoid_: tag version, default version
 A file a Space reads its version from, declared through `_get_version_sources()` (`pyproject.toml` for `PythonSpace`, `Cargo.toml` for `RustSpace`). When a Space composes several, all must agree or reading the version fails; the **Git version** is used only when there is none, and never takes part in the check.
 _Avoid_: version provider, version file (as a term)
 
+**Beta**:
+A pre-release version of bakefile published to PyPI from the labelled pull request of the `develop` branch into a `release/N` branch, which a downstream repo gets only by pinning its exact version. It comes before the **Release candidate** of the same patch.
+_Avoid_: preview, pre-release (bare)
+
 **Release candidate**:
-A pre-release version of bakefile published to PyPI from a `release/N` branch's labelled pull request, which a downstream repo gets only by pinning its exact version.
-_Avoid_: beta, preview, pre-release (bare)
+A pre-release version of bakefile published to PyPI from a `release/N` branch's labelled pull request into `main`, which a downstream repo gets only by pinning its exact version.
+_Avoid_: preview, pre-release (bare)
 
 ## Migrations
 

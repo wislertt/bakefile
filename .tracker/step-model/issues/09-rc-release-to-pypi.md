@@ -65,3 +65,7 @@ None. An rc gets its git tag only (`tag-pre-release`, unchanged). semantic-relea
 - `GLOSSARY.md` has the term **Release candidate** (added with this ticket).
 - No ADR: the channel is one workflow job, cheap to change or remove.
 - The trial procedure (green CI, label, rerun; exact pin per repo; the global command; the two lower bounds) goes in `CONTRIBUTING.md` with the implementation.
+
+## Comments
+
+- 2026-12-04, amended: a beta comes before the release candidate. `develop` is created from `main` for this effort and is the integration branch: `feat/adopt-bakelib-next` and `feat/step-model` squash-merge into `develop`, not `release/1`. The pull request from `develop` into `release/1` with the `pre-release` label publishes betas (`0.0.95b1.postM`, zerv's flow label for `develop`). When the beta is stable, `develop` squash-merges into `release/1`, and the pull request from `release/1` into `main` with the label publishes release candidates as decided above. CI needed no change: the pre-release check already accepts `develop`. `GLOSSARY.md` gains **Beta**; `CONTRIBUTING.md` describes the branches.
