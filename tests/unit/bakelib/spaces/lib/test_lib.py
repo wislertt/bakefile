@@ -413,18 +413,15 @@ class TestBaseLibSpace:
 
 
 class TestBaseLibSpaceSetupTools:
-    """Tests for BaseLibSpace._setup_tools method."""
-
-    def test__setup_tools_calls_parent_and_rustup_zerv(
+    def test_setup_dev_tools_tier_installs_the_mise_tools(
         self, mock_ctx: Context, capsys: pytest.CaptureFixture
     ) -> None:
         space = MinimalTestLibSpace()
         with mock_ctx:
-            space._setup_tools()
+            space.setup_dev(tier=["tools"])
         captured = capsys.readouterr()
         err = strip_ansi(captured.err)
 
-        # Parent _setup_tools runs mise use (add) + install_mise_tools
         assert "mise install" in err
         assert "mise doctor" in err
 

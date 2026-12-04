@@ -126,6 +126,7 @@
                 "group": "bakelib",
                 "pages": [
                     "bakelib/spaces",
+                    "bakelib/stepped-commands",
                     "bakelib/node",
                     "bakelib/environments",
                     "bakelib/cache",
@@ -137,6 +138,10 @@
             {
                 "group": "Examples",
                 "pages": ["examples/simple", "examples/python-package"]
+            },
+            {
+                "group": "Release notes",
+                "pages": ["release-notes/step-model"]
             },
             {
                 "group": "Troubleshooting",

@@ -1,7 +1,12 @@
 import os
+import shlex
 import shutil
-from collections.abc import Callable, Generator
-from contextlib import contextmanager
+import tempfile
+import time
+from collections.abc import Callable, Generator, Sequence
+from contextlib import AbstractContextManager, contextmanager
+from dataclasses import dataclass
+from functools import partial
 from pathlib import Path
 from typing import Annotated
 
@@ -9,9 +14,23 @@ import orjson
 import typer
 
 from bake import command, console
-from bake._params import fast_option
-from bake.utils.settings import PlatformType, bake_settings
-from bakelib.utils._brew import setup_brew
+from bake._params import SlowOption, fast_option
+from bake.ui.run.step import INTERRUPTED_EXIT_CODE
+from bake.utils.settings import (
+    ENV__BAKE_CONCURRENCY_BUDGET,
+    ENV__BAKE_ROW_WIDTH,
+    ENV__BAKE_RUN_SUMMARY_FILE,
+    PlatformType,
+)
+from bakelib._params import (
+    ConcurrencyOption,
+    ExcludeOption,
+    FailFastOption,
+    IncludeOption,
+    PlanOption,
+    StepsVerboseOption,
+    tier_option,
+)
 from bakelib.utils._mise import (
     _strip_mise_options,
     install_mise_tools,
@@ -20,7 +39,43 @@ from bakelib.utils._mise import (
 )
 
 from ._lint import _LintSpace
-from .ci_step import CiStep
+from .machine_lock import BREW_MACHINE_LOCK
+from .step_runner import (
+    PlannedStep,
+    RowWidth,
+    StepAround,
+    SteppedPlan,
+    StepsResult,
+    plan_stepped_or_exit,
+    row_name_width,
+    run_stepped,
+    run_stepped_command,
+)
+from .steps import (
+    PLATFORM_TIER,
+    SETUP_DEV_CHECKPOINTS,
+    SETUP_DEV_DEFAULT_TIER,
+    SETUP_DEV_TIERS,
+    TOOLS_TIER,
+    UPDATE_CHECKPOINTS,
+    UPDATE_DEFAULT_TIER,
+    UPDATE_POST_CHECKPOINT,
+    UPDATE_TIERS,
+    CiStep,
+    SetupDevStep,
+    SetupDevSteps,
+    Steps,
+    StepT,
+    UpdateStep,
+    UpdateSteps,
+)
+
+_FORCE_COLOR_VARIABLES = ("FORCE_COLOR", "CLICOLOR_FORCE")
+
+_FastOption = Annotated[
+    int, fast_option(help="Skip steps: -f skips the platform tier, -ff also skips tools")
+]
+_SetupDevTierOption = Annotated[list[str] | None, tier_option(SETUP_DEV_TIERS)]
 
 
 def orjson_default(obj):
@@ -47,30 +102,96 @@ def _global_keyring_env() -> dict[str, str]:
     return {}
 
 
+def _split_at_post(stepped: SteppedPlan) -> tuple[list[PlannedStep], list[PlannedStep]]:
+    # a checkpoint a child adds after post also needs the upgraded code
+    later = stepped.steps.checkpoints[stepped.steps.checkpoints.index(UPDATE_POST_CHECKPOINT) :]
+    own = [item for item in stepped.planned if item.step.at not in later]
+    post = [item for item in stepped.planned if item.step.at in later]
+    return own, post
+
+
+_UpdateTierOption = Annotated[list[str] | None, tier_option(UPDATE_TIERS)]
+
+
+@dataclass(frozen=True, kw_only=True)
+class _UpdateFlags:
+    fast: int = 0
+    slow: int = 0
+    tier: Sequence[str] | None = None
+    include: Sequence[str] | None = None
+    exclude: Sequence[str] | None = None
+    fail_fast: bool = True
+    concurrency: int = 0
+    verbose: bool = False
+
+    def as_args(self) -> list[str]:
+        args: list[str] = []
+        if self.fast:
+            args.append("-" + "f" * self.fast)
+        if self.slow:
+            args.append("-" + "s" * self.slow)
+        for option, values in (
+            ("--tier", self.tier),
+            ("--include", self.include),
+            ("--exclude", self.exclude),
+        ):
+            for value in values or ():
+                args += [option, value]
+        if not self.fail_fast:
+            args.append("--no-fail-fast")
+        if self.concurrency:
+            args += ["--concurrency", str(self.concurrency)]
+        if self.verbose:
+            args.append("-v")
+        return args
+
+
 class _ToolsSpace(_LintSpace):
     def _get_supported_platforms(self) -> set[PlatformType]:
         return {"macos"}
 
-    @contextmanager
-    def _platform_tools_context(self) -> Generator[PlatformType]:
-        platform = bake_settings.platform
-        console.echo(f"Detected platform: {platform}")
-        if platform not in self._get_supported_platforms():
+    def _platform_supported(self) -> bool:
+        return self.ctx.platform in self._get_supported_platforms()
+
+    def _platform_steps_alone_if_unsupported(self, steps: Steps[StepT]) -> Steps[StepT]:
+        if self._platform_supported():
+            return steps
+        # the dry-run override is process-wide, so a platform step must not share a batch
+        for name, step in steps.items():
+            if step.tier == PLATFORM_TIER and step.parallel:
+                steps.replace(name, parallel=False)
+        return steps
+
+    def _announce_platform(self) -> None:
+        # between folded rows it reads as noise
+        if self.ctx.verbosity or self.ctx.show_output:
+            console.echo(f"Detected platform: {self.ctx.platform}")
+        if not self._platform_supported():
             console.warning(
-                f"Platform '{platform}' is not officially supported. "
-                "Platform tool setup will run in dry-run mode."
+                f"Platform '{self.ctx.platform}' is not officially supported. "
+                "Platform steps will run in dry-run mode."
             )
-            overridden_dry_run = True
-        else:
-            overridden_dry_run = self.ctx.dry_run
 
-        with self.ctx.override_dry_run(overridden_dry_run):
-            yield platform
+    def _platform_dry_run(self) -> AbstractContextManager[None]:
+        return self.ctx.override_dry_run(self.ctx.dry_run or not self._platform_supported())
 
-    def _setup_platform_tools(self, platform: PlatformType) -> None:
-        _ = platform
-        setup_brew(self.ctx)
-        setup_mise(self.ctx)
+    def _platform_step_context(self) -> StepAround:
+        announced = False
+
+        @contextmanager
+        def around(item: PlannedStep) -> Generator[None]:
+            nonlocal announced
+            if item.step.tier != PLATFORM_TIER:
+                yield
+                return
+            if not announced:
+                # once per run, before the first platform step's row
+                announced = True
+                self._announce_platform()
+            with self._platform_dry_run():
+                yield
+
+        return around
 
     def _get_mise_tools(self) -> set[str]:
         return {
@@ -108,7 +229,7 @@ class _ToolsSpace(_LintSpace):
             for tool in missing_tools:
                 self.ctx.run(f"mise use '{tool}'")
 
-    def _setup_tools(self) -> None:
+    def _install_mise_tools(self) -> None:
         self._add_mise_tools()
         install_mise_tools(self.ctx)
 
@@ -140,61 +261,145 @@ class _ToolsSpace(_LintSpace):
     def _get_gitignore_lines(self) -> set[str]:
         return set()
 
-    def _setup_project(self) -> None:
-        for run in self._get_setup_dev_steps().values():
-            run()
-
-    def _get_setup_dev_steps(self) -> dict[str, Callable[[], object]]:
+    def _brew_steps(self, step: Callable[..., StepT]) -> dict[str, StepT]:
         return {
-            **self._get_setup_dev_steps_before_clean(),
-            "clean": self._clean_for_setup_dev,
-            "pre-commit-install": lambda: self.ctx.run("pre-commit install"),
-            "bakefile-sync": self._sync_standalone_bakefile,
-            "install-dependencies": self._run_install_commands,
+            "brew-update": step(lambda: self.ctx.run("brew update")),
+            # a cask upgrade may ask for the sudo password, so only this step keeps the terminal
+            "brew-upgrade": step(
+                lambda: self.ctx.run("brew upgrade --yes", interactive=True), interactive=True
+            ),
+            "brew-cleanup": step(lambda: self.ctx.run("brew cleanup")),
         }
 
-    def _clean_for_setup_dev(self) -> None:
-        with self.ctx.step("Cleaning"):
-            self.clean(exclude_patterns=None, default_excludes=True)
+    def _get_setup_dev_steps(self) -> SetupDevSteps:
+        platform = partial(
+            SetupDevStep, tier=PLATFORM_TIER, at="platform", machine_lock=BREW_MACHINE_LOCK
+        )
+        project = partial(SetupDevStep, at="project", parallel=True)
+        return SetupDevSteps(
+            {
+                "apply-migrations": SetupDevStep(self._apply_pending_migrations, at="pre"),
+                **self._brew_steps(platform),
+                # brew install fails on a concurrent brew run, so it takes brew's lock too
+                "mise": platform(lambda: setup_mise(self.ctx)),
+                # first at tools and alone: it provides uv and rustup for the tools steps after it
+                "mise-tools": SetupDevStep(self._install_mise_tools, tier=TOOLS_TIER, at="tools"),
+                # first at project and alone: it may remove the venv the project steps fill
+                "clean": SetupDevStep(self._clean_for_setup_dev, at="project"),
+                "pre-commit-install": project(lambda: self.ctx.run("pre-commit install")),
+                **(
+                    {"pep723-bakefile-sync": project(self._sync_bakefile_level)}
+                    if self.ctx.obj.is_standalone_bakefile
+                    else {}
+                ),
+                "install-dependencies": project(self._run_install_commands),
+            },
+            checkpoints=SETUP_DEV_CHECKPOINTS,
+            tiers=SETUP_DEV_TIERS,
+            default_tier=SETUP_DEV_DEFAULT_TIER,
+        )
 
-    def _sync_standalone_bakefile(self) -> None:
-        if self.ctx.obj.is_standalone_bakefile:
-            self.ctx.run("bakefile sync --frozen")
+    def _clean_for_setup_dev(self) -> None:
+        self.clean(exclude_patterns=None, default_excludes=True)
+
+    def _sync_bakefile_level(self) -> None:
+        self.ctx.run("bakefile sync --frozen")
 
     def _run_install_commands(self) -> None:
         for install_command in self._get_install_commands():
             self.ctx.run(install_command)
 
-    # fixed spots: they run where BaseSpace puts them, whatever a filling Space's base order
-    def _get_setup_dev_steps_before_clean(self) -> dict[str, Callable[[], object]]:
-        return {}
+    def _get_update_steps(self) -> UpdateSteps:
+        tools = partial(UpdateStep, tier=TOOLS_TIER, at="tools", parallel=True)
+        project = partial(UpdateStep, at="project", parallel=True)
+        # only a bakefile with PEP 723 metadata has a lock and an environment of its own
+        bakefile_level = (
+            {"pep723-bakefile-upgrade": project(self._upgrade_bakefile_level)}
+            if self.ctx.obj.is_standalone_bakefile
+            else {}
+        )
+        return UpdateSteps(
+            {
+                **self._brew_steps(
+                    partial(
+                        UpdateStep,
+                        tier=PLATFORM_TIER,
+                        at="platform",
+                        machine_lock=BREW_MACHINE_LOCK,
+                    )
+                ),
+                # alone and first: it can replace uv itself, so the uv steps start after it
+                "mise-upgrade": UpdateStep(
+                    lambda: self.ctx.run("mise upgrade"), tier=TOOLS_TIER, at="tools"
+                ),
+                "uv-python-upgrade": tools(lambda: self.ctx.run("uv python upgrade")),
+                "uv-tool-upgrade": tools(
+                    lambda: self.ctx.run("uv tool upgrade --all", env=_global_keyring_env())
+                ),
+                "pre-commit-autoupdate": project(lambda: self.ctx.run("pre-commit autoupdate")),
+                **bakefile_level,
+                "apply-migrations": UpdateStep(
+                    self._apply_pending_migrations, at=UPDATE_POST_CHECKPOINT
+                ),
+            },
+            checkpoints=UPDATE_CHECKPOINTS,
+            tiers=UPDATE_TIERS,
+            default_tier=UPDATE_DEFAULT_TIER,
+        )
 
-    def _get_update_steps_before_upgrade(self) -> dict[str, Callable[[], object]]:
-        return {}
+    def _upgrade_bakefile_level(self) -> None:
+        self.ctx.run("bakefile lock --upgrade")
+        self.ctx.run("bakefile sync")
 
-    def _get_update_steps_after_upgrade(self) -> dict[str, Callable[[], object]]:
-        return {}
+    def _run_update_part(
+        self,
+        command: str,
+        planned: list[PlannedStep],
+        flags: _UpdateFlags,
+        *,
+        then: Callable[[StepsResult], None] | None = None,
+        name_width: RowWidth | None = None,
+    ) -> None:
+        run_stepped_command(
+            self.ctx,
+            command,
+            planned,
+            fail_fast=flags.fail_fast,
+            concurrency=flags.concurrency,
+            around=self._platform_step_context(),
+            then=then,
+            name_width=name_width,
+            verbose=flags.verbose,
+        )
 
     @command(help="Setup development environment")
     def setup_dev(
         self,
-        fast: Annotated[
-            int,
-            fast_option(help="Skip steps: -f skips platform tools, -ff also skips tools"),
-        ] = 0,
+        fast: _FastOption = 0,
+        slow: SlowOption = 0,
+        tier: _SetupDevTierOption = None,
+        include: IncludeOption = None,
+        exclude: ExcludeOption = None,
+        plan: PlanOption = False,
+        fail_fast: FailFastOption = True,
+        concurrency: ConcurrencyOption = 0,
+        verbose: StepsVerboseOption = False,
     ) -> None:
-        self._apply_migrations()
-        if fast < 1:
-            with (
-                self.ctx.step("Setting up platform tools"),
-                self._platform_tools_context() as platform,
-            ):
-                self._setup_platform_tools(platform)
-        if fast < 2:
-            with self.ctx.step("Setting up tools"):
-                self._setup_tools()
-        with self.ctx.step("Setting up project"):
-            self._setup_project()
+        run_stepped(
+            self.ctx,
+            "setup-dev",
+            lambda: self._platform_steps_alone_if_unsupported(self._get_setup_dev_steps()),
+            fast=fast,
+            slow=slow,
+            tier=tier,
+            include=include,
+            exclude=exclude,
+            plan=plan,
+            fail_fast=fail_fast,
+            concurrency=concurrency,
+            around=self._platform_step_context(),
+            verbose=verbose,
+        )
 
     def _assert_which_path(
         self,
@@ -275,49 +480,147 @@ class _ToolsSpace(_LintSpace):
                 with self.ctx.step("Testing"):
                     self.test()
 
-    def _update_platform_tools(self, platform: PlatformType) -> None:
-        _ = platform
-        setup_brew(self.ctx)
-
-    def _update_tools(self) -> None:
-        self.ctx.run("mise upgrade")
-        self.ctx.run("uv python upgrade")
-        self.ctx.run("uv tool upgrade --all", env=_global_keyring_env())
-
-    def _update_project(self) -> None:
-        self.ctx.run("pre-commit autoupdate")
-        if self.ctx.obj.is_standalone_bakefile:
-            self.ctx.run("bakefile lock --upgrade")
-            self.ctx.run("bakefile sync")
-
     @command(help="Upgrade all dependencies")
     def update(
         self,
-        fast: Annotated[
-            int,
-            fast_option(
-                help="Skip steps: -f skips platform tool upgrades, -ff also skips tool upgrades"
-            ),
-        ] = 0,
+        fast: _FastOption = 0,
+        slow: SlowOption = 0,
+        tier: _UpdateTierOption = None,
+        include: IncludeOption = None,
+        exclude: ExcludeOption = None,
+        plan: PlanOption = False,
+        fail_fast: FailFastOption = True,
+        concurrency: ConcurrencyOption = 0,
+        verbose: StepsVerboseOption = False,
     ) -> None:
-        for run in self._get_update_steps_before_upgrade().values():
-            run()
-        if fast < 1:
-            with (
-                self.ctx.step("Upgrading platform tools"),
-                self._platform_tools_context() as platform,
-            ):
-                self._update_platform_tools(platform)
-        if fast < 2:
-            with self.ctx.step("Upgrading tools"):
-                self._update_tools()
-        with self.ctx.step("Upgrading project"):
-            self._update_project()
-        # a fresh process imports the Migrations and templates the upgrades just installed
-        self.ctx.run(self._bake_command("post-update"))
+        flags = _UpdateFlags(
+            fast=fast,
+            slow=slow,
+            tier=tier,
+            include=include,
+            exclude=exclude,
+            fail_fast=fail_fast,
+            concurrency=concurrency,
+            verbose=verbose,
+        )
+        stepped = self._plan_update(flags)
+        if plan:
+            stepped.show()
+            return
+        planned = stepped.planned
+        own, post = _split_at_post(stepped)
+        handed_over = [item.name for item in post if item.selected]
+        # post-update counts these itself only when it starts
+        post_not_run = [item.name for item in post if item.tier_left_out]
+
+        def hand_over(result: StepsResult) -> None:
+            if not handed_over:
+                result.not_run += post_not_run
+            elif result.interrupted or (fail_fast and result.failed):
+                # one tally for the whole update: these steps never started either
+                result.skipped += handed_over
+                result.not_run += post_not_run
+            else:
+                # keep going: the steps of post-update run after a failure, which still counts
+                self._start_post_update(result, flags, width)
+
+        # post-update plans the same steps, so the rows of both processes line up
+        width = RowWidth(row_name_width(planned))
+        self._run_update_part("update", own, flags, then=hand_over, name_width=width)
 
     @command(name="post-update", hidden=True, help="Finish `bake update` with the upgraded code")
-    def post_update(self) -> None:
-        self._apply_migrations()
-        for run in self._get_update_steps_after_upgrade().values():
-            run()
+    def post_update(
+        self,
+        fast: _FastOption = 0,
+        slow: SlowOption = 0,
+        tier: _UpdateTierOption = None,
+        include: IncludeOption = None,
+        exclude: ExcludeOption = None,
+        fail_fast: FailFastOption = True,
+        concurrency: ConcurrencyOption = 0,
+        verbose: StepsVerboseOption = False,
+    ) -> None:
+        flags = _UpdateFlags(
+            fast=fast,
+            slow=slow,
+            tier=tier,
+            include=include,
+            exclude=exclude,
+            fail_fast=fail_fast,
+            concurrency=concurrency,
+            verbose=verbose,
+        )
+        stepped = self._plan_update(flags)
+        planned = stepped.planned
+        _, after = _split_at_post(stepped)
+        # wider than its plan when a row of update was
+        width = RowWidth(max(row_name_width(planned), int(os.environ.get(ENV__BAKE_ROW_WIDTH, 0))))
+        self._run_update_part("post-update", after, flags, name_width=width)
+
+    def _plan_update(self, flags: _UpdateFlags) -> SteppedPlan:
+        return plan_stepped_or_exit(
+            lambda: self._platform_steps_alone_if_unsupported(self._get_update_steps()),
+            fast=flags.fast,
+            slow=flags.slow,
+            tier=flags.tier,
+            include=flags.include,
+            exclude=flags.exclude,
+        )
+
+    def _start_post_update(self, result: StepsResult, flags: _UpdateFlags, width: RowWidth) -> None:
+        # one log for both processes: the new one is told to colour only where this one does
+        env: dict[str, str | None] = (
+            {} if console.err.color_system else dict.fromkeys(_FORCE_COLOR_VARIABLES)
+        )
+        command = self._bake_command(shlex.join(["post-update", *flags.as_args()]))
+        if self.ctx.dry_run:
+            self.ctx.run(command, interactive=True, env=env)
+            return
+        with tempfile.TemporaryDirectory(prefix="bake-run-summary-") as folder:
+            summary_file = Path(folder) / "run-summary.json"
+            # passed by hand: bake strips internal variables from every command it runs
+            env[ENV__BAKE_RUN_SUMMARY_FILE] = str(summary_file)
+            if budget := os.environ.get(ENV__BAKE_CONCURRENCY_BUDGET):
+                env[ENV__BAKE_CONCURRENCY_BUDGET] = budget
+            env[ENV__BAKE_ROW_WIDTH] = str(width.value)
+            started = time.monotonic()
+            exit_code = 1
+            try:
+                # a fresh process imports what the upgrades installed; its steps read as update's
+                exit_code = self.ctx.run(
+                    command, interactive=True, env=env, check=False, echo=False
+                ).returncode
+            except KeyboardInterrupt:
+                exit_code = INTERRUPTED_EXIT_CODE
+                result.interrupted = True
+                raise
+            finally:
+                result.seconds += time.monotonic() - started
+                self._merge_post_update(result, summary_file, command, exit_code)
+        if exit_code:
+            # it may have failed outside a step, so update fails whatever the merged tally says
+            raise typer.Exit(1)
+
+    def _merge_post_update(
+        self, result: StepsResult, summary_file: Path, command: str, exit_code: int
+    ) -> None:
+        reported = self.ctx.summary.absorb(summary_file)
+        if reported is None:
+            # it had no row, so the entry names the command to run again
+            self.ctx.summary.error(
+                f"post-update ended without reporting its steps (exit {exit_code}): {command}",
+                markup=False,
+            )
+            return
+        for steps in reported:
+            result.passed += steps.passed
+            result.warned += steps.warned
+            result.failed += steps.failed
+            result.skipped += steps.skipped
+            result.not_run += steps.not_run
+            result.interrupted = result.interrupted or steps.interrupted
+        if exit_code and not result.interrupted and not any(steps.failed for steps in reported):
+            # it failed outside a step, so the tally alone would read as a pass
+            self.ctx.summary.error(
+                f"post-update failed (exit {exit_code}): {command}", markup=False
+            )

@@ -12,7 +12,7 @@ A Space that declares managed files or pre-commit hooks builds on `ManagedConten
 
 Stack Spaces stay off it, so managed content is strictly opt-in for a Python, Rust or Node repo. A stack Space describes its `.gitignore` through two stack hooks on `BaseSpace`, `_get_gitignore_templates()` and `_get_gitignore_lines()`, which return empty sets there and which `RustSpace` and `BaseNodeSpace` extend with `super()`, like the install and CI cache methods. `ManagedContentSpace` extends them with the shared templates and lines and is the only reader, so they cost nothing without it, and the result is the same in any base order.
 
-Bare `BaseSpace` still runs `oxfmt` in lint and `pre-commit install` in setup-dev; without `ManagedContentSpace` the repo owns those config files. `ManagedContentSpace` adds its drift check, sync, lock and refresh at `BaseSpace`'s fixed-point steps, so they run at the same moment wherever it sits in the bases.
+Bare `BaseSpace` still runs `oxfmt` in lint and `pre-commit install` in setup-dev; without `ManagedContentSpace` the repo owns those config files. `ManagedContentSpace` adds its drift check, sync, lock and refresh as named steps at a checkpoint (`managed-content-drift` at lint's `pre-format`, `managed-content-sync` at setup-dev's `pre`, `managed-content-lock` and `managed-content-refresh` at update's `pre` and `post`, ADR 0013), so they run at the same moment wherever it sits in the bases.
 
 For the release that removes the field, a bakebook built on `BaseSpace` that still defines `bake_manage_content` fails at load, telling the project to list `ManagedContentSpace`; otherwise pydantic would ignore it and managed content would silently stop. `BAKE_MANAGE_CONTENT` is no longer read.
 

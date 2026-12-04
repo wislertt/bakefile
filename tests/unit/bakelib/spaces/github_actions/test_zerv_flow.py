@@ -1,5 +1,7 @@
 import contextlib
 import json
+import re
+import shlex
 import tomllib
 from collections.abc import Generator
 from importlib import resources
@@ -38,6 +40,7 @@ from bakelib.spaces.github_actions import (
 from bakelib.spaces.node import BunSpace
 from bakelib.spaces.python import PythonLibSpace, PythonSpace
 from tests.utils.cli import exit_code
+from tests.utils.post_update import PostUpdateProcess
 
 CI = ".github/workflows/ci.yml"
 CD = ".github/workflows/cd.yml"
@@ -48,6 +51,17 @@ SEMANTIC_PR_WORKFLOW = ".github/workflows/semantic-pull-request.yml"
 RULE = "    # ====================================================\n"
 MORE_JOBS = "    # (editable) more jobs below\n"
 PIN = "        # (editable) pin\n"
+
+
+def _zerv_pin() -> str:
+    # the pin the shipped templates carry, so a zerv bump only edits the templates and snapshots
+    jobs = resources.files(github_actions.__name__) / "zerv_flow_jobs"
+    match = re.search(r"@\w{40} # v[\d.]+", (jobs / "ci-versioning-minimal.yml").read_text())
+    assert match is not None
+    return match[0]
+
+
+ZERV_PIN = _zerv_pin()
 VERSIONING_BANNER = f"{RULE}    # Versioning\n{RULE}"
 CHECKS_BANNER = f"{RULE}    # Checks\n{RULE}"
 TEST_AND_LINT = (
@@ -636,7 +650,7 @@ class TestVersioning:
             "        name: zerv-versioning\n"
             f"{PIN}"
             "        uses: wislertt/zerv/.github/workflows/shared-zerv-versioning.yml"
-            "@036c1339c52b67601fa9c6ddc1b2086eda01e150 # v0.8.46\n"
+            f"{ZERV_PIN}\n"
         )
 
     def test_a_company_set_read_from_a_yaml_file_replaces_the_default_set(
@@ -829,7 +843,7 @@ class TestGates:
             "            pull-requests: read # read the deploy-* labels of the pull request\n"
             f"{PIN}"
             "        uses: wislertt/zerv/.github/workflows/shared-check-pr-labels-with-prefix.yml"
-            "@036c1339c52b67601fa9c6ddc1b2086eda01e150 # v0.8.46\n"
+            f"{ZERV_PIN}\n"
             "        with:\n"
             '            prefix: "deploy-"\n'
             "\n"
@@ -849,7 +863,7 @@ class TestGates:
             "            pull-requests: read # read the deploy label of the pull request\n"
             f"{PIN}"
             "        uses: wislertt/zerv/.github/workflows/shared-check-pr-label-and-branch.yml"
-            "@036c1339c52b67601fa9c6ddc1b2086eda01e150 # v0.8.46\n"
+            f"{ZERV_PIN}\n"
             "        with:\n"
             '            target_label: "deploy"\n'
             "\n"
@@ -1496,7 +1510,7 @@ class TestKinds:
             "            pull-requests: read # read the deploy-* labels of the pull request\n"
             f"{PIN}"
             "        uses: wislertt/zerv/.github/workflows/shared-check-pr-labels-with-prefix.yml"
-            "@036c1339c52b67601fa9c6ddc1b2086eda01e150 # v0.8.46\n"
+            f"{ZERV_PIN}\n"
             "        with:\n"
             '            prefix: "deploy-"\n'
             "\n"
@@ -1691,7 +1705,7 @@ class TestShippedPythonKinds:
             "            pull-requests: read # read the deploy label of the pull request\n"
             f"{PIN}"
             "        uses: wislertt/zerv/.github/workflows/shared-check-pr-label-and-branch.yml"
-            "@036c1339c52b67601fa9c6ddc1b2086eda01e150 # v0.8.46\n"
+            f"{ZERV_PIN}\n"
             "        with:\n"
             '            target_label: "deploy"\n'
             f"\n{MORE_JOBS}"
@@ -2072,22 +2086,22 @@ class ListsJobSources(FlowOnly):
 
 class TestPinSources:
     def test_update_and_a_sync_leave_source_workflow_and_default_on_one_pin(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+        self, tmp_path: Path
     ) -> None:
         def bump(path: Path) -> None:
             path.write_text(path.read_text().replace(OLD_CHECKOUT, NEW_CHECKOUT))
 
-        def actions_up_on_sources(args: list[str], **_kwargs: object) -> None:
+        def actions_up(cmd: str, **_kwargs: object) -> None:
+            args = shlex.split(cmd)
+            if args[0] != "actions-up":
+                return
+            if "--dir" not in args:
+                bump(tmp_path / CI)
+                return
+            # the scratch copy of the pin sources
             for workflow in Path(args[args.index("--dir") + 1]).rglob("*.yml"):
                 bump(workflow)
 
-        def actions_up_on_workflows(cmd: str, **_kwargs: object) -> None:
-            if cmd.startswith("actions-up "):
-                bump(tmp_path / CI)
-
-        monkeypatch.setattr(
-            "bakelib.spaces.github_actions.action_pins.subprocess.run", actions_up_on_sources
-        )
         source = tmp_path / "jobs" / "extra.yml"
         source.parent.mkdir()
         source.write_text(REPO_JOBS.format(checkout=OLD_CHECKOUT))
@@ -2097,9 +2111,9 @@ class TestPinSources:
         with (
             _in_project(tmp_path),
             context(chdir=tmp_path, dry_run=False) as ctx,
-            patch.object(ctx, "run", side_effect=actions_up_on_workflows),
+            patch.object(ctx, "run", side_effect=PostUpdateProcess(also=actions_up).run),
         ):
-            ListsJobSources()._update_project()
+            ListsJobSources().update(fast=2)
         files = _sync(ListsJobSources, tmp_path)
 
         assert files["jobs/extra.yml"] == REPO_JOBS.format(checkout=NEW_CHECKOUT)

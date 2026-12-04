@@ -3,6 +3,7 @@ import shutil
 import subprocess
 import tomllib
 from collections.abc import Callable
+from functools import partial
 from pathlib import Path
 from typing import Any
 
@@ -11,7 +12,15 @@ import zerv
 from tenacity import RetryCallState, retry, retry_if_exception_type, stop_after_attempt
 
 from bake import Context, StrOrNoneCompletedProcess, console, style
-from bakelib.spaces.base import BaseSpace, LintStep
+from bakelib.spaces.base import (
+    BaseSpace,
+    LintSteps,
+    SetupDevStep,
+    SetupDevSteps,
+    UpdateStep,
+    UpdateSteps,
+)
+from bakelib.spaces.base.machine_lock import RUSTUP_MACHINE_LOCK
 
 _RUSTUP_ERROR_66 = "os error 66"
 CARGO_TOML = "Cargo.toml"
@@ -182,8 +191,18 @@ class RustSpace(BaseSpace):
         tools["cargo-tarpaulin"] = None
         return tools
 
-    def _setup_tools(self) -> None:
-        super()._setup_tools()
+    def _get_setup_dev_steps(self) -> SetupDevSteps:
+        # rustup races on a concurrent run in another bake process
+        rustup = SetupDevStep(
+            self._setup_rustup,
+            tier="tools",
+            at="tools",
+            parallel=True,
+            machine_lock=RUSTUP_MACHINE_LOCK,
+        )
+        return super()._get_setup_dev_steps().add({"rustup": rustup})
+
+    def _setup_rustup(self) -> None:
         run_rustup_update(self.ctx.run)
         self.ctx.run("rustup install stable")
 
@@ -198,23 +217,51 @@ class RustSpace(BaseSpace):
     def _get_ci_cache_key_files(self) -> set[str]:
         return super()._get_ci_cache_key_files() | {"Cargo.lock"}
 
-    def _get_lint_steps(self) -> dict[str, LintStep]:
-        return {
-            **super()._get_lint_steps(),
-            "cargo-sort": self._command_lint_step("cargo sort", tier="fast"),
-            "cargo-fmt": self._command_lint_step(
-                "cargo +nightly fmt -- --check || (cargo +nightly fmt && exit 1)", tier="fast"
-            ),
-            "clippy": self._command_lint_step(
-                "cargo +nightly clippy --all-targets --all-features -- -D warnings"
-            ),
-        }
+    def _get_lint_steps(self) -> LintSteps:
+        formatter = partial(self._command_lint_step, tier="fast", at="format")
+        return (
+            super()
+            ._get_lint_steps()
+            .add(
+                {
+                    "cargo-sort": formatter("cargo sort"),
+                    "cargo-fmt": formatter(
+                        "cargo +nightly fmt -- --check || (cargo +nightly fmt && exit 1)"
+                    ),
+                    "clippy": self._command_lint_step(
+                        "cargo +nightly clippy --all-targets --all-features -- -D warnings",
+                        at="check",
+                        parallel=True,
+                    ),
+                }
+            )
+        )
 
-    def _update_project(self) -> None:
-        super()._update_project()
-        run_rustup_update(self.ctx.run)
-        self.ctx.run("cargo update")
-        check_rust_version_matches_stable(self.ctx)
+    def _get_update_steps(self) -> UpdateSteps:
+        project = partial(UpdateStep, at="project", parallel=True)
+        steps = (
+            super()
+            ._get_update_steps()
+            .add(
+                {
+                    # at a checkpoint before project, so rust-version-check reads the new toolchain
+                    "rustup": UpdateStep(
+                        lambda: run_rustup_update(self.ctx.run),
+                        tier="tools",
+                        at="tools",
+                        machine_lock=RUSTUP_MACHINE_LOCK,
+                    ),
+                    "cargo-update": project(lambda: self.ctx.run("cargo update")),
+                    "rust-version-check": project(
+                        lambda: check_rust_version_matches_stable(self.ctx)
+                    ),
+                }
+            )
+        )
+        # right after mise-upgrade, which provides rustup, and before the uv tools batch
+        for name in ("uv-python-upgrade", "uv-tool-upgrade"):
+            steps.extend(name, after="rustup")
+        return steps
 
     def _get_cargo(self) -> dict[str, Any]:
         cargo_toml = Path(CARGO_TOML)

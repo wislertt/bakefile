@@ -1,4 +1,5 @@
 import json
+import shutil
 import sys
 import textwrap
 from pathlib import Path
@@ -99,6 +100,46 @@ def test_reinvocation_self_heals_corrupted_script_env(
     result = run_bake()
     assert result.returncode == 0
     assert "is broken" not in strip_ansi(result.stderr)
+
+
+def test_reinvocation_heals_a_script_env_missing_a_dependency(
+    empty_project_folder: Path,
+    isolate_virtual_env: None,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _ = isolate_virtual_env
+    monkeypatch.delenv(ENV__BAKE_REINVOKED, raising=False)
+    uv_cache = tmp_path / "uv-cache"
+    monkeypatch.setenv("UV_CACHE_DIR", str(uv_cache))
+
+    def run_bake():
+        return run(
+            [sys.executable, "-m", "bake.cli.bake", "--help"],
+            cwd=empty_project_folder,
+            capture_output=True,
+            check=False,
+        )
+
+    assert run_bake().returncode == 0
+    env_dir = next((uv_cache / "environments-v2").glob("bakefile-*"))
+    site_packages = next(
+        candidate
+        for pattern in ("lib/python*/site-packages", "Lib/site-packages")
+        for candidate in env_dir.glob(pattern)
+    )
+    # bake itself stays, so the check before the switch passes and the run fails on import
+    shutil.rmtree(site_packages / "rich")
+
+    result = run_bake()
+    assert result.returncode == 0
+    err = strip_ansi(result.stderr)
+    assert "cannot import bake.cli.bake). Re-syncing." in err
+    assert "Re-invoked CLI failed" not in err
+
+    result = run_bake()
+    assert result.returncode == 0
+    assert "Re-syncing" not in strip_ansi(result.stderr)
 
 
 def test_reinvocation_keeps_invocation_dir_from_subfolder(

@@ -25,6 +25,7 @@ classifiers = [
 ]
 dependencies = [
   "beautysh>=6.4.2",
+  "filelock>=4.3.2",
   "loguru>=0.7.3",
   "orjson>=3.11.5",
   "pydantic-settings>=2.0.0",
@@ -46,15 +47,16 @@ dependencies = [
 # a pin, add a trailing `# hold` comment to its line; `bake update` skips it.
 locked = [
   "beautysh==6.4.3",
+  "filelock==4.3.2",
   "loguru==0.8.0",
   "orjson==3.13.0",
-  "pydantic-settings==2.16.3",
+  "pydantic-settings==2.16.4",
   "pydantic==2.14.4",
   "python-dotenv==1.2.4",
   "pyyaml==6.0.4",
   "rich==15.0.0",
   "ruff==0.17.6",
-  "ty==1.0.0",
+  "ty==1.1.0",
   "typer==0.29.3",
   "typing-extensions==4.16.0",
   "uv==0.13.12"
@@ -105,7 +107,7 @@ extend_exclude = ["docs", "scripts"]
 pydantic = ["pydantic", "pydantic_core"]
 
 [tool.pytest.ini_options]
-addopts = "--import-mode=importlib"
+addopts = "--import-mode=importlib -p tests.plain_output"
 pythonpath = ["."]
 faulthandler_timeout = 120
 

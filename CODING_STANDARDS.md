@@ -22,14 +22,21 @@ Every repo- or stack-dependent part of a Space is a named seam a repo reaches wi
 
 | What varies                         | Seam                                                                                                                                                                |
 | ----------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| A step of a command                 | A named step: a lint step in `_get_lint_steps()`, a fixed-point step, a CI step in `_get_ci_steps()`. Never a call buried in a method                               |
+| A step of a command                 | A named step: a step in `_get_lint_steps()`, `_get_setup_dev_steps()` or `_get_update_steps()`, a CI step in `_get_ci_steps()`. Never a call buried in a method     |
 | A value (script name, file, branch) | A class-attribute setting with a default, `None` to skip where that makes sense (`lint_script`, `trivyignore_file`, `release_branch`)                               |
 | Text in a shipped template          | An editable block, or a template hook a Space inserts at ("Rules for templates" in `docs/site/bakelib/managed-content.mdx`)                                         |
 | A whole template                    | Its entry in `_get_managed_files()`, replaceable with `ManagedFile.from_text(...)`; anything the Space adds goes in after it                                        |
 | A stack (Python, Node, Rust)        | The `BaseSpace` stack methods (install commands, CI cache paths and key files, CI steps, test matrix, test inputs) feeding shared templates, never a copy per stack |
 
-- A repo changes a step by name (replace, `del`, add), so a step bakelib adds later still reaches it. Skipping a parent method with `super(SomeBakelibClass, self)` means a seam is missing.
+- A repo changes a step by name (`add`, `replace` and `remove` on `LintSteps`, `SetupDevSteps` and `UpdateSteps`; replace, `del`, add on the CI step mapping), so a step bakelib adds later still reaches it. Skipping a parent method with `super(SomeBakelibClass, self)` means a seam is missing.
 - A seam's name is public: no repo should import a `_private` name from bakelib to reach it.
+
+## Environment variables
+
+- A **setting** is named `BAKE_NAME`: a user may set it, the site documents it, and it stays stable.
+- An **internal variable** is named `_BAKE_NAME`: one bake process sets it for another. It is not documented on the site, may change in any release, and a user never sets it.
+- Each internal variable has one `ENV__BAKE_NAME` constant in `src/bake/utils/settings.py`, the only place its string appears.
+- bake strips every `_BAKE_*` variable from the commands it runs (`_prepare_subprocess_env`), so a `ctx.run("bake ...")` or a foreach child never inherits one. The code that starts the intended child passes the variable in `env=` explicitly.
 
 ## Testing
 

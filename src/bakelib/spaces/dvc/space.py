@@ -26,7 +26,13 @@ import typer
 from bake import GroupKwargs, command, console, style
 from bake._params import fast_option
 from bakelib.bakebooks.secret import SecretUtils
-from bakelib.spaces.base import LintStep, ManagedContentSpace
+from bakelib.spaces.base import (
+    LintStep,
+    LintSteps,
+    ManagedContentSpace,
+    SetupDevStep,
+    SetupDevSteps,
+)
 
 from ._report import _emit_report, _remedies
 
@@ -151,16 +157,34 @@ class DvcSpace(SecretUtils[str | None], ManagedContentSpace):
         tracked = (f"/{pattern}" for pattern in self.dvc_track_globs)
         return {*super()._get_default_exclude_patterns(), ".dvc", *tracked}
 
-    def _setup_project(self) -> None:
-        super()._setup_project()
+    def _get_setup_dev_steps(self) -> SetupDevSteps:
+        return (
+            super()
+            ._get_setup_dev_steps()
+            .add(
+                {
+                    # alone: it may need the environment install-dependencies built
+                    "dvc-remote": SetupDevStep(self._setup_dvc_remote, at="project"),
+                    # bakelib installs only the pre-commit stage
+                    "pre-commit-install-pre-push": SetupDevStep(
+                        lambda: self.ctx.run("pre-commit install --hook-type pre-push"),
+                        at="project",
+                    ),
+                }
+            )
+        )
+
+    def _setup_dvc_remote(self) -> None:
         self._ensure_dvc_remote()
         self._assert_dvc_remote()
-        # bakelib installs only the pre-commit stage
-        self.ctx.run("pre-commit install --hook-type pre-push")
 
-    def _get_lint_steps(self) -> dict[str, LintStep]:
+    def _get_lint_steps(self) -> LintSteps:
         # exits 1 only for un-backed dirs, so it is safe to block a commit on
-        return {**super()._get_lint_steps(), "dvc-check": LintStep(self.dvc_check, tier="fast")}
+        return (
+            super()
+            ._get_lint_steps()
+            .add({"dvc-check": LintStep(self.dvc_check, tier="fast", at="check", parallel=True)})
+        )
 
     @command(
         name="assert-setup-dev",

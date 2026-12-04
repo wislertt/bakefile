@@ -54,15 +54,13 @@ bakebook = MyBakebook()
 Override the hooks, not the commands, as with any Space. To run another script in `bake lint`, add a [lint step](/bakelib/spaces#lint-steps):
 
 ```python
-from bakelib import LintStep, NpmSpace
+from bakelib import LintStep, LintSteps, NpmSpace
 
 
 class MyBakebook(NpmSpace):
-    def _get_lint_steps(self) -> dict[str, LintStep]:
-        return {
-            **super()._get_lint_steps(),
-            "lint-css": LintStep(lambda: self._run_script("lint:css"), tier="fast"),
-        }
+    def _get_lint_steps(self) -> LintSteps:
+        lint_css = LintStep(lambda: self._run_script("lint:css"), tier="fast")
+        return super()._get_lint_steps().add({"lint-css": lint_css})
 
 
 bakebook = MyBakebook()

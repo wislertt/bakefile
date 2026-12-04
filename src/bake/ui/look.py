@@ -1,7 +1,10 @@
+import re
 import sys
 from collections.abc import Iterable
 from dataclasses import dataclass
+from typing import Literal
 
+from rich.color import ColorSystem
 from rich.console import Console, ConsoleOptions
 from rich.segment import Segment
 from rich.text import Text
@@ -14,14 +17,19 @@ __all__ = [
     "UNICODE_MARKS",
     "GutterLine",
     "Marks",
+    "RowStatus",
+    "cmd_line",
     "format_duration",
     "gutter_block",
+    "is_lifted_command",
     "print_lines",
     "result_line",
     "start_line",
     "supports_unicode",
+    "to_ansi",
     "to_plain",
     "unstyled",
+    "whole_lines",
 ]
 
 
@@ -31,6 +39,7 @@ class Marks:
     ok: str
     fail: str
     warn: str
+    skip: str
     cmd: str
     gutter: str
     ellipsis: str
@@ -42,6 +51,7 @@ UNICODE_MARKS = Marks(
     ok="✓",
     fail="✗",
     warn="!",
+    skip="-",
     cmd="❯",  # noqa: RUF001
     gutter="│",
     ellipsis="…",
@@ -52,6 +62,7 @@ ASCII_MARKS = Marks(
     ok="+",
     fail="x",
     warn="!",
+    skip="-",
     cmd=">",
     gutter="|",
     ellipsis="...",
@@ -64,6 +75,9 @@ def supports_unicode() -> bool:
 
 
 MARKS = UNICODE_MARKS if supports_unicode() else ASCII_MARKS
+
+# how a row that exited 0 ended: a non-zero exit is always a failure
+RowStatus = Literal["passed", "warned", "skipped"]
 
 
 def format_duration(seconds: float) -> str:
@@ -84,26 +98,38 @@ def result_line(
     *,
     name_width: int = 0,
     name_style: str = "bold",
+    status: RowStatus = "passed",
+    note: str = "",
+    indent: int = 0,
     marks: Marks = MARKS,
 ) -> Text:
-    ok = exit_code == 0
-    line = Text()
-    line.append(marks.ok if ok else marks.fail, style="green" if ok else "red")
+    line = Text(" " * indent)
+    if exit_code:
+        line.append(marks.fail, style="red")
+    elif status == "warned":
+        line.append(marks.warn, style="yellow")
+    elif status == "skipped":
+        line.append(marks.skip, style="dim")
+    else:
+        line.append(marks.ok, style="green")
     line.append(" ")
     line.append(name, style=name_style)
     line.append(_pad(name, name_width))
     line.append("  ")
-    if not ok:
+    if exit_code:
         line.append(f"exit {exit_code}", style="red")
+        line.append("  ")
+    elif note:
+        line.append(note, style="dim")
         line.append("  ")
     line.append(format_duration(seconds), style="dim")
     return line
 
 
 def start_line(
-    name: str, command: str | None, *, name_width: int = 0, marks: Marks = MARKS
+    name: str, command: str | None, *, name_width: int = 0, indent: int = 0, marks: Marks = MARKS
 ) -> Text:
-    line = Text()
+    line = Text(" " * indent)
     line.append(marks.start, style="blue")
     line.append(" ")
     line.append(name, style="bold")
@@ -113,27 +139,42 @@ def start_line(
     return line
 
 
+# a group stays out: GitHub cannot nest one inside the group the outer bake opened
+_LIFTED_COMMAND = re.compile(r"::(?!(?:end)?group::)[a-z][a-z-]*(?: .*?)?::")
+
+
+def is_lifted_command(line: str) -> bool:
+    return _LIFTED_COMMAND.match(line) is not None
+
+
 class GutterLine(Text):
     # wraps only on an interactive terminal, so CI logs and files keep each line whole
-    def __init__(self, raw: str, *, marks: Marks = MARKS, styled: bool = True) -> None:
-        super().__init__("  ")
+    def __init__(
+        self, raw: str, *, marks: Marks = MARKS, styled: bool = True, gutter: bool | None = None
+    ) -> None:
         body = Text.from_ansi(raw.rsplit("\r", 1)[-1])
-        self.append(marks.gutter, style="dim" if styled else "")
-        self.append(" ")
+        if gutter is None:
+            # a workflow command works only at the start of a line, as an annotation or mask
+            gutter = not is_lifted_command(body.plain)
+        super().__init__("  " if gutter else "")
+        if gutter:
+            self.append(marks.gutter, style="dim" if styled else "")
+            self.append(" ")
         self.append_text(body if styled else Text(body.plain))
         self._raw = raw
         self._marks = marks
-        self._prefix_len = 3 + len(marks.gutter)
+        self._gutter = gutter
+        self._prefix_len = 3 + len(marks.gutter) if gutter else 0
 
     def plain_copy(self) -> "GutterLine":
-        return GutterLine(self._raw, marks=self._marks, styled=False)
+        return GutterLine(self._raw, marks=self._marks, styled=False, gutter=self._gutter)
 
     def __rich__(self) -> "_GutterRender":
         # console.print joins Text objects into one before rendering; this keeps the line apart.
         return _GutterRender(self)
 
     def __rich_console__(self, console: Console, options: ConsoleOptions) -> Iterable[Segment]:
-        if not console.is_interactive:
+        if not console.is_interactive or not self._gutter:
             yield from self.render(console)
             yield Segment.line()
             return
@@ -152,8 +193,28 @@ class _GutterRender:
         yield from self.line.__rich_console__(console, options)
 
 
+def cmd_line(command: str, *, marks: Marks = MARKS) -> Text:
+    return Text.assemble((marks.cmd, "bold green"), f" {command}")
+
+
+_STYLES = Console()
+
+
+def to_ansi(line: Text) -> str:
+    # a line saved as a string to print later carries its styles as ANSI codes
+    return "".join(
+        seg.style.render(seg.text, color_system=ColorSystem.STANDARD) if seg.style else seg.text
+        for seg in line.render(_STYLES)
+    )
+
+
 def gutter_block(lines: list[str], *, marks: Marks = MARKS) -> list[Text]:
     return [GutterLine(line, marks=marks) for line in lines]
+
+
+def whole_lines(lines: list[str]) -> list[Text]:
+    # inside a GitHub group, which frames them, lines go out as written
+    return [GutterLine(line, gutter=False) for line in lines]
 
 
 def unstyled(console: Console, style: str) -> str:

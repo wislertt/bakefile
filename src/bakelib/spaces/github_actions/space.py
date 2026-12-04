@@ -1,3 +1,4 @@
+import shlex
 from datetime import date
 from pathlib import Path
 from typing import ClassVar, Literal
@@ -6,7 +7,15 @@ import typer
 
 from bake import Context, console
 from bakelib.bakebooks.misc import CiVars
-from bakelib.spaces.base import LintStep, ManagedContentSpace, Migration
+from bakelib.spaces.base import (
+    PROJECT_CHECKPOINT,
+    LintStep,
+    LintSteps,
+    ManagedContentSpace,
+    Migration,
+    UpdateStep,
+    UpdateSteps,
+)
 from bakelib.utils._mise import local_mise_tools
 
 from .action_pins import bump_action_pins
@@ -43,12 +52,21 @@ class GitHubActionsSpace(ManagedContentSpace, CiVars):
     def _get_migrations(self) -> dict[str, Migration]:
         return {**super()._get_migrations(), "remove-actionlint": RemoveActionlint()}
 
-    def _get_lint_steps(self) -> dict[str, LintStep]:
-        return {
-            **super()._get_lint_steps(),
-            "jactionlint": LintStep(self._jactionlint, tier="fast"),
-            "jactionlint-online": LintStep(lambda: self._jactionlint("--online")),
-        }
+    def _get_lint_steps(self) -> LintSteps:
+        return (
+            super()
+            ._get_lint_steps()
+            .add(
+                {
+                    "jactionlint": LintStep(
+                        self._jactionlint, tier="fast", at="check", parallel=True
+                    ),
+                    "jactionlint-online": LintStep(
+                        lambda: self._jactionlint("--online"), at="check", parallel=True
+                    ),
+                }
+            )
+        )
 
     def _jactionlint(self, *flags: str) -> None:
         # --profile overrides the config file's profile, so pass it only when set
@@ -89,13 +107,29 @@ class GitHubActionsSpace(ManagedContentSpace, CiVars):
             listed = ", ".join(str(path) for path in sources)
             console.info(f"Would bump action pins in {listed} (dry run)")
             return []
-        changed = bump_action_pins(sources, min_age_days=ACTIONS_UP_MIN_AGE_DAYS)
+        # through the context, so the step's row holds the output
+        changed = bump_action_pins(
+            sources,
+            min_age_days=ACTIONS_UP_MIN_AGE_DAYS,
+            run=lambda command: self.ctx.run(shlex.join(command)),
+        )
         for path in changed:
             console.success(f"Updated {path}")
         return changed
 
-    def _update_project(self) -> None:
-        super()._update_project()
-        # sources first, so the rendered pins land on the new defaults
+    def _run_action_pin_sources_step(self) -> None:
         self._bump_action_pin_sources()
-        self._actions_up()
+
+    def _get_update_steps(self) -> UpdateSteps:
+        steps = super()._get_update_steps()
+        project = [name for name, step in steps.items() if step.at == PROJECT_CHECKPOINT]
+        steps.add(
+            {
+                "action-pin-sources": UpdateStep(self._run_action_pin_sources_step, at="project"),
+                "actions-up": UpdateStep(self._actions_up, at="project", parallel=True),
+            }
+        )
+        # sources first, so the rendered pins land on the new defaults
+        for name in project:
+            steps.extend(name, after="action-pin-sources")
+        return steps

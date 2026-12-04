@@ -49,19 +49,6 @@ class TestPythonSpace:
         assert "--all-groups" in capture_err
         assert "--frozen" in capture_err
 
-    def test_setup_project_directly_runs_uv_sync(
-        self, mock_ctx: Context, capsys: pytest.CaptureFixture
-    ) -> None:
-        python_space = PythonSpace()
-        with mock_ctx:
-            python_space._setup_project()
-        captured = capsys.readouterr()
-        capture_err = strip_ansi(captured.err)
-        assert "uv sync" in capture_err
-        assert "--all-extras" in capture_err
-        assert "--all-groups" in capture_err
-        assert "--frozen" in capture_err
-
     def test_get_python_version_returns_none_when_file_missing(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:

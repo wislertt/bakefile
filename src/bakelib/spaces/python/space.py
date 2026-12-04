@@ -8,8 +8,16 @@ import zerv
 from bake._params import VerboseBoolOption
 from bake.ui.logger import strip_ansi
 from bakelib._params import DurationsOption
-from bakelib.spaces.base import BaseSpace, CiStep, LintStep
-from bakelib.spaces.base.ci_step import CiWorkflow
+from bakelib.spaces.base import (
+    BaseSpace,
+    CiStep,
+    LintSteps,
+    SetupDevStep,
+    SetupDevSteps,
+    UpdateStep,
+    UpdateSteps,
+)
+from bakelib.spaces.base.steps import CiWorkflow
 
 VENV_BIN = Path.cwd() / ".venv" / "bin"
 TEST_ONLY: frozenset[CiWorkflow] = frozenset({"test"})
@@ -84,19 +92,25 @@ class PythonSpace(BaseSpace):
         tools[".venv/bin/python"] = {VENV_BIN}
         return tools
 
-    def _get_lint_steps(self) -> dict[str, LintStep]:
-        fast = partial(self._command_lint_step, tier="fast")
-        return {
-            **super()._get_lint_steps(),
-            "toml-sort-pyproject": fast(
-                "uv run toml-sort --sort-inline-arrays --in-place "
-                "--sort-first=project,dependency-groups pyproject.toml"
-            ),
-            "ruff-format": fast("uv run ruff format --exit-non-zero-on-format ."),
-            "ruff-check": fast("uv run ruff check --fix --exit-non-zero-on-fix ."),
-            "ty": fast("uv run ty check --error-on-warning --no-progress ."),
-            "deptry": fast("uv run deptry ."),
-        }
+    def _get_lint_steps(self) -> LintSteps:
+        formatter = partial(self._command_lint_step, tier="fast", at="format")
+        check = partial(self._command_lint_step, tier="fast", at="check", parallel=True)
+        return (
+            super()
+            ._get_lint_steps()
+            .add(
+                {
+                    "toml-sort-pyproject": formatter(
+                        "uv run toml-sort --sort-inline-arrays --in-place "
+                        "--sort-first=project,dependency-groups pyproject.toml"
+                    ),
+                    "ruff-format": formatter("uv run ruff format --exit-non-zero-on-format ."),
+                    "ruff-check": formatter("uv run ruff check --fix --exit-non-zero-on-fix ."),
+                    "ty": check("uv run ty check --error-on-warning --no-progress ."),
+                    "deptry": check("uv run deptry ."),
+                }
+            )
+        )
 
     def _test(
         self,
@@ -162,9 +176,11 @@ class PythonSpace(BaseSpace):
         else:
             self._command_not_available("test_all")
 
-    def _setup_tools(self) -> None:
-        super()._setup_tools()
-        self.ctx.run("uv python upgrade")
+    def _get_setup_dev_steps(self) -> SetupDevSteps:
+        upgrade = SetupDevStep(
+            lambda: self.ctx.run("uv python upgrade"), tier="tools", at="tools", parallel=True
+        )
+        return super()._get_setup_dev_steps().add({"uv-python-upgrade": upgrade})
 
     def _get_install_commands(self) -> list[str]:
         return [*super()._get_install_commands(), "uv sync --all-extras --all-groups --frozen"]
@@ -202,8 +218,11 @@ class PythonSpace(BaseSpace):
     def _get_ci_test_inputs(self) -> dict[str, str]:
         return {**super()._get_ci_test_inputs(), **PYTHON_TEST_INPUTS}
 
-    def _update_project(self) -> None:
-        super()._update_project()
+    def _get_update_steps(self) -> UpdateSteps:
+        upgrade = UpdateStep(self._upgrade_dependencies, at="project", parallel=True)
+        return super()._get_update_steps().add({"uv-upgrade": upgrade})
+
+    def _upgrade_dependencies(self) -> None:
         self.ctx.run("uv lock --upgrade")
         self.ctx.run("uv sync --all-extras --all-groups")
 

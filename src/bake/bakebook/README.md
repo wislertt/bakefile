@@ -177,7 +177,7 @@ bake -b my_tasks build
 
 ### Running Commands Across bakefile.py Files
 
-One run of `bake` loads one `bakefile.py` (ADR 0005). To run a command in several, a root `bakefile.py` uses bakelib's `MetaBakebook`, which declares its SubBakebooks and starts one `bake -C <dir>` process per SubBakebook through `ParallelCliTaskRunner` or `SequentialCliTaskRunner` (both take `fail_fast=True` to start no task after a failure). The `foreach` command only forwards its flags to the protected `_foreach` step, which other commands of a subclass call directly. User docs: `docs/site/bakelib/meta-bakebook.mdx`.
+One run of `bake` loads one `bakefile.py` (ADR 0005). To run a command in several, a root `bakefile.py` uses bakelib's `MetaBakebook`, which declares its SubBakebooks and starts one `bake -C <dir>` process per SubBakebook through `ParallelCliTaskRunner` or `SequentialCliTaskRunner` (both take `fail_fast=True` to start no task after a failure). The `foreach` command group (one subcommand per entry of the `foreach_commands` table, built when the bakebook registers its commands) only forwards its flags to the protected `_foreach` step, which other commands of a subclass call directly. `_foreach` applies the `foreach_commands` table (a command's default arguments and concurrency) and gives each process its share of the concurrency budget in `_BAKE_CONCURRENCY_BUDGET`. User docs: `docs/site/bakelib/meta-bakebook.mdx`.
 
 ```python
 from bakelib import MetaBakebook, SubBakebook
@@ -292,7 +292,8 @@ bakebook = MyBakebook()
 **Key points:**
 
 - `self.ctx` is only available within command execution (raises `ContextNotAvailableError` otherwise)
-- Access context features: `ctx.run()`, `ctx.dry_run`, `ctx.verbosity`, `ctx.bakebook`, `ctx.invocation_dir`
+- Access context features: `ctx.run()`, `ctx.dry_run`, `ctx.verbosity`, `ctx.bakebook`, `ctx.invocation_dir`, `ctx.platform`, `ctx.summary`
+- The current context is kept per thread: code run on a worker thread reads `self.ctx` only inside `with ctx.in_thread():`, entered in that thread (the step runner does this for parallel steps)
 - No need to pass `ctx: Context` as a parameter in your command functions
 
 **Context API:**
@@ -320,7 +321,21 @@ self.ctx.verbosity  # 0=silent, 1=WARNING, 2=INFO, 3=DEBUG
 
 # Invocation directory: where `bake` was called from (commands run in the bakefile.py's directory)
 self.ctx.invocation_dir
+
+# Platform bake runs on: "macos", "linux", "windows" or "other"
+self.ctx.platform
+
+# Run summary: set a message aside; bake prints all entries together as the last output of the run
+self.ctx.summary.warning(
+    "2 packages held back"
+)  # also .success, .info, .error; markup=False for raw text
 ```
+
+A warning added while a step runs also marks that step's row, and the rows of the steps around it, as warned (`! name`). The summary never reads the step itself: `warning(..., under=name)` sets `SummaryEntry.under`, and `print()` moves the entry under the first later tally that counts `name`. The stepped runner passes the step's name when it reports a `Warn`; a warning a step adds itself stays in order. `warning(..., output=lines)` keeps command output apart from the message (`SummaryEntry.output`), colour codes included, to print dimmed and, on a terminal, cut at the edge.
+
+The run summary lives on the `BakefileObject` of one bake invocation (`ctx.obj.summary`, a `RunSummary` from `bake/ui/summary.py`), so nested and chained commands share it and a mock context starts empty. `bake`'s `main()` prints it in a `finally`, to stderr, after one blank line; it prints the traceback of an unhandled exception itself first, so the summary stays last. Read `ctx.summary.entries` in a test.
+
+A bake process that finds the internal variable `_BAKE_RUN_SUMMARY_FILE` set prints no summary: it writes its entries (with their `under` and output) and the step results of its tallies to that file as JSON at exit (`RunSummary.write`), and the bake that started it takes them into its own summary (`RunSummary.absorb`). `bake update` does this with `post-update`. A stepped command adds its tally with `summary.tally(message, steps)`, which keeps the `StepsResult` on the entry for that handover.
 
 ### Hooks bakelib Spaces extend
 

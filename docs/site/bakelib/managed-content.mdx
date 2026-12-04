@@ -401,7 +401,7 @@ Each editable block carries a visible `(editable)` comment, so you can see where
 
 | Command                  | What it does with managed content                                                                  |
 | ------------------------ | -------------------------------------------------------------------------------------------------- |
-| `bake setup-dev`         | Locks, then writes managed files at the start of the project step, before it cleans                |
+| `bake setup-dev`         | Locks, then writes managed files at its first checkpoint, before any platform, tools or project step |
 | `bake update`            | Locks before any upgrade, then syncs with `--refresh` once tools and dependencies upgrade          |
 | `bake lint`              | Relocks, then fails on drift, before oxfmt or any other formatter runs                             |
 | `bake mc sync`           | Locks, then writes managed files                                                                   |
@@ -418,7 +418,7 @@ Exit codes: `0` clean, `1` drift (from `lint`: run `bake mc sync`), `2` error. A
 
 Bake writes a file only when its content changes. A Windows checkout with CRLF line endings, a byte order mark or a missing final newline is not drift. Bake writes LF, no byte order mark and a final newline.
 
-`ManagedContentSpace` adds its steps at `BaseSpace`'s [fixed-point steps](/bakelib/spaces#fixed-point-steps): `managed-content-sync` before setup-dev cleans, `managed-content-lock` before `bake update` upgrades anything, `managed-content-refresh` once it has, and the `managed-content-drift` [lint step](/bakelib/spaces#lint-steps) before formatting. So they run at the same moment wherever `ManagedContentSpace` sits in your bases. A `bakefile.py` that overrides one of those methods without calling `super()` skips that part.
+`ManagedContentSpace` places its steps by checkpoint. Its two [update steps](/bakelib/spaces#update-steps) are `managed-content-lock` at update's `pre`, before `bake update` upgrades anything, and `managed-content-refresh` at its `post`, run by the upgraded code once it has. Its `managed-content-drift` [lint step](/bakelib/spaces#lint-steps) is at lint's `pre-format`, before any formatter, and its `managed-content-sync` [setup-dev step](/bakelib/spaces#setup-dev-steps) is at setup-dev's `pre`, before any other step changes the machine or the project. So they run at the same moment wherever `ManagedContentSpace` sits in your bases. A `bakefile.py` that overrides one of those methods without calling `super()` skips that part.
 
 ## `bake.lock`
 

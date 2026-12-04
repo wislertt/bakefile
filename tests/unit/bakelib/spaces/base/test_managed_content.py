@@ -17,6 +17,7 @@ from typing_extensions import override
 from bake import Context
 from bake.cli.common.context import context
 from bake.ui.logger import strip_ansi
+from bake.ui.look import MARKS
 from bakelib.managed_content import ManagedContentError, ManagedFile
 from bakelib.managed_content.engine import _distribution
 from bakelib.refreshable_cache.fnox import FNOX_LOCAL_FILE, _ensure_gitignored
@@ -36,6 +37,7 @@ from bakelib.utils import Fetch
 from bakelib.utils.gitignore import TemplateNotFoundError, Upstream, read_section
 from tests.unit.bakelib.spaces.base import managed_fixtures
 from tests.utils.cli import exit_code
+from tests.utils.post_update import PostUpdateProcess
 
 HEADER = 'managed by bakefile; edit only the parts marked "editable"'
 DETACH_HINT = (
@@ -557,7 +559,7 @@ class TestDetachedFile:
             DetachableSpace().managed_content_sync()
             edited = _edit_fixed_text(config)
             capsys.readouterr()
-            with patch.object(ctx, "run"):
+            with patch.object(ctx, "run", side_effect=PostUpdateProcess().run):
                 DetachableSpace(detached=True).update(fast=2)
             # stands in for the `bake post-update` subprocess update runs last
             DetachableSpace(detached=True).post_update()
@@ -725,8 +727,10 @@ class TestLock:
         with ctx, patch.object(ctx, "run"), pytest.raises(typer.Exit) as exc_info:
             ManagedSpace().lint()
 
-        assert exc_info.value.exit_code == 2
-        assert "bake mc lock" in strip_ansi(capsys.readouterr().err)
+        assert exc_info.value.exit_code == 1
+        err = strip_ansi(capsys.readouterr().err)
+        assert "managed-content-drift  exit 2" in err
+        assert "bake mc lock" in err
         assert (project / "bake.lock").read_text() == "<<<<<<< HEAD\n"
 
 
@@ -735,7 +739,7 @@ OXFMT_CMD = 'oxfmt "**/'
 
 class TestLint:
     @pytest.mark.usefixtures("project")
-    def test_drift_exits_1_before_oxfmt_runs(
+    def test_drift_exits_1_and_is_checked_before_oxfmt_runs(
         self, mock_ctx: Context, capsys: pytest.CaptureFixture
     ) -> None:
         with mock_ctx, pytest.raises(typer.Exit) as exc_info:
@@ -743,9 +747,8 @@ class TestLint:
 
         assert exc_info.value.exit_code == 1
         err = strip_ansi(capsys.readouterr().err)
-        assert "oxfmt.config.ts: drift" in err
         assert "bake mc sync" in err
-        assert OXFMT_CMD not in err
+        assert err.index("oxfmt.config.ts: drift") < err.index(OXFMT_CMD)
 
     def test_clean_checks_drift_then_runs_oxfmt(
         self, ctx: Context, capsys: pytest.CaptureFixture
@@ -759,15 +762,15 @@ class TestLint:
         err = strip_ansi(capsys.readouterr().err)
         assert err.index("managed content up to date") < err.index(OXFMT_CMD)
 
-    def test_error_exits_2(
+    def test_error_fails_the_drift_step_with_exit_2(
         self, mock_ctx: Context, project: Path, capsys: pytest.CaptureFixture
     ) -> None:
         (project / "oxfmt.config.ts").write_text("export default {}\n")
         with mock_ctx, pytest.raises(typer.Exit) as exc_info:
             ManagedSpace().lint()
 
-        assert exc_info.value.exit_code == 2
-        assert OXFMT_CMD not in strip_ansi(capsys.readouterr().err)
+        assert exc_info.value.exit_code == 1
+        assert "managed-content-drift  exit 2" in strip_ansi(capsys.readouterr().err)
 
     def test_relocks_a_stale_lock(self, ctx: Context, project: Path) -> None:
         (project / "oxfmt.config.ts").write_text(OXFMT_CONFIG.read_text())
@@ -778,15 +781,15 @@ class TestLint:
 
 
 class TestSetupDev:
-    def test_syncs_before_the_clean_that_may_remove_the_venv_bake_runs_from(
+    def test_syncs_before_the_clean(
         self, mock_ctx: Context, project: Path, capsys: pytest.CaptureFixture
     ) -> None:
         with mock_ctx:
             ManagedSpace().setup_dev(fast=2)
 
         err = strip_ansi(capsys.readouterr().err)
-        assert err.index("would write oxfmt.config.ts") < err.index("Cleaning")
-        assert err.index("Cleaning") < err.index("pre-commit install")
+        assert err.index("would write oxfmt.config.ts") < err.index("git clean")
+        assert err.index("git clean") < err.index("pre-commit install")
         assert list(project.iterdir()) == []
 
     def test_writes_managed_files(self, ctx: Context, project: Path) -> None:
@@ -2679,7 +2682,8 @@ class TestGitignoreTemplates:
         assert _template_paths(text) == paths
         assert text.endswith(f"{REPO_BLOCK}/repo-rule\n")
         assert lint_code == 0
-        assert "managed content up to date" in strip_ansi(capsys.readouterr().err)
+        # the row, not the step's message: on a terminal a passing step folds its messages away
+        assert f"{MARKS.ok} managed-content-drift" in strip_ansi(capsys.readouterr().err)
 
     def test_lint_reports_a_changed_list_as_drift_without_fetching(
         self, ctx: Context, project: Path, capsys: pytest.CaptureFixture, github: FakeGitHub
@@ -3025,13 +3029,13 @@ class TestUpdate:
             BlocksSpace().managed_content_sync()
             bumped = BLOCKS_V1.replace("version: 1.0", "version: 1.1")
             ci.write_text(bumped)
-            with patch.object(ctx, "run", side_effect=run):
+            with patch.object(ctx, "run", side_effect=PostUpdateProcess(also=run).run):
                 BlocksSpace().update(fast=2)
 
         assert ci.read_text() == bumped
         assert locked_before_first_command[0]["editable"] == {"version": "1.1"}
         assert commands[0] == "pre-commit autoupdate"
-        assert commands[-1] == f"bake --chdir {shlex.quote(str(project))} post-update"
+        assert commands[-1] == f"bake --chdir {shlex.quote(str(project))} post-update -ff"
 
     def test_post_update_syncs_with_refresh(
         self, ctx: Context, project: Path, github: FakeGitHub

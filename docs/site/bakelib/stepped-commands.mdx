@@ -1,0 +1,471 @@
+---
+title: Stepped commands
+description: bake lint, setup-dev and update are built from named steps. How a step is selected by tier, ordered by checkpoint and run, how a project adds, replaces, removes or extends one, and how a bakebook builds a stepped command of its own.
+---
+
+`bake lint`, `bake setup-dev` and `bake update` are **stepped commands**: each runs a set of named **steps**, and a project changes that set by name instead of overriding the command. This page is the model the three share. The steps each Space ships, and what is particular to one command, are on the Spaces page: [lint steps](/bakelib/spaces#lint-steps), [setup-dev steps](/bakelib/spaces#setup-dev-steps) and [update steps](/bakelib/spaces#update-steps). Any bakebook can build a stepped command of its own from the same pieces ([Your own stepped command](#your-own-stepped-command)).
+
+| Command          | Hook                     | Returns         | Step type      | Checkpoints                                  | Tiers (default in bold)              |
+| ---------------- | ------------------------ | --------------- | -------------- | -------------------------------------------- | ------------------------------------ |
+| `bake lint`      | `_get_lint_steps()`      | `LintSteps`     | `LintStep`     | `pre-format`, `format`, `check`              | **`fast`**, `slow`                   |
+| `bake setup-dev` | `_get_setup_dev_steps()` | `SetupDevSteps` | `SetupDevStep` | `pre`, `platform`, `tools`, `project`, `post` | `project`, `tools`, **`platform`**   |
+| `bake update`    | `_get_update_steps()`    | `UpdateSteps`   | `UpdateStep`   | `pre`, `platform`, `tools`, `project`, `post` | `project`, `tools`, **`platform`**   |
+
+All of these names import from `bakelib`. Each Space extends its parent's collection with `super()`, and the hook is the only thing a project overrides: never `lint()`, `setup_dev()` or `update()` itself.
+
+## A step
+
+A step is a function that takes no arguments, plus fields that say whether, when and how it runs:
+
+```python
+from bakelib import LintStep
+
+LintStep(
+    lambda: print("checked"),  # run: called with no arguments
+    tier="fast",  # whether it runs
+    at="check",  # its checkpoint: when it runs
+    after=(),  # steps of its checkpoint it waits for
+    parallel=True,  # safe to overlap with its neighbours
+    machine_lock=None,  # a name held across bake processes
+    interactive=False,  # may prompt
+    nested_rows=(),  # rows it prints under its own
+)
+```
+
+| Field          | Default                                    | Meaning                                                                                                             |
+| -------------- | ------------------------------------------ | ------------------------------------------------------------------------------------------------------------------- |
+| `run`          | required                                   | What the step does. It reads what it needs from `self` and `self.ctx`, and the platform from `self.ctx.platform`, and may return [what it reports](#what-a-step-reports) |
+| `tier`         | `slow` in lint, `project` in the other two | Whether the step runs: the flags of a run select tiers                                                              |
+| `at`           | required when the command has checkpoints  | The checkpoint the step runs at                                                                                     |
+| `after`        | `()`                                       | One name or several: steps the step waits for ([Placing a step](#placing-a-step))                                    |
+| `parallel`     | `False`                                    | Whether the step may run at the same time as the parallel steps next to it                                          |
+| `machine_lock` | `None`                                     | A name the step holds while it runs, in every bake process of the user ([machine locks](/bakelib/spaces#machine-locks-and-interactive-steps)) |
+| `interactive`  | `False`                                    | The step may prompt, so it stays an open block and cannot be `parallel`                                             |
+| `nested_rows`  | `()`                                       | The names of the rows the step prints under its own, such as a `foreach`'s. Every row of the run is padded to fit them, so the times line up from the first row |
+
+Steps do not pass values to each other. [Step size and names](/bakelib/spaces#step-size-and-names) says how large a step should be and what to call it.
+
+## What a step reports
+
+A step ends in one of four outcomes, shown on its row and counted in the tally:
+
+| Outcome | Row                    | The step                                                                                         | The run                                        |
+| ------- | ---------------------- | ------------------------------------------------------------------------------------------------ | ---------------------------------------------- |
+| passed  | `✓ name  time`         | returns `None`, or the `CompletedProcess` of a lambda around `ctx.run`                           | goes on                                        |
+| warned  | `! name  time`         | returns `Warn(...)`, or something inside it adds a [run summary](/concepts/context#run-summary) warning | goes on, and the exit code stays 0             |
+| skipped | `- name  reason  time` | returns `Skip(reason)`                                                                           | goes on                                        |
+| failed  | `✗ name  exit N  time` | raises, or a command it runs fails                                                               | stops under fail fast, and the command exits 1 |
+
+A step's function is typed `Callable[[], Skip | Warn | CompletedProcess | None]`, so a type checker catches a step that returns `Skip` instead of `Skip("...")`, or a value bake does not read. A `def` step without a `return` returns `None`; a helper whose result the step does not need is called from a `def` step that drops it.
+
+The exit code separates a warning from a failure. Whether a failure stops the run is the run's `--fail-fast`, never the step's choice, so there is no "failed but carry on" outcome: a step whose failure does not matter returns `Warn`.
+
+To fail a step, raise: `typer.Exit(code)`, or let a failing `ctx.run` raise. A [run summary](/concepts/context#run-summary) error added inside a step only adds an entry and leaves the row, the tally and the exit code alone, so a step that adds one and returns still passes. Unlike a warning, an error entry never marks a step, because then a call would change the exit code depending on whether it ran inside a step.
+
+```python
+from bakelib import Skip, StepOutcome, Warn
+
+
+def _upgrade_tools(self) -> StepOutcome | None:
+    if not self._tools_file().exists():
+        return Skip("no tools file")
+    result = self.ctx.run("tool upgrade", check=False, capture_output=True)
+    if result.returncode:
+        return Warn("tool upgrade failed", output=result.stdout + result.stderr, hint="see the tool's docs")
+    return None
+```
+
+`Warn(message, output=..., hint=...)` adds one run summary warning: the message, the part of `output` that says why, then the hint. From `output` it keeps at most 10 lines, starting at the first line that mentions an error (the last lines when none does), without blank lines or the earlier frames of a progress bar. The summary prints the warning under the command's tally, as `! step-name: message`, then the hint, then those lines dimmed in their own colours. A warning the step adds itself with `ctx.summary.warning` still marks its row, but prints in the order it was added. A row that folds on a pass drops its output, so this is how the reason reaches the summary.
+
+A step that never applies to a kind of repo is left out of the collection rather than skipped: `BaseSpace` adds `pep723-bakefile-lint`, `pep723-bakefile-sync` and `pep723-bakefile-upgrade` only when `bakefile.py` has PEP 723 metadata, so a project-level repo never sees it, in `--plan` either. `Skip` is for a step that applies but has nothing to do on this run.
+
+## Tier and checkpoint
+
+The two are separate on purpose. A **tier** answers "does this step run in this run?" and a **checkpoint** answers "when?". Neither sets the other: `managed-content-lock` is a `project` step, so `bake update -ff` still runs it, and it sits at `pre`, before every upgrade.
+
+### Tiers
+
+A command declares its tiers in order, cheapest first, and a **default tier**. A plain run selects every tier up to the default. Each `-s` selects one tier more, each `-f` one tier less, never past either end: the first tier is always selected, so `bake lint -f` still runs the fast steps. `--tier NAME` picks tiers exactly, may repeat, and cannot be used with `-s` or `-f`.
+
+| Command               | Tiers                          | Plain run          | Flags                                                                 |
+| --------------------- | ------------------------------ | ------------------ | --------------------------------------------------------------------- |
+| `lint`                | `fast`, `slow`                 | `fast`             | `-s` adds `slow`                                                      |
+| `setup-dev`, `update` | `project`, `tools`, `platform` | all three          | `-f` leaves out `platform`, `-ff` leaves out `tools` too; `-s` adds one back |
+
+So `bake lint --tier slow` runs only the slow steps, and `bake update --tier tools --tier platform` runs every step but the project ones. `--help` lists the tier names after `--tier`. An unknown name fails and suggests the closest one:
+
+```
+✗ No tier named 'slwo'. Did you mean 'slow'? Tiers: fast, slow.
+```
+
+A step's tier must be one of its command's tiers. A command without tiers takes steps without one.
+
+### Checkpoints
+
+A command declares its checkpoints in order, and they run in series: a step at a checkpoint starts only after every step at the earlier checkpoints has finished.
+
+| Command               | Checkpoints                                   | What they mean                                                                                                     |
+| --------------------- | --------------------------------------------- | ------------------------------------------------------------------------------------------------------------------ |
+| `lint`                | `pre-format`, `format`, `check`               | `pre-format` sees the files as committed, `format` holds every step that writes files, `check` only reads them      |
+| `setup-dev`, `update` | `pre`, `platform`, `tools`, `project`, `post` | `pre` sees the code and files as they are, before anything changes. `post` comes after the project steps           |
+
+When a command has checkpoints, every step names one with `at=`. A step without `at=`, or with a name that is no checkpoint, fails before any step runs:
+
+```
+✗ Step 'tag' is at 'relase', which is no checkpoint. Did you mean 'release'? Checkpoints: prepare, check, release.
+```
+
+A command without checkpoints runs its steps in declared order, and `at=` on one of its steps is an error.
+
+In update, `post` is also a process boundary: the steps there, and at any checkpoint a Space adds after it, run in a second bake process, on the code the upgrades installed ([update steps](/bakelib/spaces#update-steps)).
+
+## How a run is ordered
+
+1. Checkpoints run in declared order.
+2. Inside a checkpoint, steps run in the order they were added, which is base order: a parent's steps before its child's.
+3. A step that waits for another (`after=`, or `extend`) keeps its declared place and runs after it. Only a waited-for step declared later moves: it comes up to run just before the first step that waits for it.
+4. Neighbouring steps that are both `parallel` run at the same time, up to `--concurrency`. Any other step runs alone: nothing else of that run executes meanwhile.
+5. The selected tiers, `--include` and `--exclude` decide which planned steps run. They never change the order.
+
+A step runs alone unless it says `parallel=True`, so a forgotten flag costs speed and never two tools writing one file. Mark a step parallel when it only reads, or writes files no neighbour touches. `parallel` never changes the order `--plan` prints, only which neighbours overlap.
+
+The fourth rule has one cost: **a step that runs alone between two parallel steps of one checkpoint splits them into two batches.** Here `gen-docs` writes files, so it is not parallel, and it sits between two checks:
+
+```python
+from bakelib import BaseSpace, LintStep, LintSteps
+
+
+class MySpace(BaseSpace):
+    def _get_lint_steps(self) -> LintSteps:
+        steps = super()._get_lint_steps()
+        steps.add(
+            {
+                "types": LintStep(lambda: self.ctx.run("sleep 1"), tier="fast", at="check", parallel=True),
+                "gen-docs": LintStep(lambda: self.ctx.run("sleep 1"), tier="fast", at="check"),
+                "links": LintStep(lambda: self.ctx.run("sleep 1"), tier="fast", at="check", parallel=True),
+            }
+        )
+        return steps
+```
+
+The `check` rows of `bake lint --plan`:
+
+```
+CHECKPOINT    STEP      TIER  WAITS FOR  SELECTED
+check         types     fast  -          yes
+              gen-docs  fast  -          yes
+              links     fast  -          yes
+```
+
+No bracket joins `types` and `links`, so they do not run together. The three run one after another, about three seconds: `types`, then `gen-docs` alone, then `links`. That is slower and still correct, and bake prints no warning for it. A step that writes files belongs at `format`, which also keeps the checks together:
+
+```python
+class Fixed(MySpace):
+    def _get_lint_steps(self) -> LintSteps:
+        return super()._get_lint_steps().replace("gen-docs", at="format")
+```
+
+```
+CHECKPOINT    STEP      TIER  WAITS FOR  SELECTED
+format        gen-docs  fast  -          yes
+check       ┌ types     fast  -          yes
+            └ links     fast  -          yes
+```
+
+Now `gen-docs` runs with the formatters and the two checks run together, about two seconds.
+
+## Changing the steps
+
+A hook returns a `Steps` collection. It reads like a mapping (`steps["ty"]`, `"ty" in steps`, `len(steps)`, iteration in order) and changes only through four verbs, each of which returns the collection:
+
+- `add({name: step, ...})` adds steps under new names, after the existing ones.
+- `replace(name, tier=..., run=...)` changes only what is passed and keeps the rest of the step. `replace(name, step)` restates the whole step. One form per call. `replace(name, after=...)` sets every wait, dropping any an `extend` added; use `extend` to add one.
+- `remove(name, ...)` drops one or more steps.
+- `extend(name, after=...)` makes an existing step also wait for one or more steps, and keeps its declared place ([Placing a step](#placing-a-step)).
+
+`set_default_tier(name)` changes which tiers a plain run selects, for a child that wants `bake lint` to run its slow steps too: `return super()._get_lint_steps().set_default_tier("slow")`. An unknown tier is an error.
+
+```python
+from bakelib import LintStep, LintSteps, PythonSpace
+
+
+class MySpace(PythonSpace):
+    def _get_lint_steps(self) -> LintSteps:
+        steps = super()._get_lint_steps()
+        steps.replace("ty", tier="slow")
+        steps.remove("deptry")
+        steps.add(
+            {
+                "check-schema": LintStep(
+                    lambda: self.ctx.run("uv run check-schema"), tier="fast", at="check", parallel=True
+                )
+            }
+        )
+        return steps
+```
+
+Every verb fails on the wrong name, suggests the closest one and lists the names that exist, so a typo never leaves the old step running and an add never replaces a step you did not know about:
+
+```
+✗ Step 'ty' already exists. Existing steps: ty, oxfmt.
+✗ No step named 'tyy'. Did you mean 'ty'? Existing steps: ty, oxfmt.
+```
+
+- Prefer `replace(name, run=...)` to restating a step: it keeps the tier, the checkpoint, the machine lock and the interactive flag without your knowing them.
+- A hook builds a new collection on every call, so changing what `super()` returned is safe.
+- Annotate the hook with `LintSteps`, `SetupDevSteps` or `UpdateSteps`, and a type checker flags a wrong shape before anything runs. A hook that returns a plain dict still runs, since the command only reads the result, but a child that calls `.add(...)` on that dict fails with `AttributeError`.
+- A step renamed or removed upstream stops the command with one of the errors above in every repo whose hook names it, until that hook is fixed.
+
+## Placing a step
+
+**Prefer a checkpoint.** `at=` names no other step, so it survives a rename upstream and works whatever Spaces the bakebook lists:
+
+```python
+from bakelib import PythonSpace, SetupDevStep, SetupDevSteps
+
+
+class MySpace(PythonSpace):
+    def _get_setup_dev_steps(self) -> SetupDevSteps:
+        steps = super()._get_setup_dev_steps()
+        steps.add(
+            {
+                "gcloud": SetupDevStep(
+                    lambda: self.ctx.run("gcloud components update --quiet"),
+                    tier="tools",
+                    at="tools",
+                    parallel=True,
+                )
+            }
+        )
+        return steps
+```
+
+`gcloud` runs at `tools`, after `mise-tools`, which is first there and alone, and with the other parallel tools steps.
+
+**Use `after=` for an order inside one checkpoint.** It names the steps the new step waits for:
+
+```python
+steps.add(
+    {
+        "hooks-path": SetupDevStep(
+            lambda: self.ctx.run("git config core.hooksPath .hooks"),
+            at="project",
+            after="pre-commit-install",
+        )
+    }
+)
+```
+
+- A name at an earlier checkpoint is allowed and has no effect: that step has already finished.
+- A name at a later checkpoint is an error, since the step cannot wait for it.
+- A name that does not exist fails where you wrote it, with the closest name and the existing ones. Steps of one `add` call may name each other.
+- Every step keeps its declared place, `after=` or not: a wait only holds a step back until what it names has finished. A step you add is declared after the parent's, so it runs late in its checkpoint; to run it earlier, give it a checkpoint of its own.
+- `hooks-path` above runs alone, after the batch of `pre-commit-install` and `install-dependencies`, so it does not split it.
+
+**Use `extend` to make an existing step wait for yours.** It adds names to the `after=` of a parent's step without replacing it, and the step keeps its declared place. This is how `GitHubActionsSpace` makes every project upgrade wait for `action-pin-sources`:
+
+```python
+from bakelib import GitHubActionsSpace, UpdateStep, UpdateSteps
+
+
+class MySpace(GitHubActionsSpace):
+    def _get_update_steps(self) -> UpdateSteps:
+        steps = super()._get_update_steps()
+        steps.add({"render-workflows": UpdateStep(self._render_workflows, at="project")})
+        steps.extend("actions-up", after="render-workflows")
+        return steps
+```
+
+A written wait beats declared order: `render-workflows` was added last, and it moves up to run just before `actions-up`. `extend` checks each name when you call it, and may be called again on the same step to add more.
+
+Waits that form a loop fail with the loop spelled out, and so does a removed step that another step still waits for. Every placement error is raised before any step runs:
+
+```
+✗ Steps wait for each other in a loop: unit -> e2e -> unit.
+✗ Step 'e2e' waits for 'unit', which was removed.
+```
+
+**Add a checkpoint of your own** with `add_checkpoint(name, after=existing)`, for a phase the parent does not have. An unknown or repeated name is an error. A new checkpoint goes after an existing one, never before the first.
+
+**A Space does not name a sibling Space's step.** A Space knows the steps of its own bases and nothing of the Spaces a bakebook lists beside it, so a name from a sibling fails in every bakebook without that sibling. Between siblings, place by checkpoint: `ManagedContentSpace` puts its drift check at lint's `pre-format` and so runs before the formatters of `PythonSpace`, `RustSpace` and any Space written later, without naming one. A repo's own bakebook inherits from every Space it lists, so it may name any of their steps.
+
+## Running one
+
+The three commands share these flags, and each is also a Python argument (`self.lint(slow=1, exclude=["gen-*"], fail_fast=True)`):
+
+| Flag                             | Effect                                                                                               |
+| -------------------------------- | ---------------------------------------------------------------------------------------------------- |
+| `-s`, `--slow`                   | Select one tier more than the default; repeat for more                                               |
+| `-f`, `--fast`                   | Select one tier less than the default; repeat for fewer                                              |
+| `--tier NAME`                    | Run only the steps of that tier; repeat for more. Not with `-s` or `-f`                              |
+| `--include NAME`                 | Run only the steps matching this name or glob, whatever their tier; repeat for more                  |
+| `--exclude NAME`                 | Skip the steps matching this name or glob; repeat for more                                           |
+| `--plan`                         | Print the tiers and every step in run order, grouped by checkpoint; run nothing                      |
+| `--fail-fast` / `--no-fail-fast` | Stop at the first failed step, or keep going                                                         |
+| `-c N`, `--concurrency N`        | How many parallel steps run at once: `0` (the default) is one per CPU, `1` runs every step in order  |
+| `-v`, `--verbose`                | Show every step's output, passing ones included: no step or batch row folds                          |
+
+All three commands take `-s` and `-f`. The default of `bake setup-dev` and `bake update` is already their top tier, so there `-s` changes the selection only after `-f` (`-ff -s` runs the same steps as `-f`), or when a Space declares a lower default tier.
+
+- Lint keeps going after a failure, so one run shows everything to fix. Setup-dev and update stop at the first failure, so a later step never runs on a broken state. `--fail-fast` and `--no-fail-fast` flip either default.
+- Under fail fast, a failure among steps running at the same time lets the running ones finish and starts no new step.
+- A step named by `--include` runs whatever its tier: `bake lint --include clippy` runs `clippy`, a slow step, without `-s`. `--exclude` applies after `--include`.
+- An `--include` or `--exclude` name that matches no step ends the command with one error line that lists the step names and exit code 2. A hook that names a step that does not exist, an unknown `--tier` and every placement error end it the same way.
+- A dry run (`bake -n lint`) prints every step's commands one at a time, takes no machine lock and adds no tally.
+- `-v` after the command (`bake lint -v`) unfolds every step and batch of the run, of a stepped command one of its steps starts, and of a [`foreach`](/bakelib/meta-bakebook#bake-foreach) one of its steps runs. The global `bake -v` before the command sets the log level only: `bake -v lint` keeps passing steps folded.
+
+### The plan
+
+`--plan` is the way to see why a step sits where it does. It prints a tier line, then a table:
+
+```
+$ bake demo stepped --plan
+TIERS  ● fast  ● medium  ○ slow
+
+CHECKPOINT    STEP       TIER    WAITS FOR  LOCK  SELECTED
+prepare       fetch      fast    -          -     yes
+              generate   fast    fetch      -     yes
+check         format     fast    -          demo  yes
+            ┌ lint       fast    -          -     yes
+            │ typecheck  medium  -          -     yes
+            └ docs       medium  -          -     yes
+              test       medium  -          -     yes
+              e2e        slow    test       -     no
+release       package    medium  -          -     yes
+              smoke      slow    package    -     no
+```
+
+- The tier line marks the selected tiers with `●` and the others with `○` (`*` and `-` without Unicode). With `--include` it says that include picks the steps instead.
+- `CHECKPOINT` names each checkpoint once, where its steps begin. A command without checkpoints has no such column.
+- A bracket (`┌ │ └`, or `/ | \` without Unicode) joins the steps that run together. A step without one runs alone.
+- `TIER` shows when the command has tiers, and `LOCK` when any step has a machine lock.
+- `WAITS FOR` lists only the waits a step wrote, with `after=` or `extend`, not the ones declared order adds. A waited-for step that will not run is dimmed.
+- A row that will not run is dimmed from the step name on, and its `SELECTED` is `no`.
+
+### Rows and tally
+
+Each step prints one row, named by its key. On a terminal the row is live while the step runs and folds to `✓ name  time` on a pass; a failed step keeps its full output under its row. Rows a step opens inside itself (a nested `ctx.step`, or the rows of a `foreach` it runs) are indented under it, and on a terminal the step's row stays above them. Name a step's nested rows in `nested_rows` (a `MetaBakebook` gives its SubBakebook names with `self._sub_bakebook_names()`) and every row lines up from the first; a nested row it does not name, longer than every step name, moves the time column right for that step and the rows after it. In a step shown as an open block (an interactive step, or any step under `-v`), a command that passes prints no result line of its own, as its step's row reports it, whatever the log verbosity. The command ends with a tally, the last line of the run, and exits 1 when any step failed, whatever that step's own exit code:
+
+```
+✓ one    0.0s
+✗ two    exit 2  0.0s
+  │ ❯ echo two; exit 2
+  │ two
+
+✗ setup-dev  1 passed, 1 failed, 1 skipped in 0.1s
+    ✗ two (exit 2)
+```
+
+- "Skipped" counts the steps that returned `Skip` and the steps never started after a fail-fast stop.
+- "Not run" counts the steps the selected tiers left out (`✓ stepped  4 passed, 6 not run in 3.1s`), so the tally says a run skipped part of the work. A step left out by `--include` or `--exclude` is not counted.
+- A tally with a warned step and no failed one is a warning (`! update  15 passed, 1 warned in 42.6s`).
+- The tally is an entry of the [run summary](/concepts/context#run-summary), so a run that chains two stepped commands ends with one tally for each. [Running lint](/bakelib/spaces#running-lint) has the details of the rows.
+
+## Your own stepped command
+
+Any bakebook can build a stepped command with the pieces bakelib uses: `Step` and `Steps` for the steps, `run_stepped` to plan and run them, and the option types in `bakelib.params` for the flags. It gets the rows, the tally, `--plan` and every selection flag.
+
+```python
+from typing import Annotated
+
+from bake import Bakebook, command
+from bakelib import Step, Steps, params, run_stepped
+
+SHIP_TIERS = ("fast", "slow")
+
+
+class MyBakebook(Bakebook):
+    @command(help="Build, check and package")
+    def ship(
+        self,
+        fast: params.FastOption = 0,
+        slow: params.SlowOption = 0,
+        tier: Annotated[list[str] | None, params.tier_option(SHIP_TIERS)] = None,
+        include: params.IncludeOption = None,
+        exclude: params.ExcludeOption = None,
+        plan: params.PlanOption = False,
+        fail_fast: params.FailFastOption = False,
+        concurrency: params.ConcurrencyOption = 0,
+        verbose: params.StepsVerboseOption = False,
+    ) -> None:
+        run_stepped(
+            self.ctx,
+            "ship",
+            self._get_ship_steps,
+            fast=fast,
+            slow=slow,
+            tier=tier,
+            include=include,
+            exclude=exclude,
+            plan=plan,
+            fail_fast=fail_fast,
+            concurrency=concurrency,
+            verbose=verbose,
+        )
+
+    def _get_ship_steps(self) -> Steps[Step]:
+        return Steps(
+            {
+                "compile": Step(lambda: self.ctx.run("make"), at="build", tier="fast"),
+                "lint": Step(lambda: self.ctx.run("make lint"), at="check", tier="fast", parallel=True),
+                "unit": Step(lambda: self.ctx.run("make test"), at="check", tier="fast", parallel=True),
+                "e2e": Step(lambda: self.ctx.run("make e2e"), at="check", tier="slow", after="unit"),
+                "package": Step(lambda: self.ctx.run("make dist"), at="package", tier="fast"),
+            },
+            checkpoints=("build", "check", "package"),
+            tiers=SHIP_TIERS,
+            default_tier="fast",
+        )
+
+
+bakebook = MyBakebook()
+```
+
+```
+$ bake ship --plan
+TIERS  ● fast  ○ slow
+
+CHECKPOINT    STEP     TIER  WAITS FOR  SELECTED
+build         compile  fast  -          yes
+check       ┌ lint     fast  -          yes
+            └ unit     fast  -          yes
+              e2e      slow  unit       no
+package       package  fast  -          yes
+```
+
+- `Steps` takes the steps, then optional `checkpoints`, optional `tiers` and a `default_tier`, which is required when there are tiers and must be one of them. A repeated checkpoint or tier name is an error. A child changes the default with `set_default_tier(name)`.
+- `tier_option(SHIP_TIERS)` lists the tier names in `--help`. `params.TierOption` is the same option without the names.
+- `run_stepped` takes the hook, not the collection, so every run builds the steps fresh and a child's override of `_get_ship_steps()` applies.
+- A command with neither checkpoints nor tiers is `Steps({...})`: its steps run in declared order, and `-s` and `-f` do nothing.
+
+A child changes the command through the hook, with the verbs above. Here it adds a schema check that both quick checks wait for, and a `publish` checkpoint after `package`:
+
+```python
+class MyChild(MyBakebook):
+    def _get_ship_steps(self) -> Steps[Step]:
+        steps = super()._get_ship_steps()
+        steps.add({"schema": Step(lambda: self.ctx.run("make schema"), at="check", tier="fast")})
+        for name in ("lint", "unit"):
+            steps.extend(name, after="schema")
+        steps.add_checkpoint("publish", after="package")
+        steps.add({"upload": Step(lambda: self.ctx.run("make upload"), at="publish", tier="slow")})
+        return steps
+```
+
+```
+$ bake ship -s --plan
+TIERS  ● fast  ● slow
+
+CHECKPOINT    STEP     TIER  WAITS FOR  SELECTED
+build         compile  fast  -          yes
+check         schema   fast  -          yes
+            ┌ lint     fast  schema     yes
+            └ unit     fast  schema     yes
+              e2e      slow  unit       yes
+package       package  fast  -          yes
+publish       upload   slow  -          yes
+```
+
+`schema` was added last, and it runs first at `check`, because `lint` and `unit` now wait for it. The two still run together.
+
+`SteppedDemoBakebook` in this repo's `scripts/demo/stepped.py` is a working example with three tiers, a machine lock and a written wait. Run `bake demo stepped --plan`, then try `-s`, `-f` and `--tier` on it.

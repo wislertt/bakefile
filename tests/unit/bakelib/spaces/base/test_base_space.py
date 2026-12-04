@@ -1,7 +1,7 @@
 import os
 import shutil
-from contextlib import nullcontext, suppress
-from dataclasses import replace
+import subprocess
+from contextlib import suppress
 from pathlib import Path
 from typing import ClassVar
 from unittest.mock import MagicMock, PropertyMock, patch
@@ -17,7 +17,7 @@ from bake.ui import run
 from bake.ui.logger import strip_ansi
 from bake.utils.exceptions import BakebookError
 from bake.utils.settings import PlatformType, bake_settings
-from bakelib.spaces.base import BaseSpace, LintStep
+from bakelib.spaces.base import BaseSpace, LintStep, LintSteps
 from bakelib.spaces.base._tools import _global_keyring_env
 from bakelib.utils._mise import _strip_mise_options, local_mise_tools
 
@@ -539,60 +539,21 @@ class TestSetupDev:
         err = strip_ansi(captured.err)
         assert "dry-run mode" in err.lower()
 
-    def test_setup_dev_fast_2_skips_platform_and_tools(self, mock_ctx: Context) -> None:
-        base_space = MinimalTestSpace()
-
-        with (
-            mock_ctx,
-            patch.object(bake_settings, "platform", "macos"),
-            patch.object(type(base_space), "_setup_platform_tools") as mock_managers,
-            patch.object(type(base_space), "_setup_tools") as mock_tools,
-            patch.object(type(base_space), "_setup_project") as mock_project,
-        ):
-            base_space.setup_dev(fast=2)
-
-        mock_managers.assert_not_called()
-        mock_tools.assert_not_called()
-        mock_project.assert_called_once()
-
-    def test_setup_dev_fast_1_skips_platform_only(self, mock_ctx: Context) -> None:
-        base_space = MinimalTestSpace()
-
-        with (
-            mock_ctx,
-            patch.object(bake_settings, "platform", "macos"),
-            patch.object(type(base_space), "_setup_platform_tools") as mock_managers,
-            patch.object(type(base_space), "_setup_tools") as mock_tools,
-            patch.object(type(base_space), "_setup_project") as mock_project,
-        ):
-            base_space.setup_dev(fast=1)
-
-        mock_managers.assert_not_called()
-        mock_tools.assert_called_once()
-        mock_project.assert_called_once()
-
-    def test_setup_dev_without_fast_runs_tool_setup(self, mock_ctx: Context) -> None:
-        base_space = MinimalTestSpace()
-
-        with (
-            mock_ctx,
-            patch.object(bake_settings, "platform", "macos"),
-            patch.object(type(base_space), "_setup_platform_tools") as mock_managers,
-            patch.object(type(base_space), "_setup_tools") as mock_tools,
-        ):
-            base_space.setup_dev(fast=0)
-
-        mock_managers.assert_called_once()
-        mock_tools.assert_called_once()
-
 
 class RepoStepsSpace(MinimalTestSpace):
-    def _get_lint_steps(self) -> dict[str, LintStep]:
-        return {
-            **super()._get_lint_steps(),
-            "repo-fast": LintStep(lambda: self.ctx.run("repo-fast"), tier="fast"),
-            "repo-slow": LintStep(lambda: self.ctx.run("repo-slow")),
-        }
+    def _get_lint_steps(self) -> LintSteps:
+        return (
+            super()
+            ._get_lint_steps()
+            .add(
+                {
+                    "repo-slow": LintStep(lambda: self.ctx.run("repo-slow"), at="check"),
+                    "repo-fast": LintStep(
+                        lambda: self.ctx.run("repo-fast"), tier="fast", at="check"
+                    ),
+                }
+            )
+        )
 
 
 def _lint_err(space: BaseSpace, mock_ctx: Context, capsys: pytest.CaptureFixture, slow: int) -> str:
@@ -618,44 +579,59 @@ class TestLint:
         err = _lint_err(RepoStepsSpace(), mock_ctx, capsys, slow)
         assert err.index("oxfmt") < err.index("repo-fast")
 
-    def test_lint_slow_runs_steps_in_mapping_order_across_tiers(
+    def test_lint_slow_runs_steps_of_one_checkpoint_in_declared_order_across_tiers(
         self, mock_ctx: Context, capsys: pytest.CaptureFixture
     ) -> None:
-        class SlowFirstSpace(MinimalTestSpace):
-            def _get_lint_steps(self) -> dict[str, LintStep]:
-                return {
-                    "first-slow": LintStep(lambda: self.ctx.run("first-slow")),
-                    **super()._get_lint_steps(),
-                }
-
-        err = _lint_err(SlowFirstSpace(), mock_ctx, capsys, 1)
-        assert err.index("first-slow") < err.index("oxfmt")
+        err = _lint_err(RepoStepsSpace(), mock_ctx, capsys, 1)
+        assert err.index("repo-slow") < err.index("repo-fast")
 
     def test_moving_a_step_to_slow_keeps_it_out_of_plain_lint(
         self, mock_ctx: Context, capsys: pytest.CaptureFixture
     ) -> None:
         class SlowOxfmtSpace(MinimalTestSpace):
-            def _get_lint_steps(self) -> dict[str, LintStep]:
-                steps = super()._get_lint_steps()
-                steps["oxfmt"] = replace(steps["oxfmt"], tier="slow")
-                return steps
+            def _get_lint_steps(self) -> LintSteps:
+                return super()._get_lint_steps().replace("oxfmt", tier="slow")
 
         assert "oxfmt" not in _lint_err(SlowOxfmtSpace(), mock_ctx, capsys, 0)
         assert "oxfmt" in _lint_err(SlowOxfmtSpace(), mock_ctx, capsys, 1)
 
-    def test_dropping_a_step_skips_it_in_every_tier(
+    def test_replacing_what_a_step_runs_keeps_its_tier_and_checkpoint(
+        self, mock_ctx: Context, capsys: pytest.CaptureFixture
+    ) -> None:
+        class OtherFormatterSpace(RepoStepsSpace):
+            def _get_lint_steps(self) -> LintSteps:
+                steps = super()._get_lint_steps()
+                steps.replace("oxfmt", run=lambda: self.ctx.run("other-formatter"))
+                return steps
+
+        err = _lint_err(OtherFormatterSpace(), mock_ctx, capsys, 0)
+        assert 'oxfmt "**/' not in err
+        assert err.index("other-formatter") < err.index("repo-fast")
+
+    def test_removing_a_step_skips_it_in_every_tier(
         self, mock_ctx: Context, capsys: pytest.CaptureFixture
     ) -> None:
         class NoOxfmtSpace(MinimalTestSpace):
-            def _get_lint_steps(self) -> dict[str, LintStep]:
-                steps = super()._get_lint_steps()
-                del steps["oxfmt"]
-                return steps
+            def _get_lint_steps(self) -> LintSteps:
+                return super()._get_lint_steps().remove("oxfmt")
 
         assert "oxfmt" not in _lint_err(NoOxfmtSpace(), mock_ctx, capsys, 1)
 
-    def test_step_is_slow_unless_marked_fast(self) -> None:
-        assert LintStep(lambda: None).tier == "slow"
+    def test_lint_fails_when_a_hook_names_a_step_that_does_not_exist(
+        self, mock_ctx: Context, capsys: pytest.CaptureFixture
+    ) -> None:
+        class TypoSpace(MinimalTestSpace):
+            def _get_lint_steps(self) -> LintSteps:
+                return super()._get_lint_steps().remove("oxfnt")
+
+        with mock_ctx, pytest.raises(typer.Exit) as exc_info:
+            TypoSpace().lint()
+
+        assert exc_info.value.exit_code == 2
+        assert (
+            "No step named 'oxfnt'. Did you mean 'oxfmt'? Existing steps:"
+            in capsys.readouterr().err
+        )
 
     def test_lint_runs_bakefile_lint_when_standalone(self, mock_ctx: Context) -> None:
         base_space = MinimalTestSpace()
@@ -663,8 +639,9 @@ class TestLint:
 
         run_calls: list[str] = []
 
-        def capture_run(cmd: str, **_: object) -> None:
+        def capture_run(cmd: str, **_: object) -> subprocess.CompletedProcess[None]:
             run_calls.append(cmd)
+            return subprocess.CompletedProcess(cmd, 0)
 
         with (
             mock_ctx,
@@ -684,8 +661,9 @@ class TestLint:
 
         run_calls: list[str] = []
 
-        def capture_run(cmd: str, **_: object) -> None:
+        def capture_run(cmd: str, **_: object) -> subprocess.CompletedProcess[None]:
             run_calls.append(cmd)
+            return subprocess.CompletedProcess(cmd, 0)
 
         with (
             mock_ctx,
@@ -707,8 +685,9 @@ class TestUpdate:
 
         run_calls: list[str] = []
 
-        def capture_run(cmd: str, **_: object) -> None:
+        def capture_run(cmd: str, **_: object) -> subprocess.CompletedProcess[None]:
             run_calls.append(cmd)
+            return subprocess.CompletedProcess(cmd, 0)
 
         with (
             mock_ctx,
@@ -730,8 +709,9 @@ class TestUpdate:
 
         run_calls: list[str] = []
 
-        def capture_run(cmd: str, **_: object) -> None:
+        def capture_run(cmd: str, **_: object) -> subprocess.CompletedProcess[None]:
             run_calls.append(cmd)
+            return subprocess.CompletedProcess(cmd, 0)
 
         with (
             mock_ctx,
@@ -758,54 +738,6 @@ class TestUpdate:
         captured = capsys.readouterr()
         err = strip_ansi(captured.err)
         assert "dry-run mode" in err.lower()
-
-
-class TestSetupProject:
-    def test_setup_project_runs_bakefile_sync_when_standalone(self, mock_ctx: Context) -> None:
-        base_space = MinimalTestSpace()
-        mock_ctx.dry_run = True
-
-        run_calls: list[str] = []
-
-        def capture_run(cmd: str, **_: object) -> None:
-            run_calls.append(cmd)
-
-        with (
-            mock_ctx,
-            patch.object(mock_ctx, "run", side_effect=capture_run),
-            patch.object(type(base_space), "clean"),
-            patch.object(
-                type(mock_ctx.obj), "is_standalone_bakefile", new_callable=PropertyMock
-            ) as mock_prop,
-        ):
-            mock_prop.return_value = True
-            base_space._setup_project()
-
-        assert "pre-commit install" in run_calls
-        assert "bakefile sync --frozen" in run_calls
-
-    def test_setup_project_skips_bakefile_sync_when_not_standalone(self, mock_ctx: Context) -> None:
-        base_space = MinimalTestSpace()
-        mock_ctx.dry_run = True
-
-        run_calls: list[str] = []
-
-        def capture_run(cmd: str, **_: object) -> None:
-            run_calls.append(cmd)
-
-        with (
-            mock_ctx,
-            patch.object(mock_ctx, "run", side_effect=capture_run),
-            patch.object(type(base_space), "clean"),
-            patch.object(
-                type(mock_ctx.obj), "is_standalone_bakefile", new_callable=PropertyMock
-            ) as mock_prop,
-        ):
-            mock_prop.return_value = False
-            base_space._setup_project()
-
-        assert "pre-commit install" in run_calls
-        assert "bakefile sync --frozen" not in run_calls
 
 
 class TestChildVersionSetterExtensibility:
@@ -863,56 +795,6 @@ class TestPlatformToolsExtension:
 
         err = strip_ansi(capsys.readouterr().err)
         assert "dry-run mode" not in err.lower()
-
-    def test_setup_platform_tools_receives_platform(self, mock_ctx: Context) -> None:
-        received: list[str] = []
-
-        class RecordingSpace(MinimalTestSpace):
-            def _setup_platform_tools(self, platform: PlatformType) -> None:
-                received.append(platform)
-
-        space = RecordingSpace()
-
-        with patch.object(bake_settings, "platform", "linux"), mock_ctx:
-            space.setup_dev()
-
-        assert received == ["linux"]
-
-    def test_update_platform_tools_receives_platform(self, mock_ctx: Context) -> None:
-        received: list[str] = []
-
-        class RecordingSpace(MinimalTestSpace):
-            def _update_platform_tools(self, platform: PlatformType) -> None:
-                received.append(platform)
-
-        space = RecordingSpace()
-
-        with patch.object(bake_settings, "platform", "linux"), mock_ctx:
-            space.update()
-
-        assert received == ["linux"]
-
-    def test_unsupported_platform_forces_dry_run(self, mock_ctx: Context) -> None:
-        mock_ctx.dry_run = False
-        forced: list[bool] = []
-
-        def capture_override(dry_run: bool):
-            forced.append(dry_run)
-            return nullcontext()
-
-        space = MinimalTestSpace()
-
-        with (
-            patch.object(bake_settings, "platform", "linux"),
-            mock_ctx,
-            patch.object(mock_ctx, "override_dry_run", side_effect=capture_override),
-            patch.object(type(space), "_setup_platform_tools"),
-            patch.object(type(space), "_setup_tools"),
-            patch.object(type(space), "_setup_project"),
-        ):
-            space.setup_dev()
-
-        assert forced == [True]
 
 
 class TestGlobalKeyringEnv:

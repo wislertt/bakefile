@@ -11,23 +11,22 @@ import zerv
 from bake import (
     DEFAULT_BAKE_LOG,
     DEFAULT_BAKE_LOG_PRETTY,
-    Bakebook,
-    CliTask,
-    GroupKwargs,
-    ParallelCliTaskRunner,
-    SequentialCliTaskRunner,
     command,
     console,
 )
 from bakelib import (
     FnoxSpace,
+    ForeachCommand,
     LintStep,
+    LintSteps,
     ManagedContentSpace,
     MetaBakebook,
     MintlifySpace,
     PythonLibSpace,
     RenovateSpace,
     SecurityGitHubActionsSpace,
+    UpdateStep,
+    UpdateSteps,
     ZervFlowGitHubActionsSpace,
     params,
 )
@@ -35,6 +34,7 @@ from bakelib.spaces.github_actions import (
     ZERV_FLOW_PYTHON_LIB,
     ZervFlowJobs,
 )
+from scripts.demo import DemoBakebook
 from scripts.locked_pins import (
     PYPROJECT_PATH,
     UV_LOCK_PATH,
@@ -47,253 +47,11 @@ from scripts.locked_pins import (
 
 logger = logging.getLogger(__name__)
 
-DEMO = "console-demo"
-DEMO_FAILING = (
-    "echo out; sleep 0.3; echo 'warning: lockfile is stale' >&2; sleep 0.2;"
-    " echo 'out again'; echo 'error: boom (from stderr)' >&2; exit 3"
-)
-# Shared by every batch scene, so each look is compared on the same entries.
-DEMO_PASSING = {
-    # quiet: prints nothing, so a streamed sequential run shows it as one result line
-    "quiet": "sleep 1",
-    "simple": "sleep 0.8; printf '\\033[32mgreen\\033[0m raw output\\n'; sleep 0.4; echo done",
-    "python_package": "echo resolving; sleep 1.2; echo built",
-    "docs": "sleep 0.6; for i in 1 2 3; do printf '\\rprogress %s/3' $i; sleep 0.3; done; echo",
-}
-DEMO_WITH_FAILURE = {**DEMO_PASSING, "python_package": DEMO_FAILING}
-# long enough to scroll the collapse window
-DEMO_LONG = 'for i in $(seq 1 16); do echo "step $i/16: building module_$i"; sleep 0.15; done'
-# prints the terminal device, or `not a tty` without one (CI, piped)
-DEMO_TTY = "tty || true"
-DEMO_LONG_FAILING = (
-    'for i in $(seq 1 12); do echo "step $i/16: building module_$i"; sleep 0.15; done;'
-    " echo 'error: module_12 failed to compile' >&2; exit 2"
-)
 
-
-def demo_tasks(scripts: dict[str, str]) -> list[CliTask]:
-    return [
-        CliTask(f"examples/{name.replace('_', '-')}", script) for name, script in scripts.items()
-    ]
-
-
-class ConsoleDemoBakebook(Bakebook):
-    def get_group_kwargs(self) -> dict[str, GroupKwargs]:
-        return {**super().get_group_kwargs(), DEMO: GroupKwargs(help="Play each console look")}
-
-    @command(name="parallel", group_name=DEMO, help="A parallel batch, all entries pass")
-    def demo_parallel(self) -> None:
-        ParallelCliTaskRunner(demo_tasks(DEMO_PASSING)).run()
-
-    @command(name="parallel-fail", group_name=DEMO, help="A parallel batch, one entry fails")
-    def demo_parallel_fail(self) -> None:
-        ParallelCliTaskRunner(demo_tasks(DEMO_WITH_FAILURE)).run()
-
-    @command(
-        name="parallel-many",
-        group_name=DEMO,
-        help="A parallel batch with more entries than terminal rows",
-    )
-    def demo_parallel_many(self) -> None:
-        tasks = [
-            CliTask(
-                f"examples/ex-{i:02d}",
-                f"for p in 10 40 70 100; do echo progress $p%; sleep {0.2 + (i % 4) * 0.3}; done",
-            )
-            for i in range(40)
-        ]
-        tasks[7] = CliTask(tasks[7].name, "echo resolving; sleep 4; echo built")
-        ParallelCliTaskRunner(tasks, max_workers=12).run()
-
-    @command(name="sequential", group_name=DEMO, help="A sequential batch, all entries pass")
-    def demo_sequential(self) -> None:
-        SequentialCliTaskRunner(demo_tasks(DEMO_PASSING)).run()
-
-    @command(name="sequential-fail", group_name=DEMO, help="A sequential batch, one entry fails")
-    def demo_sequential_fail(self) -> None:
-        SequentialCliTaskRunner(demo_tasks(DEMO_WITH_FAILURE)).run()
-
-    @command(
-        name="sequential-captured",
-        group_name=DEMO,
-        help="A sequential batch with stream=False, all entries pass",
-    )
-    def demo_sequential_captured(self) -> None:
-        SequentialCliTaskRunner(demo_tasks(DEMO_PASSING), stream=False).run()
-
-    @command(
-        name="sequential-captured-fail",
-        group_name=DEMO,
-        help="A sequential batch with stream=False, one entry fails",
-    )
-    def demo_sequential_captured_fail(self) -> None:
-        SequentialCliTaskRunner(demo_tasks(DEMO_WITH_FAILURE), stream=False).run()
-
-    @command(
-        name="sequential-collapse",
-        group_name=DEMO,
-        help="A sequential batch with collapse=True, all entries pass",
-    )
-    def demo_sequential_collapse(self) -> None:
-        tasks = demo_tasks({**DEMO_PASSING, "long": DEMO_LONG})
-        SequentialCliTaskRunner(tasks, collapse=True).run()
-
-    @command(
-        name="sequential-collapse-fail",
-        group_name=DEMO,
-        help="A sequential batch with collapse=True, one entry fails",
-    )
-    def demo_sequential_collapse_fail(self) -> None:
-        tasks = demo_tasks({**DEMO_PASSING, "long": DEMO_LONG_FAILING})
-        SequentialCliTaskRunner(tasks, collapse=True).run()
-
-    @command(name="dry-run", group_name=DEMO, help="A parallel batch under --dry-run")
-    def demo_dry_run(self) -> None:
-        tasks = demo_tasks({"simple": "bake update -ff", "python_package": "bake update -ff"})
-        ParallelCliTaskRunner(tasks, dry_run=True).run()
-
-    @command(name="helpers", group_name=DEMO, help="Every console helper, colour on then off")
-    def demo_helpers(self) -> None:
-        for no_color in (False, True):
-            console.echo(f"no_color={no_color}", highlight=False, no_color=no_color)
-            console.success("Lint passed", no_color=no_color)
-            console.info("Using Python 3.15", no_color=no_color)
-            console.info("Using Python 3.15", label="NOTE", no_color=no_color)
-            console.warning("lockfile is stale", no_color=no_color)
-            console.error("Command failed", no_color=no_color)
-            console.prefix("Deployed v1.2", label="DEPLOY", no_color=no_color)
-            console.cmd("uv sync", no_color=no_color)
-            with console.block("Running tests", no_color=no_color):
-                console.echo("tests run here", stderr=True, no_color=no_color)
-            console.echo("after the block", stderr=True, no_color=no_color)
-            console.line("line", no_color=no_color)
-            console.echo("after line()", stderr=True, no_color=no_color)
-            console.thin_line("thin_line", no_color=no_color)
-            console.echo("after thin_line()", stderr=True, no_color=no_color)
-
-    @command(name="script", group_name=DEMO, help="A script block, copyable line by line")
-    def demo_script(self) -> None:
-        console.script_block(
-            "Script: deploy",
-            """
-            set -euo pipefail
-            if [ -n "${CI:-}" ]; then
-                uv build
-            fi
-            uv publish --index "[pypi]"
-            """,
-        )
-
-    @command(name="run", group_name=DEMO, help="A shell command of ctx.run that passes")
-    def demo_run(self) -> None:
-        self.ctx.run("echo resolving; sleep 0.3; echo built")
-        self.ctx.run("sleep 0.8")
-
-    @command(name="run-fail", group_name=DEMO, help="A shell command of ctx.run that fails")
-    def demo_run_fail(self) -> None:
-        self.ctx.run(DEMO_FAILING, stream=False, capture_output=True, check=False)
-        self.ctx.run(DEMO_FAILING)
-
-    @command(name="run-collapse", group_name=DEMO, help="ctx.run with collapse=True, passing")
-    def demo_run_collapse(self) -> None:
-        self.ctx.run(DEMO_LONG, collapse=True)
-        self.ctx.run(DEMO_PASSING["docs"], collapse=True)
-
-    @command(name="run-collapse-fail", group_name=DEMO, help="ctx.run with collapse=True, failing")
-    def demo_run_collapse_fail(self) -> None:
-        self.ctx.run(DEMO_LONG_FAILING, collapse=True, check=False)
-        self.ctx.run(DEMO_FAILING, collapse=True)
-
-    @command(
-        name="run-interactive",
-        group_name=DEMO,
-        help="ctx.run with interactive=True: the command gets bake's own terminal",
-    )
-    def demo_run_interactive(self) -> None:
-        self.ctx.run(DEMO_TTY, interactive=True)
-        with self.ctx.step("Setting up tools", collapse=True):
-            self.ctx.run(DEMO_LONG)
-            self.ctx.run(DEMO_TTY, interactive=True)
-
-    def _demo_tools(self, *, collapse: bool = False, fail: bool = False) -> None:
-        with self.ctx.step("Setting up tools", collapse=collapse):
-            self.ctx.run("sleep 0.3; echo 'all tools are installed'")
-            self.ctx.run(DEMO_LONG if collapse else "sleep 0.4")
-            if fail:
-                self.ctx.run(DEMO_LONG_FAILING if collapse else DEMO_FAILING)
-
-    def _demo_project(self, *, collapse: bool = False) -> None:
-        with self.ctx.step("Setting up project", collapse=collapse):
-            self.ctx.run("sleep 0.2; echo 'pre-commit installed'")
-            self.ctx.run(DEMO_PASSING["docs"])
-
-    @command(name="step", group_name=DEMO, help="Two ctx.step blocks that pass")
-    def demo_step(self) -> None:
-        self._demo_tools()
-        self._demo_project()
-
-    @command(name="step-fail", group_name=DEMO, help="A ctx.step block whose command fails")
-    def demo_step_fail(self) -> None:
-        self._demo_tools(fail=True)
-
-    @command(name="step-collapse", group_name=DEMO, help="ctx.step with collapse=True, passing")
-    def demo_step_collapse(self) -> None:
-        self._demo_tools(collapse=True)
-
-    @command(
-        name="step-collapse-fail", group_name=DEMO, help="ctx.step with collapse=True, failing"
-    )
-    def demo_step_collapse_fail(self) -> None:
-        self._demo_tools(collapse=True, fail=True)
-
-    @command(name="step-nested", group_name=DEMO, help="ctx.step blocks inside a ctx.step")
-    def demo_step_nested(self) -> None:
-        with self.ctx.step("setup-dev"):
-            self._demo_tools()
-            self._demo_project()
-
-    @command(
-        name="all", group_name=DEMO, help="Every scene in turn, each passing or failing as meant"
-    )
-    def demo_all(self) -> None:
-        scenes = {
-            "helpers": self.demo_helpers,
-            "script": self.demo_script,
-            "run": self.demo_run,
-            "run-fail": self.demo_run_fail,
-            "run-collapse": self.demo_run_collapse,
-            "run-collapse-fail": self.demo_run_collapse_fail,
-            "run-interactive": self.demo_run_interactive,
-            "step": self.demo_step,
-            "step-fail": self.demo_step_fail,
-            "step-collapse": self.demo_step_collapse,
-            "step-collapse-fail": self.demo_step_collapse_fail,
-            "step-nested": self.demo_step_nested,
-            "parallel": self.demo_parallel,
-            "parallel-fail": self.demo_parallel_fail,
-            "parallel-many": self.demo_parallel_many,
-            "sequential": self.demo_sequential,
-            "sequential-fail": self.demo_sequential_fail,
-            "sequential-captured": self.demo_sequential_captured,
-            "sequential-captured-fail": self.demo_sequential_captured_fail,
-            "sequential-collapse": self.demo_sequential_collapse,
-            "sequential-collapse-fail": self.demo_sequential_collapse_fail,
-            "dry-run": self.demo_dry_run,
-        }
-        wrong = []
-        for name, scene in scenes.items():
-            console.line(name)
-            try:
-                scene()
-                failed = False
-            except typer.Exit as exc:
-                failed = exc.exit_code != 0
-            if failed != name.endswith("-fail"):
-                wrong.append(name)
-        if wrong:
-            console.error(f"Scenes did not pass or fail as meant: {', '.join(wrong)}")
-            raise typer.Exit(1)
-        console.success(f"All {len(scenes)} scenes passed or failed as meant")
+def hello_args(
+    name: Annotated[str, typer.Option(help="Name each example greets")] = "world",
+) -> list[str]:
+    return ["--name", name]
 
 
 class MyBakebook(
@@ -304,7 +62,7 @@ class MyBakebook(
     ManagedContentSpace,
     FnoxSpace,
     MintlifySpace,
-    ConsoleDemoBakebook,
+    DemoBakebook,
     MetaBakebook,
 ):
     bake_log: str = DEFAULT_BAKE_LOG
@@ -315,6 +73,14 @@ class MyBakebook(
     #: Chicken-and-egg credentials for fnox's own providers (see FnoxSpace).
     fnox_bootstrap_secrets: ClassVar[Mapping[str, str]] = {
         "FNOX_BWS_ACCESS_TOKEN": "Bitwarden access token",
+    }
+
+    foreach_commands: Mapping[str, ForeachCommand] = {
+        "update": ForeachCommand(args=["-ff"], verbose=True),
+        "hello": ForeachCommand(args=hello_args),
+        "foo": ForeachCommand(sub_bakebooks=["examples/simple"]),
+        "warm": ForeachCommand(verbose=True),
+        "check": ForeachCommand(),
     }
 
     def test(self, durations: params.DurationsOption = None) -> None:
@@ -331,10 +97,22 @@ class MyBakebook(
         jobs.ci.deploy_without_env.shown = True
         return jobs
 
-    def _update_project(self) -> None:
-        super()._update_project()
-        self._update_locked_pins()
-        self._update_examples()
+    def _get_update_steps(self) -> UpdateSteps:
+        # alone, so after the project batch: locked-pins re-locks what uv-upgrade wrote
+        return (
+            super()
+            ._get_update_steps()
+            .add(
+                {
+                    "locked-pins-update": UpdateStep(self._update_locked_pins, at="project"),
+                    "examples-update": UpdateStep(
+                        self._update_examples,
+                        at="project",
+                        nested_rows=self._sub_bakebook_names(),
+                    ),
+                }
+            )
+        )
 
     def _get_action_pin_sources(self) -> list[Path]:
         return [*super()._get_action_pin_sources(), Path("src")]
@@ -352,7 +130,7 @@ class MyBakebook(
         original_text = PYPROJECT_PATH.read_text()
         relaxed_text, relaxed = relax_locked_pins(original_text)
         if relaxed:
-            console.info(f"Relaxed {len(relaxed)} [locked] pins to base floors")
+            console.info(f"Relaxed {len(relaxed)} [locked] pins to base floors", markup=False)
         if relaxed and not self.ctx.dry_run:
             PYPROJECT_PATH.write_text(relaxed_text)
 
@@ -364,7 +142,7 @@ class MyBakebook(
         after = locked_pin_specs(new_text)
         for name in sorted(after):
             if before.get(name) != after[name]:
-                console.info(f"[locked] {name}: {before.get(name)} -> {after[name]}")
+                console.info(f"[locked] {name}: {before.get(name)} -> {after[name]}", markup=False)
         if new_text == PYPROJECT_PATH.read_text():
             return
         if self.ctx.dry_run:
@@ -375,21 +153,25 @@ class MyBakebook(
         # uv.lock recorded the relaxed floors; re-lock so it records the exact pins
         self.ctx.run("uv lock")
 
-    def _get_lint_steps(self) -> dict[str, LintStep]:
-        return {**super()._get_lint_steps(), "locked-pins": LintStep(self._guard_locked_pins)}
+    def _get_lint_steps(self) -> LintSteps:
+        return (
+            super()
+            ._get_lint_steps()
+            .add({"locked-pins": LintStep(self._guard_locked_pins, at="check", parallel=True)})
+        )
 
     def _guard_locked_pins(self) -> None:
         lock_map = parse_lock_versions(UV_LOCK_PATH.read_text())
         violations = guard_invariants(lock_map, PYPROJECT_PATH.read_text())
         if not violations:
-            console.success("[locked] pins consistent with base floors and uv.lock")
+            console.success("[locked] pins consistent with base floors and uv.lock", markup=False)
             return
         for violation in violations:
             console.error(violation)
         raise typer.Exit(1)
 
     def _update_examples(self) -> None:
-        self._foreach(["update", "-ff"], keep_going=True)
+        self._foreach(["update"], fail_fast=False)
 
     @command()
     def uvx_install_bake_local(

@@ -14,9 +14,10 @@ BAKE = "bake"
 @pytest.mark.skipif(sys.platform == "win32", reason="examples integration is untested on Windows")
 def test_python_package(python_package_copy: Path) -> None:
     env = get_project_env(python_package_copy)
+    # -v: a passing step's output is shown only on request, and the asserts below read it
 
     result = run(
-        [BAKE, "setup-dev"],
+        [BAKE, "setup-dev", "-v"],
         cwd=python_package_copy,
         env=env,
         check=False,
@@ -30,7 +31,7 @@ def test_python_package(python_package_copy: Path) -> None:
     assert "packages" in stderr
 
     result = run(
-        [BAKE, "update"],
+        [BAKE, "update", "-v"],
         cwd=python_package_copy,
         env=env,
         capture_output=True,
@@ -54,7 +55,7 @@ def test_python_package(python_package_copy: Path) -> None:
     # Verify lint runs successfully
     assert "oxfmt" in stderr and "ruff" in stderr
 
-    assert "Finished in" in stdout and "src/python_package/__init__.py" in stdout
+    assert "src/python_package/__init__.py" in stdout
 
     # assert tools
     assert f"{MARKS.ok} bun" in stderr
@@ -63,9 +64,9 @@ def test_python_package(python_package_copy: Path) -> None:
     assert f"{MARKS.ok} python" in stderr
     assert f"{MARKS.ok} pre-commit" in stderr
 
-    # assert lint
-    assert "All checks passed!" in stdout
-    assert "No dependency issues found." in stderr
+    # assert lint: a passing step's output is hidden, so its row is what shows it passed
+    assert f"{MARKS.ok} ruff-check" in stderr
+    assert f"{MARKS.ok} deptry" in stderr
 
     # assert test
     assert "test session starts" in stdout

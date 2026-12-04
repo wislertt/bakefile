@@ -1,6 +1,4 @@
 import re
-from collections.abc import Callable
-from functools import partial
 from pathlib import Path
 from typing import Annotated
 
@@ -12,8 +10,15 @@ from bakelib.managed_content import ManagedContent, ManagedFile, exit_on_error, 
 from bakelib.utils import Fetch
 from bakelib.utils.gitignore import GITHUB, Upstream, render_lines, stack_section
 
-from .lint_step import LintStep
 from .space import BaseSpace
+from .steps import (
+    LintStep,
+    LintSteps,
+    SetupDevStep,
+    SetupDevSteps,
+    UpdateStep,
+    UpdateSteps,
+)
 
 MANAGED_CONTENT_GROUP = "managed-content"
 GITIGNORE = ".gitignore"
@@ -100,41 +105,40 @@ class ManagedContentSpace(BaseSpace):
         fetch = Fetch.REFRESH if refresh else Fetch.WHEN_NEEDED
         self._managed_content(fetch).sync(dry_run=dry_run, force=force)
 
-    def _get_lint_steps_before_format(self) -> dict[str, LintStep]:
-        return {
-            **super()._get_lint_steps_before_format(),
-            # before any formatter, so drift is reported against the files as committed
-            "managed-content-drift": LintStep(self._check_managed_content_drift, tier="fast"),
-        }
+    def _get_lint_steps(self) -> LintSteps:
+        # before any formatter, so drift is reported against the files as committed
+        drift = LintStep(
+            self._check_managed_content_drift,
+            tier="fast",
+            at="pre-format",
+            parallel=True,
+        )
+        return super()._get_lint_steps().add({"managed-content-drift": drift})
 
-    def _get_setup_dev_steps_before_clean(self) -> dict[str, Callable[[], object]]:
-        return {
-            **super()._get_setup_dev_steps_before_clean(),
-            # before the clean: it may remove the venv bake runs from, templates included
-            "managed-content-sync": self._sync_managed_content,
-        }
+    def _get_setup_dev_steps(self) -> SetupDevSteps:
+        # with the files as they are, before anything changes: it needs no installed tool
+        sync = SetupDevStep(
+            lambda: self._run_managed_sync(dry_run=self.ctx.dry_run, force=False), at="pre"
+        )
+        return super()._get_setup_dev_steps().add({"managed-content-sync": sync})
 
-    def _get_update_steps_before_upgrade(self) -> dict[str, Callable[[], object]]:
-        return {
-            **super()._get_update_steps_before_upgrade(),
-            # lock with the outgoing templates, before upgrades replace them
-            "managed-content-lock": self._run_managed_lock,
-        }
-
-    def _get_update_steps_after_upgrade(self) -> dict[str, Callable[[], object]]:
-        return {
-            **super()._get_update_steps_after_upgrade(),
-            "managed-content-refresh": partial(self._sync_managed_content, refresh=True),
-        }
+    def _get_update_steps(self) -> UpdateSteps:
+        # lock with the outgoing templates, before upgrades replace them
+        lock = UpdateStep(self._run_managed_lock, at="pre")
+        refresh = UpdateStep(
+            lambda: self._run_managed_sync(dry_run=self.ctx.dry_run, force=False, refresh=True),
+            at="post",
+        )
+        return (
+            super()
+            ._get_update_steps()
+            .add({"managed-content-lock": lock, "managed-content-refresh": refresh})
+        )
 
     def _check_managed_content_drift(self) -> None:
         content = self._managed_content(Fetch.NEVER)
         content.lock(dry_run=self.ctx.dry_run)
         content.check()
-
-    def _sync_managed_content(self, *, refresh: bool = False) -> None:
-        with self.ctx.step("Syncing managed content"):
-            self._run_managed_sync(dry_run=self.ctx.dry_run, force=False, refresh=refresh)
 
     def get_group_kwargs(self) -> dict[str, GroupKwargs]:
         group_kwargs = super().get_group_kwargs()

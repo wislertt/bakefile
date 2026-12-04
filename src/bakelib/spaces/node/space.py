@@ -5,7 +5,13 @@ from typing import ClassVar
 import typer
 
 from bake import command, console, style
-from bakelib.spaces.base import BaseSpace, LintStep
+from bakelib.spaces.base import (
+    BaseSpace,
+    LintStep,
+    LintSteps,
+    UpdateStep,
+    UpdateSteps,
+)
 
 LOCKFILES: dict[str, str] = {
     "bun.lock": "bun",
@@ -82,17 +88,30 @@ class BaseNodeSpace(BaseSpace):
             )
         raise typer.Exit(1)
 
-    def _get_lint_steps(self) -> dict[str, LintStep]:
-        return {
-            **super()._get_lint_steps(),
-            "stray-lockfiles": LintStep(self._fail_on_stray_lockfiles, tier="fast"),
-            "lint-script": LintStep(
-                lambda: self._run_script_if_present(self.lint_script), tier="fast"
-            ),
-            "typecheck-script": LintStep(
-                lambda: self._run_script_if_present(self.typecheck_script), tier="fast"
-            ),
-        }
+    def _get_lint_steps(self) -> LintSteps:
+        return (
+            super()
+            ._get_lint_steps()
+            .add(
+                {
+                    "stray-lockfiles": LintStep(
+                        self._fail_on_stray_lockfiles, tier="fast", at="check", parallel=True
+                    ),
+                    # the repo's own script may fix files, so it runs with the formatters
+                    "lint-script": LintStep(
+                        lambda: self._run_script_if_present(self.lint_script),
+                        tier="fast",
+                        at="format",
+                    ),
+                    "typecheck-script": LintStep(
+                        lambda: self._run_script_if_present(self.typecheck_script),
+                        tier="fast",
+                        at="check",
+                        parallel=True,
+                    ),
+                }
+            )
+        )
 
     def _run_script_if_present(self, name: str | None) -> None:
         if name and name in self._scripts():
@@ -115,9 +134,9 @@ class BunSpace(BaseNodeSpace):
     def _get_ci_cache_key_files(self) -> set[str]:
         return super()._get_ci_cache_key_files() | {"bun.lock", PACKAGE_JSON}
 
-    def _update_project(self) -> None:
-        super()._update_project()
-        self.ctx.run("bun update")
+    def _get_update_steps(self) -> UpdateSteps:
+        update = UpdateStep(lambda: self.ctx.run("bun update"), at="project", parallel=True)
+        return super()._get_update_steps().add({"bun-update": update})
 
 
 class NpmSpace(BaseNodeSpace):
@@ -140,6 +159,6 @@ class NpmSpace(BaseNodeSpace):
     def _get_ci_cache_key_files(self) -> set[str]:
         return super()._get_ci_cache_key_files() | {"package-lock.json", PACKAGE_JSON}
 
-    def _update_project(self) -> None:
-        super()._update_project()
-        self.ctx.run("npm update")
+    def _get_update_steps(self) -> UpdateSteps:
+        update = UpdateStep(lambda: self.ctx.run("npm update"), at="project", parallel=True)
+        return super()._get_update_steps().add({"npm-update": update})
