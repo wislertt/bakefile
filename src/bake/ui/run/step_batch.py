@@ -2,7 +2,7 @@ import subprocess
 import threading
 import time
 from collections.abc import Callable, Generator, Sequence
-from contextlib import contextmanager
+from contextlib import AbstractContextManager, contextmanager, nullcontext
 from types import TracebackType
 from typing import Self
 
@@ -11,12 +11,12 @@ from rich.text import Text
 
 from bake.ui import console
 from bake.ui.look import gutter_block, print_lines
-from bake.ui.run.batch import _kill_all
 from bake.ui.run.display import BatchDisplay, Entry, EntryEnded, EntryStarted, LiveFrame
-from bake.ui.run.main import _kill_process_tree
+from bake.ui.run.main import _kill_all, _kill_process_tree
 from bake.ui.run.step import (
     _INDENT,
     ROW_LINES,
+    StepWindow,
     Window,
     _end,
     _entered,
@@ -56,15 +56,27 @@ class _Row(Window):
 
 class StepBatch:
     def __init__(
-        self, names: Sequence[str], *, collapse: bool = False, name_width: int = 0
+        self,
+        names: Sequence[str],
+        *,
+        collapse: bool = False,
+        name_width: int = 0,
+        show_fail_output: bool = True,
     ) -> None:
         outer = current_step()
         self._outer = outer
         self._names = list(names)
-        self._name_width = name_width
-        self._folded = outer.window if outer is not None else None
+        self._show_fail_output = show_fail_output
+        window = outer.window if outer is not None else None
+        # a step's live row holds the rows: they draw under it and stay there when they end
+        self._host = window if isinstance(window, StepWindow) and window.live else None
+        self._folded = window if self._host is None else None
         self._group = outer is None and bake_settings.github_actions_workflow_commands()
         self._indent = 0 if self._folded is not None else _INDENT * step_depth()
+        if self._host is not None and outer is not None:
+            # under the step's row, the rows line up with it where they can
+            name_width = max(0, outer.name_width - self._indent)
+        self._name_width = max([name_width, *(len(name) for name in names)])
         display = BatchDisplay(
             [Entry(name, None) for name in names],
             show_fail_output=False,
@@ -72,6 +84,8 @@ class StepBatch:
             name_width=name_width,
             indent=self._indent,
         )
+        # every row's start and end, for the batch's summary; drawn only with a live area
+        self.display = display
         # one lock for the display and every row's record; the other keeps a step's lines together
         self._lock = threading.Lock()
         self._print_lock = threading.Lock()
@@ -80,7 +94,12 @@ class StepBatch:
         self._live: Live | None = None
         if self._folded is None and not self._group and collapse and console.err.is_interactive:
             self._live = _make_live(LiveFrame(display, self._lock, self._now))
-        self._display = display if self._live is not None else None
+        self._display = display if self._live is not None or self._host is not None else None
+        self._nesting: AbstractContextManager[None] = (
+            self._host.nest(display, self._lock, self._now)
+            if self._host is not None
+            else nullcontext()
+        )
         # printed whole as an open block, so the row reports the commands that pass, as in ctx.step
         self._quiet_commands = self._live is None and self._folded is None and not self._group
         self._ended: dict[int, tuple[list[str], int, float, _Step]] = {}
@@ -88,9 +107,14 @@ class StepBatch:
         self._procs: set[subprocess.Popen] = set()
         self._interrupted = False
 
+    @property
+    def interrupted(self) -> bool:
+        return self._interrupted
+
     def __enter__(self) -> Self:
         if self._live is not None:
             self._live.start()
+        self._nesting.__enter__()
         return self
 
     def __exit__(
@@ -105,6 +129,7 @@ class StepBatch:
             with self._print_lock, self._lock:
                 self._interrupted = True
                 running = list(self._procs)
+        self._nesting.__exit__(exc_type, exc, traceback)
         if self._live is not None:
             self._live.stop()
         _kill_all(running)
@@ -113,19 +138,19 @@ class StepBatch:
                 self._print_ended(skip_gaps=True)
 
     @contextmanager
-    def step(self, name: str) -> Generator[None]:
-        index = self._names.index(name)
+    def step(self, name: str, *, index: int | None = None) -> Generator[None]:
+        # index tells apart rows sharing a name
+        index = self._names.index(name) if index is None else index
         row = _Row(
             self._display,
             index,
             self._lock,
-            trim=self._live is not None,
+            trim=self._display is not None,
             on_process_started=self._process_started,
         )
         started = self._now()
-        if self._display is not None:
-            with self._lock:
-                self._display.apply(EntryStarted(index, started))
+        with self._lock:
+            self.display.apply(EntryStarted(index, started))
 
         # a worker thread starts with no current step, so the row is set here, in the worker
         def ended(exit_code: int, entered: _Step) -> None:
@@ -144,15 +169,18 @@ class StepBatch:
         with self._print_lock:
             if self._interrupted:
                 return
+            with self._lock:
+                event = EntryEnded(index, exit_code, now, ended.status, ended.note)
+                lines = self.display.apply(event)
             if self._display is None:
                 self._ended[index] = (row.record, exit_code, now - started, ended)
                 self._print_ended(skip_gaps=False)
                 return
-            with self._lock:
-                event = EntryEnded(index, exit_code, now, ended.status, ended.note)
-                lines = self._display.apply(event)
-            if exit_code:
+            if exit_code and self._show_fail_output:
                 lines += gutter_block(row.record)
+            if self._host is not None:
+                self._host.keep(lines)
+                return
             # printed through the live console, so the row lands above the live area
             print_lines(console.err, lines)
 
