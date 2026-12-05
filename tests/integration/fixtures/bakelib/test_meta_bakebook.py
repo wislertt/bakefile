@@ -120,14 +120,14 @@ def test_foreach_runs_each_sub_bakebook_in_its_own_bake_process(monorepo: Path) 
     assert (monorepo / "a" / "boom.txt").exists()
     assert not (monorepo / "b" / "boom.txt").exists()
 
-    # a failed SubBakebook's output follows its result line, stdout and stderr in written order
+    # a failed SubBakebook's output keeps stdout and stderr in written order
     output = bake_output(monorepo, "foreach", "boom")
     assert "\x1b" not in output
     assert "\r" not in output
-    lines = output.splitlines()
-    failed = next(i for i, line in enumerate(lines) if line.startswith("✗ a"))
-    gutter = [line.strip() for line in lines[failed + 1 : failed + 4]]
-    assert gutter == ["│ first out", "│ then err", "│ last out"]
+    # on a pty (not Windows) live frames come first, so the last copy is the final output
+    lines = [line.strip().removeprefix("│ ") for line in output.splitlines()]
+    last = len(lines) - 1 - lines[::-1].index("first out")
+    assert lines[last : last + 3] == ["first out", "then err", "last out"]
 
     # each SubBakebook prints its own run summary inside its entry's output
     lines = bake_output(monorepo, "foreach", "-c", "1", "remark").splitlines()

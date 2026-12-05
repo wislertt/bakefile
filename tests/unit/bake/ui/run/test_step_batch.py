@@ -201,9 +201,13 @@ class TestStepBatch:
 
         lines = _lines(live)
         assert re.fullmatch(rf"{MARKS.fail} Outer  exit 1  {TIME}", lines[0])
-        rows = sorted(lines[1:3])
+        # rows keep the order they end in, which the threads decide
+        rows = sorted(
+            line for line in lines[1:] if line.startswith((f"  {MARKS.ok}", f"  {MARKS.fail}"))
+        )
         assert re.fullmatch(rf"  {MARKS.ok} a  {TIME}", rows[0])
         assert re.fullmatch(rf"  {MARKS.fail} b  exit 3  {TIME}", rows[1])
+        assert lines[lines.index(rows[1]) + 1] == f"  │ {MARKS.cmd} exit 3"
         assert "from-a" not in live.getvalue()
 
     def test_interactive_command_in_a_batch_step_is_an_error(self, live: io.StringIO) -> None:
