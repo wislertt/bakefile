@@ -7,6 +7,7 @@ import typer
 from bake import command, console
 from bake.bakebook.bakebook import GroupKwargs
 from bakelib.managed_content import (
+    BAKEBOOK_DIR,
     EXIT_ERROR,
     ManagedContent,
     ManagedFile,
@@ -16,6 +17,7 @@ from bakelib.managed_content import (
 from bakelib.utils import Fetch
 from bakelib.utils.gitignore import GITHUB, Upstream, render_lines, stack_section
 
+from ._repo_root import find_git_root, is_sub_bakebook_dir
 from ._tools import _ToolsSpace
 from .steps import (
     LintStep,
@@ -82,7 +84,7 @@ class _ManagedContentSpace(_ToolsSpace):
 
     def _get_managed_values(self, fetch: Fetch) -> dict[str, str]:
         gitignore = self._get_managed_files().get(GITIGNORE)
-        if gitignore is None or gitignore.detached:
+        if gitignore is None or gitignore.detached or not _belongs_here(gitignore):
             # nothing renders the section, so it must not fetch
             fetch = Fetch.NEVER
         return {
@@ -101,7 +103,11 @@ class _ManagedContentSpace(_ToolsSpace):
     def _managed_content(self, fetch: Fetch) -> ManagedContent:
         with exit_on_error():
             # a child Space's insert or set_default raises here
-            managed_files = self._assembled_managed_files()
+            managed_files = {
+                path: managed_file
+                for path, managed_file in self._assembled_managed_files().items()
+                if _belongs_here(managed_file)
+            }
             values = self._get_managed_values(fetch)
         return ManagedContent(Path.cwd(), managed_files, values)
 
@@ -113,7 +119,7 @@ class _ManagedContentSpace(_ToolsSpace):
         self._managed_content(fetch).sync(dry_run=dry_run, force=force)
 
     def _get_lint_steps(self) -> LintSteps:
-        if not self._manages_content():
+        if not self._runs_managed_content_steps():
             return super()._get_lint_steps()
         # before any formatter, so drift is reported against the files as committed
         drift = LintStep(
@@ -125,7 +131,7 @@ class _ManagedContentSpace(_ToolsSpace):
         return super()._get_lint_steps().add({"managed-content-drift": drift})
 
     def _get_setup_dev_steps(self) -> SetupDevSteps:
-        if not self._manages_content():
+        if not self._runs_managed_content_steps():
             return super()._get_setup_dev_steps()
         # with the files as they are, before anything changes: it needs no installed tool
         sync = SetupDevStep(
@@ -134,7 +140,7 @@ class _ManagedContentSpace(_ToolsSpace):
         return super()._get_setup_dev_steps().add({"managed-content-sync": sync})
 
     def _get_update_steps(self) -> UpdateSteps:
-        if not self._manages_content():
+        if not self._runs_managed_content_steps():
             return super()._get_update_steps()
         # lock with the outgoing templates, before upgrades replace them
         lock = UpdateStep(self._run_managed_lock, at="pre")
@@ -166,6 +172,29 @@ class _ManagedContentSpace(_ToolsSpace):
     def _manages_content(cls) -> bool:
         return cls.bake_manage_content
 
+    def _runs_managed_content_steps(self) -> bool:
+        if not self._manages_content():
+            return False
+        if not _in_sub_bakebook():
+            return True
+        with exit_on_error():
+            managed_files = self._get_managed_files()
+        return any(_belongs_here(managed_file) for managed_file in managed_files.values())
+
+    def _announce_stepped_command(self, command: str) -> None:
+        super()._announce_stepped_command(command)
+        if not self._manages_content() or not _in_sub_bakebook():
+            return
+        with exit_on_error():
+            managed_files = self._get_managed_files()
+        if all(_belongs_here(managed_file) for managed_file in managed_files.values()):
+            return
+        console.info(
+            "repo-level managed content is left to the root bakebook at "
+            f"{find_git_root(Path.cwd())}",
+            markup=False,
+        )
+
     def _require_managed_content(self) -> None:
         if self._manages_content():
             return
@@ -196,3 +225,12 @@ class _ManagedContentSpace(_ToolsSpace):
     ) -> None:
         self._require_managed_content()
         self._run_managed_sync(dry_run=dry_run or self.ctx.dry_run, force=force, refresh=refresh)
+
+
+def _in_sub_bakebook() -> bool:
+    # bake runs from the bakefile.py directory
+    return is_sub_bakebook_dir(Path.cwd())
+
+
+def _belongs_here(managed_file: ManagedFile) -> bool:
+    return managed_file.location == BAKEBOOK_DIR or not _in_sub_bakebook()

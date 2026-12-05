@@ -162,6 +162,9 @@ class _ToolsSpace(_LintSpace):
                 steps.replace(name, parallel=False)
         return steps
 
+    def _announce_stepped_command(self, command: str) -> None:
+        pass
+
     def _announce_platform(self) -> None:
         # between folded rows it reads as noise
         if self.ctx.verbosity or self.ctx.show_output:
@@ -374,6 +377,7 @@ class _ToolsSpace(_LintSpace):
         concurrency: ConcurrencyOption = 0,
         verbose: StepsVerboseOption = False,
     ) -> None:
+        self._announce_stepped_command("setup-dev")
         run_stepped(
             self.ctx,
             "setup-dev",
@@ -492,6 +496,7 @@ class _ToolsSpace(_LintSpace):
             concurrency=concurrency,
             verbose=verbose,
         )
+        self._announce_stepped_command("update")
         stepped = self._plan_update(flags)
         if plan:
             stepped.show()
