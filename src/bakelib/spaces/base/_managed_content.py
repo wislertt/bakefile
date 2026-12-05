@@ -18,7 +18,9 @@ from bakelib.utils import Fetch
 from bakelib.utils.gitignore import GITHUB, Upstream, render_lines, stack_section
 
 from ._repo_root import find_git_root, is_non_root_bakebook_dir
+from ._shipped_migrations import RemovePrettierConfig
 from ._tools import _ToolsSpace
+from .migration import Migration
 from .steps import (
     LintStep,
     LintSteps,
@@ -174,6 +176,12 @@ class _ManagedContentSpace(_ToolsSpace):
         content = self._managed_content(Fetch.NEVER)
         content.lock(dry_run=self.ctx.dry_run)
         content.check()
+
+    def _get_migrations(self) -> dict[str, Migration]:
+        return {
+            **super()._get_migrations(),
+            "remove-prettier-config": RemovePrettierConfig(manages_content=self._manages_content()),
+        }
 
     def get_group_kwargs(self) -> dict[str, GroupKwargs]:
         group_kwargs = super().get_group_kwargs()

@@ -7,7 +7,6 @@ import typer
 from bake import console
 from bakelib.managed_content import EXIT_DRIFT, EXIT_ERROR
 
-from ._shipped_migrations import RemovePrettierConfig
 from ._versioning import _VersioningSpace
 from .migration import Migration
 
@@ -39,7 +38,7 @@ def _class_location(migration: Migration) -> str:
 
 class _MigrationsSpace(_VersioningSpace):
     def _get_migrations(self) -> dict[str, Migration]:
-        return {"remove-prettier-config": RemovePrettierConfig()}
+        return {}
 
     def collect_migrations(self) -> dict[str, Migration]:
         try:
