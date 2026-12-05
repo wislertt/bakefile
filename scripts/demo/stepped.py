@@ -1,5 +1,3 @@
-from typing import Annotated
-
 from bake import Bakebook
 from bakelib import Step, Steps, params, run_stepped
 from scripts.demo._common import (
@@ -86,9 +84,10 @@ class SteppedDemoBakebook(Bakebook):
     )
     def demo_stepped(
         self,
-        fast: params.FastOption = 0,
-        slow: params.SlowOption = 0,
-        tier: Annotated[list[str] | None, params.tier_option(DEMO_TIERS)] = None,
+        fast: params.StepsFastOption = 0,
+        slow: params.StepsSlowOption = 0,
+        tier: params.TierOption = None,
+        all_tiers: params.AllTiersOption = False,
         include: params.IncludeOption = None,
         exclude: params.ExcludeOption = None,
         plan: params.PlanOption = False,
@@ -101,6 +100,7 @@ class SteppedDemoBakebook(Bakebook):
                 fast=fast,
                 slow=slow,
                 tier=tier,
+                all_tiers=all_tiers,
                 include=include,
                 exclude=exclude,
                 plan=plan,
@@ -116,6 +116,7 @@ class SteppedDemoBakebook(Bakebook):
             fast=fast,
             slow=slow,
             tier=tier,
+            all_tiers=all_tiers,
             include=include,
             exclude=exclude,
             plan=plan,
