@@ -5,7 +5,7 @@ from unittest.mock import patch
 import pytest
 import typer
 
-from bake import Context
+from bake import Context, context
 from bake.ui.logger import strip_ansi
 from bakelib.spaces.base import BaseSpace
 from bakelib.spaces.python.space import PythonSpace
@@ -93,6 +93,32 @@ class TestPythonSpace:
         venv_bin = tmp_path.resolve() / ".venv" / ("Scripts" if sys.platform == "win32" else "bin")
         assert tools["python"] == {venv_bin}
         assert tools[".venv/bin/python"] == {venv_bin}
+
+    def test_assert_tools_only_warns_when_the_venv_is_not_activated(
+        self, tmp_path: Path, capsys: pytest.CaptureFixture
+    ) -> None:
+        def which(name: str) -> str | None:
+            return None if name == "python" else f"/usr/bin/{name}"
+
+        ctx = context(chdir=tmp_path)
+        with ctx, patch("bakelib.spaces.base._tools.shutil.which", which):
+            PythonSpace()._assert_tools()
+        captured = strip_ansi(capsys.readouterr().err)
+        assert "python: not found in PATH" in captured
+        assert "source .venv/bin/activate" in captured
+        assert "Missing tools" not in captured
+
+    def test_assert_tools_fails_without_the_venv(self, tmp_path: Path) -> None:
+        def which(name: str) -> str | None:
+            return None if "python" in name else f"/usr/bin/{name}"
+
+        ctx = context(chdir=tmp_path)
+        with (
+            ctx,
+            patch("bakelib.spaces.base._tools.shutil.which", which),
+            pytest.raises(typer.Exit),
+        ):
+            PythonSpace()._assert_tools()
 
     def test_update_runs_lock_upgrade_and_sync(
         self, mock_ctx: Context, capsys: pytest.CaptureFixture

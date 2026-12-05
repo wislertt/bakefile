@@ -178,13 +178,16 @@ class _ManagedContentSpace(_ToolsSpace):
         content.check()
 
     def _get_migrations(self) -> dict[str, Migration]:
+        files = self._managed_files_here() if self._manages_content() else {}
+        detached = frozenset(path for path, managed_file in files.items() if managed_file.detached)
+        paths = {"managed_paths": frozenset(files) - detached, "detached_paths": detached}
         return {
             **super()._get_migrations(),
             "remove-replaced-formatter-config": RemoveReplacedFormatterConfig(
-                manages_content=self._manages_content()
+                manages_content=self._manages_content(), **paths
             ),
             "migrate-prettier-config": MigratePrettierConfig(
-                manages_content=self._manages_content()
+                manages_content=self._manages_content(), **paths
             ),
         }
 

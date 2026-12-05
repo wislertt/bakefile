@@ -1,4 +1,5 @@
 import importlib.util
+import shutil
 import sys
 from collections.abc import Callable
 from functools import partial
@@ -6,6 +7,7 @@ from pathlib import Path
 
 import zerv
 
+from bake import console
 from bake._params import VerboseBoolOption
 from bake.ui.logger import strip_ansi
 from bakelib._params import DurationsOption
@@ -93,6 +95,16 @@ class PythonSpace(BaseSpace):
         tools["python"] = {venv_bin}
         tools[".venv/bin/python"] = {venv_bin}
         return tools
+
+    def _assert_which_path(self, tool_name: str, tool_paths: set[Path] | None) -> bool:
+        # bake runs through uv and .venv/bin, so an inactive venv in the shell breaks no task
+        if tool_name == "python" and not self.ctx.dry_run and shutil.which(tool_name) is None:
+            console.cmd(f"which {tool_name}")
+            console.warning(
+                "python: not found in PATH; run `source .venv/bin/activate` to use it in this shell"
+            )
+            return True
+        return super()._assert_which_path(tool_name, tool_paths)
 
     def _get_lint_steps(self) -> LintSteps:
         formatter = partial(self._command_lint_step, tier="fast", at="format")
