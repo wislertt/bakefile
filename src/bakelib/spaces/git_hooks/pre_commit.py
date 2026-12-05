@@ -2,6 +2,8 @@ import re
 from pathlib import Path
 from typing import ClassVar
 
+import yaml
+
 from bakelib.managed_content import ManagedFile
 from bakelib.spaces.base import (
     LINT_GIT_HOOK,
@@ -80,13 +82,27 @@ class PreCommitSpace(BaseSpace):
     def _git_stages(self) -> list[GitStage]:
         return sorted({stage for hook in self._get_git_hooks().values() for stage in hook.stages})
 
+    def _config_hook_types(self) -> set[str]:
+        try:
+            config = yaml.safe_load(Path(PRE_COMMIT_CONFIG).read_text(encoding="utf-8"))
+        except (OSError, UnicodeDecodeError, yaml.YAMLError):
+            return set()
+        hook_types = config.get("default_install_hook_types") if isinstance(config, dict) else None
+        if not isinstance(hook_types, list):
+            return set()
+        return {hook_type for hook_type in hook_types if isinstance(hook_type, str)}
+
+    def _hook_types(self) -> list[str]:
+        # --hook-type makes pre-commit ignore the config's default_install_hook_types
+        return sorted({*self._git_stages(), *self._config_hook_types()})
+
     def _install_hook_scripts(self) -> None:
-        hook_types = " ".join(f"--hook-type {stage}" for stage in self._git_stages())
+        hook_types = " ".join(f"--hook-type {stage}" for stage in self._hook_types())
         self.ctx.run(f"pre-commit install {hook_types}")
 
     def _get_setup_dev_steps(self) -> SetupDevSteps:
         steps = super()._get_setup_dev_steps()
-        if not self._git_stages():
+        if not self._hook_types():
             return steps
         return steps.add(
             {

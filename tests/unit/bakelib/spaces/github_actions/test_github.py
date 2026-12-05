@@ -282,13 +282,34 @@ class TestRemoveActionlintMigration:
         ):
             assert not migration.check(mock_ctx)
 
-    def test_apply_unuses_actionlint(self, mock_ctx: Context) -> None:
+    @pytest.mark.parametrize(
+        ("listed", "expected"),
+        [
+            (
+                {"actionlint"},
+                ["mise unuse actionlint", "mise use 'jactionlint'", "mise use 'shellcheck'"],
+            ),
+            ({"actionlint", "jactionlint", "shellcheck"}, ["mise unuse actionlint"]),
+        ],
+    )
+    def test_apply_replaces_actionlint_with_the_missing_replacements(
+        self,
+        listed: set[str],
+        expected: list[str],
+        mock_ctx: Context,
+        capsys: pytest.CaptureFixture,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        # mise list reads the real machine even in dry-run
+        monkeypatch.setattr("bakelib.utils._mise.local_mise_tools", lambda _ctx: listed)
         migration = GitHubActionsSpace().collect_migrations()["remove-actionlint"]
-        calls: list[tuple[str, dict[str, object]]] = []
-        with mock_ctx, patch.object(mock_ctx, "run", side_effect=_mise_tools_run([], calls)):
+
+        with mock_ctx:
             migration.apply(mock_ctx)
 
-        assert [cmd for cmd, _ in calls] == ["mise unuse actionlint"]
+        err = strip_ansi(capsys.readouterr().err)
+        ran = [line.split(" ", 1)[1] for line in err.splitlines() if line.startswith(MARKS.cmd)]
+        assert ran == expected
 
     def test_setup_dev_removes_actionlint_before_adding_jactionlint(
         self, mock_ctx: Context
