@@ -94,11 +94,17 @@ class _FormatterConfigMigration(Migration):
     expires = date(2027, 2, 25)
 
     def __init__(
-        self, *, manages_content: bool, managed_paths: frozenset[str] = frozenset()
+        self,
+        *,
+        manages_content: bool,
+        managed_paths: frozenset[str] = frozenset(),
+        detached_paths: frozenset[str] = frozenset(),
     ) -> None:
         self.manages_content = manages_content
         # the files bake manages in this folder; below the root, oxfmt.config.ts is the root's
         self.managed_paths = managed_paths if manages_content else frozenset()
+        # a detached file is the repo's own: it covers nothing for bake and is never removed
+        self.detached_paths = detached_paths if manages_content else frozenset()
 
     def _manages_oxfmt_config_here(self) -> bool:
         return OXFMT_CONFIG in self.managed_paths
@@ -128,7 +134,7 @@ class RemoveReplacedFormatterConfig(_FormatterConfigMigration):
         local_configs = [
             Path(path.name)
             for path in _oxfmt_configs_in(Path.cwd())
-            if path.name not in self.managed_paths
+            if path.name not in self.managed_paths | self.detached_paths
         ]
         return [*_prettier_config_files(), *local_configs]
 

@@ -6,6 +6,7 @@ import typer
 
 from bake import Context, context
 from bake.ui.logger import strip_ansi
+from bakelib.managed_content import ManagedFile
 from bakelib.spaces.base import BaseSpace
 from bakelib.spaces.base import _shipped_migrations as shipped_migrations
 from bakelib.spaces.base._shipped_migrations import (
@@ -20,6 +21,13 @@ CONFIG = "export default {}\n"
 
 class ManagedSpace(BaseSpace):
     bake_manage_content = True
+
+
+class DetachedOxfmtConfigSpace(ManagedSpace):
+    def _get_managed_files(self) -> dict[str, ManagedFile]:
+        files = super()._get_managed_files()
+        files["oxfmt.config.ts"] = files["oxfmt.config.ts"].detach()
+        return files
 
 
 def write(folder: Path, names: list[str]) -> None:
@@ -165,6 +173,43 @@ class TestBaseSpaceDeclaresThem:
             migration = migrations[key]
             assert isinstance(migration, RemoveReplacedFormatterConfig | MigratePrettierConfig)
             assert "oxfmt.config.ts" in migration.managed_paths
+
+
+class TestDetachedOxfmtConfig:
+    def test_base_space_passes_it_as_detached_not_managed(
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    ) -> None:
+        monkeypatch.chdir(tmp_path)
+        migration = DetachedOxfmtConfigSpace().collect_migrations()["migrate-prettier-config"]
+        assert isinstance(migration, MigratePrettierConfig)
+        assert "oxfmt.config.ts" not in migration.managed_paths
+        assert migration.detached_paths == MANAGED_HERE
+
+    def test_missing_does_not_cover_so_the_prettier_config_is_converted(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        (tmp_path / ".git").mkdir()
+        write(tmp_path, [".prettierrc.json"])
+        monkeypatch.chdir(tmp_path)
+        migrations = (
+            RemoveReplacedFormatterConfig(manages_content=True, detached_paths=MANAGED_HERE),
+            MigratePrettierConfig(manages_content=True, detached_paths=MANAGED_HERE),
+        )
+        ctx = context(chdir=tmp_path, dry_run=True)
+        with ctx:
+            assert [migration.check(ctx) for migration in migrations] == [False, True]
+
+    def test_below_the_root_config_it_is_kept(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        (tmp_path / ".git").mkdir()
+        write(tmp_path, ["oxfmt.config.ts"])
+        write(tmp_path / "svc", ["oxfmt.config.ts"])
+        monkeypatch.chdir(tmp_path / "svc")
+        migration = RemoveReplacedFormatterConfig(manages_content=True, detached_paths=MANAGED_HERE)
+        ctx = context(chdir=tmp_path / "svc", dry_run=True)
+        with ctx:
+            assert not migration.check(ctx)
 
 
 class TestRemoveReplacedFormatterConfigApply:
