@@ -7,6 +7,7 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import AbstractContextManager, contextmanager, nullcontext
 from dataclasses import dataclass
 from fnmatch import fnmatchcase
+from typing import TypedDict, Unpack
 
 import typer
 from rich.markup import escape
@@ -33,6 +34,7 @@ from .steps import Skip, Step, Steps, StepsError, StepT, Warn, _suggest
 
 __all__ = [
     "PlannedStep",
+    "StepSelectionKwargs",
     "SteppedPlan",
     "StepsResult",
     "add_tally",
@@ -102,9 +104,20 @@ def _selection(
     return selected
 
 
-def _selected_tiers(
-    steps: Steps[Step], *, fast: int, slow: int, tier: Sequence[str] | None, all_tiers: bool
-) -> tuple[str, ...] | None:
+class StepSelectionKwargs(TypedDict, total=False):
+    fast: int
+    slow: int
+    tier: Sequence[str] | None
+    all_tiers: bool
+    include: Sequence[str] | None
+    exclude: Sequence[str] | None
+
+
+def _selected_tiers(steps: Steps[Step], selection: StepSelectionKwargs) -> tuple[str, ...] | None:
+    fast = selection.get("fast", 0)
+    slow = selection.get("slow", 0)
+    tier = selection.get("tier")
+    all_tiers = selection.get("all_tiers", False)
     if all_tiers and (fast or slow or tier):
         raise StepsError(
             "--all-tiers picks every tier, so -s, -f and --tier cannot be used with it."
@@ -693,19 +706,18 @@ class SteppedPlan:
 
 
 def plan_stepped_or_exit(
-    get_steps: Callable[[], Steps[StepT]],
-    *,
-    fast: int = 0,
-    slow: int = 0,
-    tier: Sequence[str] | None = None,
-    all_tiers: bool = False,
-    include: Sequence[str] | None = None,
-    exclude: Sequence[str] | None = None,
+    get_steps: Callable[[], Steps[StepT]], **selection: Unpack[StepSelectionKwargs]
 ) -> SteppedPlan:
+    include = selection.get("include")
     try:
         steps = get_steps()
-        tiers = _selected_tiers(steps, fast=fast, slow=slow, tier=tier, all_tiers=all_tiers)  # ty: ignore[invalid-argument-type]
-        planned = _plan_by_checkpoint(steps, tiers=tiers, include=include, exclude=exclude)  # ty: ignore[invalid-argument-type]
+        tiers = _selected_tiers(steps, selection)  # ty: ignore[invalid-argument-type]
+        planned = _plan_by_checkpoint(
+            steps,  # ty: ignore[invalid-argument-type]
+            tiers=tiers,
+            include=include,
+            exclude=selection.get("exclude"),
+        )
     except StepsError as exc:
         # every placement and selection error shows here, before any step runs: one line
         console.error(str(exc), **console.VERBATIM)
@@ -718,27 +730,14 @@ def run_stepped(
     command: str,
     get_steps: Callable[[], Steps[StepT]],
     *,
-    fast: int = 0,
-    slow: int = 0,
-    tier: Sequence[str] | None = None,
-    all_tiers: bool = False,
-    include: Sequence[str] | None = None,
-    exclude: Sequence[str] | None = None,
     plan: bool = False,
     fail_fast: bool = False,
     concurrency: int = 0,
     around: StepAround = _no_around,
     verbose: bool = False,
+    **selection: Unpack[StepSelectionKwargs],
 ) -> None:
-    stepped = plan_stepped_or_exit(
-        get_steps,
-        fast=fast,
-        slow=slow,
-        tier=tier,
-        all_tiers=all_tiers,
-        include=include,
-        exclude=exclude,
-    )
+    stepped = plan_stepped_or_exit(get_steps, **selection)
     if plan:
         stepped.show()
         return

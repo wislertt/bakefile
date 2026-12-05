@@ -48,6 +48,7 @@ from .step_runner import (
     RowWidth,
     StepAround,
     SteppedPlan,
+    StepSelectionKwargs,
     StepsResult,
     plan_stepped_or_exit,
     row_name_width,
@@ -120,6 +121,16 @@ class _UpdateFlags:
     concurrency: int = 0
     verbose: bool = False
 
+    def selection(self) -> StepSelectionKwargs:
+        return StepSelectionKwargs(
+            fast=self.fast,
+            slow=self.slow,
+            tier=self.tier,
+            all_tiers=self.all_tiers,
+            include=self.include,
+            exclude=self.exclude,
+        )
+
     def as_args(self) -> list[str]:
         args: list[str] = []
         if self.fast:
@@ -161,6 +172,7 @@ class _ToolsSpace(_LintSpace):
         return steps
 
     def _announce_stepped_command(self) -> None:
+        # a hook: tools have nothing to say before setup-dev and update; managed content extends it
         pass
 
     def _announce_platform(self) -> None:
@@ -558,12 +570,7 @@ class _ToolsSpace(_LintSpace):
     def _plan_update(self, flags: _UpdateFlags) -> SteppedPlan:
         return plan_stepped_or_exit(
             lambda: self._platform_steps_alone_if_unsupported(self._get_update_steps()),
-            fast=flags.fast,
-            slow=flags.slow,
-            tier=flags.tier,
-            all_tiers=flags.all_tiers,
-            include=flags.include,
-            exclude=flags.exclude,
+            **flags.selection(),
         )
 
     def _start_post_update(self, result: StepsResult, flags: _UpdateFlags, width: RowWidth) -> None:
