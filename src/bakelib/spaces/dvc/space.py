@@ -26,19 +26,19 @@ import typer
 from bake import GroupKwargs, command, console, style
 from bake._params import fast_option
 from bakelib.bakebooks.secret import SecretUtils
-from bakelib.spaces.base import BaseSpace
+from bakelib.spaces.base import (
+    BaseSpace,
+    GitHook,
+    LintStep,
+    LintSteps,
+    SetupDevStep,
+    SetupDevSteps,
+)
 
 from ._report import _emit_report, _remedies
 
 DVC_GROUP = "dvc"
-DVC_PUSH_HOOK = """\
-- id: dvc-push
-  name: bake dvc push
-  entry: bake dvc push
-  language: system
-  pass_filenames: false
-  stages: [pre-push]
-"""
+DVC_PUSH_GIT_HOOK = "dvc-push"
 
 
 def _extras_for_url(url: str) -> tuple[str, ...]:
@@ -91,11 +91,10 @@ def _gc_args(days: int, depth: int, today: date, *, cloud: bool, dry: bool) -> l
 class DvcSpace(SecretUtils[str | None], BaseSpace):
     """Space adding the ``bake dvc`` command group over a DVC remote.
 
-    setup-dev converges `.dvc/config` to the remote attrs, probes the
-    remote (fail-fast on bad url/creds) and installs both git hook
-    stages. With managed content on, it adds a ``dvc-push`` local hook
-    at the pre-push stage to ``.pre-commit-config.yaml``. The consuming
-    repo still provides:
+    setup-dev converges `.dvc/config` to the remote attrs and probes the
+    remote (fail-fast on bad url/creds). It declares the ``dvc-push`` git
+    hook at the pre-push stage, which the project's hook tool installs.
+    The consuming repo still provides:
 
     - a scheduled ``bake dvc gc --cloud`` run in CI (checkout with full
       history; the ``dvc_secret_keys`` as repo secrets exposed as env)
@@ -108,8 +107,13 @@ class DvcSpace(SecretUtils[str | None], BaseSpace):
       nothing else.
     """
 
-    def _get_pre_commit_hooks(self) -> dict[str, str]:
-        return {**super()._get_pre_commit_hooks(), "dvc-push": DVC_PUSH_HOOK}
+    repo_root_only: ClassVar[bool] = True
+
+    def _get_git_hooks(self) -> dict[str, GitHook]:
+        return {
+            **super()._get_git_hooks(),
+            DVC_PUSH_GIT_HOOK: GitHook("bake dvc push", stages=("pre-push",)),
+        }
 
     def _get_mise_tools(self) -> set[str]:
         extras = ",".join(_extras_for_url(self.dvc_remote_url))
@@ -151,16 +155,29 @@ class DvcSpace(SecretUtils[str | None], BaseSpace):
         tracked = (f"/{pattern}" for pattern in self.dvc_track_globs)
         return {*super()._get_default_exclude_patterns(), ".dvc", *tracked}
 
-    def _setup_project(self) -> None:
-        super()._setup_project()
+    def _get_setup_dev_steps(self) -> SetupDevSteps:
+        return (
+            super()
+            ._get_setup_dev_steps()
+            .add(
+                {
+                    # alone: it may need the environment install-dependencies built
+                    "dvc-remote": SetupDevStep(self._setup_dvc_remote, at="project"),
+                }
+            )
+        )
+
+    def _setup_dvc_remote(self) -> None:
         self._ensure_dvc_remote()
         self._assert_dvc_remote()
-        # bakelib installs only the pre-commit stage
-        self.ctx.run("pre-commit install --hook-type pre-push")
 
-    def _lint_fast(self) -> None:
-        super()._lint_fast()
-        self.dvc_check()  # exit 1 only for un-backed dirs — safe to block on
+    def _get_lint_steps(self) -> LintSteps:
+        # exits 1 only for un-backed dirs, so it is safe to block a commit on
+        return (
+            super()
+            ._get_lint_steps()
+            .add({"dvc-check": LintStep(self.dvc_check, tier="fast", at="check", parallel=True)})
+        )
 
     @command(
         name="assert-setup-dev",

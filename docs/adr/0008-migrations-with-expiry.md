@@ -14,7 +14,7 @@ A Space returns its Migrations from `_get_migrations() -> dict[str, Migration]`,
 
 ## No stored state
 
-Nothing records which Migrations ran. `check` reads the project itself (is `actionlint` in `mise.toml`?), so a Migration is idempotent and works without git or a lock entry, for the same reason `bake.lock` holds no second copy of what the files already say (ADR 0006).
+Nothing records which Migrations ran. `check` reads the project itself (is `actionlint` in `mise.toml`?), so a Migration is idempotent and works without git or a lock entry, for the same reason `bake.lock` holds no second copy of what the files already say (ADR 0006). `check` may also depend on a switch its Space passes in at construction: `remove-replaced-formatter-config` is pending only with managed content on, because only then does the managed oxfmt config replace prettier's.
 
 ## In the lifecycle, no command
 
@@ -23,6 +23,8 @@ There is no public `migrate` command; Migrations are rare and run inside existin
 - `lint` runs every `check` and fails when one still applies, naming it and how to apply it, so CI and the pre-commit hook catch a repo that skipped `update`.
 - `setup-dev` applies them first, at every `-f` level, so a retired tool is removed before tools are installed.
 - `update` upgrades bakefile mid-run, so the process holds the outgoing version's Migrations. Its last step is a hidden `post-update` command run in a fresh process, which applies the incoming Migrations and then runs the managed sync with refresh (replacing the direct `mc sync --refresh` call).
+
+Amended 2026-12-02 (ADR 0013): lint, setup-dev and update are stepped commands, so each of the three is a named step a project can see, place against or remove. Lint's two checks are the steps `expired-migrations` and `pending-migrations` at the `pre-format` checkpoint. Applying is the step `apply-migrations`, a project-tier step at `pre` in setup-dev and at `post` in update, where `post` is the start of the `post-update` process; the managed sync with refresh is the step after it there. The exit codes changed with it: a failing `apply`, or a dead opt-out, still ends its step with exit 2, which the step's row and the tally show, and the command exits 1, as a stepped command does for any failed step. Lint keeps going after a failed step, so a pending Migration no longer stops the formatters.
 
 ## Expiry
 

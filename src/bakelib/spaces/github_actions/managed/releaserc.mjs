@@ -3,7 +3,7 @@ const types = ["feat", "fix", "chore", "docs", "style", "refactor", "perf", "tes
 const types_glob = `{${types.join(",")}}`
 
 export default {
-    branches: ["main"],
+    branches: ["{{ bakefile.release_branch }}"],
     plugins: [
         [
             "@semantic-release/commit-analyzer",
@@ -30,4 +30,7 @@ export default {
         "@semantic-release/release-notes-generator",
         "@semantic-release/github",
     ],
+    // (editable) more options
+{% editable repo %}
+{% endeditable %}
 }

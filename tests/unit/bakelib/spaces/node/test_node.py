@@ -63,7 +63,57 @@ def test_command_without_its_script_is_not_available(
     assert f"Command '{command}' is not available" in _err(capsys)
 
 
-def test_lint_without_a_lint_script_runs_only_the_base_checks(
+@pytest.mark.parametrize(("space_cls", "runner"), [(BunSpace, "bun run"), (NpmSpace, "npm run")])
+def test_lint_runs_the_package_json_typecheck_script(
+    space_cls: type[BunSpace | NpmSpace],
+    runner: str,
+    project: Path,
+    mock_ctx: Context,
+    capsys: pytest.CaptureFixture,
+) -> None:
+    _package_json(project, {"lint": "eslint .", "typecheck": "tsc --noEmit"})
+    with mock_ctx:
+        space_cls().lint()
+    err = _err(capsys)
+    assert f"{runner} lint" in err
+    assert f"{runner} typecheck" in err
+
+
+class RenamedScripts(BunSpace):
+    lint_script = "lint:js"
+    typecheck_script = "check-types"
+
+
+def test_lint_runs_renamed_lint_and_typecheck_scripts(
+    project: Path, mock_ctx: Context, capsys: pytest.CaptureFixture
+) -> None:
+    _package_json(
+        project,
+        {"lint": "x", "typecheck": "x", "lint:js": "eslint .", "check-types": "tsc"},
+    )
+    with mock_ctx:
+        RenamedScripts().lint()
+    runs = [line for line in _err(capsys).splitlines() if "bun run" in line]
+    assert any("bun run lint:js" in line for line in runs)
+    assert any("bun run check-types" in line for line in runs)
+    assert not any(line.rstrip().endswith(("bun run lint", "bun run typecheck")) for line in runs)
+
+
+class NoScripts(BunSpace):
+    lint_script = None
+    typecheck_script = None
+
+
+def test_lint_skips_scripts_set_to_none(
+    project: Path, mock_ctx: Context, capsys: pytest.CaptureFixture
+) -> None:
+    _package_json(project, {"lint": "eslint .", "typecheck": "tsc"})
+    with mock_ctx:
+        NoScripts().lint()
+    assert "bun run" not in _err(capsys)
+
+
+def test_lint_without_lint_or_typecheck_scripts_runs_only_the_base_checks(
     project: Path, mock_ctx: Context, capsys: pytest.CaptureFixture
 ) -> None:
     _package_json(project, {"test": "vitest"})
@@ -76,10 +126,13 @@ def test_lint_without_a_lint_script_runs_only_the_base_checks(
 
 @pytest.mark.parametrize(
     ("space_cls", "install"),
-    [(BunSpace, "bun install --frozen-lockfile"), (NpmSpace, "npm ci")],
+    [
+        (BunSpace, "bun install --frozen-lockfile"),
+        (NpmSpace, "npm ci"),
+    ],
 )
 @pytest.mark.usefixtures("project")
-def test_setup_dev_installs_from_the_lockfile(
+def test_setup_dev_installs_from_the_lockfile_running_lifecycle_scripts(
     space_cls: type[BunSpace | NpmSpace],
     install: str,
     mock_ctx: Context,
@@ -87,7 +140,9 @@ def test_setup_dev_installs_from_the_lockfile(
 ) -> None:
     with mock_ctx:
         space_cls().setup_dev(fast=2)
-    assert install in _err(capsys)
+    err = _err(capsys)
+    assert install in err
+    assert "--ignore-scripts" not in err
 
 
 @pytest.mark.parametrize(
@@ -116,10 +171,14 @@ def test_node_and_the_manager_are_required_tools(
     assert tools[manager] is None
 
 
+class ManagedBunSpace(BunSpace):
+    bake_manage_content = True
+
+
 def test_gitignore_gains_the_node_template(project: Path, mock_ctx: Context) -> None:
     with mock_ctx:
         mock_ctx.obj.dry_run = False
-        BunSpace(bake_manage_content=True).managed_content_sync()
+        ManagedBunSpace().managed_content_sync()
     assert "# Node template from github/gitignore" in (project / ".gitignore").read_text()
 
 
@@ -140,13 +199,22 @@ def test_lint_fails_on_another_managers_lockfile_naming_it(
     mock_ctx: Context,
     capsys: pytest.CaptureFixture,
 ) -> None:
-    _package_json(project, {"lint": "eslint ."})
+    _package_json(project, {"typecheck": "tsc --noEmit"})
     (project / stray).write_text("")
     with mock_ctx:
         assert exit_code(lambda: space_cls().lint()) == 1
+    assert stray in _err(capsys)
+
+
+def test_lint_runs_the_formatters_before_the_stray_lockfile_check(
+    project: Path, mock_ctx: Context, capsys: pytest.CaptureFixture
+) -> None:
+    _package_json(project, {"lint": "eslint ."})
+    (project / "yarn.lock").write_text("")
+    with mock_ctx:
+        assert exit_code(lambda: BunSpace().lint()) == 1
     err = _err(capsys)
-    assert stray in err
-    assert "run lint" not in err
+    assert err.index("oxfmt") < err.index("run lint") < err.index("yarn.lock")
 
 
 @pytest.mark.parametrize(

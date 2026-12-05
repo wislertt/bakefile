@@ -17,7 +17,7 @@ from bakelib.refreshable_cache import (
     SecretUtilsFnoxCacheRegistry,
     SecretUtilsKeyringCacheRegistry,
 )
-from bakelib.spaces.base import BaseSpace
+from bakelib.spaces.base import BaseSpace, LintSteps
 from bakelib.spaces.misc.fnox import FnoxSpace
 
 
@@ -119,8 +119,8 @@ class TestAssertAgeKey:
         assert "bake setup-fnox" in err
 
 
-class TestSetupProjectHook:
-    def test_setup_project_ensures_age_key(
+class TestSetupDevSteps:
+    def test_setup_dev_ensures_age_key(
         self,
         mock_ctx: Context,
         capsys: pytest.CaptureFixture,
@@ -131,7 +131,7 @@ class TestSetupProjectHook:
         monkeypatch.chdir(tmp_path)
         space = FnoxSpace(fnox_age_key_file=key_file)
         with mock_ctx:
-            space._setup_project()
+            space.setup_dev(include=["fnox-*"])
         err = strip_ansi(capsys.readouterr().err)
         assert "age-keygen" in err
 
@@ -173,7 +173,7 @@ class TestAssertSetupDev:
         class Demo(FnoxSpace[str | None]):
             fnox_bootstrap_secrets: ClassVar[Mapping[str, str]] = {"FNOX_X_TOKEN": "Tok"}
 
-            def _lint_fast(self) -> None:
+            def _get_lint_steps(self) -> LintSteps:
                 raise AssertionError("fast=2 must skip lint")
 
             def test(self) -> None:
@@ -200,7 +200,9 @@ def _patch_fnox_store(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     # point FnoxCache class overrides at a disposable age key + store
     monkeypatch.chdir(tmp_path)
     key_file = tmp_path / "age.txt"
-    subprocess.run(["age-keygen", "-o", str(key_file)], capture_output=True, check=True)
+    subprocess.run(
+        ["age-keygen", "-pq=false", "-o", str(key_file)], capture_output=True, check=True
+    )
     monkeypatch.setattr(FnoxCache, "age_key_file", key_file)
     monkeypatch.setattr(FnoxCache, "cache_file", tmp_path / "fnox.local.toml")
 

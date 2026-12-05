@@ -2,15 +2,17 @@ from pathlib import Path
 
 import pytest
 
-from bakelib.managed_content.testing import TemplateCase, TemplateSuite
+from bakelib.managed_content.testing import STAND_IN_GITIGNORE, TemplateCase, TemplateSuite
+from bakelib.spaces.base import CiStep
 from bakelib.spaces.dvc import DvcSpace
+from bakelib.spaces.git_hooks import PreCommitSpace
 from bakelib.spaces.github_actions import (
     ZERV_CD_VERSIONING,
     ZERV_CHECK_DEPLOY_ENV_LABELS,
     ZERV_CHECK_DEPLOY_LABEL,
     ZERV_CI_VERSIONING,
     ZERV_CI_VERSIONING_MINIMAL,
-    ZERV_FLOW_PYTHON,
+    ZERV_FLOW,
     ZERV_FLOW_PYTHON_LIB,
     ZervFlowGitHubActionsSpace,
     ZervFlowJob,
@@ -18,6 +20,9 @@ from bakelib.spaces.github_actions import (
     ZervFlowSection,
     ZervFlowWorkflow,
 )
+from bakelib.spaces.node import BunSpace, NpmSpace
+from bakelib.spaces.python import PythonLibSpace, PythonSpace
+from bakelib.spaces.rust import RustSpace
 from bakelib.utils.gitignore import Upstream
 
 SNAPSHOT_DIR = Path(__file__).parent / "github_gitignore"
@@ -25,28 +30,65 @@ SNAPSHOT_DIR = Path(__file__).parent / "github_gitignore"
 JACTIONLINT_CONFIG = Path(__file__).parents[4] / ".github" / "jactionlint.yaml"
 # templates downloaded once from github/gitignore at this commit, so the expected .gitignore is real
 SNAPSHOT_SHA = "5e329a286aeb62cf9f7ffa6cf8721c4c3caae5b4"
-GITHUB_GITIGNORE_SNAPSHOT = Upstream(
-    latest_sha=lambda: SNAPSHOT_SHA,
-    template=lambda _sha, path: (SNAPSHOT_DIR / f"{path}.gitignore").read_bytes().decode(),
-)
 
 
-class PicksPythonKindSpace(ZervFlowGitHubActionsSpace):
-    zerv_flow = ZERV_FLOW_PYTHON
+def _snapshot_template(sha: str, path: str) -> str:
+    snapshot = SNAPSHOT_DIR / f"{path}.gitignore"
+    if snapshot.is_file():
+        return snapshot.read_bytes().decode()
+    # a stack's template only the CI cases render, whose expected .gitignore is not checked
+    return STAND_IN_GITIGNORE.template(sha, path)
 
 
-class PicksPythonLibKindSpace(ZervFlowGitHubActionsSpace):
+GITHUB_GITIGNORE_SNAPSHOT = Upstream(latest_sha=lambda: SNAPSHOT_SHA, template=_snapshot_template)
+
+
+class ManagedFlow(ZervFlowGitHubActionsSpace):
+    bake_manage_content = True
+
+
+class ZervFlowPythonSpace(ManagedFlow, PythonSpace):
+    zerv_flow = ZERV_FLOW
+
+
+class ZervFlowPythonLibSpace(ManagedFlow, PythonLibSpace):
     zerv_flow = ZERV_FLOW_PYTHON_LIB
 
 
-class ZervFlowMinimalSpace(ZervFlowGitHubActionsSpace):
+class ZervFlowBunSpace(ManagedFlow, BunSpace):
+    zerv_flow = ZERV_FLOW
+
+
+class ZervFlowNpmSpace(ManagedFlow, NpmSpace):
+    zerv_flow = ZERV_FLOW
+
+
+class ZervFlowRustSpace(ManagedFlow, RustSpace):
+    zerv_flow = ZERV_FLOW
+
+
+class ZervFlowPythonBunSpace(ManagedFlow, PythonSpace, BunSpace):
+    zerv_flow = ZERV_FLOW
+
+
+class ZervFlowPythonPreCommitSpace(ZervFlowPythonSpace, PreCommitSpace): ...
+
+
+class ZervFlowPythonNoSonarSpace(ZervFlowPythonSpace):
+    def _get_ci_steps(self) -> dict[str, CiStep]:
+        steps = super()._get_ci_steps()
+        del steps["sonarqube-scan"]
+        return steps
+
+
+class ZervFlowMinimalSpace(ManagedFlow):
     zerv_flow = ZervFlowJobs(
         ci=ZervFlowWorkflow(versioning=ZERV_CI_VERSIONING_MINIMAL),
         cd=ZervFlowWorkflow(versioning=ZERV_CD_VERSIONING),
     )
 
 
-class ZervFlowGatesSpace(ZervFlowGitHubActionsSpace):
+class ZervFlowGatesSpace(ManagedFlow):
     zerv_flow = ZervFlowJobs(
         ci=ZervFlowWorkflow(
             versioning=ZERV_CI_VERSIONING,
@@ -55,6 +97,10 @@ class ZervFlowGatesSpace(ZervFlowGitHubActionsSpace):
         ),
         cd=ZervFlowWorkflow(versioning=ZERV_CD_VERSIONING),
     )
+
+
+class DvcPreCommitSpace(DvcSpace, PreCommitSpace):
+    bake_manage_content = True
 
 
 STEPS_JOB = """\
@@ -74,7 +120,7 @@ steps:
 """
 
 
-class ZervFlowStepsSpace(ZervFlowGitHubActionsSpace):
+class ZervFlowStepsSpace(ManagedFlow):
     zerv_flow = ZervFlowJobs(
         ci=ZervFlowWorkflow(
             versioning=ZERV_CI_VERSIONING,
@@ -91,11 +137,18 @@ SUITE = TemplateSuite(
     gitignore_upstream=GITHUB_GITIGNORE_SNAPSHOT,
     space_attrs={DvcSpace: {"dvc_remote_name": "origin", "dvc_remote_url": "s3://bucket"}},
     spaces=[
-        PicksPythonKindSpace,
-        PicksPythonLibKindSpace,
+        ZervFlowPythonSpace,
+        ZervFlowPythonLibSpace,
+        ZervFlowBunSpace,
+        ZervFlowNpmSpace,
+        ZervFlowRustSpace,
+        ZervFlowPythonBunSpace,
+        ZervFlowPythonPreCommitSpace,
+        ZervFlowPythonNoSonarSpace,
         ZervFlowMinimalSpace,
         ZervFlowGatesSpace,
         ZervFlowStepsSpace,
+        DvcPreCommitSpace,
     ],
 )
 CASES = SUITE.cases()
@@ -135,7 +188,7 @@ def test_every_workflow_template_has_a_pedantic_case() -> None:
     assert templates == {
         "cd.yml",
         "ci.yml",
-        "pre-commit.yml",
+        "lint.yml",
         "publish.yml",
         "security.yml",
         "semantic-pull-request.yml",

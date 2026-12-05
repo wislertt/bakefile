@@ -8,11 +8,13 @@ from rich.text import Text
 from bake.ui.look import (
     MARKS,
     Marks,
+    RowStatus,
     format_duration,
     gutter_block,
     result_line,
     start_line,
     to_plain,
+    whole_lines,
 )
 
 MAX_LIVE_WIDTH = 100
@@ -53,6 +55,8 @@ class EntryEnded:
     index: int
     exit_code: int
     at: float
+    status: RowStatus = "passed"
+    note: str = ""
 
 
 Event = EntryStarted | EntryWrote | EntryEnded
@@ -64,6 +68,8 @@ class _State:
     started_at: float | None = None
     ended_at: float | None = None
     exit_code: int | None = None
+    status: RowStatus = "passed"
+    note: str = ""
     lines: list[str] = field(default_factory=list)
 
 
@@ -77,17 +83,27 @@ class BatchDisplay:
         show_fail_output: bool = True,
         show_start: bool = False,
         window: int = 0,
+        group: bool = False,
         name_style: str = "bold",
+        name_width: int = 0,
+        indent: int = 0,
         marks: Marks = MARKS,
     ) -> None:
         self.name_style = name_style
+        # rows inside a step sit under it
+        self.indent = indent
         self.show_success_output = show_success_output
         self.window = window
+        self.group = group
         self.show_start = show_start
         self.show_fail_output = show_fail_output
         self.marks = marks
         self._states = [_State(entry) for entry in entries]
-        self._name_width = max((len(entry.name) for entry in entries), default=0)
+        # name_width lines an entry up with rows printed by other displays
+        self._name_width = max([name_width, *(len(entry.name) for entry in entries)])
+
+    def widen(self, name_width: int) -> None:
+        self._name_width = max(self._name_width, name_width)
 
     def apply(self, event: Event) -> list[Text]:
         state = self._states[event.index]
@@ -98,23 +114,35 @@ class BatchDisplay:
             case EntryWrote(line=line):
                 state.lines.append(line)
                 return []
-            case EntryEnded(exit_code=exit_code, at=at):
+            case EntryEnded(exit_code=exit_code, at=at, status=status, note=note):
                 state.ended_at, state.exit_code = at, exit_code
+                state.status, state.note = status, note
                 lines = [self._result_line(state)]
-                if self._shows_output(state):
-                    lines += gutter_block(state.lines, marks=self.marks)
-                return lines
+                if not self._shows_output(state):
+                    return lines
+                if self.group:
+                    # GitHub folds the output under the entry's name, as it does a step's
+                    name = state.entry.name
+                    return [
+                        *whole_lines([f"::group::{name}", *state.lines, "::endgroup::"]),
+                        *lines,
+                    ]
+                return lines + gutter_block(state.lines, marks=self.marks)
 
     def frame(self, width: int, height: int, now: float) -> list[Text]:
         running = [s for s in self._states if s.started_at is not None and s.ended_at is None]
         width = min(width, MAX_LIVE_WIDTH)
         cap = max(1, height - 1)
         shown = running if len(running) <= cap else running[: cap - 1]
+        hidden = len(running) - len(shown)
+        # the output under each row shrinks so that every running row stays on screen
+        room = cap - len(shown) - (1 if hidden else 0)
+        rows = min(self.window, room // len(shown)) if shown else 0
         lines: list[Text] = []
         for state in shown:
-            lines.append(self._live_line(state, width, now))
-            lines += self._window_lines(state, width, height)
-        if hidden := len(running) - len(shown):
+            lines.append(self._live_line(state, width, now, windowed=rows > 0))
+            lines += self._window_lines(state, width, rows)
+        if hidden:
             lines.append(Text(f"  {self.marks.ellipsis} {hidden} more running", style="dim"))
         return lines
 
@@ -144,14 +172,19 @@ class BatchDisplay:
 
     def output_began(self, index: int) -> list[Text]:
         # the spinner line showed the command, so the line above the raw output names the entry only
-        return [start_line(self._states[index].entry.name, None, marks=self.marks)]
+        name = self._states[index].entry.name
+        return [start_line(name, None, indent=self.indent, marks=self.marks)]
 
     def dry_run(self) -> list[Text]:
         return [self._start_line(state) for state in self._states]
 
     def _start_line(self, state: _State) -> Text:
         return start_line(
-            state.entry.name, state.entry.command, name_width=self._name_width, marks=self.marks
+            state.entry.name,
+            state.entry.command,
+            name_width=self._name_width,
+            indent=self.indent,
+            marks=self.marks,
         )
 
     def _shows_output(self, state: _State) -> bool:
@@ -168,16 +201,19 @@ class BatchDisplay:
             state.ended_at - state.started_at,
             name_width=self._name_width,
             name_style=self.name_style,
+            status=state.status,
+            note=state.note,
+            indent=self.indent,
             marks=self.marks,
         )
 
-    def _live_line(self, state: _State, width: int, now: float) -> Text:
+    def _live_line(self, state: _State, width: int, now: float, *, windowed: bool) -> Text:
         assert state.started_at is not None
         spinner = self.marks.spinner
-        avail = max(1, width - 2 - 1 - TIME_WIDTH)  # mark and space, gap, time column
+        avail = max(1, width - self.indent - 2 - 1 - TIME_WIDTH)  # mark and space, gap, time
         name_width = min(self._name_width, avail)
         detail_width = avail - name_width - 2
-        line = Text()
+        line = Text(" " * self.indent)
         line.append(spinner[int(now * SPINNER_FPS) % len(spinner)], style="cyan")
         line.append(" ")
         name = self._fit(Text(state.entry.name, style="bold"), name_width)
@@ -186,7 +222,7 @@ class BatchDisplay:
         if detail_width >= 4:
             command = state.entry.command
             # with a window the output shows below, so the line keeps the command
-            last = "" if self.window else _last_visible(state.lines)
+            last = "" if windowed else _last_visible(state.lines)
             detail = last or (f"$ {command}" if command else "")
             fitted = self._fit(Text(detail, style="dim"), detail_width)
             line.append("  ")
@@ -196,8 +232,7 @@ class BatchDisplay:
         line.append(format_duration(now - state.started_at).rjust(TIME_WIDTH), style="dim")
         return line
 
-    def _window_lines(self, state: _State, width: int, height: int) -> list[Text]:
-        rows = min(self.window, max(0, height - 2))
+    def _window_lines(self, state: _State, width: int, rows: int) -> list[Text]:
         if not rows:
             return []
         lines = []

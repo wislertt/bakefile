@@ -7,12 +7,14 @@ from typing import TYPE_CHECKING, Literal, overload
 import typer
 from typing_extensions import Unpack
 
-from bake._typer_compat import ClickContext, TyperCommand
+from bake._typer_compat import ClickContext, TyperCommand, pop_context, push_context
 from bake.ui.run import CmdType, StrOrNoneCompletedProcess, SubprocessEnv
 from bake.ui.run import run as _run
 from bake.ui.run.main import DecodeErrors, PopenKwargs, RunKwargs
 from bake.ui.run.script import run_script as _run_script
 from bake.ui.run.step import step as _step
+from bake.ui.summary import RunSummary
+from bake.utils.settings import PlatformType, bake_settings
 
 from .obj import BakefileObject
 
@@ -41,6 +43,28 @@ class Context(typer.Context):
             self.obj.dry_run = original
 
     @property
+    def show_output(self) -> bool:
+        return self.obj.show_output
+
+    @contextmanager
+    def override_show_output(self, show_output: bool) -> Generator[None, None, None]:
+        original = self.obj.show_output
+        self.obj.show_output = show_output
+        try:
+            yield
+        finally:
+            self.obj.show_output = original
+
+    @contextmanager
+    def in_thread(self) -> Generator[None, None, None]:
+        # the current context is kept per thread, so a worker thread has none until it is pushed
+        push_context(self)
+        try:
+            yield
+        finally:
+            pop_context()
+
+    @property
     def invocation_dir(self) -> Path:
         return self.obj.invocation_dir
 
@@ -52,8 +76,24 @@ class Context(typer.Context):
     def bakebook(self) -> "Bakebook | None":
         return self.obj.bakebook
 
-    def step(self, name: str, *, collapse: bool = False) -> AbstractContextManager[None]:
-        return _step(name, collapse=collapse, dry_run=self.obj.dry_run)
+    @property
+    def platform(self) -> PlatformType:
+        return bake_settings.platform
+
+    @property
+    def summary(self) -> RunSummary:
+        return self.obj.summary
+
+    def step(
+        self, name: str, *, collapse: bool = False, name_width: int = 0
+    ) -> AbstractContextManager[None]:
+        return _step(
+            name,
+            collapse=collapse,
+            dry_run=self.obj.dry_run,
+            name_width=name_width,
+            quiet_commands=True,
+        )
 
     @overload
     def run(

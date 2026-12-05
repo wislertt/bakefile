@@ -1,10 +1,11 @@
+import sys
 from pathlib import Path
 from unittest.mock import patch
 
 import pytest
 import typer
 
-from bake import Context
+from bake import Context, context
 from bake.ui.logger import strip_ansi
 from bakelib.spaces.base import BaseSpace
 from bakelib.spaces.python.space import PythonSpace
@@ -49,19 +50,6 @@ class TestPythonSpace:
         assert "--all-groups" in capture_err
         assert "--frozen" in capture_err
 
-    def test_setup_project_directly_runs_uv_sync(
-        self, mock_ctx: Context, capsys: pytest.CaptureFixture
-    ) -> None:
-        python_space = PythonSpace()
-        with mock_ctx:
-            python_space._setup_project()
-        captured = capsys.readouterr()
-        capture_err = strip_ansi(captured.err)
-        assert "uv sync" in capture_err
-        assert "--all-extras" in capture_err
-        assert "--all-groups" in capture_err
-        assert "--frozen" in capture_err
-
     def test_get_python_version_returns_none_when_file_missing(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
@@ -93,6 +81,44 @@ class TestPythonSpace:
         tools = python_space._get_required_cli_tools()
         assert "python" in tools
         assert tools["python"] is not None  # local tool with path prefixes
+
+    def test_required_python_comes_from_the_venv_of_the_current_directory(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        # `bake -C <dir>` changes directory after bakelib is imported
+        monkeypatch.chdir(tmp_path)
+
+        tools = PythonSpace()._get_required_cli_tools()
+
+        venv_bin = tmp_path.resolve() / ".venv" / ("Scripts" if sys.platform == "win32" else "bin")
+        assert tools["python"] == {venv_bin}
+        assert tools[".venv/bin/python"] == {venv_bin}
+
+    def test_assert_tools_only_warns_when_the_venv_is_not_activated(
+        self, tmp_path: Path, capsys: pytest.CaptureFixture
+    ) -> None:
+        def which(name: str) -> str | None:
+            return None if name == "python" else f"/usr/bin/{name}"
+
+        ctx = context(chdir=tmp_path)
+        with ctx, patch("bakelib.spaces.base._tools.shutil.which", which):
+            PythonSpace()._assert_tools()
+        captured = strip_ansi(capsys.readouterr().err)
+        assert "python: not found in PATH" in captured
+        assert "source .venv/bin/activate" in captured
+        assert "Missing tools" not in captured
+
+    def test_assert_tools_fails_without_the_venv(self, tmp_path: Path) -> None:
+        def which(name: str) -> str | None:
+            return None if "python" in name else f"/usr/bin/{name}"
+
+        ctx = context(chdir=tmp_path)
+        with (
+            ctx,
+            patch("bakelib.spaces.base._tools.shutil.which", which),
+            pytest.raises(typer.Exit),
+        ):
+            PythonSpace()._assert_tools()
 
     def test_update_runs_lock_upgrade_and_sync(
         self, mock_ctx: Context, capsys: pytest.CaptureFixture

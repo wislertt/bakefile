@@ -4,7 +4,12 @@ from typing import NoReturn
 import typer
 
 from bake import Bakebook, command, console
-from bake.utils.constants import DEFAULT_BAKEBOOK_NAME, DEFAULT_FILE_NAME
+from bake.utils.constants import (
+    DEFAULT_BAKE_LOG_PRETTY,
+    DEFAULT_BAKEBOOK_NAME,
+    DEFAULT_FILE_NAME,
+    get_default_bake_log,
+)
 from bakelib.bakebooks.misc import CleanUtils
 
 
@@ -43,4 +48,11 @@ class _CoreSpace(CleanUtils, Bakebook):
             options += f" --file-name {shlex.quote(obj.file_name)}"
         if obj.bakebook_name != DEFAULT_BAKEBOOK_NAME:
             options += f" --book-name {shlex.quote(obj.bakebook_name)}"
+        # not --dry-run: a dry run only prints this command, and a real one has nothing to pass
+        if obj.bake_log_verbosity:
+            options += " -" + "v" * obj.bake_log_verbosity
+        if obj.bake_log != get_default_bake_log(obj.file_name):
+            options += f" --bake-log {shlex.quote(obj.bake_log)}"
+        if obj.bake_log_pretty != DEFAULT_BAKE_LOG_PRETTY:
+            options += " --log-pretty" if obj.bake_log_pretty else " --no-log-pretty"
         return f"bake{options} {args}"

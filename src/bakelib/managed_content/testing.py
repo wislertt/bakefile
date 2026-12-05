@@ -277,7 +277,7 @@ class TemplateSuite:
             for name, value in base_attrs.items()
         }
         offline = _offline(case.space, self.gitignore_upstream, tuple(sorted(attrs.items())))
-        space = offline(bake_manage_content=True)
+        space = offline()
         with contextlib.chdir(project_dir), context(chdir=project_dir, dry_run=False):
             yield space
 
@@ -314,10 +314,18 @@ def _concrete(space_cls: type[BaseSpace]) -> type[BaseSpace]:
 
 @cache
 def _offline(
-    space_cls: type[BaseSpace], gitignore_upstream: Upstream, attrs: tuple[tuple[str, object], ...]
+    space_cls: type[BaseSpace],
+    gitignore_upstream: Upstream,
+    attrs: tuple[tuple[str, object], ...],
 ) -> type[BaseSpace]:
     # class attributes a Space checks when it is constructed, such as DvcSpace's remote
-    stubs = {"_get_gitignore_upstream": lambda _self: gitignore_upstream, **dict(attrs)}
+    stubs = {
+        "bake_manage_content": True,
+        "_get_gitignore_upstream": lambda _self: gitignore_upstream,
+        # renders one Space, not a bakebook, so a Space declaring git hooks needs no hook tool here
+        "_check_bakebook": lambda _self: None,
+        **dict(attrs),
+    }
     return type(f"Offline{space_cls.__name__}", (_concrete(space_cls),), stubs)
 
 
@@ -334,4 +342,4 @@ def _bare(space_cls: type[BaseSpace]) -> BaseSpace:
 
 
 def _managed_files_of(space_cls: type[BaseSpace]) -> dict[str, ManagedFile]:
-    return _bare(space_cls)._get_managed_files()
+    return _bare(space_cls)._assembled_managed_files()

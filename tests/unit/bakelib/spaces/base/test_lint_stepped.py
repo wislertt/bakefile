@@ -1,0 +1,451 @@
+import io
+import sys
+from pathlib import Path
+from typing import Any
+
+import pytest
+import typer
+
+from bake import Context
+from bake.cli.common.context import context
+from bake.ui.logger import strip_ansi
+from bake.ui.look import MARKS
+from bake.utils.settings import bake_settings
+from bakelib import BaseSpace, LintStep, LintSteps
+from tests.utils.stepped import (
+    SteppedSpace,
+    commands_ran,
+    failing,
+    invoke,
+    lint_steps,
+    padded_step_rows,
+    plain_text,
+)
+
+
+class FailingSpace(SteppedSpace):
+    def _get_lint_steps(self) -> LintSteps:
+        return (
+            super()
+            ._get_lint_steps()
+            .replace("format-a", run=failing(3))
+            .replace("check-a", run=failing(1))
+        )
+
+
+class PlanSpace(SteppedSpace):
+    def _get_lint_steps(self) -> LintSteps:
+        return (
+            super()
+            ._get_lint_steps()
+            .add(
+                {
+                    "pre": LintStep(self._echo("pre"), tier="fast", at="pre-format", parallel=True),
+                    "past-format": LintStep(self._echo("past"), at="format", machine_lock="rustup"),
+                    "anchor": LintStep(
+                        self._echo("anchor"),
+                        tier="fast",
+                        at="check",
+                        after="check-b",
+                        interactive=True,
+                    ),
+                }
+            )
+        )
+
+
+class ShellSpace(BaseSpace):
+    def _get_lint_steps(self) -> LintSteps:
+        return lint_steps(
+            {
+                "passes": LintStep(lambda: self.ctx.run("echo fine"), tier="fast", at="check"),
+                "fails-longer": LintStep(
+                    lambda: self.ctx.run("echo boom; exit 3"), tier="fast", at="check"
+                ),
+            }
+        )
+
+
+def _lint_ran(capsys: pytest.CaptureFixture, ctx: Context, **kwargs: Any) -> list[str]:
+    with ctx:
+        SteppedSpace().lint(**kwargs)
+    return commands_ran(capsys.readouterr().err)
+
+
+def test_lint_prints_a_row_per_step_in_checkpoint_order_and_adds_a_passing_tally(
+    real_ctx: Context, capsys: pytest.CaptureFixture
+) -> None:
+    with real_ctx:
+        SteppedSpace().lint()
+
+    err = capsys.readouterr().err
+    assert commands_ran(err) == ["format-a", "check-a", "check-b"]
+    assert padded_step_rows(err) == ["✓ format-a", "✓ check-a ", "✓ check-b "]
+    [entry] = real_ctx.summary.entries
+    assert entry.severity == "success"
+    assert plain_text(entry).startswith("lint  3 passed, 1 not run in ")
+
+
+def test_lint_keeps_going_after_a_failure_and_exits_1_with_the_failed_steps_in_the_tally(
+    real_ctx: Context, capsys: pytest.CaptureFixture
+) -> None:
+    with real_ctx, pytest.raises(typer.Exit) as exc_info:
+        FailingSpace().lint()
+
+    assert exc_info.value.exit_code == 1
+    err = capsys.readouterr().err
+    assert commands_ran(err) == ["check-b"]
+    assert padded_step_rows(err) == [
+        "✗ format-a  exit 3",
+        "✗ check-a   exit 1",
+        "✓ check-b ",
+    ]
+    [entry] = real_ctx.summary.entries
+    assert entry.severity == "error"
+    first, *rest = plain_text(entry).splitlines()
+    assert first.startswith("lint  1 passed, 2 failed, 1 not run in ")
+    assert rest == ["  ✗ format-a (exit 3)", "  ✗ check-a (exit 1)"]
+
+
+def test_lint_slow_adds_the_slow_tier(real_ctx: Context, capsys: pytest.CaptureFixture) -> None:
+    assert _lint_ran(capsys, real_ctx, slow=1) == ["format-a", "check-a", "slow-check", "check-b"]
+
+
+def test_lint_all_tiers_runs_every_tier(real_ctx: Context, capsys: pytest.CaptureFixture) -> None:
+    assert _lint_ran(capsys, real_ctx, all_tiers=True) == [
+        "format-a",
+        "check-a",
+        "slow-check",
+        "check-b",
+    ]
+
+
+def test_lint_cli_takes_all_tiers_and_rejects_it_with_s(real_ctx: Context) -> None:
+    every = invoke(SteppedSpace(), ["lint", "-a"], real_ctx)
+    both = invoke(SteppedSpace(), ["lint", "--all-tiers", "-s"], real_ctx)
+
+    assert every.exit_code == 0, every.output
+    assert commands_ran(every.output) == ["format-a", "check-a", "slow-check", "check-b"]
+    assert both.exit_code == 2
+    assert commands_ran(both.output) == []
+
+
+def test_lint_tier_runs_only_that_tier(real_ctx: Context, capsys: pytest.CaptureFixture) -> None:
+    assert _lint_ran(capsys, real_ctx, tier=["slow"]) == ["slow-check"]
+
+
+def test_lint_include_keeps_the_matching_steps_whatever_their_tier(
+    real_ctx: Context, capsys: pytest.CaptureFixture
+) -> None:
+    assert _lint_ran(capsys, real_ctx, include=["check-a", "slow-check"]) == [
+        "check-a",
+        "slow-check",
+    ]
+
+
+def test_lint_exclude_drops_the_matching_steps(
+    real_ctx: Context, capsys: pytest.CaptureFixture
+) -> None:
+    assert _lint_ran(capsys, real_ctx, slow=1, exclude=["check-*", "format-a"]) == ["slow-check"]
+
+
+EXISTING_STEPS = "Existing steps: check-a, format-a, slow-check, check-b."
+
+
+@pytest.mark.parametrize("option", ["include", "exclude"])
+def test_lint_cli_ends_with_one_error_line_for_a_name_that_matches_no_step(
+    option: str, real_ctx: Context
+) -> None:
+    result = invoke(SteppedSpace(), ["lint", f"--{option}", "chekc-a"], real_ctx)
+
+    assert result.exit_code == 2
+    assert isinstance(result.exception, SystemExit)
+    assert strip_ansi(result.output).splitlines() == [
+        f"{MARKS.fail} --{option} 'chekc-a' matches no step. "
+        f"Did you mean 'check-a'? {EXISTING_STEPS}"
+    ]
+    assert real_ctx.summary.entries == ()
+
+
+def test_lint_cli_ends_with_one_error_line_for_a_hook_that_names_no_step(
+    real_ctx: Context,
+) -> None:
+    class Misspelt(SteppedSpace):
+        def _get_lint_steps(self):
+            return super()._get_lint_steps().remove("chekc-a")
+
+    result = invoke(Misspelt(), ["lint"], real_ctx)
+
+    assert result.exit_code == 2
+    assert isinstance(result.exception, SystemExit)
+    assert strip_ansi(result.output).splitlines() == [
+        f"{MARKS.fail} No step named 'chekc-a'. Did you mean 'check-a'? {EXISTING_STEPS}"
+    ]
+
+
+def test_lint_counts_no_skipped_step_when_it_keeps_going(real_ctx: Context) -> None:
+    with real_ctx, pytest.raises(typer.Exit):
+        FailingSpace().lint(exclude=["check-b"])
+
+    [entry] = real_ctx.summary.entries
+    assert plain_text(entry).splitlines()[0].startswith("lint  0 passed, 2 failed, 1 not run in ")
+
+
+def test_lint_fail_fast_stops_at_the_first_failure_and_counts_the_rest_as_skipped(
+    real_ctx: Context, capsys: pytest.CaptureFixture
+) -> None:
+    with real_ctx, pytest.raises(typer.Exit) as exc_info:
+        FailingSpace().lint(fail_fast=True)
+
+    assert exc_info.value.exit_code == 1
+    assert padded_step_rows(capsys.readouterr().err) == ["✗ format-a  exit 3"]
+    [entry] = real_ctx.summary.entries
+    first, *rest = plain_text(entry).splitlines()
+    assert first.startswith("lint  0 passed, 1 failed, 2 skipped, 1 not run in ")
+    assert rest == ["  ✗ format-a (exit 3)"]
+
+
+def test_lint_plan_prints_every_step_in_run_order_and_runs_nothing(
+    real_ctx: Context, capsys: pytest.CaptureFixture
+) -> None:
+    with real_ctx:
+        PlanSpace().lint(plan=True, exclude=["check-b"])
+
+    captured = capsys.readouterr()
+    assert captured.out.splitlines() == [
+        "TIERS  \u25cf fast  \u25cb slow",
+        "",
+        "CHECKPOINT    STEP         TIER  WAITS FOR  LOCK    SELECTED",
+        "pre-format    pre          fast  -          -       yes",
+        "format        format-a     fast  -          -       yes",
+        "              past-format  slow  -          rustup  no",
+        "check         check-a      fast  -          -       yes",
+        "              slow-check   slow  -          -       no",
+        "              check-b      fast  -          -       no",
+        "              anchor       fast  check-b    -       yes",
+    ]
+    assert captured.err == ""
+    assert real_ctx.summary.entries == ()
+
+
+@pytest.mark.usefixtures("log_console")
+def test_lint_dry_run_prints_the_steps_and_adds_no_tally(
+    mock_ctx: Context, capsys: pytest.CaptureFixture
+) -> None:
+    with mock_ctx:
+        SteppedSpace().lint()
+
+    err = capsys.readouterr().err
+    assert commands_ran(err) == ["format-a", "check-a", "check-b"]
+    assert "● format-a" in strip_ansi(err)
+    assert mock_ctx.summary.entries == ()
+
+
+def test_lint_adds_an_interrupted_tally_on_ctrl_c(real_ctx: Context) -> None:
+    def interrupt() -> None:
+        raise KeyboardInterrupt
+
+    class Interrupted(SteppedSpace):
+        def _get_lint_steps(self) -> LintSteps:
+            return super()._get_lint_steps().replace("check-a", run=interrupt)
+
+    with real_ctx, pytest.raises(KeyboardInterrupt):
+        Interrupted().lint()
+
+    [entry] = real_ctx.summary.entries
+    assert entry.severity == "error"
+    first, *rest = plain_text(entry).splitlines()
+    assert first.startswith("lint  1 passed, 1 failed, 1 skipped, 1 not run in ")
+    assert first.endswith(" (interrupted)")
+    assert rest == ["  ✗ check-a (exit 130)"]
+
+
+@pytest.mark.parametrize("name", ["format-a", "check-a"])
+def test_lint_counts_a_step_that_calls_sys_exit_as_failed_and_keeps_going(
+    real_ctx: Context, capsys: pytest.CaptureFixture, name: str
+) -> None:
+    def exits() -> None:
+        sys.exit(4)
+
+    class Exits(SteppedSpace):
+        def _get_lint_steps(self) -> LintSteps:
+            return super()._get_lint_steps().replace(name, run=exits)
+
+    with real_ctx, pytest.raises(typer.Exit) as exc_info:
+        Exits().lint()
+
+    assert exc_info.value.exit_code == 1
+    assert f"{name} (exit 4)" in plain_text(real_ctx.summary.entries[0])
+    assert len(commands_ran(capsys.readouterr().err)) == 2
+
+
+def test_lint_shows_the_error_of_a_step_that_raises_and_keeps_going(
+    real_ctx: Context, capsys: pytest.CaptureFixture
+) -> None:
+    def broken() -> None:
+        raise RuntimeError("no [config] found")
+
+    class Broken(SteppedSpace):
+        def _get_lint_steps(self) -> LintSteps:
+            return super()._get_lint_steps().replace("format-a", run=broken)
+
+    with real_ctx, pytest.raises(typer.Exit) as exc_info:
+        Broken().lint()
+
+    assert exc_info.value.exit_code == 1
+    err = capsys.readouterr().err
+    assert "RuntimeError: no [config] found" in strip_ansi(err)
+    assert commands_ran(err) == ["check-a", "check-b"]
+
+
+def test_lint_on_a_terminal_shows_the_error_of_a_step_that_raises_under_its_row(
+    real_ctx: Context, terminal: io.StringIO
+) -> None:
+    def broken() -> None:
+        raise RuntimeError("no [config] found")
+
+    class Broken(SteppedSpace):
+        def _get_lint_steps(self) -> LintSteps:
+            return super()._get_lint_steps().replace("format-a", run=broken)
+
+    with real_ctx, pytest.raises(typer.Exit):
+        Broken().lint()
+
+    lines = strip_ansi(terminal.getvalue()).splitlines()
+    at = next(i for i, line in enumerate(lines) if line.startswith(f"{MARKS.fail} format-a"))
+    under = [line.strip() for line in lines[at + 1 :] if line.strip().startswith(MARKS.gutter)]
+    assert under[0] == f"{MARKS.gutter} Traceback (most recent call last):"
+    assert f"{MARKS.gutter} RuntimeError: no [config] found" in under
+
+
+def test_lint_opens_a_group_per_step_in_github_actions(
+    real_ctx: Context, capsys: pytest.CaptureFixture, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(bake_settings, "github_actions", True)
+    with real_ctx:
+        SteppedSpace().lint()
+
+    lines = strip_ansi(capsys.readouterr().err).splitlines()
+    assert [line for line in lines if line.startswith("::")] == [
+        "::group::format-a",
+        "::endgroup::",
+        "::group::check-a",
+        "::endgroup::",
+        "::group::check-b",
+        "::endgroup::",
+    ]
+
+
+def test_lint_cli_takes_the_selection_flags(real_ctx: Context) -> None:
+    result = invoke(
+        SteppedSpace(),
+        ["lint", "-s", "--include", "check-*", "--include", "slow-*", "--exclude", "check-b"],
+        real_ctx,
+    )
+
+    assert result.exit_code == 0
+    assert commands_ran(result.output) == ["check-a", "slow-check"]
+
+
+def test_lint_cli_takes_tier_and_plan(real_ctx: Context) -> None:
+    result = invoke(SteppedSpace(), ["lint", "--tier", "slow", "--plan"], real_ctx)
+
+    assert result.exit_code == 0
+    lines = result.output.splitlines()
+    assert lines[0] == "TIERS  \u25cb fast  \u25cf slow"
+    assert [line.split() for line in lines[3:]] == [
+        ["format", "format-a", "fast", "-", "no"],
+        ["check", "check-a", "fast", "-", "no"],
+        ["slow-check", "slow", "-", "yes"],
+        ["check-b", "fast", "-", "no"],
+    ]
+
+
+def test_lint_cli_rejects_an_unknown_tier(real_ctx: Context) -> None:
+    result = invoke(SteppedSpace(), ["lint", "--tier", "medium"], real_ctx)
+
+    assert result.exit_code == 2
+
+
+@pytest.mark.parametrize(
+    ("flags", "rows"),
+    [
+        ([], ["✗ format-a  exit 3", "✗ check-a   exit 1", "✓ check-b "]),
+        (["--no-fail-fast"], ["✗ format-a  exit 3", "✗ check-a   exit 1", "✓ check-b "]),
+        (["--fail-fast"], ["✗ format-a  exit 3"]),
+    ],
+)
+def test_lint_cli_keeps_going_unless_fail_fast(
+    flags: list[str], rows: list[str], real_ctx: Context
+) -> None:
+    result = invoke(FailingSpace(), ["lint", *flags], real_ctx)
+
+    assert result.exit_code == 1
+    assert padded_step_rows(result.output) == rows
+
+
+def test_lint_on_a_terminal_folds_a_pass_to_its_row_and_keeps_a_failure_under_the_gutter(
+    real_ctx: Context, terminal: io.StringIO
+) -> None:
+    with real_ctx, pytest.raises(typer.Exit):
+        ShellSpace().lint()
+
+    lines = strip_ansi(terminal.getvalue()).splitlines()
+    assert lines[0].rsplit("  ", 1)[0] == "✓ passes      "
+    assert lines[1].rsplit("  ", 1)[0] == "✗ fails-longer  exit 3"
+    assert [line.strip() for line in lines[2:4]] == [
+        f"│ {MARKS.cmd} echo boom; exit 3",
+        "│ boom",
+    ]
+    assert "fine" not in "".join(lines)
+
+
+def test_lint_verbose_shows_every_step_in_full(real_ctx: Context, terminal: io.StringIO) -> None:
+    with real_ctx, pytest.raises(typer.Exit):
+        ShellSpace().lint(verbose=True)
+
+    lines = strip_ansi(terminal.getvalue()).splitlines()
+    assert "● passes" in lines
+    assert f"{MARKS.cmd} echo fine" in lines
+
+
+class ParallelShellSpace(BaseSpace):
+    def _get_lint_steps(self) -> LintSteps:
+        return lint_steps(
+            {
+                name: LintStep(
+                    lambda name=name: self.ctx.run(f"echo {name}-said"),
+                    tier="fast",
+                    at="check",
+                    parallel=True,
+                )
+                for name in ("one", "two")
+            }
+        )
+
+
+def test_lint_verbose_unfolds_a_parallel_batch(real_ctx: Context, terminal: io.StringIO) -> None:
+    with real_ctx:
+        ParallelShellSpace().lint(verbose=True, concurrency=2)
+
+    text = strip_ansi(terminal.getvalue())
+    assert f"{MARKS.cmd} echo one-said" in text
+    assert f"{MARKS.cmd} echo two-said" in text
+
+
+def test_global_verbosity_alone_keeps_passing_steps_folded(
+    tmp_path: Path, terminal: io.StringIO
+) -> None:
+    with context(chdir=tmp_path, dry_run=False, verbosity=3), pytest.raises(typer.Exit):
+        ShellSpace().lint()
+
+    lines = strip_ansi(terminal.getvalue()).splitlines()
+    assert lines[0].rsplit("  ", 1)[0] == "✓ passes      "
+    assert "fine" not in "".join(lines)
+
+
+def test_lint_cli_takes_verbose(real_ctx: Context) -> None:
+    result = invoke(ShellSpace(), ["lint", "-v", "--exclude", "fails-longer"], real_ctx)
+
+    assert result.exit_code == 0
+    assert f"{MARKS.cmd} echo fine" in strip_ansi(result.output)

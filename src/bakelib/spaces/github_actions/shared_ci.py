@@ -1,0 +1,117 @@
+import re
+from collections.abc import Mapping
+from dataclasses import dataclass
+from typing import NamedTuple
+
+from bakelib.managed_content import ManagedFile
+from bakelib.spaces.base.steps import CiStep, CiWorkflow
+
+from ._job_text import as_lines, indent, with_step_pins
+
+EDITABLE_OPEN = re.compile(r"\{% editable (?P<name>[a-z_][a-z0-9_]*) %\}")
+
+
+class SharedWorkflow(NamedTuple):
+    path: str
+    template: ManagedFile
+    takes_test_matrix: bool = False
+    runs_hook_tool: bool = False
+
+
+SHARED_WORKFLOWS: dict[CiWorkflow, SharedWorkflow] = {
+    "test": SharedWorkflow(
+        ".github/workflows/test.yml", ManagedFile(__package__, "test.yml"), takes_test_matrix=True
+    ),
+    "lint": SharedWorkflow(
+        ".github/workflows/lint.yml", ManagedFile(__package__, "lint.yml"), runs_hook_tool=True
+    ),
+}
+PUBLISH = SharedWorkflow(".github/workflows/publish.yml", ManagedFile(__package__, "publish.yml"))
+
+
+class HookToolRun(NamedTuple):
+    hook_tool: str
+    command: str
+
+
+@dataclass(frozen=True)
+class StackCi:
+    install_commands: list[str]
+    cache_paths: set[str]
+    steps: Mapping[str, CiStep]
+    test_matrix: Mapping[str, str]
+    test_inputs: Mapping[str, str]
+    hook_tool_run: HookToolRun | None = None
+
+
+def install_step(commands: list[str]) -> str:
+    if not commands:
+        return ""
+    if len(commands) == 1:
+        run = f"  run: {commands[0]}\n"
+    else:
+        run = "  run: |\n" + as_lines(f"      {command}" for command in commands)
+    return f"- name: install-dependencies\n{run}\n"
+
+
+def workflow_call(inputs: Mapping[str, str], secrets: set[str]) -> str:
+    text = ""
+    if inputs:
+        text += "inputs:\n" + "".join(
+            f"    {name}:\n{indent(indent(body))}" for name, body in inputs.items()
+        )
+    if secrets:
+        text += "secrets:\n" + as_lines(
+            f"    {name}:\n        required: false" for name in sorted(secrets)
+        )
+    return text
+
+
+def _fill(
+    workflow: CiWorkflow, shared: SharedWorkflow, stack: StackCi
+) -> tuple[ManagedFile, set[str]]:
+    install = install_step(stack.install_commands)
+    managed_file = shared.template.insert("install", install) if install else shared.template
+    if stack.cache_paths:
+        managed_file = managed_file.insert("cache_paths", as_lines(sorted(stack.cache_paths)))
+    taken = set(EDITABLE_OPEN.findall(managed_file.read_template()))
+    job_id = workflow.replace("-", "_")
+    secrets: set[str] = set()
+    for step in stack.steps.values():
+        if workflow in step.workflows:
+            text = with_step_pins(job_id, step.text.rstrip() + "\n", taken)
+            managed_file = managed_file.insert(step.phase, text + "\n")
+            secrets |= step.secrets
+    if shared.runs_hook_tool and stack.hook_tool_run is not None:
+        tool, command = stack.hook_tool_run
+        run = f"- name: run-{tool}\n  run: {command}\n\n"
+        managed_file = managed_file.insert("hook_tool_run", run)
+    inputs: dict[str, str] = {}
+    if shared.takes_test_matrix:
+        if stack.test_matrix:
+            axes = as_lines(f"{axis}: {value}" for axis, value in stack.test_matrix.items())
+            managed_file = managed_file.insert("test_matrix", axes)
+        # an input no step or axis reads goes with them, as a dropped step's secrets do
+        text = managed_file.read_template()
+        inputs = {
+            name: body
+            for name, body in stack.test_inputs.items()
+            if re.search(rf"\binputs\.{re.escape(name)}\b", text)
+        }
+    if call := workflow_call(inputs, secrets):
+        managed_file = managed_file.insert("workflow_call", call)
+    return managed_file, secrets
+
+
+def fill_shared_workflows(
+    workflows: dict[str, ManagedFile], stack: StackCi
+) -> dict[CiWorkflow, set[str]]:
+    # only bakelib's own templates have the hooks; a replaced one is the replacer's to fill
+    install = install_step(stack.install_commands)
+    if workflows.get(PUBLISH.path) == PUBLISH.template and install:
+        workflows[PUBLISH.path] = PUBLISH.template.insert("install", install)
+    secrets: dict[CiWorkflow, set[str]] = {}
+    for workflow, shared in SHARED_WORKFLOWS.items():
+        if workflows.get(shared.path) == shared.template:
+            workflows[shared.path], secrets[workflow] = _fill(workflow, shared, stack)
+    return secrets

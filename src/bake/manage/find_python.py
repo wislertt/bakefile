@@ -125,27 +125,28 @@ def _find_project_python(project_root: Path) -> Path | None:
     # where source is "active virtual environment" or "virtual environment"
     stderr = result.stderr.strip()
     pattern = r"Found `[^`]+` at `([^`]+)` \(([^)]+)\)"
-    match = re.search(pattern, stderr)
+    matches = list(re.finditer(pattern, stderr))
 
-    if not (result.returncode == 0 and match):
+    if not (result.returncode == 0 and matches):
+        logger.debug(_NO_PROJECT_PYTHON_MSG)
+        return None
+
+    python_path_from_stdout = Path(result.stdout.strip())
+    # uv logs each interpreter it tries, e.g. an active venv it then skips; stdout is the pick
+    match = next((m for m in matches if Path(m.group(1)) == python_path_from_stdout), None)
+    if match is None:
+        logger.debug(
+            "Python path mismatch between log and stdout",
+            extra={
+                "python_paths_from_log": [m.group(1) for m in matches],
+                "python_path_from_stdout": python_path_from_stdout,
+            },
+        )
         logger.debug(_NO_PROJECT_PYTHON_MSG)
         return None
 
     source = match.group(2)
     if source not in {"active virtual environment", "virtual environment"}:
-        logger.debug(_NO_PROJECT_PYTHON_MSG)
-        return None
-
-    python_path_from_log = Path(match.group(1))
-    python_path_from_stdout = Path(result.stdout.strip())
-    if python_path_from_log != python_path_from_stdout:
-        logger.debug(
-            "Python path mismatch between log and stdout",
-            extra={
-                "python_path_from_log": python_path_from_log,
-                "python_path_from_stdout": python_path_from_stdout,
-            },
-        )
         logger.debug(_NO_PROJECT_PYTHON_MSG)
         return None
 
@@ -163,15 +164,33 @@ def _can_import(python_path: Path, module: str) -> bool:
     return result.returncode == 0
 
 
-def _create_bakefile_venv(bakefile_path: Path) -> Path | None:
+# find_spec reads the paths without running the package: an import of bake costs about a second
+_FIND_PACKAGE = (
+    "import importlib.util, sys; spec = importlib.util.find_spec(sys.argv[1]);"
+    # no origin: a folder left behind, which Python reads as an empty namespace package
+    " sys.exit(spec is None or spec.origin is None)"
+)
+
+
+def _can_find_package(python_path: Path, package: str) -> bool:
+    result = subprocess.run(
+        [str(python_path), "-I", "-c", _FIND_PACKAGE, package],
+        capture_output=True,
+        check=False,
+    )
+    return result.returncode == 0
+
+
+def _create_bakefile_venv(bakefile_path: Path, *, reinstall: bool = False) -> Path | None:
     """Create bakefile-level venv and return Python path."""
     lock_path = _find_bakefile_lock(bakefile_path)
+    reinstall_flag = ["--reinstall"] if reinstall else []
 
     if lock_path:
         # Use frozen sync if lock exists
         logger.debug("Syncing bakefile with frozen lock")
         run_uv(
-            ["sync", "--script", str(bakefile_path.name), "--frozen"],
+            ["sync", "--script", str(bakefile_path.name), "--frozen", *reinstall_flag],
             check=True,
             cwd=bakefile_path.parent,
             echo=False,
@@ -180,7 +199,7 @@ def _create_bakefile_venv(bakefile_path: Path) -> Path | None:
         # Create new lock and sync
         logger.debug("Creating bakefile lock and syncing")
         run_uv(
-            ["sync", "--script", str(bakefile_path.name)],
+            ["sync", "--script", str(bakefile_path.name), *reinstall_flag],
             check=True,
             cwd=bakefile_path.parent,
             echo=False,
@@ -193,6 +212,19 @@ def _create_bakefile_venv(bakefile_path: Path) -> Path | None:
         )
 
     return _find_bakefile_python(bakefile_path)
+
+
+def resync_script_env(bakefile_path: Path, broken_python: Path, cli_module: str) -> Path | None:
+    if not bakefile_path.exists() or not is_standalone_bakefile(bakefile_path):
+        return None
+    console.warning(
+        f"Script environment at {broken_python} is broken (cannot import {cli_module}). Re-syncing."
+    )
+    try:
+        # a package deleted from disk can leave its dist-info behind, which a plain sync trusts
+        return _create_bakefile_venv(bakefile_path, reinstall=True)
+    except subprocess.CalledProcessError:
+        return None
 
 
 def _create_project_venv(project_root: Path) -> Path | None:
@@ -221,18 +253,16 @@ def _resolve_standalone_python(bakefile_path: Path, cli_module: str) -> Path | N
 
 
 def _find_or_create_standalone_python(bakefile_path: Path, cli_module: str) -> Path | None:
-    # Step 1: Try to find existing bakefile-level Python, but only trust it if the
-    # CLI module is importable. `uv python find --script` validates the interpreter,
-    # not the installed packages, so a gutted env passes discovery.
+    # `uv python find --script` checks the interpreter, not the packages, so a gutted env passes
     python_path = _find_bakefile_python(bakefile_path)
-    if python_path and _can_import(python_path, cli_module):
+    package = cli_module.partition(".")[0]
+    if python_path and _can_find_package(python_path, package):
         return python_path
 
     if python_path:
         # console (not logger): heal must be visible at default verbosity 0
         console.warning(
-            f"Script environment at {python_path} is broken "
-            f"(cannot import {cli_module}). Re-syncing."
+            f"Script environment at {python_path} is broken (cannot find {package}). Re-syncing."
         )
 
     # Step 2: Create bakefile-level venv

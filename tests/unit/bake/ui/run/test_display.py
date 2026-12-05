@@ -172,3 +172,28 @@ class TestWindow:
 
         assert "  step" in live
         assert "$ bake build" not in live
+
+    def _several(self, count: int) -> BatchDisplay:
+        d = BatchDisplay(
+            [Entry(f"ex-{i}", None) for i in range(count)], window=3, marks=UNICODE_MARKS
+        )
+        for i in range(count):
+            d.apply(EntryStarted(i, at=0.0))
+            for line in range(5):
+                d.apply(EntryWrote(i, f"ex-{i} line {line}"))
+        return d
+
+    @pytest.mark.parametrize(("height", "rows"), [(24, 3), (8, 2), (5, 1)])
+    def test_running_entries_share_the_screen_so_each_shows_fewer_lines(
+        self, height: int, rows: int
+    ) -> None:
+        lines = frame(self._several(2), height=height)
+
+        assert len(lines) == 2 * (1 + rows)
+        assert lines[1 : 1 + rows] == [f"  │ ex-0 line {line}" for line in range(5 - rows, 5)]
+
+    def test_entries_with_no_room_for_lines_show_the_last_one_on_their_row(self) -> None:
+        lines = frame(self._several(3), height=4)
+
+        assert len(lines) == 3
+        assert all(line.split()[2:4] == [line.split()[1], "line"] for line in lines)
