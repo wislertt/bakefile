@@ -34,12 +34,7 @@ from bakelib._params import (
     StepsVerboseOption,
     TierOption,
 )
-from bakelib.utils._mise import (
-    _strip_mise_options,
-    install_mise_tools,
-    local_mise_tools,
-    setup_mise,
-)
+from bakelib.utils._mise import add_missing_mise_tools, install_mise_tools, setup_mise
 
 from ._lint import _LintSpace
 from .machine_lock import BREW_MACHINE_LOCK
@@ -228,17 +223,7 @@ class _ToolsSpace(_LintSpace):
         }
 
     def _add_mise_tools(self) -> None:
-        current_tools = local_mise_tools(self.ctx)
-        required_tools = self._get_mise_tools()
-        missing_tools = sorted(
-            tool for tool in required_tools if _strip_mise_options(tool) not in current_tools
-        )
-
-        if not missing_tools:
-            return
-        with self.ctx.step("Adding missing mise tools"):
-            for tool in missing_tools:
-                self.ctx.run(f"mise use '{tool}'")
+        add_missing_mise_tools(self.ctx, self._get_mise_tools())
 
     def _install_mise_tools(self) -> None:
         self._add_mise_tools()
