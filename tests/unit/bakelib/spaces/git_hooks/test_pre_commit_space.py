@@ -75,6 +75,26 @@ class TestSetupDev:
 
         assert ran == ["pre-commit install --hook-type pre-commit"]
 
+    def test_installs_only_the_declared_stages_with_a_config_that_is_not_utf8(
+        self, project: Path, mock_ctx: Context, capsys: pytest.CaptureFixture
+    ) -> None:
+        (project / ".pre-commit-config.yaml").write_bytes(b"default_install_hook_types: [\xff]\n")
+
+        ran = _ran(capsys, mock_ctx, PreCommitSpace(), "setup_dev")
+
+        assert ran == ["pre-commit install --hook-type pre-commit"]
+
+    def test_ignores_default_hook_types_that_are_not_names(
+        self, project: Path, mock_ctx: Context, capsys: pytest.CaptureFixture
+    ) -> None:
+        (project / ".pre-commit-config.yaml").write_text(
+            "default_install_hook_types: [null, 1, pre-push]\n"
+        )
+
+        ran = _ran(capsys, mock_ctx, PreCommitSpace(), "setup_dev")
+
+        assert ran == ["pre-commit install --hook-type pre-commit --hook-type pre-push"]
+
     def test_installs_the_configs_default_hook_types_without_a_declared_git_hook(
         self, project: Path, mock_ctx: Context, capsys: pytest.CaptureFixture
     ) -> None:

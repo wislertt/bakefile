@@ -1,4 +1,5 @@
 import re
+from collections.abc import Set as AbstractSet
 
 import orjson
 
@@ -45,7 +46,7 @@ def local_mise_tools(ctx: Context) -> set[str]:
     return {_strip_mise_options(tool) for tool in orjson.loads(result.stdout)}
 
 
-def add_missing_mise_tools(ctx: Context, tools: set[str]) -> None:
+def add_missing_mise_tools(ctx: Context, tools: AbstractSet[str]) -> None:
     current_tools = local_mise_tools(ctx)
     missing_tools = sorted(tool for tool in tools if _strip_mise_options(tool) not in current_tools)
     if not missing_tools:

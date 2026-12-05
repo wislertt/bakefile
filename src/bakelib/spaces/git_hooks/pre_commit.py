@@ -84,11 +84,13 @@ class PreCommitSpace(BaseSpace):
 
     def _config_hook_types(self) -> set[str]:
         try:
-            config = yaml.safe_load(Path(PRE_COMMIT_CONFIG).read_text())
-        except (OSError, yaml.YAMLError):
+            config = yaml.safe_load(Path(PRE_COMMIT_CONFIG).read_text(encoding="utf-8"))
+        except (OSError, UnicodeDecodeError, yaml.YAMLError):
             return set()
-        types = config.get("default_install_hook_types") if isinstance(config, dict) else None
-        return {str(t) for t in types} if isinstance(types, list) else set()
+        hook_types = config.get("default_install_hook_types") if isinstance(config, dict) else None
+        if not isinstance(hook_types, list):
+            return set()
+        return {hook_type for hook_type in hook_types if isinstance(hook_type, str)}
 
     def _hook_types(self) -> list[str]:
         # --hook-type makes pre-commit ignore the config's default_install_hook_types

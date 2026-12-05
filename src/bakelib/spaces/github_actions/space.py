@@ -21,19 +21,19 @@ from bakelib.utils._mise import add_missing_mise_tools, local_mise_tools
 from .action_pins import bump_action_pins
 
 ACTIONS_UP_MIN_AGE_DAYS = 3
+JACTIONLINT_MISE_TOOLS = frozenset({"jactionlint", "shellcheck"})
 
 
 class RemoveActionlint(Migration):
     expires = date(2027, 2, 25)
     description = "Replace actionlint with jactionlint and shellcheck in the project's mise config"
-    replacements: ClassVar[set[str]] = {"jactionlint", "shellcheck"}
 
     def check(self, ctx: Context) -> bool:
         return "actionlint" in local_mise_tools(ctx)
 
     def apply(self, ctx: Context) -> None:
         ctx.run("mise unuse actionlint")
-        add_missing_mise_tools(ctx, self.replacements)
+        add_missing_mise_tools(ctx, JACTIONLINT_MISE_TOOLS)
 
 
 class GitHubActionsSpace(BaseSpace, CiVars):
@@ -42,7 +42,7 @@ class GitHubActionsSpace(BaseSpace, CiVars):
     jactionlint_profile: ClassVar[Literal["correctness", "default", "pedantic"] | None] = "pedantic"
 
     def _get_mise_tools(self) -> set[str]:
-        return super()._get_mise_tools() | {"jactionlint", "npm:actions-up", "shellcheck"}
+        return super()._get_mise_tools() | JACTIONLINT_MISE_TOOLS | {"npm:actions-up"}
 
     def _get_required_cli_tools(self) -> dict[str, set[Path] | None]:
         tools = super()._get_required_cli_tools()
