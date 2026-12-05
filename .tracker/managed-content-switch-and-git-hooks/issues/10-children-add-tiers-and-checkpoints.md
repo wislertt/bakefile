@@ -4,13 +4,13 @@
 
 **Blocked by:** None (can start immediately)
 
-**Status:** ready-for-agent
+**Status:** resolved
 
-- [ ] `add_tier(name, before=..., after=...)` adds a tier next to an existing one, including before the first
-- [ ] `add_checkpoint` takes `before=` as well as `after=`, including before the first checkpoint
-- [ ] Both or neither of `before=` and `after=` is an error, for tiers and checkpoints
-- [ ] An unknown neighbour or a repeated name is an error that suggests the closest name and lists the existing ones
-- [ ] Lint, setup-dev and update steps accept any tier name without a type checker error; the collection still rejects a name that is not one of its tiers
-- [ ] A step on an added tier is selected by `-s`, `-f` and `--tier` by its place in the order, and `set_default_tier` accepts an added tier
-- [ ] `--plan` shows an added tier in the tier line and the table
-- [ ] A rebuilt collection that drops a tier or checkpoint a parent step uses fails with that step's name
+- [x] `add_tier(name, before=..., after=...)` adds a tier next to an existing one, including before the first
+- [x] `add_checkpoint` takes `before=` as well as `after=`, including before the first checkpoint
+- [x] Both or neither of `before=` and `after=` is an error, for tiers and checkpoints
+- [x] An unknown neighbour or a repeated name is an error that suggests the closest name and lists the existing ones
+- [x] Lint, setup-dev and update steps accept any tier name without a type checker error; the collection still rejects a name that is not one of its tiers
+- [x] A step on an added tier is selected by `-s`, `-f` and `--tier` by its place in the order, and `set_default_tier` accepts an added tier
+- [x] `--plan` shows an added tier in the tier line and the table
+- [x] A rebuilt collection that drops a tier or checkpoint a parent step uses fails with that step's name

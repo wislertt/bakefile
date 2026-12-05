@@ -16,7 +16,7 @@ from bakelib._params import (
 
 from ._migrations import _MigrationsSpace
 from .step_runner import run_stepped
-from .steps import LINT_CHECKPOINTS, LINT_DEFAULT_TIER, LINT_TIERS, LintStep, LintSteps, LintTier
+from .steps import LINT_CHECKPOINTS, LINT_DEFAULT_TIER, LINT_TIERS, LintStep, LintSteps
 
 OXFMT_SUFFIXES = ("js", "jsx", "ts", "tsx", "css", "json", "json5", "yaml", "yml", "md")
 
@@ -27,7 +27,7 @@ class _LintSpace(_MigrationsSpace):
         command: str,
         *,
         at: str,
-        tier: LintTier = "slow",
+        tier: str = "slow",
         parallel: bool = False,
     ) -> LintStep:
         return LintStep(lambda: self.ctx.run(command), at=at, tier=tier, parallel=parallel)
