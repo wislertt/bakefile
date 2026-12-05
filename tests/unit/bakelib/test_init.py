@@ -31,6 +31,7 @@ EXPORTS = {
     "EnvBakebooks",
     "FnoxSpace",
     "GcpLandingZoneEnv",
+    "GcpLandingZoneSubEnv",
     "GitHook",
     "GitHubActionsSpace",
     "LintStep",
