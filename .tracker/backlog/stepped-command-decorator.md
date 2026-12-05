@@ -79,6 +79,7 @@ A read-only session compared stepped commands and MetaBakebook with make, just, 
 - **Allowlist with no escape hatch.** Expect requests for `bake foreach --any <cmd>`; an ADR settling it before they come would help.
 - **Dynamic concurrency budget.** The budget splits once up front (`max(1, budget // running)`), so cores sit idle when some subs finish early. A jobserver-style token pool (GNU make hands out `-j` tokens dynamically; `machine_lock` already coordinates across processes) only matters if a monorepo with uneven sub runtimes shows it. Open: has a company repo hit this?
 - **Dependencies between subs: a scope decision.** Today subs have no graph (only declared order with `foreach_concurrency=1`), fine for lint, update and setup-dev. If build or deploy across subs ever becomes a goal, that is the gap turbo and nx fill. Decide explicitly, likely in an ADR, rather than drift into it.
+- **One SubBakebook, several runs.** A SubBakebook's env is fixed where it is declared, and a duplicate path runs once, so a per-environment fan-out (deploy each service to each of its envs) cannot be a foreach command. A company repo dropped its hand-written one rather than wait. Options seen: named variants on `SubBakebook` with a `--variant` filter, or a `runs` callable on `ForeachCommand` returning env overlays.
 - **Per-sub startup cost.** One Python process per sub (maybe a uv env resolve each) adds up at 30+ subs, where a merged-config runner like mise stays cheap. Measure it; it belongs with `.tracker/backlog/startup-testing`.
 
 ### Positioning
