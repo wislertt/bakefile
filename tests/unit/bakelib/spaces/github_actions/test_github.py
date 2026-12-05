@@ -282,13 +282,39 @@ class TestRemoveActionlintMigration:
         ):
             assert not migration.check(mock_ctx)
 
-    def test_apply_unuses_actionlint(self, mock_ctx: Context) -> None:
+    def test_apply_replaces_actionlint_with_jactionlint_and_shellcheck(
+        self, mock_ctx: Context
+    ) -> None:
         migration = GitHubActionsSpace().collect_migrations()["remove-actionlint"]
         calls: list[tuple[str, dict[str, object]]] = []
-        with mock_ctx, patch.object(mock_ctx, "run", side_effect=_mise_tools_run([], calls)):
+        with (
+            mock_ctx,
+            patch.object(mock_ctx, "run", side_effect=_mise_tools_run(["actionlint"], calls)),
+        ):
             migration.apply(mock_ctx)
 
-        assert [cmd for cmd, _ in calls] == ["mise unuse actionlint"]
+        writes = [cmd for cmd, _ in calls if cmd.startswith("mise u")]
+        assert writes == [
+            "mise unuse actionlint",
+            "mise use 'jactionlint'",
+            "mise use 'shellcheck'",
+        ]
+
+    def test_apply_keeps_replacements_already_listed(self, mock_ctx: Context) -> None:
+        migration = GitHubActionsSpace().collect_migrations()["remove-actionlint"]
+        calls: list[tuple[str, dict[str, object]]] = []
+        with (
+            mock_ctx,
+            patch.object(
+                mock_ctx,
+                "run",
+                side_effect=_mise_tools_run(["actionlint", "jactionlint", "shellcheck"], calls),
+            ),
+        ):
+            migration.apply(mock_ctx)
+
+        writes = [cmd for cmd, _ in calls if cmd.startswith("mise u")]
+        assert writes == ["mise unuse actionlint"]
 
     def test_setup_dev_removes_actionlint_before_adding_jactionlint(
         self, mock_ctx: Context
