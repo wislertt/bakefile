@@ -105,7 +105,7 @@ A lockfile of a package manager other than the one a Node Space names (a `packag
 _Avoid_: lockfile detection
 
 **Lint step**:
-A **step** of `bake lint`: a named check, in the fast **tier** (every `bake lint`, so on every commit) or the slow tier (only `bake lint --slow`, as in CI). A step is slow unless its Space marks it fast because it is quick and needs no network; a project can move or drop a step by name.
+A **step** of `bake lint`: a named check in one of lint's **tiers**. The fast tier runs on every `bake lint`, so on every commit; the slow tier, and any tier a project adds, run only when a run selects them, and CI runs every tier. A step is slow unless its Space marks it fast because it is quick and needs no network; a project can move a step to another tier or drop it by name.
 _Avoid_: lint hook, check (bare)
 
 **Stepped command**:

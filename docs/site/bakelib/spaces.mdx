@@ -162,7 +162,7 @@ bakebook = MySpace()
 
 `BaseSpace` provides these tasks (override as needed):
 
-- `lint()` - Run the fast [lint steps](#lint-steps), one row per step and a tally at the end; `bake lint -s` runs every step
+- `lint()` - Run the fast [lint steps](#lint-steps), one row per step and a tally at the end; `bake lint -a` runs every step
 - `clean()` / `clean_all()` - Clean gitignored files
 - `setup_dev()` - Setup development environment from its [setup-dev steps](#setup-dev-steps), one row per step and a tally at the end
 - `tools()` - List development tools
@@ -194,7 +194,7 @@ A custom Space is a Bakebook like any other - publish it as a package to share i
 
 `bake lint`, `bake setup-dev` and `bake update` are stepped commands: [Stepped commands](/bakelib/stepped-commands) describes the model the three share, and this section and the next two list each command's steps and what is particular to it.
 
-`bake lint` runs named **lint steps**, each in the fast or the slow tier. Plain `bake lint` (and the `lint` git hook) runs the fast steps; `bake lint --slow` runs every step, as CI does. A step is slow unless its Space marks it fast, which a Space does only for a quick check that needs no network.
+`bake lint` runs named **lint steps**, each in the fast or the slow tier. Plain `bake lint` (and the `lint` git hook) runs the fast steps; `bake lint --slow` adds the slow ones, and `bake lint --all-tiers` runs every tier, a tier a project [adds](/bakelib/stepped-commands#adding-a-tier) included, as CI does. A step is slow unless its Space marks it fast, which a Space does only for a quick check that needs no network.
 
 `_get_lint_steps()` returns the steps as a `LintSteps` collection of name to `LintStep`, and each Space extends its parent's collection with `super()`. Every step also names its checkpoint with `at=`: `pre-format`, `format` or `check`. `bake lint` runs the checkpoints in that order, and the steps of one checkpoint in the collection's order, which is base order. So every Space's formatters run before any Space's checks, whatever the base order.
 
@@ -269,7 +269,8 @@ Each step prints one row, named by its key. On a terminal the row is live while 
 | Flag                             | Effect                                                                                           |
 | -------------------------------- | ------------------------------------------------------------------------------------------------ |
 | `-s`, `--slow`                   | Add the slow tier                                                                                |
-| `--tier NAME`                    | Run only that tier (`fast` or `slow`); repeat for both. Not with `-s`                            |
+| `--tier NAME`                    | Run only that tier (`fast`, `slow` or one a project adds); repeat for more. Not with `-s` or `-a` |
+| `-a`, `--all-tiers`              | Run every tier. Not with `-s` or `--tier`                                                        |
 | `--include NAME`                 | Run only the steps matching this name or glob, whatever their tier; repeat for more              |
 | `--exclude NAME`                 | Skip the steps matching this name or glob; repeat for more                                       |
 | `--plan`                         | Print the tiers and every step in run order, grouped by checkpoint; run nothing                  |
@@ -394,7 +395,8 @@ class MySpace(PythonSpace):
 | -------------------------------- | ---------------------------------------------------------------------------------------------------- |
 | `-f`, `--fast`                   | Leave out the platform tier; `-ff` leaves out the tools tier too                                     |
 | `-s`, `--slow`                   | Select one tier more; the default is already the top tier, so it only adds back what `-f` left out   |
-| `--tier NAME`                    | Run only that tier (`project`, `tools` or `platform`); repeat for more. Not with `-s` or `-f`        |
+| `--tier NAME`                    | Run only that tier (`project`, `tools`, `platform` or one a project adds); repeat for more. Not with `-s`, `-f` or `-a` |
+| `-a`, `--all-tiers`              | Run every tier. Not with `-s`, `-f` or `--tier`                                                      |
 | `--include NAME`                 | Run only the steps matching this name or glob, whatever their tier; repeat for more                  |
 | `--exclude NAME`                 | Skip the steps matching this name or glob; repeat for more                                           |
 | `--plan`                         | Print the tiers and every step in run order, grouped by checkpoint; run nothing                      |
