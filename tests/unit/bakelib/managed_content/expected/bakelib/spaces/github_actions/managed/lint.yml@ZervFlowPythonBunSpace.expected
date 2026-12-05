@@ -61,8 +61,8 @@ jobs:
                       echo "$GITHUB_WORKSPACE/.venv/bin" >> "$GITHUB_PATH"
                   fi
 
-            - name: run-lint-slow
-              run: bake lint --slow
+            - name: run-lint
+              run: bake lint --all-tiers
 
             # (editable) more steps below
 

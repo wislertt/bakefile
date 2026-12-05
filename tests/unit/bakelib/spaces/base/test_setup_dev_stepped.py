@@ -30,7 +30,7 @@ from bakelib import (
     SubmodulesSpace,
 )
 from bakelib.spaces.base import machine_lock as machine_lock_module
-from bakelib.spaces.base.steps import SetupDevTier
+from bakelib.spaces.base.steps import LINT_CHECKPOINTS, SetupDevTier
 from tests.utils.stepped import (
     ConfiguredDvcSpace,
     ManagedPythonSpace,
@@ -310,8 +310,12 @@ def test_setup_dev_cli_s_adds_one_tier_above_the_default(
             ["--tier", "tools", "-s"],
             "--tier picks tiers outright, so -s and -f cannot be used with it.",
         ),
+        (
+            ["--all-tiers", "-f"],
+            "--all-tiers picks every tier, so -s, -f and --tier cannot be used with it.",
+        ),
     ],
-    ids=["unknown", "with -f", "with -s"],
+    ids=["unknown", "with -f", "with -s", "all with -f"],
 )
 def test_setup_dev_cli_ends_with_one_error_line_for_a_tier_it_cannot_pick(
     args: list[str], error: str, real_ctx: Context
@@ -323,12 +327,39 @@ def test_setup_dev_cli_ends_with_one_error_line_for_a_tier_it_cannot_pick(
     assert commands_ran(result.output) == []
 
 
-def test_setup_dev_help_lists_the_tier_names(real_ctx: Context) -> None:
-    result = invoke(SteppedSpace(), ["setup-dev", "--help"], real_ctx)
+def _option_help(output: str, option: str) -> str:
+    # the help box wraps an option's text onto indented lines below the option's own
+    lines = [line.strip("│") for line in output.splitlines()]
+    start = next(i for i, line in enumerate(lines) if option in line.split())
+    rest = [lines[start]]
+    for line in lines[start + 1 :]:
+        if not line.startswith("  ") or not line.strip():
+            break
+        rest.append(line)
+    return " ".join(" ".join(rest).split())
 
-    # the help box wraps the text and draws its edges between the words
-    help_text = " ".join(result.output.replace("│", "").split())
-    assert "(repeatable): project, tools, platform" in help_text
+
+@pytest.mark.parametrize("command", ["lint", "setup-dev", "update"])
+@pytest.mark.parametrize("option", ["--tier", "-s", "-f", "-a"])
+def test_stepped_command_help_names_no_tier_and_points_to_plan(
+    command: str, option: str, real_ctx: Context
+) -> None:
+    result = invoke(SteppedSpace(), [command, "--help"], real_ctx)
+
+    assert result.exit_code == 0, result.output
+    text = _option_help(result.output, option)
+    assert "--plan" in text
+    tier_names = {"fast", "slow", "project", "tools", "platform", "check", "checks"}
+    words = {word.strip(",.:;()") for word in text.split()}
+    assert words.isdisjoint(tier_names), text
+
+
+def test_setup_dev_cli_all_tiers_runs_every_tier_whatever_the_default(real_ctx: Context) -> None:
+    with patch.object(bake_settings, "platform", "macos"):
+        result = invoke(ProjectDefaultSpace(), ["setup-dev", "-a"], real_ctx)
+
+    assert result.exit_code == 0, result.output
+    assert commands_ran(result.output) == ALL_IN_ORDER
 
 
 class ChildSpace(SteppedSpace):
@@ -616,6 +647,30 @@ def test_setup_dev_then_assert_setup_dev_ends_with_one_tally_per_stepped_command
 
     tallies = [plain_text(entry).split("  ")[0] for entry in real_ctx.summary.entries]
     assert tallies == ["setup-dev", "lint"]
+
+
+class ThreeLintTiersSpace(LintedSpace):
+    def _get_lint_steps(self) -> LintSteps:
+        steps = {
+            "fast": LintStep(self._echo("fast"), tier="fast", at="check"),
+            "slow": LintStep(self._echo("slow"), tier="slow", at="check"),
+            "slowest": LintStep(self._echo("slowest"), tier="slowest", at="check"),  # ty: ignore[invalid-argument-type]
+        }
+        return LintSteps(
+            steps,
+            checkpoints=LINT_CHECKPOINTS,
+            tiers=("fast", "slow", "slowest"),
+            default_tier="fast",
+        )
+
+
+def test_assert_setup_dev_lints_every_tier(
+    real_ctx: Context, capsys: pytest.CaptureFixture
+) -> None:
+    with real_ctx:
+        ThreeLintTiersSpace().assert_setup_dev(fast=1)
+
+    assert commands_ran(capsys.readouterr().err) == ["fast", "slow", "slowest"]
 
 
 ALONE = (False, False, None)

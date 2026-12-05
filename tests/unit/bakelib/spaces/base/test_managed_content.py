@@ -2064,7 +2064,7 @@ class TestWorkflows:
         assert runs_on
         assert all(line.endswith(" # (editable)") for line in runs_on)
 
-    def test_lint_workflow_runs_the_slow_lint_and_no_hook_tool_without_one(
+    def test_lint_workflow_lints_every_tier_and_runs_no_hook_tool_without_one(
         self, ctx: Context, project: Path
     ) -> None:
         with ctx:
@@ -2079,11 +2079,11 @@ class TestWorkflows:
             "        timeout-minutes: 30 # (editable)\n"
             "        steps:\n"
         ) in written
-        assert "              run: bake lint --slow\n" in written
+        assert "              run: bake lint --all-tiers\n" in written
         assert "pre-commit" not in written
         assert written.endswith(REPO_JOBS_MARKER)
 
-    def test_lint_workflow_runs_and_caches_the_hook_tool_before_the_slow_lint(
+    def test_lint_workflow_runs_and_caches_the_hook_tool_before_linting_every_tier(
         self, ctx: Context, project: Path
     ) -> None:
         with ctx:
@@ -2091,7 +2091,7 @@ class TestWorkflows:
 
         written = (project / LINT_PATH).read_text()
         hook_run = written.index("              run: SKIP=lint pre-commit run --all-files\n")
-        assert hook_run < written.index("              run: bake lint --slow\n")
+        assert hook_run < written.index("              run: bake lint --all-tiers\n")
         assert written.index("~/.cache/pre-commit") < hook_run
         assert "hashFiles('.pre-commit-config.yaml')" in written
 

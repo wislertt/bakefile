@@ -47,8 +47,8 @@ jobs:
             - name: install-dependencies
               run: bun install --frozen-lockfile --ignore-scripts
 
-            - name: run-lint-slow
-              run: bake lint --slow
+            - name: run-lint
+              run: bake lint --all-tiers
 
             # (editable) more steps below
 

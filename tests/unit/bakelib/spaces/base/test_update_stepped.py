@@ -293,6 +293,7 @@ def test_update_runs_the_steps_below_post_then_starts_post_update(
         ({"fast": 2, "slow": 1}, "-ff -s"),
         ({"tier": ["project"]}, "--tier project"),
         ({"tier": ["project", "tools"]}, "--tier project --tier tools"),
+        ({"all_tiers": True}, "--all-tiers"),
         ({"fail_fast": False}, "--no-fail-fast"),
         ({"concurrency": 3}, "--concurrency 3"),
         ({"verbose": True}, "-v"),
@@ -800,6 +801,25 @@ def test_update_cli_s_adds_back_a_tier_that_ff_dropped(real_ctx: Context) -> Non
         "project-a",
         "project-b",
     ]
+
+
+class ProjectDefaultSpace(HandoverSpace):
+    def _get_update_steps(self) -> UpdateSteps:
+        return super()._get_update_steps().set_default_tier("project")
+
+
+def test_update_cli_all_tiers_runs_every_tier_in_both_processes(real_ctx: Context) -> None:
+    result = invoke(ProjectDefaultSpace(), ["update", "-a", "--plan"], real_ctx)
+
+    assert result.exit_code == 0, result.output
+    assert all(row["SELECTED"] == "yes" for row in _plan_table(result.output))
+
+
+def test_post_update_cli_takes_all_tiers(real_ctx: Context) -> None:
+    result = invoke(ProjectDefaultSpace(), ["post-update", "-a"], real_ctx)
+
+    assert result.exit_code == 0, result.output
+    assert commands_ran(result.output) == ["post-a", "post-tools"]
 
 
 def test_post_update_cli_takes_s(real_ctx: Context) -> None:

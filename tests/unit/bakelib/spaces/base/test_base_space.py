@@ -428,7 +428,7 @@ class TestAssertSetupDev:
                 suppress(typer.Exit),
             ):
                 base_space.assert_setup_dev(fast=0)
-                mock_lint.assert_called_once_with(slow=1)
+                mock_lint.assert_called_once_with(all_tiers=True)
                 mock_test.assert_called_once()
 
     def test_assert_setup_dev_with_fast_2_skips_test_and_lint(self, mock_ctx: Context) -> None:
@@ -469,7 +469,7 @@ class TestNoTestsByExclusion:
         with mock_ctx, patch.object(type(space), "lint") as mock_lint:
             space.assert_setup_dev(fast=0)
 
-        mock_lint.assert_called_once_with(slow=1)
+        mock_lint.assert_called_once_with(all_tiers=True)
         err = strip_ansi(capsys.readouterr().err)
         assert "Skipping tests" in err
         assert "not available" not in err

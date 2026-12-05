@@ -51,8 +51,8 @@ jobs:
             {% hook install %}
             {% hook after_install %}
             {% hook hook_tool_run %}
-            - name: run-lint-slow
-              run: bake lint --slow
+            - name: run-lint
+              run: bake lint --all-tiers
 
             {% hook after_test %}
             # (editable) more steps below
