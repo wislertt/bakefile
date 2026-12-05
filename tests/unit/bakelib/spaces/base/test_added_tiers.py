@@ -56,6 +56,7 @@ def _lint_ran(
         ({"slow": 1}, ["format-a", "check-a", "check-b", "medium-check"]),
         ({"slow": 2}, ["format-a", "check-a", "slow-check", "check-b", "medium-check"]),
         ({"tier": ["medium"]}, ["medium-check"]),
+        ({"all_tiers": True}, ["format-a", "check-a", "slow-check", "check-b", "medium-check"]),
     ],
 )
 def test_lint_selects_a_step_on_an_added_tier_by_its_place_in_the_order(

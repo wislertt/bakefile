@@ -14,7 +14,7 @@ import orjson
 import typer
 
 from bake import command, console
-from bake._params import SlowOption, fast_option
+from bake._params import fast_option
 from bake.ui.run.step import INTERRUPTED_EXIT_CODE
 from bake.utils.settings import (
     ENV__BAKE_CONCURRENCY_BUDGET,
@@ -23,13 +23,16 @@ from bake.utils.settings import (
     PlatformType,
 )
 from bakelib._params import (
+    AllTiersOption,
     ConcurrencyOption,
     ExcludeOption,
     FailFastOption,
     IncludeOption,
     PlanOption,
+    StepsFastOption,
+    StepsSlowOption,
     StepsVerboseOption,
-    tier_option,
+    TierOption,
 )
 from bakelib.utils._mise import (
     _strip_mise_options,
@@ -72,11 +75,6 @@ from .steps import (
 
 _FORCE_COLOR_VARIABLES = ("FORCE_COLOR", "CLICOLOR_FORCE")
 
-_FastOption = Annotated[
-    int, fast_option(help="Skip steps: -f skips the platform tier, -ff also skips tools")
-]
-_SetupDevTierOption = Annotated[list[str] | None, tier_option(SETUP_DEV_TIERS)]
-
 
 def orjson_default(obj):
     if isinstance(obj, Path):
@@ -110,14 +108,12 @@ def _split_at_post(stepped: SteppedPlan) -> tuple[list[PlannedStep], list[Planne
     return own, post
 
 
-_UpdateTierOption = Annotated[list[str] | None, tier_option(UPDATE_TIERS)]
-
-
 @dataclass(frozen=True, kw_only=True)
 class _UpdateFlags:
     fast: int = 0
     slow: int = 0
     tier: Sequence[str] | None = None
+    all_tiers: bool = False
     include: Sequence[str] | None = None
     exclude: Sequence[str] | None = None
     fail_fast: bool = True
@@ -130,6 +126,8 @@ class _UpdateFlags:
             args.append("-" + "f" * self.fast)
         if self.slow:
             args.append("-" + "s" * self.slow)
+        if self.all_tiers:
+            args.append("--all-tiers")
         for option, values in (
             ("--tier", self.tier),
             ("--include", self.include),
@@ -367,9 +365,10 @@ class _ToolsSpace(_LintSpace):
     @command(help="Setup development environment")
     def setup_dev(
         self,
-        fast: _FastOption = 0,
-        slow: SlowOption = 0,
-        tier: _SetupDevTierOption = None,
+        fast: StepsFastOption = 0,
+        slow: StepsSlowOption = 0,
+        tier: TierOption = None,
+        all_tiers: AllTiersOption = False,
         include: IncludeOption = None,
         exclude: ExcludeOption = None,
         plan: PlanOption = False,
@@ -385,6 +384,7 @@ class _ToolsSpace(_LintSpace):
             fast=fast,
             slow=slow,
             tier=tier,
+            all_tiers=all_tiers,
             include=include,
             exclude=exclude,
             plan=plan,
@@ -465,7 +465,7 @@ class _ToolsSpace(_LintSpace):
 
         if fast < 2:
             with self.ctx.step("Linting"):
-                self.lint(slow=1)  # top lint level: raise it when lint gains a level
+                self.lint(all_tiers=True)
         if fast < 1:
             if "test" in type(self).__exclude_command_methods__:
                 console.info("Skipping tests: `test` is excluded")
@@ -476,9 +476,10 @@ class _ToolsSpace(_LintSpace):
     @command(help="Upgrade all dependencies")
     def update(
         self,
-        fast: _FastOption = 0,
-        slow: SlowOption = 0,
-        tier: _UpdateTierOption = None,
+        fast: StepsFastOption = 0,
+        slow: StepsSlowOption = 0,
+        tier: TierOption = None,
+        all_tiers: AllTiersOption = False,
         include: IncludeOption = None,
         exclude: ExcludeOption = None,
         plan: PlanOption = False,
@@ -490,6 +491,7 @@ class _ToolsSpace(_LintSpace):
             fast=fast,
             slow=slow,
             tier=tier,
+            all_tiers=all_tiers,
             include=include,
             exclude=exclude,
             fail_fast=fail_fast,
@@ -525,9 +527,10 @@ class _ToolsSpace(_LintSpace):
     @command(name="post-update", hidden=True, help="Finish `bake update` with the upgraded code")
     def post_update(
         self,
-        fast: _FastOption = 0,
-        slow: SlowOption = 0,
-        tier: _UpdateTierOption = None,
+        fast: StepsFastOption = 0,
+        slow: StepsSlowOption = 0,
+        tier: TierOption = None,
+        all_tiers: AllTiersOption = False,
         include: IncludeOption = None,
         exclude: ExcludeOption = None,
         fail_fast: FailFastOption = True,
@@ -538,6 +541,7 @@ class _ToolsSpace(_LintSpace):
             fast=fast,
             slow=slow,
             tier=tier,
+            all_tiers=all_tiers,
             include=include,
             exclude=exclude,
             fail_fast=fail_fast,
@@ -557,6 +561,7 @@ class _ToolsSpace(_LintSpace):
             fast=flags.fast,
             slow=flags.slow,
             tier=flags.tier,
+            all_tiers=flags.all_tiers,
             include=flags.include,
             exclude=flags.exclude,
         )

@@ -94,6 +94,19 @@ class TestForeachForwarding:
         ]
         assert runners["sequential"] == []
 
+    def test_passes_all_tiers_to_each_sub_bakebook_like_any_flag(
+        self, runners: dict[str, list[FakeRunner]]
+    ) -> None:
+        bakebook = MetaBakebook(
+            sub_bakebooks=["infra"], foreach_commands={"lint": ForeachCommand(args=["-s"])}
+        )
+
+        result = invoke(bakebook, ["foreach", "lint", "-a"])
+
+        assert result.exit_code == 0, result.output
+        (runner,) = runners["parallel"]
+        assert commands(runner) == [["bake", "-C", "infra", "lint", "-a"]]
+
     def test_flags_end_at_the_first_plain_word(self, runners: dict[str, list[FakeRunner]]) -> None:
         bakebook = MetaBakebook(foreach_commands=DECLARED, sub_bakebooks=["infra"])
 

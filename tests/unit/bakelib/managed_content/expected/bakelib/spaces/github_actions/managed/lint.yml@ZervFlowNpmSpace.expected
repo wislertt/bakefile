@@ -46,8 +46,8 @@ jobs:
             - name: install-dependencies
               run: npm ci --ignore-scripts
 
-            - name: run-lint-slow
-              run: bake lint --slow
+            - name: run-lint
+              run: bake lint --all-tiers
 
             # (editable) more steps below
 

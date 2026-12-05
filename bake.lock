@@ -19,7 +19,7 @@ editable.deploy_without_env = "    publish-test-pypi:\n        if: ${{ needs.che
 
 [managed-content.".github/workflows/lint.yml"]
 template = "bakelib.spaces.github_actions:lint.yml"
-hash = "sha256:746aca440078f9d3c9d8e0e2a745a2a38a9e57e7b6ce30e13fe7d935f67d31a7"
+hash = "sha256:a32bdebede6298ad68a96adc48a7b2b4b2e1737e7978a9e508d64e394842f2d2"
 
 [managed-content.".github/workflows/publish.yml"]
 template = "bakelib.spaces.github_actions:publish.yml"

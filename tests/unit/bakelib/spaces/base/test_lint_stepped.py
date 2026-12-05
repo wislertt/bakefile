@@ -111,6 +111,25 @@ def test_lint_slow_adds_the_slow_tier(real_ctx: Context, capsys: pytest.CaptureF
     assert _lint_ran(capsys, real_ctx, slow=1) == ["format-a", "check-a", "slow-check", "check-b"]
 
 
+def test_lint_all_tiers_runs_every_tier(real_ctx: Context, capsys: pytest.CaptureFixture) -> None:
+    assert _lint_ran(capsys, real_ctx, all_tiers=True) == [
+        "format-a",
+        "check-a",
+        "slow-check",
+        "check-b",
+    ]
+
+
+def test_lint_cli_takes_all_tiers_and_rejects_it_with_s(real_ctx: Context) -> None:
+    every = invoke(SteppedSpace(), ["lint", "-a"], real_ctx)
+    both = invoke(SteppedSpace(), ["lint", "--all-tiers", "-s"], real_ctx)
+
+    assert every.exit_code == 0, every.output
+    assert commands_ran(every.output) == ["format-a", "check-a", "slow-check", "check-b"]
+    assert both.exit_code == 2
+    assert commands_ran(both.output) == []
+
+
 def test_lint_tier_runs_only_that_tier(real_ctx: Context, capsys: pytest.CaptureFixture) -> None:
     assert _lint_ran(capsys, real_ctx, tier=["slow"]) == ["slow-check"]
 

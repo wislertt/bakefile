@@ -103,8 +103,12 @@ def _selection(
 
 
 def _selected_tiers(
-    steps: Steps[Step], *, fast: int, slow: int, tier: Sequence[str] | None
+    steps: Steps[Step], *, fast: int, slow: int, tier: Sequence[str] | None, all_tiers: bool
 ) -> tuple[str, ...] | None:
+    if all_tiers and (fast or slow or tier):
+        raise StepsError(
+            "--all-tiers picks every tier, so -s, -f and --tier cannot be used with it."
+        )
     if not steps.tiers:
         if tier:
             raise StepsError("This command has no tiers, so --tier cannot apply.")
@@ -115,6 +119,8 @@ def _selected_tiers(
         for name in tier:
             steps.require_tier(name)
         return tuple(name for name in steps.tiers if name in tier)
+    if all_tiers:
+        return steps.tiers
     # each -s reaches one tier higher, each -f one lower, never past either end
     top = steps.tiers.index(steps.default_tier) + slow - fast
     return steps.tiers[: max(0, min(top, len(steps.tiers) - 1)) + 1]
@@ -692,12 +698,13 @@ def plan_stepped_or_exit(
     fast: int = 0,
     slow: int = 0,
     tier: Sequence[str] | None = None,
+    all_tiers: bool = False,
     include: Sequence[str] | None = None,
     exclude: Sequence[str] | None = None,
 ) -> SteppedPlan:
     try:
         steps = get_steps()
-        tiers = _selected_tiers(steps, fast=fast, slow=slow, tier=tier)  # ty: ignore[invalid-argument-type]
+        tiers = _selected_tiers(steps, fast=fast, slow=slow, tier=tier, all_tiers=all_tiers)  # ty: ignore[invalid-argument-type]
         planned = _plan_by_checkpoint(steps, tiers=tiers, include=include, exclude=exclude)  # ty: ignore[invalid-argument-type]
     except StepsError as exc:
         # every placement and selection error shows here, before any step runs: one line
@@ -714,6 +721,7 @@ def run_stepped(
     fast: int = 0,
     slow: int = 0,
     tier: Sequence[str] | None = None,
+    all_tiers: bool = False,
     include: Sequence[str] | None = None,
     exclude: Sequence[str] | None = None,
     plan: bool = False,
@@ -723,7 +731,13 @@ def run_stepped(
     verbose: bool = False,
 ) -> None:
     stepped = plan_stepped_or_exit(
-        get_steps, fast=fast, slow=slow, tier=tier, include=include, exclude=exclude
+        get_steps,
+        fast=fast,
+        slow=slow,
+        tier=tier,
+        all_tiers=all_tiers,
+        include=include,
+        exclude=exclude,
     )
     if plan:
         stepped.show()

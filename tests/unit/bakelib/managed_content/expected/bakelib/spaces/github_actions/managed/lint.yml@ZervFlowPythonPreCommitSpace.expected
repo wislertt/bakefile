@@ -74,8 +74,8 @@ jobs:
             - name: run-pre-commit
               run: SKIP=lint pre-commit run --all-files
 
-            - name: run-lint-slow
-              run: bake lint --slow
+            - name: run-lint
+              run: bake lint --all-tiers
 
             # (editable) more steps below
 

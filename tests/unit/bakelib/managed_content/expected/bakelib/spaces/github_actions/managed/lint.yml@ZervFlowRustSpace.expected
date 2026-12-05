@@ -46,8 +46,8 @@ jobs:
                       ${{ env.CACHE_KEY_PREFIX }}-${{ env.CACHE_KEY_DEPS }}-
                       ${{ env.CACHE_KEY_PREFIX }}-
 
-            - name: run-lint-slow
-              run: bake lint --slow
+            - name: run-lint
+              run: bake lint --all-tiers
 
             # (editable) more steps below
 
