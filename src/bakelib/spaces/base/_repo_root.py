@@ -10,6 +10,6 @@ def find_git_root(directory: Path) -> Path | None:
     )
 
 
-def is_sub_bakebook_dir(directory: Path) -> bool:
+def is_non_root_bakebook_dir(directory: Path) -> bool:
     git_root = find_git_root(directory)
     return git_root is not None and git_root != directory

@@ -5,7 +5,7 @@ from bake.utils.exceptions import BakebookError
 
 from ._git_hooks import _GitHooksSpace, check_git_hooks_have_a_hook_tool, check_one_hook_tool
 from ._managed_content import TURN_ON_MANAGED_CONTENT
-from ._repo_root import find_git_root, is_sub_bakebook_dir
+from ._repo_root import find_git_root, is_non_root_bakebook_dir
 
 FILES_ONLY = "files_only"
 REPO_ROOT_ONLY = "repo_root_only"
@@ -15,7 +15,7 @@ HOOK_TOOL = "hook_tool"
 class BaseSpace(_GitHooksSpace):
     # a Space whose only job is writing managed files; listing one with the switch off fails at load
     files_only: ClassVar[bool] = False
-    # a Space made only for the repo root; a sub bakebook listing one fails at load
+    # a Space made only for the repo root; a non-root bakebook listing one fails at load
     repo_root_only: ClassVar[bool] = False
     # what a files-only Space built on this one keeps when this one is listed in its place
     _kept_steps: ClassVar[str] = "its lint and update steps"
@@ -48,7 +48,7 @@ def _check_repo_root_only(cls: type[BaseSpace]) -> None:
         return
     # bake runs from the bakefile.py directory
     directory = Path.cwd()
-    if not is_sub_bakebook_dir(directory):
+    if not is_non_root_bakebook_dir(directory):
         return
     names = ", ".join(f"`{space.__name__}`" for space in marked)
     work, they, belong, them = (
@@ -56,7 +56,8 @@ def _check_repo_root_only(cls: type[BaseSpace]) -> None:
     )
     raise BakebookError(
         f"{cls.__qualname__}: {names} only {work} at the repo root, so {they} {belong} in the "
-        f"root bakebook at {find_git_root(directory)}, not in this sub bakebook at {directory}: "
+        f"root bakebook at {find_git_root(directory)}, "
+        f"not in this non-root bakebook at {directory}: "
         f"list {them} in the bakefile.py at the git root and remove {them} here"
     )
 

@@ -1,5 +1,5 @@
 ---
-status: accepted, amended by ADR-0017 (a sub bakebook cannot list a hook tool)
+status: accepted, amended by ADR-0017 (a non-root bakebook cannot list a hook tool)
 ---
 
 # Git hooks are declared as data, one hook-tool Space runs them

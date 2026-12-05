@@ -1,5 +1,5 @@
 ---
-status: accepted, supersedes ADR-0012, amended by ADR-0017 (a sub bakebook manages only the files of its own directory)
+status: accepted, supersedes ADR-0012, amended by ADR-0017 (a non-root bakebook manages only the files of its own directory)
 ---
 
 # Managed content is a switch on `BaseSpace`, off by default

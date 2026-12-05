@@ -31,13 +31,13 @@ How these helpers earn their keep across real repos: [bakefile in practice: the 
 - `DvcSpace` - DVC data commands, lint and setup; declares the `dvc-push` git hook at pre-push, which keeps `bake dvc gc --cloud` safe, so a bakebook that lists it also lists `PreCommitSpace` and sets `bake_manage_content = True`; root bakebook only
 - `MintlifySpace` - Mintlify docs commands: `docs` and `docs-check`, which `bake lint --slow` runs ([MintlifySpace](#mintlifyspace))
 - `BaseVersionedServiceSpace` - service commands with one version for `build` and `deploy` ([Services](#services))
-- `SubmodulesSpace` - sync git submodules; works in a sub bakebook too
+- `SubmodulesSpace` - sync git submodules; works in a non-root bakebook too
 - `TrivySpace` - local trivy scan with `bake scan`, kept out of `lint` ([TrivySpace](#trivyspace))
 - `FnoxSpace` - age key setup for dev, fnox-backed secret cache ([Secrets](/bakelib/secrets))
 
-### Root and sub bakebooks
+### Root and non-root bakebooks
 
-A `bakefile.py` at the git root (or in no git repo) is a **root bakebook**; one below it, such as one per service directory, is a **sub bakebook**. Spaces marked "root bakebook only" above (`PreCommitSpace`, `ZervFlowGitHubActionsSpace`, `SecurityGitHubActionsSpace`, `RenovateSpace`, `DvcSpace`) fail at load in a sub bakebook, with an error that names each of them and the git root; list them in the root `bakefile.py`. Every other Space works in both. With managed content on, a sub bakebook leaves repo-level files such as `.gitignore` and `oxfmt.config.ts` to the root bakebook, and `bake setup-dev` and `bake update` say so in one line. A company Space that mixes the two kinds splits into a root Space and a service Space. See [Root and sub bakebooks](/bakelib/managed-content#root-and-sub-bakebooks).
+A `bakefile.py` at the git root (or in no git repo) is a **root bakebook**; one below it, such as one per service directory, is a **non-root bakebook**. Spaces marked "root bakebook only" above (`PreCommitSpace`, `ZervFlowGitHubActionsSpace`, `SecurityGitHubActionsSpace`, `RenovateSpace`, `DvcSpace`) fail at load in a non-root bakebook, with an error that names each of them and the git root; list them in the root `bakefile.py`. Every other Space works in both. With managed content on, a non-root bakebook leaves repo-level files such as `.gitignore` and `oxfmt.config.ts` to the root bakebook, and `bake setup-dev` and `bake update` say so in one line. A company Space that mixes the two kinds splits into a root Space and a service Space. See [Root and non-root bakebooks](/bakelib/managed-content#root-and-non-root-bakebooks).
 
 ## PythonSpace
 

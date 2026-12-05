@@ -34,7 +34,7 @@ def in_repo_root(repo: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
 
 
 @pytest.mark.usefixtures("sub")
-class TestSubBakebook:
+class TestNonRootBakebook:
     @pytest.mark.parametrize("space", REPO_ROOT_ONLY_SPACES)
     @pytest.mark.parametrize("switch", [False, True])
     def test_listing_a_repo_root_only_space_fails_at_load(

@@ -28,9 +28,9 @@ _Avoid_: recipe, task class, bake book
 A Bakebook whose `bakefile.py` sits at a git root (a checkout, worktree or submodule) or in no git repo at all, so it owns the repo-level content: repo-level managed files, git hooks, workflows.
 _Avoid_: main bakebook, top-level bakebook
 
-**Sub bakebook**:
+**Non-root bakebook**:
 A Bakebook whose `bakefile.py` sits below the git root, such as one per service directory. It leaves repo-level content to the Root bakebook and cannot list a Space made only for the repo root. Not the same as a **SubBakebook**, which names a Bakebook a MetaBakebook runs, whatever its directory.
-_Avoid_: service bakebook, nested bakebook, child bakebook
+_Avoid_: sub bakebook (clashes with SubBakebook), service bakebook, nested bakebook, child bakebook
 
 **Space**:
 A reusable Bakebook built on `BaseSpace`, so it carries the project lifecycle commands (setup-dev, lint, test, update), for one concern or project type (Python library, DVC, fnox), including one that only manages files. Class names end in `Space`.
@@ -112,7 +112,7 @@ _Avoid_: lint hook, check (bare)
 A command built from a set of named **steps** that a project can add to, replace or drop by name (lint, setup-dev, update).
 
 **Tier**:
-Whether a **step** runs. Each **stepped command** may have its own ordered tiers (lint: fast, slow; setup-dev and update: project, tools, platform), and a run selects every tier up to a point.
+Whether a **step** runs. Each **stepped command** may have its own ordered tiers (lint: fast, slow; setup-dev and update: project, tools, platform), which a project can add to, and a run selects every tier up to a point or all of them.
 
 **Default tier**:
 The highest **tier** a run of a **stepped command** selects when not told otherwise (lint: fast; setup-dev and update: platform).

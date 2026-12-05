@@ -50,7 +50,7 @@ def _update(space: BaseSpace, ctx: Context) -> None:
         space.post_update(fast=2)
 
 
-class TestSubBakebookOnBaseSpace:
+class TestNonRootBakebookOnBaseSpace:
     def test_setup_dev_writes_no_repo_level_file_and_runs_no_managed_content_step(
         self, ctx: Context, sub: Path, repo: Path, capsys: pytest.CaptureFixture
     ) -> None:
@@ -105,7 +105,7 @@ class TestSubBakebookOnBaseSpace:
         assert ManagedSpace().bake_manage_content is True
 
 
-class TestSubBakebookWithAFileInItsDirectory:
+class TestNonRootBakebookWithAFileInItsDirectory:
     def test_setup_dev_syncs_only_that_file_and_locks_it(self, ctx: Context, sub: Path) -> None:
         _setup_dev(ServiceSpace(), ctx)
 
@@ -151,7 +151,7 @@ class AssembledServiceSpace(ManagedSpace):
         }
 
 
-class TestSubBakebookWithAFileAddedAfterTheHook:
+class TestNonRootBakebookWithAFileAddedAfterTheHook:
     def test_setup_dev_syncs_that_file(self, ctx: Context, sub: Path) -> None:
         _setup_dev(AssembledServiceSpace(), ctx)
 

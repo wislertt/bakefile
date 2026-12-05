@@ -17,7 +17,7 @@ from bakelib.managed_content import (
 from bakelib.utils import Fetch
 from bakelib.utils.gitignore import GITHUB, Upstream, render_lines, stack_section
 
-from ._repo_root import find_git_root, is_sub_bakebook_dir
+from ._repo_root import find_git_root, is_non_root_bakebook_dir
 from ._tools import _ToolsSpace
 from .steps import (
     LintStep,
@@ -112,7 +112,7 @@ class _ManagedContentSpace(_ToolsSpace):
         with exit_on_error():
             # a child Space's insert or set_default raises here
             managed_files = self._assembled_managed_files()
-        if not _in_sub_bakebook():
+        if not _in_non_root_bakebook():
             return _PlacedFiles(managed_files, left_to_root=False)
         here = {
             path: managed_file
@@ -192,11 +192,11 @@ class _ManagedContentSpace(_ToolsSpace):
         if not self._manages_content():
             return False
         # at the repo root every file belongs, so steps are planned without assembling the files
-        return not _in_sub_bakebook() or bool(self._managed_files_here())
+        return not _in_non_root_bakebook() or bool(self._managed_files_here())
 
     def _announce_stepped_command(self) -> None:
         super()._announce_stepped_command()
-        if not self._manages_content() or not _in_sub_bakebook():
+        if not self._manages_content() or not _in_non_root_bakebook():
             return
         if not self._placed_managed_files().left_to_root:
             return
@@ -238,6 +238,6 @@ class _ManagedContentSpace(_ToolsSpace):
         self._run_managed_sync(dry_run=dry_run or self.ctx.dry_run, force=force, refresh=refresh)
 
 
-def _in_sub_bakebook() -> bool:
+def _in_non_root_bakebook() -> bool:
     # bake runs from the bakefile.py directory
-    return is_sub_bakebook_dir(Path.cwd())
+    return is_non_root_bakebook_dir(Path.cwd())

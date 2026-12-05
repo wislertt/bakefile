@@ -30,28 +30,28 @@ While it is off, bake leaves your managed files and `bake.lock` as they are: not
 
 To keep managed content but own one of its files, [detach](#detaching-a-file) that file.
 
-## Root and sub bakebooks
+## Root and non-root bakebooks
 
-A bakebook is a **root bakebook** when its `bakefile.py` directory holds a `.git` entry (a directory in a normal checkout, a file at the root of a worktree or submodule) or is in no git repo at all. A `bakefile.py` below the git root, such as one per service directory, is a **sub bakebook**. Bake tells them apart by itself; you mark nothing.
+A bakebook is a **root bakebook** when its `bakefile.py` directory holds a `.git` entry (a directory in a normal checkout, a file at the root of a worktree or submodule) or is in no git repo at all. A `bakefile.py` below the git root, such as one per service directory, is a **non-root bakebook**. Bake tells them apart by itself; you mark nothing.
 
-Each managed file belongs either at the repo root or in the bakebook's own directory. Every file bakelib ships belongs at the repo root: `.gitignore`, `oxfmt.config.ts`, `.pre-commit-config.yaml`, `.releaserc.mjs`, `.github/renovate.json5` and every `.github/workflows/` file. A sub bakebook with the switch on leaves all of them to the root bakebook:
+Each managed file belongs either at the repo root or in the bakebook's own directory. Every file bakelib ships belongs at the repo root: `.gitignore`, `oxfmt.config.ts`, `.pre-commit-config.yaml`, `.releaserc.mjs`, `.github/renovate.json5` and every `.github/workflows/` file. A non-root bakebook with the switch on leaves all of them to the root bakebook:
 
-- It writes no `.gitignore` or `oxfmt.config.ts`. The root `.gitignore` holds the ignore rules for the whole repo, so a root bakebook lists the gitignore templates of each stack its sub bakebooks use in `_get_gitignore_templates()`. `bake lint` still runs oxfmt, which picks up the root `oxfmt.config.ts`.
+- It writes no `.gitignore` or `oxfmt.config.ts`. The root `.gitignore` holds the ignore rules for the whole repo, so a root bakebook lists the gitignore templates of each stack its non-root bakebooks use in `_get_gitignore_templates()`. `bake lint` still runs oxfmt, which picks up the root `oxfmt.config.ts`.
 - `bake mc sync`, `bake mc lock` and the drift check in `bake lint` cover only the files that belong in its directory, and never report or touch repo-level files.
 - With no file of its own directory, it adds none of the managed-content steps and writes no `bake.lock`. A `bake.lock` it wrote before still lists its old `.gitignore` and `oxfmt.config.ts`, so `bake mc sync` there treats them as [files no Space produces](#files-without-the-header).
 - `bake setup-dev` and `bake update` print one line, `repo-level managed content is left to the root bakebook at <git root>`, so you know why no files appeared. `bake mc sync`, `bake mc lock` and `bake lint` print no such line.
 
-The switch keeps its meaning: a company Space can set `bake_manage_content = True` once, and its sub bakebooks still load and run.
+The switch keeps its meaning: a company Space can set `bake_manage_content = True` once, and its non-root bakebooks still load and run.
 
-**Spaces made only for the repo root fail in a sub bakebook.** `PreCommitSpace`, `ZervFlowGitHubActionsSpace`, `SecurityGitHubActionsSpace`, `RenovateSpace` and `DvcSpace` install repo hook scripts or write files git and GitHub read only at the repo root, so a sub bakebook that lists one (or a subclass of one) fails when bake loads `bakefile.py` and creates the bakebook, before the files-only and git-hook checks. The error names every such Space and the git root bake found:
+**Spaces made only for the repo root fail in a non-root bakebook.** `PreCommitSpace`, `ZervFlowGitHubActionsSpace`, `SecurityGitHubActionsSpace`, `RenovateSpace` and `DvcSpace` install repo hook scripts or write files git and GitHub read only at the repo root, so a non-root bakebook that lists one (or a subclass of one) fails when bake loads `bakefile.py` and creates the bakebook, before the files-only and git-hook checks. The error names every such Space and the git root bake found:
 
 ```text
-MyBakebook: `PreCommitSpace` only works at the repo root, so it belongs in the root bakebook at /path/to/repo, not in this sub bakebook at /path/to/repo/services/api: list it in the bakefile.py at the git root and remove it here
+MyBakebook: `PreCommitSpace` only works at the repo root, so it belongs in the root bakebook at /path/to/repo, not in this non-root bakebook at /path/to/repo/services/api: list it in the bakefile.py at the git root and remove it here
 ```
 
-`GitHubActionsSpace` and `SubmodulesSpace` work in a sub bakebook. A sub bakebook needs no hook tool: `BaseSpace`'s `lint` git hook needs none, and the hook tool in the root bakebook runs it at the repo root.
+`GitHubActionsSpace` and `SubmodulesSpace` work in a non-root bakebook. A non-root bakebook needs no hook tool: `BaseSpace`'s `lint` git hook needs none, and the hook tool in the root bakebook runs it at the repo root.
 
-A company Space that mixes general Spaces with ones made only for the repo root cannot be a base for sub bakebooks. Split it into a root Space (the general part plus zerv flow, `PreCommitSpace` and the rest) and a service Space (the general part only), and build each `bakefile.py` on the one that fits.
+A company Space that mixes general Spaces with ones made only for the repo root cannot be a base for non-root bakebooks. Split it into a root Space (the general part plus zerv flow, `PreCommitSpace` and the rest) and a service Space (the general part only), and build each `bakefile.py` on the one that fits.
 
 ## What each Space manages
 
@@ -733,9 +733,9 @@ class CompanySpace(BaseSpace):
 
 The repo's bakebook turns managed content on, not the shared Space. If the Space does nothing but write files, set `files_only = True` on it, so a bakebook that lists it with the switch off fails at load instead of silently writing nothing. A Space built on a files-only Space inherits the marker.
 
-A managed file belongs at the repo root unless you say otherwise. For a file that belongs in the directory of each bakebook that lists the Space, so that a [sub bakebook](#root-and-sub-bakebooks) writes it too, pass `location=BAKEBOOK_DIR`: `ManagedFile(__package__, "service.yaml", location=BAKEBOOK_DIR)`, or `ManagedFile.from_text(text, location=BAKEBOOK_DIR)`. Both `BAKEBOOK_DIR` and `REPO_ROOT` (the default) come from `bakelib.managed_content`. In a root bakebook the two are the same.
+A managed file belongs at the repo root unless you say otherwise. For a file that belongs in the directory of each bakebook that lists the Space, so that a [non-root bakebook](#root-and-non-root-bakebooks) writes it too, pass `location=BAKEBOOK_DIR`: `ManagedFile(__package__, "service.yaml", location=BAKEBOOK_DIR)`, or `ManagedFile.from_text(text, location=BAKEBOOK_DIR)`. Both `BAKEBOOK_DIR` and `REPO_ROOT` (the default) come from `bakelib.managed_content`. In a root bakebook the two are the same.
 
-If the Space only works at the repo root (it installs repo hook scripts, or writes files only the repo root reads), set `repo_root_only = True` on it, so a sub bakebook that lists it fails at load naming the git root. A Space built on one inherits the marker, and a Space that sets `hook_tool` counts as made only for the repo root without it.
+If the Space only works at the repo root (it installs repo hook scripts, or writes files only the repo root reads), set `repo_root_only = True` on it, so a non-root bakebook that lists it fails at load naming the git root. A Space built on one inherits the marker, and a Space that sets `hook_tool` counts as made only for the repo root without it.
 
 The template lives at `<package>/managed/<name>` and is read through `importlib.resources`, so ship the `managed/` folder as package data. Bake reads the editable block and bakefile value names from the template text; give each value's text in `_get_managed_values()`.
 
