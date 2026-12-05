@@ -73,6 +73,6 @@ Upgrade path for downstream repos. If this ships in one release with #176 (adopt
 - Git hooks are declared with `_get_git_hooks()`, a dict from id to `GitHook(command, stages)`, extended with `super()`. `_get_pre_commit_hooks()` and raw pre-commit YAML hooks are gone.
 - The git-hook load checks run on the bakebook `bakefile.py` creates, so a Space that declares git hooks, one built on `DvcSpace` included, needs no hook tool or override of its own.
 - A hook-tool Space sets `hook_tool` to its name and returns its CI command from `_get_hook_tool_ci_command()`.
-- A Space made only for the repo root sets `repo_root_only = True`, so a sub bakebook that lists it, or a Space built on it, fails at load. A bakebook cannot set it back to `False`.
+- A Space made only for the repo root sets `repo_root_only = True`, so a sub bakebook that lists it, or a Space built on it, fails at load. A bakebook cannot set it back to `False`. A Space that sets `hook_tool` fails the same way without the marker.
 - Each `ManagedFile` has a `location`: `REPO_ROOT` (the default, so every file declared before keeps its meaning) or `BAKEBOOK_DIR`, both from `bakelib.managed_content`. Pass `location=BAKEBOOK_DIR` to `ManagedFile(...)` or `ManagedFile.from_text(...)` for a file a sub bakebook writes in its own directory.
 - `TemplateSuite` sets `bake_manage_content = True` on every Space it renders, and skips the git-hook load checks, since it renders one Space rather than a bakebook.

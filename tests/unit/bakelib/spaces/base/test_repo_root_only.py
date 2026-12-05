@@ -28,27 +28,12 @@ def make_bakebook(*spaces: type[BaseSpace], **attrs: object) -> BaseSpace:
 
 
 @pytest.fixture
-def repo(tmp_path: Path) -> Path:
-    repo = tmp_path / "repo"
-    (repo / ".git").mkdir(parents=True)
-    return repo
-
-
-@pytest.fixture
 def in_repo_root(repo: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     monkeypatch.chdir(repo)
     return repo
 
 
-@pytest.fixture
-def in_sub_folder(repo: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    sub = repo / "services" / "api"
-    sub.mkdir(parents=True)
-    monkeypatch.chdir(sub)
-    return sub
-
-
-@pytest.mark.usefixtures("in_sub_folder")
+@pytest.mark.usefixtures("sub")
 class TestSubBakebook:
     @pytest.mark.parametrize("space", REPO_ROOT_ONLY_SPACES)
     @pytest.mark.parametrize("switch", [False, True])
@@ -82,6 +67,29 @@ class TestSubBakebook:
 
         with pytest.raises(BakebookError, match="`CompanyReleaseSpace`"):
             make_bakebook(CompanyReleaseSpace)
+
+    def test_a_hook_tool_space_without_the_marker_fails_too(self) -> None:
+        class LefthookSpace(BaseSpace):
+            hook_tool = "lefthook"
+
+        with pytest.raises(BakebookError, match="`LefthookSpace`"):
+            make_bakebook(LefthookSpace)
+
+    def test_the_error_for_one_space_reads_in_the_singular(self) -> None:
+        with pytest.raises(BakebookError) as raised:
+            make_bakebook(RenovateSpace)
+
+        message = str(raised.value)
+        assert "`RenovateSpace` only works at the repo root, so it belongs" in message
+        assert "list it in the bakefile.py at the git root and remove it here" in message
+
+    def test_the_error_for_several_spaces_reads_in_the_plural(self) -> None:
+        with pytest.raises(BakebookError) as raised:
+            make_bakebook(DvcSpace, RenovateSpace)
+
+        message = str(raised.value)
+        assert "only work at the repo root, so they belong" in message
+        assert "list them in the bakefile.py at the git root and remove them here" in message
 
     @pytest.mark.parametrize("space", [BaseSpace, SubmodulesSpace, GitHubActionsSpace])
     @pytest.mark.parametrize("switch", [False, True])

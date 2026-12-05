@@ -46,7 +46,7 @@ The switch keeps its meaning: a company Space can set `bake_manage_content = Tru
 **Spaces made only for the repo root fail in a sub bakebook.** `PreCommitSpace`, `ZervFlowGitHubActionsSpace`, `SecurityGitHubActionsSpace`, `RenovateSpace` and `DvcSpace` install repo hook scripts or write files git and GitHub read only at the repo root, so a sub bakebook that lists one (or a subclass of one) fails when bake loads `bakefile.py` and creates the bakebook, before the files-only and git-hook checks. The error names every such Space and the git root bake found:
 
 ```text
-MyBakebook: `PreCommitSpace` only work at the repo root, so they belong in the root bakebook at /path/to/repo, not in this sub bakebook at /path/to/repo/services/api: list them in the bakefile.py at the git root and remove them here
+MyBakebook: `PreCommitSpace` only works at the repo root, so it belongs in the root bakebook at /path/to/repo, not in this sub bakebook at /path/to/repo/services/api: list it in the bakefile.py at the git root and remove it here
 ```
 
 `GitHubActionsSpace` and `SubmodulesSpace` work in a sub bakebook. A sub bakebook needs no hook tool: `BaseSpace`'s `lint` git hook needs none, and the hook tool in the root bakebook runs it at the repo root.
@@ -735,7 +735,7 @@ The repo's bakebook turns managed content on, not the shared Space. If the Space
 
 A managed file belongs at the repo root unless you say otherwise. For a file that belongs in the directory of each bakebook that lists the Space, so that a [sub bakebook](#root-and-sub-bakebooks) writes it too, pass `location=BAKEBOOK_DIR`: `ManagedFile(__package__, "service.yaml", location=BAKEBOOK_DIR)`, or `ManagedFile.from_text(text, location=BAKEBOOK_DIR)`. Both `BAKEBOOK_DIR` and `REPO_ROOT` (the default) come from `bakelib.managed_content`. In a root bakebook the two are the same.
 
-If the Space only works at the repo root (it installs repo hook scripts, or writes files only the repo root reads), set `repo_root_only = True` on it, so a sub bakebook that lists it fails at load naming the git root. A Space built on one inherits the marker.
+If the Space only works at the repo root (it installs repo hook scripts, or writes files only the repo root reads), set `repo_root_only = True` on it, so a sub bakebook that lists it fails at load naming the git root. A Space built on one inherits the marker, and a Space that sets `hook_tool` counts as made only for the repo root without it.
 
 The template lives at `<package>/managed/<name>` and is read through `importlib.resources`, so ship the `managed/` folder as package data. Bake reads the editable block and bakefile value names from the template text; give each value's text in `_get_managed_values()`.
 

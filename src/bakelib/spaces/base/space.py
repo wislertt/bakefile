@@ -9,6 +9,7 @@ from ._repo_root import find_git_root, is_sub_bakebook_dir
 
 FILES_ONLY = "files_only"
 REPO_ROOT_ONLY = "repo_root_only"
+HOOK_TOOL = "hook_tool"
 
 
 class BaseSpace(_GitHooksSpace):
@@ -31,14 +32,18 @@ class BaseSpace(_GitHooksSpace):
 
     def _check_bakebook(self) -> None:
         # here, not at class definition: only the instance in bakefile.py is known to be a bakebook
-        # first: moving a Space to the root bakebook comes before fixing its switch or hook tool
         _check_repo_root_only(type(self))
         _check_files_only(type(self))
         check_git_hooks_have_a_hook_tool(self)
 
 
 def _check_repo_root_only(cls: type[BaseSpace]) -> None:
-    marked = [base for base in cls.__mro__ if base.__dict__.get(REPO_ROOT_ONLY) is True]
+    # a hook tool writes .git/hooks, so it counts even without the marker
+    marked = [
+        base
+        for base in cls.__mro__
+        if vars(base).get(REPO_ROOT_ONLY) is True or vars(base).get(HOOK_TOOL) is not None
+    ]
     if not marked:
         return
     # bake runs from the bakefile.py directory
@@ -46,10 +51,13 @@ def _check_repo_root_only(cls: type[BaseSpace]) -> None:
     if not is_sub_bakebook_dir(directory):
         return
     names = ", ".join(f"`{space.__name__}`" for space in marked)
+    work, they, belong, them = (
+        ("works", "it", "belongs", "it") if len(marked) == 1 else ("work", "they", "belong", "them")
+    )
     raise BakebookError(
-        f"{cls.__qualname__}: {names} only work at the repo root, so they belong in the root "
-        f"bakebook at {find_git_root(directory)}, not in this sub bakebook at {directory}: "
-        "list them in the bakefile.py at the git root and remove them here"
+        f"{cls.__qualname__}: {names} only {work} at the repo root, so {they} {belong} in the "
+        f"root bakebook at {find_git_root(directory)}, not in this sub bakebook at {directory}: "
+        f"list {them} in the bakefile.py at the git root and remove {them} here"
     )
 
 
