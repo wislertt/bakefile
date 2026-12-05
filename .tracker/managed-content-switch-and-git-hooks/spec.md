@@ -215,6 +215,7 @@ Declared git hooks are read from the bakebook being created, so a bakebook's own
 - `before=` is fine for tiers and checkpoints, unlike for steps (ADR 0013 rejects it there): they are positions in an ordered list, not waits between steps.
 - Lint, setup-dev and update step types type `tier` as a plain string; the collection checks the name at runtime. The tier literals stay for bakelib's own constants.
 - Every stepped command takes `--all-tiers` (`-a`), a shared option in the bakelib params. It selects every tier and is an error with `-s`, `-f` or `--tier`; `--include` still runs a step whatever its tier.
+- `assert_setup_dev` runs `lint(all_tiers=True)`, so it never misses a tier a project adds.
 - The `--tier` help no longer lists tier names; it says to run `--plan` to see them. `-s` and `-f` help (lint's "-s runs every check", setup-dev and update's "-f skips the platform tier, -ff also skips tools") becomes tier-neutral and points to `--plan` too.
 - Extending a parent step's work needs no new method. The docs show a new step that waits for it as the way to prefer (its own line, time and `--exclude`), and wrapping its `run` with `replace(name, run=...)` as the fallback, noting that the wrapper must return the wrapped run's `Skip` or `Warn` itself.
 
