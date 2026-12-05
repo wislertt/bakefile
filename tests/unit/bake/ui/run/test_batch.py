@@ -1,3 +1,4 @@
+import _thread
 import contextlib
 import importlib
 import io
@@ -599,7 +600,8 @@ class TestSequentialCaptured:
 
         def _run_lines(_cmd, *, on_line, on_start, **_):
             on_start(first)
-            os.kill(os.getpid(), signal.SIGINT)
+            # unlike os.kill, this works on Windows without ending the process
+            _thread.interrupt_main()
             first_killed.wait(5)
             on_start(late)
             on_line("too late")
