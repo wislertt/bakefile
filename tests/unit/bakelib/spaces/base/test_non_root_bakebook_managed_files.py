@@ -158,6 +158,26 @@ class TestNonRootBakebookWithAFileAddedAfterTheHook:
         assert _files(sub) == ["bake.lock", "config.ts"]
 
 
+class OnlyHereSpace(ManagedSpace):
+    def _get_managed_files(self) -> dict[str, ManagedFile]:
+        return {"config.ts": ManagedFile(FIXTURES, "v1.ts", location=BAKEBOOK_DIR)}
+
+
+class TestNonRootBakebookWithOnlyFilesInItsDirectory:
+    @pytest.mark.parametrize("run", [_setup_dev, _update])
+    def test_setup_dev_and_update_print_no_skip_line(
+        self,
+        run: Callable[[BaseSpace, Context], None],
+        ctx: Context,
+        sub: Path,
+        capsys: pytest.CaptureFixture,
+    ) -> None:
+        run(OnlyHereSpace(), ctx)
+
+        assert _files(sub) == ["bake.lock", "config.ts"]
+        assert SKIP_LINE not in strip_ansi(capsys.readouterr().err)
+
+
 class TestRootBakebook:
     @pytest.mark.parametrize("git_entry", ["dir", "file", None])
     def test_setup_dev_writes_every_file_and_prints_no_skip_line(
