@@ -214,9 +214,21 @@ def _print_message(
         kwargs.setdefault("markup", False)
     if message_style and not console.no_color:
         kwargs.setdefault("style", message_style)
-    if fold and _fold_into_step(console, chrome, message, kwargs):
+    live = _shares_live_area(console)
+    if fold and (console.stderr or live) and _fold_into_step(console, chrome, message, kwargs):
         return
-    console.print(*chrome, message, **kwargs)
+    # the live area redraws around err's prints only, and on one terminal the streams look alike
+    (err if live else console).print(*chrome, message, **kwargs)
+
+
+def _shares_live_area(console: Console) -> bool:
+    # lazy: bake.ui.run imports this module
+    from bake.ui.run.step import current_step
+
+    if console.stderr or not console.is_terminal:
+        return False
+    step = current_step()
+    return step is not None and step.window is not None and step.window.live
 
 
 def _fold_into_step(
@@ -279,7 +291,7 @@ def success(
         mark_style=BOLD_GREEN,
         stderr=stderr,
         no_color=no_color,
-        fold=stderr,
+        fold=True,
         **kwargs,
     )
 
@@ -295,11 +307,9 @@ def info(
     console = _get_console(stderr, no_color=no_color)
     if label:
         label_text = _get_prefix(console, emoji_code=None, label=label, label_style=BLUE)
-        _print_message(console, [label_text], message, no_color=no_color, fold=stderr, **kwargs)
+        _print_message(console, [label_text], message, no_color=no_color, fold=True, **kwargs)
         return
-    _print_message(
-        console, [], message, no_color=no_color, message_style=BLUE, fold=stderr, **kwargs
-    )
+    _print_message(console, [], message, no_color=no_color, message_style=BLUE, fold=True, **kwargs)
 
 
 def _in_step() -> bool:
@@ -322,6 +332,8 @@ def echo(
     message: Any, *, stderr: bool = False, no_color: bool = False, **kwargs: Unpack[PrintKwargs]
 ) -> None:
     console = _get_console(stderr, no_color=no_color)
+    if (stderr or _shares_live_area(console)) and _fold_into_step(console, [], message, kwargs):
+        return
     console.print(message, **kwargs)
 
 

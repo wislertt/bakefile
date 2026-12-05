@@ -229,6 +229,52 @@ class TestStepCollapse:
         assert len(lines) == 5
 
     @pytest.mark.usefixtures("live")
+    def test_echo_to_a_terminal_stdout_joins_the_step_output(
+        self, monkeypatch: pytest.MonkeyPatch, err: io.StringIO, capfd: pytest.CaptureFixture[str]
+    ) -> None:
+        monkeypatch.setattr(console.out, "_force_terminal", True)
+        with pytest.raises(typer.Exit), console.step("Build", collapse=True):
+            console.echo("gate: fresh")
+            raise typer.Exit(2)
+
+        assert f"  {MARKS.gutter} gate: fresh" in _lines(err)
+        assert capfd.readouterr().out == ""
+
+    @pytest.mark.usefixtures("live")
+    def test_echo_to_a_piped_stdout_stays_on_stdout(
+        self, monkeypatch: pytest.MonkeyPatch, err: io.StringIO, capfd: pytest.CaptureFixture[str]
+    ) -> None:
+        monkeypatch.setattr(console.out, "_force_terminal", False)
+        with console.step("Build", collapse=True):
+            console.echo("42")
+
+        assert "42" not in err.getvalue()
+        assert capfd.readouterr().out == "42\n"
+
+    @pytest.mark.usefixtures("live")
+    def test_info_to_a_terminal_stdout_joins_the_step_output(
+        self, monkeypatch: pytest.MonkeyPatch, err: io.StringIO, capfd: pytest.CaptureFixture[str]
+    ) -> None:
+        monkeypatch.setattr(console.out, "_force_terminal", True)
+        with pytest.raises(typer.Exit), console.step("Build", collapse=True):
+            console.info("gate: fresh", stderr=False)
+            raise typer.Exit(2)
+
+        assert f"  {MARKS.gutter} gate: fresh" in _lines(err)
+        assert capfd.readouterr().out == ""
+
+    @pytest.mark.usefixtures("live")
+    def test_warning_to_a_terminal_stdout_prints_above_the_live_area(
+        self, monkeypatch: pytest.MonkeyPatch, err: io.StringIO, capfd: pytest.CaptureFixture[str]
+    ) -> None:
+        monkeypatch.setattr(console.out, "_force_terminal", True)
+        with console.step("Build", collapse=True):
+            console.warning("disk almost full", stderr=False)
+
+        assert f"{MARKS.warn} disk almost full" in _lines(err)
+        assert capfd.readouterr().out == ""
+
+    @pytest.mark.usefixtures("live")
     def test_window_shows_the_step_and_its_latest_output(self) -> None:
         with console.step("Build", collapse=True):
             run("echo hello")
