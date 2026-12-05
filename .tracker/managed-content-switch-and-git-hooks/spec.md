@@ -12,6 +12,8 @@ The split also costs structure: the gitignore hooks sit half on `BaseSpace` and 
 
 Separately, pre-commit is wired into `BaseSpace`: its tool install, `pre-commit install`, `pre-commit autoupdate` and the managed pre-commit config. Spaces add hooks as raw pre-commit YAML, and `DvcSpace` installs its own `pre-push` stage. Moving to a better hook tool (prek, hk) would mean editing `BaseSpace`, DVC and the zerv flow CI. DVC's pre-push hook is load-bearing: `bake dvc gc --cloud` is safe only because the hook pushes data to the remote before the commit that points to it.
 
+A repo can hold more than one bakebook: a **root bakebook** in the `bakefile.py` at the git root, and **sub bakebooks** in subdirectories (the run-abc services build on `BaseSpace` through a company Space). `BaseSpace` is meant for both, but some managed content only means something at the git root: one `.gitignore` and one `oxfmt.config.ts` cover the whole tree, git hooks live in the repo's single `.git/hooks`, and GitHub reads workflows, Renovate config and release config only from the root. Once a company Space turns managed content on, every sub bakebook built on it would write its own `.gitignore`, `oxfmt.config.ts` and `bake.lock` into its directory, and a sub bakebook listing a hook tool or zerv flow would write repo-level files where nothing reads them.
+
 ## Solution
 
 - Managed content returns to `BaseSpace`, turned on by `bake_manage_content`, set in `bakefile.py` only, off by default. `ManagedContentSpace` goes away.
@@ -19,6 +21,7 @@ Separately, pre-commit is wired into `BaseSpace`: its tool install, `pre-commit 
 - `BaseSpace` offers a hook-tool protocol: Spaces declare **git hooks** as tool-neutral data, and one **hook tool** Space installs and runs them. `PreCommitSpace` is the first hook tool; a later prek or hk Space replaces it without touching any other Space.
 - Bake checks at load that declared git hooks have a hook tool that can deliver them, and that there is only one hook tool.
 - The zerv flow `pre-commit` CI workflow becomes `lint`: `bake lint --slow`, plus the hook tool's checks when one is listed.
+- A bakebook whose `bakefile.py` is not at the git root is a sub bakebook. `BaseSpace` never fails there: it skips the managed files that belong at the repo root and says so once. Spaces made only for the repo root (`PreCommitSpace`, zerv flow, security, Renovate, DVC) fail at load in a sub bakebook.
 
 ## User Stories
 
@@ -95,6 +98,29 @@ Separately, pre-commit is wired into `BaseSpace`: its tool install, `pre-commit 
 51. As a reader of the docs, I want the managed content and Spaces pages to describe the switch, the hook-tool protocol and `PreCommitSpace`, so that the docs match the code.
 52. As a maintainer, I want this repo's own `bakefile.py` to turn managed content on and list `PreCommitSpace`, so that it dogfoods the new setup and `bake mc sync` reports up to date.
 
+### Root and sub bakebooks
+
+53. As a company Space author, I want to turn managed content on once in my company Space, so that every repo root built on it gets managed content without each `bakefile.py` setting it.
+54. As a project with sub bakebooks built on that company Space, I want them to load and run as before, so that turning managed content on at the company layer never breaks a service directory.
+55. As a project, I want bake to treat a bakebook as a sub bakebook when its `bakefile.py` directory is not the git root, so that I mark nothing by hand.
+56. As a project, I want a bakebook outside any git repo treated as a root bakebook, so that a fresh directory or a test folder behaves as today.
+57. As a project, I want a bakebook at the root of a git worktree or a submodule treated as a root bakebook, so that worktrees and submodules manage their own content.
+58. As a project, I want a sub bakebook never to write a `.gitignore`, so that the root `.gitignore` stays the one place for the repo's ignore rules.
+59. As a project with a sub-project in another stack, I want the root bakebook to add that stack's gitignore templates, so that the root `.gitignore` covers it.
+60. As a project, I want a sub bakebook never to write `oxfmt.config.ts`, so that one formatting style covers the whole repo.
+61. As a project, I want `bake lint` in a sub bakebook to keep running oxfmt and pick up the root `oxfmt.config.ts`, so that a sub bakebook formats its files the same way the root does.
+62. As a project, I want a sub bakebook to write a `bake.lock` only when it manages at least one file in its own directory, so that a sub bakebook with nothing to manage leaves no lock behind.
+63. As a project with managed content on in a sub bakebook, I want `bake setup-dev` and `bake update` to print one line saying repo-level content is left to the root bakebook, so that I know why no files appeared.
+64. As a project, I want `bake mc sync` and the drift check in a sub bakebook to cover only the files that belong in its directory, so that they never report or touch repo-level files.
+65. As a project, I want a sub bakebook's declared `lint` git hook to need no hook tool, so that a bare `BaseSpace` sub bakebook loads as today.
+66. As a project, I want a load error if a sub bakebook lists `PreCommitSpace`, so that a hook tool never installs repo hook scripts or writes a hook config from a subdirectory.
+67. As a project, I want a load error if a sub bakebook lists zerv flow, security or Renovate, so that workflows and repo config are never written where GitHub does not read them.
+68. As a project, I want a load error if a sub bakebook lists `DvcSpace`, so that DVC and its `dvc-push` hook live only at the repo root.
+69. As a project hitting that error, I want it to name the Space, say it belongs in the root bakebook, and name the directory bake found as the git root, so that I can fix it without reading docs.
+70. As a project, I want `SubmodulesUtils` to keep working in a sub bakebook, so that syncing submodules from a subdirectory, which breaks nothing, is not blocked.
+71. As a Space author writing a Space made only for the repo root, I want to mark it once, so that the sub bakebook load check covers it with no other change.
+72. As a Space author, I want to say whether each managed file I declare belongs at the repo root or in the bakebook's directory, so that a sub bakebook skips only the files that belong at the root.
+
 ## Implementation Decisions
 
 ### Managed content switch
@@ -148,6 +174,18 @@ Declared git hooks are read from the bakebook being created, so a bakebook's own
 - The workflow always runs `bake lint --slow`; the hook-run step and its cache appear only when the hook-tool CI command is not `None`, and run that command.
 - The `pre-commit` workflow file is no longer produced, so sync deletes it as a managed file bake stopped producing.
 
+### Root and sub bakebooks
+
+- A bakebook is a root bakebook when a `.git` entry (a directory in a normal checkout, a file in a worktree or submodule) sits in its `bakefile.py` directory, or when that directory is in no git repo at all; otherwise it is a sub bakebook. Bake already runs from the `bakefile.py` directory, so the check reads the current directory and runs no subprocess. The git root named in errors is found by walking up to the nearest `.git`.
+- Each managed file declares where it belongs: the repo root or the bakebook's directory. The declaration lives on the managed file, defaulting to the repo root, so every file declared today keeps its meaning. `.gitignore`, `oxfmt.config.ts`, `.pre-commit-config.yaml`, `.releaserc.mjs`, `.github/renovate.json5` and every `.github/workflows/` file belong at the repo root.
+- In a sub bakebook the assembled managed files leave out every repo-root file, so sync, drift, lock and refresh see only the files that belong in its directory. With none left, the managed-content steps add nothing and no `bake.lock` is written; one line in `setup-dev` and `update` says repo-level content is left to the root bakebook.
+- `bake_manage_content` keeps its meaning in a sub bakebook; the switch is not forced off, so a company Space can set it once.
+- A repo-root-only marker (a class attribute like `files_only`, name settled in implementation) is set on `PreCommitSpace`, `ZervFlowGitHubActionsSpace`, `SecurityGitHubActionsSpace`, `RenovateSpace` and `DvcSpace`. The check runs when the bakebook is created, next to the files-only and git-hook checks, reads the marker through the bases, and fails in a sub bakebook naming every marked Space and the git root.
+- `SubmodulesUtils` and `GitHubActionsSpace` are not marked.
+- oxfmt finds the nearest `oxfmt.config.ts` in a parent directory (checked with oxfmt 0.81.0 run from a subdirectory), so a sub bakebook's oxfmt step needs no change.
+- The git-hook checks stay as they are: a sub bakebook cannot list a hook tool, and `lint` needs none.
+- An ADR records the root and sub bakebook rule, amending ADR 0015 and ADR 0016. The glossary gains Root bakebook and Sub bakebook.
+
 ### Docs and release notes
 
 - ADR 0015 and ADR 0016 written; ADR 0012 superseded; ADR 0006 status and rollout amended. Glossary updated (Managed content, Git hook, Hook tool, Hook script, CI step).
@@ -156,12 +194,14 @@ Declared git hooks are read from the bakebook being created, so a bakebook's own
 
 ## Testing Decisions
 
-Good tests here exercise behaviour a project sees: a bakebook class that loads or fails, the steps and commands a stepped command runs, the files a sync writes, and the CLI. They do not call private helpers or assert on how the protocol is assembled. Four existing seams cover everything; no new seam is needed.
+Good tests here exercise behaviour a project sees: a bakebook class that loads or fails, the steps and commands a stepped command runs, the files a sync writes, and the CLI. They do not call private helpers or assert on how the protocol is assembled. Four existing seams cover everything; no new seam is needed. Root and sub bakebooks reuse them from a different project folder.
 
 1. **Defining a bakebook class** (the same moment `bake` loads `bakefile.py`): each load error (two hook tools, declared hook without hook tool, hook tool with switch off and a declared hook, files-only Space with switch off) and each passing case (bare `BaseSpace`, `PreCommitSpace` alone with switch off, a subclass of `PreCommitSpace`, DVC with `PreCommitSpace` and switch on). Prior art: the leftover-flag load error tests in the managed content tests.
 2. **Stepped commands with tool calls faked** (`lint`, `setup-dev`, `update`): switch off runs no managed-content step; switch on keeps today's order; `PreCommitSpace` installs the pre-commit and pre-push stages with DVC; no hook-tool step on a bare `BaseSpace`; DVC issues no install of its own. Prior art: the stepped and fixed-point step tests.
 3. **Rendered managed files** (`TemplateSuite`, expected files, `jactionlint`): `.pre-commit-config.yaml` with `lint` and `dvc-push` from declarations; zerv flow `lint.yml` with and without a hook tool. `TemplateSuite` moves from `ManagedContentSpace` to `BaseSpace` with the switch on. Prior art: the pre-commit config tests and the shared CI template suites.
 4. **The bakebook's CLI app**: `mc` hidden from `--help` when off, and `bake mc sync` failing with the "managed content is off" error.
+
+5. **Root and sub bakebooks**, through seams 1 to 3 run from a project folder with and without a `.git` entry (and a sub folder of it): a sub bakebook built on `BaseSpace` with the switch on loads, writes no `.gitignore`, `oxfmt.config.ts` or `bake.lock`, and prints the skip line; each repo-root-only Space fails at load with the git root in the error, a subclass of one fails too, and `SubmodulesUtils` loads; a folder outside any git repo and a folder with a `.git` file both behave as a root bakebook. Prior art: the files-only load error tests and the sync tests that run in a temporary project folder.
 
 Untouched files with the switch off: run seams 2 and 4 against a project folder that already has managed files and a `bake.lock`, and compare before and after.
 
@@ -174,9 +214,13 @@ The lint tests that opted out of drift through the existing fixture switch to th
 - A managed-content switch per file: detaching covers it (ADR 0006).
 - Renaming the final-managed-files hook zerv flow overrides.
 - Changing what the shared file checks and gitleaks check.
+- A sub bakebook writing its own nested `.gitignore` or `oxfmt.config.ts`: the root files cover the tree. A sub-project that wants its own style overrides it by hand.
+- Checking from a sub bakebook that the root bakebook lists the Spaces it relies on.
+- Bakebooks not built on `BaseSpace` (the glz-projects Terraform bakebooks build on `Bakebook`): nothing here reaches them.
 
 ## Further Notes
 
 - `ManagedContentSpace` and the leftover-flag error were never released, so removing them breaks no released user; `bake_manage_content` users of `v0.0.94` keep working.
 - If #176 and this change ship in one release, fold these release notes into #176's so downstream repos see one upgrade path.
+- Company Spaces that mix general and repo-root-only Spaces cannot be a base for sub bakebooks; they split into a root Space and a service Space. run-abc's `GLZTools` (`TrivyTools`, `BaseSpace`, `CiVars`) has no repo-root-only Space; `TrivyTools` and the other data-kit Spaces were not checked.
 - Watch the template key move for the pre-commit config and the deletion of the old workflow file: both are assumed to work through the normal relock and sync, and are the two places a migration might turn out to be needed.

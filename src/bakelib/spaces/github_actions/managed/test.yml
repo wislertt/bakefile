@@ -39,7 +39,7 @@ jobs:
             {% hook before_tools %}
             - name: setup-mise
               # (editable) pin
-              uses: jdx/mise-action@{% editable pin_test_jdx_mise_action %}3277a0f272901982804abc53abd93520db809be4 # v5.4.0{% endeditable %}
+              uses: jdx/mise-action@{% editable pin_test_jdx_mise_action %}7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0{% endeditable %}
 
             - name: cache-deps
               env:
