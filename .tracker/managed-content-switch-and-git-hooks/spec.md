@@ -2,7 +2,7 @@
 
 Status: ready-for-agent
 
-Branch: `feat/managed-content-switch-and-git-hooks`. Builds on #176 (adopt bakelib_next), which is on `develop` but not in any release (`v0.0.94` does not contain it). Decisions: ADR 0015 (managed content is a switch on `BaseSpace`), ADR 0016 (git hooks declared as data, one hook-tool Space runs them).
+Branch: `feat/managed-content-switch-and-git-hooks`. Builds on #176 (adopt bakelib_next), which is on `develop` but not in any release (`v0.0.94` does not contain it). Decisions: ADR 0015 (managed content is a switch on `BaseSpace`), ADR 0016 (git hooks declared as data, one hook-tool Space runs them), ADR 0013 (stepped commands, rewritten to its final state for the tier and checkpoint changes).
 
 ## Problem Statement
 
@@ -14,14 +14,17 @@ Separately, pre-commit is wired into `BaseSpace`: its tool install, `pre-commit 
 
 A repo can hold more than one bakebook: a **root bakebook** in the `bakefile.py` at the git root, and **non-root bakebooks** in subdirectories (the run-abc services build on `BaseSpace` through a company Space). `BaseSpace` is meant for both, but some managed content only means something at the git root: one `.gitignore` and one `oxfmt.config.ts` cover the whole tree, git hooks live in the repo's single `.git/hooks`, and GitHub reads workflows, Renovate config and release config only from the root. Once a company Space turns managed content on, every non-root bakebook built on it would write its own `.gitignore`, `oxfmt.config.ts` and `bake.lock` into its directory, and a non-root bakebook listing a hook tool or zerv flow would write repo-level files where nothing reads them.
 
+A **stepped command**'s **tiers** are fixed by the Space that declares them. A child can move a step to another tier and change the **default tier**, but cannot add a tier (a `medium` lint tier between fast and slow) or a **checkpoint** before an existing one, and a lint, setup-dev or update step accepts only the parent's tier names. The `--tier`, `-s` and `-f` help texts name the parent's tiers, so a child's tier would make them wrong. The managed `lint` workflow runs `bake lint --slow`, one tier above the default, so a tier a child adds above the default would be silently skipped in CI.
+
 ## Solution
 
 - Managed content returns to `BaseSpace`, turned on by `bake_manage_content`, set in `bakefile.py` only, off by default. `ManagedContentSpace` goes away.
 - While it is off, bake leaves managed files and `bake.lock` alone, hides the `mc` group and runs no managed-content steps. A Space whose only job is writing files fails at load.
 - `BaseSpace` offers a hook-tool protocol: Spaces declare **git hooks** as tool-neutral data, and one **hook tool** Space installs and runs them. `PreCommitSpace` is the first hook tool; a later prek or hk Space replaces it without touching any other Space.
 - Bake checks at load that declared git hooks have a hook tool that can deliver them, and that there is only one hook tool.
-- The zerv flow `pre-commit` CI workflow becomes `lint`: `bake lint --slow`, plus the hook tool's checks when one is listed.
+- The zerv flow `pre-commit` CI workflow becomes `lint`: `bake lint --all-tiers`, plus the hook tool's checks when one is listed.
 - A bakebook whose `bakefile.py` is not at the git root is a non-root bakebook. `BaseSpace` never fails there: it skips the managed files that belong at the repo root and says so once. Spaces made only for the repo root (`PreCommitSpace`, zerv flow, security, Renovate, DVC) fail at load in a non-root bakebook.
+- A child adds a tier or a checkpoint before or after an existing one. Removing, renaming or reordering them means rebuilding the stepped command's collection of steps. A stepped command takes `--all-tiers` (`-a`), which CI uses, and its tier help points to `--plan` instead of naming tiers.
 
 ## User Stories
 
@@ -86,7 +89,7 @@ A repo can hold more than one bakebook: a **root bakebook** in the `bakefile.py`
 
 ### CI
 
-45. As a project on zerv flow, I want one `lint` workflow that runs `bake lint --slow`, so that its name says what it checks whatever hook tool I use.
+45. As a project on zerv flow, I want one `lint` workflow that runs `bake lint --all-tiers`, so that its name says what it checks whatever hook tool I use, and CI runs every tier even one my bakebook added.
 46. As a project on zerv flow with a hook tool, I want the `lint` workflow to also run the hook tool's checks with the command the hook tool gives, so that zerv flow never hard-codes pre-commit.
 47. As a project on zerv flow without a hook tool, I want the `lint` workflow to skip the hook step and its cache, so that the workflow still works and lint still runs in CI.
 48. As a project on zerv flow, I want the old `pre-commit` workflow file removed on sync, so that CI does not run both.
@@ -120,6 +123,25 @@ A repo can hold more than one bakebook: a **root bakebook** in the `bakefile.py`
 70. As a project, I want `SubmodulesUtils` to keep working in a non-root bakebook, so that syncing submodules from a subdirectory, which breaks nothing, is not blocked.
 71. As a Space author writing a Space made only for the repo root, I want to mark it once, so that the non-root bakebook load check covers it with no other change.
 72. As a Space author, I want to say whether each managed file I declare belongs at the repo root or in the bakebook's directory, so that a non-root bakebook skips only the files that belong at the root.
+
+### Shaping stepped commands
+
+73. As a project, I want to add a tier to a stepped command after an existing one (a `medium` lint tier after `fast`), so that I can split checks by cost without restating the parent's tiers.
+74. As a project, I want to add a tier before an existing one, including before the first, so that I can add a tier cheaper than any the parent has.
+75. As a project, I want an error when I give both `before=` and `after=`, or neither, so that a tier's place is never ambiguous.
+76. As a project, I want an error that suggests the closest name when I add a tier next to one that does not exist, or add one that already exists, so that a typo fails on the line that wrote it.
+77. As a project, I want a parent that adds a tier in a later release to keep it in my bakebook, so that adding my own tier never silently drops one of the parent's.
+78. As a project, I want to give a lint, setup-dev or update step a tier I added, with no type checker error, so that my own tier is usable.
+79. As a project, I want to change the default tier to one I added, so that a plain run selects it.
+80. As a project, I want to add a checkpoint before an existing one, as well as after, so that I can place a phase ahead of a parent's first checkpoint.
+81. As a project that needs to remove, rename or reorder tiers or checkpoints, I want to rebuild the command's collection from the parent's steps with my own tiers and checkpoints, so that a wholesale reshape is possible without an operation for each change.
+82. As a project rebuilding that collection, I want a parent step whose tier or checkpoint I dropped to fail with its name, so that a rebuild never silently loses a step.
+83. As a project, I want to run every tier of a stepped command with `--all-tiers` or `-a`, so that I need not know how many tiers there are.
+84. As a project, I want an error when I combine `--all-tiers` with `-s`, `-f` or `--tier`, so that a run selects tiers one way only.
+85. As a project, I want a step named by `--include` to run whatever its tier, with or without `--all-tiers`, so that `--include` keeps its meaning.
+86. As a project, I want `--tier`, `-s` and `-f` in `--help` to describe tiers without naming them and to point to `--plan`, so that help is never wrong for a bakebook that added a tier.
+87. As a project, I want `--plan` to show every tier, mine included, so that I can see what a run selects.
+88. As a project, I want the docs to show how to run more work around a parent's step, preferably as a new step that waits for it, so that I need not replace the parent's step to extend it.
 
 ## Implementation Decisions
 
@@ -171,7 +193,7 @@ Declared git hooks are read from the bakebook being created, so a bakebook's own
 ### CI
 
 - The shared `pre-commit` workflow becomes `lint` everywhere: its file, job and check name, the CI workflow literal stack Spaces target, the default workflows of a CI step, and zerv flow's check job.
-- The workflow always runs `bake lint --slow`; the hook-run step and its cache appear only when the hook-tool CI command is not `None`, and run that command.
+- The workflow always runs `bake lint --all-tiers`; the hook-run step and its cache appear only when the hook-tool CI command is not `None`, and run that command.
 - The `pre-commit` workflow file is no longer produced, so sync deletes it as a managed file bake stopped producing.
 
 ### Root and non-root bakebooks
@@ -186,11 +208,23 @@ Declared git hooks are read from the bakebook being created, so a bakebook's own
 - The git-hook checks stay as they are: a non-root bakebook cannot list a hook tool, and `lint` needs none.
 - An ADR records the root and non-root bakebook rule, amending ADR 0015 and ADR 0016. The glossary gains Root bakebook and Non-root bakebook.
 
+### Shaping stepped commands
+
+- The steps collection gains `add_tier(name, *, before=None, after=None)`, and `add_checkpoint` gains `before=`. Each takes exactly one of `before=` or `after=`; both or neither is an error. Either may place the new name first. An unknown neighbour or a repeated name is an error that suggests the closest name and lists the existing ones, as the other collection errors do.
+- No other new operations: no `remove_tier`, no `remove_checkpoint`, no rename or reorder. A child that needs those rebuilds the collection from the parent's steps with its own tiers, checkpoints and default tier. A parent step left with a tier or checkpoint the rebuild dropped fails at placement with its name.
+- `before=` is fine for tiers and checkpoints, unlike for steps (ADR 0013 rejects it there): they are positions in an ordered list, not waits between steps.
+- Lint, setup-dev and update step types type `tier` as a plain string; the collection checks the name at runtime. The tier literals stay for bakelib's own constants.
+- Every stepped command takes `--all-tiers` (`-a`), a shared option in the bakelib params. It selects every tier and is an error with `-s`, `-f` or `--tier`; `--include` still runs a step whatever its tier.
+- The `--tier` help no longer lists tier names; it says to run `--plan` to see them. `-s` and `-f` help (lint's "-s runs every check", setup-dev and update's "-f skips the platform tier, -ff also skips tools") becomes tier-neutral and points to `--plan` too.
+- Extending a parent step's work needs no new method. The docs show a new step that waits for it as the way to prefer (its own line, time and `--exclude`), and wrapping its `run` with `replace(name, run=...)` as the fallback, noting that the wrapper must return the wrapped run's `Skip` or `Warn` itself.
+
 ### Docs and release notes
 
+- ADR 0013 is rewritten to describe the final model (adding tiers, `before=` on tiers and checkpoints, `--all-tiers` in CI), with no amendment section. Its Considered Options add: replacing the whole tier tuple, remove, rename and reorder operations, a reserved `--tier all`, keeping `--slow` in CI, and tier names in `--help` read from the steps hook.
+- The stepped commands docs cover `add_tier`, `before=`, `--all-tiers`, the rebuild, and the two ways to extend a parent's step. The glossary's Lint step entry is checked against tiers a project adds.
 - ADR 0015 and ADR 0016 written; ADR 0012 superseded; ADR 0006 status and rollout amended. Glossary updated (Managed content, Git hook, Hook tool, Hook script, CI step).
 - Docs: managed content and Spaces pages, the bakebook README example that builds on `ManagedContentSpace`, and this repo's `bakefile.py`.
-- Release notes cover: the switch is off by default and how to turn it on; files-only Spaces need it on; list `PreCommitSpace` to keep git hooks; the DVC hook block change; the `pre-commit` to `lint` workflow and the branch-protection update.
+- Release notes cover: the switch is off by default and how to turn it on; files-only Spaces need it on; list `PreCommitSpace` to keep git hooks; the DVC hook block change; the `pre-commit` to `lint` workflow and the branch-protection update; CI running `bake lint --all-tiers`; `add_tier`, `before=` and `-a`; and the tier-neutral `-s`, `-f` and `--tier` help.
 
 ## Testing Decisions
 
@@ -205,6 +239,8 @@ Good tests here exercise behaviour a project sees: a bakebook class that loads o
 
 Untouched files with the switch off: run seams 2 and 4 against a project folder that already has managed files and a `bake.lock`, and compare before and after.
 
+6. **Shaping stepped commands**, through the steps collection and seam 2: `add_tier` and `add_checkpoint` with `before=` and `after=` (including before the first), the both-or-neither and unknown or repeated name errors, a step on an added tier selected by `-s`, `--tier` and `--all-tiers`, a changed default to an added tier, a rebuild that drops a tier or checkpoint a step uses failing with the step's name, and `--all-tiers` with `-s`, `-f` or `--tier` failing. `--all-tiers` and the tier-neutral help through seam 4 for lint, setup-dev and update; zerv flow `lint.yml` with `bake lint --all-tiers` through seam 3. Prior art: the checkpoint, steps and own-stepped-command tests, and the lint, setup-dev and update stepped tests.
+
 The lint tests that opted out of drift through the existing fixture switch to the switch where that now covers it.
 
 ## Out of Scope
@@ -216,6 +252,9 @@ The lint tests that opted out of drift through the existing fixture switch to th
 - Changing what the shared file checks and gitleaks check.
 - A non-root bakebook writing its own nested `.gitignore` or `oxfmt.config.ts`: the root files cover the tree. A sub-project that wants its own style overrides it by hand.
 - Checking from a non-root bakebook that the root bakebook lists the Spaces it relies on.
+- Removing, renaming or reordering tiers or checkpoints by an operation: a child rebuilds the collection.
+- A method that extends a parent step's function: a new step that waits for it covers it.
+- Tier names in `--help` for a bakebook's actual tiers: `--plan` shows them.
 - Bakebooks not built on `BaseSpace` (the glz-projects Terraform bakebooks build on `Bakebook`): nothing here reaches them.
 
 ## Further Notes
