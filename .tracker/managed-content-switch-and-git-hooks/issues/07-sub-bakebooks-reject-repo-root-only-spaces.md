@@ -4,12 +4,12 @@
 
 **Blocked by:** None (can start immediately)
 
-**Status:** ready-for-agent
+**Status:** resolved
 
-- [ ] A bakebook is a root bakebook when a `.git` entry (directory or file) sits in its `bakefile.py` directory, or when that directory is in no git repo; otherwise it is a sub bakebook. The check reads the current directory and runs no subprocess
-- [ ] A repo-root-only marker (class attribute, like `files_only`) is set on `PreCommitSpace`, `ZervFlowGitHubActionsSpace`, `SecurityGitHubActionsSpace`, `RenovateSpace` and `DvcSpace`; `SubmodulesUtils` and `GitHubActionsSpace` do not carry it
-- [ ] Creating a sub bakebook that lists a marked Space, or a subclass of one, raises `BakebookError` naming every marked Space, saying it belongs in the root bakebook, and naming the git root found by walking up to the nearest `.git`
-- [ ] The same bakebooks load as root bakebooks: in a folder with a `.git` directory, with a `.git` file (worktree or submodule), and outside any git repo
-- [ ] A bare `BaseSpace` sub bakebook and one listing `SubmodulesUtils` load, with the switch on or off
-- [ ] The check runs when the bakebook is created, next to the files-only and git-hook checks; a new Space only needs the marker to be covered
-- [ ] Tests run from temporary project folders with and without `.git`, and from a subfolder of one (prior art: the files-only load error tests)
+- [x] A bakebook is a root bakebook when a `.git` entry (directory or file) sits in its `bakefile.py` directory, or when that directory is in no git repo; otherwise it is a sub bakebook. The check reads the current directory and runs no subprocess
+- [x] A repo-root-only marker (class attribute, like `files_only`) is set on `PreCommitSpace`, `ZervFlowGitHubActionsSpace`, `SecurityGitHubActionsSpace`, `RenovateSpace` and `DvcSpace`; `SubmodulesUtils` and `GitHubActionsSpace` do not carry it
+- [x] Creating a sub bakebook that lists a marked Space, or a subclass of one, raises `BakebookError` naming every marked Space, saying it belongs in the root bakebook, and naming the git root found by walking up to the nearest `.git`
+- [x] The same bakebooks load as root bakebooks: in a folder with a `.git` directory, with a `.git` file (worktree or submodule), and outside any git repo
+- [x] A bare `BaseSpace` sub bakebook and one listing `SubmodulesUtils` load, with the switch on or off
+- [x] The check runs when the bakebook is created, next to the files-only and git-hook checks; a new Space only needs the marker to be covered
+- [x] Tests run from temporary project folders with and without `.git`, and from a subfolder of one (prior art: the files-only load error tests)

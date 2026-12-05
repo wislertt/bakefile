@@ -51,6 +51,7 @@ def _hook_text(hook_id: str, hook: GitHook) -> str:
 
 class PreCommitSpace(BaseSpace):
     hook_tool: ClassVar[str | None] = "pre-commit"
+    repo_root_only: ClassVar[bool] = True
 
     def _get_hook_tool_ci_command(self) -> str | None:
         # CI runs lint on its own

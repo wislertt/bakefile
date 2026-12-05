@@ -6,6 +6,7 @@ from bakelib.spaces.base import BaseSpace
 
 class RenovateSpace(BaseSpace):
     files_only: ClassVar[bool] = True
+    repo_root_only: ClassVar[bool] = True
 
     def _get_managed_files(self) -> dict[str, ManagedFile]:
         return {

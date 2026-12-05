@@ -107,6 +107,8 @@ class DvcSpace(SecretUtils[str | None], BaseSpace):
       nothing else.
     """
 
+    repo_root_only: ClassVar[bool] = True
+
     def _get_git_hooks(self) -> dict[str, GitHook]:
         return {
             **super()._get_git_hooks(),
