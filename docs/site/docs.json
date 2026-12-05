@@ -140,10 +140,6 @@
                 "pages": ["examples/simple", "examples/python-package"]
             },
             {
-                "group": "Release notes",
-                "pages": ["release-notes/step-model"]
-            },
-            {
                 "group": "Troubleshooting",
                 "pages": [
                     "troubleshooting/index",

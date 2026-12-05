@@ -4,6 +4,8 @@ Specs and tickets live as markdown files in `.tracker/`, committed to git. Use G
 
 `.tracker/` replaces the `.scratch/` path that the skills name: wherever a skill says `.scratch/`, use `.tracker/`. `.scratch/` is gitignored throwaway space, never the tracker.
 
+`.tracker/.scratch/<effort>/` (gitignored) holds untracked working notes for an effort whose work happens outside this repo, such as a downstream beta trial. Tickets still go in `.tracker/`.
+
 ## Local conventions (default)
 
 - One feature per directory: `.tracker/<feature-slug>/`, slug matching the branch name where there is one

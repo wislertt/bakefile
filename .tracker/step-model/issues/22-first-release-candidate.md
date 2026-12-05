@@ -15,3 +15,7 @@ Spec: [step model](../spec.md). Decision detail: [rc release to PyPI](09-rc-rele
 - [ ] The release candidate is on PyPI under zerv's version and has its git tag.
 - [ ] A work repo pins the exact version and runs lint, setup-dev and update.
 - [ ] `mise use -g 'pipx:bakefile[extras=locked]@<version>'` installs the exact release candidate (confirmed or recorded as not working).
+
+## Comments
+
+- 2026-12-05: replaced by the 0.0.95 beta trial (`.tracker/.scratch/beta-0.0.95/spec.md`, untracked): betas from the pull request from `develop` into `main`, no `release/1`, rc optional. Resolve this ticket when the trial ends.
