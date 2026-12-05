@@ -456,7 +456,9 @@ def run(
                 **kwargs,
             )
         on_first_output = view.on_first_output
-        if stream and (capture_output or on_first_output is not None):
+        # relayed so the splitter can end a dangling line before a workflow command
+        relay = bake_settings.github_actions_workflow_commands()
+        if stream and (capture_output or on_first_output is not None or relay):
             return _run_with_split(
                 cmd=argv,
                 shell=use_shell,
