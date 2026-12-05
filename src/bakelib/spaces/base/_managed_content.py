@@ -1,6 +1,6 @@
 import warnings
 from pathlib import Path
-from typing import Annotated, Any, ClassVar
+from typing import Annotated, Any, ClassVar, NamedTuple
 
 import typer
 
@@ -37,6 +37,11 @@ TURN_ON_MANAGED_CONTENT = f"set `{SWITCH} = True` on your bakebook class in bake
 warnings.filterwarnings(
     "ignore", message=rf'Field name "{SWITCH}" in ".*" shadows an attribute in parent'
 )
+
+
+class _PlacedFiles(NamedTuple):
+    here: dict[str, ManagedFile]
+    left_to_root: bool
 
 
 class _ManagedContentSpace(_ToolsSpace):
@@ -83,8 +88,8 @@ class _ManagedContentSpace(_ToolsSpace):
         }
 
     def _get_managed_values(self, fetch: Fetch) -> dict[str, str]:
-        gitignore = self._get_managed_files().get(GITIGNORE)
-        if gitignore is None or gitignore.detached or not _belongs_here(gitignore):
+        gitignore = self._managed_files_here().get(GITIGNORE)
+        if gitignore is None or gitignore.detached:
             # nothing renders the section, so it must not fetch
             fetch = Fetch.NEVER
         return {
@@ -100,14 +105,25 @@ class _ManagedContentSpace(_ToolsSpace):
     def _assembled_managed_files(self) -> dict[str, ManagedFile]:
         return self._get_managed_files()
 
-    def _managed_content(self, fetch: Fetch) -> ManagedContent:
+    def _managed_files_here(self) -> dict[str, ManagedFile]:
+        return self._placed_managed_files().here
+
+    def _placed_managed_files(self) -> _PlacedFiles:
         with exit_on_error():
             # a child Space's insert or set_default raises here
-            managed_files = {
-                path: managed_file
-                for path, managed_file in self._assembled_managed_files().items()
-                if _belongs_here(managed_file)
-            }
+            managed_files = self._assembled_managed_files()
+        if not _in_sub_bakebook():
+            return _PlacedFiles(managed_files, left_to_root=False)
+        here = {
+            path: managed_file
+            for path, managed_file in managed_files.items()
+            if managed_file.location == BAKEBOOK_DIR
+        }
+        return _PlacedFiles(here, left_to_root=len(here) < len(managed_files))
+
+    def _managed_content(self, fetch: Fetch) -> ManagedContent:
+        managed_files = self._managed_files_here()
+        with exit_on_error():
             values = self._get_managed_values(fetch)
         return ManagedContent(Path.cwd(), managed_files, values)
 
@@ -175,19 +191,14 @@ class _ManagedContentSpace(_ToolsSpace):
     def _runs_managed_content_steps(self) -> bool:
         if not self._manages_content():
             return False
-        if not _in_sub_bakebook():
-            return True
-        with exit_on_error():
-            managed_files = self._get_managed_files()
-        return any(_belongs_here(managed_file) for managed_file in managed_files.values())
+        # at the repo root every file belongs, so steps are planned without assembling the files
+        return not _in_sub_bakebook() or bool(self._managed_files_here())
 
-    def _announce_stepped_command(self, command: str) -> None:
-        super()._announce_stepped_command(command)
+    def _announce_stepped_command(self) -> None:
+        super()._announce_stepped_command()
         if not self._manages_content() or not _in_sub_bakebook():
             return
-        with exit_on_error():
-            managed_files = self._get_managed_files()
-        if all(_belongs_here(managed_file) for managed_file in managed_files.values()):
+        if not self._placed_managed_files().left_to_root:
             return
         console.info(
             "repo-level managed content is left to the root bakebook at "
@@ -230,7 +241,3 @@ class _ManagedContentSpace(_ToolsSpace):
 def _in_sub_bakebook() -> bool:
     # bake runs from the bakefile.py directory
     return is_sub_bakebook_dir(Path.cwd())
-
-
-def _belongs_here(managed_file: ManagedFile) -> bool:
-    return managed_file.location == BAKEBOOK_DIR or not _in_sub_bakebook()

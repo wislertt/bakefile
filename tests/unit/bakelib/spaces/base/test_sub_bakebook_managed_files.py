@@ -31,21 +31,6 @@ class ServiceSpace(ManagedSpace):
 
 
 @pytest.fixture
-def repo(tmp_path: Path) -> Path:
-    repo = tmp_path / "repo"
-    (repo / ".git").mkdir(parents=True)
-    return repo
-
-
-@pytest.fixture
-def sub(repo: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    sub = repo / "services" / "api"
-    sub.mkdir(parents=True)
-    monkeypatch.chdir(sub)
-    return sub
-
-
-@pytest.fixture
 def ctx(sub: Path) -> Context:
     return context(chdir=sub, dry_run=False)
 
@@ -149,13 +134,28 @@ class TestSubBakebookWithAFileInItsDirectory:
     def test_lint_reports_drift_only_for_that_file(
         self, ctx: Context, capsys: pytest.CaptureFixture
     ) -> None:
-        with ctx, patch.object(ctx, "run"):
+        with ctx, ctx.override_dry_run(True):
             assert exit_code(ServiceSpace().lint) == 1
 
         err = strip_ansi(capsys.readouterr().err)
         assert "config.ts: drift" in err
         assert ".gitignore" not in err
         assert "oxfmt.config.ts" not in err
+
+
+class AssembledServiceSpace(ManagedSpace):
+    def _assembled_managed_files(self) -> dict[str, ManagedFile]:
+        return {
+            **super()._assembled_managed_files(),
+            "config.ts": ManagedFile(FIXTURES, "v1.ts", location=BAKEBOOK_DIR),
+        }
+
+
+class TestSubBakebookWithAFileAddedAfterTheHook:
+    def test_setup_dev_syncs_that_file(self, ctx: Context, sub: Path) -> None:
+        _setup_dev(AssembledServiceSpace(), ctx)
+
+        assert _files(sub) == ["bake.lock", "config.ts"]
 
 
 class TestRootBakebook:

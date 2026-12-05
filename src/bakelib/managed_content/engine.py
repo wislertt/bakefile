@@ -54,7 +54,6 @@ class ManagedFile:
     package: str | None
     name: str
     detached: bool = False
-    # a sub bakebook leaves out every file that belongs at the repo root
     location: Location = field(default=REPO_ROOT, kw_only=True)
     text: str | None = field(default=None, init=False)
     edited_text: str | None = field(default=None, init=False)
