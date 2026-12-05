@@ -802,7 +802,8 @@ class _RunView:
         self._window.command_ended(
             fit_result(self._name, result.returncode, seconds),
             keep_output=failed and check,
-            show=(self._echo and not self._quiet_pass) or failed,
+            # a quiet command the caller lets fail (check=False) is a probe, not a failure
+            show=self._echo and (failed or not self._quiet_pass),
         )
 
     def _wrote(self, line: str) -> None:
