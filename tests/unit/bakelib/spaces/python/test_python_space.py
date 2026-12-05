@@ -1,3 +1,4 @@
+import sys
 from pathlib import Path
 from unittest.mock import patch
 
@@ -89,7 +90,7 @@ class TestPythonSpace:
 
         tools = PythonSpace()._get_required_cli_tools()
 
-        venv_bin = tmp_path.resolve() / ".venv" / "bin"
+        venv_bin = tmp_path.resolve() / ".venv" / ("Scripts" if sys.platform == "win32" else "bin")
         assert tools["python"] == {venv_bin}
         assert tools[".venv/bin/python"] == {venv_bin}
 

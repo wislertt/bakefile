@@ -1,4 +1,5 @@
 import importlib.util
+import sys
 from collections.abc import Callable
 from functools import partial
 from pathlib import Path
@@ -88,7 +89,7 @@ class PythonSpace(BaseSpace):
     def _get_required_cli_tools(self) -> dict[str, set[Path] | None]:
         tools = super()._get_required_cli_tools()
         # looked up per call, since `bake -C` changes directory after bakelib is imported
-        venv_bin = Path.cwd() / ".venv" / "bin"
+        venv_bin = Path.cwd() / ".venv" / ("Scripts" if sys.platform == "win32" else "bin")
         tools["python"] = {venv_bin}
         tools[".venv/bin/python"] = {venv_bin}
         return tools

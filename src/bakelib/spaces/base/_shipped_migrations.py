@@ -1,4 +1,5 @@
 import json
+import shutil
 from datetime import date
 from pathlib import Path
 
@@ -6,25 +7,22 @@ import typer
 
 from bake import Context, console
 from bakelib.managed_content import EXIT_ERROR
+from bakelib.utils._mise import add_missing_mise_tools
 
 from .migration import Migration
+
+SCRIPT_EXTENSIONS = ("js", "mjs", "cjs", "ts", "mts", "cts")
+UNCONVERTIBLE_EXTENSIONS = ("json5", "yaml", "yml", "toml")
 
 PRETTIERRC = ".prettierrc"
 PRETTIER_CONFIG_FILES = (
     PRETTIERRC,
-    *(f"{PRETTIERRC}.{ext}" for ext in ("json", "json5", "yaml", "yml", "toml")),
-    *(
-        f"{stem}.{ext}"
-        for stem in (PRETTIERRC, "prettier.config")
-        for ext in ("js", "mjs", "cjs", "ts", "mts", "cts")
-    ),
+    *(f"{PRETTIERRC}.{ext}" for ext in ("json", *UNCONVERTIBLE_EXTENSIONS)),
+    *(f"{stem}.{ext}" for stem in (PRETTIERRC, "prettier.config") for ext in SCRIPT_EXTENSIONS),
 )
 
 OXFMTRC_FILES = (".oxfmtrc.json", ".oxfmtrc.jsonc")
-OXFMT_CONFIG_FILES = (
-    *OXFMTRC_FILES,
-    *(f"oxfmt.config.{ext}" for ext in ("js", "mjs", "cjs", "ts", "mts", "cts")),
-)
+OXFMT_CONFIG_FILES = (*OXFMTRC_FILES, *(f"oxfmt.config.{ext}" for ext in SCRIPT_EXTENSIONS))
 
 
 def _prettier_config_files() -> list[Path]:
@@ -32,7 +30,7 @@ def _prettier_config_files() -> list[Path]:
 
 
 def _unconvertible(path: Path) -> bool:
-    if path.suffix in (".json5", ".yaml", ".yml", ".toml"):
+    if path.suffix.removeprefix(".") in UNCONVERTIBLE_EXTENSIONS:
         return True
     if path.name != PRETTIERRC:
         return False
@@ -48,14 +46,17 @@ def _oxfmtrc_files() -> list[Path]:
     return [Path(name) for name in OXFMTRC_FILES if Path(name).is_file()]
 
 
-class RemoveReplacedFormatterConfig(Migration):
+class _FormatterConfigMigration(Migration):
     expires = date(2027, 2, 25)
-    description = (
-        "Remove the prettier config and .oxfmtrc.json, replaced by the managed oxfmt.config.ts"
-    )
 
     def __init__(self, *, manages_content: bool) -> None:
         self.manages_content = manages_content
+
+
+class RemoveReplacedFormatterConfig(_FormatterConfigMigration):
+    description = (
+        "Remove the prettier config and .oxfmtrc.json, replaced by the managed oxfmt.config.ts"
+    )
 
     def check(self, ctx: Context) -> bool:
         _ = ctx
@@ -63,24 +64,21 @@ class RemoveReplacedFormatterConfig(Migration):
         return self.manages_content and bool(_prettier_config_files() + _oxfmtrc_files())
 
     def apply(self, ctx: Context) -> None:
-        for path in [*_prettier_config_files(), *_oxfmtrc_files()]:
+        paths = [*_prettier_config_files(), *_oxfmtrc_files()]
+        for path in paths:
             console.warning(
                 f"{path} replaced by the managed oxfmt.config.ts; port any setting you keep "
                 f"to its 'repo' editable block:\n{path.read_text()}"
             )
         # a Python delete, not `rm`, so it works on Windows too
-        for path in [*_prettier_config_files(), *_oxfmtrc_files()]:
+        for path in paths:
             console.cmd(f"rm {path}")
             if not ctx.dry_run:
                 path.unlink()
 
 
-class MigratePrettierConfig(Migration):
-    expires = date(2027, 2, 25)
+class MigratePrettierConfig(_FormatterConfigMigration):
     description = "Convert the prettier config to .oxfmtrc.json, since oxfmt does not read it"
-
-    def __init__(self, *, manages_content: bool) -> None:
-        self.manages_content = manages_content
 
     def check(self, ctx: Context) -> bool:
         _ = ctx
@@ -97,4 +95,10 @@ class MigratePrettierConfig(Migration):
                     markup=False,
                 )
                 raise typer.Exit(EXIT_ERROR)
-        ctx.run("oxfmt --migrate=prettier")
+        if shutil.which("oxfmt") is not None:
+            ctx.run("oxfmt --migrate=prettier")
+            return
+        # migrations run before setup-dev's tools tier, so oxfmt may not be installed yet
+        add_missing_mise_tools(ctx, {"npm:oxfmt"})
+        ctx.run("mise install npm:oxfmt")
+        ctx.run("mise exec -- oxfmt --migrate=prettier")

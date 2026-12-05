@@ -6,10 +6,12 @@ import typer
 from bake import Context, context
 from bake.ui.logger import strip_ansi
 from bakelib.spaces.base import BaseSpace
+from bakelib.spaces.base import _shipped_migrations as shipped_migrations
 from bakelib.spaces.base._shipped_migrations import (
     MigratePrettierConfig,
     RemoveReplacedFormatterConfig,
 )
+from bakelib.utils import _mise as mise
 
 
 class ManagedSpace(BaseSpace):
@@ -214,6 +216,26 @@ class TestMigratePrettierConfig:
             MigratePrettierConfig(manages_content=False).apply(mock_ctx)
 
         assert "oxfmt --migrate=prettier" in capsys.readouterr().err
+
+    def test_apply_installs_oxfmt_through_mise_when_it_is_missing(
+        self,
+        mock_ctx: Context,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture,
+    ) -> None:
+        # setup-dev applies Migrations before its tools tier installs oxfmt
+        (tmp_path / ".prettierrc.json").write_text("{}\n")
+        monkeypatch.setattr(shipped_migrations.shutil, "which", lambda _name: None)
+        monkeypatch.setattr(mise, "local_mise_tools", lambda _ctx: set())
+
+        with mock_ctx:
+            MigratePrettierConfig(manages_content=False).apply(mock_ctx)
+
+        err = strip_ansi(capsys.readouterr().err)
+        assert err.index("mise install npm:oxfmt") < err.index(
+            "mise exec -- oxfmt --migrate=prettier"
+        )
 
     def test_lint_reports_the_pending_migration_with_managed_content_off(
         self, mock_ctx: Context, tmp_path: Path, capsys: pytest.CaptureFixture
