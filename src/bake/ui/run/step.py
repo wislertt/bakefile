@@ -43,6 +43,7 @@ INTERRUPTED_EXIT_CODE = 130
 __all__ = [
     "COLLAPSE_LINES",
     "INTERRUPTED_EXIT_CODE",
+    "ROW_INDENT",
     "ROW_LINES",
     "StepWindow",
     "Window",
@@ -310,7 +311,7 @@ def exit_code_of(exc: BaseException) -> int:
 
 
 # the spaces a row moves right for each step around it
-_INDENT = 2
+ROW_INDENT = 2
 
 
 def _print_marker(marker: str) -> None:
@@ -414,7 +415,7 @@ def step(
     t0 = time.monotonic()
     folded = outer.window if outer is not None else None
     group = outer is None and bake_settings.github_actions_workflow_commands()
-    indent = 0 if folded is not None else _INDENT * step_depth()
+    indent = 0 if folded is not None else ROW_INDENT * step_depth()
     # a dry run prints each command, which a collapsing window would hide
     own = _open(name, folded, group, collapse and not dry_run, name_width, indent)
     row = _Step(

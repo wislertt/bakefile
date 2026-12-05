@@ -2,13 +2,13 @@ import json
 from collections.abc import Callable
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
-from typing import Literal
+from typing import Any, Literal, Self
 
 from rich.markup import escape
 from rich.text import Text
 
 from bake.ui import console
-from bake.ui.look import MARKS, unstyled
+from bake.ui.look import MARKS, RowStatus, unstyled
 from bake.utils.settings import bake_settings
 
 Severity = Literal["success", "info", "warning", "error"]
@@ -35,6 +35,41 @@ class StepsResult:
     interrupted: bool = False
     # left out by tier: never started, so neither passed nor skipped
     not_run: list[str] = field(default_factory=list)
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> Self:
+        return cls(
+            passed=list(data["passed"]),
+            warned=list(data["warned"]),
+            failed=[(name, code) for name, code in data["failed"]],
+            skipped=list(data["skipped"]),
+            seconds=data["seconds"],
+            interrupted=data["interrupted"],
+            # a bake from before not_run writes none
+            not_run=list(data.get("not_run", ())),
+        )
+
+    def record(self, name: str, code: int, status: RowStatus) -> None:
+        if code:
+            self.failed.append((name, code))
+        elif status == "warned":
+            self.warned.append(name)
+        elif status == "skipped":
+            self.skipped.append(name)
+        else:
+            self.passed.append(name)
+
+    def merge(self, other: "StepsResult") -> None:
+        # the time stays this result's own: its caller timed the run that produced the other
+        self.passed += other.passed
+        self.warned += other.warned
+        self.failed += other.failed
+        self.skipped += other.skipped
+        self.not_run += other.not_run
+        self.interrupted = self.interrupted or other.interrupted
+
+    def step_names(self) -> set[str]:
+        return {*self.passed, *self.warned, *self.skipped, *(name for name, _ in self.failed)}
 
 
 @dataclass(frozen=True, slots=True)
@@ -124,18 +159,7 @@ class RunSummary:
                 )
                 for entry in content["entries"]
             ]
-            results = [
-                StepsResult(
-                    passed=list(steps["passed"]),
-                    warned=list(steps["warned"]),
-                    failed=[(name, code) for name, code in steps["failed"]],
-                    skipped=list(steps["skipped"]),
-                    seconds=steps["seconds"],
-                    interrupted=steps["interrupted"],
-                    not_run=list(steps.get("not_run", ())),
-                )
-                for steps in content["step_results"]
-            ]
+            results = [StepsResult.from_dict(steps) for steps in content["step_results"]]
         except (OSError, ValueError, KeyError, TypeError):
             # the process that was to write it died first, or is a bake that does not know how
             return None
@@ -163,14 +187,10 @@ class RunSummary:
             if entry.under is None:
                 continue
             for later, tally in enumerate(self._entries[index + 1 :], index + 1):
-                if tally.steps is not None and entry.under in _step_names(tally.steps):
+                if tally.steps is not None and entry.under in tally.steps.step_names():
                     under.setdefault(later, []).append(entry)
                     break
         return under
-
-
-def _step_names(steps: StepsResult) -> set[str]:
-    return {*steps.passed, *steps.warned, *steps.skipped, *(name for name, _ in steps.failed)}
 
 
 def _print_entry(entry: SummaryEntry, *, nested: bool = False) -> None:

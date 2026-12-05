@@ -14,7 +14,7 @@ from bake.ui.look import gutter_block, print_lines
 from bake.ui.run.display import BatchDisplay, Entry, EntryEnded, EntryStarted, LiveFrame
 from bake.ui.run.main import _kill_all, _kill_process_tree
 from bake.ui.run.step import (
-    _INDENT,
+    ROW_INDENT,
     ROW_LINES,
     StepWindow,
     Window,
@@ -72,7 +72,7 @@ class StepBatch:
         self._host = window if isinstance(window, StepWindow) and window.live else None
         self._folded = window if self._host is None else None
         self._group = outer is None and bake_settings.github_actions_workflow_commands()
-        self._indent = 0 if self._folded is not None else _INDENT * step_depth()
+        self._indent = 0 if self._folded is not None else ROW_INDENT * step_depth()
         if self._host is not None and outer is not None:
             # under the step's row, the rows line up with it where they can
             name_width = max(0, outer.name_width - self._indent)

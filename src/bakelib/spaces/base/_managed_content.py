@@ -26,6 +26,7 @@ from .steps import (
     LintSteps,
     SetupDevStep,
     SetupDevSteps,
+    StepT,
     UpdateStep,
     UpdateSteps,
 )
@@ -43,7 +44,7 @@ warnings.filterwarnings(
 
 class _PlacedFiles(NamedTuple):
     here: dict[str, ManagedFile]
-    left_to_root: bool
+    left_to_root: frozenset[str]
 
 
 class _ManagedContentSpace(_ToolsSpace):
@@ -115,19 +116,20 @@ class _ManagedContentSpace(_ToolsSpace):
             # a child Space's insert or set_default raises here
             managed_files = self._assembled_managed_files()
         if not _in_non_root_bakebook():
-            return _PlacedFiles(managed_files, left_to_root=False)
+            return _PlacedFiles(managed_files, left_to_root=frozenset())
         here = {
             path: managed_file
             for path, managed_file in managed_files.items()
             if managed_file.location == BAKEBOOK_DIR
         }
-        return _PlacedFiles(here, left_to_root=len(here) < len(managed_files))
+        return _PlacedFiles(here, left_to_root=frozenset(managed_files) - frozenset(here))
 
     def _managed_content(self, fetch: Fetch) -> ManagedContent:
-        managed_files = self._managed_files_here()
+        placed = self._placed_managed_files()
         with exit_on_error():
             values = self._get_managed_values(fetch)
-        return ManagedContent(Path.cwd(), managed_files, values)
+        # an older bake may have locked repo-level files here; they are not this bakebook's
+        return ManagedContent(Path.cwd(), placed.here, values, untouched=placed.left_to_root)
 
     def _run_managed_lock(self, *, rebuild: bool = False) -> None:
         self._managed_content(Fetch.NEVER).lock(dry_run=self.ctx.dry_run, rebuild=rebuild)
@@ -137,8 +139,6 @@ class _ManagedContentSpace(_ToolsSpace):
         self._managed_content(fetch).sync(dry_run=dry_run, force=force)
 
     def _get_lint_steps(self) -> LintSteps:
-        if not self._runs_managed_content_steps():
-            return super()._get_lint_steps()
         # before any formatter, so drift is reported against the files as committed
         drift = LintStep(
             self._check_managed_content_drift,
@@ -146,20 +146,16 @@ class _ManagedContentSpace(_ToolsSpace):
             at="pre-format",
             parallel=True,
         )
-        return super()._get_lint_steps().add({"managed-content-drift": drift})
+        return super()._get_lint_steps().add(self._if_managed({"managed-content-drift": drift}))
 
     def _get_setup_dev_steps(self) -> SetupDevSteps:
-        if not self._runs_managed_content_steps():
-            return super()._get_setup_dev_steps()
         # with the files as they are, before anything changes: it needs no installed tool
         sync = SetupDevStep(
             lambda: self._run_managed_sync(dry_run=self.ctx.dry_run, force=False), at="pre"
         )
-        return super()._get_setup_dev_steps().add({"managed-content-sync": sync})
+        return super()._get_setup_dev_steps().add(self._if_managed({"managed-content-sync": sync}))
 
     def _get_update_steps(self) -> UpdateSteps:
-        if not self._runs_managed_content_steps():
-            return super()._get_update_steps()
         # lock with the outgoing templates, before upgrades replace them
         lock = UpdateStep(self._run_managed_lock, at="pre")
         refresh = UpdateStep(
@@ -169,7 +165,9 @@ class _ManagedContentSpace(_ToolsSpace):
         return (
             super()
             ._get_update_steps()
-            .add({"managed-content-lock": lock, "managed-content-refresh": refresh})
+            .add(
+                self._if_managed({"managed-content-lock": lock, "managed-content-refresh": refresh})
+            )
         )
 
     def _check_managed_content_drift(self) -> None:
@@ -178,16 +176,16 @@ class _ManagedContentSpace(_ToolsSpace):
         content.check()
 
     def _get_migrations(self) -> dict[str, Migration]:
-        files = self._managed_files_here() if self._manages_content() else {}
+        files = self._managed_files_here() if self.bake_manage_content else {}
         detached = frozenset(path for path, managed_file in files.items() if managed_file.detached)
         paths = {"managed_paths": frozenset(files) - detached, "detached_paths": detached}
         return {
             **super()._get_migrations(),
             "remove-replaced-formatter-config": RemoveReplacedFormatterConfig(
-                manages_content=self._manages_content(), **paths
+                manages_content=self.bake_manage_content, **paths
             ),
             "migrate-prettier-config": MigratePrettierConfig(
-                manages_content=self._manages_content(), **paths
+                manages_content=self.bake_manage_content, **paths
             ),
         }
 
@@ -196,23 +194,22 @@ class _ManagedContentSpace(_ToolsSpace):
         group_kwargs[MANAGED_CONTENT_GROUP] = GroupKwargs(
             help="Write and check files Spaces manage (alias: mc)",
             aliases=("mc",),
-            hidden=not self._manages_content(),
+            hidden=not self.bake_manage_content,
         )
         return group_kwargs
 
-    @classmethod
-    def _manages_content(cls) -> bool:
-        return cls.bake_manage_content
+    def _if_managed(self, steps: dict[str, StepT]) -> dict[str, StepT]:
+        return steps if self._runs_managed_content_steps() else {}
 
     def _runs_managed_content_steps(self) -> bool:
-        if not self._manages_content():
+        if not self.bake_manage_content:
             return False
         # at the repo root every file belongs, so steps are planned without assembling the files
         return not _in_non_root_bakebook() or bool(self._managed_files_here())
 
     def _announce_stepped_command(self) -> None:
         super()._announce_stepped_command()
-        if not self._manages_content() or not _in_non_root_bakebook():
+        if not self.bake_manage_content or not _in_non_root_bakebook():
             return
         if not self._placed_managed_files().left_to_root:
             return
@@ -223,7 +220,7 @@ class _ManagedContentSpace(_ToolsSpace):
         )
 
     def _require_managed_content(self) -> None:
-        if self._manages_content():
+        if self.bake_manage_content:
             return
         console.error(f"managed content is off: {TURN_ON_MANAGED_CONTENT}")
         raise typer.Exit(EXIT_ERROR)

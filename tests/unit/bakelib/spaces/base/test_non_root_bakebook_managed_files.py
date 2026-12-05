@@ -178,6 +178,57 @@ class TestNonRootBakebookWithOnlyFilesInItsDirectory:
         assert SKIP_LINE not in strip_ansi(capsys.readouterr().err)
 
 
+REPO_LEVEL = [".gitignore", "oxfmt.config.ts"]
+
+
+@pytest.fixture
+def old_lock(repo: Path, sub: Path) -> None:
+    # bake before non-root bakebooks wrote repo-level files next to every bakefile.py
+    (repo / ".git").rename(repo / "git-off")
+    with context(chdir=sub, dry_run=False):
+        ServiceSpace().managed_content_sync()
+    (repo / "git-off").rename(repo / ".git")
+
+
+@pytest.mark.usefixtures("old_lock")
+class TestNonRootBakebookWithRepoLevelFilesInAnOldLock:
+    @pytest.mark.parametrize("space", [ManagedSpace, ServiceSpace])
+    def test_mc_sync_keeps_them_and_says_nothing_about_them(
+        self, space: type[BaseSpace], ctx: Context, sub: Path, capsys: pytest.CaptureFixture
+    ) -> None:
+        capsys.readouterr()
+        with ctx:
+            space().managed_content_sync()
+
+        assert set(_files(sub)) >= set(REPO_LEVEL)
+        err = strip_ansi(capsys.readouterr().err)
+        assert ".gitignore" not in err
+        assert "oxfmt.config.ts" not in err
+
+    def test_mc_sync_keeps_their_lock_entries(self, ctx: Context, sub: Path) -> None:
+        with ctx:
+            ManagedSpace().managed_content_sync()
+
+        lock = (sub / "bake.lock").read_text()
+        assert all(path in lock for path in REPO_LEVEL)
+
+    def test_lint_reports_no_drift(self, ctx: Context, capsys: pytest.CaptureFixture) -> None:
+        capsys.readouterr()
+        with ctx, ctx.override_dry_run(True):
+            assert exit_code(ServiceSpace().lint) == 0
+
+        err = strip_ansi(capsys.readouterr().err)
+        assert ".gitignore" not in err
+        assert "oxfmt.config.ts:" not in err
+
+    def test_a_file_no_space_produces_is_still_deleted(self, ctx: Context, sub: Path) -> None:
+        with ctx:
+            OnlyHereSpace().managed_content_sync()
+            ManagedSpace().managed_content_sync()
+
+        assert "config.ts" not in _files(sub)
+
+
 class TestRootBakebook:
     @pytest.mark.parametrize("git_entry", ["dir", "file", None])
     def test_setup_dev_writes_every_file_and_prints_no_skip_line(
