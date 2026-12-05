@@ -300,6 +300,23 @@ class TestMigratePrettierConfigApply:
 
         assert "cannot read" not in strip_ansi(capsys.readouterr().err)
 
+    def test_dry_run_prints_the_bom_removal_and_keeps_the_file(
+        self, mock_ctx: Context, tmp_path: Path, capsys: pytest.CaptureFixture
+    ) -> None:
+        # oxfmt --migrate=prettier rejects a BOM in an extensionless .prettierrc
+        (tmp_path / ".prettierrc.json").unlink()
+        path = tmp_path / ".prettierrc"
+        path.write_text('﻿{"printWidth": 120}\n', encoding="utf-8")
+
+        with mock_ctx:
+            MigratePrettierConfig(manages_content=False).apply(mock_ctx)
+
+        err = strip_ansi(capsys.readouterr().err)
+        assert err.index("Removing the BOM from .prettierrc") < err.index(
+            "oxfmt --migrate=prettier"
+        )
+        assert path.read_text(encoding="utf-8").startswith("﻿")
+
 
 class TestLintReportsThem:
     @pytest.fixture(autouse=True)

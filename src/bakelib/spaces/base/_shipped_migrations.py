@@ -1,3 +1,4 @@
+import codecs
 import json
 import shutil
 from datetime import date
@@ -50,6 +51,18 @@ def _unconvertible(path: Path) -> bool:
     except ValueError:
         return True
     return False
+
+
+def _strip_prettierrc_bom(ctx: Context) -> None:
+    # oxfmt --migrate=prettier skips the BOM in .prettierrc.json but rejects one in .prettierrc
+    path = Path(PRETTIERRC)
+    if not path.is_file() or not path.read_bytes().startswith(codecs.BOM_UTF8):
+        return
+    console.info(
+        f"Removing the BOM from {path}, which oxfmt --migrate=prettier rejects", markup=False
+    )
+    if not ctx.dry_run:
+        path.write_bytes(path.read_bytes().removeprefix(codecs.BOM_UTF8))
 
 
 def _oxfmt_configs_in(folder: Path) -> list[Path]:
@@ -154,6 +167,7 @@ class MigratePrettierConfig(_FormatterConfigMigration):
                     markup=False,
                 )
                 raise typer.Exit(EXIT_ERROR)
+        _strip_prettierrc_bom(ctx)
         oxfmt = "oxfmt"
         if shutil.which("oxfmt") is None:
             # migrations run before setup-dev's tools tier, so oxfmt may not be installed yet
