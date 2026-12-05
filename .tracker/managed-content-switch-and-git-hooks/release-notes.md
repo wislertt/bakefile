@@ -1,6 +1,6 @@
 # Release notes: managed content switch and git hooks
 
-Upgrade path for downstream repos. If this ships in one release with #176 (adopt bakelib_next), fold these notes into #176's, so a repo sees one upgrade path. Docs: `docs/site/bakelib/managed-content.mdx` ("Turning it on", "Git hooks") and `docs/site/bakelib/spaces.mdx`. Decisions: ADR 0015, ADR 0016.
+Upgrade path for downstream repos. If this ships in one release with #176 (adopt bakelib_next), fold these notes into #176's, so a repo sees one upgrade path. Docs: `docs/site/bakelib/managed-content.mdx` ("Turning it on", "Git hooks") and `docs/site/bakelib/spaces.mdx`. Decisions: ADR 0015, ADR 0016, ADR 0017.
 
 ## Upgrade checklist
 
@@ -8,7 +8,8 @@ Upgrade path for downstream repos. If this ships in one release with #176 (adopt
 2. List `PreCommitSpace` in your bakebook to keep git hooks. Bare `BaseSpace` no longer installs pre-commit.
 3. If you list `DvcSpace`, list `PreCommitSpace` and set `bake_manage_content = True`, or `bakefile.py` fails to load.
 4. On zerv flow, change the required branch-protection check from `pre-commit / pre-commit` to `lint / lint`.
-5. Run `bake mc sync` (with the switch on) and review the diff.
+5. In a repo with a `bakefile.py` below the git root, move `PreCommitSpace`, zerv flow, security, Renovate and `DvcSpace` to the root `bakefile.py`; split a company Space that mixes them with general Spaces into a root Space and a service Space.
+6. Run `bake mc sync` (with the switch on) and review the diff.
 
 ## Managed content is a switch, off by default
 
@@ -56,6 +57,15 @@ Upgrade path for downstream repos. If this ships in one release with #176 (adopt
 - A `CiStep` with `workflows=frozenset({"pre-commit"})` must say `"lint"`; the default workflows are `{"test", "lint"}`.
 - A company Space that anchors on the job by name (`section.index("pre-commit")`) must use `"lint"`.
 
+## Root and sub bakebooks
+
+- A `bakefile.py` whose directory holds a `.git` entry (a directory, or a file in a worktree or submodule), or that is in no git repo, is a root bakebook. One below the git root is a sub bakebook. Bake tells them apart from the directory; you mark nothing.
+- `PreCommitSpace`, `ZervFlowGitHubActionsSpace`, `SecurityGitHubActionsSpace`, `RenovateSpace` and `DvcSpace` (and subclasses of them) fail at load in a sub bakebook. The error names each of them and the git root bake found: list them in the root `bakefile.py` instead. `GitHubActionsSpace` and `SubmodulesSpace` keep working there.
+- With `bake_manage_content = True`, a sub bakebook writes no repo-level managed file: no `.gitignore`, `oxfmt.config.ts`, `.pre-commit-config.yaml`, `.releaserc.mjs`, `.github/renovate.json5` or workflow. `bake lint` still runs oxfmt with the root `oxfmt.config.ts`. A sub bakebook with no file of its own directory runs no managed-content step and writes no `bake.lock`; `bake setup-dev` and `bake update` print `repo-level managed content is left to the root bakebook at <git root>`. `bake mc sync`, `bake mc lock` and `bake lint` print no such line.
+- The switch is not forced off in a sub bakebook, so a company Space can set it once for its roots and its sub bakebooks.
+- A sub bakebook that wrote `.gitignore` or `oxfmt.config.ts` before this release, and has an old `bake.lock`, sees those lock entries as files no Space produces any more. With no file of its own directory it runs no managed-content step, so `setup-dev`, `update` and `lint` leave them alone; a `bake mc sync` you run there deletes each one that still matches the lock and keeps a changed one as a hand file with a note. A sub bakebook whose Spaces declare a file of its own directory (`location=BAKEBOOK_DIR`) still syncs in `setup-dev` and `update`, so its next sync does the same. Move any ignore rules you need to the root `.gitignore` first.
+- **Company Spaces that mix general and repo-root-only Spaces** cannot be a base for sub bakebooks. Split one into a root Space (the general Spaces plus zerv flow, `PreCommitSpace` and the rest) and a service Space (the general Spaces only), and build the root `bakefile.py` on the first and each service `bakefile.py` on the second.
+
 ## For Space authors
 
 - Every Space has the managed-file, managed-value and gitignore methods (`_get_managed_files()`, `_get_managed_values()`, `_get_gitignore_templates()`, `_get_gitignore_lines()`), so `super()` always works. They reach the files only while the bakebook turns the switch on.
@@ -63,4 +73,6 @@ Upgrade path for downstream repos. If this ships in one release with #176 (adopt
 - Git hooks are declared with `_get_git_hooks()`, a dict from id to `GitHook(command, stages)`, extended with `super()`. `_get_pre_commit_hooks()` and raw pre-commit YAML hooks are gone.
 - The git-hook load checks run on the bakebook `bakefile.py` creates, so a Space that declares git hooks, one built on `DvcSpace` included, needs no hook tool or override of its own.
 - A hook-tool Space sets `hook_tool` to its name and returns its CI command from `_get_hook_tool_ci_command()`.
+- A Space made only for the repo root sets `repo_root_only = True`, so a sub bakebook that lists it, or a Space built on it, fails at load. A bakebook cannot set it back to `False`.
+- Each `ManagedFile` has a `location`: `REPO_ROOT` (the default, so every file declared before keeps its meaning) or `BAKEBOOK_DIR`, both from `bakelib.managed_content`. Pass `location=BAKEBOOK_DIR` to `ManagedFile(...)` or `ManagedFile.from_text(...)` for a file a sub bakebook writes in its own directory.
 - `TemplateSuite` sets `bake_manage_content = True` on every Space it renders, and skips the git-hook load checks, since it renders one Space rather than a bakebook.

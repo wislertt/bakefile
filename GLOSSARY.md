@@ -24,6 +24,14 @@ _Avoid_: cwd, user working dir
 A class that holds commands and variables, so tasks can be composed, inherited and reused. A `bakefile.py` exposes one.
 _Avoid_: recipe, task class, bake book
 
+**Root bakebook**:
+A Bakebook whose `bakefile.py` sits at a git root (a checkout, worktree or submodule) or in no git repo at all, so it owns the repo-level content: repo-level managed files, git hooks, workflows.
+_Avoid_: main bakebook, top-level bakebook
+
+**Sub bakebook**:
+A Bakebook whose `bakefile.py` sits below the git root, such as one per service directory. It leaves repo-level content to the Root bakebook and cannot list a Space made only for the repo root. Not the same as a **SubBakebook**, which names a Bakebook a MetaBakebook runs, whatever its directory.
+_Avoid_: service bakebook, nested bakebook, child bakebook
+
 **Space**:
 A reusable Bakebook built on `BaseSpace`, so it carries the project lifecycle commands (setup-dev, lint, test, update), for one concern or project type (Python library, DVC, fnox), including one that only manages files. Class names end in `Space`.
 _Avoid_: recipe, template, plugin, Tools, Mixin (as class-name suffixes)
@@ -134,7 +142,7 @@ Content in a project's files that a Space owns, so every project using that Spac
 _Avoid_: generated file, snippet
 
 **Managed file**:
-A file a Space renders from a template, where the project edits only the editable blocks.
+A file a Space renders from a template, where the project edits only the editable blocks. It belongs either at the repo root (the default, managed only by the Root bakebook) or in the bakebook's own directory.
 _Avoid_: generated file, template file, managed block
 
 **Template**:
