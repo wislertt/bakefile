@@ -16,7 +16,7 @@ from bakelib.spaces.base import (
     UpdateStep,
     UpdateSteps,
 )
-from bakelib.utils._mise import local_mise_tools
+from bakelib.utils._mise import add_missing_mise_tools, local_mise_tools
 
 from .action_pins import bump_action_pins
 
@@ -25,13 +25,15 @@ ACTIONS_UP_MIN_AGE_DAYS = 3
 
 class RemoveActionlint(Migration):
     expires = date(2027, 2, 25)
-    description = "Remove actionlint from the project's mise config, replaced by jactionlint"
+    description = "Replace actionlint with jactionlint and shellcheck in the project's mise config"
+    replacements: ClassVar[set[str]] = {"jactionlint", "shellcheck"}
 
     def check(self, ctx: Context) -> bool:
         return "actionlint" in local_mise_tools(ctx)
 
     def apply(self, ctx: Context) -> None:
         ctx.run("mise unuse actionlint")
+        add_missing_mise_tools(ctx, self.replacements)
 
 
 class GitHubActionsSpace(BaseSpace, CiVars):
