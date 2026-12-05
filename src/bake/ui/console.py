@@ -2,7 +2,7 @@ import os
 import sys
 import textwrap
 from contextlib import AbstractContextManager, contextmanager
-from typing import Any, Literal, NotRequired, TextIO
+from typing import TYPE_CHECKING, Any, Literal, NotRequired, TextIO
 
 import rich
 import rich.style
@@ -16,6 +16,9 @@ from typing_extensions import TypedDict, Unpack
 from bake.ui.look import MARKS, supports_unicode, to_ansi, to_plain, unstyled
 from bake.ui.style import BLUE, BOLD_BLUE, BOLD_GREEN
 from bake.utils.settings import bake_settings
+
+if TYPE_CHECKING:
+    from bake.ui.run.step import Window
 
 OVERFLOW_DEFAULT = "ignore"
 CROP_DEFAULT = False
@@ -214,31 +217,32 @@ def _print_message(
         kwargs.setdefault("markup", False)
     if message_style and not console.no_color:
         kwargs.setdefault("style", message_style)
-    live = _shares_live_area(console)
-    if fold and (console.stderr or live) and _fold_into_step(console, chrome, message, kwargs):
+    if fold and _fold_into_step(console, chrome, message, kwargs):
         return
     # the live area redraws around err's prints only, and on one terminal the streams look alike
-    (err if live else console).print(*chrome, message, **kwargs)
+    (err if _shares_live_area(console) else console).print(*chrome, message, **kwargs)
 
 
-def _shares_live_area(console: Console) -> bool:
+def _step_window() -> "Window | None":
     # lazy: bake.ui.run imports this module
     from bake.ui.run.step import current_step
 
+    step = current_step()
+    return None if step is None else step.window
+
+
+def _shares_live_area(console: Console) -> bool:
     if console.stderr or not console.is_terminal:
         return False
-    step = current_step()
-    return step is not None and step.window is not None and step.window.live
+    window = _step_window()
+    return window is not None and window.live
 
 
 def _fold_into_step(
     console: Console, chrome: list[Text], message: Any, kwargs: PrintKwargs
 ) -> bool:
-    # lazy: bake.ui.run imports this module
-    from bake.ui.run.step import current_step
-
-    step = current_step()
-    if step is None or step.window is None:
+    window = _step_window() if console.stderr or _shares_live_area(console) else None
+    if window is None:
         return False
     # a step that shows as one row keeps its messages with its output: gone on a pass
     text = console.render_str(
@@ -249,7 +253,7 @@ def _fold_into_step(
         highlight=kwargs.get("highlight"),
     )
     for line in Text(" ").join([*chrome, text]).split():
-        step.window.wrote(to_ansi(line))
+        window.wrote(to_ansi(line))
     return True
 
 
@@ -332,7 +336,7 @@ def echo(
     message: Any, *, stderr: bool = False, no_color: bool = False, **kwargs: Unpack[PrintKwargs]
 ) -> None:
     console = _get_console(stderr, no_color=no_color)
-    if (stderr or _shares_live_area(console)) and _fold_into_step(console, [], message, kwargs):
+    if _fold_into_step(console, [], message, kwargs):
         return
     console.print(message, **kwargs)
 

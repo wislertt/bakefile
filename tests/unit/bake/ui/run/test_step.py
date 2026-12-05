@@ -3,7 +3,7 @@ import io
 import re
 import subprocess
 import threading
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 
 import pytest
 import typer
@@ -229,16 +229,42 @@ class TestStepCollapse:
         assert len(lines) == 5
 
     @pytest.mark.usefixtures("live")
-    def test_echo_to_a_terminal_stdout_joins_the_step_output(
-        self, monkeypatch: pytest.MonkeyPatch, err: io.StringIO, capfd: pytest.CaptureFixture[str]
+    @pytest.mark.parametrize(
+        "say",
+        [console.echo, lambda message: console.info(message, stderr=False)],
+        ids=["echo", "info"],
+    )
+    def test_a_terminal_stdout_message_joins_the_step_output(
+        self,
+        say: Callable[[str], None],
+        monkeypatch: pytest.MonkeyPatch,
+        err: io.StringIO,
+        capfd: pytest.CaptureFixture[str],
     ) -> None:
         monkeypatch.setattr(console.out, "_force_terminal", True)
         with pytest.raises(typer.Exit), console.step("Build", collapse=True):
-            console.echo("gate: fresh")
+            say("gate: fresh")
             raise typer.Exit(2)
 
         assert f"  {MARKS.gutter} gate: fresh" in _lines(err)
         assert capfd.readouterr().out == ""
+
+    @pytest.mark.usefixtures("live")
+    def test_echo_while_the_window_is_paused_prints_at_once(
+        self, monkeypatch: pytest.MonkeyPatch, err: io.StringIO, capfd: pytest.CaptureFixture[str]
+    ) -> None:
+        monkeypatch.setattr(console.out, "_force_terminal", True)
+        with console.step("Build", collapse=True):
+            step = step_module.current_step()
+            assert step is not None
+            window = step.window
+            assert window is not None
+            window.pause()
+            console.echo("enter passphrase")
+            window.resume()
+
+        assert "enter passphrase" not in err.getvalue()
+        assert capfd.readouterr().out == "enter passphrase\n"
 
     @pytest.mark.usefixtures("live")
     def test_echo_to_a_piped_stdout_stays_on_stdout(
@@ -250,18 +276,6 @@ class TestStepCollapse:
 
         assert "42" not in err.getvalue()
         assert capfd.readouterr().out == "42\n"
-
-    @pytest.mark.usefixtures("live")
-    def test_info_to_a_terminal_stdout_joins_the_step_output(
-        self, monkeypatch: pytest.MonkeyPatch, err: io.StringIO, capfd: pytest.CaptureFixture[str]
-    ) -> None:
-        monkeypatch.setattr(console.out, "_force_terminal", True)
-        with pytest.raises(typer.Exit), console.step("Build", collapse=True):
-            console.info("gate: fresh", stderr=False)
-            raise typer.Exit(2)
-
-        assert f"  {MARKS.gutter} gate: fresh" in _lines(err)
-        assert capfd.readouterr().out == ""
 
     @pytest.mark.usefixtures("live")
     def test_warning_to_a_terminal_stdout_prints_above_the_live_area(

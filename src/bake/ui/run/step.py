@@ -178,13 +178,20 @@ class StepWindow(Window):
         self._t0 = time.monotonic()
         self.resume()
 
+    @property
+    def live(self) -> bool:
+        # paused for an interactive command, the terminal is the command's: print, do not fold
+        return not self._paused
+
     def pause(self) -> None:
         self._live.stop()
+        self._paused = True
 
     def resume(self) -> None:
         # a new Live: a restarted one first erases as many lines as it drew before, now output
         self._live = _make_live(_StepFrame(self))
         self._live.start()
+        self._paused = False
 
     def widen(self, name_width: int) -> None:
         with self._lock:

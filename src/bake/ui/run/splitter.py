@@ -8,7 +8,7 @@ import sys
 import threading
 import time
 from collections.abc import Callable
-from typing import Any
+from typing import Any, TextIO
 
 # No PTY locks needed - each thread reads from its own PTY fd independently
 # Locks were causing race conditions where threads waited while their process exited
@@ -85,7 +85,7 @@ class OutputSplitter:
         self._pty_locks: dict[int, threading.Lock] = {}
         self._stdout_data = b""
         self._stderr_data = b""
-        self._open_lines: set[Any] = set()
+        self._open_lines: set[TextIO] = set()
 
     def _read_stream(self, stream, target, output_list):
         for line in iter(stream.readline, b""):
