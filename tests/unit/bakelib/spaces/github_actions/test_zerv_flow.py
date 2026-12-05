@@ -574,6 +574,8 @@ class TestDeclaringJobs:
             f"ZervFlowJobs.workflows declares {TEST_WORKFLOW!r}, which a Space already manages"
             in err
         )
+        assert "replace its entry in ZervFlowJobs.workflows" in err
+        assert "not in `_get_managed_files()`" in err
 
     def test_a_child_space_still_changes_a_default_of_a_declared_reusable_workflow(
         self, tmp_path: Path

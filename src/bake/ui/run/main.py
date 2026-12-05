@@ -1041,9 +1041,9 @@ def _apply_color_env(merged_env: dict[str, str], env: SubprocessEnv | None, colo
 def _prepare_subprocess_env(
     env: SubprocessEnv | None = None, color: bool = True, held: bool = False
 ) -> dict[str, str]:
-    # An internal variable reaches a child only as set here or through the caller env below.
+    # inherited internal variables are dropped; only _BAKE_NESTED below and the caller env set one
     merged_env = {k: v for k, v in os.environ.items() if not k.startswith(INTERNAL_ENV_PREFIX)}
-    # a bake whose output this one holds, in a captured run or a step's row, is nested in it
+    # set for every child, since bake cannot tell which one is bake; other tools ignore it
     if held or bake_settings.bake_nested or current_step() is not None:
         merged_env[ENV__BAKE_NESTED] = "1"
 

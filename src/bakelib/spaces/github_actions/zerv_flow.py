@@ -289,7 +289,9 @@ def _check_block_jobs(
 def _already_managed(path: str) -> ManagedContentError:
     return ManagedContentError(
         f"zerv flow: ZervFlowJobs.workflows declares {path!r}, which a Space already manages; "
-        f"give the reusable workflow another path"
+        f"to replace a shared workflow's template, replace its entry in "
+        f"ZervFlowJobs.workflows (in `zerv_flow` or `_get_zerv_flow_jobs()`), not in "
+        f"`_get_managed_files()`; otherwise give the reusable workflow another path"
     )
 
 

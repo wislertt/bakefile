@@ -27,7 +27,23 @@ bakebook = BunSpace()
 | `BunSpace` | `bun run <name>`  | `bun install --frozen-lockfile` | `bun install --frozen-lockfile --ignore-scripts` | `bun update`       | `bun.lock`, `bun.lockb`                    |
 | `NpmSpace` | `npm run <name>`  | `npm ci`                        | `npm ci --ignore-scripts`                        | `npm update`       | `package-lock.json`, `npm-shrinkwrap.json` |
 
-The CI install in the managed workflows skips the lifecycle scripts of dependencies, so a compromised release cannot run code on the CI runner, where the workflow's secrets are; `bake setup-dev` runs them, so local tooling that needs them works. A project whose packages need their scripts in CI overrides `_get_ci_install_commands()`, for example to run `npm rebuild <package>` after the install, or with Bun lists them in `trustedDependencies` of `package.json` and drops the flag there. `_get_ci_install_commands()` starts from `_get_install_commands()`, so a changed install command reaches both.
+CI and `bake setup-dev` deliberately install differently. The CI install in the managed workflows adds `--ignore-scripts`, so the lifecycle scripts of dependencies (`preinstall`, `install`, `postinstall`) never run on the CI runner, where the workflow's secrets are, and a compromised release cannot reach them. `bake setup-dev` runs them, so local tooling that needs them works. The catch: a package that needs its `postinstall` (a native build, a downloaded binary) passes `bake setup-dev` but fails in CI.
+
+There is no setting to turn this off. A project whose packages need their scripts in CI overrides `_get_ci_install_commands()` in its bakebook, either running only the scripts it trusts after the install, or dropping the flag:
+
+```python
+from bakelib import NpmSpace
+
+
+class MyBakebook(NpmSpace):
+    def _get_ci_install_commands(self) -> list[str]:
+        return [*super()._get_ci_install_commands(), "npm rebuild esbuild"]
+
+
+bakebook = MyBakebook()
+```
+
+With Bun, list the packages in `trustedDependencies` of `package.json` and drop the flag (`[c.removesuffix(" --ignore-scripts") for c in super()._get_ci_install_commands()]`); Bun then runs only those packages' scripts. `_get_ci_install_commands()` starts from `_get_install_commands()`, so a changed install command reaches both.
 
 The Space never picks the package manager from the lockfiles it finds, because stray lockfiles happen. Instead, `bake lint` fails on a **stray lockfile**, a lockfile of another package manager (`package-lock.json`, `pnpm-lock.yaml`, `yarn.lock` in a `BunSpace` repo), and names it so you delete it.
 
