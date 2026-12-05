@@ -191,20 +191,24 @@ class TestStepBatch:
         assert re.fullmatch(rf"{MARKS.ok} a  {TIME}", lines[3])
         assert len(lines) == 4
 
-    def test_batch_inside_a_collapsing_step_folds_into_that_step(self, live: io.StringIO) -> None:
+    def test_batch_inside_a_collapsing_step_keeps_its_rows_under_that_step(
+        self, live: io.StringIO
+    ) -> None:
         with pytest.raises(typer.Exit), console.step("Outer", collapse=True):
             with StepBatch(["a", "b"], collapse=True) as batch:
-                _run_each_on_a_thread(batch, {"a": "echo from-a", "b": "echo from-b"})
+                _run_each_on_a_thread(batch, {"a": "echo from-a", "b": "exit 3"})
             raise typer.Exit(1)
 
         lines = _lines(live)
         assert re.fullmatch(rf"{MARKS.fail} Outer  exit 1  {TIME}", lines[0])
-        assert lines[1:4] == [
-            f"  {MARKS.gutter} {MARKS.start} a",
-            f"  {MARKS.gutter} {MARKS.cmd} echo from-a",
-            f"  {MARKS.gutter} from-a",
-        ]
-        assert f"  {MARKS.gutter} {MARKS.start} b" in lines
+        # rows keep the order they end in, which the threads decide
+        rows = sorted(
+            line for line in lines[1:] if line.startswith((f"  {MARKS.ok}", f"  {MARKS.fail}"))
+        )
+        assert re.fullmatch(rf"  {MARKS.ok} a  {TIME}", rows[0])
+        assert re.fullmatch(rf"  {MARKS.fail} b  exit 3  {TIME}", rows[1])
+        assert lines[lines.index(rows[1]) + 1] == f"  │ {MARKS.cmd} exit 3"
+        assert "from-a" not in live.getvalue()
 
     def test_interactive_command_in_a_batch_step_is_an_error(self, live: io.StringIO) -> None:
         _ = live

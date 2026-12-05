@@ -1389,6 +1389,14 @@ def _kill_process_tree(proc: subprocess.Popen) -> None:
             proc.kill()
 
 
+def _kill_all(procs: list[subprocess.Popen[bytes]]) -> None:
+    killers = [threading.Thread(target=_kill_process_tree, args=(proc,)) for proc in procs]
+    for killer in killers:
+        killer.start()
+    for killer in killers:
+        killer.join()
+
+
 @contextlib.contextmanager
 def _sigwinch_forwarder(master_fds: tuple[int, ...], proc: subprocess.Popen):
     # No ctty: the kernel never delivers SIGWINCH, so refresh master winsize and killpg manually

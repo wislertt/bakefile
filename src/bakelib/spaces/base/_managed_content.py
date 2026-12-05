@@ -18,7 +18,7 @@ from bakelib.utils import Fetch
 from bakelib.utils.gitignore import GITHUB, Upstream, render_lines, stack_section
 
 from ._repo_root import find_git_root, is_non_root_bakebook_dir
-from ._shipped_migrations import RemovePrettierConfig
+from ._shipped_migrations import MigratePrettierConfig, RemoveReplacedFormatterConfig
 from ._tools import _ToolsSpace
 from .migration import Migration
 from .steps import (
@@ -180,7 +180,12 @@ class _ManagedContentSpace(_ToolsSpace):
     def _get_migrations(self) -> dict[str, Migration]:
         return {
             **super()._get_migrations(),
-            "remove-prettier-config": RemovePrettierConfig(manages_content=self._manages_content()),
+            "remove-replaced-formatter-config": RemoveReplacedFormatterConfig(
+                manages_content=self._manages_content()
+            ),
+            "migrate-prettier-config": MigratePrettierConfig(
+                manages_content=self._manages_content()
+            ),
         }
 
     def get_group_kwargs(self) -> dict[str, GroupKwargs]:
