@@ -52,6 +52,38 @@ class TestSetupDev:
 
         assert ran == ["pre-commit install --hook-type pre-commit --hook-type pre-push"]
 
+    def test_also_installs_the_default_hook_types_of_the_repos_config(
+        self, project: Path, mock_ctx: Context, capsys: pytest.CaptureFixture
+    ) -> None:
+        (project / ".pre-commit-config.yaml").write_text(
+            "default_install_hook_types: [pre-push, commit-msg]\nrepos: []\n"
+        )
+
+        ran = _ran(capsys, mock_ctx, PreCommitSpace(), "setup_dev")
+
+        assert ran == [
+            "pre-commit install --hook-type commit-msg --hook-type pre-commit --hook-type pre-push"
+        ]
+
+    @pytest.mark.parametrize("text", ["repos: []\n", "repos: [\n", "- a list\n"])
+    def test_installs_only_the_declared_stages_without_readable_default_hook_types(
+        self, text: str, project: Path, mock_ctx: Context, capsys: pytest.CaptureFixture
+    ) -> None:
+        (project / ".pre-commit-config.yaml").write_text(text)
+
+        ran = _ran(capsys, mock_ctx, PreCommitSpace(), "setup_dev")
+
+        assert ran == ["pre-commit install --hook-type pre-commit"]
+
+    def test_installs_the_configs_default_hook_types_without_a_declared_git_hook(
+        self, project: Path, mock_ctx: Context, capsys: pytest.CaptureFixture
+    ) -> None:
+        (project / ".pre-commit-config.yaml").write_text("default_install_hook_types: [pre-push]\n")
+
+        ran = _ran(capsys, mock_ctx, NoGitHooksSpace(), "setup_dev")
+
+        assert ran == ["pre-commit install --hook-type pre-push"]
+
     def test_installs_nothing_without_a_declared_git_hook(
         self, mock_ctx: Context, capsys: pytest.CaptureFixture
     ) -> None:
