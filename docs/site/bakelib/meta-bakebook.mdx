@@ -129,7 +129,7 @@ bakebook = MetaBakebook(
 
 ### Foreach commands with options
 
-`args` also takes a function. Its parameters become the foreach command's own options and arguments, read by typer like any command's, and it returns the arguments for each SubBakebook. A `lint` that runs `--fix -s --tier slow` by default can then offer `--no-fix`:
+`args` also takes a function. Its parameters become the foreach command's own options and arguments, read by typer like any command's, and it returns the arguments for each SubBakebook. A `lint` that runs `--fix -a` (every tier) by default can then offer `--no-fix`:
 
 ```python
 from typing import Annotated
@@ -142,7 +142,7 @@ from bakelib import ForeachCommand, MetaBakebook
 def lint_args(
     fix: Annotated[bool, typer.Option("--fix/--no-fix", help="Fix what lint finds")] = True,
 ) -> list[str]:
-    return [*(["--fix"] if fix else []), "-s", "--tier", "slow"]
+    return [*(["--fix"] if fix else []), "-a"]
 
 
 bakebook = MetaBakebook(
@@ -152,9 +152,9 @@ bakebook = MetaBakebook(
 ```
 
 ```bash
-bake foreach lint              # bake lint --fix -s --tier slow in every SubBakebook
-bake foreach lint --no-fix     # bake lint -s --tier slow
-bake foreach -v lint --no-fix  # bake lint -s --tier slow -v: -v still goes after what the function returns
+bake foreach lint              # bake lint --fix -a in every SubBakebook
+bake foreach lint --no-fix     # bake lint -a
+bake foreach -v lint --no-fix  # bake lint -a -v: -v still goes after what the function returns
 bake foreach lint --tier fast  # exit 2: lint takes only --fix/--no-fix
 bake foreach lint --help       # lists --fix/--no-fix like any typer option
 ```
