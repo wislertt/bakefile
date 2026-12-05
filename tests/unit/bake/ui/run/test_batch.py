@@ -224,7 +224,9 @@ class TestParallelResultLines:
 
         assert "  │ 100%" in shown(live)
 
-    def test_no_start_lines(self, monkeypatch: pytest.MonkeyPatch, live: io.StringIO) -> None:
+    def test_prints_only_result_lines_and_summary(
+        self, monkeypatch: pytest.MonkeyPatch, live: io.StringIO
+    ) -> None:
         fake_commands(monkeypatch)
 
         ParallelCliTaskRunner([task("a")]).run()
@@ -242,6 +244,18 @@ class TestParallelResultLines:
             ParallelCliTaskRunner([task("boom")], show_fail_output=False).run()
 
         assert "out blob" not in "\n".join(shown(live))
+
+    def test_show_fail_output_false_keeps_a_failure_to_one_line_off_a_terminal(
+        self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
+    ) -> None:
+        fake_commands(monkeypatch, {"boom": (["out blob"], 3), "ok": (["from ok"], 0)})
+
+        with pytest.raises(typer.Exit):
+            ParallelCliTaskRunner([task("boom"), task("ok")], show_fail_output=False).run()
+
+        lines = printed(capsys)
+        assert "out blob" not in "\n".join(lines)
+        assert "from ok" in "\n".join(lines)
 
     def test_show_success_output_prints_each_entry_whole_in_order_as_verbose_steps_do(
         self, monkeypatch: pytest.MonkeyPatch, live: io.StringIO
@@ -347,7 +361,7 @@ class TestParallelFailFast:
             runner.run()
 
         assert [c["cmd"] for c in calls] == [["a"]]
-        assert re.fullmatch(rf"0 passed, 1 failed, 2 not run in {TIME}", printed(capsys)[-2])
+        assert re.fullmatch(rf"0 passed, 1 failed, 2 skipped in {TIME}", printed(capsys)[-2])
 
     def test_without_fail_fast_runs_every_task(self, monkeypatch: pytest.MonkeyPatch) -> None:
         calls = fake_commands(monkeypatch, {"a": ([], 1), "b": ([], 1)})
@@ -565,7 +579,7 @@ class TestSequentialCaptured:
             SequentialCliTaskRunner([task("a"), task("b")], stream=False, fail_fast=True).run()
 
         assert [c["cmd"] for c in calls] == [["a"]]
-        assert "1 not run" in "\n".join(printed(capsys))
+        assert "1 skipped" in "\n".join(printed(capsys))
 
     def test_empty_batch_passes(self) -> None:
         SequentialCliTaskRunner([], stream=False).run()
@@ -735,7 +749,7 @@ class TestSequential:
             SequentialCliTaskRunner([task("a"), task("b"), task("c")], fail_fast=True).run()
 
         assert [c["cmd"] for c in calls] == [["a"], ["b"]]
-        assert "1 passed, 1 failed, 1 not run" in "\n".join(printed(capsys))
+        assert "1 passed, 1 failed, 1 skipped" in "\n".join(printed(capsys))
 
     def test_without_fail_fast_runs_every_task(self, monkeypatch: pytest.MonkeyPatch) -> None:
         calls = fake_sequential_run(monkeypatch, failing={"a", "b"})

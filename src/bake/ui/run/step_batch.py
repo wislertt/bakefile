@@ -84,7 +84,7 @@ class StepBatch:
             name_width=name_width,
             indent=self._indent,
         )
-        # every row's start and end, for the batch's summary; drawn only with a live area
+        # kept even with nothing drawn, since the caller's summary reads it
         self.display = display
         # one lock for the display and every row's record; the other keeps a step's lines together
         self._lock = threading.Lock()
@@ -94,7 +94,7 @@ class StepBatch:
         self._live: Live | None = None
         if self._folded is None and not self._group and collapse and console.err.is_interactive:
             self._live = _make_live(LiveFrame(display, self._lock, self._now))
-        self._display = display if self._live is not None or self._host is not None else None
+        self._drawn = display if self._live is not None or self._host is not None else None
         self._nesting: AbstractContextManager[None] = (
             self._host.nest(display, self._lock, self._now)
             if self._host is not None
@@ -142,10 +142,10 @@ class StepBatch:
         # index tells apart rows sharing a name
         index = self._names.index(name) if index is None else index
         row = _Row(
-            self._display,
+            self._drawn,
             index,
             self._lock,
-            trim=self._display is not None,
+            trim=self._drawn is not None,
             on_process_started=self._process_started,
         )
         started = self._now()
@@ -172,7 +172,7 @@ class StepBatch:
             with self._lock:
                 event = EntryEnded(index, exit_code, now, ended.status, ended.note)
                 lines = self.display.apply(event)
-            if self._display is None:
+            if self._drawn is None:
                 self._ended[index] = (row.record, exit_code, now - started, ended)
                 self._print_ended(skip_gaps=False)
                 return
@@ -198,6 +198,8 @@ class StepBatch:
         self, name: str, record: list[str], exit_code: int, seconds: float, row: _Step
     ) -> None:
         _open(name, self._folded, self._group, False, self._name_width, self._indent)
+        if exit_code and not self._show_fail_output:
+            record = []
         for line in record:
             if self._folded is not None:
                 self._folded.wrote(line)

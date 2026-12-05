@@ -158,7 +158,7 @@ class BatchDisplay:
             line.append(f"{len(failed)} failed", style="red")
         if skipped:
             line.append(", ")
-            line.append(f"{skipped} not run", style="yellow")
+            line.append(f"{skipped} skipped", style="yellow")
         line.append(f" in {format_duration(now)}", style="dim")
         lines = [Text(), line]
         for state in failed:

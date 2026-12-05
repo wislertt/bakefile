@@ -249,7 +249,6 @@ class CliTaskRunner:
 
 
 class ParallelCliTaskRunner(CliTaskRunner):
-    # each task is a row of a StepBatch, so it shows as parallel steps do
     def __init__(
         self,
         tasks: list[CliTask],
