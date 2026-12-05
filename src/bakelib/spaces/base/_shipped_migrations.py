@@ -116,7 +116,7 @@ class RemoveReplacedFormatterConfig(_FormatterConfigMigration):
         "or shadowing the repo root's oxfmt config"
     )
 
-    def _replacement(self) -> str | None:
+    def _covering_config_note(self) -> str | None:
         if self._manages_oxfmt_config_here():
             return (
                 f"the managed {OXFMT_CONFIG}; "
@@ -130,7 +130,7 @@ class RemoveReplacedFormatterConfig(_FormatterConfigMigration):
         # nothing would cover this folder, so migrate-prettier-config converts it instead
         return None
 
-    def _replaced(self) -> list[Path]:
+    def _configs_to_remove(self) -> list[Path]:
         local_configs = [
             Path(path.name)
             for path in _oxfmt_configs_in(Path.cwd())
@@ -141,13 +141,16 @@ class RemoveReplacedFormatterConfig(_FormatterConfigMigration):
     def check(self, ctx: Context) -> bool:
         _ = ctx
         # with managed content off the repo owns its formatter configs
-        if not self.manages_content or not self._replaced():
+        if not self.manages_content or not self._configs_to_remove():
             return False
-        return self._replacement() is not None
+        return self._covering_config_note() is not None
 
     def apply(self, ctx: Context) -> None:
-        replacement = self._replacement()
-        paths = self._replaced()
+        replacement = self._covering_config_note()
+        if replacement is None:
+            # the cover check passed, but the covering config went away since
+            return
+        paths = self._configs_to_remove()
         for path in paths:
             console.warning(f"{path} replaced by {replacement}:\n{_read(path)}", markup=False)
         for path in paths:

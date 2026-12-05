@@ -171,7 +171,7 @@ def assert_no_lint_diff(oxfmt: str, folder: Path, before: str | None) -> None:
 class Case:
     space: type[BaseSpace]
     root: dict[str, str]
-    # files of the sub-project the case runs in; None runs it at the repo root
+    # files of the nested folder the case runs in; None runs it at the repo root
     sub: dict[str, str] | None = None
     include: list[str] = field(default_factory=lambda: MIGRATIONS)
     root_after: list[str] | None = None
@@ -273,7 +273,7 @@ CASES = {
         root_after=[".oxfmtrc.json", ".prettierrc.json"],
         settings=ROOT,
     ),
-    "off, a sub-project under the root's config": Case(
+    "off, a nested folder under the root's config": Case(
         Off,
         {"oxfmt.config.ts": ts_config(ROOT)},
         sub=PRETTIERRC,
@@ -323,17 +323,17 @@ CASES = {
     "on, without a managed oxfmt.config.ts a prettier config is converted": Case(
         OnWithoutOxfmtConfig, PRETTIERRC, root_after=CONVERTED_FILES, settings=CONVERTED
     ),
-    "on, a sub-project's configs shadowing the root's are removed": Case(
+    "on, a nested folder's configs shadowing the root's are removed": Case(
         On,
         {"oxfmt.config.ts": ts_config(ROOT)},
         sub={**PRETTIERRC, "oxfmt.config.ts": ts_config(PRETTIER), ".oxfmtrc.json": "{}"},
         sub_after=[],
         settings=ROOT,
     ),
-    "on, a sub-project nothing covers is converted": Case(
+    "on, a nested folder nothing covers is converted": Case(
         On, {}, sub=PRETTIERRC, sub_after=CONVERTED_FILES, settings=CONVERTED
     ),
-    "on at the root, a sub-project with it off": Case(
+    "on at the root, a nested folder with it off": Case(
         Off,
         {"oxfmt.config.ts": TEMPLATE_SHAPED},
         sub=PRETTIERRC,
@@ -344,7 +344,7 @@ CASES = {
 
 
 @pytest.mark.parametrize("case", list(CASES.values()), ids=list(CASES))
-def test_migrations(
+def test_migrations_leave_the_expected_files_and_settings(
     case: Case,
     oxfmt: str,
     repo: Path,
@@ -409,17 +409,17 @@ def test_dry_run_changes_nothing(
     assert "oxfmt --migrate=prettier" in capsys.readouterr().err
 
 
-def test_switching_a_monorepo_to_managed_content(
+def test_switching_a_repo_with_nested_bakebooks_to_managed_content(
     oxfmt: str, repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    # off: no root config, so the sub-project converts its own prettier config
+    # off: no root config, so the nested folder converts its own prettier config
     write(repo / "svc", PRETTIERRC)
     assert apply(Off(), repo / "svc", monkeypatch) == 0
     assert listing(repo / "svc") == CONVERTED_FILES
 
     # on at the root: the managed config is written there
     assert apply(On(), repo, monkeypatch, include=WITH_SYNC) == 0
-    # on in the sub-project: its own config would shadow the root's, so it goes
+    # on in the nested folder: its own config would shadow the root's, so it goes
     assert apply(On(), repo / "svc", monkeypatch) == 0
 
     assert listing(repo / "svc") == []
@@ -496,7 +496,7 @@ def bake(folder: Path, *args: str) -> subprocess.CompletedProcess[str]:
     return run(["bake", *args], cwd=folder, check=False, capture_output=True)
 
 
-def test_bake_setup_dev_in_a_sub_project_under_the_root_config(
+def test_bake_setup_dev_in_a_nested_folder_under_the_root_config(
     oxfmt: str, real_bake: None, repo: Path, tmp_path: Path
 ) -> None:
     _ = real_bake
@@ -538,7 +538,7 @@ def test_bake_update_applies_them_too(
     assert_formats_like(oxfmt, repo, CONVERTED, tmp_path)
 
 
-def test_bake_foreach_setup_dev_across_a_monorepo(
+def test_bake_foreach_setup_dev_across_nested_bakebooks(
     oxfmt: str, real_bake: None, repo: Path, tmp_path: Path
 ) -> None:
     _ = real_bake
@@ -546,14 +546,14 @@ def test_bake_foreach_setup_dev_across_a_monorepo(
     for name in ("a", "b"):
         write(repo / name, {**PRETTIERRC, "bakefile.py": textwrap.dedent(OFF_BAKEFILE)})
 
-    # nothing covers the sub-projects yet, so each converts its own
+    # nothing covers the nested folders yet, so each converts its own
     result = bake(repo, "foreach", "setup-dev", "--include", "apply-migrations")
     assert result.returncode == 0, result.stdout + result.stderr
     for name in ("a", "b"):
         assert listing(repo / name) == sorted(["bakefile.py", *CONVERTED_FILES])
         assert_formats_like(oxfmt, repo / name, CONVERTED, tmp_path)
 
-    # with a root config instead, a fresh sub-project converts nothing
+    # with a root config instead, a fresh nested folder converts nothing
     write(repo, {"oxfmt.config.ts": ts_config(ROOT)})
     write(repo / "c", {**PRETTIERRC, "bakefile.py": textwrap.dedent(OFF_BAKEFILE)})
     meta = META_BAKEFILE.replace('["a", "b"]', '["c"]')

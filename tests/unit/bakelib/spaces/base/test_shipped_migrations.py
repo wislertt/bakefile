@@ -47,8 +47,7 @@ def pending(folder: Path, *, managed: bool, managed_paths: frozenset[str]) -> tu
     return remove, migrate
 
 
-# (managed, managed paths here, root files, svc/ files or None to run at the root)
-# -> (remove-replaced-formatter-config, migrate-prettier-config)
+# (managed, managed paths, root files, svc/ files or None) -> (remove pending, migrate pending)
 WHICH_APPLIES = {
     "off: a prettier config is converted": (
         False, frozenset(), [".prettierrc.json"], None, (False, True)
@@ -59,16 +58,16 @@ WHICH_APPLIES = {
     "off: an .oxfmtrc.json beside it": (
         False, frozenset(), [".prettierrc.json", ".oxfmtrc.json"], None, (False, False)
     ),
-    "off: a sub-project under the root's oxfmt.config.ts": (
+    "off: a nested folder under the root's oxfmt.config.ts": (
         False, frozenset(), ["oxfmt.config.ts"], [".prettierrc.json"], (False, False)
     ),
-    "off: a sub-project under the root's .oxfmtrc.json": (
+    "off: a nested folder under the root's .oxfmtrc.json": (
         False, frozenset(), [".oxfmtrc.json"], [".prettierrc.json"], (False, False)
     ),
-    "off: a sub-project nothing covers": (
+    "off: a nested folder nothing covers": (
         False, frozenset(), [], [".prettierrc.json"], (False, True)
     ),
-    "off: a sub-project's own oxfmt config stays": (
+    "off: a nested folder's own oxfmt config stays": (
         False, frozenset(), ["oxfmt.config.ts"], ["oxfmt.config.ts"], (False, False)
     ),
     "on: the managed config replaces a prettier config": (
@@ -89,20 +88,20 @@ WHICH_APPLIES = {
     "on, oxfmt.config.ts not managed: a prettier config is converted": (
         True, frozenset(), [".prettierrc.json"], None, (False, True)
     ),
-    "on: a sub-project's configs shadow the root's": (
+    "on: a nested folder's configs shadow the root's": (
         True,
         frozenset(),
         ["oxfmt.config.ts"],
         [".prettierrc.json", "oxfmt.config.ts", ".oxfmtrc.json"],
         (True, False),
     ),
-    "on: a sub-project nothing covers is converted": (
+    "on: a nested folder nothing covers is converted": (
         True, frozenset(), [], [".prettierrc.json"], (False, True)
     ),
-    "on: a sub-project nothing covers keeps its oxfmt config": (
+    "on: a nested folder nothing covers keeps its oxfmt config": (
         True, frozenset(), [], ["oxfmt.config.ts"], (False, False)
     ),
-    "on: a sub-project's own managed oxfmt.config.ts stays": (
+    "on: a nested folder's own managed oxfmt.config.ts stays": (
         True, MANAGED_HERE, ["oxfmt.config.ts"], ["oxfmt.config.ts"], (False, False)
     ),
     "on: .prettierignore alone, which oxfmt still reads": (
@@ -117,7 +116,7 @@ class TestWhichMigrationApplies:
         list(WHICH_APPLIES.values()),
         ids=list(WHICH_APPLIES),
     )
-    def test_check(
+    def test_check_reports_which_migration_is_pending(
         self,
         tmp_path: Path,
         monkeypatch: pytest.MonkeyPatch,
@@ -238,7 +237,7 @@ class TestRemoveReplacedFormatterConfigApply:
         assert "'repo' editable block" in err
         assert sorted(p.name for p in tmp_path.iterdir()) == [".prettierignore", "oxfmt.config.ts"]
 
-    def test_names_the_parent_config_that_covers_a_sub_project(
+    def test_names_the_parent_config_that_covers_a_nested_folder(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
     ) -> None:
         (tmp_path / ".git").mkdir()
@@ -253,6 +252,19 @@ class TestRemoveReplacedFormatterConfigApply:
         err = strip_ansi(capsys.readouterr().err)
         assert f"{tmp_path / 'oxfmt.config.ts'}, which oxfmt reads for this folder too" in err
         assert not (tmp_path / "svc" / "oxfmt.config.ts").exists()
+
+    def test_removes_nothing_when_no_config_covers_the_folder_any_more(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        (tmp_path / ".git").mkdir()
+        write(tmp_path / "svc", [".prettierrc.json"])
+        monkeypatch.chdir(tmp_path / "svc")
+
+        ctx = context(chdir=tmp_path / "svc")
+        with ctx:
+            RemoveReplacedFormatterConfig(manages_content=True).apply(ctx)
+
+        assert (tmp_path / "svc" / ".prettierrc.json").is_file()
 
     def test_dry_run_prints_the_removal_and_keeps_the_file(
         self, mock_ctx: Context, tmp_path: Path, capsys: pytest.CaptureFixture
