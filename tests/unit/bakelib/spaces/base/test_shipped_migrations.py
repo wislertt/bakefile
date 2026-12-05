@@ -1,4 +1,5 @@
 from pathlib import Path
+from unittest.mock import patch
 
 import pytest
 import typer
@@ -316,6 +317,46 @@ class TestMigratePrettierConfigApply:
             "oxfmt --migrate=prettier"
         )
         assert path.read_text(encoding="utf-8").startswith("﻿")
+
+
+class TestMigratePrettierConfigApplyForReal:
+    @pytest.fixture(autouse=True)
+    def in_project(self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+        monkeypatch.chdir(tmp_path)
+        monkeypatch.setattr(shipped_migrations.shutil, "which", lambda name: f"/bin/{name}")
+
+    def apply(self, tmp_path: Path, *, oxfmt_writes: str | None) -> None:
+        # stands in for the oxfmt binary, which only the integration tests run
+        def fake_oxfmt(cmd: str, **_kwargs: object) -> None:
+            if cmd.endswith("--migrate=prettier") and oxfmt_writes is not None:
+                (tmp_path / ".oxfmtrc.json").write_text(oxfmt_writes, encoding="utf-8")
+
+        ctx = context(chdir=tmp_path)
+        with ctx, patch.object(ctx, "run", side_effect=fake_oxfmt):
+            MigratePrettierConfig(manages_content=False).apply(ctx)
+
+    def test_strips_the_bom_then_writes_oxfmt_config_ts(self, tmp_path: Path) -> None:
+        path = tmp_path / ".prettierrc"
+        path.write_text('﻿{"printWidth": 120}\n', encoding="utf-8")
+
+        self.apply(tmp_path, oxfmt_writes='{"printWidth": 120}\n')
+
+        assert path.read_text(encoding="utf-8") == '{"printWidth": 120}\n'
+        assert (tmp_path / "oxfmt.config.ts").read_text(encoding="utf-8") == (
+            'export default {\n    "printWidth": 120\n}\n'
+        )
+        assert not (tmp_path / ".oxfmtrc.json").exists()
+
+    def test_stops_when_oxfmt_writes_no_config(
+        self, tmp_path: Path, capsys: pytest.CaptureFixture
+    ) -> None:
+        (tmp_path / ".prettierrc.json").write_text("{}\n")
+
+        with pytest.raises(typer.Exit):
+            self.apply(tmp_path, oxfmt_writes=None)
+
+        assert "wrote no .oxfmtrc.json" in strip_ansi(capsys.readouterr().err)
+        assert not (tmp_path / "oxfmt.config.ts").exists()
 
 
 class TestLintReportsThem:

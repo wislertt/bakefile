@@ -79,7 +79,7 @@ def _parent_oxfmt_config() -> Path | None:
         if configs := _oxfmt_configs_in(parent):
             return configs[0]
         if parent == git_root:
-            return None
+            break
     return None
 
 
