@@ -8,7 +8,7 @@ import pytest
 
 from bake import Context
 from bakelib.managed_content.testing import STAND_IN_GITIGNORE
-from bakelib.spaces.base import ManagedContentSpace
+from bakelib.spaces.base import BaseSpace
 from bakelib.spaces.base import _tools as tools_module
 
 
@@ -40,15 +40,7 @@ def isolate_keyring_backend():
 @pytest.fixture(autouse=True)
 def offline_gitignore_templates(monkeypatch: pytest.MonkeyPatch) -> None:
     # syncing a managed .gitignore fetches github/gitignore templates; unit tests stay offline
-    monkeypatch.setattr(
-        ManagedContentSpace, "_get_gitignore_upstream", lambda _self: STAND_IN_GITIGNORE
-    )
-
-
-@pytest.fixture
-def no_managed_content_drift(monkeypatch: pytest.MonkeyPatch) -> None:
-    # for lint tests of a Space that inherits ManagedContentSpace but checks other steps
-    monkeypatch.setattr(ManagedContentSpace, "_check_managed_content_drift", lambda _self: None)
+    monkeypatch.setattr(BaseSpace, "_get_gitignore_upstream", lambda _self: STAND_IN_GITIGNORE)
 
 
 @pytest.fixture(autouse=True)

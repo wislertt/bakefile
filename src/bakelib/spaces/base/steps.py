@@ -8,7 +8,7 @@ from graphlib import CycleError, TopologicalSorter
 from typing import Any, Literal, Self, TypeVar, get_args
 
 CiPhase = Literal["before_tools", "after_install", "after_test"]
-CiWorkflow = Literal["test", "pre-commit"]
+CiWorkflow = Literal["test", "lint"]
 LintTier = Literal["fast", "slow"]
 SetupDevTier = Literal["project", "tools", "platform"]
 UpdateTier = SetupDevTier
@@ -48,7 +48,7 @@ StepFunction = Callable[[], StepOutcome | subprocess.CompletedProcess[Any] | Non
 class CiStep:
     phase: CiPhase
     text: str
-    workflows: frozenset[CiWorkflow] = frozenset({"test", "pre-commit"})
+    workflows: frozenset[CiWorkflow] = frozenset({"test", "lint"})
     secrets: frozenset[str] = frozenset()
 
 
@@ -74,13 +74,13 @@ class Step:
 @dataclass(frozen=True)
 class LintStep(Step):
     _: KW_ONLY
-    tier: LintTier = "slow"
+    tier: str = "slow"
 
 
 @dataclass(frozen=True)
 class SetupDevStep(Step):
     _: KW_ONLY
-    tier: SetupDevTier = "project"
+    tier: str = "project"
 
 
 SETUP_DEV_CHECKPOINTS = ("pre", "platform", "tools", "project", "post")
@@ -93,7 +93,7 @@ SETUP_DEV_DEFAULT_TIER = PLATFORM_TIER
 @dataclass(frozen=True)
 class UpdateStep(Step):
     _: KW_ONLY
-    tier: UpdateTier = "project"
+    tier: str = "project"
 
 
 UPDATE_CHECKPOINTS = SETUP_DEV_CHECKPOINTS
@@ -110,6 +110,28 @@ def _names(value: str | Sequence[str]) -> tuple[str, ...]:
 def _suggest(name: str, options: Iterable[str]) -> str:
     close = get_close_matches(name, list(options), n=1)
     return f" Did you mean {close[0]!r}?" if close else ""
+
+
+def _placed_next_to(
+    kind: Literal["tier", "checkpoint"],
+    name: str,
+    names: Sequence[str],
+    *,
+    before: str | None,
+    after: str | None,
+) -> list[str]:
+    listed = f"{kind.capitalize()}s: {', '.join(names) or '(none)'}."
+    if before is not None and after is not None:
+        raise StepsError(f"Place {kind} {name!r} with before= or after=, not both. {listed}")
+    neighbour = after if before is None else before
+    if neighbour is None:
+        raise StepsError(f"Place {kind} {name!r} with before= or after=. {listed}")
+    if name in names:
+        raise StepsError(f"{kind.capitalize()} {name!r} already exists. {listed}")
+    if neighbour not in names:
+        raise StepsError(f"No {kind} named {neighbour!r}.{_suggest(neighbour, names)} {listed}")
+    index = names.index(neighbour) + (before is None)
+    return [*names[:index], name, *names[index:]]
 
 
 def _check_not_waiting_for_itself(name: str, waits: Sequence[str]) -> None:
@@ -132,7 +154,7 @@ class Steps(Mapping[str, StepT]):
         for kind, names in (("Checkpoints", checkpoints), ("Tiers", tiers)):
             if repeated := [name for name, count in Counter(names).items() if count > 1]:
                 raise StepsError(f"{kind} repeat a name: {', '.join(map(repr, repeated))}.")
-        self._tiers = tuple(tiers)
+        self._tiers: list[str] = list(tiers)
         if not tiers and default_tier is not None:
             raise StepsError(
                 f"This command has no tiers, so its default tier cannot be {default_tier!r}."
@@ -158,7 +180,7 @@ class Steps(Mapping[str, StepT]):
 
     @property
     def tiers(self) -> tuple[str, ...]:
-        return self._tiers
+        return tuple(self._tiers)
 
     @property
     def default_tier(self) -> str | None:
@@ -229,15 +251,16 @@ class Steps(Mapping[str, StepT]):
         self._steps[name] = dataclasses.replace(step, after=waits)
         return self
 
-    def add_checkpoint(self, name: str, *, after: str) -> Self:
-        if name in self._checkpoints:
-            raise StepsError(f"Checkpoint {name!r} already exists. {self._listed_checkpoints()}")
-        if after not in self._checkpoints:
-            raise StepsError(
-                f"No checkpoint named {after!r}.{_suggest(after, self._checkpoints)} "
-                f"{self._listed_checkpoints()}"
-            )
-        self._checkpoints.insert(self._checkpoints.index(after) + 1, name)
+    def add_checkpoint(
+        self, name: str, *, before: str | None = None, after: str | None = None
+    ) -> Self:
+        self._checkpoints = _placed_next_to(
+            "checkpoint", name, self._checkpoints, before=before, after=after
+        )
+        return self
+
+    def add_tier(self, name: str, *, before: str | None = None, after: str | None = None) -> Self:
+        self._tiers = _placed_next_to("tier", name, self._tiers, before=before, after=after)
         return self
 
     def waits_for(self, name: str) -> tuple[str, ...]:

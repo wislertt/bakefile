@@ -1,5 +1,5 @@
 test:
     uses: $/.github/workflows/test.yml
 
-pre-commit:
-    uses: $/.github/workflows/pre-commit.yml
+lint:
+    uses: $/.github/workflows/lint.yml

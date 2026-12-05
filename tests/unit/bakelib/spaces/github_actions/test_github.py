@@ -45,7 +45,6 @@ def _mise_tools_run(tools: list[str], calls: list[tuple[str, dict[str, object]]]
     return capture_run
 
 
-@pytest.mark.usefixtures("no_managed_content_drift")
 class TestGitHubActionsSpace:
     def test_get_mise_tools_includes_github_tools(self) -> None:
         github_actions_space = GitHubActionsSpace()
@@ -110,7 +109,7 @@ class TestGitHubActionsSpace:
         commands = [
             line.split(" ", 1)[1] for line in err.splitlines() if line.startswith(MARKS.cmd)
         ]
-        assert commands[:-1] == ["pre-commit autoupdate", "actions-up --yes --min-age 3"]
+        assert commands[:-1] == ["actions-up --yes --min-age 3"]
         assert commands[-1].endswith(" post-update -ff")
 
     def test_pin_sources_are_listed_through_super(self) -> None:
@@ -139,7 +138,6 @@ class TestGitHubActionsSpace:
 
         err = strip_ansi(capsys.readouterr().err)
         would_bump = "Would bump action pins in jobs, bakefile.py (dry run)"
-        assert err.index(would_bump) < err.index("pre-commit autoupdate")
         assert err.index(would_bump) < err.index("actions-up --yes --min-age 3")
         assert Path("bakefile.py").read_text() == OLD_JOB
 
@@ -177,7 +175,6 @@ class TestGitHubActionsSpace:
 
         assert steps[:-1] == [
             "actions-up --min-age 3",
-            "pre-commit autoupdate",
             "actions-up --yes --min-age 3",
         ]
         assert steps[-1].endswith(" post-update -ff --concurrency 1")

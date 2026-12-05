@@ -175,9 +175,9 @@ BAKE_UPDATE_EXPECTED=1 uv run pytest tests/unit/bakelib/managed_content/test_tem
 
 The checks live in `bakelib.managed_content.testing.TemplateSuite`, so a package that ships its own Spaces and `managed/` folders reuses them with its own package names and expected folder. `test_templates.py` is the example to copy.
 
-Unit tests never fetch github/gitignore templates from the network. An autouse fixture in `tests/unit/conftest.py` patches `ManagedContentSpace._get_gitignore_upstream()` to `STAND_IN_GITIGNORE` (`bakelib.managed_content.testing`), which writes one line per template, so Space commands that sync a `.gitignore` stay offline. `TemplateSuite` uses the same stand-in unless it is given `gitignore_upstream`. `test_templates.py` passes one that reads a snapshot of the templates `ManagedContentSpace` lists (the three `Global/` ones and `Python`) in `github_gitignore/`, so the expected `.gitignore` shows real content; refresh the snapshot by hand when you want newer upstream text.
+Unit tests never fetch github/gitignore templates from the network. An autouse fixture in `tests/unit/conftest.py` patches `BaseSpace._get_gitignore_upstream()` to `STAND_IN_GITIGNORE` (`bakelib.managed_content.testing`), which writes one line per template, so Space commands that sync a `.gitignore` stay offline. `TemplateSuite` uses the same stand-in unless it is given `gitignore_upstream`. `test_templates.py` passes one that reads a snapshot of the templates `BaseSpace` lists (the three `Global/` ones and `Python`) in `github_gitignore/`, so the expected `.gitignore` shows real content; refresh the snapshot by hand when you want newer upstream text.
 
-A Space built on `ManagedContentSpace` checks managed content drift in `bake lint`. A lint test of such a Space that checks its other steps uses the opt-in `no_managed_content_drift` fixture from `tests/unit/conftest.py`, so the result does not depend on the files in the repo.
+Managed content is off unless a Space sets `bake_manage_content = True`, so a lint test of a Space checks no managed content drift by default. A test of managed content sets the switch on its own test Space; `TemplateSuite` sets it on every Space it renders.
 
 ### Stepped commands
 
@@ -199,7 +199,7 @@ Shared test utilities are available in `tests/utils/`:
 - `flaky.py` - Flaky test handling
 - `post_update.py` - `PostUpdateProcess`, which stands in for the second bake process of `bake update` (see [Stepped commands](#stepped-commands))
 - `bakefiles/run_summary.py` - The `bakefile.py` the run summary tests copy into a temp project and run through `run_cli`
-- `stepped.py` - What the stepped command tests share: the test Spaces (`SteppedSpace` with echo-only lint, setup-dev and update steps, `MarkerSpace` with `MarkerFirst`, `MarkerAfterStack` and the `BOTH_ORDERS` parametrisation for both base orders, `ManagedFirst`, `ManagedAfterStack` and `BOTH_MANAGED_ORDERS`, `PlatformSpace`, `ConfiguredDvcSpace`), the readers of what a run printed (`commands_ran`, `step_rows`, `padded_step_rows`, `plain_text`), and `failing`, `invoke`, `standalone_bakefile` and `NoLive`
+- `stepped.py` - What the stepped command tests share: the test Spaces (`SteppedSpace` with echo-only lint, setup-dev and update steps, `MarkerSpace` with `MarkerFirst`, `MarkerAfterStack` and the `BOTH_ORDERS` parametrisation for both base orders, `ManagedSpace` and `ManagedPythonSpace` (managed content on), `PlatformSpace`, `ConfiguredDvcSpace`), the readers of what a run printed (`commands_ran`, `step_rows`, `padded_step_rows`, `plain_text`), and `failing`, `invoke`, `standalone_bakefile` and `NoLive`
 
 ## Shared Fixtures
 

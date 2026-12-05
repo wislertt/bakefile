@@ -24,6 +24,14 @@ _Avoid_: cwd, user working dir
 A class that holds commands and variables, so tasks can be composed, inherited and reused. A `bakefile.py` exposes one.
 _Avoid_: recipe, task class, bake book
 
+**Root bakebook**:
+A Bakebook whose `bakefile.py` sits at a git root (a checkout, worktree or submodule) or in no git repo at all, so it owns the repo-level content: repo-level managed files, git hooks, workflows.
+_Avoid_: main bakebook, top-level bakebook
+
+**Non-root bakebook**:
+A Bakebook whose `bakefile.py` sits below the git root, such as one per service directory. It leaves repo-level content to the Root bakebook and cannot list a Space made only for the repo root. Not the same as a **SubBakebook**, which names a Bakebook a MetaBakebook runs, whatever its directory.
+_Avoid_: sub bakebook (clashes with SubBakebook), service bakebook, nested bakebook, child bakebook
+
 **Space**:
 A reusable Bakebook built on `BaseSpace`, so it carries the project lifecycle commands (setup-dev, lint, test, update), for one concern or project type (Python library, DVC, fnox), including one that only manages files. Class names end in `Space`.
 _Avoid_: recipe, template, plugin, Tools, Mixin (as class-name suffixes)
@@ -97,14 +105,14 @@ A lockfile of a package manager other than the one a Node Space names (a `packag
 _Avoid_: lockfile detection
 
 **Lint step**:
-A **step** of `bake lint`: a named check, in the fast **tier** (every `bake lint`, so on every commit) or the slow tier (only `bake lint --slow`, as in CI). A step is slow unless its Space marks it fast because it is quick and needs no network; a project can move or drop a step by name.
+A **step** of `bake lint`: a named check in one of lint's **tiers**. The fast tier runs on every `bake lint`, so on every commit; the slow tier, and any tier a project adds, run only when a run selects them, and CI runs every tier. A step is slow unless its Space marks it fast because it is quick and needs no network; a project can move a step to another tier or drop it by name.
 _Avoid_: lint hook, check (bare)
 
 **Stepped command**:
 A command built from a set of named **steps** that a project can add to, replace or drop by name (lint, setup-dev, update).
 
 **Tier**:
-Whether a **step** runs. Each **stepped command** may have its own ordered tiers (lint: fast, slow; setup-dev and update: project, tools, platform), and a run selects every tier up to a point.
+Whether a **step** runs. Each **stepped command** may have its own ordered tiers (lint: fast, slow; setup-dev and update: project, tools, platform), which a project can add to, and a run selects every tier up to a point or all of them.
 
 **Default tier**:
 The highest **tier** a run of a **stepped command** selects when not told otherwise (lint: fast; setup-dev and update: platform).
@@ -124,17 +132,17 @@ _Avoid_: lock (bare), global lock, resource lock
 A **step** that may prompt. It runs alone and is shown with the terminal attached, not folded to one line.
 
 **CI step**:
-A named step a stack Space adds to the shared test or pre-commit workflow, such as Python's coverage upload; a project can drop one by name, and the secrets it needs go with it.
+A named step a stack Space adds to the shared test or lint workflow, such as Python's coverage upload; a project can drop one by name, and the secrets it needs go with it.
 _Avoid_: job (a CI step is one step inside a job)
 
 ## Managed content
 
 **Managed content**:
-Content in a project's files that a Space owns, so every project using that Space carries the same version. It takes one form: the managed file. A project has it only when its bakebook lists `ManagedContentSpace`, directly or through a Space built on it.
+Content in a project's files that a Space owns, so every project using that Space carries the same version. It takes one form: the managed file. A project has it only when its bakebook turns it on; while off, bake leaves the files and `bake.lock` as they are.
 _Avoid_: generated file, snippet
 
 **Managed file**:
-A file a Space renders from a template, where the project edits only the editable blocks.
+A file a Space renders from a template, where the project edits only the editable blocks. It belongs either at the repo root (the default, managed only by the Root bakebook) or in the bakebook's own directory.
 _Avoid_: generated file, template file, managed block
 
 **Template**:
@@ -153,10 +161,6 @@ _Avoid_: hole, editable (as a noun), region, managed block
 A spot in a template that bake fills with text the Space gives in one mapping that child Spaces extend, rewritten on every write.
 _Avoid_: slot, placeholder, variable (bare)
 
-**Pre-commit hook**:
-A check pre-commit runs at a git stage, listed in the `.pre-commit-config.yaml` `ManagedContentSpace` manages; Spaces add their own local ones through `_get_pre_commit_hooks()` (`DvcSpace` adds `dvc-push`).
-_Avoid_: hook (bare), git hook (the script `pre-commit install` writes)
-
 **`bake.lock`**:
 The file at a project's root that records which managed files bake wrote and the editable blocks the project changed.
 _Avoid_: lock (bare), lockfile, manifest, state file
@@ -172,6 +176,24 @@ _Avoid_: adoption, import
 **Drift**:
 A difference between the managed content on disk and what its Spaces would write now.
 _Avoid_: out of sync, stale
+
+**Files-only Space**:
+A Space whose only job is writing managed files, such as zerv flow, security or Renovate, so a bakebook can list it only while managed content is on.
+_Avoid_: managed-content Space, file Space
+
+## Git hooks
+
+**Git hook**:
+A command a Space declares to run once on the whole repo at one or more git stages, such as `lint` at pre-commit or `dvc-push` at pre-push, written in no hook tool's format.
+_Avoid_: hook (bare), pre-commit hook (one hook tool's term)
+
+**Hook tool**:
+The one Space a bakebook lists to install and run its git hooks, such as `PreCommitSpace`; without one, no git hook runs.
+_Avoid_: hook manager, hook runner
+
+**Hook script**:
+The file in `.git/hooks/` that git runs at one stage, installed by the hook tool for every stage the git hooks use.
+_Avoid_: git hook (the declared command, not the file)
 
 ## CI
 
@@ -295,3 +317,17 @@ _Avoid_: glossary file, domain (for the file)
 **Glossary topic**:
 A named set of **Shared language** terms, shown as one subheading in each **Glossary context** that includes it.
 _Avoid_: glossary group, section, category
+
+## Git hooks
+
+**Git hook**:
+A command a Space declares to run at a git stage (pre-commit, pre-push), such as `bake lint` or DVC's `dvc-push`; the hook tool installs and runs it.
+_Avoid_: pre-commit hook (names one hook tool), hook (bare)
+
+**Hook tool**:
+The tool that installs and runs a project's git hooks, such as pre-commit, prek or hk; one Space provides it.
+_Avoid_: hook manager, hook runner
+
+**Hook script**:
+The script a hook tool writes into `.git/hooks/` for each git stage it installs.
+_Avoid_: git hook (the declared command)

@@ -25,6 +25,7 @@ class ShipBakebook(Bakebook):
         fast: params.FastOption = 0,
         slow: params.SlowOption = 0,
         tier: Annotated[list[str] | None, params.tier_option(TIERS)] = None,
+        all_tiers: params.AllTiersOption = False,
         include: params.IncludeOption = None,
         exclude: params.ExcludeOption = None,
         plan: params.PlanOption = False,
@@ -38,6 +39,7 @@ class ShipBakebook(Bakebook):
             fast=fast,
             slow=slow,
             tier=tier,
+            all_tiers=all_tiers,
             include=include,
             exclude=exclude,
             plan=plan,
@@ -113,8 +115,13 @@ class TieredBakebook(ShipBakebook):
         (["-s", "-f"], ["build", "lint", "test"]),
         (["--tier", "slow", "--tier", "fast"], ["build", "lint", "e2e"]),
         (["--tier", "fast", "--tier", "fast"], ["build", "lint"]),
+        (["-a"], ["build", "lint", "test", "e2e"]),
+        (["--all-tiers"], ["build", "lint", "test", "e2e"]),
     ],
-    ids=["default", "slow", "slow-past-top", "fast", "fast-past-bottom", "cancel", "tiers", "dup"],
+    ids=[
+        *("default", "slow", "slow-past-top", "fast", "fast-past-bottom", "cancel", "tiers"),
+        *("dup", "all", "all-long"),
+    ],
 )
 def test_tier_selection_moves_from_the_default_or_picks_tiers_exactly(
     real_ctx: Context, args: list[str], expected: list[str]
@@ -139,8 +146,16 @@ def test_tier_selection_moves_from_the_default_or_picks_tiers_exactly(
             "No tier named 'slwo'. Did you mean 'slow'? Tiers: fast, medium, slow.",
         ),
         (ShipBakebook(), ["--tier", "fast"], "This command has no tiers, so --tier cannot apply."),
+        *(
+            (
+                TieredBakebook(),
+                ["-a", *flags],
+                "--all-tiers picks every tier, so -s, -f and --tier cannot be used with it.",
+            )
+            for flags in (["-s"], ["-f"], ["--tier", "fast"])
+        ),
     ],
-    ids=["with-slow", "unknown", "without-tiers"],
+    ids=["with-slow", "unknown", "without-tiers", "all-with-s", "all-with-f", "all-with-tier"],
 )
 def test_a_wrong_tier_option_fails_before_any_step_runs(
     real_ctx: Context, bakebook: ShipBakebook, args: list[str], message: str
@@ -166,6 +181,34 @@ def test_a_step_named_by_include_runs_whatever_its_tier(real_ctx: Context) -> No
     assert commands_ran(result.output) == ["e2e"]
     [tally] = real_ctx.summary.entries
     assert "not run" not in plain_text(tally)
+
+
+class FastDefaultBakebook(TieredBakebook):
+    def _get_ship_steps(self) -> Steps[Step]:
+        steps = super()._get_ship_steps()
+        return Steps(dict(steps), checkpoints=steps.checkpoints, tiers=TIERS, default_tier="fast")
+
+
+def test_all_tiers_reaches_every_tier_however_far_above_the_default(real_ctx: Context) -> None:
+    slow = invoke(FastDefaultBakebook(), ["-s"], real_ctx)
+    every = invoke(FastDefaultBakebook(), ["-a"], real_ctx)
+
+    assert commands_ran(slow.output) == ["build", "lint", "test"]
+    assert commands_ran(every.output) == ["build", "lint", "test", "e2e"]
+
+
+def test_all_tiers_does_nothing_on_a_command_without_tiers(real_ctx: Context) -> None:
+    result = invoke(FlatBakebook(), ["-a"], real_ctx)
+
+    assert result.exit_code == 0, result.output
+    assert commands_ran(result.output) == ["second", "first"]
+
+
+def test_a_step_named_by_include_runs_alone_with_all_tiers(real_ctx: Context) -> None:
+    result = invoke(TieredBakebook(), ["-a", "--include", "e2e"], real_ctx)
+
+    assert result.exit_code == 0, result.output
+    assert commands_ran(result.output) == ["e2e"]
 
 
 def test_exclude_drops_a_waited_for_step_and_its_waiter_still_runs(real_ctx: Context) -> None:

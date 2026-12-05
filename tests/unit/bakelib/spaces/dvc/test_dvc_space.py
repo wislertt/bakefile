@@ -5,17 +5,21 @@ import pytest
 import typer
 
 from bake import Context
+from bake.cli.common.context import context
 from bake.ui.logger import strip_ansi
 from bake.ui.look import MARKS
+from bakelib import PreCommitSpace
 from bakelib.spaces.dvc.space import DvcSpace, MediaDvcSpace, _extras_for_url, _gc_args, _probe_url
 
 
-class DvcSpaceImpl(DvcSpace):
+class DvcSpaceImpl(DvcSpace, PreCommitSpace):
+    bake_manage_content = True
     dvc_remote_name = "origin"
     dvc_remote_url = "s3://test-bucket/path"
 
 
-class MediaDvcSpaceImpl(MediaDvcSpace):
+class MediaDvcSpaceImpl(MediaDvcSpace, PreCommitSpace):
+    bake_manage_content = True
     dvc_remote_name = "origin"
     dvc_remote_url = "s3://test-bucket/path"
 
@@ -601,8 +605,14 @@ class TestAssertDvcRemoteFailure:
         assert "(s3://test-bucket)" in err
 
 
-@pytest.mark.usefixtures("no_managed_content_drift")
 class TestLifecycleHooks:
+    @pytest.fixture
+    def synced(self, tmp_path, monkeypatch: pytest.MonkeyPatch) -> None:
+        # the switch is on, so lint would stop at drift in an empty project
+        monkeypatch.chdir(tmp_path)
+        with context(chdir=tmp_path, dry_run=False):
+            DvcSpaceImpl().managed_content_sync()
+
     def test_setup_dev_ensures_remote_and_pre_push_hook(
         self,
         mock_ctx: Context,
@@ -617,16 +627,10 @@ class TestLifecycleHooks:
         err = strip_ansi(capsys.readouterr().err)
         assert "dvc init" in err
         assert "remote add origin" in err
-        assert "pre-commit install --hook-type pre-push" in err
+        assert "pre-commit install --hook-type pre-commit --hook-type pre-push" in err
 
-    def test_lint_runs_dvc_check(
-        self,
-        mock_ctx: Context,
-        capsys: pytest.CaptureFixture,
-        monkeypatch: pytest.MonkeyPatch,
-        tmp_path,
-    ) -> None:
-        monkeypatch.chdir(tmp_path)
+    @pytest.mark.usefixtures("synced")
+    def test_lint_runs_dvc_check(self, mock_ctx: Context, capsys: pytest.CaptureFixture) -> None:
         space = DvcSpaceImpl()
         with mock_ctx:
             space.lint()
@@ -634,14 +638,10 @@ class TestLifecycleHooks:
         output = strip_ansi(captured.out + captured.err)
         assert "No dvc repo" in output
 
+    @pytest.mark.usefixtures("synced")
     def test_assert_setup_dev_probes_remote(
-        self,
-        mock_ctx: Context,
-        capsys: pytest.CaptureFixture,
-        monkeypatch: pytest.MonkeyPatch,
-        tmp_path,
+        self, mock_ctx: Context, capsys: pytest.CaptureFixture
     ) -> None:
-        monkeypatch.chdir(tmp_path)
         space = DvcSpaceImpl()
         with mock_ctx:
             space.assert_setup_dev(fast=1)

@@ -38,12 +38,30 @@ ExcludeOption = Annotated[
 ]
 
 
-def tier_option(tiers: Sequence[str] = (), help: str = "Run only this tier (repeatable)"):
-    # the names are the command's own, so they come in here; a misspelt one fails in run_stepped
-    return typer.Option("--tier", help=f"{help}: {', '.join(tiers)}" if tiers else help)
+_SEE_PLAN = ": --plan shows the tiers"
+
+
+def tier_option(tiers: Sequence[str] = (), help: str | None = None):
+    # bakelib's own commands pass no names: a child can add a tier, and --plan shows them all
+    if tiers:
+        return typer.Option(
+            "--tier", help=f"{help or 'Run only this tier (repeatable)'}: {', '.join(tiers)}"
+        )
+    return typer.Option("--tier", help=help or f"Run only this tier (repeatable){_SEE_PLAN}")
 
 
 TierOption = Annotated[list[str] | None, tier_option()]
+AllTiersOption = Annotated[
+    bool, typer.Option("--all-tiers", "-a", help=f"Run every tier{_SEE_PLAN}")
+]
+# a child can add a tier, so the help of a stepped command names none
+StepsFastOption = Annotated[
+    int, fast_option(help=f"Stop one tier below the default (repeatable){_SEE_PLAN}")
+]
+StepsSlowOption = Annotated[
+    int,
+    slow_option(help=f"Reach one tier above the default (repeatable){_SEE_PLAN}"),
+]
 PlanOption = Annotated[
     bool, typer.Option("--plan", help="Print every step in run order and run nothing")
 ]
@@ -65,6 +83,7 @@ ConcurrencyOption = Annotated[
 ]
 
 __all__ = [
+    "AllTiersOption",
     "BakeLogVerbosityField",
     "BdVersionOption",
     "BuildVersionOption",
@@ -80,6 +99,8 @@ __all__ = [
     "PublishTokenOption",
     "PublishVersionOption",
     "SlowOption",
+    "StepsFastOption",
+    "StepsSlowOption",
     "StepsVerboseOption",
     "TierOption",
     "VerboseBoolOption",

@@ -62,7 +62,6 @@ def test_python_package(python_package_copy: Path) -> None:
     assert f"{MARKS.ok} uv" in stderr
     assert f"{MARKS.ok} bakefile" in stderr
     assert f"{MARKS.ok} python" in stderr
-    assert f"{MARKS.ok} pre-commit" in stderr
 
     # assert lint: a passing step's output is hidden, so its row is what shows it passed
     assert f"{MARKS.ok} ruff-check" in stderr

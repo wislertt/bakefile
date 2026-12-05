@@ -24,8 +24,8 @@ from bakelib import (
     BunSpace,
     FnoxSpace,
     GitHubActionsSpace,
-    ManagedContentSpace,
     NpmSpace,
+    PreCommitSpace,
     PythonSpace,
     RustSpace,
     SubmodulesSpace,
@@ -34,9 +34,10 @@ from bakelib import (
 )
 from tests.utils.post_update import PostUpdateProcess
 from tests.utils.stepped import (
-    BOTH_MANAGED_ORDERS,
     BOTH_ORDERS,
     ConfiguredDvcSpace,
+    ManagedPythonSpace,
+    ManagedSpace,
     PlatformSpace,
     SteppedSpace,
     commands_ran,
@@ -292,6 +293,7 @@ def test_update_runs_the_steps_below_post_then_starts_post_update(
         ({"fast": 2, "slow": 1}, "-ff -s"),
         ({"tier": ["project"]}, "--tier project"),
         ({"tier": ["project", "tools"]}, "--tier project --tier tools"),
+        ({"all_tiers": True}, "--all-tiers"),
         ({"fail_fast": False}, "--no-fail-fast"),
         ({"concurrency": 3}, "--concurrency 3"),
         ({"verbose": True}, "-v"),
@@ -801,6 +803,25 @@ def test_update_cli_s_adds_back_a_tier_that_ff_dropped(real_ctx: Context) -> Non
     ]
 
 
+class ProjectDefaultSpace(HandoverSpace):
+    def _get_update_steps(self) -> UpdateSteps:
+        return super()._get_update_steps().set_default_tier("project")
+
+
+def test_update_cli_all_tiers_runs_every_tier_in_both_processes(real_ctx: Context) -> None:
+    result = invoke(ProjectDefaultSpace(), ["update", "-a", "--plan"], real_ctx)
+
+    assert result.exit_code == 0, result.output
+    assert all(row["SELECTED"] == "yes" for row in _plan_table(result.output))
+
+
+def test_post_update_cli_takes_all_tiers(real_ctx: Context) -> None:
+    result = invoke(ProjectDefaultSpace(), ["post-update", "-a"], real_ctx)
+
+    assert result.exit_code == 0, result.output
+    assert commands_ran(result.output) == ["post-a", "post-tools"]
+
+
 def test_post_update_cli_takes_s(real_ctx: Context) -> None:
     result = invoke(HandoverSpace(), ["post-update", "-ff", "-s"], real_ctx)
 
@@ -863,14 +884,11 @@ def test_a_sibling_space_places_update_steps_by_checkpoint_whatever_the_base_ord
         "uv python upgrade",
         "uv tool upgrade --all",
         "echo after-mise-upgrade",
-        "pre-commit autoupdate",
         "uv lock --upgrade",
         "uv sync --all-extras --all-groups",
         "post-update -f",
     ]
     assert [err.index(text) for text in order] == sorted(err.index(text) for text in order)
-    # inside a checkpoint the declared order decides, so only the checkpoint is promised
-    assert err.index("pre-commit autoupdate") < err.index("echo project")
     assert err.index("echo project") < err.index("post-update -f")
     assert "echo after-upgrade" not in err
 
@@ -888,19 +906,18 @@ def test_a_sibling_space_step_at_post_runs_in_post_update(
     assert "pre-commit autoupdate" not in err
 
 
-@BOTH_MANAGED_ORDERS
 def test_update_locks_managed_content_before_any_upgrade_and_refreshes_it_in_post_update(
-    space: type[BaseSpace], project: Path, mock_ctx: Context, capsys: pytest.CaptureFixture
+    project: Path, mock_ctx: Context, capsys: pytest.CaptureFixture
 ) -> None:
     with mock_ctx, patch.object(bake_settings, "platform", "macos"):
-        space().update(plan=True)
+        ManagedPythonSpace().update(plan=True)
 
     names = [row["STEP"] for row in _plan_table(capsys.readouterr().out)]
     assert names[0] == "managed-content-lock"
     assert names[-2:] == ["apply-migrations", "managed-content-refresh"]
 
     with mock_ctx:
-        space().post_update()
+        ManagedPythonSpace().post_update()
 
     err = strip_ansi(capsys.readouterr().err)
     assert "would write oxfmt.config.ts" in err
@@ -918,7 +935,6 @@ def test_the_pep723_bakefile_step_is_planned_only_for_a_bakefile_with_pep723_met
 
     captured = capsys.readouterr()
     err = strip_ansi(captured.err)
-    assert "pre-commit autoupdate" in err
     assert ("bakefile lock --upgrade" in err) is standalone
     assert ("bakefile sync" in err) is standalone
     assert ("pep723-bakefile-upgrade" in captured.out) is standalone
@@ -937,7 +953,6 @@ def test_update_runs_the_platform_then_the_tools_then_the_project_steps(
         "mise upgrade",
         "uv python upgrade",
         "uv tool upgrade --all",
-        "pre-commit autoupdate",
         "post-update",
     ]
     assert [err.index(text) for text in order] == sorted(err.index(text) for text in order)
@@ -1012,7 +1027,6 @@ BASE_STEPS = {
     "mise-upgrade": ("tools", "tools", *ALONE),
     "uv-python-upgrade": ("tools", "tools", *PARALLEL),
     "uv-tool-upgrade": ("tools", "tools", *PARALLEL),
-    "pre-commit-autoupdate": ("project", "project", *PARALLEL),
     "apply-migrations": ("project", "post", *ALONE),
 }
 MANAGED_STEPS = {
@@ -1026,7 +1040,7 @@ MANAGED_STEPS = {
     ("space", "expected"),
     [
         (BaseSpace, BASE_STEPS),
-        (ManagedContentSpace, MANAGED_STEPS),
+        (ManagedSpace, MANAGED_STEPS),
         (PythonSpace, {**BASE_STEPS, "uv-upgrade": ("project", "project", *PARALLEL)}),
         (
             RustSpace,
@@ -1043,13 +1057,20 @@ MANAGED_STEPS = {
         (
             GitHubActionsSpace,
             {
-                **MANAGED_STEPS,
+                **BASE_STEPS,
                 "action-pin-sources": ("project", "project", *ALONE),
                 "actions-up": ("project", "project", *PARALLEL),
             },
         ),
         (FnoxSpace, BASE_STEPS),
-        (ConfiguredDvcSpace, MANAGED_STEPS),
+        (
+            ConfiguredDvcSpace,
+            {**MANAGED_STEPS, "pre-commit-autoupdate": ("project", "project", *PARALLEL)},
+        ),
+        (
+            PreCommitSpace,
+            {**BASE_STEPS, "pre-commit-autoupdate": ("project", "project", *PARALLEL)},
+        ),
     ],
     ids=lambda value: value.__name__ if isinstance(value, type) else "",
 )
@@ -1073,7 +1094,10 @@ def test_built_in_update_steps_match_the_audit(
 def test_built_in_update_steps_run_in_the_audited_order(
     mock_ctx: Context, capsys: pytest.CaptureFixture
 ) -> None:
-    class Everything(GitHubActionsSpace, SubmodulesSpace, RustSpace, PythonSpace, BunSpace): ...
+    class Everything(
+        GitHubActionsSpace, SubmodulesSpace, RustSpace, PythonSpace, BunSpace, PreCommitSpace
+    ):
+        bake_manage_content = True
 
     with mock_ctx:
         Everything().update(plan=True)

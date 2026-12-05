@@ -89,13 +89,6 @@ def test_a_changed_install_command_reaches_ci() -> None:
     assert NoExtrasSpace()._get_ci_install_commands() == ["uv sync --all-groups --frozen"]
 
 
-def test_setup_dev_installs_after_pre_commit_install(
-    mock_ctx: Context, capsys: pytest.CaptureFixture
-) -> None:
-    lines = _setup_dev_lines(PythonBunSpace(), mock_ctx, capsys)
-    assert lines.index("pre-commit install") < lines.index(BUN_INSTALL)
-
-
 def test_a_changed_install_command_reaches_setup_dev(
     mock_ctx: Context, capsys: pytest.CaptureFixture
 ) -> None:

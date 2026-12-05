@@ -5,6 +5,7 @@ import pytest
 from bakelib.managed_content.testing import STAND_IN_GITIGNORE, TemplateCase, TemplateSuite
 from bakelib.spaces.base import CiStep
 from bakelib.spaces.dvc import DvcSpace
+from bakelib.spaces.git_hooks import PreCommitSpace
 from bakelib.spaces.github_actions import (
     ZERV_CD_VERSIONING,
     ZERV_CHECK_DEPLOY_ENV_LABELS,
@@ -42,28 +43,35 @@ def _snapshot_template(sha: str, path: str) -> str:
 GITHUB_GITIGNORE_SNAPSHOT = Upstream(latest_sha=lambda: SNAPSHOT_SHA, template=_snapshot_template)
 
 
-class ZervFlowPythonSpace(ZervFlowGitHubActionsSpace, PythonSpace):
+class ManagedFlow(ZervFlowGitHubActionsSpace):
+    bake_manage_content = True
+
+
+class ZervFlowPythonSpace(ManagedFlow, PythonSpace):
     zerv_flow = ZERV_FLOW
 
 
-class ZervFlowPythonLibSpace(ZervFlowGitHubActionsSpace, PythonLibSpace):
+class ZervFlowPythonLibSpace(ManagedFlow, PythonLibSpace):
     zerv_flow = ZERV_FLOW_PYTHON_LIB
 
 
-class ZervFlowBunSpace(ZervFlowGitHubActionsSpace, BunSpace):
+class ZervFlowBunSpace(ManagedFlow, BunSpace):
     zerv_flow = ZERV_FLOW
 
 
-class ZervFlowNpmSpace(ZervFlowGitHubActionsSpace, NpmSpace):
+class ZervFlowNpmSpace(ManagedFlow, NpmSpace):
     zerv_flow = ZERV_FLOW
 
 
-class ZervFlowRustSpace(ZervFlowGitHubActionsSpace, RustSpace):
+class ZervFlowRustSpace(ManagedFlow, RustSpace):
     zerv_flow = ZERV_FLOW
 
 
-class ZervFlowPythonBunSpace(ZervFlowGitHubActionsSpace, PythonSpace, BunSpace):
+class ZervFlowPythonBunSpace(ManagedFlow, PythonSpace, BunSpace):
     zerv_flow = ZERV_FLOW
+
+
+class ZervFlowPythonPreCommitSpace(ZervFlowPythonSpace, PreCommitSpace): ...
 
 
 class ZervFlowPythonNoSonarSpace(ZervFlowPythonSpace):
@@ -73,14 +81,14 @@ class ZervFlowPythonNoSonarSpace(ZervFlowPythonSpace):
         return steps
 
 
-class ZervFlowMinimalSpace(ZervFlowGitHubActionsSpace):
+class ZervFlowMinimalSpace(ManagedFlow):
     zerv_flow = ZervFlowJobs(
         ci=ZervFlowWorkflow(versioning=ZERV_CI_VERSIONING_MINIMAL),
         cd=ZervFlowWorkflow(versioning=ZERV_CD_VERSIONING),
     )
 
 
-class ZervFlowGatesSpace(ZervFlowGitHubActionsSpace):
+class ZervFlowGatesSpace(ManagedFlow):
     zerv_flow = ZervFlowJobs(
         ci=ZervFlowWorkflow(
             versioning=ZERV_CI_VERSIONING,
@@ -89,6 +97,10 @@ class ZervFlowGatesSpace(ZervFlowGitHubActionsSpace):
         ),
         cd=ZervFlowWorkflow(versioning=ZERV_CD_VERSIONING),
     )
+
+
+class DvcPreCommitSpace(DvcSpace, PreCommitSpace):
+    bake_manage_content = True
 
 
 STEPS_JOB = """\
@@ -108,7 +120,7 @@ steps:
 """
 
 
-class ZervFlowStepsSpace(ZervFlowGitHubActionsSpace):
+class ZervFlowStepsSpace(ManagedFlow):
     zerv_flow = ZervFlowJobs(
         ci=ZervFlowWorkflow(
             versioning=ZERV_CI_VERSIONING,
@@ -131,10 +143,12 @@ SUITE = TemplateSuite(
         ZervFlowNpmSpace,
         ZervFlowRustSpace,
         ZervFlowPythonBunSpace,
+        ZervFlowPythonPreCommitSpace,
         ZervFlowPythonNoSonarSpace,
         ZervFlowMinimalSpace,
         ZervFlowGatesSpace,
         ZervFlowStepsSpace,
+        DvcPreCommitSpace,
     ],
 )
 CASES = SUITE.cases()
@@ -174,7 +188,7 @@ def test_every_workflow_template_has_a_pedantic_case() -> None:
     assert templates == {
         "cd.yml",
         "ci.yml",
-        "pre-commit.yml",
+        "lint.yml",
         "publish.yml",
         "security.yml",
         "semantic-pull-request.yml",

@@ -1,22 +1,23 @@
 from functools import partial
 from pathlib import Path
-from typing import Annotated
 
 from bake import command
-from bake._params import FastOption, slow_option
 from bakelib._params import (
+    AllTiersOption,
     ConcurrencyOption,
     ExcludeOption,
     FailFastOption,
     IncludeOption,
     PlanOption,
+    StepsFastOption,
+    StepsSlowOption,
     StepsVerboseOption,
-    tier_option,
+    TierOption,
 )
 
 from ._migrations import _MigrationsSpace
 from .step_runner import run_stepped
-from .steps import LINT_CHECKPOINTS, LINT_DEFAULT_TIER, LINT_TIERS, LintStep, LintSteps, LintTier
+from .steps import LINT_CHECKPOINTS, LINT_DEFAULT_TIER, LINT_TIERS, LintStep, LintSteps
 
 OXFMT_SUFFIXES = ("js", "jsx", "ts", "tsx", "css", "json", "json5", "yaml", "yml", "md")
 
@@ -27,7 +28,7 @@ class _LintSpace(_MigrationsSpace):
         command: str,
         *,
         at: str,
-        tier: LintTier = "slow",
+        tier: str = "slow",
         parallel: bool = False,
     ) -> LintStep:
         return LintStep(lambda: self.ctx.run(command), at=at, tier=tier, parallel=parallel)
@@ -38,9 +39,10 @@ class _LintSpace(_MigrationsSpace):
     @command(help="Run linters and formatters")
     def lint(
         self,
-        fast: FastOption = 0,
-        slow: Annotated[int, slow_option(help="Add slow steps: -s runs every check")] = 0,
-        tier: Annotated[list[str] | None, tier_option(LINT_TIERS)] = None,
+        fast: StepsFastOption = 0,
+        slow: StepsSlowOption = 0,
+        tier: TierOption = None,
+        all_tiers: AllTiersOption = False,
         include: IncludeOption = None,
         exclude: ExcludeOption = None,
         plan: PlanOption = False,
@@ -55,6 +57,7 @@ class _LintSpace(_MigrationsSpace):
             fast=fast,
             slow=slow,
             tier=tier,
+            all_tiers=all_tiers,
             include=include,
             exclude=exclude,
             plan=plan,

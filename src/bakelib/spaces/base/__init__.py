@@ -1,4 +1,4 @@
-from .managed_content import ManagedContentSpace
+from ._git_hooks import LINT_GIT_HOOK, GitHook, GitStage
 from .migration import Migration
 from .space import BaseSpace
 from .step_runner import run_stepped
@@ -30,6 +30,7 @@ from .steps import (
 __all__ = [
     "LINT_CHECKPOINTS",
     "LINT_DEFAULT_TIER",
+    "LINT_GIT_HOOK",
     "LINT_TIERS",
     "PROJECT_CHECKPOINT",
     "SETUP_DEV_CHECKPOINTS",
@@ -40,9 +41,10 @@ __all__ = [
     "UPDATE_TIERS",
     "BaseSpace",
     "CiStep",
+    "GitHook",
+    "GitStage",
     "LintStep",
     "LintSteps",
-    "ManagedContentSpace",
     "Migration",
     "SetupDevStep",
     "SetupDevSteps",

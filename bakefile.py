@@ -19,9 +19,9 @@ from bakelib import (
     ForeachCommand,
     LintStep,
     LintSteps,
-    ManagedContentSpace,
     MetaBakebook,
     MintlifySpace,
+    PreCommitSpace,
     PythonLibSpace,
     RenovateSpace,
     SecurityGitHubActionsSpace,
@@ -59,12 +59,13 @@ class MyBakebook(
     SecurityGitHubActionsSpace,
     RenovateSpace,
     PythonLibSpace,
-    ManagedContentSpace,
     FnoxSpace,
     MintlifySpace,
     DemoBakebook,
     MetaBakebook,
+    PreCommitSpace,
 ):
+    bake_manage_content = True
     bake_log: str = DEFAULT_BAKE_LOG
     bake_log_verbosity: params.BakeLogVerbosityField = 3
     bake_log_pretty: bool = DEFAULT_BAKE_LOG_PRETTY

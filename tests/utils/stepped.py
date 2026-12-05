@@ -28,7 +28,7 @@ from bakelib import (
     DvcSpace,
     LintStep,
     LintSteps,
-    ManagedContentSpace,
+    PreCommitSpace,
     PythonSpace,
     SetupDevStep,
     SetupDevSteps,
@@ -223,15 +223,12 @@ BOTH_ORDERS = pytest.mark.parametrize(
 )
 
 
-class ManagedFirst(ManagedContentSpace, PythonSpace): ...
+class ManagedSpace(BaseSpace):
+    bake_manage_content = True
 
 
-class ManagedAfterStack(PythonSpace, ManagedContentSpace): ...
-
-
-BOTH_MANAGED_ORDERS = pytest.mark.parametrize(
-    "space", [ManagedFirst, ManagedAfterStack], ids=["managed-first", "managed-after-stack"]
-)
+class ManagedPythonSpace(PythonSpace):
+    bake_manage_content = True
 
 
 class PlatformSpace(BaseSpace):
@@ -272,6 +269,8 @@ class PlatformSpace(BaseSpace):
         )
 
 
-class ConfiguredDvcSpace(DvcSpace):
+# DVC declares a git hook, so it loads only with a hook tool that can write it
+class ConfiguredDvcSpace(DvcSpace, PreCommitSpace):
+    bake_manage_content = True
     dvc_remote_name = "origin"
     dvc_remote_url = "s3://test-bucket/path"

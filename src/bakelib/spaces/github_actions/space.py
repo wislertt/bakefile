@@ -9,9 +9,9 @@ from bake import Context, console
 from bakelib.bakebooks.misc import CiVars
 from bakelib.spaces.base import (
     PROJECT_CHECKPOINT,
+    BaseSpace,
     LintStep,
     LintSteps,
-    ManagedContentSpace,
     Migration,
     UpdateStep,
     UpdateSteps,
@@ -34,7 +34,8 @@ class RemoveActionlint(Migration):
         ctx.run("mise unuse actionlint")
 
 
-class GitHubActionsSpace(ManagedContentSpace, CiVars):
+class GitHubActionsSpace(BaseSpace, CiVars):
+    _kept_steps: ClassVar[str] = "jactionlint and pin bumps"
     # every bakelib workflow template passes pedantic; None lets .github/jactionlint.yaml decide
     jactionlint_profile: ClassVar[Literal["correctness", "default", "pedantic"] | None] = "pedantic"
 

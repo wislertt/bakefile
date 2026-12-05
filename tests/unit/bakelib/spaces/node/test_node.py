@@ -5,7 +5,6 @@ import pytest
 
 from bake import Context
 from bake.ui.logger import strip_ansi
-from bakelib.spaces.base import ManagedContentSpace
 from bakelib.spaces.node import BaseNodeSpace, BunSpace, NpmSpace
 from tests.utils.cli import exit_code
 
@@ -172,7 +171,8 @@ def test_node_and_the_manager_are_required_tools(
     assert tools[manager] is None
 
 
-class ManagedBunSpace(BunSpace, ManagedContentSpace): ...
+class ManagedBunSpace(BunSpace):
+    bake_manage_content = True
 
 
 def test_gitignore_gains_the_node_template(project: Path, mock_ctx: Context) -> None:

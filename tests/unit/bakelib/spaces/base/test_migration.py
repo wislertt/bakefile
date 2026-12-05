@@ -20,7 +20,6 @@ from bake.utils.settings import bake_settings
 from bakelib import (
     BaseSpace,
     GitHubActionsSpace,
-    ManagedContentSpace,
     Migration,
     PythonSpace,
 )
@@ -72,7 +71,8 @@ def space_with(migrations: dict[str, Migration], *, managed: bool = False) -> Ba
         def _get_migrations(self) -> dict[str, Migration]:
             return {**super()._get_migrations(), **migrations}
 
-    class ManagedMigratingSpace(MigratingSpace, ManagedContentSpace): ...
+    class ManagedMigratingSpace(MigratingSpace):
+        bake_manage_content = True
 
     return ManagedMigratingSpace() if managed else MigratingSpace()
 
@@ -285,7 +285,6 @@ class TestUpdateMigrations:
         options = "--global --file-name tasks.py --book-name bakebook2"
         post_update = f"bake --chdir {sub_dir} {options} post-update -ff"
         assert err.rstrip().endswith(post_update)
-        assert err.index("pre-commit autoupdate") < err.index(post_update)
         # the running process holds the outgoing version's Migrations
         assert "mise unuse old-tool" not in err
         assert "mc sync" not in err

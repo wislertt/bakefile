@@ -21,8 +21,8 @@ from bakelib import (
     GitHubActionsSpace,
     LintStep,
     LintSteps,
-    ManagedContentSpace,
     NpmSpace,
+    PreCommitSpace,
     PythonSpace,
     RustSpace,
     SetupDevStep,
@@ -33,8 +33,8 @@ from bakelib.spaces.base import machine_lock as machine_lock_module
 from bakelib.spaces.base.steps import SetupDevTier
 from tests.utils.stepped import (
     ConfiguredDvcSpace,
-    ManagedAfterStack,
-    ManagedFirst,
+    ManagedPythonSpace,
+    ManagedSpace,
     MarkerAfterStack,
     MarkerFirst,
     PlatformSpace,
@@ -310,8 +310,12 @@ def test_setup_dev_cli_s_adds_one_tier_above_the_default(
             ["--tier", "tools", "-s"],
             "--tier picks tiers outright, so -s and -f cannot be used with it.",
         ),
+        (
+            ["--all-tiers", "-f"],
+            "--all-tiers picks every tier, so -s, -f and --tier cannot be used with it.",
+        ),
     ],
-    ids=["unknown", "with -f", "with -s"],
+    ids=["unknown", "with -f", "with -s", "all with -f"],
 )
 def test_setup_dev_cli_ends_with_one_error_line_for_a_tier_it_cannot_pick(
     args: list[str], error: str, real_ctx: Context
@@ -323,12 +327,39 @@ def test_setup_dev_cli_ends_with_one_error_line_for_a_tier_it_cannot_pick(
     assert commands_ran(result.output) == []
 
 
-def test_setup_dev_help_lists_the_tier_names(real_ctx: Context) -> None:
-    result = invoke(SteppedSpace(), ["setup-dev", "--help"], real_ctx)
+def _option_help(output: str, option: str) -> str:
+    # the help box wraps an option's text onto indented lines below the option's own
+    lines = [line.strip("│") for line in output.splitlines()]
+    start = next(i for i, line in enumerate(lines) if option in line.split())
+    rest = [lines[start]]
+    for line in lines[start + 1 :]:
+        if not line.startswith("  ") or not line.strip():
+            break
+        rest.append(line)
+    return " ".join(" ".join(rest).split())
 
-    # the help box wraps the text and draws its edges between the words
-    help_text = " ".join(result.output.replace("│", "").split())
-    assert "(repeatable): project, tools, platform" in help_text
+
+@pytest.mark.parametrize("command", ["lint", "setup-dev", "update"])
+@pytest.mark.parametrize("option", ["--tier", "-s", "-f", "-a"])
+def test_stepped_command_help_names_no_tier_and_points_to_plan(
+    command: str, option: str, real_ctx: Context
+) -> None:
+    result = invoke(SteppedSpace(), [command, "--help"], real_ctx)
+
+    assert result.exit_code == 0, result.output
+    text = _option_help(result.output, option)
+    assert "--plan" in text
+    tier_names = {"fast", "slow", "project", "tools", "platform", "check", "checks"}
+    words = {word.strip(",.:;()") for word in text.split()}
+    assert words.isdisjoint(tier_names), text
+
+
+def test_setup_dev_cli_all_tiers_runs_every_tier_whatever_the_default(real_ctx: Context) -> None:
+    with patch.object(bake_settings, "platform", "macos"):
+        result = invoke(ProjectDefaultSpace(), ["setup-dev", "-a"], real_ctx)
+
+    assert result.exit_code == 0, result.output
+    assert commands_ran(result.output) == ALL_IN_ORDER
 
 
 class ChildSpace(SteppedSpace):
@@ -384,7 +415,6 @@ def test_a_sibling_space_places_setup_dev_steps_by_checkpoint_whatever_the_base_
         "echo at-tools",
         "echo before-clean",
         "git clean",
-        "pre-commit install",
         UV_SYNC,
         "echo at-project",
         "echo at-post",
@@ -392,14 +422,11 @@ def test_a_sibling_space_places_setup_dev_steps_by_checkpoint_whatever_the_base_
     assert [err.index(text) for text in order] == sorted(err.index(text) for text in order)
 
 
-@pytest.mark.parametrize(
-    "space", [ManagedFirst, ManagedAfterStack], ids=["managed-first", "managed-after-stack"]
-)
 def test_setup_dev_syncs_managed_content_before_the_platform_and_tools_steps(
-    space: type[BaseSpace], project: Path, mock_ctx: Context, capsys: pytest.CaptureFixture
+    project: Path, mock_ctx: Context, capsys: pytest.CaptureFixture
 ) -> None:
     with mock_ctx, patch.object(bake_settings, "platform", "macos"):
-        space().setup_dev()
+        ManagedPythonSpace().setup_dev()
 
     err = strip_ansi(capsys.readouterr().err)
     assert (
@@ -418,12 +445,7 @@ def test_setup_dev_runs_the_built_in_project_steps_in_order(
         PythonSpace().setup_dev(fast=2)
 
     err = strip_ansi(capsys.readouterr().err)
-    assert (
-        err.index("git clean")
-        < err.index("pre-commit install")
-        < err.index("bakefile sync --frozen")
-        < err.index(UV_SYNC)
-    )
+    assert err.index("git clean") < err.index("bakefile sync --frozen") < err.index(UV_SYNC)
 
 
 @pytest.mark.parametrize("standalone", [True, False])
@@ -627,6 +649,30 @@ def test_setup_dev_then_assert_setup_dev_ends_with_one_tally_per_stepped_command
     assert tallies == ["setup-dev", "lint"]
 
 
+class ThreeLintTiersSpace(LintedSpace):
+    def _get_lint_steps(self) -> LintSteps:
+        return (
+            super()
+            ._get_lint_steps()
+            .add_tier("slowest", after="slow")
+            .add(
+                {
+                    "slow": LintStep(self._echo("slow"), tier="slow", at="check"),
+                    "slowest": LintStep(self._echo("slowest"), tier="slowest", at="check"),
+                }
+            )
+        )
+
+
+def test_assert_setup_dev_lints_every_tier(
+    real_ctx: Context, capsys: pytest.CaptureFixture
+) -> None:
+    with real_ctx:
+        ThreeLintTiersSpace().assert_setup_dev(fast=1)
+
+    assert commands_ran(capsys.readouterr().err) == ["slow", "slowest"]
+
+
 ALONE = (False, False, None)
 PARALLEL = (True, False, None)
 BREW = (False, False, "brew")
@@ -638,7 +684,6 @@ BASE_STEPS = {
     "mise": ("platform", "platform", *BREW),
     "mise-tools": ("tools", "tools", *ALONE),
     "clean": ("project", "project", *ALONE),
-    "pre-commit-install": ("project", "project", *PARALLEL),
     "install-dependencies": ("project", "project", *PARALLEL),
 }
 MANAGED_STEPS = {**BASE_STEPS, "managed-content-sync": ("project", "pre", *ALONE)}
@@ -648,12 +693,13 @@ MANAGED_STEPS = {**BASE_STEPS, "managed-content-sync": ("project", "pre", *ALONE
     ("space", "expected"),
     [
         (BaseSpace, BASE_STEPS),
-        (ManagedContentSpace, MANAGED_STEPS),
+        (ManagedSpace, MANAGED_STEPS),
         (PythonSpace, {**BASE_STEPS, "uv-python-upgrade": ("tools", "tools", *PARALLEL)}),
         (RustSpace, {**BASE_STEPS, "rustup": ("tools", "tools", True, False, "rustup")}),
         (SubmodulesSpace, {**BASE_STEPS, "submodules-sync": ("tools", "tools", *PARALLEL)}),
         (NpmSpace, BASE_STEPS),
-        (GitHubActionsSpace, MANAGED_STEPS),
+        (GitHubActionsSpace, BASE_STEPS),
+        (PreCommitSpace, {**BASE_STEPS, "pre-commit-install": ("project", "project", *PARALLEL)}),
         (
             FnoxSpace,
             {
@@ -666,8 +712,8 @@ MANAGED_STEPS = {**BASE_STEPS, "managed-content-sync": ("project", "pre", *ALONE
             ConfiguredDvcSpace,
             {
                 **MANAGED_STEPS,
+                "pre-commit-install": ("project", "project", *PARALLEL),
                 "dvc-remote": ("project", "project", *ALONE),
-                "pre-commit-install-pre-push": ("project", "project", *ALONE),
             },
         ),
     ],
@@ -691,7 +737,10 @@ def test_built_in_setup_dev_steps_match_the_audit(
 def test_built_in_setup_dev_steps_run_in_the_audited_order(
     mock_ctx: Context, capsys: pytest.CaptureFixture
 ) -> None:
-    class Everything(ConfiguredDvcSpace, FnoxSpace, SubmodulesSpace, RustSpace, PythonSpace): ...
+    class Everything(
+        ConfiguredDvcSpace, FnoxSpace, SubmodulesSpace, RustSpace, PythonSpace, PreCommitSpace
+    ):
+        bake_manage_content = True
 
     with mock_ctx:
         Everything().setup_dev(plan=True)
@@ -699,22 +748,21 @@ def test_built_in_setup_dev_steps_run_in_the_audited_order(
     assert strip_ansi(capsys.readouterr().out).splitlines() == [
         "TIERS  ● project  ● tools  ● platform",
         "",
-        "CHECKPOINT    STEP                         TIER      WAITS FOR  LOCK    SELECTED",
-        "pre           apply-migrations             project   -          -       yes",
-        "              managed-content-sync         project   -          -       yes",
-        "platform      brew-update                  platform  -          brew    yes",
-        "              brew-upgrade                 platform  -          brew    yes",
-        "              brew-cleanup                 platform  -          brew    yes",
-        "              mise                         platform  -          brew    yes",
-        "tools         mise-tools                   tools     -          -       yes",
-        "            ┌ uv-python-upgrade            tools     -          -       yes",
-        "            │ rustup                       tools     -          rustup  yes",
-        "            └ submodules-sync              tools     -          -       yes",
-        "project       clean                        project   -          -       yes",
-        "            ┌ pre-commit-install           project   -          -       yes",
-        "            └ install-dependencies         project   -          -       yes",
-        "              fnox-age-key                 project   -          fnox    yes",
-        "              fnox-bootstrap-secrets       project   -          -       yes",
-        "              dvc-remote                   project   -          -       yes",
-        "              pre-commit-install-pre-push  project   -          -       yes",
+        "CHECKPOINT    STEP                    TIER      WAITS FOR  LOCK    SELECTED",
+        "pre           apply-migrations        project   -          -       yes",
+        "              managed-content-sync    project   -          -       yes",
+        "platform      brew-update             platform  -          brew    yes",
+        "              brew-upgrade            platform  -          brew    yes",
+        "              brew-cleanup            platform  -          brew    yes",
+        "              mise                    platform  -          brew    yes",
+        "tools         mise-tools              tools     -          -       yes",
+        "            ┌ uv-python-upgrade       tools     -          -       yes",
+        "            │ rustup                  tools     -          rustup  yes",
+        "            └ submodules-sync         tools     -          -       yes",
+        "project       clean                   project   -          -       yes",
+        "            ┌ install-dependencies    project   -          -       yes",
+        "            └ pre-commit-install      project   -          -       yes",
+        "              fnox-age-key            project   -          fnox    yes",
+        "              fnox-bootstrap-secrets  project   -          -       yes",
+        "              dvc-remote              project   -          -       yes",
     ]

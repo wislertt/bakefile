@@ -67,7 +67,7 @@ jobs:
         secrets:
             CODECOV_TOKEN: ${{ secrets.CODECOV_TOKEN }}
 
-    pre-commit:
-        uses: $/.github/workflows/pre-commit.yml
+    lint:
+        uses: $/.github/workflows/lint.yml
 
     # (editable) more jobs below

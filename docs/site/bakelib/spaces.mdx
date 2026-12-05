@@ -11,27 +11,33 @@ pip install "bakefile[lib]"
 
 bakelib is optional. bakefile works without it, and you can write your own Bakebook classes if you prefer different conventions.
 
-A **Space** is a Bakebook preconfigured for a project type. Spaces share a common base and compose through inheritance: `BaseSpace` holds the shared tasks (lint, clean, setup-dev, tools, update, version), then `PythonSpace` and `RustSpace` add language-specific lint, test, and tool setup, and `PythonLibSpace` and `RustLibSpace` add publishing on top. `BaseNodeSpace` does the same for Node, and `BunSpace` and `NpmSpace` name its package manager. `GitHubActionsSpace`, `RenovateSpace`, `MintlifySpace`, `BaseVersionedServiceSpace`, `SubmodulesSpace`, and `TrivySpace` extend `BaseSpace` directly; `SecurityGitHubActionsSpace` and `ZervFlowGitHubActionsSpace` build on `GitHubActionsSpace`. A repo lists the ones it wants.
+A **Space** is a Bakebook preconfigured for a project type. Spaces share a common base and compose through inheritance: `BaseSpace` holds the shared tasks (lint, clean, setup-dev, tools, update, version), then `PythonSpace` and `RustSpace` add language-specific lint, test, and tool setup, and `PythonLibSpace` and `RustLibSpace` add publishing on top. `BaseNodeSpace` does the same for Node, and `BunSpace` and `NpmSpace` name its package manager. `PreCommitSpace`, `GitHubActionsSpace`, `RenovateSpace`, `DvcSpace`, `MintlifySpace`, `BaseVersionedServiceSpace`, `SubmodulesSpace`, and `TrivySpace` extend `BaseSpace` directly; `SecurityGitHubActionsSpace` and `ZervFlowGitHubActionsSpace` build on `GitHubActionsSpace`. A repo lists the ones it wants.
 
 How these helpers earn their keep across real repos: [bakefile in practice: the supporting cast](https://wisl.dev/blog/bakefile-supporting-cast/).
 
 ## Prebuilt spaces
 
-- `ManagedContentSpace` - managed content: `oxfmt.config.ts`, `.gitignore` and `.pre-commit-config.yaml`, the `mc` commands, the drift check in lint and the sync in setup-dev and update. Spaces that write files build on it ([Managed content](/bakelib/managed-content))
+- `BaseSpace` - the shared tasks, plus managed content while the bakebook sets `bake_manage_content = True`: `oxfmt.config.ts` and `.gitignore`, the `mc` commands, the drift check in lint and the sync in setup-dev and update ([Managed content](/bakelib/managed-content))
+- `PreCommitSpace` - the pre-commit hook tool: installs pre-commit, installs a hook script for every git stage the declared git hooks use, runs `pre-commit autoupdate` in update, and with managed content on manages `.pre-commit-config.yaml`. List it to get git hooks ([Git hooks](/bakelib/managed-content#git-hooks)); root bakebook only
 - `PythonSpace` - Python lint, test, and dev setup (ruff, ty, deptry, pytest)
 - `RustSpace` - Rust lint, tool setup, and update (cargo sort and fmt; clippy with `bake lint -s`; rustup, cargo)
 - `PythonLibSpace` - `PythonSpace` plus `publish` (PyPI / TestPyPI)
 - `RustLibSpace` - `RustSpace` plus `publish` (crates.io)
 - `BunSpace`, `NpmSpace` - Node repos on `BaseNodeSpace`: setup, lint, test and build through the repo's `package.json` scripts with an explicit package manager ([Node Spaces](/bakelib/node))
-- `GitHubActionsSpace` - GitHub Actions linting and updates; built on `ManagedContentSpace`, it manages no files of its own. Lint runs jactionlint with shellcheck, and `bake lint -s` adds its online checks. `jactionlint_profile` defaults to `pedantic`, the strictest profile, which every workflow bakelib writes passes; set it to `default` (actionlint and zizmor's regular audits), `correctness` (actionlint's checks only), or `None` to use the `profile` of `.github/jactionlint.yaml`. The one exception is its `mutable-runner-label` warning: runner labels in those workflows are the `-latest` ones inside editable `runs-on` blocks, so either set `mutable-runner-label: off` under `rules` in `.github/jactionlint.yaml` or edit a block to a fixed label. Its `remove-actionlint` Migration removes `actionlint` from the project's mise config. It also includes `CiVars`, so `self.ci` and `self.github_actions` read the `CI` and `GITHUB_ACTIONS` environment variables (both `False` locally); a Bakebook without it can list `CiVars` as a base
-- `SecurityGitHubActionsSpace` - `GitHubActionsSpace` plus the security workflow (trivy and gitleaks) ([Managed content](/bakelib/managed-content))
-- `ZervFlowGitHubActionsSpace` - `GitHubActionsSpace` for repos that version with zerv: manages `.releaserc.mjs`, the semantic pull request workflow and the ci and cd workflows, in sections filled with the zerv flow jobs of the kind of flow your bakebook or a company Space picks with the `zerv_flow` class attribute, a `ZervFlowJobs` value, and changes on top in `_get_zerv_flow_jobs()`. The default kind, `ZERV_FLOW_BASE`, is the versioning jobs only; a repo picks the shipped `ZERV_FLOW` (test and pre-commit, for any stack) or `ZERV_FLOW_PYTHON_LIB` (plus publishing to PyPI from cd), which also write the reusable workflows their jobs call; the shared `test.yml` and `pre-commit.yml` are filled from the stack Spaces the bakebook lists ([Shared CI workflows](/bakelib/managed-content#the-zerv-flow)). A declared job is fixed text that follows its Space, with each pinned `uses:` ref editable, and each section ends in an editable block for the repo's own jobs ([The zerv flow](/bakelib/managed-content#the-zerv-flow))
-- `RenovateSpace` - manages `.github/renovate.json5`
+- `GitHubActionsSpace` - GitHub Actions linting and updates; it manages no files of its own, so it works with managed content off. Lint runs jactionlint with shellcheck, and `bake lint -s` adds its online checks. `jactionlint_profile` defaults to `pedantic`, the strictest profile, which every workflow bakelib writes passes; set it to `default` (actionlint and zizmor's regular audits), `correctness` (actionlint's checks only), or `None` to use the `profile` of `.github/jactionlint.yaml`. The one exception is its `mutable-runner-label` warning: runner labels in those workflows are the `-latest` ones inside editable `runs-on` blocks, so either set `mutable-runner-label: off` under `rules` in `.github/jactionlint.yaml` or edit a block to a fixed label. Its `remove-actionlint` Migration removes `actionlint` from the project's mise config. It also includes `CiVars`, so `self.ci` and `self.github_actions` read the `CI` and `GITHUB_ACTIONS` environment variables (both `False` locally); a Bakebook without it can list `CiVars` as a base
+- `SecurityGitHubActionsSpace` - `GitHubActionsSpace` plus the security workflow (trivy and gitleaks); a files-only Space, so it needs managed content on ([Managed content](/bakelib/managed-content)); root bakebook only
+- `ZervFlowGitHubActionsSpace` - `GitHubActionsSpace` for repos that version with zerv, a files-only Space that needs managed content on: manages `.releaserc.mjs`, the semantic pull request workflow and the ci and cd workflows, in sections filled with the zerv flow jobs of the kind of flow your bakebook or a company Space picks with the `zerv_flow` class attribute, a `ZervFlowJobs` value, and changes on top in `_get_zerv_flow_jobs()`. The default kind, `ZERV_FLOW_BASE`, is the versioning jobs only; a repo picks the shipped `ZERV_FLOW` (test and lint, for any stack) or `ZERV_FLOW_PYTHON_LIB` (plus publishing to PyPI from cd), which also write the reusable workflows their jobs call; the shared `test.yml` and `lint.yml` are filled from the stack Spaces the bakebook lists ([Shared CI workflows](/bakelib/managed-content#the-zerv-flow)). A declared job is fixed text that follows its Space, with each pinned `uses:` ref editable, and each section ends in an editable block for the repo's own jobs ([The zerv flow](/bakelib/managed-content#the-zerv-flow)); root bakebook only
+- `RenovateSpace` - manages `.github/renovate.json5`; a files-only Space, so it needs managed content on; root bakebook only
+- `DvcSpace` - DVC data commands, lint and setup; declares the `dvc-push` git hook at pre-push, which keeps `bake dvc gc --cloud` safe, so a bakebook that lists it also lists `PreCommitSpace` and sets `bake_manage_content = True`; root bakebook only
 - `MintlifySpace` - Mintlify docs commands: `docs` and `docs-check`, which `bake lint --slow` runs ([MintlifySpace](#mintlifyspace))
 - `BaseVersionedServiceSpace` - service commands with one version for `build` and `deploy` ([Services](#services))
-- `SubmodulesSpace` - sync git submodules
+- `SubmodulesSpace` - sync git submodules; works in a non-root bakebook too
 - `TrivySpace` - local trivy scan with `bake scan`, kept out of `lint` ([TrivySpace](#trivyspace))
 - `FnoxSpace` - age key setup for dev, fnox-backed secret cache ([Secrets](/bakelib/secrets))
+
+### Root and non-root bakebooks
+
+A `bakefile.py` at the git root (or in no git repo) is a **root bakebook**; one below it, such as one per service directory, is a **non-root bakebook**. Spaces marked "root bakebook only" above (`PreCommitSpace`, `ZervFlowGitHubActionsSpace`, `SecurityGitHubActionsSpace`, `RenovateSpace`, `DvcSpace`) fail at load in a non-root bakebook, with an error that names each of them and the git root; list them in the root `bakefile.py`. Every other Space works in both. With managed content on, a non-root bakebook leaves repo-level files such as `.gitignore` and `oxfmt.config.ts` to the root bakebook, and `bake setup-dev` and `bake update` say so in one line. A company Space that mixes the two kinds splits into a root Space and a service Space. See [Root and non-root bakebooks](/bakelib/managed-content#root-and-non-root-bakebooks).
 
 ## PythonSpace
 
@@ -156,7 +162,7 @@ bakebook = MySpace()
 
 `BaseSpace` provides these tasks (override as needed):
 
-- `lint()` - Run the fast [lint steps](#lint-steps), one row per step and a tally at the end; `bake lint -s` runs every step
+- `lint()` - Run the fast [lint steps](#lint-steps), one row per step and a tally at the end; `bake lint -a` runs every step
 - `clean()` / `clean_all()` - Clean gitignored files
 - `setup_dev()` - Setup development environment from its [setup-dev steps](#setup-dev-steps), one row per step and a tally at the end
 - `tools()` - List development tools
@@ -188,7 +194,7 @@ A custom Space is a Bakebook like any other - publish it as a package to share i
 
 `bake lint`, `bake setup-dev` and `bake update` are stepped commands: [Stepped commands](/bakelib/stepped-commands) describes the model the three share, and this section and the next two list each command's steps and what is particular to it.
 
-`bake lint` runs named **lint steps**, each in the fast or the slow tier. Plain `bake lint` (and the pre-commit hook) runs the fast steps; `bake lint --slow` runs every step, as CI does. A step is slow unless its Space marks it fast, which a Space does only for a quick check that needs no network.
+`bake lint` runs named **lint steps**, each in the fast or the slow tier. Plain `bake lint` (and the `lint` git hook) runs the fast steps; `bake lint --slow` adds the slow ones, and `bake lint --all-tiers` runs every tier, a tier a project [adds](/bakelib/stepped-commands#adding-a-tier) included, as CI does. A step is slow unless its Space marks it fast, which a Space does only for a quick check that needs no network.
 
 `_get_lint_steps()` returns the steps as a `LintSteps` collection of name to `LintStep`, and each Space extends its parent's collection with `super()`. Every step also names its checkpoint with `at=`: `pre-format`, `format` or `check`. `bake lint` runs the checkpoints in that order, and the steps of one checkpoint in the collection's order, which is base order. So every Space's formatters run before any Space's checks, whatever the base order.
 
@@ -201,7 +207,7 @@ A custom Space is a Bakebook like any other - publish it as a package to share i
 | Space                | Fast steps                                                                                                  | Slow steps           |
 | -------------------- | ----------------------------------------------------------------------------------------------------------- | -------------------- |
 | `BaseSpace`          | `expired-migrations`, `pending-migrations`, `oxfmt`, `toml-sort-mise`, `pep723-bakefile-lint`*              |                      |
-| `ManagedContentSpace` | `managed-content-drift`                                                                                     |                      |
+| `BaseSpace`, managed content on | `managed-content-drift`                                                                          |                      |
 | `PythonSpace`        | `toml-sort-pyproject`, `ruff-format`, `ruff-check`, `ty`, `deptry`                                          |                      |
 | `RustSpace`          | `cargo-sort`, `cargo-fmt`                                                                                   | `clippy`             |
 | `GitHubActionsSpace` | `jactionlint`                                                                                               | `jactionlint-online` |
@@ -263,7 +269,8 @@ Each step prints one row, named by its key. On a terminal the row is live while 
 | Flag                             | Effect                                                                                           |
 | -------------------------------- | ------------------------------------------------------------------------------------------------ |
 | `-s`, `--slow`                   | Add the slow tier                                                                                |
-| `--tier NAME`                    | Run only that tier (`fast` or `slow`); repeat for both. Not with `-s`                            |
+| `--tier NAME`                    | Run only that tier (`fast`, `slow` or one a project adds); repeat for more. Not with `-s`, `-f` or `-a` |
+| `-a`, `--all-tiers`              | Run every tier. Not with `-s`, `-f` or `--tier`                                                  |
 | `--include NAME`                 | Run only the steps matching this name or glob, whatever their tier; repeat for more              |
 | `--exclude NAME`                 | Skip the steps matching this name or glob; repeat for more                                       |
 | `--plan`                         | Print the tiers and every step in run order, grouped by checkpoint; run nothing                  |
@@ -328,7 +335,7 @@ A step's checkpoint says when it runs: `pre`, `platform`, `tools`, `project` or 
 | Step                          | Space                 | Checkpoint | Tier     | Runs                                                                |
 | ----------------------------- | --------------------- | ---------- | -------- | ------------------------------------------------------------------- |
 | `apply-migrations`            | `BaseSpace`           | `pre`      | project  | the [Migrations](#migrations) that apply                            |
-| `managed-content-sync`        | `ManagedContentSpace` | `pre`      | project  | writes the managed files                                            |
+| `managed-content-sync`        | `BaseSpace`, managed content on | `pre`      | project  | writes the managed files                                  |
 | `brew-update`                 | `BaseSpace`           | `platform` | platform | `brew update`                                                       |
 | `brew-upgrade`                | `BaseSpace`           | `platform` | platform | `brew upgrade --yes`                                                |
 | `brew-cleanup`                | `BaseSpace`           | `platform` | platform | `brew cleanup`                                                      |
@@ -338,13 +345,12 @@ A step's checkpoint says when it runs: `pre`, `platform`, `tools`, `project` or 
 | `rustup`                      | `RustSpace`           | `tools`    | tools    | `rustup update`, `rustup install stable`                            |
 | `submodules-sync`             | `SubmodulesSpace`     | `tools`    | tools    | `git submodule update --init --recursive`                           |
 | `clean`                       | `BaseSpace`           | `project`  | project  | the clean                                                           |
-| `pre-commit-install`          | `BaseSpace`           | `project`  | project  | `pre-commit install`                                                |
+| `pre-commit-install`          | `PreCommitSpace`      | `project`  | project  | `pre-commit install` with a `--hook-type` for each git stage the declared git hooks use |
 | `pep723-bakefile-sync`        | `BaseSpace`           | `project`  | project  | `bakefile sync --frozen`; planned only for a `bakefile.py` with PEP 723 metadata |
 | `install-dependencies`        | `BaseSpace`           | `project`  | project  | the commands of `_get_install_commands()`                           |
 | `fnox-age-key`                | `FnoxSpace`           | `project`  | project  | makes the age key when it is missing                                |
 | `fnox-bootstrap-secrets`      | `FnoxSpace`           | `project`  | project  | asks for each bootstrap secret not yet stored                       |
 | `dvc-remote`                  | `DvcSpace`            | `project`  | project  | sets the DVC remote, then probes it                                 |
-| `pre-commit-install-pre-push` | `DvcSpace`            | `project`  | project  | `pre-commit install --hook-type pre-push`                           |
 
 - `mise-tools` and `clean` are first at their checkpoint and run alone: `mise-tools` provides `uv` and `rustup` for the tools steps after it, and `clean` may remove the environment the project steps fill. A step added at `tools` or `project` runs after them without naming them.
 - The parallel steps are the three tools steps after `mise-tools` and `pre-commit-install`, `pep723-bakefile-sync` and `install-dependencies`. Every other step runs alone, so a step added after the project batch (as `FnoxSpace` and `DvcSpace` do) starts once the install has ended.
@@ -357,7 +363,7 @@ from bakelib import PythonSpace, SetupDevStep, SetupDevSteps
 class MySpace(PythonSpace):
     def _get_setup_dev_steps(self) -> SetupDevSteps:
         steps = super()._get_setup_dev_steps()
-        steps.remove("pre-commit-install")
+        steps.remove("brew-cleanup")
         steps.replace("brew-upgrade", run=lambda: self.ctx.run("brew bundle"))
         steps.add(
             {
@@ -389,7 +395,8 @@ class MySpace(PythonSpace):
 | -------------------------------- | ---------------------------------------------------------------------------------------------------- |
 | `-f`, `--fast`                   | Leave out the platform tier; `-ff` leaves out the tools tier too                                     |
 | `-s`, `--slow`                   | Select one tier more; the default is already the top tier, so it only adds back what `-f` left out   |
-| `--tier NAME`                    | Run only that tier (`project`, `tools` or `platform`); repeat for more. Not with `-s` or `-f`        |
+| `--tier NAME`                    | Run only that tier (`project`, `tools`, `platform` or one a project adds); repeat for more. Not with `-s`, `-f` or `-a` |
+| `-a`, `--all-tiers`              | Run every tier. Not with `-s`, `-f` or `--tier`                                                      |
 | `--include NAME`                 | Run only the steps matching this name or glob, whatever their tier; repeat for more                  |
 | `--exclude NAME`                 | Skip the steps matching this name or glob; repeat for more                                           |
 | `--plan`                         | Print the tiers and every step in run order, grouped by checkpoint; run nothing                      |
@@ -424,7 +431,7 @@ A run that chains both (`bake -c setup-dev assert-setup-dev`) ends with one tall
 
 | Step                        | Space                   | Checkpoint | Tier     | Runs                                                                |
 | --------------------------- | ----------------------- | ---------- | -------- | ------------------------------------------------------------------- |
-| `managed-content-lock`      | `ManagedContentSpace`   | `pre`      | project  | records the files' edits in `bake.lock`, with the outgoing templates |
+| `managed-content-lock`      | `BaseSpace`, managed content on | `pre`      | project  | records the files' edits in `bake.lock`, with the outgoing templates |
 | `brew-update`               | `BaseSpace`             | `platform` | platform | `brew update`                                                       |
 | `brew-upgrade`              | `BaseSpace`             | `platform` | platform | `brew upgrade --yes`                                                |
 | `brew-cleanup`              | `BaseSpace`             | `platform` | platform | `brew cleanup`                                                      |
@@ -433,7 +440,7 @@ A run that chains both (`bake -c setup-dev assert-setup-dev`) ends with one tall
 | `uv-python-upgrade`         | `BaseSpace`             | `tools`    | tools    | `uv python upgrade`                                                 |
 | `uv-tool-upgrade`           | `BaseSpace`             | `tools`    | tools    | `uv tool upgrade --all`                                             |
 | `action-pin-sources`        | `GitHubActionsSpace`    | `project`  | project  | bumps the action pins in `_get_action_pin_sources()`                |
-| `pre-commit-autoupdate`     | `BaseSpace`             | `project`  | project  | `pre-commit autoupdate`                                             |
+| `pre-commit-autoupdate`     | `PreCommitSpace`        | `project`  | project  | `pre-commit autoupdate`                                             |
 | `pep723-bakefile-upgrade`   | `BaseSpace`             | `project`  | project  | `bakefile lock --upgrade` and `bakefile sync`; planned only for a `bakefile.py` with PEP 723 metadata |
 | `uv-upgrade`                | `PythonSpace`           | `project`  | project  | `uv lock --upgrade`, `uv sync --all-extras --all-groups`            |
 | `cargo-update`              | `RustSpace`             | `project`  | project  | `cargo update`                                                      |
@@ -442,7 +449,7 @@ A run that chains both (`bake -c setup-dev assert-setup-dev`) ends with one tall
 | `submodules-update`         | `SubmodulesSpace`       | `project`  | project  | `git submodule update --init --recursive --remote`                  |
 | `actions-up`                | `GitHubActionsSpace`    | `project`  | project  | `actions-up --yes --min-age 3`                                      |
 | `apply-migrations`          | `BaseSpace`             | `post`     | project  | applies each pending [Migration](#migrations) of the upgraded code  |
-| `managed-content-refresh`   | `ManagedContentSpace`   | `post`     | project  | writes the managed files from the upgraded templates, fetching again |
+| `managed-content-refresh`   | `BaseSpace`, managed content on | `post`     | project  | writes the managed files from the upgraded templates, fetching again |
 
 - `mise-upgrade` is first at `tools` and runs alone: it can replace `uv` itself, so the uv steps start after it.
 - `RustSpace` makes `uv-python-upgrade` and `uv-tool-upgrade` wait for `rustup` with `extend`, so `rustup` runs right after `mise-upgrade`. `rust-version-check` reads the toolchain `rustup` installs, and `project` comes after `tools`.
@@ -458,7 +465,7 @@ from bakelib import PythonSpace, UpdateStep, UpdateSteps
 class MySpace(PythonSpace):
     def _get_update_steps(self) -> UpdateSteps:
         steps = super()._get_update_steps()
-        steps.remove("pre-commit-autoupdate")
+        steps.remove("uv-tool-upgrade")
         steps.add(
             {
                 "snapshot-db": UpdateStep(self._snapshot_db, at="pre"),

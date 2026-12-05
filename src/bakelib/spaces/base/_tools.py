@@ -14,7 +14,7 @@ import orjson
 import typer
 
 from bake import command, console
-from bake._params import SlowOption, fast_option
+from bake._params import fast_option
 from bake.ui.run.step import INTERRUPTED_EXIT_CODE
 from bake.utils.settings import (
     ENV__BAKE_CONCURRENCY_BUDGET,
@@ -23,13 +23,16 @@ from bake.utils.settings import (
     PlatformType,
 )
 from bakelib._params import (
+    AllTiersOption,
     ConcurrencyOption,
     ExcludeOption,
     FailFastOption,
     IncludeOption,
     PlanOption,
+    StepsFastOption,
+    StepsSlowOption,
     StepsVerboseOption,
-    tier_option,
+    TierOption,
 )
 from bakelib.utils._mise import (
     _strip_mise_options,
@@ -45,6 +48,7 @@ from .step_runner import (
     RowWidth,
     StepAround,
     SteppedPlan,
+    StepSelectionKwargs,
     StepsResult,
     plan_stepped_or_exit,
     row_name_width,
@@ -71,11 +75,6 @@ from .steps import (
 )
 
 _FORCE_COLOR_VARIABLES = ("FORCE_COLOR", "CLICOLOR_FORCE")
-
-_FastOption = Annotated[
-    int, fast_option(help="Skip steps: -f skips the platform tier, -ff also skips tools")
-]
-_SetupDevTierOption = Annotated[list[str] | None, tier_option(SETUP_DEV_TIERS)]
 
 
 def orjson_default(obj):
@@ -110,19 +109,27 @@ def _split_at_post(stepped: SteppedPlan) -> tuple[list[PlannedStep], list[Planne
     return own, post
 
 
-_UpdateTierOption = Annotated[list[str] | None, tier_option(UPDATE_TIERS)]
-
-
 @dataclass(frozen=True, kw_only=True)
 class _UpdateFlags:
     fast: int = 0
     slow: int = 0
     tier: Sequence[str] | None = None
+    all_tiers: bool = False
     include: Sequence[str] | None = None
     exclude: Sequence[str] | None = None
     fail_fast: bool = True
     concurrency: int = 0
     verbose: bool = False
+
+    def selection(self) -> StepSelectionKwargs:
+        return StepSelectionKwargs(
+            fast=self.fast,
+            slow=self.slow,
+            tier=self.tier,
+            all_tiers=self.all_tiers,
+            include=self.include,
+            exclude=self.exclude,
+        )
 
     def as_args(self) -> list[str]:
         args: list[str] = []
@@ -130,6 +137,8 @@ class _UpdateFlags:
             args.append("-" + "f" * self.fast)
         if self.slow:
             args.append("-" + "s" * self.slow)
+        if self.all_tiers:
+            args.append("--all-tiers")
         for option, values in (
             ("--tier", self.tier),
             ("--include", self.include),
@@ -161,6 +170,10 @@ class _ToolsSpace(_LintSpace):
             if step.tier == PLATFORM_TIER and step.parallel:
                 steps.replace(name, parallel=False)
         return steps
+
+    def _announce_stepped_command(self) -> None:
+        # a hook: tools have nothing to say before setup-dev and update; managed content extends it
+        pass
 
     def _announce_platform(self) -> None:
         # between folded rows it reads as noise
@@ -200,7 +213,6 @@ class _ToolsSpace(_LintSpace):
             "pipx:bakefile[extras=locked]",
             "pipx:toml-sort",
             "pipx:zerv-version",
-            "pipx:pre-commit",
             "uv",
         }
 
@@ -211,7 +223,6 @@ class _ToolsSpace(_LintSpace):
             "bakefile": None,
             "bun": None,
             "bunx": None,
-            "pre-commit": None,
             "uv": None,
             "zerv": None,
         }
@@ -254,13 +265,6 @@ class _ToolsSpace(_LintSpace):
     def _get_ci_test_inputs(self) -> dict[str, str]:
         return {}
 
-    # stack hooks, so a stack Space describes its .gitignore without managed content
-    def _get_gitignore_templates(self) -> set[str]:
-        return set()
-
-    def _get_gitignore_lines(self) -> set[str]:
-        return set()
-
     def _brew_steps(self, step: Callable[..., StepT]) -> dict[str, StepT]:
         return {
             "brew-update": step(lambda: self.ctx.run("brew update")),
@@ -286,7 +290,6 @@ class _ToolsSpace(_LintSpace):
                 "mise-tools": SetupDevStep(self._install_mise_tools, tier=TOOLS_TIER, at="tools"),
                 # first at project and alone: it may remove the venv the project steps fill
                 "clean": SetupDevStep(self._clean_for_setup_dev, at="project"),
-                "pre-commit-install": project(lambda: self.ctx.run("pre-commit install")),
                 **(
                     {"pep723-bakefile-sync": project(self._sync_bakefile_level)}
                     if self.ctx.obj.is_standalone_bakefile
@@ -336,7 +339,6 @@ class _ToolsSpace(_LintSpace):
                 "uv-tool-upgrade": tools(
                     lambda: self.ctx.run("uv tool upgrade --all", env=_global_keyring_env())
                 ),
-                "pre-commit-autoupdate": project(lambda: self.ctx.run("pre-commit autoupdate")),
                 **bakefile_level,
                 "apply-migrations": UpdateStep(
                     self._apply_pending_migrations, at=UPDATE_POST_CHECKPOINT
@@ -375,9 +377,10 @@ class _ToolsSpace(_LintSpace):
     @command(help="Setup development environment")
     def setup_dev(
         self,
-        fast: _FastOption = 0,
-        slow: SlowOption = 0,
-        tier: _SetupDevTierOption = None,
+        fast: StepsFastOption = 0,
+        slow: StepsSlowOption = 0,
+        tier: TierOption = None,
+        all_tiers: AllTiersOption = False,
         include: IncludeOption = None,
         exclude: ExcludeOption = None,
         plan: PlanOption = False,
@@ -385,6 +388,7 @@ class _ToolsSpace(_LintSpace):
         concurrency: ConcurrencyOption = 0,
         verbose: StepsVerboseOption = False,
     ) -> None:
+        self._announce_stepped_command()
         run_stepped(
             self.ctx,
             "setup-dev",
@@ -392,6 +396,7 @@ class _ToolsSpace(_LintSpace):
             fast=fast,
             slow=slow,
             tier=tier,
+            all_tiers=all_tiers,
             include=include,
             exclude=exclude,
             plan=plan,
@@ -472,7 +477,7 @@ class _ToolsSpace(_LintSpace):
 
         if fast < 2:
             with self.ctx.step("Linting"):
-                self.lint(slow=1)  # top lint level: raise it when lint gains a level
+                self.lint(all_tiers=True)
         if fast < 1:
             if "test" in type(self).__exclude_command_methods__:
                 console.info("Skipping tests: `test` is excluded")
@@ -483,9 +488,10 @@ class _ToolsSpace(_LintSpace):
     @command(help="Upgrade all dependencies")
     def update(
         self,
-        fast: _FastOption = 0,
-        slow: SlowOption = 0,
-        tier: _UpdateTierOption = None,
+        fast: StepsFastOption = 0,
+        slow: StepsSlowOption = 0,
+        tier: TierOption = None,
+        all_tiers: AllTiersOption = False,
         include: IncludeOption = None,
         exclude: ExcludeOption = None,
         plan: PlanOption = False,
@@ -497,12 +503,14 @@ class _ToolsSpace(_LintSpace):
             fast=fast,
             slow=slow,
             tier=tier,
+            all_tiers=all_tiers,
             include=include,
             exclude=exclude,
             fail_fast=fail_fast,
             concurrency=concurrency,
             verbose=verbose,
         )
+        self._announce_stepped_command()
         stepped = self._plan_update(flags)
         if plan:
             stepped.show()
@@ -531,9 +539,10 @@ class _ToolsSpace(_LintSpace):
     @command(name="post-update", hidden=True, help="Finish `bake update` with the upgraded code")
     def post_update(
         self,
-        fast: _FastOption = 0,
-        slow: SlowOption = 0,
-        tier: _UpdateTierOption = None,
+        fast: StepsFastOption = 0,
+        slow: StepsSlowOption = 0,
+        tier: TierOption = None,
+        all_tiers: AllTiersOption = False,
         include: IncludeOption = None,
         exclude: ExcludeOption = None,
         fail_fast: FailFastOption = True,
@@ -544,6 +553,7 @@ class _ToolsSpace(_LintSpace):
             fast=fast,
             slow=slow,
             tier=tier,
+            all_tiers=all_tiers,
             include=include,
             exclude=exclude,
             fail_fast=fail_fast,
@@ -560,11 +570,7 @@ class _ToolsSpace(_LintSpace):
     def _plan_update(self, flags: _UpdateFlags) -> SteppedPlan:
         return plan_stepped_or_exit(
             lambda: self._platform_steps_alone_if_unsupported(self._get_update_steps()),
-            fast=flags.fast,
-            slow=flags.slow,
-            tier=flags.tier,
-            include=flags.include,
-            exclude=flags.exclude,
+            **flags.selection(),
         )
 
     def _start_post_update(self, result: StepsResult, flags: _UpdateFlags, width: RowWidth) -> None:
