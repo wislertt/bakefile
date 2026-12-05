@@ -14,7 +14,7 @@ A Space returns its Migrations from `_get_migrations() -> dict[str, Migration]`,
 
 ## No stored state
 
-Nothing records which Migrations ran. `check` reads the project itself (is `actionlint` in `mise.toml`?), so a Migration is idempotent and works without git or a lock entry, for the same reason `bake.lock` holds no second copy of what the files already say (ADR 0006).
+Nothing records which Migrations ran. `check` reads the project itself (is `actionlint` in `mise.toml`?), so a Migration is idempotent and works without git or a lock entry, for the same reason `bake.lock` holds no second copy of what the files already say (ADR 0006). `check` may also depend on a switch its Space passes in at construction: `remove-prettier-config` is pending only with managed content on, because only then does the managed oxfmt config replace prettier's.
 
 ## In the lifecycle, no command
 
