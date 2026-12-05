@@ -353,6 +353,84 @@ class TestAddCheckpoint:
         with pytest.raises(StepsError, match="Checkpoint 'main' already exists"):
             _steps().add_checkpoint("main", after="pre")
 
+    @pytest.mark.parametrize(
+        ("before", "expected"),
+        [
+            ("pre", ["mine", "pre", "main", "post"]),
+            ("main", ["pre", "mine", "main", "post"]),
+            ("post", ["pre", "main", "mine", "post"]),
+        ],
+    )
+    def test_a_child_checkpoint_goes_before_the_one_named(
+        self, before: str, expected: list[str]
+    ) -> None:
+        steps = _steps().add_checkpoint("mine", before=before)
+
+        assert list(steps.checkpoints) == expected
+
+    def test_steps_at_a_checkpoint_before_the_first_run_first(self) -> None:
+        steps = _steps({"a": _step("pre"), "b": _step("main")})
+        steps.add_checkpoint("mine", before="pre").add({"c": _step("mine")})
+
+        assert steps.run_order() == [("c",), ("a",), ("b",)]
+
+    def test_an_unknown_before_suggests_the_closest_checkpoint(self) -> None:
+        with pytest.raises(
+            StepsError,
+            match=r"No checkpoint named 'psot'\. Did you mean 'post'\? "
+            r"Checkpoints: pre, main, post\.",
+        ):
+            _steps().add_checkpoint("mine", before="psot")
+
+    def test_both_before_and_after_is_an_error(self) -> None:
+        with pytest.raises(
+            StepsError, match=r"Place checkpoint 'mine' with before= or after=, not both\."
+        ):
+            _steps().add_checkpoint("mine", before="main", after="pre")
+
+    def test_neither_before_nor_after_is_an_error(self) -> None:
+        with pytest.raises(
+            StepsError,
+            match=r"Place checkpoint 'mine' with before= or after=\. "
+            r"Checkpoints: pre, main, post\.",
+        ):
+            _steps().add_checkpoint("mine")
+
+    def test_a_repeated_name_placed_before_lists_the_checkpoints(self) -> None:
+        with pytest.raises(
+            StepsError, match=r"^Checkpoint 'main' already exists\. Checkpoints: pre, main, post\.$"
+        ):
+            _steps().add_checkpoint("main", before="pre")
+
+
+class TestRebuild:
+    def test_a_rebuild_dropping_a_checkpoint_a_parent_step_uses_names_the_step(self) -> None:
+        parent = _steps({"a": _step("pre"), "b": _step("main")})
+
+        with pytest.raises(StepsError, match=r"Step 'b' is at 'main', which is no checkpoint\."):
+            Steps(parent, checkpoints=("pre", "post"))
+
+    def test_a_rebuild_dropping_a_tier_a_parent_step_uses_names_the_step(self) -> None:
+        parent = _tiered({"a": _step(tier="fast"), "b": _step(tier="medium")})
+
+        with pytest.raises(StepsError, match=r"Step 'b' has tier 'medium', which is no tier\."):
+            Steps(parent, tiers=("fast", "slow"), default_tier="fast")
+
+    def test_a_rebuild_reorders_checkpoints_and_tiers(self) -> None:
+        parent = Steps(
+            {"a": _step("pre", tier="slow"), "b": _step("main", tier="fast")},
+            checkpoints=CHECKPOINTS,
+            tiers=TIERS,
+            default_tier="medium",
+        )
+
+        steps = Steps(
+            parent, checkpoints=("main", "pre"), tiers=("slow", "fast"), default_tier="slow"
+        )
+
+        assert steps.run_order() == [("b",), ("a",)]
+        assert steps.tiers == ("slow", "fast")
+
 
 TIERS = ("fast", "medium", "slow")
 
@@ -457,3 +535,68 @@ class TestTiers:
         )
 
         assert steps.run_order() == [("early",), ("late",)]
+
+
+class TestAddTier:
+    @pytest.mark.parametrize(
+        ("place", "expected"),
+        [
+            ({"before": "fast"}, ("mine", "fast", "medium", "slow")),
+            ({"after": "fast"}, ("fast", "mine", "medium", "slow")),
+            ({"before": "slow"}, ("fast", "medium", "mine", "slow")),
+            ({"after": "slow"}, ("fast", "medium", "slow", "mine")),
+        ],
+    )
+    def test_a_tier_goes_next_to_the_one_named(
+        self, place: dict[str, str], expected: tuple[str, ...]
+    ) -> None:
+        steps = _tiered().add_tier("mine", **place)
+
+        assert steps.tiers == expected
+
+    def test_add_tier_keeps_the_default(self) -> None:
+        assert _tiered().add_tier("mine", before="fast").default_tier == "medium"
+
+    def test_a_step_takes_an_added_tier(self) -> None:
+        steps = _tiered({"a": _step(tier="fast")}).add_tier("mine", after="fast")
+        steps.add({"b": _step(tier="mine")})
+
+        assert steps["b"].tier == "mine"
+
+    def test_set_default_tier_accepts_an_added_tier(self) -> None:
+        steps = _tiered().add_tier("mine", after="slow").set_default_tier("mine")
+
+        assert steps.default_tier == "mine"
+
+    def test_both_before_and_after_is_an_error(self) -> None:
+        with pytest.raises(
+            StepsError, match=r"Place tier 'mine' with before= or after=, not both\."
+        ):
+            _tiered().add_tier("mine", before="slow", after="fast")
+
+    def test_neither_before_nor_after_is_an_error(self) -> None:
+        with pytest.raises(
+            StepsError,
+            match=r"Place tier 'mine' with before= or after=\. Tiers: fast, medium, slow\.",
+        ):
+            _tiered().add_tier("mine")
+
+    @pytest.mark.parametrize("place", [{"before": "meduim"}, {"after": "meduim"}])
+    def test_an_unknown_neighbour_suggests_the_closest_and_lists_them(
+        self, place: dict[str, str]
+    ) -> None:
+        with pytest.raises(
+            StepsError,
+            match=r"No tier named 'meduim'\. Did you mean 'medium'\? Tiers: fast, medium, slow\.",
+        ):
+            _tiered().add_tier("mine", **place)
+
+    def test_a_repeated_name_suggests_nothing_and_lists_the_tiers(self) -> None:
+        with pytest.raises(
+            StepsError, match=r"^Tier 'medium' already exists\. Tiers: fast, medium, slow\.$"
+        ):
+            _tiered().add_tier("medium", after="slow")
+
+    def test_a_command_without_tiers_cannot_add_one(self) -> None:
+        with pytest.raises(StepsError, match=r"No tier named 'fast'\. Tiers: \(none\)\."):
+            Steps().add_tier("mine", after="fast")
