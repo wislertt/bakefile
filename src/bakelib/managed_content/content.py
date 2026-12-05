@@ -50,6 +50,8 @@ class ManagedContent:
     managed_files: Mapping[str, ManagedFile]
     values: Mapping[str, object]
     checks: Mapping[str, BlockCheck] = field(default_factory=dict)
+    # lock entries kept as they are, their files neither written, deleted nor reported
+    untouched: frozenset[str] = frozenset()
 
     def lock(self, *, dry_run: bool, rebuild: bool = False) -> None:
         with exit_on_error():
@@ -106,7 +108,10 @@ class ManagedContent:
         with exit_on_error():
             templates = load_templates(self.managed_files, self.values)
             locked, notes = drop_detached(read_lock(self.root), self.managed_files)
-            plan = plan_sync(self.root, templates, locked, force=force, checks=self.checks)
+            kept = {path: entry for path, entry in locked.items() if path in self.untouched}
+            planned = {path: entry for path, entry in locked.items() if path not in kept}
+            plan = plan_sync(self.root, templates, planned, force=force, checks=self.checks)
+            plan.lock.update(kept)
             plan.notes[:0] = notes
         _report_errors(plan)
         return plan
