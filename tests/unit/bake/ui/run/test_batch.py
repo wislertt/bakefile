@@ -727,11 +727,24 @@ class TestSpawnEnv:
         assert "PATH" not in spawn_env("proj")
 
     def test_prepend_venv_prepends_child_bin(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setattr(rc.sys, "platform", "linux")
+        monkeypatch.setattr(rc.os, "pathsep", ":")
         monkeypatch.setenv("PATH", "/usr/bin:/bin")
         env = spawn_env("proj", prepend_venv=True)
 
         venv_bin = os.path.join(os.path.abspath("proj"), ".venv", "bin")
         assert env["PATH"] == f"{venv_bin}:/usr/bin:/bin"
+
+    def test_prepend_venv_on_windows_prepends_child_scripts(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr(rc.sys, "platform", "win32")
+        monkeypatch.setattr(rc.os, "pathsep", ";")
+        monkeypatch.setenv("PATH", r"C:\Windows;C:\Tools")
+        env = spawn_env("proj", prepend_venv=True)
+
+        venv_scripts = os.path.join(os.path.abspath("proj"), ".venv", "Scripts")
+        assert env["PATH"] == rf"{venv_scripts};C:\Windows;C:\Tools"
 
     def test_prepend_venv_with_none_cwd_uses_getcwd(
         self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
@@ -740,7 +753,7 @@ class TestSpawnEnv:
         monkeypatch.chdir(tmp_path)
         env = spawn_env(prepend_venv=True)
 
-        assert env["PATH"].startswith(str(tmp_path / ".venv" / "bin"))
+        assert env["PATH"].startswith(str(tmp_path / ".venv"))
 
     def test_prepend_venv_resolves_relative_cwd_to_absolute(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -748,8 +761,8 @@ class TestSpawnEnv:
         monkeypatch.setenv("PATH", "/usr/bin")
         env = spawn_env(tmp_path, prepend_venv=True)
 
-        assert env["PATH"].startswith(str(tmp_path / ".venv" / "bin"))
-        assert not str(tmp_path / ".venv" / "bin").startswith(".")
+        assert env["PATH"].startswith(str(tmp_path / ".venv"))
+        assert os.path.isabs(env["PATH"].split(os.pathsep)[0])
 
 
 class TestSequentialCollapse:

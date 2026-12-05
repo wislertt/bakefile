@@ -9,16 +9,13 @@ from bakelib.managed_content import EXIT_ERROR
 
 from .migration import Migration
 
+PRETTIERRC = ".prettierrc"
 PRETTIER_CONFIG_FILES = (
-    ".prettierrc",
-    ".prettierrc.json",
-    ".prettierrc.json5",
-    ".prettierrc.yaml",
-    ".prettierrc.yml",
-    ".prettierrc.toml",
+    PRETTIERRC,
+    *(f"{PRETTIERRC}.{ext}" for ext in ("json", "json5", "yaml", "yml", "toml")),
     *(
         f"{stem}.{ext}"
-        for stem in (".prettierrc", "prettier.config")
+        for stem in (PRETTIERRC, "prettier.config")
         for ext in ("js", "mjs", "cjs", "ts", "mts", "cts")
     ),
 )
@@ -37,7 +34,7 @@ def _prettier_config_files() -> list[Path]:
 def _unconvertible(path: Path) -> bool:
     if path.suffix in (".json5", ".yaml", ".yml", ".toml"):
         return True
-    if path.name != ".prettierrc":
+    if path.name != PRETTIERRC:
         return False
     # an extensionless .prettierrc may hold YAML, which oxfmt --migrate cannot read
     try:

@@ -1,5 +1,6 @@
 import os
 import re
+import sys
 from collections.abc import Mapping
 from pathlib import Path
 from typing import Annotated, Any
@@ -206,9 +207,10 @@ class TestForeachForwarding:
         invoke(bakebook, ["foreach", "lint"])
 
         (runner,) = runners["parallel"]
+        scripts = "Scripts" if sys.platform == "win32" else "bin"
         assert [(task.env or {})["PATH"].split(os.pathsep)[0] for task in runner.tasks] == [
-            str(project / "infra" / ".venv" / "bin"),
-            str(project / "apps" / "web" / ".venv" / "bin"),
+            str(project / "infra" / ".venv" / scripts),
+            str(project / "apps" / "web" / ".venv" / scripts),
         ]
 
     def test_bakefile_path_sub_bakebook_runs_that_file(

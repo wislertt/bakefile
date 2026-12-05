@@ -1,5 +1,6 @@
 import os
 import subprocess
+import sys
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -60,23 +61,25 @@ def spawn_env(cwd: Path | str | None = None, prepend_venv: bool = False) -> dict
     Clears ``VIRTUAL_ENV`` so a parent PEP723 script env does not leak
     into a spawned child ``bake`` process (which would load the wrong
     bakebook). When ``prepend_venv`` is set, prepends the child's
-    ``.venv/bin`` to ``PATH`` so the child's subprocesses resolve the
-    child's tools first.
+    ``.venv/bin`` (``.venv\\Scripts`` on Windows) to ``PATH`` so the
+    child's subprocesses resolve the child's tools first.
 
     Parameters
     ----------
     cwd
-        Child project directory. Used to locate ``.venv/bin``; only
-        required when ``prepend_venv`` is set. Defaults to the current
-        working directory.
+        Child project directory. Used to locate the venv scripts dir;
+        only required when ``prepend_venv`` is set. Defaults to the
+        current working directory.
     prepend_venv
-        Prepend ``<cwd>/.venv/bin`` to ``PATH``. Default ``False``.
+        Prepend ``<cwd>/.venv/bin`` (``<cwd>\\.venv\\Scripts`` on
+        Windows) to ``PATH``. Default ``False``.
     """
     env: dict[str, str] = {"VIRTUAL_ENV": ""}
     if prepend_venv:
         base = os.getcwd() if cwd is None else os.path.abspath(cwd)
-        venv_bin = os.path.join(base, ".venv", "bin")
-        env["PATH"] = f"{venv_bin}:{os.environ['PATH']}"
+        scripts = "Scripts" if sys.platform == "win32" else "bin"
+        venv_bin = os.path.join(base, ".venv", scripts)
+        env["PATH"] = f"{venv_bin}{os.pathsep}{os.environ['PATH']}"
     return env
 
 
