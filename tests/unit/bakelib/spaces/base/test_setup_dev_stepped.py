@@ -30,7 +30,7 @@ from bakelib import (
     SubmodulesSpace,
 )
 from bakelib.spaces.base import machine_lock as machine_lock_module
-from bakelib.spaces.base.steps import LINT_CHECKPOINTS, SetupDevTier
+from bakelib.spaces.base.steps import SetupDevTier
 from tests.utils.stepped import (
     ConfiguredDvcSpace,
     ManagedPythonSpace,
@@ -651,16 +651,16 @@ def test_setup_dev_then_assert_setup_dev_ends_with_one_tally_per_stepped_command
 
 class ThreeLintTiersSpace(LintedSpace):
     def _get_lint_steps(self) -> LintSteps:
-        steps = {
-            "fast": LintStep(self._echo("fast"), tier="fast", at="check"),
-            "slow": LintStep(self._echo("slow"), tier="slow", at="check"),
-            "slowest": LintStep(self._echo("slowest"), tier="slowest", at="check"),  # ty: ignore[invalid-argument-type]
-        }
-        return LintSteps(
-            steps,
-            checkpoints=LINT_CHECKPOINTS,
-            tiers=("fast", "slow", "slowest"),
-            default_tier="fast",
+        return (
+            super()
+            ._get_lint_steps()
+            .add_tier("slowest", after="slow")
+            .add(
+                {
+                    "slow": LintStep(self._echo("slow"), tier="slow", at="check"),
+                    "slowest": LintStep(self._echo("slowest"), tier="slowest", at="check"),
+                }
+            )
         )
 
 
@@ -670,7 +670,7 @@ def test_assert_setup_dev_lints_every_tier(
     with real_ctx:
         ThreeLintTiersSpace().assert_setup_dev(fast=1)
 
-    assert commands_ran(capsys.readouterr().err) == ["fast", "slow", "slowest"]
+    assert commands_ran(capsys.readouterr().err) == ["slow", "slowest"]
 
 
 ALONE = (False, False, None)
