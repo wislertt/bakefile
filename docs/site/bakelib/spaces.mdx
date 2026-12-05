@@ -186,8 +186,6 @@ class MySpace(BaseSpace):
 
 Entries are method names (`test_all`), not command names (`test-all`); an entry that matches no command fails when the bakefile loads.
 
-Every Space inherits the `remove-prettier-config` Migration from `BaseSpace`: it deletes the prettier config files (`.prettierrc*`, `prettier.config.*`) that oxfmt replaced, now that bakelib manages `oxfmt.config.ts`. It applies only while managed content is on (`bake_manage_content = True`), since otherwise nothing replaces the config. It keeps `.prettierignore`, which oxfmt still reads.
-
 A custom Space is a Bakebook like any other - publish it as a package to share it across projects. See [Reuse tasks across projects](/concepts/sharing-tasks).
 
 ## Lint steps
@@ -584,6 +582,20 @@ class MyBakebook(MySpace):
 ```
 
 Once upstream removes that Migration, the `del` fails: `bake lint` fails its migration steps and `bake setup-dev` fails its `apply-migrations` step, each with a message naming the key, so you delete the dead line.
+
+### From prettier to oxfmt
+
+oxfmt does not read a prettier config, so two Migrations from `BaseSpace` move a repo off it, one per managed content state. Find your repo's row:
+
+| Repo state | What the `apply-migrations` step of `bake setup-dev` does | What you do |
+| --- | --- | --- |
+| Managed content on, any prettier config (`.prettierrc*`, `prettier.config.*`) or `.oxfmtrc.json`/`.jsonc` | `remove-replaced-formatter-config` prints each file, then deletes it, since the managed `oxfmt.config.ts` replaces them (and oxfmt refuses to run with both `.oxfmtrc.json` and `oxfmt.config.ts`) | Port any printed setting you keep to the `repo` editable block of `oxfmt.config.ts` |
+| Managed content off, a JSON or JS/TS prettier config, no oxfmt config | `migrate-prettier-config` runs `oxfmt --migrate=prettier`, which writes `.oxfmtrc.json` and keeps the prettier file | Run `bake setup-dev -f` first if oxfmt is not installed (`bake update -ff` skips tools); delete the prettier file once you are happy |
+| Managed content off, `.prettierrc.yaml`/`.yml`/`.toml`/`.json5`, or a YAML `.prettierrc` | `migrate-prettier-config` stops with an error, since oxfmt cannot convert these | Convert the file to `.prettierrc.json`, then run `bake setup-dev --include apply-migrations` |
+| Managed content off, an oxfmt config already present | Nothing: a leftover prettier file is ignored | Delete the prettier file when you like |
+| Prettier settings under `"prettier"` in `package.json` | Nothing: neither Migration reads `package.json`, and oxfmt ignores the key | Move the settings into the oxfmt config (the `repo` block with managed content on, `.oxfmtrc.json` with it off) and drop the key |
+
+Both keep `.prettierignore`, which oxfmt still reads. Until applied, each shows as pending in `bake lint`.
 
 ## Other bakelib helpers
 
