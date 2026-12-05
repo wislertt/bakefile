@@ -1,6 +1,6 @@
 # Release notes: managed content switch and git hooks
 
-Upgrade path for downstream repos. If this ships in one release with #176 (adopt bakelib_next), fold these notes into #176's, so a repo sees one upgrade path. Docs: `docs/site/bakelib/managed-content.mdx` ("Turning it on", "Git hooks") and `docs/site/bakelib/spaces.mdx`. Decisions: ADR 0015, ADR 0016, ADR 0017.
+Upgrade path for downstream repos. If this ships in one release with #176 (adopt bakelib_next), fold these notes into #176's, so a repo sees one upgrade path. Docs: `docs/site/bakelib/managed-content.mdx` ("Turning it on", "Git hooks"), `docs/site/bakelib/spaces.mdx` and `docs/site/bakelib/stepped-commands.mdx` ("Adding a tier", "Removing, renaming or reordering tiers and checkpoints", "Extending a parent's step"). Decisions: ADR 0013, ADR 0015, ADR 0016, ADR 0017.
 
 ## Upgrade checklist
 
@@ -50,12 +50,25 @@ Upgrade path for downstream repos. If this ships in one release with #176 (adopt
 
 - `.github/workflows/pre-commit.yml` is replaced by `.github/workflows/lint.yml` (workflow, job and check `lint`). Sync deletes the old file. If you edited `pre-commit.yml`, sync keeps it as a hand file with a note, and CI runs both until you delete it.
 - Branch protection: change the required check from `pre-commit / pre-commit` to `lint / lint`, or pull requests wait on a check that never reports.
-- `lint.yml` always runs `bake lint --slow`. With a hook tool listed, a step before it runs the hook tool's checks (`SKIP=lint pre-commit run --all-files` for `PreCommitSpace`), with its own `cache-pre-commit` step; without one, neither step is there.
+- `lint.yml` always runs `bake lint --all-tiers` (it ran `bake lint --slow` before), so CI runs every lint tier, one your bakebook adds included. With a hook tool listed, a step before it runs the hook tool's checks (`SKIP=lint pre-commit run --all-files` for `PreCommitSpace`), with its own `cache-pre-commit` step; without one, neither step is there.
 - `cache-deps` no longer caches `~/.cache/pre-commit` or hashes `.pre-commit-config.yaml`; `cache-pre-commit` does, with its pin block `pin_lint_actions_cache_2`.
 - Block renames (a new file, so edits to the old blocks do not carry over; copy them across by hand): `pre_commit_runs_on` to `lint_runs_on`, `pre_commit_timeout` to `lint_timeout`, `pre_commit_steps` to `lint_steps`, `pin_pre_commit_*` to `pin_lint_*`.
 - `ZERV_PRE_COMMIT` is renamed `ZERV_LINT` (job `lint`, calling `lint.yml`), and `ZERV_WORKFLOWS` holds `lint.yml`.
 - A `CiStep` with `workflows=frozenset({"pre-commit"})` must say `"lint"`; the default workflows are `{"test", "lint"}`.
 - A company Space that anchors on the job by name (`section.index("pre-commit")`) must use `"lint"`.
+
+## Shaping stepped commands
+
+- CI runs `bake lint --all-tiers` (see the zerv flow section). Run `bake lint -a` locally to check what CI checks.
+- Every stepped command (`bake lint`, `bake setup-dev`, `bake update`) takes `--all-tiers` (`-a`), which runs every tier however many there are. It cannot be combined with `-s`, `-f` or `--tier`; a step named by `--include` still runs whatever its tier.
+- `steps.add_tier(name, before=... or after=...)` adds a tier to a stepped command without restating the parent's tiers, so a `medium` lint tier goes after `fast`, or a tier cheaper than any goes before the first. A step's `tier` is a plain string, so a step on your tier type checks. `set_default_tier(name)` takes a tier you added.
+- `steps.add_checkpoint(name, before=...)` places a checkpoint before an existing one, the first included; `after=` works as before.
+- `add_tier` and `add_checkpoint` take exactly one of `before=` or `after=`. Both, neither, an unknown neighbour or a name that already exists is an error that suggests the closest name.
+- To remove, rename or reorder tiers or checkpoints, rebuild the collection from the parent's steps with your own tiers, checkpoints and default tier (`LintSteps(parent, tiers=..., checkpoints=..., default_tier=...)`). A parent step left on a tier or checkpoint you dropped fails with its name.
+- `--help` of `-s`, `-f` and `--tier` names no tier any more (lint's said `-s` runs every check; setup-dev's and update's said `-f` skips the platform tier and `-ff` the tools tier). It points to `--plan`, which shows the bakebook's tiers, its own included. The flags behave as before.
+- `params.StepsFastOption`, `params.StepsSlowOption`, `params.TierOption` and `params.AllTiersOption` give a bakebook's own stepped command the same tier-neutral flags. `params.tier_option(names)` still lists the names you pass, so an existing command keeps working.
+- To run more work around a parent's step, add a step that waits for it (`after=`), or wrap its `run` with `replace(name, run=...)` and return the wrapped run's `Skip` or `Warn` from the wrapper.
+- `bake assert-setup-dev` lints with `--all-tiers`.
 
 ## Root and non-root bakebooks
 
