@@ -113,7 +113,12 @@ def _suggest(name: str, options: Iterable[str]) -> str:
 
 
 def _placed_next_to(
-    kind: str, name: str, names: Sequence[str], *, before: str | None, after: str | None
+    kind: Literal["tier", "checkpoint"],
+    name: str,
+    names: Sequence[str],
+    *,
+    before: str | None,
+    after: str | None,
 ) -> list[str]:
     listed = f"{kind.capitalize()}s: {', '.join(names) or '(none)'}."
     if before is not None and after is not None:
@@ -149,7 +154,7 @@ class Steps(Mapping[str, StepT]):
         for kind, names in (("Checkpoints", checkpoints), ("Tiers", tiers)):
             if repeated := [name for name, count in Counter(names).items() if count > 1]:
                 raise StepsError(f"{kind} repeat a name: {', '.join(map(repr, repeated))}.")
-        self._tiers = tuple(tiers)
+        self._tiers: list[str] = list(tiers)
         if not tiers and default_tier is not None:
             raise StepsError(
                 f"This command has no tiers, so its default tier cannot be {default_tier!r}."
@@ -175,7 +180,7 @@ class Steps(Mapping[str, StepT]):
 
     @property
     def tiers(self) -> tuple[str, ...]:
-        return self._tiers
+        return tuple(self._tiers)
 
     @property
     def default_tier(self) -> str | None:
@@ -255,7 +260,7 @@ class Steps(Mapping[str, StepT]):
         return self
 
     def add_tier(self, name: str, *, before: str | None = None, after: str | None = None) -> Self:
-        self._tiers = tuple(_placed_next_to("tier", name, self._tiers, before=before, after=after))
+        self._tiers = _placed_next_to("tier", name, self._tiers, before=before, after=after)
         return self
 
     def waits_for(self, name: str) -> tuple[str, ...]:
