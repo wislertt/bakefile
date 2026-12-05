@@ -19,7 +19,6 @@ from bakelib.spaces.base import (
 )
 from bakelib.spaces.base.steps import CiWorkflow
 
-VENV_BIN = Path.cwd() / ".venv" / "bin"
 TEST_ONLY: frozenset[CiWorkflow] = frozenset({"test"})
 # a fork's pull request gets no secrets, so the uploads skip it
 OWN_REPO = (
@@ -88,8 +87,10 @@ class PythonSpace(BaseSpace):
 
     def _get_required_cli_tools(self) -> dict[str, set[Path] | None]:
         tools = super()._get_required_cli_tools()
-        tools["python"] = {VENV_BIN}  # local - should be from venv
-        tools[".venv/bin/python"] = {VENV_BIN}
+        # looked up per call, since `bake -C` changes directory after bakelib is imported
+        venv_bin = Path.cwd() / ".venv" / "bin"
+        tools["python"] = {venv_bin}
+        tools[".venv/bin/python"] = {venv_bin}
         return tools
 
     def _get_lint_steps(self) -> LintSteps:

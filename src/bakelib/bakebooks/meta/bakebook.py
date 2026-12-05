@@ -335,7 +335,7 @@ class MetaBakebook(Bakebook):
                     CliTask(
                         name=name,
                         command=[*_bake_args(bakefile), *args],
-                        env={**spawn_env(), **sub.env},
+                        env={**spawn_env(bakefile.parent, prepend_venv=True), **sub.env},
                     ),
                 )
         return list(tasks.values())

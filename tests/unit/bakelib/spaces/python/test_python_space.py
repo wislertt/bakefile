@@ -81,6 +81,18 @@ class TestPythonSpace:
         assert "python" in tools
         assert tools["python"] is not None  # local tool with path prefixes
 
+    def test_required_python_comes_from_the_venv_of_the_current_directory(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        # `bake -C <dir>` changes directory after bakelib is imported
+        monkeypatch.chdir(tmp_path)
+
+        tools = PythonSpace()._get_required_cli_tools()
+
+        venv_bin = tmp_path.resolve() / ".venv" / "bin"
+        assert tools["python"] == {venv_bin}
+        assert tools[".venv/bin/python"] == {venv_bin}
+
     def test_update_runs_lock_upgrade_and_sync(
         self, mock_ctx: Context, capsys: pytest.CaptureFixture
     ) -> None:
