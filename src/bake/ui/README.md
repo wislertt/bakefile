@@ -54,6 +54,7 @@ console.info(f"Run [code]bakefile init --inline[/code] to create one")
 - For message text that may contain brackets (paths, globs, subprocess output), pass `markup=False`
 - For text that must print exactly as written (no markup, highlighting or emoji shortcodes), spread `**console.VERBATIM`: `console.error(str(exc), **console.VERBATIM)`
 - Inside a step shown as one row (a collapsing step's window), a stderr helper's message goes into that window with the step's output, so it is gone when the step passes
+- While a live area shows on the terminal, stdout on that terminal is treated like stderr: `echo`, `info` and `success` go into the window, and `warning`, `error` and `prefix` print above the live area. A redirected stdout keeps getting every line, so data still reaches a pipe. In GitHub Actions a relayed command's output that ends without a newline gets one there too (see `run()` below)
 
 **Stream separation:**
 
@@ -146,6 +147,7 @@ built
 - On an interactive POSIX terminal (stdout a terminal too) a spinner shows the command until its first output. A streamed command then prints `❯ cmd` and its raw output through the pty relay the sequential runner uses; a quiet one never prints the `❯` line. Elsewhere (piped, CI, Windows) `❯ cmd` comes first.
 - Every command ends with `✓ name  time` or `✗ name  exit N  time`, also with `check=False`. A `stream=False` failure follows with its output under the `│` gutter (stdout, then stderr), unless `redact=True`.
 - `echo=False` prints nothing, except the result line (and captured output) of a `check=True` failure.
+- Output that bake relays (the pty relay, a streamed capture, and every streamed command in GitHub Actions) that ends without a newline gets one when the command ends, so bake's next line starts at column 0. In GitHub Actions a `::error::` glued to a tool's trailing `\x1b[0m` is not an annotation. Elsewhere a streamed command writes straight to the terminal and bake cannot see where it stopped.
 - `dry_run=True` prints `❯ cmd` only.
 
 `collapse=True` (needs `stream=True`, `ValueError` otherwise) shows the latest output instead of streaming it, like `docker build`:

@@ -148,6 +148,25 @@ class TestStepBatch:
         assert lines[4:7] == [f"{MARKS.start} b", f"{MARKS.cmd} echo from-b", "from-b"]
         assert re.fullmatch(rf"{MARKS.ok} b  {TIME}", lines[7])
 
+    def test_batch_leaves_no_trace_of_a_quiet_command_that_may_fail(self, err: io.StringIO) -> None:
+        def work(name: str) -> None:
+            with batch.step(name):
+                run("exit 1", check=False, echo=False, capture_output=True, stream=False)
+
+        with StepBatch(["a", "b"], collapse=True) as batch:
+            threads = [threading.Thread(target=work, args=(name,)) for name in ("a", "b")]
+            for thread in threads:
+                thread.start()
+            for thread in threads:
+                thread.join()
+
+        lines = _lines(err)
+        assert lines[0] == f"{MARKS.start} a"
+        assert re.fullmatch(rf"{MARKS.ok} a  {TIME}", lines[1])
+        assert lines[2] == f"{MARKS.start} b"
+        assert re.fullmatch(rf"{MARKS.ok} b  {TIME}", lines[3])
+        assert len(lines) == 4
+
     def test_verbose_batch_leaves_a_passing_command_without_a_result_line(
         self, err: io.StringIO
     ) -> None:

@@ -3121,3 +3121,33 @@ class TestNestedBake:
         lines: list[str] = []
         main.run_lines(self.SHOW, on_line=lines.append, env={"_BAKE_NESTED": None})
         assert lines == ["top"]
+
+
+class TestDanglingOutputLine:
+    DANGLING: ClassVar[list[str]] = ["sh", "-c", r"printf 'last line\n\033[0m'"]
+
+    @pytest.fixture
+    def github_actions(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setattr(main.bake_settings, "github_actions", True)
+        monkeypatch.setattr(main.bake_settings, "bake_nested", False)
+
+    @pytest.mark.usefixtures("github_actions")
+    def test_github_actions_ends_a_quiet_commands_dangling_line(
+        self, capfd: pytest.CaptureFixture[str]
+    ) -> None:
+        run(self.DANGLING, echo=False)
+        assert capfd.readouterr().out == "last line\n\x1b[0m\n"
+
+    @pytest.mark.usefixtures("github_actions")
+    def test_github_actions_adds_nothing_after_a_finished_line(
+        self, capfd: pytest.CaptureFixture[str]
+    ) -> None:
+        run(["sh", "-c", r"printf 'last line\n'"], echo=False)
+        assert capfd.readouterr().out == "last line\n"
+
+    def test_a_streamed_capture_ends_the_dangling_line_but_keeps_the_capture(
+        self, capfd: pytest.CaptureFixture[str]
+    ) -> None:
+        result = run(["sh", "-c", "printf 50%%"], echo=False, capture_output=True)
+        assert result.stdout == "50%"
+        assert capfd.readouterr().out == "50%\n"

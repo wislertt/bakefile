@@ -456,7 +456,9 @@ def run(
                 **kwargs,
             )
         on_first_output = view.on_first_output
-        if stream and (capture_output or on_first_output is not None):
+        # relayed so the splitter can end a dangling line before a workflow command
+        workflow_commands = bake_settings.github_actions_workflow_commands()
+        if stream and (capture_output or on_first_output is not None or workflow_commands):
             return _run_with_split(
                 cmd=argv,
                 shell=use_shell,
@@ -802,7 +804,8 @@ class _RunView:
         self._window.command_ended(
             fit_result(self._name, result.returncode, seconds),
             keep_output=failed and check,
-            show=(self._echo and not self._quiet_pass) or failed,
+            # a quiet command the caller lets fail (check=False) is a probe, not a failure
+            show=self._echo and (failed or not self._quiet_pass),
         )
 
     def _wrote(self, line: str) -> None:

@@ -8,7 +8,7 @@ import sys
 import threading
 import time
 from collections.abc import Callable
-from typing import Any
+from typing import Any, TextIO
 
 # No PTY locks needed - each thread reads from its own PTY fd independently
 # Locks were causing race conditions where threads waited while their process exited
@@ -85,13 +85,13 @@ class OutputSplitter:
         self._pty_locks: dict[int, threading.Lock] = {}
         self._stdout_data = b""
         self._stderr_data = b""
+        self._open_lines: set[TextIO] = set()
 
     def _read_stream(self, stream, target, output_list):
         for line in iter(stream.readline, b""):
             if self._stream:
                 self._first_output()
-                target.buffer.write(line)
-                target.buffer.flush()
+                self._write(target, line)
             if self._capture:
                 output_list.append(line)
         stream.close()
@@ -102,11 +102,18 @@ class OutputSplitter:
             return False
         if self._stream:
             self._first_output()
-            target.buffer.write(data)
-            target.buffer.flush()
+            self._write(target, data)
         if self._capture:
             output_list.append(data)
         return True
+
+    def _write(self, target, data: bytes) -> None:
+        target.buffer.write(data)
+        target.buffer.flush()
+        if data.endswith(b"\n"):
+            self._open_lines.discard(target)
+        else:
+            self._open_lines.add(target)
 
     def _first_output(self) -> None:
         if self._on_first_output is None:
@@ -391,6 +398,11 @@ class OutputSplitter:
                 self._stdout_data = b"".join(data_list)
             else:
                 self._stderr_data = b"".join(data_list)
+        # bake's next line must start at column 0, or GitHub Actions misses a ::error:: on it
+        for target in self._open_lines:
+            target.buffer.write(b"\n")
+            target.buffer.flush()
+        self._open_lines.clear()
 
     @property
     def stdout(self) -> bytes:
