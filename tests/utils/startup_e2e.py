@@ -2,8 +2,11 @@ import hashlib
 import json
 import os
 import re
+import shutil
+import signal
 import subprocess
 import sys
+import tempfile
 import urllib.request
 from dataclasses import dataclass
 from pathlib import Path
@@ -11,14 +14,24 @@ from typing import Protocol
 
 import pytest
 
-from tests.utils.startup_trace import REPO_ROOT, TracedRun, installed_command, run_traced
+from tests.utils.startup_trace import (
+    REPO_ROOT,
+    TRACE_ENV,
+    TracedRun,
+    installed_command,
+    read_trace,
+    run_traced,
+)
 
 WALL_TIME_PROPERTY = "startup_wall_ms"
 STARTUP_COMMANDS = frozenset({"bake", "bakefile", "bf"})
 RELEASE_TAG = re.compile(r"v(\d+)\.(\d+)\.(\d+)")
 
+FULL_MATRIX_ENV = "STARTUP_E2E_FULL"
+
 ubuntu_only = pytest.mark.skipif(
-    sys.platform != "linux", reason="the full startup matrix runs on Ubuntu only"
+    sys.platform != "linux" and not os.environ.get(FULL_MATRIX_ENV),
+    reason=f"the full startup matrix runs on Ubuntu only (set {FULL_MATRIX_ENV}=1 to run it here)",
 )
 
 STARTUP_BAKEFILE = """\
@@ -37,10 +50,56 @@ def hello(name: str = "world"):
     console.echo(f"Hello {name}!")
 """
 
+NESTED_BAKE_ENV = "STARTUP_NESTED_BAKE"
+
+# the startup matrix's bakefile: a failing task, a task to interrupt, and a nested bake two ways
+MATRIX_BAKEFILE = (
+    STARTUP_BAKEFILE
+    + f"""
+
+import os
+import subprocess
+import time
+
+from bake import Context
+
+
+@bakebook.command()
+def fail(code: int = 3):
+    console.echo("failing on purpose")
+    raise SystemExit(code)
+
+
+@bakebook.command()
+def sleepy():
+    print("sleepy is ready", flush=True)
+    time.sleep(60)
+
+
+@bakebook.command()
+def nested(ctx: Context, raw: bool = False):
+    bake = os.environ["{NESTED_BAKE_ENV}"]
+    if raw:
+        # inherits this process's environment as is, so a leaked marker would reach it
+        subprocess.run([bake, "hello", "--name", "nested"], check=True)
+    else:
+        # ctx.run drops inherited _BAKE_* variables, so the trace file is passed on by hand
+        trace = {{"{TRACE_ENV}": os.environ["{TRACE_ENV}"]}}
+        ctx.run([bake, "hello", "--name", "nested"], env=trace)
+"""
+)
+
 
 @dataclass(frozen=True)
 class StartupSandbox:
     root: Path
+
+    @classmethod
+    def create(cls, root: Path) -> "StartupSandbox":
+        sandbox = cls(root)
+        sandbox.uv_cache.mkdir(parents=True)
+        sandbox.config_dir.mkdir()
+        return sandbox
 
     @property
     def uv_cache(self) -> Path:
@@ -89,6 +148,75 @@ def build_project_level(
     return project
 
 
+def build_inline(
+    sandbox: StartupSandbox, folder: Path, *, bakefile: str = STARTUP_BAKEFILE, sync: bool = True
+) -> Path:
+    # a Bakefile-level bakefile.py; sync=False leaves it fresh, with no lock and no environment
+    folder.mkdir(parents=True, exist_ok=True)
+    path = folder / "bakefile.py"
+    path.write_text(bakefile, encoding="utf-8")
+    sandbox.run(
+        ["uv", "add", "--script", "bakefile.py", f"bakefile @ {REPO_ROOT.as_posix()}"], cwd=folder
+    )
+    if sync:
+        sandbox.run(["uv", "sync", "--script", "bakefile.py"], cwd=folder)
+        sandbox.run(["uv", "lock", "--script", "bakefile.py"], cwd=folder)
+    return path
+
+
+def venv_command(project: Path, name: str) -> str:
+    # the wrapper the project's own venv has, where bake needs no re-invocation
+    if sys.platform == "win32":
+        return str(project / ".venv" / "Scripts" / f"{name}.exe")
+    return str(project / ".venv" / "bin" / name)
+
+
+def script_envs(sandbox: StartupSandbox) -> list[Path]:
+    return sorted(sandbox.uv_cache.glob("environments-v*/bakefile-*"))
+
+
+def script_env_of(sandbox: StartupSandbox, bakefile: Path) -> Path:
+    found = sandbox.run(["uv", "python", "find", "--script", bakefile.name], cwd=bakefile.parent)
+    # <env>/bin/python on POSIX, <env>/Scripts/python.exe on Windows
+    return Path(found.stdout.strip()).parents[1]
+
+
+def echoed(command: str) -> str:
+    # the line bake prints when it starts a command; the finished line repeats the command
+    return f"\N{HEAVY RIGHT-POINTING ANGLE QUOTATION MARK ORNAMENT} {command}"
+
+
+MANY_SCRIPT_ENVS_WARNING = "bakefile-* script environments. Run `uv cache prune`"
+
+
+def many_script_envs(sandbox: StartupSandbox) -> dict[str, str]:
+    # one stand-in folder plus a limit at the count: the cell's env, since the root conftest sets 0
+    (sandbox.uv_cache / "environments-v2" / "bakefile-standin").mkdir(parents=True, exist_ok=True)
+    return {"BAKE_SCRIPT_ENV_WARN_LIMIT": str(len(script_envs(sandbox)))}
+
+
+def site_packages(env: Path) -> Path:
+    # POSIX: <env>/lib/python3.X/site-packages; Windows: <env>/Lib/site-packages
+    return next(
+        candidate
+        for pattern in ("lib/python*/site-packages", "Lib/site-packages")
+        for candidate in env.glob(pattern)
+    )
+
+
+def gut(env: Path) -> None:
+    packages = site_packages(env)
+    packages.rename(packages.with_name("site-packages.gutted"))
+
+
+def drop_package(env: Path, package: str) -> None:
+    # the dist-info goes too, or a plain uv sync trusts it and reinstalls nothing
+    packages = site_packages(env)
+    shutil.rmtree(packages / package)
+    for dist_info in packages.glob(f"{package}-*.dist-info"):
+        shutil.rmtree(dist_info)
+
+
 def last_release() -> str:
     # the newest final release tag this checkout descends from, so the release flow keeps it current
     tags = subprocess.run(
@@ -129,15 +257,25 @@ def build_release_wrappers(sandbox: StartupSandbox, wheel: Path) -> Path:
 
 
 class RunCell(Protocol):
-    def __call__(self, argv: list[str], *, cwd: Path) -> TracedRun: ...
+    def __call__(
+        self,
+        argv: list[str],
+        *,
+        cwd: Path,
+        env: dict[str, str] | None = None,
+        sandbox: StartupSandbox | None = None,
+    ) -> TracedRun: ...
 
 
 @pytest.fixture(scope="module")
 def sandbox(tmp_path_factory: pytest.TempPathFactory) -> StartupSandbox:
-    sandbox = StartupSandbox(tmp_path_factory.mktemp("startup"))
-    sandbox.uv_cache.mkdir()
-    sandbox.config_dir.mkdir()
-    return sandbox
+    return StartupSandbox.create(tmp_path_factory.mktemp("startup"))
+
+
+@pytest.fixture
+def own_sandbox(tmp_path: Path) -> StartupSandbox:
+    # a cell that changes its environment builds it here, never in the module's shared sandbox
+    return StartupSandbox.create(tmp_path / "sandbox")
 
 
 @pytest.fixture(scope="session")
@@ -162,19 +300,69 @@ def _startup_wall_ms(run: TracedRun) -> float | None:
     return round((starts[-1]["time"] - run.lines[0]["time"]) * 1000, 1)
 
 
+def _command(argv: list[str]) -> list[str]:
+    command, *args = argv
+    if command in STARTUP_COMMANDS:
+        command = str(installed_command(command))
+    return [command, *args]
+
+
 @pytest.fixture
 def run_cell(sandbox: StartupSandbox, request: pytest.FixtureRequest) -> RunCell:
-    def run_cell(argv: list[str], *, cwd: Path) -> TracedRun:
-        command, *args = argv
-        if command in STARTUP_COMMANDS:
-            command = str(installed_command(command))
-        run = run_traced([command, *args], cwd=cwd, env=sandbox.env)
+    module_sandbox = sandbox
+
+    def run_cell(
+        argv: list[str],
+        *,
+        cwd: Path,
+        env: dict[str, str] | None = None,
+        sandbox: StartupSandbox | None = None,
+    ) -> TracedRun:
+        cell_env = {**(sandbox or module_sandbox).env, **(env or {})}
+        run = run_traced(_command(argv), cwd=cwd, env=cell_env)
         wall_ms = _startup_wall_ms(run)
         if wall_ms is not None:
             request.node.user_properties.append((WALL_TIME_PROPERTY, wall_ms))
         return run
 
     return run_cell
+
+
+def interrupt_cell(
+    argv: list[str], *, cwd: Path, sandbox: StartupSandbox, ready: str, timeout: float = 120
+) -> TracedRun:
+    # Ctrl+C in a terminal signals the whole foreground process group, so signal the group
+    base = {k: v for k, v in os.environ.items() if not k.startswith("_BAKE_")}
+    with tempfile.TemporaryDirectory() as tmp:
+        trace_file = Path(tmp) / "trace.jsonl"
+        process = subprocess.Popen(
+            _command(argv),
+            cwd=cwd,
+            env={**base, **sandbox.env, TRACE_ENV: str(trace_file)},
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            encoding="utf-8",
+            start_new_session=True,
+        )
+        assert process.stdout is not None
+        seen: list[str] = []
+        try:
+            while line := process.stdout.readline():
+                seen.append(line)
+                if ready in line:
+                    break
+            assert any(ready in line for line in seen), f"never saw {ready!r}: {seen}"
+            os.killpg(process.pid, signal.SIGINT)
+            stdout, stderr = process.communicate(timeout=timeout)
+        finally:
+            if process.poll() is None:
+                os.killpg(process.pid, signal.SIGKILL)
+                process.wait()
+        result = subprocess.CompletedProcess(
+            process.args, process.returncode, "".join(seen) + stdout, stderr
+        )
+        return TracedRun(result=result, lines=read_trace(trace_file))
 
 
 def pytest_terminal_summary(terminalreporter: pytest.TerminalReporter) -> None:
@@ -195,16 +383,30 @@ def pytest_terminal_summary(terminalreporter: pytest.TerminalReporter) -> None:
 
 
 __all__ = [
+    "MANY_SCRIPT_ENVS_WARNING",
+    "MATRIX_BAKEFILE",
+    "NESTED_BAKE_ENV",
     "RunCell",
     "StartupSandbox",
+    "build_inline",
     "build_project_level",
     "build_release_wrappers",
     "download_release_wheel",
+    "drop_package",
+    "echoed",
+    "gut",
+    "interrupt_cell",
     "last_release",
     "last_release_wheel",
+    "many_script_envs",
+    "own_sandbox",
     "pytest_terminal_summary",
     "run_cell",
     "sandbox",
     "sandbox_virtual_env",
+    "script_env_of",
+    "script_envs",
+    "site_packages",
     "ubuntu_only",
+    "venv_command",
 ]

@@ -104,13 +104,18 @@ The harness is `tests/utils/startup_e2e.py`, wired in by `tests/e2e/conftest.py`
 
 - `sandbox` (module scope) is a temp folder with its own uv cache and global config folder. Every cell runs with them, so a cell never reads or writes your real uv cache or script environments.
 - Build each environment kind once per module, in a module-scoped fixture on `sandbox` (for example `build_project_level(sandbox, "project")`). Under pytest-xdist each worker that runs a cell of the module builds its own copy.
-- `run_cell(["bake", "hello"], cwd=project)` runs one cell and returns a `TracedRun` (`tests/utils/startup_trace.py`). A cell that changes its environment builds its own instead of changing the shared one.
-- `@ubuntu_only` on a cell keeps it to Ubuntu, for the full matrix; unmarked cells run on every OS.
+- `run_cell(["bake", "hello"], cwd=project)` runs one cell and returns a `TracedRun` (`tests/utils/startup_trace.py`). `env=` adds variables for that cell only (for example `many_script_envs(sandbox)`, since the root conftest turns the warning off). A cell that changes its environment (gutted, a dependency dropped) builds its own in the `own_sandbox` fixture and passes `sandbox=own_sandbox`, never changing the shared one.
+- `build_project_level` and `build_inline` build a Project-level or Bakefile-level `bakefile.py`; `MATRIX_BAKEFILE` adds a failing task, a task to interrupt (`interrupt_cell`, POSIX only) and a nested `bake`. `gut`, `drop_package`, `script_env_of` and `venv_command` set up and read the environment states.
+- `@ubuntu_only` on a cell keeps it to Ubuntu, for the full matrix; unmarked cells are the subset every OS runs. `STARTUP_E2E_FULL=1` runs the full matrix on any OS.
+
 - Version pairs (`test_version_pairs.py`) run the checkout against the last release both ways round. `last_release()` is the newest `vX.Y.Z` tag reachable from `HEAD`, so a release moves it with no edit; it needs tags fetched. The `last_release_wheel` fixture downloads that wheel from PyPI once per run, shared by every xdist worker; `build_project_level(..., requirement=wheel)` puts it in a script environment and `build_release_wrappers` installs its `bake` and `bakefile` as the first process.
+
+The matrix, one module per area: `test_inline.py` and `test_project_states.py` (fresh, healthy, gutted, missing a dependency, stale lock), `test_bakefile_selection.py` (`-C`, `--chdir=`, `-C=`, `--file-name`, `-g`, the global fallback), `test_no_bakefile.py`, `test_exit_codes.py` (a failing task, Ctrl+C), `test_nested.py` (a nested `bake` from a task) and `test_version_pairs.py`.
 
 ```bash
 bake test-startup
 uv run pytest tests/e2e/startup/test_project_level.py -v
+STARTUP_E2E_FULL=1 uv run pytest tests/e2e/ -n auto
 ```
 
 Each module's uv cache starts empty, so its environments always build the checkout as it is.
@@ -224,7 +229,7 @@ Shared test utilities are available in `tests/utils/`:
 - `post_update.py` - `PostUpdateProcess`, which stands in for the second bake process of `bake update` (see [Stepped commands](#stepped-commands))
 - `bakefiles/run_summary.py` - The `bakefile.py` the run summary tests copy into a temp project and run through `run_cli`
 - `startup_trace.py` - `run_traced`, `TracedRun` and `installed_command`: run an installed command with the startup trace on and read the trace
-- `startup_e2e.py` - The end-to-end startup harness: `sandbox`, `run_cell`, `build_project_level`, `ubuntu_only`, the version pair helpers (`last_release`, `last_release_wheel`, `build_release_wrappers`) and the wall time summary
+- `startup_e2e.py` - The end-to-end startup harness: `sandbox`, `own_sandbox`, `run_cell`, `interrupt_cell`, the builders and environment-state helpers, `ubuntu_only`, the version pair helpers (`last_release`, `last_release_wheel`, `build_release_wrappers`) and the wall time summary
 - `stepped.py` - What the stepped command tests share: the test Spaces (`SteppedSpace` with echo-only lint, setup-dev and update steps, `MarkerSpace` with `MarkerFirst`, `MarkerAfterStack` and the `BOTH_ORDERS` parametrisation for both base orders, `ManagedSpace` and `ManagedPythonSpace` (managed content on), `PlatformSpace`, `ConfiguredDvcSpace`), the readers of what a run printed (`commands_ran`, `step_rows`, `padded_step_rows`, `plain_text`), and `failing`, `invoke`, `standalone_bakefile` and `NoLive`
 
 ## Shared Fixtures
