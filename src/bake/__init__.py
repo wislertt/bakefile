@@ -5,7 +5,6 @@ from bake.bakebook.bakebook import Bakebook, BakebookMixin, GroupKwargs
 from bake.bakebook.decorator import command
 from bake.bakebook.utils import parse_bake_log, serialize_bake_log
 from bake.cli.common.context import BakeCommand, Context, context
-from bake.cli.utils.version import _get_version
 from bake.ui import argv_to_multiline_cmd, console, run_script, style
 from bake.ui.logger import (
     UNPARSABLE_LINE,
@@ -45,7 +44,7 @@ from bake.utils.unwrap import unwrap
 if TYPE_CHECKING:
     from bake.ui.logger import GCPJsonSink, GCPLogKey, logger
 
-__version__ = _get_version()
+    __version__: str
 
 __all__ = [
     "DEFAULT_BAKE_LOG",
@@ -98,9 +97,18 @@ __all__ = [
 
 
 def __getattr__(name: str) -> Any:
+    if name == "__version__":
+        from bake.cli.utils.version import _get_version
+
+        globals()["__version__"] = version = _get_version()
+        return version
     # loguru loads on first use, so a run that logs nothing never imports it
     if name in ("GCPJsonSink", "GCPLogKey", "logger"):
         from bake.ui import logger as ui_logger
 
         return getattr(ui_logger, name)
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+
+
+def __dir__() -> list[str]:
+    return sorted({*globals(), *__all__})

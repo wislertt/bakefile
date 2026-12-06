@@ -1,4 +1,5 @@
-from bake.cli.utils.version import _get_version
+from typing import TYPE_CHECKING
+
 from bakelib import _params as params
 from bakelib.bakebooks.environ import (
     BaseEnv,
@@ -64,7 +65,8 @@ from bakelib.spaces.python import PythonLibSpace, PythonSpace
 from bakelib.spaces.rust import RustLibSpace, RustSpace
 from bakelib.utils import suppress
 
-__version__ = _get_version()
+if TYPE_CHECKING:
+    __version__: str
 
 __all__ = [
     "LINT_CHECKPOINTS",
@@ -134,3 +136,16 @@ __all__ = [
     "run_stepped",
     "suppress",
 ]
+
+
+def __getattr__(name: str) -> str:
+    if name == "__version__":
+        from bake.cli.utils.version import _get_version
+
+        globals()["__version__"] = version = _get_version()
+        return version
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+
+
+def __dir__() -> list[str]:
+    return sorted({*globals(), *__all__})

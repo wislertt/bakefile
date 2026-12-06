@@ -1,8 +1,9 @@
-import importlib
-from importlib.metadata import PackageNotFoundError
+from importlib.metadata import PackageNotFoundError, version
 from unittest.mock import patch
 
 import pytest
+
+import bakelib
 
 EXPORTS = {
     "LINT_CHECKPOINTS",
@@ -86,24 +87,52 @@ RENAMED = [
 ]
 
 
-def test_version_available() -> None:
-    import bakelib
-
-    assert isinstance(bakelib.__version__, str)
-    assert bakelib.__version__ != ""
+@pytest.fixture
+def uncached_version(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delitem(vars(bakelib), "__version__", raising=False)
 
 
-def test_get_version_fallback_to_default() -> None:
+def test_version_is_the_dist_version() -> None:
+    assert bakelib.__version__ == version("bakefile")
+
+
+def test_from_import_version_is_the_dist_version() -> None:
+    from bakelib import __version__
+
+    assert __version__ == version("bakefile")
+
+
+@pytest.mark.usefixtures("uncached_version")
+def test_version_is_read_on_first_access() -> None:
+    with patch("importlib.metadata.version", return_value="9.9.9"):
+        assert bakelib.__version__ == "9.9.9"
+
+
+@pytest.mark.usefixtures("uncached_version")
+def test_version_falls_back_without_dist_metadata() -> None:
     with patch("importlib.metadata.version", side_effect=PackageNotFoundError):
-        import bakelib
-
-        importlib.reload(bakelib)
         assert bakelib.__version__ == "0.0.0"
 
 
-def test_exports_every_public_reusable_bakebook_and_extension_point() -> None:
-    import bakelib
+@pytest.mark.usefixtures("uncached_version")
+def test_dir_lists_version_before_first_access() -> None:
+    assert "__version__" in dir(bakelib)
 
+
+@pytest.mark.usefixtures("uncached_version")
+def test_star_import_includes_version() -> None:
+    namespace: dict[str, object] = {}
+    exec("from bakelib import *", namespace)
+    assert namespace["__version__"] == version("bakefile")
+
+
+@pytest.mark.parametrize("name", ["no_such_name"])
+def test_unknown_name_raises_attribute_error(name: str) -> None:
+    with pytest.raises(AttributeError, match=name):
+        getattr(bakelib, name)
+
+
+def test_exports_every_public_reusable_bakebook_and_extension_point() -> None:
     assert set(bakelib.__all__) == EXPORTS
     assert all(hasattr(bakelib, name) for name in EXPORTS)
 
