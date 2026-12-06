@@ -1,6 +1,6 @@
 # Test and measure bake startup
 
-Status: needs-triage
+Status: taken by [spec.md](spec.md) on 2026-12-06; kept as the evidence behind it (findings, PoC numbers, compatibility analysis). Where this note and the spec differ, the spec wins.
 
 Found on 2026-12-04 while changing the script environment check (f6c5721) and adding the re-sync after a failed run. Startup and reinvocation are hard to catch in tests, and bake feels slow to start, so a later performance pass needs a reliable way to test and measure it first.
 
