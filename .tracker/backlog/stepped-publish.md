@@ -26,6 +26,18 @@ The version bump belongs to the build step only. Upload keeps today's handling o
 3. Can the managed `publish.yml` offer the matrix-then-upload shape, or does it stay single-job with the split left to repos like zerv?
 4. zerv's custom `PyPIPublisher` (maturin build per target, sdist on one leg) must map onto the build step without overriding private methods.
 
+## Use case: zerv on npm (blocked on this)
+
+zerv plans to ship its CLI and a JS/TS API on npm as `zerv-version`, and that work waits for this change. Tracked in zerv's `.tracker/backlog/npm-publish.md`. The package itself is built in zerv's `.tracker/npm-and-library-api/` spec.
+
+- Layout follows esbuild and biome: one scoped package per Rust target (`@wisl/zerv-<platform>-<arch>[-<libc>]`) (8, matching zerv's `build-bin.yml`), each holding only the `zerv` binary, plus the main `zerv-version` package that lists them as `optionalDependencies` and holds the JS wrapper.
+- The partial-release problem is worse on npm. If `zerv-version` is live before all 8 platform packages, `npm i` fails on the missing platforms. So upload has an order inside it: every platform package first, the main package last.
+- One version from the git tag for PyPI, crates.io and npm, all from the same `cd.yml` run. If any npm package fails to upload, the npm channel fails as a whole and is not retried silently.
+- Upload must be safe to re-run: an npm version that is already published counts as success, the same as PyPI's "File already exists".
+- npm trusted publishing (OIDC, with provenance), so no npm token is stored. The upload job needs `id-token: write`.
+- The upload step needs a configurable registry, so the same step can rehearse against a throwaway Verdaccio registry (no TestPyPI exists for npm) before the real upload. That is the npm counterpart of zerv's TestPyPI upload. Auth differs: Verdaccio takes a local user or token, while npmjs.com uses OIDC.
+- What this asks of the design: does an npm publisher plug into the same `build`/`upload` steps as the PyPI one (build makes the 8 platform packages and the main package as artifacts, upload pushes them in order)? Or does it need its own publisher with a different step set? Answer this with open questions 3 and 4.
+
 ## Interim
 
 bakefile's tests set `UV_EXCLUDE_NEWER="1 hour"` so uv skips files uploaded in the last hour, which hides a dependency's partial release from CI. It does not protect users; only the upload-once change in the publishing repo does.
