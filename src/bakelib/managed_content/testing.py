@@ -259,14 +259,12 @@ class TemplateSuite:
         return template.relative_to(root).as_posix()
 
     def _templates_on_disk(self) -> set[str]:
-        found: set[str] = set()
-        for package in self.packages:
-            for package_dir in _package_dirs(package):
-                for managed_dir in package_dir.rglob("managed/"):
-                    for path in managed_dir.rglob("*"):
-                        if path.is_file() and "__pycache__" not in path.parts:
-                            found.add(path.relative_to(package_dir.parent).as_posix())
-        return found
+        return {
+            path.relative_to(package_dir.parent).as_posix()
+            for package in self.packages
+            for package_dir in _package_dirs(package)
+            for path in _managed_files(package_dir)
+        }
 
     @contextlib.contextmanager
     def _space_in(self, case: TemplateCase, project_dir: Path) -> Generator[BaseSpace]:
@@ -302,6 +300,15 @@ def _belongs_to(expected_name: str, templates: set[str]) -> bool:
 
 def _package_dirs(package: str) -> list[Path]:
     return [Path(p) for p in importlib.import_module(package).__path__]
+
+
+def _managed_files(package_dir: Path) -> list[Path]:
+    return [
+        path
+        for managed_dir in package_dir.rglob("managed/")
+        for path in managed_dir.rglob("*")
+        if path.is_file() and "__pycache__" not in path.parts
+    ]
 
 
 @cache
