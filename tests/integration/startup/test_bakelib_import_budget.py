@@ -18,6 +18,15 @@ BAKELIB_BLOCKLIST = [
     "http.client",
 ]
 
+# bakelib exports lazily, so the Spaces and Bakebooks a bakefile does not import stay unloaded
+UNUSED_BY_COMMON_SPACES = [
+    "bakelib.bakebooks.environ",
+    "bakelib.bakebooks.meta",
+    "bakelib.spaces.dvc",
+    "bakelib.spaces.misc",
+    "bakelib.spaces.node",
+]
+
 COMMON_SPACES_BAKEFILE = """\
 from bake import command, console
 from bakelib import (
@@ -61,7 +70,7 @@ def test_bakelib_help_loads_the_bakefile_in_process(bakelib_help: TracedRun) -> 
     assert "bakelib" in bakelib_help.one("command_start")["modules"]
 
 
-@pytest.mark.parametrize("module", BAKELIB_BLOCKLIST)
+@pytest.mark.parametrize("module", [*BAKELIB_BLOCKLIST, *UNUSED_BY_COMMON_SPACES])
 def test_bakelib_help_does_not_load(bakelib_help: TracedRun, module: str) -> None:
     loaded = bakelib_help.one("command_start")["modules"]
     assert [name for name in loaded if name == module or name.startswith(f"{module}.")] == []

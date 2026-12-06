@@ -8,6 +8,6 @@ The entry points of `bake`, `bakefile` and `bf` point at a private top-level mod
 
 ## Considered Options
 
-- **Lazy exports in `bake/__init__.py`** (module `__getattr__`, or PEP 810 lazy imports on Python 3.15): rejected. Import side effects (loguru setup, settings reading env) move to first use, and type checkers need extra `TYPE_CHECKING` imports for every public name. [ADR 0020](0020-lazy-export-for-logging-only.md) makes an exception for the logging names.
+- **Lazy exports in `bake/__init__.py`** (module `__getattr__`, or PEP 810 lazy imports on Python 3.15): rejected. Import side effects (loguru setup, settings reading env) move to first use, and type checkers need extra `TYPE_CHECKING` imports for every public name. [ADR 0020](0020-lazy-export-for-logging-only.md) makes an exception for the logging names. [ADR 0022](0022-lazy-exports-in-bakelib.md) takes this option for `bakelib`, which has no import side effects.
 - **A Rust launcher**: rejected. In the PoC it saved about 40ms more than the Python launcher, within run-to-run noise, while duplicating resolution, PEP 723 parsing, Python detection and healing in a second language and turning a pure-Python package into per-platform wheels.
 - **Parsing options with typer in the launcher**: rejected for now. Typer costs about 30ms warm (239ms on a cold disk cache) against a launcher of about 55ms; a stdlib parser with a fallback to the full path, guarded by a parity test against bake's typer parse, keeps the fast path cheap without risking a wrong `bakefile.py`.
