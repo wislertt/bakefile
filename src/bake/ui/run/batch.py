@@ -39,7 +39,7 @@ from bake.ui.run.main import (
     run_relayed,
     wait_interruptibly,
 )
-from bake.ui.run.step import _INDENT, StepWindow, Window, current_step, step_depth, widen_step
+from bake.ui.run.step import ROW_INDENT, StepWindow, Window, current_step, step_depth, widen_step
 from bake.ui.run.step_batch import StepBatch
 from bake.utils.settings import bake_settings
 
@@ -105,7 +105,7 @@ class CliTaskRunner:
         self.completed: list[CompletedCliTask] = []
         outer = current_step()
         # inside a step the rows sit under it, and line up with its row where they can
-        self._indent = _INDENT * step_depth()
+        self._indent = ROW_INDENT * step_depth()
         self._name_width = max(0, outer.name_width - self._indent) if outer is not None else 0
         # a step's live row holds the rows, so the step's row stays above them
         window = outer.window if outer is not None else None

@@ -3,7 +3,7 @@ import shlex
 import shutil
 import tempfile
 import time
-from collections.abc import Callable, Generator, Sequence
+from collections.abc import Callable, Generator
 from contextlib import AbstractContextManager, contextmanager
 from dataclasses import dataclass
 from functools import partial
@@ -43,6 +43,7 @@ from .step_runner import (
     RowWidth,
     StepAround,
     SteppedPlan,
+    StepRunOptions,
     StepSelectionKwargs,
     StepsResult,
     plan_stepped_or_exit,
@@ -106,38 +107,23 @@ def _split_at_post(stepped: SteppedPlan) -> tuple[list[PlannedStep], list[Planne
 
 @dataclass(frozen=True, kw_only=True)
 class _UpdateFlags:
-    fast: int = 0
-    slow: int = 0
-    tier: Sequence[str] | None = None
-    all_tiers: bool = False
-    include: Sequence[str] | None = None
-    exclude: Sequence[str] | None = None
+    selection: StepSelectionKwargs
     fail_fast: bool = True
     concurrency: int = 0
     verbose: bool = False
 
-    def selection(self) -> StepSelectionKwargs:
-        return StepSelectionKwargs(
-            fast=self.fast,
-            slow=self.slow,
-            tier=self.tier,
-            all_tiers=self.all_tiers,
-            include=self.include,
-            exclude=self.exclude,
-        )
-
     def as_args(self) -> list[str]:
         args: list[str] = []
-        if self.fast:
-            args.append("-" + "f" * self.fast)
-        if self.slow:
-            args.append("-" + "s" * self.slow)
-        if self.all_tiers:
+        if fast := self.selection.get("fast", 0):
+            args.append("-" + "f" * fast)
+        if slow := self.selection.get("slow", 0):
+            args.append("-" + "s" * slow)
+        if self.selection.get("all_tiers", False):
             args.append("--all-tiers")
         for option, values in (
-            ("--tier", self.tier),
-            ("--include", self.include),
-            ("--exclude", self.exclude),
+            ("--tier", self.selection.get("tier")),
+            ("--include", self.selection.get("include")),
+            ("--exclude", self.selection.get("exclude")),
         ):
             for value in values or ():
                 args += [option, value]
@@ -347,13 +333,16 @@ class _ToolsSpace(_LintSpace):
         then: Callable[[StepsResult], None] | None = None,
         name_width: RowWidth | None = None,
     ) -> None:
+        options = StepRunOptions(
+            fail_fast=flags.fail_fast,
+            concurrency=flags.concurrency,
+            around=self._platform_step_context(),
+        )
         run_stepped_command(
             self.ctx,
             command,
             planned,
-            fail_fast=flags.fail_fast,
-            concurrency=flags.concurrency,
-            around=self._platform_step_context(),
+            options,
             then=then,
             name_width=name_width,
             verbose=flags.verbose,
@@ -485,12 +474,14 @@ class _ToolsSpace(_LintSpace):
         verbose: StepsVerboseOption = False,
     ) -> None:
         flags = _UpdateFlags(
-            fast=fast,
-            slow=slow,
-            tier=tier,
-            all_tiers=all_tiers,
-            include=include,
-            exclude=exclude,
+            selection=StepSelectionKwargs(
+                fast=fast,
+                slow=slow,
+                tier=tier,
+                all_tiers=all_tiers,
+                include=include,
+                exclude=exclude,
+            ),
             fail_fast=fail_fast,
             concurrency=concurrency,
             verbose=verbose,
@@ -535,12 +526,14 @@ class _ToolsSpace(_LintSpace):
         verbose: StepsVerboseOption = False,
     ) -> None:
         flags = _UpdateFlags(
-            fast=fast,
-            slow=slow,
-            tier=tier,
-            all_tiers=all_tiers,
-            include=include,
-            exclude=exclude,
+            selection=StepSelectionKwargs(
+                fast=fast,
+                slow=slow,
+                tier=tier,
+                all_tiers=all_tiers,
+                include=include,
+                exclude=exclude,
+            ),
             fail_fast=fail_fast,
             concurrency=concurrency,
             verbose=verbose,
@@ -555,7 +548,7 @@ class _ToolsSpace(_LintSpace):
     def _plan_update(self, flags: _UpdateFlags) -> SteppedPlan:
         return plan_stepped_or_exit(
             lambda: self._platform_steps_alone_if_unsupported(self._get_update_steps()),
-            **flags.selection(),
+            **flags.selection,
         )
 
     def _start_post_update(self, result: StepsResult, flags: _UpdateFlags, width: RowWidth) -> None:
@@ -604,12 +597,7 @@ class _ToolsSpace(_LintSpace):
             )
             return
         for steps in reported:
-            result.passed += steps.passed
-            result.warned += steps.warned
-            result.failed += steps.failed
-            result.skipped += steps.skipped
-            result.not_run += steps.not_run
-            result.interrupted = result.interrupted or steps.interrupted
+            result.merge(steps)
         if exit_code and not result.interrupted and not any(steps.failed for steps in reported):
             # it failed outside a step, so the tally alone would read as a pass
             self.ctx.summary.error(

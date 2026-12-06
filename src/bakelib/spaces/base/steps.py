@@ -107,9 +107,18 @@ def _names(value: str | Sequence[str]) -> tuple[str, ...]:
     return (value,) if isinstance(value, str) else tuple(value)
 
 
-def _suggest(name: str, options: Iterable[str]) -> str:
+def suggest(name: str, options: Iterable[str]) -> str:
     close = get_close_matches(name, list(options), n=1)
     return f" Did you mean {close[0]!r}?" if close else ""
+
+
+def listing(label: str, names: Iterable[str]) -> str:
+    return f"{label}: {', '.join(names) or '(none)'}."
+
+
+def name_hint(name: str, names: Iterable[str], label: str) -> str:
+    names = list(names)
+    return f"{suggest(name, names)} {listing(label, names)}"
 
 
 def _placed_next_to(
@@ -120,7 +129,8 @@ def _placed_next_to(
     before: str | None,
     after: str | None,
 ) -> list[str]:
-    listed = f"{kind.capitalize()}s: {', '.join(names) or '(none)'}."
+    label = f"{kind.capitalize()}s"
+    listed = listing(label, names)
     if before is not None and after is not None:
         raise StepsError(f"Place {kind} {name!r} with before= or after=, not both. {listed}")
     neighbour = after if before is None else before
@@ -129,9 +139,30 @@ def _placed_next_to(
     if name in names:
         raise StepsError(f"{kind.capitalize()} {name!r} already exists. {listed}")
     if neighbour not in names:
-        raise StepsError(f"No {kind} named {neighbour!r}.{_suggest(neighbour, names)} {listed}")
+        raise StepsError(f"No {kind} named {neighbour!r}.{name_hint(neighbour, names, label)}")
     index = names.index(neighbour) + (before is None)
     return [*names[:index], name, *names[index:]]
+
+
+def _check_setting(
+    kind: Literal["tier", "checkpoint"],
+    step: str,
+    value: str | None,
+    names: Sequence[str],
+    *,
+    option: str,
+    phrase: str,
+) -> None:
+    label = f"{kind.capitalize()}s"
+    if not names:
+        if value is not None:
+            raise StepsError(f"This command has no {kind}s, so {step!r} cannot use {option}=.")
+    elif value is None:
+        raise StepsError(f"Step {step!r} has no {kind}: give it {option}=. {listing(label, names)}")
+    elif value not in names:
+        raise StepsError(
+            f"Step {step!r} {phrase} {value!r}, which is no {kind}.{name_hint(value, names, label)}"
+        )
 
 
 def _check_not_waiting_for_itself(name: str, waits: Sequence[str]) -> None:
@@ -341,61 +372,36 @@ class Steps(Mapping[str, StepT]):
             # a step at an earlier checkpoint has already finished: nothing to wait for
         return tuple(inside)
 
-    def _check_tier(self, name: str, step: Step) -> None:
-        if not self._tiers:
-            if step.tier is not None:
-                raise StepsError(f"This command has no tiers, so {name!r} cannot use tier=.")
-        elif step.tier is None:
-            raise StepsError(f"Step {name!r} has no tier: give it tier=. {self._listed_tiers()}")
-        elif step.tier not in self._tiers:
-            raise StepsError(
-                f"Step {name!r} has tier {step.tier!r}, which is no tier."
-                f"{self._tier_hint(step.tier)}"
-            )
-
     def require_tier(self, name: str) -> None:
         if name not in self._tiers:
             raise StepsError(f"No tier named {name!r}.{self._tier_hint(name)}")
 
     def _tier_hint(self, name: str) -> str:
-        return f"{_suggest(name, self._tiers)} {self._listed_tiers()}"
+        return name_hint(name, self._tiers, "Tiers")
 
     def _listed_tiers(self) -> str:
-        return f"Tiers: {', '.join(self._tiers) or '(none)'}."
+        return listing("Tiers", self._tiers)
 
     def _check_place(self, name: str, step: Step) -> None:
-        self._check_tier(name, step)
+        _check_setting("tier", name, step.tier, self._tiers, option="tier", phrase="has tier")
         _check_not_waiting_for_itself(name, _names(step.after))
-        if not self._checkpoints:
-            if step.at is not None:
-                raise StepsError(f"This command has no checkpoints, so {name!r} cannot use at=.")
-        elif step.at is None:
-            raise StepsError(
-                f"Step {name!r} has no checkpoint: give it at=. {self._listed_checkpoints()}"
-            )
-        elif step.at not in self._checkpoints:
-            raise StepsError(
-                f"Step {name!r} is at {step.at!r}, which is no checkpoint."
-                f"{_suggest(step.at, self._checkpoints)} {self._listed_checkpoints()}"
-            )
-
-    def _listed_checkpoints(self) -> str:
-        return f"Checkpoints: {', '.join(self._checkpoints) or '(none)'}."
+        _check_setting("checkpoint", name, step.at, self._checkpoints, option="at", phrase="is at")
 
     def _missing_wait(self, name: str, other: str, existing: Iterable[str]) -> StepsError:
-        existing = list(existing)
         return StepsError(
-            f"Step {name!r} waits for {other!r}, which does not exist.{_suggest(other, existing)} "
-            f"Existing steps: {', '.join(existing) or '(none)'}."
+            f"Step {name!r} waits for {other!r}, which does not exist."
+            f"{name_hint(other, existing, 'Existing steps')}"
         )
 
     def _require(self, name: str) -> StepT:
         if name not in self._steps:
-            raise self._error(f"No step named {name!r}.{_suggest(name, self._steps)}")
+            raise StepsError(
+                f"No step named {name!r}.{name_hint(name, self._steps, 'Existing steps')}"
+            )
         return self._steps[name]
 
     def _error(self, message: str) -> StepsError:
-        return StepsError(f"{message} Existing steps: {', '.join(self._steps) or '(none)'}.")
+        return StepsError(f"{message} {listing('Existing steps', self._steps)}")
 
 
 LintSteps = Steps[LintStep]

@@ -18,8 +18,8 @@ from bake.ui import console
 from bake.ui.look import MARKS, RowStatus, format_duration, supports_unicode
 from bake.ui.run.main import wait_interruptibly
 from bake.ui.run.step import (
-    _INDENT,
     INTERRUPTED_EXIT_CODE,
+    ROW_INDENT,
     current_step,
     exit_code_of,
     mark_step,
@@ -30,10 +30,11 @@ from bake.ui.summary import RunSummary, StepsResult
 from bakelib.utils._concurrency import auto_concurrency
 
 from .machine_lock import machine_lock
-from .steps import Skip, Step, Steps, StepsError, StepT, Warn, _suggest
+from .steps import Skip, Step, Steps, StepsError, StepT, Warn, name_hint
 
 __all__ = [
     "PlannedStep",
+    "StepRunOptions",
     "StepSelectionKwargs",
     "SteppedPlan",
     "StepsResult",
@@ -72,6 +73,13 @@ def _no_around(_item: PlannedStep) -> AbstractContextManager[None]:
     return nullcontext()
 
 
+@dataclass(frozen=True, kw_only=True)
+class StepRunOptions:
+    fail_fast: bool = False
+    concurrency: int = 0
+    around: StepAround = _no_around
+
+
 @dataclass(slots=True)
 class RowWidth:
     # grows when a step's nested rows are wider, so the rows after them line up too
@@ -90,8 +98,8 @@ def _selection(
         for pattern in patterns:
             if not any(fnmatchcase(name, pattern) for name in names):
                 raise StepsError(
-                    f"--{option} {pattern!r} matches no step.{_suggest(pattern, names)} "
-                    f"Existing steps: {', '.join(names) or '(none)'}."
+                    f"--{option} {pattern!r} matches no step."
+                    f"{name_hint(pattern, names, 'Existing steps')}"
                 )
 
     def selected(name: str, step: Step) -> bool:
@@ -352,17 +360,6 @@ def _row_status() -> RowStatus:
     return row.status if row is not None else "passed"
 
 
-def _record(result: StepsResult, name: str, code: int, status: RowStatus) -> None:
-    if code:
-        result.failed.append((name, code))
-    elif status == "warned":
-        result.warned.append(name)
-    elif status == "skipped":
-        result.skipped.append(name)
-    else:
-        result.passed.append(name)
-
-
 @contextmanager
 def _exit_fails_the_step() -> Generator[None]:
     # a step's sys.exit fails that step, not the whole run
@@ -446,14 +443,13 @@ def _run_one(
         raise
     except Exception as exc:
         code = _around_failed(exc)
-    _record(result, item.name, code, status)
+    result.record(item.name, code, status)
 
 
 @dataclass
 class _Together:
     ctx: Context
-    fail_fast: bool
-    around: StepAround
+    options: StepRunOptions
     stop: threading.Event
     # None while a step runs; a step that never started has no entry
     codes: dict[str, int | None]
@@ -467,7 +463,7 @@ class _Together:
                     self.statuses[item.name] = _row_status()
                 except BaseException as exc:
                     # set before the row ends, so no worker starts a step after this failure shows
-                    if self.fail_fast and exit_code_of(exc):
+                    if self.options.fail_fast and exit_code_of(exc):
                         self.stop.set()
                     raise
         except Exception as exc:
@@ -479,11 +475,11 @@ class _Together:
             return
         self.codes[item.name] = None
         try:
-            with self.ctx.in_thread(), _exit_fails_the_step(), self.around(item):
+            with self.ctx.in_thread(), _exit_fails_the_step(), self.options.around(item):
                 code = self.run_in_row(display, item)
         except Exception as exc:
             code = _around_failed(exc)
-        if self.fail_fast and code:
+        if self.options.fail_fast and code:
             self.stop.set()
         self.codes[item.name] = code
 
@@ -500,20 +496,19 @@ def _record_together(
         elif (code := codes[name]) is None:
             result.failed.append((name, INTERRUPTED_EXIT_CODE))
         else:
-            _record(result, name, code, statuses.get(name, "passed"))
+            result.record(name, code, statuses.get(name, "passed"))
 
 
 def _run_together(
     ctx: Context,
     batch: Sequence[PlannedStep],
     result: StepsResult,
+    options: StepRunOptions,
     *,
     workers: int,
-    fail_fast: bool,
     name_width: int,
-    around: StepAround,
 ) -> None:
-    together = _Together(ctx, fail_fast, around, threading.Event(), {}, {})
+    together = _Together(ctx, options, threading.Event(), {}, {})
     executor = ThreadPoolExecutor(max_workers=workers)
     names = [item.name for item in batch]
     codes_at_interrupt: dict[str, int | None] | None = None
@@ -538,7 +533,7 @@ def row_name_width(plan: Sequence[PlannedStep]) -> int:
     # one width for every row of the run, nested rows sitting one indent in
     return max(
         (
-            max([len(item.name), *(_INDENT + len(row) for row in item.step.nested_rows)])
+            max([len(item.name), *(ROW_INDENT + len(row) for row in item.step.nested_rows)])
             for item in plan
             if item.selected
         ),
@@ -550,36 +545,25 @@ def _run_batch(
     ctx: Context,
     batch: Sequence[PlannedStep],
     result: StepsResult,
-    *,
-    fail_fast: bool,
-    concurrency: int,
+    options: StepRunOptions,
     width: RowWidth,
-    around: StepAround,
 ) -> None:
-    workers = min(concurrency or auto_concurrency(), len(batch))
-    if fail_fast and result.failed:
+    workers = min(options.concurrency or auto_concurrency(), len(batch))
+    if options.fail_fast and result.failed:
         result.skipped += [item.name for item in batch]
     elif workers == 1 or ctx.dry_run:
         # a dry run starts no command, and its lines print in plan order
         for item in batch:
-            if fail_fast and result.failed:
+            if options.fail_fast and result.failed:
                 result.skipped.append(item.name)
             else:
-                _run_one(ctx, item, result, width=width, around=around)
+                _run_one(ctx, item, result, width=width, around=options.around)
     else:
-        _run_together(
-            ctx,
-            batch,
-            result,
-            workers=workers,
-            fail_fast=fail_fast,
-            name_width=width.value,
-            around=around,
-        )
+        _run_together(ctx, batch, result, options, workers=workers, name_width=width.value)
 
 
 def _count_interrupted(result: StepsResult, selected: Sequence[PlannedStep]) -> None:
-    seen = {*result.passed, *result.warned, *result.skipped, *(name for name, _ in result.failed)}
+    seen = result.step_names()
     result.skipped += [item.name for item in selected if item.name not in seen]
     result.interrupted = True
 
@@ -587,10 +571,8 @@ def _count_interrupted(result: StepsResult, selected: Sequence[PlannedStep]) -> 
 def run_steps(
     ctx: Context,
     plan: Sequence[PlannedStep],
+    options: StepRunOptions,
     *,
-    fail_fast: bool,
-    concurrency: int = 0,
-    around: StepAround = _no_around,
     name_width: RowWidth | None = None,
     result: StepsResult | None = None,
 ) -> StepsResult:
@@ -602,15 +584,7 @@ def run_steps(
     t0 = time.monotonic()
     try:
         for batch in _batches(selected):
-            _run_batch(
-                ctx,
-                batch,
-                result,
-                fail_fast=fail_fast,
-                concurrency=concurrency,
-                width=width,
-                around=around,
-            )
+            _run_batch(ctx, batch, result, options, width)
     except KeyboardInterrupt:
         _count_interrupted(result, selected)
         # raised, not returned: a caller that ignores the result must still stop on Ctrl-C
@@ -651,10 +625,8 @@ def run_stepped_command(
     ctx: Context,
     command: str,
     plan: Sequence[PlannedStep],
+    options: StepRunOptions,
     *,
-    fail_fast: bool,
-    concurrency: int = 0,
-    around: StepAround = _no_around,
     then: Callable[[StepsResult], None] | None = None,
     name_width: RowWidth | None = None,
     verbose: bool = False,
@@ -666,15 +638,7 @@ def run_stepped_command(
     with ctx.override_show_output(ctx.show_output or verbose):
         try:
             try:
-                run_steps(
-                    ctx,
-                    plan,
-                    fail_fast=fail_fast,
-                    concurrency=concurrency,
-                    around=around,
-                    name_width=name_width,
-                    result=result,
-                )
+                run_steps(ctx, plan, options, name_width=name_width, result=result)
                 counted = True
             except KeyboardInterrupt:
                 counted = True
@@ -741,12 +705,5 @@ def run_stepped(
     if plan:
         stepped.show()
         return
-    run_stepped_command(
-        ctx,
-        command,
-        stepped.planned,
-        fail_fast=fail_fast,
-        concurrency=concurrency,
-        around=around,
-        verbose=verbose,
-    )
+    options = StepRunOptions(fail_fast=fail_fast, concurrency=concurrency, around=around)
+    run_stepped_command(ctx, command, stepped.planned, options, verbose=verbose)

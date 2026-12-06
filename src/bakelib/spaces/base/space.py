@@ -3,7 +3,7 @@ from typing import Any, ClassVar
 
 from bake.utils.exceptions import BakebookError
 
-from ._git_hooks import _GitHooksSpace, check_git_hooks_have_a_hook_tool, check_one_hook_tool
+from ._git_hooks import _GitHooksSpace, check_one_hook_tool
 from ._managed_content import TURN_ON_MANAGED_CONTENT
 from ._repo_root import find_git_root, is_non_root_bakebook_dir
 
@@ -34,7 +34,7 @@ class BaseSpace(_GitHooksSpace):
         # here, not at class definition: only the instance in bakefile.py is known to be a bakebook
         _check_repo_root_only(type(self))
         _check_files_only(type(self))
-        check_git_hooks_have_a_hook_tool(self)
+        self._check_git_hooks_have_a_hook_tool()
 
 
 def _check_repo_root_only(cls: type[BaseSpace]) -> None:
@@ -63,7 +63,7 @@ def _check_repo_root_only(cls: type[BaseSpace]) -> None:
 
 
 def _check_files_only(cls: type[BaseSpace]) -> None:
-    if cls._manages_content():
+    if cls.bake_manage_content:
         return
     marked = [base for base in cls.__mro__ if base.__dict__.get(FILES_ONLY) is True]
     if not marked:
