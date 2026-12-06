@@ -229,16 +229,6 @@ class MyBakebook(
                 ),
             ),
         ] = None,
-        cache_poc: Annotated[
-            bool,
-            typer.Option(
-                "--cache-poc",
-                help=(
-                    "Instead of two builds, compare --build-b's bake against the PoC launcher"
-                    " with and without a cached target Python (project-level scenarios only)"
-                ),
-            ),
-        ] = False,
     ) -> None:
         # bake takes this folder off sys.path after load; imported here to keep pytest out of it
         sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -250,7 +240,6 @@ class MyBakebook(
             build_a=build_a,
             build_b=build_b,
             importtime=importtime,
-            cache_poc=cache_poc,
         )
 
 

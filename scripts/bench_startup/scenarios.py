@@ -7,37 +7,31 @@ class Scenario:
     fixture: str
     argv: tuple[str, ...]
     help: str
-    project_level: bool = False
 
 
 SCENARIOS: dict[str, Scenario] = {
     s.name: s
     for s in [
         Scenario("inline", "inline", ("bake", "hello"), "bake hello, PEP 723 bakefile.py"),
-        Scenario(
-            "project", "project", ("bake", "hello"), "bake hello, project-level", project_level=True
-        ),
+        Scenario("project", "project", ("bake", "hello"), "bake hello, project-level"),
         Scenario("global", "global", ("bake", "-g", "hello"), "bake -g hello, Global bakefile.py"),
         Scenario(
             "help",
             "bakelib",
             ("bake", "--help"),
             "bake --help, bakelib bakefile.py",
-            project_level=True,
         ),
         Scenario(
             "bakelib",
             "bakelib",
             ("bake", "hello"),
             "bake hello, bakelib bakefile.py",
-            project_level=True,
         ),
         Scenario(
             "repo-help",
             "repo",
             ("bake", "--help"),
             "bake --help in this repo (child is always the repo's .venv)",
-            project_level=True,
         ),
         Scenario("bakefile-which", "project", ("bakefile", "which"), "bakefile which"),
         Scenario(

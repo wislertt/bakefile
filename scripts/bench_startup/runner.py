@@ -1,6 +1,5 @@
 import contextlib
 import io
-import json
 import os
 import subprocess
 import sys
@@ -17,7 +16,6 @@ from scripts.bench_startup.scenarios import SCENARIOS, Scenario
 from tests.utils.startup_trace import REPO_ROOT, run_traced
 
 WORK_DIR = Path(tempfile.gettempdir()) / "bake-bench-startup"
-POC_LAUNCHER = REPO_ROOT / ".tracker" / "startup" / "poc" / "launcher.py"
 PYTHON = f"{sys.version_info.major}.{sys.version_info.minor}"
 # a run must resolve its fixture's Python, not the venv the bench happens to run in
 _UNSET = ("VIRTUAL_ENV", "CONDA_PREFIX", "UV_PROJECT_ENVIRONMENT", "PYTHONPATH")
@@ -224,32 +222,6 @@ def build_variant(build: Build, scenarios: Sequence[Scenario]) -> Variant:
     return Variant(build.key, commands, fixtures)
 
 
-def _write_python_cache(fixture: Fixture) -> Path:
-    python = _uv("python", "find", cwd=fixture.cwd)
-    stamped = [fixture.cwd / "bakefile.py", fixture.cwd / "uv.lock"]
-    stamped.append(Path(python).parent.parent / "pyvenv.cfg")
-    cache = fixture.cwd / "python-cache.json"
-    stamps = {str(p): p.stat().st_mtime_ns for p in stamped if p.exists()}
-    cache.write_text(json.dumps({"python": python, "stamps": stamps}))
-    return cache
-
-
-def cache_poc_variants(build: Build, scenarios: Sequence[Scenario]) -> list[Variant]:
-    if not all(s.project_level for s in scenarios):
-        raise ValueError("--cache-poc covers project-level scenarios only: project, help, bakelib")
-    plain = build_variant(build, scenarios)
-    launcher = {"bake": [str(build.python), "-I", str(POC_LAUNCHER)]}
-    cached = {
-        name: Fixture(f.cwd, {**f.env, "POC_CACHE": str(_write_python_cache(f))}, f.reset)
-        for name, f in plain.fixtures.items()
-    }
-    return [
-        Variant(f"bake ({build.key})", plain.commands, plain.fixtures),
-        Variant("poc launcher", launcher, plain.fixtures),
-        Variant("poc launcher + cache", launcher, cached),
-    ]
-
-
 def _run(variant: Variant, scenario: Scenario, extra_env: dict[str, str] | None = None):
     fixture = variant.fixtures[scenario.fixture]
     fixture.reset()
@@ -311,23 +283,19 @@ def bench(
     build_a: str,
     build_b: str,
     importtime: Path | None,
-    cache_poc: bool,
 ) -> None:
     names = list(SCENARIOS) if "all" in scenario_names else list(scenario_names)
     unknown = [n for n in names if n not in SCENARIOS]
     if unknown:
         raise ValueError(f"Unknown scenario(s) {unknown}: choose from {list(SCENARIOS)} or all")
     scenarios = [SCENARIOS[n] for n in names]
-    if not cache_poc and build_a == build_b:
+    if build_a == build_b:
         raise ValueError("--build-a and --build-b name the same build")
     console.echo(f"Preparing builds and fixtures in {WORK_DIR}")
-    builds = [resolve_build(spec) for spec in ([build_b] if cache_poc else [build_a, build_b])]
+    builds = [resolve_build(spec) for spec in (build_a, build_b)]
     for build in builds:
         prepare_build(build)
-    if cache_poc:
-        variants = cache_poc_variants(builds[0], scenarios)
-    else:
-        variants = [build_variant(build, scenarios) for build in builds]
+    variants = [build_variant(build, scenarios) for build in builds]
     for scenario in scenarios:
         # one untimed round warms the disk cache and compiles bytecode
         for variant in variants:
