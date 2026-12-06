@@ -311,7 +311,7 @@ def sandbox_virtual_env(monkeypatch: pytest.MonkeyPatch) -> None:
 
 def _startup_wall_ms(run: TracedRun) -> float | None:
     starts = run.events("command_start")
-    # a release first process writes no trace, so the lines would start late
+    # a release first process older than the launcher trace writes none, so lines would start late
     if not run.lines or not starts or run.lines[0]["role"] != "first":
         return None
     return round((starts[-1]["time"] - run.lines[0]["time"]) * 1000, 1)
