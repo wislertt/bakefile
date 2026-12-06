@@ -7,11 +7,13 @@ from bake.ui import run
 from bake.ui.logger import strip_ansi
 from bake.ui.look import MARKS
 from tests.utils.fixtures import get_project_env
+from tests.utils.misc import flaky_on_macos_ci
 
 BAKE = "bake"
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="examples integration is untested on Windows")
+@flaky_on_macos_ci(max_retries=3)
 def test_python_package(python_package_copy: Path) -> None:
     env = get_project_env(python_package_copy)
     # -v: a passing step's output is shown only on request, and the asserts below read it

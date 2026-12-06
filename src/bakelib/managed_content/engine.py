@@ -375,84 +375,114 @@ class Template:
                 continue
             pattern = re.compile("[^\n]*?".join(re.escape(piece) for piece in want.split(_INLINE)))
             shown = re.sub(_INLINE, lambda _: next(defaults), want)
-            found = next(
-                (
-                    n
-                    for n in range(at, len(actual_lines) if gap else min(at + 1, len(actual_lines)))
-                    if pattern.fullmatch(actual_lines[n])
-                ),
-                None,
-            )
+            found = _find_line(actual_lines, pattern, at, gap)
             if found is None:
-                if at >= len(actual_lines):
-                    return f"expected '{shown}', but the file ends at line {at}"
-                return f"expected '{shown}', but line {at + 1} is '{actual_lines[at]}'"
+                return f"expected '{shown}', but {_describe_line(actual_lines, at)}"
             at, gap = found + 1, False
         if gap or at >= len(actual_lines):  # pragma: no cover
             return "the file does not match its template"
         return f"expected the end of the file, but line {at + 1} is '{actual_lines[at]}'"
 
 
+def _find_line(lines: list[str], pattern: re.Pattern[str], at: int, gap: bool) -> int | None:
+    end = len(lines) if gap else min(at + 1, len(lines))
+    return next((n for n in range(at, end) if pattern.fullmatch(lines[n])), None)
+
+
+def _describe_line(lines: list[str], at: int) -> str:
+    if at >= len(lines):
+        return f"the file ends at line {at}"
+    return f"line {at + 1} is '{lines[at]}'"
+
+
 def parse_template(
     key: str, header: str, source: str, values: Mapping[str, object]
 ) -> tuple[Part, ...]:
-    parts: list[Part] = []
-    literal, at = header, 0
+    return _TemplateParser(key=key, source=source, values=values, literal=header).parse()
+
+
+@dataclass
+class _TemplateParser:
+    key: str
+    source: str
+    values: Mapping[str, object]
+    literal: str
+    parts: list[Part] = field(default_factory=list)
+    default: str = ""
     opened: re.Match[str] | None = None
-    default = ""
-    while tag := _TAG_START.search(source, at):
-        start = tag.start()
-        if opened is None:
-            literal += source[at:start]
+    at: int = 0
+
+    def parse(self) -> tuple[Part, ...]:
+        while tag := _TAG_START.search(self.source, self.at):
+            start = tag.start()
+            self._add_text(self.source[self.at : start])
+            if self.source.startswith(_RAW, start):
+                self._raw(start)
+            elif value := _VALUE.match(self.source, start):
+                self._bakefile_value(value)
+            elif self.opened is None:
+                self._open(start)
+            else:
+                self._close(start, self.opened)
+        if self.opened is not None:
+            raise _unclosed_block(self.key, self.opened["name"])
+        self.parts.append(self.literal + self.source[self.at :])
+        _check_parts(self.key, self.parts)
+        return tuple(self.parts)
+
+    def _add_text(self, text: str) -> None:
+        if self.opened is None:
+            self.literal += text
         else:
-            default += source[at:start]
-        if source.startswith(_RAW, start):
-            end = source.find(_END_RAW, start)
-            if end == -1:
-                raise ManagedContentError(f"template {key}: `{_RAW}` needs `{_END_RAW}`")
-            text = source[start + len(_RAW) : end]
-            if opened is None:
-                literal += text
-            else:
-                default += text
-            at = end + len(_END_RAW)
-            continue
-        if value := _VALUE.match(source, start):
-            name = value["name"]
-            given = _value(key, values, name)
-            line_start = source.rfind("\n", 0, start) + 1
-            indent = source[line_start:start]
-            alone = indent.strip() == "" and source[value.end() :][:1] in ("\n", "")
-            if alone:
-                text = _indent_lines(given, indent)
-                at = value.end() + 1
-            else:
-                text = given.removesuffix("\n")
-                if "\n" in text:
-                    raise ManagedContentError(
-                        f"template {key}: bakefile value {name!r} has more than one line, "
-                        f"so its tag must sit alone on its line"
-                    )
-                at = value.end()
-            if opened is not None:
-                default = default.removesuffix(indent) + text if alone else default + text
-                continue
-            if alone:
-                literal = literal.removesuffix(indent)
-            parts += [literal, BakefileValue(name=name, text=text, inline=not alone)]
-            literal = ""
-            continue
-        if opened is None:
-            if (block_open := _OPEN.match(source, start)) is None:
-                raise ManagedContentError(f"template {key}: malformed tag {_near(source, start)}")
-            opened, default, at = block_open, "", block_open.end()
-            continue
-        name = opened["name"]
+            self.default += text
+
+    def _raw(self, start: int) -> None:
+        end = self.source.find(_END_RAW, start)
+        if end == -1:
+            raise ManagedContentError(f"template {self.key}: `{_RAW}` needs `{_END_RAW}`")
+        self._add_text(self.source[start + len(_RAW) : end])
+        self.at = end + len(_END_RAW)
+
+    def _bakefile_value(self, value: re.Match[str]) -> None:
+        source, start, name = self.source, value.start(), value["name"]
+        given = _value(self.key, self.values, name)
+        indent = source[source.rfind("\n", 0, start) + 1 : start]
+        alone = indent.strip() == "" and source[value.end() :][:1] in ("\n", "")
+        if alone:
+            text = _indent_lines(given, indent)
+            self.at = value.end() + 1
+        else:
+            text = given.removesuffix("\n")
+            if "\n" in text:
+                raise ManagedContentError(
+                    f"template {self.key}: bakefile value {name!r} has more than one line, "
+                    f"so its tag must sit alone on its line"
+                )
+            self.at = value.end()
+        if self.opened is not None:
+            self.default = (self.default.removesuffix(indent) if alone else self.default) + text
+            return
+        if alone:
+            self.literal = self.literal.removesuffix(indent)
+        self.parts += [self.literal, BakefileValue(name=name, text=text, inline=not alone)]
+        self.literal = ""
+
+    def _open(self, start: int) -> None:
+        if (block_open := _OPEN.match(self.source, start)) is None:
+            raise ManagedContentError(
+                f"template {self.key}: malformed tag {_near(self.source, start)}"
+            )
+        self.opened, self.default, self.at = block_open, "", block_open.end()
+
+    def _close(self, start: int, opened: re.Match[str]) -> None:
+        source, name = self.source, opened["name"]
         closed = _CLOSE.match(source, start)
         if closed is None or closed["name"] not in (None, name):
             if closed is None and _OPEN.match(source, start) is None:
-                raise ManagedContentError(f"template {key}: malformed tag {_near(source, start)}")
-            raise _unclosed_block(key, name)
+                raise ManagedContentError(
+                    f"template {self.key}: malformed tag {_near(source, start)}"
+                )
+            raise _unclosed_block(self.key, name)
         block = (
             source[opened.start() - 1 : opened.start()] in ("\n", "")
             and source[opened.end()] == "\n"
@@ -460,22 +490,20 @@ def parse_template(
             and source[closed.end() :][:1] in ("\n", "")
         )
         if block:
-            default = default[1:]
-            at = closed.end() + 1
-        elif "\n" in default:
+            self.default = self.default[1:]
+            self.at = closed.end() + 1
+        elif "\n" in self.default:
             raise ManagedContentError(
-                f"template {key}: editable block {name!r} must have both tags on their own "
+                f"template {self.key}: editable block {name!r} must have both tags on their own "
                 f"lines (block) or on one line (inline)"
             )
         else:
-            at = closed.end()
-        parts += [literal, EditableBlock(name=name, default=default, inline=not block)]
-        literal, opened = "", None
-    if opened is not None:
-        raise _unclosed_block(key, opened["name"])
-    parts.append(literal + source[at:])
-    _check_parts(key, parts)
-    return tuple(parts)
+            self.at = closed.end()
+        self.parts += [
+            self.literal,
+            EditableBlock(name=name, default=self.default, inline=not block),
+        ]
+        self.literal, self.opened = "", None
 
 
 def _unclosed_block(key: str, name: str) -> ManagedContentError:
@@ -751,34 +779,42 @@ def _block_contents(
         # unchanged since locked, so the lock holds every changed block: also the upgrade path
         return locked, []
     if not current.startswith(template.header + "\n"):
-        if entry is not None:
-            if force:
-                return locked, []
-            raise ManagedContentError(
-                f"managed header missing on a file {LOCK_FILE} manages; {FORCE_HINT}"
-            )
-        if template.equals_defaults_without_header(current):
-            return {}, ["taken over, it already equals what bake writes"]
-        if (found := template.read_without_header(current)) is not None:
-            return found, ["taken over, its editable blocks kept"]
-        if force:
-            return {}, []
-        raise ManagedContentError(f"exists without the managed header; {FORCE_OR_DETACH_HINT}")
+        return _take_over(template, current, entry, force=force)
     if force:
         return locked, []
     mismatch = template.first_mismatch(current)
     if entry is None:
         raise ManagedContentError(f"{mismatch}; {FORCE_OR_DETACH_HINT}")
-    owner = entry.template.split(":", 1)[0]
-    if owner == REPO_KEY:
-        upgrade = "If its template in bakefile.py changed since, restore the previous one"
-    else:
-        dist = _distribution(owner)
-        upgrade = f"If {dist} was upgraded since, reinstall the previous {dist}"
     raise ManagedContentError(
-        f"{mismatch}; the file changed since {LOCK_FILE} was written. {upgrade} "
+        f"{mismatch}; the file changed since {LOCK_FILE} was written. {_upgrade_hint(entry)} "
         f"and run `bake mc lock` first; or {FORCE_OR_DETACH_HINT}"
     )
+
+
+def _take_over(
+    template: Template, current: str, entry: LockEntry | None, *, force: bool
+) -> tuple[dict[str, str], list[str]]:
+    if entry is not None:
+        if force:
+            return dict(entry.editable), []
+        raise ManagedContentError(
+            f"managed header missing on a file {LOCK_FILE} manages; {FORCE_HINT}"
+        )
+    if template.equals_defaults_without_header(current):
+        return {}, ["taken over, it already equals what bake writes"]
+    if (found := template.read_without_header(current)) is not None:
+        return found, ["taken over, its editable blocks kept"]
+    if force:
+        return {}, []
+    raise ManagedContentError(f"exists without the managed header; {FORCE_OR_DETACH_HINT}")
+
+
+def _upgrade_hint(entry: LockEntry) -> str:
+    owner = entry.template.split(":", 1)[0]
+    if owner == REPO_KEY:
+        return "If its template in bakefile.py changed since, restore the previous one"
+    dist = _distribution(owner)
+    return f"If {dist} was upgraded since, reinstall the previous {dist}"
 
 
 def _carry_over(template: Template, found: Mapping[str, str]) -> tuple[dict[str, str], list[str]]:
