@@ -17,7 +17,7 @@ from tests.utils.startup_trace import TracedRun
 
 @pytest.fixture(scope="module")
 def project(sandbox: StartupSandbox) -> Path:
-    project = build_project_level(sandbox, "project", MATRIX_BAKEFILE)
+    project = build_project_level(sandbox, "project", bakefile=MATRIX_BAKEFILE)
     (project / "other.py").write_text(
         STARTUP_BAKEFILE.replace('greeting: str = "hi"', 'greeting: str = "other"'),
         encoding="utf-8",
@@ -27,12 +27,12 @@ def project(sandbox: StartupSandbox) -> Path:
 
 @pytest.fixture(scope="module")
 def elsewhere(sandbox: StartupSandbox) -> Path:
-    return build_inline(sandbox, sandbox.root / "elsewhere", MATRIX_BAKEFILE)
+    return build_inline(sandbox, sandbox.root / "elsewhere", bakefile=MATRIX_BAKEFILE)
 
 
 @pytest.fixture(scope="module")
 def global_bakefile(sandbox: StartupSandbox) -> Path:
-    return build_inline(sandbox, sandbox.config_dir, MATRIX_BAKEFILE)
+    return build_inline(sandbox, sandbox.config_dir, bakefile=MATRIX_BAKEFILE)
 
 
 def _ran(run: TracedRun, bakefile: Path, prefix: Path) -> None:

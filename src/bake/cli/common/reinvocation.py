@@ -72,9 +72,10 @@ def _reinvoke_with_detected_python(
         raise SystemExit(0)
 
     # the pre-run check only finds the package, so a broken dependency shows up here
-    from bake.manage.find_python import _can_import, resync_script_env
+    from _bake_launcher.target_python import can_import
+    from bake.manage.find_python import resync_script_env
 
-    if _can_import(target_python, cli_module):
+    if can_import(target_python, cli_module):
         raise SystemExit(returncode)
     # the CLI could not import, so the bakefile never loaded and no task ran: safe to run again
     healed_python = (
@@ -82,7 +83,7 @@ def _reinvoke_with_detected_python(
     )
     if healed_python is not None:
         returncode = _run_cli(healed_python, cli_module, env=env, cwd=cwd)
-        if returncode == 0 or _can_import(healed_python, cli_module):
+        if returncode == 0 or can_import(healed_python, cli_module):
             raise SystemExit(returncode)
     script_path = bakefile_path or DEFAULT_FILE_NAME
     console.error(

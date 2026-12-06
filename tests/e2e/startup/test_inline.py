@@ -21,7 +21,7 @@ from tests.utils.startup_trace import TracedRun
 
 @pytest.fixture(scope="module")
 def inline(sandbox: StartupSandbox) -> Path:
-    return build_inline(sandbox, sandbox.root / "inline", MATRIX_BAKEFILE)
+    return build_inline(sandbox, sandbox.root / "inline", bakefile=MATRIX_BAKEFILE)
 
 
 def _ran_in(run: TracedRun, env: Path) -> None:
@@ -74,7 +74,9 @@ def test_bakefile_prints_using_once_for_an_inline_bakefile(
 def test_bake_builds_a_fresh_inline_environment(
     own_sandbox: StartupSandbox, run_cell: RunCell
 ) -> None:
-    bakefile = build_inline(own_sandbox, own_sandbox.root / "fresh", MATRIX_BAKEFILE, sync=False)
+    bakefile = build_inline(
+        own_sandbox, own_sandbox.root / "fresh", bakefile=MATRIX_BAKEFILE, sync=False
+    )
 
     run = run_cell(["bake", "hello"], cwd=bakefile.parent, sandbox=own_sandbox)
 
@@ -92,7 +94,7 @@ def test_bake_builds_a_fresh_inline_environment(
 def test_bake_heals_a_gutted_inline_environment(
     own_sandbox: StartupSandbox, run_cell: RunCell
 ) -> None:
-    bakefile = build_inline(own_sandbox, own_sandbox.root / "gutted", MATRIX_BAKEFILE)
+    bakefile = build_inline(own_sandbox, own_sandbox.root / "gutted", bakefile=MATRIX_BAKEFILE)
     [env] = script_envs(own_sandbox)
     gut(env)
 
@@ -110,7 +112,7 @@ def test_bake_heals_a_gutted_inline_environment(
 def test_bake_heals_an_inline_environment_missing_a_dependency(
     own_sandbox: StartupSandbox, run_cell: RunCell
 ) -> None:
-    bakefile = build_inline(own_sandbox, own_sandbox.root / "missing", MATRIX_BAKEFILE)
+    bakefile = build_inline(own_sandbox, own_sandbox.root / "missing", bakefile=MATRIX_BAKEFILE)
     [env] = script_envs(own_sandbox)
     # bake itself stays, so the probe before the switch passes and the re-invoked run fails
     drop_package(env, "rich")
@@ -130,7 +132,7 @@ def test_bake_heals_an_inline_environment_missing_a_dependency(
 def test_bake_reports_an_inline_header_ahead_of_its_lock(
     sandbox: StartupSandbox, run_cell: RunCell
 ) -> None:
-    bakefile = build_inline(sandbox, sandbox.root / "stale", MATRIX_BAKEFILE)
+    bakefile = build_inline(sandbox, sandbox.root / "stale", bakefile=MATRIX_BAKEFILE)
     envs_before = script_envs(sandbox)
     # a dependency added to the header by hand, without `bakefile lock`
     header, body = bakefile.read_text(encoding="utf-8").split("# ///\n", 1)

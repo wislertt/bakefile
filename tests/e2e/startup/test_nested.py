@@ -15,7 +15,7 @@ from tests.utils.startup_trace import TracedRun, installed_command
 
 @pytest.fixture(scope="module")
 def project(sandbox: StartupSandbox) -> Path:
-    return build_project_level(sandbox, "project", MATRIX_BAKEFILE)
+    return build_project_level(sandbox, "project", bakefile=MATRIX_BAKEFILE)
 
 
 def _pids(run: TracedRun, role: str) -> set[int]:

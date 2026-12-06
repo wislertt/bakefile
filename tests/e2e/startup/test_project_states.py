@@ -22,7 +22,7 @@ USES_INICONFIG = f"import iniconfig\n\n{MATRIX_BAKEFILE}"
 
 @pytest.fixture(scope="module")
 def project(sandbox: StartupSandbox) -> Path:
-    return build_project_level(sandbox, "project", MATRIX_BAKEFILE)
+    return build_project_level(sandbox, "project", bakefile=MATRIX_BAKEFILE)
 
 
 def _prefix(run_prefix: str) -> Path:
@@ -78,7 +78,7 @@ def test_bf_is_bakefile(project: Path, run_cell: RunCell) -> None:
 
 @ubuntu_only
 def test_bake_builds_a_fresh_project_venv(sandbox: StartupSandbox, run_cell: RunCell) -> None:
-    fresh = build_project_level(sandbox, "fresh", MATRIX_BAKEFILE)
+    fresh = build_project_level(sandbox, "fresh", bakefile=MATRIX_BAKEFILE)
     shutil.rmtree(fresh / ".venv")
 
     run = run_cell(["bake", "hello"], cwd=fresh)
@@ -93,7 +93,7 @@ def test_bake_builds_a_fresh_project_venv(sandbox: StartupSandbox, run_cell: Run
 
 @ubuntu_only
 def test_bake_reports_a_gutted_project_venv(sandbox: StartupSandbox, run_cell: RunCell) -> None:
-    gutted = build_project_level(sandbox, "gutted", MATRIX_BAKEFILE)
+    gutted = build_project_level(sandbox, "gutted", bakefile=MATRIX_BAKEFILE)
     gut(gutted / ".venv")
 
     run = run_cell(["bake", "hello"], cwd=gutted)
@@ -111,7 +111,7 @@ def test_bake_reports_a_gutted_project_venv(sandbox: StartupSandbox, run_cell: R
 def test_bake_heals_a_project_venv_missing_a_dependency(
     sandbox: StartupSandbox, run_cell: RunCell
 ) -> None:
-    missing = build_project_level(sandbox, "missing", USES_INICONFIG)
+    missing = build_project_level(sandbox, "missing", bakefile=USES_INICONFIG)
     sandbox.run(["uv", "add", "iniconfig"], cwd=missing)
     drop_package(missing / ".venv", "iniconfig")
 
@@ -127,7 +127,7 @@ def test_bake_heals_a_project_venv_missing_a_dependency(
 def test_bake_reports_a_project_lock_behind_pyproject(
     sandbox: StartupSandbox, run_cell: RunCell
 ) -> None:
-    stale = build_project_level(sandbox, "stale", USES_INICONFIG)
+    stale = build_project_level(sandbox, "stale", bakefile=USES_INICONFIG)
     pyproject = stale / "pyproject.toml"
     # a dependency added to pyproject.toml by hand, without `uv lock`
     pyproject.write_text(

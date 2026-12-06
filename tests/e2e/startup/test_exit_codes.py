@@ -20,7 +20,7 @@ posix_only = pytest.mark.skipif(
 
 @pytest.fixture(scope="module")
 def project(sandbox: StartupSandbox) -> Path:
-    return build_project_level(sandbox, "project", MATRIX_BAKEFILE)
+    return build_project_level(sandbox, "project", bakefile=MATRIX_BAKEFILE)
 
 
 def test_a_failing_task_exit_code_passes_through_re_invocation(

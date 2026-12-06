@@ -129,7 +129,7 @@ def test_reinvoke_failed_child_with_broken_env_prints_hint(
 
     with (
         patch("bake.manage.find_python.find_python_path", return_value=Path("/venv/bin/python")),
-        patch("bake.manage.find_python._can_import", return_value=False),
+        patch("_bake_launcher.target_python.can_import", return_value=False),
         patch("sys.executable", "/usr/bin/python3"),
         patch("bake.cli.common.reinvocation.subprocess.run", fake_run_fails),
         pytest.raises(SystemExit) as exc_info,
@@ -160,7 +160,7 @@ def test_reinvoke_failed_child_with_healthy_env_no_hint(
 
     with (
         patch("bake.manage.find_python.find_python_path", return_value=Path("/venv/bin/python")),
-        patch("bake.manage.find_python._can_import", return_value=True),
+        patch("_bake_launcher.target_python.can_import", return_value=True),
         patch("sys.executable", "/usr/bin/python3"),
         patch("bake.cli.common.reinvocation.subprocess.run", fake_run_fails),
         pytest.raises(SystemExit) as exc_info,
@@ -195,7 +195,7 @@ def test_reinvoke_resyncs_a_broken_env_and_runs_once_more(
 
     with (
         patch("bake.manage.find_python.find_python_path", return_value=Path("/venv/bin/python")),
-        patch("bake.manage.find_python._can_import", return_value=False),
+        patch("_bake_launcher.target_python.can_import", return_value=False),
         patch(
             "bake.manage.find_python.resync_script_env", return_value=Path("/healed/bin/python")
         ) as resync,
@@ -222,7 +222,7 @@ def test_reinvoke_prints_the_hint_when_the_resync_fails(
 
     with (
         patch("bake.manage.find_python.find_python_path", return_value=Path("/venv/bin/python")),
-        patch("bake.manage.find_python._can_import", return_value=False),
+        patch("_bake_launcher.target_python.can_import", return_value=False),
         patch("bake.manage.find_python.resync_script_env", return_value=None),
         patch("sys.executable", "/usr/bin/python3"),
         patch("bake.cli.common.reinvocation.subprocess.run", fake_run),
@@ -245,7 +245,7 @@ def test_reinvoke_never_reruns_a_failed_task_in_a_healthy_env(
 
     with (
         patch("bake.manage.find_python.find_python_path", return_value=Path("/venv/bin/python")),
-        patch("bake.manage.find_python._can_import", return_value=True),
+        patch("_bake_launcher.target_python.can_import", return_value=True),
         patch("bake.manage.find_python.resync_script_env") as resync,
         patch("sys.executable", "/usr/bin/python3"),
         patch("bake.cli.common.reinvocation.subprocess.run", fake_run),
