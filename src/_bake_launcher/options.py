@@ -178,7 +178,7 @@ def _parse(args: list[str], flags: dict[str, str]) -> tuple[dict, list[str]]:
 
 
 def _looks_like_option(arg: str) -> bool:
-    return arg[:1] == "-" and len(arg) > 1
+    return arg.startswith("-") and len(arg) > 1
 
 
 def _long(

@@ -5,7 +5,7 @@ from pathlib import Path
 from typing import TextIO
 
 # rich reads `:name:` as an emoji code even with markup off
-_EMOJI_CODE = re.compile(r":\S*?:")
+_EMOJI_CODE = re.compile(r":[^:\s]*:")
 
 
 def print_using(path: Path, *, colors_enabled: bool, github_actions: bool) -> None:

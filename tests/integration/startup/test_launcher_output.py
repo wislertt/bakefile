@@ -82,6 +82,9 @@ def test_launcher_prints_using_plain_off_a_terminal() -> None:
     assert launcher == f"Using: {Path('/work/bakefile.py')}\n"
 
 
+@pytest.mark.skipif(
+    sys.platform == "win32", reason="rich renders piped stderr via legacy Win32 calls, so no ANSI"
+)
 def test_launcher_prints_using_dim_when_colour_is_forced() -> None:
     launcher, _ = _printed("/work/bakefile.py", {"FORCE_COLOR": "1"})
 
