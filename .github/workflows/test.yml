@@ -115,18 +115,8 @@ jobs:
         strategy:
             fail-fast: false
             matrix:
-                os: [ubuntu-latest]
+                os: [ubuntu-latest, windows-latest, macos-latest]
                 python-version: ${{ fromJson(inputs.python_versions) }}
-                # every version on ubuntu; only the oldest and the target on the slower runners
-                include:
-                    - os: windows-latest
-                      python-version: ${{ fromJson(inputs.python_versions)[0] }}
-                    - os: windows-latest
-                      python-version: ${{ inputs.target_python_version }}
-                    - os: macos-latest
-                      python-version: ${{ fromJson(inputs.python_versions)[0] }}
-                    - os: macos-latest
-                      python-version: ${{ inputs.target_python_version }}
         runs-on: ${{ matrix.os }}
         timeout-minutes: 30
 
@@ -178,18 +168,8 @@ jobs:
         strategy:
             fail-fast: false
             matrix:
-                os: [ubuntu-latest]
+                os: [ubuntu-latest, windows-latest, macos-latest]
                 python-version: ${{ fromJson(inputs.python_versions) }}
-                # every version on ubuntu; only the oldest and the target on the slower runners
-                include:
-                    - os: windows-latest
-                      python-version: ${{ fromJson(inputs.python_versions)[0] }}
-                    - os: windows-latest
-                      python-version: ${{ inputs.target_python_version }}
-                    - os: macos-latest
-                      python-version: ${{ fromJson(inputs.python_versions)[0] }}
-                    - os: macos-latest
-                      python-version: ${{ inputs.target_python_version }}
         runs-on: ${{ matrix.os }}
         timeout-minutes: 30
 
