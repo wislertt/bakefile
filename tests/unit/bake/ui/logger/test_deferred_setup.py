@@ -155,3 +155,14 @@ def test_lazy_logging_names_resolve_to_loguru_and_gcp() -> None:
     assert bake.ui.logger.logger is loguru.logger
     assert bake.ui.logger.GCPJsonSink is gcp.GCPJsonSink
     assert bake.ui.logger.GCPLogKey is gcp.GCPLogKey
+
+
+def test_loguru_finder_steps_aside_when_loguru_cannot_be_found(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    finder = deferred._SetupOnLoguruImport()
+    monkeypatch.setattr(sys, "meta_path", [finder, *sys.meta_path])
+    monkeypatch.setattr(deferred.importlib.util, "find_spec", lambda _name: None)
+
+    assert finder.find_spec("loguru") is None
+    assert finder not in sys.meta_path

@@ -1,3 +1,4 @@
+import re
 import sys
 from dataclasses import dataclass
 from pathlib import Path
@@ -293,3 +294,12 @@ def test_windows_expansion_globs_and_keeps_unmatched_args(
     monkeypatch.chdir(tmp_path)
 
     assert expand_args(["*.py", "nothing-*", "hello"]) == ["a.py", "nothing-*", "hello"]
+
+
+def test_windows_expansion_keeps_an_arg_glob_cannot_parse(monkeypatch: pytest.MonkeyPatch) -> None:
+    def raise_re_error(*_args: object, **_kwargs: object) -> list[str]:
+        raise re.error("bad pattern")
+
+    monkeypatch.setattr("glob.glob", raise_re_error)
+
+    assert expand_args(["[bad", "hello"]) == ["[bad", "hello"]
