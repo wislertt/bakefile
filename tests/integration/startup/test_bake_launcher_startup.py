@@ -56,11 +56,13 @@ def reinvoked(project: Path) -> TracedRun:
 
 
 _STDLIB_DIRS = {Path(sysconfig.get_path(key)).resolve() for key in ("stdlib", "platstdlib")}
+# site imports these before the launcher runs; a distro Python (Debian, Ubuntu) ships sitecustomize
+_SITE_HOOKS = {"sitecustomize", "usercustomize"}
 
 
 def _is_stdlib(name: str) -> bool:
     top = name.partition(".")[0]
-    if top in sys.stdlib_module_names or top in {"_bake_launcher", "__main__"}:
+    if top in sys.stdlib_module_names or top in {"_bake_launcher", "__main__", *_SITE_HOOKS}:
         return True
     # private helpers such as _sysconfigdata_* are not in stdlib_module_names
     spec = importlib.util.find_spec(top)
