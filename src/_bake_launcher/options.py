@@ -62,7 +62,6 @@ class BakeOptions:
 @dataclass(frozen=True)
 class BakefileArgs:
     options: BakeOptions
-    command: str | None
     reinvokes: bool
 
 
@@ -116,7 +115,7 @@ def parse_bakefile_args(args: Sequence[str]) -> BakefileArgs | None:
         reinvokes = _export_runs(command_args)
     else:
         reinvokes = False
-    return BakefileArgs(options=options, command=command, reinvokes=reinvokes)
+    return BakefileArgs(options=options, reinvokes=reinvokes)
 
 
 def _options(values: dict) -> BakeOptions | None:

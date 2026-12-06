@@ -2,14 +2,17 @@ import logging
 import subprocess
 from pathlib import Path
 
-from _bake_launcher import inline, trace
+from _bake_launcher import inline
+from _bake_launcher.script_envs import script_env_cache_dir
 from _bake_launcher.target_python import (
+    CliModule,
     TargetPythonLookup,
     find_bakefile_lock,
     find_bakefile_python,
     find_project_lock,
     find_project_python,
     find_target_python,
+    traced_uv,
 )
 from bake.manage.script_envs import warn_if_many_script_envs
 from bake.ui import console, run_uv
@@ -19,13 +22,12 @@ from bake.utils.exceptions import PythonNotFoundError
 logger = logging.getLogger(__name__)
 
 
-def _run_uv(cmd: list[str], **kwargs) -> subprocess.CompletedProcess[str]:
-    trace.subprocess_started(["uv", *cmd], "uv")
-    return run_uv(cmd, **kwargs)
-
-
-def _uv_python_find(cmd: list[str], cwd: Path) -> subprocess.CompletedProcess[str]:
+def uv_python_find(cmd: list[str], cwd: Path) -> subprocess.CompletedProcess[str]:
     return run_uv(cmd, check=False, cwd=cwd, echo=False)
+
+
+def _uv_sync(cmd: list[str], cwd: Path) -> subprocess.CompletedProcess[str]:
+    return run_uv(cmd, check=True, cwd=cwd, echo=False)
 
 
 def _invalid_inline_metadata(error: inline.InvalidInlineMetadataError) -> BakebookError:
@@ -40,45 +42,29 @@ def is_standalone_bakefile(bakefile_path: Path) -> bool:
         raise _invalid_inline_metadata(e) from None
 
 
-def _find_bakefile_python(bakefile_path: Path) -> Path | None:
-    return find_bakefile_python(bakefile_path, _uv_python_find)
-
-
-def _find_project_python(project_root: Path) -> Path | None:
-    return find_project_python(project_root, _uv_python_find)
-
-
 def _create_bakefile_venv(bakefile_path: Path, *, reinstall: bool = False) -> Path | None:
     lock_path = find_bakefile_lock(bakefile_path)
     reinstall_flag = ["--reinstall"] if reinstall else []
 
+    script = str(bakefile_path.name)
     if lock_path:
         logger.debug("Syncing bakefile with frozen lock")
-        _run_uv(
-            ["sync", "--script", str(bakefile_path.name), "--frozen", *reinstall_flag],
-            check=True,
-            cwd=bakefile_path.parent,
-            echo=False,
+        traced_uv(
+            _uv_sync,
+            ["sync", "--script", script, "--frozen", *reinstall_flag],
+            bakefile_path.parent,
         )
     else:
         logger.debug("Creating bakefile lock and syncing")
-        _run_uv(
-            ["sync", "--script", str(bakefile_path.name), *reinstall_flag],
-            check=True,
-            cwd=bakefile_path.parent,
-            echo=False,
-        )
-        _run_uv(
-            ["lock", "--script", str(bakefile_path.name)],
-            check=True,
-            cwd=bakefile_path.parent,
-            echo=False,
-        )
+        traced_uv(_uv_sync, ["sync", "--script", script, *reinstall_flag], bakefile_path.parent)
+        traced_uv(_uv_sync, ["lock", "--script", script], bakefile_path.parent)
 
-    return _find_bakefile_python(bakefile_path)
+    return find_bakefile_python(bakefile_path, uv_python_find)
 
 
-def resync_script_env(bakefile_path: Path, broken_python: Path, cli_module: str) -> Path | None:
+def resync_script_env(
+    bakefile_path: Path, broken_python: Path, cli_module: CliModule
+) -> Path | None:
     if not bakefile_path.exists() or not is_standalone_bakefile(bakefile_path):
         return None
     console.warning(
@@ -96,13 +82,13 @@ def _create_project_venv(project_root: Path) -> Path | None:
 
     if lock_path:
         logger.debug("Syncing project with frozen lock")
-        _run_uv(["sync", "--frozen"], check=True, cwd=project_root, echo=False)
+        traced_uv(_uv_sync, ["sync", "--frozen"], project_root)
     else:
         logger.debug("Creating project lock and syncing")
-        _run_uv(["lock"], check=True, cwd=project_root, echo=False)
-        _run_uv(["sync"], check=True, cwd=project_root, echo=False)
+        traced_uv(_uv_sync, ["lock"], project_root)
+        traced_uv(_uv_sync, ["sync"], project_root)
 
-    return _find_project_python(project_root)
+    return find_project_python(project_root, uv_python_find)
 
 
 def _create_standalone_python(
@@ -129,7 +115,7 @@ def _create_project_python(bakefile_path: Path, lookup: TargetPythonLookup) -> P
 def find_python_path(
     bakefile_path: Path | None,
     *,
-    cli_module: str = "bake.cli.bake",
+    cli_module: CliModule = "bake.cli.bake",
     lookup: TargetPythonLookup | None = None,
 ) -> Path:
     if bakefile_path is None or not bakefile_path.exists():
@@ -137,7 +123,7 @@ def find_python_path(
 
     if lookup is None:
         try:
-            lookup = find_target_python(bakefile_path, cli_module, _uv_python_find)
+            lookup = find_target_python(bakefile_path, cli_module, uv_python_find)
         except inline.InvalidInlineMetadataError as e:
             raise _invalid_inline_metadata(e) from None
 
@@ -147,8 +133,9 @@ def find_python_path(
             bakefile_path, lookup, cli_module.partition(".")[0]
         )
         if python_path:
-            # environments-v*/<env>/bin/python: the real cache, even with cache-dir set in uv.toml
-            warn_if_many_script_envs(bakefile_path.name, cache_dir=python_path.parents[3])
+            warn_if_many_script_envs(
+                bakefile_path.name, cache_dir=script_env_cache_dir(python_path)
+            )
     elif python_path is None:
         python_path = _create_project_python(bakefile_path, lookup)
 

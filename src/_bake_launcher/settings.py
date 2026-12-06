@@ -25,7 +25,7 @@ class LauncherSettings:
     global_dir: Path
     script_env_warn_limit: int
     colors_enabled: bool
-    github_actions: bool = False
+    github_actions: bool
 
 
 def read_settings(

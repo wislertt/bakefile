@@ -13,7 +13,7 @@ from bake.cli.common.app import (
     show_help_if_no_command,
 )
 from bake.cli.common.context import Context
-from bake.cli.common.obj import BakefileObject, get_args, get_bakefile_object
+from bake.cli.common.obj import BakefileObject, get_args, load_bakefile_object
 from bake.cli.common.params import (
     BakebookNameOption,
     BakefileVersionOption,
@@ -138,17 +138,7 @@ def create_bakefile_app(bakefile_obj: BakefileObject) -> BakefileApp:
 
 
 def main(handover: "Handover | None" = None):
-    trace.phase("main")
-    bakefile_obj = get_bakefile_object(rich_markup_mode=rich_markup_mode)
-    bakefile_obj.setup_logging()
-    if handover is not None:
-        bakefile_obj.use_resolution(handover.resolution)
-        bakefile_obj.target_lookup = handover.lookup
-    else:
-        bakefile_obj.resolve_bakefile_path()
-    trace.resolved(
-        bakefile_obj.bakefile_path, bakefile_obj.bakebook_name, bakefile_obj.invocation_dir
-    )
+    bakefile_obj = load_bakefile_object(handover, rich_markup_mode)
     warn_if_many_script_envs(bakefile_obj.file_name)
 
     bakefile_app = create_bakefile_app(bakefile_obj)

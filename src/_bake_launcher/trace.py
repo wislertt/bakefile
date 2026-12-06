@@ -5,8 +5,7 @@ import time
 from collections.abc import Sequence
 from typing import Literal
 
-# Internal (CODING_STANDARDS.md): the launcher cannot import bake.utils.settings, so the
-# strings live here and settings re-exports them
+# internal variables (CODING_STANDARDS.md) live here, as the launcher cannot import bake
 ENV__BAKE_STARTUP_TRACE = "_BAKE_STARTUP_TRACE"
 ENV__BAKE_REINVOKED = "_BAKE_REINVOKED"
 ENV__BAKE_NESTED = "_BAKE_NESTED"
@@ -19,10 +18,6 @@ LauncherPath = Literal["fast", "fallback"]
 _path = os.environ.get(ENV__BAKE_STARTUP_TRACE) or None
 # read at import: the re-invoked process removes the marker from its environment later
 _role = "reinvoked" if os.environ.get(ENV__BAKE_REINVOKED) else "first"
-
-
-def enabled() -> bool:
-    return _path is not None
 
 
 def _write(event: str, **fields: object) -> None:

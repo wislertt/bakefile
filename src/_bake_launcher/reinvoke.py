@@ -7,11 +7,17 @@ from typing import NoReturn
 
 from _bake_launcher import target_python, trace
 from _bake_launcher.options import DEFAULT_FILE_NAME
+from _bake_launcher.target_python import CliModule
 from _bake_launcher.trace import ENV__BAKE_REINVOKED
 
 
 def run_cli(
-    python: Path, cli_module: str, args: Sequence[str], *, env: dict[str, str], cwd: Path | None
+    python: Path,
+    cli_module: CliModule,
+    args: Sequence[str],
+    *,
+    env: dict[str, str],
+    cwd: Path | None,
 ) -> int:
     sys.stdout.flush()
     sys.stderr.flush()
@@ -27,7 +33,7 @@ def run_cli(
 
 def reinvoke(
     python: Path,
-    cli_module: str,
+    cli_module: CliModule,
     *,
     args: Sequence[str],
     bakefile_path: Path | None,
@@ -56,7 +62,7 @@ def reinvoke(
     raise SystemExit(returncode)
 
 
-def _print_broken_env(python: Path, cli_module: str, bakefile_path: Path | None) -> None:
+def _print_broken_env(python: Path, cli_module: CliModule, bakefile_path: Path | None) -> None:
     from bake.ui import console, style
 
     script_path = bakefile_path or DEFAULT_FILE_NAME

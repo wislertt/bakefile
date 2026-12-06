@@ -7,4 +7,4 @@ from _bake_launcher.target_python import TargetPythonLookup
 @dataclass(frozen=True)
 class Handover:
     resolution: BakefileResolution
-    lookup: TargetPythonLookup | None = None
+    lookup: TargetPythonLookup | None

@@ -12,6 +12,7 @@ from pydantic import ValidationError
 from typer.main import get_command_from_info
 
 from _bake_launcher import trace
+from _bake_launcher.target_python import CliModule
 from bake._typer_compat import BadParameter, MarkupMode, _expand_args
 from bake.bakebook.get import (
     BakefileResolution,
@@ -51,9 +52,10 @@ from .params import (
     VerbosityOption,
     validate_file_name,
 )
-from .reinvocation import CliModule, _reinvoke_with_detected_python
+from .reinvocation import _reinvoke_with_detected_python
 
 if TYPE_CHECKING:
+    from _bake_launcher.handover import Handover
     from _bake_launcher.target_python import TargetPythonLookup
     from bake.bakebook.bakebook import Bakebook
 
@@ -123,7 +125,6 @@ class BakefileObject:
         self,
         allow_missing: bool,
         reinvoke_cli_module: CliModule | None = None,
-        target_lookup: "TargetPythonLookup | None" = None,
     ):
         if self.bakebook is not None:
             return
@@ -135,7 +136,7 @@ class BakefileObject:
                 self.bakefile_path,
                 cli_module=reinvoke_cli_module,
                 cwd=self.invocation_dir,
-                lookup=target_lookup or self.target_lookup,
+                lookup=self.target_lookup,
             )
             # If returned above, we're in the correct Python
             trace.handover("in_process")
@@ -329,3 +330,20 @@ def get_bakefile_object(rich_markup_mode: MarkupMode) -> BakefileObject:
         f"Failed to find the `{GET_BAKEFILE_OBJECT}` command in registered commands. "
         f"This should never happen - please report this bug."
     )
+
+
+def load_bakefile_object(
+    handover: "Handover | None", rich_markup_mode: MarkupMode
+) -> BakefileObject:
+    trace.phase("main")
+    bakefile_obj = get_bakefile_object(rich_markup_mode=rich_markup_mode)
+    bakefile_obj.setup_logging()
+    if handover is None:
+        bakefile_obj.resolve_bakefile_path()
+    else:
+        bakefile_obj.use_resolution(handover.resolution)
+        bakefile_obj.target_lookup = handover.lookup
+    trace.resolved(
+        bakefile_obj.bakefile_path, bakefile_obj.bakebook_name, bakefile_obj.invocation_dir
+    )
+    return bakefile_obj

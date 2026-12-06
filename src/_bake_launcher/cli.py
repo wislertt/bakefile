@@ -3,7 +3,7 @@ import sys
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Literal, TypeVar
+from typing import TypeVar
 
 from _bake_launcher import trace
 from _bake_launcher.handover import Handover
@@ -11,15 +11,14 @@ from _bake_launcher.options import BakeOptions, expand_args, parse_bake_options,
 from _bake_launcher.output import print_using
 from _bake_launcher.reinvoke import reinvoke
 from _bake_launcher.resolution import BakefileResolution, resolve_bakefile_path
-from _bake_launcher.script_envs import count_script_envs, uv_cache_dir
+from _bake_launcher.script_envs import count_script_envs, script_env_cache_dir, uv_cache_dir
 from _bake_launcher.settings import LauncherSettings, UnsupportedSettingsError, read_settings
-from _bake_launcher.target_python import TargetPythonLookup, find_target_python
+from _bake_launcher.target_python import CliModule, TargetPythonLookup, find_target_python
 from _bake_launcher.uv import uv_runner
 
-BAKE_CLI_MODULE = "bake.cli.bake"
-BAKEFILE_CLI_MODULE = "bake.cli.bakefile"
+BAKE_CLI_MODULE: CliModule = "bake.cli.bake"
+BAKEFILE_CLI_MODULE: CliModule = "bake.cli.bakefile"
 
-CliModule = Literal["bake.cli.bake", "bake.cli.bakefile"]
 _T = TypeVar("_T")
 
 
@@ -145,8 +144,7 @@ def _prepare_reinvoke(plan: _Plan) -> Path | None:
         # bakefile checks uv's cache before it looks for the target Python, as it did
         cache_dir = uv_cache_dir()
     elif plan.lookup is not None and plan.lookup.standalone:
-        # environments-v*/<env>/bin/python: the real cache, even with cache-dir set in uv.toml
-        cache_dir = python.parents[3]
+        cache_dir = script_env_cache_dir(python)
     else:
         cache_dir = uv_cache_dir()
     _warn_if_many_script_envs(resolution.path.name, cache_dir, settings.script_env_warn_limit)

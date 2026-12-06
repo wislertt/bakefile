@@ -19,7 +19,7 @@ from bake.cli.common.app import (
     show_help_if_no_command,
 )
 from bake.cli.common.context import Context
-from bake.cli.common.obj import BakefileObject, get_bakefile_object, is_bakebook_optional
+from bake.cli.common.obj import BakefileObject, is_bakebook_optional, load_bakefile_object
 from bake.cli.common.params import (
     BakebookNameOption,
     BakeLogOption,
@@ -119,22 +119,12 @@ def _hand_over_or_print(summary: RunSummary) -> None:
 
 
 def main(handover: "Handover | None" = None):
-    trace.phase("main")
-    bakefile_obj = get_bakefile_object(rich_markup_mode=rich_markup_mode)
-    bakefile_obj.setup_logging()
-    if handover is not None:
-        bakefile_obj.use_resolution(handover.resolution)
-    else:
-        bakefile_obj.resolve_bakefile_path()
-    trace.resolved(
-        bakefile_obj.bakefile_path, bakefile_obj.bakebook_name, bakefile_obj.invocation_dir
-    )
+    bakefile_obj = load_bakefile_object(handover, rich_markup_mode)
     _warn_if_many_script_envs(bakefile_obj)
 
     bakefile_obj.get_bakebook(
         allow_missing=is_bakebook_optional(remaining_args=bakefile_obj.remaining_args),
         reinvoke_cli_module="bake.cli.bake",
-        target_lookup=handover.lookup if handover is not None else None,
     )
 
     bakefile_obj.warn_if_no_bakebook()

@@ -9,13 +9,9 @@ import pytest
 
 from _bake_launcher.target_python import can_find_package as _can_find_package
 from _bake_launcher.target_python import can_import as _can_import
+from _bake_launcher.target_python import find_bakefile_python, find_project_python
 from _bake_launcher.target_python import find_project_root as _find_project_root
-from bake.manage.find_python import (
-    _find_bakefile_python,
-    _find_project_python,
-    find_python_path,
-    resync_script_env,
-)
+from bake.manage.find_python import find_python_path, resync_script_env, uv_python_find
 from bake.ui import run, run_uv
 from bake.ui.logger import (
     capsys_to_logs,
@@ -361,7 +357,7 @@ def test_find_python_with_no_bakefile(
 
 
 class TestFindBakefilePython:
-    """_find_bakefile_python identifies the script env via pyvenv.cfg prompt,
+    """find_bakefile_python identifies the script env via pyvenv.cfg prompt,
     not uv's debug log prose."""
 
     @staticmethod
@@ -390,7 +386,7 @@ class TestFindBakefilePython:
         with patch(
             "bake.manage.find_python.run_uv", return_value=self._mock_uv_result(python_path)
         ):
-            assert _find_bakefile_python(bakefile_path) == python_path
+            assert find_bakefile_python(bakefile_path, uv_python_find) == python_path
 
     def test_returns_none_for_non_venv_python(self, tmp_path: Path) -> None:
         python_path = tmp_path / "usr" / "bin" / "python3"
@@ -402,7 +398,7 @@ class TestFindBakefilePython:
         with patch(
             "bake.manage.find_python.run_uv", return_value=self._mock_uv_result(python_path)
         ):
-            assert _find_bakefile_python(bakefile_path) is None
+            assert find_bakefile_python(bakefile_path, uv_python_find) is None
 
     def test_returns_none_for_venv_with_other_prompt(self, tmp_path: Path) -> None:
         python_path = self._make_venv(tmp_path, prompt="some-project")
@@ -412,7 +408,7 @@ class TestFindBakefilePython:
         with patch(
             "bake.manage.find_python.run_uv", return_value=self._mock_uv_result(python_path)
         ):
-            assert _find_bakefile_python(bakefile_path) is None
+            assert find_bakefile_python(bakefile_path, uv_python_find) is None
 
     def test_returns_none_for_venv_without_prompt_key(self, tmp_path: Path) -> None:
         python_path = self._make_venv(tmp_path, prompt=None)
@@ -422,7 +418,7 @@ class TestFindBakefilePython:
         with patch(
             "bake.manage.find_python.run_uv", return_value=self._mock_uv_result(python_path)
         ):
-            assert _find_bakefile_python(bakefile_path) is None
+            assert find_bakefile_python(bakefile_path, uv_python_find) is None
 
     def test_returns_none_when_pyvenv_cfg_exists_without_prompt_key(self, tmp_path: Path) -> None:
         # unlike prompt=None above, pyvenv.cfg exists but carries no
@@ -435,7 +431,7 @@ class TestFindBakefilePython:
         with patch(
             "bake.manage.find_python.run_uv", return_value=self._mock_uv_result(python_path)
         ):
-            assert _find_bakefile_python(bakefile_path) is None
+            assert find_bakefile_python(bakefile_path, uv_python_find) is None
 
     def test_returns_none_on_non_zero_returncode(self, tmp_path: Path) -> None:
         bakefile_path = tmp_path / "bakefile.py"
@@ -446,11 +442,11 @@ class TestFindBakefilePython:
         mock_result.stderr = "error"
 
         with patch("bake.manage.find_python.run_uv", return_value=mock_result):
-            assert _find_bakefile_python(bakefile_path) is None
+            assert find_bakefile_python(bakefile_path, uv_python_find) is None
 
 
 class TestFindProjectPythonEdgeCases:
-    """Tests for _find_project_python edge cases."""
+    """Tests for find_project_python edge cases."""
 
     def test_find_project_python_returns_none_on_non_zero_returncode(
         self, tmp_path: Path, capfd: pytest.CaptureFixture[str]
@@ -467,7 +463,7 @@ class TestFindProjectPythonEdgeCases:
         with patch("bake.manage.find_python.run_uv", return_value=mock_result):
             # Act ====================
             _ = capfd.readouterr()
-            result = _find_project_python(tmp_path)
+            result = find_project_python(tmp_path, uv_python_find)
 
             # Assert =================
             assert result is None
@@ -489,7 +485,7 @@ class TestFindProjectPythonEdgeCases:
         with patch("bake.manage.find_python.run_uv", return_value=mock_result):
             # Act ====================
             _ = capfd.readouterr()
-            result = _find_project_python(tmp_path)
+            result = find_project_python(tmp_path, uv_python_find)
 
             # Assert =================
             assert result is None
@@ -511,7 +507,7 @@ class TestFindProjectPythonEdgeCases:
         with patch("bake.manage.find_python.run_uv", return_value=mock_result):
             # Act ====================
             _ = capfd.readouterr()
-            result = _find_project_python(tmp_path)
+            result = find_project_python(tmp_path, uv_python_find)
 
             # Assert =================
             assert result is None
@@ -535,7 +531,7 @@ class TestFindProjectPythonEdgeCases:
         with patch("bake.manage.find_python.run_uv", return_value=mock_result):
             # Act ====================
             _ = capfd.readouterr()
-            result = _find_project_python(tmp_path)
+            result = find_project_python(tmp_path, uv_python_find)
 
             # Assert =================
             assert result is None
@@ -558,7 +554,7 @@ class TestFindProjectPythonEdgeCases:
         )
 
         with patch("bake.manage.find_python.run_uv", return_value=mock_result):
-            assert _find_project_python(tmp_path) == Path("/proj/.venv/bin/python")
+            assert find_project_python(tmp_path, uv_python_find) == Path("/proj/.venv/bin/python")
 
 
 class TestFindProjectRoot:
@@ -801,7 +797,7 @@ class TestResyncScriptEnv:
 
         with (
             patch("bake.manage.find_python.run_uv") as uv,
-            patch("bake.manage.find_python._find_bakefile_python", return_value=healed),
+            patch("bake.manage.find_python.find_bakefile_python", return_value=healed),
         ):
             result = resync_script_env(bakefile_path, Path("/broken/bin/python"), "bake.cli.bake")
 

@@ -4,14 +4,13 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Literal, NamedTuple
 
 from _bake_launcher.reinvoke import reinvoke
+from _bake_launcher.target_python import CliModule
 from bake.utils.settings import bake_settings
 
 if TYPE_CHECKING:
     from _bake_launcher.target_python import TargetPythonLookup
 
 logger = logging.getLogger(__name__)
-
-CliModule = Literal["bake.cli.bake", "bake.cli.bakefile"]
 
 
 def _reinvoke_with_detected_python(

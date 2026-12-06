@@ -1,10 +1,11 @@
 from pathlib import Path
 
+from _bake_launcher.options import DEFAULT_BAKEBOOK_NAME as DEFAULT_BAKEBOOK_NAME
+from _bake_launcher.options import DEFAULT_FILE_NAME
+
 # Default value
 DEFAULT_CHDIR: Path | None = None
-DEFAULT_FILE_NAME = "bakefile.py"
 DEFAULT_FILE_NAME_BASE = DEFAULT_FILE_NAME.replace(".py", "")
-DEFAULT_BAKEBOOK_NAME = "bakebook"
 DEFAULT_IS_CHAIN_COMMAND = False
 DEFAULT_BAKE_LOG_BASE = "warning,bake=debug,bakelib=debug"
 DEFAULT_BAKE_LOG_VERBOSITY = 0

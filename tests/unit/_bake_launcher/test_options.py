@@ -249,9 +249,7 @@ def _bakefile_typer_parse(args: list[str]) -> BakefileArgs | None:
     # a `--` or an `env` among the options confuses env's own scan of sys.argv
     if "--" in group.options or "env" in group.options:
         return FALLBACK
-    return BakefileArgs(
-        options=options, command=group.command, reinvokes=_bake_reinvokes(args, group)
-    )
+    return BakefileArgs(options=options, reinvokes=_bake_reinvokes(args, group))
 
 
 @pytest.mark.parametrize("args", BAKEFILE_CASES, ids=lambda args: " ".join(args) or "(none)")

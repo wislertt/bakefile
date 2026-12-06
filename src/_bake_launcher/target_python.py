@@ -4,6 +4,7 @@ import subprocess
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Literal
 
 from _bake_launcher import trace
 from _bake_launcher.inline import is_standalone_bakefile
@@ -13,6 +14,8 @@ logger = logging.getLogger("bake.launcher")
 
 # bake passes its own run_uv; the launcher cannot import the uv package
 UvRunner = Callable[[list[str], Path], "subprocess.CompletedProcess[str]"]
+
+CliModule = Literal["bake.cli.bake", "bake.cli.bakefile"]
 
 _NO_PROJECT_PYTHON_MSG = "No project Python found"
 
@@ -25,7 +28,7 @@ class TargetPythonLookup:
     project_root: Path | None = None
 
 
-def _run_uv(run_uv: UvRunner, cmd: list[str], cwd: Path) -> subprocess.CompletedProcess[str]:
+def traced_uv(run_uv: UvRunner, cmd: list[str], cwd: Path) -> subprocess.CompletedProcess[str]:
     trace.subprocess_started(["uv", *cmd], "uv")
     return run_uv(cmd, cwd)
 
@@ -75,7 +78,7 @@ def is_bakefile_script_env(python_path: Path, bakefile_name: str) -> bool:
 
 
 def find_bakefile_python(bakefile_path: Path, run_uv: UvRunner) -> Path | None:
-    result = _run_uv(
+    result = traced_uv(
         run_uv, ["python", "find", "--script", bakefile_path.name], bakefile_path.parent
     )
 
@@ -84,8 +87,7 @@ def find_bakefile_python(bakefile_path: Path, run_uv: UvRunner) -> Path | None:
         return None
 
     python_path = Path(result.stdout.strip())
-    # uv exits 0 with a fallback (non-script) Python when the script env is
-    # missing, so the returned path alone proves nothing. pyvenv.cfg does.
+    # with no script env uv exits 0 with another Python; pyvenv.cfg tells them apart
     if not is_bakefile_script_env(python_path, bakefile_path.name):
         logger.debug("No bakefile Python found")
         return None
@@ -95,13 +97,9 @@ def find_bakefile_python(bakefile_path: Path, run_uv: UvRunner) -> Path | None:
 
 
 def find_project_python(project_root: Path, run_uv: UvRunner) -> Path | None:
-    # References:
-    #   https://github.com/astral-sh/uv/blob/543f1f3f5924d1d2734fd718381e6f0d0f6f70b5/crates/uv-python/src/discovery.rs#L795
-    #   https://github.com/astral-sh/uv/blob/543f1f3f5924d1d2734fd718381e6f0d0f6f70b5/crates/uv-python/src/discovery.rs#L3169-L3184
-    result = _run_uv(run_uv, ["python", "find", "-v"], project_root)
+    result = traced_uv(run_uv, ["python", "find", "-v"], project_root)
 
-    # Check if stderr contains "Found `...` at `...` (...)"
-    # where source is "active virtual environment" or "virtual environment"
+    # uv's log line for each interpreter: https://github.com/astral-sh/uv/blob/543f1f3f5924d1d2734fd718381e6f0d0f6f70b5/crates/uv-python/src/discovery.rs#L3169-L3184
     stderr = result.stderr.strip()
     pattern = r"Found `[^`]+` at `([^`]+)` \(([^)]+)\)"
     matches = list(re.finditer(pattern, stderr))
@@ -152,7 +150,7 @@ def can_find_package(python_path: Path, package: str) -> bool:
 
 
 def find_target_python(
-    bakefile_path: Path, cli_module: str, run_uv: UvRunner
+    bakefile_path: Path, cli_module: CliModule, run_uv: UvRunner
 ) -> TargetPythonLookup:
     if is_standalone_bakefile(bakefile_path):
         logger.debug("Bakefile has inline metadata -> bakefile-level Python")

@@ -10,6 +10,7 @@ from pydantic import Field, PrivateAttr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from _bake_launcher.resolution import global_bake_dir
+from _bake_launcher.settings import DEFAULT_SCRIPT_ENV_WARN_LIMIT
 
 # the launcher cannot import bake, so these strings live in _bake_launcher
 from _bake_launcher.trace import ENV__BAKE_NESTED as ENV__BAKE_NESTED
@@ -70,7 +71,7 @@ class BakeSettings(BaseSettings):
     bake_config_dir: Path | None = None
     xdg_config_home: Path | None = None
     # up to ~0.15 GB per env with bakefile[lib], so this warns at roughly 5 GB
-    bake_script_env_warn_limit: Annotated[int, Field(ge=0)] = 35
+    bake_script_env_warn_limit: Annotated[int, Field(ge=0)] = DEFAULT_SCRIPT_ENV_WARN_LIMIT
     _bake_logging_setup: bool = PrivateAttr(default=False)
 
     @property

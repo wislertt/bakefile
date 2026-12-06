@@ -18,6 +18,11 @@ def uv_cache_dir() -> Path | None:
     return Path.home() / ".cache" / "uv"
 
 
+def script_env_cache_dir(python: Path) -> Path:
+    # environments-v*/<env>/bin/python: the real cache, even with cache-dir set in uv.toml
+    return python.parents[3]
+
+
 def _subdirs(path: Path | str, prefix: str) -> list[str]:
     try:
         with os.scandir(path) as entries:
