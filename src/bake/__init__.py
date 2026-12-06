@@ -1,3 +1,5 @@
+from typing import TYPE_CHECKING, Any
+
 from bake import _params as params
 from bake.bakebook.bakebook import Bakebook, BakebookMixin, GroupKwargs
 from bake.bakebook.decorator import command
@@ -7,8 +9,6 @@ from bake.cli.utils.version import _get_version
 from bake.ui import argv_to_multiline_cmd, console, run_script, style
 from bake.ui.logger import (
     UNPARSABLE_LINE,
-    GCPJsonSink,
-    GCPLogKey,
     LogKey,
     capsys_to_logs,
     capsys_to_logs_pretty,
@@ -21,7 +21,6 @@ from bake.ui.logger import (
     has_message_in_logs,
     has_messages_in_logs,
     log_capture_to_logs,
-    logger,
     parse_pretty_log,
     setup_logging,
     strip_ansi,
@@ -42,6 +41,9 @@ from bake.utils.constants import (
 )
 from bake.utils.settings import bake_settings
 from bake.utils.unwrap import unwrap
+
+if TYPE_CHECKING:
+    from bake.ui.logger import GCPJsonSink, GCPLogKey, logger
 
 __version__ = _get_version()
 
@@ -93,3 +95,12 @@ __all__ = [
     "style",
     "unwrap",
 ]
+
+
+def __getattr__(name: str) -> Any:
+    # loguru loads on first use, so a run that logs nothing never imports it
+    if name in ("GCPJsonSink", "GCPLogKey", "logger"):
+        from bake.ui import logger as ui_logger
+
+        return getattr(ui_logger, name)
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")

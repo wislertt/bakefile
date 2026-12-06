@@ -4,7 +4,7 @@ import sys
 from contextvars import ContextVar
 from datetime import tzinfo
 from pathlib import Path
-from typing import Annotated, Any, Literal
+from typing import TYPE_CHECKING, Annotated, Any, Literal
 
 from pydantic import Field, PrivateAttr
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -15,8 +15,10 @@ from _bake_launcher.resolution import global_bake_dir
 from _bake_launcher.trace import ENV__BAKE_REINVOKED as ENV__BAKE_REINVOKED
 from _bake_launcher.trace import ENV__BAKE_STARTUP_TRACE as ENV__BAKE_STARTUP_TRACE
 from bake.bakebook.utils import parse_bake_log
-from bake.ui.logger.setup import setup_logging
-from bake.ui.logger.utils import JsonSink, PrettyLogFormatter
+from bake.ui.logger.deferred import setup_logging_when_needed
+
+if TYPE_CHECKING:
+    from bake.ui.logger.utils import JsonSink, PrettyLogFormatter
 
 ENV_NO_COLOR = "NO_COLOR"
 # Internal variables: one bake process sets them for another (CODING_STANDARDS.md)
@@ -94,14 +96,14 @@ class BakeSettings(BaseSettings):
         verbosity: int,
         bake_log_pretty: bool,
         thread_local_context: dict[str, ContextVar[Any]] | None = None,
-        json_sink_class: type[JsonSink] | None = None,
-        pretty_log_formatter_class: type[PrettyLogFormatter] | None = None,
+        json_sink_class: "type[JsonSink] | None" = None,
+        pretty_log_formatter_class: "type[PrettyLogFormatter] | None" = None,
         timezone: tzinfo | None = None,
     ) -> None:
         if self._bake_logging_setup:
             return
 
-        setup_logging(
+        setup_logging_when_needed(
             level_per_module=parse_bake_log(bake_log),
             thread_local_context=thread_local_context,
             is_pretty_log=bake_log_pretty,

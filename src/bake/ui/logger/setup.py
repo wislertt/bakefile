@@ -4,29 +4,35 @@ from contextvars import ContextVar
 from datetime import tzinfo
 from typing import TYPE_CHECKING, Any, cast
 
-from loguru import logger
-
-from .utils import (
-    InterceptHandler,
-    JsonSink,
-    PrettyLogFormatter,
-    get_global_min_log_level,
-    reset_all_logging_states,
-)
+from bake.ui.logger import deferred
 
 if TYPE_CHECKING:
     from loguru import FilterDict, FormatFunction
+
+    from bake.ui.logger.utils import JsonSink, PrettyLogFormatter
 
 
 def setup_logging(
     level_per_module: dict[str, int] | None = None,
     thread_local_context: dict[str, ContextVar[Any]] | None = None,
     is_pretty_log: bool = False,
-    json_sink_class: type[JsonSink] | None = None,
-    pretty_log_formatter_class: type[PrettyLogFormatter] | None = None,
+    json_sink_class: "type[JsonSink] | None" = None,
+    pretty_log_formatter_class: "type[PrettyLogFormatter] | None" = None,
     timezone: tzinfo | None = None,
     global_min_log_level: int | None = None,
 ) -> None:
+    # first, so the loguru import below does not run a stale pending setup
+    deferred.cancel_pending_setup()
+    from loguru import logger
+
+    from bake.ui.logger.utils import (
+        InterceptHandler,
+        JsonSink,
+        PrettyLogFormatter,
+        get_global_min_log_level,
+        reset_all_logging_states,
+    )
+
     if level_per_module is None:
         level_per_module = {"": logging.WARNING}
 

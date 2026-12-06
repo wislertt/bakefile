@@ -33,3 +33,12 @@ def test_bake_help_runs_under_the_repo_interpreter(bake_help: TracedRun) -> None
     command_start = bake_help.one("command_start")
     assert command_start["prefix"] == sys.prefix
     assert "bake.cli.bake" in command_start["modules"]
+
+
+# loaded only once needed: an exception to render, a log record that passes the level
+DEFERRED_MODULES = ["rich.traceback", "loguru"]
+
+
+@pytest.mark.parametrize("module", DEFERRED_MODULES)
+def test_bake_help_defers_module_until_needed(bake_help: TracedRun, module: str) -> None:
+    assert module not in bake_help.one("command_start")["modules"]

@@ -52,7 +52,8 @@ def hello(name: str = "world"):
 
 NESTED_BAKE_ENV = "STARTUP_NESTED_BAKE"
 
-# the startup matrix's bakefile: a failing task, a task to interrupt, and a nested bake two ways
+# the startup matrix's bakefile: failing and crashing tasks, a task that logs, a task to
+# interrupt, and a nested bake two ways
 MATRIX_BAKEFILE = (
     STARTUP_BAKEFILE
     + f"""
@@ -68,6 +69,21 @@ from bake import Context
 def fail(code: int = 3):
     console.echo("failing on purpose")
     raise SystemExit(code)
+
+
+@bakebook.command()
+def crash():
+    raise RuntimeError("crashing on purpose")
+
+
+@bakebook.command()
+def log_lines():
+    import logging
+
+    from loguru import logger
+
+    logging.getLogger("app.tasks").warning("stdlib warning line")
+    logger.info("loguru info line")
 
 
 @bakebook.command()
