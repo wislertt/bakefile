@@ -4,7 +4,8 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
-from bake.manage.add_inline import add_inline_metadata, read_inline
+from _bake_launcher.inline import read_inline
+from bake.manage.add_inline import add_inline_metadata
 from bake.ui.logger import strip_ansi
 from bake.utils.constants import DEFAULT_FILE_NAME
 from bake.utils.exceptions import BakebookError
