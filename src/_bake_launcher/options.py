@@ -77,7 +77,7 @@ def expand_args(args: Sequence[str]) -> list[str]:
     for arg in args:
         arg = os.path.expandvars(os.path.expanduser(arg))
         try:
-            matches = glob(arg, recursive=True)
+            matches = glob(arg, recursive=True)  # NOSONAR
         except re.error:
             matches = []
         out.extend(matches or [arg])

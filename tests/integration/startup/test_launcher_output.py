@@ -1,6 +1,7 @@
 import os
 import subprocess
 import sys
+from pathlib import Path
 
 import pytest
 
@@ -24,7 +25,7 @@ from bake.ui import console
 
 # as bakefile's own callback prints it
 console.echo(
-    f"Using: {sys.argv[1]}",
+    f"Using: {Path(sys.argv[1])}",
     stderr=True,
     soft_wrap=True,
     markup=False,
@@ -78,10 +79,10 @@ def test_launcher_prints_using_as_bakefile_does(env: dict[str, str], path: str) 
 def test_launcher_prints_using_plain_off_a_terminal() -> None:
     launcher, _ = _printed("/work/bakefile.py", {})
 
-    assert launcher == "Using: /work/bakefile.py\n"
+    assert launcher == f"Using: {Path('/work/bakefile.py')}\n"
 
 
 def test_launcher_prints_using_dim_when_colour_is_forced() -> None:
     launcher, _ = _printed("/work/bakefile.py", {"FORCE_COLOR": "1"})
 
-    assert launcher == "\x1b[2mUsing: /work/bakefile.py\x1b[0m\n"
+    assert launcher == f"\x1b[2mUsing: {Path('/work/bakefile.py')}\x1b[0m\n"

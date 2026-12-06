@@ -56,11 +56,18 @@ def read_trace(path: Path) -> list[dict[str, Any]]:
     return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()]
 
 
+_CI_COLOUR_VARS = {"FORCE_COLOR", "TTY_COMPATIBLE", "NO_COLOR", "GITHUB_ACTIONS", "TERM"}
+
+
 def run_traced(
     argv: list[str], *, cwd: Path, env: dict[str, str] | None = None, timeout: float = 120
 ) -> TracedRun:
-    # no inherited _BAKE_* variable, as a user's shell would have none
-    base = {k: v for k, v in os.environ.items() if not k.startswith("_BAKE_")}
+    # no inherited _BAKE_* or CI colour variable, as a user's shell would have none
+    base = {
+        k: v
+        for k, v in os.environ.items()
+        if not k.startswith("_BAKE_") and k not in _CI_COLOUR_VARS
+    }
     with tempfile.TemporaryDirectory() as tmp:
         trace_file = Path(tmp) / "trace.jsonl"
         result = subprocess.run(
