@@ -153,6 +153,9 @@ def main(handover: "Handover | None" = None):
 
     bakefile_app = create_bakefile_app(bakefile_obj)
     trace.command_start()
-    call_app_with_chdir(
-        app=bakefile_app, bakefile_path=bakefile_obj.bakefile_path, prog_name="bakefile"
-    )
+    try:
+        call_app_with_chdir(
+            app=bakefile_app, bakefile_path=bakefile_obj.bakefile_path, prog_name="bakefile"
+        )
+    finally:
+        trace.command_end()

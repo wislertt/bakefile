@@ -7,7 +7,6 @@ from bake.cli.common.context import Context
 from bake.cli.common.params import ForceOption
 from bake.manage.add_inline import add_inline_metadata
 from bake.manage.write_bakefile import write_bakefile
-from bake.samples import simple
 from bake.ui import console
 from bake.utils.exceptions import BakebookError
 
@@ -37,6 +36,8 @@ def init(
     if ctx.obj.bakefile_path.exists() and not force:
         console.error(f"File already exists at {ctx.obj.bakefile_path}. Use --force to overwrite.")
         raise typer.Exit(code=1)
+
+    from bake.samples import simple
 
     write_bakefile(
         bakefile_path=ctx.obj.bakefile_path,

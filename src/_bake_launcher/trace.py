@@ -69,3 +69,8 @@ def command_start() -> None:
             prefix=sys.prefix,
             modules=sorted(sys.modules),
         )
+
+
+def command_end() -> None:
+    if _path is not None:
+        _write("command_end", modules=sorted(sys.modules))
