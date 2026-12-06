@@ -63,7 +63,8 @@ class BakeSettings(BaseSettings):
     bake_nested: bool = Field(default=False, alias=ENV__BAKE_NESTED)
     bake_config_dir: Path | None = None
     xdg_config_home: Path | None = None
-    bake_script_env_warn_limit: Annotated[int, Field(ge=0)] = 100
+    # up to ~0.15 GB per env with bakefile[lib], so this warns at roughly 5 GB
+    bake_script_env_warn_limit: Annotated[int, Field(ge=0)] = 35
     _bake_logging_setup: bool = PrivateAttr(default=False)
 
     @property
