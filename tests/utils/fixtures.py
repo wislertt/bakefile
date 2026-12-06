@@ -229,12 +229,6 @@ def disable_script_env_warning(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(_Checked, "done", False)
 
 
-@pytest.fixture(autouse=True)
-def skip_fresh_uploads(monkeypatch: pytest.MonkeyPatch) -> None:
-    # a dependency mid-release can have wheels for only some platforms; uv would pick it and fail
-    monkeypatch.setenv("UV_EXCLUDE_NEWER", "1 hour")
-
-
 @pytest.fixture(autouse=True, scope="function")
 def disable_colors():
     from bake.utils import ENV_NO_COLOR

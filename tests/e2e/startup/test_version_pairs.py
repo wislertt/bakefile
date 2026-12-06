@@ -89,7 +89,7 @@ def test_bake_reinvokes_into_a_script_env_of_another_version(pair: Pair, run_cel
 
     assert run.result.returncode == 0, run.result.stderr
     _ran_in_script_env(run.result.stdout, pair)
-    # a release before the launcher trace writes none, so assert only the checkout's side
+    # what a release writes to the trace varies by version, so assert only the checkout's side
     checkout = "first" if pair.release_wrappers is None else "reinvoked"
     assert checkout in run.roles
     if pair.release_wrappers is None:

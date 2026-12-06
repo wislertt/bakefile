@@ -1,3 +1,5 @@
+import os
+
 from bakelib import suppress
 from tests.utils.cli import CaptureOutput, RunCli, run_cli
 from tests.utils.fixtures import (
@@ -19,7 +21,6 @@ from tests.utils.fixtures import (
     prevent_reinvocation,
     remove_test_script_envs,
     reset_cwd,
-    skip_fresh_uploads,
     uv_project_folder,
     uv_project_folder_with_deps,
     uv_project_folder_without_dep,
@@ -35,6 +36,8 @@ from tests.utils.misc import (
 
 def pytest_configure() -> None:
     suppress.all()
+    # before any fixture, so wider-scoped builds skip a dependency mid-release too
+    os.environ["UV_EXCLUDE_NEWER"] = "1 hour"
 
 
 __all__ = [
@@ -64,7 +67,6 @@ __all__ = [
     "reset_all_logger_state",
     "reset_cwd",
     "run_cli",
-    "skip_fresh_uploads",
     "uv_project_folder",
     "uv_project_folder_with_deps",
     "uv_project_folder_without_dep",
