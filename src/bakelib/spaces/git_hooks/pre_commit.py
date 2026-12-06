@@ -2,8 +2,6 @@ import re
 from pathlib import Path
 from typing import ClassVar
 
-import yaml
-
 from bakelib.managed_content import ManagedFile
 from bakelib.spaces.base import (
     LINT_GIT_HOOK,
@@ -83,6 +81,8 @@ class PreCommitSpace(BaseSpace):
         return sorted({stage for hook in self._get_git_hooks().values() for stage in hook.stages})
 
     def _config_hook_types(self) -> set[str]:
+        import yaml
+
         try:
             config = yaml.safe_load(Path(PRE_COMMIT_CONFIG).read_text(encoding="utf-8"))
         except (OSError, UnicodeDecodeError, yaml.YAMLError):

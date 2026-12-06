@@ -6,10 +6,7 @@ from abc import ABC, abstractmethod
 from collections.abc import Awaitable, Callable, Coroutine
 from typing import TYPE_CHECKING, Any, ClassVar, Generic, ParamSpec, TypeVar
 
-import keyring as kr
-from keyring.errors import PasswordDeleteError
 from pydantic import BaseModel, TypeAdapter
-from tenacity import retry, retry_if_exception_type, stop_after_attempt, wait_none
 from typing_extensions import TypedDict
 
 from bakelib.refreshable_cache.utils import FetchDeclinedError, FetchFn, RefreshNeededError
@@ -69,6 +66,8 @@ class RefreshableCache(ABC, Generic[CachedT]):
         wait: "WaitBaseT | None" = None,
         cached_type: Any = None,
     ) -> None:
+        from tenacity import stop_after_attempt, wait_none
+
         if isinstance(fetch_fn, FetchFn) and fetch_fn.key != key:
             raise ValueError(f"fetch_fn.key '{fetch_fn.key}' does not match key '{key}'")
         self._key = key
@@ -143,6 +142,8 @@ class RefreshableCache(ABC, Generic[CachedT]):
         return value
 
     def catch_refresh(self, func: Callable[P, T]) -> Callable[P, T]:
+        from tenacity import retry, retry_if_exception_type
+
         @functools.wraps(func)
         @retry(
             stop=self._stop,
@@ -162,6 +163,8 @@ class RefreshableCache(ABC, Generic[CachedT]):
     def acatch_refresh(
         self, func: Callable[P, Awaitable[T]]
     ) -> Callable[P, Coroutine[Any, Any, T]]:
+        from tenacity import retry, retry_if_exception_type
+
         @functools.wraps(func)
         @retry(
             stop=self._stop,
@@ -195,6 +198,8 @@ class KeyringCache(RefreshableCache[CachedT]):
         logger.debug(
             f"KeyringCache: getting entry for namespace='{self._namespace}', key='{self._key}'"
         )
+        import keyring as kr
+
         data = kr.get_password(self._namespace, self._key)
         if data is None:
             logger.debug(
@@ -210,6 +215,8 @@ class KeyringCache(RefreshableCache[CachedT]):
         logger.debug(
             f"KeyringCache: setting entry for namespace='{self._namespace}', key='{self._key}'"
         )
+        import keyring as kr
+
         data = self._serialize_entry(value).decode()
         kr.set_password(self._namespace, self._key, data)
         logger.debug(
@@ -221,6 +228,9 @@ class KeyringCache(RefreshableCache[CachedT]):
         logger.debug(
             f"KeyringCache: deleting entry for namespace='{self._namespace}', key='{self._key}'"
         )
+        import keyring as kr
+        from keyring.errors import PasswordDeleteError
+
         try:
             kr.delete_password(self._namespace, self._key)
             logger.debug(

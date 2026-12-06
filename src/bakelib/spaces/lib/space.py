@@ -4,7 +4,6 @@ from typing import TYPE_CHECKING, Annotated
 
 import typer
 from pydantic import SecretStr
-from tenacity import stop_after_attempt
 
 from bake import command, console, unwrap
 from bake.ui.logger.capsys import strip_ansi
@@ -71,6 +70,8 @@ class BaseLibSpace(SecretUtils[str | None], BaseSpace):
 
         key = f"{PUBLISH_TOKEN_KEY_PREFIX}{registry}"
         local_token = self._local_publish_token()
+        from tenacity import stop_after_attempt
+
         stop = stop_after_attempt(1) if local_token else None
 
         vault = self.vault()

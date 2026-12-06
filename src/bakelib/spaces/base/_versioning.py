@@ -1,14 +1,16 @@
 import subprocess
 from collections.abc import Callable
 from contextlib import contextmanager
-from typing import Annotated
+from typing import TYPE_CHECKING, Annotated
 
 import typer
-import zerv
 
 from bake import command, console
 
 from ._core import _CoreSpace
+
+if TYPE_CHECKING:
+    import zerv
 
 _NOT_A_GIT_REPO = "Not in a git repository"
 _NO_REACHABLE_TAG = "No version tags are reachable from HEAD"
@@ -20,8 +22,10 @@ def _git(*args: str) -> str:
 
 # No tag (new repo, or a shallow clone that cut history above it): count from 0.0.0.
 def _untagged_flow(
-    schema: zerv.StandardSchema, output_format: zerv.OutputFormat | None = None
+    schema: "zerv.StandardSchema", output_format: "zerv.OutputFormat | None" = None
 ) -> str:
+    import zerv
+
     dirty = bool(_git("status", "--porcelain"))
     return zerv.flow(
         output_format=output_format,
@@ -38,6 +42,8 @@ def _untagged_flow(
 
 
 def _semver_normalize(value: str) -> str:
+    import zerv
+
     return zerv.render(version=value, output_format="semver")
 
 
@@ -52,7 +58,7 @@ def _agreed_version(
 
 
 class _VersioningSpace(_CoreSpace):
-    _version_schema: zerv.StandardSchema = "standard-base-prerelease-post-dev"
+    _version_schema: "zerv.StandardSchema" = "standard-base-prerelease-post-dev"
 
     @property
     def _package_name(self) -> str:
@@ -81,8 +87,10 @@ class _VersioningSpace(_CoreSpace):
         return self._git_flow(self._version_schema)
 
     def _git_flow(
-        self, schema: zerv.StandardSchema, output_format: zerv.OutputFormat | None = None
+        self, schema: "zerv.StandardSchema", output_format: "zerv.OutputFormat | None" = None
     ) -> str:
+        import zerv
+
         try:
             return zerv.flow(schema=schema, output_format=output_format)
         except RuntimeError as e:
@@ -127,9 +135,11 @@ class _VersioningSpace(_CoreSpace):
     def _determine_new_version(
         self,
         version: str | None,
-        version_format: zerv.OutputFormat = "semver",
-        schema: zerv.StandardSchema | None = None,
+        version_format: "zerv.OutputFormat" = "semver",
+        schema: "zerv.StandardSchema | None" = None,
     ) -> str:
+        import zerv
+
         effective_schema = schema or self._version_schema
         return (
             zerv.render(version=version, output_format=version_format)
@@ -157,8 +167,8 @@ class _VersioningSpace(_CoreSpace):
     def _version_bump_context(
         self,
         version: str | None,
-        version_format: zerv.OutputFormat = "semver",
-        schema: zerv.StandardSchema | None = None,
+        version_format: "zerv.OutputFormat" = "semver",
+        schema: "zerv.StandardSchema | None" = None,
     ):
         original_version = self._version
         new_version = self._determine_new_version(
