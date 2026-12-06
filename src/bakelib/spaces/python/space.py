@@ -4,8 +4,7 @@ import sys
 from collections.abc import Callable
 from functools import partial
 from pathlib import Path
-
-import zerv
+from typing import TYPE_CHECKING
 
 from bake import console
 from bake._params import VerboseBoolOption
@@ -21,6 +20,9 @@ from bakelib.spaces.base import (
     UpdateSteps,
 )
 from bakelib.spaces.base.steps import CiWorkflow
+
+if TYPE_CHECKING:
+    import zerv
 
 TEST_ONLY: frozenset[CiWorkflow] = frozenset({"test"})
 # a fork's pull request gets no secrets, so the uploads skip it
@@ -270,13 +272,15 @@ class PythonSpace(BaseSpace):
 
     def _set_version(self, value: str) -> None:
         super()._set_version(value)
+        import zerv
+
         self.ctx.run(f"uv version {zerv.render(version=value, output_format='pep440')}")
 
     def _determine_new_version(
         self,
         version: str | None,
-        version_format: zerv.OutputFormat = "pep440",
-        schema: zerv.StandardSchema | None = None,
+        version_format: "zerv.OutputFormat" = "pep440",
+        schema: "zerv.StandardSchema | None" = None,
     ) -> str:
         return super()._determine_new_version(
             version=version, version_format=version_format, schema=schema

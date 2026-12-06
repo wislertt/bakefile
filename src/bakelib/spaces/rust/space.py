@@ -5,11 +5,9 @@ import tomllib
 from collections.abc import Callable
 from functools import partial
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import typer
-import zerv
-from tenacity import RetryCallState, retry, retry_if_exception_type, stop_after_attempt
 
 from bake import Context, StrOrNoneCompletedProcess, console, style
 from bakelib.spaces.base import (
@@ -21,6 +19,9 @@ from bakelib.spaces.base import (
     UpdateSteps,
 )
 from bakelib.spaces.base.machine_lock import RUSTUP_MACHINE_LOCK
+
+if TYPE_CHECKING:
+    from tenacity import RetryCallState
 
 _RUSTUP_ERROR_66 = "os error 66"
 CARGO_TOML = "Cargo.toml"
@@ -74,7 +75,7 @@ def _cleanup_rustup_temp_dirs() -> None:
         console.echo(f"Removed {dir_path}", highlight=False)
 
 
-def _cleanup_rustup_temp(retry_state: RetryCallState) -> None:
+def _cleanup_rustup_temp(retry_state: "RetryCallState") -> None:
     _ = retry_state
     _cleanup_rustup_temp_dirs()
 
@@ -117,6 +118,8 @@ def run_rustup_update(
             capture_output=True,
             check=False,
         )
+
+    from tenacity import retry, retry_if_exception_type, stop_after_attempt
 
     def _timed_out_warning() -> None:
         console.warning(
@@ -285,6 +288,8 @@ class RustSpace(BaseSpace):
         self._set_version_in_cargo_toml(value)
 
     def _set_version_in_cargo_toml(self, version: str) -> None:
+        import zerv
+
         version = zerv.render(version=version, output_format="semver")
         cargo_toml = Path(CARGO_TOML)
         original_version = self._get_version_from_cargo_toml()

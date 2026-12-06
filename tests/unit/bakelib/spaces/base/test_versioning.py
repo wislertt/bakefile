@@ -59,7 +59,7 @@ def _fake_git(
 
 class TestGitVersionDefault:
     def test_version_reads_git_through_zerv_with_the_space_schema(self) -> None:
-        with patch("bakelib.spaces.base._versioning.zerv.flow", side_effect=_tagged_repo_flow):
+        with patch("zerv.flow", side_effect=_tagged_repo_flow):
             result = runner.invoke(ContextSchemaSpace()._app, ["version"])
 
         assert result.exit_code == 0, result.output
@@ -71,7 +71,7 @@ class TestGitVersionDefault:
         outside_repo = RuntimeError(
             "zerv command failed: Error: VCS not found: Not in a git repository (--source git)\n"
         )
-        with patch("bakelib.spaces.base._versioning.zerv.flow", side_effect=outside_repo):
+        with patch("zerv.flow", side_effect=outside_repo):
             result = runner.invoke(PlainSpace()._app, ["version"])
 
         assert result.exit_code != 0
@@ -83,7 +83,7 @@ class TestGitVersionDefault:
 
     def test_version_reraises_other_zerv_errors(self) -> None:
         other = RuntimeError("zerv command failed: Error: something else\n")
-        with patch("bakelib.spaces.base._versioning.zerv.flow", side_effect=other):
+        with patch("zerv.flow", side_effect=other):
             result = runner.invoke(PlainSpace()._app, ["version"])
 
         assert result.exit_code != 0
@@ -112,7 +112,7 @@ class TestGitVersionDefault:
         self, count: str, branch: str, status: str, expected: str
     ) -> None:
         with (
-            patch("bakelib.spaces.base._versioning.zerv.flow", side_effect=_untagged_repo_flow),
+            patch("zerv.flow", side_effect=_untagged_repo_flow),
             patch(
                 "bakelib.spaces.base._versioning.subprocess.run",
                 side_effect=_fake_git(count=count, branch=branch, status=status),
@@ -129,7 +129,7 @@ class TestGitVersionDefault:
         (tmp_path / "Cargo.toml").write_text('[package]\nname = "demo"\nversion = "3.4.5"\n')
         monkeypatch.chdir(tmp_path)
 
-        with patch("bakelib.spaces.base._versioning.zerv.flow", side_effect=_tagged_repo_flow):
+        with patch("zerv.flow", side_effect=_tagged_repo_flow):
             result = runner.invoke(RustSpace()._app, ["version"])
 
         assert result.exit_code == 0, result.output
@@ -158,7 +158,7 @@ def _write_cargo_toml(path: Path, version: str) -> None:
 
 def _invoke_version(space: BaseSpace, *, pyproject: str | None = None) -> Result:
     with (
-        patch("bakelib.spaces.base._versioning.zerv.flow", side_effect=_tagged_repo_flow),
+        patch("zerv.flow", side_effect=_tagged_repo_flow),
         patch.object(PythonSpace, "_uv_version", return_value=("demo", pyproject)),
     ):
         return runner.invoke(space._app, ["version"])
