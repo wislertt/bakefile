@@ -87,6 +87,12 @@ class MyBakebook(
     def test(self, durations: params.DurationsOption = None) -> None:
         self._test(tests_paths="tests/unit/", parallel=True, durations=durations)
 
+    @command(help="Run end-to-end startup tests (slow)")
+    def test_startup(self, durations: params.DurationsOption = None) -> None:
+        self._test(
+            tests_paths="tests/e2e/", coverage_report=False, parallel=True, durations=durations
+        )
+
     def _get_mise_tools(self) -> set[str]:
         mise_tools = super()._get_mise_tools()
         mise_tools.remove("pipx:bakefile[extras=locked]")

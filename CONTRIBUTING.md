@@ -5,7 +5,7 @@
 - Coding standards, including test conventions: [CODING_STANDARDS.md](./CODING_STANDARDS.md).
 - Architecture and load flow: [docs/reference/architecture.md](./docs/reference/architecture.md).
 - Vocabulary: [GLOSSARY.md](./GLOSSARY.md). Decisions and their reasons: [docs/adr/](./docs/adr/).
-- Run `bake lint` and `bake test` before committing. `bake lint --all-tiers` (`-a`) runs every tier, as CI does, and so adds the locked-pins guard. `bake test-integration` runs the slow tests. Targeted runs: `uv run pytest <path>::<test> -v`.
+- Run `bake lint` and `bake test` before committing. `bake lint --all-tiers` (`-a`) runs every tier, as CI does, and so adds the locked-pins guard. `bake test-integration` runs the slow tests, and `bake test-startup` the end-to-end startup tests (see [tests/README.md](./tests/README.md)). Targeted runs: `uv run pytest <path>::<test> -v`.
 - Before writing tests, read [tests/README.md](./tests/README.md).
 - Dependency bumps, with any small code changes they need, can go in any PR. Give a bump its own PR only when it needs large code changes.
 
