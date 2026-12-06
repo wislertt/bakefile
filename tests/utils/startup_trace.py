@@ -1,4 +1,5 @@
 import json
+import locale
 import os
 import subprocess
 import sys
@@ -9,6 +10,10 @@ from typing import Any
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 TRACE_ENV = "_BAKE_STARTUP_TRACE"
+# a child Python writes to a pipe in this encoding: the ANSI code page on Windows before 3.15
+CHILD_ENCODING = os.environ.get("PYTHONIOENCODING", "").partition(":")[0] or (
+    locale.getpreferredencoding(False)
+)
 
 
 def installed_command(name: str) -> Path:
@@ -76,7 +81,7 @@ def run_traced(
             env={**base, **(env or {}), TRACE_ENV: str(trace_file)},
             capture_output=True,
             text=True,
-            encoding="utf-8",
+            encoding=CHILD_ENCODING,
             timeout=timeout,
             check=False,
         )

@@ -5,6 +5,7 @@ from pathlib import Path
 import pytest
 
 from bake.ui import run
+from bake.ui.look import ASCII_MARKS, UNICODE_MARKS
 from bake.utils.settings import ENV__BAKE_CONCURRENCY_BUDGET
 
 ROOT_BAKEFILE = """
@@ -91,6 +92,12 @@ def overlaps(first: dict, second: dict) -> bool:
     return first["start"] < second["end"] and second["start"] < first["end"]
 
 
+def _unprefixed(line: str, prefixes: list[str]) -> str:
+    for prefix in prefixes:
+        line = line.removeprefix(prefix)
+    return line
+
+
 def test_foreach_runs_each_sub_bakebook_in_its_own_bake_process(monorepo: Path) -> None:
     # Parallel by default, forwarding args and per-SubBakebook env vars
     assert bake(monorepo, "foreach", "stamp", "--note", "hi") == 0
@@ -125,14 +132,17 @@ def test_foreach_runs_each_sub_bakebook_in_its_own_bake_process(monorepo: Path) 
     assert "\x1b" not in output
     assert "\r" not in output
     # on a pty (not Windows) live frames come first, so the last copy is the final output
-    lines = [line.strip().removeprefix("│ ") for line in output.splitlines()]
+    # a child whose stdout is not UTF-8 (a Windows pipe before Python 3.15) prints ASCII marks
+    gutters = [f"{marks.gutter} " for marks in (UNICODE_MARKS, ASCII_MARKS)]
+    lines = [_unprefixed(line.strip(), gutters) for line in output.splitlines()]
     last = len(lines) - 1 - lines[::-1].index("first out")
     assert lines[last : last + 3] == ["first out", "then err", "last out"]
 
     # each SubBakebook prints its own run summary inside its entry's output
     lines = bake_output(monorepo, "foreach", "-c", "1", "remark").splitlines()
     remarks = [i for i, line in enumerate(lines) if "remark from" in line]
-    results = [i for i, line in enumerate(lines) if line.startswith("✓")]
+    oks = (UNICODE_MARKS.ok, ASCII_MARKS.ok)
+    results = [i for i, line in enumerate(lines) if line.startswith(oks)]
     assert [lines[i].split("remark from ")[1] for i in remarks] == ["a", "b"]
     assert remarks[0] < results[0] < remarks[1] < results[1]
 

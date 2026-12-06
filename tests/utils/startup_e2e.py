@@ -15,6 +15,7 @@ from typing import Protocol
 import pytest
 
 from tests.utils.startup_trace import (
+    CHILD_ENCODING,
     REPO_ROOT,
     TRACE_ENV,
     TracedRun,
@@ -358,7 +359,7 @@ def interrupt_cell(
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
             text=True,
-            encoding="utf-8",
+            encoding=CHILD_ENCODING,
             start_new_session=True,
         )
         assert process.stdout is not None
