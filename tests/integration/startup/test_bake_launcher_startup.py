@@ -89,6 +89,12 @@ def test_launcher_first_process_loads_only_the_standard_library(reinvoked: Trace
     assert _outside_stdlib(handover["modules"]) == []
 
 
+def test_launcher_first_process_loads_no_logging_without_verbose(reinvoked: TracedRun) -> None:
+    modules = reinvoked.one("handover", "first")["modules"]
+
+    assert [name for name in modules if name.partition(".")[0] == "logging"] == []
+
+
 def test_launcher_resolves_the_bakefile_in_the_first_process(
     reinvoked: TracedRun, project: Path
 ) -> None:
