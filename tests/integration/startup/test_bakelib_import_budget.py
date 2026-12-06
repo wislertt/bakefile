@@ -5,8 +5,18 @@ import pytest
 
 from tests.utils.startup_trace import TracedRun, installed_command, run_traced
 
-# loaded only by the task that needs them: a secret, `clean`, a machine-locked or retried step
-BAKELIB_BLOCKLIST = ["filelock", "keyring", "pathspec", "tenacity", "yaml", "zerv"]
+# loaded only by the task that needs them: a secret, `clean`, a machine-locked or retried step,
+# a gitignore fetch
+BAKELIB_BLOCKLIST = [
+    "filelock",
+    "keyring",
+    "pathspec",
+    "tenacity",
+    "yaml",
+    "zerv",
+    "urllib.request",
+    "http.client",
+]
 
 COMMON_SPACES_BAKEFILE = """\
 from bake import command, console
@@ -54,4 +64,4 @@ def test_bakelib_help_loads_the_bakefile_in_process(bakelib_help: TracedRun) -> 
 @pytest.mark.parametrize("module", BAKELIB_BLOCKLIST)
 def test_bakelib_help_does_not_load(bakelib_help: TracedRun, module: str) -> None:
     loaded = bakelib_help.one("command_start")["modules"]
-    assert [name for name in loaded if name.partition(".")[0] == module] == []
+    assert [name for name in loaded if name == module or name.startswith(f"{module}.")] == []

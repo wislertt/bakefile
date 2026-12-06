@@ -11,7 +11,6 @@ from importlib.resources import files
 from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import Literal, Self, cast
 from urllib.parse import urlparse
-from urllib.request import url2pathname
 
 HEADER = 'managed by bakefile; edit only the parts marked "editable"'
 LOCK_FILE = "bake.lock"
@@ -211,6 +210,8 @@ def _distribution(package: str) -> str:
 
 
 def _editable_source(direct_url: str | None) -> Path | None:
+    from urllib.request import url2pathname
+
     if not direct_url:
         return None
     data = json.loads(direct_url)
