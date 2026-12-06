@@ -59,3 +59,15 @@ def test_a_dotenv_without_bake_settings_keeps_the_fast_path(tmp_path: Path) -> N
     dotenv.write_text("OTHER=1\n# BAKE_CONFIG_DIR is not set here\n")
 
     assert read_settings({}, dotenv=dotenv).colors_enabled
+
+
+@pytest.mark.parametrize("unreadable", ["directory", "not_utf8"])
+def test_a_dotenv_the_launcher_cannot_read_is_left_to_bake(unreadable: str, tmp_path: Path) -> None:
+    dotenv = tmp_path / ".env"
+    if unreadable == "directory":
+        dotenv.mkdir()
+    else:
+        dotenv.write_bytes(b"BAKE_CONFIG_DIR=\xff\xfe\n")
+
+    with pytest.raises(UnsupportedSettingsError, match="dotenv"):
+        read_settings({}, dotenv=dotenv)

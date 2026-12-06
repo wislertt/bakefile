@@ -8,12 +8,14 @@ import typer
 import typer.core
 import typer.main
 from typer._click.core import ParameterSource
+from typer._click.utils import _expand_args
 from typer.main import get_command_from_info
 
 from _bake_launcher.options import (
     REINVOKING_COMMANDS,
     BakefileArgs,
     BakeOptions,
+    expand_args,
     parse_bake_options,
     parse_bakefile_args,
 )
@@ -255,3 +257,39 @@ def _bakefile_typer_parse(args: list[str]) -> BakefileArgs | None:
 @pytest.mark.parametrize("args", BAKEFILE_CASES, ids=lambda args: " ".join(args) or "(none)")
 def test_launcher_parser_matches_bakefiles_typer_parse(args: list[str]) -> None:
     assert parse_bakefile_args(args) == _bakefile_typer_parse(args)
+
+
+EXPAND_CASES = [
+    ["hello"],
+    ["*.py"],
+    ["**/*.txt"],
+    ["nothing-*"],
+    ["~/tasks"],
+    ["$BAKE_TEST_HOME/x", "${BAKE_TEST_HOME}"],
+    ["[z-a]", "sub/[ab].txt"],
+    ["-C", "sub", "hello"],
+]
+
+
+@pytest.mark.parametrize("args", EXPAND_CASES, ids=" ".join)
+def test_windows_expansion_matches_clicks(
+    args: list[str], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (tmp_path / "a.py").write_text("")
+    (tmp_path / "b.py").write_text("")
+    (tmp_path / "sub").mkdir()
+    (tmp_path / "sub" / "a.txt").write_text("")
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("BAKE_TEST_HOME", str(tmp_path))
+
+    assert expand_args(args) == _expand_args(args)
+
+
+def test_windows_expansion_globs_and_keeps_unmatched_args(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (tmp_path / "a.py").write_text("")
+    monkeypatch.chdir(tmp_path)
+
+    assert expand_args(["*.py", "nothing-*", "hello"]) == ["a.py", "nothing-*", "hello"]
