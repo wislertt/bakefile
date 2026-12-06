@@ -7,12 +7,12 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
+from _bake_launcher.target_python import can_find_package as _can_find_package
+from _bake_launcher.target_python import can_import as _can_import
+from _bake_launcher.target_python import find_project_root as _find_project_root
 from bake.manage.find_python import (
-    _can_find_package,
-    _can_import,
     _find_bakefile_python,
     _find_project_python,
-    _find_project_root,
     find_python_path,
     resync_script_env,
 )
@@ -752,8 +752,8 @@ class TestFindPythonPathStandaloneEnvValidation:
         bakefile_path = empty_project_folder / DEFAULT_FILE_NAME
 
         with (
-            patch("bake.manage.find_python._find_bakefile_python", return_value=found),
-            patch("bake.manage.find_python._can_find_package", return_value=True) as probe,
+            patch("_bake_launcher.target_python.find_bakefile_python", return_value=found),
+            patch("_bake_launcher.target_python.can_find_package", return_value=True) as probe,
             patch("bake.manage.find_python._create_bakefile_venv") as create,
         ):
             result = find_python_path(bakefile_path)
@@ -771,8 +771,8 @@ class TestFindPythonPathStandaloneEnvValidation:
         bakefile_path = empty_project_folder / DEFAULT_FILE_NAME
 
         with (
-            patch("bake.manage.find_python._find_bakefile_python", return_value=found),
-            patch("bake.manage.find_python._can_find_package", return_value=False),
+            patch("_bake_launcher.target_python.find_bakefile_python", return_value=found),
+            patch("_bake_launcher.target_python.can_find_package", return_value=False),
             patch("bake.manage.find_python._create_bakefile_venv", return_value=created) as create,
         ):
             result = find_python_path(bakefile_path)
@@ -860,8 +860,8 @@ def test_find_python_path_counts_script_envs_in_the_envs_own_cache(
     python = environments_dir / "bakefile-0000000000000000" / "bin" / "python"
     python.parent.mkdir(parents=True)
     with (
-        patch("bake.manage.find_python._find_bakefile_python", return_value=python),
-        patch("bake.manage.find_python._can_find_package", return_value=True),
+        patch("_bake_launcher.target_python.find_bakefile_python", return_value=python),
+        patch("_bake_launcher.target_python.can_find_package", return_value=True),
     ):
         find_python_path(empty_project_folder / DEFAULT_FILE_NAME)
     assert "uv has 2 bakefile-* script environments" in strip_ansi(capfd.readouterr().err)
@@ -876,7 +876,7 @@ def test_find_python_project_venv_creation_fails(
     bakefile_path = uv_project_folder_without_dep / DEFAULT_FILE_NAME
 
     with (
-        patch("bake.manage.find_python._find_project_python", return_value=None),
+        patch("_bake_launcher.target_python.find_project_python", return_value=None),
         patch("bake.manage.find_python._create_project_venv", return_value=None),
         pytest.raises(PythonNotFoundError) as exc_info,
     ):

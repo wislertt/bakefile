@@ -1,6 +1,6 @@
 from pathlib import Path
 
-from bake.manage.add_inline import read_inline
+from _bake_launcher.inline import read_inline
 from bake.ui import run_uv
 from bake.utils.constants import CMD_BAKEFILE, DEFAULT_FILE_NAME
 from tests.conftest import RunCli
