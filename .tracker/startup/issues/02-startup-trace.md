@@ -13,11 +13,11 @@ Plus the first test through seam 1: a fast unit-suite test that runs the install
 
 ## Acceptance criteria
 
-- [ ] With the env var unset, no file is written and no trace code imports anything beyond the stdlib.
-- [ ] A run with re-invocation produces lines from both processes, told apart by role.
-- [ ] The fast test asserts, for `bake --help` in the repo environment: no re-invocation, `uv python find` started the expected number of times, the command ran under the repo environment's interpreter, the resolved `bakefile.py` is the repo's.
+- [x] With the env var unset, no file is written and no trace code imports anything beyond the stdlib.
+- [x] A run with re-invocation produces lines from both processes, told apart by role.
+- [x] The fast test asserts, for `bake --help` in the repo environment: no re-invocation, `uv python find` started the expected number of times, the command ran under the repo environment's interpreter, the resolved `bakefile.py` is the repo's.
 - [ ] The test runs in the unit suite on every Python and OS in CI.
-- [ ] Wall-time fields are never asserted.
+- [x] Wall-time fields are never asserted.
 
 ## Comments
 
