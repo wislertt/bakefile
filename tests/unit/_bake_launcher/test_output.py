@@ -93,4 +93,5 @@ def test_an_emoji_code_in_the_path_renders_as_bake_prints_it(
 ) -> None:
     out = _printed(monkeypatch, tty=False, path=Path("/work/:smile:/bakefile.py"))
 
-    assert out == "Using: /work/\N{SMILING FACE WITH OPEN MOUTH AND SMILING EYES}/bakefile.py\n"
+    expected = Path("/work/\N{SMILING FACE WITH OPEN MOUTH AND SMILING EYES}/bakefile.py")
+    assert out == f"Using: {expected}\n"
