@@ -7,6 +7,7 @@ This directory contains the test suite for the bakefile project.
 ```
 tests/
 ├── unit/              # Fast unit tests
+│   ├── _bake_launcher/  # Launcher tests (mocked, no subprocess)
 │   ├── bake/         # Bake-specific tests
 │   │   ├── bakebook/
 │   │   ├── cli/
@@ -19,7 +20,8 @@ tests/
 │       └── utils/
 ├── integration/      # Slow integration tests
 │   ├── examples/     # Tests against @examples/
-│   └── fixtures/     # Tests using temp fixture folders
+│   ├── fixtures/     # Tests using temp fixture folders
+│   └── startup/      # Startup trace and import budget tests (installed wrappers, fresh interpreters)
 ├── e2e/              # Slow end-to-end startup tests (real wrappers, real environments)
 │   └── startup/
 ├── utils/            # Shared test utilities
@@ -63,7 +65,7 @@ def test_reinvoke_with_detected_python(subprocess_mock, monkeypatch):
 - Test end-to-end behavior
 - Use actual example projects or temporary fixtures
 
-**Two categories:**
+**Three categories:**
 
 1. **`tests/integration/examples/`** - Tests against real examples
     - Test actual example projects in `@examples/`
@@ -74,6 +76,11 @@ def test_reinvoke_with_detected_python(subprocess_mock, monkeypatch):
     - Create fresh project folders per test via fixtures
     - Test CLI behavior in isolated environments
     - Example: Testing Python reinvocation with UV project
+
+3. **`tests/integration/startup/`** - Startup trace and import budget tests
+    - Run the installed `bake` and `bakefile` wrappers, or a fresh interpreter, with the startup trace on, against the repo's own environment
+    - Check which process ran what, the launcher's fast path, and the modules each command loads
+    - Example: `bake --help` in the repo runs in one process and never loads `loguru`
 
 If a re-invoked script environment runs old code, uv reused a stale build of the local package: run `uv cache clean bakefile`.
 
