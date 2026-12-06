@@ -89,8 +89,8 @@ class MyBakebook(
     def test(self, durations: params.DurationsOption = None) -> None:
         self._test(tests_paths="tests/unit/", parallel=True, durations=durations)
 
-    @command(help="Run end-to-end startup tests (slow)")
-    def test_startup(self, durations: params.DurationsOption = None) -> None:
+    @command(help="Run end-to-end tests (slow)")
+    def test_e2e(self, durations: params.DurationsOption = None) -> None:
         self._test(
             tests_paths="tests/e2e/", coverage_report=False, parallel=True, durations=durations
         )

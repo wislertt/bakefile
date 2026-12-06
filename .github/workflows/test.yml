@@ -162,8 +162,8 @@ jobs:
             - name: run-integration-tests
               run: bake test-integration
 
-    test-startup:
-        name: test-startup
+    test-e2e:
+        name: test-e2e
         strategy:
             fail-fast: false
             matrix:
@@ -212,5 +212,5 @@ jobs:
                   fi
 
             # the cells build their own environments in a temp uv cache, never in the cached one
-            - name: run-startup-tests
-              run: bake test-startup
+            - name: run-e2e-tests
+              run: bake test-e2e

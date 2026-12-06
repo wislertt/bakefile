@@ -105,7 +105,7 @@ def test_reinvocation_actually_switches_python(
 
 ### End-to-end startup tests (`tests/e2e/`)
 
-They run the installed `bake`, `bakefile` and `bf` wrappers (the ones `[project.scripts]` generates, not `python -m bake.cli.bake`) against real environments with the startup trace on, and assert on exit code, output and the trace: which `bakefile.py` resolved, which interpreter ran the command, and how many subprocesses started before it. They never assert wall time; the run prints it per cell in the "startup wall time" summary instead. CI runs them in their own `test-startup` job on Ubuntu, macOS and Windows.
+They run the installed `bake`, `bakefile` and `bf` wrappers (the ones `[project.scripts]` generates, not `python -m bake.cli.bake`) against real environments with the startup trace on, and assert on exit code, output and the trace: which `bakefile.py` resolved, which interpreter ran the command, and how many subprocesses started before it. They never assert wall time; the run prints it per cell in the "startup wall time" summary instead. CI runs them in their own `test-e2e` job on Ubuntu, macOS and Windows, with the `target_python_version` input (3.15) only.
 
 The harness is `tests/utils/startup_e2e.py`, wired in by `tests/e2e/conftest.py`:
 
@@ -120,7 +120,7 @@ The harness is `tests/utils/startup_e2e.py`, wired in by `tests/e2e/conftest.py`
 The matrix, one module per area: `test_inline.py` and `test_project_states.py` (fresh, healthy, gutted, missing a dependency, stale lock), `test_bakefile_selection.py` (`-C`, `--chdir=`, `-C=`, `--file-name`, `-g`, the global fallback), `test_no_bakefile.py`, `test_exit_codes.py` (a failing task, Ctrl+C), `test_output.py` (a crashing task's rich traceback, log output silent and with `-vv`), `test_nested.py` (a nested `bake` from a task) and `test_version_pairs.py`.
 
 ```bash
-bake test-startup
+bake test-e2e
 uv run pytest tests/e2e/startup/test_project_level.py -v
 STARTUP_E2E_FULL=1 uv run pytest tests/e2e/ -n auto
 ```
@@ -138,8 +138,8 @@ bake test
 # Run all integration tests (slow)
 bake test-integration
 
-# Run the end-to-end startup tests (slow)
-bake test-startup
+# Run the end-to-end tests (slow)
+bake test-e2e
 
 # Run everything with coverage
 bake test-all
