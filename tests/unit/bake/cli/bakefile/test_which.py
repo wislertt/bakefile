@@ -61,6 +61,57 @@ def test_probe_target_version_string_none_on_empty(monkeypatch: pytest.MonkeyPat
     assert _probe_target_version_string(Path("/venv/python")) is None
 
 
+def _is_metadata_probe(args: list[str]) -> bool:
+    return "-c" in args
+
+
+def test_probe_target_version_string_reads_metadata_without_the_cli(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    calls: list[list[str]] = []
+
+    def fake_run(args: list[str], **_kwargs: Any) -> Any:
+        calls.append(args)
+        return _completed(_TARGET_RAW) if _is_metadata_probe(args) else _completed("", 1)
+
+    monkeypatch.setattr(which_mod.subprocess, "run", fake_run)
+    assert _probe_target_version_string(Path("/venv/python")) == _TARGET_RAW
+    [args] = calls
+    assert args[:3] == [str(Path("/venv/python")), "-I", "-c"]
+
+
+def test_probe_target_version_string_falls_back_to_the_cli(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    calls: list[list[str]] = []
+
+    def fake_run(args: list[str], **_kwargs: Any) -> Any:
+        calls.append(args)
+        return _completed("", 1) if _is_metadata_probe(args) else _completed(_TARGET_RAW)
+
+    monkeypatch.setattr(which_mod.subprocess, "run", fake_run)
+    assert _probe_target_version_string(Path("/venv/python")) == _TARGET_RAW
+    assert [args[1:] for args in calls[1:]] == [["-m", "bake.cli.bake", "--version"]]
+
+
+def test_probe_target_version_string_none_when_metadata_and_cli_fail(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    calls: list[list[str]] = []
+
+    def fake_run(args: list[str], **_kwargs: Any) -> Any:
+        calls.append(args)
+        return _completed("", 1)
+
+    monkeypatch.setattr(which_mod.subprocess, "run", fake_run)
+    assert _probe_target_version_string(Path("/venv/python")) is None
+    assert _is_metadata_probe(calls[0])
+    assert [args[1:3] for args in calls[1:]] == [
+        ["-m", "bake.cli.bake"],
+        ["-m", "bake.cli.bakefile"],
+    ]
+
+
 def test_print_which_no_bakefile(
     capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:

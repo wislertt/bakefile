@@ -57,7 +57,30 @@ class _Invoked(NamedTuple):
     pyver: str
 
 
-def _probe_target_version_string(target: Path) -> str | None:
+# Prints the same line as `bake --version` from dist metadata, without importing bake.
+_METADATA_PROBE = (
+    "import importlib.metadata, importlib.util, os, platform\n"
+    "spec = importlib.util.find_spec('bake')\n"
+    "root = os.path.realpath(spec.submodule_search_locations[0])\n"
+    "version = importlib.metadata.version('bakefile')\n"
+    "print(f'bakefile {version} from {root} (python {platform.python_version()})')\n"
+)
+
+
+def _probe_target_metadata(target: Path) -> str | None:
+    result = subprocess.run(
+        [str(target), "-I", "-c", _METADATA_PROBE],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    out = result.stdout.strip()
+    if result.returncode != 0 or _parse_version_string(out) is None:
+        return None
+    return out
+
+
+def _probe_target_cli(target: Path) -> str | None:
     for module in _PROBE_MODULES:
         result = subprocess.run(
             [str(target), "-m", module, "--version"],
@@ -71,6 +94,10 @@ def _probe_target_version_string(target: Path) -> str | None:
         if out:
             return out
     return None
+
+
+def _probe_target_version_string(target: Path) -> str | None:
+    return _probe_target_metadata(target) or _probe_target_cli(target)
 
 
 def _version_text(lead: str, *, version: str, path: str, pyver: str) -> Text:

@@ -222,7 +222,16 @@ def test_bakefile_command_without_a_bakebook_runs_in_one_process(project: Path) 
     assert run.roles == {"first"}
     assert run.subprocesses("reinvoke") == []
     assert run.one("launcher")["path"] == "fast"
-    # which then asks the target Python's own bake, a second traced process
-    command_start = run.events("command_start")[0]
+    command_start = run.one("command_start")
     assert command_start["python"] == sys.executable
     assert "bake.cli.bakefile" in command_start["modules"]
+
+
+def test_bakefile_which_reads_the_target_version_without_starting_bake(project: Path) -> None:
+    run = run_traced(
+        [str(installed_command("bakefile")), "which"], cwd=project, env=_NO_ACTIVE_VENV
+    )
+
+    assert run.result.returncode == 0, run.result.stderr
+    assert "unable to query" not in run.result.stdout
+    assert len({line["pid"] for line in run.lines}) == 1
