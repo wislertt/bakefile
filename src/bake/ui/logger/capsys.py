@@ -8,7 +8,7 @@ from typing import TYPE_CHECKING, Any
 
 import orjson
 
-from bake.ui.logger.utils import UNPARSABLE_LINE, JsonSink, LogKey, LogType
+from bake.ui.logger.keys import UNPARSABLE_LINE, LogKey, LogType
 
 if TYPE_CHECKING:
     import _pytest.capture
@@ -179,6 +179,8 @@ def capture_logs() -> Generator[StringIO, None, None]:
     want to inspect logs programmatically while keeping terminal output visible.
     """
     from loguru import logger as loguru_logger
+
+    from bake.ui.logger.utils import JsonSink
 
     sys.stderr.write("\n")
     log_capture = StringIO()

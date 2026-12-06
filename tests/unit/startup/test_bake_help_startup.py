@@ -37,3 +37,12 @@ def test_bake_help_runs_under_the_repo_interpreter(bake_help: TracedRun) -> None
 
 def test_bake_help_takes_the_launcher_fast_path(bake_help: TracedRun) -> None:
     assert bake_help.one("launcher")["path"] == "fast"
+
+
+# loaded only once needed: an exception to render, a log record that passes the level
+DEFERRED_MODULES = ["rich.traceback", "loguru"]
+
+
+@pytest.mark.parametrize("module", DEFERRED_MODULES)
+def test_bake_help_defers_module_until_needed(bake_help: TracedRun, module: str) -> None:
+    assert module not in bake_help.one("command_start")["modules"]

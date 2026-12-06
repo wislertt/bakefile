@@ -2,9 +2,7 @@ import shutil
 from pathlib import Path
 from typing import Annotated
 
-import pathspec
 import typer
-from pathspec.patterns.gitignore.basic import GitIgnoreBasicPattern
 
 from bake import Bakebook, command, console
 
@@ -35,6 +33,9 @@ def _should_remove_path(path: Path, dry_run: bool) -> None:
 def remove_git_clean_candidates(
     git_clean_dry_run_output: str, exclude_patterns: set[str], dry_run: bool
 ) -> None:
+    import pathspec
+    from pathspec.patterns.gitignore.basic import GitIgnoreBasicPattern
+
     spec = pathspec.PathSpec.from_lines(
         GitIgnoreBasicPattern,
         exclude_patterns,

@@ -110,7 +110,7 @@ The harness is `tests/utils/startup_e2e.py`, wired in by `tests/e2e/conftest.py`
 
 - Version pairs (`test_version_pairs.py`) run the checkout against the last release both ways round. `last_release()` is the newest `vX.Y.Z` tag reachable from `HEAD`, so a release moves it with no edit; it needs tags fetched. The `last_release_wheel` fixture downloads that wheel from PyPI once per run, shared by every xdist worker; `build_project_level(..., requirement=wheel)` puts it in a script environment and `build_release_wrappers` installs its `bake` and `bakefile` as the first process.
 
-The matrix, one module per area: `test_inline.py` and `test_project_states.py` (fresh, healthy, gutted, missing a dependency, stale lock), `test_bakefile_selection.py` (`-C`, `--chdir=`, `-C=`, `--file-name`, `-g`, the global fallback), `test_no_bakefile.py`, `test_exit_codes.py` (a failing task, Ctrl+C), `test_nested.py` (a nested `bake` from a task) and `test_version_pairs.py`.
+The matrix, one module per area: `test_inline.py` and `test_project_states.py` (fresh, healthy, gutted, missing a dependency, stale lock), `test_bakefile_selection.py` (`-C`, `--chdir=`, `-C=`, `--file-name`, `-g`, the global fallback), `test_no_bakefile.py`, `test_exit_codes.py` (a failing task, Ctrl+C), `test_output.py` (a crashing task's rich traceback, log output silent and with `-vv`), `test_nested.py` (a nested `bake` from a task) and `test_version_pairs.py`.
 
 ```bash
 bake test-startup

@@ -9,7 +9,6 @@ from typing import TYPE_CHECKING, Any
 
 import typer
 from pydantic import ValidationError
-from rich.traceback import Traceback
 from typer.main import get_command_from_info
 
 from _bake_launcher import trace
@@ -177,6 +176,8 @@ class BakefileObject:
             console.err.print(exc_to_show)
             console.err.print(f"Searched in: {self.search_dir}\n")
         else:
+            from rich.traceback import Traceback
+
             console.err.print(
                 Traceback.from_exception(type(exc_to_show), exc_to_show, exc_to_show.__traceback__)
             )

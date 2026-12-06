@@ -478,7 +478,7 @@ class TestKeyringCacheSpecific:
         def raise_missing(_service: str, _username: str) -> None:
             raise PasswordDeleteError("entry not found")
 
-        monkeypatch.setattr("bakelib.refreshable_cache.cache.kr.delete_password", raise_missing)
+        monkeypatch.setattr("keyring.delete_password", raise_missing)
 
         def fetch_value() -> str:
             return "unused"

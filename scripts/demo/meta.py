@@ -1,7 +1,6 @@
 import shlex
 
 import typer
-import typer.rich_utils
 
 from bake._typer_compat import UsageError
 from bakelib import MetaBakebook, Step, Steps, params, run_stepped
@@ -24,7 +23,9 @@ class MetaDemoBakebook(MetaBakebook):
                     obj=self.ctx.obj,
                 )
             except UsageError as exc:
-                typer.rich_utils.rich_format_error(exc)
+                from typer import rich_utils
+
+                rich_utils.rich_format_error(exc)
                 raise typer.Exit(exc.exit_code) from None
         if code:
             raise typer.Exit(code)
