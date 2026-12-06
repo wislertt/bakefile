@@ -1,6 +1,8 @@
 import inspect
 import io
-from collections.abc import Iterator
+import os
+import subprocess
+import sys
 from unittest import mock
 
 import pytest
@@ -9,6 +11,7 @@ from rich.console import Console as RichConsole
 from bake.ui import console
 from bake.ui.logger.capsys import strip_ansi
 from bake.ui.look import ASCII_MARKS
+from bake.utils.settings import BakeSettings, bake_settings
 
 
 @pytest.fixture
@@ -29,10 +32,11 @@ def colour_err(monkeypatch: pytest.MonkeyPatch) -> io.StringIO:
 
 
 @pytest.fixture
-def local_run() -> Iterator[mock.MagicMock]:
-    with mock.patch("bake.ui.console.bake_settings") as mock_settings:
-        mock_settings.github_actions = False
-        yield mock_settings
+def local_run(monkeypatch: pytest.MonkeyPatch) -> BakeSettings:
+    # a copy, not a mock: a test sets github_actions and the methods read it
+    settings = bake_settings.model_copy(update={"github_actions": False, "bake_nested": False})
+    monkeypatch.setattr(console, "bake_settings", settings)
+    return settings
 
 
 def _text(buf: io.StringIO) -> str:
@@ -205,11 +209,14 @@ class TestGitHubActions:
         "func_name,annotation", [("error", "::error::"), ("warning", "::warning::")]
     )
     def test_annotation_form_unchanged(
-        self, capsys: pytest.CaptureFixture[str], func_name: str, annotation: str
+        self,
+        local_run: BakeSettings,
+        capsys: pytest.CaptureFixture[str],
+        func_name: str,
+        annotation: str,
     ) -> None:
-        with mock.patch("bake.ui.console.bake_settings") as mock_settings:
-            mock_settings.github_actions = True
-            getattr(console, func_name)("File not found")
+        local_run.github_actions = True
+        getattr(console, func_name)("File not found")
         captured = capsys.readouterr()
         assert captured.err == f"{annotation}File not found\n"
         assert captured.out == ""
@@ -218,14 +225,64 @@ class TestGitHubActions:
         "func_name,annotation", [("error", "::error::"), ("warning", "::warning::")]
     )
     def test_override_routes_annotation_to_chosen_stream(
-        self, capsys: pytest.CaptureFixture[str], func_name: str, annotation: str
+        self,
+        local_run: BakeSettings,
+        capsys: pytest.CaptureFixture[str],
+        func_name: str,
+        annotation: str,
     ) -> None:
-        with mock.patch("bake.ui.console.bake_settings") as mock_settings:
-            mock_settings.github_actions = True
-            getattr(console, func_name)("verdict text", stderr=False)
+        local_run.github_actions = True
+        getattr(console, func_name)("verdict text", stderr=False)
         captured = capsys.readouterr()
         assert f"{annotation}verdict text" in captured.out
         assert captured.err == ""
+
+    @pytest.mark.parametrize("func_name", ["error", "warning"])
+    def test_nested_bake_prints_no_annotation(
+        self, local_run: BakeSettings, capsys: pytest.CaptureFixture[str], func_name: str
+    ) -> None:
+        # the bake around it holds this output, so it prints as a local run
+        local_run.github_actions, local_run.bake_nested = True, True
+        getattr(console, func_name)("File not found", no_color=True)
+        err = capsys.readouterr().err
+        assert "::" not in err
+        assert "File not found" in err
+
+    def test_nested_bake_prints_the_script_in_a_framed_block(
+        self, local_run: BakeSettings, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        local_run.github_actions, local_run.bake_nested = True, True
+        console.script_block("Script: deploy", SCRIPT, no_color=True)
+        lines = capsys.readouterr().err.splitlines()
+        assert lines[1] == "Script: deploy"
+        assert "::group::" not in "\n".join(lines)
+
+    def test_nested_bake_still_masks_a_secret(
+        self, local_run: BakeSettings, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        local_run.github_actions, local_run.bake_nested = True, True
+        console.github_action_add_mask("my-secret-token")
+        assert "::add-mask::my-secret-token" in capsys.readouterr().out
+
+    @pytest.mark.parametrize(
+        "secret", ["sk-123[bold]abc", "token:smile:x", "http://x.io/123", "abc 123 " * 20]
+    )
+    def test_mask_prints_the_secret_as_written_on_a_colour_terminal(
+        self, local_run: BakeSettings, monkeypatch: pytest.MonkeyPatch, secret: str
+    ) -> None:
+        local_run.github_actions = True
+        buf = io.StringIO()
+        tty = console.Console(
+            file=buf,
+            force_terminal=True,
+            color_system="truecolor",
+            no_color=False,
+            width=40,
+            legacy_windows=False,
+        )
+        monkeypatch.setattr(console, "out", tty)
+        console.github_action_add_mask(secret)
+        assert buf.getvalue() == f"::add-mask::{secret}\n"
 
 
 class TestCmd:
@@ -362,7 +419,7 @@ class TestScriptBlock:
         _rule(lines[-1], "=", width)
 
     def test_github_actions_folds_the_script_into_a_group(
-        self, local_run: mock.MagicMock, capsys: pytest.CaptureFixture[str]
+        self, local_run: BakeSettings, capsys: pytest.CaptureFixture[str]
     ) -> None:
         local_run.github_actions = True
         console.script_block("Script: deploy", SCRIPT)
@@ -498,3 +555,77 @@ class TestFlush:
             console.flush()
         mock_out_flush.assert_called_once()
         mock_err_flush.assert_called_once()
+
+
+_REPORT_CONSOLE = (
+    "from bake.ui import console; print(console.err.is_terminal, console.err.is_interactive)"
+)
+_DECIDES_THE_CONSOLE = (
+    "FORCE_COLOR",
+    "CLICOLOR_FORCE",
+    "TTY_INTERACTIVE",
+    "TTY_COMPATIBLE",
+    "GITHUB_ACTIONS",
+    "NO_COLOR",
+)
+
+
+@pytest.mark.parametrize(
+    ("env", "expected"),
+    [
+        ({}, "False False"),
+        ({"FORCE_COLOR": "1"}, "True False"),
+        ({"FORCE_COLOR": "1", "TTY_INTERACTIVE": "1"}, "True True"),
+    ],
+    ids=["plain", "forced colour", "asked to redraw"],
+)
+def test_a_console_on_a_pipe_keeps_forced_colour_but_redraws_only_when_asked(
+    env: dict[str, str], expected: str
+) -> None:
+    inherited = {
+        name: value for name, value in os.environ.items() if name not in _DECIDES_THE_CONSOLE
+    }
+    result = subprocess.run(
+        [sys.executable, "-c", _REPORT_CONSOLE],
+        env={**inherited, **env},
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+
+    assert result.stdout.strip() == expected
+
+
+class _Stream(io.StringIO):
+    def __init__(self, *, tty: bool) -> None:
+        super().__init__()
+        self._tty = tty
+
+    def isatty(self) -> bool:
+        return self._tty
+
+
+@pytest.mark.parametrize(
+    ("github_actions", "tty", "tty_interactive", "expected"),
+    [
+        (True, True, False, False),
+        (False, False, False, False),
+        (False, True, False, None),
+        (False, False, True, None),
+    ],
+    ids=["github actions", "pipe", "terminal", "pipe asked to redraw"],
+)
+def test_a_console_redraws_only_on_a_terminal_or_when_asked_and_never_in_github_actions(
+    monkeypatch: pytest.MonkeyPatch,
+    local_run: BakeSettings,
+    github_actions: bool,
+    tty: bool,
+    tty_interactive: bool,
+    expected: bool | None,
+) -> None:
+    local_run.github_actions = github_actions
+    monkeypatch.delenv("TTY_INTERACTIVE", raising=False)
+    if tty_interactive:
+        monkeypatch.setenv("TTY_INTERACTIVE", "1")
+
+    assert console._force_interactive(_Stream(tty=tty)) is expected

@@ -1,3 +1,4 @@
+import _thread
 import contextlib
 import importlib
 import io
@@ -10,6 +11,7 @@ import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from typing import ClassVar
 
 import pytest
 import typer
@@ -25,9 +27,12 @@ from bake.ui.run.batch import (
     spawn_env,
 )
 from bake.ui.run.display import BatchDisplay, Entry, EntryStarted
+from bake.ui.run.step_batch import StepBatch
 
 # Import the module (not the re-exported classes) so monkeypatch can patch its globals.
 rc = importlib.import_module("bake.ui.run.batch")
+main_module = importlib.import_module("bake.ui.run.main")
+step_batch_module = importlib.import_module("bake.ui.run.step_batch")
 
 Outputs = dict[str, tuple[list[str], int]]
 TIME = r"\d+\.\ds"
@@ -76,6 +81,37 @@ def printed(capsys: pytest.CaptureFixture) -> list[str]:
     return strip_ansi(captured.out + captured.err).splitlines()
 
 
+class _NoLive:
+    frames: ClassVar[list[object]] = []
+
+    def __init__(self, frame: object) -> None:
+        type(self).frames.append(frame)
+
+    def start(self) -> None: ...
+
+    def stop(self) -> None: ...
+
+
+@pytest.fixture
+def live(monkeypatch: pytest.MonkeyPatch) -> io.StringIO:
+    # a terminal, as a person sees a parallel run; the redraw itself is not drawn
+    buf = io.StringIO()
+    monkeypatch.setattr(rc.console, "err", _terminal(buf, no_color=True))
+    monkeypatch.setattr(_NoLive, "frames", [])
+    monkeypatch.setattr(step_batch_module, "_make_live", _NoLive)
+    return buf
+
+
+def shown(buf: io.StringIO) -> list[str]:
+    return strip_ansi(buf.getvalue()).splitlines()
+
+
+def kill_with(monkeypatch: pytest.MonkeyPatch, kill: object) -> None:
+    monkeypatch.setattr(rc, "_kill_process_tree", kill)
+    monkeypatch.setattr(main_module, "_kill_process_tree", kill)
+    monkeypatch.setattr(step_batch_module, "_kill_process_tree", kill)
+
+
 class _SpyExecutor(ThreadPoolExecutor):
     _captured_max_workers: int | None = None
 
@@ -86,83 +122,178 @@ class _SpyExecutor(ThreadPoolExecutor):
 
 class TestParallelResultLines:
     def test_passing_entries_print_one_result_line_each(
-        self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
+        self, monkeypatch: pytest.MonkeyPatch, live: io.StringIO
     ) -> None:
         fake_commands(monkeypatch, {"alpha": (["hidden"], 0)})
 
         ParallelCliTaskRunner([task("alpha"), task("b")], max_workers=1).run()
 
-        lines = printed(capsys)
+        lines = shown(live)
         assert re.fullmatch(rf"✓ alpha  {TIME}", lines[0])
         assert re.fullmatch(rf"✓ b      {TIME}", lines[1])
         assert "hidden" not in "\n".join(lines)
 
-    def test_failed_entry_prints_its_output_under_a_gutter_in_written_order(
+    def test_inside_a_step_the_rows_sit_under_it_and_line_up_with_its_row(
         self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
+    ) -> None:
+        fake_commands(monkeypatch)
+
+        with rc.console.step("outer", name_width=12):
+            ParallelCliTaskRunner([task("alpha"), task("b")], max_workers=1).run()
+
+        rows = [line for line in printed(capsys) if "✓" in line]
+        assert re.fullmatch(rf"  ✓ alpha       {TIME}", rows[0])
+        assert re.fullmatch(rf"  ✓ b           {TIME}", rows[1])
+        assert re.fullmatch(rf"✓ outer         {TIME}", rows[-1])
+
+    def test_inside_a_collapsing_step_each_running_row_shows_its_latest_lines(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        frames: list[list[str]] = []
+        windows: list[rc.StepWindow] = []
+
+        def _run_lines(_cmd, *, on_line, **_):
+            for line in ["one", "two", "three", "four"]:
+                on_line(line)
+            frames.append([line.plain for line in windows[0].frame(80, 24)])
+            return 0
+
+        monkeypatch.setattr(rc, "run_lines", _run_lines)
+        monkeypatch.setattr(rc.console, "err", _terminal(io.StringIO(), no_color=False))
+
+        with rc.console.step("outer", collapse=True):
+            row = rc.current_step()
+            assert row is not None and isinstance(row.window, rc.StepWindow)
+            windows.append(row.window)
+            ParallelCliTaskRunner([task("a")], show_summary=False).run()
+
+        assert frames[0][-3:] == ["  │ two", "  │ three", "  │ four"]
+
+    def test_on_a_terminal_each_running_row_shows_its_latest_lines_as_a_parallel_step_does(
+        self, monkeypatch: pytest.MonkeyPatch, live: io.StringIO
+    ) -> None:
+        _ = live
+        frames: list[list[str]] = []
+
+        def _run_lines(_cmd, *, on_line, **_):
+            for line in ["one", "two", "three", "four"]:
+                on_line(line)
+            out = io.StringIO()
+            _terminal(out, no_color=True).print(_NoLive.frames[0])
+            frames.append(out.getvalue().splitlines())
+            return 0
+
+        monkeypatch.setattr(rc, "run_lines", _run_lines)
+
+        ParallelCliTaskRunner([task("a")], show_summary=False).run()
+
+        assert frames[0][-3:] == ["  │ two", "  │ three", "  │ four"]
+
+    def test_failed_entry_prints_its_output_under_a_gutter_in_written_order(
+        self, monkeypatch: pytest.MonkeyPatch, live: io.StringIO
     ) -> None:
         fake_commands(monkeypatch, {"boom": (["out", "err from stderr", "out again"], 3)})
 
         with pytest.raises(typer.Exit):
             ParallelCliTaskRunner([task("boom")]).run()
 
-        lines = printed(capsys)
+        lines = shown(live)
         assert re.fullmatch(rf"✗ boom  exit 3  {TIME}", lines[0])
         assert lines[1:4] == ["  │ out", "  │ err from stderr", "  │ out again"]
 
     def test_failure_output_comes_right_after_its_line_before_later_entries(
-        self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
+        self, monkeypatch: pytest.MonkeyPatch, live: io.StringIO
     ) -> None:
         fake_commands(monkeypatch, {"a": (["first"], 1)})
 
         with pytest.raises(typer.Exit):
             ParallelCliTaskRunner([task("a"), task("b")], max_workers=1).run()
 
-        lines = printed(capsys)
+        lines = shown(live)
         assert lines[0].startswith("✗ a")
         assert lines[1] == "  │ first"
         assert lines[2].startswith("✓ b")
 
     def test_progress_line_shows_its_last_state(
-        self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
+        self, monkeypatch: pytest.MonkeyPatch, live: io.StringIO
     ) -> None:
         fake_commands(monkeypatch, {"a": (["10%\r50%\r100%"], 1)})
 
         with pytest.raises(typer.Exit):
             ParallelCliTaskRunner([task("a")]).run()
 
-        assert "  │ 100%" in printed(capsys)
+        assert "  │ 100%" in shown(live)
 
-    def test_no_start_lines(
-        self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
+    def test_prints_only_result_lines_and_summary(
+        self, monkeypatch: pytest.MonkeyPatch, live: io.StringIO
     ) -> None:
         fake_commands(monkeypatch)
 
         ParallelCliTaskRunner([task("a")]).run()
 
-        lines = printed(capsys)
+        lines = shown(live)
         assert re.fullmatch(rf"✓ a  {TIME}", lines[0])
         assert len(lines) == 3  # result, blank, summary
 
     def test_show_fail_output_false_keeps_a_failure_to_one_line(
-        self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
+        self, monkeypatch: pytest.MonkeyPatch, live: io.StringIO
     ) -> None:
         fake_commands(monkeypatch, {"boom": (["out blob"], 3)})
 
         with pytest.raises(typer.Exit):
             ParallelCliTaskRunner([task("boom")], show_fail_output=False).run()
 
-        assert "out blob" not in "\n".join(printed(capsys))
+        assert "out blob" not in "\n".join(shown(live))
 
-    def test_show_success_output_prints_a_passing_entry_output(
+    def test_show_fail_output_false_keeps_a_failure_to_one_line_off_a_terminal(
         self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
     ) -> None:
-        fake_commands(monkeypatch, {"ok": (["out blob", "err blob"], 0)})
+        fake_commands(monkeypatch, {"boom": (["out blob"], 3), "ok": (["from ok"], 0)})
 
-        ParallelCliTaskRunner([task("ok")], show_success_output=True).run()
+        with pytest.raises(typer.Exit):
+            ParallelCliTaskRunner([task("boom"), task("ok")], show_fail_output=False).run()
 
         lines = printed(capsys)
-        assert lines[0].startswith("✓ ok")
-        assert lines[1:3] == ["  │ out blob", "  │ err blob"]
+        assert "out blob" not in "\n".join(lines)
+        assert "from ok" in "\n".join(lines)
+
+    def test_show_success_output_prints_each_entry_whole_in_order_as_verbose_steps_do(
+        self, monkeypatch: pytest.MonkeyPatch, live: io.StringIO
+    ) -> None:
+        fake_commands(monkeypatch, {"ok": (["out blob"], 0), "b": (["from b"], 0)})
+
+        ParallelCliTaskRunner([task("ok"), task("b")], show_success_output=True).run()
+
+        lines = shown(live)
+        assert lines[:3] == ["● ok", "out blob", lines[2]]
+        assert re.fullmatch(rf"✓ ok  {TIME}", lines[2])
+        assert lines[3:5] == ["● b", "from b"]
+
+    def test_off_a_terminal_each_entry_prints_whole_in_order_as_parallel_steps_do(
+        self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
+    ) -> None:
+        fake_commands(monkeypatch, {"a": (["from a"], 0), "b": (["from b"], 1)})
+
+        with pytest.raises(typer.Exit):
+            ParallelCliTaskRunner([task("a"), task("b")], show_summary=False).run()
+
+        lines = printed(capsys)
+        assert [lines[0], lines[1], lines[3], lines[4]] == ["● a", "from a", "● b", "from b"]
+        assert re.fullmatch(rf"✓ a  {TIME}", lines[2])
+        assert re.fullmatch(rf"✗ b  exit 1  {TIME}", lines[5])
+
+    def test_inside_a_parallel_step_each_entry_prints_whole_in_that_step(
+        self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
+    ) -> None:
+        fake_commands(monkeypatch, {"a": (["from a"], 0), "b": (["from b"], 1)})
+
+        with pytest.raises(typer.Exit), StepBatch(["examples"]) as batch, batch.step("examples"):
+            ParallelCliTaskRunner([task("a"), task("b")], show_summary=False).run()
+
+        lines = printed(capsys)
+        assert lines[:3] == ["● examples", "● a", "from a"]
+        assert lines[4:6] == ["● b", "from b"]
+        assert re.fullmatch(rf"✗ examples  exit 1  {TIME}", lines[-1])
 
 
 class TestParallelSummary:
@@ -191,7 +322,7 @@ class TestParallelSummary:
         assert lines[-2:] == ["  ✗ b (exit 2)", "  ✗ c (exit 5)"]
 
     def test_show_summary_false_drops_it_and_still_exits_1(
-        self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
+        self, monkeypatch: pytest.MonkeyPatch, live: io.StringIO
     ) -> None:
         fake_commands(monkeypatch, {"boom": ([], 1)})
 
@@ -199,7 +330,7 @@ class TestParallelSummary:
             ParallelCliTaskRunner([task("boom")], show_summary=False).run()
 
         assert exc.value.exit_code == 1
-        lines = printed(capsys)
+        lines = shown(live)
         assert len(lines) == 1
         assert lines[0].startswith("✗ boom")
 
@@ -218,7 +349,7 @@ class TestParallelSummary:
 
 
 class TestParallelFailFast:
-    def test_fail_fast_starts_no_task_after_a_failure_and_counts_skipped(
+    def test_fail_fast_starts_no_task_after_a_failure_and_counts_the_rest_not_run(
         self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
     ) -> None:
         calls = fake_commands(monkeypatch, {"a": ([], 1)})
@@ -293,7 +424,7 @@ class TestParallelCtrlC:
     ) -> None:
         killed = threading.Event()
         child = object()
-        monkeypatch.setattr(rc, "_kill_process_tree", lambda proc: proc is child and killed.set())
+        kill_with(monkeypatch, lambda proc: proc is child and killed.set())
 
         def _run_lines(_cmd, *, on_line, on_start, **_):
             on_start(child)
@@ -323,7 +454,7 @@ class TestParallelCtrlC:
         )
         late_running = threading.Event()
         kills = {id(first): first_killed, id(late): late_killed}
-        monkeypatch.setattr(rc, "_kill_process_tree", lambda proc: kills[id(proc)].set())
+        kill_with(monkeypatch, lambda proc: kills[id(proc)].set())
 
         def _run_lines(cmd, *, on_line, on_start, **_):
             if cmd == ["a"]:
@@ -452,6 +583,53 @@ class TestSequentialCaptured:
 
     def test_empty_batch_passes(self) -> None:
         SequentialCliTaskRunner([], stream=False).run()
+
+    def test_inside_a_parallel_step_rows_and_summary_print_in_that_step(
+        self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
+    ) -> None:
+        fake_commands(monkeypatch, {"b": (["from b"], 1)})
+
+        with pytest.raises(typer.Exit), StepBatch(["examples"]) as batch, batch.step("examples"):
+            SequentialCliTaskRunner([task("a"), task("b")], stream=False).run()
+
+        lines = printed(capsys)
+        assert lines[0] == "● examples"
+        assert re.fullmatch(rf"  ✓ a       {TIME}", lines[1])
+        assert re.fullmatch(rf"  ✗ b       exit 1  {TIME}", lines[2])
+        assert lines[3] == "  │ from b"
+        assert re.fullmatch(rf"1 passed, 1 failed in {TIME}", lines[5])
+        assert re.fullmatch(rf"✗ examples  exit 1  {TIME}", lines[-1])
+
+    def test_ctrl_c_kills_the_entry_and_a_process_it_starts_late_and_prints_nothing(
+        self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
+    ) -> None:
+        first, late = object(), object()
+        first_killed, late_killed, late_done = (
+            threading.Event(),
+            threading.Event(),
+            threading.Event(),
+        )
+        kills = {id(first): first_killed, id(late): late_killed}
+        kill_with(monkeypatch, lambda proc: kills[id(proc)].set())
+
+        def _run_lines(_cmd, *, on_line, on_start, **_):
+            on_start(first)
+            # unlike os.kill, this works on Windows without ending the process
+            _thread.interrupt_main()
+            first_killed.wait(5)
+            on_start(late)
+            on_line("too late")
+            late_done.set()
+            return -15
+
+        monkeypatch.setattr(rc, "run_lines", _run_lines)
+
+        with pytest.raises(KeyboardInterrupt):
+            SequentialCliTaskRunner([task("a"), task("b")], stream=False).run()
+
+        assert late_killed.wait(5)
+        assert late_done.wait(5)
+        assert printed(capsys) == []
 
     @pytest.mark.parametrize("flag", ["show_fail_output", "show_success_output"])
     def test_output_flags_need_stream_false(self, flag: str) -> None:
@@ -690,11 +868,24 @@ class TestSpawnEnv:
         assert "PATH" not in spawn_env("proj")
 
     def test_prepend_venv_prepends_child_bin(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setattr(rc.sys, "platform", "linux")
+        monkeypatch.setattr(rc.os, "pathsep", ":")
         monkeypatch.setenv("PATH", "/usr/bin:/bin")
         env = spawn_env("proj", prepend_venv=True)
 
         venv_bin = os.path.join(os.path.abspath("proj"), ".venv", "bin")
         assert env["PATH"] == f"{venv_bin}:/usr/bin:/bin"
+
+    def test_prepend_venv_on_windows_prepends_child_scripts(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr(rc.sys, "platform", "win32")
+        monkeypatch.setattr(rc.os, "pathsep", ";")
+        monkeypatch.setenv("PATH", r"C:\Windows;C:\Tools")
+        env = spawn_env("proj", prepend_venv=True)
+
+        venv_scripts = os.path.join(os.path.abspath("proj"), ".venv", "Scripts")
+        assert env["PATH"] == rf"{venv_scripts};C:\Windows;C:\Tools"
 
     def test_prepend_venv_with_none_cwd_uses_getcwd(
         self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
@@ -703,7 +894,7 @@ class TestSpawnEnv:
         monkeypatch.chdir(tmp_path)
         env = spawn_env(prepend_venv=True)
 
-        assert env["PATH"].startswith(str(tmp_path / ".venv" / "bin"))
+        assert env["PATH"].startswith(str(tmp_path / ".venv"))
 
     def test_prepend_venv_resolves_relative_cwd_to_absolute(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -711,8 +902,8 @@ class TestSpawnEnv:
         monkeypatch.setenv("PATH", "/usr/bin")
         env = spawn_env(tmp_path, prepend_venv=True)
 
-        assert env["PATH"].startswith(str(tmp_path / ".venv" / "bin"))
-        assert not str(tmp_path / ".venv" / "bin").startswith(".")
+        assert env["PATH"].startswith(str(tmp_path / ".venv"))
+        assert os.path.isabs(env["PATH"].split(os.pathsep)[0])
 
 
 class TestSequentialCollapse:
@@ -775,3 +966,70 @@ class TestSequentialCollapse:
     def test_needs_stream(self) -> None:
         with pytest.raises(ValueError, match="stream=True"):
             SequentialCliTaskRunner([task("a")], stream=False, collapse=True)
+
+
+class TestGitHubActions:
+    @pytest.fixture(autouse=True)
+    def gha(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setattr(rc.bake_settings, "github_actions", True)
+        monkeypatch.setattr(rc.bake_settings, "bake_nested", False)
+
+    def test_each_entry_folds_into_a_group_before_its_result_line_as_a_step_does(
+        self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
+    ) -> None:
+        fake_commands(monkeypatch, {"boom": (["out", "::error::broke"], 3)})
+
+        with pytest.raises(typer.Exit):
+            ParallelCliTaskRunner([task("ok"), task("boom")], show_summary=False).run()
+
+        lines = printed(capsys)
+        boom = lines.index("::group::boom")
+        assert lines[boom + 1 : boom + 4] == ["out", "::error::broke", "::endgroup::"]
+        assert re.fullmatch(rf"✗ boom  exit 3  {TIME}", lines[boom + 4])
+        assert lines.count("::group::boom") == 1
+        assert lines[0] == "::group::ok"
+
+    def test_captured_sequential_folds_a_failed_entry_output_into_a_group(
+        self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
+    ) -> None:
+        fake_commands(monkeypatch, {"a": (["hidden"], 0), "b": (["from b"], 1)})
+
+        with pytest.raises(typer.Exit):
+            SequentialCliTaskRunner([task("a"), task("b")], stream=False, show_summary=False).run()
+
+        lines = printed(capsys)
+        assert re.fullmatch(rf"✓ a  {TIME}", lines[0])
+        assert lines[1:4] == ["::group::b", "from b", "::endgroup::"]
+        assert re.fullmatch(rf"✗ b  exit 1  {TIME}", lines[4])
+
+    def test_nested_bake_opens_no_group(
+        self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
+    ) -> None:
+        monkeypatch.setattr(rc.bake_settings, "bake_nested", True)
+        fake_commands(monkeypatch, {"boom": (["out"], 3)})
+
+        with pytest.raises(typer.Exit):
+            ParallelCliTaskRunner([task("boom")], show_summary=False).run()
+
+        lines = printed(capsys)
+        assert lines[:2] == ["● boom", "out"]
+        assert re.fullmatch(rf"✗ boom  exit 3  {TIME}", lines[2])
+        assert not any(line.startswith("::") for line in lines)
+
+    def test_rows_inside_a_parallel_step_print_inside_its_group(
+        self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
+    ) -> None:
+        fake_commands(monkeypatch)
+
+        with StepBatch(["examples"]) as batch, batch.step("examples"):
+            ParallelCliTaskRunner([task("a"), task("b")], show_summary=False).run()
+
+        lines = printed(capsys)
+        assert lines[0] == "::group::examples"
+        assert [line.split()[:2] for line in lines[1:5]] == [
+            ["●", "a"],
+            ["✓", "a"],
+            ["●", "b"],
+            ["✓", "b"],
+        ]
+        assert lines[5] == "::endgroup::"

@@ -120,7 +120,9 @@ class TestEnsureGitignored:
 
 def _make_age_key(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Path:
     key_file = tmp_path / "age.txt"
-    subprocess.run(["age-keygen", "-o", str(key_file)], capture_output=True, check=True)
+    subprocess.run(
+        ["age-keygen", "-pq=false", "-o", str(key_file)], capture_output=True, check=True
+    )
     monkeypatch.setattr(FnoxCache, "age_key_file", key_file)
     return key_file
 

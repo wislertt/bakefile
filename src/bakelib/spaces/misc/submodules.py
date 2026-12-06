@@ -3,7 +3,13 @@ from typing import Annotated
 import typer
 
 from bake import command
-from bakelib.spaces.base import BaseSpace
+from bakelib.spaces.base import (
+    BaseSpace,
+    SetupDevStep,
+    SetupDevSteps,
+    UpdateStep,
+    UpdateSteps,
+)
 
 
 class SubmodulesSpace(BaseSpace):
@@ -24,13 +30,17 @@ class SubmodulesSpace(BaseSpace):
     ) -> None:
         self._sync_submodules(frozen=frozen)
 
-    def _update_project(self) -> None:
-        super()._update_project()
-        self._sync_submodules(frozen=False)
+    def _get_update_steps(self) -> UpdateSteps:
+        update = UpdateStep(
+            lambda: self._sync_submodules(frozen=False), at="project", parallel=True
+        )
+        return super()._get_update_steps().add({"submodules-update": update})
 
-    def _setup_tools(self) -> None:
-        super()._setup_tools()
-        self._sync_submodules(frozen=True)
+    def _get_setup_dev_steps(self) -> SetupDevSteps:
+        sync = SetupDevStep(
+            lambda: self._sync_submodules(frozen=True), tier="tools", at="tools", parallel=True
+        )
+        return super()._get_setup_dev_steps().add({"submodules-sync": sync})
 
     def _assert_tools(self) -> None:
         super()._assert_tools()

@@ -1,0 +1,9 @@
+permissions
+concurrency
+lint_runs_on
+lint_timeout
+pin_lint_actions_checkout
+pin_lint_jdx_mise_action
+pin_lint_actions_cache
+lint_steps
+jobs

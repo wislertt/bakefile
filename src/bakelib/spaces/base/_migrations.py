@@ -7,7 +7,6 @@ import typer
 from bake import console
 from bakelib.managed_content import EXIT_DRIFT, EXIT_ERROR
 
-from ._shipped_migrations import RemovePrettierConfig
 from ._versioning import _VersioningSpace
 from .migration import Migration
 
@@ -39,7 +38,7 @@ def _class_location(migration: Migration) -> str:
 
 class _MigrationsSpace(_VersioningSpace):
     def _get_migrations(self) -> dict[str, Migration]:
-        return {"remove-prettier-config": RemovePrettierConfig()}
+        return {}
 
     def collect_migrations(self) -> dict[str, Migration]:
         try:
@@ -91,15 +90,11 @@ class _MigrationsSpace(_VersioningSpace):
         )
         raise typer.Exit(EXIT_DRIFT)
 
-    def _apply_migrations(self) -> None:
-        pending = self._pending_migrations()
-        if not pending:
-            return
-        with self.ctx.step("Applying migrations"):
-            for key, migration in pending.items():
-                console.info(f"{key}: {migration.description}", markup=False)
-                try:
-                    migration.apply(self.ctx)
-                except Exception as e:
-                    console.error(f"Migration {key} failed: {e}", markup=False)
-                    raise typer.Exit(EXIT_ERROR) from e
+    def _apply_pending_migrations(self) -> None:
+        for key, migration in self._pending_migrations().items():
+            console.info(f"{key}: {migration.description}", markup=False)
+            try:
+                migration.apply(self.ctx)
+            except Exception as e:
+                console.error(f"Migration {key} failed: {e}", markup=False)
+                raise typer.Exit(EXIT_ERROR) from e

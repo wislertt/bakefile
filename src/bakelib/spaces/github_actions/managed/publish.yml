@@ -25,8 +25,15 @@ on:
             PYPI_API_TOKEN:
                 required: true
 
+# (editable) permissions
+{% editable permissions %}
 permissions:
     contents: read
+{% endeditable %}
+
+# (editable) concurrency
+{% editable concurrency %}
+{% endeditable %}
 
 defaults:
     run:
@@ -40,7 +47,7 @@ jobs:
         steps:
             - name: checkout
               # (editable) pin
-              uses: actions/checkout@{% editable publish_checkout %}3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1{% endeditable %}
+              uses: actions/checkout@{% editable pin_publish_actions_checkout %}3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1{% endeditable %}
 
             - name: set-python-version
               if: ${{ inputs.python_version != '' }}
@@ -50,11 +57,9 @@ jobs:
 
             - name: setup-mise
               # (editable) pin
-              uses: jdx/mise-action@{% editable publish_mise %}924e7c586e33d7d4bae9c14e26c5d22e2beb6e78 # v5.3.0{% endeditable %}
+              uses: jdx/mise-action@{% editable pin_publish_jdx_mise_action %}7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0{% endeditable %}
 
-            - name: install-dependencies
-              run: uv sync --all-extras --all-groups --frozen
-
+            {% hook install %}
             - name: setup-path
               run: echo "$GITHUB_WORKSPACE/.venv/bin" >> "$GITHUB_PATH"
 

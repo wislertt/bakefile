@@ -15,6 +15,7 @@ from typer.testing import CliRunner
 import bakelib
 from bake import Context
 from bake.ui.logger import strip_ansi
+from bake.utils.constants import get_default_bake_log
 from bake.utils.settings import bake_settings
 from bakelib import (
     BaseSpace,
@@ -65,12 +66,15 @@ def dated(expires: date, description: str = "Remove old-tool from mise.toml") ->
     return migration
 
 
-def space_with(migrations: dict[str, Migration]) -> BaseSpace:
+def space_with(migrations: dict[str, Migration], *, managed: bool = False) -> BaseSpace:
     class MigratingSpace(BaseSpace):
         def _get_migrations(self) -> dict[str, Migration]:
             return {**super()._get_migrations(), **migrations}
 
-    return MigratingSpace()
+    class ManagedMigratingSpace(MigratingSpace):
+        bake_manage_content = True
+
+    return ManagedMigratingSpace() if managed else MigratingSpace()
 
 
 class ParentSpace(BaseSpace):
@@ -82,15 +86,9 @@ def _err(capsys: pytest.CaptureFixture) -> str:
     return strip_ansi(capsys.readouterr().err)
 
 
-@contextmanager
-def _setup_steps_stubbed(space: BaseSpace) -> Generator[None]:
-    with (
-        patch.object(bake_settings, "platform", "macos"),
-        patch.object(type(space), "_setup_platform_tools"),
-        patch.object(type(space), "_setup_tools"),
-        patch.object(type(space), "_setup_project"),
-    ):
-        yield
+def _apply_step(space: BaseSpace) -> None:
+    # the one step, so a run that is not dry starts no other step's commands
+    space.setup_dev(include=["apply-migrations"])
 
 
 class FailingMigration(UnuseToolMigration):
@@ -162,25 +160,25 @@ class TestSetupDevMigrations:
     ) -> None:
         space = space_with({"unuse-old-tool": UnuseToolMigration(applies=True)})
 
-        with mock_ctx, _setup_steps_stubbed(space):
+        with mock_ctx, patch.object(bake_settings, "platform", "macos"):
             space.setup_dev(fast=fast)
 
         err = _err(capsys)
         description = err.index("Remove old-tool from mise.toml")
         applied = err.index("mise unuse old-tool")
-        assert description < applied < err.index("Setting up project")
+        assert description < applied < err.index("git clean")
         if fast < 1:
-            assert applied < err.index("Setting up platform tools")
+            assert applied < err.index("brew update")
         if fast < 2:
-            assert applied < err.index("Setting up tools")
+            assert applied < err.index("mise install")
 
     def test_setup_dev_skips_migrations_that_no_longer_apply(
         self, mock_ctx: Context, capsys: pytest.CaptureFixture
     ) -> None:
         space = space_with({"unuse-old-tool": UnuseToolMigration(applies=False)})
 
-        with mock_ctx, _setup_steps_stubbed(space):
-            space.setup_dev(fast=2)
+        with mock_ctx:
+            _apply_step(space)
 
         err = _err(capsys)
         assert "mise unuse old-tool" not in err
@@ -193,8 +191,8 @@ class TestSetupDevMigrations:
         old_cfg.write_text("")
         space = space_with({"delete-old-cfg": DeleteFileMigration(old_cfg)})
 
-        with mock_ctx, _setup_steps_stubbed(space):
-            space.setup_dev(fast=2)
+        with mock_ctx:
+            _apply_step(space)
 
         assert "Delete old.cfg" in _err(capsys)
         assert old_cfg.exists()
@@ -207,12 +205,12 @@ class TestSetupDevMigrations:
         space = space_with({"delete-old-cfg": DeleteFileMigration(old_cfg)})
         mock_ctx.dry_run = False
 
-        with mock_ctx, _setup_steps_stubbed(space):
-            space.setup_dev(fast=2)
+        with mock_ctx:
+            _apply_step(space)
 
         assert not old_cfg.exists()
 
-    def test_failing_apply_exits_2_and_rerun_picks_up_the_rest(
+    def test_failing_apply_fails_setup_dev_and_rerun_picks_up_the_rest(
         self, mock_ctx: Context, capsys: pytest.CaptureFixture, tmp_path: Path
     ) -> None:
         old_cfg = tmp_path / "old.cfg"
@@ -226,10 +224,10 @@ class TestSetupDevMigrations:
             }
         )
 
-        with mock_ctx, _setup_steps_stubbed(failing), pytest.raises(typer.Exit) as exc_info:
-            failing.setup_dev(fast=2)
+        with mock_ctx, pytest.raises(typer.Exit) as exc_info:
+            _apply_step(failing)
 
-        assert exc_info.value.exit_code == 2
+        assert exc_info.value.exit_code == 1
         err = _err(capsys)
         assert "Migration fail failed: boom" in err
         assert "mise unuse old-tool" not in err
@@ -237,8 +235,8 @@ class TestSetupDevMigrations:
 
         rerun = space_with({"delete-old-cfg": DeleteFileMigration(old_cfg)})
         mock_ctx.dry_run = True
-        with mock_ctx, _setup_steps_stubbed(rerun):
-            rerun.setup_dev(fast=2)
+        with mock_ctx:
+            _apply_step(rerun)
         assert "Delete old.cfg" not in _err(capsys)
 
     def test_setup_dev_applies_parent_migrations_before_child(
@@ -252,8 +250,8 @@ class TestSetupDevMigrations:
                 return {**super()._get_migrations(), "child-step": ChildMigration(applies=True)}
 
         space = ChildSpace()
-        with mock_ctx, _setup_steps_stubbed(space):
-            space.setup_dev(fast=2)
+        with mock_ctx:
+            _apply_step(space)
 
         err = _err(capsys)
         assert err.index("Remove old-tool from mise.toml") < err.index("Child step")
@@ -272,11 +270,11 @@ class TestUpdateMigrations:
         monkeypatch.chdir(tmp_path)
         mock_ctx.obj.bakebook_name = "bakebook2"
         mock_ctx.obj.file_name = "tasks.py"
+        mock_ctx.obj.bake_log = get_default_bake_log("tasks.py")
         mock_ctx.obj.invocation_dir = tmp_path
         mock_ctx.obj.chdir = Path("sub dir")
         mock_ctx.obj.use_global = True
-        space = space_with({"unuse-old-tool": UnuseToolMigration(applies=True)})
-        space.bake_manage_content = managed
+        space = space_with({"unuse-old-tool": UnuseToolMigration(applies=True)}, managed=managed)
 
         with mock_ctx:
             space.update(fast=2)
@@ -285,9 +283,8 @@ class TestUpdateMigrations:
         # bake has moved into the bakefile's folder, so a relative -C must be made absolute
         sub_dir = shlex.quote(str(tmp_path / "sub dir"))
         options = "--global --file-name tasks.py --book-name bakebook2"
-        post_update = f"bake --chdir {sub_dir} {options} post-update"
+        post_update = f"bake --chdir {sub_dir} {options} post-update -ff"
         assert err.rstrip().endswith(post_update)
-        assert err.index("pre-commit autoupdate") < err.index(post_update)
         # the running process holds the outgoing version's Migrations
         assert "mise unuse old-tool" not in err
         assert "mc sync" not in err
@@ -300,8 +297,7 @@ class TestUpdateMigrations:
         tmp_path: Path,
     ) -> None:
         monkeypatch.chdir(tmp_path)
-        space = space_with({"unuse-old-tool": UnuseToolMigration(applies=True)})
-        space.bake_manage_content = True
+        space = space_with({"unuse-old-tool": UnuseToolMigration(applies=True)}, managed=True)
 
         with mock_ctx:
             space.post_update()
@@ -311,7 +307,7 @@ class TestUpdateMigrations:
         assert err.index("mise unuse old-tool") < err.index("would write oxfmt.config.ts")
         assert list(tmp_path.iterdir()) == []
 
-    def test_post_update_skips_sync_when_managed_content_is_off(
+    def test_post_update_skips_sync_without_managed_content_space(
         self, mock_ctx: Context, capsys: pytest.CaptureFixture
     ) -> None:
         space = space_with({"unuse-old-tool": UnuseToolMigration(applies=True)})
@@ -321,21 +317,20 @@ class TestUpdateMigrations:
 
         err = _err(capsys)
         assert "mise unuse old-tool" in err
-        assert "Syncing managed content" not in err
+        assert "would write" not in err
 
-    def test_post_update_failing_apply_exits_2(
+    def test_post_update_failing_apply_exits_1_and_skips_the_sync(
         self, mock_ctx: Context, capsys: pytest.CaptureFixture
     ) -> None:
-        space = space_with({"fail": FailingMigration()})
-        space.bake_manage_content = True
+        space = space_with({"fail": FailingMigration()}, managed=True)
 
         with mock_ctx, pytest.raises(typer.Exit) as exc_info:
             space.post_update()
 
-        assert exc_info.value.exit_code == 2
+        assert exc_info.value.exit_code == 1
         err = _err(capsys)
         assert "Migration fail failed: boom" in err
-        assert "Syncing managed content" not in err
+        assert "would write" not in err
 
     def test_post_update_is_hidden_from_help(self) -> None:
         result = CliRunner().invoke(BaseSpace()._app, ["--help"])
@@ -353,25 +348,33 @@ class DeadOptOutSpace(BaseSpace):
 
 
 class TestDeadOptOut:
+    # a stepped command exits 1 for any failed step, whatever the step's own exit code
     @pytest.mark.parametrize(
-        "run", [lambda s: s.lint(), lambda s: s.setup_dev(fast=2), lambda s: s.post_update()]
+        ("run", "expected"),
+        [
+            (lambda s: s.lint(), 1),
+            (_apply_step, 1),
+            (lambda s: s.post_update(), 1),
+        ],
     )
-    def test_del_of_missing_migration_exits_2_naming_the_key(
-        self, mock_ctx: Context, capsys: pytest.CaptureFixture, run
+    def test_del_of_missing_migration_fails_naming_the_key(
+        self, mock_ctx: Context, capsys: pytest.CaptureFixture, run, expected: int
     ) -> None:
         space = DeadOptOutSpace()
 
-        with mock_ctx, _setup_steps_stubbed(space), pytest.raises(typer.Exit) as exc_info:
+        with mock_ctx, pytest.raises(typer.Exit) as exc_info:
             run(space)
 
-        assert exc_info.value.exit_code == 2
+        assert exc_info.value.exit_code == expected
         assert exc_info.value.__cause__ is None
         err = _err(capsys)
         assert "removed-upstream" in err
         assert "no longer exists upstream" in err
         assert "delete that line" in err
 
-    def test_key_error_raised_below_get_migrations_propagates(self, mock_ctx: Context) -> None:
+    def test_key_error_raised_below_get_migrations_shows_its_traceback(
+        self, mock_ctx: Context, capsys: pytest.CaptureFixture
+    ) -> None:
         def tool_from(settings: dict[str, str]) -> str:
             return settings["old_tool"]
 
@@ -383,8 +386,14 @@ class TestDeadOptOut:
                     f"unuse-{tool}": UnuseToolMigration(applies=True),
                 }
 
-        with mock_ctx, pytest.raises(KeyError, match="old_tool"):
+        with mock_ctx, pytest.raises(typer.Exit) as exc_info:
             BuggySpace().lint()
+
+        assert exc_info.value.exit_code == 1
+        err = _err(capsys)
+        assert "Traceback (most recent call last)" in err
+        assert "KeyError: 'old_tool'" in err
+        assert "no longer exists upstream" not in err
 
 
 @contextmanager
@@ -403,7 +412,7 @@ class TestLintExpiredMigrations:
         with mock_ctx, _owned_by_project(True):
             space.lint()
 
-        assert "expired" not in _err(capsys)
+        assert "expired on" not in _err(capsys)
 
     def test_fails_naming_every_expired_migration_of_the_project(
         self, mock_ctx: Context, capsys: pytest.CaptureFixture
@@ -429,7 +438,6 @@ class TestLintExpiredMigrations:
         assert ") expired on 2021-06-30: Drop b" in err
         assert "future" not in err
         assert "its class and its key in _get_migrations()" in err
-        assert "oxfmt" not in err
 
     def test_skips_expired_migration_of_an_installed_space(
         self, mock_ctx: Context, capsys: pytest.CaptureFixture
@@ -440,7 +448,7 @@ class TestLintExpiredMigrations:
             space.lint()
 
         err = _err(capsys)
-        assert "expired" not in err
+        assert "expired on" not in err
         assert "oxfmt" in err
 
     def test_reports_expiry_before_a_pending_migration(
@@ -455,8 +463,7 @@ class TestLintExpiredMigrations:
 
         err = _err(capsys)
         assert "Migration unuse-old-tool (UnuseToolMigration in " in err
-        assert ") expired on 2020-01-01" in err
-        assert "applies" not in err
+        assert err.index(") expired on 2020-01-01") < err.index("applies")
 
 
 class TestDefinedInProject:

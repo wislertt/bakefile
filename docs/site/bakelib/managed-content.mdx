@@ -1,72 +1,98 @@
 ---
 title: Managed content
-description: Spaces keep shared config files identical across repos, while each repo keeps its own edits in editable blocks. Opt-in beta.
+description: Spaces keep shared config files identical across repos, while each repo keeps its own edits in editable blocks. On when your bakebook sets bake_manage_content.
 ---
 
 A Space can declare **managed files**: files it renders from a template that ships in its package, so every repo using that Space carries the same version. The repo edits only the **editable blocks** the template marks; bake owns the rest. `bake setup-dev` and `bake update` write managed files, `bake lint` reports **drift**, and `bake.lock` at the project root records which files bake wrote and which editable blocks the repo changed.
 
 ## Turning it on
 
-Managed content is a beta and is off by default. Set `bake_manage_content` on your Bakebook in `bakefile.py`:
+Managed content is off unless your bakebook turns it on. Set `bake_manage_content = True` on your bakebook class in `bakefile.py`:
 
 ```python
-from bakelib import PythonSpace, ZervFlowGitHubActionsSpace
+from bakelib import PreCommitSpace, PythonSpace
 
 
-class MyBakebook(ZervFlowGitHubActionsSpace, PythonSpace):
-    bake_manage_content: bool = True
+class MyBakebook(PythonSpace, PreCommitSpace):
+    bake_manage_content = True
 
 
 bakebook = MyBakebook()
 ```
 
-Or set the environment variable, which wins over the class default:
+The switch lives in code only: no environment variable or setting reads it, so CI and your machine always agree, and the choice shows in review. It is a class attribute of `BaseSpace`, so every Space has the managed-file, managed-value and gitignore methods, and the order of your bases does not matter. A `bakefile.py` from `v0.0.94` that sets `bake_manage_content = True` keeps working. One that annotates it (`bake_manage_content: bool = True`) still runs, but type checkers reject the annotation: drop it, or write `ClassVar[bool]`.
 
-```bash
-BAKE_MANAGE_CONTENT=true bake mc sync --dry-run
+While it is off, bake leaves your managed files and `bake.lock` as they are: nothing is read, written, checked or deleted. `bake --help` hides the `managed-content` group, and `bake mc sync` and `bake mc lock` exit 2 with "managed content is off: set `bake_manage_content = True` on your bakebook class in bakefile.py". `setup-dev`, `update` and `lint` run none of the managed-content steps, so `bake lint` reports no drift. `bake lint` still runs oxfmt; the repo owns `oxfmt.config.ts`, `.gitignore` and, with `PreCommitSpace`, `.pre-commit-config.yaml` by hand. Turning it back on goes through the normal sync: a change you made outside the editable blocks while it was off stops sync with the `--force` hint instead of being overwritten.
+
+**Files-only Spaces need it on.** `ZervFlowGitHubActionsSpace`, `SecurityGitHubActionsSpace` and `RenovateSpace` only write files, so a bakebook that lists one with the switch off fails when bake loads `bakefile.py` and creates it (`bakebook = MyBakebook()`). The error names the Space and both fixes: turn the switch on, or remove the Space. For zerv flow and security it adds that `GitHubActionsSpace` keeps jactionlint and pin bumps, so you can list it instead.
+
+**Git hooks need a hook tool.** A Space that declares a [git hook](#git-hooks) other than `lint` needs a hook tool in your bakebook, and the switch on so the hook tool can write the hook into its config. `DvcSpace` declares `dvc-push`, which keeps `bake dvc gc --cloud` safe, so a bakebook that lists `DvcSpace` also lists `PreCommitSpace` and sets `bake_manage_content = True`, or it fails at load.
+
+To keep managed content but own one of its files, [detach](#detaching-a-file) that file.
+
+## Root and non-root bakebooks
+
+A bakebook is a **root bakebook** when its `bakefile.py` directory holds a `.git` entry (a directory in a normal checkout, a file at the root of a worktree or submodule) or is in no git repo at all. A `bakefile.py` below the git root, such as one per service directory, is a **non-root bakebook**. Bake tells them apart by itself; you mark nothing.
+
+Each managed file belongs either at the repo root or in the bakebook's own directory. Every file bakelib ships belongs at the repo root: `.gitignore`, `oxfmt.config.ts`, `.pre-commit-config.yaml`, `.releaserc.mjs`, `.github/renovate.json5` and every `.github/workflows/` file. A non-root bakebook with the switch on leaves all of them to the root bakebook:
+
+- It writes no `.gitignore` or `oxfmt.config.ts`. The root `.gitignore` holds the ignore rules for the whole repo, so a root bakebook lists the gitignore templates of each stack its non-root bakebooks use in `_get_gitignore_templates()`. `bake lint` still runs oxfmt, which picks up the root `oxfmt.config.ts`.
+- `bake mc sync`, `bake mc lock` and the drift check in `bake lint` cover only the files that belong in its directory, and never report or touch repo-level files.
+- With no file of its own directory, it adds none of the managed-content steps and writes no `bake.lock`. A `bake.lock` it wrote before still lists its old `.gitignore` and `oxfmt.config.ts`, so `bake mc sync` there treats them as [files no Space produces](#files-without-the-header).
+- `bake setup-dev` and `bake update` print one line, `repo-level managed content is left to the root bakebook at <git root>`, so you know why no files appeared. `bake mc sync`, `bake mc lock` and `bake lint` print no such line.
+
+The switch keeps its meaning: a company Space can set `bake_manage_content = True` once, and its non-root bakebooks still load and run.
+
+**Spaces made only for the repo root fail in a non-root bakebook.** `PreCommitSpace`, `ZervFlowGitHubActionsSpace`, `SecurityGitHubActionsSpace`, `RenovateSpace` and `DvcSpace` install repo hook scripts or write files git and GitHub read only at the repo root, so a non-root bakebook that lists one (or a subclass of one) fails when bake loads `bakefile.py` and creates the bakebook, before the files-only and git-hook checks. The error names every such Space and the git root bake found:
+
+```text
+MyBakebook: `PreCommitSpace` only works at the repo root, so it belongs in the root bakebook at /path/to/repo, not in this non-root bakebook at /path/to/repo/services/api: list it in the bakefile.py at the git root and remove it here
 ```
 
-With the toggle off, nothing is written or checked, no `bake.lock` is created and `setup-dev`, `update` and `lint` print nothing about managed content. `bake mc sync` and `bake mc lock` exit nonzero with a hint on how to turn it on.
+`GitHubActionsSpace` and `SubmodulesSpace` work in a non-root bakebook. A non-root bakebook needs no hook tool: `BaseSpace`'s `lint` git hook needs none, and the hook tool in the root bakebook runs it at the repo root.
+
+A company Space that mixes general Spaces with ones made only for the repo root cannot be a base for non-root bakebooks. Split it into a root Space (the general part plus zerv flow, `PreCommitSpace` and the rest) and a service Space (the general part only), and build each `bakefile.py` on the one that fits.
 
 ## What each Space manages
 
-| Space                        | Managed file                                                                                                                              |
-| ---------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
-| `BaseSpace` (all Spaces)     | `oxfmt.config.ts` (the shared formatter style, with an editable `ignorePatterns` block), `.gitignore`, `.pre-commit-config.yaml`          |
-| `DvcSpace`                   | adds a `dvc-push` hook to `.pre-commit-config.yaml`                                                                                       |
-| `GitHubActionsSpace`         | nothing (workflow linting only)                                                                                                           |
-| `RenovateSpace`              | `.github/renovate.json5`                                                                                                                  |
-| `SecurityGitHubActionsSpace` | `.github/workflows/security.yml` (trivy and gitleaks)                                                                                     |
+| Space                        | Managed file                                                                                                                                                                                                                                                                             |
+| ---------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `BaseSpace`                  | `oxfmt.config.ts` (the shared formatter style, with an editable `ignorePatterns` block), `.gitignore`                                                                                                                                                                                    |
+| `PreCommitSpace`             | `.pre-commit-config.yaml`, with every declared [git hook](#git-hooks)                                                                                                                                                                                                                    |
+| `DvcSpace`                   | declares the `dvc-push` git hook, which `PreCommitSpace` writes into `.pre-commit-config.yaml`                                                                                                                                                                                           |
+| `GitHubActionsSpace`         | nothing of its own (workflow linting only)                                                                                                                                                                                                                                               |
+| `RenovateSpace`              | `.github/renovate.json5`                                                                                                                                                                                                                                                                 |
+| `SecurityGitHubActionsSpace` | `.github/workflows/security.yml` (trivy and gitleaks)                                                                                                                                                                                                                                    |
 | `ZervFlowGitHubActionsSpace` | `.releaserc.mjs`, `.github/workflows/semantic-pull-request.yml`, `.github/workflows/ci.yml` and `.github/workflows/cd.yml` (zerv release), plus the reusable workflows your [zerv flow jobs](#the-zerv-flow) call; in ci and cd each section ends in an editable block for your own jobs |
 
-In a managed workflow the `name`, job headers and steps are fixed. The triggers under `on:` are fixed in the pre-commit, publish, test and semantic-pull-request workflows, and one editable block named `events` in ci, cd and security. Each `runs-on` and `timeout-minutes` is an inline editable block, marked by a trailing `# (editable)`, and each pinned action is one too, marked by `# (editable) pin` on the line above its `uses:`, so a Renovate or `actions-up` pin bump and your own runner are kept. In the pre-commit, publish and semantic-pull-request workflows the job's steps end in an editable block for steps only your repo needs, under `# (editable) more steps below`. Each workflow ends with an editable block for jobs only your repo needs, under `# (editable) more jobs below`; ci and cd end each of their sections in one. The workflows grant only read access to their jobs and add write scopes per job where a job needs them, and each sets a `concurrency:` group (cd queues its runs instead of cancelling one mid-release). In the security workflow the triggers, schedule included, are one editable block, and so is the workflow's `permissions:` key with its scopes (`contents: read` by default; empty the block to use the repo's default token permissions, or write `permissions: read-all`). The trivy inputs end in an editable block for more inputs, and the gitleaks-action `env` in one for more variables, such as `GITLEAKS_LICENSE`, which gitleaks-action needs in a repo an organization owns. It also marks three [template hooks](#template-hooks) for company Spaces: `trivy_inputs` (more trivy-action inputs), `gitleaks_env_vars` (more gitleaks-action env) and `extra_jobs` (jobs above the trailing block).
+In a managed workflow the `name`, job headers and steps are fixed. The triggers under `on:` are fixed in the lint, publish and test workflows, and one editable block named `events` in ci, cd, security and semantic-pull-request (add `merge_group` there for a merge queue). Each `runs-on` and `timeout-minutes` is an inline editable block, marked by a trailing `# (editable)`, and each pinned action is one too, marked by `# (editable) pin` on the line above its `uses:`, so a Renovate or `actions-up` pin bump and your own runner are kept. In the lint, publish, test, security and semantic-pull-request workflows each job's steps end in an editable block for steps only your repo needs, under `# (editable) more steps below`. Each of those workflows ends with an editable block for jobs only your repo needs, under `# (editable) more jobs below`; ci and cd end each of their sections in one instead. The workflows grant only read access to their jobs and add write scopes per job where a job needs them. The workflow-level `permissions:` key with its scopes is an editable block named `permissions` in every workflow (`contents: read` by default; add `id-token: write` in publish for trusted publishing, empty the block to use the repo's default token permissions, or write `permissions: read-all`), and so is `concurrency:`, named `concurrency` (cd queues its runs instead of cancelling one mid-release; publish has none by default). In the security workflow the triggers, schedule included, are one editable block. The whole trivy-action `with:` key is one editable block, `trivy_scan_with`, so you can change `exit-code` or `vuln-type` as well as add inputs, and the gitleaks-action `env` in one for more variables, such as `GITLEAKS_LICENSE`, which gitleaks-action needs in a repo an organization owns. It also marks three [template hooks](#template-hooks) for company Spaces: `trivy_scan_with` (more trivy-action inputs, inside the block), `gitleaks_env` (more gitleaks-action env) and `jobs` (jobs above the trailing block). Block and hook names follow the [rules for templates](#rules-for-templates).
 
-bakelib ships Python workflow templates in `bakelib.spaces.github_actions`'s `managed/` folder: `test.yml` (the OS matrix and Python versions are inline editable blocks), `pre-commit.yml` (runs the pre-commit hooks and `bake lint --slow`) and `publish.yml` (runs `bake publish` with the called version, on the repository's `.python-version` unless the caller passes `python_version`). No Space writes them on its own: with the [zerv flow](#the-zerv-flow), a kind of flow lists them in `ZervFlowJobs.workflows`, next to the [zerv flow jobs](#the-zerv-flow) that call them. The two [shipped Python kinds](#the-zerv-flow) do, so a bakebook that picks one gets them.
+bakelib ships reusable workflow templates in `bakelib.spaces.github_actions`'s `managed/` folder: `test.yml` (runs `bake test` on an OS matrix, an inline editable block), `lint.yml` (runs `bake lint --all-tiers`, and first the [hook tool's](#git-hooks) checks when your bakebook lists one, with their cache), both shared by every stack and filled from the stack Spaces you list, and `publish.yml` (runs `bake publish` for a Python library with the called version, on the repository's `.python-version` unless the caller passes `python_version`). No Space writes them on its own: with the [zerv flow](#the-zerv-flow), a kind of flow lists them in `ZervFlowJobs.workflows`, next to the [zerv flow jobs](#the-zerv-flow) that call them. The two [shipped kinds](#the-zerv-flow) do, so a bakebook that picks one gets them.
 
 They are then managed like any other file: locked in `bake.lock`, with the same editable blocks. An integration test job, if your repo has one, goes in the test workflow's trailing block.
 
 `RustSpace` adds no job to the security workflow, because a cargo audit job needs pinned actions and a pin bake renders would fight Renovate. Add it in the last block of `.github/workflows/security.yml`, indented as a job under `jobs`:
 
 ```yaml
-    # (editable) more jobs below
-    cargo-audit:
-        name: cargo-audit
-        runs-on: ubuntu-24.04
-        steps:
-            - name: checkout
-              uses: actions/checkout@<sha> # <version>
+# (editable) more jobs below
+cargo-audit:
+    name: cargo-audit
+    runs-on: ubuntu-24.04
+    steps:
+        - name: checkout
+          uses: actions/checkout@<sha> # <version>
 
-            - name: setup-mise
-              uses: jdx/mise-action@<sha> # <version>
+        - name: setup-mise
+          uses: jdx/mise-action@<sha> # <version>
 
-            - name: run-cargo-audit
-              shell: bash
-              run: cargo audit
+        - name: run-cargo-audit
+          shell: bash
+          run: cargo audit
 ```
 
 ### The zerv flow
 
-`ZervFlowGitHubActionsSpace` writes the [zerv](https://github.com/wislertt/zerv) flow: `ci.yml` versions every pull request with zerv, `cd.yml` has semantic-release cut `vX.Y.Z` on main and zerv add the `vMAJOR` and `vMAJOR.MINOR` tags, `semantic-pull-request.yml` checks pull request titles, and `.releaserc.mjs` configures semantic-release. The ci and cd workflows fix their `permissions:` and `concurrency:`, hold their triggers in one editable block, and their jobs come in sections, always in this order:
+`ZervFlowGitHubActionsSpace` writes the [zerv](https://github.com/wislertt/zerv) flow: `ci.yml` versions every pull request with zerv, `cd.yml` has semantic-release cut `vX.Y.Z` on the release branch and zerv add the `vMAJOR` and `vMAJOR.MINOR` tags, `semantic-pull-request.yml` (workflow name `semantic-pull-request`) checks pull request titles, and `.releaserc.mjs` configures semantic-release. The ci and cd workflows hold their triggers, `permissions:` and `concurrency:` in editable blocks, and their jobs come in sections, always in this order:
 
 | Section                        | Editable block       | Shown                      |
 | ------------------------------ | -------------------- | -------------------------- |
@@ -97,16 +123,25 @@ Each section is a ruler banner with its title, its declared jobs as fixed text i
     # (editable) more jobs below
 ```
 
-**Triggers.** The body of `on:` in ci and in cd is one editable block named `events`, under `# (editable)`, so you change when a workflow runs without detaching the file. ci defaults to `pull_request` with the types `opened`, `synchronize` and `reopened`, and cd to `push` on `main` plus `workflow_dispatch`. Edit the block in the file and sync keeps your triggers. `permissions:` (`contents: read`) and `concurrency:` stay fixed text, so the flow's safety settings are the same in every repo; a job that needs more declares its own `permissions:`.
+**Triggers.** The body of `on:` in ci and in cd is one editable block named `events`, under `# (editable)`, so you change when a workflow runs without detaching the file. ci defaults to `pull_request` with the types `opened`, `synchronize` and `reopened`, and cd to `push` on the release branch plus `workflow_dispatch`. Edit the block in the file and sync keeps your triggers. `permissions:` (`contents: read`) and `concurrency:` are editable blocks too, under `# (editable)`; a job that needs more declares its own `permissions:`, and a repo whose runs must not be cancelled mid-flight sets `cancel-in-progress: false` in ci's `concurrency` block.
+
+**Release branch.** `release_branch` (default `"main"`) on `ZervFlowGitHubActionsSpace` names the branch releases are cut from. It is a [bakefile value](#bakefile-values) in the `branches` of `.releaserc.mjs`, the default `push` branch of cd's `events` block and semantic-release's `allowed_workflow_dispatch_branches` in cd's versioning jobs, so one setting keeps all three in agreement:
+
+```python
+class MyBakebook(ZervFlowGitHubActionsSpace, PythonSpace):
+    bake_manage_content = True
+    release_branch = "master"
+```
 
 ```yaml
 on:
-    # (editable)
+    # (editable) events
     push:
         branches:
             - main
     workflow_dispatch:
 
+# (editable) permissions
 permissions:
     contents: read
 ```
@@ -137,6 +172,8 @@ class CompanySpace(ZervFlowGitHubActionsSpace):
 
 Write the text as it stands in the file, indented four spaces under `on:`.
 
+A Space built on a [files-only Space](#turning-it-on), as this one is on the zerv flow, needs nothing more: the check runs on the bakebook a repo creates, so each repo that lists the Space turns the switch on itself.
+
 **A kind of flow as one value.** A kind of flow (a Python library, a company service) is one `ZervFlowJobs` value that you read top to bottom, and a bakebook or a company Space picks it with one class attribute, `zerv_flow`. `ZervFlowJobs`, `ZervFlowWorkflow`, `ZervFlowSection` and `ZervFlowJob` are exported from `bakelib.spaces.github_actions`. `ci` and `cd` are each a `ZervFlowWorkflow` with one section per keyword (`versioning`, `checks`, `deploy_with_env`, `deploy_without_env`, `extra`), and `workflows` maps a project path to the `ManagedFile` of a reusable workflow your jobs call. Every part is optional, and a section is written as a plain list or tuple of jobs (or as a `ZervFlowSection` when you also set `shown`). A `ZervFlowJob` is a name and the job's YAML text, the body under the job's key, written at column 0; the flow writes the key and indents the body. A section renders its jobs in list order. The jobs refer to zerv directly, such as `needs: zerv-versioning` and `${{ fromJson(needs.zerv-versioning.outputs.versions).pep440 }}`.
 
 ```python
@@ -145,27 +182,58 @@ from bakelib.spaces.github_actions import ZERV_FLOW_PYTHON_LIB
 
 
 class MyBakebook(ZervFlowGitHubActionsSpace, PythonLibSpace):
-    bake_manage_content: bool = True
     zerv_flow = ZERV_FLOW_PYTHON_LIB
 ```
 
-**Shipped kinds and jobs.** A Python repo picks one of two kinds bakelib ships and writes no job text. Both are exported from `bakelib.spaces.github_actions`, with the jobs they are built from and the reusable workflow files those jobs call:
+**Shipped kinds and jobs.** A repo picks one of two kinds bakelib ships and writes no job text. Both are exported from `bakelib.spaces.github_actions`, with the jobs they are built from and the reusable workflow files those jobs call:
 
 | Kind                   | On top of `ZERV_FLOW_BASE`                                                 | `workflows`                 |
 | ---------------------- | -------------------------------------------------------------------------- | --------------------------- |
-| `ZERV_FLOW_PYTHON`     | `ZERV_TEST` and `ZERV_PRE_COMMIT` in Checks of ci and cd                   | `ZERV_PYTHON_WORKFLOWS`     |
+| `ZERV_FLOW`            | `ZERV_TEST` and `ZERV_LINT` in Checks of ci and cd, for any stack          | `ZERV_WORKFLOWS`            |
 | `ZERV_FLOW_PYTHON_LIB` | the same, plus `ZERV_PUBLISH_PYPI` in Deployment without environment of cd | `ZERV_PYTHON_LIB_WORKFLOWS` |
 
-| Job                 | Name           | Calls                                                                                       |
-| ------------------- | -------------- | ------------------------------------------------------------------------------------------- |
-| `ZERV_TEST`         | `test`         | `test.yml`, passing `SONAR_TOKEN` and `CODECOV_TOKEN`, which the workflow does not require  |
-| `ZERV_PRE_COMMIT`   | `pre-commit`   | `pre-commit.yml`                                                                            |
-| `ZERV_PUBLISH_PYPI` | `publish-pypi` | `publish.yml` with zerv's pep440 version and `registry: pypi`, passing `PYPI_API_TOKEN`     |
+| Job                 | Name           | Calls                                                                                   |
+| ------------------- | -------------- | --------------------------------------------------------------------------------------- |
+| `ZERV_TEST`         | `test`         | `test.yml`, passing the secrets of its CI steps (see "Shared CI workflows" below)       |
+| `ZERV_LINT`         | `lint`         | `lint.yml`, passing the secrets of its CI steps                                         |
+| `ZERV_PUBLISH_PYPI` | `publish-pypi` | `publish.yml` with zerv's pep440 version and `registry: pypi`, passing `PYPI_API_TOKEN` |
 
-- `ZERV_PYTHON_WORKFLOWS` holds `test.yml` and `pre-commit.yml`, and `ZERV_PYTHON_LIB_WORKFLOWS` adds `publish.yml`. Each is a dict of project path to `ManagedFile`, ready for `ZervFlowJobs(workflows=...)`.
-- The kinds carry `PYTHON` because the three reusable workflows run `uv` and `bake`. Stack Spaces such as `PythonSpace` know nothing about GitHub or the flow: your bakebook composes the flow Space and its stack Space and picks the kind.
+- `ZERV_WORKFLOWS` holds `test.yml` and `lint.yml`, and `ZERV_PYTHON_LIB_WORKFLOWS` adds `publish.yml`. Each is a dict of project path to `ManagedFile`, ready for `ZervFlowJobs(workflows=...)`.
+- Stack Spaces such as `PythonSpace` know nothing about GitHub or the flow: your bakebook composes the flow Space and its stack Spaces and picks the kind, and the stack Spaces fill the shared workflows.
 - The jobs call their reusable workflows by local path, so they have no pin and no pin block. They read repository secrets; to read them from an environment instead, take the job over in the section's block ("Taking a job over" below).
 - Neither kind has a deployment gate or a test-PyPI job. Add the gate in the hook, as "Changes on top" below does, and write your job in the section's block.
+
+**Shared CI workflows.** `test.yml` and `lint.yml` are one template each for every stack, filled from the stack Spaces your bakebook lists (`PythonSpace`, `BunSpace`, `NpmSpace`, `RustSpace`, or several), so a Node or Rust repo needs no hand-written workflow. `_get_zerv_flow_jobs()` reads these `BaseSpace` methods, which each stack Space extends through `super()`:
+
+| Method                       | Returns                                                                                                    | Goes into                                                                           |
+| ---------------------------- | ---------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------- |
+| `_get_install_commands()`    | the install commands, in order                                                                             | `bake setup-dev`, and CI through `_get_ci_install_commands()`                       |
+| `_get_ci_install_commands()` | the install commands for CI; by default `_get_install_commands()`, with `--ignore-scripts` for Bun and npm | the `install-dependencies` step of both, and of `publish.yml`, instead of the above |
+| `_get_ci_cache_paths()`      | the paths to cache                                                                                         | the `cache-deps` step of both                                                       |
+| `_get_ci_cache_key_files()`  | the files the cache key hashes                                                                             | the cache key of both                                                               |
+| `_get_ci_steps()`            | named `CiStep` values                                                                                      | the workflows each step names, at its phase                                         |
+| `_get_ci_test_matrix()`      | matrix axis to value                                                                                       | the test matrix, and the test cache key, one part per axis                          |
+| `_get_ci_test_inputs()`      | `workflow_call` input name to its YAML body                                                                | the inputs of `test.yml`; an input no step or axis reads is left out                |
+
+A `CiStep` (exported from `bakelib`) is a step's YAML text at column 0, its phase (`before_tools`, before mise; `after_install`; `after_test`, after the workflow's checks), the workflows it goes in (`test`, `lint` or both) and the secrets it needs. Each workflow declares the secrets of its selected steps as `workflow_call` secrets, and the caller `test` and `lint` jobs in ci and cd pass exactly those, so a Bun repo's `test` job passes none. A pinned `uses:` in a step becomes a pin block named after the workflow's job, as in a declared job. `PythonSpace` adds the `python-version` axis and its inputs, `set-python-version` (before tools, test only), `setup-path` (after install), and `upload-coverage-reports-to-codecov` and `sonarqube-scan` (after test, test only, with `CODECOV_TOKEN` and `SONAR_TOKEN`). `PreCommitSpace` adds `cache-pre-commit` (after install, lint only), which caches pre-commit's environments. Change a stack part through these methods, not by editing the inserted text. To drop SonarQube, drop its step by name; its secret goes from `test.yml` and from the callers in ci and cd:
+
+```python
+from bakelib import CiStep, PythonSpace, ZervFlowGitHubActionsSpace
+from bakelib.spaces.github_actions import ZERV_FLOW
+
+
+class MyBakebook(ZervFlowGitHubActionsSpace, PythonSpace):
+    zerv_flow = ZERV_FLOW
+
+    def _get_ci_steps(self) -> dict[str, CiStep]:
+        steps = super()._get_ci_steps()
+        del steps["sonarqube-scan"]
+        return steps
+```
+
+Only bakelib's own `test.yml`, `lint.yml` and `publish.yml` are filled; a kind whose `workflows` holds another file at those paths fills its own. To replace one of them, put your file at its path in `ZervFlowJobs.workflows`, in your kind or in `_get_zerv_flow_jobs()` (`jobs.workflows[".github/workflows/test.yml"] = ManagedFile.from_text(...)`), not in `_get_managed_files()`: the flow writes every file in `workflows`, so a `_get_managed_files()` entry at the same path fails `bake mc sync` as already managed. Both shared workflows have editable `permissions` and `concurrency` blocks; `concurrency` is empty by default, since ci and cd hold it for the run.
+
+`lint.yml` always runs `bake lint --all-tiers`, so it runs every lint tier, a tier your bakebook adds included. When your bakebook lists a hook tool, a `run-<hook tool>` step before it runs the command the hook tool gives (`SKIP=lint pre-commit run --all-files` for `PreCommitSpace`, which leaves `lint` to the step after it), and the hook tool may add its own cache step; without a hook tool, `lint.yml` has neither. The flow reads the command from `_get_hook_tool_ci_command()`, which returns `None` on `BaseSpace`, so it never names pre-commit itself.
 
 **Your own kind.** Write a kind when no shipped one fits, in your bakebook or in a company library, from the exported jobs and your own:
 
@@ -175,15 +243,15 @@ from bakelib.spaces.github_actions import (
     ZERV_CD_VERSIONING,
     ZERV_CHECK_DEPLOY_ENV_LABELS,
     ZERV_CI_VERSIONING,
-    ZERV_PRE_COMMIT,
-    ZERV_PYTHON_WORKFLOWS,
+    ZERV_LINT,
     ZERV_TEST,
+    ZERV_WORKFLOWS,
     ZervFlowJob,
     ZervFlowJobs,
     ZervFlowWorkflow,
 )
 
-COMPANY_CHECKS = [ZERV_TEST, ZERV_PRE_COMMIT, ZervFlowJob("docs", DOCS_JOB)]
+COMPANY_CHECKS = [ZERV_TEST, ZERV_LINT, ZervFlowJob("docs", DOCS_JOB)]
 
 
 def deploy(target: str) -> ZervFlowJob:
@@ -201,7 +269,7 @@ COMPANY_SERVICE = ZervFlowJobs(
         checks=COMPANY_CHECKS,
         deploy_with_env=[deploy("production")],
     ),
-    workflows=ZERV_PYTHON_WORKFLOWS,
+    workflows=ZERV_WORKFLOWS,
 )
 
 
@@ -210,16 +278,15 @@ class CompanyServiceSpace(ZervFlowGitHubActionsSpace):
 ```
 
 - **The default.** A bakebook that sets nothing gets `ZERV_FLOW_BASE`, also exported: the two default versioning sets, no other job and no reusable workflow. The shipped kinds cost nothing until you pick one.
-- **Reusable workflows.** `workflows` lists the files your jobs call. Take bakelib's from `ZERV_PYTHON_WORKFLOWS` or `ZERV_PYTHON_LIB_WORKFLOWS`, and add your own with `{**ZERV_PYTHON_WORKFLOWS, ".github/workflows/docs.yml": ManagedFile(...)}`. A kind stores its own copy of the dict.
+- **Reusable workflows.** `workflows` lists the files your jobs call. Take bakelib's from `ZERV_WORKFLOWS` or `ZERV_PYTHON_LIB_WORKFLOWS`, and add your own with `{**ZERV_WORKFLOWS, ".github/workflows/docs.yml": ManagedFile(...)}`. A kind stores its own copy of the dict.
 - **A kind states its versioning set.** A workflow written without `versioning=` has an empty Versioning section, so name the set, as above.
 - **Shared pieces.** Kinds are built from job values and lists of jobs, such as `COMPANY_CHECKS` above, so two kinds reuse the same jobs. A job that needs arguments comes from a function that returns a `ZervFlowJob`, such as `deploy()` above, so the kind still reads as one value.
-- **A company Space.** A company Space sets `zerv_flow` for every repo that composes it, and a repo's own `zerv_flow` wins over its Space's. The order of your bakebook's bases does not change the output.
+- **A company Space.** A company Space sets `zerv_flow` for every repo that composes it, and a repo's own `zerv_flow` wins over its Space's. The files-only check falls on each repo's bakebook, as [above](#the-zerv-flow). The order of your bakebook's bases does not change the output.
 
 **Changes on top.** For one more job or one dropped job, override `_get_zerv_flow_jobs()`, the one hook on `ZervFlowGitHubActionsSpace`, instead of writing a new kind. A shipped kind is changed like any other. Its default returns a deep copy of `zerv_flow`, so the value is yours to change and the shared kind stays as it was for every other bakebook. A subclass extends it through `super()`, the way `_get_managed_files()` composes, and the attribute and the hook work together in one class:
 
 ```python
 class MyBakebook(ZervFlowGitHubActionsSpace, PythonLibSpace):
-    bake_manage_content: bool = True
     zerv_flow = ZERV_FLOW_PYTHON_LIB
 
     def _get_zerv_flow_jobs(self) -> ZervFlowJobs:
@@ -236,9 +303,9 @@ Every change to a section is ordinary list use: `append`, `insert`, `extend`, `d
 ```python
 section = jobs.ci.checks
 section.jobs.insert(0, ZervFlowJob("first", FIRST_JOB))
-section.jobs.insert(section.index("pre-commit"), ZervFlowJob("docs", DOCS_JOB))
+section.jobs.insert(section.index("lint"), ZervFlowJob("docs", DOCS_JOB))
 section.jobs[section.index("test")] = ZervFlowJob("test", OTHER_TEST_JOB)
-del section.jobs[section.index("pre-commit")]
+del section.jobs[section.index("lint")]
 ```
 
 `index()` of a name the section does not hold fails, naming the section and the job, so you hear on the next sync when a parent renames or drops the job you anchor on. A `ZervFlowJob` is frozen: you replace a job, you do not change one in place. Assigning to a section (`jobs.ci.extra = [job]`, or a `ZervFlowSection`) stores a copy, as the constructor does, so change the section through `jobs.ci.extra` afterwards. The reusable workflows in `workflows` are written only by the flow, so a repo without it gets none; a path a Space already manages, such as `.github/workflows/ci.yml` or `.releaserc.mjs`, fails instead of replacing that file, whatever the order of your bakebook's bases. A Space may still change a declared reusable workflow (a default, an insert), but not put another template on its path.
@@ -286,10 +353,10 @@ ci = ZervFlowWorkflow(
 ```
 
 ```yaml
-    publish-test-pypi:
-        if: ${{ needs.check-deploy-label.outputs.has_label == 'true' }}
-        needs: [zerv-versioning, check-deploy-label]
-        uses: $/.github/workflows/publish.yml
+publish-test-pypi:
+    if: ${{ needs.check-deploy-label.outputs.has_label == 'true' }}
+    needs: [zerv-versioning, check-deploy-label]
+    uses: $/.github/workflows/publish.yml
 ```
 
 **Job text in YAML files.** Job text can live in a plain YAML file instead of a Python string, so it gets YAML highlighting and formatting. Write each job's key at column 0, alone on its line, with the body indented four spaces below it. `read_zerv_flow_jobs(path)`, exported from `bakelib.spaces.github_actions`, splits the file at those keys into a tuple of `ZervFlowJob` in file order; a file it cannot split (no job, a job with no body, or a line that is neither a job key nor an indented body line) fails with a message naming the file. Keep such a file next to your Space and outside any `managed/` folder, since it is not a template. bakelib's own sets and gates are read this way.
@@ -366,7 +433,7 @@ Each editable block carries a visible `(editable)` comment, so you can see where
 
 | Command                  | What it does with managed content                                                                  |
 | ------------------------ | -------------------------------------------------------------------------------------------------- |
-| `bake setup-dev`         | Locks, then writes managed files at the start of `BaseSpace`'s project step, before it cleans      |
+| `bake setup-dev`         | Locks, then writes managed files at its first checkpoint, before any platform, tools or project step |
 | `bake update`            | Locks before any upgrade, then syncs with `--refresh` once tools and dependencies upgrade          |
 | `bake lint`              | Relocks, then fails on drift, before oxfmt or any other formatter runs                             |
 | `bake mc sync`           | Locks, then writes managed files                                                                   |
@@ -383,7 +450,7 @@ Exit codes: `0` clean, `1` drift (from `lint`: run `bake mc sync`), `2` error. A
 
 Bake writes a file only when its content changes. A Windows checkout with CRLF line endings, a byte order mark or a missing final newline is not drift. Bake writes LF, no byte order mark and a final newline.
 
-The steps run in `BaseSpace`'s `_setup_project()`, `update()` and `_lint_fast()`. A `bakefile.py` that overrides one of them without calling `super()` skips that part.
+Managed content places its steps by checkpoint, and adds them only while `bake_manage_content` is on. Its two [update steps](/bakelib/spaces#update-steps) are `managed-content-lock` at update's `pre`, before `bake update` upgrades anything, and `managed-content-refresh` at its `post`, run by the upgraded code once it has. Its `managed-content-drift` [lint step](/bakelib/spaces#lint-steps) is at lint's `pre-format`, before any formatter, and its `managed-content-sync` [setup-dev step](/bakelib/spaces#setup-dev-steps) is at setup-dev's `pre`, before any other step changes the machine or the project. So they run at the same moment whatever Spaces your bakebook lists. A `bakefile.py` that overrides one of those methods without calling `super()` skips that part.
 
 ## `bake.lock`
 
@@ -396,12 +463,12 @@ revision = 1
 [managed-content.".github/renovate.json5"]
 template = "bakelib.spaces.misc:renovate.json5"
 hash = "sha256:<64 hex>"
-editable.rules = "    automerge: true,\n"
+editable.repo = "    automerge: true,\n"
 ```
 
 `template` names the template exactly as the code declares it: `<package>:<name>` for a template from a package, `repo:<path>` for [your own](#your-own-files). `hash` is the file's content as bake last locked or wrote it, and `editable.<name>` holds each editable block you changed from its template default. A block equal to its default is left out, so it follows the default when the template changes.
 
-The lock catches up on its own: every command that writes relocks first, and `bake lint` (so the pre-commit hook) relocks too. Renovate needs no config for it, and CI tolerates a stale lock. A conflicted, missing or hand-edited lock is fixed with `bake mc lock`. A lock that does not parse makes every other command exit 2 with that hint.
+The lock catches up on its own: every command that writes relocks first, and `bake lint` (so the `lint` git hook) relocks too. Renovate needs no config for it, and CI tolerates a stale lock. A conflicted, missing or hand-edited lock is fixed with `bake mc lock`. A lock that does not parse makes every other command exit 2 with that hint.
 
 ## Editable blocks
 
@@ -423,7 +490,7 @@ When a template changes and the file has edits the lock does not know about yet,
 
 ## Files without the header
 
-A file at a managed path without the header (a hand `oxfmt.config.ts`, `renovate.json5`, `.releaserc.mjs` or workflow) is taken over with a note when it already equals what bake would write apart from the header. A template with editable blocks also writes its `(editable)` marker lines, so in practice this covers whole fixed files such as `.releaserc.mjs`.
+A file at a managed path without the header (a hand `oxfmt.config.ts`, `renovate.json5`, `.releaserc.mjs` or workflow) is taken over with a note, without `--force`, when it matches what bake would write outside the editable blocks, apart from the header. The content of each editable block is kept from your file and recorded in `bake.lock`, so pins and settings you set survive. The `(editable)` marker lines are fixed text, so this covers a file first written by bake (or copied from a rendered one) with the header removed, and whole fixed files such as `.releaserc.mjs`.
 
 Any other headerless file, a hand `.gitignore` included, stops sync: it exits 2 with nothing written, whatever the file type. Run `bake mc sync --force` once to write the template with default editable blocks; your old content stays in git history, so review the diff and move what you still need back into the editable blocks. For a `.gitignore`, that is the block under `# (editable)` at the end of the file, and a section you pasted from toptal is replaced by listing the templates you need in `_get_gitignore_templates()`. To keep your own file instead, such as a company workflow the template does not fit, [detach it](#detaching-a-file).
 
@@ -439,8 +506,6 @@ Drop a file (bake deletes it on the next sync):
 
 ```python
 class MyBakebook(ZervFlowGitHubActionsSpace, PythonSpace):
-    bake_manage_content: bool = True
-
     def _get_managed_files(self):
         files = super()._get_managed_files()
         del files[".github/workflows/semantic-pull-request.yml"]
@@ -449,7 +514,7 @@ class MyBakebook(ZervFlowGitHubActionsSpace, PythonSpace):
 
 A `.gitignore` has three parts: the stack section from github/gitignore, the lines from your bakebook's Spaces, then one editable block, under `# (editable)`.
 
-The Space lines come from the `_get_gitignore_lines()` hook, a set of patterns. `BaseSpace` has `.env*`, `*.local.md`, `*.local.toml`, `.claude/settings.local.json`, `.claude/worktrees/`, `.playwright-mcp/`, `.scratch` and the ssh key patterns; `RustSpace` adds `rust-project.json`. Add or remove lines with `super()`:
+The Space lines come from the `_get_gitignore_lines()` hook, a set of patterns. It and `_get_gitignore_templates()` are on `BaseSpace`, which holds the shared entries, so a stack Space such as `RustSpace` or `BunSpace` describes its `.gitignore` without turning managed content on; bake writes the file only while the switch is on. `BaseSpace` has `.env*`, `*.local.md`, `*.local.toml`, `.claude/settings.local.json`, `.claude/worktrees/`, `.playwright-mcp/`, `.scratch` and the ssh key patterns; `RustSpace` adds `rust-project.json`. Add or remove lines with `super()`:
 
 ```python
 class NodeSpace(BaseSpace):
@@ -463,34 +528,54 @@ The `.gitignore` starts with a generated stack section, built from [github/gitig
 
 ```python
 class MyBakebook(PythonSpace):
+    bake_manage_content = True
+
     def _get_gitignore_templates(self) -> set[str]:
         return super()._get_gitignore_templates() - {"Global/Windows"} | {"Node"}
 ```
 
 Bake fetches the templates from GitHub when the section has to change, and the committed `.gitignore` keeps them:
 
-| When | Command | Stack section | Network |
-| --- | --- | --- | --- |
-| First time | `bake setup-dev` or `bake mc sync` | fetched from the latest `main` | yes |
-| Normal work | `bake lint`, `bake setup-dev`, `bake mc sync` | kept as committed | no |
-| Template list changed | next `bake mc sync` or `bake setup-dev` | fetched at the section's commit | yes |
-| Template list changed or section edited | `bake lint` | drift, run `bake mc sync` | no |
-| Pick up upstream fixes | `bake update` or `bake mc sync --refresh` | fetched from the latest `main` | yes |
+| When                                    | Command                                       | Stack section                   | Network |
+| --------------------------------------- | --------------------------------------------- | ------------------------------- | ------- |
+| First time                              | `bake setup-dev` or `bake mc sync`            | fetched from the latest `main`  | yes     |
+| Normal work                             | `bake lint`, `bake setup-dev`, `bake mc sync` | kept as committed               | no      |
+| Template list changed                   | next `bake mc sync` or `bake setup-dev`       | fetched at the section's commit | yes     |
+| Template list changed or section edited | `bake lint`                                   | drift, run `bake mc sync`       | no      |
+| Pick up upstream fixes                  | `bake update` or `bake mc sync --refresh`     | fetched from the latest `main`  | yes     |
 
 The section's first lines name the github/gitignore commit and the templates, and say to override `_get_gitignore_templates()` in `bakefile.py` to change them; its last line holds a digest of the whole section, so a hand edit anywhere in it, those first lines included, is drift and sync puts the upstream text back. A template github/gitignore does not have, or a failed download, exits 2 with nothing written; if the template was added upstream after the section's commit, run `bake mc sync --refresh`. Bake reads the section only from above the editable block. The section is a [value from the network](#values-from-the-network).
 
-The `.pre-commit-config.yaml` runs the [pre-commit-hooks](https://github.com/pre-commit/pre-commit-hooks) checks (trailing-whitespace, end-of-file-fixer, check-yaml, check-added-large-files), [gitleaks](https://github.com/gitleaks/gitleaks), and a local `lint` hook running `bake lint`. Each `rev` is an inline editable block, so a Renovate or `pre-commit autoupdate` bump is kept, and so is the `--maxkb` limit. Options for check-yaml, such as an `exclude:` pattern, go in the editable block under `# (editable) check-yaml options`. The file ends in an editable block under `# (editable) repo hooks, or more repos below`: write more local hooks there at the indentation of the `lint` hook, or more `- repo:` entries at the indentation of the others. `bake setup-dev` runs `pre-commit install` whether managed content is on or off.
+### Git hooks
 
-Spaces add local hooks after `lint` through the `_get_pre_commit_hooks()` hook, a dict from hook id to the hook's YAML list item, the way they add gitignore templates. `DvcSpace` adds `dvc-push`, which runs `bake dvc push` at the pre-push stage. Bake writes the hooks sorted by id, so the order you compose Spaces in does not change the file, and each is an editable block named `hook_<id>` (dashes become underscores) under `# (editable) <id> hook`, so your edits to it are kept:
+A Space declares **git hooks** as data, not in any hook tool's format: `_get_git_hooks()` returns a dict from hook id to a `GitHook`, a command and the git stages it runs at. A git hook always runs once on the whole repo, with no file list. `BaseSpace` declares `lint` (`bake lint` at `pre-commit`), `DvcSpace` adds `dvc-push` (`bake dvc push` at `pre-push`), and your Spaces extend the dict with `super()`:
 
 ```python
+from bakelib import BaseSpace, GitHook
+
+
 class TypecheckSpace(BaseSpace):
-    def _get_pre_commit_hooks(self) -> dict[str, str]:
-        hook = "- id: typecheck\n  name: typecheck\n  entry: bake typecheck\n  language: system\n  pass_filenames: false\n"
-        return {**super()._get_pre_commit_hooks(), "typecheck": hook}
+    def _get_git_hooks(self) -> dict[str, GitHook]:
+        return {**super()._get_git_hooks(), "typecheck": GitHook("bake typecheck", ("pre-commit",))}
 ```
 
-Drop a Space's hook by removing its id from `super()._get_pre_commit_hooks()`.
+Drop a Space's hook by removing its id from `super()._get_git_hooks()`.
+
+A **hook tool** installs and runs the declared hooks. `PreCommitSpace` is the one bakelib ships; no Space brings it in for you, so list it in your bakebook, and swapping to another hook tool later is a one-line change. It installs pre-commit through mise, installs a hook script for every git stage the declared hooks use (`pre-commit install --hook-type pre-commit --hook-type pre-push` with DVC) in `bake setup-dev`, and runs `pre-commit autoupdate` in `bake update`. A bare `BaseSpace` has no hook tool: it loads, `bake lint` works, and no git hooks are installed.
+
+Bake checks the hooks when it loads `bakefile.py`, before any command runs. Two hook tools fail when the bakebook class is defined; the other checks run when `bakefile.py` creates the bakebook (`bakebook = MyBakebook()`), so they see every hook the bakebook declares, its own included:
+
+- Two hook tools fail, since they would overwrite each other's hook scripts. A subclass of `PreCommitSpace` counts as the same tool.
+- A declared hook other than `lint` with no hook tool fails, naming the hook and telling you to list `PreCommitSpace`.
+- A hook tool with managed content off fails when a Space declares a hook other than `lint`, since the hook tool could not write it into a config you own.
+
+A Space that declares a hook, such as `TypecheckSpace` above or one built on `DvcSpace`, needs no hook tool of its own: only the bakebook a repo creates is checked.
+
+A hook-tool Space sets the `hook_tool` class attribute to its name, renders the declared hooks into its own config, installs their stages, and returns the command CI runs from `_get_hook_tool_ci_command()`. Every load check covers it with no change to `BaseSpace`.
+
+With managed content on, `PreCommitSpace` manages `.pre-commit-config.yaml`. It runs the [pre-commit-hooks](https://github.com/pre-commit/pre-commit-hooks) checks (trailing-whitespace, end-of-file-fixer, check-yaml, check-added-large-files), [gitleaks](https://github.com/gitleaks/gitleaks), and every declared git hook as a local hook. Each `rev` is an inline editable block named `pin_<owner>_<repo>` under `# (editable) pin`, so a Renovate or `pre-commit autoupdate` bump is kept. Every hook has an options block named `<hook id>_options` (dashes become underscores) under `# (editable) <hook id> options`, for keys such as `exclude:`, `args:`, `always_run:` or `verbose:` (check-added-large-files holds its `--maxkb` limit there). A declared hook renders as fixed text (`id`, `name`, `entry`, `language: system`, `pass_filenames: false`, `stages`) and then its options block, sorted by id, so the order you compose Spaces in does not change the file. Files no hook should check, such as snapshots or fixtures, go in the top-level `exclude` block under `# (editable) files no hook checks` (`exclude: ^tests/snapshots/`). The file ends in an editable block under `# (editable) repo hooks, or more repos below`: write more local hooks there at the indentation of the `lint` hook, or more `- repo:` entries at the indentation of the others. A company Space inserts its own hooks at the `pre_commit_hooks` [template hook](#template-hooks), above that block.
+
+With managed content off, `PreCommitSpace` still installs the hook scripts and updates the pins, and you own `.pre-commit-config.yaml`.
 
 To replace a parent's file whole, map its path to your own `ManagedFile`. You then stop getting the parent's upgrades for that file.
 
@@ -508,7 +593,7 @@ TEMPLATES = Path(__file__).parent / "templates"
 
 
 class MyBakebook(BaseSpace):
-    bake_manage_content: bool = True
+    bake_manage_content = True
 
     def _get_managed_files(self):
         return {
@@ -536,7 +621,7 @@ jobs:
         steps:
             - run: make build
 
-    {% hook extra_jobs %}
+    {% hook jobs %}
     # (editable) more jobs below
 {% editable jobs %}
 {% endeditable %}
@@ -563,7 +648,7 @@ class CompanySpace(PlatformSpace):
         files = super()._get_managed_files()
         files[CI] = files[CI].set_default("build_runs_on", "[self-hosted, linux]")
         if self.audit_job:
-            files[CI] = files[CI].insert("extra_jobs", AUDIT_JOB)
+            files[CI] = files[CI].insert("jobs", AUDIT_JOB)
         return files
 ```
 
@@ -573,14 +658,43 @@ Every mistake raises `ManagedContentError` at the child's own call, with the tem
 
 To let a repo opt out of an insert, offer a switch, as `audit_job` above; there is no removal by name. There is no way to change a template's fixed text by matching it: that text is not part of the template's contract, so the parent may reword it in any release. A child that needs a change there asks the template's owner for a hook or an editable block.
 
+### Replacing a parent's template
+
+To stage a fix to a parent's fixed text before its release ships it, replace the file's entry in `_get_managed_files()` with your own copy through `ManagedFile.from_text()`. No subclass of the parent's internals or private import is needed:
+
+```python
+from pathlib import Path
+
+from bakelib import PythonSpace
+from bakelib.managed_content import ManagedFile
+from bakelib.spaces.github_actions import ZervFlowGitHubActionsSpace
+
+STAGED = Path(__file__).parent / "staged"
+CI = ".github/workflows/ci.yml"
+
+
+class MyBakebook(ZervFlowGitHubActionsSpace, PythonSpace):
+    def _get_managed_files(self):
+        files = super()._get_managed_files()
+        # TEMP: until the next bakefile release ships this fix
+        files[CI] = ManagedFile.from_text((STAGED / "ci.yml").read_text())
+        return files
+```
+
+Copy the shipped template (with its `{% editable %}` tags and template hooks, not the rendered file) and change only what the fix needs. The copy is a [repo template](#your-own-files), named `repo:<path>` in `bake.lock`; editable blocks of the same name keep the repo's edits across the swap. It works the same for any Space's file, `.gitignore` or `oxfmt.config.ts` included.
+
+The zerv flow inserts its sections after `_get_managed_files()`, so a replaced `ci.yml` or `cd.yml` still gets them, and its pin blocks keep their bumps. Keep the `{% hook zerv_flow_sections %}` line under `jobs:` in the copy; without it, sync exits 2 and names the file.
+
+The shared workflows `test.yml`, `lint.yml` and `publish.yml` are the exception: the flow writes them from `ZervFlowJobs.workflows`, so a `_get_managed_files()` entry at their path fails sync as already managed. Replace one in `workflows` instead, as "Shared CI workflows" in [the zerv flow](#the-zerv-flow) shows. A replaced one is not filled from your stack Spaces, so the copy holds its install, cache and step text itself.
+
+Once the release ships the fix, delete the replacement and run `bake mc sync`: the file goes back to the shipped template, with your edits to its editable blocks kept.
+
 ### Detaching a file
 
 When a repo must own text outside the editable blocks, detach the file in its own bakebook: return its entry from `_get_managed_files()` with `.detach()`.
 
 ```python
 class MyBakebook(SecurityGitHubActionsSpace, PythonSpace):
-    bake_manage_content: bool = True
-
     def _get_managed_files(self):
         files = super()._get_managed_files()
         files[".github/workflows/security.yml"] = files[".github/workflows/security.yml"].detach()
@@ -589,7 +703,7 @@ class MyBakebook(SecurityGitHubActionsSpace, PythonSpace):
 
 Bake then leaves the file as it is, header included: `sync`, `setup-dev`, `update` and `lint` neither load its template, write, check nor delete it, and a detached path with no file gets nothing written. The first command after you detach drops the file's `bake.lock` entry with a one-line note; later runs say nothing about it. A detached `.gitignore` is never fetched for. The detach lives in code, not in `bake.lock`, so it shows in review.
 
-When a repo needs different fixed text, ask the template's owner for a template hook or an editable block, then use `insert()` or `set_default()`, or edit the block in the file. Detach the file meanwhile, and re-attach once the release that adds the hook or block is out. Detach for good when the file has diverged too far, such as several paragraphs of a markdown file.
+When a repo needs different fixed text, ask the template's owner for a template hook or an editable block, then use `insert()` or `set_default()`, or edit the block in the file. Meanwhile, [replace the template](#replacing-a-parents-template) with your own copy, or detach the file, and go back once the release that adds the hook or block is out. Detach for good when the file has diverged too far, such as several paragraphs of a markdown file.
 
 To re-attach, remove the `.detach()` call. A file whose header and fixed text still match its template is read on the next sync: its editable blocks are kept and it is locked again. Otherwise sync exits 2 with the `--force` hint; `bake mc sync --force` writes the template with default editable blocks, and git diff shows what it dropped.
 
@@ -616,6 +730,12 @@ class CompanySpace(BaseSpace):
     def _get_managed_values(self, fetch):
         return {**super()._get_managed_values(fetch), "team": self.team}
 ```
+
+The repo's bakebook turns managed content on, not the shared Space. If the Space does nothing but write files, set `files_only = True` on it, so a bakebook that lists it with the switch off fails at load instead of silently writing nothing. A Space built on a files-only Space inherits the marker.
+
+A managed file belongs at the repo root unless you say otherwise. For a file that belongs in the directory of each bakebook that lists the Space, so that a [non-root bakebook](#root-and-non-root-bakebooks) writes it too, pass `location=BAKEBOOK_DIR`: `ManagedFile(__package__, "service.yaml", location=BAKEBOOK_DIR)`, or `ManagedFile.from_text(text, location=BAKEBOOK_DIR)`. Both `BAKEBOOK_DIR` and `REPO_ROOT` (the default) come from `bakelib.managed_content`. In a root bakebook the two are the same.
+
+If the Space only works at the repo root (it installs repo hook scripts, or writes files only the repo root reads), set `repo_root_only = True` on it, so a non-root bakebook that lists it fails at load naming the git root. A Space built on one inherits the marker, and a Space that sets `hook_tool` counts as made only for the repo root without it.
 
 The template lives at `<package>/managed/<name>` and is read through `importlib.resources`, so ship the `managed/` folder as package data. Bake reads the editable block and bakefile value names from the template text; give each value's text in `_get_managed_values()`.
 
@@ -664,10 +784,10 @@ Put content with pinned actions (`uses: owner/repo@<sha>`) behind a hook rather 
 `{{ bakefile.<name> }}` is filled with text the Space gives. `_get_managed_values()` returns one mapping from name to text for all the Space's templates:
 
 ```yaml
-name: {{ bakefile.project_name }}
+name: { { bakefile.project_name } }
 jobs:
     # jobs from Spaces
-    {{ bakefile.extra_jobs }}
+    { { bakefile.extra_jobs } }
     # end of jobs from Spaces
 ```
 
@@ -726,6 +846,28 @@ Bake fails at load, before writing anything, on a malformed or near-miss tag (`{
 
 ### Rules for templates
 
+**What must be editable.** Every part of a template that can reasonably differ between repos is an editable block or a template hook, so a repo never copies a template to change one line: runners and timeouts, every pinned `uses:`, tool revisions, triggers, workflow `permissions:` and `concurrency:`, a pre-commit hook's options and other values a repo may tune. A value several templates must agree on, such as the release branch, is one setting fed to each as a bakefile value. Every workflow ends in a catch-all block for the repo's own jobs and every job ends its steps in one for the repo's own steps; a file that is not a workflow ends in a catch-all block for the repo's own entries.
+
+**Naming.** Block names are the keys in `bake.lock`, so they follow one convention across templates:
+
+| Kind                                       | Name                                                                         | Example                                    |
+| ------------------------------------------ | ---------------------------------------------------------------------------- | ------------------------------------------ |
+| Workflow-level block                       | no prefix                                                                    | `events`, `permissions`, `concurrency`     |
+| Job-level block                            | `<job>_<thing>`, the full job id in snake case                               | `trivy_scan_runs_on`, `trivy_scan_with`    |
+| Pinned `uses:`                             | `pin_<job>_<owner>_<repo>`, lowercase, each run of other characters one `_`  | `pin_trivy_scan_aquasecurity_trivy_action` |
+| Pinned pre-commit `rev:`                   | `pin_<owner>_<repo>`                                                         | `pin_gitleaks_gitleaks`                    |
+| Options of a pre-commit hook               | `<hook id>_options`, in every hook                                           | `check_yaml_options`                       |
+| Catch-all for jobs                         | `jobs`, in every workflow                                                    | `jobs`                                     |
+| Catch-all for steps                        | `<job>_steps`, in every job                                                  | `gitleaks_steps`                           |
+| Catch-all in a file that is not a workflow | `repo`                                                                       | `repo`                                     |
+| Template hook                              | what goes in, not who inserts it; a hook inside a block has the block's name | `pre_commit_hooks`, `gitleaks_env`         |
+
+When one job pins the same action twice, as a CI step inserted into a shared workflow can (a second `actions/cache` in `lint`), bake names the repeat with the next free number: `pin_lint_actions_cache_2`, then `_3`. The number follows the order the pins appear in, so moving a step above another swaps their stored pins.
+
+The zerv flow's ci and cd are the one exception to the `jobs` catch-all: each of their sections already ends in a block for the repo's own jobs, named after the section. Renaming a block drops every repo's stored edits to it, with a note on sync and the content in git diff, so list each rename in the release notes.
+
+**Comment markers.** Rendered files have no tags, so mark each block for the reader: `# (editable) pin` on the line above a pinned `uses:`, `# (editable) <what>` above a multi-line block (`# (editable) more steps below`), and a trailing `# (editable)` on a line with an inline block. Use the file's comment syntax (`// (editable)` in TypeScript and JSON5).
+
 - **Fixed text on both sides.** An editable block or bakefile value needs fixed text between it and the next one, or bake cannot tell where one ends. An empty bakefile value therefore leaves its banner comment in every repo.
 - **Hand content goes only in editable blocks.** Use inline blocks only in short single-line spots.
 - **Write in the shared oxfmt style.** Bake never runs a formatter. Templates follow `BaseSpace`'s managed `oxfmt.config.ts`, so `bake lint` and format-on-save leave the files alone. A repo that formats managed files differently sees drift; per-repo style is not supported.
@@ -736,6 +878,6 @@ Bake fails at load, before writing anything, on a malformed or near-miss tag (`{
 
 ### Testing templates
 
-`bakelib.managed_content.testing.TemplateSuite` renders every combination your Spaces produce into an empty project: each template as its declaring Space writes it, and each child Space's changed version as that child writes it (expected file `<template>@<Space>.expected`), so a child's inserts are checked like a parent's template. It checks each against an expected file, runs `oxfmt --check` with the shared config, rejects trailing whitespace, reads it back to exactly its defaults and checks a second sync changes nothing. It also compares each template's editable block names with a snapshot next to its expected file: block names are the keys in `bake.lock`, so renaming a block drops every repo's edits to it, and the snapshot makes a rename fail until it is accepted in review. Copy `tests/unit/bakelib/managed_content/test_templates.py` from the bakefile repo and point it at your packages and expected folder. A template in a `managed/` folder that no Space writes fails the suite; list one you ship on purpose for later in `unused=["<package>/managed/<name>"]`. A Space that checks class attributes when it is constructed, as `DvcSpace` checks its remote, gets them through `space_attrs={DvcSpace: {"dvc_remote_name": "origin", "dvc_remote_url": "s3://bucket"}}`, which applies to that Space and its subclasses. A template that no bakelib Space writes on its own, or only a combination of Spaces writes, needs a Space that writes it: define it in the test module and pass it in `spaces=[...]`, as `test_templates.py` does for the reusable Python workflows, through two test Spaces that each pick a shipped Python kind with `zerv_flow`. Job text a Space reads from a YAML file outside `managed/`, as the zerv flow's versioning sets and gates are, is not a template and needs no expected file of its own; render each variant through a test Space that declares it, as `test_templates.py` does for `ZERV_CI_VERSIONING_MINIMAL`, the two gates and the Python jobs.
+`bakelib.managed_content.testing.TemplateSuite` renders every combination your Spaces produce into an empty project, with `bake_manage_content` on for every Space it renders: each template as its declaring Space writes it, and each child Space's changed version as that child writes it (expected file `<template>@<Space>.expected`), so a child's inserts are checked like a parent's template. It checks each against an expected file, runs `oxfmt --check` with the shared config, rejects trailing whitespace, reads it back to exactly its defaults and checks a second sync changes nothing. It also compares each template's editable block names with a snapshot next to its expected file: block names are the keys in `bake.lock`, so renaming a block drops every repo's edits to it, and the snapshot makes a rename fail until it is accepted in review. Copy `tests/unit/bakelib/managed_content/test_templates.py` from the bakefile repo and point it at your packages and expected folder. A template in a `managed/` folder that no Space writes fails the suite; list one you ship on purpose for later in `unused=["<package>/managed/<name>"]`. A Space that checks class attributes when it is constructed, as `DvcSpace` checks its remote, gets them through `space_attrs={DvcSpace: {"dvc_remote_name": "origin", "dvc_remote_url": "s3://bucket"}}`, which applies to that Space and its subclasses. A template that no bakelib Space writes on its own, or only a combination of Spaces writes, needs a Space that writes it: define it in the test module and pass it in `spaces=[...]`, as `test_templates.py` does for the shared workflows, through test Spaces that each compose the flow with a stack Space (Python, Bun, Npm, Rust, Python plus Bun) and pick a shipped kind with `zerv_flow`. Job text a Space reads from a YAML file outside `managed/`, as the zerv flow's versioning sets and gates are, is not a template and needs no expected file of its own; render each variant through a test Space that declares it, as `test_templates.py` does for `ZERV_CI_VERSIONING_MINIMAL`, the two gates and the Python jobs.
 
 The suite keeps the `.gitignore` stack section offline: it renders each github/gitignore template as one line naming it, unless you pass `gitignore_upstream`, an `Upstream` that returns the template text, for example from a snapshot kept next to the tests. If your Spaces add their own values from the network, give the upstream a hook on the Space and stub it in your tests.

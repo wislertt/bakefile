@@ -9,7 +9,7 @@ from importlib import import_module
 from importlib.metadata import distributions, packages_distributions
 from importlib.resources import files
 from pathlib import Path, PurePosixPath, PureWindowsPath
-from typing import Self, cast
+from typing import Literal, Self, cast
 from urllib.parse import urlparse
 from urllib.request import url2pathname
 
@@ -40,6 +40,10 @@ _END_RAW = "{% endraw %}"
 _GAP = "\x00gap"
 _INLINE = "\x01"
 
+Location = Literal["repo_root", "bakebook_dir"]
+REPO_ROOT: Location = "repo_root"
+BAKEBOOK_DIR: Location = "bakebook_dir"
+
 
 class ManagedContentError(Exception):
     pass
@@ -50,16 +54,24 @@ class ManagedFile:
     package: str | None
     name: str
     detached: bool = False
+    location: Location = field(default=REPO_ROOT, kw_only=True)
     text: str | None = field(default=None, init=False)
     edited_text: str | None = field(default=None, init=False)
 
     @classmethod
-    def from_text(cls, text: str, *, package: str | None = None, name: str | None = None) -> Self:
+    def from_text(
+        cls,
+        text: str,
+        *,
+        package: str | None = None,
+        name: str | None = None,
+        location: Location = REPO_ROOT,
+    ) -> Self:
         if (package is None) != (name is None):
             raise ManagedContentError(
                 "ManagedFile.from_text: give both package and name, or neither"
             )
-        return cls(package, name or "")._with(text=normalise(text))
+        return cls(package, name or "", location=location)._with(text=normalise(text))
 
     @property
     def is_repo_template(self) -> bool:
@@ -326,6 +338,18 @@ class Template:
         # the header may be followed by a blank line, which a hand file would not start with
         body = self.render({}).removeprefix(self.header + "\n")
         return text.lstrip("\n") == body.lstrip("\n")
+
+    def read_without_header(self, text: str) -> dict[str, str] | None:
+        first = self.parts[0]
+        assert isinstance(first, str)
+        rest = first.removeprefix(self.header + "\n")
+        # the header may be followed by a blank line, which a hand file would not start with
+        blank = rest[: len(rest) - len(rest.lstrip("\n"))]
+        body = text.lstrip("\n")
+        reading = self.read(f"{self.header}\n{blank}{body}")
+        if reading is None or reading.changed_values:
+            return None
+        return reading.editable
 
     def changed(self, contents: Mapping[str, str]) -> dict[str, str]:
         return {
@@ -735,6 +759,8 @@ def _block_contents(
             )
         if template.equals_defaults_without_header(current):
             return {}, ["taken over, it already equals what bake writes"]
+        if (found := template.read_without_header(current)) is not None:
+            return found, ["taken over, its editable blocks kept"]
         if force:
             return {}, []
         raise ManagedContentError(f"exists without the managed header; {FORCE_OR_DETACH_HINT}")

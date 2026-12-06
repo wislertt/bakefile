@@ -51,11 +51,20 @@ class TestDocs:
 
 
 class TestLint:
-    def test_lint_checks_broken_links(
+    def test_lint_skips_broken_links(
         self, mock_ctx: Context, capsys: pytest.CaptureFixture
     ) -> None:
         with mock_ctx:
             MintlifySpace().lint()
+        err = strip_ansi(capsys.readouterr().err)
+        assert "oxfmt" in err
+        assert "mint broken-links" not in err
+
+    def test_lint_slow_checks_broken_links(
+        self, mock_ctx: Context, capsys: pytest.CaptureFixture
+    ) -> None:
+        with mock_ctx:
+            MintlifySpace().lint(slow=1)
         err = strip_ansi(capsys.readouterr().err)
         assert "oxfmt" in err
         assert "mint broken-links" in err
@@ -71,7 +80,7 @@ class TestTools:
         self, mock_ctx: Context, capsys: pytest.CaptureFixture, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         # mise list reads the real machine even in dry-run
-        monkeypatch.setattr("bakelib.spaces.base._tools.local_mise_tools", lambda _ctx: set())
+        monkeypatch.setattr("bakelib.utils._mise.local_mise_tools", lambda _ctx: set())
         with mock_ctx:
             MintlifySpace()._add_mise_tools()
         assert "mise use 'npm:mint'" in strip_ansi(capsys.readouterr().err)

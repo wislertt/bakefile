@@ -69,7 +69,8 @@ JOBS_TAIL = "    # (editable) more jobs below\n"
 
 
 class ParentSpace(BaseSpace):
-    bake_manage_content: bool = True
+    bake_manage_content = True
+
     template: str = "hooks.yml"
 
     def _get_managed_files(self) -> dict[str, ManagedFile]:
@@ -77,7 +78,7 @@ class ParentSpace(BaseSpace):
 
 
 class StringParentSpace(BaseSpace):
-    bake_manage_content: bool = True
+    bake_manage_content = True
 
     def _get_managed_files(self) -> dict[str, ManagedFile]:
         text = (Path(managed_fixtures.__file__).parent / "managed" / "hooks.yml").read_text()
@@ -308,8 +309,9 @@ class TestMistakes:
             parent.set_default("build", "- run: y\n")
 
     @pytest.mark.parametrize(("change", "message"), MISTAKES)
-    @pytest.mark.parametrize("command", ["sync", "lint"])
-    def test_command_exits_2_with_nothing_written(
+    # lint exits 1 for any failed step, whatever the step's own exit code
+    @pytest.mark.parametrize(("command", "expected"), [("sync", 2), ("lint", 1)])
+    def test_command_fails_with_nothing_written(
         self,
         ctx: Context,
         project: Path,
@@ -317,12 +319,13 @@ class TestMistakes:
         change: Callable[[ManagedFile], ManagedFile],
         message: str,
         command: str,
+        expected: int,
     ) -> None:
         space = _child(change)()
         with ctx, patch.object(ctx, "run"):
             code = exit_code(space.managed_content_sync if command == "sync" else space.lint)
 
-        assert code == 2
+        assert code == expected
         assert list(project.iterdir()) == []
         assert message in strip_ansi(capsys.readouterr().err)
 

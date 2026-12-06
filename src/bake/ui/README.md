@@ -52,6 +52,9 @@ console.info(f"Run [code]bakefile init --inline[/code] to create one")
 - `console.success("tests[unit] passed", markup=False)` keeps the green mark, prints message literally
 - With markup on (default), rich parses the message: `[unit]`-style tags are consumed, stray `[/tag]` raises `MarkupError`
 - For message text that may contain brackets (paths, globs, subprocess output), pass `markup=False`
+- For text that must print exactly as written (no markup, highlighting or emoji shortcodes), spread `**console.VERBATIM`: `console.error(str(exc), **console.VERBATIM)`
+- Inside a step shown as one row (a collapsing step's window), a stderr helper's message goes into that window with the step's output, so it is gone when the step passes
+- While a live area shows on the terminal, stdout on that terminal is treated like stderr: `echo`, `info` and `success` go into the window, and `warning`, `error` and `prefix` print above the live area. A redirected stdout keeps getting every line, so data still reaches a pipe. In GitHub Actions a relayed command's output that ends without a newline gets one there too (see `run()` below)
 
 **Stream separation:**
 
@@ -96,21 +99,35 @@ Running tests
 
 ## Steps
 
-`with console.step(name):` (also `ctx.step`) opens a named, timed block of work like a sequential batch entry: `● name` on entry, then `✓ name  time` or `✗ name  exit N  time` and a blank line when the block ends. An exception re-raises after the `✗` line, its exit code taken from `typer.Exit`, `CalledProcessError`, or 1. Inside a step, a `ctx.run` result line dims its command name so the step's own bold result line stands out. Nested steps print flat.
+`with console.step(name):` (also `ctx.step`) opens a named, timed block of work like a sequential batch entry: `● name` on entry, then `✓ name  time` or `✗ name  exit N  time` when the block ends. An exception re-raises after the `✗` line, its exit code taken from `typer.Exit`, `CalledProcessError`, or 1. Inside a step, a `ctx.run` result line dims its command name so the step's own bold result line stands out. A step opened inside another, and the rows of a batch run inside one, are indented two spaces for each step around them; a batch inside a step pads its names to that step's width less the indent. A batch name longer than that widens the step's row (`widen_step`), so the step's time and the rows printed after it line up with the batch; rows already printed stay where they are.
 
 ```
 ● Setting up tools
 ❯ mise install
 mise all tools are installed
-✓ mise install  0.5s                       ← dimmed name
-✓ Setting up tools  1.8s                   ← bold name, then a blank line
+✓ mise install  0.5s                       ← dimmed name; ctx.step leaves it out
+✓ Setting up tools  1.8s                   ← bold name
 ```
+
+A step that exits 0 can end two more ways, set with `mark_step(status, note)` from `bake/ui/run/step.py` while it runs: `warned` (`! name  time`, yellow) and `skipped` (`- name  note  time`, dim). A `RunSummary.warning` added inside a step marks it, and every step around it, as warned. A non-zero exit always shows `✗`.
+
+`ctx.step` always passes `quiet_commands`, whatever the log verbosity (`bake -v` sets the log level only, ADR 0014): in a step shown as an open block (not collapsed, not folded into another, not a GitHub Actions group), a command that passes prints no result line, as the step's own line reports it. A failing command keeps its line. A plain command that wants to show every result line declares its own output flag and opens a `console.step(name)` without `quiet_commands`.
 
 The current step lives in a `contextvar` (`bake/ui/run/step.py`), so `run()` sees it without a `ctx`.
 
-- `collapse=True` on an interactive terminal: one spinner line with an 8-line window over every `run()` inside (a `script_block`, batch or other console output still prints above the window), then only the step's result line on a pass. A failure prints the `✗` line and, under the `│` gutter, one result line per finished command and the full output of the failing one. The commands read their output through pipes, not a pty. Without an interactive terminal it prints as `collapse=False`. A step inside a collapsing step folds into its window.
+- `collapse=True` on an interactive terminal: one spinner line with an 8-line window over every `run()` inside (a `script_block`, batch or other console output still prints above the window), then only the step's result line on a pass. A failure prints the `✗` line and, under the `│` gutter, one result line per finished command and the full output of the failing one. The commands read their output through pipes, not a pty. Without an interactive terminal it prints as `collapse=False`. A step inside a collapsing step folds into its window. A batch run inside it draws its running rows under the step's line instead of in a live display of its own, and keeps its finished rows there; when the step ends its result line prints first and the batch's rows follow, so the step heads its rows. A batch that streams runs captured there, as a collapsed batch.
 - GitHub Actions: the outermost step prints `::group::name` instead of its `●` line and its result line after `::endgroup::`, so the result shows while the group is folded.
-- `dry_run=True` turns collapse off, so each command prints its `❯` line. `ctx.step` passes `--dry-run` to it, as `ctx.run` does.
+- A nested bake prints as a local run: no workflow commands (`::group::`, `::error::`, `::warning::`) but `::add-mask::`. A bake is nested when another bake holds its output: run captured (`run_lines`, `capture_output=True`, a collapsed run), inside a step, or by a nested bake. `_prepare_subprocess_env` sets the internal `_BAKE_NESTED` on every command it runs then, since it cannot tell which one is a bake, and `bake_settings.github_actions_workflow_commands()` reads it. A workflow command line other than a group in held output leaves the `│` gutter, so a tool's annotation or mask still reaches GitHub.
+- `dry_run=True` turns collapse off, so each command prints its `❯` line, and a step that passes prints no result line, as nothing ran (a failure still prints `✗`, a `skipped` or `warned` mark still prints its line). `ctx.step` passes `--dry-run` to it, as `ctx.run` does.
+- `name_width=N` pads the name in the result line (and the live line) to N columns, so the rows of several steps line up. The stepped commands pass the longest step name of the run, or of a step's `nested_rows` one indent in, widened by any wider nested row as the run goes; `bake update` hands its width to `post-update` in the internal variable `_BAKE_ROW_WIDTH`.
+- `console.success` and `console.info` (to stderr) inside a step that has a window go into it like a command's output: gone on a pass, under the gutter on a failure. `console.warning` and `console.error` always print loose, above the window.
+
+`StepBatch(names, collapse=..., name_width=...)` (`bake/ui/run/step_batch.py`) shows steps that run at the same time, since only one live display can exist. Enter it on the main thread, then run each step on its own thread inside `with batch.step(name):`, which makes the step current in that thread.
+
+- `collapse=True` on an interactive terminal: one live display with a line per running step and up to 3 of its latest output lines under it (`ROW_LINES`), fewer when the running steps would not fit the terminal; a step with no room for any keeps its last line on its own line. A step that ends prints its result line above the display, in finish order, and a failure prints its record under the gutter as a collapsing step does.
+- Elsewhere (a log, GitHub Actions, `collapse=False`, inside another step): each step's output is held and printed whole when it ends, in the order of `names`, in the shape `step()` gives it there (`● name`, the lines, the result line; a `::group::` in GitHub Actions; folded into the outer step's window). A step printed as an open block (not a GitHub Actions group, not folded) runs its commands with `quiet_commands`, as `ctx.step` does, so a passing command prints no result line under either `collapse` setting.
+- Every `run()` in a batch step reads its output through pipes into the step's row. `interactive=True` raises, because the terminal is shared. Output printed straight to the console (`console.echo`, `script_block`, a warning) is not held and prints at once.
+- Ctrl-C (a `KeyboardInterrupt` leaving the `with` block) prints no more rows and kills the commands the steps are running.
 
 ## A single shell command
 
@@ -130,6 +147,7 @@ built
 - On an interactive POSIX terminal (stdout a terminal too) a spinner shows the command until its first output. A streamed command then prints `❯ cmd` and its raw output through the pty relay the sequential runner uses; a quiet one never prints the `❯` line. Elsewhere (piped, CI, Windows) `❯ cmd` comes first.
 - Every command ends with `✓ name  time` or `✗ name  exit N  time`, also with `check=False`. A `stream=False` failure follows with its output under the `│` gutter (stdout, then stderr), unless `redact=True`.
 - `echo=False` prints nothing, except the result line (and captured output) of a `check=True` failure.
+- Output that bake relays (the pty relay, a streamed capture, and every streamed command in GitHub Actions) that ends without a newline gets one when the command ends, so bake's next line starts at column 0. In GitHub Actions a `::error::` glued to a tool's trailing `\x1b[0m` is not an annotation. Elsewhere a streamed command writes straight to the terminal and bake cannot see where it stopped.
 - `dry_run=True` prints `❯ cmd` only.
 
 `collapse=True` (needs `stream=True`, `ValueError` otherwise) shows the latest output instead of streaming it, like `docker build`:
@@ -143,7 +161,7 @@ built
 ```
 
 - Only on an interactive console (`console.err.is_interactive`; no pty needed, so Windows too). Elsewhere it streams as `collapse=False` does.
-- stdout and stderr are read on two pipes, line by line, into the display (`BatchDisplay(window=8)`); the window shows their last 8 lines in arrival order, fewer on a short terminal, cut with `…`, a `\r` progress line at its last state. `capture_output=True` still returns them apart.
+- stdout and stderr are read on two pipes, line by line, into the display (`BatchDisplay(window=8)`); the window shows their last 8 lines in arrival order, fewer on a short terminal or when several entries run (each running entry keeps its line, and the output lines are shared out), cut with `…`, a `\r` progress line at its last state. `capture_output=True` still returns them apart.
 - A pass leaves the result line. `echo=False` draws no window and leaves nothing on a pass. A failure leaves the result line and the full output under the `│` gutter, also with `echo=False` or `check=False`, since the output was only ever in the window; `redact=True` keeps it to the result line.
 - `run_script(collapse=True)` names the window by the script's title; `run_uv(collapse=True)` streams by default.
 
@@ -166,8 +184,9 @@ built
 ```
 
 - A live line shows a spinner, the bold name, the dimmed last visible line of the entry's output (its command until it writes any; a `\r` progress line shows its last state, ANSI stripped) and the elapsed time. It is capped at 100 columns and cut with `…`, never wrapped.
+- Inside a collapsing step the rows draw in the step's live area, each with up to 3 of its latest output lines under it (`ROW_LINES`), shared as a step batch's are; the line then keeps the command.
 - With more running entries than terminal rows, the live lines end in `… N more running`; finished lines scroll away above.
-- Redrawing is decided by `console.err.is_interactive`, not by whether it is a terminal: GitHub Actions forces a terminal for colour but is never interactive. `TTY_INTERACTIVE=0` turns redrawing off.
+- Redrawing is decided by `console.err.is_interactive`, not by whether it is a terminal: GitHub Actions forces a terminal for colour but is never interactive, and neither is a pipe or a file that `FORCE_COLOR` makes rich read as a terminal (a bake started by `ctx.run` or foreach with its output captured). `TTY_INTERACTIVE=0` turns redrawing off, and `TTY_INTERACTIVE=1` turns it on where the stream is not a terminal.
 - Ctrl-C kills the running entries' process trees, clears the live lines, shows the cursor and exits 130 without waiting.
 
 What is printed, the same on a terminal and piped:
@@ -185,7 +204,7 @@ What is printed, the same on a terminal and piped:
 
 - No start lines. One result line per entry when it ends, names padded to the longest one.
 - A parallel entry's output is read line by line while it runs, stderr merged into stdout (`run_lines` in `bake/ui/run/main.py`), and kept. A failed entry's output follows its result line at once under a `│` gutter, in written order. On an interactive terminal a long line wraps with the gutter repeated; piped or in CI (GitHub Actions forces a terminal but is not interactive) it goes out whole.
-- The summary counts passed, failed and skipped (never started after a fail-fast stop), then lists the failed names only.
+- The summary counts passed, failed and skipped (never started after a fail-fast stop), then lists the failed names only. A stepped command's tally also counts warned steps, and its skipped count includes the steps that returned `Skip`.
 - `--dry-run` prints `● name  $ command` per entry and no summary.
 - A sequential batch prints `● name  $ command` before each entry and its result line after; the entry's raw output goes straight to the terminal in between (not captured, not changed, so prompts, colours and progress bars still work, and a failure is not printed twice). Then the same summary.
 - On an interactive POSIX terminal, a sequential entry shows the parallel live line (spinner, name, command, elapsed time) until it writes its first byte. The line is then erased, `● name` is printed, and the raw output follows. An entry that never writes ends as one result line. The child gets a pty for its output, so it still sees a terminal; stdin stays the real one, so prompts work. Elsewhere (CI, piped, a redirected stdout, Windows) the entry runs as above, with no spinner.
@@ -221,7 +240,7 @@ Pieces the batch display and the console helpers share:
 
 - `MARKS`: one mark per meaning, `ASCII_MARKS` when the console's encoding has no Unicode (`supports_unicode()`, the rule `console.ARROW` follows): `●` (`*`) an entry or a step starts, `✓`/`✗` (`+`/`x`) a result, `!` a warning, `❯` (`>`) a shell command, `│` (`|`) gutter of captured output.
 - `format_duration(seconds)`: `0.8s`, `1m05s`.
-- `result_line(name, exit_code, seconds, name_width=..., name_style=...)`: `✓ name  time` or `✗ name  exit N  time`; `name_style` is `bold`, or `dim` for a command inside a step.
+- `result_line(name, exit_code, seconds, name_width=..., name_style=..., status=..., note=..., indent=...)`: `✓ name  time`, `! name  time`, `- name  note  time` or `✗ name  exit N  time`; `name_style` is `bold`, or `dim` for a command inside a step.
 - `start_line(name, command, name_width=...)`: `● name  $ command`; `command=None` prints `● name` alone.
 - `gutter_block(lines)`: captured output under ` │`; `GutterLine` wraps on an interactive terminal and goes out whole otherwise.
 - `print_lines(console, lines)`: prints them, with every style dropped on a no-colour console.

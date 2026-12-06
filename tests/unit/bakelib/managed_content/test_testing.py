@@ -18,6 +18,8 @@ from bakelib.spaces.base import BaseSpace
 
 
 class KitSpace(BaseSpace):
+    bake_manage_content = True
+
     def _get_managed_files(self) -> dict[str, ManagedFile]:
         return {
             **super()._get_managed_files(),
@@ -37,6 +39,8 @@ from bakelib.spaces.base import BaseSpace
 
 
 class ToolSpace(BaseSpace):
+    bake_manage_content = True
+
     @abstractmethod
     def tool_name(self) -> str: ...
 
@@ -295,6 +299,8 @@ from bakelib.spaces.base import BaseSpace
 
 
 class FlakySpace(BaseSpace):
+    bake_manage_content = True
+
     def _get_managed_files(self) -> dict[str, ManagedFile]:
         template = "b.yml" if Path("flaky.yml").exists() else "a.yml"
         return {**super()._get_managed_files(), "flaky.yml": ManagedFile(__package__, template)}

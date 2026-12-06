@@ -1,17 +1,28 @@
 import subprocess
 import threading
 import time
-from collections.abc import Generator
+from collections.abc import Callable, Generator
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass
 
 import typer
+from rich.console import Console, ConsoleOptions, RenderableType, RenderResult
 from rich.live import Live
 from rich.text import Text
 
 from bake.ui import console
-from bake.ui.look import MARKS, gutter_block, print_lines, result_line, start_line
+from bake.ui.look import (
+    MARKS,
+    RowStatus,
+    cmd_line,
+    gutter_block,
+    print_lines,
+    result_line,
+    start_line,
+    to_ansi,
+    to_plain,
+)
 from bake.ui.run.display import (
     MAX_LIVE_WIDTH,
     BatchDisplay,
@@ -19,17 +30,34 @@ from bake.ui.run.display import (
     EntryEnded,
     EntryStarted,
     EntryWrote,
-    LiveFrame,
 )
 from bake.utils.settings import bake_settings
 
 COLLAPSE_LINES = 8
+# fewer than a step alone gets: the rows that run together share the screen
+ROW_LINES = 3
 GUTTER_WIDTH = 4
 
-__all__ = ["COLLAPSE_LINES", "StepWindow", "current_step", "fit_result", "step"]
+INTERRUPTED_EXIT_CODE = 130
+
+__all__ = [
+    "COLLAPSE_LINES",
+    "INTERRUPTED_EXIT_CODE",
+    "ROW_INDENT",
+    "ROW_LINES",
+    "StepWindow",
+    "Window",
+    "current_step",
+    "exit_code_of",
+    "fit_result",
+    "mark_step",
+    "step",
+    "step_depth",
+    "widen_step",
+]
 
 
-def _make_live(frame: LiveFrame) -> Live:
+def _make_live(frame: RenderableType) -> Live:
     return Live(
         frame,
         console=console.err,
@@ -40,78 +68,191 @@ def _make_live(frame: LiveFrame) -> Live:
     )
 
 
-def fit_result(name: str, exit_code: int, seconds: float) -> Text:
+def fit_result(
+    name: str,
+    exit_code: int,
+    seconds: float,
+    *,
+    name_width: int = 0,
+    status: RowStatus = "passed",
+    note: str = "",
+) -> Text:
     # cut the name, not the `exit N  time` tail, so the line fits under the gutter
-    tail = len(result_line("", exit_code, seconds).plain)
+    tail = len(result_line("", exit_code, seconds, status=status, note=note).plain)
     room = min(console.err.size.width, MAX_LIVE_WIDTH) - GUTTER_WIDTH - tail
     if len(name) > room:
         name = name[: max(10, room) - len(MARKS.ellipsis)] + MARKS.ellipsis
-    return result_line(name, exit_code, seconds)
+    return result_line(
+        name,
+        exit_code,
+        seconds,
+        name_width=min(name_width, max(10, room)),
+        status=status,
+        note=note,
+    )
 
 
-class StepWindow:
-    # one live window over every command of a collapsing step and the steps folded into it
-    def __init__(self, name: str) -> None:
-        self._display = BatchDisplay(
-            [Entry(name, None)], window=COLLAPSE_LINES, show_fail_output=False
-        )
-        self._display.apply(EntryStarted(0, 0.0))
-        self._lock = threading.Lock()
-        self._t0 = time.monotonic()
-        # what a failure prints under the gutter: a line per finished command, the rest whole
-        self._record: list[str] = []
+class Window:
+    def __init__(
+        self, display: BatchDisplay | None, index: int, lock: threading.Lock, *, trim: bool = True
+    ) -> None:
+        self._display = display
+        self._index = index
+        self._lock = lock
+        # trimmed, a failure prints a line per finished command and the rest whole
+        self._trim = trim
+        self.record: list[str] = []
         self._command_at = 0
         self._command_name = ""
         self._command_echo = True
-        self.resume()
+
+    @property
+    def live(self) -> bool:
+        return self._display is not None
 
     def wrote(self, line: str) -> None:
         with self._lock:
-            self._record.append(line)
-            self._display.apply(EntryWrote(0, line))
+            self.record.append(line)
+            if self._display is not None:
+                self._display.apply(EntryWrote(self._index, line))
 
     def command_started(self, name: str, *, echo: bool) -> None:
-        self._command_at = len(self._record)
+        self._command_at = len(self.record)
         self._command_name, self._command_echo = name, echo
         if echo:
-            self.wrote(f"{MARKS.cmd} {name}")
+            self.wrote(to_ansi(cmd_line(name)))
 
     def command_ended(self, result: Text, *, keep_output: bool, show: bool) -> None:
-        if keep_output:
-            if not self._command_echo:
-                # a failure names its command even when the command ran quietly
-                with self._lock:
-                    self._record.insert(self._command_at, f"{MARKS.cmd} {self._command_name}")
-            self.wrote(result.plain)
-            return
         with self._lock:
-            del self._record[self._command_at :]
-        if show:
-            self.wrote(result.plain)
+            if keep_output and not self._command_echo:
+                # a failure names its command even when the command ran quietly
+                self.record.insert(self._command_at, to_ansi(cmd_line(self._command_name)))
+            elif not keep_output and self._trim:
+                del self.record[self._command_at :]
+        if keep_output or show:
+            self.wrote(to_ansi(result))
+
+    def process_started(self, proc: subprocess.Popen) -> None:
+        _ = proc
+
+    def pause(self) -> None:
+        pass  # no live rows to stop: only StepWindow redraws
+
+    def resume(self) -> None:
+        pass  # no live rows to restart: only StepWindow redraws
+
+    def widen(self, name_width: int) -> None:
+        _ = name_width
+
+
+@dataclass(frozen=True, slots=True)
+class _Nested:
+    display: BatchDisplay
+    lock: threading.Lock
+    now: Callable[[], float]
+
+
+class _StepFrame:
+    def __init__(self, window: "StepWindow") -> None:
+        self._window = window
+
+    def __rich_console__(self, console: Console, options: ConsoleOptions) -> RenderResult:
+        lines = self._window.frame(options.max_width, console.size.height)
+        yield from (to_plain(line) for line in lines) if console.no_color else lines
+
+
+class StepWindow(Window):
+    def __init__(self, name: str, *, name_width: int = 0, indent: int = 0) -> None:
+        display = BatchDisplay(
+            [Entry(name, None)],
+            window=COLLAPSE_LINES,
+            show_fail_output=False,
+            name_width=name_width,
+            indent=indent,
+        )
+        display.apply(EntryStarted(0, 0.0))
+        super().__init__(display, 0, threading.Lock())
+        self._shown = display
+        # the rows of a batch run inside the step: printed under the step's row when it ends
+        self._kept: list[Text] = []
+        self._nested: _Nested | None = None
+        self._t0 = time.monotonic()
+        self.resume()
+
+    @property
+    def live(self) -> bool:
+        # paused for an interactive command, the terminal is the command's: print, do not fold
+        return not self._paused
 
     def pause(self) -> None:
         self._live.stop()
+        self._paused = True
 
     def resume(self) -> None:
         # a new Live: a restarted one first erases as many lines as it drew before, now output
-        self._live = _make_live(LiveFrame(self._display, self._lock, self._now))
+        self._live = _make_live(_StepFrame(self))
         self._live.start()
+        self._paused = False
 
-    def close(self, exit_code: int, seconds: float) -> None:
+    def widen(self, name_width: int) -> None:
+        with self._lock:
+            self._shown.widen(name_width)
+
+    def keep(self, lines: list[Text]) -> None:
+        with self._lock:
+            self._kept += lines
+
+    @contextmanager
+    def nest(
+        self, display: BatchDisplay, lock: threading.Lock, now: Callable[[], float]
+    ) -> Generator[None]:
+        # one live area: the batch's running rows draw under the step's row
+        self._nested = _Nested(display, lock, now)
+        try:
+            yield
+        finally:
+            self._nested = None
+
+    def frame(self, width: int, height: int) -> list[Text]:
+        with self._lock:
+            own = self._shown.frame(width, height, self._now())
+            kept = list(self._kept)
+        nested = self._nested
+        running: list[Text] = []
+        if nested is not None:
+            with nested.lock:
+                # the rows share what the step's own lines leave of the terminal
+                running = nested.display.frame(width, max(2, height - len(own)), nested.now())
+        # the latest finished rows, as many as the terminal has room for
+        room = max(0, height - 1 - len(own) - len(running))
+        return [*own, *kept[len(kept) - min(room, len(kept)) :], *running]
+
+    def close(
+        self, exit_code: int, seconds: float, status: RowStatus = "passed", note: str = ""
+    ) -> None:
         self._live.stop()
         with self._lock:
-            lines = self._display.apply(EntryEnded(0, exit_code, seconds))
+            lines = self._shown.apply(EntryEnded(0, exit_code, seconds, status, note))
+            lines += self._kept
         if exit_code:
-            lines += gutter_block(self._record)
+            lines += gutter_block(self.record)
         print_lines(console.err, lines)
 
     def _now(self) -> float:
         return time.monotonic() - self._t0
 
 
-@dataclass(frozen=True, slots=True)
+@dataclass(slots=True)
 class _Step:
-    window: StepWindow | None
+    window: Window | None
+    name: str = ""
+    outer: "_Step | None" = None
+    # rows opened inside this step line up with its own
+    name_width: int = 0
+    # an open step whose row reports the commands that pass, as a folded row does
+    quiet_commands: bool = False
+    status: RowStatus = "passed"
+    note: str = ""
 
 
 _current: ContextVar[_Step | None] = ContextVar("bake_step", default=None)
@@ -121,7 +262,39 @@ def current_step() -> _Step | None:
     return _current.get()
 
 
-def _exit_code(exc: BaseException) -> int:
+def step_depth() -> int:
+    depth, step = 0, _current.get()
+    while step is not None:
+        depth, step = depth + 1, step.outer
+    return depth
+
+
+def mark_step(status: RowStatus, note: str = "") -> None:
+    step = _current.get()
+    if step is None:
+        return
+    step.status, step.note = status, note
+    if status != "warned":
+        return
+    # a warning anywhere inside a step is a warning of that step too
+    outer = step.outer
+    while outer is not None:
+        if outer.status == "passed":
+            outer.status = "warned"
+        outer = outer.outer
+
+
+def widen_step(name_width: int) -> None:
+    # a nested row wider than its step moves the step's time, and the rows after it, to line up
+    step = _current.get()
+    if step is None or name_width <= step.name_width:
+        return
+    step.name_width = name_width
+    if step.window is not None:
+        step.window.widen(name_width)
+
+
+def exit_code_of(exc: BaseException) -> int:
     match exc:
         case typer.Exit():
             return exc.exit_code
@@ -132,56 +305,129 @@ def _exit_code(exc: BaseException) -> int:
         case SystemExit(code=None):
             return 0
         case KeyboardInterrupt():
-            return 130
+            return INTERRUPTED_EXIT_CODE
         case _:
             return 1
 
 
+# the spaces a row moves right for each step around it
+ROW_INDENT = 2
+
+
 def _print_marker(marker: str) -> None:
-    console.err.print(marker, markup=False, highlight=False, emoji=False)
+    console.err.print(marker, **console.VERBATIM)
 
 
-def _open(name: str, folded: StepWindow | None, group: bool, collapse: bool) -> StepWindow | None:
+def _open(
+    name: str,
+    folded: Window | None,
+    group: bool,
+    collapse: bool,
+    name_width: int,
+    indent: int = 0,
+) -> StepWindow | None:
     if folded is not None:
-        folded.wrote(start_line(name, None).plain)
+        folded.wrote(to_ansi(start_line(name, None)))
     elif group:
         _print_marker(f"::group::{name}")
     elif collapse and console.err.is_interactive:
-        return StepWindow(name)
+        return StepWindow(name, name_width=name_width, indent=indent)
     else:
-        print_lines(console.err, [start_line(name, None)])
+        print_lines(console.err, [start_line(name, None, indent=indent)])
     return None
 
 
-def _close(name: str, exit_code: int, seconds: float, own: StepWindow | None, group: bool) -> None:
+def _close(
+    name: str,
+    exit_code: int,
+    seconds: float,
+    own: StepWindow | None,
+    group: bool,
+    row: _Step,
+    indent: int = 0,
+) -> None:
     if own is not None:
-        own.close(exit_code, seconds)
-    else:
+        own.close(exit_code, seconds, row.status, row.note)
+        return
+    if group:
+        _print_marker("::endgroup::")
+    line = result_line(
+        name,
+        exit_code,
+        seconds,
+        name_width=row.name_width,
+        status=row.status,
+        note=row.note,
+        indent=indent,
+    )
+    print_lines(console.err, [line])
+
+
+def _end(
+    name: str,
+    exit_code: int,
+    seconds: float,
+    folded: Window | None,
+    own: StepWindow | None,
+    group: bool,
+    row: _Step,
+    indent: int = 0,
+    dry_run: bool = False,
+) -> None:
+    # a dry run ran nothing to pass, so a passed step ends without a result line
+    if dry_run and exit_code == 0 and row.status == "passed":
         if group:
             _print_marker("::endgroup::")
-        print_lines(console.err, [result_line(name, exit_code, seconds)])
-    console.err.print()
+        return
+    if folded is None:
+        _close(name, exit_code, seconds, own, group, row, indent)
+        return
+    line = fit_result(
+        name, exit_code, seconds, name_width=row.name_width, status=row.status, note=row.note
+    )
+    folded.wrote(to_ansi(line))
 
 
 @contextmanager
-def step(name: str, *, collapse: bool = False, dry_run: bool = False) -> Generator[None]:
-    outer = _current.get()
-    t0 = time.monotonic()
-    folded = outer.window if outer is not None else None
-    group = outer is None and bake_settings.github_actions
-    # a dry run prints each command, which a collapsing window would hide
-    own = _open(name, folded, group, collapse and not dry_run)
-    token = _current.set(_Step(own or folded))
+def _entered(row: _Step, ended: Callable[[int, _Step], None]) -> Generator[None]:
+    token = _current.set(row)
     exit_code = 0
     try:
         yield
     except BaseException as exc:
-        exit_code = _exit_code(exc)
+        exit_code = exit_code_of(exc)
         raise
     finally:
         _current.reset(token)
-        seconds = time.monotonic() - t0
-        if folded is not None:
-            folded.wrote(fit_result(name, exit_code, seconds).plain)
-        else:
-            _close(name, exit_code, seconds, own, group)
+        ended(exit_code, row)
+
+
+@contextmanager
+def step(
+    name: str,
+    *,
+    collapse: bool = False,
+    dry_run: bool = False,
+    name_width: int = 0,
+    quiet_commands: bool = False,
+) -> Generator[None]:
+    outer = _current.get()
+    t0 = time.monotonic()
+    folded = outer.window if outer is not None else None
+    group = outer is None and bake_settings.github_actions_workflow_commands()
+    indent = 0 if folded is not None else ROW_INDENT * step_depth()
+    # a dry run prints each command, which a collapsing window would hide
+    own = _open(name, folded, group, collapse and not dry_run, name_width, indent)
+    row = _Step(
+        own or folded,
+        name,
+        outer,
+        name_width,
+        quiet_commands=quiet_commands and own is None and folded is None and not group,
+    )
+
+    def ended(exit_code: int, row: _Step) -> None:
+        _end(name, exit_code, time.monotonic() - t0, folded, own, group, row, indent, dry_run)
+
+    with _entered(row, ended):
+        yield

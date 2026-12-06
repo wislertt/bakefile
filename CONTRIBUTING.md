@@ -5,9 +5,39 @@
 - Coding standards, including test conventions: [CODING_STANDARDS.md](./CODING_STANDARDS.md).
 - Architecture and load flow: [docs/reference/architecture.md](./docs/reference/architecture.md).
 - Vocabulary: [GLOSSARY.md](./GLOSSARY.md). Decisions and their reasons: [docs/adr/](./docs/adr/).
-- Run `bake lint` and `bake test` before committing. `bake lint --slow` adds the locked-pins guard, which CI runs. `bake test-integration` runs the slow tests. Targeted runs: `uv run pytest <path>::<test> -v`.
+- Run `bake lint` and `bake test` before committing. `bake lint --all-tiers` (`-a`) runs every tier, as CI does, and so adds the locked-pins guard. `bake test-integration` runs the slow tests. Targeted runs: `uv run pytest <path>::<test> -v`.
 - Before writing tests, read [tests/README.md](./tests/README.md).
 - Dependency bumps, with any small code changes they need, can go in any PR. Give a bump its own PR only when it needs large code changes.
+
+## Betas and release candidates
+
+A [beta](./GLOSSARY.md) lets a downstream repo try breaking changes before they reach `main`; a [release candidate](./GLOSSARY.md) is optional, for when a beta needed large fixes. The `publish-pypi` job in `.github/workflows/ci.yml` publishes one to PyPI on every push to a pull request from `develop` or a `release/N` branch that carries the `pre-release` label, under the same condition that creates the pre-release tag. PyPI versions are permanent, and the job does not wait for the test or lint jobs, so the order below matters.
+
+**The branches:**
+
+```text
+feature PRs ──squash──▶ develop
+develop ──PR, pre-release label──▶ main        beta:              0.0.95b1.post3, then the final release
+```
+
+`develop` lives for one feature effort: create it from `main`, and delete it once it reaches `main`. To add a release candidate, open `release/N` from `develop` and its pull request into `main` instead: it publishes `0.0.95rc1.post3`.
+
+**Publishing:**
+
+1. Open the pull request (`develop` into `main` for betas, or `release/N` into `main` for release candidates) without the label and get CI green.
+2. Add the `pre-release` label and rerun the ci workflow. That run publishes the first one.
+3. From then on every push to the pull request publishes a new one, a merged ticket branch included. Remove the label to pause publishing, and add it again to resume.
+4. To release, remove the label and squash-merge the pull request into `main`.
+
+The version is zerv's as it comes: the next patch, then `b1` on `develop` or `rc` plus the branch number on `release/N`, then `post` plus the commit distance, for example `0.0.95b1.post3` or `0.0.95rc1.post3`. PEP 440 orders them beta, release candidate, final. Published versions have gaps. A beta or release candidate gets its git tag and no GitHub release.
+
+**Pre-release lower bounds:** a lower bound that is itself a pre-release (`bakefile>=0.0.42a0`) makes uv accept pre-releases, so `uv lock --upgrade` in that repo takes a beta or release candidate unasked. Replace it with a final version in each repo that has one. Every other repo is safe: a final lower bound never resolves to a pre-release, and mise's `latest` skips them.
+
+**Trying one in a repo:**
+
+- Opt in with an exact pin in the project's dependencies: `bakefile[lib]==0.0.95b1.post3`. A stable global `bake` is enough, because it re-invokes under the `bakefile.py`'s Python and so runs the pre-release's code.
+- Leave by changing the pin to `>=` the final version: `bakefile[lib]>=0.0.95`.
+- For a global trial (the Global `bakefile.py`, or a repo that relies on the pipx copy), install the exact version: `mise use -g 'pipx:bakefile[extras=locked]@0.0.95b1.post3'`. Go back with the same command and `@latest`.
 
 ## CI caching
 

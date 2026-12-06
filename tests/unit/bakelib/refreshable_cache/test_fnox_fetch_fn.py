@@ -41,7 +41,9 @@ def tools_on_path(monkeypatch: pytest.MonkeyPatch) -> None:
 def _setup_project(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     monkeypatch.chdir(tmp_path)
     key_file = tmp_path / "age.txt"
-    subprocess.run(["age-keygen", "-o", str(key_file)], capture_output=True, check=True)
+    subprocess.run(
+        ["age-keygen", "-pq=false", "-o", str(key_file)], capture_output=True, check=True
+    )
     pubkey = subprocess.run(
         ["age-keygen", "-y", str(key_file)], capture_output=True, text=True, check=True
     ).stdout.strip()

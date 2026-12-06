@@ -1,7 +1,10 @@
 {
     $schema: "https://docs.renovatebot.com/renovate-schema.json",
+    // (editable) presets
+{% editable extends %}
     extends: ["config:recommended"],
-    // (editable)
-{% editable rules %}
+{% endeditable %}
+    // (editable) more entries below
+{% editable repo %}
 {% endeditable %}
 }
