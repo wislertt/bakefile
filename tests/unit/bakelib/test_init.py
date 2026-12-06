@@ -173,10 +173,9 @@ def test_star_import_includes_version() -> None:
     assert namespace["__version__"] == version("bakefile")
 
 
-@pytest.mark.parametrize("name", ["no_such_name"])
-def test_unknown_name_raises_attribute_error(name: str) -> None:
-    with pytest.raises(AttributeError, match=name):
-        getattr(bakelib, name)
+def test_unknown_name_raises_attribute_error() -> None:
+    with pytest.raises(AttributeError, match="no_such_name"):
+        bakelib.no_such_name  # noqa: B018
 
 
 def test_exports_every_public_reusable_bakebook_and_extension_point() -> None:
@@ -214,6 +213,10 @@ def test_star_import_gives_the_objects_each_module_defines() -> None:
 @pytest.mark.usefixtures("uncached")
 def test_dir_lists_every_public_name_before_first_access() -> None:
     assert set(dir(bakelib)) >= EXPORTS
+
+
+def test_dir_lists_only_the_public_names() -> None:
+    assert dir(bakelib) == sorted(EXPORTS)
 
 
 @pytest.mark.usefixtures("uncached")

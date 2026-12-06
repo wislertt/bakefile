@@ -57,7 +57,7 @@ class _Invoked(NamedTuple):
     pyver: str
 
 
-# Prints the same line as `bake --version` from dist metadata, without importing bake.
+# importing bake in the target Python to ask its version costs about a second
 _METADATA_PROBE = (
     "import importlib.metadata, importlib.util, os, platform\n"
     "spec = importlib.util.find_spec('bake')\n"

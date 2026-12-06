@@ -15,14 +15,13 @@ def _ignore(*_args: object, **_kwargs: object) -> None:
 
 
 class _LauncherLogger:
-    @property
-    def debug(self) -> Callable[..., None]:
+    def __getattr__(self, name: str) -> Callable[..., None]:
         # no handler exists until something imports logging, so the first process never loads it
         logging = sys.modules.get("logging")
         if logging is None:
             return _ignore
         # under "bake" so BAKE_LOG's bake=<level> keeps covering these logs
-        return logging.getLogger("bake.launcher").debug
+        return getattr(logging.getLogger("bake.launcher"), name)
 
 
 logger = _LauncherLogger()

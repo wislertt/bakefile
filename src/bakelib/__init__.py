@@ -1,4 +1,4 @@
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
     from bakelib import _params as params
@@ -138,7 +138,7 @@ __all__ = [
 ]
 
 
-# each public name loads from its module on first access (ADR 0022)
+# importing every Space and Bakebook up front loads modules a bakefile never uses (ADR 0022)
 _SUBMODULES = {"params": "bakelib._params", "suppress": "bakelib.utils.suppress"}
 _EXPORTS = {
     "BaseEnv": "bakelib.bakebooks.environ",
@@ -207,7 +207,7 @@ _EXPORTS = {
 }
 
 
-def __getattr__(name: str) -> object:
+def __getattr__(name: str) -> Any:
     if name == "__version__":
         from bake.cli.utils.version import _get_version
 
@@ -226,4 +226,4 @@ def __getattr__(name: str) -> object:
 
 
 def __dir__() -> list[str]:
-    return sorted({*globals(), *__all__})
+    return sorted(__all__)

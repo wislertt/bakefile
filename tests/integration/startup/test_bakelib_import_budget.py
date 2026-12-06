@@ -5,8 +5,7 @@ import pytest
 
 from tests.utils.startup_trace import TracedRun, installed_command, run_traced
 
-# loaded only by the task that needs them: a secret, `clean`, a machine-locked or retried step,
-# a gitignore fetch
+# loaded only by the tasks that need them (secrets, clean, locked or retried steps, gitignore)
 BAKELIB_BLOCKLIST = [
     "filelock",
     "keyring",
