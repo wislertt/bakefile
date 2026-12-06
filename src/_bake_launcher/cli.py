@@ -1,11 +1,14 @@
 import os
 import sys
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Literal, TypeVar
 
 from _bake_launcher import trace
 from _bake_launcher.handover import Handover
-from _bake_launcher.options import BakeOptions, expand_args, parse_bake_options
+from _bake_launcher.options import BakeOptions, expand_args, parse_bake_options, parse_bakefile_args
+from _bake_launcher.output import print_using
 from _bake_launcher.reinvoke import reinvoke
 from _bake_launcher.resolution import BakefileResolution, resolve_bakefile_path
 from _bake_launcher.script_envs import count_script_envs, uv_cache_dir
@@ -14,6 +17,10 @@ from _bake_launcher.target_python import TargetPythonLookup, find_target_python
 from _bake_launcher.uv import uv_runner
 
 BAKE_CLI_MODULE = "bake.cli.bake"
+BAKEFILE_CLI_MODULE = "bake.cli.bakefile"
+
+CliModule = Literal["bake.cli.bake", "bake.cli.bakefile"]
+_T = TypeVar("_T")
 
 
 class _FallbackError(Exception):
@@ -22,6 +29,7 @@ class _FallbackError(Exception):
 
 @dataclass(frozen=True)
 class _Plan:
+    cli_module: CliModule
     settings: LauncherSettings
     options: BakeOptions
     resolution: BakefileResolution
@@ -31,16 +39,31 @@ class _Plan:
 def bake() -> None:
     trace.phase("launcher")
     try:
-        plan = _plan_bake()
+        plan = _guarded(_plan_bake)
     except _FallbackError as e:
         trace.launcher("fallback", str(e))
         _run_bake(None)
         return
     trace.launcher("fast")
-    python = plan.lookup.python if plan.lookup else None
-    if python is not None and python != Path(sys.executable):
-        _reinvoke(plan, python)
+    _reinvoke_if_needed(plan)
     _run_bake(Handover(plan.resolution, plan.lookup))
+
+
+def bakefile() -> None:
+    trace.phase("launcher")
+    try:
+        plan = _guarded(_plan_bakefile)
+    except _FallbackError as e:
+        trace.launcher("fallback", str(e))
+        _run_bakefile(None)
+        return
+    if plan is None:
+        trace.launcher("fast", "in_process")
+        _run_bakefile(None)
+        return
+    trace.launcher("fast")
+    _reinvoke_if_needed(plan)
+    _run_bakefile(Handover(plan.resolution, plan.lookup))
 
 
 def _run_bake(handover: Handover | None) -> None:
@@ -49,9 +72,15 @@ def _run_bake(handover: Handover | None) -> None:
     main(handover=handover)
 
 
-def _plan_bake() -> _Plan:
+def _run_bakefile(handover: Handover | None) -> None:
+    from bake.cli.bakefile.main import main
+
+    main(handover=handover)
+
+
+def _guarded(plan: Callable[[list[str]], _T]) -> _T:
     try:
-        return _plan(_args())
+        return plan(_args())
     except _FallbackError:
         raise
     except KeyboardInterrupt as e:
@@ -66,33 +95,66 @@ def _args() -> list[str]:
     return expand_args(args) if os.name == "nt" else args
 
 
-def _plan(args: list[str]) -> _Plan:
-    try:
-        settings = read_settings()
-    except UnsupportedSettingsError as e:
-        raise _FallbackError(str(e)) from e
+def _plan_bake(args: list[str]) -> _Plan:
+    settings = _settings()
     options = parse_bake_options(args)
     if options is None:
         raise _FallbackError("options")
+    return _plan(BAKE_CLI_MODULE, settings, options)
+
+
+def _plan_bakefile(args: list[str]) -> _Plan | None:
+    parsed = parse_bakefile_args(args)
+    if parsed is None:
+        raise _FallbackError("options")
+    if not parsed.reinvokes:
+        # only env and export load the bakebook; bake runs the rest as today
+        return None
+    return _plan(BAKEFILE_CLI_MODULE, _settings(), parsed.options)
+
+
+def _settings() -> LauncherSettings:
+    try:
+        return read_settings()
+    except UnsupportedSettingsError as e:
+        raise _FallbackError(str(e)) from e
+
+
+def _plan(cli_module: CliModule, settings: LauncherSettings, options: BakeOptions) -> _Plan:
     resolution = resolve_bakefile_path(
         options.chdir, options.file_name, options.use_global, settings.global_dir
     )
     if not resolution.found:
-        return _Plan(settings, options, resolution, None)
+        return _Plan(cli_module, settings, options, resolution, None)
     run_uv = uv_runner(colors_enabled=settings.colors_enabled)
-    lookup = find_target_python(resolution.path, BAKE_CLI_MODULE, run_uv)
-    return _Plan(settings, options, resolution, lookup)
+    lookup = find_target_python(resolution.path, cli_module, run_uv)
+    return _Plan(cli_module, settings, options, resolution, lookup)
 
 
-def _reinvoke(plan: _Plan, python: Path) -> None:
+def _reinvoke_if_needed(plan: _Plan) -> None:
+    python = plan.lookup.python if plan.lookup else None
+    if python is None or python == Path(sys.executable):
+        return
     resolution = plan.resolution
     trace.resolved(resolution.path, plan.options.book_name, Path.cwd())
-    standalone = plan.lookup is not None and plan.lookup.standalone
-    # environments-v*/<env>/bin/python: the real cache, even with cache-dir set in uv.toml
-    cache_dir = python.parents[3] if standalone else uv_cache_dir()
-    _warn_if_many_script_envs(resolution.path.name, cache_dir, plan.settings.script_env_warn_limit)
+    settings = plan.settings
+    if plan.cli_module == BAKEFILE_CLI_MODULE:
+        # bakefile checks uv's cache before it looks for the target Python, as it did
+        cache_dir = uv_cache_dir()
+    elif plan.lookup is not None and plan.lookup.standalone:
+        # environments-v*/<env>/bin/python: the real cache, even with cache-dir set in uv.toml
+        cache_dir = python.parents[3]
+    else:
+        cache_dir = uv_cache_dir()
+    _warn_if_many_script_envs(resolution.path.name, cache_dir, settings.script_env_warn_limit)
+    if plan.cli_module == BAKEFILE_CLI_MODULE:
+        print_using(
+            resolution.path,
+            colors_enabled=settings.colors_enabled,
+            github_actions=settings.github_actions,
+        )
     reinvoke(
-        python, BAKE_CLI_MODULE, args=sys.argv[1:], bakefile_path=resolution.path, cwd=Path.cwd()
+        python, plan.cli_module, args=sys.argv[1:], bakefile_path=resolution.path, cwd=Path.cwd()
     )
 
 

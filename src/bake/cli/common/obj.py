@@ -78,6 +78,7 @@ class BakefileObject:
     remaining_args: list[str] | None = None
     is_chain_commands: bool = DEFAULT_IS_CHAIN_COMMAND
     summary: RunSummary = field(default_factory=RunSummary)
+    target_lookup: "TargetPythonLookup | None" = None
 
     def __post_init__(self):
         validate_file_name(self.file_name)
@@ -134,7 +135,7 @@ class BakefileObject:
                 self.bakefile_path,
                 cli_module=reinvoke_cli_module,
                 cwd=self.invocation_dir,
-                lookup=target_lookup,
+                lookup=target_lookup or self.target_lookup,
             )
             # If returned above, we're in the correct Python
             trace.handover("in_process")

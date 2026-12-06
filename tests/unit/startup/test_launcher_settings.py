@@ -5,6 +5,15 @@ import pytest
 from _bake_launcher.settings import UnsupportedSettingsError, read_settings
 
 
+@pytest.mark.parametrize(("value", "expected"), [("true", True), ("TRUE", True), ("0", False)])
+def test_github_actions_reads_like_a_pydantic_bool(
+    value: str, expected: bool, tmp_path: Path
+) -> None:
+    settings = read_settings({"GITHUB_ACTIONS": value}, dotenv=tmp_path / ".env")
+
+    assert settings.github_actions is expected
+
+
 def test_global_dir_follows_bake_config_dir_in_any_case(tmp_path: Path) -> None:
     settings = read_settings({"bake_config_dir": str(tmp_path)}, dotenv=tmp_path / ".env")
 
@@ -29,6 +38,7 @@ def test_empty_values_count_as_unset(tmp_path: Path) -> None:
         {"BAKE_LOG": "debug"},
         {"BAKE_LOG_VERBOSITY": "2"},
         {"BAKE_SCRIPT_ENV_WARN_LIMIT": "many"},
+        {"GITHUB_ACTIONS": "maybe"},
     ],
 )
 def test_settings_the_launcher_leaves_to_bake(environ: dict[str, str], tmp_path: Path) -> None:

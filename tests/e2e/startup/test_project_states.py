@@ -64,9 +64,24 @@ def test_bake_inside_the_project_venv_runs_in_one_process(project: Path, run_cel
     assert len(run.uv_python_finds) == 1
 
 
+def test_bakefile_inside_the_project_venv_runs_in_one_process(
+    project: Path, run_cell: RunCell
+) -> None:
+    run = run_cell([venv_command(project, "bakefile"), "env", "greeting"], cwd=project)
+
+    assert run.result.returncode == 0, run.result.stderr
+    assert run.result.stdout.splitlines()[-1] == "hi"
+    assert run.result.stderr.count(f"Using: {project / 'bakefile.py'}") == 1
+    assert run.roles == {"first"}
+    assert run.one("handover")["mode"] == "in_process"
+    assert run.subprocesses("reinvoke") == []
+    assert len(run.uv_python_finds) == 1
+
+
 @ubuntu_only
 def test_bf_is_bakefile(project: Path, run_cell: RunCell) -> None:
     run = run_cell(["bf", "env", "greeting"], cwd=project)
+    bakefile = run_cell(["bakefile", "env", "greeting"], cwd=project)
 
     assert run.result.returncode == 0, run.result.stderr
     assert run.result.stdout.splitlines()[-1] == "hi"
@@ -74,6 +89,22 @@ def test_bf_is_bakefile(project: Path, run_cell: RunCell) -> None:
     command_start = run.one("command_start", "reinvoked")
     assert _prefix(command_start["prefix"]) == (project / ".venv").resolve()
     assert len(run.subprocesses("reinvoke")) == 1
+    assert (run.result.stdout, run.result.stderr) == (
+        bakefile.result.stdout,
+        bakefile.result.stderr,
+    )
+    assert run.subprocesses() == bakefile.subprocesses()
+
+
+@ubuntu_only
+def test_bakefile_export_prints_using_once(project: Path, run_cell: RunCell) -> None:
+    run = run_cell(["bakefile", "export", "--format", "json"], cwd=project)
+
+    assert run.result.returncode == 0, run.result.stderr
+    assert '"greeting"' in run.result.stdout
+    assert run.result.stderr.count(f"Using: {project / 'bakefile.py'}") == 1
+    command_start = run.one("command_start", "reinvoked")
+    assert _prefix(command_start["prefix"]) == (project / ".venv").resolve()
 
 
 @ubuntu_only

@@ -70,8 +70,8 @@ lib = [
 
 [project.scripts]
 bake = "_bake_launcher.cli:bake"
-bakefile = "bake.cli.bakefile:main"
-bf = "bake.cli.bakefile:main"
+bakefile = "_bake_launcher.cli:bakefile"
+bf = "_bake_launcher.cli:bakefile"
 
 [project.urls]
 Changelog = "https://github.com/wislertt/bakefile/releases"

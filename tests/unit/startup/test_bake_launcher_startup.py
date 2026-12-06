@@ -11,7 +11,12 @@ from tests.utils.startup_trace import REPO_ROOT, TracedRun, installed_command, r
 BAKEFILE = """\
 from bake import Bakebook, console
 
-bakebook = Bakebook()
+
+class Book(Bakebook):
+    greeting: str = "hi"
+
+
+bakebook = Book()
 
 
 @bakebook.command()
@@ -101,3 +106,115 @@ def test_launcher_falls_back_to_bake_on_debug_verbosity(project: Path) -> None:
     assert run.one("launcher", "first")["path"] == "fallback"
     assert "bake.cli.bake" in run.one("handover", "first")["modules"]
     assert len(run.subprocesses("reinvoke")) == 1
+
+
+# the launcher entry run by the project's own interpreter, as a `bakefile` wrapper in .venv would
+_BAKEFILE_IN_VENV = "import sys; from _bake_launcher.cli import bakefile; sys.exit(bakefile())"
+
+
+def _using(project: Path) -> str:
+    return f"Using: {project / 'bakefile.py'}"
+
+
+@pytest.fixture(scope="module")
+def bakefile_env(project: Path) -> TracedRun:
+    run = run_traced(
+        [str(installed_command("bakefile")), "env", "greeting"], cwd=project, env=_NO_ACTIVE_VENV
+    )
+    assert run.result.returncode == 0, run.result.stderr
+    return run
+
+
+def test_bakefile_env_reinvokes_the_bakefile_cli(bakefile_env: TracedRun, project: Path) -> None:
+    [argv] = bakefile_env.subprocesses("reinvoke")
+
+    python = str(_venv_python(project / ".venv"))
+    assert argv == [python, "-P", "-m", "bake.cli.bakefile", "env", "greeting"]
+    assert bakefile_env.result.stdout.splitlines() == ["hi"]
+    assert bakefile_env.one("launcher", "first")["path"] == "fast"
+    assert [line["role"] for line in bakefile_env.events("command_start")] == ["reinvoked"]
+
+
+def test_bakefile_env_prints_using_once_from_the_first_process(
+    bakefile_env: TracedRun, project: Path
+) -> None:
+    assert bakefile_env.result.stderr.splitlines() == [_using(project)]
+
+
+def test_bakefile_env_first_process_loads_only_the_standard_library(
+    bakefile_env: TracedRun,
+) -> None:
+    handover = bakefile_env.one("handover", "first")
+
+    assert handover["mode"] == "reinvoke"
+    assert _outside_stdlib(handover["modules"]) == []
+    assert len(bakefile_env.uv_python_finds) == 1
+
+
+def test_bf_is_the_same_launcher(bakefile_env: TracedRun, project: Path) -> None:
+    run = run_traced(
+        [str(installed_command("bf")), "env", "greeting"], cwd=project, env=_NO_ACTIVE_VENV
+    )
+
+    assert run.result.returncode == 0, run.result.stderr
+    assert run.result.stdout == bakefile_env.result.stdout
+    assert run.result.stderr == bakefile_env.result.stderr
+    assert run.subprocesses("reinvoke") == bakefile_env.subprocesses("reinvoke")
+
+
+def test_bakefile_export_reinvokes_the_bakefile_cli(project: Path) -> None:
+    run = run_traced(
+        [str(installed_command("bakefile")), "export", "-f", "json"],
+        cwd=project,
+        env=_NO_ACTIVE_VENV,
+    )
+
+    assert run.result.returncode == 0, run.result.stderr
+    assert '"greeting"' in run.result.stdout
+    assert run.result.stderr.count(_using(project)) == 1
+    [argv] = run.subprocesses("reinvoke")
+    assert argv[2:] == ["-m", "bake.cli.bakefile", "export", "-f", "json"]
+    assert _outside_stdlib(run.one("handover", "first")["modules"]) == []
+
+
+def test_bakefile_falls_back_to_bake_on_debug_verbosity(project: Path) -> None:
+    run = run_traced(
+        [str(installed_command("bakefile")), "-vv", "env", "greeting"],
+        cwd=project,
+        env=_NO_ACTIVE_VENV,
+    )
+
+    assert run.result.returncode == 0, run.result.stderr
+    assert run.result.stdout.splitlines()[-1] == "hi"
+    assert run.result.stderr.count(_using(project)) == 1
+    assert run.one("launcher", "first")["path"] == "fallback"
+    assert len(run.subprocesses("reinvoke")) == 1
+
+
+def test_bakefile_env_in_the_target_python_runs_in_one_process(project: Path) -> None:
+    python = str(_venv_python(project / ".venv"))
+    run = run_traced(
+        [python, "-c", _BAKEFILE_IN_VENV, "env", "greeting"], cwd=project, env=_NO_ACTIVE_VENV
+    )
+
+    assert run.result.returncode == 0, run.result.stderr
+    assert run.result.stdout.splitlines() == ["hi"]
+    assert run.result.stderr.count(_using(project)) == 1
+    assert run.roles == {"first"}
+    assert run.one("handover")["mode"] == "in_process"
+    assert len(run.uv_python_finds) == 1
+
+
+def test_bakefile_command_without_a_bakebook_runs_in_one_process(project: Path) -> None:
+    run = run_traced(
+        [str(installed_command("bakefile")), "which"], cwd=project, env=_NO_ACTIVE_VENV
+    )
+
+    assert run.result.returncode == 0, run.result.stderr
+    assert run.roles == {"first"}
+    assert run.subprocesses("reinvoke") == []
+    assert run.one("launcher")["path"] == "fast"
+    # which then asks the target Python's own bake, a second traced process
+    command_start = run.events("command_start")[0]
+    assert command_start["python"] == sys.executable
+    assert "bake.cli.bakefile" in command_start["modules"]

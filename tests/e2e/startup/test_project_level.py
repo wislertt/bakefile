@@ -32,8 +32,8 @@ def test_bakefile_runs_a_healthy_project_level_bakefile(project: Path, run_cell:
     assert run.result.stderr.count(f"Using: {project / 'bakefile.py'}") == 1
     command_start = run.one("command_start", "reinvoked")
     assert Path(command_start["prefix"]).resolve() == (project / ".venv").resolve()
-    # the bakefile app starts in the first process; env re-invokes when it needs the bakebook
-    assert [line["role"] for line in run.events("command_start")] == ["first", "reinvoked"]
+    # the launcher re-invokes for env before the bakefile app starts
+    assert [line["role"] for line in run.events("command_start")] == ["reinvoked"]
     assert len(run.uv_python_finds) == 1
     assert len(run.subprocesses("reinvoke")) == 1
     assert len(run.subprocesses()) == 2

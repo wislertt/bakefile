@@ -11,6 +11,7 @@ LAUNCHER_MODULES = [
     "_bake_launcher.handover",
     "_bake_launcher.inline",
     "_bake_launcher.options",
+    "_bake_launcher.output",
     "_bake_launcher.reinvoke",
     "_bake_launcher.resolution",
     "_bake_launcher.script_envs",
