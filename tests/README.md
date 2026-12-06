@@ -105,7 +105,7 @@ def test_reinvocation_actually_switches_python(
 
 ### End-to-end startup tests (`tests/e2e/`)
 
-They run the installed `bake`, `bakefile` and `bf` wrappers (the ones `[project.scripts]` generates, not `python -m bake.cli.bake`) against real environments with the startup trace on, and assert on exit code, output and the trace: which `bakefile.py` resolved, which interpreter ran the command, and how many subprocesses started before it. They never assert wall time; the run prints it per cell in the "startup wall time" summary instead. CI runs them in their own `test-e2e` job on Ubuntu, macOS and Windows, with the `target_python_version` input (3.15) only.
+They run the installed `bake`, `bakefile` and `bf` wrappers (the ones `[project.scripts]` generates, not `python -m bake.cli.bake`) against real environments with the startup trace on, and assert on exit code, output and the trace: which `bakefile.py` resolved, which interpreter ran the command, and how many subprocesses started before it. They never assert wall time; the run prints it per cell in the "startup wall time" summary instead. CI runs them in their own `test-e2e` job: every supported Python on Ubuntu, and the oldest plus the `target_python_version` input on macOS and Windows. `test-integration` uses the same matrix.
 
 The harness is `tests/utils/startup_e2e.py`, wired in by `tests/e2e/conftest.py`:
 

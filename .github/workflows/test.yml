@@ -115,7 +115,18 @@ jobs:
         strategy:
             fail-fast: false
             matrix:
-                os: [ubuntu-latest, windows-latest, macos-latest]
+                os: [ubuntu-latest]
+                python-version: ${{ fromJson(inputs.python_versions) }}
+                # every version on ubuntu; only the oldest and the target on the slower runners
+                include:
+                    - os: windows-latest
+                      python-version: ${{ fromJson(inputs.python_versions)[0] }}
+                    - os: windows-latest
+                      python-version: ${{ inputs.target_python_version }}
+                    - os: macos-latest
+                      python-version: ${{ fromJson(inputs.python_versions)[0] }}
+                    - os: macos-latest
+                      python-version: ${{ inputs.target_python_version }}
         runs-on: ${{ matrix.os }}
         timeout-minutes: 30
 
@@ -127,7 +138,7 @@ jobs:
 
             - name: set-python-version
               env:
-                  PYTHON_VERSION: ${{ inputs.target_python_version }}
+                  PYTHON_VERSION: ${{ matrix.python-version }}
               run: echo "$PYTHON_VERSION" > .python-version
 
             - name: setup-mise
@@ -135,7 +146,7 @@ jobs:
 
             - name: cache-venv
               env:
-                  CACHE_KEY_PREFIX: venv-${{ github.workflow }}-${{ github.job }}-${{ runner.os }}
+                  CACHE_KEY_PREFIX: venv-${{ github.workflow }}-${{ github.job }}-${{ runner.os }}-${{ matrix.python-version }}
                   CACHE_KEY_DEPS: ${{ hashFiles('uv.lock') }}
               uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
               with:
@@ -167,7 +178,18 @@ jobs:
         strategy:
             fail-fast: false
             matrix:
-                os: [ubuntu-latest, windows-latest, macos-latest]
+                os: [ubuntu-latest]
+                python-version: ${{ fromJson(inputs.python_versions) }}
+                # every version on ubuntu; only the oldest and the target on the slower runners
+                include:
+                    - os: windows-latest
+                      python-version: ${{ fromJson(inputs.python_versions)[0] }}
+                    - os: windows-latest
+                      python-version: ${{ inputs.target_python_version }}
+                    - os: macos-latest
+                      python-version: ${{ fromJson(inputs.python_versions)[0] }}
+                    - os: macos-latest
+                      python-version: ${{ inputs.target_python_version }}
         runs-on: ${{ matrix.os }}
         timeout-minutes: 30
 
@@ -179,7 +201,7 @@ jobs:
 
             - name: set-python-version
               env:
-                  PYTHON_VERSION: ${{ inputs.target_python_version }}
+                  PYTHON_VERSION: ${{ matrix.python-version }}
               run: echo "$PYTHON_VERSION" > .python-version
 
             - name: setup-mise
@@ -187,7 +209,7 @@ jobs:
 
             - name: cache-venv
               env:
-                  CACHE_KEY_PREFIX: venv-${{ github.workflow }}-${{ github.job }}-${{ runner.os }}
+                  CACHE_KEY_PREFIX: venv-${{ github.workflow }}-${{ github.job }}-${{ runner.os }}-${{ matrix.python-version }}
                   CACHE_KEY_DEPS: ${{ hashFiles('uv.lock') }}
               uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
               with:
