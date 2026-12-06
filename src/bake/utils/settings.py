@@ -117,3 +117,5 @@ class BakeSettings(BaseSettings):
 
 
 bake_settings = BakeSettings()
+# read once into settings; any process started from here (a nested bake too) starts fresh
+os.environ.pop(ENV__BAKE_REINVOKED, None)
