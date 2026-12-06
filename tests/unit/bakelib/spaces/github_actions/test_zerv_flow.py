@@ -2288,3 +2288,26 @@ class TestReleaseBranch:
         assert "allowed_workflow_dispatch_branches: '[\"develop\"]'" in files[CD]
         assert 'branches: ["develop"],' in files[".releaserc.mjs"]
         assert all("main" not in files[path] for path in (CD, ".releaserc.mjs"))
+
+
+class TestReleasercHeaderPattern:
+    @pytest.mark.parametrize(
+        ("header", "parts"),
+        [
+            ("feat(bakelib)!: drop the old hooks", ("feat", "bakelib", "drop the old hooks")),
+            ("feat!: drop the old hooks", ("feat", None, "drop the old hooks")),
+            ("fix(ui): keep the live area", ("fix", "ui", "keep the live area")),
+            ("fix: keep the live area", ("fix", None, "keep the live area")),
+        ],
+    )
+    def test_a_breaking_header_parses_to_its_type_like_any_other(
+        self, tmp_path: Path, header: str, parts: tuple[str | None, ...]
+    ) -> None:
+        text = _sync(FlowOnly, tmp_path)[".releaserc.mjs"]
+        found = re.search(r"headerPattern: /([^\n]+)/", text)
+        assert found is not None
+
+        match = re.match(found.group(1), header)
+
+        assert match is not None
+        assert match.groups() == parts

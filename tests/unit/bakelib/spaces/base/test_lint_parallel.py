@@ -60,11 +60,13 @@ def _in_turn(*runs: Callable[[], object]) -> StepFunction:
 
 
 class _Timeline:
-    def __init__(self) -> None:
+    def __init__(self, peak: int = 1) -> None:
         self.events: list[str] = []
         self.most_at_once = 0
+        self._peak = peak
+        self._peaked = False
         self._running = 0
-        self._lock = threading.Lock()
+        self._lock = threading.Condition()
 
     def step(self, name: str, seconds: float = 0.05) -> Callable[[], None]:
         def run() -> None:
@@ -72,6 +74,10 @@ class _Timeline:
                 self.events.append(f"{name} starts")
                 self._running += 1
                 self.most_at_once = max(self.most_at_once, self._running)
+                self._peaked = self._peaked or self._running >= self._peak
+                self._lock.notify_all()
+                # a sleep alone may not overlap the steps on a slow runner
+                self._lock.wait_for(lambda: self._peaked, timeout=MEET_SECONDS)
             time.sleep(seconds)
             with self._lock:
                 self.events.append(f"{name} ends")
@@ -103,7 +109,7 @@ def test_lint_concurrency_1_runs_parallel_steps_one_at_a_time(real_ctx: Context)
 
 
 def test_lint_concurrency_n_runs_at_most_n_steps_at_once(real_ctx: Context) -> None:
-    timeline = _Timeline()
+    timeline = _Timeline(peak=2)
     steps = {name: _check(timeline.step(name, 0.2)) for name in ("a", "b", "c", "d", "e")}
     with real_ctx:
         _space(steps).lint(concurrency=2)
@@ -119,7 +125,7 @@ def test_lint_concurrency_0_runs_one_step_per_cpu_up_to_the_batch_size(
     monkeypatch.setattr(os, "process_cpu_count", lambda: cpus, raising=False)
     monkeypatch.setattr(os, "cpu_count", lambda: cpus)
     monkeypatch.delenv(ENV__BAKE_CONCURRENCY_BUDGET, raising=False)
-    timeline = _Timeline()
+    timeline = _Timeline(peak=most_at_once)
     steps = {name: _check(timeline.step(name, 0.2)) for name in ("a", "b", "c", "d")}
     with real_ctx:
         _space(steps).lint()
@@ -134,7 +140,7 @@ def test_lint_concurrency_0_is_capped_by_the_budget_foreach_gave_and_an_explicit
     monkeypatch.setattr(os, "process_cpu_count", lambda: 8, raising=False)
     monkeypatch.setattr(os, "cpu_count", lambda: 8)
     monkeypatch.setenv(ENV__BAKE_CONCURRENCY_BUDGET, "2")
-    timeline = _Timeline()
+    timeline = _Timeline(peak=most_at_once)
     steps = {name: _check(timeline.step(name, 0.2)) for name in ("a", "b", "c", "d")}
     with real_ctx:
         _space(steps).lint(concurrency=concurrency)
