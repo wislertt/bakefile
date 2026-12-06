@@ -100,7 +100,7 @@ requires = ["uv_build>=0.13.0,<0.14.0"]
 build-backend = "uv_build"
 
 [tool.deptry]
-known_first_party = ["bake", "bakelib", "python_package"]
+known_first_party = ["_bake_launcher", "bake", "bakelib", "python_package"]
 extend_exclude = ["docs", "scripts"]
 
 [tool.deptry.package_module_name_map]
@@ -135,7 +135,7 @@ select = [
 exclude = ["docs", "scripts"]
 
 [tool.uv.build-backend]
-module-name = ["bake", "bakelib"]
+module-name = ["_bake_launcher", "bake", "bakelib"]
 module-root = "src"
 wheel-exclude = ["**/README.md"]
 

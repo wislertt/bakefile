@@ -12,6 +12,7 @@ from pydantic import ValidationError
 from rich.traceback import Traceback
 from typer.main import get_command_from_info
 
+from _bake_launcher import trace
 from bake._typer_compat import BadParameter, MarkupMode, _expand_args
 from bake.bakebook.get import (
     BakefileResolution,
@@ -124,6 +125,7 @@ class BakefileObject:
                 self.bakefile_path, cli_module=reinvoke_cli_module, cwd=self.invocation_dir
             )
             # If returned above, we're in the correct Python
+            trace.handover("in_process")
 
         try:
             bakefile_path = self.bakefile_path or self._resolve()

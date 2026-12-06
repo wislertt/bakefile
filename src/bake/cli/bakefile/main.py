@@ -2,6 +2,7 @@ from collections.abc import Callable
 
 import typer
 
+from _bake_launcher import trace
 from bake.cli.common.app import (
     AGENT_DOCS_EPILOG,
     BakefileApp,
@@ -101,9 +102,13 @@ def _print_using_bakefile(obj: BakefileObject, subcommand: str | None) -> None:
 
 
 def main():
+    trace.phase("main")
     bakefile_obj = get_bakefile_object(rich_markup_mode=rich_markup_mode)
     bakefile_obj.setup_logging()
     bakefile_obj.resolve_bakefile_path()
+    trace.resolved(
+        bakefile_obj.bakefile_path, bakefile_obj.bakebook_name, bakefile_obj.invocation_dir
+    )
     warn_if_many_script_envs(bakefile_obj.file_name)
 
     bakefile_app = BakefileApp(
@@ -136,6 +141,7 @@ def main():
     bakefile_app.command(context_settings=pass_through_context_settings)(uv.pip)
     bakefile_app.command(context_settings=pass_through_context_settings, add_help_option=False)(run)
     bakefile_app.bakefile_object = bakefile_obj
+    trace.command_start()
     call_app_with_chdir(
         app=bakefile_app, bakefile_path=bakefile_obj.bakefile_path, prog_name=prog_name
     )

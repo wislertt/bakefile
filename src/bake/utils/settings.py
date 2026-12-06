@@ -9,6 +9,9 @@ from typing import Annotated, Any, Literal
 from pydantic import Field, PrivateAttr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+# the launcher cannot import bake, so these strings live in _bake_launcher
+from _bake_launcher.trace import ENV__BAKE_REINVOKED as ENV__BAKE_REINVOKED
+from _bake_launcher.trace import ENV__BAKE_STARTUP_TRACE as ENV__BAKE_STARTUP_TRACE
 from bake.bakebook.utils import parse_bake_log
 from bake.ui.logger.setup import setup_logging
 from bake.ui.logger.utils import JsonSink, PrettyLogFormatter
@@ -16,7 +19,6 @@ from bake.ui.logger.utils import JsonSink, PrettyLogFormatter
 ENV_NO_COLOR = "NO_COLOR"
 # Internal variables: one bake process sets them for another (CODING_STANDARDS.md)
 INTERNAL_ENV_PREFIX = "_BAKE_"
-ENV__BAKE_REINVOKED = "_BAKE_REINVOKED"
 ENV__BAKE_RUN_SUMMARY_FILE = "_BAKE_RUN_SUMMARY_FILE"
 ENV__BAKE_CONCURRENCY_BUDGET = "_BAKE_CONCURRENCY_BUDGET"
 ENV__BAKE_ROW_WIDTH = "_BAKE_ROW_WIDTH"

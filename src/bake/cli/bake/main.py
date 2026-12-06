@@ -9,6 +9,7 @@ from pathlib import Path
 import typer
 from rich.markup import escape
 
+from _bake_launcher import trace
 from bake.cli.common.app import (
     AGENT_DOCS_EPILOG,
     add_completion,
@@ -114,9 +115,13 @@ def _hand_over_or_print(summary: RunSummary) -> None:
 
 
 def main():
+    trace.phase("main")
     bakefile_obj = get_bakefile_object(rich_markup_mode=rich_markup_mode)
     bakefile_obj.setup_logging()
     bakefile_obj.resolve_bakefile_path()
+    trace.resolved(
+        bakefile_obj.bakefile_path, bakefile_obj.bakebook_name, bakefile_obj.invocation_dir
+    )
     _warn_if_many_script_envs(bakefile_obj)
 
     bakefile_obj.get_bakebook(
@@ -148,6 +153,7 @@ def main():
     if bakefile_obj.bakebook is not None:
         bake_app.add_typer(bakefile_obj.bakebook._app)
 
+    trace.command_start()
     try:
         if bakefile_obj.is_chain_commands and bakefile_obj.remaining_args:
             exit_code = _run_chain_commands(

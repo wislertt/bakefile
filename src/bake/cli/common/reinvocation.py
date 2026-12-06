@@ -5,6 +5,7 @@ import sys
 from pathlib import Path
 from typing import Literal, NamedTuple
 
+from _bake_launcher import trace
 from bake.ui import console, style
 from bake.utils.constants import DEFAULT_FILE_NAME
 from bake.utils.settings import ENV__BAKE_REINVOKED, bake_settings
@@ -64,6 +65,7 @@ def _reinvoke_with_detected_python(
     )
     env = os.environ.copy()
     env[ENV__BAKE_REINVOKED] = "1"
+    trace.handover("reinvoke")
 
     returncode = _run_cli(target_python, cli_module, env=env, cwd=cwd)
     if returncode == 0:
@@ -95,11 +97,13 @@ def _reinvoke_with_detected_python(
 def _run_cli(python: Path, cli_module: str, *, env: dict[str, str], cwd: Path | None) -> int:
     sys.stdout.flush()
     sys.stderr.flush()
+    # -P: keep cwd off sys.path so its packages can't shadow the bakefile's imports
+    argv = [str(python), "-P", "-m", cli_module, *sys.argv[1:]]
+    trace.subprocess_started(argv, "reinvoke")
     try:
         # argv is the user's own bake arguments, re-run in the script env without a shell
         return subprocess.run(  # NOSONAR
-            # -P: keep cwd off sys.path so its packages can't shadow the bakefile's imports
-            [str(python), "-P", "-m", cli_module, *sys.argv[1:]],
+            argv,
             env=env,
             cwd=cwd,
         ).returncode

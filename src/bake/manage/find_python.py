@@ -3,6 +3,7 @@ import re
 import subprocess
 from pathlib import Path
 
+from _bake_launcher import trace
 from bake.manage.add_inline import read_inline
 from bake.manage.script_envs import warn_if_many_script_envs
 from bake.ui import console, run_uv
@@ -12,6 +13,16 @@ from bake.utils.exceptions import PythonNotFoundError
 logger = logging.getLogger(__name__)
 
 _NO_PROJECT_PYTHON_MSG = "No project Python found"
+
+
+def _run_uv(cmd: list[str], **kwargs) -> subprocess.CompletedProcess[str]:
+    trace.subprocess_started(["uv", *cmd], "uv")
+    return run_uv(cmd, **kwargs)
+
+
+def _probe(argv: list[str]) -> subprocess.CompletedProcess[bytes]:
+    trace.subprocess_started(argv, "probe")
+    return subprocess.run(argv, capture_output=True, check=False)
 
 
 def is_standalone_bakefile(bakefile_path: Path) -> bool:
@@ -87,7 +98,7 @@ def _is_bakefile_script_env(python_path: Path, bakefile_name: str) -> bool:
 
 
 def _find_bakefile_python(bakefile_path: Path) -> Path | None:
-    result = run_uv(
+    result = _run_uv(
         ["python", "find", "--script", str(bakefile_path.name)],
         check=False,
         cwd=bakefile_path.parent,
@@ -114,7 +125,7 @@ def _find_project_python(project_root: Path) -> Path | None:
     # References:
     #   https://github.com/astral-sh/uv/blob/543f1f3f5924d1d2734fd718381e6f0d0f6f70b5/crates/uv-python/src/discovery.rs#L795
     #   https://github.com/astral-sh/uv/blob/543f1f3f5924d1d2734fd718381e6f0d0f6f70b5/crates/uv-python/src/discovery.rs#L3169-L3184
-    result = run_uv(
+    result = _run_uv(
         ["python", "find", "-v"],
         check=False,
         cwd=project_root,
@@ -156,11 +167,7 @@ def _find_project_python(project_root: Path) -> Path | None:
 
 def _can_import(python_path: Path, module: str) -> bool:
     """Check that the env behind python_path can actually import module."""
-    result = subprocess.run(
-        [str(python_path), "-I", "-c", f"import {module}"],
-        capture_output=True,
-        check=False,
-    )
+    result = _probe([str(python_path), "-I", "-c", f"import {module}"])
     return result.returncode == 0
 
 
@@ -173,11 +180,7 @@ _FIND_PACKAGE = (
 
 
 def _can_find_package(python_path: Path, package: str) -> bool:
-    result = subprocess.run(
-        [str(python_path), "-I", "-c", _FIND_PACKAGE, package],
-        capture_output=True,
-        check=False,
-    )
+    result = _probe([str(python_path), "-I", "-c", _FIND_PACKAGE, package])
     return result.returncode == 0
 
 
@@ -189,7 +192,7 @@ def _create_bakefile_venv(bakefile_path: Path, *, reinstall: bool = False) -> Pa
     if lock_path:
         # Use frozen sync if lock exists
         logger.debug("Syncing bakefile with frozen lock")
-        run_uv(
+        _run_uv(
             ["sync", "--script", str(bakefile_path.name), "--frozen", *reinstall_flag],
             check=True,
             cwd=bakefile_path.parent,
@@ -198,13 +201,13 @@ def _create_bakefile_venv(bakefile_path: Path, *, reinstall: bool = False) -> Pa
     else:
         # Create new lock and sync
         logger.debug("Creating bakefile lock and syncing")
-        run_uv(
+        _run_uv(
             ["sync", "--script", str(bakefile_path.name), *reinstall_flag],
             check=True,
             cwd=bakefile_path.parent,
             echo=False,
         )
-        run_uv(
+        _run_uv(
             ["lock", "--script", str(bakefile_path.name)],
             check=True,
             cwd=bakefile_path.parent,
@@ -234,12 +237,12 @@ def _create_project_venv(project_root: Path) -> Path | None:
     if lock_path:
         # Use frozen sync if lock exists
         logger.debug("Syncing project with frozen lock")
-        run_uv(["sync", "--frozen"], check=True, cwd=project_root, echo=False)
+        _run_uv(["sync", "--frozen"], check=True, cwd=project_root, echo=False)
     else:
         # Create new lock and sync
         logger.debug("Creating project lock and syncing")
-        run_uv(["lock"], check=True, cwd=project_root, echo=False)
-        run_uv(["sync"], check=True, cwd=project_root, echo=False)
+        _run_uv(["lock"], check=True, cwd=project_root, echo=False)
+        _run_uv(["sync"], check=True, cwd=project_root, echo=False)
 
     return _find_project_python(project_root)
 
