@@ -1,21 +1,24 @@
 import logging
-import os
-import subprocess
 import sys
 from pathlib import Path
-from typing import Literal, NamedTuple
+from typing import TYPE_CHECKING, Literal, NamedTuple
 
-from bake.ui import console, style
-from bake.utils.constants import DEFAULT_FILE_NAME
-from bake.utils.settings import ENV__BAKE_REINVOKED, bake_settings
+from _bake_launcher.reinvoke import reinvoke
+from _bake_launcher.target_python import CliModule
+from bake.utils.settings import bake_settings
+
+if TYPE_CHECKING:
+    from _bake_launcher.target_python import TargetPythonLookup
 
 logger = logging.getLogger(__name__)
 
-CliModule = Literal["bake.cli.bake", "bake.cli.bakefile"]
-
 
 def _reinvoke_with_detected_python(
-    bakefile_path: Path | None, *, cli_module: CliModule, cwd: Path | None = None
+    bakefile_path: Path | None,
+    *,
+    cli_module: CliModule,
+    cwd: Path | None = None,
+    lookup: "TargetPythonLookup | None" = None,
 ) -> None:
     """Re-invoke CLI with detected Python if needed.
 
@@ -39,73 +42,26 @@ def _reinvoke_with_detected_python(
         )
         return
 
-    # 2. Try to find correct Python
     try:
         from bake.manage.find_python import find_python_path
 
-        python_path = find_python_path(bakefile_path, cli_module=cli_module)
+        target_python = find_python_path(bakefile_path, cli_module=cli_module, lookup=lookup)
     except Exception:
         logger.debug("Failed to find Python for bakefile, continuing with current Python")
-        return  # Continue with current Python
+        return
 
     # 3. Compare with current Python (don't resolve symlinks - we want the venv Python)
     current_python = Path(sys.executable)
-    target_python = python_path
-
     if current_python == target_python:
         logger.debug(f"Already using correct Python: {current_python}")
-        return  # Already correct
+        return
 
-    # 4. Re-invoke with detected Python
     logger.debug(
         f"Re-invoking with detected Python: {target_python} (current: {current_python}). "
         "Run `bakefile which` for details.",
         extra={"target_python": str(target_python), "cli_module": cli_module},
     )
-    env = os.environ.copy()
-    env[ENV__BAKE_REINVOKED] = "1"
-
-    returncode = _run_cli(target_python, cli_module, env=env, cwd=cwd)
-    if returncode == 0:
-        raise SystemExit(0)
-
-    # the pre-run check only finds the package, so a broken dependency shows up here
-    from bake.manage.find_python import _can_import, resync_script_env
-
-    if _can_import(target_python, cli_module):
-        raise SystemExit(returncode)
-    # the CLI could not import, so the bakefile never loaded and no task ran: safe to run again
-    healed_python = (
-        resync_script_env(bakefile_path, target_python, cli_module) if bakefile_path else None
-    )
-    if healed_python is not None:
-        returncode = _run_cli(healed_python, cli_module, env=env, cwd=cwd)
-        if returncode == 0 or _can_import(healed_python, cli_module):
-            raise SystemExit(returncode)
-    script_path = bakefile_path or DEFAULT_FILE_NAME
-    console.error(
-        f"Re-invoked CLI failed: the script environment at {target_python} is broken "
-        f"(cannot import {cli_module}).\n"
-        f"Run {style.code(f'uv sync --script {script_path}')} or delete the environment "
-        f"directory and retry."
-    )
-    raise SystemExit(returncode)
-
-
-def _run_cli(python: Path, cli_module: str, *, env: dict[str, str], cwd: Path | None) -> int:
-    sys.stdout.flush()
-    sys.stderr.flush()
-    try:
-        # argv is the user's own bake arguments, re-run in the script env without a shell
-        return subprocess.run(  # NOSONAR
-            # -P: keep cwd off sys.path so its packages can't shadow the bakefile's imports
-            [str(python), "-P", "-m", cli_module, *sys.argv[1:]],
-            env=env,
-            cwd=cwd,
-        ).returncode
-    except KeyboardInterrupt as e:
-        # User pressed Ctrl+C - exit cleanly with standard SIGINT exit code (128 + 2)
-        raise SystemExit(130) from e
+    reinvoke(target_python, cli_module, args=sys.argv[1:], bakefile_path=bakefile_path, cwd=cwd)
 
 
 DetectStatus = Literal["no_bakefile", "no_project_python", "unified", "switch"]

@@ -1,7 +1,8 @@
 import shutil
 from pathlib import Path
 
-from bake.manage.find_python import _find_bakefile_python
+from _bake_launcher.target_python import find_bakefile_python
+from bake.manage.find_python import uv_python_find
 from bake.ui import run_uv
 from bake.utils.constants import DEFAULT_FILE_NAME
 
@@ -21,7 +22,7 @@ def _standalone_bakefiles(root: Path) -> list[Path]:
 
 
 def remove_script_env(bakefile_path: Path, environments_dir: Path) -> None:
-    python_path = _find_bakefile_python(bakefile_path)
+    python_path = find_bakefile_python(bakefile_path, uv_python_find)
     if python_path is None:
         return
     env_dir = python_path.parent.parent

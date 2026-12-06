@@ -3,13 +3,19 @@ import logging
 import sys
 from contextvars import ContextVar
 from datetime import tzinfo
-from enum import Enum, StrEnum
-from typing import TYPE_CHECKING, Any, ClassVar, TextIO, cast
+from typing import TYPE_CHECKING, Any, ClassVar, TextIO
 
 import orjson
 from loguru import logger
 from loguru._better_exceptions import ExceptionFormatter
 from loguru._simple_sinks import StreamSink
+
+from bake.ui.logger import deferred
+from bake.ui.logger.deferred import reset_all_logging_states as reset_all_logging_states
+from bake.ui.logger.keys import UNPARSABLE_LINE as UNPARSABLE_LINE
+from bake.ui.logger.keys import LogKey as LogKey
+from bake.ui.logger.keys import LogKeyMixin as LogKeyMixin
+from bake.ui.logger.keys import LogType as LogType
 
 if TYPE_CHECKING:
     from loguru import Message, Record
@@ -18,46 +24,6 @@ if TYPE_CHECKING:
         default_extra: dict[str, Any]
         extra_json: str
         default_extra_json: str
-
-
-class LogKeyMixin:
-    @classmethod
-    def _required_keys(
-        cls, additional_classes: list[type["LogKeyMixin"]] | None = None
-    ) -> frozenset[str]:
-        # Cast to Enum to access __members__
-        enum_cls = cast(type[Enum], cls)
-        keys = {member.value for member in enum_cls.__members__.values()}
-        if additional_classes:
-            for additional_cls in additional_classes:
-                keys.update(additional_cls.required_keys())
-        return frozenset(keys)
-
-    @classmethod
-    def required_keys(cls) -> frozenset[str]:
-        raise NotImplementedError
-
-
-UNPARSABLE_LINE = "unparsable_line"
-LogType = dict[str, Any]
-
-
-class LogKey(LogKeyMixin, StrEnum):
-    TIMESTAMP = "timestamp"
-    LEVEL = "level"
-    MESSAGE = "message"
-    NAME = "name"
-    PROCESS_NAME = "process_name"
-    FILE_NAME = "file_name"
-    FUNCTION_NAME = "function_name"
-    LINE_NO = "line_no"
-    MODULE = "module"
-    THREAD_NAME = "thread_name"
-    EXCEPTION = "exc_info"
-
-    @classmethod
-    def required_keys(cls) -> frozenset[str]:
-        return cls._required_keys(None) - {cls.EXCEPTION.value}
 
 
 def get_global_min_log_level(level_per_module: dict[str, int]) -> int:
@@ -72,13 +38,8 @@ def get_global_min_log_level(level_per_module: dict[str, int]) -> int:
     return global_min_log_level
 
 
-def reset_all_logging_states():
-    logging.root.handlers.clear()
-    logging.root.setLevel(logging.NOTSET)
-    for _logger in logging.Logger.manager.loggerDict.values():
-        if isinstance(_logger, logging.Logger):
-            _logger.handlers.clear()
-            _logger.setLevel(logging.NOTSET)
+# a record the deferred setup forwards passes through its handler first
+_LOGGING_FILES = frozenset({logging.__file__, deferred.__file__})
 
 
 class InterceptHandler(logging.Handler):
@@ -126,7 +87,7 @@ class InterceptHandler(logging.Handler):
         frame, depth = inspect.currentframe(), 0
         while frame:
             filename = frame.f_code.co_filename
-            is_logging = filename == logging.__file__
+            is_logging = filename in _LOGGING_FILES
             is_frozen = "importlib" in filename and "_bootstrap" in filename
             if depth > 0 and not (is_logging or is_frozen):
                 break

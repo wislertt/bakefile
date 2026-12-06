@@ -9,9 +9,10 @@ from typing import TYPE_CHECKING, Any
 
 import typer
 from pydantic import ValidationError
-from rich.traceback import Traceback
 from typer.main import get_command_from_info
 
+from _bake_launcher import trace
+from _bake_launcher.target_python import CliModule
 from bake._typer_compat import BadParameter, MarkupMode, _expand_args
 from bake.bakebook.get import (
     BakefileResolution,
@@ -51,9 +52,11 @@ from .params import (
     VerbosityOption,
     validate_file_name,
 )
-from .reinvocation import CliModule, _reinvoke_with_detected_python
+from .reinvocation import _reinvoke_with_detected_python
 
 if TYPE_CHECKING:
+    from _bake_launcher.handover import Handover
+    from _bake_launcher.target_python import TargetPythonLookup
     from bake.bakebook.bakebook import Bakebook
 
 logger = logging.getLogger(__name__)
@@ -77,6 +80,7 @@ class BakefileObject:
     remaining_args: list[str] | None = None
     is_chain_commands: bool = DEFAULT_IS_CHAIN_COMMAND
     summary: RunSummary = field(default_factory=RunSummary)
+    target_lookup: "TargetPythonLookup | None" = None
 
     def __post_init__(self):
         validate_file_name(self.file_name)
@@ -96,6 +100,10 @@ class BakefileObject:
 
         return self.bakefile_path
 
+    def use_resolution(self, resolution: BakefileResolution) -> None:
+        self.resolution = resolution
+        self.bakefile_path = resolution.path
+
     def _resolve(self) -> Path:
         self.resolution = resolve_bakefile_path(
             chdir=self.chdir, file_name=self.file_name, use_global=self.use_global
@@ -113,7 +121,11 @@ class BakefileObject:
             return self.resolution.searched[0]
         return self.start_dir.resolve()
 
-    def get_bakebook(self, allow_missing: bool, reinvoke_cli_module: CliModule | None = None):
+    def get_bakebook(
+        self,
+        allow_missing: bool,
+        reinvoke_cli_module: CliModule | None = None,
+    ):
         if self.bakebook is not None:
             return
 
@@ -121,9 +133,13 @@ class BakefileObject:
             # Check re-invocation with resolved bakefile path
             # If re-invocation happens, process is replaced and we don't return
             _reinvoke_with_detected_python(
-                self.bakefile_path, cli_module=reinvoke_cli_module, cwd=self.invocation_dir
+                self.bakefile_path,
+                cli_module=reinvoke_cli_module,
+                cwd=self.invocation_dir,
+                lookup=self.target_lookup,
             )
             # If returned above, we're in the correct Python
+            trace.handover("in_process")
 
         try:
             bakefile_path = self.bakefile_path or self._resolve()
@@ -162,6 +178,8 @@ class BakefileObject:
             console.err.print(exc_to_show)
             console.err.print(f"Searched in: {self.search_dir}\n")
         else:
+            from rich.traceback import Traceback
+
             console.err.print(
                 Traceback.from_exception(type(exc_to_show), exc_to_show, exc_to_show.__traceback__)
             )
@@ -312,3 +330,20 @@ def get_bakefile_object(rich_markup_mode: MarkupMode) -> BakefileObject:
         f"Failed to find the `{GET_BAKEFILE_OBJECT}` command in registered commands. "
         f"This should never happen - please report this bug."
     )
+
+
+def load_bakefile_object(
+    handover: "Handover | None", rich_markup_mode: MarkupMode
+) -> BakefileObject:
+    trace.phase("main")
+    bakefile_obj = get_bakefile_object(rich_markup_mode=rich_markup_mode)
+    bakefile_obj.setup_logging()
+    if handover is None:
+        bakefile_obj.resolve_bakefile_path()
+    else:
+        bakefile_obj.use_resolution(handover.resolution)
+        bakefile_obj.target_lookup = handover.lookup
+    trace.resolved(
+        bakefile_obj.bakefile_path, bakefile_obj.bakebook_name, bakefile_obj.invocation_dir
+    )
+    return bakefile_obj

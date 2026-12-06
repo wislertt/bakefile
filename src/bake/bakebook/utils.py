@@ -1,17 +1,19 @@
 import logging
 
-from loguru import logger
-
 from bake.utils.constants import DEFAULT_BAKE_LOG
+
+# loguru's SUCCESS and TRACE level numbers, fixed here so parsing needs no loguru import
+_LOGURU_SUCCESS = 25
+_LOGURU_TRACE = 5
 
 _LOG_LEVEL_NAME_TO_NUMBER_MAP: dict[str, int] = {
     "critical": logging.CRITICAL,
     "error": logging.ERROR,
     "warning": logging.WARNING,
-    "success": logger.level("SUCCESS").no,
+    "success": _LOGURU_SUCCESS,
     "info": logging.INFO,
     "debug": logging.DEBUG,
-    "trace": logger.level("TRACE").no,
+    "trace": _LOGURU_TRACE,
     "notset": logging.NOTSET,
 }
 

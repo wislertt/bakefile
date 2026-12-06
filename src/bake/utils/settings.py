@@ -4,23 +4,30 @@ import sys
 from contextvars import ContextVar
 from datetime import tzinfo
 from pathlib import Path
-from typing import Annotated, Any, Literal
+from typing import TYPE_CHECKING, Annotated, Any, Literal
 
 from pydantic import Field, PrivateAttr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+from _bake_launcher.resolution import global_bake_dir
+from _bake_launcher.settings import DEFAULT_SCRIPT_ENV_WARN_LIMIT
+
+# the launcher cannot import bake, so these strings live in _bake_launcher
+from _bake_launcher.trace import ENV__BAKE_NESTED as ENV__BAKE_NESTED
+from _bake_launcher.trace import ENV__BAKE_REINVOKED as ENV__BAKE_REINVOKED
+from _bake_launcher.trace import ENV__BAKE_STARTUP_TRACE as ENV__BAKE_STARTUP_TRACE
+from _bake_launcher.trace import INTERNAL_ENV_PREFIX as INTERNAL_ENV_PREFIX
 from bake.bakebook.utils import parse_bake_log
-from bake.ui.logger.setup import setup_logging
-from bake.ui.logger.utils import JsonSink, PrettyLogFormatter
+from bake.ui.logger.deferred import setup_logging_when_needed
+
+if TYPE_CHECKING:
+    from bake.ui.logger.utils import JsonSink, PrettyLogFormatter
 
 ENV_NO_COLOR = "NO_COLOR"
 # Internal variables: one bake process sets them for another (CODING_STANDARDS.md)
-INTERNAL_ENV_PREFIX = "_BAKE_"
-ENV__BAKE_REINVOKED = "_BAKE_REINVOKED"
 ENV__BAKE_RUN_SUMMARY_FILE = "_BAKE_RUN_SUMMARY_FILE"
 ENV__BAKE_CONCURRENCY_BUDGET = "_BAKE_CONCURRENCY_BUDGET"
 ENV__BAKE_ROW_WIDTH = "_BAKE_ROW_WIDTH"
-ENV__BAKE_NESTED = "_BAKE_NESTED"
 
 PlatformType = Literal["macos", "linux", "windows", "other"]
 
@@ -64,17 +71,12 @@ class BakeSettings(BaseSettings):
     bake_config_dir: Path | None = None
     xdg_config_home: Path | None = None
     # up to ~0.15 GB per env with bakefile[lib], so this warns at roughly 5 GB
-    bake_script_env_warn_limit: Annotated[int, Field(ge=0)] = 35
+    bake_script_env_warn_limit: Annotated[int, Field(ge=0)] = DEFAULT_SCRIPT_ENV_WARN_LIMIT
     _bake_logging_setup: bool = PrivateAttr(default=False)
 
     @property
     def global_bake_dir(self) -> Path:
-        if self.bake_config_dir is not None:
-            return self.bake_config_dir.expanduser()
-        # The XDG Base Directory spec says to ignore relative paths
-        if self.xdg_config_home is not None and self.xdg_config_home.expanduser().is_absolute():
-            return self.xdg_config_home.expanduser() / "bake"
-        return Path.home() / ".config" / "bake"
+        return global_bake_dir(self.bake_config_dir, self.xdg_config_home)
 
     def colors_enabled(self) -> bool:
         # Permission gate for color output: False is absolute; True only
@@ -95,14 +97,14 @@ class BakeSettings(BaseSettings):
         verbosity: int,
         bake_log_pretty: bool,
         thread_local_context: dict[str, ContextVar[Any]] | None = None,
-        json_sink_class: type[JsonSink] | None = None,
-        pretty_log_formatter_class: type[PrettyLogFormatter] | None = None,
+        json_sink_class: "type[JsonSink] | None" = None,
+        pretty_log_formatter_class: "type[PrettyLogFormatter] | None" = None,
         timezone: tzinfo | None = None,
     ) -> None:
         if self._bake_logging_setup:
             return
 
-        setup_logging(
+        setup_logging_when_needed(
             level_per_module=parse_bake_log(bake_log),
             thread_local_context=thread_local_context,
             is_pretty_log=bake_log_pretty,
@@ -115,3 +117,5 @@ class BakeSettings(BaseSettings):
 
 
 bake_settings = BakeSettings()
+# read once into settings; any process started from here (a nested bake too) starts fresh
+os.environ.pop(ENV__BAKE_REINVOKED, None)

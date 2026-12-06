@@ -1,7 +1,9 @@
 from collections.abc import Callable
+from typing import TYPE_CHECKING
 
 import typer
 
+from _bake_launcher import trace
 from bake.cli.common.app import (
     AGENT_DOCS_EPILOG,
     BakefileApp,
@@ -11,7 +13,7 @@ from bake.cli.common.app import (
     show_help_if_no_command,
 )
 from bake.cli.common.context import Context
-from bake.cli.common.obj import BakefileObject, get_args, get_bakefile_object
+from bake.cli.common.obj import BakefileObject, get_args, load_bakefile_object
 from bake.cli.common.params import (
     BakebookNameOption,
     BakefileVersionOption,
@@ -46,6 +48,9 @@ from .lint import lint
 from .run import run
 from .venv import venv
 from .which import which
+
+if TYPE_CHECKING:
+    from _bake_launcher.handover import Handover
 
 
 def bakefile_app_callback_with_obj(obj: BakefileObject) -> Callable[..., None]:
@@ -100,12 +105,7 @@ def _print_using_bakefile(obj: BakefileObject, subcommand: str | None) -> None:
     )
 
 
-def main():
-    bakefile_obj = get_bakefile_object(rich_markup_mode=rich_markup_mode)
-    bakefile_obj.setup_logging()
-    bakefile_obj.resolve_bakefile_path()
-    warn_if_many_script_envs(bakefile_obj.file_name)
-
+def create_bakefile_app(bakefile_obj: BakefileObject) -> BakefileApp:
     bakefile_app = BakefileApp(
         help=f"Manage bakefile.py. Use {style.code('bake')} to run tasks.",
         epilog=AGENT_DOCS_EPILOG,
@@ -117,8 +117,6 @@ def main():
         "allow_extra_args": True,
         "ignore_unknown_options": True,
     }
-
-    prog_name = "bakefile"
 
     callback = bakefile_app_callback_with_obj(obj=bakefile_obj)
     bakefile_app.callback(invoke_without_command=True)(callback)
@@ -136,6 +134,18 @@ def main():
     bakefile_app.command(context_settings=pass_through_context_settings)(uv.pip)
     bakefile_app.command(context_settings=pass_through_context_settings, add_help_option=False)(run)
     bakefile_app.bakefile_object = bakefile_obj
-    call_app_with_chdir(
-        app=bakefile_app, bakefile_path=bakefile_obj.bakefile_path, prog_name=prog_name
-    )
+    return bakefile_app
+
+
+def main(handover: "Handover | None" = None):
+    bakefile_obj = load_bakefile_object(handover, rich_markup_mode)
+    warn_if_many_script_envs(bakefile_obj.file_name)
+
+    bakefile_app = create_bakefile_app(bakefile_obj)
+    trace.command_start()
+    try:
+        call_app_with_chdir(
+            app=bakefile_app, bakefile_path=bakefile_obj.bakefile_path, prog_name="bakefile"
+        )
+    finally:
+        trace.command_end()

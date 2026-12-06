@@ -1,9 +1,32 @@
+import importlib
 import logging
+import os
 from unittest.mock import patch
 
 import pytest
 
-from bake.utils.settings import BakeSettings, PlatformType, _detect_platform
+from bake.utils import settings as settings_module
+from bake.utils.settings import (
+    ENV__BAKE_REINVOKED,
+    BakeSettings,
+    PlatformType,
+    _detect_platform,
+)
+
+
+class TestReinvokedMarker:
+    def test_reinvoked_process_keeps_the_marker_in_settings_but_not_for_its_subprocesses(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setenv(ENV__BAKE_REINVOKED, "1")
+        try:
+            importlib.reload(settings_module)
+
+            assert settings_module.bake_settings.bake_reinvoked is True
+            assert ENV__BAKE_REINVOKED not in os.environ
+        finally:
+            monkeypatch.delenv(ENV__BAKE_REINVOKED, raising=False)
+            importlib.reload(settings_module)
 
 
 class TestSetupBakeLogging:

@@ -7,6 +7,7 @@ This directory contains the test suite for the bakefile project.
 ```
 tests/
 ├── unit/              # Fast unit tests
+│   ├── _bake_launcher/  # Launcher tests (mocked, no subprocess)
 │   ├── bake/         # Bake-specific tests
 │   │   ├── bakebook/
 │   │   ├── cli/
@@ -19,7 +20,10 @@ tests/
 │       └── utils/
 ├── integration/      # Slow integration tests
 │   ├── examples/     # Tests against @examples/
-│   └── fixtures/     # Tests using temp fixture folders
+│   ├── fixtures/     # Tests using temp fixture folders
+│   └── startup/      # Startup trace and import budget tests (installed wrappers, fresh interpreters)
+├── e2e/              # Slow end-to-end startup tests (real wrappers, real environments)
+│   └── startup/
 ├── utils/            # Shared test utilities
 └── conftest.py       # Shared fixtures
 ```
@@ -61,7 +65,7 @@ def test_reinvoke_with_detected_python(subprocess_mock, monkeypatch):
 - Test end-to-end behavior
 - Use actual example projects or temporary fixtures
 
-**Two categories:**
+**Three categories:**
 
 1. **`tests/integration/examples/`** - Tests against real examples
     - Test actual example projects in `@examples/`
@@ -72,6 +76,11 @@ def test_reinvoke_with_detected_python(subprocess_mock, monkeypatch):
     - Create fresh project folders per test via fixtures
     - Test CLI behavior in isolated environments
     - Example: Testing Python reinvocation with UV project
+
+3. **`tests/integration/startup/`** - Startup trace and import budget tests
+    - Run the installed `bake` and `bakefile` wrappers, or a fresh interpreter, with the startup trace on, against the repo's own environment
+    - Check which process ran what, the launcher's fast path, and the modules each command loads
+    - Example: `bake --help` in the repo runs in one process and never loads `loguru`
 
 If a re-invoked script environment runs old code, uv reused a stale build of the local package: run `uv cache clean bakefile`.
 
@@ -94,6 +103,30 @@ def test_reinvocation_actually_switches_python(
     assert result.returncode == 0
 ```
 
+### End-to-end startup tests (`tests/e2e/`)
+
+They run the installed `bake`, `bakefile` and `bf` wrappers (the ones `[project.scripts]` generates, not `python -m bake.cli.bake`) against real environments with the startup trace on, and assert on exit code, output and the trace: which `bakefile.py` resolved, which interpreter ran the command, and how many subprocesses started before it. They never assert wall time; the run prints it per cell in the "startup wall time" summary instead. CI runs them in their own `test-e2e` job: every supported Python on Ubuntu, macOS and Windows. `test-integration` uses the same matrix.
+
+The harness is `tests/utils/startup_e2e.py`, wired in by `tests/e2e/conftest.py`:
+
+- `sandbox` (module scope) is a temp folder with its own uv cache and global config folder. Every cell runs with them, so a cell never reads or writes your real uv cache or script environments.
+- Build each environment kind once per module, in a module-scoped fixture on `sandbox` (for example `build_project_level(sandbox, "project")`). Under pytest-xdist each worker that runs a cell of the module builds its own copy.
+- `run_cell(["bake", "hello"], cwd=project)` runs one cell and returns a `TracedRun` (`tests/utils/startup_trace.py`). `env=` adds variables for that cell only (for example `many_script_envs(sandbox)`, since the root conftest turns the warning off). A cell that changes its environment (gutted, a dependency dropped) builds its own in the `own_sandbox` fixture and passes `sandbox=own_sandbox`, never changing the shared one.
+- `build_project_level` and `build_inline` build a Project-level or Bakefile-level `bakefile.py`; `MATRIX_BAKEFILE` adds a failing task, a task to interrupt (`interrupt_cell`, POSIX only) and a nested `bake`. `gut`, `drop_package`, `script_env_of` and `venv_command` set up and read the environment states.
+- `@ubuntu_only` on a cell keeps it to Ubuntu, for the full matrix; unmarked cells are the subset every OS runs. `STARTUP_E2E_FULL=1` runs the full matrix on any OS.
+
+- Version pairs (`test_version_pairs.py`) run the checkout against the last release both ways round. `last_release()` is the newest `vX.Y.Z` tag reachable from `HEAD`, so a release moves it with no edit; it needs tags fetched. The `last_release_wheel` fixture downloads that wheel from PyPI once per run, shared by every xdist worker; `build_project_level(..., requirement=wheel)` puts it in a script environment and `build_release_wrappers` installs its `bake` and `bakefile` as the first process.
+
+The matrix, one module per area: `test_inline.py` and `test_project_states.py` (fresh, healthy, gutted, missing a dependency, stale lock), `test_bakefile_selection.py` (`-C`, `--chdir=`, `-C=`, `--file-name`, `-g`, the global fallback), `test_no_bakefile.py`, `test_exit_codes.py` (a failing task, Ctrl+C), `test_output.py` (a crashing task's rich traceback, log output silent and with `-vv`), `test_nested.py` (a nested `bake` from a task) and `test_version_pairs.py`.
+
+```bash
+bake test-e2e
+uv run pytest tests/e2e/startup/test_project_level.py -v
+STARTUP_E2E_FULL=1 uv run pytest tests/e2e/ -n auto
+```
+
+Each module's uv cache starts empty, so its environments always build the checkout as it is.
+
 ## Running Tests
 
 ### Quick Reference
@@ -104,6 +137,9 @@ bake test
 
 # Run all integration tests (slow)
 bake test-integration
+
+# Run the end-to-end tests (slow)
+bake test-e2e
 
 # Run everything with coverage
 bake test-all
@@ -199,6 +235,8 @@ Shared test utilities are available in `tests/utils/`:
 - `flaky.py` - Flaky test handling
 - `post_update.py` - `PostUpdateProcess`, which stands in for the second bake process of `bake update` (see [Stepped commands](#stepped-commands))
 - `bakefiles/run_summary.py` - The `bakefile.py` the run summary tests copy into a temp project and run through `run_cli`
+- `startup_trace.py` - `run_traced`, `TracedRun` and `installed_command`: run an installed command with the startup trace on and read the trace
+- `startup_e2e.py` - The end-to-end startup harness: `sandbox`, `own_sandbox`, `run_cell`, `interrupt_cell`, the builders and environment-state helpers, `ubuntu_only`, the version pair helpers (`last_release`, `last_release_wheel`, `build_release_wrappers`) and the wall time summary
 - `stepped.py` - What the stepped command tests share: the test Spaces (`SteppedSpace` with echo-only lint, setup-dev and update steps, `MarkerSpace` with `MarkerFirst`, `MarkerAfterStack` and the `BOTH_ORDERS` parametrisation for both base orders, `ManagedSpace` and `ManagedPythonSpace` (managed content on), `PlatformSpace`, `ConfiguredDvcSpace`), the readers of what a run printed (`commands_ran`, `step_rows`, `padded_step_rows`, `plain_text`), and `failing`, `invoke`, `standalone_bakefile` and `NoLive`
 
 ## Shared Fixtures

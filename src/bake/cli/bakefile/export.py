@@ -5,7 +5,6 @@ from typing import Annotated, Any, Literal, cast
 
 import orjson
 import typer
-import yaml
 from pydantic import SecretBytes, SecretStr
 
 from bake._typer_compat import BadParameter
@@ -150,6 +149,8 @@ class JsonExportFormatter(ExportFormatter):
 
 class YamlExportFormatter(ExportFormatter):
     def __call__(self, data: dict[str, Any]) -> str:
+        import yaml
+
         return yaml.dump(data, default_flow_style=False, sort_keys=False)
 
 

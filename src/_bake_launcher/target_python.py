@@ -1,0 +1,171 @@
+import logging
+import re
+import subprocess
+from collections.abc import Callable
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Literal
+
+from _bake_launcher import trace
+from _bake_launcher.inline import is_standalone_bakefile
+
+# under "bake" so BAKE_LOG's bake=<level> keeps covering these logs
+logger = logging.getLogger("bake.launcher")
+
+# bake passes its own run_uv; the launcher cannot import the uv package
+UvRunner = Callable[[list[str], Path], "subprocess.CompletedProcess[str]"]
+
+CliModule = Literal["bake.cli.bake", "bake.cli.bakefile"]
+
+_NO_PROJECT_PYTHON_MSG = "No project Python found"
+
+
+@dataclass(frozen=True)
+class TargetPythonLookup:
+    standalone: bool
+    python: Path | None
+    broken_python: Path | None = None
+    project_root: Path | None = None
+
+
+def traced_uv(run_uv: UvRunner, cmd: list[str], cwd: Path) -> subprocess.CompletedProcess[str]:
+    trace.subprocess_started(["uv", *cmd], "uv")
+    return run_uv(cmd, cwd)
+
+
+def _probe(argv: list[str]) -> subprocess.CompletedProcess[bytes]:
+    trace.subprocess_started(argv, "probe")
+    return subprocess.run(argv, capture_output=True, check=False)
+
+
+def find_project_root(bakefile_path: Path) -> Path | None:
+    for directory in (bakefile_path.parent, *bakefile_path.parent.parents):
+        if (directory / "pyproject.toml").exists():
+            logger.debug(f"Found project root at {directory}")
+            return directory
+    return None
+
+
+def find_bakefile_lock(bakefile_path: Path) -> Path | None:
+    lock_path = bakefile_path.with_suffix(bakefile_path.suffix + ".lock")
+    if lock_path.exists():
+        logger.debug(f"Found bakefile lock at {lock_path}")
+        return lock_path
+    logger.debug("No bakefile lock found")
+    return None
+
+
+def find_project_lock(project_root: Path) -> Path | None:
+    lock_path = project_root / "uv.lock"
+    if lock_path.exists():
+        logger.debug(f"Found project lock at {lock_path}")
+        return lock_path
+    logger.debug("No project lock found")
+    return None
+
+
+def is_bakefile_script_env(python_path: Path, bakefile_name: str) -> bool:
+    # uv sets the venv prompt (PEP 405 pyvenv.cfg) to the script name, stabler than its logs
+    pyvenv_cfg = python_path.parent.parent / "pyvenv.cfg"
+    if not pyvenv_cfg.exists():
+        return False
+
+    for line in pyvenv_cfg.read_text().splitlines():
+        key, _, value = line.partition("=")
+        if key.strip().lower() == "prompt":
+            return value.strip() == bakefile_name
+    return False
+
+
+def find_bakefile_python(bakefile_path: Path, run_uv: UvRunner) -> Path | None:
+    result = traced_uv(
+        run_uv, ["python", "find", "--script", bakefile_path.name], bakefile_path.parent
+    )
+
+    if result.returncode != 0:
+        logger.debug("No bakefile Python found")
+        return None
+
+    python_path = Path(result.stdout.strip())
+    # with no script env uv exits 0 with another Python; pyvenv.cfg tells them apart
+    if not is_bakefile_script_env(python_path, bakefile_path.name):
+        logger.debug("No bakefile Python found")
+        return None
+
+    logger.debug(f"Found bakefile Python at {python_path.as_posix()}")
+    return python_path
+
+
+def find_project_python(project_root: Path, run_uv: UvRunner) -> Path | None:
+    result = traced_uv(run_uv, ["python", "find", "-v"], project_root)
+
+    # uv's log line for each interpreter: https://github.com/astral-sh/uv/blob/543f1f3f5924d1d2734fd718381e6f0d0f6f70b5/crates/uv-python/src/discovery.rs#L3169-L3184
+    stderr = result.stderr.strip()
+    pattern = r"Found `[^`]+` at `([^`]+)` \(([^)]+)\)"
+    matches = list(re.finditer(pattern, stderr))
+
+    if not (result.returncode == 0 and matches):
+        logger.debug(_NO_PROJECT_PYTHON_MSG)
+        return None
+
+    python_path_from_stdout = Path(result.stdout.strip())
+    # uv logs each interpreter it tries, e.g. an active venv it then skips; stdout is the pick
+    match = next((m for m in matches if Path(m.group(1)) == python_path_from_stdout), None)
+    if match is None:
+        logger.debug(
+            "Python path mismatch between log and stdout",
+            extra={
+                "python_paths_from_log": [m.group(1) for m in matches],
+                "python_path_from_stdout": python_path_from_stdout,
+            },
+        )
+        logger.debug(_NO_PROJECT_PYTHON_MSG)
+        return None
+
+    source = match.group(2)
+    if source not in {"active virtual environment", "virtual environment"}:
+        logger.debug(_NO_PROJECT_PYTHON_MSG)
+        return None
+
+    logger.debug(f"Found project Python at {python_path_from_stdout} (source: {source})")
+    return python_path_from_stdout
+
+
+def can_import(python_path: Path, module: str) -> bool:
+    result = _probe([str(python_path), "-I", "-c", f"import {module}"])
+    return result.returncode == 0
+
+
+# find_spec reads the paths without running the package: an import of bake costs about a second
+_FIND_PACKAGE = (
+    "import importlib.util, sys; spec = importlib.util.find_spec(sys.argv[1]);"
+    # no origin: a folder left behind, which Python reads as an empty namespace package
+    " sys.exit(spec is None or spec.origin is None)"
+)
+
+
+def can_find_package(python_path: Path, package: str) -> bool:
+    result = _probe([str(python_path), "-I", "-c", _FIND_PACKAGE, package])
+    return result.returncode == 0
+
+
+def find_target_python(
+    bakefile_path: Path, cli_module: CliModule, run_uv: UvRunner
+) -> TargetPythonLookup:
+    if is_standalone_bakefile(bakefile_path):
+        logger.debug("Bakefile has inline metadata -> bakefile-level Python")
+        # `uv python find --script` checks the interpreter, not the packages, so a gutted env passes
+        python_path = find_bakefile_python(bakefile_path, run_uv)
+        if python_path and can_find_package(python_path, cli_module.partition(".")[0]):
+            return TargetPythonLookup(standalone=True, python=python_path)
+        return TargetPythonLookup(standalone=True, python=None, broken_python=python_path)
+
+    logger.debug("No inline metadata -> project-level Python")
+    project_root = find_project_root(bakefile_path)
+    if project_root is None:
+        return TargetPythonLookup(standalone=False, python=None)
+    return TargetPythonLookup(
+        standalone=False,
+        python=find_project_python(project_root, run_uv),
+        project_root=project_root,
+    )

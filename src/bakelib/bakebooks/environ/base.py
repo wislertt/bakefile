@@ -7,9 +7,9 @@ from pydantic_core import CoreSchema, core_schema
 
 EnvPriorityOrderType = tuple[str | frozenset[str], ...]
 
-if sys.version_info >= (3, 15):
-    _UNSET: Any = sentinel("UNSET")  # noqa: F821 # pragma: no cover
-else:
+if sys.version_info >= (3, 15):  # pragma: py-lt-315
+    _UNSET: Any = sentinel("UNSET")  # noqa: F821
+else:  # pragma: py-gte-315
 
     class _Unset:
         __slots__ = ()

@@ -1,5 +1,6 @@
 import logging
 import os
+import sys
 from collections.abc import Mapping
 from pathlib import Path
 from textwrap import dedent
@@ -34,6 +35,7 @@ from bakelib.spaces.github_actions import (
     ZERV_FLOW_PYTHON_LIB,
     ZervFlowJobs,
 )
+from scripts.bench_startup.scenarios import scenario_help
 from scripts.demo import DemoBakebook
 from scripts.locked_pins import (
     PYPROJECT_PATH,
@@ -86,6 +88,12 @@ class MyBakebook(
 
     def test(self, durations: params.DurationsOption = None) -> None:
         self._test(tests_paths="tests/unit/", parallel=True, durations=durations)
+
+    @command(help="Run end-to-end tests (slow)")
+    def test_e2e(self, durations: params.DurationsOption = None) -> None:
+        self._test(
+            tests_paths="tests/e2e/", coverage_report=False, parallel=True, durations=durations
+        )
 
     def _get_mise_tools(self) -> set[str]:
         mise_tools = super()._get_mise_tools()
@@ -185,6 +193,54 @@ class MyBakebook(
         with self._version_bump_context(new_version):
             editable_flag = "-e " if editable else ""
             self.ctx.run(f"uv tool install {editable_flag}.[lib] --reinstall --force")
+
+    @command(
+        name="bench-startup",
+        help=(
+            "Time bake and bakefile startup per phase (from _BAKE_STARTUP_TRACE), interleaving"
+            " two builds round by round. A build is checkout (the working tree),"
+            " release[:<version>] (from PyPI, latest by default) or ref:<git-ref>. Builds and"
+            " fixtures are prepared in the temp folder, each fixture's environment installs its"
+            " own build. Prints median, p10 and p90 in ms per phase."
+        ),
+    )
+    def bench_startup(
+        self,
+        scenario: Annotated[
+            list[str] | None,
+            typer.Option(
+                "--scenario",
+                "-s",
+                help=f"Scenario to time, repeatable, or all. {scenario_help()}",
+            ),
+        ] = None,
+        rounds: Annotated[
+            int, typer.Option("--rounds", "-n", min=0, help="Timed rounds per build")
+        ] = 15,
+        build_a: Annotated[str, typer.Option("--build-a", "-a", help="First build")] = "release",
+        build_b: Annotated[str, typer.Option("--build-b", "-b", help="Second build")] = "checkout",
+        importtime: Annotated[
+            Path | None,
+            typer.Option(
+                "--importtime",
+                help=(
+                    "After the timed rounds, run one round under -X importtime and write one"
+                    " file per process and build into this folder, for `tuna <file>`"
+                ),
+            ),
+        ] = None,
+    ) -> None:
+        # bake takes this folder off sys.path after load; imported here to keep pytest out of it
+        sys.path.insert(0, str(Path(__file__).resolve().parent))
+        from scripts.bench_startup.runner import bench
+
+        bench(
+            scenario or ["help"],
+            rounds=rounds,
+            build_a=build_a,
+            build_b=build_b,
+            importtime=importtime,
+        )
 
 
 bakebook = MyBakebook(sub_bakebooks=["examples/*"])

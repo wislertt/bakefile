@@ -69,9 +69,9 @@ lib = [
 ]
 
 [project.scripts]
-bake = "bake.cli.bake:main"
-bakefile = "bake.cli.bakefile:main"
-bf = "bake.cli.bakefile:main"
+bake = "_bake_launcher.cli:bake"
+bakefile = "_bake_launcher.cli:bakefile"
+bf = "_bake_launcher.cli:bakefile"
 
 [project.urls]
 Changelog = "https://github.com/wislertt/bakefile/releases"
@@ -82,6 +82,7 @@ Repository = "https://github.com/wislertt/bakefile"
 
 [dependency-groups]
 dev = [
+  "coverage-conditional-plugin>=0.9.0",
   "deptry>=0.24.0",
   "packaging>=26.3",
   "pandas>=2.3.3",
@@ -99,8 +100,15 @@ dev = [
 requires = ["uv_build>=0.13.0,<0.14.0"]
 build-backend = "uv_build"
 
+[tool.coverage.coverage_conditional_plugin.rules]
+py-gte-315 = "sys_version_info >= (3, 15)"
+py-lt-315 = "sys_version_info < (3, 15)"
+
+[tool.coverage.run]
+plugins = ["coverage_conditional_plugin"]
+
 [tool.deptry]
-known_first_party = ["bake", "bakelib", "python_package"]
+known_first_party = ["_bake_launcher", "bake", "bakelib", "python_package"]
 extend_exclude = ["docs", "scripts"]
 
 [tool.deptry.package_module_name_map]
@@ -135,7 +143,7 @@ select = [
 exclude = ["docs", "scripts"]
 
 [tool.uv.build-backend]
-module-name = ["bake", "bakelib"]
+module-name = ["_bake_launcher", "bake", "bakelib"]
 module-root = "src"
 wheel-exclude = ["**/README.md"]
 

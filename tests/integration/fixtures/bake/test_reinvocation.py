@@ -9,6 +9,7 @@ import pytest
 from bake.ui import run
 from bake.ui.logger import find_log, has_messages_in_logs, parse_pretty_log, strip_ansi
 from bake.utils import ENV__BAKE_REINVOKED
+from tests.utils.startup_trace import installed_command, run_traced
 
 
 def test_reinvocation_actually_switches_python(
@@ -286,3 +287,82 @@ def test_reinvocation_ignores_cwd_package_shadowing_bakefile_namespace_import(
     # "" means the process cwd, which is the bakefile dir by the time the command runs
     assert "" not in sys_path
     assert cwd.resolve() not in [Path(entry).resolve() for entry in sys_path]
+
+
+def test_reinvocation_traces_both_processes(
+    empty_project_folder: Path,
+    isolate_virtual_env: None,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _ = isolate_virtual_env
+    monkeypatch.setenv("UV_CACHE_DIR", str(tmp_path / "uv-cache"))
+
+    traced = run_traced([str(installed_command("bake")), "--help"], cwd=empty_project_folder)
+
+    assert traced.result.returncode == 0, traced.result.stderr
+    assert traced.roles == {"first", "reinvoked"}
+    assert len(traced.subprocesses("reinvoke")) == 1
+    assert traced.one("handover", role="first")["mode"] == "reinvoke"
+    assert traced.events("command_start", role="first") == []
+    assert traced.one("command_start", role="reinvoked")["prefix"] != sys.prefix
+    resolved = traced.one("resolved", role="reinvoked")
+    assert Path(resolved["bakefile"]).resolve() == (empty_project_folder / "bakefile.py").resolve()
+
+
+def test_nested_bake_in_another_bakefile_dir_switches_to_its_own_python(
+    empty_project_folder: Path,
+    isolate_virtual_env: None,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _ = isolate_virtual_env
+    monkeypatch.delenv(ENV__BAKE_REINVOKED, raising=False)
+    bakefile_path = empty_project_folder / "bakefile.py"
+    base = bakefile_path.read_text()
+    inner = empty_project_folder / "inner"
+    inner.mkdir()
+    (inner / "bakefile.py").write_text(
+        base
+        + textwrap.dedent("""
+
+            import sys
+
+
+            @bakebook.command()
+            def where() -> None:
+                print(f"inner={sys.executable}")
+        """)
+    )
+    # uv keys script envs by their dependencies, so a different list gets its own Python
+    run(["bakefile", "add", "rich"], cwd=inner)
+    # a raw subprocess inherits os.environ as is, unlike ctx.run which strips _BAKE_*
+    bakefile_path.write_text(
+        base
+        + textwrap.dedent("""
+
+            import subprocess
+            import sys
+
+
+            @bakebook.command()
+            def nested() -> None:
+                print(f"outer={sys.executable}", flush=True)
+                subprocess.run(
+                    [sys.executable, "-m", "bake.cli.bake", "where"], cwd="inner", check=True
+                )
+        """)
+    )
+
+    result = run(
+        [sys.executable, "-m", "bake.cli.bake", "nested"],
+        cwd=empty_project_folder,
+        capture_output=True,
+        check=False,
+    )
+
+    assert result.returncode == 0, result.stderr
+    lines = strip_ansi(result.stdout).splitlines()
+    outer = next(line for line in lines if line.startswith("outer=")).removeprefix("outer=")
+    inner_python = next(line for line in lines if line.startswith("inner=")).removeprefix("inner=")
+    assert outer != sys.executable
+    assert inner_python not in (outer, sys.executable)

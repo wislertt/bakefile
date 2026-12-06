@@ -9,11 +9,13 @@ import time
 from collections.abc import Callable, Generator
 from contextlib import contextmanager, suppress
 from pathlib import Path
-
-from filelock import FileLock, Timeout
+from typing import TYPE_CHECKING
 
 from bake.ui import console
 from bake.ui.look import format_duration
+
+if TYPE_CHECKING:
+    from filelock import FileLock
 
 __all__ = [
     "BREW_MACHINE_LOCK",
@@ -103,7 +105,7 @@ def _describe_holder(path: Path) -> str:
 
 
 def _wait(
-    lock: FileLock,
+    lock: "FileLock",
     name: str,
     holder_path: Path,
     *,
@@ -111,6 +113,8 @@ def _wait(
     say: Callable[[str], None],
     stop: threading.Event | None,
 ) -> None:
+    from filelock import Timeout
+
     t0 = time.monotonic()
     waiting = f'waiting for machine lock "{name}": held by '
     say(waiting + _describe_holder(holder_path))
@@ -143,6 +147,8 @@ def machine_lock(
             f"Invalid machine lock name {name!r}: it names a file, so use letters, digits, "
             "'.', '_' and '-'."
         )
+    from filelock import FileLock, Timeout
+
     say = say or _say
     locks_dir = machine_locks_dir()
     locks_dir.mkdir(parents=True, exist_ok=True)

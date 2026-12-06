@@ -110,6 +110,7 @@ bb.setup_logging()  # Uses own bake_log and bake_log_verbosity
 - User bakefiles should use `logging` module (standard Python)
 - Internal bakefile code uses `setup_logging()` with Loguru
 - Standard `logging` calls are intercepted and routed to Loguru for consistent formatting
+- `Bakebook.setup_logging()` (and the CLI) defers Loguru until it is needed: the first record at or above the level floor, or the first `import loguru` (`deferred.py`). A run that logs nothing never imports Loguru. `bake.ui.logger.setup_logging()` called directly sets up at once
 - Default output is JSON format (`is_pretty_log=False`) for machine parsing
 - Use `is_pretty_log=True` for human-readable output in development
 

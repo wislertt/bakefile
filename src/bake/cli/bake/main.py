@@ -5,10 +5,12 @@ import sys
 from collections.abc import Callable
 from contextlib import contextmanager
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import typer
 from rich.markup import escape
 
+from _bake_launcher import trace
 from bake.cli.common.app import (
     AGENT_DOCS_EPILOG,
     add_completion,
@@ -17,7 +19,7 @@ from bake.cli.common.app import (
     show_help_if_no_command,
 )
 from bake.cli.common.context import Context
-from bake.cli.common.obj import BakefileObject, get_bakefile_object, is_bakebook_optional
+from bake.cli.common.obj import BakefileObject, is_bakebook_optional, load_bakefile_object
 from bake.cli.common.params import (
     BakebookNameOption,
     BakeLogOption,
@@ -45,6 +47,9 @@ from bake.utils.constants import (
     DEFAULT_IS_CHAIN_COMMAND,
 )
 from bake.utils.settings import ENV__BAKE_RUN_SUMMARY_FILE
+
+if TYPE_CHECKING:
+    from _bake_launcher.handover import Handover
 
 logger = logging.getLogger(__name__)
 
@@ -113,10 +118,8 @@ def _hand_over_or_print(summary: RunSummary) -> None:
     summary.print()
 
 
-def main():
-    bakefile_obj = get_bakefile_object(rich_markup_mode=rich_markup_mode)
-    bakefile_obj.setup_logging()
-    bakefile_obj.resolve_bakefile_path()
+def main(handover: "Handover | None" = None):
+    bakefile_obj = load_bakefile_object(handover, rich_markup_mode)
     _warn_if_many_script_envs(bakefile_obj)
 
     bakefile_obj.get_bakebook(
@@ -148,6 +151,7 @@ def main():
     if bakefile_obj.bakebook is not None:
         bake_app.add_typer(bakefile_obj.bakebook._app)
 
+    trace.command_start()
     try:
         if bakefile_obj.is_chain_commands and bakefile_obj.remaining_args:
             exit_code = _run_chain_commands(

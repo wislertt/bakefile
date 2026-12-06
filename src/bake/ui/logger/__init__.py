@@ -1,4 +1,4 @@
-from loguru import logger
+from typing import TYPE_CHECKING, Any
 
 from bake.ui.logger.capsys import (
     capsys_to_logs,
@@ -15,9 +15,13 @@ from bake.ui.logger.capsys import (
     parse_pretty_log,
     strip_ansi,
 )
-from bake.ui.logger.gcp import GCPJsonSink, GCPLogKey
+from bake.ui.logger.keys import UNPARSABLE_LINE, LogKey
 from bake.ui.logger.setup import setup_logging
-from bake.ui.logger.utils import UNPARSABLE_LINE, LogKey
+
+if TYPE_CHECKING:
+    from loguru import logger
+
+    from bake.ui.logger.gcp import GCPJsonSink, GCPLogKey
 
 __all__ = [
     "UNPARSABLE_LINE",
@@ -40,3 +44,16 @@ __all__ = [
     "setup_logging",
     "strip_ansi",
 ]
+
+
+def __getattr__(name: str) -> Any:
+    # loguru loads on first use, so a run that logs nothing never imports it
+    if name == "logger":
+        from loguru import logger
+
+        return logger
+    if name in ("GCPJsonSink", "GCPLogKey"):
+        from bake.ui.logger import gcp
+
+        return getattr(gcp, name)
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")

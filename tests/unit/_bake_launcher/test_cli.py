@@ -1,0 +1,347 @@
+import json
+import sys
+from pathlib import Path
+
+import pytest
+
+from _bake_launcher import cli, trace
+from _bake_launcher.handover import Handover
+from _bake_launcher.target_python import TargetPythonLookup
+from bake.ui.logger import strip_ansi
+from bake.utils.settings import bake_settings
+
+BAKEFILE = """\
+from bake import Bakebook, command, console
+
+
+class Book(Bakebook):
+    greeting: str = "hi"
+
+    @command()
+    def hello(self) -> None:
+        console.echo("hello from the task")
+
+
+bakebook = Book()
+"""
+
+
+@pytest.fixture
+def ran(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> list[Handover | None]:
+    (tmp_path / "pyproject.toml").write_text('[project]\nname = "p"\nversion = "0"\n')
+    (tmp_path / "bakefile.py").write_text("")
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("BAKE_SCRIPT_ENV_WARN_LIMIT", "35")
+    other_python = tmp_path / ".venv" / "bin" / "python"
+    lookup = TargetPythonLookup(standalone=False, python=other_python, project_root=tmp_path)
+    monkeypatch.setattr(cli, "find_target_python", lambda *_: lookup)
+
+    def no_reinvoke(*_args: object, **_kwargs: object) -> None:
+        raise AssertionError("reinvoked")
+
+    monkeypatch.setattr(cli, "reinvoke", no_reinvoke)
+    handovers: list[Handover | None] = []
+    monkeypatch.setattr(cli, "_run_bake", handovers.append)
+    monkeypatch.setattr(cli, "_run_bakefile", handovers.append)
+    return handovers
+
+
+def _boom(*_args: object, **_kwargs: object) -> None:
+    raise OSError("boom")
+
+
+def test_bake_runs_in_process_when_counting_script_envs_fails(
+    ran: list[Handover | None], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(sys, "argv", ["bake", "hello"])
+    monkeypatch.setattr(cli, "count_script_envs", _boom)
+
+    cli.bake()
+
+    assert ran == [None]
+
+
+def test_bakefile_runs_in_process_when_printing_using_fails(
+    ran: list[Handover | None], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(sys, "argv", ["bakefile", "env", "greeting"])
+    monkeypatch.setattr(cli, "print_using", _boom)
+
+    cli.bakefile()
+
+    assert ran == [None]
+
+
+def test_bakefile_runs_a_command_that_skips_the_bakebook_without_a_handover(
+    ran: list[Handover | None], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(sys, "argv", ["bakefile", "which"])
+
+    cli.bakefile()
+
+    assert ran == [None]
+
+
+@pytest.fixture
+def project(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Path:
+    project = tmp_path / "project"
+    project.mkdir()
+    (project / "pyproject.toml").write_text('[project]\nname = "p"\nversion = "0"\n')
+    (project / "bakefile.py").write_text(BAKEFILE)
+    monkeypatch.chdir(project)
+    return project
+
+
+@pytest.fixture
+def trace_file(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Path:
+    trace_file = tmp_path / "trace.jsonl"
+    monkeypatch.setattr(trace, "_path", str(trace_file))
+    return trace_file
+
+
+def _traced(trace_file: Path, event: str) -> list[dict]:
+    lines = trace_file.read_text(encoding="utf-8").splitlines()
+    return [e for e in map(json.loads, lines) if e["event"] == event]
+
+
+def _launcher_path(trace_file: Path) -> tuple[str, str | None]:
+    [event] = _traced(trace_file, "launcher")
+    return event["path"], event["reason"]
+
+
+def _target(
+    monkeypatch: pytest.MonkeyPatch, python: Path | None, *, standalone: bool = False
+) -> None:
+    lookup = TargetPythonLookup(standalone=standalone, python=python)
+    # finding the target Python runs uv in a subprocess
+    monkeypatch.setattr(cli, "find_target_python", lambda *_: lookup)
+
+
+@pytest.fixture
+def reinvoked(monkeypatch: pytest.MonkeyPatch) -> list[dict]:
+    calls: list[dict] = []
+
+    def fake_reinvoke(python: Path, cli_module: str, **kwargs: object) -> None:
+        calls.append({"python": python, "cli_module": cli_module, **kwargs})
+        raise SystemExit(0)
+
+    monkeypatch.setattr(cli, "reinvoke", fake_reinvoke)
+    return calls
+
+
+def _run(
+    monkeypatch: pytest.MonkeyPatch,
+    capfd: pytest.CaptureFixture[str],
+    argv: list[str],
+) -> tuple[int | str | None, str, str]:
+    monkeypatch.setattr(sys, "argv", argv)
+    entry = cli.bake if argv[0] == "bake" else cli.bakefile
+    capfd.readouterr()
+    with pytest.raises(SystemExit) as exc_info:
+        entry()
+    captured = capfd.readouterr()
+    return exc_info.value.code, strip_ansi(captured.out), strip_ansi(captured.err)
+
+
+def test_bake_runs_the_task_in_process_when_already_on_the_target_python(
+    project: Path,
+    trace_file: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    _target(monkeypatch, Path(sys.executable))
+
+    code, out, _ = _run(monkeypatch, capfd, ["bake", "hello"])
+
+    assert code == 0
+    assert "hello from the task" in out
+    assert _launcher_path(trace_file) == ("fast", None)
+    assert [e["mode"] for e in _traced(trace_file, "handover")] == ["in_process"]
+    assert _traced(trace_file, "resolved")[-1]["bakefile"] == str(project / "bakefile.py")
+
+
+def test_bake_hands_over_to_the_target_python(
+    project: Path,
+    trace_file: Path,
+    reinvoked: list[dict],
+    monkeypatch: pytest.MonkeyPatch,
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    other_python = project / ".venv" / "bin" / "python"
+    _target(monkeypatch, other_python)
+
+    code, _, _ = _run(monkeypatch, capfd, ["bake", "-b", "bakebook", "hello"])
+
+    assert code == 0
+    assert reinvoked == [
+        {
+            "python": other_python,
+            "cli_module": "bake.cli.bake",
+            "args": ["-b", "bakebook", "hello"],
+            "bakefile_path": project / "bakefile.py",
+            "cwd": project,
+        }
+    ]
+    [resolved] = _traced(trace_file, "resolved")
+    assert resolved["book"] == "bakebook"
+
+
+def test_bake_warns_about_many_script_envs_in_the_standalone_python_cache(
+    project: Path,
+    reinvoked: list[dict],
+    monkeypatch: pytest.MonkeyPatch,
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    cache_dir = project.parent / "uv-cache"
+    for i in range(3):
+        (cache_dir / "environments-v2" / f"bakefile-{i:016x}").mkdir(parents=True)
+    script_python = cache_dir / "environments-v2" / "bakefile-0000000000000000" / "bin" / "python"
+    _target(monkeypatch, script_python, standalone=True)
+    monkeypatch.setenv("BAKE_SCRIPT_ENV_WARN_LIMIT", "3")
+    monkeypatch.setattr(bake_settings, "bake_script_env_warn_limit", 3)
+    # the launcher runs in the first process, which the session fixture marks as reinvoked
+    monkeypatch.setattr(bake_settings, "bake_reinvoked", False)
+    # uv's default cache holds none of them, so only the script env's own cache can warn
+    monkeypatch.setenv("UV_CACHE_DIR", str(project.parent / "empty-cache"))
+
+    code, _, err = _run(monkeypatch, capfd, ["bake", "hello"])
+
+    assert code == 0
+    assert "uv has 3 bakefile-* script environments" in err
+    assert [c["python"] for c in reinvoked] == [script_python]
+
+
+def test_bake_reports_a_missing_bakefile_after_the_fast_path(
+    tmp_path: Path,
+    trace_file: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    empty = tmp_path / "empty"
+    empty.mkdir()
+    monkeypatch.chdir(empty)
+
+    def no_lookup(*_args: object) -> None:
+        raise AssertionError("looked for a target Python without a bakefile")
+
+    monkeypatch.setattr(cli, "find_target_python", no_lookup)
+
+    code, _, err = _run(monkeypatch, capfd, ["bake", "hello"])
+
+    assert code == 1
+    assert "bakefile.py not found" in err
+    assert _launcher_path(trace_file) == ("fast", None)
+
+
+def test_bake_leaves_options_it_does_not_parse_to_bake(
+    project: Path,
+    trace_file: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    _ = project
+
+    code, out, _ = _run(monkeypatch, capfd, ["bake", "--bake-log", "info", "hello"])
+
+    assert code == 0
+    assert "hello from the task" in out
+    assert _launcher_path(trace_file) == ("fallback", "options")
+
+
+def test_bake_leaves_a_dotenv_setting_to_bake(
+    project: Path,
+    trace_file: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    (project / ".env").write_text("BAKE_SCRIPT_ENV_WARN_LIMIT=0\n")
+
+    code, out, _ = _run(monkeypatch, capfd, ["bake", "hello"])
+
+    assert code == 0
+    assert "hello from the task" in out
+    assert _launcher_path(trace_file) == ("fallback", "dotenv")
+
+
+def test_ctrl_c_while_finding_the_target_python_exits_130(
+    project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _ = project
+
+    def interrupted(*_args: object) -> None:
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(cli, "find_target_python", interrupted)
+    monkeypatch.setattr(sys, "argv", ["bake", "hello"])
+
+    with pytest.raises(SystemExit) as exc_info:
+        cli.bake()
+
+    assert exc_info.value.code == 130
+
+
+def test_bakefile_runs_commands_that_skip_the_bakebook_in_process(
+    project: Path,
+    trace_file: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    _ = project
+
+    def no_lookup(*_args: object) -> None:
+        raise AssertionError("looked for a target Python")
+
+    monkeypatch.setattr(cli, "find_target_python", no_lookup)
+
+    code, out, _ = _run(monkeypatch, capfd, ["bakefile", "env"])
+
+    assert code == 1
+    assert "Print variable values" in out
+    assert _launcher_path(trace_file) == ("fast", "in_process")
+
+
+def test_bakefile_leaves_help_to_bake(
+    project: Path,
+    trace_file: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    _ = project
+
+    code, out, _ = _run(monkeypatch, capfd, ["bakefile", "--help"])
+
+    assert code == 0
+    assert "Usage" in out
+    assert _launcher_path(trace_file) == ("fallback", "options")
+
+
+def test_bakefile_prints_using_then_hands_over_to_the_target_python(
+    project: Path,
+    reinvoked: list[dict],
+    monkeypatch: pytest.MonkeyPatch,
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    other_python = project / ".venv" / "bin" / "python"
+    _target(monkeypatch, other_python)
+
+    code, _, err = _run(monkeypatch, capfd, ["bakefile", "env", "greeting"])
+
+    assert code == 0
+    assert err == f"Using: {project / 'bakefile.py'}\n"
+    assert [(c["python"], c["cli_module"]) for c in reinvoked] == [
+        (other_python, "bake.cli.bakefile")
+    ]
+
+
+def test_bakefile_loads_the_bakebook_in_process_when_already_on_the_target_python(
+    project: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    _ = project
+    _target(monkeypatch, Path(sys.executable))
+
+    code, out, _ = _run(monkeypatch, capfd, ["bakefile", "env", "greeting"])
+
+    assert code == 0
+    assert out.strip() == "hi"

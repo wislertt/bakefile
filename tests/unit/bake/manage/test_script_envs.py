@@ -87,7 +87,7 @@ class TestUvCacheDirOnWindows:
     def _windows(self, monkeypatch: pytest.MonkeyPatch) -> None:
         for name in CACHE_ENV_VARS:
             monkeypatch.delenv(name, raising=False)
-        monkeypatch.setattr("bake.manage.script_envs.sys.platform", "win32")
+        monkeypatch.setattr("_bake_launcher.script_envs.sys.platform", "win32")
 
     def test_uses_local_app_data(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.setenv("LOCALAPPDATA", str(tmp_path))

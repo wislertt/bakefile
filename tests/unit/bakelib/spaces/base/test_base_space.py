@@ -194,19 +194,17 @@ class TestDetermineNewVersion:
 
     def test_determine_new_version_without_version_uses_flow(self) -> None:
         base_space = MinimalTestSpace()
-        with patch("bakelib.spaces.base._versioning.zerv") as mock_zerv:
-            mock_zerv.flow.return_value = "1.0.1"
+        with patch("zerv.flow", return_value="1.0.1") as flow:
             result = base_space._determine_new_version(version=None)
             assert result == "1.0.1"
-            mock_zerv.flow.assert_called_once()
+            flow.assert_called_once()
 
     def test_determine_new_version_with_render(self) -> None:
         base_space = MinimalTestSpace()
-        with patch("bakelib.spaces.base._versioning.zerv") as mock_zerv:
-            mock_zerv.render.return_value = "2.0.0"
+        with patch("zerv.render", return_value="2.0.0") as render:
             result = base_space._determine_new_version(version="2.0.0")
             assert result == "2.0.0"
-            mock_zerv.render.assert_called_once()
+            render.assert_called_once()
 
 
 class TestVersionBumpContext:
@@ -214,9 +212,7 @@ class TestVersionBumpContext:
         base_space = MinimalTestSpace()
         base_space._version = "1.0.0"
 
-        with patch("bakelib.spaces.base._versioning.zerv") as mock_zerv:
-            mock_zerv.render.return_value = "2.0.0"
-
+        with patch("zerv.render", return_value="2.0.0"):
             with base_space._version_bump_context(version="2.0.0"):
                 assert base_space._version == "2.0.0"
 
@@ -226,9 +222,7 @@ class TestVersionBumpContext:
         base_space = MinimalTestSpace()
         base_space._version = "1.0.0"
 
-        with patch("bakelib.spaces.base._versioning.zerv") as mock_zerv:
-            mock_zerv.render.return_value = "2.0.0"
-
+        with patch("zerv.render", return_value="2.0.0"):
             try:
                 with base_space._version_bump_context(version="2.0.0"):
                     assert base_space._version == "2.0.0"
@@ -765,13 +759,13 @@ class TestChildVersionSetterExtensibility:
         child._version = "1.0.0"
         child._extra_tag = "tag-1.0.0"
 
-        with patch("bakelib.spaces.base._versioning.zerv") as mock_zerv:
-            mock_zerv.render.return_value = "2.0.0"
-
-            with child._version_bump_context(version="2.0.0"):
-                assert child._version == "2.0.0"
-                # _extra_tag should NOT change — it was already set
-                assert child._extra_tag == "tag-1.0.0"
+        with (
+            patch("zerv.render", return_value="2.0.0"),
+            child._version_bump_context(version="2.0.0"),
+        ):
+            assert child._version == "2.0.0"
+            # _extra_tag should NOT change — it was already set
+            assert child._extra_tag == "tag-1.0.0"
 
         assert child._version == "1.0.0"
 

@@ -1,8 +1,5 @@
 import logging
-import re
-import tomllib
 from pathlib import Path
-from typing import Any
 
 from bake.ui import console, run_uv
 from bake.utils.exceptions import BakebookError
@@ -46,21 +43,3 @@ def add_inline_metadata(bakefile_path: Path) -> None:
         cwd=bakefile_path.parent,
         echo=False,
     )
-
-
-def read_inline(bakefile_path: Path) -> dict[str, Any] | None:
-    inline_regex = r"(?m)^# /// (?P<type>[a-zA-Z0-9-]+)$\s(?P<content>(^#(| .*)$\s)+)^# ///$"
-    script = bakefile_path.read_text()
-    name = "script"
-    matches = list(filter(lambda m: m.group("type") == name, re.finditer(inline_regex, script)))
-
-    if len(matches) > 1:
-        raise ValueError(f"Multiple {name} blocks found")
-    elif len(matches) == 1:
-        content = "".join(
-            line[2:] if line.startswith("# ") else line[1:]
-            for line in matches[0].group("content").splitlines(keepends=True)
-        )
-        return tomllib.loads(content)
-    else:
-        return None

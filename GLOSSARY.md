@@ -268,6 +268,18 @@ _Avoid_: standalone (in prose), script mode
 **Project-level**:
 A `bakefile.py` with no inline metadata, which uses the surrounding project's environment.
 
+**Target Python**:
+The interpreter a `bakefile.py` must run under: its Bakefile-level or Project-level environment.
+_Avoid_: detected Python, script Python
+
+**Re-invocation**:
+bake starting itself again in the target Python when the first process runs elsewhere, so the `bakefile.py` can import its own dependencies.
+_Avoid_: reinvoke, switch, respawn
+
+**Re-invoked process**:
+The process re-invocation starts; it loads the `bakefile.py` and runs the command.
+_Avoid_: child process, child (child names a subclass Space), inner process
+
 ## Dependency pins
 
 **Locked extra**:

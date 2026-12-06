@@ -35,7 +35,7 @@ Every repo- or stack-dependent part of a Space is a named seam a repo reaches wi
 
 - A **setting** is named `BAKE_NAME`: a user may set it, the site documents it, and it stays stable.
 - An **internal variable** is named `_BAKE_NAME`: one bake process sets it for another. It is not documented on the site, may change in any release, and a user never sets it.
-- Each internal variable has one `ENV__BAKE_NAME` constant in `src/bake/utils/settings.py`, the only place its string appears.
+- Each internal variable has one `ENV__BAKE_NAME` constant in `src/bake/utils/settings.py`, the only place its string appears. One the launcher reads lives in `_bake_launcher` (which cannot import `bake`) and `settings.py` re-exports it.
 - bake strips every inherited `_BAKE_*` variable from the commands it runs (`_prepare_subprocess_env`), so a `ctx.run("bake ...")` or a foreach child never inherits one. The code that starts the intended child passes the variable in `env=` explicitly. The one exception is `_BAKE_NESTED`: `_prepare_subprocess_env` sets it on every command run while this bake is nested, holds the output (a captured run) or runs inside a step, since bake cannot tell which command starts another bake, and other tools ignore it.
 
 ## Testing

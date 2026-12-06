@@ -15,7 +15,7 @@ from bake.bakebook.get import (
     validate_bakebook,
 )
 from bake.utils.constants import DEFAULT_BAKEBOOK_NAME, DEFAULT_FILE_NAME
-from bake.utils.exceptions import BakebookError
+from bake.utils.exceptions import BakebookError, BakefileNotFoundError
 
 
 class TestGetTargetDirPath:
@@ -58,6 +58,13 @@ class TestResolveBakefilePath:
         file_name = "nonexistent.py"
         bakefile_path = resolve_bakefile_path(tmp_path, file_name).path
         assert bakefile_path == tmp_path / file_name
+
+    def test_resolve_bakefile_path_chdir_not_a_directory(self, tmp_path: Path) -> None:
+        file_path = tmp_path / "file.txt"
+        file_path.write_text("")
+
+        with pytest.raises(BakefileNotFoundError, match="Not a directory"):
+            resolve_bakefile_path(file_path, DEFAULT_FILE_NAME)
 
 
 class TestLoadModule:
