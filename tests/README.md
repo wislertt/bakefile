@@ -106,6 +106,7 @@ The harness is `tests/utils/startup_e2e.py`, wired in by `tests/e2e/conftest.py`
 - Build each environment kind once per module, in a module-scoped fixture on `sandbox` (for example `build_project_level(sandbox, "project")`). Under pytest-xdist each worker that runs a cell of the module builds its own copy.
 - `run_cell(["bake", "hello"], cwd=project)` runs one cell and returns a `TracedRun` (`tests/utils/startup_trace.py`). A cell that changes its environment builds its own instead of changing the shared one.
 - `@ubuntu_only` on a cell keeps it to Ubuntu, for the full matrix; unmarked cells run on every OS.
+- Version pairs (`test_version_pairs.py`) run the checkout against the last release both ways round. `last_release()` is the newest `vX.Y.Z` tag reachable from `HEAD`, so a release moves it with no edit; it needs tags fetched. The `last_release_wheel` fixture downloads that wheel from PyPI once per run, shared by every xdist worker; `build_project_level(..., requirement=wheel)` puts it in a script environment and `build_release_wrappers` installs its `bake` and `bakefile` as the first process.
 
 ```bash
 bake test-startup
@@ -223,7 +224,7 @@ Shared test utilities are available in `tests/utils/`:
 - `post_update.py` - `PostUpdateProcess`, which stands in for the second bake process of `bake update` (see [Stepped commands](#stepped-commands))
 - `bakefiles/run_summary.py` - The `bakefile.py` the run summary tests copy into a temp project and run through `run_cli`
 - `startup_trace.py` - `run_traced`, `TracedRun` and `installed_command`: run an installed command with the startup trace on and read the trace
-- `startup_e2e.py` - The end-to-end startup harness: `sandbox`, `run_cell`, `build_project_level`, `ubuntu_only` and the wall time summary
+- `startup_e2e.py` - The end-to-end startup harness: `sandbox`, `run_cell`, `build_project_level`, `ubuntu_only`, the version pair helpers (`last_release`, `last_release_wheel`, `build_release_wrappers`) and the wall time summary
 - `stepped.py` - What the stepped command tests share: the test Spaces (`SteppedSpace` with echo-only lint, setup-dev and update steps, `MarkerSpace` with `MarkerFirst`, `MarkerAfterStack` and the `BOTH_ORDERS` parametrisation for both base orders, `ManagedSpace` and `ManagedPythonSpace` (managed content on), `PlatformSpace`, `ConfiguredDvcSpace`), the readers of what a run printed (`commands_ran`, `step_rows`, `padded_step_rows`, `plain_text`), and `failing`, `invoke`, `standalone_bakefile` and `NoLive`
 
 ## Shared Fixtures
