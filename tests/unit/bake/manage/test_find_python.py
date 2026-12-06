@@ -11,7 +11,12 @@ from _bake_launcher.target_python import can_find_package as _can_find_package
 from _bake_launcher.target_python import can_import as _can_import
 from _bake_launcher.target_python import find_bakefile_python, find_project_python
 from _bake_launcher.target_python import find_project_root as _find_project_root
-from bake.manage.find_python import find_python_path, resync_script_env, uv_python_find
+from bake.manage.find_python import (
+    find_python_path,
+    is_standalone_bakefile,
+    resync_script_env,
+    uv_python_find,
+)
 from bake.ui import run, run_uv
 from bake.ui.logger import (
     capsys_to_logs,
@@ -331,6 +336,17 @@ def test_find_python_with_invalid_inline(
     assert "Invalid inline metadata" in error_message
     assert str(bakefile_path) in error_message
     assert "PEP 723 metadata exists but 'bakefile' dependency is missing. " in error_message
+
+
+def test_inline_metadata_without_bakefile_points_to_add_inline(tmp_path: Path) -> None:
+    bakefile_path = tmp_path / DEFAULT_FILE_NAME
+    bakefile_path.write_text("# /// script\n# dependencies = []\n# ///\n")
+
+    with pytest.raises(BakebookError) as exc_info:
+        is_standalone_bakefile(bakefile_path)
+
+    assert "'bakefile' dependency is missing" in str(exc_info.value)
+    assert str(exc_info.value).endswith("Run 'bakefile add-inline' to fix.")
 
 
 def test_find_python_with_no_bakefile(
