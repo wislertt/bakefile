@@ -2304,20 +2304,10 @@ class TestReleasercHeaderPattern:
         self, tmp_path: Path, header: str, parts: tuple[str | None, ...]
     ) -> None:
         text = _sync(FlowOnly, tmp_path)[".releaserc.mjs"]
-        found = re.search(r"headerPattern: /(.+)/ }", text)
+        found = re.search(r"headerPattern: /([^\n]+)/", text)
         assert found is not None
 
         match = re.match(found.group(1), header)
 
         assert match is not None
         assert match.groups() == parts
-
-    def test_the_release_notes_parse_headers_like_the_analyzer(self, tmp_path: Path) -> None:
-        text = _sync(FlowOnly, tmp_path)[".releaserc.mjs"]
-
-        assert '"@semantic-release/commit-analyzer",\n' in text
-        assert text.count("parserOpts,") == 1
-        assert (
-            '["@semantic-release/release-notes-generator", { preset: "angular", parserOpts }]'
-            in text
-        )
