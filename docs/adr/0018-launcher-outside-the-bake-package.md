@@ -1,5 +1,5 @@
 ---
-status: proposed
+status: accepted
 ---
 
 # The launcher lives outside the `bake` package

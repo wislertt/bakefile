@@ -55,6 +55,7 @@ from .params import (
 from .reinvocation import CliModule, _reinvoke_with_detected_python
 
 if TYPE_CHECKING:
+    from _bake_launcher.target_python import TargetPythonLookup
     from bake.bakebook.bakebook import Bakebook
 
 logger = logging.getLogger(__name__)
@@ -97,6 +98,10 @@ class BakefileObject:
 
         return self.bakefile_path
 
+    def use_resolution(self, resolution: BakefileResolution) -> None:
+        self.resolution = resolution
+        self.bakefile_path = resolution.path
+
     def _resolve(self) -> Path:
         self.resolution = resolve_bakefile_path(
             chdir=self.chdir, file_name=self.file_name, use_global=self.use_global
@@ -114,7 +119,12 @@ class BakefileObject:
             return self.resolution.searched[0]
         return self.start_dir.resolve()
 
-    def get_bakebook(self, allow_missing: bool, reinvoke_cli_module: CliModule | None = None):
+    def get_bakebook(
+        self,
+        allow_missing: bool,
+        reinvoke_cli_module: CliModule | None = None,
+        target_lookup: "TargetPythonLookup | None" = None,
+    ):
         if self.bakebook is not None:
             return
 
@@ -122,7 +132,10 @@ class BakefileObject:
             # Check re-invocation with resolved bakefile path
             # If re-invocation happens, process is replaced and we don't return
             _reinvoke_with_detected_python(
-                self.bakefile_path, cli_module=reinvoke_cli_module, cwd=self.invocation_dir
+                self.bakefile_path,
+                cli_module=reinvoke_cli_module,
+                cwd=self.invocation_dir,
+                lookup=target_lookup,
             )
             # If returned above, we're in the correct Python
             trace.handover("in_process")

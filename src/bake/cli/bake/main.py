@@ -5,6 +5,7 @@ import sys
 from collections.abc import Callable
 from contextlib import contextmanager
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import typer
 from rich.markup import escape
@@ -46,6 +47,9 @@ from bake.utils.constants import (
     DEFAULT_IS_CHAIN_COMMAND,
 )
 from bake.utils.settings import ENV__BAKE_RUN_SUMMARY_FILE
+
+if TYPE_CHECKING:
+    from _bake_launcher.handover import Handover
 
 logger = logging.getLogger(__name__)
 
@@ -114,11 +118,14 @@ def _hand_over_or_print(summary: RunSummary) -> None:
     summary.print()
 
 
-def main():
+def main(handover: "Handover | None" = None):
     trace.phase("main")
     bakefile_obj = get_bakefile_object(rich_markup_mode=rich_markup_mode)
     bakefile_obj.setup_logging()
-    bakefile_obj.resolve_bakefile_path()
+    if handover is not None:
+        bakefile_obj.use_resolution(handover.resolution)
+    else:
+        bakefile_obj.resolve_bakefile_path()
     trace.resolved(
         bakefile_obj.bakefile_path, bakefile_obj.bakebook_name, bakefile_obj.invocation_dir
     )
@@ -127,6 +134,7 @@ def main():
     bakefile_obj.get_bakebook(
         allow_missing=is_bakebook_optional(remaining_args=bakefile_obj.remaining_args),
         reinvoke_cli_module="bake.cli.bake",
+        target_lookup=handover.lookup if handover is not None else None,
     )
 
     bakefile_obj.warn_if_no_bakebook()

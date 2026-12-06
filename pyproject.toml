@@ -69,7 +69,7 @@ lib = [
 ]
 
 [project.scripts]
-bake = "bake.cli.bake:main"
+bake = "_bake_launcher.cli:bake"
 bakefile = "bake.cli.bakefile:main"
 bf = "bake.cli.bakefile:main"
 

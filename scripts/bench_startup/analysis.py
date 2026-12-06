@@ -4,7 +4,7 @@ from typing import Any, NamedTuple, TypeVar
 
 T = TypeVar("T")
 
-_DETAIL = ("name", "purpose", "mode")
+_DETAIL = ("name", "purpose", "mode", "path")
 
 
 def _label_for(line: dict[str, Any]) -> str:

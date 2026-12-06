@@ -9,9 +9,12 @@ from typing import Literal
 # strings live here and settings re-exports them
 ENV__BAKE_STARTUP_TRACE = "_BAKE_STARTUP_TRACE"
 ENV__BAKE_REINVOKED = "_BAKE_REINVOKED"
+ENV__BAKE_NESTED = "_BAKE_NESTED"
+INTERNAL_ENV_PREFIX = "_BAKE_"
 
 Purpose = Literal["probe", "uv", "reinvoke"]
 HandoverMode = Literal["reinvoke", "in_process"]
+LauncherPath = Literal["fast", "fallback"]
 
 _path = os.environ.get(ENV__BAKE_STARTUP_TRACE) or None
 # read at import: the re-invoked process removes the marker from its environment later
@@ -47,6 +50,10 @@ def resolved(bakefile: object, book: str, invocation_dir: object) -> None:
         book=book,
         invocation_dir=str(invocation_dir),
     )
+
+
+def launcher(path: LauncherPath, reason: str | None = None) -> None:
+    _write("launcher", path=path, reason=reason)
 
 
 def handover(mode: HandoverMode) -> None:

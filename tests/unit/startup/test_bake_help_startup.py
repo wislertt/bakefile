@@ -33,3 +33,7 @@ def test_bake_help_runs_under_the_repo_interpreter(bake_help: TracedRun) -> None
     command_start = bake_help.one("command_start")
     assert command_start["prefix"] == sys.prefix
     assert "bake.cli.bake" in command_start["modules"]
+
+
+def test_bake_help_takes_the_launcher_fast_path(bake_help: TracedRun) -> None:
+    assert bake_help.one("launcher")["path"] == "fast"

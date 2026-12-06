@@ -7,10 +7,17 @@ from pathlib import Path
 import pytest
 
 LAUNCHER_MODULES = [
+    "_bake_launcher.cli",
+    "_bake_launcher.handover",
     "_bake_launcher.inline",
+    "_bake_launcher.options",
+    "_bake_launcher.reinvoke",
     "_bake_launcher.resolution",
+    "_bake_launcher.script_envs",
+    "_bake_launcher.settings",
     "_bake_launcher.target_python",
     "_bake_launcher.trace",
+    "_bake_launcher.uv",
 ]
 
 # compares against the modules site and .pth files already loaded at startup

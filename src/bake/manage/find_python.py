@@ -126,14 +126,20 @@ def _create_project_python(bakefile_path: Path, lookup: TargetPythonLookup) -> P
     return _create_project_venv(lookup.project_root)
 
 
-def find_python_path(bakefile_path: Path | None, *, cli_module: str = "bake.cli.bake") -> Path:
+def find_python_path(
+    bakefile_path: Path | None,
+    *,
+    cli_module: str = "bake.cli.bake",
+    lookup: TargetPythonLookup | None = None,
+) -> Path:
     if bakefile_path is None or not bakefile_path.exists():
         raise PythonNotFoundError(f"Bakefile not found at {bakefile_path}")
 
-    try:
-        lookup = find_target_python(bakefile_path, cli_module, _uv_python_find)
-    except inline.InvalidInlineMetadataError as e:
-        raise _invalid_inline_metadata(e) from None
+    if lookup is None:
+        try:
+            lookup = find_target_python(bakefile_path, cli_module, _uv_python_find)
+        except inline.InvalidInlineMetadataError as e:
+            raise _invalid_inline_metadata(e) from None
 
     python_path = lookup.python
     if lookup.standalone:
