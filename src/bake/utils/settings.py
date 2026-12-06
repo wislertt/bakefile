@@ -9,6 +9,8 @@ from typing import Annotated, Any, Literal
 from pydantic import Field, PrivateAttr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+from _bake_launcher.resolution import global_bake_dir
+
 # the launcher cannot import bake, so these strings live in _bake_launcher
 from _bake_launcher.trace import ENV__BAKE_REINVOKED as ENV__BAKE_REINVOKED
 from _bake_launcher.trace import ENV__BAKE_STARTUP_TRACE as ENV__BAKE_STARTUP_TRACE
@@ -71,12 +73,7 @@ class BakeSettings(BaseSettings):
 
     @property
     def global_bake_dir(self) -> Path:
-        if self.bake_config_dir is not None:
-            return self.bake_config_dir.expanduser()
-        # The XDG Base Directory spec says to ignore relative paths
-        if self.xdg_config_home is not None and self.xdg_config_home.expanduser().is_absolute():
-            return self.xdg_config_home.expanduser() / "bake"
-        return Path.home() / ".config" / "bake"
+        return global_bake_dir(self.bake_config_dir, self.xdg_config_home)
 
     def colors_enabled(self) -> bool:
         # Permission gate for color output: False is absolute; True only

@@ -1,7 +1,7 @@
 from pathlib import Path
 from unittest.mock import patch
 
-from bake.manage.add_inline import read_inline
+from _bake_launcher.inline import read_inline
 from bake.utils.constants import CMD_ADD_INLINE, CMD_BAKEFILE, DEFAULT_FILE_NAME
 from bake.utils.exceptions import BakebookError
 from tests.conftest import RunCli
