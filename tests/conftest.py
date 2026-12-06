@@ -1,3 +1,5 @@
+import os
+
 from bakelib import suppress
 from tests.utils.cli import CaptureOutput, RunCli, run_cli
 from tests.utils.fixtures import (
@@ -34,6 +36,8 @@ from tests.utils.misc import (
 
 def pytest_configure() -> None:
     suppress.all()
+    # before any fixture, so wider-scoped builds skip a dependency mid-release too
+    os.environ["UV_EXCLUDE_NEWER"] = "1 hour"
 
 
 __all__ = [

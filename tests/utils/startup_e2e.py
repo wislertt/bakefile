@@ -7,6 +7,7 @@ import signal
 import subprocess
 import sys
 import tempfile
+import urllib.error
 import urllib.request
 from dataclasses import dataclass
 from pathlib import Path
@@ -234,8 +235,8 @@ def drop_package(env: Path, package: str) -> None:
         shutil.rmtree(dist_info)
 
 
-def last_release() -> str:
-    # the newest final release tag this checkout descends from, so the release flow keeps it current
+def release_versions() -> list[str]:
+    # release tags this checkout descends from, newest first, so the release flow keeps them current
     tags = subprocess.run(
         ["git", "tag", "--merged", "HEAD", "--list", "v*"],
         cwd=REPO_ROOT,
@@ -246,12 +247,28 @@ def last_release() -> str:
     releases = [tuple(map(int, m.groups())) for t in tags if (m := RELEASE_TAG.fullmatch(t))]
     if not releases:
         pytest.fail("no vX.Y.Z tag reachable from HEAD: fetch tags (git fetch --tags)")
-    return ".".join(map(str, max(releases)))
+    return [".".join(map(str, release)) for release in sorted(releases, reverse=True)]
 
 
-def download_release_wheel(version: str, folder: Path) -> Path:
-    with urllib.request.urlopen(f"https://pypi.org/pypi/bakefile/{version}/json") as response:
-        files = json.load(response)["urls"]
+def _pypi_files(version: str) -> list[dict] | None:
+    try:
+        with urllib.request.urlopen(f"https://pypi.org/pypi/bakefile/{version}/json") as response:
+            return json.load(response)["urls"]
+    except urllib.error.HTTPError as error:
+        if error.code == 404:
+            return None
+        raise
+
+
+def download_last_release_wheel(folder: Path) -> Path:
+    # semantic-release pushes the tag before publishing, so the newest tag can be missing on PyPI
+    for version in release_versions():
+        if (files := _pypi_files(version)) is not None:
+            return download_release_wheel(files, folder)
+    pytest.fail("no vX.Y.Z tag reachable from HEAD is on PyPI")
+
+
+def download_release_wheel(files: list[dict], folder: Path) -> Path:
     wheel = next(f for f in files if f["packagetype"] == "bdist_wheel")
     target = folder / wheel["filename"]
     if target.exists():
@@ -264,6 +281,11 @@ def download_release_wheel(version: str, folder: Path) -> Path:
     # atomic, so an xdist worker never installs a half-written wheel
     partial.replace(target)
     return target
+
+
+def wheel_version(wheel: Path) -> str:
+    # wheel file names are <name>-<version>-<tags>.whl
+    return wheel.name.split("-")[1]
 
 
 def build_release_wrappers(sandbox: StartupSandbox, wheel: Path) -> Path:
@@ -300,7 +322,7 @@ def last_release_wheel(tmp_path_factory: pytest.TempPathFactory) -> Path:
     # the parent of the base temp is shared by every xdist worker, so the run downloads it once
     folder = tmp_path_factory.getbasetemp().parent / "last-release"
     folder.mkdir(exist_ok=True)
-    return download_release_wheel(last_release(), folder)
+    return download_last_release_wheel(folder)
 
 
 @pytest.fixture(autouse=True)
@@ -311,7 +333,7 @@ def sandbox_virtual_env(monkeypatch: pytest.MonkeyPatch) -> None:
 
 def _startup_wall_ms(run: TracedRun) -> float | None:
     starts = run.events("command_start")
-    # a release first process writes no trace, so the lines would start late
+    # a release first process older than the launcher trace writes none, so lines would start late
     if not run.lines or not starts or run.lines[0]["role"] != "first":
         return None
     return round((starts[-1]["time"] - run.lines[0]["time"]) * 1000, 1)
@@ -408,16 +430,17 @@ __all__ = [
     "build_inline",
     "build_project_level",
     "build_release_wrappers",
+    "download_last_release_wheel",
     "download_release_wheel",
     "drop_package",
     "echoed",
     "gut",
     "interrupt_cell",
-    "last_release",
     "last_release_wheel",
     "many_script_envs",
     "own_sandbox",
     "pytest_terminal_summary",
+    "release_versions",
     "run_cell",
     "sandbox",
     "sandbox_virtual_env",
@@ -426,4 +449,5 @@ __all__ = [
     "site_packages",
     "ubuntu_only",
     "venv_command",
+    "wheel_version",
 ]
