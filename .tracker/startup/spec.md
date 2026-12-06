@@ -84,7 +84,7 @@ Users see the same commands, options, output and exit codes, only sooner. The ch
 59. As a bakefile maintainer, I want an ADR explaining why a module lives outside the `bake` package, so that nobody moves it back in and reintroduces the full import.
 60. As a bakefile maintainer, I want the re-invoked process to remove `_BAKE_REINVOKED` from its environment after reading it, so that nested `bake` runs are not silently mis-detected.
 61. As a bakefile maintainer, I want each phase as its own commit in one PR, so that the work lands together but is reviewable step by step.
-62. As a bakefile maintainer, I want the Bakebook settings question (dropping pydantic_settings) tracked separately with a spike, so that this PR stays non-breaking.
+62. As a bakefile maintainer, I want the decision to keep `Bakebook` on pydantic-settings `BaseSettings` recorded ([ADR 0019](../../docs/adr/0019-bakebook-stays-on-basesettings.md)), so that nobody reopens it expecting a large saving.
 
 ## Implementation Decisions
 
@@ -103,7 +103,7 @@ Uses the glossary terms **target Python**, **re-invocation** and **re-invoked pr
 
 Tickets: [issues/](issues/), 01 to 13, each with its `Blocked by:` line; phases map to tickets as 1: 01, 2: 02 and 03, 3: 04 to 06, 4: 07 to 09, 5: 10, 6: 11 and 12, then 13 measures the result.
 
-Tests and measurement come first, so they run against today's code and then prove each optimisation changed no behaviour. Bakebook settings without pydantic_settings is a separate backlog item ([../backlog/bakebook-settings-without-pydantic-settings.md](../backlog/bakebook-settings-without-pydantic-settings.md)).
+Tests and measurement come first, so they run against today's code and then prove each optimisation changed no behaviour. Dropping pydantic_settings from `Bakebook` is not pursued ([ADR 0019](../../docs/adr/0019-bakebook-stays-on-basesettings.md)).
 
 ### `_BAKE_REINVOKED` leak (phase 1)
 
@@ -157,7 +157,7 @@ Tests and measurement come first, so they run against today's code and then prov
 
 - The re-invocation command stays `<python> -P -m bake.cli.bake|bake.cli.bakefile <same args>` with `_BAKE_REINVOKED=1` meaning "skip detection, the first process already printed its pre-run output".
 - Command names stay `bake`, `bakefile`, `bf`.
-- No `!` commits; if the separate Bakebook settings item ever needs one, it ships on its own.
+- No `!` commits.
 
 ## Testing Decisions
 
@@ -175,7 +175,7 @@ Tests and measurement come first, so they run against today's code and then prov
 
 ## Out of Scope
 
-- Dropping pydantic_settings from `Bakebook` (option 4): its own backlog item with a spike and an ADR.
+- Dropping pydantic_settings from `Bakebook` (option 4): rejected, see [ADR 0019](../../docs/adr/0019-bakebook-stays-on-basesettings.md).
 - Building a target-Python cache (option 5): only the PoC measurement is in scope.
 - Wall-time or instruction-count gating in CI (CodSpeed, cachegrind): revisit after this lands, report-only first.
 - A public trace or `--profile` option for users.
@@ -188,5 +188,5 @@ Tests and measurement come first, so they run against today's code and then prov
 ## Further Notes
 
 - PoC numbers (notes.md): current `bake --help` 1038ms quiet; Python launcher 662ms; re-invoked process alone (the floor) 620ms; launcher alone 55ms. The launcher saves about 0.4s quiet, 0.6s loaded. bakelib lazy imports about 0.1 to 0.2s, `bake` deferrals about 0.1s.
-- The re-invoked process is now the floor. After this spec, the remaining big item is `bake` itself (pydantic_settings 180 to 300ms), which is the separate settings item.
+- The re-invoked process is now the floor. After this spec, what remains is mostly pydantic, typer and rich, which stay. pydantic_settings adds about 40 to 50ms warm and stays ([ADR 0019](../../docs/adr/0019-bakebook-stays-on-basesettings.md)).
 - Running `bake` from inside the target environment (`uv run bake`, `.venv/bin/bake`) already avoids re-invocation; after this spec it also avoids the second `uv python find`.
