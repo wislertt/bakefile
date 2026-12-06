@@ -9,8 +9,8 @@ from tests.utils.startup_e2e import (
     StartupSandbox,
     build_project_level,
     build_release_wrappers,
-    last_release,
     ubuntu_only,
+    wheel_version,
 )
 
 pytestmark = ubuntu_only
@@ -59,7 +59,7 @@ def new_first(sandbox: StartupSandbox, last_release_wheel: Path) -> Pair:
     project = build_project_level(
         sandbox, "new-first", bakefile=PAIR_BAKEFILE, requirement=last_release_wheel
     )
-    return Pair(project=project, env_version=last_release())
+    return Pair(project=project, env_version=wheel_version(last_release_wheel))
 
 
 @pytest.fixture(scope="module")
