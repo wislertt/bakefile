@@ -39,20 +39,23 @@ class _Plan:
 def bake() -> None:
     trace.phase("launcher")
     try:
-        plan = _guarded(_plan_bake)
+        plan = _guarded(lambda: _plan_bake(_args()))
+        python = _guarded(lambda: _prepare_reinvoke(plan))
     except _FallbackError as e:
         trace.launcher("fallback", str(e))
         _run_bake(None)
         return
     trace.launcher("fast")
-    _reinvoke_if_needed(plan)
+    if python is not None:
+        _reinvoke(plan, python)
     _run_bake(Handover(plan.resolution, plan.lookup))
 
 
 def bakefile() -> None:
     trace.phase("launcher")
     try:
-        plan = _guarded(_plan_bakefile)
+        plan = _guarded(lambda: _plan_bakefile(_args()))
+        python = None if plan is None else _guarded(lambda: _prepare_reinvoke(plan))
     except _FallbackError as e:
         trace.launcher("fallback", str(e))
         _run_bakefile(None)
@@ -62,7 +65,8 @@ def bakefile() -> None:
         _run_bakefile(None)
         return
     trace.launcher("fast")
-    _reinvoke_if_needed(plan)
+    if python is not None:
+        _reinvoke(plan, python)
     _run_bakefile(Handover(plan.resolution, plan.lookup))
 
 
@@ -78,9 +82,9 @@ def _run_bakefile(handover: Handover | None) -> None:
     main(handover=handover)
 
 
-def _guarded(plan: Callable[[list[str]], _T]) -> _T:
+def _guarded(step: Callable[[], _T]) -> _T:
     try:
-        return plan(_args())
+        return step()
     except _FallbackError:
         raise
     except KeyboardInterrupt as e:
@@ -131,12 +135,11 @@ def _plan(cli_module: CliModule, settings: LauncherSettings, options: BakeOption
     return _Plan(cli_module, settings, options, resolution, lookup)
 
 
-def _reinvoke_if_needed(plan: _Plan) -> None:
+def _prepare_reinvoke(plan: _Plan) -> Path | None:
     python = plan.lookup.python if plan.lookup else None
     if python is None or python == Path(sys.executable):
-        return
+        return None
     resolution = plan.resolution
-    trace.resolved(resolution.path, plan.options.book_name, Path.cwd())
     settings = plan.settings
     if plan.cli_module == BAKEFILE_CLI_MODULE:
         # bakefile checks uv's cache before it looks for the target Python, as it did
@@ -153,6 +156,12 @@ def _reinvoke_if_needed(plan: _Plan) -> None:
             colors_enabled=settings.colors_enabled,
             github_actions=settings.github_actions,
         )
+    return python
+
+
+def _reinvoke(plan: _Plan, python: Path) -> None:
+    resolution = plan.resolution
+    trace.resolved(resolution.path, plan.options.book_name, Path.cwd())
     reinvoke(
         python, plan.cli_module, args=sys.argv[1:], bakefile_path=resolution.path, cwd=Path.cwd()
     )
