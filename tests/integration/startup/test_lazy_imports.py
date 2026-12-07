@@ -8,6 +8,7 @@ from packaging.requirements import Requirement
 from packaging.specifiers import SpecifierSet
 
 from _bake_launcher import lazy_imports
+from tests.utils.names import canonical_name
 from tests.utils.startup_trace import (
     EAGER_IMPORTS,
     LAZY_IMPORTS,
@@ -255,16 +256,12 @@ def _base_dependencies() -> set[str]:
     return found
 
 
-def _canonical(name: str) -> str:
-    return name.lower().replace("_", "-").replace(".", "-")
-
-
 def test_allowlist_names_every_installed_base_dependency_of_bakefile() -> None:
-    dependencies = {_canonical(name) for name in _base_dependencies()}
+    dependencies = {canonical_name(name) for name in _base_dependencies()}
     import_names = {
         top
         for top, dists in importlib.metadata.packages_distributions().items()
-        if not top.startswith("_") and any(_canonical(d) in dependencies for d in dists)
+        if not top.startswith("_") and any(canonical_name(d) in dependencies for d in dists)
     }
 
     assert import_names

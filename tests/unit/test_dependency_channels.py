@@ -6,6 +6,8 @@ from pathlib import Path
 
 import pytest
 
+from tests.utils.names import canonical_name
+
 ROOT = Path(__file__).resolve().parents[2]
 SRC = ROOT / "src"
 BAKE_PACKAGES = ("bake", "_bake_launcher")
@@ -14,14 +16,10 @@ LIB_PACKAGES = ("bakelib",)
 NOT_IMPORTED = {"python-dotenv": "pydantic-settings reads bake's env_file through it"}
 
 
-def _canonical(name: str) -> str:
-    return re.sub(r"[-_.]+", "-", name).lower()
-
-
 def _requirement_name(requirement: str) -> str:
     match = re.match(r"[A-Za-z0-9][A-Za-z0-9._-]*", requirement.strip())
     assert match, requirement
-    return _canonical(match.group(0))
+    return canonical_name(match.group(0))
 
 
 def _imported_modules(packages: tuple[str, ...]) -> set[str]:
@@ -39,7 +37,7 @@ def _imported_modules(packages: tuple[str, ...]) -> set[str]:
 def _imported_distributions(packages: tuple[str, ...]) -> set[str]:
     module_to_dists = importlib.metadata.packages_distributions()
     return {
-        _canonical(dist)
+        canonical_name(dist)
         for module in _imported_modules(packages)
         for dist in module_to_dists.get(module, [])
     }

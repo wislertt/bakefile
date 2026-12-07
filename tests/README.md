@@ -234,6 +234,7 @@ Shared test utilities are available in `tests/utils/`:
 - `env_vars.py` - Environment variable isolation
 - `logger.py` - Logger state management
 - `paths.py` - Path fixtures
+- `names.py` - `canonical_name`: a distribution name normalised as PEP 503 says
 - `projects.py` - Project fixtures (UV projects, empty folders, etc.)
 - `flaky.py` - Flaky test handling
 - `post_update.py` - `PostUpdateProcess`, which stands in for the second bake process of `bake update` (see [Stepped commands](#stepped-commands))
