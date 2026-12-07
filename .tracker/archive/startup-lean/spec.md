@@ -1,6 +1,6 @@
 # Lean startup for `bake` and `bakefile`
 
-Status: ready-for-agent
+Status: resolved
 
 Follow-up to [../startup/spec.md](../startup/spec.md). Reshaped on 2026-12-06 after two reviews of the first draft. The second review measured on Python 3.15.2 (deterministic module counts, paired median child CPU with 95% intervals) and is the evidence behind this version; see [notes.md](notes.md). Respects [ADR 0018](../../../docs/adr/0018-launcher-outside-the-bake-package.md) (launcher outside the `bake` package), [ADR 0019](../../../docs/adr/0019-bakebook-stays-on-basesettings.md) (`Bakebook` stays on `BaseSettings`) and [ADR 0020](../../../docs/adr/0020-lazy-export-for-logging-only.md) (lazy export for logging only), which this spec amends and does not supersede.
 
