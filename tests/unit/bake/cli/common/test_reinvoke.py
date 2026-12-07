@@ -5,6 +5,7 @@ from unittest.mock import patch
 
 import pytest
 
+from _bake_launcher.lazy_imports import EXIT_BAKEFILE_NOT_LOADED as NOT_LOADED
 from bake.cli.common import reinvocation
 from bake.cli.common.reinvocation import _reinvoke_with_detected_python, detect_target_python
 from bake.ui.logger.capsys import strip_ansi
@@ -191,7 +192,7 @@ def test_reinvoke_resyncs_a_broken_env_and_runs_once_more(
     monkeypatch.delenv(ENV__BAKE_REINVOKED, raising=False)
     importlib.reload(settings)
     importlib.reload(reinvocation)
-    pythons, fake_run = _run_cli_returning(1, 0)
+    pythons, fake_run = _run_cli_returning(NOT_LOADED, 0)
 
     with (
         patch("bake.manage.find_python.find_python_path", return_value=Path("/venv/bin/python")),
@@ -218,7 +219,7 @@ def test_reinvoke_prints_the_hint_when_the_resync_fails(
     monkeypatch.delenv(ENV__BAKE_REINVOKED, raising=False)
     importlib.reload(settings)
     importlib.reload(reinvocation)
-    pythons, fake_run = _run_cli_returning(1)
+    pythons, fake_run = _run_cli_returning(NOT_LOADED)
 
     with (
         patch("bake.manage.find_python.find_python_path", return_value=Path("/venv/bin/python")),
@@ -254,6 +255,54 @@ def test_reinvoke_never_reruns_a_failed_task_in_a_healthy_env(
         _reinvoke_with_detected_python(Path("bakefile.py"), cli_module="bake.cli.bake")
 
     assert exc_info.value.code == 2
+    assert len(pythons) == 1
+    resync.assert_not_called()
+
+
+def test_reinvoke_never_reruns_a_task_that_failed_in_a_broken_env(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    monkeypatch.delenv(ENV__BAKE_REINVOKED, raising=False)
+    importlib.reload(settings)
+    importlib.reload(reinvocation)
+    pythons, fake_run = _run_cli_returning(1)
+
+    with (
+        patch("bake.manage.find_python.find_python_path", return_value=Path("/venv/bin/python")),
+        patch("_bake_launcher.target_python.can_import", return_value=False),
+        patch("bake.manage.find_python.resync_script_env") as resync,
+        patch("sys.executable", "/usr/bin/python3"),
+        patch("_bake_launcher.reinvoke.subprocess.run", fake_run),
+        pytest.raises(SystemExit) as exc_info,
+    ):
+        _reinvoke_with_detected_python(Path("bakefile.py"), cli_module="bake.cli.bake")
+
+    assert exc_info.value.code == 1
+    assert len(pythons) == 1
+    resync.assert_not_called()
+    assert "uv sync --script bakefile.py" in strip_ansi(capsys.readouterr().err)
+
+
+def test_reinvoke_reports_a_cli_failure_in_a_healthy_env_as_exit_code_1(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.delenv(ENV__BAKE_REINVOKED, raising=False)
+    importlib.reload(settings)
+    importlib.reload(reinvocation)
+    pythons, fake_run = _run_cli_returning(NOT_LOADED)
+
+    with (
+        patch("bake.manage.find_python.find_python_path", return_value=Path("/venv/bin/python")),
+        patch("_bake_launcher.target_python.can_import", return_value=True),
+        patch("bake.manage.find_python.resync_script_env") as resync,
+        patch("sys.executable", "/usr/bin/python3"),
+        patch("_bake_launcher.reinvoke.subprocess.run", fake_run),
+        pytest.raises(SystemExit) as exc_info,
+    ):
+        _reinvoke_with_detected_python(Path("bakefile.py"), cli_module="bake.cli.bake")
+
+    assert exc_info.value.code == 1
     assert len(pythons) == 1
     resync.assert_not_called()
 

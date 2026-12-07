@@ -45,6 +45,11 @@ PACKAGES = frozenset(
 
 _DEFERRED = PACKAGES | sys.stdlib_module_names
 
+# outside the codes of click (1, 2), bake (127, 130), sysexits (64 to 78), shells and signals (126+)
+EXIT_BAKEFILE_NOT_LOADED = 86
+# bake.bakebook.get.load_module registers the user's bakefile under this name before running it
+BAKEFILE_MODULE = "bakefile"
+
 
 def defers(importer: str, _name: str, _fromlist: object = None) -> bool:
     return importer.partition(".")[0] in _DEFERRED
@@ -62,4 +67,10 @@ if __name__ == "__main__":
     import runpy
 
     enable()
-    runpy.run_module(sys.argv.pop(1), run_name="__main__", alter_sys=True)
+    try:
+        runpy.run_module(sys.argv.pop(1), run_name="__main__", alter_sys=True)
+    except Exception as e:
+        if BAKEFILE_MODULE in sys.modules:
+            raise
+        sys.excepthook(type(e), e, e.__traceback__)
+        raise SystemExit(EXIT_BAKEFILE_NOT_LOADED) from None

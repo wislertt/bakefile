@@ -82,3 +82,9 @@ On 3.14.10 (30 rounds), every saving is between -2ms and 0ms, and every interval
 - The sibling test asserts `helpers` is in `sys.modules` at `command_start`, before the task body runs. Adding `bakefile` to the allowlist makes it fail in both the re-invoked and in-process cells.
 - Forced off in the normal suite: both bakefile behaviour tests run re-invoked and in process, with the default mode and, on 3.15 only, `PYTHON_LAZY_IMPORTS=normal` (8 cells, no network). The full e2e matrix forced off stays a manual command.
 - A missing dependency that triggers the automatic `uv sync` has no focused test here: healing needs a real `uv sync` against a lock, so a network or a filled uv cache. The e2e cell `test_bake_heals_a_project_venv_missing_a_dependency` (`tests/e2e/startup/test_project_states.py`, `@ubuntu_only`) covers it: CI runs it in `test-e2e` on Ubuntu for Python 3.11 to 3.15, so with lazy imports on for 3.15, and any OS runs it with `STARTUP_E2E_FULL=1`.
+
+### 2026-12-07: heal re-runs only when the bakefile never loaded
+
+- With lazy imports, a broken dependency can fail at first use partway through a task, and healing then ran the task a second time. The bootstrap now exits with a reserved code, 86, when an exception escapes the CLI before `bakefile` is in `sys.modules`; the launcher resyncs and runs again only on that code and reports it as 1. Any other failure in a broken env keeps its code and prints the `uv sync --script` hint.
+- Same signal on 3.11 to 3.14: hand-written function-level imports could already fail mid-task there, and one path is simpler.
+- Tests: bootstrap subprocess tests in `tests/unit/_bake_launcher/test_lazy_imports.py` (fails before load, fails on a deferred import after load, task codes pass through) and launcher tests in `tests/unit/bake/cli/common/test_reinvoke.py`.
