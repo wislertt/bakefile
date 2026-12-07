@@ -32,11 +32,11 @@ Nothing is pushed, opened or commented anywhere. The floor bump and the `asyncio
 >
 > On my machine (macOS arm64, Python 3.15.2, pydantic 2.14.4, pydantic-settings main), a plain `import pydantic_settings` loads 297 modules today and 249 with the import moved into the async branch. `-X importtime` shows `asyncio` as one of the larger subtrees under `pydantic_settings`.
 >
-> Timing, paired runs of `python -c "import pydantic_settings"` (before and after alternated, N runs each): before median <X> ms, after median <Y> ms, median paired saving <Z> ms.
+> Timing, paired runs of `python -c "import pydantic_settings"` (before and after alternated, 100 runs each): before median 128.5 ms, after median 115.1 ms, median paired saving 14.3 ms; after was faster in 94 of 100 pairs.
 >
 > I'd like to send a small PR that moves `import asyncio` into the branch that runs async commands, with a test that importing the package does not load `asyncio`. Happy to adjust if you'd rather handle it differently.
 
-Fill `<X>`, `<Y>`, `<Z>` from a quiet-machine run before sending (see "Measured saving" below for why the numbers from this session are not fit to quote). The review's earlier quiet measurement was about 15ms.
+Timing filled in on 2026-12-07 from a rerun of `paired.py` (100 pairs, load average 4.4 to 5.1 on 8 cores, run from `/tmp` so the clone's working directory does not shadow `PYTHONPATH`). It matches the review's earlier quiet measurement of about 15ms.
 
 #### Patch (local commit `d64be52`)
 

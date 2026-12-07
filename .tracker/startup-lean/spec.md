@@ -113,6 +113,7 @@ Tickets in [issues/](issues/), in the order below. Each ticket is one commit, an
 - `urllib.request`, `urllib.error` and `http.client` move from module level into the functions that fetch a gitignore template or turn a file URL into a path. `urllib.parse` is cheap and may stay.
 - Behaviour, errors and exception types are unchanged.
 - Measured: 22 modules on every bakelib run, 10 to 18ms.
+- Recounted on the merged branch (2026-12-07, a bakelib `bake --help`): this cut alone removes 6 modules (`_scproxy`, `http`, `http.client`, `urllib.error`, `urllib.request`, `urllib.response`). With ticket 1, which drops the `email.*` modules dist metadata pulled in, the network and email modules loaded go from 35 to 10; the rest (`socket`, `ssl`, `selectors`, `base64`, `email`, `urllib.parse`) still load through other imports.
 
 ### Launcher without `logging` (ticket 3)
 

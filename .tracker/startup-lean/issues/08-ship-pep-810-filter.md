@@ -1,7 +1,7 @@
 # 08: Ship PEP 810 lazy imports with a filter for 3.15+ targets
 
-Status: needs-triage
-Blocked by: 05; the maintainer accepts [ADR 0021](../../../docs/adr/0021-pep-810-lazy-imports-with-a-filter.md)
+Status: ready-for-agent
+Blocked by: None (05 resolved; the maintainer approved the direction on 2026-12-07, and [ADR 0021](../../../docs/adr/0021-pep-810-lazy-imports-with-a-filter.md) is set to accepted when this lands)
 
 Spec: [../spec.md](../spec.md), "PEP 810 experiment". Evidence: ticket 05's comments.
 
@@ -18,5 +18,8 @@ On a 3.15+ target Python, the re-invoked process runs with lazy imports on for i
 - [ ] A test fails when a base dependency of `bakefile` is missing from the allowlist.
 - [ ] ADR 0021 set to accepted and linked from ADR 0018.
 - [ ] Paired timing before and after recorded in the comments.
+- [ ] Cleanup reminder for when 3.15 becomes the floor: the bootstrap gates on `sys.version_info >= (3, 15)` (not `hasattr`), so ruff's UP036 flags it once `requires-python` reaches 3.15. Hand-written laziness the filter makes redundant (imports moved into functions for startup, bakelib's `_EXPORTS` table, ADR 0020's `__getattr__`) carries one marker comment, and a unit test fails listing every marked place when `requires-python`'s floor is 3.15 or higher.
 
 ## Comments
+
+- 2026-12-07: The maintainer approved this as a follow-up after the startup-lean branch lands, on its own branch. Added the cleanup reminder criterion at the maintainer's request.
