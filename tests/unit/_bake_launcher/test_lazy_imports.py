@@ -35,6 +35,25 @@ def test_keeps_imports_made_by_the_bakefile_and_other_packages_eager(importer: s
 
 
 @pytest.fixture
+def fresh_importer_cache(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(lazy_imports, "_stdlib_importers", {})
+
+
+@pytest.mark.usefixtures("fresh_importer_cache")
+def test_defers_imports_made_by_a_builtin_stdlib_module() -> None:
+    assert lazy_imports.defers("sys", "anything", None)
+
+
+@pytest.mark.usefixtures("fresh_importer_cache")
+def test_keeps_imports_eager_for_a_stdlib_named_importer_that_is_not_loaded(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.delitem(sys.modules, "tabnanny", raising=False)
+
+    assert not lazy_imports.defers("tabnanny", "anything", None)
+
+
+@pytest.fixture
 def lazy_state() -> Iterator[Callable[[], tuple[str, object]]]:
     def state() -> tuple[str, object]:
         if LAZY_IMPORTS:
