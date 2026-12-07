@@ -71,3 +71,14 @@ On 3.14.10 every count is the same before and after (453, 520, 520, 456, 523).
 | in-process `bake hello`, bakelib  | 290ms      | 218ms     | 68ms (63 to 79), 24%  | 502ms       | 371ms      |
 
 On 3.14.10 (30 rounds), every saving is between -2ms and 0ms, and every interval includes 0. Passing the bootstrap with `-c` costs nothing measurable before 3.15.
+
+### 2026-12-07: review fixes
+
+- ADR 0022 now calls ADR 0021 accepted. ADR 0021 says the allowlist and marker tests are startup integration tests.
+- `# pre-3.15-lazy` may now sit at the end of a line, so it never stacks on a why comment: inline in `version.py`, on bakelib's `_SUBMODULES` and `_EXPORTS_BY_MODULE`, and above bakelib's `__getattr__` (31 places). The test matches lines ending with the marker.
+- `enable()` checks `sys.version_info >= (3, 15)` in its own `if`. With `requires-python = ">=3.15"` set for the check, ruff flags it with UP036 (reverted after). The allowlist comment now says why.
+- The allowlist test, the pyproject floor test and the marker test moved from `tests/unit/_bake_launcher/test_lazy_imports.py` to `tests/integration/startup/test_lazy_imports.py`, since they read installed distributions and repo files. The floor test now skips below 3.15 instead of passing.
+- `LAZY_IMPORTS`, `needs_lazy_imports` and `NO_ACTIVE_VENV` live in `tests/utils/startup_trace.py`; one `_bake(..., in_process=)` replaces the two runners; the launcher test takes the bootstrap from `reinvoke._bootstrap()`. `test_enable_keeps_the_mode_python_lazy_imports_sets` is now `test_enable_leaves_lazy_imports_alone_when_the_user_sets_a_mode`.
+- The sibling test asserts `helpers` is in `sys.modules` at `command_start`, before the task body runs. Adding `bakefile` to the allowlist makes it fail in both the re-invoked and in-process cells.
+- Forced off in the normal suite: both bakefile behaviour tests run re-invoked and in process, with the default mode and, on 3.15 only, `PYTHON_LAZY_IMPORTS=normal` (8 cells, no network). The full e2e matrix forced off stays a manual command.
+- A missing dependency that triggers the automatic `uv sync` has no focused test here: healing needs a real `uv sync` against a lock, so a network or a filled uv cache. The e2e cell `test_bake_heals_a_project_venv_missing_a_dependency` (`tests/e2e/startup/test_project_states.py`, `@ubuntu_only`) covers it: CI runs it in `test-e2e` on Ubuntu for Python 3.11 to 3.15, so with lazy imports on for 3.15, and any OS runs it with `STARTUP_E2E_FULL=1`.

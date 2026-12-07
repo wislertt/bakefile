@@ -9,10 +9,18 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+import pytest
+
 REPO_ROOT = Path(__file__).resolve().parents[2]
 TRACE_ENV = "_BAKE_STARTUP_TRACE"
 # turns PEP 810 lazy imports off on 3.15+, so a budget checks the hand-written cuts 3.11 to 3.14 get
 EAGER_IMPORTS = {"PYTHON_LAZY_IMPORTS": "normal"}
+LAZY_IMPORTS = sys.version_info >= (3, 15)
+needs_lazy_imports = pytest.mark.skipif(
+    not LAZY_IMPORTS, reason="PEP 810 lazy imports need Python 3.15"
+)
+# uv would pick an active venv over the project's own .venv
+NO_ACTIVE_VENV = {"VIRTUAL_ENV": ""}
 # a child Python writes to a pipe in this encoding: the ANSI code page on Windows before 3.15
 CHILD_ENCODING = os.environ.get("PYTHONIOENCODING", "").partition(":")[0] or (
     locale.getpreferredencoding(False)

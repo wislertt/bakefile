@@ -139,9 +139,11 @@ __all__ = [
 
 
 # importing every Space and Bakebook up front loads modules a bakefile never uses (ADR 0022)
-_SUBMODULES = {"params": "bakelib._params", "suppress": "bakelib.utils.suppress"}
-# pre-3.15-lazy
-_EXPORTS_BY_MODULE = {
+_SUBMODULES = {  # pre-3.15-lazy
+    "params": "bakelib._params",
+    "suppress": "bakelib.utils.suppress",
+}
+_EXPORTS_BY_MODULE = {  # pre-3.15-lazy
     "bakelib.bakebooks.environ": (
         "BaseEnv",
         "DevEnvBakebook",
@@ -208,6 +210,7 @@ _EXPORTS_BY_MODULE = {
 _EXPORTS = {name: module for module, names in _EXPORTS_BY_MODULE.items() for name in names}
 
 
+# pre-3.15-lazy
 def __getattr__(name: str) -> Any:
     if name == "__version__":
         from bake.cli.utils.version import _get_version

@@ -2,7 +2,7 @@
 import os
 import sys
 
-# top-level import names of bake, its dependencies (base and lib, with theirs) and the CLI module
+# only code bake ships or depends on is deferred, so a user's bakefile and its imports stay eager
 PACKAGES = frozenset(
     {
         "__main__",
@@ -51,14 +51,11 @@ def defers(importer: str, _name: str, _fromlist: object = None) -> bool:
 
 
 def enable() -> None:
-    # a user who sets PYTHON_LAZY_IMPORTS or -X lazy_imports (normal forces eager) keeps that mode
-    if (
-        sys.version_info >= (3, 15)
-        and "PYTHON_LAZY_IMPORTS" not in os.environ
-        and "lazy_imports" not in sys._xoptions
-    ):
-        sys.set_lazy_imports_filter(defers)
-        sys.set_lazy_imports("all")
+    if sys.version_info >= (3, 15):
+        # a user's PYTHON_LAZY_IMPORTS or -X lazy_imports (normal forces eager) keeps its mode
+        if "PYTHON_LAZY_IMPORTS" not in os.environ and "lazy_imports" not in sys._xoptions:
+            sys.set_lazy_imports_filter(defers)
+            sys.set_lazy_imports("all")
 
 
 if __name__ == "__main__":

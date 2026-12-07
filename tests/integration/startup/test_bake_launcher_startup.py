@@ -5,8 +5,9 @@ from pathlib import Path
 
 import pytest
 
-from _bake_launcher import lazy_imports
+from _bake_launcher import reinvoke
 from tests.utils.startup_trace import (
+    NO_ACTIVE_VENV,
     TracedRun,
     installed_command,
     project_with_repo_venv,
@@ -14,7 +15,7 @@ from tests.utils.startup_trace import (
     venv_python,
 )
 
-BOOTSTRAP = Path(lazy_imports.__file__).read_text(encoding="utf-8")
+BOOTSTRAP = reinvoke._bootstrap()
 
 BAKEFILE = """\
 from bake import Bakebook, console
@@ -32,9 +33,6 @@ def hello():
     console.echo("Hello launcher!")
 """
 
-# uv would pick an active venv over the project's own .venv
-_NO_ACTIVE_VENV = {"VIRTUAL_ENV": ""}
-
 
 @pytest.fixture(scope="module")
 def project(tmp_path_factory: pytest.TempPathFactory) -> Path:
@@ -45,7 +43,7 @@ def project(tmp_path_factory: pytest.TempPathFactory) -> Path:
 
 @pytest.fixture(scope="module")
 def reinvoked(project: Path) -> TracedRun:
-    run = run_traced([str(installed_command("bake")), "hello"], cwd=project, env=_NO_ACTIVE_VENV)
+    run = run_traced([str(installed_command("bake")), "hello"], cwd=project, env=NO_ACTIVE_VENV)
     assert run.result.returncode == 0, run.result.stderr
     return run
 
@@ -102,7 +100,7 @@ def test_launcher_resolves_the_bakefile_in_the_first_process(
 
 def test_launcher_falls_back_to_bake_on_debug_verbosity(project: Path) -> None:
     run = run_traced(
-        [str(installed_command("bake")), "-vv", "hello"], cwd=project, env=_NO_ACTIVE_VENV
+        [str(installed_command("bake")), "-vv", "hello"], cwd=project, env=NO_ACTIVE_VENV
     )
 
     assert run.result.returncode == 0, run.result.stderr
@@ -123,7 +121,7 @@ def _using(project: Path) -> str:
 @pytest.fixture(scope="module")
 def bakefile_env(project: Path) -> TracedRun:
     run = run_traced(
-        [str(installed_command("bakefile")), "env", "greeting"], cwd=project, env=_NO_ACTIVE_VENV
+        [str(installed_command("bakefile")), "env", "greeting"], cwd=project, env=NO_ACTIVE_VENV
     )
     assert run.result.returncode == 0, run.result.stderr
     return run
@@ -157,7 +155,7 @@ def test_bakefile_env_first_process_loads_only_the_standard_library(
 
 def test_bf_is_the_same_launcher(bakefile_env: TracedRun, project: Path) -> None:
     run = run_traced(
-        [str(installed_command("bf")), "env", "greeting"], cwd=project, env=_NO_ACTIVE_VENV
+        [str(installed_command("bf")), "env", "greeting"], cwd=project, env=NO_ACTIVE_VENV
     )
 
     assert run.result.returncode == 0, run.result.stderr
@@ -170,7 +168,7 @@ def test_bakefile_export_reinvokes_the_bakefile_cli(project: Path) -> None:
     run = run_traced(
         [str(installed_command("bakefile")), "export", "-f", "json"],
         cwd=project,
-        env=_NO_ACTIVE_VENV,
+        env=NO_ACTIVE_VENV,
     )
 
     assert run.result.returncode == 0, run.result.stderr
@@ -185,7 +183,7 @@ def test_bakefile_falls_back_to_bake_on_debug_verbosity(project: Path) -> None:
     run = run_traced(
         [str(installed_command("bakefile")), "-vv", "env", "greeting"],
         cwd=project,
-        env=_NO_ACTIVE_VENV,
+        env=NO_ACTIVE_VENV,
     )
 
     assert run.result.returncode == 0, run.result.stderr
@@ -198,7 +196,7 @@ def test_bakefile_falls_back_to_bake_on_debug_verbosity(project: Path) -> None:
 def test_bakefile_env_in_the_target_python_runs_in_one_process(project: Path) -> None:
     python = str(venv_python(project / ".venv"))
     run = run_traced(
-        [python, "-c", _BAKEFILE_IN_VENV, "env", "greeting"], cwd=project, env=_NO_ACTIVE_VENV
+        [python, "-c", _BAKEFILE_IN_VENV, "env", "greeting"], cwd=project, env=NO_ACTIVE_VENV
     )
 
     assert run.result.returncode == 0, run.result.stderr
@@ -210,9 +208,7 @@ def test_bakefile_env_in_the_target_python_runs_in_one_process(project: Path) ->
 
 
 def test_bakefile_command_without_a_bakebook_runs_in_one_process(project: Path) -> None:
-    run = run_traced(
-        [str(installed_command("bakefile")), "which"], cwd=project, env=_NO_ACTIVE_VENV
-    )
+    run = run_traced([str(installed_command("bakefile")), "which"], cwd=project, env=NO_ACTIVE_VENV)
 
     assert run.result.returncode == 0, run.result.stderr
     assert run.roles == {"first"}
@@ -224,9 +220,7 @@ def test_bakefile_command_without_a_bakebook_runs_in_one_process(project: Path) 
 
 
 def test_bakefile_which_reads_the_target_version_without_starting_bake(project: Path) -> None:
-    run = run_traced(
-        [str(installed_command("bakefile")), "which"], cwd=project, env=_NO_ACTIVE_VENV
-    )
+    run = run_traced([str(installed_command("bakefile")), "which"], cwd=project, env=NO_ACTIVE_VENV)
 
     assert run.result.returncode == 0, run.result.stderr
     assert "unable to query" not in run.result.stdout
