@@ -62,14 +62,19 @@ def enable() -> None:
             sys.set_lazy_imports("all")
 
 
-if __name__ == "__main__":
+def main(argv: list[str]) -> None:
     import runpy
 
     enable()
     try:
-        runpy.run_module(sys.argv.pop(1), run_name="__main__", alter_sys=True)
+        runpy.run_module(argv.pop(1), run_name="__main__", alter_sys=True)
     except Exception as e:
         if BAKEFILE_MODULE in sys.modules:
             raise
         sys.excepthook(type(e), e, e.__traceback__)
         raise SystemExit(EXIT_BAKEFILE_NOT_LOADED) from None
+
+
+# runs only as the -c bootstrap in the re-invoked process, which coverage does not trace
+if __name__ == "__main__":  # pragma: no cover
+    main(sys.argv)

@@ -135,6 +135,57 @@ def test_bootstrap_keeps_the_exit_code_of_a_cli_that_fails_after_the_bakefile_lo
     assert "No module named 'missing_dependency_of_bake'" in result.stderr
 
 
+@pytest.fixture
+def run_main(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Callable[[str], None]]:
+    # forced eager so enable() leaves this test process alone on 3.15
+    monkeypatch.setenv("PYTHON_LAZY_IMPORTS", "normal")
+    monkeypatch.syspath_prepend(str(tmp_path))
+    # other tests may leave a loaded bakefile behind, which main reads as "already loaded"
+    monkeypatch.delitem(sys.modules, lazy_imports.BAKEFILE_MODULE, raising=False)
+
+    def run(cli_source: str) -> None:
+        (tmp_path / "fake_cli_in_process.py").write_text(
+            textwrap.dedent(cli_source), encoding="utf-8"
+        )
+        lazy_imports.main(["-c", "fake_cli_in_process"])
+
+    yield run
+    sys.modules.pop("fake_cli_in_process", None)
+    sys.modules.pop(lazy_imports.BAKEFILE_MODULE, None)
+
+
+def test_main_signals_a_cli_that_fails_before_the_bakefile_loads(
+    run_main: Callable[[str], None], capsys: pytest.CaptureFixture[str]
+) -> None:
+    with pytest.raises(SystemExit) as exit_info:
+        run_main("import missing_dependency_of_bake\n")
+
+    assert exit_info.value.code == lazy_imports.EXIT_BAKEFILE_NOT_LOADED
+    assert "No module named 'missing_dependency_of_bake'" in capsys.readouterr().err
+
+
+def test_main_raises_the_error_of_a_cli_that_fails_after_the_bakefile_loads(
+    run_main: Callable[[str], None],
+) -> None:
+    with pytest.raises(ModuleNotFoundError, match="missing_dependency_of_bake"):
+        run_main(
+            """\
+            import sys
+            import types
+
+            sys.modules["bakefile"] = types.ModuleType("bakefile")
+            import missing_dependency_of_bake
+            """
+        )
+
+
+def test_main_passes_a_task_exit_code_through(run_main: Callable[[str], None]) -> None:
+    with pytest.raises(SystemExit) as exit_info:
+        run_main("raise SystemExit(3)\n")
+
+    assert exit_info.value.code == 3
+
+
 @pytest.mark.parametrize("code", [0, 1, 2, 3])
 def test_bootstrap_passes_a_task_exit_code_through(tmp_path: Path, code: int) -> None:
     result = _run_bootstrap(
