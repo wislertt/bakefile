@@ -2,7 +2,7 @@
 
 Status: needs-triage
 
-Moved out of [../startup-lean/spec.md](../startup-lean/spec.md) (its Track B, tickets 02 and 03 of the first draft) on 2026-12-06. Needs its own spec: it is a breaking release, and it amends [ADR 0002](../../docs/adr/0002-two-dependency-channels.md) and the "Locked extra" glossary entry.
+Moved out of [../archive/startup-lean/spec.md](../archive/startup-lean/spec.md) (its Track B, tickets 02 and 03 of the first draft) on 2026-12-06. Needs its own spec: it is a breaking release, and it amends [ADR 0002](../../docs/adr/0002-two-dependency-channels.md) and the "Locked extra" glossary entry.
 
 ## Problem
 

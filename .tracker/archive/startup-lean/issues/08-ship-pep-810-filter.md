@@ -1,7 +1,7 @@
 # 08: Ship PEP 810 lazy imports with a filter for 3.15+ targets
 
 Status: resolved
-Blocked by: None (05 resolved; the maintainer approved the direction on 2026-12-07, and [ADR 0021](../../../docs/adr/0021-pep-810-lazy-imports-with-a-filter.md) is set to accepted when this lands)
+Blocked by: None (05 resolved; the maintainer approved the direction on 2026-12-07, and [ADR 0021](../../../../docs/adr/0021-pep-810-lazy-imports-with-a-filter.md) is set to accepted when this lands)
 
 Spec: [../spec.md](../spec.md), "PEP 810 experiment". Evidence: ticket 05's comments.
 

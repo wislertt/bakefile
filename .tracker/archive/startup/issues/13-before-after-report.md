@@ -14,7 +14,7 @@ Rerun `bake bench-startup` on every baseline scenario, the installed last releas
 - [x] The report shows before and after for every scenario in the baseline, with median, p10 and p90 and the machine and load conditions.
 - [x] Spec Further Notes updated with the measured gains.
 - [x] Proposed targets written down, marked as proposals.
-- [x] The largest remaining costs named, with pydantic_settings' measured share (kept per [ADR 0019](../../../docs/adr/0019-bakebook-stays-on-basesettings.md)).
+- [x] The largest remaining costs named, with pydantic_settings' measured share (kept per [ADR 0019](../../../../docs/adr/0019-bakebook-stays-on-basesettings.md)).
 
 ## Comments
 

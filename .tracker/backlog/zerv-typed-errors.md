@@ -2,7 +2,7 @@
 
 Status: needs-triage
 
-Raised on 2026-12-06. Waits on the zerv release that ships tickets 02, 03 and 09 of zerv's `.tracker/npm-and-library-api/` spec.
+Raised on 2026-12-06. Waits on the zerv release that ships tickets 02, 03 and 09 of zerv's `.tracker/archive/npm-and-library-api/` spec.
 
 ## Work
 
@@ -13,4 +13,4 @@ Raised on 2026-12-06. Waits on the zerv release that ships tickets 02, 03 and 09
 - Tests: `test_versioning.py` and `test_service.py` mock `zerv.flow` with `RuntimeError` text. Switch them to `zerv.ZervError` with a `kind`, and drop the cases for the untagged fallback.
 - Docs: `docs/site/bakelib/spaces.mdx` (Version) and the bakebook README promise that a shallow CI clone counts from `0.0.0`. Change both.
 
-Full list with context: zerv's `.tracker/npm-and-library-api/spec.md`, section "Follow-up in bakefile".
+Full list with context: zerv's `.tracker/archive/npm-and-library-api/spec.md`, section "Follow-up in bakefile".

@@ -2,7 +2,7 @@
 
 Status: needs-triage
 
-Five bugs found on 2026-12-07 in a zerv proof of concept (root MetaBakebook with `rust/`, `python/`, `nodejs/` sub-Bakebooks, bake 0.0.96). Each section was its own backlog note and keeps its text; each can become its own ticket when a spec takes it.
+Bugs and gaps found on 2026-12-07 in two zerv proofs of concept (bake 0.0.96): the first with a root MetaBakebook and `rust/`, `python/`, `nodejs/` sub-Bakebooks, the second with one root Bakebook whose RustSpace, PythonSpace and BunSpace read those subfolders. Sections marked "Staged fix" are carried in zerv's `bakelib_next/` until they move here. Each section was its own backlog note and keeps its text; each can become its own ticket when a spec takes it.
 
 <!-- was foreach-clears-virtual-env.md -->
 
@@ -125,6 +125,8 @@ Status: needs-triage
 
 Raised on 2026-12-07 from a zerv proof of concept (bake 0.0.96).
 
+Staged fix: zerv will carry it in its `bakelib_next/` Staging package (zerv spec `.tracker/language-folders/`). Move that fix and its test here, then delete it from zerv.
+
 ### What happens
 
 `bake -n setup-dev` (dry run) in a Bakebook with `RustSpace` still deleted `~/.rustup/tmp`. A dry run should change nothing on disk. The folder is only a cache, so no data was lost, but it is outside the project and the user asked for no changes.
@@ -145,3 +147,93 @@ Raised on 2026-12-07 from a zerv proof of concept (bake 0.0.96).
 ### Direction
 
 Skip `_cleanup_rustup_temp_dirs()` when the context is a dry run (print what would be removed instead), or move the cleanup into the same dry-run-aware path as `ctx.run`. Add a test that a dry run leaves the dirs in place.
+
+<!-- was rust-set-version-ignores-dry-run.md -->
+
+## RustSpace writes the version into Cargo.toml even under `bake -n`
+
+Status: needs-triage
+
+Raised on 2026-12-07 from a zerv proof of concept (bake 0.0.96).
+
+Staged fix: zerv will carry it in its `bakelib_next/` Staging package (zerv spec `.tracker/language-folders/`). Move that fix and its test here, then delete it from zerv.
+
+### What happens
+
+`bake -n version 9.9.9` (dry run) in a Bakebook with `RustSpace` rewrites `Cargo.toml`: the file says `version = "9.9.9"` afterwards. A dry run should change nothing on disk.
+
+### Where
+
+`src/bakelib/spaces/rust/space.py`, `_set_version_in_cargo_toml`: it edits the file with Python (tomlkit-style read and write), not through `ctx.run`, so the dry-run switch never sees it. Check the Python and Node version setters for the same pattern.
+
+### Repro
+
+1. A folder with `Cargo.toml` at `version = "1.0.0"` and a `bakefile.py` with `bakebook = RustSpace()` (or a class inheriting it).
+2. `bake -n version 9.9.9`.
+3. `Cargo.toml` now says 9.9.9.
+
+### Direction
+
+When the context is a dry run, print the change it would make and skip the write. Add a test per version setter.
+
+<!-- was bun-ci-ignore-scripts-string-match.md -->
+
+## BunSpace adds `--ignore-scripts` in CI only when the install command is exactly `BUN_INSTALL`
+
+Status: needs-triage
+
+Raised on 2026-12-07 from a zerv proof of concept (bake 0.0.96).
+
+Staged fix: zerv will carry it in its `bakelib_next/` Staging package (zerv spec `.tracker/language-folders/`). Move that fix and its test here, then delete it from zerv.
+
+### What happens
+
+`BunSpace._get_ci_install_commands` (via `_skipping_lifecycle_scripts(commands, install)` in `src/bakelib/spaces/node/space.py`) appends `--ignore-scripts` by finding the command string equal to the `BUN_INSTALL` constant (`bun install --frozen-lockfile`). A subclass that changes the install command (for example `bun install --frozen-lockfile --cwd nodejs` for a package in a subfolder) silently loses `--ignore-scripts` in generated CI, so dependency lifecycle scripts run in CI. NpmSpace has the same shape with `NPM_INSTALL`.
+
+### Repro
+
+1. Subclass `BunSpace` and override `_get_install_commands` to return `["bun install --frozen-lockfile --cwd nodejs"]`.
+2. Generate CI (or call `_get_ci_install_commands()`): no `--ignore-scripts`.
+
+### Direction
+
+Build the install command from parts (a method returning the install argv, with CI adding the flag), instead of matching strings. Add a test with a subclass that changes the command.
+
+<!-- was node-package-json-version-source.md -->
+
+## Node Spaces have no `package.json` version source
+
+Status: needs-triage
+
+Raised on 2026-12-07 from a zerv proof of concept (bake 0.0.96).
+
+Staged fix: zerv will carry it in its `bakelib_next/` Staging package (zerv spec `.tracker/language-folders/`). Move that fix and its test here, then delete it from zerv.
+
+### What happens
+
+`RustSpace` reads and sets the version in `Cargo.toml`, `PythonSpace` in `pyproject.toml`. `BunSpace` and `NpmSpace` have no version source, so:
+
+- a Bakebook with only `BunSpace` falls back to git for `bake version` (`0.0.1-alpha.<n>...`);
+- `_get_consistent_version((RustSpace, PythonSpace, BunSpace))` cannot check that an npm package agrees with the crate and the wheel (zerv ships all three at one version).
+
+### Direction
+
+Add a `package.json` version source to `BaseNodeSpace` (read `version`, set it preserving formatting and key order), registered the same way `PythonSpace` registers `pyproject.toml`. Respect dry run when setting (see `rust-set-version-ignores-dry-run.md`).
+
+<!-- was consistent-version-virtual-workspace.md -->
+
+## `_get_consistent_version` raises `KeyError 'package'` on a virtual workspace root
+
+Status: needs-triage
+
+Raised on 2026-12-07 from two zerv proofs of concept (bake 0.0.96).
+
+Staged fix: zerv will carry it in its `bakelib_next/` Staging package (zerv spec `.tracker/language-folders/`). Move that fix and its test here, then delete it from zerv. It comes with the per-Space project dir work: RustSpace reads the crate's own `Cargo.toml`, not the workspace root's.
+
+### What happens
+
+When the root `Cargo.toml` is a virtual workspace (`[workspace] members = ["rust"]`, no `[package]`), `RustSpace._get_cargo` reads it and the version lookup fails with `KeyError: 'package'`. So `_get_consistent_version((RustSpace, PythonSpace))` breaks as soon as a repo moves its crate into a subfolder, which is the common layout for Rust + bindings repos (lancedb, delta-rs, git-cliff, turso).
+
+### Direction
+
+Let RustSpace point at the crate's manifest (a project dir per Space; zerv's staged version adds `rust_project_dir`), and support `version.workspace = true` by falling back to `[workspace.package].version`. Add tests for a virtual root and for an inherited workspace version.

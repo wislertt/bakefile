@@ -3,7 +3,7 @@
 Status: resolved
 Blocked by: 05, 06, 07
 
-Spec: [../spec.md](../spec.md), phase 4, "Launcher" and Testing Decisions seam 2; [ADR 0018](../../../docs/adr/0018-launcher-outside-the-bake-package.md).
+Spec: [../spec.md](../spec.md), phase 4, "Launcher" and Testing Decisions seam 2; [ADR 0018](../../../../docs/adr/0018-launcher-outside-the-bake-package.md).
 
 ## What to build
 

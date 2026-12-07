@@ -84,7 +84,7 @@ Users see the same commands, options, output and exit codes, only sooner. The ch
 59. As a bakefile maintainer, I want an ADR explaining why a module lives outside the `bake` package, so that nobody moves it back in and reintroduces the full import.
 60. As a bakefile maintainer, I want the re-invoked process to remove `_BAKE_REINVOKED` from its environment after reading it, so that nested `bake` runs are not silently mis-detected.
 61. As a bakefile maintainer, I want each phase as its own commit in one PR, so that the work lands together but is reviewable step by step.
-62. As a bakefile maintainer, I want the decision to keep `Bakebook` on pydantic-settings `BaseSettings` recorded ([ADR 0019](../../docs/adr/0019-bakebook-stays-on-basesettings.md)), so that nobody reopens it expecting a large saving.
+62. As a bakefile maintainer, I want the decision to keep `Bakebook` on pydantic-settings `BaseSettings` recorded ([ADR 0019](../../../docs/adr/0019-bakebook-stays-on-basesettings.md)), so that nobody reopens it expecting a large saving.
 
 ## Implementation Decisions
 
@@ -103,7 +103,7 @@ Uses the glossary terms **target Python**, **re-invocation** and **re-invoked pr
 
 Tickets: [issues/](issues/), 01 to 13, each with its `Blocked by:` line; phases map to tickets as 1: 01, 2: 02 and 03, 3: 04 to 06, 4: 07 to 09, 5: 10, 6: 11 and 12, then 13 measures the result.
 
-Tests and measurement come first, so they run against today's code and then prove each optimisation changed no behaviour. Dropping pydantic_settings from `Bakebook` is not pursued ([ADR 0019](../../docs/adr/0019-bakebook-stays-on-basesettings.md)).
+Tests and measurement come first, so they run against today's code and then prove each optimisation changed no behaviour. Dropping pydantic_settings from `Bakebook` is not pursued ([ADR 0019](../../../docs/adr/0019-bakebook-stays-on-basesettings.md)).
 
 ### `_BAKE_REINVOKED` leak (phase 1)
 
@@ -175,7 +175,7 @@ Tests and measurement come first, so they run against today's code and then prov
 
 ## Out of Scope
 
-- Dropping pydantic_settings from `Bakebook` (option 4): rejected, see [ADR 0019](../../docs/adr/0019-bakebook-stays-on-basesettings.md).
+- Dropping pydantic_settings from `Bakebook` (option 4): rejected, see [ADR 0019](../../../docs/adr/0019-bakebook-stays-on-basesettings.md).
 - Building a target-Python cache (option 5): only the PoC measurement is in scope.
 - Wall-time or instruction-count gating in CI (CodSpeed, cachegrind): revisit after this lands, report-only first.
 - A public trace or `--profile` option for users.
@@ -188,7 +188,7 @@ Tests and measurement come first, so they run against today's code and then prov
 ## Further Notes
 
 - PoC numbers (notes.md): current `bake --help` 1038ms quiet; Python launcher 662ms; re-invoked process alone (the floor) 620ms; launcher alone 55ms. The launcher saves about 0.4s quiet, 0.6s loaded. bakelib lazy imports about 0.1 to 0.2s, `bake` deferrals about 0.1s.
-- The re-invoked process is now the floor. After this spec, what remains is mostly pydantic, typer and rich, which stay. pydantic_settings adds about 40 to 50ms warm and stays ([ADR 0019](../../docs/adr/0019-bakebook-stays-on-basesettings.md)).
+- The re-invoked process is now the floor. After this spec, what remains is mostly pydantic, typer and rich, which stay. pydantic_settings adds about 40 to 50ms warm and stays ([ADR 0019](../../../docs/adr/0019-bakebook-stays-on-basesettings.md)).
 - Running `bake` from inside the target environment (`uv run bake`, `.venv/bin/bake`) already avoids re-invocation; after this spec it also avoids the second `uv python find`.
 - Measured after tickets 01 to 12 ([baseline.md](baseline.md), "Before and after"; 2026-12-06, M1 Pro, load average 2 to 7, 20 interleaved rounds against the code of 0.0.96, median ms): `bake hello` 1191 to 564 (inline), 1491 to 765 (project-level), 1755 to 866 (Global); bakelib `bake hello` 1725 to 1000; `bake --help` with bakelib 1983 to 1103; `bakefile export` 1622 to 768, `bakefile env NAME` 1391 to 705. That is 40 to 53%, 0.6 to 0.9s per run. The first process fell from 470 to 790ms to 93 to 130ms (122 stdlib modules, was 524), the re-invoked `import bake` by 120 to 400ms (478 modules, was 526), and loading a bakelib `bakefile.py` from about 380 to about 245ms. The `bakefile` commands that run in one process gain 100 to 240ms in their import phase (497 to 503 modules, was 563), 7 to 20% of the run in the per-phase run, inside the noise of the headline run.
 - What remains is mostly the re-invoked process's `import bake` (55 to 62% of `bake hello`). pydantic_settings is 20 to 26% of that import (median 92ms of 469ms over 21 `-X importtime` runs; 91 to 106ms of wall time under load, about twice the 40 to 50ms warm figure above) and stays per ADR 0019. Next largest: `bakefile which`'s version probe (about 740ms, half its run), `bake.__version__` reading dist metadata at import (20 to 48ms, loads `email`), and bakelib's own modules (about 170ms, no large third-party import left). Proposed per-scenario targets for a follow-up are in baseline.md, marked as proposals.
