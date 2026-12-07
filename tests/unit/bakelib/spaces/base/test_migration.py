@@ -115,8 +115,9 @@ class TestLintMigrations:
             }
         )
 
+        # the one step, so a run that is not dry formats nothing in the repo
         with mock_ctx, pytest.raises(typer.Exit) as exc_info:
-            space.lint()
+            space.lint(include=["pending-migrations"])
 
         assert exc_info.value.exit_code == 1
         err = _err(capsys)

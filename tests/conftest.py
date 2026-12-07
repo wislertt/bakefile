@@ -1,4 +1,7 @@
 import os
+from pathlib import Path
+
+import pytest
 
 from bakelib import suppress
 from tests.utils.cli import CaptureOutput, RunCli, run_cli
@@ -33,11 +36,31 @@ from tests.utils.misc import (
     reset_all_logger_state,
 )
 
+REPO_UV_LOCK = Path(__file__).parent.parent / "uv.lock"
+_repo_uv_lock_at_start: bytes | None = None
+
 
 def pytest_configure() -> None:
+    global _repo_uv_lock_at_start
     suppress.all()
+    # with UV_EXCLUDE_NEWER, a uv command run in the repo rewrites its uv.lock
+    _repo_uv_lock_at_start = REPO_UV_LOCK.read_bytes() if REPO_UV_LOCK.exists() else None
     # before any fixture, so wider-scoped builds skip a dependency mid-release too
     os.environ["UV_EXCLUDE_NEWER"] = "1 hour"
+
+
+def pytest_sessionfinish(session: pytest.Session) -> None:
+    lock_now = REPO_UV_LOCK.read_bytes() if REPO_UV_LOCK.exists() else None
+    if lock_now == _repo_uv_lock_at_start:
+        return
+    reporter = session.config.pluginmanager.get_plugin("terminalreporter")
+    if reporter is not None:
+        reporter.ensure_newline()
+        reporter.write_line(
+            f"FAILED: the test run changed {REPO_UV_LOCK}: a test ran uv in the repo",
+            red=True,
+        )
+    session.exitstatus = pytest.ExitCode.TESTS_FAILED
 
 
 __all__ = [
