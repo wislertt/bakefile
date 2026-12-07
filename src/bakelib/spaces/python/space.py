@@ -8,7 +8,7 @@ from typing import TYPE_CHECKING
 
 from bake import console
 from bake._params import VerboseBoolOption
-from bake.manage.tool_pins import TOOL_PINS
+from bake.manage.tool_pins import tool_run_args
 from bake.ui.logger import strip_ansi
 from bakelib._params import DurationsOption
 from bakelib.spaces.base import (
@@ -92,10 +92,14 @@ class PythonSpace(BaseSpace):
             return None
         return path.read_text().strip()
 
+    @staticmethod
+    def _venv_bin() -> Path:
+        # looked up per call, since `bake -C` changes directory after bakelib is imported
+        return Path.cwd() / ".venv" / ("Scripts" if sys.platform == "win32" else "bin")
+
     def _get_required_cli_tools(self) -> dict[str, set[Path] | None]:
         tools = super()._get_required_cli_tools()
-        # looked up per call, since `bake -C` changes directory after bakelib is imported
-        venv_bin = Path.cwd() / ".venv" / ("Scripts" if sys.platform == "win32" else "bin")
+        venv_bin = self._venv_bin()
         tools["python"] = {venv_bin}
         tools[".venv/bin/python"] = {venv_bin}
         return tools
@@ -111,14 +115,12 @@ class PythonSpace(BaseSpace):
         return super()._assert_which_path(tool_name, tool_paths)
 
     def _python_tool_cmd(self, tool: str, subcommand: str, args: str) -> str:
-        # looked up per call, since `bake -C` changes directory after bakelib is imported
-        venv_bin = Path.cwd() / ".venv" / ("Scripts" if sys.platform == "win32" else "bin")
-        if shutil.which(tool, path=str(venv_bin)):
+        if shutil.which(tool, path=str(self._venv_bin())):
             return f"uv run {tool} {subcommand} {args}"
         if tool == "ty":
             # ty under uv tool run finds its own tool env before the project's .venv
             args = f"--python .venv {args}"
-        return f"uv tool run {tool}@{TOOL_PINS[tool]} {subcommand} {args}"
+        return " ".join(["uv", *tool_run_args(tool), subcommand, args])
 
     def _python_tool_step(self, tool: str, subcommand: str, args: str, **kwargs) -> LintStep:
         return LintStep(
