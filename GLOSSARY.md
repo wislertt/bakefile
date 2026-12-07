@@ -283,8 +283,12 @@ _Avoid_: child process, child (child names a subclass Space), inner process
 ## Dependency pins
 
 **Locked extra**:
-The `locked` optional-dependency group of exact pins, which gives tool installs a reproducible tested set. Library consumers use the loose floors instead.
+The `locked` optional-dependency group of exact pins, which gives tool installs a reproducible tested set. Library consumers use the loose floors instead. ruff and ty are in neither channel: they run through `uv tool run` at the **Tool pins** (ADR 0002).
 _Avoid_: lockfile (that is `uv.lock`)
+
+**Tool pins**:
+The exact ruff and ty versions bakefile runs through `uv tool run` when a project does not install its own (`TOOL_PINS` in `bake.manage.tool_pins`). `bake update` rewrites them from `uv.lock`, and `bake lint` fails when they drift.
+_Avoid_: lint extra
 
 **Hold**:
 A pin marked with a trailing `# hold` comment so `bake update` leaves it alone.

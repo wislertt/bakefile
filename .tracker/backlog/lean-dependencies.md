@@ -1,6 +1,6 @@
 # Lean dependencies: filelock to `[lib]`, ruff and ty through `uvx`
 
-Status: ready-for-agent
+Status: resolved
 
 Moved out of [../archive/startup-lean/spec.md](../archive/startup-lean/spec.md) (its Track B, tickets 02 and 03 of the first draft) on 2026-12-06. It is not a startup change, and it is a breaking release that amends [ADR 0002](../../docs/adr/0002-two-dependency-channels.md) and the "Locked extra" glossary entry. Direction agreed on 2026-12-07 (below); small enough for one ticket, not a spec.
 
@@ -55,3 +55,15 @@ One `!` release with a changelog note: projects that relied on bakefile for ruff
 
 - `scripts/locked_pins.py` reads only `project.dependencies` when relaxing and guarding. With filelock in `[lib]` and ruff and ty out of the base, check that the guard still covers every exact pin and rejects a stale one.
 - `bakefile lint` itself runs through bakelib's lint code (`src/bakelib/spaces/base/_lint.py`), so the tool lookup has more than one call site.
+
+## Comments
+
+2026-12-07, implementation:
+
+- Spike, ty resolution: `uvx ty@1.2.0 check` in a standalone copy of `examples/python-package` (no parent `pyproject.toml`, `VIRTUAL_ENV` unset) found `.venv` on its own and resolved `rich`, `pytest` and `bakelib`. It does not in two cases: an inherited `VIRTUAL_ENV` wins over `.venv`, and in the in-repo example ty picks the repo root as its project (the nearest `pyproject.toml` with `[tool.ty]`), finds no `.venv` there, and falls back to the uvx tool environment's interpreter on `PATH`, so `python_package` does not resolve. `--project .` did not change that. `--python .venv` resolved every case, so the uvx fallback always passes it.
+- Spike, overhead on a warm cache (median of 20, `--version`): direct ruff 13 ms, `uvx ruff@0.17.6` 44 ms, `uv tool run ruff@0.17.6` 33 ms, direct ty 15 ms, `uvx ty@1.2.0` 50 ms, `uv run ruff` 40 ms. So about 30 ms per call, the same as the `uv run` it replaces.
+- Built as decided, with these choices: the command is `uv tool run` (the same as `uvx`) so `bakefile lint` can use the uv binary bake ships (`find_uv_bin`), and `PythonSpace` uses the same spelling. "Installed in the project env" means the tool's executable is in `.venv/bin` (`Scripts` on Windows); otherwise `uv run` keeps today's behaviour. The pins are `TOOL_PINS` in `src/bake/manage/tool_pins.py`. ruff and ty are in the dev group with floors at the current versions.
+- The dependency channel test needs one allowlist entry, and not the one expected: bake imports `uv` (`find_uv_bin`), but nothing in bake or the launcher imports `dotenv`; bake needs python-dotenv only through pydantic-settings' `env_file`. It stays in the base, listed in `NOT_IMPORTED` with that reason. Moving it to `[lib]` would save nothing, since pydantic-settings requires it.
+- Other risks: the guard now also checks every exact `[locked]` pin that is not a base dependency against `uv.lock` (before, a stale transitive pin passed). `bakefile lint`'s ruff and ty have one call site, `src/bake/manage/lint.py`; bakelib's `pep723-bakefile-lint` step shells out to `bakefile lint`, so it follows.
+- No changelog file in the repo (releases are on GitHub), so the note is the `BREAKING CHANGE:` footer of the `feat!` commit.
+- Open: the uvx fallback needs `.venv` to exist; with no `.venv`, ty errors instead of `uv run` creating the environment. `setup-dev` creates it, so this only bites a lint before setup. `UV_PROJECT_ENVIRONMENT` is not honoured (the Space already assumes `.venv` elsewhere).

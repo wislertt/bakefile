@@ -8,11 +8,13 @@ from typing import TYPE_CHECKING
 
 from bake import console
 from bake._params import VerboseBoolOption
+from bake.manage.tool_pins import TOOL_PINS
 from bake.ui.logger import strip_ansi
 from bakelib._params import DurationsOption
 from bakelib.spaces.base import (
     BaseSpace,
     CiStep,
+    LintStep,
     LintSteps,
     SetupDevStep,
     SetupDevSteps,
@@ -108,9 +110,26 @@ class PythonSpace(BaseSpace):
             return True
         return super()._assert_which_path(tool_name, tool_paths)
 
+    def _python_tool_cmd(self, tool: str, subcommand: str, args: str) -> str:
+        # looked up per call, since `bake -C` changes directory after bakelib is imported
+        venv_bin = Path.cwd() / ".venv" / ("Scripts" if sys.platform == "win32" else "bin")
+        if shutil.which(tool, path=str(venv_bin)):
+            return f"uv run {tool} {subcommand} {args}"
+        if tool == "ty":
+            # ty under uv tool run finds its own tool env before the project's .venv
+            args = f"--python .venv {args}"
+        return f"uv tool run {tool}@{TOOL_PINS[tool]} {subcommand} {args}"
+
+    def _python_tool_step(self, tool: str, subcommand: str, args: str, **kwargs) -> LintStep:
+        return LintStep(
+            lambda: self.ctx.run(self._python_tool_cmd(tool, subcommand, args)), **kwargs
+        )
+
     def _get_lint_steps(self) -> LintSteps:
         formatter = partial(self._command_lint_step, tier="fast", at="format")
         check = partial(self._command_lint_step, tier="fast", at="check", parallel=True)
+        tool_formatter = partial(self._python_tool_step, tier="fast", at="format")
+        tool_check = partial(self._python_tool_step, tier="fast", at="check", parallel=True)
         return (
             super()
             ._get_lint_steps()
@@ -120,9 +139,9 @@ class PythonSpace(BaseSpace):
                         "uv run toml-sort --sort-inline-arrays --in-place "
                         "--sort-first=project,dependency-groups pyproject.toml"
                     ),
-                    "ruff-format": formatter("uv run ruff format --exit-non-zero-on-format ."),
-                    "ruff-check": formatter("uv run ruff check --fix --exit-non-zero-on-fix ."),
-                    "ty": check("uv run ty check --error-on-warning --no-progress ."),
+                    "ruff-format": tool_formatter("ruff", "format", "--exit-non-zero-on-format ."),
+                    "ruff-check": tool_formatter("ruff", "check", "--fix --exit-non-zero-on-fix ."),
+                    "ty": tool_check("ty", "check", "--error-on-warning --no-progress ."),
                     "deptry": check("uv run deptry ."),
                 }
             )

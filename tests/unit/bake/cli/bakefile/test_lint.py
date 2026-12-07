@@ -4,8 +4,13 @@ from unittest.mock import patch
 import pytest
 import typer
 
+from bake.manage.tool_pins import TOOL_PINS
 from bake.utils.constants import CMD_BAKEFILE, CMD_LINT, DEFAULT_FILE_NAME
 from tests.conftest import RunCli
+
+RUFF_FORMAT = f"ruff@{TOOL_PINS['ruff']} format"
+RUFF_CHECK = f"ruff@{TOOL_PINS['ruff']} check"
+TY_CHECK = f"ty@{TOOL_PINS['ty']} check"
 
 
 def test_lint_default_runs_all_linters(empty_project_folder: Path, run_cli: RunCli) -> None:
@@ -13,9 +18,9 @@ def test_lint_default_runs_all_linters(empty_project_folder: Path, run_cli: RunC
         command=CMD_BAKEFILE, dir_path=empty_project_folder, args=["--dry-run", CMD_LINT]
     )
     assert result.exit_code == 0
-    assert "ruff format" in result.err
-    assert "ruff check" in result.err
-    assert "ty check" in result.err
+    assert RUFF_FORMAT in result.err
+    assert RUFF_CHECK in result.err
+    assert TY_CHECK in result.err
 
 
 def test_lint_only_bakefile(empty_project_folder: Path, run_cli: RunCli) -> None:
@@ -23,9 +28,9 @@ def test_lint_only_bakefile(empty_project_folder: Path, run_cli: RunCli) -> None
         command=CMD_BAKEFILE, dir_path=empty_project_folder, args=["--dry-run", CMD_LINT, "-b"]
     )
     assert result.exit_code == 0
-    assert "ruff format" in result.err
-    assert "ruff check" in result.err
-    assert "ty check" in result.err
+    assert RUFF_FORMAT in result.err
+    assert RUFF_CHECK in result.err
+    assert TY_CHECK in result.err
 
 
 def test_lint_no_ruff_format(empty_project_folder: Path, run_cli: RunCli) -> None:
@@ -35,9 +40,9 @@ def test_lint_no_ruff_format(empty_project_folder: Path, run_cli: RunCli) -> Non
         args=["--dry-run", CMD_LINT, "--no-ruff-format"],
     )
     assert result.exit_code == 0
-    assert "ruff format" not in result.err
-    assert "ruff check" in result.err
-    assert "ty check" in result.err
+    assert RUFF_FORMAT not in result.err
+    assert RUFF_CHECK in result.err
+    assert TY_CHECK in result.err
 
 
 def test_lint_no_ruff_check(empty_project_folder: Path, run_cli: RunCli) -> None:
@@ -47,9 +52,9 @@ def test_lint_no_ruff_check(empty_project_folder: Path, run_cli: RunCli) -> None
         args=["--dry-run", CMD_LINT, "--no-ruff-check"],
     )
     assert result.exit_code == 0
-    assert "ruff format" in result.err
-    assert "ruff check" not in result.err
-    assert "ty check" in result.err
+    assert RUFF_FORMAT in result.err
+    assert RUFF_CHECK not in result.err
+    assert TY_CHECK in result.err
 
 
 def test_lint_no_ty(empty_project_folder: Path, run_cli: RunCli) -> None:
@@ -57,9 +62,9 @@ def test_lint_no_ty(empty_project_folder: Path, run_cli: RunCli) -> None:
         command=CMD_BAKEFILE, dir_path=empty_project_folder, args=["--dry-run", CMD_LINT, "--no-ty"]
     )
     assert result.exit_code == 0
-    assert "ruff format" in result.err
-    assert "ruff check" in result.err
-    assert "ty check" not in result.err
+    assert RUFF_FORMAT in result.err
+    assert RUFF_CHECK in result.err
+    assert TY_CHECK not in result.err
 
 
 def test_lint_combined_flags(empty_project_folder: Path, run_cli: RunCli) -> None:
@@ -69,9 +74,9 @@ def test_lint_combined_flags(empty_project_folder: Path, run_cli: RunCli) -> Non
         args=["--dry-run", CMD_LINT, "-b", "--no-ty"],
     )
     assert result.exit_code == 0
-    assert "ruff format" in result.err
-    assert "ruff check" in result.err
-    assert "ty check" not in result.err
+    assert RUFF_FORMAT in result.err
+    assert RUFF_CHECK in result.err
+    assert TY_CHECK not in result.err
 
 
 def test_lint_all_linters_disabled(empty_project_folder: Path, run_cli: RunCli) -> None:

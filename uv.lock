@@ -52,7 +52,6 @@ version = "0.0.0"
 source = { editable = "." }
 dependencies = [
     { name = "beautysh" },
-    { name = "filelock" },
     { name = "loguru" },
     { name = "orjson" },
     { name = "pydantic" },
@@ -60,8 +59,6 @@ dependencies = [
     { name = "python-dotenv" },
     { name = "pyyaml" },
     { name = "rich" },
-    { name = "ruff" },
-    { name = "ty" },
     { name = "typer" },
     { name = "typing-extensions" },
     { name = "uv" },
@@ -69,6 +66,7 @@ dependencies = [
 
 [package.optional-dependencies]
 lib = [
+    { name = "filelock" },
     { name = "keyring" },
     { name = "pathspec" },
     { name = "tenacity" },
@@ -76,7 +74,6 @@ lib = [
 ]
 locked = [
     { name = "beautysh" },
-    { name = "filelock" },
     { name = "loguru" },
     { name = "orjson" },
     { name = "pydantic" },
@@ -84,8 +81,6 @@ locked = [
     { name = "python-dotenv" },
     { name = "pyyaml" },
     { name = "rich" },
-    { name = "ruff" },
-    { name = "ty" },
     { name = "typer" },
     { name = "typing-extensions" },
     { name = "uv" },
@@ -103,16 +98,17 @@ dev = [
     { name = "pytest-cov" },
     { name = "pytest-xdist" },
     { name = "python-package" },
+    { name = "ruff" },
     { name = "toml-sort" },
     { name = "tomlkit" },
+    { name = "ty" },
 ]
 
 [package.metadata]
 requires-dist = [
     { name = "beautysh", specifier = ">=6.4.2" },
     { name = "beautysh", marker = "extra == 'locked'", specifier = "==6.4.3" },
-    { name = "filelock", specifier = ">=4.3.2" },
-    { name = "filelock", marker = "extra == 'locked'", specifier = "==4.3.3" },
+    { name = "filelock", marker = "extra == 'lib'", specifier = ">=4.3.2" },
     { name = "keyring", marker = "extra == 'lib'", specifier = ">=25.7.0" },
     { name = "loguru", specifier = ">=0.7.3" },
     { name = "loguru", marker = "extra == 'locked'", specifier = "==0.8.0" },
@@ -129,11 +125,7 @@ requires-dist = [
     { name = "pyyaml", marker = "extra == 'locked'", specifier = "==6.0.4" },
     { name = "rich", specifier = ">=14.2.0" },
     { name = "rich", marker = "extra == 'locked'", specifier = "==15.0.0" },
-    { name = "ruff", specifier = ">=0.14.10" },
-    { name = "ruff", marker = "extra == 'locked'", specifier = "==0.17.6" },
     { name = "tenacity", marker = "extra == 'lib'", specifier = ">=9.1.2" },
-    { name = "ty", specifier = ">=0.0.8" },
-    { name = "ty", marker = "extra == 'locked'", specifier = "==1.2.0" },
     { name = "typer", specifier = ">=0.26.1" },
     { name = "typer", marker = "extra == 'locked'", specifier = "==0.29.3" },
     { name = "typing-extensions", specifier = ">=4.12.0" },
@@ -156,8 +148,10 @@ dev = [
     { name = "pytest-cov", specifier = ">=7.0.0" },
     { name = "pytest-xdist", specifier = ">=3.8.0" },
     { name = "python-package", editable = "examples/python-package" },
+    { name = "ruff", specifier = ">=0.17.6" },
     { name = "toml-sort", specifier = ">=0.24.3" },
     { name = "tomlkit", specifier = ">=0.15.1" },
+    { name = "ty", specifier = ">=1.2.0" },
 ]
 
 [[package]]

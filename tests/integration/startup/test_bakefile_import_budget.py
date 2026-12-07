@@ -25,7 +25,7 @@ def hello() -> None:
 """
 
 # each loaded only by the command that needs it: the bakebook (env, export), yaml (export -f
-# yaml), ruff and ty (lint), the sample bakefile (init)
+# yaml), the sample bakefile (init); ruff and ty run through uv, so no command loads them
 BAKEBOOK = "bakelib"
 YAML = "yaml"
 LINTERS = ["ruff", "ty"]
@@ -39,7 +39,7 @@ CASES: dict[str, tuple[list[str], list[str]]] = {
     "init": (["init"], [BAKEBOOK, YAML, *LINTERS]),
     "init-help": (["init", "--help"], EVERY_HEAVY),
     "add-inline-help": (["add-inline", "--help"], EVERY_HEAVY),
-    "lint": (["lint"], [BAKEBOOK, YAML, SAMPLES]),
+    "lint": (["lint"], EVERY_HEAVY),
     "lint-help": (["lint", "--help"], EVERY_HEAVY),
     "venv-help": (["venv", "--help"], EVERY_HEAVY),
     "export": (["export"], [YAML, *LINTERS, SAMPLES]),
@@ -94,9 +94,3 @@ def test_bakefile_commands_that_load_the_bakebook_load_bakelib(
     args: list[str], project: Path
 ) -> None:
     assert _loaded(_run(args, cwd=project), BAKEBOOK) != []
-
-
-def test_bakefile_lint_loads_the_linters(project: Path) -> None:
-    run = _run(["lint"], cwd=project)
-
-    assert all(_loaded(run, linter) for linter in LINTERS)
