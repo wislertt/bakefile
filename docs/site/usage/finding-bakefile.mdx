@@ -51,11 +51,11 @@ A Global `bakefile.py` holds commands that belong to no project, such as syncing
 
 ### Location
 
-| Setting                     | Global directory           |
-| --------------------------- | -------------------------- |
-| `BAKE_CONFIG_DIR` set       | `$BAKE_CONFIG_DIR`         |
-| else `XDG_CONFIG_HOME` set  | `$XDG_CONFIG_HOME/bake`    |
-| otherwise                   | `~/.config/bake`           |
+| Setting                    | Global directory        |
+| -------------------------- | ----------------------- |
+| `BAKE_CONFIG_DIR` set      | `$BAKE_CONFIG_DIR`      |
+| else `XDG_CONFIG_HOME` set | `$XDG_CONFIG_HOME/bake` |
+| otherwise                  | `~/.config/bake`        |
 
 A relative `XDG_CONFIG_HOME` is ignored, as the XDG spec requires. The same rule applies on every platform, including macOS (not `~/Library`).
 

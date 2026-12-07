@@ -2,7 +2,7 @@
 
 Status: ready-for-agent
 
-Seed: `.tracker/backlog/factory.md` and `.tracker/backlog/factory-shared-glossary.md`, deleted once this spec took them (read them with `git show c51248b1:<path>`; their sources and lessons are folded in here). Decisions: grilling sessions on 2026-12-07; [ADR 0023](../../docs/adr/0023-shared-glossary-in-its-own-file.md). Prototype evidence: a replay of `a723b38` on `c51248b1` (throwaway local branch `worktree-agent-a43a9531168f5400e`, never merged).
+Seed: `.tracker/backlog/factory.md` and `.tracker/backlog/factory-shared-glossary.md`, deleted once this spec took them (read them with `git show c51248b1:<path>`; their sources and lessons are folded in here). Decisions: grilling sessions on 2026-12-07; [ADR 0023](../../../docs/adr/0023-shared-glossary-in-its-own-file.md). Prototype evidence: a replay of `a723b38` on `c51248b1` (throwaway local branch `worktree-agent-a43a9531168f5400e`, never merged).
 
 Integration branch: `factory`. Each ticket branches from it and merges back; `factory` lands on `main` as one squash merge after the release gate.
 
@@ -46,7 +46,7 @@ A repo opts in by listing `BaseFactory` and one ticket tracker variant as bases 
 ### Steering files
 
 12. As a repo maintainer, I want `bake mc sync` to write `docs/agents/issue-tracker.md`, `docs/agents/triage-labels.md` and `docs/agents/domain.md`, so that Matt's skills find the same instructions in every repo.
-13. As a repo maintainer, I want my repo's slug in the steering files, so that they name my repo instead of generic text.
+13. As a repo maintainer using the GitHub-on-request tracker, I want my repo's slug in the steering files, so that they name the repo GitHub issues go to instead of generic text.
 14. As a repo maintainer, I want repo-specific lines in a steering file to sit in editable blocks, so that template upgrades keep them.
 15. As a repo maintainer, I want `AGENTS.md` written with my own content in one editable `body` block above a bake-written Agent skills section, so that I keep full control of everything except the part every repo shares.
 16. As a repo maintainer adopting the Factory on a repo that already has `AGENTS.md`, I want `mc sync --force` to keep my existing content in the `body` block, so that taking over loses nothing.
@@ -82,7 +82,7 @@ A repo opts in by listing `BaseFactory` and one ticket tracker variant as bases 
 40. As a child Factory author, I want to add topics through `super()`, so that my Factory's terms ship with it.
 41. As an agent in a downstream repo, I want a small Bakefile topic (Bakebook, Space, Managed file, Editable block) with a pointer to the bakefile docs site, so that I understand `bakefile.py` and why some files must not be hand-edited without the whole bakefile vocabulary.
 42. As an agent in a downstream repo, I want a Factory topic (Factory, Factory slot, Ticket tracker) aligned with Matt's software-factory vocabulary, so that the words match the skills I use.
-43. As a repo maintainer, I want `bake lint` to report a hand edit to the Shared glossary, and `bake mc sync` to restore it, so that shared definitions stay shared.
+43. As a repo maintainer, I want `bake lint` to report a hand edit to the Shared glossary, and `bake mc sync --force` (or `git restore`) to restore it, so that shared definitions stay shared.
 44. As the bakefile maintainer, I want bakefile's own glossary moved to `docs/reference/GLOSSARY.md` and its entries for shared terms removed, so that no term is defined twice.
 
 ### Release and rollout
@@ -105,7 +105,8 @@ A repo opts in by listing `BaseFactory` and one ticket tracker variant as bases 
 - A variant declares its slot with a `factory_slot` class variable counted only from each class's own namespace, so a subclass of a variant fills the slot once.
 - `BaseFactory` owns `AGENTS.md`, the `.claude/CLAUDE.md` link, `docs/agents/domain.md`, `GLOSSARY-MAP.md` and the Shared glossary. It declares the ticket tracker protocol: a variant must provide its `docs/agents/` files and its Issue tracker and Triage labels paragraphs for the Agent skills section. `BaseFactory` alone cannot be constructed (slot check), so its templates are rendered through a composed class in tests.
 - `LocalMarkdownTrackerFactory` implements the protocol with `issue-tracker.md` and `triage-labels.md`. `LocalMarkdownWithGitHubTrackerFactory` subclasses it (single parent; multiple inheritance from two variants would count the slot twice and both would write `issue-tracker.md`) and adds a `github_issues_repo` bakefile value plus the GitHub-on-request text and `gh` commands.
-- The repo slug in steering files is a bakefile value.
+- The repo slug is the GitHub variant's `github_issues_repo` bakefile value; the plain local markdown variant names no repo.
+- Taking over hand files (marker lines optional, `--force` into a declared block) applies only to files a Factory manages (ADR 0024); every other Space keeps ADR 0009.
 - Templates are rewritten from bakefile's current hand-written `docs/agents/*.md` and `AGENTS.md`, not from `a723b38`'s (the prototype showed those drop the `.tracker/.scratch/<effort>/` paragraph and the `.tracker/backlog/<slug>.md` rule). Repo-specific lines become editable blocks. Templates follow "Rules for templates" in the managed-content docs.
 
 ### `AGENTS.md` shape
@@ -128,7 +129,7 @@ A repo opts in by listing `BaseFactory` and one ticket tracker variant as bases 
 ### bakefile adoption
 
 - bakefile's bakebook lists `BaseFactory` and `LocalMarkdownWithGitHubTrackerFactory`; `mc sync --force` takes over its steering files with only managed header lines added.
-- bakefile's glossary moves to `docs/reference/GLOSSARY.md`, pointers in `AGENTS.md` and `CODING_STANDARDS.md` follow, and its entries for terms now in the Shared glossary are removed.
+- bakefile's glossary moves to `docs/reference/GLOSSARY.md`, pointers in `AGENTS.md`, `CONTRIBUTING.md` and `docs/reference/architecture.md` follow, and its entries for terms now in the Shared glossary are removed.
 - Docs: a Factories page on the docs site (and its navigation entry), the line on the Spaces page, the root `README.md` bakelib line.
 
 ## Testing Decisions

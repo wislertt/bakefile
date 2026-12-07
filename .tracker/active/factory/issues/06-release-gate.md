@@ -1,7 +1,7 @@
 # 06: Release gate
 
 Status: ready-for-human
-Blocked by: 03, 04, 05
+Blocked by: 03, 04, 05, factory-steering 07 (`../../active/factory-steering/issues/07-full-loop-on-factory.md`)
 
 Spec: [../spec.md](../spec.md), "Further Notes".
 

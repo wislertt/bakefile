@@ -19,7 +19,7 @@ from ._migrations import _MigrationsSpace
 from .step_runner import run_stepped
 from .steps import LINT_CHECKPOINTS, LINT_DEFAULT_TIER, LINT_TIERS, LintStep, LintSteps
 
-OXFMT_SUFFIXES = ("js", "jsx", "ts", "tsx", "css", "json", "json5", "yaml", "yml", "md")
+OXFMT_SUFFIXES = ("js", "jsx", "ts", "tsx", "css", "json", "json5", "yaml", "yml", "md", "mdx")
 
 
 class _LintSpace(_MigrationsSpace):

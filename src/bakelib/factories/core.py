@@ -1,0 +1,222 @@
+import os
+from functools import cache
+from pathlib import Path
+from typing import ClassVar
+
+import typer
+
+from bake import console
+from bake.utils.exceptions import BakebookError
+from bakelib.managed_content import EXIT_ERROR, ManagedFile
+from bakelib.managed_content.engine import repo_written_text
+from bakelib.spaces.base import BaseSpace, LintStep, LintSteps, ManagedSyncStep
+from bakelib.utils import Fetch
+
+from .glossary import BAKEFILE_TOPIC, FACTORY_TOPIC, GlossaryTopic, render_topic
+from .steering import (
+    AGENTS_MD,
+    BAKE_ROWS,
+    GLOSSARY_MAP,
+    STEERING_MD,
+    SteeringRow,
+    render_retro_labels,
+    render_rows,
+)
+from .steering_check import check_steering
+
+TICKET_TRACKER = "ticket tracker"
+# each required slot with the variant bakelib ships for it, named when the slot is empty
+REQUIRED_SLOTS: dict[str, str] = {TICKET_TRACKER: "LocalMarkdownTrackerFactory"}
+
+CODING_STANDARDS_MD = "CODING_STANDARDS.md"
+CLAUDE_MD = ".claude/CLAUDE.md"
+# relative, so the link survives moving or cloning the repo
+CLAUDE_MD_TARGET = os.path.join("..", AGENTS_MD)
+_MISSING = "missing"
+SHARED_GLOSSARY = "docs/reference/SHARED-GLOSSARY.md"
+
+
+class _FactoryPart(BaseSpace):
+    # below BaseFactory and every variant, so a variant's override wins in any base order
+    def _get_issue_tracker_skill(self) -> str | None:
+        return None
+
+    def _get_triage_labels_skill(self) -> str | None:
+        return None
+
+    def _get_tracker_steering_rows(self) -> list[SteeringRow]:
+        return []
+
+    def _get_retro_notes_location(self) -> str | None:
+        return None
+
+    def _get_retro_read_steps(self) -> str | None:
+        return None
+
+    def _get_retro_notes_files(self) -> list[Path]:
+        return []
+
+
+class BaseTicketTrackerFactory(_FactoryPart):
+    pass
+
+
+class BaseFactory(_FactoryPart):
+    files_only: ClassVar[bool] = True
+    repo_root_only: ClassVar[bool] = True
+    pushed_line_limit: ClassVar[int] = 80
+
+    def _check_bakebook(self) -> None:
+        super()._check_bakebook()
+        _check_slots(type(self))
+
+    def _get_managed_files(self) -> dict[str, ManagedFile]:
+        return {
+            **super()._get_managed_files(),
+            AGENTS_MD: self._agents_md(),
+            CODING_STANDARDS_MD: ManagedFile(
+                __package__, "coding-standards.md"
+            ).take_over_hand_file(into="body"),
+            "docs/agents/domain.md": ManagedFile(__package__, "domain.md").take_over_hand_file(),
+            GLOSSARY_MAP: ManagedFile(__package__, "glossary-map.md").take_over_hand_file(
+                into="repo"
+            ),
+            SHARED_GLOSSARY: self._shared_glossary(),
+            STEERING_MD: self._steering_md(),
+        }
+
+    def _steering_md(self) -> ManagedFile:
+        steering = (
+            ManagedFile(__package__, "steering.md")
+            .take_over_hand_file()
+            .insert("retro_labels", render_retro_labels())
+        )
+        # the read steps run on into the template's own numbered steps, so no blank line
+        hooks = {
+            "notes_location": (self._get_retro_notes_location(), "\n\n"),
+            "retro_read": (self._get_retro_read_steps(), "\n"),
+        }
+        for hook, (text, end) in hooks.items():
+            if text is not None:
+                steering = steering.insert(hook, f"{text.strip()}{end}")
+        rows = [*BAKE_ROWS, *self._get_tracker_steering_rows()]
+        return steering.insert("rows", render_rows(rows))
+
+    def _get_glossary_topics(self) -> list[GlossaryTopic]:
+        return [BAKEFILE_TOPIC, FACTORY_TOPIC]
+
+    def _shared_glossary(self) -> ManagedFile:
+        glossary = ManagedFile(__package__, "shared-glossary.md").take_over_hand_file()
+        for topic in self._get_glossary_topics():
+            glossary = glossary.insert("topics", render_topic(topic))
+        return glossary
+
+    def _agents_md(self) -> ManagedFile:
+        agents = ManagedFile(__package__, "agents.md").take_over_hand_file(into="body")
+        skills = [
+            ("Issue tracker", self._get_issue_tracker_skill()),
+            ("Triage labels", self._get_triage_labels_skill()),
+        ]
+        for heading, text in skills:
+            if text is not None:
+                agents = agents.insert("ticket_tracker", f"### {heading}\n\n{text.strip()}\n\n")
+        return agents
+
+    def _get_managed_sync_steps(self) -> dict[str, ManagedSyncStep]:
+        return {**super()._get_managed_sync_steps(), "claude-md-link": _link_claude_md}
+
+    def _get_lint_steps(self) -> LintSteps:
+        link = LintStep(_check_claude_md_link, tier="fast", at="pre-format", parallel=True)
+        steering = LintStep(self._check_steering, tier="fast", at="pre-format", parallel=True)
+        return (
+            super()
+            ._get_lint_steps()
+            .add(self._if_managed({"claude-md-link": link, "steering": steering}))
+        )
+
+    def _check_steering(self) -> None:
+        managed_files = self._assembled_managed_files()
+        values = cache(lambda: self._get_managed_values(Fetch.NEVER))
+
+        def repo_text(path: str, text: str) -> str:
+            managed_file = managed_files.get(path)
+            if managed_file is None:
+                return text
+            return repo_written_text(path, managed_file, values(), text)
+
+        check_steering(
+            Path.cwd(),
+            repo_text,
+            pushed_line_limit=self.pushed_line_limit,
+            retro_notes=self._get_retro_notes_files(),
+        )
+
+
+def _check_slots(cls: type[BaseSpace]) -> None:
+    for slot, example in REQUIRED_SLOTS.items():
+        variants = _slot_variants(cls, slot)
+        if not variants:
+            raise BakebookError(
+                f"{cls.__qualname__}: the {slot} slot is empty; list one {slot} variant "
+                f"in its bases, such as {example}"
+            )
+        if len(variants) > 1:
+            names = " and ".join(variant.__name__ for variant in variants)
+            raise BakebookError(
+                f"{cls.__qualname__}: the {slot} slot is filled more than once, by {names}; "
+                f"keep exactly one of them in its bases"
+            )
+
+
+def _slot_variants(cls: type, slot: str) -> list[type]:
+    # a subclass of a variant inherits its slot, so only the class declaring it counts
+    return [base for base in cls.__mro__ if vars(base).get("factory_slot") == slot]
+
+
+def _link_claude_md(*, dry_run: bool, force: bool) -> None:
+    link = Path.cwd() / CLAUDE_MD
+    problem = _claude_md_link_problem(link)
+    if problem is None:
+        return
+    exists = problem != _MISSING
+    if exists and not force:
+        console.error(
+            f"{CLAUDE_MD}: {problem}; run `bake mc sync --force` to replace it with one "
+            "(git diff shows what is dropped)",
+            markup=False,
+        )
+        raise typer.Exit(EXIT_ERROR)
+    if dry_run:
+        console.info(f"would link {CLAUDE_MD} to {AGENTS_MD}", markup=False)
+        return
+    if exists:
+        link.unlink()
+    link.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        link.symlink_to(CLAUDE_MD_TARGET)
+    except OSError as e:
+        # Windows makes links only with developer mode or as an administrator
+        console.warning(f"{CLAUDE_MD}: could not link it to {AGENTS_MD}: {e}", markup=False)
+        return
+    console.success(f"{CLAUDE_MD}: linked to {AGENTS_MD}", markup=False)
+
+
+def _check_claude_md_link() -> None:
+    problem = _claude_md_link_problem(Path.cwd() / CLAUDE_MD)
+    if problem is None:
+        return
+    console.error(
+        f"{CLAUDE_MD}: {problem}; run `bake mc sync --force` to link it to {AGENTS_MD}",
+        markup=False,
+    )
+    raise typer.Exit(EXIT_ERROR)
+
+
+def _claude_md_link_problem(link: Path) -> str | None:
+    if not link.is_symlink() and not link.exists():
+        return _MISSING
+    if not link.is_symlink():
+        return f"a regular file, not a link to {AGENTS_MD}"
+    if (target := os.readlink(link)) != CLAUDE_MD_TARGET:
+        return f"a link to {target}, not to {AGENTS_MD}"
+    return None

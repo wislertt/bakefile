@@ -1363,9 +1363,42 @@ class TestEditableUpgrade:
         assert ci.read_text() == BLOCKS_V2
         assert "editable" not in _lock_entry(project, "ci.yml")
         assert (
-            "ci.yml: editable block 'extra' is no longer in the template, its content is dropped "
-            "(git diff shows it)"
+            "ci.yml: editable block 'extra' is no longer in the template, its content is "
+            "dropped; move it if you need it:\n    more: 1\n"
         ) in strip_ansi(capsys.readouterr().err)
+
+    def test_dropped_block_is_reported_once(
+        self, ctx: Context, project: Path, capsys: pytest.CaptureFixture
+    ) -> None:
+        ci = project / "ci.yml"
+        with ctx:
+            BlocksSpace(template="blocks_v1.yml").managed_content_sync()
+            ci.write_text(BLOCKS_V1.replace("end: true", "more: 1\nend: true"))
+            BlocksSpace(template="blocks_v1.yml").managed_content_lock()
+            BlocksSpace(template="blocks_v2.yml").managed_content_sync()
+            before = _snapshot(project)
+            capsys.readouterr()
+            BlocksSpace(template="blocks_v2.yml").managed_content_sync()
+
+        assert _snapshot(project) == before
+        assert strip_ansi(capsys.readouterr().err) == "✓ managed content up to date\n"
+
+    def test_emptied_block_gone_from_the_template_is_not_reported(
+        self, ctx: Context, project: Path, capsys: pytest.CaptureFixture, make_template
+    ) -> None:
+        ci = project / "ci.yml"
+        v1 = make_template("a: 1\n{% editable x %}\nb: 2\n{% endeditable %}\n", name="v1.yml")
+        v2 = make_template("a: 1\n", name="v2.yml")
+        with ctx:
+            _template_space("ci.yml", v1).managed_content_sync()
+            ci.write_text(f"# {HEADER}\na: 1\n")
+            _template_space("ci.yml", v1).managed_content_lock()
+            assert _lock_entry(project, "ci.yml")["editable"] == {"x": ""}
+            capsys.readouterr()
+            _template_space("ci.yml", v2).managed_content_sync()
+
+        assert ci.read_text() == f"# {HEADER}\na: 1\n"
+        assert "editable block" not in strip_ansi(capsys.readouterr().err)
 
     def test_multi_line_block_that_becomes_inline_starts_from_its_default_with_a_note(
         self, ctx: Context, project: Path, capsys: pytest.CaptureFixture, make_template
@@ -1382,9 +1415,10 @@ class TestEditableUpgrade:
 
         assert ci.read_text() == f"# {HEADER}\na: [1]\n"
         assert "editable" not in _lock_entry(project, "ci.yml")
-        assert "ci.yml: editable block 'x' is now inline, its content is dropped" in strip_ansi(
-            capsys.readouterr().err
-        )
+        assert (
+            "ci.yml: editable block 'x' is now inline, its content is dropped; "
+            "move it if you need it:\n      - 1\n      - 2\n"
+        ) in strip_ansi(capsys.readouterr().err)
 
     def test_one_line_block_that_becomes_inline_keeps_its_content(
         self, ctx: Context, project: Path, make_template
@@ -1632,6 +1666,33 @@ class TestTakeover:
             "version": "1.5",
             "extra": "more: 1\n",
         }
+
+    def test_headerless_file_without_its_marker_lines_exits_2(
+        self, ctx: Context, project: Path, capsys: pytest.CaptureFixture
+    ) -> None:
+        class NotesSpace(ManagedSpace):
+            def _get_managed_files(self) -> dict[str, ManagedFile]:
+                return {"NOTES.md": ManagedFile(FIXTURES, "notes_marked.md")}
+
+        notes = project / "NOTES.md"
+        notes.write_text("Mine.\n\n## Standard\n\nFixed text.\n")
+        with ctx:
+            code = _sync_exit_code(NotesSpace())
+
+        assert code == 2
+        assert notes.read_text() == "Mine.\n\n## Standard\n\nFixed text.\n"
+        assert "NOTES.md: exists without the managed header" in strip_ansi(capsys.readouterr().err)
+
+    def test_headerless_file_whose_blocks_only_marker_lines_separate_is_not_taken_over(
+        self, ctx: Context, project: Path, capsys: pytest.CaptureFixture
+    ) -> None:
+        ci = project / "ci.yml"
+        ci.write_text("name: fixture\nversion: 1.5\njobs:\n    - test\nmore: 1\nend: true\n")
+        with ctx:
+            code = _sync_exit_code(BlocksSpace())
+
+        assert code == 2
+        assert "ci.yml: exists without the managed header" in strip_ansi(capsys.readouterr().err)
 
     def test_headerless_markdown_keeps_its_edited_block(self, ctx: Context, project: Path) -> None:
         class NotesSpace(ManagedSpace):
@@ -1977,7 +2038,7 @@ class TestWorkflows:
         assert "editable" not in _lock_entry(project, SECURITY_PATH)
         assert (
             f"{SECURITY_PATH}: editable block 'trivy_runs_on' is no longer in the template, its "
-            "content is dropped (git diff shows it)"
+            "content is dropped; move it if you need it:\n    self-hosted\n"
         ) in strip_ansi(capsys.readouterr().err)
         assert "cargo" not in written
 

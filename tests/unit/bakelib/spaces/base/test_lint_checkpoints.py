@@ -20,6 +20,8 @@ from tests.utils.stepped import (
     ManagedPythonSpace,
     ManagedSpace,
     MarkerSpace,
+    documented_lint_steps,
+    plan_rows,
     standalone_bakefile,
 )
 
@@ -27,6 +29,7 @@ OXFMT_CMD = 'oxfmt "**/'
 RUFF_FORMAT_CMD = "ruff format"
 RUFF_CHECK_CMD = "ruff check --fix"
 TY_CMD = "ty check"
+DOC = "docs/site/bakelib/spaces.mdx"
 
 
 def _lint_err(space: BaseSpace, mock_ctx: Context, capsys: pytest.CaptureFixture) -> str:
@@ -107,70 +110,54 @@ BASE_STEPS = {
     "toml-sort-mise": FAST_FORMAT,
 }
 MANAGED_STEPS = {**BASE_STEPS, "managed-content-drift": FAST_PRE_FORMAT}
-BRACKETS = {"\u250c", "\u2502", "\u2514", "/", "|", "\\"}
-
-
-def _plan_rows(out: str) -> dict[str, tuple[str, str, str]]:
-    lines = strip_ansi(out).splitlines()
-    assert lines[0].split() == ["TIERS", "\u25cf", "fast", "\u25cb", "slow"]
-    assert lines[2].split() == ["CHECKPOINT", "STEP", "TIER", "WAITS", "FOR", "SELECTED"]
-    rows: dict[str, tuple[str, str, str]] = {}
-    checkpoint = ""
-    for line in lines[3:]:
-        cells = line.split()
-        if not line.startswith(" "):
-            checkpoint, *cells = cells
-        runs = "batch" if cells[0] in BRACKETS else "alone"
-        name, tier, waits, _ = cells[1:] if runs == "batch" else cells
-        assert waits == "-"
-        rows[name] = (checkpoint, tier, runs)
-    return rows
-
-
-@pytest.mark.parametrize(
+AUDITED_SPACES = [
+    (BaseSpace, BASE_STEPS),
+    (ManagedSpace, MANAGED_STEPS),
+    (
+        PythonSpace,
+        {
+            **BASE_STEPS,
+            "toml-sort-pyproject": FAST_FORMAT,
+            "ruff-format": FAST_FORMAT,
+            "ruff-check": FAST_FORMAT,
+            "ty": FAST_CHECK,
+            "deptry": FAST_CHECK,
+        },
+    ),
+    (
+        RustSpace,
+        {
+            **BASE_STEPS,
+            "cargo-sort": FAST_FORMAT,
+            "cargo-fmt": FAST_FORMAT,
+            # parallel, but alone in its checkpoint, so it has no bracket
+            "clippy": ("check", "slow", "alone"),
+        },
+    ),
+    (
+        NpmSpace,
+        {
+            **BASE_STEPS,
+            "stray-lockfiles": FAST_CHECK,
+            "lint-script": FAST_FORMAT,
+            "typecheck-script": FAST_CHECK,
+        },
+    ),
+    (
+        GitHubActionsSpace,
+        {**BASE_STEPS, "jactionlint": FAST_CHECK, "jactionlint-online": SLOW_CHECK},
+    ),
+    (MintlifySpace, {**BASE_STEPS, "docs-check": ("check", "slow", "alone")}),
+    (ConfiguredDvcSpace, {**MANAGED_STEPS, "dvc-check": ("check", "fast", "alone")}),
+]
+AUDITED = pytest.mark.parametrize(
     ("space", "expected"),
-    [
-        (BaseSpace, BASE_STEPS),
-        (ManagedSpace, MANAGED_STEPS),
-        (
-            PythonSpace,
-            {
-                **BASE_STEPS,
-                "toml-sort-pyproject": FAST_FORMAT,
-                "ruff-format": FAST_FORMAT,
-                "ruff-check": FAST_FORMAT,
-                "ty": FAST_CHECK,
-                "deptry": FAST_CHECK,
-            },
-        ),
-        (
-            RustSpace,
-            {
-                **BASE_STEPS,
-                "cargo-sort": FAST_FORMAT,
-                "cargo-fmt": FAST_FORMAT,
-                # parallel, but alone in its checkpoint, so it has no bracket
-                "clippy": ("check", "slow", "alone"),
-            },
-        ),
-        (
-            NpmSpace,
-            {
-                **BASE_STEPS,
-                "stray-lockfiles": FAST_CHECK,
-                "lint-script": FAST_FORMAT,
-                "typecheck-script": FAST_CHECK,
-            },
-        ),
-        (
-            GitHubActionsSpace,
-            {**BASE_STEPS, "jactionlint": FAST_CHECK, "jactionlint-online": SLOW_CHECK},
-        ),
-        (MintlifySpace, {**BASE_STEPS, "docs-check": ("check", "slow", "alone")}),
-        (ConfiguredDvcSpace, {**MANAGED_STEPS, "dvc-check": ("check", "fast", "alone")}),
-    ],
+    AUDITED_SPACES,
     ids=lambda value: value.__name__ if isinstance(value, type) else "",
 )
+
+
+@AUDITED
 def test_built_in_lint_steps_have_the_audited_checkpoint_tier_and_batch(
     space: type[BaseSpace],
     expected: dict[str, tuple[str, str, str]],
@@ -181,8 +168,19 @@ def test_built_in_lint_steps_have_the_audited_checkpoint_tier_and_batch(
         space().lint(plan=True)
 
     out = capsys.readouterr().out
-    assert _plan_rows(out) == expected
+    assert plan_rows(out) == expected
     assert "LOCK" not in out
+
+
+@AUDITED
+def test_built_in_lint_steps_are_listed_in_the_spaces_doc_tables(
+    space: type[BaseSpace], expected: dict[str, tuple[str, str, str]]
+) -> None:
+    documented = documented_lint_steps()
+    for name, (checkpoint, tier, _) in expected.items():
+        doc_checkpoint, doc_tiers = documented.get(name, (None, set()))
+        assert doc_checkpoint == checkpoint, f"{name}: add it to the {checkpoint} row in {DOC}"
+        assert tier in doc_tiers, f"{name}: add it to the {tier} steps of {space.__name__} in {DOC}"
 
 
 @pytest.mark.parametrize("standalone", [True, False])

@@ -1,0 +1,40 @@
+# Domain Docs
+
+How the engineering skills should consume this repo's domain documentation when exploring the codebase.
+
+## Before exploring, read these
+
+- **`GLOSSARY-MAP.md`** at the repo root, and every glossary it lists.
+- **`docs/adr/`**: read ADRs that touch the area you're about to work in.
+
+If any of these files don't exist, **proceed silently**. Don't flag their absence; don't suggest creating them upfront. The `/domain-modeling` skill (reached via `/grill-with-docs` and `/improve-codebase-architecture`) creates them lazily when terms or decisions actually get resolved.
+
+## File structure
+
+This repo is multi-context: `GLOSSARY-MAP.md` at the root lists two kinds of glossary, each with its path.
+
+- **The Shared glossary** (`docs/reference/SHARED-GLOSSARY.md`): the terms every repo built with the bakefile Factory shares. bake writes it from `bakefile.py`, so never edit it or add terms to it; `bake mc sync` reverts any change.
+- **This repo's own glossaries**: every other entry in the map, wherever the map says they live. New terms go in one of these.
+
+```
+/
+├── GLOSSARY-MAP.md                      ← where every glossary lives
+├── docs/
+│   ├── adr/
+│   │   ├── 0001-event-sourced-orders.md
+│   │   └── 0002-postgres-for-write-model.md
+│   └── reference/SHARED-GLOSSARY.md     ← written by bake
+└── src/
+```
+
+## Use the glossary's vocabulary
+
+When your output names a domain concept (in an issue title, a refactor proposal, a hypothesis, a test name), use the term as defined in the glossaries `GLOSSARY-MAP.md` lists. Don't drift to synonyms a glossary explicitly avoids.
+
+If the concept you need isn't in any of them yet, that's a signal: either you're inventing language the project doesn't use (reconsider) or there's a real gap (note it for `/domain-modeling`, which adds it to this repo's own glossary, never to the Shared glossary).
+
+## Flag ADR conflicts
+
+If your output contradicts an existing ADR, surface it explicitly rather than silently overriding:
+
+> _Contradicts ADR-0007 (event-sourced orders), but worth reopening because…_

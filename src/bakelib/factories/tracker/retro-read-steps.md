@@ -1,0 +1,2 @@
+1. **Archive**: move every completed spec folder from `.tracker/active/` to `.tracker/archive/`. A folder is completed when every ticket in its `issues/` has `Status: resolved` (every child ticket for a `/wayfinder` map); a folder with no tickets yet stays active.
+2. **Read**: read every notes file in `.tracker/archive/` (`archive/*/retro/` and the single notes files), and the session log when one exists. A spec folder whose `retro/` has notes but no `<YYYY-MM-DD>-review.md` missed its Automated review notes: report that as an Automated checks finding.

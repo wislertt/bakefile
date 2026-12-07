@@ -1,0 +1,235 @@
+import re
+from collections.abc import Callable, Iterator
+from dataclasses import dataclass
+from pathlib import Path
+
+from .checks import gitignored, report_problems
+from .steering import AGENTS_MD, GLOSSARY_MAP, RETRO_LABELS, STEERING_MD, Load
+
+MAP_HEADING = "## Steering map"
+REPO_ROWS_MARKER = "<!-- (editable) this repo's own rows -->"
+DOC_SUFFIXES = (".md", ".mdx")
+NOTES_MAX_LINES = 10
+NOTES_MAX_CHARS = 200
+_NOTE = re.compile(r"- \*\*(?P<label>[^*]+)\*\*: \S.*")
+_LINK = re.compile(r"\]\(\./([^)\s#]+)")
+_ROW = re.compile(r"^\|(?P<file>[^|]*)\|(?P<load>[^|]*)\|", re.MULTILINE)
+_FENCE = re.compile(r"^(```|~~~).*?^\1", re.MULTILINE | re.DOTALL)
+_SPAN = re.compile(r"`([^`\n]+)`")
+# a placeholder, pattern, command or code expression, never a literal path
+_NOT_A_PATH = re.compile(r"[\s<>*?{}\[\]$~|=:@…,;()'\"]")
+_EXTENSIONS = frozenset(
+    {
+        "md",
+        "mdx",
+        "txt",
+        "rst",
+        "py",
+        "pyi",
+        "toml",
+        "yaml",
+        "yml",
+        "json",
+        "jsonc",
+        "lock",
+        "ini",
+        "cfg",
+        "env",
+        "sh",
+        "js",
+        "mjs",
+        "cjs",
+        "ts",
+        "tsx",
+        "jsx",
+        "css",
+        "html",
+        "sql",
+        "rs",
+        "go",
+    }
+)
+
+_LOADS = {load.value: load for load in Load}
+
+RepoText = Callable[[str, str], str]
+
+
+@dataclass(frozen=True)
+class MapRow:
+    paths: tuple[str, ...]
+    load: Load | None
+
+
+def check_steering(
+    root: Path, repo_text: RepoText, *, pushed_line_limit: int, retro_notes: list[Path]
+) -> None:
+    report_problems(
+        [
+            *_problems(root, repo_text, pushed_line_limit),
+            *(p for notes in retro_notes for p in _notes_problems(root, notes)),
+        ]
+    )
+
+
+def _problems(root: Path, repo_text: RepoText, pushed_line_limit: int) -> Iterator[str]:
+    steering = root / STEERING_MD
+    steering_text = steering.read_text(encoding="utf-8") if steering.is_file() else ""
+    rows = _rows(steering_text)
+    pushed = {AGENTS_MD, *(p for row in rows if row.load is Load.PUSHED for p in row.paths)}
+    yield from _line_limit_problems(root, sorted(pushed), pushed_line_limit)
+    mapped = [p for row in rows for p in row.paths]
+    files = dict.fromkeys([AGENTS_MD, *(p for p in mapped if (root / p).is_file())])
+    texts = {path: _read(root, path, repo_text) for path in files}
+    yield from _dead_path_problems(root, texts)
+    yield from _unmapped_problems(root, texts[AGENTS_MD], mapped)
+    repo_rows = (
+        texts[STEERING_MD] if STEERING_MD in texts else repo_text(STEERING_MD, steering_text)
+    )
+    yield from _unreachable_problems(root, _pointed(steering_text, repo_rows))
+
+
+def _pointed(steering_text: str, repo_rows: str) -> list[str]:
+    bake_rows, _, _ = steering_text.partition(REPO_ROWS_MARKER)
+    # bake's example repo row is checked only once the repo edits the block
+    rows = [*_rows(bake_rows), *_rows(repo_rows)]
+    return list(dict.fromkeys(p for row in rows if row.load is Load.POINTED for p in row.paths))
+
+
+def _rows(text: str) -> list[MapRow]:
+    head, found, table = text.partition(f"\n{MAP_HEADING}\n")
+    table = table if found else head
+    rows = []
+    for match in _ROW.finditer(table):
+        load = match["load"].strip()
+        if load in ("Load", "") or set(load) == {"-"}:
+            continue
+        paths = tuple(span for span in _SPAN.findall(match["file"]) if not _NOT_A_PATH.search(span))
+        rows.append(MapRow(paths, _LOADS.get(load)))
+    return rows
+
+
+def _line_limit_problems(root: Path, pushed: list[str], limit: int) -> Iterator[str]:
+    for path in pushed:
+        file = root / path
+        if not file.is_file():
+            continue
+        count = len(file.read_text(encoding="utf-8").splitlines())
+        if count > limit:
+            yield (
+                f"{path}: {count} lines, over the {limit}-line limit for a pushed Steering file; "
+                "move detail into a pointed doc, or raise pushed_line_limit in bakefile.py"
+            )
+
+
+def _read(root: Path, path: str, repo_text: RepoText) -> str:
+    file = root / path
+    return repo_text(path, file.read_text(encoding="utf-8")) if file.is_file() else ""
+
+
+def _dead_path_problems(root: Path, texts: dict[str, str]) -> Iterator[str]:
+    dead = {
+        path: [
+            p for p in _repo_paths(root, text, at_root=path == AGENTS_MD) if not (root / p).exists()
+        ]
+        for path, text in texts.items()
+    }
+    ignored = gitignored(root, sorted({p for paths in dead.values() for p in paths}))
+    for path, paths in dead.items():
+        for p in paths:
+            if p not in ignored:
+                yield f"{path}: `{p}` does not exist; fix the path or drop it"
+
+
+def _repo_paths(root: Path, text: str, *, at_root: bool) -> list[str]:
+    spans = _SPAN.findall(_FENCE.sub("", text))
+    return list(dict.fromkeys(span for span in spans if _is_repo_path(root, span, at_root)))
+
+
+def _is_repo_path(root: Path, span: str, at_root: bool) -> bool:
+    if _NOT_A_PATH.search(span) or span.startswith(("/", "-")):
+        return False
+    first = span.split("/", 1)[0]
+    if first in (".", ".."):
+        return False
+    if "/" in span and (root / first).exists():
+        return True
+    # AGENTS.md sits at the root, so its names are root paths when they look like files or folders
+    return at_root and (span.endswith("/") or _has_known_extension(span))
+
+
+def _has_known_extension(span: str) -> bool:
+    stem, dot, extension = span.rsplit("/", 1)[-1].rpartition(".")
+    return bool(stem and dot) and extension in _EXTENSIONS
+
+
+def _unmapped_problems(root: Path, agents: str, mapped: list[str]) -> Iterator[str]:
+    covered = set(mapped)
+    if GLOSSARY_MAP in covered and (root / GLOSSARY_MAP).is_file():
+        covered.update(_LINK.findall((root / GLOSSARY_MAP).read_text(encoding="utf-8")))
+    folders = tuple(path for path in covered if path.endswith("/"))
+    for pointer in _doc_pointers(root, agents):
+        if pointer not in covered and not pointer.startswith(folders):
+            yield (
+                f"{AGENTS_MD}: points to `{pointer}`, which has no row in the Steering map; add "
+                f"one to this repo's own rows in {STEERING_MD}"
+            )
+
+
+def _unreachable_problems(root: Path, pointed: list[str]) -> Iterator[str]:
+    if not pointed:
+        return
+    first = _names(root / AGENTS_MD)
+    reached = set(first)
+    for name in first:
+        # the map names every row, so it would make every row reachable
+        if name.endswith(DOC_SUFFIXES) and name != STEERING_MD:
+            reached.update(_names(root / name))
+    for path in pointed:
+        if not any(
+            name == path or (path.endswith("/") and name.startswith(path)) for name in reached
+        ):
+            yield (
+                f"{STEERING_MD}: `{path}` is not reachable from {AGENTS_MD}; add a pointer in "
+                f"{AGENTS_MD} or in a file it points to, or drop the row if nothing needs the file"
+            )
+
+
+def _names(file: Path) -> list[str]:
+    if not file.is_file():
+        return []
+    return _SPAN.findall(_FENCE.sub("", file.read_text(encoding="utf-8")))
+
+
+def _doc_pointers(root: Path, agents: str) -> Iterator[str]:
+    # AGENTS.md sits at the root, so a bare name there is a root path too
+    for span in dict.fromkeys(_SPAN.findall(_FENCE.sub("", agents))):
+        if span.endswith(DOC_SUFFIXES) and not _NOT_A_PATH.search(span) and (root / span).is_file():
+            yield span
+
+
+def _notes_problems(root: Path, notes: Path) -> Iterator[str]:
+    name = notes.relative_to(root).as_posix()
+    lines = [
+        (number, line)
+        for number, line in enumerate(notes.read_text(encoding="utf-8").splitlines(), 1)
+        if line.strip()
+    ]
+    if len(lines) > NOTES_MAX_LINES:
+        yield (
+            f"{name}: {len(lines)} lines, over the limit of {NOTES_MAX_LINES}; keep the facts "
+            "that matter most"
+        )
+    for number, line in lines:
+        where = f"{name}:{number}"
+        if len(line) > NOTES_MAX_CHARS:
+            yield (
+                f"{where}: {len(line)} characters, over the limit of {NOTES_MAX_CHARS}; shorten it"
+            )
+        if not (match := _NOTE.fullmatch(line)):
+            yield f"{where}: not a `- **<Label>**: <fact>` line; rewrite it as one"
+        elif match["label"] not in RETRO_LABELS:
+            yield (
+                f"{where}: unknown label `{match['label']}`; use a label from the Retro notes "
+                f"table in {STEERING_MD}"
+            )

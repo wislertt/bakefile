@@ -2,6 +2,11 @@ from pathlib import Path
 
 import pytest
 
+from bakelib.factories import (
+    BaseFactory,
+    LocalMarkdownTrackerFactory,
+    LocalMarkdownWithGitHubTrackerFactory,
+)
 from bakelib.managed_content.testing import STAND_IN_GITIGNORE, TemplateCase, TemplateSuite
 from bakelib.spaces.base import CiStep
 from bakelib.spaces.dvc import DvcSpace
@@ -131,11 +136,22 @@ class ZervFlowStepsSpace(ManagedFlow):
     )
 
 
+class LocalMarkdownFactory(LocalMarkdownTrackerFactory, BaseFactory):
+    pass
+
+
+class LocalMarkdownWithGitHubFactory(LocalMarkdownWithGitHubTrackerFactory, BaseFactory):
+    pass
+
+
 SUITE = TemplateSuite(
     packages=["bake", "bakelib"],
     expected_dir=Path(__file__).parent / "expected",
     gitignore_upstream=GITHUB_GITIGNORE_SNAPSHOT,
-    space_attrs={DvcSpace: {"dvc_remote_name": "origin", "dvc_remote_url": "s3://bucket"}},
+    space_attrs={
+        DvcSpace: {"dvc_remote_name": "origin", "dvc_remote_url": "s3://bucket"},
+        LocalMarkdownWithGitHubTrackerFactory: {"github_issues_repo": "acme/widgets"},
+    },
     spaces=[
         ZervFlowPythonSpace,
         ZervFlowPythonLibSpace,
@@ -149,6 +165,8 @@ SUITE = TemplateSuite(
         ZervFlowGatesSpace,
         ZervFlowStepsSpace,
         DvcPreCommitSpace,
+        LocalMarkdownFactory,
+        LocalMarkdownWithGitHubFactory,
     ],
 )
 CASES = SUITE.cases()

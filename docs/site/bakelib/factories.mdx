@@ -1,0 +1,120 @@
+---
+title: Factories
+description: Keep the files that tell agents how a repo works the same in every repo, by composing a Factory from one variant per slot.
+---
+
+A **Factory** is the automated pipeline that turns tickets into merged pull requests through agent runs. It is built from swappable parts called **factory slots** (ticket tracker, ticket source, git host, orchestrator, runner, observability platform). Setting one up in a repo starts with the files that tell agents how the repo works: `AGENTS.md` and the `docs/agents/` files that [Matt Pocock's skills](https://github.com/mattpocock/skills) read.
+
+bakelib builds a Factory the way it builds any Bakebook: by listing bases. `BaseFactory` is the core, and each slot is filled by listing exactly one variant class for it. Both are Spaces (built on `BaseSpace`), but their names end in `Factory`. Variants are named `<Variant><Slot>Factory`.
+
+```python
+from bakelib import BaseFactory, LocalMarkdownTrackerFactory, PythonLibSpace
+
+
+class MyBakebook(PythonLibSpace, LocalMarkdownTrackerFactory, BaseFactory):
+    bake_manage_content = True
+
+
+bakebook = MyBakebook()
+```
+
+A Factory only writes [managed content](/bakelib/managed-content), so it needs `bake_manage_content = True`, and it writes repo-level files, so it belongs in the root bakebook. Loading fails otherwise. It works beside any other Space, with or without a CI Space.
+
+## Slots are filled exactly once
+
+`BaseFactory` checks each required slot when `bakefile.py` loads, whatever order the bases are in. v1 requires the ticket tracker slot. With no ticket tracker variant in the bases, or with two, loading fails and names the slot and the classes involved:
+
+```text
+BakebookError: MyBakebook: the ticket tracker slot is empty; list one ticket tracker variant in its bases, such as LocalMarkdownTrackerFactory
+```
+
+A subclass of a variant fills the same slot, so `class MyTrackerFactory(LocalMarkdownTrackerFactory)` counts once.
+
+## What `BaseFactory` writes
+
+- `AGENTS.md`: the managed header, then one editable block `body` for everything that is the repo's own (what it is, what to read, working rules), then the **Agent skills** section bake writes. Its Issue tracker and Triage labels paragraphs come from the ticket tracker variant, so switching variants rewrites them; Domain docs and Steering files come from `BaseFactory`. Steering files points to `CODING_STANDARDS.md` before writing code or reviewing a diff, to the "Running a retro" steps in `docs/agents/steering.md` for a retro (instead of a skill's default of reviewing the current session), to the same file before a steering edit, and asks every Implement, Automated review and review-fix run to write Retro notes before it opens a PR or resolves a ticket. A fresh repo gets a short stub in `body`; notes of the repo's own go in `body` or in a doc on the Steering map.
+- `docs/agents/domain.md`: how agents read the glossaries `GLOSSARY-MAP.md` lists and `docs/adr/`, and that new terms go to the repo's own glossary. Fully managed.
+- `CODING_STANDARDS.md`, shaped like `AGENTS.md`: the managed header, one editable block `body` for the repo's own standards (a short stub in a fresh repo), then a **Steering files** section bake writes with one line: a diff that changes a Steering file is reviewed against `docs/agents/steering.md`, so the Automated review applies the steering rules.
+- `docs/agents/steering.md`: the rules for maintaining Steering files, the Retro notes labels and where each routes, the steps of a retro, and the **Steering map**, a table of each Steering file with when it loads (pushed, pointed, skill, check), the task that reads it and the labels that mean editing it. `BaseFactory` writes the rows for the files it manages and the lint command; the ticket tracker variant adds the rows for its own files, the Retro notes locations and the archive and read steps of a retro (override `_get_tracker_steering_rows()`, `_get_retro_notes_location()` and `_get_retro_read_steps()` in a variant of your own). The editable block `repo` holds a table of the repo's own rows, such as `CONTRIBUTING.md`, architecture docs and package READMEs.
+- `docs/reference/SHARED-GLOSSARY.md` and `GLOSSARY-MAP.md`: see [the Shared glossary](#the-shared-glossary).
+- The `.claude/CLAUDE.md` link to `AGENTS.md` (relative, `../AGENTS.md`), so Claude Code reads the same file as other agents. `bake mc sync`, and so `bake setup-dev` and `bake update`, makes it, in the managed sync step `claude-md-link` (drop it from `_get_managed_sync_steps()` to skip the link). If `.claude/CLAUDE.md` exists and is not that link, sync fails; `bake mc sync --force` replaces it. The fast lint step `claude-md-link` fails `bake lint` when the link is missing, is a regular file, or points anywhere else, and names `bake mc sync --force` as the fix.
+
+### The `steering` lint step
+
+The fast lint step `steering` keeps the Steering files honest. It reads the Steering map in `docs/agents/steering.md` and fails `bake lint` when:
+
+- a pushed Steering file (`AGENTS.md`, and any map row with Load `pushed`) has more than `pushed_line_limit` lines, 80 by default; set `pushed_line_limit` on the bakebook to change it
+- a backticked repo path in `AGENTS.md` or a file on the map does not exist and git does not ignore it
+- `AGENTS.md` points to a `.md` or `.mdx` file that has no row on the map; a row for a folder (such as `docs/adr/`) covers the files in it, and the `GLOSSARY-MAP.md` row covers the glossaries it links to
+- a map row with Load `pointed` is not reachable from `AGENTS.md` within two pointers: `AGENTS.md` names it, or names a `.md` or `.mdx` file that names it (the map itself does not count, and a folder row is reached by a path inside it); `pushed`, `skill` and `check` rows are exempt, and bake's example row in `repo` is checked only once the repo edits the block
+- a Retro notes file the ticket tracker variant lists has more than ten lines, a line over 200 characters, a line not shaped `- **<Label>**: <fact>`, or a label not in the Retro notes table
+
+The dead path and unmapped pointer rules check only text the repo writes: every line of a file bake does not manage, and the editable blocks of a managed file that differ from bake's default. A backticked span with a space or placeholder character (`<>*?{}[]$~|=:@…,;()` or quotes), or one that starts with `/` or `-`, is never a repo path, so placeholders (`active/<slug>/`) and commands (`bake lint`) are never reported. `AGENTS.md` sits at the repo root, so there a span is also a root path when it ends in `/` (`docs/troubleshooting/`) or its last part has a known extension (`.md`, `.mdx`, `.py`, `.toml`, `.yaml`, `.json`, `.lock`, `.sh` and other common doc, config and code extensions; `CONTRIBUTING.md`, `reference/architecture.md`): a dead root file or a path whose top folder is missing fails, unless git ignores it. Code (`os.path`, `typer.Exit`), repo names (`owner/repo`) and versions (`v1.2`) have no known extension, so they pass; a dead file without an extension (`LICENSE`) under a missing top folder is not caught. In the other Steering files a span counts only when it has a `/` and its first segment is an entry at the repo root, because their names may be relative to the file's own folder: bare names (`triage-labels.md`), `owner/repo` and paths below another folder (`bake/ui/look.py` for `src/bake/ui/look.py`) are never reported there, and a dead bare name is not caught. Each failure names the file and the fix. Remove the step from `_get_lint_steps()` to skip it.
+
+## The Shared glossary
+
+Every repo with a Factory carries the same definitions of the terms they share, in the **Shared glossary**, `docs/reference/SHARED-GLOSSARY.md`. bake writes it whole from `bakefile.py`: it has no editable block, `bake lint` reports a hand edit as drift and `bake mc sync` restores it. Its opening paragraph tells agents to add new terms to the repo's own glossary instead.
+
+`GLOSSARY-MAP.md` lists the glossaries, the file the [`domain-modeling` skill](https://github.com/mattpocock/skills) reads in a repo with more than one: first the Shared glossary, with the same note, then an editable block `repo` for the repo's own glossaries, by default the root `GLOSSARY.md`. Point it at wherever your glossary lives. bake never reads or writes your own glossary, and it keeps no copy of it in `bake.lock`. Nothing checks that your glossary does not repeat a shared term; remove a duplicate by hand.
+
+The terms come in **glossary topics**, each a `##` heading. `BaseFactory` ships two:
+
+- **Bakefile**: Bakebook, Space, Managed file, Editable block, with a pointer to this site for the rest.
+- **Factory**: Factory, Factory slot, Ticket tracker, Steering file, Steering map, Retro notes.
+
+Adjust them in `_get_glossary_topics()`, with `GlossaryTerm` and `GlossaryTopic` from `bakelib.factories`. `with_term` replaces the term of the same name or appends a new one, `without_term` removes one (and fails on a name the topic does not have); both return a new topic. Add a topic of your own through `super()`; drop a whole topic by returning the list without it.
+
+```python
+from bakelib import BaseFactory, LocalMarkdownTrackerFactory
+from bakelib.factories import GlossaryTerm, GlossaryTopic
+
+
+class MyBakebook(LocalMarkdownTrackerFactory, BaseFactory):
+    bake_manage_content = True
+
+    def _get_glossary_topics(self) -> list[GlossaryTopic]:
+        bakefile, factory = super()._get_glossary_topics()
+        billing = GlossaryTopic(
+            "Billing",
+            intro="Terms every service of ours shares.",
+            terms=(GlossaryTerm("Invoice", "A request for payment.", avoid="bill"),),
+        )
+        return [bakefile.without_term("Editable block"), factory, billing]
+```
+
+A term has a `name`, a `definition` of one or two sentences and an optional `avoid` line, the words not to use for it. A child Factory adds its topics the same way, through `super()`, so its terms ship with it.
+
+## LocalMarkdownTrackerFactory
+
+The ticket tracker variant for specs and tickets kept as markdown files in `.tracker/`, committed to git. It writes:
+
+- `docs/agents/issue-tracker.md`: the `.tracker/` layout and conventions, with no editable block, so the file describes the layout every Factory repo shares: `backlog/` for work not yet a spec, `active/<slug>/` for a spec in progress (its spec or map, `issues/`, and optionally `notes.md`, `research/`, `poc/` and `retro/`), `archive/<slug>/` for a completed spec in the same shape (a retro moves it there), single Retro notes files in `archive/`, and gitignored `.scratch/`. A skill's `.scratch/` path means `.tracker/active/`. A template hook `intro` holds the title and opening paragraph (`_get_issue_tracker_intro()`), and `other_trackers` at the end takes another tracker's section
+- `docs/agents/triage-labels.md`: the triage role to label table, with no editable block
+
+`bake lint` reports a hand edit as drift, and `bake mc sync` restores the file. Put repo-specific notes in the `AGENTS.md` body or a doc of your own.
+
+The fast lint step `tracker-layout` keeps `.tracker/` to that layout. It fails `bake lint` on a top-level entry other than `backlog`, `active`, `archive` and `.scratch` that git does not ignore, a ticket in `active/<slug>/issues/` or `archive/<slug>/issues/` not named `NN-<slug>.md` or without a `Status:` line, a single file in `archive/` not named `<YYYY-MM-DD>-<slug>.md`, and a file in `active/<slug>/retro/` or `archive/<slug>/retro/` not named `<YYYY-MM-DD>-<NN>-<task>.md` or `<YYYY-MM-DD>-<task>.md` (`<task>` one of `implement`, `review`, `review-fix`). Each failure names the file and the fix; a repo with no `.tracker/` passes. Remove it from `_get_lint_steps()` to skip it.
+
+## LocalMarkdownWithGitHubTrackerFactory
+
+The same local markdown tracker, for a repo that files GitHub Issues only when asked. It is a subclass of `LocalMarkdownTrackerFactory`, so list it instead of that class, never beside it. Set `github_issues_repo` to the repo issues go to; loading fails without it.
+
+```python
+class MyBakebook(LocalMarkdownWithGitHubTrackerFactory, BaseFactory):
+    bake_manage_content = True
+    github_issues_repo = "owner/repo"
+```
+
+Its `docs/agents/issue-tracker.md` is the local one with its own intro, which adds "Use GitHub Issues on `owner/repo` only when the user explicitly asks", and a GitHub section inserted at `other_trackers` with the `gh` commands for issues, sub-issues, blocking, labels and wayfinding. Set `prs_as_requests = True` if the repo treats external PRs as feature requests; the file then says `yes` instead of `no`, and `/triage` reads it. Its Agent skills Issue tracker paragraph names the repo too. `docs/agents/triage-labels.md` is the local one.
+
+### Writing your own variant
+
+Subclass `BaseTicketTrackerFactory` (from `bakelib.factories`), set `factory_slot = "ticket tracker"`, add your `docs/agents/` files in `_get_managed_files()` (see [Taking over existing files](#taking-over-existing-files) for `.take_over_hand_file()`), and return the two Agent skills paragraphs from `_get_issue_tracker_skill()` and `_get_triage_labels_skill()`. Return the Retro notes files from `_get_retro_notes_files()` so the `steering` lint step checks them.
+
+## Taking over existing files
+
+Takeover works differently for the files a Factory manages than for other [managed files](/bakelib/managed-content#files-without-the-header), since a repo adopting a Factory usually has hand copies already. Every other managed file in the same bakebook follows the usual rules.
+
+A repo that already has these files is taken over on the first `bake mc sync` when each file matches what bake writes outside its editable blocks, with or without the `(editable)` marker lines: bake adds the managed header and the marker lines and keeps your text in the blocks. Any other existing file stops sync. `bake mc sync --force` then takes `AGENTS.md` over into `body`: everything above its `## Agent skills` heading (the whole file if it has none) stays in `body`, and bake writes its own Agent skills section. An existing `CODING_STANDARDS.md` is taken over into `body` the same way, above its `## Steering files` heading. An existing `GLOSSARY-MAP.md` is taken over into `repo` the same way: its entries stay in the block, below the Shared glossary line, and its own copy of the `# Glossary Map` and `## Contexts` lines is dropped. Review the diff for the other files, which `--force` writes with default blocks.
+
+A variant opts its own files in the same way: declare each with `ManagedFile(__package__, "<template>").take_over_hand_file()`, or `.take_over_hand_file(into="<block>")` to keep a non-matching file's text in that block on `--force`.

@@ -12,22 +12,22 @@ description: bakefile vs Make, Just, Task, mise, and Invoke. Tasks as Python cla
 
 bakefile vs the runners you probably already know:
 
-|                                 | **bakefile**                                           | Make               | Just                   | Task              | mise                  | Invoke                                 |
-| ------------------------------- | ------------------------------------------------------ | ------------------ | ---------------------- | ----------------- | --------------------- | -------------------------------------- |
-| Tasks are                       | Python class methods (shell via `ctx.run()`)           | shell recipes      | shell recipes          | shell recipes     | shell recipes         | Python functions (shell via `c.run()`) |
-| Type-safe task args             | ✅ Typer                                               | ❌ positional `$@` | ❌ recipe params (str) | ❌ CLI vars (str) | ❌ env vars (str)     | ❌ named, unvalidated                  |
-| Auto help + completion\*        | ✅ Typer                                               | ❌                 | ⚠️                     | ⚠️                | ⚠️                    | ⚠️                                     |
-| Task reusability                | ✅ inherit + override + compose                        | ⚠️ include         | ⚠️ modules             | ⚠️ includes       | ⚠️ templates (extend) | ⚠️ import                              |
-| Prebuilt task libraries         | ✅ [bakelib Spaces](/bakelib/spaces)                   | ❌                 | ❌                     | ❌                | ❌                    | ✅ invocations                         |
-| Language                        | Python                                                 | Make DSL           | Just DSL               | YAML              | TOML                  | Python                                 |
-| Type-check / lint / format      | ✅ ruff + ty (native), any Python tool                 | ❌                 | ⚠️ `just --fmt`        | ❌                | ❌                    | ✅ any Python tool                     |
-| Logging & console               | ✅ [Rich + loguru](/usage/logging)                           | ❌                 | ❌                     | ❌                | ⚠️ log levels         | ⚠️ bring your own                      |
-| Typed & validated config\*\*    | ✅ Pydantic BaseSettings                               | ❌ shell vars      | ❌ shell vars          | ❌ templated vars | ❌ env vars           | ❌ Python dict                         |
-| Secrets management              | ✅ [SecretUtils](/bakelib/secrets)                     | ❌                 | ❌                     | ❌                | ❌                    | ❌                                     |
-| Multi-environment management    | ✅ [EnvBakebook](/bakelib/environments) (typed)        | ❌                 | ❌                     | ❌                | ✅ MISE_ENV files     | ❌                                     |
-| Single binary, no runtime\*\*\* | ❌ needs Python                                        | ✅                 | ✅                     | ✅                | ✅                    | ❌ needs Python                        |
-| Inline deps (PEP 723)\*\*\*\*   | ✅                                                     | N/A                | N/A                    | N/A               | N/A                   | ❌                                     |
-| Manages tool versions           | ⚠️ bakelib uses mise                                   | ❌                 | ❌                     | ❌                | ✅                    | ❌                                     |
+|                                 | **bakefile**                                    | Make               | Just                   | Task              | mise                  | Invoke                                 |
+| ------------------------------- | ----------------------------------------------- | ------------------ | ---------------------- | ----------------- | --------------------- | -------------------------------------- |
+| Tasks are                       | Python class methods (shell via `ctx.run()`)    | shell recipes      | shell recipes          | shell recipes     | shell recipes         | Python functions (shell via `c.run()`) |
+| Type-safe task args             | ✅ Typer                                        | ❌ positional `$@` | ❌ recipe params (str) | ❌ CLI vars (str) | ❌ env vars (str)     | ❌ named, unvalidated                  |
+| Auto help + completion\*        | ✅ Typer                                        | ❌                 | ⚠️                     | ⚠️                | ⚠️                    | ⚠️                                     |
+| Task reusability                | ✅ inherit + override + compose                 | ⚠️ include         | ⚠️ modules             | ⚠️ includes       | ⚠️ templates (extend) | ⚠️ import                              |
+| Prebuilt task libraries         | ✅ [bakelib Spaces](/bakelib/spaces)            | ❌                 | ❌                     | ❌                | ❌                    | ✅ invocations                         |
+| Language                        | Python                                          | Make DSL           | Just DSL               | YAML              | TOML                  | Python                                 |
+| Type-check / lint / format      | ✅ ruff + ty (native), any Python tool          | ❌                 | ⚠️ `just --fmt`        | ❌                | ❌                    | ✅ any Python tool                     |
+| Logging & console               | ✅ [Rich + loguru](/usage/logging)              | ❌                 | ❌                     | ❌                | ⚠️ log levels         | ⚠️ bring your own                      |
+| Typed & validated config\*\*    | ✅ Pydantic BaseSettings                        | ❌ shell vars      | ❌ shell vars          | ❌ templated vars | ❌ env vars           | ❌ Python dict                         |
+| Secrets management              | ✅ [SecretUtils](/bakelib/secrets)              | ❌                 | ❌                     | ❌                | ❌                    | ❌                                     |
+| Multi-environment management    | ✅ [EnvBakebook](/bakelib/environments) (typed) | ❌                 | ❌                     | ❌                | ✅ MISE_ENV files     | ❌                                     |
+| Single binary, no runtime\*\*\* | ❌ needs Python                                 | ✅                 | ✅                     | ✅                | ✅                    | ❌ needs Python                        |
+| Inline deps (PEP 723)\*\*\*\*   | ✅                                              | N/A                | N/A                    | N/A               | N/A                   | ❌                                     |
+| Manages tool versions           | ⚠️ bakelib uses mise                            | ❌                 | ❌                     | ❌                | ✅                    | ❌                                     |
 
 Legend: ✅ yes · ⚠️ partial · ❌ no · N/A not applicable.
 

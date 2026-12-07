@@ -1,8 +1,9 @@
 import hashlib
 import json
 import re
+import textwrap
 import tomllib
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass, field, replace
 from functools import cache, cached_property
 from importlib import import_module
@@ -38,6 +39,8 @@ _RAW = "{% raw %}"
 _END_RAW = "{% endraw %}"
 _GAP = "\x00gap"
 _INLINE = "\x01"
+_BLANK_LINE = re.escape("\n")
+_MARKER_LINE = re.compile(r"[ \t]*(?:#|//|<!--)[ \t]*\(editable\)[^\n]*")
 
 Location = Literal["repo_root", "bakebook_dir"]
 REPO_ROOT: Location = "repo_root"
@@ -54,6 +57,8 @@ class ManagedFile:
     name: str
     detached: bool = False
     location: Location = field(default=REPO_ROOT, kw_only=True)
+    hand_takeover: bool = field(default=False, kw_only=True)
+    takeover_block: str | None = field(default=None, kw_only=True)
     text: str | None = field(default=None, init=False)
     edited_text: str | None = field(default=None, init=False)
 
@@ -159,15 +164,31 @@ class ManagedFile:
     def detach(self) -> Self:
         return self._with(detached=True)
 
+    def take_over_hand_file(self, into: str | None = None) -> Self:
+        if into is not None and into not in _block_names(self.read_template()):
+            raise ManagedContentError(f"template {self.key}: there is no editable block {into!r}")
+        return self._with(hand_takeover=True, takeover_block=into)
+
     def _edited(self, source: str) -> Self:
         template_hooks(self.key, source)
         return self._with(edited_text=source)
 
     def _with(
-        self, *, detached: bool = False, text: str | None = None, edited_text: str | None = None
+        self,
+        *,
+        detached: bool = False,
+        hand_takeover: bool = False,
+        takeover_block: str | None = None,
+        text: str | None = None,
+        edited_text: str | None = None,
     ) -> Self:
         # text and edited_text are not init fields, so replace() alone would drop them
-        copy = replace(self, detached=detached or self.detached)
+        copy = replace(
+            self,
+            detached=detached or self.detached,
+            hand_takeover=hand_takeover or self.hand_takeover,
+            takeover_block=takeover_block or self.takeover_block,
+        )
         object.__setattr__(copy, "text", self.text if text is None else text)
         object.__setattr__(
             copy, "edited_text", self.edited_text if edited_text is None else edited_text
@@ -281,6 +302,8 @@ def _describe(part: EditableBlock | BakefileValue) -> str:
 class Template:
     key: str
     parts: tuple[Part, ...]
+    hand_takeover: bool = False
+    takeover_block: str | None = None
 
     @cached_property
     def header(self) -> str:
@@ -298,18 +321,40 @@ class Template:
 
     @cached_property
     def _pattern(self) -> re.Pattern[str]:
+        return self._compile(markers_optional=False)
+
+    @cached_property
+    def _patterns_without_markers(self) -> tuple[re.Pattern[str], re.Pattern[str]]:
+        return (
+            self._compile(markers_optional=True),
+            self._compile(markers_optional=True, greedy=True),
+        )
+
+    def _compile(self, *, markers_optional: bool, greedy: bool = False) -> re.Pattern[str]:
         pieces: list[str] = []
         for index, p in enumerate(self.parts):
             if isinstance(p, str):
-                pieces.append(re.escape(p))
+                previous = self.parts[index - 1] if index else None
+                starts_line = isinstance(previous, str | None) or not previous.inline
+                fixed = _fixed_text(p, starts_line=starts_line, markers_optional=markers_optional)
+                pieces.append(fixed)
                 continue
             group = f"e_{p.name}" if isinstance(p, EditableBlock) else f"v{index}"
-            body = r"[^\n]*?" if p.inline else r"(?:[^\n]*\n)*?"
-            pieces.append(f"(?P<{group}>{body})")
+            body = r"[^\n]*" if p.inline else r"(?:[^\n]*\n)*"
+            pieces.append(f"(?P<{group}>{body}{'' if greedy else '?'})")
         return re.compile("".join(pieces))
 
     def read(self, text: str) -> Reading | None:
-        match = self._pattern.fullmatch(text)
+        return self._reading(self._pattern.fullmatch(text))
+
+    def read_without_markers(self, text: str) -> Reading | None:
+        lazy, greedy = (pattern.fullmatch(text) for pattern in self._patterns_without_markers)
+        # without the markers, two blocks with only a marker between them could split anywhere
+        if lazy is None or greedy is None or lazy.groupdict() != greedy.groupdict():
+            return None
+        return self._reading(lazy)
+
+    def _reading(self, match: re.Match[str] | None) -> Reading | None:
         if match is None:
             return None
         return Reading(
@@ -347,11 +392,51 @@ class Template:
         rest = first.removeprefix(self.header + "\n")
         # the header may be followed by a blank line, which a hand file would not start with
         blank = rest[: len(rest) - len(rest.lstrip("\n"))]
-        body = text.lstrip("\n")
-        reading = self.read(f"{self.header}\n{blank}{body}")
+        with_header = f"{self.header}\n{blank}" + text.lstrip("\n")
+        reading = self.read(with_header)
+        # a hand file never has the (editable) marker lines, which bake adds on writing
+        if reading is None and self.hand_takeover:
+            reading = self.read_without_markers(with_header)
         if reading is None or reading.changed_values:
             return None
         return reading.editable
+
+    def taken_over_into_block(self, text: str) -> dict[str, str] | None:
+        if self.takeover_block is None:
+            return None
+        lines = text.lstrip("\n").splitlines(keepends=True)
+        # the hand file's own copy of what bake writes around the block is not kept twice
+        before = self._fixed_lines_before(self.takeover_block)
+        start = next(
+            (n for n, line in enumerate(lines) if line.strip() and line.rstrip("\n") not in before),
+            len(lines),
+        )
+        after = self._first_fixed_line_after(self.takeover_block)
+        end = next(
+            (n for n, line in enumerate(lines[start:], start) if line.rstrip("\n") == after),
+            len(lines),
+        )
+        return {self.takeover_block: "".join(lines[start:end]).rstrip("\n") + "\n"}
+
+    def _block_index(self, block: str) -> int:
+        return next(n for n, p in enumerate(self.parts) if self.blocks.get(block) is p)
+
+    def _fixed_lines_before(self, block: str) -> set[str]:
+        fixed: set[str] = set()
+        for part in reversed(self.parts[: self._block_index(block)]):
+            if not isinstance(part, str):
+                break
+            fixed.update(line for line in _text_lines(part) if line != self.header)
+        return fixed
+
+    def _first_fixed_line_after(self, block: str) -> str | None:
+        index = self._block_index(block)
+        for part in self.parts[index + 1 :]:
+            if not isinstance(part, str):
+                return None
+            if line := next(_text_lines(part), None):
+                return line
+        return None
 
     def changed(self, contents: Mapping[str, str]) -> dict[str, str]:
         return {
@@ -384,6 +469,38 @@ class Template:
         if gap or at >= len(actual_lines):  # pragma: no cover
             return "the file does not match its template"
         return f"expected the end of the file, but line {at + 1} is '{actual_lines[at]}'"
+
+
+def _text_lines(fixed: str) -> Iterator[str]:
+    return (line for line in fixed.split("\n") if line.strip() and not _MARKER_LINE.fullmatch(line))
+
+
+def _fixed_text(text: str, *, starts_line: bool, markers_optional: bool) -> str:
+    if not markers_optional:
+        return re.escape(text)
+    # each line ends in its newline; the last piece is a partial line or empty
+    lines = text.splitlines(keepends=True)
+    pieces: list[str] = []
+    at = 0
+    while at < len(lines):
+        line = lines[at]
+        whole = (at > 0 or starts_line) and line.endswith("\n")
+        if not (whole and _MARKER_LINE.fullmatch(line.removesuffix("\n"))):
+            pieces.append(re.escape(line))
+            at += 1
+            continue
+        # a marker takes its blank lines (below, or above on its block): a file without it matches
+        end = at + 1
+        while end < len(lines) and lines[end] == "\n":
+            end += 1
+        start = at
+        if end == at + 1:
+            while start > 0 and lines[start - 1] == "\n" and pieces[-1:] == [_BLANK_LINE]:
+                pieces.pop()
+                start -= 1
+        pieces.append(f"(?:{re.escape(''.join(lines[start:end]))})?")
+        at = end
+    return "".join(pieces)
 
 
 def _find_line(lines: list[str], pattern: re.Pattern[str], at: int, gap: bool) -> int | None:
@@ -563,8 +680,27 @@ def load_templates(
         source = managed_file.read_template()
         template_hooks(key, source)
         source = _HOOK.sub("", source)
-        templates[path] = Template(key=key, parts=parse_template(key, header, source, values))
+        parts = parse_template(key, header, source, values)
+        templates[path] = Template(
+            key=key,
+            parts=parts,
+            hand_takeover=managed_file.hand_takeover,
+            takeover_block=managed_file.takeover_block,
+        )
     return templates
+
+
+def repo_written_text(
+    path: str, managed_file: ManagedFile, values: Mapping[str, object], text: str
+) -> str:
+    # bake's own text is not the repo's to fix, so a managed file yields its changed blocks
+    if managed_file.detached or not text.startswith(comment_header(path)):
+        return text
+    template = load_templates({path: managed_file}, values)[path]
+    reading = template.read(text)
+    if reading is None:
+        return ""
+    return "".join(template.changed(reading.editable).values())
 
 
 @dataclass
@@ -797,6 +933,9 @@ def _take_over(
     template: Template, current: str, entry: LockEntry | None, *, force: bool
 ) -> tuple[dict[str, str], list[str]]:
     if entry is not None:
+        if force and template.takeover_block is not None:
+            # a hand file put where bake wrote one is kept like any other hand file
+            return _taken_over_by_force(template, current)
         if force:
             return dict(entry.editable), []
         raise ManagedContentError(
@@ -807,8 +946,16 @@ def _take_over(
     if (found := template.read_without_header(current)) is not None:
         return found, ["taken over, its editable blocks kept"]
     if force:
-        return {}, []
+        return _taken_over_by_force(template, current)
     raise ManagedContentError(f"exists without the managed header; {FORCE_OR_DETACH_HINT}")
+
+
+def _taken_over_by_force(template: Template, current: str) -> tuple[dict[str, str], list[str]]:
+    if (found := template.read_without_header(current)) is not None:
+        return found, ["taken over, its editable blocks kept"]
+    if (kept := template.taken_over_into_block(current)) is not None:
+        return kept, [f"taken over, its text kept in editable block {template.takeover_block!r}"]
+    return {}, []
 
 
 def _upgrade_hint(entry: LockEntry) -> str:
@@ -825,18 +972,24 @@ def _carry_over(template: Template, found: Mapping[str, str]) -> tuple[dict[str,
     for name, content in sorted(found.items()):
         block = template.blocks.get(name)
         if block is None:
-            notes.append(
-                f"editable block {name!r} is no longer in the template, its content is dropped "
-                "(git diff shows it)"
-            )
+            notes += _dropped_note(name, "is no longer in the template", content)
             continue
         if block.inline:
             content = content.removesuffix("\n")
             if "\n" in content:
-                notes.append(f"editable block {name!r} is now inline, its content is dropped")
+                notes += _dropped_note(name, "is now inline", content)
                 continue
         contents[name] = content
     return contents, notes
+
+
+def _dropped_note(name: str, reason: str, content: str) -> list[str]:
+    if not content.strip():
+        return []
+    text = textwrap.indent(content.rstrip("\n"), "    ")
+    return [
+        f"editable block {name!r} {reason}, its content is dropped; move it if you need it:\n{text}"
+    ]
 
 
 def apply_plan(root: Path, plan: Plan) -> None:

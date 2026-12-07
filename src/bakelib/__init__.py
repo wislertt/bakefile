@@ -16,6 +16,11 @@ if TYPE_CHECKING:
     from bakelib.bakebooks.meta import ForeachCommand, MetaBakebook, SubBakebook
     from bakelib.bakebooks.misc import BaseServiceUtils, CiVars, CleanUtils
     from bakelib.bakebooks.secret import SecretUtils
+    from bakelib.factories import (
+        BaseFactory,
+        LocalMarkdownTrackerFactory,
+        LocalMarkdownWithGitHubTrackerFactory,
+    )
     from bakelib.managed_content import ManagedFile
     from bakelib.spaces.base import (
         LINT_CHECKPOINTS,
@@ -80,6 +85,7 @@ __all__ = [
     "UPDATE_DEFAULT_TIER",
     "UPDATE_TIERS",
     "BaseEnv",
+    "BaseFactory",
     "BaseLibSpace",
     "BaseNodeSpace",
     "BaseServiceUtils",
@@ -101,6 +107,8 @@ __all__ = [
     "GitHubActionsSpace",
     "LintStep",
     "LintSteps",
+    "LocalMarkdownTrackerFactory",
+    "LocalMarkdownWithGitHubTrackerFactory",
     "ManagedFile",
     "MediaDvcSpace",
     "MetaBakebook",
@@ -158,6 +166,11 @@ _EXPORTS_BY_MODULE = {  # pre-3.15-lazy
     "bakelib.bakebooks.meta": ("ForeachCommand", "MetaBakebook", "SubBakebook"),
     "bakelib.bakebooks.misc": ("BaseServiceUtils", "CiVars", "CleanUtils"),
     "bakelib.bakebooks.secret": ("SecretUtils",),
+    "bakelib.factories": (
+        "BaseFactory",
+        "LocalMarkdownTrackerFactory",
+        "LocalMarkdownWithGitHubTrackerFactory",
+    ),
     "bakelib.managed_content": ("ManagedFile",),
     "bakelib.spaces.base": (
         "LINT_CHECKPOINTS",

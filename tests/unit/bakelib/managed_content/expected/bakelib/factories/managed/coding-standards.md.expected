@@ -1,0 +1,11 @@
+<!-- managed by bakefile; edit only the parts marked "editable" -->
+
+<!-- (editable) this repo's own standards, down to "Steering files" -->
+
+# CODING_STANDARDS.md
+
+Write here the judgement calls review applies; mechanical rules belong in the lint command.
+
+## Steering files
+
+A diff that changes a Steering file is reviewed against `docs/agents/steering.md`.

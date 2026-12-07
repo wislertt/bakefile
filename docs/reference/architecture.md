@@ -1,6 +1,6 @@
 # Architecture
 
-How `bake` and `bakefile` load and run. Not a review rule set; coding rules live in `CODING_STANDARDS.md`, vocabulary in `GLOSSARY.md`, decisions in `docs/adr/`.
+How `bake` and `bakefile` load and run. Not a review rule set; coding rules live in `CODING_STANDARDS.md`, vocabulary in `GLOSSARY.md` beside this file and the Shared glossary (both listed in `GLOSSARY-MAP.md`), decisions in `docs/adr/`.
 
 ## Load flow
 

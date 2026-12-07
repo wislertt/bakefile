@@ -80,7 +80,6 @@ Piped or in CI, nothing is redrawn: each SubBakebook prints whole, its output th
 
 `foreach_commands` declares the only commands `bake foreach` runs, each with its default arguments (or [its own options](#foreach-commands-with-options)), its concurrency, whether it takes `-v`, and an optional one-line `help`. Each becomes a subcommand of `bake foreach`. Any other command is a usage error: it exits 2 before any SubBakebook starts, with an error that lists the declared commands (or says none are declared, for an empty table). There is no escape hatch: declare a command to run it.
 
-
 ```python
 from bakelib import ForeachCommand, MetaBakebook
 

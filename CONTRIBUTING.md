@@ -4,14 +4,14 @@
 
 - Coding standards, including test conventions: [CODING_STANDARDS.md](./CODING_STANDARDS.md).
 - Architecture and load flow: [docs/reference/architecture.md](./docs/reference/architecture.md).
-- Vocabulary: [GLOSSARY.md](./GLOSSARY.md). Decisions and their reasons: [docs/adr/](./docs/adr/).
+- Vocabulary: [docs/reference/GLOSSARY.md](./docs/reference/GLOSSARY.md) and the [Shared glossary](./docs/reference/SHARED-GLOSSARY.md), both listed in [GLOSSARY-MAP.md](./GLOSSARY-MAP.md). Decisions and their reasons: [docs/adr/](./docs/adr/).
 - Run `bake lint` and `bake test` before committing. `bake lint --all-tiers` (`-a`) runs every tier, as CI does, and so adds the locked-pins guard. `bake test-integration` runs the slow tests, and `bake test-e2e` the end-to-end tests (see [tests/README.md](./tests/README.md)). Targeted runs: `uv run pytest <path>::<test> -v`.
 - Before writing tests, read [tests/README.md](./tests/README.md).
 - Dependency bumps, with any small code changes they need, can go in any PR. Give a bump its own PR only when it needs large code changes.
 
 ## Betas and release candidates
 
-A [beta](./GLOSSARY.md) lets a downstream repo try breaking changes before they reach `main`; a [release candidate](./GLOSSARY.md) is optional, for when a beta needed large fixes. The `publish-pypi` job in `.github/workflows/ci.yml` publishes one to PyPI on every push to a pull request from `develop` or a `release/N` branch that carries the `pre-release` label, under the same condition that creates the pre-release tag. PyPI versions are permanent, and the job does not wait for the test or lint jobs, so the order below matters.
+A [beta](./docs/reference/GLOSSARY.md) lets a downstream repo try breaking changes before they reach `main`; a [release candidate](./docs/reference/GLOSSARY.md) is optional, for when a beta needed large fixes. The `publish-pypi` job in `.github/workflows/ci.yml` publishes one to PyPI on every push to a pull request from `develop` or a `release/N` branch that carries the `pre-release` label, under the same condition that creates the pre-release tag. PyPI versions are permanent, and the job does not wait for the test or lint jobs, so the order below matters.
 
 **The branches:**
 

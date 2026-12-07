@@ -419,7 +419,7 @@ Set `shown` when the dropped job was the section's last, so the section and its 
 
 **Job names.** A job name appears once per workflow, and both ways to break that exit 2 with nothing written and name the two places. A name declared twice, in one section's list or in two sections of one workflow, fails when the Space builds its files, before anything is read or written. A job you wrote in a block that is named like a declared job, or like a job in another block of the same file, fails in the sync plan, and the message says to remove one of the two.
 
-**Dropped content.** If a section whose block you edited stops rendering, for example because you remove `shown`, its content is dropped with a note, and git diff shows it. A stored pin of a job that is no longer declared is dropped the same way. Upgrading from the layout with one `jobs` block drops your edits to the `space_jobs` and `jobs` blocks too; move those jobs into the sections.
+**Dropped content.** If a section whose block you edited stops rendering, for example because you remove `shown`, its content is dropped with a note that prints it, so you can move it. A stored pin of a job that is no longer declared is dropped the same way. Upgrading from the layout with one `jobs` block drops your edits to the `space_jobs` and `jobs` blocks too; move those jobs into the sections.
 
 Every managed file starts with a header in its own comment syntax:
 
@@ -431,16 +431,16 @@ Each editable block carries a visible `(editable)` comment, so you can see where
 
 ## Commands and exit codes
 
-| Command                  | What it does with managed content                                                                  |
-| ------------------------ | -------------------------------------------------------------------------------------------------- |
+| Command                  | What it does with managed content                                                                    |
+| ------------------------ | ---------------------------------------------------------------------------------------------------- |
 | `bake setup-dev`         | Locks, then writes managed files at its first checkpoint, before any platform, tools or project step |
-| `bake update`            | Locks before any upgrade, then syncs with `--refresh` once tools and dependencies upgrade          |
-| `bake lint`              | Relocks, then fails on drift, before oxfmt or any other formatter runs                             |
-| `bake mc sync`           | Locks, then writes managed files                                                                   |
-| `bake mc sync --dry-run` | Shows what would be written or deleted, writes nothing                                             |
-| `bake mc sync --force`   | Overwrites files that no longer match their template (git diff shows what is dropped)              |
-| `bake mc sync --refresh` | Also fetches [values from the network](#values-from-the-network) again, from their latest upstream |
-| `bake mc lock`           | Rebuilds `bake.lock` from the files                                                                |
+| `bake update`            | Locks before any upgrade, then syncs with `--refresh` once tools and dependencies upgrade            |
+| `bake lint`              | Relocks, then fails on drift, before oxfmt or any other formatter runs                               |
+| `bake mc sync`           | Locks, then writes managed files                                                                     |
+| `bake mc sync --dry-run` | Shows what would be written or deleted, writes nothing                                               |
+| `bake mc sync --force`   | Overwrites files that no longer match their template (git diff shows what is dropped)                |
+| `bake mc sync --refresh` | Also fetches [values from the network](#values-from-the-network) again, from their latest upstream   |
+| `bake mc lock`           | Rebuilds `bake.lock` from the files                                                                  |
 
 `mc` is a short alias for the `managed-content` command group (`bake managed-content sync` works too).
 
@@ -478,7 +478,7 @@ Your content inside an editable block survives template upgrades:
 - A block you never touched follows the template's new default (for example a pinned tool version).
 - A block you emptied stays empty.
 - A Renovate or `actions-up` bump inside a block is kept on the next `setup-dev`, `lint` or `update`.
-- A block the template no longer has is dropped with a note; a renamed block starts from its default. Git diff shows the dropped content.
+- A block the template no longer has, or one that turned inline and no longer fits, is dropped with a note naming the file and the block and printing its text, so you can move it; a renamed block starts from its default. An empty block is dropped without a note.
 
 An edit outside editable blocks is drift. `sync` names the file and the first line out of place:
 
@@ -501,6 +501,8 @@ A file bake wrote that no Space produces any more is deleted with its lock entry
 ## Changing what a Space manages
 
 Managed files come from the `_get_managed_files()` hook, a dict from project path to a `ManagedFile`. Spaces compose it with `super()`, and the most-derived Space on the MRO wins a path.
+
+Work that goes with writing the files, such as `BaseFactory`'s `.claude/CLAUDE.md` link, is a managed sync step: `_get_managed_sync_steps()` returns a dict from step name to a function taking `dry_run` and `force`, and every sync (`bake mc sync`, and the sync in `bake setup-dev` and `bake update`) runs them in order after writing the files. Spaces compose it with `super()`; drop a step by deleting its name.
 
 Drop a file (bake deletes it on the next sync):
 
@@ -846,25 +848,26 @@ Bake fails at load, before writing anything, on a malformed or near-miss tag (`{
 
 ### Rules for templates
 
-**What must be editable.** Every part of a template that can reasonably differ between repos is an editable block or a template hook, so a repo never copies a template to change one line: runners and timeouts, every pinned `uses:`, tool revisions, triggers, workflow `permissions:` and `concurrency:`, a pre-commit hook's options and other values a repo may tune. A value several templates must agree on, such as the release branch, is one setting fed to each as a bakefile value. Every workflow ends in a catch-all block for the repo's own jobs and every job ends its steps in one for the repo's own steps; a file that is not a workflow ends in a catch-all block for the repo's own entries.
+**What must be editable.** Every part of a template that can reasonably differ between repos has a seam, so a repo never copies a template to change one line. Pick the seam by who reads the text: a block is editable only when it holds facts only the repo knows and no skill, check or bake code reads its structure; a structured variation, such as a flag a skill acts on, is a bakefile value bake validates at load; text a Space adds at a known place is a template hook. So runners and timeouts, every pinned `uses:`, tool revisions, triggers, workflow `permissions:` and `concurrency:`, a pre-commit hook's options and other values a repo may tune are editable blocks. A value several templates must agree on, such as the release branch, is one setting fed to each as a bakefile value. Every workflow ends in a catch-all block for the repo's own jobs and every job ends its steps in one for the repo's own steps; a config file that is not a workflow ends in a catch-all `repo` block for the repo's own entries. A Steering file (the Factory's `AGENTS.md`, `CODING_STANDARDS.md`, `docs/agents/` files and glossaries) is read by agents, skills and checks, so it has no catch-all and no block for text that merely varies: only the parts that hold the repo's own facts are editable (the `AGENTS.md` and `CODING_STANDARDS.md` `body`, the `repo` entries of `GLOSSARY-MAP.md` and of the Steering map), and other repo notes go in the `AGENTS.md` body or a doc it points to.
 
 **Naming.** Block names are the keys in `bake.lock`, so they follow one convention across templates:
 
-| Kind                                       | Name                                                                         | Example                                    |
-| ------------------------------------------ | ---------------------------------------------------------------------------- | ------------------------------------------ |
-| Workflow-level block                       | no prefix                                                                    | `events`, `permissions`, `concurrency`     |
-| Job-level block                            | `<job>_<thing>`, the full job id in snake case                               | `trivy_scan_runs_on`, `trivy_scan_with`    |
-| Pinned `uses:`                             | `pin_<job>_<owner>_<repo>`, lowercase, each run of other characters one `_`  | `pin_trivy_scan_aquasecurity_trivy_action` |
-| Pinned pre-commit `rev:`                   | `pin_<owner>_<repo>`                                                         | `pin_gitleaks_gitleaks`                    |
-| Options of a pre-commit hook               | `<hook id>_options`, in every hook                                           | `check_yaml_options`                       |
-| Catch-all for jobs                         | `jobs`, in every workflow                                                    | `jobs`                                     |
-| Catch-all for steps                        | `<job>_steps`, in every job                                                  | `gitleaks_steps`                           |
-| Catch-all in a file that is not a workflow | `repo`                                                                       | `repo`                                     |
-| Template hook                              | what goes in, not who inserts it; a hook inside a block has the block's name | `pre_commit_hooks`, `gitleaks_env`         |
+| Kind                                              | Name                                                                         | Example                                    |
+| ------------------------------------------------- | ---------------------------------------------------------------------------- | ------------------------------------------ |
+| Workflow-level block                              | no prefix                                                                    | `events`, `permissions`, `concurrency`     |
+| Job-level block                                   | `<job>_<thing>`, the full job id in snake case                               | `trivy_scan_runs_on`, `trivy_scan_with`    |
+| Pinned `uses:`                                    | `pin_<job>_<owner>_<repo>`, lowercase, each run of other characters one `_`  | `pin_trivy_scan_aquasecurity_trivy_action` |
+| Pinned pre-commit `rev:`                          | `pin_<owner>_<repo>`                                                         | `pin_gitleaks_gitleaks`                    |
+| Options of a pre-commit hook                      | `<hook id>_options`, in every hook                                           | `check_yaml_options`                       |
+| Catch-all for jobs                                | `jobs`, in every workflow                                                    | `jobs`                                     |
+| Catch-all for steps                               | `<job>_steps`, in every job                                                  | `gitleaks_steps`                           |
+| Catch-all in a config file that is not a workflow | `repo`                                                                       | `repo`                                     |
+| The repo's own part of a Steering file            | `body` for a whole body, `repo` for entries at its end                       | `body`, `repo`                             |
+| Template hook                                     | what goes in, not who inserts it; a hook inside a block has the block's name | `pre_commit_hooks`, `gitleaks_env`         |
 
 When one job pins the same action twice, as a CI step inserted into a shared workflow can (a second `actions/cache` in `lint`), bake names the repeat with the next free number: `pin_lint_actions_cache_2`, then `_3`. The number follows the order the pins appear in, so moving a step above another swaps their stored pins.
 
-The zerv flow's ci and cd are the one exception to the `jobs` catch-all: each of their sections already ends in a block for the repo's own jobs, named after the section. Renaming a block drops every repo's stored edits to it, with a note on sync and the content in git diff, so list each rename in the release notes.
+The zerv flow's ci and cd are the one exception to the `jobs` catch-all: each of their sections already ends in a block for the repo's own jobs, named after the section. Renaming a block drops every repo's stored edits to it, with a note on sync that prints the content, so list each rename in the release notes.
 
 **Comment markers.** Rendered files have no tags, so mark each block for the reader: `# (editable) pin` on the line above a pinned `uses:`, `# (editable) <what>` above a multi-line block (`# (editable) more steps below`), and a trailing `# (editable)` on a line with an inline block. Use the file's comment syntax (`// (editable)` in TypeScript and JSON5).
 

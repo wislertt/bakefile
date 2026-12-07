@@ -16,10 +16,12 @@ from bake import (
     console,
 )
 from bakelib import (
+    BaseFactory,
     FnoxSpace,
     ForeachCommand,
     LintStep,
     LintSteps,
+    LocalMarkdownTrackerFactory,
     MetaBakebook,
     MintlifySpace,
     PreCommitSpace,
@@ -69,6 +71,8 @@ class MyBakebook(
     DemoBakebook,
     MetaBakebook,
     PreCommitSpace,
+    LocalMarkdownTrackerFactory,
+    BaseFactory,
 ):
     bake_manage_content = True
     bake_log: str = DEFAULT_BAKE_LOG

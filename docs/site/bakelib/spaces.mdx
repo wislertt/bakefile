@@ -34,6 +34,7 @@ How these helpers earn their keep across real repos: [bakefile in practice: the 
 - `SubmodulesSpace` - sync git submodules; works in a non-root bakebook too
 - `TrivySpace` - local trivy scan with `bake scan`, kept out of `lint` ([TrivySpace](#trivyspace))
 - `FnoxSpace` - age key setup for dev, fnox-backed secret cache ([Secrets](/bakelib/secrets))
+- `BaseFactory` with `LocalMarkdownTrackerFactory` - the agent steering files (`AGENTS.md` with its Agent skills section, `docs/agents/*.md`, the `.claude/CLAUDE.md` link) of a Factory; files-only, root bakebook only ([Factories](/bakelib/factories))
 
 ### Root and non-root bakebooks
 
@@ -198,22 +199,24 @@ A custom Space is a Bakebook like any other - publish it as a package to share i
 
 `_get_lint_steps()` returns the steps as a `LintSteps` collection of name to `LintStep`, and each Space extends its parent's collection with `super()`. Every step also names its checkpoint with `at=`: `pre-format`, `format` or `check`. `bake lint` runs the checkpoints in that order, and the steps of one checkpoint in the collection's order, which is base order. So every Space's formatters run before any Space's checks, whatever the base order.
 
-| Checkpoint   | Steps                                                                                                                                                                 |
-| ------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `pre-format` | `expired-migrations`, `pending-migrations`, `managed-content-drift`                                                                                                   |
-| `format`     | `oxfmt`, `toml-sort-mise`, `pep723-bakefile-lint`, `toml-sort-pyproject`, `ruff-format`, `ruff-check`, `cargo-sort`, `cargo-fmt`, `lint-script`                       |
-| `check`      | `ty`, `deptry`, `clippy`, `typecheck-script`, `stray-lockfiles`, `jactionlint`, `jactionlint-online`, `docs-check`, `dvc-check`                                       |
+| Checkpoint   | Steps                                                                                                                                           |
+| ------------ | ----------------------------------------------------------------------------------------------------------------------------------------------- |
+| `pre-format` | `expired-migrations`, `pending-migrations`, `managed-content-drift`, `claude-md-link`, `steering`, `tracker-layout`                             |
+| `format`     | `oxfmt`, `toml-sort-mise`, `pep723-bakefile-lint`, `toml-sort-pyproject`, `ruff-format`, `ruff-check`, `cargo-sort`, `cargo-fmt`, `lint-script` |
+| `check`      | `ty`, `deptry`, `clippy`, `typecheck-script`, `stray-lockfiles`, `jactionlint`, `jactionlint-online`, `docs-check`, `dvc-check`                 |
 
-| Space                | Fast steps                                                                                                  | Slow steps           |
-| -------------------- | ----------------------------------------------------------------------------------------------------------- | -------------------- |
-| `BaseSpace`          | `expired-migrations`, `pending-migrations`, `oxfmt`, `toml-sort-mise`, `pep723-bakefile-lint`*              |                      |
-| `BaseSpace`, managed content on | `managed-content-drift`                                                                          |                      |
-| `PythonSpace`        | `toml-sort-pyproject`, `ruff-format`, `ruff-check`, `ty`, `deptry`                                          |                      |
-| `RustSpace`          | `cargo-sort`, `cargo-fmt`                                                                                   | `clippy`             |
-| `GitHubActionsSpace` | `jactionlint`                                                                                               | `jactionlint-online` |
-| `DvcSpace`           | `dvc-check`                                                                                                 |                      |
-| `BaseNodeSpace`      | `stray-lockfiles`, `lint-script`, `typecheck-script`                                                        |                      |
-| `MintlifySpace`      |                                                                                                             | `docs-check`         |
+| Space                           | Fast steps                                                                                      | Slow steps           |
+| ------------------------------- | ----------------------------------------------------------------------------------------------- | -------------------- |
+| `BaseSpace`                     | `expired-migrations`, `pending-migrations`, `oxfmt`, `toml-sort-mise`, `pep723-bakefile-lint`\* |                      |
+| `BaseSpace`, managed content on | `managed-content-drift`                                                                         |                      |
+| `PythonSpace`                   | `toml-sort-pyproject`, `ruff-format`, `ruff-check`, `ty`, `deptry`                              |                      |
+| `RustSpace`                     | `cargo-sort`, `cargo-fmt`                                                                       | `clippy`             |
+| `GitHubActionsSpace`            | `jactionlint`                                                                                   | `jactionlint-online` |
+| `DvcSpace`                      | `dvc-check`                                                                                     |                      |
+| `BaseNodeSpace`                 | `stray-lockfiles`, `lint-script`, `typecheck-script`                                            |                      |
+| `MintlifySpace`                 |                                                                                                 | `docs-check`         |
+| `BaseFactory`                   | `claude-md-link`, `steering`                                                                    |                      |
+| `LocalMarkdownTrackerFactory`   | `tracker-layout`                                                                                |                      |
 
 \* Planned only for a `bakefile.py` with PEP 723 metadata.
 
@@ -266,17 +269,17 @@ Each step prints one row, named by its key. On a terminal the row is live while 
     ✗ ruff-check (exit 1)
 ```
 
-| Flag                             | Effect                                                                                           |
-| -------------------------------- | ------------------------------------------------------------------------------------------------ |
-| `-s`, `--slow`                   | Add the slow tier                                                                                |
+| Flag                             | Effect                                                                                                  |
+| -------------------------------- | ------------------------------------------------------------------------------------------------------- |
+| `-s`, `--slow`                   | Add the slow tier                                                                                       |
 | `--tier NAME`                    | Run only that tier (`fast`, `slow` or one a project adds); repeat for more. Not with `-s`, `-f` or `-a` |
-| `-a`, `--all-tiers`              | Run every tier. Not with `-s`, `-f` or `--tier`                                                  |
-| `--include NAME`                 | Run only the steps matching this name or glob, whatever their tier; repeat for more              |
-| `--exclude NAME`                 | Skip the steps matching this name or glob; repeat for more                                       |
-| `--plan`                         | Print the tiers and every step in run order, grouped by checkpoint; run nothing                  |
-| `--fail-fast` / `--no-fail-fast` | Stop at the first failed step, or keep going (the default)                                       |
-| `-c N`, `--concurrency N`        | How many parallel steps run at once: `0` (the default) is one per CPU, `1` runs every step in order |
-| `-v`, `--verbose`                | Show every step's output, passing ones included: no step or batch row folds                      |
+| `-a`, `--all-tiers`              | Run every tier. Not with `-s`, `-f` or `--tier`                                                         |
+| `--include NAME`                 | Run only the steps matching this name or glob, whatever their tier; repeat for more                     |
+| `--exclude NAME`                 | Skip the steps matching this name or glob; repeat for more                                              |
+| `--plan`                         | Print the tiers and every step in run order, grouped by checkpoint; run nothing                         |
+| `--fail-fast` / `--no-fail-fast` | Stop at the first failed step, or keep going (the default)                                              |
+| `-c N`, `--concurrency N`        | How many parallel steps run at once: `0` (the default) is one per CPU, `1` runs every step in order     |
+| `-v`, `--verbose`                | Show every step's output, passing ones included: no step or batch row folds                             |
 
 An `--include` or `--exclude` name that matches no step fails and lists the step names, so a typo never runs the step you meant to skip. A step named by `--include` runs whatever its tier: `bake lint --include clippy` runs `clippy` without `-s`. The tally counts as skipped the steps that returned `Skip` and the steps never started after a `--fail-fast` stop, and as "not run" the steps the selected tiers left out; a step left out by `--include` or `--exclude` is not counted. `--plan` and `bake -n lint` print no tally. Under `--fail-fast`, a failure among steps running at the same time lets the running ones finish and starts no new step. `-c` never changes the order `--plan` shows, only which neighbours overlap, and `bake -n lint` prints the steps one at a time. `-v` after the command unfolds every step of the run, and of any stepped command a step starts; the global `bake -v` before the command sets the log level only and leaves passing steps folded. A command that needs the terminal (`interactive=True`) fails inside a parallel step.
 
@@ -332,25 +335,25 @@ A step is in one of three tiers, which say whether it runs: `project` (the defau
 
 A step's checkpoint says when it runs: `pre`, `platform`, `tools`, `project` or `post`. `pre` means with the code and files as they are, before anything changes. `post` is empty in bakelib and free for a project. A step names its checkpoint with `at=`; its tier does not set it, so a project step may run at `pre`.
 
-| Step                          | Space                 | Checkpoint | Tier     | Runs                                                                |
-| ----------------------------- | --------------------- | ---------- | -------- | ------------------------------------------------------------------- |
-| `apply-migrations`            | `BaseSpace`           | `pre`      | project  | the [Migrations](#migrations) that apply                            |
-| `managed-content-sync`        | `BaseSpace`, managed content on | `pre`      | project  | writes the managed files                                  |
-| `brew-update`                 | `BaseSpace`           | `platform` | platform | `brew update`                                                       |
-| `brew-upgrade`                | `BaseSpace`           | `platform` | platform | `brew upgrade --yes`                                                |
-| `brew-cleanup`                | `BaseSpace`           | `platform` | platform | `brew cleanup`                                                      |
-| `mise`                        | `BaseSpace`           | `platform` | platform | `brew install mise`                                                 |
-| `mise-tools`                  | `BaseSpace`           | `tools`    | tools    | `mise use` for each missing tool, then `mise install` and `upgrade` |
-| `uv-python-upgrade`           | `PythonSpace`         | `tools`    | tools    | `uv python upgrade`                                                 |
-| `rustup`                      | `RustSpace`           | `tools`    | tools    | `rustup update`, `rustup install stable`                            |
-| `submodules-sync`             | `SubmodulesSpace`     | `tools`    | tools    | `git submodule update --init --recursive`                           |
-| `clean`                       | `BaseSpace`           | `project`  | project  | the clean                                                           |
-| `pre-commit-install`          | `PreCommitSpace`      | `project`  | project  | `pre-commit install` with a `--hook-type` for each git stage the declared git hooks use |
-| `pep723-bakefile-sync`        | `BaseSpace`           | `project`  | project  | `bakefile sync --frozen`; planned only for a `bakefile.py` with PEP 723 metadata |
-| `install-dependencies`        | `BaseSpace`           | `project`  | project  | the commands of `_get_install_commands()`                           |
-| `fnox-age-key`                | `FnoxSpace`           | `project`  | project  | makes the age key when it is missing                                |
-| `fnox-bootstrap-secrets`      | `FnoxSpace`           | `project`  | project  | asks for each bootstrap secret not yet stored                       |
-| `dvc-remote`                  | `DvcSpace`            | `project`  | project  | sets the DVC remote, then probes it                                 |
+| Step                     | Space                           | Checkpoint | Tier     | Runs                                                                                    |
+| ------------------------ | ------------------------------- | ---------- | -------- | --------------------------------------------------------------------------------------- |
+| `apply-migrations`       | `BaseSpace`                     | `pre`      | project  | the [Migrations](#migrations) that apply                                                |
+| `managed-content-sync`   | `BaseSpace`, managed content on | `pre`      | project  | writes the managed files                                                                |
+| `brew-update`            | `BaseSpace`                     | `platform` | platform | `brew update`                                                                           |
+| `brew-upgrade`           | `BaseSpace`                     | `platform` | platform | `brew upgrade --yes`                                                                    |
+| `brew-cleanup`           | `BaseSpace`                     | `platform` | platform | `brew cleanup`                                                                          |
+| `mise`                   | `BaseSpace`                     | `platform` | platform | `brew install mise`                                                                     |
+| `mise-tools`             | `BaseSpace`                     | `tools`    | tools    | `mise use` for each missing tool, then `mise install` and `upgrade`                     |
+| `uv-python-upgrade`      | `PythonSpace`                   | `tools`    | tools    | `uv python upgrade`                                                                     |
+| `rustup`                 | `RustSpace`                     | `tools`    | tools    | `rustup update`, `rustup install stable`                                                |
+| `submodules-sync`        | `SubmodulesSpace`               | `tools`    | tools    | `git submodule update --init --recursive`                                               |
+| `clean`                  | `BaseSpace`                     | `project`  | project  | the clean                                                                               |
+| `pre-commit-install`     | `PreCommitSpace`                | `project`  | project  | `pre-commit install` with a `--hook-type` for each git stage the declared git hooks use |
+| `pep723-bakefile-sync`   | `BaseSpace`                     | `project`  | project  | `bakefile sync --frozen`; planned only for a `bakefile.py` with PEP 723 metadata        |
+| `install-dependencies`   | `BaseSpace`                     | `project`  | project  | the commands of `_get_install_commands()`                                               |
+| `fnox-age-key`           | `FnoxSpace`                     | `project`  | project  | makes the age key when it is missing                                                    |
+| `fnox-bootstrap-secrets` | `FnoxSpace`                     | `project`  | project  | asks for each bootstrap secret not yet stored                                           |
+| `dvc-remote`             | `DvcSpace`                      | `project`  | project  | sets the DVC remote, then probes it                                                     |
 
 - `mise-tools` and `clean` are first at their checkpoint and run alone: `mise-tools` provides `uv` and `rustup` for the tools steps after it, and `clean` may remove the environment the project steps fill. A step added at `tools` or `project` runs after them without naming them.
 - The parallel steps are the three tools steps after `mise-tools` and `pre-commit-install`, `pep723-bakefile-sync` and `install-dependencies`. Every other step runs alone, so a step added after the project batch (as `FnoxSpace` and `DvcSpace` do) starts once the install has ended.
@@ -391,18 +394,18 @@ class MySpace(PythonSpace):
 
 ### Running setup-dev
 
-| Flag                             | Effect                                                                                               |
-| -------------------------------- | ---------------------------------------------------------------------------------------------------- |
-| `-f`, `--fast`                   | Leave out the platform tier; `-ff` leaves out the tools tier too                                     |
-| `-s`, `--slow`                   | Select one tier more; the default is already the top tier, so it only adds back what `-f` left out   |
+| Flag                             | Effect                                                                                                                  |
+| -------------------------------- | ----------------------------------------------------------------------------------------------------------------------- |
+| `-f`, `--fast`                   | Leave out the platform tier; `-ff` leaves out the tools tier too                                                        |
+| `-s`, `--slow`                   | Select one tier more; the default is already the top tier, so it only adds back what `-f` left out                      |
 | `--tier NAME`                    | Run only that tier (`project`, `tools`, `platform` or one a project adds); repeat for more. Not with `-s`, `-f` or `-a` |
-| `-a`, `--all-tiers`              | Run every tier. Not with `-s`, `-f` or `--tier`                                                      |
-| `--include NAME`                 | Run only the steps matching this name or glob, whatever their tier; repeat for more                  |
-| `--exclude NAME`                 | Skip the steps matching this name or glob; repeat for more                                           |
-| `--plan`                         | Print the tiers and every step in run order, grouped by checkpoint; run nothing                      |
-| `--fail-fast` / `--no-fail-fast` | Stop at the first failed step (the default), or keep going                                           |
-| `-c N`, `--concurrency N`        | How many parallel steps run at once: `0` (the default) is one per CPU, `1` runs every step in order  |
-| `-v`, `--verbose`                | Show every step's output, passing ones included: no step or batch row folds                          |
+| `-a`, `--all-tiers`              | Run every tier. Not with `-s`, `-f` or `--tier`                                                                         |
+| `--include NAME`                 | Run only the steps matching this name or glob, whatever their tier; repeat for more                                     |
+| `--exclude NAME`                 | Skip the steps matching this name or glob; repeat for more                                                              |
+| `--plan`                         | Print the tiers and every step in run order, grouped by checkpoint; run nothing                                         |
+| `--fail-fast` / `--no-fail-fast` | Stop at the first failed step (the default), or keep going                                                              |
+| `-c N`, `--concurrency N`        | How many parallel steps run at once: `0` (the default) is one per CPU, `1` runs every step in order                     |
+| `-v`, `--verbose`                | Show every step's output, passing ones included: no step or batch row folds                                             |
 
 The flags behave as in [lint](#running-lint), with one difference: setup-dev stops at the first failure, so a later step never runs on a broken state, and the tally counts the steps it never started as skipped. It exits 1 when a step failed.
 
@@ -429,27 +432,27 @@ A run that chains both (`bake -c setup-dev assert-setup-dev`) ends with one tall
 
 `pre` means with the code and files as they are, before anything is upgraded. `post` is a process boundary: `bake update` runs every selected step at the earlier checkpoints, then starts a second bake process, the hidden `bake post-update` command, which builds the steps again from the code the upgrades just installed and runs the ones at `post` or at a checkpoint added after it. So a step at `post` applies the new version's Migrations and templates, not the outgoing ones. No second process starts when no selected step sits there.
 
-| Step                        | Space                   | Checkpoint | Tier     | Runs                                                                |
-| --------------------------- | ----------------------- | ---------- | -------- | ------------------------------------------------------------------- |
-| `managed-content-lock`      | `BaseSpace`, managed content on | `pre`      | project  | records the files' edits in `bake.lock`, with the outgoing templates |
-| `brew-update`               | `BaseSpace`             | `platform` | platform | `brew update`                                                       |
-| `brew-upgrade`              | `BaseSpace`             | `platform` | platform | `brew upgrade --yes`                                                |
-| `brew-cleanup`              | `BaseSpace`             | `platform` | platform | `brew cleanup`                                                      |
-| `mise-upgrade`              | `BaseSpace`             | `tools`    | tools    | `mise upgrade`; a failure is a warning                              |
-| `rustup`                    | `RustSpace`             | `tools`    | tools    | `rustup update`                                                     |
-| `uv-python-upgrade`         | `BaseSpace`             | `tools`    | tools    | `uv python upgrade`                                                 |
-| `uv-tool-upgrade`           | `BaseSpace`             | `tools`    | tools    | `uv tool upgrade --all`                                             |
-| `action-pin-sources`        | `GitHubActionsSpace`    | `project`  | project  | bumps the action pins in `_get_action_pin_sources()`                |
-| `pre-commit-autoupdate`     | `PreCommitSpace`        | `project`  | project  | `pre-commit autoupdate`                                             |
-| `pep723-bakefile-upgrade`   | `BaseSpace`             | `project`  | project  | `bakefile lock --upgrade` and `bakefile sync`; planned only for a `bakefile.py` with PEP 723 metadata |
-| `uv-upgrade`                | `PythonSpace`           | `project`  | project  | `uv lock --upgrade`, `uv sync --all-extras --all-groups`            |
-| `cargo-update`              | `RustSpace`             | `project`  | project  | `cargo update`                                                      |
-| `rust-version-check`        | `RustSpace`             | `project`  | project  | warns when the project's Rust differs from stable                   |
-| `bun-update` / `npm-update` | `BunSpace` / `NpmSpace` | `project`  | project  | `bun update` / `npm update`                                         |
-| `submodules-update`         | `SubmodulesSpace`       | `project`  | project  | `git submodule update --init --recursive --remote`                  |
-| `actions-up`                | `GitHubActionsSpace`    | `project`  | project  | `actions-up --yes --min-age 3`                                      |
-| `apply-migrations`          | `BaseSpace`             | `post`     | project  | applies each pending [Migration](#migrations) of the upgraded code  |
-| `managed-content-refresh`   | `BaseSpace`, managed content on | `post`     | project  | writes the managed files from the upgraded templates, fetching again |
+| Step                        | Space                           | Checkpoint | Tier     | Runs                                                                                                  |
+| --------------------------- | ------------------------------- | ---------- | -------- | ----------------------------------------------------------------------------------------------------- |
+| `managed-content-lock`      | `BaseSpace`, managed content on | `pre`      | project  | records the files' edits in `bake.lock`, with the outgoing templates                                  |
+| `brew-update`               | `BaseSpace`                     | `platform` | platform | `brew update`                                                                                         |
+| `brew-upgrade`              | `BaseSpace`                     | `platform` | platform | `brew upgrade --yes`                                                                                  |
+| `brew-cleanup`              | `BaseSpace`                     | `platform` | platform | `brew cleanup`                                                                                        |
+| `mise-upgrade`              | `BaseSpace`                     | `tools`    | tools    | `mise upgrade`; a failure is a warning                                                                |
+| `rustup`                    | `RustSpace`                     | `tools`    | tools    | `rustup update`                                                                                       |
+| `uv-python-upgrade`         | `BaseSpace`                     | `tools`    | tools    | `uv python upgrade`                                                                                   |
+| `uv-tool-upgrade`           | `BaseSpace`                     | `tools`    | tools    | `uv tool upgrade --all`                                                                               |
+| `action-pin-sources`        | `GitHubActionsSpace`            | `project`  | project  | bumps the action pins in `_get_action_pin_sources()`                                                  |
+| `pre-commit-autoupdate`     | `PreCommitSpace`                | `project`  | project  | `pre-commit autoupdate`                                                                               |
+| `pep723-bakefile-upgrade`   | `BaseSpace`                     | `project`  | project  | `bakefile lock --upgrade` and `bakefile sync`; planned only for a `bakefile.py` with PEP 723 metadata |
+| `uv-upgrade`                | `PythonSpace`                   | `project`  | project  | `uv lock --upgrade`, `uv sync --all-extras --all-groups`                                              |
+| `cargo-update`              | `RustSpace`                     | `project`  | project  | `cargo update`                                                                                        |
+| `rust-version-check`        | `RustSpace`                     | `project`  | project  | warns when the project's Rust differs from stable                                                     |
+| `bun-update` / `npm-update` | `BunSpace` / `NpmSpace`         | `project`  | project  | `bun update` / `npm update`                                                                           |
+| `submodules-update`         | `SubmodulesSpace`               | `project`  | project  | `git submodule update --init --recursive --remote`                                                    |
+| `actions-up`                | `GitHubActionsSpace`            | `project`  | project  | `actions-up --yes --min-age 3`                                                                        |
+| `apply-migrations`          | `BaseSpace`                     | `post`     | project  | applies each pending [Migration](#migrations) of the upgraded code                                    |
+| `managed-content-refresh`   | `BaseSpace`, managed content on | `post`     | project  | writes the managed files from the upgraded templates, fetching again                                  |
 
 - `mise-upgrade` is first at `tools` and runs alone: it can replace `uv` itself, so the uv steps start after it.
 - `RustSpace` makes `uv-python-upgrade` and `uv-tool-upgrade` wait for `rustup` with `extend`, so `rustup` runs right after `mise-upgrade`. `rust-version-check` reads the toolchain `rustup` installs, and `project` comes after `tools`.
@@ -589,14 +592,14 @@ Once upstream removes that Migration, the `del` fails: `bake lint` fails its mig
 
 oxfmt does not read a prettier config, so two Migrations from `BaseSpace` move a bakebook's folder off it. They decide by which oxfmt config will cover the folder: a managed `oxfmt.config.ts` placed there, or an oxfmt config in a parent folder up to the git root (oxfmt reads the nearest config up the tree, so a repo with several bakebooks needs one at the root only). A config above the git root does not count, since CI checks out the repo alone. Find your folder's row:
 
-| Folder state | What the `apply-migrations` step of `bake setup-dev` (or `bake update`) does | What you do |
-| --- | --- | --- |
-| Managed content on, a managed `oxfmt.config.ts` placed here (the repo root, by default), plus any prettier config (`.prettierrc*`, `prettier.config.*`), `.oxfmtrc.json`/`.jsonc` or other `oxfmt.config.*` | `remove-replaced-formatter-config` prints each file, then deletes it: oxfmt refuses `.oxfmtrc.json` beside `oxfmt.config.ts`, and picks one script config silently | Port any printed setting you keep to the `repo` editable block of `oxfmt.config.ts` |
-| Managed content on, a bakebook's folder below a parent folder's oxfmt config, with its own prettier or oxfmt configs | `remove-replaced-formatter-config` prints each file, then deletes it, since a local oxfmt config would shadow the root's | Port any printed setting you keep to `overrides` for that folder in the root config (its `repo` editable block when bake manages it) |
-| No oxfmt config here or above it up to the git root, and a JSON or JS/TS prettier config (managed content off, or on with nothing managed here) | `migrate-prettier-config` runs `oxfmt --migrate=prettier` (adding and installing oxfmt with mise first if it is missing), turns the `.oxfmtrc.json` it writes into `oxfmt.config.ts`, formats it, and keeps the prettier file | Delete the prettier file once you are happy |
-| Same, with `.prettierrc.yaml`/`.yml`/`.toml`/`.json5` or a YAML `.prettierrc` | `migrate-prettier-config` stops with an error, since oxfmt cannot convert these | Convert the file to `.prettierrc.json`, then run `bake setup-dev --include apply-migrations` |
-| Managed content off, an oxfmt config here or above it up to the git root | Nothing: the repo owns its formatter configs, and oxfmt ignores a leftover prettier file | Delete the prettier file when you like |
-| Prettier settings under `"prettier"` in `package.json` | Nothing: neither Migration reads `package.json`, and oxfmt ignores the key | Move the settings into the oxfmt config (the `repo` block with managed content on, `oxfmt.config.ts` with it off) and drop the key |
+| Folder state                                                                                                                                                                                                | What the `apply-migrations` step of `bake setup-dev` (or `bake update`) does                                                                                                                                                  | What you do                                                                                                                          |
+| ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
+| Managed content on, a managed `oxfmt.config.ts` placed here (the repo root, by default), plus any prettier config (`.prettierrc*`, `prettier.config.*`), `.oxfmtrc.json`/`.jsonc` or other `oxfmt.config.*` | `remove-replaced-formatter-config` prints each file, then deletes it: oxfmt refuses `.oxfmtrc.json` beside `oxfmt.config.ts`, and picks one script config silently                                                            | Port any printed setting you keep to the `repo` editable block of `oxfmt.config.ts`                                                  |
+| Managed content on, a bakebook's folder below a parent folder's oxfmt config, with its own prettier or oxfmt configs                                                                                        | `remove-replaced-formatter-config` prints each file, then deletes it, since a local oxfmt config would shadow the root's                                                                                                      | Port any printed setting you keep to `overrides` for that folder in the root config (its `repo` editable block when bake manages it) |
+| No oxfmt config here or above it up to the git root, and a JSON or JS/TS prettier config (managed content off, or on with nothing managed here)                                                             | `migrate-prettier-config` runs `oxfmt --migrate=prettier` (adding and installing oxfmt with mise first if it is missing), turns the `.oxfmtrc.json` it writes into `oxfmt.config.ts`, formats it, and keeps the prettier file | Delete the prettier file once you are happy                                                                                          |
+| Same, with `.prettierrc.yaml`/`.yml`/`.toml`/`.json5` or a YAML `.prettierrc`                                                                                                                               | `migrate-prettier-config` stops with an error, since oxfmt cannot convert these                                                                                                                                               | Convert the file to `.prettierrc.json`, then run `bake setup-dev --include apply-migrations`                                         |
+| Managed content off, an oxfmt config here or above it up to the git root                                                                                                                                    | Nothing: the repo owns its formatter configs, and oxfmt ignores a leftover prettier file                                                                                                                                      | Delete the prettier file when you like                                                                                               |
+| Prettier settings under `"prettier"` in `package.json`                                                                                                                                                      | Nothing: neither Migration reads `package.json`, and oxfmt ignores the key                                                                                                                                                    | Move the settings into the oxfmt config (the `repo` block with managed content on, `oxfmt.config.ts` with it off) and drop the key   |
 
 A converted `oxfmt.config.ts` has no managed header, so turning managed content on at that folder later stops sync with the `--force` hint once, like any hand-written managed file; a hand config in the template's shape is taken over without it. Only a bakebook's own folder is migrated: an oxfmt config in a nested folder without a `bakefile.py` stays as the repo's choice.
 

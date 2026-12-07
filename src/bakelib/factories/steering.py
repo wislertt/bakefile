@@ -1,0 +1,84 @@
+from dataclasses import astuple, dataclass
+from enum import StrEnum
+
+AGENTS_MD = "AGENTS.md"
+GLOSSARY_MAP = "GLOSSARY-MAP.md"
+STEERING_MD = "docs/agents/steering.md"
+HEADINGS = ("File", "Load", "Read by", "Edit when")
+RETRO_HEADINGS = ("Label", "Routes to")
+RETRO_LABELS = {
+    "Navigation": "an `AGENTS.md` pointer or a doc",
+    "Automated checks": "the lint command, a hook or CI",
+    "Coding standards": "`CODING_STANDARDS.md`",
+    "Global AGENTS.md": "move a line out of `AGENTS.md`",
+    "Tool economy": "a quieter command, or an oversized doc behind a pointer",
+    "No-ops": "delete the line",
+    "Information access": "access to logs or a service",
+    "Stale steering": "fix the wrong or outdated line",
+    "Human correction": "the label it reveals, from a maintainer's review comment",
+}
+
+
+class Load(StrEnum):
+    PUSHED = "pushed"
+    POINTED = "pointed"
+    SKILL = "skill"
+    CHECK = "check"
+
+
+@dataclass(frozen=True)
+class SteeringRow:
+    file: str
+    load: Load
+    read_by: str
+    edit_when: str
+
+
+def render_rows(rows: list[SteeringRow]) -> str:
+    return render_table(HEADINGS, [astuple(row) for row in rows])
+
+
+def render_retro_labels() -> str:
+    return render_table(RETRO_HEADINGS, list(RETRO_LABELS.items()))
+
+
+def render_table(headings: tuple[str, ...], rows: list[tuple[str, ...]]) -> str:
+    cells = [headings, *rows]
+    widths = [max(len(line[i]) for line in cells) for i in range(len(headings))]
+    lines = [_line(line, widths) for line in cells]
+    lines.insert(1, _line(tuple("-" * width for width in widths), widths))
+    return "".join(f"{line}\n" for line in lines) + "\n"
+
+
+def _line(cells: tuple[str, ...], widths: list[int]) -> str:
+    return (
+        "| "
+        + " | ".join(cell.ljust(width) for cell, width in zip(cells, widths, strict=True))
+        + " |"
+    )
+
+
+BAKE_ROWS = [
+    SteeringRow(
+        "`AGENTS.md`",
+        Load.PUSHED,
+        "Explore, Implement, Automated review, Retro",
+        "Navigation, Global AGENTS.md, Tool economy, No-ops, Stale steering",
+    ),
+    SteeringRow(
+        "`CODING_STANDARDS.md`",
+        Load.POINTED,
+        "Implement, Automated review",
+        "Coding standards, Stale steering",
+    ),
+    SteeringRow("`docs/agents/steering.md`", Load.POINTED, "Retro", "Stale steering"),
+    SteeringRow("`docs/agents/domain.md`", Load.POINTED, "Explore", "Navigation, Stale steering"),
+    SteeringRow(
+        "`GLOSSARY-MAP.md` and the glossaries it lists",
+        Load.POINTED,
+        "Explore, Implement",
+        "Navigation, Stale steering",
+    ),
+    SteeringRow("`docs/adr/`", Load.POINTED, "Explore, Retro", "Human correction, Stale steering"),
+    SteeringRow("`bake lint`", Load.CHECK, "Implement, Automated review", "Automated checks"),
+]
