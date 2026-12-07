@@ -28,7 +28,7 @@ def _imported_modules(packages: tuple[str, ...]) -> set[str]:
     modules: set[str] = set()
     for package in packages:
         for path in (SRC / package).rglob("*.py"):
-            for node in ast.walk(ast.parse(path.read_text(), filename=str(path))):
+            for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"), filename=str(path))):
                 if isinstance(node, ast.Import):
                     modules.update(alias.name.partition(".")[0] for alias in node.names)
                 elif isinstance(node, ast.ImportFrom) and node.level == 0 and node.module:
@@ -47,7 +47,7 @@ def _imported_distributions(packages: tuple[str, ...]) -> set[str]:
 
 @pytest.fixture(scope="module")
 def project() -> dict:
-    return tomllib.loads((ROOT / "pyproject.toml").read_text())["project"]
+    return tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))["project"]
 
 
 def test_every_base_dependency_is_imported_by_bake_or_the_launcher(project: dict) -> None:
