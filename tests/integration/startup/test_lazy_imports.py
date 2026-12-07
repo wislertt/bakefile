@@ -157,10 +157,10 @@ def test_bakefile_sibling_module_registers_commands_at_import(
     assert run.result.stdout.splitlines() == ["extra yes"]
 
 
-# bake never loads calendar, so the sibling wins; secrets or platform would already be loaded
+# nothing imports tabnanny, so the sibling wins; calendar is already loaded on 3.12, secrets always
 STDLIB_NAMED_BAKEFILE = """\
-import calendar
 import os
+import tabnanny
 
 from bake import Bakebook, console
 
@@ -169,7 +169,7 @@ bakebook = Bakebook()
 
 @bakebook.command()
 def side_effect():
-    console.echo(f"{calendar.ORIGIN} {os.environ.get('SIDE_EFFECT_RAN', 'no')}")
+    console.echo(f"{tabnanny.ORIGIN} {os.environ.get('SIDE_EFFECT_RAN', 'no')}")
 """
 
 STDLIB_NAMED_SIBLING = """\
@@ -191,7 +191,7 @@ def stdlib_named_project(tmp_path_factory: pytest.TempPathFactory) -> Path:
         tmp_path_factory.mktemp("lazy_stdlib_named") / "project",
         {
             "bakefile.py": STDLIB_NAMED_BAKEFILE,
-            "calendar.py": STDLIB_NAMED_SIBLING,
+            "tabnanny.py": STDLIB_NAMED_SIBLING,
             "side_effect.py": SIDE_EFFECT,
         },
     )

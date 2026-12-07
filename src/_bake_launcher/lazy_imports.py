@@ -69,7 +69,7 @@ def defers(importer: str, _name: str, _fromlist: object = None) -> bool:
 
 
 def _loaded_from_stdlib(module: object) -> bool:
-    # a user's sibling named like a stdlib module (calendar.py) is user code, so it stays eager
+    # a user's sibling named like a stdlib module (tabnanny.py) is user code, so it stays eager
     path = getattr(module, "__file__", None)
     if not isinstance(path, str):
         # builtin and frozen modules have no file
