@@ -38,6 +38,7 @@ PACKAGES = frozenset(
         "typing_extensions",
         "typing_inspection",
         "uv",
+        "win32_setctime",
         "yaml",
         "zerv",
     }

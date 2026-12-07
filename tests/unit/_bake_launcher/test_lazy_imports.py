@@ -115,17 +115,17 @@ def test_bootstrap_signals_a_cli_that_fails_before_the_bakefile_loads(tmp_path: 
 def test_bootstrap_keeps_the_exit_code_of_a_cli_that_fails_after_the_bakefile_loads(
     tmp_path: Path,
 ) -> None:
-    # on 3.15 the import is deferred, so it fails at first use inside the task
+    # imported inside the task, as a deferred import on 3.15 or an in-function one before it
     result = _run_bootstrap(
         tmp_path,
         """\
         import sys
         import types
 
-        import missing_dependency_of_bake
-
         sys.modules["bakefile"] = types.ModuleType("bakefile")
         print("task started", flush=True)
+        import missing_dependency_of_bake
+
         missing_dependency_of_bake.main()
         """,
     )
