@@ -46,6 +46,7 @@ __all__ = [
 ]
 
 
+# pre-3.15-lazy
 def __getattr__(name: str) -> Any:
     # loguru loads on first use, so a run that logs nothing never imports it
     if name == "logger":

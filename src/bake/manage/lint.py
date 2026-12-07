@@ -2,7 +2,8 @@ import logging
 import subprocess
 from pathlib import Path
 
-from bake.ui.run import run
+from bake.manage.tool_pins import tool_run_args
+from bake.ui.run import run_uv
 
 logger = logging.getLogger(__name__)
 
@@ -17,19 +18,15 @@ def run_ruff(
     dry_run: bool = False,
     echo: bool = True,
 ) -> subprocess.CompletedProcess[str]:
-    from ruff.__main__ import find_ruff_bin
-
-    ruff_bin = find_ruff_bin()
     target = bakefile_path.name if only_bakefile else "."
     cmd = [subcommand, *args, target]
-    return run(
-        [str(ruff_bin), *cmd],
+    return run_uv(
+        [*tool_run_args("ruff"), *cmd],
         cwd=bakefile_path.parent,
         capture_output=True,
         stream=True,
         check=check,
         echo=echo,
-        echo_cmd="ruff " + " ".join(cmd) if echo else None,
         dry_run=dry_run,
     )
 
@@ -89,9 +86,6 @@ def run_ty_check(
     dry_run: bool = False,
     echo: bool = True,
 ) -> subprocess.CompletedProcess[str]:
-    from ty.__main__ import find_ty_bin
-
-    ty_bin = find_ty_bin()
     # ty drops the first-party root for a PEP 723 script, so sibling packages need it back
     cmd = [
         "check",
@@ -105,13 +99,12 @@ def run_ty_check(
     if only_bakefile:
         cmd.append(bakefile_path.name)
 
-    return run(
-        [str(ty_bin), *cmd],
+    return run_uv(
+        [*tool_run_args("ty"), *cmd],
         cwd=bakefile_path.parent,
         capture_output=True,
         stream=True,
         check=check,
         echo=echo,
-        echo_cmd="ty " + " ".join(cmd) if echo else None,
         dry_run=dry_run,
     )

@@ -39,12 +39,15 @@ from scripts.bench_startup.scenarios import scenario_help
 from scripts.demo import DemoBakebook
 from scripts.locked_pins import (
     PYPROJECT_PATH,
+    TOOL_PINS_PATH,
     UV_LOCK_PATH,
     guard_invariants,
+    guard_tool_pins,
     locked_pin_specs,
     parse_lock_versions,
     relax_locked_pins,
     rewrite_locked_pins,
+    rewrite_tool_pins,
 )
 
 logger = logging.getLogger(__name__)
@@ -146,6 +149,7 @@ class MyBakebook(
         self.ctx.run("uv lock --upgrade")
 
         lock_map = parse_lock_versions(UV_LOCK_PATH.read_text())
+        self._update_tool_pins(lock_map)
         new_text, _changes = rewrite_locked_pins(lock_map, PYPROJECT_PATH.read_text())
         before = locked_pin_specs(original_text)
         after = locked_pin_specs(new_text)
@@ -162,6 +166,13 @@ class MyBakebook(
         # uv.lock recorded the relaxed floors; re-lock so it records the exact pins
         self.ctx.run("uv lock")
 
+    def _update_tool_pins(self, lock_map: dict[str, set[str]]) -> None:
+        new_text, changes = rewrite_tool_pins(lock_map, TOOL_PINS_PATH.read_text())
+        for change in changes:
+            console.info(change, markup=False)
+        if changes and not self.ctx.dry_run:
+            TOOL_PINS_PATH.write_text(new_text)
+
     def _get_lint_steps(self) -> LintSteps:
         return (
             super()
@@ -171,9 +182,14 @@ class MyBakebook(
 
     def _guard_locked_pins(self) -> None:
         lock_map = parse_lock_versions(UV_LOCK_PATH.read_text())
-        violations = guard_invariants(lock_map, PYPROJECT_PATH.read_text())
+        violations = [
+            *guard_invariants(lock_map, PYPROJECT_PATH.read_text()),
+            *guard_tool_pins(lock_map, TOOL_PINS_PATH.read_text()),
+        ]
         if not violations:
-            console.success("[locked] pins consistent with base floors and uv.lock", markup=False)
+            console.success(
+                "[locked] pins and tool pins consistent with base floors and uv.lock", markup=False
+            )
             return
         for violation in violations:
             console.error(violation)

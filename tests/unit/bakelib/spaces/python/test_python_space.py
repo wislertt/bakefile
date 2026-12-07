@@ -6,6 +6,7 @@ import pytest
 import typer
 
 from bake import Context, context
+from bake.manage.tool_pins import TOOL_PINS
 from bake.ui.logger import strip_ansi
 from bakelib.spaces.base import BaseSpace
 from bakelib.spaces.python.space import PythonSpace
@@ -26,6 +27,49 @@ class TestPythonSpace:
         assert "ruff check" in captured.err
         assert "ty check" in captured.err
         assert "deptry" in captured.err
+
+    def test_lint_uses_ruff_and_ty_from_the_project_env(
+        self,
+        tmp_path: Path,
+        mock_ctx: Context,
+        capsys: pytest.CaptureFixture,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        monkeypatch.chdir(tmp_path)
+        venv_bin = tmp_path / ".venv" / ("Scripts" if sys.platform == "win32" else "bin")
+        venv_bin.mkdir(parents=True)
+        for tool in ("ruff", "ty"):
+            exe = venv_bin / (f"{tool}.exe" if sys.platform == "win32" else tool)
+            exe.write_text("")
+            exe.chmod(0o755)
+
+        with mock_ctx:
+            PythonSpace().lint()
+
+        err = strip_ansi(capsys.readouterr().err)
+        assert "uv run ruff format --exit-non-zero-on-format ." in err
+        assert "uv run ruff check --fix --exit-non-zero-on-fix ." in err
+        assert "uv run ty check --error-on-warning --no-progress ." in err
+        assert "uv tool run" not in err
+
+    def test_lint_falls_back_to_bake_pinned_ruff_and_ty(
+        self,
+        tmp_path: Path,
+        mock_ctx: Context,
+        capsys: pytest.CaptureFixture,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        monkeypatch.chdir(tmp_path)
+        with mock_ctx:
+            PythonSpace().lint()
+
+        err = strip_ansi(capsys.readouterr().err)
+        ruff = f"uv tool run ruff@{TOOL_PINS['ruff']}"
+        ty = f"uv tool run ty@{TOOL_PINS['ty']}"
+        assert f"{ruff} format --exit-non-zero-on-format ." in err
+        assert f"{ruff} check --fix --exit-non-zero-on-fix ." in err
+        # without --python, ty under uv tool run resolves imports against its own tool env
+        assert f"{ty} check --python .venv --error-on-warning --no-progress ." in err
 
     def test_runs_pytest_with_coverage(
         self, mock_ctx: Context, capsys: pytest.CaptureFixture

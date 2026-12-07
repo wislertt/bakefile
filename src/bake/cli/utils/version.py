@@ -1,7 +1,6 @@
 import platform
 import re
 from collections.abc import Callable
-from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
 
 import typer
@@ -18,6 +17,9 @@ _PATH_STYLE = "magenta"
 
 
 def _get_version() -> str:
+    # dist metadata loads 24 modules that only --version and which use (ADR 0020)
+    from importlib.metadata import PackageNotFoundError, version  # pre-3.15-lazy
+
     try:
         return version("bakefile")
     except PackageNotFoundError:

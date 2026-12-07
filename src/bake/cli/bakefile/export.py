@@ -149,6 +149,7 @@ class JsonExportFormatter(ExportFormatter):
 
 class YamlExportFormatter(ExportFormatter):
     def __call__(self, data: dict[str, Any]) -> str:
+        # pre-3.15-lazy
         import yaml
 
         return yaml.dump(data, default_flow_style=False, sort_keys=False)

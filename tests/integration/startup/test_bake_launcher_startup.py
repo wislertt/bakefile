@@ -1,12 +1,21 @@
 import importlib.util
-import subprocess
 import sys
 import sysconfig
 from pathlib import Path
 
 import pytest
 
-from tests.utils.startup_trace import REPO_ROOT, TracedRun, installed_command, run_traced
+from _bake_launcher import reinvoke
+from tests.utils.startup_trace import (
+    NO_ACTIVE_VENV,
+    TracedRun,
+    installed_command,
+    project_with_repo_venv,
+    run_traced,
+    venv_python,
+)
+
+BOOTSTRAP = reinvoke._bootstrap()
 
 BAKEFILE = """\
 from bake import Bakebook, console
@@ -24,33 +33,17 @@ def hello():
     console.echo("Hello launcher!")
 """
 
-# uv would pick an active venv over the project's own .venv
-_NO_ACTIVE_VENV = {"VIRTUAL_ENV": ""}
-
-
-def _venv_python(venv: Path) -> Path:
-    if sys.platform == "win32":
-        return venv / "Scripts" / "python.exe"
-    return venv / "bin" / "python"
-
 
 @pytest.fixture(scope="module")
 def project(tmp_path_factory: pytest.TempPathFactory) -> Path:
-    # a project .venv that reuses the repo's packages, so re-invocation needs no install
-    project = tmp_path_factory.mktemp("launcher") / "project"
-    project.mkdir()
-    (project / "pyproject.toml").write_text('[project]\nname = "p"\nversion = "0"\n')
-    (project / "bakefile.py").write_text(BAKEFILE)
-    venv = project / ".venv"
-    subprocess.run([sys.executable, "-m", "venv", "--without-pip", str(venv)], check=True)
-    purelib = Path(sysconfig.get_path("purelib", vars={"base": str(venv), "platbase": str(venv)}))
-    (purelib / "repo.pth").write_text(f"{sysconfig.get_path('purelib')}\n{REPO_ROOT / 'src'}\n")
-    return project
+    return project_with_repo_venv(
+        tmp_path_factory.mktemp("launcher") / "project", {"bakefile.py": BAKEFILE}
+    )
 
 
 @pytest.fixture(scope="module")
 def reinvoked(project: Path) -> TracedRun:
-    run = run_traced([str(installed_command("bake")), "hello"], cwd=project, env=_NO_ACTIVE_VENV)
+    run = run_traced([str(installed_command("bake")), "hello"], cwd=project, env=NO_ACTIVE_VENV)
     assert run.result.returncode == 0, run.result.stderr
     return run
 
@@ -77,7 +70,8 @@ def _outside_stdlib(modules: list[str]) -> list[str]:
 def test_launcher_reinvokes_with_the_same_contract(reinvoked: TracedRun, project: Path) -> None:
     [argv] = reinvoked.subprocesses("reinvoke")
 
-    assert argv == [str(_venv_python(project / ".venv")), "-P", "-m", "bake.cli.bake", "hello"]
+    python = str(venv_python(project / ".venv"))
+    assert argv == [python, "-P", "-c", BOOTSTRAP, "bake.cli.bake", "hello"]
     assert reinvoked.result.stdout.count("Hello launcher!") == 1
     assert reinvoked.one("launcher", "first")["path"] == "fast"
 
@@ -87,6 +81,12 @@ def test_launcher_first_process_loads_only_the_standard_library(reinvoked: Trace
 
     assert handover["mode"] == "reinvoke"
     assert _outside_stdlib(handover["modules"]) == []
+
+
+def test_launcher_first_process_loads_no_logging_without_verbose(reinvoked: TracedRun) -> None:
+    modules = reinvoked.one("handover", "first")["modules"]
+
+    assert [name for name in modules if name.partition(".")[0] == "logging"] == []
 
 
 def test_launcher_resolves_the_bakefile_in_the_first_process(
@@ -100,7 +100,7 @@ def test_launcher_resolves_the_bakefile_in_the_first_process(
 
 def test_launcher_falls_back_to_bake_on_debug_verbosity(project: Path) -> None:
     run = run_traced(
-        [str(installed_command("bake")), "-vv", "hello"], cwd=project, env=_NO_ACTIVE_VENV
+        [str(installed_command("bake")), "-vv", "hello"], cwd=project, env=NO_ACTIVE_VENV
     )
 
     assert run.result.returncode == 0, run.result.stderr
@@ -121,7 +121,7 @@ def _using(project: Path) -> str:
 @pytest.fixture(scope="module")
 def bakefile_env(project: Path) -> TracedRun:
     run = run_traced(
-        [str(installed_command("bakefile")), "env", "greeting"], cwd=project, env=_NO_ACTIVE_VENV
+        [str(installed_command("bakefile")), "env", "greeting"], cwd=project, env=NO_ACTIVE_VENV
     )
     assert run.result.returncode == 0, run.result.stderr
     return run
@@ -130,8 +130,8 @@ def bakefile_env(project: Path) -> TracedRun:
 def test_bakefile_env_reinvokes_the_bakefile_cli(bakefile_env: TracedRun, project: Path) -> None:
     [argv] = bakefile_env.subprocesses("reinvoke")
 
-    python = str(_venv_python(project / ".venv"))
-    assert argv == [python, "-P", "-m", "bake.cli.bakefile", "env", "greeting"]
+    python = str(venv_python(project / ".venv"))
+    assert argv == [python, "-P", "-c", BOOTSTRAP, "bake.cli.bakefile", "env", "greeting"]
     assert bakefile_env.result.stdout.splitlines() == ["hi"]
     assert bakefile_env.one("launcher", "first")["path"] == "fast"
     assert [line["role"] for line in bakefile_env.events("command_start")] == ["reinvoked"]
@@ -155,7 +155,7 @@ def test_bakefile_env_first_process_loads_only_the_standard_library(
 
 def test_bf_is_the_same_launcher(bakefile_env: TracedRun, project: Path) -> None:
     run = run_traced(
-        [str(installed_command("bf")), "env", "greeting"], cwd=project, env=_NO_ACTIVE_VENV
+        [str(installed_command("bf")), "env", "greeting"], cwd=project, env=NO_ACTIVE_VENV
     )
 
     assert run.result.returncode == 0, run.result.stderr
@@ -168,14 +168,14 @@ def test_bakefile_export_reinvokes_the_bakefile_cli(project: Path) -> None:
     run = run_traced(
         [str(installed_command("bakefile")), "export", "-f", "json"],
         cwd=project,
-        env=_NO_ACTIVE_VENV,
+        env=NO_ACTIVE_VENV,
     )
 
     assert run.result.returncode == 0, run.result.stderr
     assert '"greeting"' in run.result.stdout
     assert run.result.stderr.count(_using(project)) == 1
     [argv] = run.subprocesses("reinvoke")
-    assert argv[2:] == ["-m", "bake.cli.bakefile", "export", "-f", "json"]
+    assert argv[2:] == ["-c", BOOTSTRAP, "bake.cli.bakefile", "export", "-f", "json"]
     assert _outside_stdlib(run.one("handover", "first")["modules"]) == []
 
 
@@ -183,7 +183,7 @@ def test_bakefile_falls_back_to_bake_on_debug_verbosity(project: Path) -> None:
     run = run_traced(
         [str(installed_command("bakefile")), "-vv", "env", "greeting"],
         cwd=project,
-        env=_NO_ACTIVE_VENV,
+        env=NO_ACTIVE_VENV,
     )
 
     assert run.result.returncode == 0, run.result.stderr
@@ -194,9 +194,9 @@ def test_bakefile_falls_back_to_bake_on_debug_verbosity(project: Path) -> None:
 
 
 def test_bakefile_env_in_the_target_python_runs_in_one_process(project: Path) -> None:
-    python = str(_venv_python(project / ".venv"))
+    python = str(venv_python(project / ".venv"))
     run = run_traced(
-        [python, "-c", _BAKEFILE_IN_VENV, "env", "greeting"], cwd=project, env=_NO_ACTIVE_VENV
+        [python, "-c", _BAKEFILE_IN_VENV, "env", "greeting"], cwd=project, env=NO_ACTIVE_VENV
     )
 
     assert run.result.returncode == 0, run.result.stderr
@@ -208,15 +208,20 @@ def test_bakefile_env_in_the_target_python_runs_in_one_process(project: Path) ->
 
 
 def test_bakefile_command_without_a_bakebook_runs_in_one_process(project: Path) -> None:
-    run = run_traced(
-        [str(installed_command("bakefile")), "which"], cwd=project, env=_NO_ACTIVE_VENV
-    )
+    run = run_traced([str(installed_command("bakefile")), "which"], cwd=project, env=NO_ACTIVE_VENV)
 
     assert run.result.returncode == 0, run.result.stderr
     assert run.roles == {"first"}
     assert run.subprocesses("reinvoke") == []
     assert run.one("launcher")["path"] == "fast"
-    # which then asks the target Python's own bake, a second traced process
-    command_start = run.events("command_start")[0]
+    command_start = run.one("command_start")
     assert command_start["python"] == sys.executable
     assert "bake.cli.bakefile" in command_start["modules"]
+
+
+def test_bakefile_which_reads_the_target_version_without_starting_bake(project: Path) -> None:
+    run = run_traced([str(installed_command("bakefile")), "which"], cwd=project, env=NO_ACTIVE_VENV)
+
+    assert run.result.returncode == 0, run.result.stderr
+    assert "unable to query" not in run.result.stdout
+    assert len({line["pid"] for line in run.lines}) == 1

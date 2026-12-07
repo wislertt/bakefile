@@ -37,6 +37,7 @@ def init(
         console.error(f"File already exists at {ctx.obj.bakefile_path}. Use --force to overwrite.")
         raise typer.Exit(code=1)
 
+    # pre-3.15-lazy
     from bake.samples import simple
 
     write_bakefile(

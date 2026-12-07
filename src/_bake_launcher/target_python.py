@@ -1,6 +1,6 @@
-import logging
 import re
 import subprocess
+import sys
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
@@ -9,8 +9,22 @@ from typing import Literal
 from _bake_launcher import trace
 from _bake_launcher.inline import is_standalone_bakefile
 
-# under "bake" so BAKE_LOG's bake=<level> keeps covering these logs
-logger = logging.getLogger("bake.launcher")
+
+def _ignore(*_args: object, **_kwargs: object) -> None:
+    return None
+
+
+class _LauncherLogger:
+    def __getattr__(self, name: str) -> Callable[..., None]:
+        # no handler exists until something imports logging, so the first process never loads it
+        logging = sys.modules.get("logging")
+        if logging is None:
+            return _ignore
+        # under "bake" so BAKE_LOG's bake=<level> keeps covering these logs
+        return getattr(logging.getLogger("bake.launcher"), name)
+
+
+logger = _LauncherLogger()
 
 # bake passes its own run_uv; the launcher cannot import the uv package
 UvRunner = Callable[[list[str], Path], "subprocess.CompletedProcess[str]"]

@@ -30,7 +30,7 @@ bakefile add-inline
 
 ## lint
 
-Lint `bakefile.py` (or the entire project) with ruff format, ruff check, and ty. Disable any with `--no-ruff-format`, `--no-ruff-check`, or `--no-ty`:
+Lint `bakefile.py` (or the entire project) with ruff format, ruff check, and ty. Disable any with `--no-ruff-format`, `--no-ruff-check`, or `--no-ty`. bakefile does not install ruff or ty: it runs the versions it was tested with through `uv tool run` (`uvx`), so the first run needs index access to fill uv's tool cache:
 
 ```bash
 bakefile lint                   # Lint bakefile.py and all Python files

@@ -1,3 +1,4 @@
+import ast
 import re
 import tomllib
 from pathlib import Path
@@ -7,6 +8,7 @@ from packaging.version import Version
 
 PYPROJECT_PATH = Path("pyproject.toml")
 UV_LOCK_PATH = Path("uv.lock")
+TOOL_PINS_PATH = Path("src/bake/manage/tool_pins.py")
 
 _REQUIREMENT_NAME_PATTERN = re.compile(r"^\s*[A-Za-z0-9]([A-Za-z0-9._-]*[A-Za-z0-9])?")
 _HOLD_PATTERN = re.compile(r"#\s*hold\b")
@@ -177,4 +179,54 @@ def guard_invariants(lock_map: dict[str, set[str]], pyproject_text: str) -> list
         if lock_version < floor:
             violations.append(f"uv.lock version {lock_version} < floor {floor} for {name}")
 
+    base_names = {_normalize_name(_split_requirement(item)[0]) for item in base}
+    for item in locked:
+        name, spec, _ = _split_requirement(item)
+        if _normalize_name(name) in base_names or not spec.startswith("==") or "," in spec:
+            continue
+        try:
+            lock_version = Version(_lock_version(lock_map, name))
+        except ValueError as e:
+            violations.append(str(e))
+            continue
+        if Version(spec[2:]) != lock_version:
+            violations.append(
+                f"pin {spec[2:]} != uv.lock version {lock_version} for {name}, run bake update"
+            )
+
+    return violations
+
+
+def tool_pin_versions(tool_pins_text: str) -> dict[str, str]:
+    for node in ast.parse(tool_pins_text).body:
+        if isinstance(node, ast.Assign) and any(
+            isinstance(target, ast.Name) and target.id == "TOOL_PINS" for target in node.targets
+        ):
+            return ast.literal_eval(node.value)
+    raise ValueError("TOOL_PINS not found")
+
+
+def rewrite_tool_pins(lock_map: dict[str, set[str]], tool_pins_text: str) -> tuple[str, list[str]]:
+    changes: list[str] = []
+    for name, pin in tool_pin_versions(tool_pins_text).items():
+        version = _lock_version(lock_map, name)
+        if version == pin:
+            continue
+        tool_pins_text = tool_pins_text.replace(f'"{name}": "{pin}"', f'"{name}": "{version}"', 1)
+        changes.append(f"[tool pins] {name}: {pin} -> {version}")
+    return tool_pins_text, changes
+
+
+def guard_tool_pins(lock_map: dict[str, set[str]], tool_pins_text: str) -> list[str]:
+    violations: list[str] = []
+    for name, pin in tool_pin_versions(tool_pins_text).items():
+        try:
+            version = _lock_version(lock_map, name)
+        except ValueError as e:
+            violations.append(str(e))
+            continue
+        if version != pin:
+            violations.append(
+                f"tool pin {name} {pin} != uv.lock version {version}, run bake update"
+            )
     return violations

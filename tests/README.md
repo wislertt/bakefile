@@ -81,6 +81,7 @@ def test_reinvoke_with_detected_python(subprocess_mock, monkeypatch):
     - Run the installed `bake` and `bakefile` wrappers, or a fresh interpreter, with the startup trace on, against the repo's own environment
     - Check which process ran what, the launcher's fast path, and the modules each command loads
     - Example: `bake --help` in the repo runs in one process and never loads `loguru`
+    - A budget for a hand-written cut runs with `EAGER_IMPORTS` (PEP 810 lazy imports off), so it checks on 3.15 what 3.11 to 3.14 get; `test_lazy_imports.py` checks the lazy budget itself, that a `bakefile.py` stays eager with lazy imports on and forced off, the filter's allowlist against the installed dependencies, and the `# pre-3.15-lazy` reminder; `test_lazy_imports_bootstrap.py` runs the bootstrap source with `-c` in a fresh interpreter, as the re-invocation does, and checks its exit codes
 
 If a re-invoked script environment runs old code, uv reused a stale build of the local package: run `uv cache clean bakefile`.
 
@@ -123,6 +124,8 @@ The matrix, one module per area: `test_inline.py` and `test_project_states.py` (
 bake test-e2e
 uv run pytest tests/e2e/startup/test_project_level.py -v
 STARTUP_E2E_FULL=1 uv run pytest tests/e2e/ -n auto
+# on Python 3.15+, the same matrix with PEP 810 lazy imports forced off (ADR 0021)
+PYTHON_LAZY_IMPORTS=normal STARTUP_E2E_FULL=1 uv run pytest tests/e2e/ -n auto
 ```
 
 Each module's uv cache starts empty, so its environments always build the checkout as it is.
@@ -231,6 +234,7 @@ Shared test utilities are available in `tests/utils/`:
 - `env_vars.py` - Environment variable isolation
 - `logger.py` - Logger state management
 - `paths.py` - Path fixtures
+- `names.py` - `canonical_name`: a distribution name normalised as PEP 503 says
 - `projects.py` - Project fixtures (UV projects, empty folders, etc.)
 - `flaky.py` - Flaky test handling
 - `post_update.py` - `PostUpdateProcess`, which stands in for the second bake process of `bake update` (see [Stepped commands](#stepped-commands))
@@ -257,7 +261,7 @@ Available in `tests/conftest.py`:
 - `isolate_machine_locks` (autouse, `tests/unit/conftest.py`) - Point `machine_locks_dir()` at a temp folder, so a step with a machine lock never waits on, or blocks, a real bake on this machine
 - `real_ctx`, `log_console`, `terminal`, `platform_space` (`tests/unit/bakelib/spaces/base/conftest.py`) - For the stepped command tests: a context that is not dry in `tmp_path`, a console that is neither interactive nor in GitHub Actions (the log shape, which `real_ctx` and `terminal` build on), an interactive terminal captured in a buffer with no live redraw, and a fresh `PlatformSpace`
 - `no_real_platform_tools` (autouse, `tests/unit/conftest.py`) - Outside a dry run, refuse `setup_mise`, `install_mise_tools` and any `ctx.run` of a command that changes the machine or the project's dependencies (`brew`, `rustup`, `mise upgrade`, `uv sync`, `bake ... post-update` and the rest of its list), and fail the test at teardown if one was reached. Never weaken it: give the test Space its own steps, or use `mock_ctx`
-- `UV_EXCLUDE_NEWER=1 hour` (set in `pytest_configure`, `tests/conftest.py`) - uv skips files uploaded in the last hour, so a dependency mid-release with wheels for only some platforms cannot fail the suite. Set before any fixture runs, so module and session scoped builds get it too
+- `UV_EXCLUDE_NEWER=1 hour` (set in `pytest_configure`, `tests/conftest.py`) - uv skips files uploaded in the last hour, so a dependency mid-release with wheels for only some platforms cannot fail the suite. Set before any fixture runs, so module and session scoped builds get it too. With it set, any uv command run in the repo rewrites the repo's `uv.lock`, so `pytest_sessionfinish` fails the run if `uv.lock` changed: run uv in a temp project, or keep a test Space's lint and setup-dev to the steps it checks
 
 ## Guidelines
 

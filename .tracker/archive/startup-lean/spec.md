@@ -1,8 +1,8 @@
 # Lean startup for `bake` and `bakefile`
 
-Status: ready-for-agent
+Status: resolved
 
-Follow-up to [../startup/spec.md](../startup/spec.md). Reshaped on 2026-12-06 after two reviews of the first draft. The second review measured on Python 3.15.2 (deterministic module counts, paired median child CPU with 95% intervals) and is the evidence behind this version; see [notes.md](notes.md). Respects [ADR 0018](../../docs/adr/0018-launcher-outside-the-bake-package.md) (launcher outside the `bake` package), [ADR 0019](../../docs/adr/0019-bakebook-stays-on-basesettings.md) (`Bakebook` stays on `BaseSettings`) and [ADR 0020](../../docs/adr/0020-lazy-export-for-logging-only.md) (lazy export for logging only), which this spec amends and does not supersede.
+Follow-up to [../startup/spec.md](../startup/spec.md). Reshaped on 2026-12-06 after two reviews of the first draft. The second review measured on Python 3.15.2 (deterministic module counts, paired median child CPU with 95% intervals) and is the evidence behind this version; see [notes.md](notes.md). Respects [ADR 0018](../../../docs/adr/0018-launcher-outside-the-bake-package.md) (launcher outside the `bake` package), [ADR 0019](../../../docs/adr/0019-bakebook-stays-on-basesettings.md) (`Bakebook` stays on `BaseSettings`) and [ADR 0020](../../../docs/adr/0020-lazy-export-for-logging-only.md) (lazy export for logging only), which this spec amends and does not supersede.
 
 ## Problem Statement
 
@@ -113,6 +113,7 @@ Tickets in [issues/](issues/), in the order below. Each ticket is one commit, an
 - `urllib.request`, `urllib.error` and `http.client` move from module level into the functions that fetch a gitignore template or turn a file URL into a path. `urllib.parse` is cheap and may stay.
 - Behaviour, errors and exception types are unchanged.
 - Measured: 22 modules on every bakelib run, 10 to 18ms.
+- Recounted on the merged branch (2026-12-07, a bakelib `bake --help`): this cut alone removes 6 modules (`_scproxy`, `http`, `http.client`, `urllib.error`, `urllib.request`, `urllib.response`). With ticket 1, which drops the `email.*` modules dist metadata pulled in, the network and email modules loaded go from 35 to 10; the rest (`socket`, `ssl`, `selectors`, `base64`, `email`, `urllib.parse`) still load through other imports.
 
 ### Launcher without `logging` (ticket 3)
 
@@ -153,7 +154,7 @@ Tickets in [issues/](issues/), in the order below. Each ticket is one commit, an
 
 - Public names of `bake` and `bakelib` stay importable from the same places, with the same objects.
 - The re-invocation contract, command names and the meaning of `_BAKE_REINVOKED` are unchanged from the startup spec.
-- No dependency changes; Track B of the first draft moved to [../backlog/lean-dependencies.md](../backlog/lean-dependencies.md).
+- No dependency changes; Track B of the first draft moved to [../backlog/lean-dependencies.md](../../backlog/lean-dependencies.md).
 
 ## Testing Decisions
 
@@ -177,7 +178,7 @@ Tickets in [issues/](issues/), in the order below. Each ticket is one commit, an
 - Lazy exports for every public name of `bake` (dropped: one module saved, import cycles).
 - The stale catch for a 3.15 floor (ruff TID254, `require-lazy`, PLC0415 markers, a guard test): `requires-python` stays at 3.11 for years. Revisit when the floor moves.
 - A sweep of the remaining eager imports on the `bake` and `bakefile` command paths: dropped as a ticket. Cuts with measured cost can come as their own small tickets.
-- Dependency changes (ruff and ty to `[lint]`, filelock to `[lib]`, a dependency guard test): moved to [../backlog/lean-dependencies.md](../backlog/lean-dependencies.md) for their own spec.
+- Dependency changes (ruff and ty to `[lint]`, filelock to `[lib]`, a dependency guard test): moved to [../backlog/lean-dependencies.md](../../backlog/lean-dependencies.md) for their own spec.
 - A separate before/after report: each ticket records its own numbers.
 - Shipping PEP 810 lazy imports: ticket 5 only recommends.
 - Time targets or wall-time gating in CI.

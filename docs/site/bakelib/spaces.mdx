@@ -62,6 +62,8 @@ Available commands:
 - `bake update` - Upgrade dependencies (includes uv lock --upgrade)
 - ...and more (run `bake --help`)
 
+The ruff and ty steps run the project environment's ruff and ty (`uv run ruff`, `uv run ty`) when they are installed in `.venv`, so the project's lockfile picks their versions. Otherwise they run the versions bakefile was tested with through `uv tool run`, with ty pointed at `.venv` by `--python`.
+
 ## MintlifySpace
 
 `MintlifySpace` runs the [Mintlify CLI](https://www.mintlify.com/docs/cli) for a docs site kept in the repo:

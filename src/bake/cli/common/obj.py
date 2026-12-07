@@ -178,6 +178,7 @@ class BakefileObject:
             console.err.print(exc_to_show)
             console.err.print(f"Searched in: {self.search_dir}\n")
         else:
+            # pre-3.15-lazy
             from rich.traceback import Traceback
 
             console.err.print(

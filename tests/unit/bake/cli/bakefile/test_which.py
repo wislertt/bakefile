@@ -1,3 +1,4 @@
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
@@ -59,6 +60,51 @@ def test_probe_target_version_string_none_on_failure(monkeypatch: pytest.MonkeyP
 def test_probe_target_version_string_none_on_empty(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(which_mod.subprocess, "run", lambda *_a, **_k: _completed(""))
     assert _probe_target_version_string(Path("/venv/python")) is None
+
+
+def _is_dash_c_call(args: list[str]) -> bool:
+    return "-c" in args
+
+
+@dataclass
+class _Probe:
+    calls: list[list[str]] = field(default_factory=list)
+    metadata: Any = field(default_factory=lambda: _completed("", 1))
+    cli: Any = field(default_factory=lambda: _completed("", 1))
+
+
+@pytest.fixture
+def probe(monkeypatch: pytest.MonkeyPatch) -> _Probe:
+    probe = _Probe()
+
+    def fake_run(args: list[str], **_kwargs: Any) -> Any:
+        probe.calls.append(args)
+        return probe.metadata if _is_dash_c_call(args) else probe.cli
+
+    monkeypatch.setattr(which_mod.subprocess, "run", fake_run)
+    return probe
+
+
+def test_probe_target_version_string_reads_metadata_without_the_cli(probe: _Probe) -> None:
+    probe.metadata = _completed(_TARGET_RAW)
+    assert _probe_target_version_string(Path("/venv/python")) == _TARGET_RAW
+    [args] = probe.calls
+    assert args[:3] == [str(Path("/venv/python")), "-I", "-c"]
+
+
+def test_probe_target_version_string_falls_back_to_the_cli(probe: _Probe) -> None:
+    probe.cli = _completed(_TARGET_RAW)
+    assert _probe_target_version_string(Path("/venv/python")) == _TARGET_RAW
+    assert [args[1:] for args in probe.calls[1:]] == [["-m", "bake.cli.bake", "--version"]]
+
+
+def test_probe_target_version_string_none_when_metadata_and_cli_fail(probe: _Probe) -> None:
+    assert _probe_target_version_string(Path("/venv/python")) is None
+    assert _is_dash_c_call(probe.calls[0])
+    assert [args[1:3] for args in probe.calls[1:]] == [
+        ["-m", "bake.cli.bake"],
+        ["-m", "bake.cli.bakefile"],
+    ]
 
 
 def test_print_which_no_bakefile(

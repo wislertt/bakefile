@@ -1,9 +1,6 @@
 import hashlib
-import http.client
 import re
 import subprocess
-import urllib.error
-import urllib.request
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 
@@ -61,6 +58,11 @@ def _latest_sha() -> str:
 
 
 def _template(sha: str, path: str) -> str:
+    # pre-3.15-lazy
+    import http.client
+    import urllib.error
+    import urllib.request
+
     url = RAW_URL.format(sha=sha, path=path)
     try:
         with urllib.request.urlopen(url, timeout=60) as response:

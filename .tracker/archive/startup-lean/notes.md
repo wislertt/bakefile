@@ -11,7 +11,7 @@ Two reviews of the first draft followed. The second measured on Python 3.15.2 in
 - **New cuts found:** `urllib.request` and `http.client` at the top of two bakelib modules (22 modules, 10 to 18ms on every bakelib run).
 - **PEP 810 promoted** from parked to a time-boxed experiment: `-X lazy_imports=all` gave identical output in 8 checks, 304 modules instead of 480, 62 to 89ms less CPU (27%). Wider safety unverified.
 - **Dropped:** the stale catch (guards a 3.15 floor years away), the eager-import sweeps (targets came from noisy single rounds), the separate before/after report (each ticket records its own numbers).
-- **Track B moved** to [../backlog/lean-dependencies.md](../backlog/lean-dependencies.md): it also breaks `PythonSpace`'s `uv run ruff` and `uv run ty` where the project gets them only through bakefile, and `scripts/locked_pins.py` relaxes only base dependencies.
+- **Track B moved** to [../backlog/lean-dependencies.md](../../backlog/lean-dependencies.md): it also breaks `PythonSpace`'s `uv run ruff` and `uv run ty` where the project gets them only through bakefile, and `scripts/locked_pins.py` relaxes only base dependencies.
 - **Corrected figures:** `logging` 13ms is 5ms paired; pydantic-settings `asyncio` 36 to 41ms is 15ms. The dist-metadata loader is `pydantic.plugin._loader` pulling `importlib.metadata`; `email` is already loaded by then.
 - **Order by payoff on the daily path:** lazy `__version__`, bakelib network modules, launcher `logging`, `bakefile which`, PEP 810 experiment, bakelib lazy exports, upstream `asyncio`.
 

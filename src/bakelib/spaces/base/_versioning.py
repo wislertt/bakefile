@@ -24,6 +24,7 @@ def _git(*args: str) -> str:
 def _untagged_flow(
     schema: "zerv.StandardSchema", output_format: "zerv.OutputFormat | None" = None
 ) -> str:
+    # pre-3.15-lazy
     import zerv
 
     dirty = bool(_git("status", "--porcelain"))
@@ -42,6 +43,7 @@ def _untagged_flow(
 
 
 def _semver_normalize(value: str) -> str:
+    # pre-3.15-lazy
     import zerv
 
     return zerv.render(version=value, output_format="semver")
@@ -89,6 +91,7 @@ class _VersioningSpace(_CoreSpace):
     def _git_flow(
         self, schema: "zerv.StandardSchema", output_format: "zerv.OutputFormat | None" = None
     ) -> str:
+        # pre-3.15-lazy
         import zerv
 
         try:
@@ -138,6 +141,7 @@ class _VersioningSpace(_CoreSpace):
         version_format: "zerv.OutputFormat" = "semver",
         schema: "zerv.StandardSchema | None" = None,
     ) -> str:
+        # pre-3.15-lazy
         import zerv
 
         effective_schema = schema or self._version_schema

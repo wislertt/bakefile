@@ -81,6 +81,7 @@ class PreCommitSpace(BaseSpace):
         return sorted({stage for hook in self._get_git_hooks().values() for stage in hook.stages})
 
     def _config_hook_types(self) -> set[str]:
+        # pre-3.15-lazy
         import yaml
 
         try:

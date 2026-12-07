@@ -26,6 +26,12 @@ bakebook = Book()
 """
 
 
+@pytest.fixture(autouse=True)
+def eager_imports(monkeypatch: pytest.MonkeyPatch) -> None:
+    # an in-process run would otherwise turn lazy imports on for the whole test session
+    monkeypatch.setenv("PYTHON_LAZY_IMPORTS", "normal")
+
+
 @pytest.fixture
 def ran(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> list[Handover | None]:
     (tmp_path / "pyproject.toml").write_text('[project]\nname = "p"\nversion = "0"\n')

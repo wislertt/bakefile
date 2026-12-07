@@ -3,10 +3,14 @@ import re
 import pytest
 
 from scripts.locked_pins import (
+    TOOL_PINS_PATH,
     guard_invariants,
+    guard_tool_pins,
     parse_lock_versions,
     relax_locked_pins,
     rewrite_locked_pins,
+    rewrite_tool_pins,
+    tool_pin_versions,
 )
 
 PYPROJECT_TEMPLATE = """\
@@ -332,3 +336,57 @@ def test_hold_survives_relax_then_rewrite_cycle() -> None:
     assert '"rich==14.3.4", # hold' in final_text
     assert '"typer==0.27.2",' in final_text
     assert guard_invariants(lock_map, final_text) == []
+
+
+def test_guard_catches_stale_locked_only_pin() -> None:
+    pyproject_text = make_pyproject(
+        base_deps=["typer>=0.26.1"],
+        locked_pins=["shellingham==1.5.3", "typer==0.27.2"],
+    )
+    lock_map = parse_lock_versions(make_lock([("shellingham", "1.5.4"), ("typer", "0.27.2")]))
+
+    violations = guard_invariants(lock_map, pyproject_text)
+
+    assert violations == ["pin 1.5.3 != uv.lock version 1.5.4 for shellingham, run bake update"]
+
+
+TOOL_PINS_TEXT = """\
+# rewritten from uv.lock by `bake update`
+TOOL_PINS = {
+    "ruff": "0.17.6",
+    "ty": "1.2.0",
+}
+"""
+
+
+def test_tool_pins_rewritten_from_lock() -> None:
+    lock_map = parse_lock_versions(make_lock([("ruff", "0.18.0"), ("ty", "1.2.0")]))
+
+    new_text, changes = rewrite_tool_pins(lock_map, TOOL_PINS_TEXT)
+
+    assert new_text == TOOL_PINS_TEXT.replace('"ruff": "0.17.6"', '"ruff": "0.18.0"')
+    assert changes == ["[tool pins] ruff: 0.17.6 -> 0.18.0"]
+
+
+def test_tool_pins_guard_passes_when_pins_match_lock() -> None:
+    lock_map = parse_lock_versions(make_lock([("ruff", "0.17.6"), ("ty", "1.2.0")]))
+
+    assert guard_tool_pins(lock_map, TOOL_PINS_TEXT) == []
+
+
+def test_tool_pins_guard_catches_a_renovate_bump() -> None:
+    lock_map = parse_lock_versions(make_lock([("ruff", "0.17.7"), ("ty", "1.2.0")]))
+
+    violations = guard_tool_pins(lock_map, TOOL_PINS_TEXT)
+
+    assert violations == ["tool pin ruff 0.17.6 != uv.lock version 0.17.7, run bake update"]
+
+
+def test_tool_pins_guard_catches_a_tool_missing_from_lock() -> None:
+    lock_map = parse_lock_versions(make_lock([("ruff", "0.17.6")]))
+
+    assert guard_tool_pins(lock_map, TOOL_PINS_TEXT) == ["ty not found in uv.lock"]
+
+
+def test_shipped_tool_pins_cover_ruff_and_ty() -> None:
+    assert sorted(tool_pin_versions(TOOL_PINS_PATH.read_text())) == ["ruff", "ty"]

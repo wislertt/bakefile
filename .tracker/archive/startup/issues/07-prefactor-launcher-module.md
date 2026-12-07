@@ -3,7 +3,7 @@
 Status: resolved
 Blocked by: 02
 
-Spec: [../spec.md](../spec.md), phase 4, "Launcher"; [ADR 0018](../../../docs/adr/0018-launcher-outside-the-bake-package.md).
+Spec: [../spec.md](../spec.md), phase 4, "Launcher"; [ADR 0018](../../../../docs/adr/0018-launcher-outside-the-bake-package.md).
 
 ## What to build
 
