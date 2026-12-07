@@ -42,7 +42,10 @@ PACKAGES = frozenset(
     }
 )
 
-_DEFERRED = PACKAGES | sys.stdlib_module_names
+# os is always loaded from the stdlib folder; sysconfig costs an import and points into venvs
+_STDLIB_DIR = os.path.normcase(os.path.dirname(os.__file__)) + os.sep
+_SITE_PACKAGES = "site-packages" + os.sep
+_stdlib_importers: dict[str, bool] = {}
 
 # outside the codes of click (1, 2), bake (127, 130), sysexits (64 to 78), shells and signals (126+)
 EXIT_BAKEFILE_NOT_LOADED = 86
@@ -51,7 +54,28 @@ BAKEFILE_MODULE = "bakefile"
 
 
 def defers(importer: str, _name: str, _fromlist: object = None) -> bool:
-    return importer.partition(".")[0] in _DEFERRED
+    top = importer.partition(".")[0]
+    if top in PACKAGES:
+        return True
+    if top not in sys.stdlib_module_names:
+        return False
+    found = _stdlib_importers.get(importer)
+    if found is None:
+        module = sys.modules.get(importer)
+        if module is None:
+            return False
+        found = _stdlib_importers[importer] = _loaded_from_stdlib(module)
+    return found
+
+
+def _loaded_from_stdlib(module: object) -> bool:
+    # a user's sibling named like a stdlib module (calendar.py) is user code, so it stays eager
+    path = getattr(module, "__file__", None)
+    if not isinstance(path, str):
+        # builtin and frozen modules have no file
+        return True
+    path = os.path.normcase(path)
+    return path.startswith(_STDLIB_DIR) and not path[len(_STDLIB_DIR) :].startswith(_SITE_PACKAGES)
 
 
 def enable() -> None:

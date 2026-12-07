@@ -156,6 +156,55 @@ def test_bakefile_sibling_module_registers_commands_at_import(
     assert run.result.stdout.splitlines() == ["extra yes"]
 
 
+# bake never loads calendar, so the sibling wins; secrets or platform would already be loaded
+STDLIB_NAMED_BAKEFILE = """\
+import calendar
+import os
+
+from bake import Bakebook, console
+
+bakebook = Bakebook()
+
+
+@bakebook.command()
+def side_effect():
+    console.echo(f"{calendar.ORIGIN} {os.environ.get('SIDE_EFFECT_RAN', 'no')}")
+"""
+
+STDLIB_NAMED_SIBLING = """\
+import side_effect
+
+ORIGIN = "sibling"
+"""
+
+SIDE_EFFECT = """\
+import os
+
+os.environ["SIDE_EFFECT_RAN"] = "yes"
+"""
+
+
+@pytest.fixture(scope="module")
+def stdlib_named_project(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    return project_with_repo_venv(
+        tmp_path_factory.mktemp("lazy_stdlib_named") / "project",
+        {
+            "bakefile.py": STDLIB_NAMED_BAKEFILE,
+            "calendar.py": STDLIB_NAMED_SIBLING,
+            "side_effect.py": SIDE_EFFECT,
+        },
+    )
+
+
+@pytest.mark.parametrize(("in_process", "env"), _PROCESS_AND_MODE)
+def test_bakefile_sibling_named_like_a_stdlib_module_runs_its_imports_eagerly(
+    in_process: bool, env: dict[str, str], stdlib_named_project: Path
+) -> None:
+    run = _bake(stdlib_named_project, "side-effect", in_process=in_process, env=env)
+
+    assert run.result.stdout.splitlines() == ["sibling yes"]
+
+
 MARKER = "# pre-3.15-lazy"
 
 
