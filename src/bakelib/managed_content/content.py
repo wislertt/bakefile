@@ -13,19 +13,14 @@ from .engine import (
     ManagedContentError,
     ManagedFile,
     Plan,
-    Template,
-    WrittenFile,
     apply_plan,
     drop_detached,
     load_templates,
     plan_sync,
-    read_file,
     read_lock,
     relock,
     write_lock,
-    written_from_lock,
 )
-from .view import draw_blocks, draw_index
 
 EXIT_DRIFT = 1
 EXIT_ERROR = 2
@@ -108,65 +103,6 @@ class ManagedContent:
             console.error(f"{path}: drift, no Space produces it any more", markup=False)
         console.error("run `bake mc sync` to update managed content", markup=False)
         raise typer.Exit(EXIT_DRIFT)
-
-    def view(self, path: str | None) -> None:
-        with exit_on_error():
-            templates = load_templates(self.managed_files, self.values)
-            if path is None:
-                self._list_files(templates)
-                return
-            path = self._managed_path(path)
-            template = templates[path]
-            if not template.blocks:
-                console.info(f"{path}: no editable block; bake owns every line", markup=False)
-                return
-            text = read_file(self.root, path)
-            reading = template.read(text) if text is not None else None
-            if text is None or reading is None:
-                written = self._as_bake_writes_it(path, template, text)
-                text, spans = written.text, written.spans
-            else:
-                spans = reading.spans
-            for line in draw_blocks(text, spans):
-                console.echo(line, **console.VERBATIM, soft_wrap=True)
-
-    def _as_bake_writes_it(self, path: str, template: Template, current: str | None) -> WrittenFile:
-        written = written_from_lock(template, read_lock(self.root).get(path))
-        if current is None:
-            console.info(
-                f"{path}: does not exist yet. This is the file as bake would write it.",
-                markup=False,
-            )
-        else:
-            console.warning(
-                f"{path}: has changes outside its editable blocks: "
-                f"{template.first_mismatch(current).text}. "
-                f"This is the file as bake {written.wrote} it.",
-                markup=False,
-            )
-        return written
-
-    def _list_files(self, templates: Mapping[str, Template]) -> None:
-        counts = {
-            path: len(templates[path].blocks) if path in templates else None
-            for path in self.managed_files
-        }
-        for line in draw_index(counts):
-            console.echo(line, **console.VERBATIM, soft_wrap=True)
-
-    def _managed_path(self, path: str) -> str:
-        root, given = self.root.resolve(), (self.root / path).resolve()
-        if given.is_relative_to(root):
-            # as the keys are written: relative to the root, with forward slashes
-            path = given.relative_to(root).as_posix()
-        managed_file = self.managed_files.get(path)
-        if managed_file is None:
-            raise ManagedContentError(
-                f"{path}: not a managed file; `bake mc view` lists the managed files"
-            )
-        if managed_file.detached:
-            raise ManagedContentError(f"{path}: detached, bake no longer manages it")
-        return path
 
     def _plan(self, *, force: bool) -> Plan:
         with exit_on_error():

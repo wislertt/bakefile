@@ -44,7 +44,6 @@ def _mise_executable(name: str) -> str:
 UPDATE_ENV = "BAKE_UPDATE_EXPECTED"
 EXPECTED_SUFFIX = ".expected"
 BLOCKS_SUFFIX = ".blocks" + EXPECTED_SUFFIX
-EDITABLE_COMMENT = "(editable)"
 UPDATE_HINT = f"rerun with {UPDATE_ENV}=1 to rewrite the expected files"
 # renders offline: each github/gitignore template becomes one line naming it
 STAND_IN_GITIGNORE = Upstream(
@@ -175,14 +174,6 @@ class TemplateSuite:
         if self._sync(case, project_dir) != written:
             raise AssertionError(f"{case}: a second sync changed the project")
         self._assert_reads_back_to_defaults(case, project_dir)
-
-    def assert_no_editable_comment(self, case: TemplateCase, project_dir: Path) -> None:
-        text = self._sync(case, project_dir)[case.path].decode()
-        for number, line in enumerate(text.splitlines(), 1):
-            if EDITABLE_COMMENT in line:
-                raise AssertionError(
-                    f"{case}: line {number} is an {EDITABLE_COMMENT} comment: {line.strip()!r}"
-                )
 
     def assert_passes_jactionlint(
         self,

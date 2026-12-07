@@ -1,5 +1,4 @@
 import contextlib
-import re
 import tomllib
 from pathlib import Path
 
@@ -32,16 +31,6 @@ def ctx(project: Path) -> Context:
 def _hooks(project: Path) -> dict[str, list[str]]:
     config = yaml.safe_load((project / CONFIG).read_text())
     return {repo["repo"]: [hook["id"] for hook in repo["hooks"]] for repo in config["repos"]}
-
-
-def _with_option(text: str, hook: str, option: str) -> str:
-    # a hook's options block follows its last fixed key
-    keys = r"(?: {12}(?:name|entry|language|pass_filenames|stages): .*\n)*"
-    edited, count = re.subn(
-        rf"( {{10}}- id: {hook}\n{keys})", rf"\g<1>            {option}\n", text
-    )
-    assert count == 1
-    return edited
 
 
 class TestDefaults:
@@ -116,7 +105,12 @@ class TestSpaceHooks:
         config = project / CONFIG
         with ctx:
             TypecheckSpace().managed_content_sync()
-            config.write_text(_with_option(config.read_text(), "typecheck", "verbose: true"))
+            config.write_text(
+                config.read_text().replace(
+                    "# (editable) typecheck options\n",
+                    "# (editable) typecheck options\n            verbose: true\n",
+                )
+            )
             TypecheckSpace().managed_content_sync()
 
         loaded = yaml.safe_load(config.read_text())
@@ -165,6 +159,7 @@ BEFORE_THE_MOVE_LINT = """\
             entry: bake lint
             language: system
             pass_filenames: false
+            # (editable) lint options
 {% editable lint_options %}
 {% endeditable %}
           {% hook pre_commit_hooks %}
@@ -193,7 +188,10 @@ class TestTemplateMove:
             BeforeTheMoveSpace().managed_content_sync()
             text = config.read_text()
             for hook in ("check-yaml", "lint"):
-                text = _with_option(text, hook, "exclude: ^fixtures/")
+                text = text.replace(
+                    f"# (editable) {hook} options\n",
+                    f"# (editable) {hook} options\n            exclude: ^fixtures/\n",
+                )
             config.write_text(text)
             BeforeTheMoveSpace().managed_content_sync()
             ManagedSpace().managed_content_sync()
@@ -235,8 +233,8 @@ class TestRepoEdits:
             ManagedSpace().managed_content_sync()
 
         written = config.read_text()
-        assert "    - repo: https://github.com/gitleaks/gitleaks\n      rev: v8.31.0\n" in written
-        assert "pre-commit-hooks\n      rev: v6.1.0\n" in written
+        assert "      # (editable) pin\n      rev: v8.31.0\n" in written
+        assert "      # (editable) pin\n      rev: v6.1.0\n" in written
         assert _hooks(project)["https://github.com/astral-sh/ruff-pre-commit"] == ["ruff"]
 
     def test_a_repo_excludes_files_from_every_hook_or_from_one(
@@ -246,10 +244,14 @@ class TestRepoEdits:
         with ctx:
             ManagedSpace().managed_content_sync()
             text = config.read_text().replace(
-                "\nrepos:\n", "\nexclude: ^tests/snapshots/\nrepos:\n"
+                "# (editable) files no hook checks\n",
+                "# (editable) files no hook checks\nexclude: ^tests/snapshots/\n",
             )
             for hook in ("trailing-whitespace", "end-of-file-fixer", "lint"):
-                text = _with_option(text, hook, "exclude: ^fixtures/")
+                text = text.replace(
+                    f"# (editable) {hook} options\n",
+                    f"# (editable) {hook} options\n            exclude: ^fixtures/\n",
+                )
             text = text.replace('args: ["--maxkb=2000"]', 'args: ["--maxkb=500"]')
             config.write_text(text)
             ManagedSpace().managed_content_sync()

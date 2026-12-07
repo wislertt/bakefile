@@ -43,6 +43,7 @@ def _hook_text(hook_id: str, hook: GitHook) -> str:
         "  language: system\n"
         "  pass_filenames: false\n"
         f"  stages: [{', '.join(hook.stages)}]\n"
+        f"  # (editable) {hook_id} options\n"
         f"{{% editable {block} %}}\n"
         "{% endeditable %}\n"
     )

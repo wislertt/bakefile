@@ -1,3 +1,5 @@
-workflow_keys
+events
+permissions
+concurrency
 pin_zerv_versioning_wislertt_zerv
 versioning

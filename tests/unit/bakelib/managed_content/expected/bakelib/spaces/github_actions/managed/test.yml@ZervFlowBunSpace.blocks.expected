@@ -1,4 +1,5 @@
-workflow_keys
+permissions
+concurrency
 test_os
 test_runs_on
 test_timeout

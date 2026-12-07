@@ -1,4 +1,5 @@
-workflow_keys
+permissions
+concurrency
 lint_runs_on
 lint_timeout
 pin_lint_actions_checkout

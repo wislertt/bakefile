@@ -1,4 +1,4 @@
-# managed by bakefile; run `bake mc view <path>` to see what you may edit
+# managed by bakefile; edit only the parts marked "editable"
 
 # Created from github/gitignore@5e329a286aeb62cf9f7ffa6cf8721c4c3caae5b4
 # Templates: Global/VisualStudioCode, Global/Windows, Global/macOS, Python
@@ -341,4 +341,4 @@ __marimo__/
 .playwright-mcp/
 .scratch
 
-# Your own entries go below
+# (editable) more entries below

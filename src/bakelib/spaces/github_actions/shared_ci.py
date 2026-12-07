@@ -80,9 +80,7 @@ def _fill(
     for step in stack.steps.values():
         if workflow in step.workflows:
             text = with_step_pins(job_id, step.text.rstrip() + "\n", taken)
-            # the last phase ends the job's steps, so its blank line goes above the step
-            spaced = f"\n{text}" if step.phase == "after_test" else f"{text}\n"
-            managed_file = managed_file.insert(step.phase, spaced)
+            managed_file = managed_file.insert(step.phase, text + "\n")
             secrets |= step.secrets
     if shared.runs_hook_tool and stack.hook_tool_run is not None:
         tool, command = stack.hook_tool_run

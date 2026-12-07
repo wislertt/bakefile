@@ -1,5 +1,7 @@
-// managed by bakefile; run `bake mc view <path>` to see what you may edit
+// managed by bakefile; edit only the parts marked "editable"
 {
-    extends: ["config:recommended"],
     $schema: "https://docs.renovatebot.com/renovate-schema.json",
+    // (editable) presets
+    extends: ["config:recommended"],
+    // (editable) more entries below
 }

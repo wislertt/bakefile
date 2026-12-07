@@ -1,3 +1,3 @@
 zerv-versioning:
     name: zerv-versioning
-    uses: wislertt/zerv/.github/workflows/shared-zerv-versioning.yml@c6463ad31c2c92b78582c958316ccf0db5950181 # v0.8.48
+    uses: wislertt/zerv/.github/workflows/shared-zerv-versioning.yml@22b15cf3c1e426374174b84f4545feeef4bd402e # v0.8.47

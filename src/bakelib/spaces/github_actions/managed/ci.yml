@@ -1,13 +1,20 @@
 name: ci
 
-{% editable workflow_keys %}
 on:
+    # (editable) events
+{% editable events %}
     pull_request:
         types: [opened, synchronize, reopened]
+{% endeditable %}
 
+# (editable) permissions
+{% editable permissions %}
 permissions:
     contents: read
+{% endeditable %}
 
+# (editable) concurrency
+{% editable concurrency %}
 concurrency:
     group: ci-caller-${{ github.event.pull_request.number || github.ref }}
     cancel-in-progress: true

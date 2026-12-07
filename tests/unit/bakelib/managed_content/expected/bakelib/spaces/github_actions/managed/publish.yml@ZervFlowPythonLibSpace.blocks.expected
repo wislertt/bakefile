@@ -1,4 +1,5 @@
-workflow_keys
+permissions
+concurrency
 publish_runs_on
 publish_timeout
 pin_publish_actions_checkout

@@ -1,11 +1,14 @@
-# managed by bakefile; run `bake mc view <path>` to see what you may edit
+# managed by bakefile; edit only the parts marked "editable"
 name: lint
 
 on:
     workflow_call:
 
+# (editable) permissions
 permissions:
     contents: read
+
+# (editable) concurrency
 
 defaults:
     run:
@@ -14,19 +17,22 @@ defaults:
 jobs:
     lint:
         name: lint
-        runs-on: ubuntu-latest
-        timeout-minutes: 30
+        runs-on: ubuntu-latest # (editable)
+        timeout-minutes: 30 # (editable)
         steps:
             - name: checkout
+              # (editable) pin
               uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
             - name: setup-mise
+              # (editable) pin
               uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
 
             - name: cache-deps
               env:
                   CACHE_KEY_PREFIX: deps-${{ github.workflow }}-${{ github.job }}-${{ runner.os }}
                   CACHE_KEY_DEPS: ${{ hashFiles('uv.lock') }}
+              # (editable) pin
               uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
               with:
                   path: |
@@ -54,4 +60,6 @@ jobs:
             - name: run-lint
               run: bake lint --all-tiers
 
-    # additional jobs
+            # (editable) more steps below
+
+    # (editable) more jobs below

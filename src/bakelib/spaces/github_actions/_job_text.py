@@ -5,6 +5,7 @@ from .action_pins import ACTION
 
 # a job's body sits this far under its key, in a jobs file and in the rendered workflow
 JOB_BODY_INDENT = "    "
+PIN_MARKER = "# (editable) pin"
 # the closing quote of a quoted call is in the ref, so the block is everything after the `@`
 PINNED_USES = re.compile(
     rf"""(?P<indent> *)(?P<call>(?:- +)?uses: (?P<quote>["']?){ACTION}@)"""
@@ -65,7 +66,7 @@ def pin_blocks(job_name: str, job_text: str, taken: set[str]) -> Iterator[tuple[
         taken.add(block)
         yield (
             (
-                f"{match['indent']}{match['call']}"
+                f"{match['indent']}{PIN_MARKER}\n{match['indent']}{match['call']}"
                 f"{{% editable {block} %}}{match['ref']}{{% endeditable %}}\n"
             ),
             block,
