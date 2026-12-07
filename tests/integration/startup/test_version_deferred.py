@@ -32,8 +32,8 @@ bakebook = MyBakebook()
 
 BAKEFILES = {"plain": PLAIN_BAKEFILE, "bakelib": BAKELIB_BAKEFILE}
 
-# read only to print a version (--version, which)
-DIST_METADATA = "importlib.metadata._adapters"
+# parses METADATA only when a version is read; importlib.metadata itself loads early via pydantic
+DIST_METADATA = "email.parser"
 
 
 @pytest.fixture(scope="module", params=list(BAKEFILES))
