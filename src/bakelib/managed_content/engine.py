@@ -210,6 +210,7 @@ def _distribution(package: str) -> str:
 
 
 def _editable_source(direct_url: str | None) -> Path | None:
+    # pre-3.15-lazy
     from urllib.request import url2pathname
 
     if not direct_url:

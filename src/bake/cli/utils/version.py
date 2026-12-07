@@ -17,6 +17,7 @@ _PATH_STYLE = "magenta"
 
 
 def _get_version() -> str:
+    # pre-3.15-lazy
     # dist metadata loads 24 modules that only --version and which use (ADR 0020)
     from importlib.metadata import PackageNotFoundError, version
 

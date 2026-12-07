@@ -33,6 +33,7 @@ def _should_remove_path(path: Path, dry_run: bool) -> None:
 def remove_git_clean_candidates(
     git_clean_dry_run_output: str, exclude_patterns: set[str], dry_run: bool
 ) -> None:
+    # pre-3.15-lazy
     import pathspec
     from pathspec.patterns.gitignore.basic import GitIgnoreBasicPattern
 

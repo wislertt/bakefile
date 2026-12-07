@@ -66,6 +66,7 @@ class RefreshableCache(ABC, Generic[CachedT]):
         wait: "WaitBaseT | None" = None,
         cached_type: Any = None,
     ) -> None:
+        # pre-3.15-lazy
         from tenacity import stop_after_attempt, wait_none
 
         if isinstance(fetch_fn, FetchFn) and fetch_fn.key != key:
@@ -142,6 +143,7 @@ class RefreshableCache(ABC, Generic[CachedT]):
         return value
 
     def catch_refresh(self, func: Callable[P, T]) -> Callable[P, T]:
+        # pre-3.15-lazy
         from tenacity import retry, retry_if_exception_type
 
         @functools.wraps(func)
@@ -163,6 +165,7 @@ class RefreshableCache(ABC, Generic[CachedT]):
     def acatch_refresh(
         self, func: Callable[P, Awaitable[T]]
     ) -> Callable[P, Coroutine[Any, Any, T]]:
+        # pre-3.15-lazy
         from tenacity import retry, retry_if_exception_type
 
         @functools.wraps(func)
@@ -198,6 +201,7 @@ class KeyringCache(RefreshableCache[CachedT]):
         logger.debug(
             f"KeyringCache: getting entry for namespace='{self._namespace}', key='{self._key}'"
         )
+        # pre-3.15-lazy
         import keyring as kr
 
         data = kr.get_password(self._namespace, self._key)
@@ -215,6 +219,7 @@ class KeyringCache(RefreshableCache[CachedT]):
         logger.debug(
             f"KeyringCache: setting entry for namespace='{self._namespace}', key='{self._key}'"
         )
+        # pre-3.15-lazy
         import keyring as kr
 
         data = self._serialize_entry(value).decode()
@@ -228,6 +233,7 @@ class KeyringCache(RefreshableCache[CachedT]):
         logger.debug(
             f"KeyringCache: deleting entry for namespace='{self._namespace}', key='{self._key}'"
         )
+        # pre-3.15-lazy
         import keyring as kr
         from keyring.errors import PasswordDeleteError
 

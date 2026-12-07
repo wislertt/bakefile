@@ -272,6 +272,7 @@ class PythonSpace(BaseSpace):
 
     def _set_version(self, value: str) -> None:
         super()._set_version(value)
+        # pre-3.15-lazy
         import zerv
 
         self.ctx.run(f"uv version {zerv.render(version=value, output_format='pep440')}")

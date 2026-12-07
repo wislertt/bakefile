@@ -3,7 +3,7 @@ from pathlib import Path
 
 import pytest
 
-from tests.utils.startup_trace import TracedRun, installed_command, run_traced
+from tests.utils.startup_trace import EAGER_IMPORTS, TracedRun, installed_command, run_traced
 
 # loaded only by the tasks that need them (secrets, clean, locked or retried steps, gitignore)
 BAKELIB_BLOCKLIST = [
@@ -57,7 +57,7 @@ def bakelib_help(tmp_path_factory: pytest.TempPathFactory) -> TracedRun:
     run = run_traced(
         [str(installed_command("bake")), "--help"],
         cwd=project,
-        env={"VIRTUAL_ENV": sys.prefix},
+        env={"VIRTUAL_ENV": sys.prefix, **EAGER_IMPORTS},
     )
     assert run.result.returncode == 0, run.result.stderr
     return run

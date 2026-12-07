@@ -113,6 +113,7 @@ def _wait(
     say: Callable[[str], None],
     stop: threading.Event | None,
 ) -> None:
+    # pre-3.15-lazy
     from filelock import Timeout
 
     t0 = time.monotonic()
@@ -147,6 +148,7 @@ def machine_lock(
             f"Invalid machine lock name {name!r}: it names a file, so use letters, digits, "
             "'.', '_' and '-'."
         )
+    # pre-3.15-lazy
     from filelock import FileLock, Timeout
 
     say = say or _say

@@ -5,7 +5,7 @@ from collections.abc import Sequence
 from pathlib import Path
 from typing import NoReturn
 
-from _bake_launcher import target_python, trace
+from _bake_launcher import lazy_imports, target_python, trace
 from _bake_launcher.options import DEFAULT_FILE_NAME
 from _bake_launcher.target_python import CliModule
 from _bake_launcher.trace import ENV__BAKE_REINVOKED
@@ -22,13 +22,18 @@ def run_cli(
     sys.stdout.flush()
     sys.stderr.flush()
     # -P: keep cwd off sys.path so its packages can't shadow the bakefile's imports
-    argv = [str(python), "-P", "-m", cli_module, *args]
+    argv = [str(python), "-P", "-c", _bootstrap(), cli_module, *args]
     trace.subprocess_started(argv, "reinvoke")
     try:
         # argv is the user's own bake arguments, re-run in the script env without a shell
         return subprocess.run(argv, env=env, cwd=cwd).returncode  # NOSONAR
     except KeyboardInterrupt as e:
         raise SystemExit(130) from e
+
+
+def _bootstrap() -> str:
+    # its own source, not an import: the target may have an older bakefile without this module
+    return Path(lazy_imports.__file__).read_text(encoding="utf-8")
 
 
 def reinvoke(

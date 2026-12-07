@@ -3,7 +3,7 @@ from pathlib import Path
 
 import pytest
 
-from tests.utils.startup_trace import TracedRun, installed_command, run_traced
+from tests.utils.startup_trace import EAGER_IMPORTS, TracedRun, installed_command, run_traced
 
 BAKEFILE = """\
 import bakelib
@@ -65,7 +65,9 @@ def project(tmp_path_factory: pytest.TempPathFactory) -> Path:
 def _run(args: list[str], cwd: Path, returncode: int = 0) -> TracedRun:
     # uv python find picks the active venv, so every command runs in this one process
     run = run_traced(
-        [str(installed_command("bakefile")), *args], cwd=cwd, env={"VIRTUAL_ENV": sys.prefix}
+        [str(installed_command("bakefile")), *args],
+        cwd=cwd,
+        env={"VIRTUAL_ENV": sys.prefix, **EAGER_IMPORTS},
     )
     assert run.result.returncode == returncode, run.result.stdout + run.result.stderr
     return run

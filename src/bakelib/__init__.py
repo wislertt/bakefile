@@ -140,6 +140,7 @@ __all__ = [
 
 # importing every Space and Bakebook up front loads modules a bakefile never uses (ADR 0022)
 _SUBMODULES = {"params": "bakelib._params", "suppress": "bakelib.utils.suppress"}
+# pre-3.15-lazy
 _EXPORTS = {
     "BaseEnv": "bakelib.bakebooks.environ",
     "DevEnvBakebook": "bakelib.bakebooks.environ",

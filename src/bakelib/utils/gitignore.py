@@ -58,6 +58,7 @@ def _latest_sha() -> str:
 
 
 def _template(sha: str, path: str) -> str:
+    # pre-3.15-lazy
     import http.client
     import urllib.error
     import urllib.request

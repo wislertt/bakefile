@@ -70,6 +70,7 @@ class BaseLibSpace(SecretUtils[str | None], BaseSpace):
 
         key = f"{PUBLISH_TOKEN_KEY_PREFIX}{registry}"
         local_token = self._local_publish_token()
+        # pre-3.15-lazy
         from tenacity import stop_after_attempt
 
         stop = stop_after_attempt(1) if local_token else None

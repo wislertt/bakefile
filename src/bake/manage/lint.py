@@ -17,6 +17,7 @@ def run_ruff(
     dry_run: bool = False,
     echo: bool = True,
 ) -> subprocess.CompletedProcess[str]:
+    # pre-3.15-lazy
     from ruff.__main__ import find_ruff_bin
 
     ruff_bin = find_ruff_bin()
@@ -89,6 +90,7 @@ def run_ty_check(
     dry_run: bool = False,
     echo: bool = True,
 ) -> subprocess.CompletedProcess[str]:
+    # pre-3.15-lazy
     from ty.__main__ import find_ty_bin
 
     ty_bin = find_ty_bin()

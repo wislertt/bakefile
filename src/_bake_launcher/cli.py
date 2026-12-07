@@ -5,7 +5,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TypeVar
 
-from _bake_launcher import trace
+from _bake_launcher import lazy_imports, trace
 from _bake_launcher.handover import Handover
 from _bake_launcher.options import BakeOptions, expand_args, parse_bake_options, parse_bakefile_args
 from _bake_launcher.output import print_using
@@ -70,12 +70,14 @@ def bakefile() -> None:
 
 
 def _run_bake(handover: Handover | None) -> None:
+    lazy_imports.enable()
     from bake.cli.bake.main import main
 
     main(handover=handover)
 
 
 def _run_bakefile(handover: Handover | None) -> None:
+    lazy_imports.enable()
     from bake.cli.bakefile.main import main
 
     main(handover=handover)

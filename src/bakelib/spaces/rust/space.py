@@ -119,6 +119,7 @@ def run_rustup_update(
             check=False,
         )
 
+    # pre-3.15-lazy
     from tenacity import retry, retry_if_exception_type, stop_after_attempt
 
     def _timed_out_warning() -> None:
@@ -288,6 +289,7 @@ class RustSpace(BaseSpace):
         self._set_version_in_cargo_toml(value)
 
     def _set_version_in_cargo_toml(self, version: str) -> None:
+        # pre-3.15-lazy
         import zerv
 
         version = zerv.render(version=version, output_format="semver")

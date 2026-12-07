@@ -96,6 +96,7 @@ __all__ = [
 ]
 
 
+# pre-3.15-lazy
 def __getattr__(name: str) -> Any:
     if name == "__version__":
         from bake.cli.utils.version import _get_version

@@ -2,12 +2,18 @@ import sys
 
 import pytest
 
-from tests.utils.startup_trace import REPO_ROOT, TracedRun, installed_command, run_traced
+from tests.utils.startup_trace import (
+    EAGER_IMPORTS,
+    REPO_ROOT,
+    TracedRun,
+    installed_command,
+    run_traced,
+)
 
 
 @pytest.fixture(scope="module")
 def bake_help() -> TracedRun:
-    run = run_traced([str(installed_command("bake")), "--help"], cwd=REPO_ROOT)
+    run = run_traced([str(installed_command("bake")), "--help"], cwd=REPO_ROOT, env=EAGER_IMPORTS)
     assert run.result.returncode == 0, run.result.stderr
     return run
 

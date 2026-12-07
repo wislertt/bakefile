@@ -81,6 +81,7 @@ def test_reinvoke_with_detected_python(subprocess_mock, monkeypatch):
     - Run the installed `bake` and `bakefile` wrappers, or a fresh interpreter, with the startup trace on, against the repo's own environment
     - Check which process ran what, the launcher's fast path, and the modules each command loads
     - Example: `bake --help` in the repo runs in one process and never loads `loguru`
+    - A budget for a hand-written cut runs with `EAGER_IMPORTS` (PEP 810 lazy imports off), so it checks on 3.15 what 3.11 to 3.14 get; `test_lazy_imports.py` checks the lazy budget itself
 
 If a re-invoked script environment runs old code, uv reused a stale build of the local package: run `uv cache clean bakefile`.
 
@@ -123,6 +124,8 @@ The matrix, one module per area: `test_inline.py` and `test_project_states.py` (
 bake test-e2e
 uv run pytest tests/e2e/startup/test_project_level.py -v
 STARTUP_E2E_FULL=1 uv run pytest tests/e2e/ -n auto
+# on Python 3.15+, the same matrix with PEP 810 lazy imports forced off (ADR 0021)
+PYTHON_LAZY_IMPORTS=normal STARTUP_E2E_FULL=1 uv run pytest tests/e2e/ -n auto
 ```
 
 Each module's uv cache starts empty, so its environments always build the checkout as it is.

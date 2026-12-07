@@ -1,5 +1,5 @@
 ---
-status: proposed
+status: accepted
 ---
 
 # PEP 810 lazy imports with a filter on 3.15+ targets
@@ -14,6 +14,9 @@ This amends [ADR 0018](0018-launcher-outside-the-bake-package.md), whose first r
 
 ## Consequences
 
-- The re-invocation command gains a stdlib-only bootstrap that sets the mode and filter and then runs `bake.cli.bake` or `bake.cli.bakefile` as `__main__`. It must still work against an older bakefile in the target and leave the pre-run and healing probes (`-I -c "import ..."`) eager, so a broken environment is still caught before a task runs.
-- The filter's list of known dependencies lives in `_bake_launcher` and needs a new entry when bake gains a dependency; a package missing from it stays eager, which is slower but safe.
+- The re-invocation command becomes `<python> -P -c <bootstrap> bake.cli.bake|bake.cli.bakefile <args>`. The bootstrap is the source of `_bake_launcher/lazy_imports.py`, passed as text rather than imported, so it works against an older bakefile in the target: it sets the mode and filter, then runs the CLI module as `__main__` with `runpy`. The pre-run and healing probes (`-I -c "import ..."`) stay eager, so a broken environment is still caught before a task runs.
+- The in-process path (the first process is already the target Python, as with `uv run bake` or an activated project venv) calls the same `enable()` before it imports `bake`, so the common project-level case gets the saving too.
+- A user who sets `PYTHON_LAZY_IMPORTS` (or `-X lazy_imports`) keeps that mode: `PYTHON_LAZY_IMPORTS=normal` turns the filter off, which is how the e2e matrix and the import budget tests for the hand-written cuts run eager.
+- The filter's list of known dependencies lives in `_bake_launcher` and needs a new entry when bake gains a dependency; a package missing from it stays eager, which is slower but safe. A unit test fails when an installed base dependency of `bakefile`, or one of theirs, is missing.
 - An import error inside bake or a known dependency can now surface at first use instead of at load. The e2e matrix runs with the mode forced on and off to keep this covered.
+- Hand-written laziness the filter makes redundant on 3.15 (imports moved into functions for startup, bakelib's `_EXPORTS`, the `__getattr__` of ADR 0020) carries a `# pre-3.15-lazy` marker, and a unit test lists every marked place once `requires-python` reaches 3.15. The bootstrap's `sys.version_info >= (3, 15)` gate is flagged by ruff's UP036 at the same point.

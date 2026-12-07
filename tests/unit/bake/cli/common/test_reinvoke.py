@@ -72,8 +72,8 @@ def test_reinvoke_with_detected_python(
     if should_reinvoke:
         call = subprocess_mock[0]
         assert call.args[0] == str(detected_python)
-        assert "-m" in call.args
-        assert "bake.cli.bake" in call.args
+        assert call.args[1:3] == ["-P", "-c"]
+        assert call.args[4] == "bake.cli.bake"
         assert call.env.get(ENV__BAKE_REINVOKED) == "1"
 
 

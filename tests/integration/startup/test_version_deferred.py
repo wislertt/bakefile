@@ -3,7 +3,7 @@ from pathlib import Path
 
 import pytest
 
-from tests.utils.startup_trace import installed_command, run_traced
+from tests.utils.startup_trace import EAGER_IMPORTS, installed_command, run_traced
 
 PLAIN_BAKEFILE = """\
 from bake import Bakebook, console
@@ -48,7 +48,9 @@ def project(request: pytest.FixtureRequest, tmp_path_factory: pytest.TempPathFac
 def test_bake_without_version_does_not_read_dist_metadata(project: Path, args: list[str]) -> None:
     # uv python find picks the active venv, so bake runs the bakefile in its own process
     run = run_traced(
-        [str(installed_command("bake")), *args], cwd=project, env={"VIRTUAL_ENV": sys.prefix}
+        [str(installed_command("bake")), *args],
+        cwd=project,
+        env={"VIRTUAL_ENV": sys.prefix, **EAGER_IMPORTS},
     )
     assert run.result.returncode == 0, run.result.stderr
     assert run.one("handover")["mode"] == "in_process"
