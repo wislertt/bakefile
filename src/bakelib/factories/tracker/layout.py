@@ -5,7 +5,8 @@ from pathlib import Path
 from bakelib.factories.checks import gitignored, report_problems
 
 TRACKER = ".tracker"
-TOP_LEVEL = ("backlog", "active", "archive", ".scratch")
+KEPT_FOLDERS = ("backlog", "active", "archive")
+TOP_LEVEL = (*KEPT_FOLDERS, ".scratch")
 SPEC_FOLDERS = ("active", "archive")
 _SLUG = r"[a-z0-9]+(?:-[a-z0-9]+)*"
 TICKET_NAME = re.compile(rf"\d{{2,}}-{_SLUG}\.md")

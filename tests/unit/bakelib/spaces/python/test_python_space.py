@@ -48,7 +48,7 @@ class TestPythonSpace:
 
         err = strip_ansi(capsys.readouterr().err)
         assert "uv run ruff format --exit-non-zero-on-format ." in err
-        assert "uv run ruff check --fix --exit-non-zero-on-fix ." in err
+        assert "uv run ruff check --fix --exit-non-zero-on-fix --extend-select ERA001 ." in err
         assert "uv run ty check --error-on-warning --no-progress ." in err
         assert "uv tool run" not in err
 
@@ -67,9 +67,43 @@ class TestPythonSpace:
         ruff = f"uv tool run ruff@{TOOL_PINS['ruff']}"
         ty = f"uv tool run ty@{TOOL_PINS['ty']}"
         assert f"{ruff} format --exit-non-zero-on-format ." in err
-        assert f"{ruff} check --fix --exit-non-zero-on-fix ." in err
+        assert f"{ruff} check --fix --exit-non-zero-on-fix --extend-select ERA001 ." in err
         # without --python, ty under uv tool run resolves imports against its own tool env
         assert f"{ty} check --python .venv --error-on-warning --no-progress ." in err
+
+    def test_lint_turns_on_the_commented_out_code_rule(
+        self, mock_ctx: Context, capsys: pytest.CaptureFixture
+    ) -> None:
+        with mock_ctx:
+            PythonSpace().lint()
+
+        err = strip_ansi(capsys.readouterr().err)
+        assert "ruff check --fix --exit-non-zero-on-fix --extend-select ERA001 ." in err
+
+    @pytest.mark.parametrize(
+        ("rules", "command"),
+        [
+            (
+                ("ERA001", "T20"),
+                "ruff check --fix --exit-non-zero-on-fix --extend-select ERA001,T20 .",
+            ),
+            ((), "ruff check --fix --exit-non-zero-on-fix ."),
+        ],
+    )
+    def test_a_bakebook_changes_or_empties_the_extra_ruff_rules(
+        self,
+        mock_ctx: Context,
+        capsys: pytest.CaptureFixture,
+        rules: tuple[str, ...],
+        command: str,
+    ) -> None:
+        class OwnRulesBakebook(PythonSpace):
+            ruff_extend_select = rules
+
+        with mock_ctx:
+            OwnRulesBakebook().lint()
+
+        assert command in strip_ansi(capsys.readouterr().err)
 
     def test_runs_pytest_with_coverage(
         self, mock_ctx: Context, capsys: pytest.CaptureFixture

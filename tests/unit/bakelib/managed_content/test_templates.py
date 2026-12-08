@@ -5,7 +5,7 @@ import pytest
 from bakelib.factories import (
     BaseFactory,
     LocalMarkdownTrackerFactory,
-    LocalMarkdownWithGitHubTrackerFactory,
+    ZervFlowFactory,
 )
 from bakelib.managed_content.testing import STAND_IN_GITIGNORE, TemplateCase, TemplateSuite
 from bakelib.spaces.base import CiStep
@@ -140,7 +140,7 @@ class LocalMarkdownFactory(LocalMarkdownTrackerFactory, BaseFactory):
     pass
 
 
-class LocalMarkdownWithGitHubFactory(LocalMarkdownWithGitHubTrackerFactory, BaseFactory):
+class ZervFlowLocalMarkdownFactory(ZervFlowFactory, LocalMarkdownFactory):
     pass
 
 
@@ -150,7 +150,6 @@ SUITE = TemplateSuite(
     gitignore_upstream=GITHUB_GITIGNORE_SNAPSHOT,
     space_attrs={
         DvcSpace: {"dvc_remote_name": "origin", "dvc_remote_url": "s3://bucket"},
-        LocalMarkdownWithGitHubTrackerFactory: {"github_issues_repo": "acme/widgets"},
     },
     spaces=[
         ZervFlowPythonSpace,
@@ -166,7 +165,7 @@ SUITE = TemplateSuite(
         ZervFlowStepsSpace,
         DvcPreCommitSpace,
         LocalMarkdownFactory,
-        LocalMarkdownWithGitHubFactory,
+        ZervFlowLocalMarkdownFactory,
     ],
 )
 CASES = SUITE.cases()

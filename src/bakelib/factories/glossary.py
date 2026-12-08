@@ -68,7 +68,12 @@ BAKEFILE_TOPIC = GlossaryTopic(
             "Editable block",
             "A marked part of a managed file whose content the repo owns, kept across "
             "template upgrades.",
-            avoid="hole, editable (as a noun), region, managed block",
+            avoid="hole, editable (as a noun), region",
+        ),
+        GlossaryTerm(
+            "Managed block",
+            "A part of a managed file that bake writes, from the template's own text or "
+            "through a template hook; bake reverts a hand edit to it.",
         ),
     ),
 )
@@ -87,9 +92,8 @@ FACTORY_TOPIC = GlossaryTopic(
         ),
         GlossaryTerm(
             "Factory slot",
-            "One swappable part of a Factory (ticket tracker, ticket source, git host, "
-            "orchestrator, runner, observability platform), filled in a project by exactly one "
-            "variant. The agent harness and the model are not slots.",
+            "One swappable part of a Factory, filled by a variant listed in the bakebook's "
+            "bases. bakelib has one, the ticket tracker, which takes exactly one variant.",
             avoid="plugin, adapter, component, provider, service",
         ),
         GlossaryTerm(

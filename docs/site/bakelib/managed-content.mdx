@@ -747,11 +747,11 @@ A template may also be a Python string: `ManagedFile.from_text(CI_TEMPLATE, pack
 
 Bake adds the header; the template starts with the file's first real line. The path's file type picks the comment syntax:
 
-| File type                                                                 | Header                                                                                 |
-| ------------------------------------------------------------------------- | -------------------------------------------------------------------------------------- |
-| `.yaml`, `.yml`, `.toml`, `.py`, `.sh`, `.gitignore` and other `.*ignore` | `# managed by bakefile; edit only the parts marked "editable"`                         |
-| `.ts`, `.js`, `.mjs`, `.cjs`, `.json5`, `.jsonc`                          | `// managed by bakefile; edit only the parts marked "editable"`                        |
-| `.md`                                                                     | `<!-- managed by bakefile; edit only the parts marked "editable" -->` and a blank line |
+| File type                                                                             | Header                                                                                 |
+| ------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------- |
+| `.yaml`, `.yml`, `.toml`, `.py`, `.sh`, `.gitignore` and other `.*ignore`, `.gitkeep` | `# managed by bakefile; edit only the parts marked "editable"`                         |
+| `.ts`, `.js`, `.mjs`, `.cjs`, `.json5`, `.jsonc`                                      | `// managed by bakefile; edit only the parts marked "editable"`                        |
+| `.md`                                                                                 | `<!-- managed by bakefile; edit only the parts marked "editable" -->` and a blank line |
 
 Plain `.json` (no comments) and any other file type fail when the template loads. Shebang files are not supported yet.
 
@@ -848,22 +848,22 @@ Bake fails at load, before writing anything, on a malformed or near-miss tag (`{
 
 ### Rules for templates
 
-**What must be editable.** Every part of a template that can reasonably differ between repos has a seam, so a repo never copies a template to change one line. Pick the seam by who reads the text: a block is editable only when it holds facts only the repo knows and no skill, check or bake code reads its structure; a structured variation, such as a flag a skill acts on, is a bakefile value bake validates at load; text a Space adds at a known place is a template hook. So runners and timeouts, every pinned `uses:`, tool revisions, triggers, workflow `permissions:` and `concurrency:`, a pre-commit hook's options and other values a repo may tune are editable blocks. A value several templates must agree on, such as the release branch, is one setting fed to each as a bakefile value. Every workflow ends in a catch-all block for the repo's own jobs and every job ends its steps in one for the repo's own steps; a config file that is not a workflow ends in a catch-all `repo` block for the repo's own entries. A Steering file (the Factory's `AGENTS.md`, `CODING_STANDARDS.md`, `docs/agents/` files and glossaries) is read by agents, skills and checks, so it has no catch-all and no block for text that merely varies: only the parts that hold the repo's own facts are editable (the `AGENTS.md` and `CODING_STANDARDS.md` `body`, the `repo` entries of `GLOSSARY-MAP.md` and of the Steering map), and other repo notes go in the `AGENTS.md` body or a doc it points to.
+**What must be editable.** Every part of a template that can reasonably differ between repos has a seam, so a repo never copies a template to change one line. Pick the seam by who reads the text: a block is editable only when it holds facts only the repo knows and no skill, check or bake code reads its structure; a structured variation, such as a flag a skill acts on, is a bakefile value bake validates at load; text a Space adds at a known place is a template hook. So runners and timeouts, every pinned `uses:`, tool revisions, triggers, workflow `permissions:` and `concurrency:`, a pre-commit hook's options and other values a repo may tune are editable blocks. A value several templates must agree on, such as the release branch, is one setting fed to each as a bakefile value. Every workflow ends in a catch-all block for the repo's own jobs and every job ends its steps in one for the repo's own steps; a config file that is not a workflow ends in a catch-all `repo` block for the repo's own entries. A Steering file (the Factory's `AGENTS.md`, `CODING_STANDARDS.md`, `CONTRIBUTING.md`, `docs/agents/` files and glossaries) is read by agents, skills and checks, so it has no catch-all and no block for text that merely varies: only the parts that hold the repo's own facts are editable (the `AGENTS.md` `intro` and `body`, the `CODING_STANDARDS.md` `body`, the `repo` entries of `CONTRIBUTING.md`, of `GLOSSARY-MAP.md` and of the Steering map), and other repo notes go in the `AGENTS.md` body or a doc it points to.
 
 **Naming.** Block names are the keys in `bake.lock`, so they follow one convention across templates:
 
-| Kind                                              | Name                                                                         | Example                                    |
-| ------------------------------------------------- | ---------------------------------------------------------------------------- | ------------------------------------------ |
-| Workflow-level block                              | no prefix                                                                    | `events`, `permissions`, `concurrency`     |
-| Job-level block                                   | `<job>_<thing>`, the full job id in snake case                               | `trivy_scan_runs_on`, `trivy_scan_with`    |
-| Pinned `uses:`                                    | `pin_<job>_<owner>_<repo>`, lowercase, each run of other characters one `_`  | `pin_trivy_scan_aquasecurity_trivy_action` |
-| Pinned pre-commit `rev:`                          | `pin_<owner>_<repo>`                                                         | `pin_gitleaks_gitleaks`                    |
-| Options of a pre-commit hook                      | `<hook id>_options`, in every hook                                           | `check_yaml_options`                       |
-| Catch-all for jobs                                | `jobs`, in every workflow                                                    | `jobs`                                     |
-| Catch-all for steps                               | `<job>_steps`, in every job                                                  | `gitleaks_steps`                           |
-| Catch-all in a config file that is not a workflow | `repo`                                                                       | `repo`                                     |
-| The repo's own part of a Steering file            | `body` for a whole body, `repo` for entries at its end                       | `body`, `repo`                             |
-| Template hook                                     | what goes in, not who inserts it; a hook inside a block has the block's name | `pre_commit_hooks`, `gitleaks_env`         |
+| Kind                                              | Name                                                                            | Example                                    |
+| ------------------------------------------------- | ------------------------------------------------------------------------------- | ------------------------------------------ |
+| Workflow-level block                              | no prefix                                                                       | `events`, `permissions`, `concurrency`     |
+| Job-level block                                   | `<job>_<thing>`, the full job id in snake case                                  | `trivy_scan_runs_on`, `trivy_scan_with`    |
+| Pinned `uses:`                                    | `pin_<job>_<owner>_<repo>`, lowercase, each run of other characters one `_`     | `pin_trivy_scan_aquasecurity_trivy_action` |
+| Pinned pre-commit `rev:`                          | `pin_<owner>_<repo>`                                                            | `pin_gitleaks_gitleaks`                    |
+| Options of a pre-commit hook                      | `<hook id>_options`, in every hook                                              | `check_yaml_options`                       |
+| Catch-all for jobs                                | `jobs`, in every workflow                                                       | `jobs`                                     |
+| Catch-all for steps                               | `<job>_steps`, in every job                                                     | `gitleaks_steps`                           |
+| Catch-all in a config file that is not a workflow | `repo`                                                                          | `repo`                                     |
+| The repo's own part of a Steering file            | `body` for a whole body, `intro` for its opening, `repo` for entries at its end | `body`, `intro`, `repo`                    |
+| Template hook                                     | what goes in, not who inserts it; a hook inside a block has the block's name    | `pre_commit_hooks`, `gitleaks_env`         |
 
 When one job pins the same action twice, as a CI step inserted into a shared workflow can (a second `actions/cache` in `lint`), bake names the repeat with the next free number: `pin_lint_actions_cache_2`, then `_3`. The number follows the order the pins appear in, so moving a step above another swaps their stored pins.
 

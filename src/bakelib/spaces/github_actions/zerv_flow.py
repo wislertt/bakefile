@@ -364,6 +364,9 @@ class ZervFlowGitHubActionsSpace(GitHubActionsSpace):
         declared = {name: _declared_jobs(name, getattr(jobs, name)) for name in WORKFLOW_PATHS}
         return _Flow(jobs, declared)
 
+    def _declared_zerv_flow_jobs(self, workflow: str) -> Mapping[str, str]:
+        return self._flow().declared[workflow]
+
     def _get_managed_files(self) -> dict[str, ManagedFile]:
         flow_jobs = self._flow().jobs
         files = {

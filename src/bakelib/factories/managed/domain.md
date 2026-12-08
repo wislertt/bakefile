@@ -7,7 +7,7 @@ How the engineering skills should consume this repo's domain documentation when 
 - **`GLOSSARY-MAP.md`** at the repo root, and every glossary it lists.
 - **`docs/adr/`**: read ADRs that touch the area you're about to work in.
 
-If any of these files don't exist, **proceed silently**. Don't flag their absence; don't suggest creating them upfront. The `/domain-modeling` skill (reached via `/grill-with-docs` and `/improve-codebase-architecture`) creates them lazily when terms or decisions actually get resolved.
+If a glossary doesn't exist, or `docs/adr/` holds no ADR yet, **proceed silently**. Don't flag the absence; don't suggest writing one upfront. The `/domain-modeling` skill (reached via `/grill-with-docs` and `/improve-codebase-architecture`) writes a glossary or an ADR when terms or decisions actually get resolved. `docs/adr/` always exists: bake keeps it with a `.gitkeep`.
 
 ## File structure
 

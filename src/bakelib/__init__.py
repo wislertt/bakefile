@@ -19,7 +19,7 @@ if TYPE_CHECKING:
     from bakelib.factories import (
         BaseFactory,
         LocalMarkdownTrackerFactory,
-        LocalMarkdownWithGitHubTrackerFactory,
+        ZervFlowFactory,
     )
     from bakelib.managed_content import ManagedFile
     from bakelib.spaces.base import (
@@ -108,7 +108,6 @@ __all__ = [
     "LintStep",
     "LintSteps",
     "LocalMarkdownTrackerFactory",
-    "LocalMarkdownWithGitHubTrackerFactory",
     "ManagedFile",
     "MediaDvcSpace",
     "MetaBakebook",
@@ -137,6 +136,7 @@ __all__ = [
     "UpdateStep",
     "UpdateSteps",
     "Warn",
+    "ZervFlowFactory",
     "ZervFlowGitHubActionsSpace",
     "__version__",
     "get_bakebook",
@@ -169,7 +169,7 @@ _EXPORTS_BY_MODULE = {  # pre-3.15-lazy
     "bakelib.factories": (
         "BaseFactory",
         "LocalMarkdownTrackerFactory",
-        "LocalMarkdownWithGitHubTrackerFactory",
+        "ZervFlowFactory",
     ),
     "bakelib.managed_content": ("ManagedFile",),
     "bakelib.spaces.base": (

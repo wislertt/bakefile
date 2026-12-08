@@ -1,12 +1,12 @@
 <!-- managed by bakefile; edit only the parts marked "editable" -->
 
-<!-- (editable) this repo's own standards, down to "Steering files" -->
-
 # CODING_STANDARDS.md
 
-**Coding standards for bakefile, enforced in review**
+Mechanical rules live in the lint command (`bake lint`). This file holds the judgement calls.
 
-Mechanical rules live in `ruff` and `ty` (`bake lint`). This file holds the judgement calls.
+<!-- (editable) this repo's own standards, down to "Comments" -->
+
+The lint command runs `ruff` and `ty`.
 
 ## Naming
 
@@ -62,15 +62,25 @@ assert "git submodule update --init --recursive" in err
 
 - A new lint check of repo files reports through `report_problems` and filters with `gitignored` from `src/bakelib/factories/checks.py`, not its own copies.
 
-## Reference
+## House rules
 
-Read the matching file when working in that area:
+- In prose and in comments, write a comma, a colon, parentheses or a new sentence where an em dash or an en dash would go.
 
-- Bakebook class, commands, env vars, context: `src/bake/bakebook/README.md`
-- `console` output helpers and colors: `src/bake/ui/README.md`
-- Verbosity and logging config (user-facing: `docs/site/usage/logging.mdx`): `src/bake/ui/logger/README.md`
-- GitHub Actions caching: `CONTRIBUTING.md`
-- Writing a managed-content template (what must be editable, block and hook names, comment markers): "Rules for templates" in `docs/site/bakelib/managed-content.mdx`
+## Comments
+
+- A comment says why, not what.
+- The comments worth keeping: a license header, behaviour forced by a dependency, platform, vendor or protocol, a doc comment on a public API, a link to an issue or RFC for a constraint the code cannot express.
+- A surprise in the repo's own code gets a rename or a restructure, not a comment.
+- No comment tells the story of the change or of the session that made it.
+
+## Prose
+
+For docs, commit messages, PR bodies and tickets:
+
+- One name per thing.
+- Name the mechanism or the number.
+- One idea per sentence.
+- Write for a reader who has not seen the session.
 
 ## Steering files
 

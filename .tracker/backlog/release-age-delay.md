@@ -2,7 +2,7 @@
 
 Status: needs-triage
 
-Raised on 2026-12-06 after zerv 0.8.48 went out as a partial release (see [stepped-publish.md](stepped-publish.md)). A delay before taking a new release guards against supply-chain attacks (a malicious version is often yanked within days) and against partial releases.
+Raised on 2026-12-06 after zerv 0.8.48 went out as a partial release (see "Adoption" in [the stepped commands notes](../active/stepped-commands/notes.md)). A delay before taking a new release guards against supply-chain attacks (a malicious version is often yanked within days) and against partial releases.
 
 ## Problem
 

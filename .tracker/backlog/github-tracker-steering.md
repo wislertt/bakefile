@@ -11,4 +11,5 @@ Raised on 2026-12-07 during factory-steering, which covers the local-markdown tr
 - How retro marks notes as read: deleting committed files works on git; issue comments need another acknowledgement.
 - Whether the tracker lint check has a GitHub equivalent (label or `Status` hygiene through `gh`), or none.
 - Which `steering.md` map rows a GitHub tracker contributes, and what `docs/agents/issue-tracker.md` says.
-- Whether `LocalMarkdownWithGitHubTrackerFactory` (local tickets, GitHub on request) keeps the factory-steering behaviour or is redesigned with the GitHub-only variant.
+- `LocalMarkdownWithGitHubTrackerFactory` (local tickets, GitHub on request) was removed on 2026-12-08 to settle the local tracker first; design any GitHub variant fresh. Its last version is in git history (`src/bakelib/factories/tracker/local_markdown.py` before the removal).
+- Whether GitHub also needs a git host slot (PR rules, `gh` for PRs, `prs_as_requests`), designed together with the GitHub tracker so one product's text is not split across two variants.

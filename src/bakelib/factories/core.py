@@ -8,7 +8,7 @@ import typer
 from bake import console
 from bake.utils.exceptions import BakebookError
 from bakelib.managed_content import EXIT_ERROR, ManagedFile
-from bakelib.managed_content.engine import repo_written_text
+from bakelib.managed_content.engine import read_lock, repo_written_text
 from bakelib.spaces.base import BaseSpace, LintStep, LintSteps, ManagedSyncStep
 from bakelib.utils import Fetch
 
@@ -16,24 +16,30 @@ from .glossary import BAKEFILE_TOPIC, FACTORY_TOPIC, GlossaryTopic, render_topic
 from .steering import (
     AGENTS_MD,
     BAKE_ROWS,
+    CODING_STANDARDS_MD,
+    CONTRIBUTING_MD,
     GLOSSARY_MAP,
     STEERING_MD,
     SteeringRow,
     render_retro_labels,
     render_rows,
 )
-from .steering_check import check_steering
+from .steering_check import CharLimit, check_steering
 
 TICKET_TRACKER = "ticket tracker"
 # each required slot with the variant bakelib ships for it, named when the slot is empty
 REQUIRED_SLOTS: dict[str, str] = {TICKET_TRACKER: "LocalMarkdownTrackerFactory"}
 
-CODING_STANDARDS_MD = "CODING_STANDARDS.md"
 CLAUDE_MD = ".claude/CLAUDE.md"
 # relative, so the link survives moving or cloning the repo
 CLAUDE_MD_TARGET = os.path.join("..", AGENTS_MD)
 _MISSING = "missing"
 SHARED_GLOSSARY = "docs/reference/SHARED-GLOSSARY.md"
+ADR_FOLDER = "docs/adr"
+GITKEEP = ".gitkeep"
+AGENTS_INTRO = "intro"
+AGENTS_BODY = "body"
+STANDARDS_BODY = "body"
 
 
 class _FactoryPart(BaseSpace):
@@ -42,6 +48,12 @@ class _FactoryPart(BaseSpace):
         return None
 
     def _get_triage_labels_skill(self) -> str | None:
+        return None
+
+    def _get_contributing_workflow(self) -> str | None:
+        return None
+
+    def _get_contributing_tickets(self) -> str | None:
         return None
 
     def _get_tracker_steering_rows(self) -> list[SteeringRow]:
@@ -64,7 +76,8 @@ class BaseTicketTrackerFactory(_FactoryPart):
 class BaseFactory(_FactoryPart):
     files_only: ClassVar[bool] = True
     repo_root_only: ClassVar[bool] = True
-    pushed_line_limit: ClassVar[int] = 80
+    pushed_char_limit: ClassVar[int] = 6000
+    standards_char_limit: ClassVar[int] = 12000
 
     def _check_bakebook(self) -> None:
         super()._check_bakebook()
@@ -76,13 +89,15 @@ class BaseFactory(_FactoryPart):
             AGENTS_MD: self._agents_md(),
             CODING_STANDARDS_MD: ManagedFile(
                 __package__, "coding-standards.md"
-            ).take_over_hand_file(into="body"),
+            ).take_over_hand_file(into=STANDARDS_BODY),
+            CONTRIBUTING_MD: self._contributing_md(),
             "docs/agents/domain.md": ManagedFile(__package__, "domain.md").take_over_hand_file(),
             GLOSSARY_MAP: ManagedFile(__package__, "glossary-map.md").take_over_hand_file(
                 into="repo"
             ),
             SHARED_GLOSSARY: self._shared_glossary(),
             STEERING_MD: self._steering_md(),
+            **kept_folders(ADR_FOLDER),
         }
 
     def _steering_md(self) -> ManagedFile:
@@ -91,14 +106,14 @@ class BaseFactory(_FactoryPart):
             .take_over_hand_file()
             .insert("retro_labels", render_retro_labels())
         )
-        # the read steps run on into the template's own numbered steps, so no blank line
-        hooks = {
-            "notes_location": (self._get_retro_notes_location(), "\n\n"),
-            "retro_read": (self._get_retro_read_steps(), "\n"),
-        }
-        for hook, (text, end) in hooks.items():
-            if text is not None:
-                steering = steering.insert(hook, f"{text.strip()}{end}")
+        steering = _insert_filled(
+            steering,
+            [
+                ("notes_location", "{}\n\n", self._get_retro_notes_location()),
+                # the read steps run on into the template's own numbered steps, so no blank line
+                ("retro_read", "{}\n", self._get_retro_read_steps()),
+            ],
+        )
         rows = [*BAKE_ROWS, *self._get_tracker_steering_rows()]
         return steering.insert("rows", render_rows(rows))
 
@@ -112,18 +127,42 @@ class BaseFactory(_FactoryPart):
         return glossary
 
     def _agents_md(self) -> ManagedFile:
-        agents = ManagedFile(__package__, "agents.md").take_over_hand_file(into="body")
-        skills = [
-            ("Issue tracker", self._get_issue_tracker_skill()),
-            ("Triage labels", self._get_triage_labels_skill()),
-        ]
-        for heading, text in skills:
-            if text is not None:
-                agents = agents.insert("ticket_tracker", f"### {heading}\n\n{text.strip()}\n\n")
-        return agents
+        agents = ManagedFile(__package__, "agents.md").take_over_hand_file(into=AGENTS_BODY)
+        return _insert_filled(
+            agents,
+            [
+                ("ticket_tracker", "- **Issue tracker**: {}\n", self._get_issue_tracker_skill()),
+                ("ticket_tracker", "- **Triage labels**: {}\n", self._get_triage_labels_skill()),
+            ],
+        )
+
+    def _contributing_md(self) -> ManagedFile:
+        contributing = ManagedFile(__package__, "contributing.md").take_over_hand_file(into="repo")
+        return _insert_filled(
+            contributing,
+            [
+                ("workflow", "## Workflow\n\n{}\n\n", self._get_contributing_workflow()),
+                ("tickets", "## Tickets\n\n{}\n\n", self._get_contributing_tickets()),
+            ],
+        )
 
     def _get_managed_sync_steps(self) -> dict[str, ManagedSyncStep]:
-        return {**super()._get_managed_sync_steps(), "claude-md-link": _link_claude_md}
+        return {
+            **super()._get_managed_sync_steps(),
+            "claude-md-link": _link_claude_md,
+            "agents-md-intro": _title_note(
+                AGENTS_MD,
+                AGENTS_BODY,
+                "move the title lines (the title and what the repo is) up to editable block "
+                f"{AGENTS_INTRO!r}",
+            ),
+            "coding-standards-title": _title_note(
+                CODING_STANDARDS_MD,
+                STANDARDS_BODY,
+                "delete the title and the opening line under it from the block, bake writes "
+                "both above it",
+            ),
+        }
 
     def _get_lint_steps(self) -> LintSteps:
         link = LintStep(_check_claude_md_link, tier="fast", at="pre-format", parallel=True)
@@ -133,6 +172,9 @@ class BaseFactory(_FactoryPart):
             ._get_lint_steps()
             .add(self._if_managed({"claude-md-link": link, "steering": steering}))
         )
+
+    def _char_limit(self, setting: str) -> CharLimit:
+        return CharLimit(setting, getattr(self, setting))
 
     def _check_steering(self) -> None:
         managed_files = self._assembled_managed_files()
@@ -147,9 +189,24 @@ class BaseFactory(_FactoryPart):
         check_steering(
             Path.cwd(),
             repo_text,
-            pushed_line_limit=self.pushed_line_limit,
+            pushed_limit=self._char_limit("pushed_char_limit"),
+            standards_limit=self._char_limit("standards_char_limit"),
             retro_notes=self._get_retro_notes_files(),
         )
+
+
+def _insert_filled(
+    managed_file: ManagedFile, parts: list[tuple[str, str, str | None]]
+) -> ManagedFile:
+    for hook, form, text in parts:
+        if text is not None:
+            managed_file = managed_file.insert(hook, form.format(text.strip()))
+    return managed_file
+
+
+def kept_folders(*folders: str) -> dict[str, ManagedFile]:
+    # one template for every folder, whichever class declares it
+    return {f"{folder}/{GITKEEP}": ManagedFile(__package__, "gitkeep") for folder in folders}
 
 
 def _check_slots(cls: type[BaseSpace]) -> None:
@@ -199,6 +256,18 @@ def _link_claude_md(*, dry_run: bool, force: bool) -> None:
         console.warning(f"{CLAUDE_MD}: could not link it to {AGENTS_MD}: {e}", markup=False)
         return
     console.success(f"{CLAUDE_MD}: linked to {AGENTS_MD}", markup=False)
+
+
+def _title_note(path: str, block: str, fix: str) -> ManagedSyncStep:
+    # ruff ARG001 rejects a named keyword the step does not read
+    def note(**_: bool) -> None:
+        entry = read_lock(Path.cwd()).get(path)
+        if entry is not None and entry.editable.get(block, "").startswith("# "):
+            console.warning(
+                f"{path}: editable block {block!r} opens with a title; {fix}", markup=False
+            )
+
+    return note
 
 
 def _check_claude_md_link() -> None:

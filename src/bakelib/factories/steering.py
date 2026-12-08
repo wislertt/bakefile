@@ -2,6 +2,8 @@ from dataclasses import astuple, dataclass
 from enum import StrEnum
 
 AGENTS_MD = "AGENTS.md"
+CODING_STANDARDS_MD = "CODING_STANDARDS.md"
+CONTRIBUTING_MD = "CONTRIBUTING.md"
 GLOSSARY_MAP = "GLOSSARY-MAP.md"
 STEERING_MD = "docs/agents/steering.md"
 HEADINGS = ("File", "Load", "Read by", "Edit when")
@@ -16,6 +18,7 @@ RETRO_LABELS = {
     "Information access": "access to logs or a service",
     "Stale steering": "fix the wrong or outdated line",
     "Human correction": "the label it reveals, from a maintainer's review comment",
+    "Repeated work": "a bake command, else a skill, else a doc behind a pointer",
 }
 
 
@@ -70,6 +73,12 @@ BAKE_ROWS = [
         Load.POINTED,
         "Implement, Automated review",
         "Coding standards, Stale steering",
+    ),
+    SteeringRow(
+        f"`{CONTRIBUTING_MD}`",
+        Load.POINTED,
+        "Explore, Implement",
+        "Navigation, Stale steering",
     ),
     SteeringRow("`docs/agents/steering.md`", Load.POINTED, "Retro", "Stale steering"),
     SteeringRow("`docs/agents/domain.md`", Load.POINTED, "Explore", "Navigation, Stale steering"),

@@ -541,7 +541,6 @@ class TestFormatShellValueUnit:
                 Address,
                 '\'{"street":"123 Main St","city":"Springfield","zipcode":"12345"}\'',
                 BaseModelParser(Address),
-                # lambda x: Address.model_validate(orjson.loads(x)),
             ),
             # Nested BaseModel - Person with Address
             (

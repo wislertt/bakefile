@@ -1,3 +1,3 @@
-from .local_markdown import LocalMarkdownTrackerFactory, LocalMarkdownWithGitHubTrackerFactory
+from .local_markdown import LocalMarkdownTrackerFactory
 
-__all__ = ["LocalMarkdownTrackerFactory", "LocalMarkdownWithGitHubTrackerFactory"]
+__all__ = ["LocalMarkdownTrackerFactory"]

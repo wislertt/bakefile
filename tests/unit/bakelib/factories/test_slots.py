@@ -123,16 +123,17 @@ class TestTicketTrackerSlotIsFilledExactlyOnce:
 
         assert result.exit_code == 0, result.out + result.err
 
-    def test_the_github_variant_fills_the_slot_once(self, run_cli: RunCli, tmp_path: Path) -> None:
+
+class TestZervFlowFactoryIsNotASlotVariant:
+    def test_it_loads_beside_one_tracker_variant(self, run_cli: RunCli, tmp_path: Path) -> None:
         project = _bakefile(
             tmp_path,
             """\
-            from bakelib import BaseFactory, LocalMarkdownWithGitHubTrackerFactory
+            from bakelib import BaseFactory, LocalMarkdownTrackerFactory, ZervFlowFactory
 
 
-            class MyBakebook(LocalMarkdownWithGitHubTrackerFactory, BaseFactory):
+            class MyBakebook(ZervFlowFactory, LocalMarkdownTrackerFactory, BaseFactory):
                 bake_manage_content = True
-                github_issues_repo = "acme/widgets"
 
 
             bakebook = MyBakebook()
@@ -143,18 +144,16 @@ class TestTicketTrackerSlotIsFilledExactlyOnce:
 
         assert result.exit_code == 0, result.out + result.err
 
-
-class TestGitHubVariant:
-    def test_a_missing_github_issues_repo_fails_at_load(
+    def test_it_does_not_fill_the_ticket_tracker_slot(
         self, run_cli: RunCli, tmp_path: Path
     ) -> None:
         project = _bakefile(
             tmp_path,
             """\
-            from bakelib import BaseFactory, LocalMarkdownWithGitHubTrackerFactory
+            from bakelib import BaseFactory, ZervFlowFactory
 
 
-            class MyBakebook(BaseFactory, LocalMarkdownWithGitHubTrackerFactory):
+            class MyBakebook(ZervFlowFactory, BaseFactory):
                 bake_manage_content = True
 
 
@@ -165,4 +164,4 @@ class TestGitHubVariant:
         result = run_cli("bake", project, ["tools"])
 
         assert result.exit_code != 0
-        assert "MyBakebook: set github_issues_repo" in result.out + result.err
+        assert "MyBakebook: the ticket tracker slot is empty" in result.out + result.err

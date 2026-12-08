@@ -65,6 +65,8 @@ Available commands:
 
 The ruff and ty steps run the project environment's ruff and ty (`uv run ruff`, `uv run ty`) when they are installed in `.venv`, so the project's lockfile picks their versions. Otherwise they run the versions bakefile was tested with through `uv tool run`, with ty pointed at `.venv` by `--python`.
 
+The ruff check step turns on ruff's commented-out-code rule (`--extend-select ERA001`) on top of the rules the project selects, so a line of commented-out code fails `bake lint`. The flag outranks `ignore` in the project's ruff config: exempt a path with `per-file-ignores`, or a line with `# noqa: ERA001`. The rules come from the `ruff_extend_select` class attribute (default `("ERA001",)`): set it to other rule codes to pass those instead, or to `()` to pass no `--extend-select` flag.
+
 ## MintlifySpace
 
 `MintlifySpace` runs the [Mintlify CLI](https://www.mintlify.com/docs/cli) for a docs site kept in the repo:

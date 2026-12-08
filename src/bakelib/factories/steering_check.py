@@ -4,13 +4,21 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from .checks import gitignored, report_problems
-from .steering import AGENTS_MD, GLOSSARY_MAP, RETRO_LABELS, STEERING_MD, Load
+from .steering import (
+    AGENTS_MD,
+    CODING_STANDARDS_MD,
+    GLOSSARY_MAP,
+    RETRO_LABELS,
+    STEERING_MD,
+    Load,
+)
 
 MAP_HEADING = "## Steering map"
 REPO_ROWS_MARKER = "<!-- (editable) this repo's own rows -->"
 DOC_SUFFIXES = (".md", ".mdx")
 NOTES_MAX_LINES = 10
 NOTES_MAX_CHARS = 200
+READ_LINE = "Read"
 _NOTE = re.compile(r"- \*\*(?P<label>[^*]+)\*\*: \S.*")
 _LINK = re.compile(r"\]\(\./([^)\s#]+)")
 _ROW = re.compile(r"^\|(?P<file>[^|]*)\|(?P<load>[^|]*)\|", re.MULTILINE)
@@ -56,28 +64,42 @@ RepoText = Callable[[str, str], str]
 
 
 @dataclass(frozen=True)
+class CharLimit:
+    setting: str
+    chars: int
+
+
+@dataclass(frozen=True)
 class MapRow:
     paths: tuple[str, ...]
     load: Load | None
 
 
 def check_steering(
-    root: Path, repo_text: RepoText, *, pushed_line_limit: int, retro_notes: list[Path]
+    root: Path,
+    repo_text: RepoText,
+    *,
+    pushed_limit: CharLimit,
+    standards_limit: CharLimit,
+    retro_notes: list[Path],
 ) -> None:
     report_problems(
         [
-            *_problems(root, repo_text, pushed_line_limit),
+            *_problems(root, repo_text, pushed_limit, standards_limit),
             *(p for notes in retro_notes for p in _notes_problems(root, notes)),
         ]
     )
 
 
-def _problems(root: Path, repo_text: RepoText, pushed_line_limit: int) -> Iterator[str]:
+def _problems(
+    root: Path, repo_text: RepoText, pushed_limit: CharLimit, standards_limit: CharLimit
+) -> Iterator[str]:
     steering = root / STEERING_MD
     steering_text = steering.read_text(encoding="utf-8") if steering.is_file() else ""
     rows = _rows(steering_text)
     pushed = {AGENTS_MD, *(p for row in rows if row.load is Load.PUSHED for p in row.paths)}
-    yield from _line_limit_problems(root, sorted(pushed), pushed_line_limit)
+    limits = {**dict.fromkeys(sorted(pushed), pushed_limit), CODING_STANDARDS_MD: standards_limit}
+    yield from _char_limit_problems(root, limits)
     mapped = [p for row in rows for p in row.paths]
     files = dict.fromkeys([AGENTS_MD, *(p for p in mapped if (root / p).is_file())])
     texts = {path: _read(root, path, repo_text) for path in files}
@@ -109,16 +131,16 @@ def _rows(text: str) -> list[MapRow]:
     return rows
 
 
-def _line_limit_problems(root: Path, pushed: list[str], limit: int) -> Iterator[str]:
-    for path in pushed:
+def _char_limit_problems(root: Path, limits: dict[str, CharLimit]) -> Iterator[str]:
+    for path, limit in limits.items():
         file = root / path
         if not file.is_file():
             continue
-        count = len(file.read_text(encoding="utf-8").splitlines())
-        if count > limit:
+        size = len(file.read_text(encoding="utf-8"))
+        if size > limit.chars:
             yield (
-                f"{path}: {count} lines, over the {limit}-line limit for a pushed Steering file; "
-                "move detail into a pointed doc, or raise pushed_line_limit in bakefile.py"
+                f"{path}: {size:,} characters, over the limit of {limit.chars:,}; cut text or "
+                f"move it to a pointed doc, or raise {limit.setting} in bakefile.py"
             )
 
 
@@ -215,21 +237,31 @@ def _notes_problems(root: Path, notes: Path) -> Iterator[str]:
         for number, line in enumerate(notes.read_text(encoding="utf-8").splitlines(), 1)
         if line.strip()
     ]
-    if len(lines) > NOTES_MAX_LINES:
+    read_line_numbers = [number for number, line in lines if _label(line) == READ_LINE]
+    facts = [(number, line) for number, line in lines if number not in read_line_numbers]
+    if len(facts) > NOTES_MAX_LINES:
         yield (
-            f"{name}: {len(lines)} lines, over the limit of {NOTES_MAX_LINES}; keep the facts "
+            f"{name}: {len(facts)} lines, over the limit of {NOTES_MAX_LINES}; keep the facts "
             "that matter most"
         )
-    for number, line in lines:
+    for number in read_line_numbers[1:]:
+        yield f"{name}:{number}: a second `{READ_LINE}` line; list every file on one"
+    for number, line in facts:
         where = f"{name}:{number}"
         if len(line) > NOTES_MAX_CHARS:
             yield (
                 f"{where}: {len(line)} characters, over the limit of {NOTES_MAX_CHARS}; shorten it"
             )
-        if not (match := _NOTE.fullmatch(line)):
+        label = _label(line)
+        if label is None:
             yield f"{where}: not a `- **<Label>**: <fact>` line; rewrite it as one"
-        elif match["label"] not in RETRO_LABELS:
+        elif label not in RETRO_LABELS:
             yield (
-                f"{where}: unknown label `{match['label']}`; use a label from the Retro notes "
+                f"{where}: unknown label `{label}`; use a label from the Retro notes "
                 f"table in {STEERING_MD}"
             )
+
+
+def _label(line: str) -> str | None:
+    match = _NOTE.fullmatch(line)
+    return match["label"] if match else None

@@ -22,7 +22,10 @@ _Avoid_: generated file, template file
 
 **Editable block**:
 A marked part of a managed file whose content the repo owns, kept across template upgrades.
-_Avoid_: hole, editable (as a noun), region, managed block
+_Avoid_: hole, editable (as a noun), region
+
+**Managed block**:
+A part of a managed file that bake writes, from the template's own text or through a template hook; bake reverts a hand edit to it.
 
 ## Factory
 
@@ -31,7 +34,7 @@ The automated pipeline that turns tickets into merged pull requests through agen
 _Avoid_: software factory (in names), agent pipeline, orchestrator (one part of a factory)
 
 **Factory slot**:
-One swappable part of a Factory (ticket tracker, ticket source, git host, orchestrator, runner, observability platform), filled in a project by exactly one variant. The agent harness and the model are not slots.
+One swappable part of a Factory, filled by a variant listed in the bakebook's bases. bakelib has one, the ticket tracker, which takes exactly one variant.
 _Avoid_: plugin, adapter, component, provider, service
 
 **Ticket tracker**:

@@ -59,3 +59,13 @@ pip install "bakefile[lib]"
 ```
 
 bakefile works without bakelib.
+
+## Trying a beta or release candidate
+
+A beta lets a repo try breaking changes before they reach a final release, and a release candidate sometimes follows it. Both are published to PyPI with versions such as `0.0.95b1.post3` and `0.0.95rc1.post3`, which order before the final `0.0.95`. Installers skip them unless you ask for one by its exact version.
+
+- Opt in with an exact pin in the project's dependencies: `bakefile[lib]==0.0.95b1.post3`. A stable global `bake` is enough, because it re-invokes under the `bakefile.py`'s Python and so runs the pre-release's code.
+- Leave by changing the pin to `>=` the final version: `bakefile[lib]>=0.0.95`.
+- For a global trial (the [Global `bakefile.py`](/usage/finding-bakefile#global-bakefile-py), or a repo that relies on the pipx copy), install the exact version: `mise use -g 'pipx:bakefile[extras=locked]@0.0.95b1.post3'`. Go back with the same command and `@latest`.
+
+**Pre-release lower bounds.** A lower bound that is itself a pre-release (`bakefile>=0.0.42a0`) makes uv accept pre-releases, so `uv lock --upgrade` in that repo takes a beta or release candidate unasked. Replace it with a final version in each repo that has one. Every other repo is safe: a final lower bound never resolves to a pre-release, and mise's `latest` skips them.

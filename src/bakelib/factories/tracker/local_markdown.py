@@ -1,18 +1,14 @@
 from pathlib import Path
 from typing import ClassVar
 
-from bake.utils.exceptions import BakebookError
-from bakelib.factories.core import TICKET_TRACKER, BaseTicketTrackerFactory
+from bakelib.factories.core import TICKET_TRACKER, BaseTicketTrackerFactory, kept_folders
 from bakelib.factories.steering import Load, SteeringRow
 from bakelib.managed_content import ManagedFile
 from bakelib.spaces.base import LintStep, LintSteps
-from bakelib.utils import Fetch
 
-from .layout import check_tracker_layout, retro_notes_files
+from .layout import KEPT_FOLDERS, TRACKER, check_tracker_layout, retro_notes_files
 
 ISSUE_TRACKER_MD = "docs/agents/issue-tracker.md"
-LOCAL_TRACKER = "Local markdown under `.tracker/` (committed), never `.scratch/`"
-SEE_ISSUE_TRACKER_MD = f"See `{ISSUE_TRACKER_MD}`."
 TRIAGE_LABELS_MD = "docs/agents/triage-labels.md"
 STEERING_ROWS = [
     SteeringRow(
@@ -25,17 +21,10 @@ STEERING_ROWS = [
 ]
 RETRO_NOTES_LOCATION = Path(__file__).parent / "retro-notes-location.md"
 RETRO_READ_STEPS = Path(__file__).parent / "retro-read-steps.md"
-GITHUB_ISSUES = Path(__file__).parent / "github-issues.md"
 LOCAL_INTRO = """\
 # Issue tracker: local markdown in `.tracker/`
 
 Specs and tickets live as markdown files in `.tracker/`, committed to git.
-"""
-GITHUB_INTRO = """\
-# Issue tracker: local markdown in `.tracker/`, GitHub on request
-
-Specs and tickets live as markdown files in `.tracker/`, committed to git. Use GitHub Issues on \
-`{{ bakefile.github_issues_repo }}` only when the user explicitly asks for a GitHub issue.
 """
 
 
@@ -51,6 +40,7 @@ class LocalMarkdownTrackerFactory(BaseTicketTrackerFactory):
             "docs/agents/triage-labels.md": ManagedFile(
                 __package__, "local-markdown-triage-labels.md"
             ).take_over_hand_file(),
+            **kept_folders(*(f"{TRACKER}/{folder}" for folder in KEPT_FOLDERS)),
         }
 
     def _get_issue_tracker_intro(self) -> str:
@@ -61,12 +51,18 @@ class LocalMarkdownTrackerFactory(BaseTicketTrackerFactory):
         return super()._get_lint_steps().add(self._if_managed({"tracker-layout": layout}))
 
     def _get_issue_tracker_skill(self) -> str | None:
-        return f"{LOCAL_TRACKER}. {SEE_ISSUE_TRACKER_MD}"
+        return (
+            "markdown files in `.tracker/` (committed), not `.scratch/`. "
+            f"Read `{ISSUE_TRACKER_MD}` before reading or writing a spec or ticket."
+        )
 
     def _get_triage_labels_skill(self) -> str | None:
+        return f"canonical names, unchanged. Read `{TRIAGE_LABELS_MD}` before labelling a ticket."
+
+    def _get_contributing_tickets(self) -> str | None:
         return (
-            "Default vocabulary (`needs-triage`, `needs-info`, `ready-for-agent`, "
-            "`ready-for-human`, `wontfix`). See `docs/agents/triage-labels.md`."
+            "Work is tracked as markdown files under `.tracker/`, committed to git. "
+            f"Read `{ISSUE_TRACKER_MD}` before reading or writing a spec or ticket."
         )
 
     def _get_tracker_steering_rows(self) -> list[SteeringRow]:
@@ -80,39 +76,3 @@ class LocalMarkdownTrackerFactory(BaseTicketTrackerFactory):
 
     def _get_retro_notes_files(self) -> list[Path]:
         return retro_notes_files(Path.cwd())
-
-
-# Unfinished: frozen until the grilling in .tracker/backlog/github-tracker-steering.md.
-class LocalMarkdownWithGitHubTrackerFactory(LocalMarkdownTrackerFactory):
-    github_issues_repo: ClassVar[str | None] = None
-    prs_as_requests: ClassVar[bool] = False
-
-    def _check_bakebook(self) -> None:
-        super()._check_bakebook()
-        if not self.github_issues_repo:
-            raise BakebookError(
-                f"{type(self).__qualname__}: set github_issues_repo to the repo GitHub issues "
-                "go to, such as 'owner/repo'"
-            )
-
-    def _get_managed_files(self) -> dict[str, ManagedFile]:
-        files = super()._get_managed_files()
-        github = f"\n{GITHUB_ISSUES.read_text(encoding='utf-8').rstrip()}\n"
-        issue_tracker = files[ISSUE_TRACKER_MD].insert("other_trackers", github)
-        return {**files, ISSUE_TRACKER_MD: issue_tracker}
-
-    def _get_issue_tracker_intro(self) -> str:
-        return GITHUB_INTRO
-
-    def _get_managed_values(self, fetch: Fetch) -> dict[str, str]:
-        return {
-            **super()._get_managed_values(fetch),
-            "github_issues_repo": self.github_issues_repo or "",
-            "prs_as_requests": "yes" if self.prs_as_requests else "no",
-        }
-
-    def _get_issue_tracker_skill(self) -> str | None:
-        return (
-            f"{LOCAL_TRACKER}; GitHub Issues on `{{{{ bakefile.github_issues_repo }}}}` only "
-            f"when I ask for it. {SEE_ISSUE_TRACKER_MD}"
-        )

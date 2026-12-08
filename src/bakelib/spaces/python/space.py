@@ -4,7 +4,7 @@ import sys
 from collections.abc import Callable
 from functools import partial
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, ClassVar
 
 from bake import console
 from bake._params import VerboseBoolOption
@@ -85,6 +85,8 @@ description: "Whether to upload coverage reports"
 
 
 class PythonSpace(BaseSpace):
+    ruff_extend_select: ClassVar[tuple[str, ...]] = ("ERA001",)
+
     @staticmethod
     def _get_python_version() -> str | None:
         path = Path(".python-version")
@@ -127,6 +129,12 @@ class PythonSpace(BaseSpace):
             lambda: self.ctx.run(self._python_tool_cmd(tool, subcommand, args)), **kwargs
         )
 
+    def _ruff_check_args(self) -> str:
+        args = ["--fix", "--exit-non-zero-on-fix"]
+        if self.ruff_extend_select:
+            args += ["--extend-select", ",".join(self.ruff_extend_select)]
+        return " ".join([*args, "."])
+
     def _get_lint_steps(self) -> LintSteps:
         formatter = partial(self._command_lint_step, tier="fast", at="format")
         check = partial(self._command_lint_step, tier="fast", at="check", parallel=True)
@@ -142,7 +150,7 @@ class PythonSpace(BaseSpace):
                         "--sort-first=project,dependency-groups pyproject.toml"
                     ),
                     "ruff-format": tool_formatter("ruff", "format", "--exit-non-zero-on-format ."),
-                    "ruff-check": tool_formatter("ruff", "check", "--fix --exit-non-zero-on-fix ."),
+                    "ruff-check": tool_formatter("ruff", "check", self._ruff_check_args()),
                     "ty": tool_check("ty", "check", "--error-on-warning --no-progress ."),
                     "deptry": check("uv run deptry ."),
                 }

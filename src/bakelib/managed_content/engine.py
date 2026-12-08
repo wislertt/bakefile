@@ -27,7 +27,7 @@ FORCE_OR_DETACH_HINT = (
 
 _HASH_COMMENT_SUFFIXES = {".yaml", ".yml", ".toml", ".py", ".sh"}
 _SLASH_COMMENT_SUFFIXES = {".ts", ".js", ".mjs", ".cjs", ".json5", ".jsonc"}
-_IGNORE_FILE = re.compile(r"\.[\w-]*ignore")
+_HASH_COMMENT_NAME = re.compile(r"\.[\w-]*ignore|\.gitkeep")
 _NAME = r"[a-z_][a-z0-9_]*"
 _OPEN = re.compile(rf"\{{% editable (?P<name>{_NAME}) %\}}")
 _CLOSE = re.compile(rf"\{{% endeditable(?: (?P<name>{_NAME}))? %\}}")
@@ -122,7 +122,7 @@ class ManagedFile:
         if hook not in found:
             raise ManagedContentError(f"template {self.key}: there is no template hook {hook!r}")
         text = normalise(text)
-        if taken := sorted(_block_names(text) & _block_names(source)):
+        if taken := sorted(set(template_blocks(text)) & set(template_blocks(source))):
             raise ManagedContentError(
                 f"template {self.key}: an insert at template hook {hook!r} adds editable block "
                 f"{taken[0]!r}, which the template already has"
@@ -165,7 +165,7 @@ class ManagedFile:
         return self._with(detached=True)
 
     def take_over_hand_file(self, into: str | None = None) -> Self:
-        if into is not None and into not in _block_names(self.read_template()):
+        if into is not None and into not in template_blocks(self.read_template()):
             raise ManagedContentError(f"template {self.key}: there is no editable block {into!r}")
         return self._with(hand_takeover=True, takeover_block=into)
 
@@ -207,8 +207,8 @@ def template_hooks(key: str, source: str) -> dict[str, re.Match[str]]:
     return found
 
 
-def _block_names(text: str) -> set[str]:
-    return {m["name"] for m in _OPEN.finditer(text)}
+def template_blocks(source: str) -> list[str]:
+    return [m["name"] for m in _OPEN.finditer(source)]
 
 
 @cache
@@ -245,7 +245,7 @@ def _editable_source(direct_url: str | None) -> Path | None:
 
 def comment_header(path: str) -> str:
     pure = PurePosixPath(path)
-    if pure.suffix in _HASH_COMMENT_SUFFIXES or _IGNORE_FILE.fullmatch(pure.name):
+    if pure.suffix in _HASH_COMMENT_SUFFIXES or _HASH_COMMENT_NAME.fullmatch(pure.name):
         return f"# {HEADER}\n"
     if pure.suffix in _SLASH_COMMENT_SUFFIXES:
         return f"// {HEADER}\n"

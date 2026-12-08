@@ -30,7 +30,7 @@ from bakelib import (
     SecurityGitHubActionsSpace,
     UpdateStep,
     UpdateSteps,
-    ZervFlowGitHubActionsSpace,
+    ZervFlowFactory,
     params,
 )
 from bakelib.spaces.github_actions import (
@@ -62,7 +62,7 @@ def hello_args(
 
 
 class MyBakebook(
-    ZervFlowGitHubActionsSpace,
+    ZervFlowFactory,
     SecurityGitHubActionsSpace,
     RenovateSpace,
     PythonLibSpace,

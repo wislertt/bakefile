@@ -4,6 +4,7 @@ import subprocess
 import sys
 import tomllib
 from pathlib import Path
+from typing import ClassVar
 from unittest.mock import patch
 
 import pytest
@@ -14,36 +15,77 @@ from bake.ui.logger import strip_ansi
 from bakelib import (
     BaseFactory,
     LocalMarkdownTrackerFactory,
-    LocalMarkdownWithGitHubTrackerFactory,
 )
-from bakelib.factories import GlossaryTerm, GlossaryTopic
+from bakelib.factories import BaseTicketTrackerFactory, GlossaryTerm, GlossaryTopic
 from bakelib.managed_content import ManagedFile
 from bakelib.spaces.base import ManagedSyncStep
 from tests.utils.cli import exit_code
+from tests.utils.markdown import section
 from tests.utils.stepped import documented_lint_steps, plan_rows
 
 HEADER = '<!-- managed by bakefile; edit only the parts marked "editable" -->\n\n'
-SKILLS = (
-    "## Agent skills\n\n### Issue tracker\n\n"
-    "Local markdown under `.tracker/` (committed), never `.scratch/`. "
-    "See `docs/agents/issue-tracker.md`.\n\n"
-    "### Triage labels\n\n"
-    "Default vocabulary (`needs-triage`, `needs-info`, `ready-for-agent`, `ready-for-human`, "
-    "`wontfix`). See `docs/agents/triage-labels.md`.\n\n"
-    "### Domain docs\n\n"
-    "Multi-context: `GLOSSARY-MAP.md` lists this repo's own glossaries and the Shared glossary, "
-    "which bake manages; add new terms to this repo's own glossary. "
-    "See `docs/agents/domain.md`.\n\n"
-    "### Steering files\n\n"
-    "Read `CODING_STANDARDS.md` before writing code or reviewing a diff. "
-    'For a retro (`/retro` or any retrospective), follow "Running a retro" in '
-    "`docs/agents/steering.md` instead of a skill's default of reviewing the current session. "
-    "After an Implement, Automated review or review-fix run, write Retro notes as "
-    "`docs/agents/steering.md` says before you open a PR or resolve a ticket. "
-    "Read that file too before editing a Steering file.\n"
+INTRO_MARKER = "<!-- (editable) the title and what this repo is -->\n\n"
+INTRO_STUB = (
+    "# Repo name\n\n"
+    "Say what this repo is in one to three sentences, with the fact a newcomer gets wrong.\n"
 )
-BODY_MARKER = '<!-- (editable) this repo\'s own instructions, down to "Agent skills" -->\n\n'
-HAND_BODY = "# AGENTS.md\n\nMy repo does things.\n\n## Working rules\n\n- Be kind.\n"
+COMMANDS = (
+    "## Commands\n\n"
+    "- Quick check: `bake lint`.\n"
+    "- Slow check: `bake lint --slow`, then `bake test`.\n"
+    "- Read `CONTRIBUTING.md` before running any other command.\n\n"
+)
+POINTERS = (
+    "## Read before\n\n"
+    "- Read `CODING_STANDARDS.md` before writing code or reviewing a diff.\n"
+    "- Read `docs/agents/steering.md` before editing a Steering file.\n\n"
+)
+BODY_MARKER = "<!-- (editable) this repo's pointers and rules -->\n\n"
+BODY_STUB = (
+    "- Read `path` before case: one line for each doc only this repo has.\n\n"
+    "## Rules\n\n"
+    "- Write each rule as one line, verb first: the wanted behaviour, with the exact command "
+    "where one exists.\n"
+)
+TRACKER_SKILLS = (
+    "- **Issue tracker**: markdown files in `.tracker/` (committed), not `.scratch/`. "
+    "Read `docs/agents/issue-tracker.md` before reading or writing a spec or ticket.\n"
+    "- **Triage labels**: canonical names, unchanged. "
+    "Read `docs/agents/triage-labels.md` before labelling a ticket.\n"
+)
+BASE_SKILLS = (
+    "- **Domain docs**: multi-context. "
+    "Read `docs/agents/domain.md` before exploring code or naming a thing.\n"
+    "- **Retro notes**: write them after every Implement, Automated review and "
+    "review-fix run, before opening a PR or resolving a ticket. "
+    "Read `docs/agents/steering.md` before writing them.\n"
+    '- **Retro**: read "Running a retro" in `docs/agents/steering.md` before a retro; '
+    "it replaces a skill's own retro steps.\n"
+)
+SKILLS = f"## Agent skills\n\n{TRACKER_SKILLS}{BASE_SKILLS}"
+HAND_INTRO = "# My repo\n\nMy repo does things.\n"
+HAND_RULES_BODY = "- Read `docs/guide.md` before working.\n\n## Rules\n\n- Be kind.\n"
+HAND_BODY = f"{HAND_INTRO}\n{HAND_RULES_BODY}"
+MOVE_TITLE_NOTE = (
+    "AGENTS.md: editable block 'body' opens with a title; move the title lines (the title and "
+    "what the repo is) up to editable block 'intro'"
+)
+ONE_BLOCK_AGENTS_STUB = "# AGENTS.md\n\nSay what this repo is.\n"
+ONE_BLOCK_AGENTS = (
+    '<!-- (editable) this repo\'s own instructions, down to "Agent skills" -->\n\n'
+    f"{{% editable body %}}\n{ONE_BLOCK_AGENTS_STUB}{{% endeditable %}}\n\n"
+    "## Agent skills\n\n{% hook ticket_tracker %}\n### Domain docs\n\nMulti-context.\n"
+)
+
+
+def _agents_md(intro: str = INTRO_STUB, body: str = BODY_STUB) -> str:
+    return f"{HEADER}{INTRO_MARKER}{intro}\n{COMMANDS}{POINTERS}{BODY_MARKER}{body}\n{SKILLS}"
+
+
+def _plain(output: str) -> str:
+    return " ".join(strip_ansi(output).split())
+
+
 needs_links = pytest.mark.skipif(
     sys.platform == "win32", reason="Windows makes links only in developer mode"
 )
@@ -53,15 +95,21 @@ class MyBakebook(LocalMarkdownTrackerFactory, BaseFactory):
     bake_manage_content = True
 
 
-class GitHubBakebook(BaseFactory, LocalMarkdownWithGitHubTrackerFactory):
-    bake_manage_content = True
-    github_issues_repo = "acme/widgets"
-
-
 @pytest.fixture
 def project(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     monkeypatch.chdir(tmp_path)
     return tmp_path
+
+
+def _with_template(files: dict[str, ManagedFile], path: str, source: str) -> dict[str, ManagedFile]:
+    shipped = files[path]
+    own = ManagedFile.from_text(source, package=shipped.package, name=shipped.name)
+    return {**files, path: own.take_over_hand_file(into="body")}
+
+
+class OneBlockAgentsBakebook(MyBakebook):
+    def _get_managed_files(self) -> dict[str, ManagedFile]:
+        return _with_template(super()._get_managed_files(), "AGENTS.md", ONE_BLOCK_AGENTS)
 
 
 def _bake(project: Path, *args: str, bakebook: type[BaseFactory] = MyBakebook) -> Result:
@@ -75,17 +123,15 @@ def _editable(project: Path, path: str) -> dict[str, str]:
 
 
 class TestSync:
-    def test_writes_agents_md_with_a_stub_body_and_the_agent_skills_section(
-        self, project: Path
-    ) -> None:
+    def test_writes_agents_md_with_its_parts_in_the_design_doc_order(self, project: Path) -> None:
         result = _bake(project, "mc", "sync")
 
         assert result.exit_code == 0, result.output
         assert (project / "AGENTS.md").read_text() == (
-            f"{HEADER}{BODY_MARKER}# AGENTS.md\n\n"
-            "Say what this repo is, what to read before working, and how to work in it.\n\n"
-            f"{SKILLS}"
+            f"{HEADER}{INTRO_MARKER}{INTRO_STUB}\n{COMMANDS}{POINTERS}"
+            f"{BODY_MARKER}{BODY_STUB}\n{SKILLS}"
         )
+        assert "move the title lines" not in _plain(result.output)
 
     @pytest.mark.parametrize(
         ("path", "title", "expected"),
@@ -140,15 +186,118 @@ class TestSync:
         assert "CLAUDE.md" not in strip_ansi(result.output)
         assert {p: p.read_bytes() for p in project.rglob("*") if p.is_file()} == before
 
-    def test_edited_body_survives_a_resync(self, project: Path) -> None:
+    def test_both_edited_blocks_survive_a_resync(self, project: Path) -> None:
         _bake(project, "mc", "sync")
         agents = project / "AGENTS.md"
-        agents.write_text(agents.read_text().replace("Say what this repo is", "We bake"))
+        agents.write_text(_agents_md(HAND_INTRO, HAND_RULES_BODY))
 
+        result = _bake(project, "mc", "sync")
+
+        assert result.exit_code == 0, result.output
+        assert agents.read_text() == _agents_md(HAND_INTRO, HAND_RULES_BODY)
+        assert _editable(project, "AGENTS.md") == {"intro": HAND_INTRO, "body": HAND_RULES_BODY}
+
+    def test_an_upgrade_from_the_one_block_agents_md_keeps_the_body_and_says_to_move_the_title(
+        self, project: Path
+    ) -> None:
+        agents = project / "AGENTS.md"
+        _bake(project, "mc", "sync", bakebook=OneBlockAgentsBakebook)
+        agents.write_text(agents.read_text().replace(ONE_BLOCK_AGENTS_STUB, HAND_BODY))
+        _bake(project, "mc", "lock", bakebook=OneBlockAgentsBakebook)
+
+        result = _bake(project, "mc", "sync")
+
+        assert result.exit_code == 0, result.output
+        assert agents.read_text() == _agents_md(body=HAND_BODY)
+        assert _editable(project, "AGENTS.md") == {"body": HAND_BODY}
+        assert MOVE_TITLE_NOTE in _plain(result.output)
+
+    def test_the_note_stops_once_the_title_lines_are_in_intro(self, project: Path) -> None:
+        agents = project / "AGENTS.md"
+        _bake(project, "mc", "sync")
+        agents.write_text(_agents_md(body=HAND_BODY))
+        noted = _bake(project, "mc", "sync")
+        agents.write_text(_agents_md(HAND_INTRO, HAND_RULES_BODY))
+
+        result = _bake(project, "mc", "sync")
+
+        assert MOVE_TITLE_NOTE in _plain(noted.output)
+        assert result.exit_code == 0, result.output
+        assert "move the title lines" not in _plain(result.output)
+
+    def test_every_pointer_bake_writes_names_its_case(self, project: Path) -> None:
         _bake(project, "mc", "sync")
 
-        assert "We bake, what to read" in agents.read_text()
-        assert _editable(project, "AGENTS.md")["body"].startswith("# AGENTS.md\n\nWe bake")
+        text = (project / "AGENTS.md").read_text()
+        pointers = re.findall(r"[^.\n]*`[^`\n]+\.md`[^.\n]*", text)
+        assert re.findall(r"`([^`]+\.md)`", "\n".join(pointers)) == [
+            "CONTRIBUTING.md",
+            "CODING_STANDARDS.md",
+            "docs/agents/steering.md",
+            "docs/agents/issue-tracker.md",
+            "docs/agents/triage-labels.md",
+            "docs/agents/domain.md",
+            "docs/agents/steering.md",
+            "docs/agents/steering.md",
+        ]
+        for pointer in pointers:
+            assert re.search(r"[Rr]ead (\"[^\"]+\" in )?`[^`]+` before \w", pointer), pointer
+
+
+KEPT_FOLDERS = ["docs/adr", ".tracker/backlog", ".tracker/active", ".tracker/archive"]
+GITKEEP_TEXT = '# managed by bakefile; edit only the parts marked "editable"\n'
+
+
+class TestRequiredFolders:
+    @pytest.mark.parametrize("folder", KEPT_FOLDERS)
+    def test_sync_on_an_empty_project_writes_a_gitkeep_in_each_required_folder(
+        self, project: Path, folder: str
+    ) -> None:
+        result = _bake(project, "mc", "sync")
+
+        assert result.exit_code == 0, result.output
+        assert (project / folder / ".gitkeep").read_text() == GITKEEP_TEXT
+
+    def test_a_second_sync_leaves_the_gitkeep_files_alone(self, project: Path) -> None:
+        _bake(project, "mc", "sync")
+        lock = (project / "bake.lock").read_bytes()
+
+        result = _bake(project, "mc", "sync")
+
+        assert "managed content up to date" in strip_ansi(result.output)
+        assert (project / "bake.lock").read_bytes() == lock
+        assert [(project / f / ".gitkeep").read_text() for f in KEPT_FOLDERS] == [
+            GITKEEP_TEXT
+        ] * len(KEPT_FOLDERS)
+
+    @pytest.mark.parametrize("folder", KEPT_FOLDERS)
+    def test_a_folder_with_files_gains_the_gitkeep_and_keeps_them(
+        self, project: Path, folder: str
+    ) -> None:
+        _write(project, f"{folder}/0001-mine.md", "# Mine\n")
+
+        result = _bake(project, "mc", "sync")
+
+        assert result.exit_code == 0, result.output
+        assert (project / folder / ".gitkeep").read_text() == GITKEEP_TEXT
+        assert (project / folder / "0001-mine.md").read_text() == "# Mine\n"
+
+    def test_an_empty_hand_gitkeep_gains_the_header_without_force(self, project: Path) -> None:
+        _write(project, "docs/adr/.gitkeep", "")
+
+        result = _bake(project, "mc", "sync")
+
+        assert result.exit_code == 0, result.output
+        assert (project / "docs/adr/.gitkeep").read_text() == GITKEEP_TEXT
+
+    def test_domain_md_says_the_adr_folder_exists_instead_of_creating_it_lazily(
+        self, project: Path
+    ) -> None:
+        _bake(project, "mc", "sync")
+
+        domain = (project / "docs/agents/domain.md").read_text()
+        assert "lazily" not in domain
+        assert "`docs/adr/` always exists: bake keeps it with a `.gitkeep`" in domain
 
 
 class TestTakeOver:
@@ -158,8 +307,9 @@ class TestTakeOver:
         result = _bake(project, "mc", "sync", "--force")
 
         assert result.exit_code == 0, result.output
-        assert (project / "AGENTS.md").read_text() == f"{HEADER}{BODY_MARKER}{HAND_BODY}\n{SKILLS}"
+        assert (project / "AGENTS.md").read_text() == _agents_md(body=HAND_BODY)
         assert _editable(project, "AGENTS.md") == {"body": HAND_BODY}
+        assert MOVE_TITLE_NOTE in _plain(result.output)
 
     def test_force_keeps_a_hand_agents_md_put_where_bake_wrote_one(self, project: Path) -> None:
         _bake(project, "mc", "sync")
@@ -168,17 +318,19 @@ class TestTakeOver:
         result = _bake(project, "mc", "sync", "--force")
 
         assert result.exit_code == 0, result.output
-        assert (project / "AGENTS.md").read_text() == f"{HEADER}{BODY_MARKER}{HAND_BODY}\n{SKILLS}"
+        assert (project / "AGENTS.md").read_text() == _agents_md(body=HAND_BODY)
 
     def test_a_hand_agents_md_matching_the_template_is_taken_over_without_force(
         self, project: Path
     ) -> None:
-        (project / "AGENTS.md").write_text(f"{HAND_BODY}\n{SKILLS}")
+        (project / "AGENTS.md").write_text(
+            _agents_md(HAND_INTRO, HAND_RULES_BODY).removeprefix(HEADER).replace(INTRO_MARKER, "")
+        )
 
         result = _bake(project, "mc", "sync")
 
         assert result.exit_code == 0, result.output
-        assert (project / "AGENTS.md").read_text() == f"{HEADER}{BODY_MARKER}{HAND_BODY}\n{SKILLS}"
+        assert (project / "AGENTS.md").read_text() == _agents_md(HAND_INTRO, HAND_RULES_BODY)
 
     def test_hand_docs_agents_files_gain_only_the_header(self, project: Path) -> None:
         _bake(project, "mc", "sync")
@@ -197,65 +349,12 @@ class TestTakeOver:
             assert (project / path).read_text() == text, path
 
 
-class TestGitHubOnRequest:
-    def test_agents_md_names_the_configured_repo_once(self, project: Path) -> None:
-        result = _bake(project, "mc", "sync", bakebook=GitHubBakebook)
-
-        assert result.exit_code == 0, result.output
-        agents = (project / "AGENTS.md").read_text()
-        assert (
-            "### Issue tracker\n\nLocal markdown under `.tracker/` (committed), never `.scratch/`; "
-            "GitHub Issues on `acme/widgets` only when I ask for it. "
-            "See `docs/agents/issue-tracker.md`.\n\n### Triage labels\n"
-        ) in agents
-        assert agents.count("### Issue tracker") == 1
-
-    def test_issue_tracker_md_carries_the_gh_commands_for_the_configured_repo(
-        self, project: Path
-    ) -> None:
-        _bake(project, "mc", "sync", bakebook=GitHubBakebook)
-
-        text = (project / "docs/agents/issue-tracker.md").read_text()
-        assert text.startswith(
-            f"{HEADER}# Issue tracker: local markdown in `.tracker/`, GitHub on request\n"
-        )
-        assert "Use GitHub Issues on `acme/widgets` only when the user explicitly asks" in text
-        assert "and confirm it is `acme/widgets`." in text
-        assert "- **Create an issue**: `gh issue create" in text
-        assert "- `.tracker/backlog/<slug>.md`:" in text
-
-    def test_a_hand_issue_tracker_md_gains_only_the_header(self, project: Path) -> None:
-        _bake(project, "mc", "sync", bakebook=GitHubBakebook)
-        path = project / "docs/agents/issue-tracker.md"
-        written = path.read_text()
-        (project / "bake.lock").unlink()
-        path.write_text(written.removeprefix(HEADER))
-
-        result = _bake(project, "mc", "sync", bakebook=GitHubBakebook)
-
-        assert result.exit_code == 0, result.output
-        assert path.read_text() == written
-
-    def test_triage_labels_md_is_the_local_one(self, project: Path) -> None:
-        _bake(project, "mc", "sync", bakebook=GitHubBakebook)
-        github = (project / "docs/agents/triage-labels.md").read_text()
-        (project / "docs/agents/triage-labels.md").unlink()
-
-        _bake(project, "mc", "sync", "--force")
-
-        assert (project / "docs/agents/triage-labels.md").read_text() == github
-
-
 ISSUE_TRACKER = "docs/agents/issue-tracker.md"
 TRIAGE_LABELS = "docs/agents/triage-labels.md"
 
 
-class GitHubRequestsBakebook(GitHubBakebook):
-    prs_as_requests = True
-
-
 class TestTrackerLayout:
-    @pytest.mark.parametrize("bakebook", [MyBakebook, GitHubBakebook])
+    @pytest.mark.parametrize("bakebook", [MyBakebook])
     @pytest.mark.parametrize(
         "expected",
         [
@@ -281,7 +380,7 @@ class TestTrackerLayout:
 
         assert expected in (project / ISSUE_TRACKER).read_text()
 
-    @pytest.mark.parametrize("bakebook", [MyBakebook, GitHubBakebook])
+    @pytest.mark.parametrize("bakebook", [MyBakebook])
     @pytest.mark.parametrize(
         "gone",
         ["delete `.tracker/<feature-slug>/`", "until a spec takes it", "(editable)"],
@@ -301,30 +400,6 @@ class TestTrackerLayout:
         text = (project / TRIAGE_LABELS).read_text()
         assert text.endswith("these are `Status:` values; `resolved` is the terminal state.\n")
 
-    @pytest.mark.parametrize(
-        ("bakebook", "value"), [(GitHubBakebook, "no"), (GitHubRequestsBakebook, "yes")]
-    )
-    def test_prs_as_requests_renders_the_bakefile_value(
-        self, project: Path, bakebook: type[BaseFactory], value: str
-    ) -> None:
-        result = _bake(project, "mc", "sync", bakebook=bakebook)
-
-        assert result.exit_code == 0, result.output
-        assert f"**PRs as a request surface: {value}.**" in (project / ISSUE_TRACKER).read_text()
-
-    @pytest.mark.parametrize("bakebook", [GitHubBakebook, GitHubRequestsBakebook])
-    def test_a_second_github_sync_changes_nothing(
-        self, project: Path, bakebook: type[BaseFactory]
-    ) -> None:
-        _bake(project, "mc", "sync", bakebook=bakebook)
-        before = {p: p.read_bytes() for p in project.rglob("*") if p.is_file()}
-
-        result = _bake(project, "mc", "sync", bakebook=bakebook)
-
-        assert result.exit_code == 0, result.output
-        assert "managed content up to date" in strip_ansi(result.output)
-        assert {p: p.read_bytes() for p in project.rglob("*") if p.is_file()} == before
-
 
 SHARED = "docs/reference/SHARED-GLOSSARY.md"
 
@@ -334,9 +409,8 @@ def _topics(project: Path) -> list[str]:
 
 
 def _terms(project: Path, topic: str) -> list[str]:
-    text = (project / SHARED).read_text()
-    section = text.split(f"\n## {topic}\n", 1)[1].split("\n## ", 1)[0]
-    return re.findall(r"^\*\*(.+)\*\*:$", section, re.MULTILINE)
+    topic_text = section((project / SHARED).read_text(), topic)
+    return re.findall(r"^\*\*(.+)\*\*:$", topic_text, re.MULTILINE)
 
 
 class TestSharedGlossary:
@@ -353,6 +427,7 @@ class TestSharedGlossary:
             "Space",
             "Managed file",
             "Editable block",
+            "Managed block",
         ]
         assert _terms(project, "Factory") == [
             "Factory",
@@ -378,6 +453,7 @@ class TestSharedGlossary:
             "Space",
             "Managed file",
             "Editable block",
+            "Managed block",
         ]
         assert "**Space**:\nA Space, as this repo says it.\n_Avoid_: mixin\n\n**Managed" in (
             (project / SHARED).read_text()
@@ -394,7 +470,12 @@ class TestSharedGlossary:
 
         _bake(project, "mc", "sync", bakebook=Adjusted)
 
-        assert _terms(project, "Bakefile") == ["Bakebook", "Managed file", "Editable block"]
+        assert _terms(project, "Bakefile") == [
+            "Bakebook",
+            "Managed file",
+            "Editable block",
+            "Managed block",
+        ]
         assert _terms(project, "Factory") == [
             "Factory",
             "Factory slot",
@@ -503,8 +584,17 @@ HAND_ROWS = (
 
 
 def _map_rows(project: Path) -> list[str]:
-    text = (project / STEERING).read_text().split("\n## Steering map\n", 1)[1]
-    return re.findall(r"^\| (`[^`]+`[^|]*?) +\|", text, re.MULTILINE)
+    steering_map = _section(project, "Steering map")
+    return re.findall(r"^\| (`[^`]+`[^|]*?) +\|", steering_map, re.MULTILINE)
+
+
+def _section(project: Path, heading: str) -> str:
+    return section((project / STEERING).read_text(), heading)
+
+
+def _step(project: Path, name: str) -> str:
+    steps = re.split(r"^\d\. ", _section(project, "Running a retro"), flags=re.MULTILINE)
+    return next(step for step in steps if step.startswith(f"**{name}**: "))
 
 
 class TestSteering:
@@ -515,14 +605,20 @@ class TestSteering:
         text = (project / STEERING).read_text()
         assert text.startswith(f"{HEADER}# Steering files\n")
         headings = re.findall(r"^## (.+)$", text, re.MULTILINE)
-        assert headings == ["Maintenance rules", "Retro notes", "Running a retro", "Steering map"]
+        assert headings == [
+            "Maintenance rules",
+            "Retro notes",
+            "Running a retro",
+            "Which home for which content",
+            "Steering map",
+        ]
         assert "`writing-for-agents`" in text.split("\n## Retro notes\n", 1)[0]
 
     def test_retro_notes_list_every_label(self, project: Path) -> None:
         _bake(project, "mc", "sync")
 
-        section = (project / STEERING).read_text().split("\n## Retro notes\n", 1)[1]
-        labels = re.findall(r"^\| ([A-Z][A-Za-z. -]+?) +\|", section.split("\n## ")[0], re.M)
+        notes = _section(project, "Retro notes")
+        labels = re.findall(r"^\| ([A-Z][A-Za-z. -]+?) +\|", notes, re.M)
         assert labels == [
             "Label",
             "Navigation",
@@ -534,7 +630,18 @@ class TestSteering:
             "Information access",
             "Stale steering",
             "Human correction",
+            "Repeated work",
         ]
+        route = "a bake command, else a skill, else a doc behind a pointer"
+        assert re.search(rf"^\| Repeated work +\| {route} +\|$", notes, re.M)
+
+    def test_retro_notes_describe_the_read_line(self, project: Path) -> None:
+        _bake(project, "mc", "sync")
+
+        notes = _section(project, "Retro notes")
+        assert "`- **Read**: <files>`" in notes
+        assert "It is not a label and routes nowhere" in notes
+        assert not re.search(r"^\| Read +\|", notes, re.M)
 
     def test_the_local_markdown_variant_says_where_notes_go_and_how_retro_archives(
         self, project: Path
@@ -544,10 +651,93 @@ class TestSteering:
         text = (project / STEERING).read_text()
         assert "`.tracker/active/<slug>/retro/<YYYY-MM-DD>-<NN>-<task>.md`" in text
         assert "`.tracker/archive/<YYYY-MM-DD>-<slug>.md`" in text
-        retro = text.split("\n## Running a retro\n", 1)[1].split("\n## ")[0]
+        retro = _section(project, "Running a retro")
         assert "from `.tracker/active/` to `.tracker/archive/`" in retro
         assert "`chore(retro): …`" in retro
         assert "no `<YYYY-MM-DD>-review.md` missed its Automated review notes" in retro
+
+    def test_the_retro_steps_come_in_the_design_doc_order(self, project: Path) -> None:
+        _bake(project, "mc", "sync")
+
+        retro = _section(project, "Running a retro")
+        steps = re.findall(r"^(\d)\. \*\*([A-Za-z]+)\*\*: ", retro, re.MULTILINE)
+        assert steps == [
+            ("1", "Archive"),
+            ("2", "Read"),
+            ("3", "Route"),
+            ("4", "Prune"),
+            ("5", "Report"),
+            ("6", "Close"),
+        ]
+
+    def test_the_route_step_names_the_content_table_by_a_heading_of_the_file(
+        self, project: Path
+    ) -> None:
+        _bake(project, "mc", "sync")
+
+        route = _step(project, "Route")
+        assert "the Steering map" in route
+        assert '"Which home for which content" below' in route
+        homes = re.findall(
+            r"^\| ([^|]+?) +\| ([^|]+?) +\|$",
+            _section(project, "Which home for which content"),
+            re.MULTILINE,
+        )
+        assert ("Why a decision was made", "an ADR in `docs/adr/`") in homes
+        assert ("How the system works now", "`docs/reference/`, or a module's README") in homes
+
+    def test_the_route_step_checks_for_a_rule_already_written(self, project: Path) -> None:
+        _bake(project, "mc", "sync")
+
+        route = _step(project, "Route")
+        assert "Before a Coding standards finding adds a line" in route
+        assert "never a second line" in route
+
+    def test_the_prune_step_says_what_to_read_and_which_lines_to_cut(self, project: Path) -> None:
+        _bake(project, "mc", "sync")
+
+        prune = _step(project, "Prune")
+        assert "`AGENTS.md`" in prune
+        assert "every Steering file an approved edit touches" in prune
+        assert "stale, said elsewhere, enforced by a lint step, or followed by default" in prune
+        assert "approves each cut" in prune
+        assert "names each cut" in _step(project, "Close")
+
+    def test_the_report_step_lists_sizes_detached_files_and_landed_planned_marks(
+        self, project: Path
+    ) -> None:
+        _bake(project, "mc", "sync")
+
+        report = _step(project, "Report")
+        assert "size in characters" in report
+        assert "before and after" in report
+        assert "`.detach()`" in report
+        assert '"(planned)"' in report
+
+    def test_the_maintenance_rules_order_the_fixes_for_wrong_bake_text(self, project: Path) -> None:
+        _bake(project, "mc", "sync")
+
+        rules = _section(project, "Maintenance rules")
+        fixes = ["the bakebook class", "in bakelib", "detach the file", "TODO"]
+        places = [rules.index(fix) for fix in fixes]
+        assert places == sorted(places)
+
+    def test_a_detached_steering_md_names_no_dead_path(
+        self, project: Path, capsys: pytest.CaptureFixture
+    ) -> None:
+        class DetachedBakebook(MyBakebook):
+            def _get_managed_files(self) -> dict[str, ManagedFile]:
+                files = super()._get_managed_files()
+                return {**files, STEERING: files[STEERING].detach()}
+
+        _bake(project, "mc", "sync")
+        capsys.readouterr()
+
+        _lint(project, DetachedBakebook)
+
+        err = strip_ansi(capsys.readouterr().err)
+        assert f"{STEERING}: detached" in err
+        assert "does not exist" not in err
 
     def test_the_map_lists_bake_rows_then_the_tracker_rows_then_the_repo_rows(
         self, project: Path
@@ -557,6 +747,7 @@ class TestSteering:
         assert _map_rows(project) == [
             "`AGENTS.md`",
             "`CODING_STANDARDS.md`",
+            "`CONTRIBUTING.md`",
             "`docs/agents/steering.md`",
             "`docs/agents/domain.md`",
             "`GLOSSARY-MAP.md` and the glossaries it lists",
@@ -570,21 +761,25 @@ class TestSteering:
     def test_every_read_by_cell_names_tasks(self, project: Path) -> None:
         _bake(project, "mc", "sync")
 
-        text = (project / STEERING).read_text().split("\n## Steering map\n", 1)[1]
-        cells = re.findall(r"^\| `[^|]+\|[^|]+\| ([^|]+?) +\|", text, re.MULTILINE)
+        steering_map = _section(project, "Steering map")
+        cells = re.findall(r"^\| `[^|]+\|[^|]+\| ([^|]+?) +\|", steering_map, re.MULTILINE)
         tasks = {"Explore", "Implement", "Automated review", "Retro"}
         assert cells[0] == "Explore, Implement, Automated review, Retro"
         assert all(set(cell.split(", ")) <= tasks for cell in cells), cells
 
-    def test_the_github_variant_has_the_same_tracker_rows(self, project: Path) -> None:
-        _bake(project, "mc", "sync", bakebook=GitHubBakebook)
+    def test_every_edit_when_cell_names_retro_labels(self, project: Path) -> None:
+        _bake(project, "mc", "sync")
+        path = project / STEERING
+        default = _editable_default_rows(path.read_text())
+        row = "| `README.md` | pointed | Explore | Navigation, Repeated work |\n"
+        path.write_text(path.read_text().replace(default, default + row))
 
-        rows = _map_rows(project)
-        assert rows[-3:] == [
-            "`docs/agents/issue-tracker.md`",
-            "`docs/agents/triage-labels.md`",
-            "`README.md`",
-        ]
+        text = path.read_text()
+        notes = section(text, "Retro notes")
+        labels = set(re.findall(r"^\| ([A-Z][A-Za-z. -]+?) +\|", notes, re.M)) - {"Label"}
+        cells = re.findall(r"^\| `[^|]+\|[^|]+\|[^|]+\| ([^|]+?) +\|", text, re.MULTILINE)
+        assert cells[-1] == "Navigation, Repeated work"
+        assert all(set(cell.split(", ")) <= labels for cell in cells), cells
 
     def test_edited_repo_rows_survive_a_resync(self, project: Path) -> None:
         _bake(project, "mc", "sync")
@@ -598,27 +793,6 @@ class TestSteering:
         assert path.read_text().endswith(HAND_ROWS)
         assert _editable(project, STEERING) == {"repo": HAND_ROWS}
         assert _map_rows(project)[-1] == "`CONTRIBUTING.md`"
-
-    def test_agents_md_points_to_steering_md(self, project: Path) -> None:
-        _bake(project, "mc", "sync")
-
-        agents = (project / "AGENTS.md").read_text()
-        steering = agents.split("\n### Steering files\n\n", 1)[1]
-        assert (
-            'For a retro (`/retro` or any retrospective), follow "Running a retro" in '
-            "`docs/agents/steering.md` instead of a skill's default of reviewing the current "
-            "session."
-        ) in steering
-        assert "Read that file too before editing a Steering file." in steering
-        assert "write Retro notes as `docs/agents/steering.md` says" in steering
-        assert "before you open a PR or resolve a ticket" in steering
-
-    def test_agents_md_points_to_coding_standards_md(self, project: Path) -> None:
-        _bake(project, "mc", "sync")
-
-        agents = (project / "AGENTS.md").read_text()
-        steering = agents.split("\n### Steering files\n\n", 1)[1]
-        assert "Read `CODING_STANDARDS.md` before writing code or reviewing a diff." in steering
 
     @pytest.mark.parametrize("path", ["AGENTS.md", "docs/agents/domain.md"])
     def test_the_trailing_repo_notes_block_is_gone(self, project: Path, path: str) -> None:
@@ -644,27 +818,83 @@ def _editable_default_rows(text: str) -> str:
 
 
 CODING_STANDARDS = "CODING_STANDARDS.md"
-STANDARDS_MARKER = '<!-- (editable) this repo\'s own standards, down to "Steering files" -->\n\n'
+STANDARDS_OPENING = (
+    "# CODING_STANDARDS.md\n\n"
+    "Mechanical rules live in the lint command (`bake lint`). "
+    "This file holds the judgement calls.\n\n"
+)
+STANDARDS_MARKER = '<!-- (editable) this repo\'s own standards, down to "Comments" -->\n\n'
+STANDARDS_STUB = (
+    "Write here the judgement calls a review applies: each as the rule, one line of reason, "
+    "and a bad and good pair where one helps.\n"
+)
+STANDARDS_COMMENTS = (
+    "## Comments\n\n"
+    "- A comment says why, not what.\n"
+    "- The comments worth keeping: a license header, behaviour forced by a dependency, "
+    "platform, vendor or protocol, a doc comment on a public API, a link to an issue or RFC "
+    "for a constraint the code cannot express.\n"
+    "- A surprise in the repo's own code gets a rename or a restructure, not a comment.\n"
+    "- No comment tells the story of the change or of the session that made it.\n\n"
+)
+STANDARDS_PROSE = (
+    "## Prose\n\n"
+    "For docs, commit messages, PR bodies and tickets:\n\n"
+    "- One name per thing.\n"
+    "- Name the mechanism or the number.\n"
+    "- One idea per sentence.\n"
+    "- Write for a reader who has not seen the session.\n\n"
+)
 STANDARDS_STEERING = (
     "## Steering files\n\n"
     "A diff that changes a Steering file is reviewed against `docs/agents/steering.md`.\n"
 )
-HAND_STANDARDS = "# CODING_STANDARDS.md\n\n## Naming\n\n- Name it `bakebook`.\n"
+STANDARDS_FIXED_END = f"{STANDARDS_COMMENTS}{STANDARDS_PROSE}{STANDARDS_STEERING}"
+HAND_RULES = "## Naming\n\n- Name it `bakebook`.\n"
+HAND_STANDARDS = f"# CODING_STANDARDS.md\n\n{HAND_RULES}"
+DELETE_TITLE_NOTE = (
+    "CODING_STANDARDS.md: editable block 'body' opens with a title; delete the title and the "
+    "opening line under it from the block, bake writes both above it"
+)
+ONE_BLOCK_STUB = (
+    "# CODING_STANDARDS.md\n\n"
+    "Write here the judgement calls review applies; mechanical rules belong in "
+    "the lint command.\n"
+)
+ONE_BLOCK_TEMPLATE = (
+    '<!-- (editable) this repo\'s own standards, down to "Steering files" -->\n\n'
+    f"{{% editable body %}}\n{ONE_BLOCK_STUB}{{% endeditable %}}\n\n"
+    f"{STANDARDS_STEERING}"
+)
+
+
+class OneBlockStandardsBakebook(MyBakebook):
+    def _get_managed_files(self) -> dict[str, ManagedFile]:
+        return _with_template(super()._get_managed_files(), CODING_STANDARDS, ONE_BLOCK_TEMPLATE)
 
 
 class TestCodingStandards:
-    def test_sync_writes_a_stub_body_and_the_steering_files_section(self, project: Path) -> None:
+    def test_sync_writes_the_parts_in_the_design_doc_order(self, project: Path) -> None:
         result = _bake(project, "mc", "sync")
 
         assert result.exit_code == 0, result.output
         assert (project / CODING_STANDARDS).read_text() == (
-            f"{HEADER}{STANDARDS_MARKER}# CODING_STANDARDS.md\n\n"
-            "Write here the judgement calls review applies; mechanical rules belong in "
-            "the lint command.\n\n"
-            f"{STANDARDS_STEERING}"
+            f"{HEADER}{STANDARDS_OPENING}{STANDARDS_MARKER}{STANDARDS_STUB}\n{STANDARDS_FIXED_END}"
         )
 
-    def test_force_keeps_a_hand_coding_standards_md_in_body(self, project: Path) -> None:
+    def test_a_second_sync_changes_nothing(self, project: Path) -> None:
+        _bake(project, "mc", "sync")
+        before = (project / CODING_STANDARDS).read_bytes()
+
+        result = _bake(project, "mc", "sync")
+
+        assert result.exit_code == 0, result.output
+        assert "managed content up to date" in strip_ansi(result.output)
+        assert (project / CODING_STANDARDS).read_bytes() == before
+
+    def test_force_keeps_a_hand_coding_standards_md_in_body_under_one_title(
+        self, project: Path
+    ) -> None:
         path = project / CODING_STANDARDS
         path.write_text(HAND_STANDARDS)
 
@@ -674,9 +904,58 @@ class TestCodingStandards:
         assert refused.exit_code != 0
         assert forced.exit_code == 0, forced.output
         assert path.read_text() == (
-            f"{HEADER}{STANDARDS_MARKER}{HAND_STANDARDS}\n{STANDARDS_STEERING}"
+            f"{HEADER}{STANDARDS_OPENING}{STANDARDS_MARKER}{HAND_RULES}\n{STANDARDS_FIXED_END}"
+        )
+        assert _editable(project, CODING_STANDARDS) == {"body": HAND_RULES}
+
+    def test_an_upgrade_from_the_one_block_template_keeps_the_body(self, project: Path) -> None:
+        path = project / CODING_STANDARDS
+        _bake(project, "mc", "sync", bakebook=OneBlockStandardsBakebook)
+        path.write_text(path.read_text().replace(ONE_BLOCK_STUB, HAND_STANDARDS))
+        _bake(project, "mc", "lock", bakebook=OneBlockStandardsBakebook)
+
+        result = _bake(project, "mc", "sync")
+
+        assert result.exit_code == 0, result.output
+        assert path.read_text() == (
+            f"{HEADER}{STANDARDS_OPENING}{STANDARDS_MARKER}{HAND_STANDARDS}\n{STANDARDS_FIXED_END}"
         )
         assert _editable(project, CODING_STANDARDS) == {"body": HAND_STANDARDS}
+        assert DELETE_TITLE_NOTE in _plain(result.output)
+
+    def test_the_note_stops_once_the_title_is_deleted_from_the_block(self, project: Path) -> None:
+        path = project / CODING_STANDARDS
+        _bake(project, "mc", "sync")
+        _standards_body(project, HAND_STANDARDS)
+        noted = _bake(project, "mc", "sync")
+        path.write_text(path.read_text().replace(HAND_STANDARDS, HAND_RULES))
+
+        result = _bake(project, "mc", "sync")
+
+        assert DELETE_TITLE_NOTE in _plain(noted.output)
+        assert result.exit_code == 0, result.output
+        assert "opens with a title" not in _plain(result.output)
+
+    def test_a_bakebook_class_replaces_one_fixed_line(self, project: Path) -> None:
+        theirs = "- One idea per sentence.\n"
+        mine = "- Keep a sentence under 25 words.\n"
+
+        class OwnProseLineBakebook(MyBakebook):
+            def _get_managed_files(self) -> dict[str, ManagedFile]:
+                files = super()._get_managed_files()
+                source = files[CODING_STANDARDS].read_template()
+                return _with_template(files, CODING_STANDARDS, source.replace(theirs, mine))
+
+        assert theirs in MyBakebook()._get_managed_files()[CODING_STANDARDS].read_template()
+        result = _bake(project, "mc", "sync", bakebook=OwnProseLineBakebook)
+        again = _bake(project, "mc", "sync", bakebook=OwnProseLineBakebook)
+
+        assert result.exit_code == 0, result.output
+        assert (project / CODING_STANDARDS).read_text() == (
+            f"{HEADER}{STANDARDS_OPENING}{STANDARDS_MARKER}{STANDARDS_STUB}\n"
+            f"{STANDARDS_COMMENTS}{STANDARDS_PROSE.replace(theirs, mine)}{STANDARDS_STEERING}"
+        )
+        assert "managed content up to date" in strip_ansi(again.output)
 
     def test_a_second_sync_after_takeover_changes_nothing(self, project: Path) -> None:
         (project / CODING_STANDARDS).write_text(HAND_STANDARDS)
@@ -701,6 +980,136 @@ class TestCodingStandards:
 
         assert code != 0
         assert f"✗ {CODING_STANDARDS}" in strip_ansi(capsys.readouterr().err)
+
+
+CONTRIBUTING = "CONTRIBUTING.md"
+CONTRIBUTING_FIXED = (
+    "# Contributing\n\n"
+    "## Read first\n\n"
+    "- Read `CODING_STANDARDS.md` before writing code or reviewing a diff.\n"
+    "- Read `GLOSSARY-MAP.md` and the glossaries it lists before naming something new.\n"
+    "- Read `docs/adr/` before changing a decision already made.\n\n"
+    "## Setup and checks\n\n"
+    "- Set up the repo: `bake setup-dev`.\n"
+    "- Quick check: `bake lint`.\n"
+    "- Slow check: `bake lint --slow`, then `bake test`.\n"
+    "- Update tools and dependencies: `bake update`.\n"
+    "- Every other command: `bake --help`.\n\n"
+)
+CONTRIBUTING_TICKETS = (
+    "## Tickets\n\n"
+    "Work is tracked as markdown files under `.tracker/`, committed to git. "
+    "Read `docs/agents/issue-tracker.md` before reading or writing a spec or ticket.\n\n"
+)
+CONTRIBUTING_MARKER = (
+    "## More to read\n\n"
+    "<!-- (editable) this repo's own docs: architecture, tests, maintainer procedures -->\n\n"
+)
+CONTRIBUTING_STUB = (
+    "List here the docs only this repo has: its architecture, how to write tests, and the "
+    "maintainer procedures in `docs/reference/`.\n"
+)
+HAND_WORKFLOW = "## Workflow\n\n- Run `make check` before a commit.\n"
+HAND_CONTRIBUTING = f"# Contributing\n\n{HAND_WORKFLOW}"
+
+
+class SilentTracker(BaseTicketTrackerFactory):
+    factory_slot: ClassVar[str] = "ticket tracker"
+
+
+class SilentTrackerBakebook(SilentTracker, BaseFactory):
+    bake_manage_content = True
+
+
+class TestContributing:
+    def test_sync_writes_the_parts_in_order(self, project: Path) -> None:
+        result = _bake(project, "mc", "sync")
+
+        assert result.exit_code == 0, result.output
+        assert (project / CONTRIBUTING).read_text() == (
+            f"{HEADER}{CONTRIBUTING_FIXED}{CONTRIBUTING_TICKETS}{CONTRIBUTING_MARKER}"
+            f"{CONTRIBUTING_STUB}"
+        )
+
+    def test_an_edited_block_survives_a_resync(self, project: Path) -> None:
+        _bake(project, "mc", "sync")
+        path = project / CONTRIBUTING
+        edited = "- Architecture: `docs/reference/architecture.md`.\n"
+        path.write_text(path.read_text().replace(CONTRIBUTING_STUB, edited))
+
+        result = _bake(project, "mc", "sync")
+
+        assert result.exit_code == 0, result.output
+        assert path.read_text().endswith(f"{CONTRIBUTING_MARKER}{edited}")
+        assert _editable(project, CONTRIBUTING) == {"repo": edited}
+
+    def test_a_tracker_variant_that_fills_no_seam_gets_no_tickets_part(self, project: Path) -> None:
+        result = _bake(project, "mc", "sync", bakebook=SilentTrackerBakebook)
+
+        assert result.exit_code == 0, result.output
+        text = (project / CONTRIBUTING).read_text()
+        assert text == f"{HEADER}{CONTRIBUTING_FIXED}{CONTRIBUTING_MARKER}{CONTRIBUTING_STUB}"
+        assert "tracker" not in text
+
+    def test_force_keeps_a_hand_contributing_md_in_repo_without_a_second_title(
+        self, project: Path
+    ) -> None:
+        path = project / CONTRIBUTING
+        path.write_text(HAND_CONTRIBUTING)
+
+        refused = _bake(project, "mc", "sync")
+        forced = _bake(project, "mc", "sync", "--force")
+
+        assert refused.exit_code != 0
+        assert forced.exit_code == 0, forced.output
+        assert path.read_text() == (
+            f"{HEADER}{CONTRIBUTING_FIXED}{CONTRIBUTING_TICKETS}{CONTRIBUTING_MARKER}"
+            f"{HAND_WORKFLOW}"
+        )
+        assert _editable(project, CONTRIBUTING) == {"repo": HAND_WORKFLOW}
+
+    def test_a_second_sync_after_takeover_changes_nothing(self, project: Path) -> None:
+        (project / CONTRIBUTING).write_text(HAND_CONTRIBUTING)
+        _bake(project, "mc", "sync", "--force")
+        before = (project / CONTRIBUTING).read_bytes()
+
+        result = _bake(project, "mc", "sync")
+
+        assert result.exit_code == 0, result.output
+        assert "managed content up to date" in strip_ansi(result.output)
+        assert (project / CONTRIBUTING).read_bytes() == before
+
+    def test_the_steering_map_lists_it_as_a_pointed_bake_row(self, project: Path) -> None:
+        _bake(project, "mc", "sync")
+
+        bake_rows = (
+            (project / STEERING).read_text().split("<!-- (editable) this repo's own rows")[0]
+        )
+        assert re.search(r"^\| `CONTRIBUTING.md` +\| pointed \|", bake_rows, re.MULTILINE)
+
+    def test_lint_passes_with_a_repo_row_for_the_same_file(
+        self, project: Path, capsys: pytest.CaptureFixture
+    ) -> None:
+        _bake(project, "mc", "sync")
+        _repo_rows(project, CONTRIBUTING)
+        capsys.readouterr()
+
+        code = _lint(project)
+
+        assert code == 0, strip_ansi(capsys.readouterr().err)
+
+    def test_lint_reports_a_hand_edit_to_a_fixed_part(
+        self, project: Path, capsys: pytest.CaptureFixture
+    ) -> None:
+        _bake(project, "mc", "sync")
+        path = project / CONTRIBUTING
+        path.write_text(path.read_text().replace("`bake setup-dev`", "`make setup`"))
+        capsys.readouterr()
+
+        code = _lint(project)
+
+        assert code != 0
+        assert f"✗ {CONTRIBUTING}" in strip_ansi(capsys.readouterr().err)
 
 
 @needs_links
@@ -751,7 +1160,7 @@ class TestLint:
     ) -> None:
         _bake(project, "mc", "sync")
         agents = project / "AGENTS.md"
-        agents.write_text(agents.read_text().replace("Multi-context:", "Single-context:"))
+        agents.write_text(agents.read_text().replace("multi-context.", "single-context."))
 
         code = _lint(project)
 
@@ -966,10 +1375,18 @@ class TestLintTracker:
         assert code == 0
         assert "✓ tracker-layout" in strip_ansi(capsys.readouterr().err)
 
-    def test_a_repo_with_no_tracker_passes(
+    def test_a_tracker_holding_only_the_gitkeep_files_passes(
         self, project: Path, capsys: pytest.CaptureFixture
     ) -> None:
         _bake(project, "mc", "sync")
+        tracker = sorted(
+            p.relative_to(project).as_posix() for p in (project / ".tracker").rglob("*")
+        )
+        assert [p for p in tracker if not p.endswith(".gitkeep")] == [
+            ".tracker/active",
+            ".tracker/archive",
+            ".tracker/backlog",
+        ]
         capsys.readouterr()
 
         code = _lint(project)
@@ -978,12 +1395,14 @@ class TestLintTracker:
         assert "✓ tracker-layout" in strip_ansi(capsys.readouterr().err)
 
 
-AGENTS_STUB = "Say what this repo is, what to read before working, and how to work in it.\n"
-
-
 def _agents_body(project: Path, body: str) -> None:
     agents = project / "AGENTS.md"
-    agents.write_text(agents.read_text().replace(AGENTS_STUB, body))
+    agents.write_text(agents.read_text().replace(BODY_STUB, body))
+
+
+def _standards_body(project: Path, body: str) -> None:
+    standards = project / CODING_STANDARDS
+    standards.write_text(standards.read_text().replace(STANDARDS_STUB, body))
 
 
 def _repo_rows(project: Path, *files: str, load: str = "pointed") -> None:
@@ -1033,14 +1452,14 @@ class TestLintSteering:
         self, project: Path, capsys: pytest.CaptureFixture
     ) -> None:
         _bake(project, "mc", "sync")
-        _agents_body(project, "- GitHub Actions caching: `CONTRIBUTING.md`.\n")
+        _agents_body(project, "- Releasing: `RELEASING.md`.\n")
         capsys.readouterr()
 
         code = _lint(project)
 
         assert code != 0
         err = strip_ansi(capsys.readouterr().err)
-        assert "AGENTS.md: `CONTRIBUTING.md` does not exist; fix the path or drop it" in err
+        assert "AGENTS.md: `RELEASING.md` does not exist; fix the path or drop it" in err
 
     def test_a_path_under_a_missing_top_folder_in_agents_md_fails(
         self, project: Path, capsys: pytest.CaptureFixture
@@ -1098,7 +1517,7 @@ class TestLintSteering:
         code = _lint(project)
 
         err = strip_ansi(capsys.readouterr().err)
-        assert not (project / "docs" / "adr").exists()
+        assert not (project / ".tracker" / ".scratch").exists()
         assert code == 0, err
         assert "✓ steering" in err
 
@@ -1120,35 +1539,63 @@ class TestLintSteering:
         err = strip_ansi(capsys.readouterr().err)
         assert "AGENTS.md: `docs/troubleshooting/` does not exist; fix the path or drop it" in err
 
-    def test_agents_md_over_80_lines_fails_naming_the_fix(
+    def test_agents_md_over_6000_characters_fails_naming_the_file_size_and_limit(
         self, project: Path, capsys: pytest.CaptureFixture
     ) -> None:
         _bake(project, "mc", "sync")
-        _agents_body(project, "- A line.\n" * 80)
+        _agents_body(project, "x" * 6000 + "\n")
+        size = len((project / "AGENTS.md").read_text(encoding="utf-8"))
         capsys.readouterr()
 
         code = _lint(project)
 
         assert code != 0
         err = strip_ansi(capsys.readouterr().err)
-        assert re.search(
-            r"AGENTS\.md: \d+ lines, over the 80-line limit for a pushed Steering file; move "
-            r"detail into a pointed doc, or raise pushed_line_limit in bakefile\.py",
-            err,
-        )
+        assert (
+            f"AGENTS.md: {size:,} characters, over the limit of 6,000; cut text or move it to a "
+            "pointed doc, or raise pushed_char_limit in bakefile.py"
+        ) in err
 
-    def test_the_line_limit_honours_the_bakefile_value(
+    def test_coding_standards_md_over_12000_characters_fails_naming_the_file_size_and_limit(
+        self, project: Path, capsys: pytest.CaptureFixture
+    ) -> None:
+        _bake(project, "mc", "sync")
+        _standards_body(project, "x" * 12000 + "\n")
+        size = len((project / "CODING_STANDARDS.md").read_text(encoding="utf-8"))
+        capsys.readouterr()
+
+        code = _lint(project)
+
+        assert code != 0
+        err = strip_ansi(capsys.readouterr().err)
+        assert (
+            f"CODING_STANDARDS.md: {size:,} characters, over the limit of 12,000; cut text or "
+            "move it to a pointed doc, or raise standards_char_limit in bakefile.py"
+        ) in err
+
+    def test_the_character_limits_honour_the_bakefile_values(
         self, project: Path, capsys: pytest.CaptureFixture
     ) -> None:
         class RoomyBakebook(MyBakebook):
-            pushed_line_limit = 200
+            pushed_char_limit = 8000
+            standards_char_limit = 14000
 
         _bake(project, "mc", "sync", bakebook=RoomyBakebook)
-        _agents_body(project, "- A line.\n" * 80)
+        _agents_body(project, "x" * 6000 + "\n")
+        _standards_body(project, "x" * 12000 + "\n")
         capsys.readouterr()
 
         assert _lint(project, RoomyBakebook) == 0, strip_ansi(capsys.readouterr().err)
         assert _lint(project) != 0
+
+    def test_more_than_80_short_lines_under_the_character_limit_pass(
+        self, project: Path, capsys: pytest.CaptureFixture
+    ) -> None:
+        _bake(project, "mc", "sync")
+        _agents_body(project, "- A line.\n" * 200)
+        capsys.readouterr()
+
+        assert _lint(project) == 0, strip_ansi(capsys.readouterr().err)
 
     def test_a_dead_path_in_a_file_on_the_steering_map_fails(
         self, project: Path, capsys: pytest.CaptureFixture
@@ -1294,6 +1741,23 @@ class TestLintSteering:
 
         assert code == 0, strip_ansi(capsys.readouterr().err)
 
+    def test_notes_with_a_read_line_and_repeated_work_pass(
+        self, project: Path, capsys: pytest.CaptureFixture
+    ) -> None:
+        _bake(project, "mc", "sync")
+        files = ", ".join(f"`docs/reference/page-{n:02}.md`" for n in range(10))
+        _write(
+            project,
+            ".tracker/active/feat/retro/2026-12-07-01-implement.md",
+            f"{NOTE * 9}- **Repeated work**: ran `uv lock` then `bake mc sync` by hand.\n"
+            f"- **Read**: {files}\n",
+        )
+        capsys.readouterr()
+
+        code = _lint(project)
+
+        assert code == 0, strip_ansi(capsys.readouterr().err)
+
     @pytest.mark.parametrize(
         ("path", "text", "problem"),
         [
@@ -1315,6 +1779,12 @@ class TestLintSteering:
                 "Some prose.\n",
                 ".tracker/archive/2026-12-07-small-fix.md:1: not a `- **<Label>**: <fact>` "
                 "line; rewrite it as one",
+            ),
+            (
+                ".tracker/active/feat/retro/2026-12-07-01-implement.md",
+                "- **Read**: `CODING_STANDARDS.md`\n- **Read**: `docs/agents/steering.md`\n",
+                ".tracker/active/feat/retro/2026-12-07-01-implement.md:2: a second `Read` "
+                "line; list every file on one",
             ),
             (
                 ".tracker/active/feat/retro/2026-12-07-01-implement.md",

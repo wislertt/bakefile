@@ -214,7 +214,7 @@ BAKE_UPDATE_EXPECTED=1 uv run pytest tests/unit/bakelib/managed_content/test_tem
 
 The checks live in `bakelib.managed_content.testing.TemplateSuite`, so a package that ships its own Spaces and `managed/` folders reuses them with its own package names and expected folder. `test_templates.py` is the example to copy.
 
-Unit tests never fetch github/gitignore templates from the network. An autouse fixture in `tests/unit/conftest.py` patches `BaseSpace._get_gitignore_upstream()` to `STAND_IN_GITIGNORE` (`bakelib.managed_content.testing`), which writes one line per template, so Space commands that sync a `.gitignore` stay offline. `TemplateSuite` uses the same stand-in unless it is given `gitignore_upstream`. `test_templates.py` passes one that reads a snapshot of the templates `BaseSpace` lists (the three `Global/` ones and `Python`) in `github_gitignore/`, so the expected `.gitignore` shows real content; refresh the snapshot by hand when you want newer upstream text. In a test project with managed content on, `.gitignore` is managed (a hand edit is drift), so a test that needs a gitignored path runs `git init` and writes it to `.git/info/exclude`.
+Unit tests never fetch github/gitignore templates from the network. An autouse fixture in `tests/unit/conftest.py` patches `BaseSpace._get_gitignore_upstream()` to `STAND_IN_GITIGNORE` (`bakelib.managed_content.testing`), which writes one line per template, so Space commands that sync a `.gitignore` stay offline. `TemplateSuite` uses the same stand-in unless it is given `gitignore_upstream`. `test_templates.py` passes one that reads a snapshot of the templates `BaseSpace` lists (the three `Global/` ones and `Python`) in `github_gitignore/`, so the expected `.gitignore` shows real content; refresh the snapshot by hand when you want newer upstream text. In a test project with managed content on, `.gitignore` is managed (a hand edit is drift), so a test that needs a gitignored path runs `git init` and writes it to `info/exclude` in that project's git folder.
 
 Managed content is off unless a Space sets `bake_manage_content = True`, so a lint test of a Space checks no managed content drift by default. A test of managed content sets the switch on its own test Space; `TemplateSuite` sets it on every Space it renders.
 
@@ -224,6 +224,23 @@ The step runner (`bakelib/spaces/base/step_runner.py`) has no test file of its o
 
 `CODING_STANDARDS.md` says to read the dry-run output instead of patching `ctx.run`. The one exception is a test that runs `bake update` and needs what `post-update` reports back (`test_update_stepped.py`, and update tests in `test_managed_content.py`, `test_github.py` and `test_zerv_flow.py`): it patches `ctx.run` with `PostUpdateProcess.run` (`tests/utils/post_update.py`). That is a stand-in for the second bake process, which no unit test may start, not a way to capture commands.
 
+## Trying a Space for real (`bakebook2` pattern)
+
+Unit tests mock commands; real UX needs a real `bake` run. Add a temporary second bakebook at the bottom of `bakefile.py`, a subclass of the Space under test that exposes its private steps:
+
+```python
+# TEMP: try <Space> for real (remove after evaluation)
+class Trybook(SomeSpace[str | None]):
+    @command(name="foo-setup", help="Run only the foo part of setup-dev")
+    def foo_setup(self) -> None:
+        self._ensure_foo()
+
+
+bakebook2 = Trybook()
+```
+
+Run it with `bake -b bakebook2 foo-setup` (or any `bakebook2` command, e.g. `bake -b bakebook2 setup-dev -ff`). Remove the TEMP block after evaluation.
+
 ## Test Utilities
 
 Shared test utilities are available in `tests/utils/`:
@@ -231,6 +248,8 @@ Shared test utilities are available in `tests/utils/`:
 - `cli.py` - CLI running utilities
 - `configs.py` - Test configuration helpers
 - `context.py` - Context mocking utilities
+- `design_doc.py` - `design_doc_differences`: the managed files, Editable blocks and Template hooks that differ between the parts tables of the Factory design doc (`src/bakelib/factories/README.md`) and a set of managed files. A row or a file heading marked "(planned)" is skipped. `tests/unit/bakelib/factories/test_design_doc.py` is the one test that reads a doc of the repo. `table_under`: the rows of the table below a heading, which the check of the "Which home for which content" table compares
+- `markdown.py` - `section`: the text of one `## ` section of a Markdown file
 - `env_vars.py` - Environment variable isolation
 - `logger.py` - Logger state management
 - `paths.py` - Path fixtures

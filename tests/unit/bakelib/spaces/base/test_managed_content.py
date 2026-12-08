@@ -910,6 +910,7 @@ class TestTemplates:
         [
             (".gitignore", "ignore", f"# {HEADER}"),
             (".dockerignore", "ignore", f"# {HEADER}"),
+            ("docs/adr/.gitkeep", "ignore", f"# {HEADER}"),
             ("config.yml", "fixed.yml", f"# {HEADER}"),
             ("config.ts", "v1.ts", f"// {HEADER}"),
             ("docs/notes.md", "notes.md", f"<!-- {HEADER} -->"),
