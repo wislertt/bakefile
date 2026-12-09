@@ -6,7 +6,7 @@ trivy_scan_runs_on
 trivy_scan_timeout
 pin_trivy_scan_actions_checkout
 pin_trivy_scan_aquasecurity_trivy_action
-trivy_scan_with
+trivy_scan_inputs
 trivy_scan_steps
 gitleaks_runs_on
 gitleaks_timeout

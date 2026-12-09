@@ -55,17 +55,17 @@ A company Space that mixes general Spaces with ones made only for the repo root 
 
 ## What each Space manages
 
-| Space                        | Managed file                                                                                                                                                                                                                                                                             |
-| ---------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `BaseSpace`                  | `oxfmt.config.ts` (the shared formatter style, with an editable `ignorePatterns` block), `.gitignore`                                                                                                                                                                                    |
-| `PreCommitSpace`             | `.pre-commit-config.yaml`, with every declared [git hook](#git-hooks)                                                                                                                                                                                                                    |
-| `DvcSpace`                   | declares the `dvc-push` git hook, which `PreCommitSpace` writes into `.pre-commit-config.yaml`                                                                                                                                                                                           |
-| `GitHubActionsSpace`         | nothing of its own (workflow linting only)                                                                                                                                                                                                                                               |
-| `RenovateSpace`              | `.github/renovate.json5`                                                                                                                                                                                                                                                                 |
-| `SecurityGitHubActionsSpace` | `.github/workflows/security.yml` (trivy and gitleaks)                                                                                                                                                                                                                                    |
+| Space                        | Managed file                                                                                                                                                                                                                                                                                 |
+| ---------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `BaseSpace`                  | `oxfmt.config.ts` (the shared formatter style, with `ignorePatterns` in its editable `repo` block), `.gitignore`                                                                                                                                                                             |
+| `PreCommitSpace`             | `.pre-commit-config.yaml`, with every declared [git hook](#git-hooks)                                                                                                                                                                                                                        |
+| `DvcSpace`                   | declares the `dvc-push` git hook, which `PreCommitSpace` writes into `.pre-commit-config.yaml`                                                                                                                                                                                               |
+| `GitHubActionsSpace`         | nothing of its own (workflow linting only)                                                                                                                                                                                                                                                   |
+| `RenovateSpace`              | `.github/renovate.json5`                                                                                                                                                                                                                                                                     |
+| `SecurityGitHubActionsSpace` | `.github/workflows/security.yml` (trivy and gitleaks)                                                                                                                                                                                                                                        |
 | `ZervFlowGitHubActionsSpace` | `.releaserc.mjs`, `.github/workflows/semantic-pull-request.yml`, `.github/workflows/ci.yml` and `.github/workflows/cd.yml` (zerv release), plus the reusable workflows your [zerv flow jobs](#the-zerv-flow) call; in ci and cd each section starts with an editable block for your own jobs |
 
-In a managed workflow the `name`, job headers and steps are fixed. Each workflow starts with one editable block named `workflow_keys`, with no comment above it. In ci, cd, security and semantic-pull-request it holds `on:` with its triggers (add `merge_group` there for a merge queue; the schedule of security is there too), `permissions:` and `concurrency:`. In the lint, publish and test workflows the triggers under `on:` are fixed, and the block holds `permissions:` and `concurrency:`. Each `runs-on` and `timeout-minutes` is an inline editable block, and each pinned action is one too (everything after the `@` of its `uses:`), so a Renovate or `actions-up` pin bump and your own runner are kept. In the lint, publish, test, security and semantic-pull-request workflows each job's steps end in an editable block for steps only your repo needs; start what you write there with a blank line if you want one above your first step. Each of those workflows has an editable block for jobs only your repo needs directly under `jobs:`, above the jobs bake writes; ci and cd start each of their sections with one instead. The order of jobs in a workflow does not change how GitHub runs them. The workflows grant only read access to their jobs and add write scopes per job where a job needs them. The workflow-level `permissions:` key with its scopes is in `workflow_keys` in every workflow (`contents: read` by default; add `id-token: write` in publish for trusted publishing, remove the key to use the repo's default token permissions, or write `permissions: read-all`), and so is `concurrency:` (cd queues its runs instead of cancelling one mid-release; lint, publish and test have none by default, so add the key there if you need it). The whole trivy-action `with:` key is one editable block, `trivy_scan_with`, so you can change `exit-code` or `vuln-type` as well as add inputs, and the gitleaks-action `env` in one for more variables, such as `GITLEAKS_LICENSE`, which gitleaks-action needs in a repo an organization owns. It also marks three [template hooks](#template-hooks) for company Spaces: `trivy_scan_with` (more trivy-action inputs, inside the block), `gitleaks_env` (more gitleaks-action env) and `jobs` (jobs between the `jobs` block and the first job, so end the inserted text with a blank line). Block and hook names follow the [rules for templates](#rules-for-templates).
+In a managed workflow the `name`, job headers and steps are fixed. Each workflow starts with one editable block named `workflow_keys`, with no comment above it. In ci, cd, security and semantic-pull-request it holds `on:` with its triggers (add `merge_group` there for a merge queue; the schedule of security is there too), `permissions:` and `concurrency:`. In the lint, publish and test workflows the triggers under `on:` are fixed, and the block holds `permissions:` and `concurrency:`. Each `runs-on` and `timeout-minutes` is an inline editable block, and each pinned action is one too (everything after the `@` of its `uses:`), so a Renovate or `actions-up` pin bump and your own runner are kept. In the lint, publish, test, security and semantic-pull-request workflows each job's steps end in an editable block for steps only your repo needs; start what you write there with a blank line if you want one above your first step. Each of those workflows has an editable block for jobs only your repo needs directly under `jobs:`, above the jobs bake writes; ci and cd start each of their sections with one instead. The order of jobs in a workflow does not change how GitHub runs them. The workflows grant only read access to their jobs and add write scopes per job where a job needs them. The workflow-level `permissions:` key with its scopes is in `workflow_keys` in every workflow (`contents: read` by default; add `id-token: write` in publish for trusted publishing, remove the key to use the repo's default token permissions, or write `permissions: read-all`), and so is `concurrency:` (cd queues its runs instead of cancelling one mid-release; lint, publish and test have none by default, so add the key there if you need it). The inputs of trivy-action, under its fixed `with:` line, are one editable block, `trivy_scan_inputs`, so you can change `exit-code` or `vuln-type` as well as add inputs; the step's `name:` is its last key, after the inputs. The gitleaks-action `env:` starts with the editable block `gitleaks_env`, above the fixed `GITHUB_TOKEN` line, for more variables, such as `GITLEAKS_LICENSE`, which gitleaks-action needs in a repo an organization owns. It also marks three [template hooks](#template-hooks) for company Spaces: `trivy_scan_with` (more trivy-action inputs, inside the `trivy_scan_inputs` block), `gitleaks_env` (more gitleaks-action env, inside the block) and `jobs` (jobs between the `jobs` block and the first job, so end the inserted text with a blank line). Block and hook names follow the [rules for templates](#rules-for-templates).
 
 bakelib ships reusable workflow templates in `bakelib.spaces.github_actions`'s `managed/` folder: `test.yml` (runs `bake test` on an OS matrix, an inline editable block), `lint.yml` (runs `bake lint --all-tiers`, and first the [hook tool's](#git-hooks) checks when your bakebook lists one, with their cache), both shared by every stack and filled from the stack Spaces you list, and `publish.yml` (runs `bake publish` for a Python library with the called version, on the repository's `.python-version` unless the caller passes `python_version`). No Space writes them on its own: with the [zerv flow](#the-zerv-flow), a kind of flow lists them in `ZervFlowJobs.workflows`, next to the [zerv flow jobs](#the-zerv-flow) that call them. The two [shipped kinds](#the-zerv-flow) do, so a bakebook that picks one gets them.
 
@@ -429,7 +429,7 @@ Every managed file starts with a header in its own comment syntax:
 # managed by bakefile; run "bake mc blocks" to see what you may edit
 ```
 
-[`bake mc blocks <path>`](#editable-blocks) draws the file with the parts you may edit marked. Most blocks on their own lines also have a visible `(editable)` comment on the line above, always when the block is empty by default or follows another block. An inline block (a `runs-on`, a pin) has none.
+[`bake mc blocks <path>`](#editable-blocks) draws the file with the parts you may edit marked. The file itself has no comment that marks a block.
 
 ## Commands and exit codes
 
@@ -487,26 +487,18 @@ Your content inside an editable block survives template upgrades:
 `bake mc blocks <path>` prints one managed file as it is on disk, every line with its line number, and marks the parts you may edit:
 
 ```text
-$ bake mc blocks oxfmt.config.ts
+$ bake mc blocks .github/renovate.json5
 2 parts are yours to edit, each named in < >: the lines between ┌ and └, and the text inside [ ]. Bake owns every other line and restores it.
 
- 1   // managed by bakefile; run "bake mc blocks" to see what you may edit
- 2   export default {
- 3       semi: false,
- 4       tabWidth: 4,
- 5       trailingComma: "es5",
- 6       printWidth: 105,
- 7       ignorePatterns: [
- 8           // (editable) ignore patterns
-   ┌ <ignore>
- 9 │         // managed-content template sources: bake renders them, so oxfmt must not reformat them
-10 │         "**/managed/",
-   └
-11       ],
-12       // (editable) more options
-   ┌ <repo> (empty, add lines here)
-   └
-13   }
+1   // managed by bakefile; run "bake mc blocks" to see what you may edit
+2   {
+  ┌ <extends>
+3 │     extends: ["config:recommended"],
+  └
+4       $schema: "https://docs.renovatebot.com/renovate-schema.json",
+  ┌ <repo> (empty, add lines here)
+  └
+5   }
 ```
 
 The first line is a legend: it gives the number of editable blocks and explains the marks.
@@ -526,8 +518,7 @@ An edit outside editable blocks is drift. `sync`, and the `managed-content-drift
 ```text
 ✗ oxfmt.config.ts: expected '    semi: false,', but line 3 is '    semi: true,'; the file changed since bake.lock was written.
 You may edit, by line of the file as bake last wrote it:
-    new lines after line 8 (ignore, empty)
-    new lines after line 10 (repo, empty)
+    line 7 (repo)
 `bake mc blocks oxfmt.config.ts` draws the file with every editable block marked.
 To change another line, override it in bakefile.py; or run `bake mc sync --force` to overwrite it (git diff shows what is dropped), or to keep it as is, call `.detach()` on its entry in `_get_managed_files()` in bakefile.py.
 ✗ nothing written
@@ -545,9 +536,9 @@ When a template changes and the file has edits the lock does not know about yet,
 
 ## Files without the header
 
-A file at a managed path without the header (a hand `oxfmt.config.ts`, `renovate.json5`, `.releaserc.mjs` or workflow) is taken over with a note, without `--force`, when it matches what bake would write outside the editable blocks, apart from the header. The content of each editable block is kept from your file and recorded in `bake.lock`, so pins and settings you set survive. The `(editable)` marker lines are fixed text, so this covers a file first written by bake (or copied from a rendered one) with the header removed, and whole fixed files such as `.releaserc.mjs`.
+A file at a managed path without the header (a hand `oxfmt.config.ts`, `renovate.json5`, `.releaserc.mjs` or workflow) is taken over with a note, without `--force`, when it matches what bake would write outside the editable blocks, apart from the header. The content of each editable block is kept from your file and recorded in `bake.lock`, so pins and settings you set survive. This covers a file first written by bake (or copied from a rendered one) with the header removed, and whole fixed files such as `.releaserc.mjs`.
 
-Any other headerless file, a hand `.gitignore` included, stops sync: it exits 2 with nothing written, whatever the file type. Run `bake mc sync --force` once to write the template with default editable blocks; your old content stays in git history, so review the diff and move what you still need back into the editable blocks. For a `.gitignore`, that is the block under `# (editable)` at the end of the file, and a section you pasted from toptal is replaced by listing the templates you need in `_get_gitignore_templates()`. To keep your own file instead, such as a company workflow the template does not fit, [detach it](#detaching-a-file).
+Any other headerless file, a hand `.gitignore` included, stops sync: it exits 2 with nothing written, whatever the file type. Run `bake mc sync --force` once to write the template with default editable blocks; your old content stays in git history, so review the diff and move what you still need back into the editable blocks. For a `.gitignore`, that is the block under `# Your own entries go below` at the end of the file, and a section you pasted from toptal is replaced by listing the templates you need in `_get_gitignore_templates()`. To keep your own file instead, such as a company workflow the template does not fit, [detach it](#detaching-a-file).
 
 Lines another tool appends to a managed `.gitignore` later land in its trailing editable block, which is not drift.
 
@@ -567,7 +558,7 @@ class MyBakebook(ZervFlowGitHubActionsSpace, PythonSpace):
         return files
 ```
 
-A `.gitignore` has three parts: the stack section from github/gitignore, the lines from your bakebook's Spaces, then one editable block, under `# (editable)`.
+A `.gitignore` has three parts: the stack section from github/gitignore, the lines from your bakebook's Spaces, then one editable block, under the line `# Your own entries go below`.
 
 The Space lines come from the `_get_gitignore_lines()` hook, a set of patterns. It and `_get_gitignore_templates()` are on `BaseSpace`, which holds the shared entries, so a stack Space such as `RustSpace` or `BunSpace` describes its `.gitignore` without turning managed content on; bake writes the file only while the switch is on. `BaseSpace` has `.env*`, `*.local.md`, `*.local.toml`, `.claude/settings.local.json`, `.claude/worktrees/`, `.playwright-mcp/`, `.scratch` and the ssh key patterns; `RustSpace` adds `rust-project.json`. Add or remove lines with `super()`:
 
@@ -628,7 +619,7 @@ A Space that declares a hook, such as `TypecheckSpace` above or one built on `Dv
 
 A hook-tool Space sets the `hook_tool` class attribute to its name, renders the declared hooks into its own config, installs their stages, and returns the command CI runs from `_get_hook_tool_ci_command()`. Every load check covers it with no change to `BaseSpace`.
 
-With managed content on, `PreCommitSpace` manages `.pre-commit-config.yaml`. It runs the [pre-commit-hooks](https://github.com/pre-commit/pre-commit-hooks) checks (trailing-whitespace, end-of-file-fixer, check-yaml, check-added-large-files), [gitleaks](https://github.com/gitleaks/gitleaks), and every declared git hook as a local hook. Each `rev` is an inline editable block named `pin_<owner>_<repo>`, so a Renovate or `pre-commit autoupdate` bump is kept. Every hook has an options block named `<hook id>_options` (dashes become underscores) under `# (editable) <hook id> options`, for keys such as `exclude:`, `args:`, `always_run:` or `verbose:` (check-added-large-files holds its `--maxkb` limit there). A declared hook renders as fixed text (`id`, `name`, `entry`, `language: system`, `pass_filenames: false`, `stages`) and then its options block, sorted by id, so the order you compose Spaces in does not change the file. Files no hook should check, such as snapshots or fixtures, go in the top-level `exclude` block under `# (editable) files no hook checks` (`exclude: ^tests/snapshots/`). The file ends in an editable block under `# (editable) repo hooks, or more repos below`: write more local hooks there at the indentation of the `lint` hook, or more `- repo:` entries at the indentation of the others. A company Space inserts its own hooks at the `pre_commit_hooks` [template hook](#template-hooks), above that block.
+With managed content on, `PreCommitSpace` manages `.pre-commit-config.yaml`. It runs the [pre-commit-hooks](https://github.com/pre-commit/pre-commit-hooks) checks (trailing-whitespace, end-of-file-fixer, check-yaml, check-added-large-files), [gitleaks](https://github.com/gitleaks/gitleaks), and every declared git hook as a local hook. Each `rev` is an inline editable block named `pin_<owner>_<repo>`, so a Renovate or `pre-commit autoupdate` bump is kept. Every hook has an options block named `<hook id>_options` (dashes become underscores) directly under its last fixed key, for keys such as `exclude:`, `args:`, `always_run:` or `verbose:` (check-added-large-files holds its `--maxkb` limit there). A declared hook renders as fixed text (`id`, `name`, `entry`, `language: system`, `pass_filenames: false`, `stages`) and then its options block, sorted by id, so the order you compose Spaces in does not change the file. Files no hook should check, such as snapshots or fixtures, go in the top-level `exclude` block, directly above `repos:` (`exclude: ^tests/snapshots/`). The file ends in an editable block under the line `# your own hooks, or more repos, go below`: write more local hooks there at the indentation of the `lint` hook, or more `- repo:` entries at the indentation of the others. A company Space inserts its own hooks at the `pre_commit_hooks` [template hook](#template-hooks), above that block.
 
 With managed content off, `PreCommitSpace` still installs the hook scripts and updates the pins, and you own `.pre-commit-config.yaml`.
 
@@ -831,7 +822,7 @@ jobs:
 version: {% editable version %}1.0{% endeditable %}
 ```
 
-The closing tag may repeat the name: `{% endeditable jobs %}`. Rendered files contain no tags, so write the visible `(editable)` comment yourself where the [rules for templates](#rules-for-templates) ask for one.
+The closing tag may repeat the name: `{% endeditable jobs %}`. Rendered files contain no tags, so a comment above a block is yours to write or leave out (the [rules for templates](#rules-for-templates) say what shipped templates do).
 
 #### Template hooks
 
@@ -913,7 +904,7 @@ Bake fails at load, before writing anything, on a malformed or near-miss tag (`{
 | Kind                                       | Name                                                                         | Example                                    |
 | ------------------------------------------ | ---------------------------------------------------------------------------- | ------------------------------------------ |
 | Workflow-level block                       | no prefix                                                                    | `workflow_keys`                            |
-| Job-level block                            | `<job>_<thing>`, the full job id in snake case                               | `trivy_scan_runs_on`, `trivy_scan_with`    |
+| Job-level block                            | `<job>_<thing>`, the full job id in snake case                               | `trivy_scan_runs_on`, `trivy_scan_inputs`  |
 | Pinned `uses:`                             | `pin_<job>_<owner>_<repo>`, lowercase, each run of other characters one `_`  | `pin_trivy_scan_aquasecurity_trivy_action` |
 | Pinned pre-commit `rev:`                   | `pin_<owner>_<repo>`                                                         | `pin_gitleaks_gitleaks`                    |
 | Options of a pre-commit hook               | `<hook id>_options`, in every hook                                           | `check_yaml_options`                       |
@@ -924,16 +915,16 @@ Bake fails at load, before writing anything, on a malformed or near-miss tag (`{
 
 When one job pins the same action twice, as a CI step inserted into a shared workflow can (a second `actions/cache` in `lint`), bake names the repeat with the next free number: `pin_lint_actions_cache_2`, then `_3`. The number follows the order the pins appear in, so moving a step above another swaps their stored pins.
 
-The zerv flow's ci and cd are the one exception to the `jobs` catch-all: each of their sections already starts with a block for the repo's own jobs, named after the section. Renaming a block drops every repo's stored edits to it, with a note on sync and the content in git diff, so list each rename in the release notes.
+The zerv flow's ci and cd are the one exception to the `jobs` catch-all: each of their sections already starts with a block for the repo's own jobs, named after the section. Renaming a block drops every repo's stored edits to it, with a note on sync and the content in git diff, so list each rename in the release notes. One hook does not have its block's name: `trivy_scan_with` sits inside the `trivy_scan_inputs` block and keeps the name it had before the block was renamed, so a company Space that inserts at it needs no change.
 
-**Comment markers.** Rendered files have no tags, and `bake mc blocks <path>` and the first line tell the reader where to edit. A template may leave the `(editable)` comment out when both hold: fixed text that is not blank bounds the block, and the block has default text or sits on a line of fixed text (an inline block, such as a `runs-on` or a pin). Otherwise write `(editable) <what>` on the line above the block (`# (editable) more entries below`), in the file's comment syntax (`// (editable)` in TypeScript and JSON5): for a block that is empty by default, which has no line of its own in the file, for a block that follows another one, where the comment is the fixed line between them, and where a formatter needs a line there (the comment keeps the empty `ignorePatterns` array of `oxfmt.config.ts` open). A file written with a comment the template has since left out upgrades only while `bake.lock` is current, so list each comment you drop in the release notes (see [Authoring templates](#authoring-templates)).
+**No comment markers.** Rendered files have no tags, and `bake mc blocks <path>` and the first line tell the reader where to edit, so no shipped template writes an `(editable)` comment above a block, and the template suite of bakelib fails when a rendered file has one (`assert_no_editable_comment`, for your own templates too if you call it). A block that is empty by default has no line of its own in the file; the drawn view shows where it is. Where two blocks would touch, combine them into one, reorder the fixed lines so one sits between them (the security workflow puts the trivy step's `name:` after its inputs), or keep one plain comment line that says what goes below, as `.gitignore` (`# Your own entries go below`) and `.pre-commit-config.yaml` do. Where a formatter rewrites an empty construct, put it in the block's default (the `repo` block of `oxfmt.config.ts` holds `ignorePatterns: [],`). You may still write a comment above a block in your own template.
 
-- **Fixed text on both sides.** An editable block or bakefile value needs fixed text that is not blank between it and the next one, or bake cannot tell where one ends. A blank line is not enough: an edit that holds a blank line could be read into the neighbouring block. A template that breaks the rule fails to load, and the message names the two that touch and says how to fix it: combine two editable blocks into one, or add a fixed line between them (a bakefile value cannot be combined, so it needs the fixed line). Where a file has no content of bake's own between two blocks, the `(editable)` comment of the second one is the usual fixed line. Two inline blocks on one line need a character that is not whitespace between them. An empty bakefile value therefore leaves its banner comment in every repo.
+- **Fixed text on both sides.** An editable block or bakefile value needs fixed text that is not blank between it and the next one, or bake cannot tell where one ends. A blank line is not enough: an edit that holds a blank line could be read into the neighbouring block. A template that breaks the rule fails to load, and the message names the two that touch and says how to fix it: combine two editable blocks into one, or add a fixed line between them (a bakefile value cannot be combined, so it needs the fixed line). Where a file has no content of bake's own between two blocks, a plain comment line is the fixed line. Two inline blocks on one line need a character that is not whitespace between them. An empty bakefile value therefore leaves its banner comment in every repo.
 - **Hand content goes only in editable blocks.** Use inline blocks only in short single-line spots.
 - **Write in the shared oxfmt style.** Bake never runs a formatter. Templates follow `BaseSpace`'s managed `oxfmt.config.ts`, so `bake lint` and format-on-save leave the files alone. A repo that formats managed files differently sees drift; per-repo style is not supported.
 - **Formatters that reorder lines** (`toml-sort`, `taplo reorder_keys`, isort) need a whole sorted group in one editable block, or an editable block above every fixed table.
 - **Start clean under common linters.** Report-only linters (actionlint, yamllint, markdownlint, zizmor) cause no drift but can flag template output; fixers that rewrite fixed text cause drift.
-- **Exclude `managed/` from your own formatter**, so it does not reformat template sources that contain tags: add `"**/managed/"` to the `ignorePatterns` editable block in `oxfmt.config.ts`.
+- **Exclude `managed/` from your own formatter**, so it does not reformat template sources that contain tags: add `"**/managed/"` to `ignorePatterns` in the `repo` editable block of `oxfmt.config.ts`.
 - **Do not name a template after a tool's config file** (such as `oxfmt.config.ts`): the tool reads it as a nested config for `managed/`. `BaseSpace` ships its oxfmt template as `oxfmt-config.ts`.
 
 ### Testing templates

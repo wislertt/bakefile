@@ -4,6 +4,6 @@
 # Lines from bakefile.py; to change them, override _get_gitignore_lines()
 {{ bakefile.gitignore_lines_section }}
 
-# (editable) more entries below
+# Your own entries go below
 {% editable repo %}
 {% endeditable %}

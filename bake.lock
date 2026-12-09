@@ -3,7 +3,7 @@ revision = 1
 
 [managed-content.".github/renovate.json5"]
 template = "bakelib.spaces.misc:renovate.json5"
-hash = "sha256:4d60cfa8685c004ecc2ac517c802ce1f6ea63ec1eec3f532e6fa71206032bc7a"
+hash = "sha256:7ba3382d48d30cceb5d55074b7b12371ff09e6cf217f1a3e2638a676a03138ef"
 
 [managed-content.".github/workflows/cd.yml"]
 template = "bakelib.spaces.github_actions:cd.yml"
@@ -27,7 +27,7 @@ hash = "sha256:1bc51de1ebc909816da9361e3c76832c255ccfa5f511ab2d76d7366b2f72c040"
 
 [managed-content.".github/workflows/security.yml"]
 template = "bakelib.spaces.github_actions:security.yml"
-hash = "sha256:80b2a48a4647c59506e4016cf5544dd0d329a850d5edfa9173a24d2cdfeea974"
+hash = "sha256:24b4bae91bc2bc2618debbe937317be2c95b6e1c0d7f977ad0b38264cd4bb98c"
 
 [managed-content.".github/workflows/semantic-pull-request.yml"]
 template = "bakelib.spaces.github_actions:semantic-pull-request.yml"
@@ -40,19 +40,19 @@ editable.jobs = "    test-integration:\n        name: test-integration\n        
 
 [managed-content.".gitignore"]
 template = "bakelib.spaces.base:gitignore"
-hash = "sha256:f92ff4a2176d1e28457a06db2ac1c07d11e588a9bf88a95f488e61593192fd00"
+hash = "sha256:e5d31f940cef9d93b48acf5e345fc170997bd2d4a3b4403d91e32a726637f0e6"
 editable.repo = "### Claude Code ###\n# Internal tracking cache\n.claude/tsc-cache/\n\n.playwright-mcp\n*.local.toml\n.scratch\n\n# bakelib's lib package, not a build folder\n!src/bakelib/spaces/lib/\n!tests/unit/bakelib/spaces/lib/\n"
 
 [managed-content.".pre-commit-config.yaml"]
 template = "bakelib.spaces.git_hooks:pre-commit-config.yaml"
-hash = "sha256:c42d12aa2c05ef750ac2211c2abb2a4cc15bd932785d7a515da21e7939bb9024"
+hash = "sha256:abcd612b49971f0a16a60225343310305d09b09ff652e8b48751f27f753851ef"
 editable.check_yaml_options = "            # managed-content templates hold tags, so they are not valid YAML\n            exclude: /managed/\n"
 
 [managed-content.".releaserc.mjs"]
 template = "bakelib.spaces.github_actions:releaserc.mjs"
-hash = "sha256:e7abebef94b3a5970e2f100af9f2a7ac5b8c0dd1a212eca4b8fc9093bd17147c"
+hash = "sha256:e23eecb1ffde4f227e64934fbe76bc3eba6334d80ddfe99e05911d6c0cb0b423"
 
 [managed-content."oxfmt.config.ts"]
 template = "bakelib.spaces.base:oxfmt-config.ts"
-hash = "sha256:e006b187c25dcb6027925a4a592630fdc301f02821a6d817216f634cb8c70c15"
-editable.ignore = "        // managed-content template sources: bake renders them, so oxfmt must not reformat them\n        \"**/managed/\",\n"
+hash = "sha256:10b5ee9dfd591b80f7353ddab1615e53e98db35db112dc9b68b88e9470f12e8a"
+editable.repo = "    // managed-content template sources: bake renders them, so oxfmt must not reformat them\n    ignorePatterns: [\"**/managed/\"],\n"

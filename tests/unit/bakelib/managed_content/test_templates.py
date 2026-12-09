@@ -1,10 +1,18 @@
+import contextlib
+import subprocess
 from pathlib import Path
 
 import pytest
 
+from bake.cli.common.context import context
 from bakelib.managed_content import ManagedFile
-from bakelib.managed_content.testing import STAND_IN_GITIGNORE, TemplateCase, TemplateSuite
-from bakelib.spaces.base import CiStep
+from bakelib.managed_content.testing import (
+    STAND_IN_GITIGNORE,
+    TemplateCase,
+    TemplateSuite,
+    _mise_executable,
+)
+from bakelib.spaces.base import BaseSpace, CiStep
 from bakelib.spaces.dvc import DvcSpace
 from bakelib.spaces.git_hooks import PreCommitSpace
 from bakelib.spaces.github_actions import (
@@ -236,6 +244,11 @@ def test_template_renders_clean_and_stable(case: TemplateCase, tmp_path: Path) -
     SUITE.assert_clean_and_stable(case, tmp_path)
 
 
+@pytest.mark.parametrize("case", CASES, ids=str)
+def test_template_renders_no_editable_comment(case: TemplateCase, tmp_path: Path) -> None:
+    SUITE.assert_no_editable_comment(case, tmp_path)
+
+
 def test_every_workflow_template_has_a_pedantic_case() -> None:
     templates = {case.template.rsplit("/", 1)[-1] for case in WORKFLOW_CASES}
 
@@ -253,3 +266,44 @@ def test_every_workflow_template_has_a_pedantic_case() -> None:
 @pytest.mark.parametrize("case", WORKFLOW_CASES, ids=str)
 def test_workflow_template_passes_jactionlint_pedantic(case: TemplateCase, tmp_path: Path) -> None:
     SUITE.assert_passes_jactionlint(case, tmp_path, config_file=JACTIONLINT_CONFIG)
+
+
+OXFMT_CONFIG = "oxfmt.config.ts"
+
+
+class OxfmtConfigSpace(BaseSpace):
+    bake_manage_content = True
+
+    def _get_managed_files(self) -> dict[str, ManagedFile]:
+        return {OXFMT_CONFIG: super()._get_managed_files()[OXFMT_CONFIG]}
+
+
+@pytest.mark.parametrize(
+    "block",
+    [
+        pytest.param("", id="empty"),
+        pytest.param(
+            '    ignorePatterns: ["**/managed/"],\n    proseWrap: "always",\n', id="filled"
+        ),
+    ],
+)
+def test_oxfmt_config_with_an_edited_block_is_kept_and_passes_oxfmt(
+    block: str, tmp_path: Path
+) -> None:
+    config = tmp_path / OXFMT_CONFIG
+    with contextlib.chdir(tmp_path), context(chdir=tmp_path, dry_run=False):
+        OxfmtConfigSpace().managed_content_sync()
+        edited = config.read_text().replace("    ignorePatterns: [],\n", block)
+        config.write_text(edited)
+        OxfmtConfigSpace().managed_content_sync()
+
+    result = subprocess.run(
+        [_mise_executable("oxfmt"), "--check", OXFMT_CONFIG],
+        cwd=tmp_path,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert config.read_text() == edited
+    assert block in edited
+    assert result.returncode == 0, result.stdout + result.stderr

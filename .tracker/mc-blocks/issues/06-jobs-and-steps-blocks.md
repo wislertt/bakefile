@@ -9,7 +9,7 @@
 - [x] Every jobs block sits at the top of `jobs:` or of its section, with no comment
 - [x] A shown zerv section with no declared jobs still renders and reads back
 - [x] A section whose last declared job ends on a pinned `uses:` renders and reads back
-- [ ] Every steps block renders with no comment and no layout that oxfmt rewrites
+- [x] Every steps block renders with no comment and no layout that oxfmt rewrites
 - [x] Edits in a jobs or steps block survive a sync
 - [x] The `jobs` Template hook of the security workflow still inserts a company Space's jobs
 - [x] Every workflow case passes the template suite, oxfmt and jactionlint, with its `.expected` file regenerated
@@ -22,3 +22,4 @@
 - **The `after_test` limit of ticket 01 is now tested and documented:** a CI step at `after_test` whose text ends on its pinned `uses:` is refused when the template loads. The page says to put a key after it.
 - **The repo's own workflows.** After the sync, the jobs this repo keeps in `checks`, `deploy_without_env` and `jobs` of test moved above the declared jobs with no blank line after them, as ticket 01 saw. A blank line was added by hand inside each block and stored with a second sync.
 - The page still says, under "Comment markers", that a block empty by default needs an `(editable)` comment. That paragraph and ADR 0011 are left to tickets 07 and 09.
+- **Closed by ticket 07.** With the trivy and gitleaks layouts of ticket 07, `trivy_scan_steps` follows the fixed `name: run-trivy-scan` line and `gitleaks_steps` follows the fixed `GITHUB_TOKEN` line, both with no comment, so the open checkbox above is ticked.

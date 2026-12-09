@@ -35,5 +35,4 @@ export default {
         ["@semantic-release/release-notes-generator", { preset: "angular", parserOpts }],
         "@semantic-release/github",
     ],
-    // (editable) more options
 }

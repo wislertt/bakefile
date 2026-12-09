@@ -2348,7 +2348,7 @@ SPACE_LINES = (
     "**/.ssh/*_id_*\n**/.ssh/id_*\n**/.ssh/known_hosts\n*.local.md\n*.local.toml\n"
     ".claude/settings.local.json\n.claude/worktrees/\n.env*\n.playwright-mcp/\n.scratch\n"
 )
-REPO_BLOCK = "# (editable) more entries below\n"
+REPO_BLOCK = "# Your own entries go below\n"
 HAND_GITIGNORE = (
     "# Created by https://www.toptal.com/developers/gitignore/api/python\n"
     "__pycache__/\n\n### repo ###\n/out\n"
@@ -2524,20 +2524,21 @@ class TestRenovateConfig:
             ManagedRenovateSpace().managed_content_sync()
             written = renovate.read_text()
             edited = written.replace(
-                "    // (editable) more entries below\n",
-                "    // (editable) more entries below\n    automerge: true,\n",
+                'renovate-schema.json",\n', 'renovate-schema.json",\n    automerge: true,\n'
             ).replace('"config:recommended"]', '"config:recommended", ":semanticCommits"]')
             renovate.write_text(edited)
             ManagedRenovateSpace().managed_content_sync()
 
         assert written == (
             f"// {HEADER}\n{{\n"
-            '    $schema: "https://docs.renovatebot.com/renovate-schema.json",\n'
-            "    // (editable) presets\n"
             '    extends: ["config:recommended"],\n'
-            "    // (editable) more entries below\n}\n"
+            '    $schema: "https://docs.renovatebot.com/renovate-schema.json",\n}\n'
         )
         assert renovate.read_text() == edited
+        assert _lock_entry(project, ".github/renovate.json5")["editable"] == {
+            "extends": '    extends: ["config:recommended", ":semanticCommits"],\n',
+            "repo": "    automerge: true,\n",
+        }
         assert _lock_entry(project, ".github/renovate.json5")["editable"] == {
             "extends": '    extends: ["config:recommended", ":semanticCommits"],\n',
             "repo": "    automerge: true,\n",
@@ -2728,8 +2729,8 @@ PINNED_WORKFLOWS = [
     *WORKFLOWS,
     pytest.param(ManagedZervSpace, SEMANTIC_PR_PATH, id="semantic-pull-request"),
 ]
-# the security jobs keep this line above their steps blocks until their other blocks move
-SECURITY_STEPS_MARKER = "            # (editable) more steps below\n"
+# the last fixed line of the trivy step, which its steps block follows
+TRIVY_STEP_END = "              name: run-trivy-scan\n"
 STEPS_WORKFLOWS = [
     pytest.param(RepoWorkflowsSpace, LINT_PATH, "lint_steps", None, id="lint"),
     pytest.param(RepoWorkflowsSpace, PUBLISH_PATH, "publish_steps", None, id="publish"),
@@ -2738,8 +2739,11 @@ STEPS_WORKFLOWS = [
         ManagedSecuritySpace,
         SECURITY_PATH,
         "trivy_scan_steps",
-        SECURITY_STEPS_MARKER,
+        TRIVY_STEP_END,
         id="security-trivy",
+    ),
+    pytest.param(
+        ManagedSecuritySpace, SECURITY_PATH, "gitleaks_steps", None, id="security-gitleaks"
     ),
     pytest.param(
         ManagedZervSpace,
@@ -2775,26 +2779,25 @@ class TestWorkflows:
             "        steps:\n"
         ) in written
         assert (
-            "            - name: run-trivy-scan\n              uses: aquasecurity/trivy-action@"
-            in written
-        )
-        assert (
             "            - name: run-gitleaks\n              uses: gitleaks/gitleaks-action@"
             in written
         )
         assert (
-            "              # (editable) trivy-action inputs\n"
+            "            - uses: aquasecurity/trivy-action@"
+            "ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0\n"
             "              with:\n"
             "                  scan-type: fs\n"
             "                  format: table\n"
             '                  exit-code: "1"\n'
-            '                  vuln-type: "os,library"\n\n'
-            + SECURITY_STEPS_MARKER
-            + "\n    gitleaks:\n"
+            '                  vuln-type: "os,library"\n'
+            "              name: run-trivy-scan\n"
+            "\n    gitleaks:\n"
         ) in written
-        assert written.count(SECURITY_STEPS_MARKER) == 2
         assert "jobs:\n    trivy-scan:\n" in written
-        assert written.endswith(SECURITY_STEPS_MARKER)
+        assert written.endswith(
+            "              env:\n                  GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}\n"
+        )
+        assert "(editable)" not in written
 
     def test_stored_block_a_release_renamed_is_dropped_with_a_note(
         self, ctx: Context, project: Path, capsys: pytest.CaptureFixture
@@ -2819,6 +2822,32 @@ class TestWorkflows:
             "content is dropped (git diff shows it)"
         ) in strip_ansi(capsys.readouterr().err)
         assert "cargo" not in written
+
+    def test_trivy_inputs_stored_under_the_block_name_with_the_with_line_are_dropped_with_a_note(
+        self, ctx: Context, project: Path, capsys: pytest.CaptureFixture
+    ) -> None:
+        lock = project / "bake.lock"
+        entry = f'[managed-content."{SECURITY_PATH}"]\n'
+        stored = '              with:\n                  exit-code: "0"\n'
+        with ctx:
+            ManagedSecuritySpace().managed_content_sync()
+            written = (project / SECURITY_PATH).read_text()
+            lock.write_text(
+                lock.read_text().replace(
+                    entry, f"{entry}editable.trivy_scan_with = {json.dumps(stored)}\n"
+                )
+            )
+            capsys.readouterr()
+            ManagedSecuritySpace().managed_content_sync()
+
+        assert (project / SECURITY_PATH).read_text() == written
+        assert "              with:\n                  scan-type: fs\n" in written
+        assert 'exit-code: "1"' in written
+        assert "editable" not in _lock_entry(project, SECURITY_PATH)
+        assert (
+            f"{SECURITY_PATH}: editable block 'trivy_scan_with' is no longer in the template, its "
+            "content is dropped (git diff shows it)"
+        ) in strip_ansi(capsys.readouterr().err)
 
     def test_company_space_inserts_trivy_inputs_and_a_job_at_the_security_hooks(
         self, ctx: Context, project: Path
@@ -2848,12 +2877,13 @@ class TestWorkflows:
             '                  exit-code: "0"\n'
             '                  vuln-type: "os,library"\n'
             "                  severity: HIGH,CRITICAL\n"
-            "                  ignore-unfixed: true\n\n"
+            "                  ignore-unfixed: true\n"
+            "              name: run-trivy-scan\n"
         ) in workflow.read_text()
         assert (
             "jobs:\n    audit:\n        runs-on: ubuntu-latest\n\n    trivy-scan:\n"
         ) in workflow.read_text()
-        assert set(_lock_entry(project, SECURITY_PATH)["editable"]) == {"trivy_scan_with"}
+        assert set(_lock_entry(project, SECURITY_PATH)["editable"]) == {"trivy_scan_inputs"}
 
     def test_company_space_inserts_gitleaks_env_and_repo_edits_permissions(
         self, ctx: Context, project: Path
@@ -2880,9 +2910,9 @@ class TestWorkflows:
             "permissions:\n    contents: read\n    pull-requests: write\n\nconcurrency:\n"
         ) in written
         assert (
+            "              env:\n"
+            "                  GITLEAKS_LICENSE: ${{ secrets.GITLEAKS_LICENSE }}\n"
             "                  GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}\n"
-            "                  # (editable) more gitleaks-action env\n"
-            "                  GITLEAKS_LICENSE: ${{ secrets.GITLEAKS_LICENSE }}\n\n"
         ) in written
         assert set(_lock_entry(project, SECURITY_PATH)["editable"]) == {"workflow_keys"}
 
@@ -3033,9 +3063,8 @@ class TestWorkflows:
                     upgrade(jobs.workflows)
                 return jobs
 
-        mine = "            - name: mine\n              run: true\n"
-        # with no marker the block ends the file, and the repo writes its own blank line above
-        step = mine if marker else f"\n{mine}"
+        # the repo writes its own blank line above its step; a marker is the fixed line before it
+        step = "\n            - name: mine\n              run: true\n"
         workflow = project / path
         with ctx:
             space().managed_content_sync()
@@ -3552,24 +3581,6 @@ class TestGitignoreTemplates:
         assert github.calls == []
         assert lint_code == 0
         assert _snapshot(project) == written
-
-    def test_file_with_the_unlabelled_marker_keeps_its_commit_on_sync(
-        self, ctx: Context, project: Path, github: FakeGitHub
-    ) -> None:
-        gitignore = project / ".gitignore"
-        with ctx:
-            ManagedSpace().managed_content_sync()
-            labelled = gitignore.read_text()
-            unlabelled = labelled.replace("# (editable) more entries below\n", "# (editable)\n")
-            gitignore.write_text(unlabelled)
-            lock = project / "bake.lock"
-            lock.write_text(lock.read_text().replace(_sha(labelled), _sha(unlabelled)))
-            github.calls.clear()
-            github.sha = SHA_2
-            ManagedSpace().managed_content_sync()
-
-        assert github.calls == []
-        assert gitignore.read_text() == labelled
 
     @pytest.mark.parametrize(
         ("space", "paths", "fetched"),
