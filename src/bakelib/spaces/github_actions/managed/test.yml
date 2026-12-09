@@ -14,6 +14,8 @@ defaults:
         shell: bash
 
 jobs:
+{% editable jobs %}
+{% endeditable %}
     test:
         name: test
         strategy:
@@ -52,12 +54,6 @@ jobs:
             {% hook after_install %}
             - name: run-tests
               run: bake test
-
             {% hook after_test %}
-            # (editable) more steps below
 {% editable test_steps %}
-{% endeditable %}
-
-    # (editable) more jobs below
-{% editable jobs %}
 {% endeditable %}

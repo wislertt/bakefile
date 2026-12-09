@@ -1,7 +1,7 @@
 workflow_keys
+jobs
 publish_runs_on
 publish_timeout
 pin_publish_actions_checkout
 pin_publish_jdx_mise_action
 publish_steps
-jobs

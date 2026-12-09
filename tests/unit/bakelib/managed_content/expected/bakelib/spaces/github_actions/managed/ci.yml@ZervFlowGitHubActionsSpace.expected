@@ -46,5 +46,3 @@ jobs:
         uses: wislertt/zerv/.github/workflows/shared-create-tags.yml@22b15cf3c1e426374174b84f4545feeef4bd402e # v0.8.47
         with:
             tags: '["${{ fromJson(needs.zerv-versioning.outputs.versions).v_semver }}"]'
-
-    # (editable) more jobs below

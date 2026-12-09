@@ -2,6 +2,7 @@ from pathlib import Path
 
 import pytest
 
+from bakelib.managed_content import ManagedFile
 from bakelib.managed_content.testing import STAND_IN_GITIGNORE, TemplateCase, TemplateSuite
 from bakelib.spaces.base import CiStep
 from bakelib.spaces.dvc import DvcSpace
@@ -14,6 +15,7 @@ from bakelib.spaces.github_actions import (
     ZERV_CI_VERSIONING_MINIMAL,
     ZERV_FLOW,
     ZERV_FLOW_PYTHON_LIB,
+    SecurityGitHubActionsSpace,
     ZervFlowGitHubActionsSpace,
     ZervFlowJob,
     ZervFlowJobs,
@@ -25,6 +27,7 @@ from bakelib.spaces.python import PythonLibSpace, PythonSpace
 from bakelib.spaces.rust import RustSpace
 from bakelib.utils.gitignore import Upstream
 
+SECURITY_PATH = ".github/workflows/security.yml"
 SNAPSHOT_DIR = Path(__file__).parent / "github_gitignore"
 # the templates are held to the jactionlint config this repo lints its own workflows with
 JACTIONLINT_CONFIG = Path(__file__).parents[4] / ".github" / "jactionlint.yaml"
@@ -131,6 +134,55 @@ class ZervFlowStepsSpace(ManagedFlow):
     )
 
 
+PIN_LAST_JOB = """\
+name: call
+permissions:
+    contents: read
+uses: company/workflows/.github/workflows/call.yml@0123456789abcdef0123456789abcdef01234567 # v1.0.0
+"""
+
+
+class ZervFlowPinLastJobSpace(ManagedFlow):
+    zerv_flow = ZervFlowJobs(
+        # a section whose last job ends on its pin, followed by a shown section with no job
+        ci=ZervFlowWorkflow(
+            versioning=ZERV_CI_VERSIONING,
+            checks=[ZervFlowJob("call", PIN_LAST_JOB)],
+            extra=ZervFlowSection(shown=True),
+        ),
+        # the file ends on the pin of the last section's last job
+        cd=ZervFlowWorkflow(
+            versioning=ZERV_CD_VERSIONING,
+            extra=[ZervFlowJob("call", PIN_LAST_JOB)],
+        ),
+    )
+
+
+AUDIT_JOB = """\
+audit:
+    name: audit
+    runs-on: {% editable audit_runs_on %}ubuntu-latest{% endeditable %}
+    timeout-minutes: 5
+    steps:
+        - name: checkout
+          uses: actions/checkout@PIN
+
+""".replace(
+    "PIN",
+    "{% editable pin_audit_actions_checkout %}"
+    "3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1{% endeditable %}",
+)
+
+
+class CompanySecuritySpace(SecurityGitHubActionsSpace):
+    bake_manage_content = True
+
+    def _get_managed_files(self) -> dict[str, ManagedFile]:
+        files = super()._get_managed_files()
+        files[SECURITY_PATH] = files[SECURITY_PATH].insert("jobs", AUDIT_JOB)
+        return files
+
+
 SUITE = TemplateSuite(
     packages=["bake", "bakelib"],
     expected_dir=Path(__file__).parent / "expected",
@@ -148,6 +200,8 @@ SUITE = TemplateSuite(
         ZervFlowMinimalSpace,
         ZervFlowGatesSpace,
         ZervFlowStepsSpace,
+        ZervFlowPinLastJobSpace,
+        CompanySecuritySpace,
         DvcPreCommitSpace,
     ],
 )

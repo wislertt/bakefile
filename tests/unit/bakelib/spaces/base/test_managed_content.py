@@ -2574,6 +2574,7 @@ class TestZervFlowGitHubActionsSpace:
 CI_PATH = ".github/workflows/ci.yml"
 CD_PATH = ".github/workflows/cd.yml"
 HAND_WRITTEN_JOB = "    monorepo-projects:\n        uses: ./.github/workflows/affected.yml\n"
+VERSIONING_BANNER = f"    # Versioning\n    # {'=' * 52}\n"
 ZERV_PIN_BLOCKS = {
     CI_PATH: {
         "pin_check_pre_release_wislertt_zerv",
@@ -2601,7 +2602,8 @@ class TestCiCdWorkflows:
         assert (
             "        uses: wislertt/zerv/.github/workflows/shared-zerv-versioning.yml@"
         ) in written
-        assert written.endswith("\n\n    # (editable) more jobs below\n")
+        assert re.search(rf"{VERSIONING_BANNER}    [\w-]+:\n", written)
+        assert "more jobs below" not in written
         assert "editable" not in _lock_entry(project, path)
 
     @pytest.mark.parametrize("path", [CI_PATH, CD_PATH])
@@ -2611,12 +2613,15 @@ class TestCiCdWorkflows:
         workflow = project / path
         with ctx:
             ManagedZervSpace().managed_content_sync()
-            edited = workflow.read_text() + HAND_WRITTEN_JOB
+            edited = workflow.read_text().replace(
+                VERSIONING_BANNER, f"{VERSIONING_BANNER}{HAND_WRITTEN_JOB}\n"
+            )
             workflow.write_text(edited)
             ManagedZervSpace().managed_content_sync()
 
+        assert f"{VERSIONING_BANNER}{HAND_WRITTEN_JOB}\n    " in edited
         assert workflow.read_text() == edited
-        assert _lock_entry(project, path)["editable"] == {"versioning": HAND_WRITTEN_JOB}
+        assert _lock_entry(project, path)["editable"] == {"versioning": f"{HAND_WRITTEN_JOB}\n"}
 
     @pytest.mark.parametrize("path", [CI_PATH, CD_PATH])
     def test_pin_bump_in_the_zerv_jobs_survives_sync(
@@ -2712,7 +2717,6 @@ FLOW_WORKFLOW_PATHS = {TEST_PATH, LINT_PATH, PUBLISH_PATH}
 
 
 PINNED_SHA = re.compile(r"@[0-9a-f]{40}\b")
-REPO_JOBS_MARKER = "    # (editable) more jobs below\n"
 WORKFLOWS = [
     pytest.param(ManagedSecuritySpace, SECURITY_PATH, id="security"),
     pytest.param(RepoWorkflowsSpace, LINT_PATH, id="lint"),
@@ -2724,16 +2728,24 @@ PINNED_WORKFLOWS = [
     *WORKFLOWS,
     pytest.param(ManagedZervSpace, SEMANTIC_PR_PATH, id="semantic-pull-request"),
 ]
-REPO_STEPS_MARKER = "            # (editable) more steps below\n"
+# the security jobs keep this line above their steps blocks until their other blocks move
+SECURITY_STEPS_MARKER = "            # (editable) more steps below\n"
 STEPS_WORKFLOWS = [
-    pytest.param(RepoWorkflowsSpace, LINT_PATH, "lint_steps", id="lint"),
-    pytest.param(RepoWorkflowsSpace, PUBLISH_PATH, "publish_steps", id="publish"),
-    pytest.param(RepoWorkflowsSpace, TEST_PATH, "test_steps", id="test"),
-    pytest.param(ManagedSecuritySpace, SECURITY_PATH, "trivy_scan_steps", id="security-trivy"),
+    pytest.param(RepoWorkflowsSpace, LINT_PATH, "lint_steps", None, id="lint"),
+    pytest.param(RepoWorkflowsSpace, PUBLISH_PATH, "publish_steps", None, id="publish"),
+    pytest.param(RepoWorkflowsSpace, TEST_PATH, "test_steps", None, id="test"),
+    pytest.param(
+        ManagedSecuritySpace,
+        SECURITY_PATH,
+        "trivy_scan_steps",
+        SECURITY_STEPS_MARKER,
+        id="security-trivy",
+    ),
     pytest.param(
         ManagedZervSpace,
         SEMANTIC_PR_PATH,
         "semantic_pull_request_steps",
+        None,
         id="semantic-pull-request",
     ),
 ]
@@ -2777,11 +2789,12 @@ class TestWorkflows:
             "                  format: table\n"
             '                  exit-code: "1"\n'
             '                  vuln-type: "os,library"\n\n'
-            + REPO_STEPS_MARKER
+            + SECURITY_STEPS_MARKER
             + "\n    gitleaks:\n"
         ) in written
-        assert written.count(REPO_STEPS_MARKER) == 2
-        assert written.endswith(REPO_JOBS_MARKER)
+        assert written.count(SECURITY_STEPS_MARKER) == 2
+        assert "jobs:\n    trivy-scan:\n" in written
+        assert written.endswith(SECURITY_STEPS_MARKER)
 
     def test_stored_block_a_release_renamed_is_dropped_with_a_note(
         self, ctx: Context, project: Path, capsys: pytest.CaptureFixture
@@ -2816,7 +2829,7 @@ class TestWorkflows:
                 files[SECURITY_PATH] = (
                     files[SECURITY_PATH]
                     .insert("trivy_scan_with", "severity: HIGH,CRITICAL\n")
-                    .insert("jobs", "audit:\n    runs-on: ubuntu-latest\n")
+                    .insert("jobs", "audit:\n    runs-on: ubuntu-latest\n\n")
                 )
                 return files
 
@@ -2837,9 +2850,9 @@ class TestWorkflows:
             "                  severity: HIGH,CRITICAL\n"
             "                  ignore-unfixed: true\n\n"
         ) in workflow.read_text()
-        assert workflow.read_text().endswith(
-            "    audit:\n        runs-on: ubuntu-latest\n" + REPO_JOBS_MARKER
-        )
+        assert (
+            "jobs:\n    audit:\n        runs-on: ubuntu-latest\n\n    trivy-scan:\n"
+        ) in workflow.read_text()
         assert set(_lock_entry(project, SECURITY_PATH)["editable"]) == {"trivy_scan_with"}
 
     def test_company_space_inserts_gitleaks_env_and_repo_edits_permissions(
@@ -2903,9 +2916,8 @@ class TestWorkflows:
             "        timeout-minutes: 30\n"
             "        steps:\n"
         ) in written
-        assert "              run: bake lint --all-tiers\n" in written
+        assert written.endswith("              run: bake lint --all-tiers\n")
         assert "pre-commit" not in written
-        assert written.endswith(REPO_JOBS_MARKER)
 
     def test_lint_workflow_runs_and_caches_the_hook_tool_before_linting_every_tier(
         self, ctx: Context, project: Path
@@ -2937,12 +2949,10 @@ class TestWorkflows:
             "        steps:\n"
         ) in written
         assert "                  VERSION: ${{ inputs.version }}\n" in written
-        assert (
+        assert written.endswith(
             '              run: bake publish --registry "$REGISTRY" --version "$VERSION"\n'
-            in written
         )
         assert not [line for line in written.splitlines() if "run:" in line and "inputs." in line]
-        assert written.endswith(REPO_JOBS_MARKER)
 
     @pytest.mark.parametrize("space", [ManagedPythonSpace, ManagedPythonLibSpace])
     def test_python_spaces_write_no_github_workflow(
@@ -2971,22 +2981,30 @@ class TestWorkflows:
         assert "a" * 40 in "".join(_lock_entry(project, path)["editable"].values())
 
     @pytest.mark.parametrize(("space", "path"), PINNED_WORKFLOWS)
-    def test_repo_only_job_after_the_last_marker_is_kept(
+    def test_repo_only_job_at_the_top_of_jobs_is_kept(
         self, ctx: Context, project: Path, space: type[BaseSpace], path: str
     ) -> None:
         job = "    mine:\n        runs-on: ubuntu-latest\n        steps:\n            - run: true\n"
         workflow = project / path
         with ctx:
             space().managed_content_sync()
-            workflow.write_text(workflow.read_text() + job)
+            edited = workflow.read_text().replace("\njobs:\n", f"\njobs:\n{job}\n")
+            workflow.write_text(edited)
             space().managed_content_sync()
 
-        assert workflow.read_text().endswith(REPO_JOBS_MARKER + job)
-        assert _lock_entry(project, path)["editable"] == {"jobs": job}
+        assert f"\njobs:\n{job}\n    " in edited
+        assert workflow.read_text() == edited
+        assert _lock_entry(project, path)["editable"] == {"jobs": f"{job}\n"}
 
-    @pytest.mark.parametrize(("space", "path", "block"), STEPS_WORKFLOWS)
+    @pytest.mark.parametrize(("space", "path", "block", "marker"), STEPS_WORKFLOWS)
     def test_repo_step_after_the_last_step_is_kept_across_sync_and_upgrade(
-        self, ctx: Context, project: Path, space: type[BaseSpace], path: str, block: str
+        self,
+        ctx: Context,
+        project: Path,
+        space: type[BaseSpace],
+        path: str,
+        block: str,
+        marker: str | None,
     ) -> None:
         base: Any = space
 
@@ -3015,21 +3033,23 @@ class TestWorkflows:
                     upgrade(jobs.workflows)
                 return jobs
 
-        step = "            - name: mine\n              run: true\n"
+        mine = "            - name: mine\n              run: true\n"
+        # with no marker the block ends the file, and the repo writes its own blank line above
+        step = mine if marker else f"\n{mine}"
         workflow = project / path
         with ctx:
             space().managed_content_sync()
-            workflow.write_text(
-                workflow.read_text().replace(REPO_STEPS_MARKER, REPO_STEPS_MARKER + step, 1)
-            )
+            written = workflow.read_text()
+            edited = written.replace(marker, marker + step, 1) if marker else written + step
+            workflow.write_text(edited)
             space().managed_content_sync()
             synced = workflow.read_text()
             UpgradedSpace().managed_content_sync()
 
         upgraded = workflow.read_text()
-        assert REPO_STEPS_MARKER + step in synced
+        assert synced == edited
         assert "        timeout-minutes: 30\n" in upgraded
-        assert REPO_STEPS_MARKER + step in upgraded
+        assert step in upgraded
         assert _lock_entry(project, path)["editable"] == {block: step}
 
 

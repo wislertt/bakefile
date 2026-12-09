@@ -50,7 +50,3 @@ jobs:
 
             - name: run-tests
               run: bake test
-
-            # (editable) more steps below
-
-    # (editable) more jobs below

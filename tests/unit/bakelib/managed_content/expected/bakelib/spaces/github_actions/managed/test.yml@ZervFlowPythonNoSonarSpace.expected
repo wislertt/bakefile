@@ -86,7 +86,3 @@ jobs:
                   fail_ci_if_error: true
                   token: ${{ secrets.CODECOV_TOKEN }}
                   verbose: true
-
-            # (editable) more steps below
-
-    # (editable) more jobs below

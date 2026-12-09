@@ -14,6 +14,8 @@ defaults:
         shell: bash
 
 jobs:
+{% editable jobs %}
+{% endeditable %}
     lint:
         name: lint
         runs-on: {% editable lint_runs_on %}ubuntu-latest{% endeditable %}
@@ -45,12 +47,6 @@ jobs:
             {% hook hook_tool_run %}
             - name: run-lint
               run: bake lint --all-tiers
-
             {% hook after_test %}
-            # (editable) more steps below
 {% editable lint_steps %}
-{% endeditable %}
-
-    # (editable) more jobs below
-{% editable jobs %}
 {% endeditable %}

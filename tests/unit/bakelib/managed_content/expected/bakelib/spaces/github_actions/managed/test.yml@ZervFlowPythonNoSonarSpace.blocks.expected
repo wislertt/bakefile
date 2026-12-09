@@ -1,5 +1,6 @@
 python_versions
 workflow_keys
+jobs
 test_os
 test_runs_on
 test_timeout
@@ -8,4 +9,3 @@ pin_test_jdx_mise_action
 pin_test_actions_cache
 pin_test_codecov_codecov_action
 test_steps
-jobs

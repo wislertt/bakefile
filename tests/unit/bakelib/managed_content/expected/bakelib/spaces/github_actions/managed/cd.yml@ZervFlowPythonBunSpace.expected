@@ -49,8 +49,6 @@ jobs:
                   "${{ fromJson(needs.zerv-versioning.outputs.versions).v_major_minor }}"
                 ]
 
-    # (editable) more jobs below
-
     # ====================================================
     # Checks
     # ====================================================
@@ -64,5 +62,3 @@ jobs:
 
     lint:
         uses: $/.github/workflows/lint.yml
-
-    # (editable) more jobs below

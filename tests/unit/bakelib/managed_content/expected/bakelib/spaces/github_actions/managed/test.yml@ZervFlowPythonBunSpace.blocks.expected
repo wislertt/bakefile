@@ -1,6 +1,7 @@
 python_versions
 target_python_version
 workflow_keys
+jobs
 test_os
 test_runs_on
 test_timeout
@@ -10,4 +11,3 @@ pin_test_actions_cache
 pin_test_codecov_codecov_action
 pin_test_sonarsource_sonarqube_scan_action
 test_steps
-jobs

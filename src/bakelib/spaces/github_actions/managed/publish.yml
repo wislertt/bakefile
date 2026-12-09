@@ -35,6 +35,8 @@ defaults:
         shell: bash
 
 jobs:
+{% editable jobs %}
+{% endeditable %}
     publish:
         name: publish
         runs-on: {% editable publish_runs_on %}ubuntu-latest{% endeditable %}
@@ -63,11 +65,5 @@ jobs:
                   REGISTRY: ${{ inputs.registry }}
                   VERSION: ${{ inputs.version }}
               run: bake publish --registry "$REGISTRY" --version "$VERSION"
-
-            # (editable) more steps below
 {% editable publish_steps %}
-{% endeditable %}
-
-    # (editable) more jobs below
-{% editable jobs %}
 {% endeditable %}

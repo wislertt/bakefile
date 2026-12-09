@@ -35,7 +35,6 @@ BLOCK_JOB_KEY = re.compile(
 JOB_FILE_KEY = re.compile(rf"(?P<name>{JOB_NAME}):")
 # read as a package resource, since a zipped install has no folder next to this module
 JOBS_DIR = files("bakelib.spaces.github_actions") / "zerv_flow_jobs"
-MORE_JOBS = "# (editable) more jobs below"
 ONCE_PER_WORKFLOW = "a job name appears once per workflow, remove one of the two"
 SECTION_TITLES = {
     "versioning": "Versioning",
@@ -253,13 +252,13 @@ def _render_sections(workflow_name: str, workflow: ZervFlowWorkflow) -> str:
     for section in _sections_of(workflow):
         if not (section.jobs or section.shown):
             continue
-        jobs = "".join(
-            f"{job.name}:\n{indent(_with_pin_blocks(workflow_name, job, block_jobs)).rstrip()}\n\n"
+        jobs = "\n".join(
+            f"{job.name}:\n{indent(_with_pin_blocks(workflow_name, job, block_jobs)).rstrip()}\n"
             for job in section.jobs
         )
         out.append(
-            f"{RULE}\n# {SECTION_TITLES[section.name]}\n{RULE}\n{jobs}{MORE_JOBS}\n"
-            f"{{% editable {section.name} %}}\n{{% endeditable %}}\n"
+            f"{RULE}\n# {SECTION_TITLES[section.name]}\n{RULE}\n"
+            f"{{% editable {section.name} %}}\n{{% endeditable %}}\n{jobs}"
         )
     return "\n".join(out)
 

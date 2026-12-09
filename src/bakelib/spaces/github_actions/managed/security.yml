@@ -15,6 +15,9 @@ concurrency:
 {% endeditable %}
 
 jobs:
+{% editable jobs %}
+{% endeditable %}
+    {% hook jobs %}
     trivy-scan:
         name: trivy-scan
         runs-on: {% editable trivy_scan_runs_on %}ubuntu-latest{% endeditable %}
@@ -60,9 +63,4 @@ jobs:
 
             # (editable) more steps below
 {% editable gitleaks_steps %}
-{% endeditable %}
-
-    {% hook jobs %}
-    # (editable) more jobs below
-{% editable jobs %}
 {% endeditable %}

@@ -47,8 +47,6 @@ jobs:
         with:
             tags: '["${{ fromJson(needs.zerv-versioning.outputs.versions).v_semver }}"]'
 
-    # (editable) more jobs below
-
     # ====================================================
     # Checks
     # ====================================================
@@ -62,5 +60,3 @@ jobs:
 
     lint:
         uses: $/.github/workflows/lint.yml
-
-    # (editable) more jobs below
