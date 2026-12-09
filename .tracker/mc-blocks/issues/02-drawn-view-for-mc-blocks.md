@@ -23,14 +23,23 @@ A file with Drift is ticket 03; until then it may keep today's behaviour.
 
 **Blocked by:** None (can start immediately)
 
-**Status:** ready-for-agent
+**Status:** resolved
 
-- [ ] The view shows every line of the file, numbered as on disk
-- [ ] The legend line gives the number of Editable blocks and explains `< >`, the frame and `[ ]`
-- [ ] A block on its own lines, an inline block, two inline blocks on one line, and an empty block are each drawn as described
-- [ ] Block names are the names used in the Drift error and in `bake.lock`
-- [ ] Captured output contains no colour codes
-- [ ] The command takes no style or list option, and the old list output is gone
-- [ ] A path that is not managed, a detached file, and no path behave as they do today
-- [ ] Tests call the command of a small test Space and compare the captured output
-- [ ] The managed-content page describes the view where it described the list
+- [x] The view shows every line of the file, numbered as on disk
+- [x] The legend line gives the number of Editable blocks and explains `< >`, the frame and `[ ]`
+- [x] A block on its own lines, an inline block, two inline blocks on one line, and an empty block are each drawn as described
+- [x] Block names are the names used in the Drift error and in `bake.lock`
+- [x] Captured output contains no colour codes
+- [x] The command takes no style or list option, and the old list output is gone
+- [x] A path that is not managed, a detached file, and no path behave as they do today
+- [x] Tests call the command of a small test Space and compare the captured output
+- [x] The managed-content page describes the view where it described the list
+
+## Comments
+
+- The view is drawn in `src/bakelib/managed_content/view.py` from `Template.block_matches(text)`, the one new engine call (name, start, end, inline per block, as offsets in the file on disk).
+- Removed: `list_blocks` and the `on_disk` listing. Kept for ticket 03: a file that does not exist yet, or does not match its Template, still prints the warning and the list (`ManagedContent._list_blocks`). `blocks_from_lock`, `BlockSpan` and `Template.block_spans` also serve the Drift error, so they stay after ticket 03.
+- A legend for a file with one block reads "1 part is yours to edit, named in < >: ...".
+- Trailing spaces are stripped from every drawn line, so a blank line prints as its number alone.
+- The command help now reads "Show a managed file with its editable blocks marked".
+- Not changed here: the closing sentence of the Drift error ("lists every editable block") and the docs sentences about `(editable)` comments.

@@ -233,7 +233,7 @@ class _ManagedContentSpace(_ToolsSpace):
     @command(
         name="blocks",
         group_name=MANAGED_CONTENT_GROUP,
-        help="List the editable blocks of a managed file",
+        help="Show a managed file with its editable blocks marked",
     )
     def managed_content_blocks(
         self,

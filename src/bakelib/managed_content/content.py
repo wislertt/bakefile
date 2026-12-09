@@ -15,8 +15,8 @@ from .engine import (
     Plan,
     Template,
     apply_plan,
+    blocks_from_lock,
     drop_detached,
-    list_blocks,
     load_templates,
     plan_sync,
     read_file,
@@ -24,6 +24,7 @@ from .engine import (
     relock,
     write_lock,
 )
+from .view import draw_blocks
 
 EXIT_DRIFT = 1
 EXIT_ERROR = 2
@@ -114,17 +115,27 @@ class ManagedContent:
                 self._list_files(templates)
                 return
             path = self._managed_path(path)
+            template = templates[path]
             current = read_file(self.root, path)
-            listing = list_blocks(templates[path], current, read_lock(self.root).get(path))
+            matches = template.block_matches(current) if current is not None else None
+            if current is None or matches is None:
+                self._list_blocks(path, template, current)
+            elif matches:
+                for line in draw_blocks(current, matches):
+                    console.echo(line, **console.VERBATIM, soft_wrap=True)
+            else:
+                console.info(f"{path}: no editable block", markup=False)
+
+    def _list_blocks(self, path: str, template: Template, current: str | None) -> None:
+        listing = blocks_from_lock(template, read_lock(self.root).get(path))
         if not listing.spans:
             console.info(f"{path}: no editable block", markup=False)
             return
-        if listing.lines != "on_disk":
-            why = "does not exist" if current is None else "does not match its template"
-            console.warning(
-                f"{path}: {why}, so these are the lines of the file as bake {listing.wrote} it",
-                markup=False,
-            )
+        why = "does not exist" if current is None else "does not match its template"
+        console.warning(
+            f"{path}: {why}, so these are the lines of the file as bake {listing.wrote} it",
+            markup=False,
+        )
         for span in listing.spans:
             console.echo(span.describe(), **console.VERBATIM, soft_wrap=True)
 

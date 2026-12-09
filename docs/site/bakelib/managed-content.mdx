@@ -384,7 +384,7 @@ COMPANY_CI_VERSIONING = read_zerv_flow_jobs(Path(__file__).parent / "zerv_flow_j
 - A **declared job** (from the kind or the hook) is fixed text. Sync rewrites it on every run, so a change to the job in its Space always reaches your repo. Editing it in the file is drift, like any edit outside an editable block.
 - A job you write in a section's block, under `# (editable) more jobs below`, is yours. Sync keeps it and never touches it, and the declared jobs above it keep following their Spaces. A block is empty by default and holds only your own jobs, so adding one costs nothing.
 
-**Pins.** In a declared job, each pinned `uses:` (`owner/repo[/path]@ref`, on a job or on a step) gets an inline editable block: everything after the `@` (the ref and its version comment). No comment marks it; `bake mc blocks <path>` lists it. A Renovate or `actions-up` bump is kept in `bake.lock`, and the rest of the job still follows its Space. Any ref counts, a SHA, a tag or a branch. Only a `uses:` key of the job itself or of one of its steps counts: a line that looks like one deeper in the job, such as an input named `uses` or a line of a `run:` script, stays fixed. A quoted call (`uses: "owner/repo@ref"`, single or double quotes) gets a block too; its closing quote is after the `@`, so it is part of the block and of the pin `bake.lock` stores. A local path has no ref and stays fixed, and a line of job text that already holds a template tag is left as you wrote it. The block is named `pin_<job>_<owner>_<repo>` in lowercase, with every run of other characters as one `_` (`pin_zerv_versioning_wislertt_zerv`), and a second or third pinned call to the same repository in one job ends in `_2`, `_3`, or in the next free number when another call in that job already has the name (a repository named `<repo>-2`). The repository is in the name, so when a Space points a job at another repository your stored pin is dropped with a note instead of rendering a SHA from the old one. Two declared jobs that give the same block name (`a-b` and `a_b` calling one repository) fail, naming both jobs.
+**Pins.** In a declared job, each pinned `uses:` (`owner/repo[/path]@ref`, on a job or on a step) gets an inline editable block: everything after the `@` (the ref and its version comment). No comment marks it; `bake mc blocks <path>` shows it. A Renovate or `actions-up` bump is kept in `bake.lock`, and the rest of the job still follows its Space. Any ref counts, a SHA, a tag or a branch. Only a `uses:` key of the job itself or of one of its steps counts: a line that looks like one deeper in the job, such as an input named `uses` or a line of a `run:` script, stays fixed. A quoted call (`uses: "owner/repo@ref"`, single or double quotes) gets a block too; its closing quote is after the `@`, so it is part of the block and of the pin `bake.lock` stores. A local path has no ref and stays fixed, and a line of job text that already holds a template tag is left as you wrote it. The block is named `pin_<job>_<owner>_<repo>` in lowercase, with every run of other characters as one `_` (`pin_zerv_versioning_wislertt_zerv`), and a second or third pinned call to the same repository in one job ends in `_2`, `_3`, or in the next free number when another call in that job already has the name (a repository named `<repo>-2`). The repository is in the name, so when a Space points a job at another repository your stored pin is dropped with a note instead of rendering a SHA from the old one. Two declared jobs that give the same block name (`a-b` and `a_b` calling one repository) fail, naming both jobs.
 
 **Pin sources.** A pin block keeps a bump made in the rendered workflow, but the pin in job text you write yourself, in a YAML file or a Python string, is the default and nothing moves it. List where that job text is in `_get_action_pin_sources()`, a hook of `GitHubActionsSpace` that is empty by default and extended through `super()`. A path is a file, or a folder that is searched for `.yml`, `.yaml` and `.py` files, and a relative path starts at the project root. List the sources in the bakebook of the repo that holds them: for a company Space, that is the bakebook of the library's own repo, not of the repos that use it. `bake update` fails, in a dry run too, on a source that resolves outside the project directory or into an installed package (a `site-packages` folder), naming the path, so it never rewrites a library your repo only installs.
 
@@ -426,7 +426,7 @@ Every managed file starts with a header in its own comment syntax:
 # managed by bakefile; run "bake mc blocks" to see what you may edit
 ```
 
-[`bake mc blocks <path>`](#editable-blocks) lists where you may edit. Most blocks on their own lines also have a visible `(editable)` comment on the line above, always when the block is empty by default or follows another block. An inline block (a `runs-on`, a pin) has none.
+[`bake mc blocks <path>`](#editable-blocks) draws the file with the parts you may edit marked. Most blocks on their own lines also have a visible `(editable)` comment on the line above, always when the block is empty by default or follows another block. An inline block (a `runs-on`, a pin) has none.
 
 ## Commands and exit codes
 
@@ -440,7 +440,7 @@ Every managed file starts with a header in its own comment syntax:
 | `bake mc sync --force`   | Overwrites files that no longer match their template (git diff shows what is dropped)                |
 | `bake mc sync --refresh` | Also fetches [values from the network](#values-from-the-network) again, from their latest upstream   |
 | `bake mc lock`           | Rebuilds `bake.lock` from the files                                                                  |
-| `bake mc blocks <path>`  | Lists the [editable blocks](#editable-blocks) of one managed file, with their lines                  |
+| `bake mc blocks <path>`  | Prints one managed file with its [editable blocks](#editable-blocks) marked                          |
 | `bake mc blocks`         | Lists every managed file with its number of editable blocks                                          |
 
 `mc` is a short alias for the `managed-content` command group (`bake managed-content sync` works too).
@@ -481,23 +481,42 @@ Your content inside an editable block survives template upgrades:
 - A Renovate or `actions-up` bump inside a block is kept on the next `setup-dev`, `lint` or `update`.
 - A block the template no longer has is dropped with a note; a renamed block starts from its default. Git diff shows the dropped content.
 
-`bake mc blocks <path>` lists the blocks of one managed file, one line per block, with the lines it holds in the file on disk:
+`bake mc blocks <path>` prints one managed file as it is on disk, every line with its line number, and marks the parts you may edit:
 
 ```text
-$ bake mc blocks .github/workflows/lint.yml
-lines 8-9 (permissions)
-new lines after line 11 (concurrency, empty)
-line 20, after `runs-on:` (lint_runs_on)
-line 21, after `timeout-minutes:` (lint_timeout)
-line 24, after `uses: actions/checkout@` (pin_lint_actions_checkout)
-line 27, after `uses: jdx/mise-action@` (pin_lint_jdx_mise_action)
-line 33, after `uses: actions/cache@` (pin_lint_actions_cache)
-line 53, after `uses: actions/cache@` (pin_lint_actions_cache_2)
-new lines after line 76 (lint_steps, empty)
-new lines after line 78 (jobs, empty)
+$ bake mc blocks oxfmt.config.ts
+2 parts are yours to edit, each named in < >: the lines between ┌ and └, and the text inside [ ]. Bake owns every other line and restores it.
+
+ 1   // managed by bakefile; run "bake mc blocks" to see what you may edit
+ 2   export default {
+ 3       semi: false,
+ 4       tabWidth: 4,
+ 5       trailingComma: "es5",
+ 6       printWidth: 105,
+ 7       ignorePatterns: [
+ 8           // (editable) ignore patterns
+   ┌ <ignore>
+ 9 │         // managed-content template sources: bake renders them, so oxfmt must not reformat them
+10 │         "**/managed/",
+   └
+11       ],
+12       // (editable) more options
+   ┌ <repo> (empty, add lines here)
+   └
+13   }
 ```
 
-An empty block has no line of its own, so it reads as the line that new lines go after. An inline block names the text before it on its line. A file with no block says so, and `bake mc blocks` with no path lists every managed file with its number of blocks. A path bake does not manage, and a [detached](#detaching-a-file) file, exit 2.
+The first line is a legend: it gives the number of editable blocks and explains the marks.
+
+- **A block on its own lines** sits between `┌ <name>` and `└`, with a `│` gutter beside its lines. The two frame lines have no number, since they are not in the file.
+- **An empty block** has no line of its own in the file, so its frame is closed at once and says `(empty, add lines here)`: new lines go between the numbered lines around it.
+- **An inline block** is part of one line. Its text is inside `[ ]`, and its name follows `←` at the end of the line. A line with two inline blocks names both, in order:
+
+    ```text
+    20 │         runs-on: [ubuntu-latest]   ← <lint_runs_on>
+    ```
+
+The names inside `< >` are the block names in `bake.lock` and in the drift error below. On a terminal the marks are green and bake's own lines are dim; piped or captured output is plain text. A file that does not exist yet, or has an edit outside its blocks, gets a list of its blocks instead, described under the drift error below. A file with no block says so, and `bake mc blocks` with no path lists every managed file with its number of blocks. A path bake does not manage, and a [detached](#detaching-a-file) file, exit 2.
 
 An edit outside editable blocks is drift. `sync`, and the `managed-content-drift` step of `lint`, name the file, the first line out of place and the blocks nearest it, three at most:
 

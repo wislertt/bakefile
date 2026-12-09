@@ -1191,12 +1191,33 @@ class TestEditableBlocks:
         assert ci.read_text() == edited
 
 
+LEGEND_MARKS = (
+    ": the lines between ┌ and └, and the text inside [ ]. "
+    "Bake owns every other line and restores it.\n"
+)
+BLOCKS_V1_VIEW = f"""3 parts are yours to edit, each named in < >{LEGEND_MARKS}
+1   # {HEADER}
+2   name: fixture
+3   # (editable) version
+4 │ version: [1.0]   ← <version>
+5   # (editable) jobs
+  ┌ <jobs>
+6 │ jobs:
+7 │     - build
+  └
+8   # (editable) extra
+  ┌ <extra> (empty, add lines here)
+  └
+9   end: true
+"""
+
+
 def _blocks_exit_code(space: BaseSpace, path: str | None = None) -> int:
     return exit_code(lambda: space.managed_content_blocks(path))
 
 
 class TestBlocksCommand:
-    def test_lists_each_block_with_its_lines_in_the_file_on_disk(
+    def test_draws_the_file_on_disk_with_each_block_marked(
         self, ctx: Context, capsys: pytest.CaptureFixture
     ) -> None:
         with ctx:
@@ -1204,13 +1225,11 @@ class TestBlocksCommand:
             capsys.readouterr()
             BlocksSpace().managed_content_blocks("ci.yml")
 
-        assert capsys.readouterr().out.splitlines() == [
-            "line 4, after `version:` (version)",
-            "lines 6-7 (jobs)",
-            "new lines after line 8 (extra, empty)",
-        ]
+        captured = capsys.readouterr()
+        assert captured.out == BLOCKS_V1_VIEW
+        assert captured.err == ""
 
-    def test_edited_blocks_are_listed_where_they_are_now(
+    def test_edited_file_is_drawn_with_the_line_numbers_it_has_on_disk(
         self, ctx: Context, project: Path, capsys: pytest.CaptureFixture
     ) -> None:
         with ctx:
@@ -1225,13 +1244,86 @@ class TestBlocksCommand:
             BlocksSpace().managed_content_blocks("./ci.yml")
 
         captured = capsys.readouterr()
-        assert captured.out.splitlines() == [
-            "line 4, after `version:` (version)",
-            "lines 6-8 (jobs)",
-            "line 10 (extra)",
-        ]
+        assert captured.out == (
+            f"3 parts are yours to edit, each named in < >{LEGEND_MARKS}\n"
+            f" 1   # {HEADER}\n"
+            " 2   name: fixture\n"
+            " 3   # (editable) version\n"
+            " 4 │ version: [1.0]   ← <version>\n"
+            " 5   # (editable) jobs\n"
+            "   ┌ <jobs>\n"
+            " 6 │ jobs:\n"
+            " 7 │     - build\n"
+            " 8 │     - deploy\n"
+            "   └\n"
+            " 9   # (editable) extra\n"
+            "   ┌ <extra>\n"
+            "10 │ more: 1\n"
+            "   └\n"
+            "11   end: true\n"
+        )
         assert captured.err == ""
         assert _snapshot(project) == before
+
+    def test_two_inline_blocks_on_one_line_are_each_in_brackets_and_both_named(
+        self, ctx: Context, capsys: pytest.CaptureFixture, make_template
+    ) -> None:
+        template = make_template(
+            "image: {% editable name %}node{% endeditable %}:"
+            "{% editable tag %}22{% endeditable %} # pinned\n"
+        )
+        space = _template_space("ci.yml", template)
+        with ctx:
+            space.managed_content_sync()
+            capsys.readouterr()
+            space.managed_content_blocks("ci.yml")
+
+        assert capsys.readouterr().out.splitlines()[2:] == [
+            f"1   # {HEADER}",
+            "2 │ image: [node]:[22] # pinned   ← <name>, <tag>",
+        ]
+
+    def test_one_empty_block_at_the_end_of_the_file_is_framed_after_the_last_line(
+        self, ctx: Context, capsys: pytest.CaptureFixture, make_template
+    ) -> None:
+        space = _template_space(
+            "ci.yml", make_template("top\n{% editable body %}\n{% endeditable %}\n")
+        )
+        with ctx:
+            space.managed_content_sync()
+            capsys.readouterr()
+            space.managed_content_blocks("ci.yml")
+
+        assert capsys.readouterr().out == (
+            f"1 part is yours to edit, named in < >{LEGEND_MARKS}\n"
+            f"1   # {HEADER}\n"
+            "2   top\n"
+            "  ┌ <body> (empty, add lines here)\n"
+            "  └\n"
+        )
+
+    def test_blank_line_is_drawn_with_no_trailing_space(
+        self, ctx: Context, capsys: pytest.CaptureFixture, make_template
+    ) -> None:
+        space = _template_space(
+            "ci.yml", make_template("top\n\n{% editable body %}\na\n\nb\n{% endeditable %}\nend\n")
+        )
+        with ctx:
+            space.managed_content_sync()
+            capsys.readouterr()
+            space.managed_content_blocks("ci.yml")
+
+        assert capsys.readouterr().out.splitlines()[2:] == [
+            f"1   # {HEADER}",
+            "2   top",
+            "3",
+            "  ┌ <body>",
+            "4 │ a",
+            "5 │",
+            "6 │ b",
+            "  └",
+            "7   end",
+        ]
 
     def test_file_with_an_edit_outside_a_block_is_listed_as_bake_last_wrote_it(
         self, ctx: Context, project: Path, capsys: pytest.CaptureFixture

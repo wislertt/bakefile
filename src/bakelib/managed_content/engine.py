@@ -302,6 +302,14 @@ class BlockSpan:
         return min(abs(line - self.first), abs(line - self.last))
 
 
+@dataclass(frozen=True)
+class BlockMatch:
+    name: str
+    start: int
+    end: int
+    inline: bool
+
+
 def _describe(part: EditableBlock | BakefileValue) -> str:
     kind = "editable block" if isinstance(part, EditableBlock) else "bakefile value"
     return f"{kind} {part.name!r}"
@@ -349,6 +357,15 @@ class Template:
                 for index, p in enumerate(self.parts)
                 if isinstance(p, BakefileValue) and match[f"v{index}"] != p.text
             ),
+        )
+
+    def block_matches(self, text: str) -> tuple[BlockMatch, ...] | None:
+        match = self._pattern.fullmatch(text)
+        if match is None:
+            return None
+        return tuple(
+            BlockMatch(name, *match.span(f"e_{name}"), block.inline)
+            for name, block in self.blocks.items()
         )
 
     def render(self, contents: Mapping[str, str]) -> str:
@@ -739,7 +756,7 @@ def relock(
     return entries
 
 
-BlockLines = Literal["on_disk", "last_written", "next_written"]
+BlockLines = Literal["last_written", "next_written"]
 
 
 @dataclass(frozen=True)
@@ -752,13 +769,7 @@ class BlockListing:
         return "last wrote" if self.lines == "last_written" else "would write"
 
 
-def list_blocks(template: Template, current: str | None, entry: LockEntry | None) -> BlockListing:
-    if current is not None and (reading := template.read(current)) is not None:
-        return BlockListing(template.block_spans(reading.editable), "on_disk")
-    return _blocks_from_lock(template, entry)
-
-
-def _blocks_from_lock(template: Template, entry: LockEntry | None) -> BlockListing:
+def blocks_from_lock(template: Template, entry: LockEntry | None) -> BlockListing:
     contents, _ = _carry_over(template, entry.editable if entry else {})
     # the hash is of the file as locked, so another text means the template changed since
     unchanged = entry is not None and entry.matches(template.render(contents))
@@ -870,7 +881,7 @@ def _block_contents(
 
 def _outside_a_block(path: str, template: Template, current: str, entry: LockEntry | None) -> str:
     mismatch = template.first_mismatch(current)
-    listing = _blocks_from_lock(template, entry)
+    listing = blocks_from_lock(template, entry)
     changed = f"; the file changed since {LOCK_FILE} was written" if entry is not None else ""
     lines = [f"{mismatch.text}{changed}."]
     if listing.spans:
