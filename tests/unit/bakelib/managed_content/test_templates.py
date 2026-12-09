@@ -1,9 +1,18 @@
+import contextlib
+import subprocess
 from pathlib import Path
 
 import pytest
 
-from bakelib.managed_content.testing import STAND_IN_GITIGNORE, TemplateCase, TemplateSuite
-from bakelib.spaces.base import CiStep
+from bake.cli.common.context import context
+from bakelib.managed_content import ManagedFile
+from bakelib.managed_content.testing import (
+    STAND_IN_GITIGNORE,
+    TemplateCase,
+    TemplateSuite,
+    _mise_executable,
+)
+from bakelib.spaces.base import BaseSpace, CiStep
 from bakelib.spaces.dvc import DvcSpace
 from bakelib.spaces.git_hooks import PreCommitSpace
 from bakelib.spaces.github_actions import (
@@ -14,6 +23,7 @@ from bakelib.spaces.github_actions import (
     ZERV_CI_VERSIONING_MINIMAL,
     ZERV_FLOW,
     ZERV_FLOW_PYTHON_LIB,
+    SecurityGitHubActionsSpace,
     ZervFlowGitHubActionsSpace,
     ZervFlowJob,
     ZervFlowJobs,
@@ -25,6 +35,7 @@ from bakelib.spaces.python import PythonLibSpace, PythonSpace
 from bakelib.spaces.rust import RustSpace
 from bakelib.utils.gitignore import Upstream
 
+SECURITY_PATH = ".github/workflows/security.yml"
 SNAPSHOT_DIR = Path(__file__).parent / "github_gitignore"
 # the templates are held to the jactionlint config this repo lints its own workflows with
 JACTIONLINT_CONFIG = Path(__file__).parents[4] / ".github" / "jactionlint.yaml"
@@ -131,6 +142,55 @@ class ZervFlowStepsSpace(ManagedFlow):
     )
 
 
+PIN_LAST_JOB = """\
+name: call
+permissions:
+    contents: read
+uses: company/workflows/.github/workflows/call.yml@0123456789abcdef0123456789abcdef01234567 # v1.0.0
+"""
+
+
+class ZervFlowPinLastJobSpace(ManagedFlow):
+    zerv_flow = ZervFlowJobs(
+        # a section whose last job ends on its pin, followed by a shown section with no job
+        ci=ZervFlowWorkflow(
+            versioning=ZERV_CI_VERSIONING,
+            checks=[ZervFlowJob("call", PIN_LAST_JOB)],
+            extra=ZervFlowSection(shown=True),
+        ),
+        # the file ends on the pin of the last section's last job
+        cd=ZervFlowWorkflow(
+            versioning=ZERV_CD_VERSIONING,
+            extra=[ZervFlowJob("call", PIN_LAST_JOB)],
+        ),
+    )
+
+
+AUDIT_JOB = """\
+audit:
+    name: audit
+    runs-on: {% editable audit_runs_on %}ubuntu-latest{% endeditable %}
+    timeout-minutes: 5
+    steps:
+        - name: checkout
+          uses: actions/checkout@PIN
+
+""".replace(
+    "PIN",
+    "{% editable pin_audit_actions_checkout %}"
+    "3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1{% endeditable %}",
+)
+
+
+class CompanySecuritySpace(SecurityGitHubActionsSpace):
+    bake_manage_content = True
+
+    def _get_managed_files(self) -> dict[str, ManagedFile]:
+        files = super()._get_managed_files()
+        files[SECURITY_PATH] = files[SECURITY_PATH].insert("jobs", AUDIT_JOB)
+        return files
+
+
 SUITE = TemplateSuite(
     packages=["bake", "bakelib"],
     expected_dir=Path(__file__).parent / "expected",
@@ -148,6 +208,8 @@ SUITE = TemplateSuite(
         ZervFlowMinimalSpace,
         ZervFlowGatesSpace,
         ZervFlowStepsSpace,
+        ZervFlowPinLastJobSpace,
+        CompanySecuritySpace,
         DvcPreCommitSpace,
     ],
 )
@@ -182,6 +244,11 @@ def test_template_renders_clean_and_stable(case: TemplateCase, tmp_path: Path) -
     SUITE.assert_clean_and_stable(case, tmp_path)
 
 
+@pytest.mark.parametrize("case", CASES, ids=str)
+def test_template_renders_no_editable_comment(case: TemplateCase, tmp_path: Path) -> None:
+    SUITE.assert_no_editable_comment(case, tmp_path)
+
+
 def test_every_workflow_template_has_a_pedantic_case() -> None:
     templates = {case.template.rsplit("/", 1)[-1] for case in WORKFLOW_CASES}
 
@@ -199,3 +266,45 @@ def test_every_workflow_template_has_a_pedantic_case() -> None:
 @pytest.mark.parametrize("case", WORKFLOW_CASES, ids=str)
 def test_workflow_template_passes_jactionlint_pedantic(case: TemplateCase, tmp_path: Path) -> None:
     SUITE.assert_passes_jactionlint(case, tmp_path, config_file=JACTIONLINT_CONFIG)
+
+
+OXFMT_CONFIG = "oxfmt.config.ts"
+
+
+class OxfmtConfigSpace(BaseSpace):
+    bake_manage_content = True
+
+    def _get_managed_files(self) -> dict[str, ManagedFile]:
+        return {OXFMT_CONFIG: super()._get_managed_files()[OXFMT_CONFIG]}
+
+
+@pytest.mark.parametrize(
+    "block",
+    [
+        pytest.param("", id="empty"),
+        pytest.param(
+            '    ignorePatterns: ["**/managed/"],\n    proseWrap: "always",\n', id="filled"
+        ),
+    ],
+)
+def test_oxfmt_config_with_an_edited_block_is_kept_and_passes_oxfmt(
+    block: str, tmp_path: Path
+) -> None:
+    config = tmp_path / OXFMT_CONFIG
+    with contextlib.chdir(tmp_path), context(chdir=tmp_path, dry_run=False):
+        OxfmtConfigSpace().managed_content_sync()
+        edited = config.read_text().replace("    ignorePatterns: [],\n", block)
+        # bytes, so Windows writes LF as sync does and oxfmt accepts the file
+        config.write_bytes(edited.encode())
+        OxfmtConfigSpace().managed_content_sync()
+
+    result = subprocess.run(
+        [_mise_executable("oxfmt"), "--check", OXFMT_CONFIG],
+        cwd=tmp_path,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert config.read_text() == edited
+    assert block in edited
+    assert result.returncode == 0, result.stdout + result.stderr

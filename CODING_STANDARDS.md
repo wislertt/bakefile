@@ -62,4 +62,4 @@ Read the matching file when working in that area:
 - `console` output helpers and colors: `src/bake/ui/README.md`
 - Verbosity and logging config (user-facing: `docs/site/usage/logging.mdx`): `src/bake/ui/logger/README.md`
 - GitHub Actions caching: `CONTRIBUTING.md`
-- Writing a managed-content template (what must be editable, block and hook names, comment markers): "Rules for templates" in `docs/site/bakelib/managed-content.mdx`
+- Writing a managed-content template (what must be editable, block and hook names, no `(editable)` comment above a block): "Rules for templates" in `docs/site/bakelib/managed-content.mdx`

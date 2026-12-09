@@ -30,8 +30,7 @@ def _untagged_flow(
     dirty = bool(_git("status", "--porcelain"))
     return zerv.flow(
         output_format=output_format,
-        # zerv's Python Source type omits "none", which its CLI accepts.
-        source="none",  # ty: ignore[invalid-argument-type]
+        source="none",
         schema=schema,
         tag_version="0.0.0",
         distance=int(_git("rev-list", "--count", "HEAD")),

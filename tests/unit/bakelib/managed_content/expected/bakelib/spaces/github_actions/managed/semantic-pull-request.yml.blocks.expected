@@ -1,6 +1,4 @@
-events
-permissions
-concurrency
+workflow_keys
 semantic_pull_request_runs_on
 semantic_pull_request_timeout
 pin_semantic_pull_request_amannn_action_semantic_pull_request
