@@ -42,6 +42,9 @@ class Marks:
     skip: str
     cmd: str
     gutter: str
+    frame_top: str
+    frame_bottom: str
+    points_at: str
     ellipsis: str
     spinner: tuple[str, ...]
 
@@ -54,6 +57,9 @@ UNICODE_MARKS = Marks(
     skip="-",
     cmd="❯",  # noqa: RUF001
     gutter="│",
+    frame_top="┌",
+    frame_bottom="└",
+    points_at="←",
     ellipsis="…",
     spinner=tuple("⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏"),
 )
@@ -65,6 +71,9 @@ ASCII_MARKS = Marks(
     skip="-",
     cmd=">",
     gutter="|",
+    frame_top="/",
+    frame_bottom="\\",
+    points_at="<-",
     ellipsis="...",
     spinner=("|", "/", "-", "\\"),
 )

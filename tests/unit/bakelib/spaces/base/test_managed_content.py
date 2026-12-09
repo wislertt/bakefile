@@ -17,8 +17,8 @@ from typing_extensions import override
 from bake import Context
 from bake.cli.common.context import context
 from bake.ui.logger import strip_ansi
-from bake.ui.look import MARKS
-from bakelib.managed_content import ManagedContentError, ManagedFile
+from bake.ui.look import ASCII_MARKS, MARKS
+from bakelib.managed_content import ManagedContentError, ManagedFile, view
 from bakelib.managed_content.engine import _distribution
 from bakelib.refreshable_cache.fnox import FNOX_LOCAL_FILE, _ensure_gitignored
 from bakelib.spaces.base import BaseSpace
@@ -1228,6 +1228,34 @@ class TestBlocksCommand:
         captured = capsys.readouterr()
         assert captured.out == BLOCKS_V1_VIEW
         assert captured.err == ""
+
+    def test_console_without_unicode_draws_the_view_with_ascii_marks(
+        self, ctx: Context, capsys: pytest.CaptureFixture, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr(view, "MARKS", ASCII_MARKS)
+        with ctx:
+            BlocksSpace().managed_content_sync()
+            capsys.readouterr()
+            BlocksSpace().managed_content_blocks("ci.yml")
+
+        assert capsys.readouterr().out == (
+            "3 parts are yours to edit, each named in < >: the lines between / and \\, "
+            "and the text inside [ ]. Bake owns every other line and restores it.\n"
+            "\n"
+            f"1   # {HEADER}\n"
+            "2   name: fixture\n"
+            "3   # (editable) version\n"
+            "4 | version: [1.0]   <- <version>\n"
+            "5   # (editable) jobs\n"
+            "  / <jobs>\n"
+            "6 | jobs:\n"
+            "7 |     - build\n"
+            "  \\\n"
+            "8   # (editable) extra\n"
+            "  / <extra> (empty, add lines here)\n"
+            "  \\\n"
+            "9   end: true\n"
+        )
 
     def test_edited_file_is_drawn_with_the_line_numbers_it_has_on_disk(
         self, ctx: Context, project: Path, capsys: pytest.CaptureFixture

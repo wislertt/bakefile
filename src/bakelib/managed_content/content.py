@@ -14,8 +14,8 @@ from .engine import (
     ManagedFile,
     Plan,
     Template,
+    WrittenFile,
     apply_plan,
-    blocks_from_lock,
     drop_detached,
     load_templates,
     plan_sync,
@@ -23,6 +23,7 @@ from .engine import (
     read_lock,
     relock,
     write_lock,
+    written_from_lock,
 )
 from .view import draw_blocks
 
@@ -120,15 +121,17 @@ class ManagedContent:
                 console.info(f"{path}: no editable block", markup=False)
                 return
             text = read_file(self.root, path)
-            matches = template.block_matches(text) if text is not None else None
-            if text is None or matches is None:
-                text = self._as_bake_writes_it(path, template, text)
-                matches = template.block_matches(text) or ()
-            for line in draw_blocks(text, matches):
+            reading = template.read(text) if text is not None else None
+            if text is None or reading is None:
+                written = self._as_bake_writes_it(path, template, text)
+                text, spans = written.text, written.spans
+            else:
+                spans = reading.spans
+            for line in draw_blocks(text, spans):
                 console.echo(line, **console.VERBATIM, soft_wrap=True)
 
-    def _as_bake_writes_it(self, path: str, template: Template, current: str | None) -> str:
-        listing = blocks_from_lock(template, read_lock(self.root).get(path))
+    def _as_bake_writes_it(self, path: str, template: Template, current: str | None) -> WrittenFile:
+        written = written_from_lock(template, read_lock(self.root).get(path))
         if current is None:
             console.info(
                 f"{path}: does not exist yet. This is the file as bake would write it.",
@@ -138,10 +141,10 @@ class ManagedContent:
             console.warning(
                 f"{path}: has changes outside its editable blocks: "
                 f"{template.first_mismatch(current).text}. "
-                f"This is the file as bake {listing.wrote} it.",
+                f"This is the file as bake {written.wrote} it.",
                 markup=False,
             )
-        return listing.text
+        return written
 
     def _list_files(self, templates: Mapping[str, Template]) -> None:
         for path in sorted(self.managed_files):
