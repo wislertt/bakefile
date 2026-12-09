@@ -24,28 +24,25 @@ jobs:
         strategy:
             fail-fast: false
             matrix:
-                os: [{% editable test_os %}ubuntu-latest, windows-latest, macos-latest{% endeditable %}] # (editable)
+                os: [{% editable test_os %}ubuntu-latest, windows-latest, macos-latest{% endeditable %}]
                 {% hook test_matrix %}
-        runs-on: {% editable test_runs_on %}${{ matrix.os }}{% endeditable %} # (editable)
-        timeout-minutes: {% editable test_timeout %}30{% endeditable %} # (editable)
+        runs-on: {% editable test_runs_on %}${{ matrix.os }}{% endeditable %}
+        timeout-minutes: {% editable test_timeout %}30{% endeditable %}
 
         steps:
             - name: checkout
-              # (editable) pin
               uses: actions/checkout@{% editable pin_test_actions_checkout %}3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1{% endeditable %}
               with:
                   fetch-depth: 0
 
             {% hook before_tools %}
             - name: setup-mise
-              # (editable) pin
               uses: jdx/mise-action@{% editable pin_test_jdx_mise_action %}7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0{% endeditable %}
 
             - name: cache-deps
               env:
                   CACHE_KEY_PREFIX: deps-${{ github.workflow }}-${{ github.job }}-${{ runner.os }}{{ bakefile.ci_test_matrix_key }}
                   CACHE_KEY_DEPS: ${{ hashFiles({{ bakefile.ci_cache_key_files }}) }}
-              # (editable) pin
               uses: actions/cache@{% editable pin_test_actions_cache %}55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0{% endeditable %}
               with:
                   path: |

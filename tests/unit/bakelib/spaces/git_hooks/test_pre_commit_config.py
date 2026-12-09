@@ -233,8 +233,8 @@ class TestRepoEdits:
             ManagedSpace().managed_content_sync()
 
         written = config.read_text()
-        assert "      # (editable) pin\n      rev: v8.31.0\n" in written
-        assert "      # (editable) pin\n      rev: v6.1.0\n" in written
+        assert "    - repo: https://github.com/gitleaks/gitleaks\n      rev: v8.31.0\n" in written
+        assert "pre-commit-hooks\n      rev: v6.1.0\n" in written
         assert _hooks(project)["https://github.com/astral-sh/ruff-pre-commit"] == ["ruff"]
 
     def test_a_repo_excludes_files_from_every_hook_or_from_one(

@@ -68,12 +68,12 @@ PYTHON_TEST_INPUTS = {
     "python_versions": (
         "type: string\n"
         "default: \"{% editable python_versions %}['3.11', '3.12', '3.13', '3.14', '3.15']"
-        '{% endeditable %}" # (editable)\n'
+        '{% endeditable %}"\n'
         'description: "JSON array of Python versions to test"\n'
     ),
     "target_python_version": """\
 type: string
-default: "{% editable target_python_version %}3.15{% endeditable %}" # (editable)
+default: "{% editable target_python_version %}3.15{% endeditable %}"
 description: "Python version to use for coverage and SonarQube scans"
 """,
     "upload_coverage": """\

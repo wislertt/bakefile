@@ -53,7 +53,6 @@ OLD_PRE_COMMIT_TEXT = "name: pre-commit\non:\n    workflow_call:\n"
 SEMANTIC_PR_WORKFLOW = ".github/workflows/semantic-pull-request.yml"
 RULE = "    # ====================================================\n"
 MORE_JOBS = "    # (editable) more jobs below\n"
-PIN = "        # (editable) pin\n"
 
 
 def _zerv_pin() -> str:
@@ -477,11 +476,9 @@ class TestDeclaringJobs:
 
         assert (
             "    lint:\n"
-            f"{PIN}"
             "        uses: company/workflows/.github/workflows/lint.yml@v1\n"
             "\n"
             "    lint-docs:\n"
-            f"{PIN}"
             "        uses: company/docs.yml@v1\n"
             f"\n{MORE_JOBS}"
         ) in files[path]
@@ -497,21 +494,18 @@ class TestDeclaringJobs:
         assert text.endswith(
             f"{CHECKS_BANNER}"
             "    first:\n"
-            f"{PIN}"
             "        uses: company/first.yml@v1\n"
             "\n"
             "    test:\n"
             "        uses: ./.github/workflows/test.yml\n"
             "\n"
             "    between:\n"
-            f"{PIN}"
             "        uses: company/between.yml@v1\n"
             "\n"
             "    lint:\n"
             "        uses: ./.github/workflows/lint.yml\n"
             "\n"
             "    last:\n"
-            f"{PIN}"
             "        uses: company/last.yml@v1\n"
             f"\n{MORE_JOBS}"
         )
@@ -523,7 +517,6 @@ class TestDeclaringJobs:
         assert text.endswith(
             f"{CHECKS_BANNER}"
             "    test:\n"
-            f"{PIN}"
             "        uses: company/test.yml@v1\n"
             "\n"
             "    lint:\n"
@@ -582,7 +575,7 @@ class TestDeclaringJobs:
     ) -> None:
         files = _sync(ChangesTestTimeout, tmp_path)
 
-        assert "timeout-minutes: 45 # (editable)\n" in files[TEST_WORKFLOW]
+        assert "timeout-minutes: 45\n" in files[TEST_WORKFLOW]
 
     def test_a_list_or_tuple_assigned_to_a_section_in_the_hook_renders_as_its_jobs(
         self, tmp_path: Path
@@ -593,7 +586,6 @@ class TestDeclaringJobs:
             f"{VERSIONING_BANNER}{MORE_JOBS}\n"
             f"{RULE}    # Extra\n{RULE}"
             "    affected-projects:\n"
-            f"{PIN}"
             "        uses: company/affected.yml@v1\n\n"
             "    mine:\n"
             "        uses: a.yml\n"
@@ -656,7 +648,6 @@ class TestVersioning:
         assert block == (
             "    zerv-versioning:\n"
             "        name: zerv-versioning\n"
-            f"{PIN}"
             "        uses: wislertt/zerv/.github/workflows/shared-zerv-versioning.yml"
             f"{ZERV_PIN}\n"
         )
@@ -668,12 +659,10 @@ class TestVersioning:
 
         assert _versioning_jobs(text) == (
             "    affected-projects:\n"
-            f"{PIN}"
             "        uses: company/workflows/.github/workflows/affected.yml@v1\n"
             "\n"
             "    zerv-versioning:\n"
             "        needs: affected-projects\n"
-            f"{PIN}"
             "        uses: wislertt/zerv/.github/workflows/shared-zerv-versioning.yml@v1\n"
             "        with:\n"
             "            schema: standard-base-prerelease-post-dev-context\n"
@@ -716,7 +705,6 @@ class TestVersioning:
             "\n"
             "    zerv-versioning:\n"
             "        needs: semantic-release\n"
-            f"{PIN}"
             "        uses: wislertt/zerv/.github/workflows/shared-zerv-versioning.yml@v1\n"
             "        with:\n"
             "            schema: standard-base-prerelease-post-dev-context\n"
@@ -729,7 +717,7 @@ class TestVersioning:
         text = _sync(ExtraVersioningJob, tmp_path)[path]
 
         assert text.endswith(
-            f"\n\n    affected-projects:\n{PIN}        uses: company/affected.yml@v1\n\n{MORE_JOBS}"
+            f"\n\n    affected-projects:\n        uses: company/affected.yml@v1\n\n{MORE_JOBS}"
         )
         assert text.count("# ====") == 2
 
@@ -849,7 +837,6 @@ class TestGates:
             "        name: check-deploy-env-labels\n"
             "        permissions:\n"
             "            pull-requests: read # read the deploy-* labels of the pull request\n"
-            f"{PIN}"
             "        uses: wislertt/zerv/.github/workflows/shared-check-pr-labels-with-prefix.yml"
             f"{ZERV_PIN}\n"
             "        with:\n"
@@ -869,7 +856,6 @@ class TestGates:
             "        name: check-deploy-label\n"
             "        permissions:\n"
             "            pull-requests: read # read the deploy label of the pull request\n"
-            f"{PIN}"
             "        uses: wislertt/zerv/.github/workflows/shared-check-pr-label-and-branch.yml"
             f"{ZERV_PIN}\n"
             "        with:\n"
@@ -896,7 +882,7 @@ class TestGates:
         text = _sync(ReplacesGate, tmp_path)[CI]
 
         assert text.endswith(
-            f"    check-deploy-label:\n{PIN}        uses: company/gate.yml@v1\n\n{MORE_JOBS}"
+            f"    check-deploy-label:\n        uses: company/gate.yml@v1\n\n{MORE_JOBS}"
         )
 
     @pytest.mark.parametrize(
@@ -1197,7 +1183,6 @@ class TestOneOwnerPerJob:
         assert text.endswith(
             f"{CHECKS_BANNER}"
             "    lint:\n"
-            f"{PIN}"
             "        uses: company/workflows/.github/workflows/lint.yml@v2\n"
             "        with:\n"
             "            strict: true\n"
@@ -1220,19 +1205,16 @@ class TestOneOwnerPerJob:
         )
         assert _lock(tmp_path, CI)["editable"] == {"checks": OWN_JOB}
 
-    def test_every_pinned_call_gets_a_marker_and_its_own_block(self, tmp_path: Path) -> None:
+    def test_every_pinned_call_gets_its_own_block_and_no_comment(self, tmp_path: Path) -> None:
         text = _sync(DeclaresStepsJob, tmp_path)[CI]
 
         assert text.endswith(
             "    build:\n"
             "        runs-on: ubuntu-24.04\n"
             "        steps:\n"
-            "            # (editable) pin\n"
             "            - uses: actions/checkout@v4\n"
             "            - name: again\n"
-            "              # (editable) pin\n"
             "              uses: actions/checkout@v4 # v4\n"
-            "            # (editable) pin\n"
             "            - uses: Jdx/mise-action@v2\n"
             "            - uses: ./local/action\n"
             "            - uses: docker/login-action@v3\n"
@@ -1265,7 +1247,6 @@ class TestOneOwnerPerJob:
             "            NOTE: |\n"
             "                uses: o/env@v1\n"
             "        steps:\n"
-            "            # (editable) pin\n"
             "            - uses: actions/checkout@v4\n"
             "              with:\n"
             "                  uses: o/input@v1\n"
@@ -1275,7 +1256,6 @@ class TestOneOwnerPerJob:
             "                  - uses: o/y@v1\n"
             "                  YAML\n"
             "            - name: last\n"
-            "              # (editable) pin\n"
             "              uses: o/last@v1\n"
             f"\n{MORE_JOBS}"
         )
@@ -1284,10 +1264,8 @@ class TestOneOwnerPerJob:
         workflow = tmp_path / CI
         text = _sync(DeclaresQuotedJob, tmp_path)[CI]
         assert text.endswith(
-            "            # (editable) pin\n"
             '            - uses: "actions/checkout@v4"\n'
             "            - name: mise\n"
-            "              # (editable) pin\n"
             "              uses: 'jdx/mise-action@v2' # v2\n"
             f"\n{MORE_JOBS}"
         )
@@ -1517,7 +1495,7 @@ class TestKinds:
 
         assert files[CI].endswith(
             TEST_AND_LINT.removesuffix(MORE_JOBS)
-            + f"    lint-docs:\n{PIN}        uses: company/docs.yml@v1\n\n{MORE_JOBS}"
+            + f"    lint-docs:\n        uses: company/docs.yml@v1\n\n{MORE_JOBS}"
         )
         assert files[CD].endswith(TEST_AND_LINT)
         assert PUBLISH_WORKFLOW not in files
@@ -1549,14 +1527,12 @@ class TestKinds:
             "        name: check-deploy-env-labels\n"
             "        permissions:\n"
             "            pull-requests: read # read the deploy-* labels of the pull request\n"
-            f"{PIN}"
             "        uses: wislertt/zerv/.github/workflows/shared-check-pr-labels-with-prefix.yml"
             f"{ZERV_PIN}\n"
             "        with:\n"
             '            prefix: "deploy-"\n'
             "\n"
             "    deploy-staging:\n"
-            f"{PIN}"
             "        uses: company/deploy.yml@v1\n"
             "        with:\n"
             "            to: staging\n"
@@ -1566,7 +1542,6 @@ class TestKinds:
         assert files[CD].endswith(
             f"{DEPLOY_ENV_BANNER}"
             "    deploy-production:\n"
-            f"{PIN}"
             "        uses: company/deploy.yml@v1\n"
             "        with:\n"
             "            to: production\n"
@@ -1733,7 +1708,6 @@ class TestShippedPythonKinds:
         company_test = (
             f"\n{CHECKS_BANNER}"
             "    test:\n"
-            f"{PIN}"
             "        uses: company/workflows/.github/workflows/test.yml@v1\n"
             f"\n{MORE_JOBS}"
         )
@@ -1744,7 +1718,6 @@ class TestShippedPythonKinds:
             "        name: check-deploy-label\n"
             "        permissions:\n"
             "            pull-requests: read # read the deploy label of the pull request\n"
-            f"{PIN}"
             "        uses: wislertt/zerv/.github/workflows/shared-check-pr-label-and-branch.yml"
             f"{ZERV_PIN}\n"
             "        with:\n"
@@ -1903,10 +1876,7 @@ class TestSharedWorkflows:
         files = _sync(PreCommitStepWithSecret, tmp_path)
 
         assert "lint-docs" not in files[TEST_WORKFLOW]
-        assert (
-            "            - name: lint-docs\n              # (editable) pin\n"
-            in files[LINT_WORKFLOW]
-        )
+        assert "            - name: lint-docs\n              uses: " in files[LINT_WORKFLOW]
         assert "    secrets:\n            DOCS_TOKEN:\n" in files[LINT_WORKFLOW]
         assert "            DOCS_TOKEN: ${{ secrets.DOCS_TOKEN }}\n" in files[CI]
         assert BARE_TEST in files[CI]

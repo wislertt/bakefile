@@ -42,11 +42,10 @@ defaults:
 jobs:
     publish:
         name: publish
-        runs-on: {% editable publish_runs_on %}ubuntu-latest{% endeditable %} # (editable)
-        timeout-minutes: {% editable publish_timeout %}15{% endeditable %} # (editable)
+        runs-on: {% editable publish_runs_on %}ubuntu-latest{% endeditable %}
+        timeout-minutes: {% editable publish_timeout %}15{% endeditable %}
         steps:
             - name: checkout
-              # (editable) pin
               uses: actions/checkout@{% editable pin_publish_actions_checkout %}3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1{% endeditable %}
 
             - name: set-python-version
@@ -56,7 +55,6 @@ jobs:
               run: echo "$PYTHON_VERSION" > .python-version
 
             - name: setup-mise
-              # (editable) pin
               uses: jdx/mise-action@{% editable pin_publish_jdx_mise_action %}7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0{% endeditable %}
 
             {% hook install %}

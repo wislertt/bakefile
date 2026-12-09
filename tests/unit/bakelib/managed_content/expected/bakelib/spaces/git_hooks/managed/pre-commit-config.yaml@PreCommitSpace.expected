@@ -2,7 +2,6 @@
 # (editable) files no hook checks
 repos:
     - repo: https://github.com/pre-commit/pre-commit-hooks
-      # (editable) pin
       rev: v6.0.0
       hooks:
           - id: trailing-whitespace
@@ -15,7 +14,6 @@ repos:
             # (editable) check-added-large-files options
             args: ["--maxkb=2000"]
     - repo: https://github.com/gitleaks/gitleaks
-      # (editable) pin
       rev: v8.30.0
       hooks:
           - name: gitleaks

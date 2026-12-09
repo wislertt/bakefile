@@ -3,7 +3,6 @@
 {% endeditable %}
 repos:
     - repo: https://github.com/pre-commit/pre-commit-hooks
-      # (editable) pin
       rev: {% editable pin_pre_commit_pre_commit_hooks %}v6.0.0{% endeditable %}
       hooks:
           - id: trailing-whitespace
@@ -24,7 +23,6 @@ repos:
             args: ["--maxkb=2000"]
 {% endeditable %}
     - repo: https://github.com/gitleaks/gitleaks
-      # (editable) pin
       rev: {% editable pin_gitleaks_gitleaks %}v8.30.0{% endeditable %}
       hooks:
           - name: gitleaks
