@@ -488,7 +488,7 @@ Your content inside an editable block survives template upgrades:
 
 ```text
 $ bake mc blocks .github/renovate.json5
-2 parts are yours to edit, each named in < >: the lines between ┌ and └, and the text inside [ ]. Bake owns every other line and restores it.
+2 parts are yours to edit, each named in < >: the lines between ┌ and └, and the text inside [ ]. Bake owns every other line and refuses a change to it.
 
 1   // managed by bakefile; run "bake mc blocks" to see what you may edit
 2   {
@@ -546,7 +546,7 @@ A file bake wrote that no Space produces any more is deleted with its lock entry
 
 ## Upgrade note
 
-This note is for a repo whose managed files start with the previous first line, `managed by bakefile; edit only the parts marked "editable"`. The release that replaces that line also takes every `(editable)` comment out of the files bake writes, and merges, renames or moves the editable blocks in the table below. It has no [Migration](/bakelib/spaces#migrations), and bake no longer reads a file that starts with the previous first line. The first sync after the upgrade therefore takes the content of every block from `bake.lock`, so the lock must be current before you upgrade.
+This note is for a repo that upgrades from bakefile 0.0.99 or earlier. Its managed files start with the previous first line, `managed by bakefile; edit only the parts marked "editable"`. The release that replaces that line also takes every `(editable)` comment out of the files bake writes, and merges, renames or moves the editable blocks in the table below. It has no [Migration](/bakelib/spaces#migrations), and bake no longer reads a file that starts with the previous first line. The first sync after the upgrade therefore takes the content of every block from `bake.lock`, so the lock must be current before you upgrade.
 
 **Commands.**
 

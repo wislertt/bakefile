@@ -31,7 +31,7 @@ def _legend(count: int) -> Text:
         _mark(MARKS.frame_bottom),
         ", and the text inside ",
         _mark("[ ]"),
-        ". Bake owns every other line and restores it.",
+        ". Bake owns every other line and refuses a change to it.",
     )
 
 

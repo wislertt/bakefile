@@ -1193,7 +1193,7 @@ class TestEditableBlocks:
 
 LEGEND_MARKS = (
     ": the lines between ┌ and └, and the text inside [ ]. "
-    "Bake owns every other line and restores it.\n"
+    "Bake owns every other line and refuses a change to it.\n"
 )
 BLOCKS_V1_VIEW = f"""3 parts are yours to edit, each named in < >{LEGEND_MARKS}
 1   # {HEADER}
@@ -1240,7 +1240,7 @@ class TestBlocksCommand:
 
         assert capsys.readouterr().out == (
             "3 parts are yours to edit, each named in < >: the lines between / and \\, "
-            "and the text inside [ ]. Bake owns every other line and restores it.\n"
+            "and the text inside [ ]. Bake owns every other line and refuses a change to it.\n"
             "\n"
             f"1   # {HEADER}\n"
             "2   name: fixture\n"
