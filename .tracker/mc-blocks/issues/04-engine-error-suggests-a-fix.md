@@ -4,8 +4,13 @@
 
 **Blocked by:** None (can start immediately)
 
-**Status:** ready-for-agent
+**Status:** resolved
 
-- [ ] The error for whitespace-only text between two captures names both captures and gives both fixes
-- [ ] Every case of the existing parametrised test of this rule checks the new wording
-- [ ] The rules for templates in the managed-content page say the same
+- [x] The error for whitespace-only text between two captures names both captures and gives both fixes
+- [x] Every case of the existing parametrised test of this rule checks the new wording
+- [x] The rules for templates in the managed-content page say the same
+
+## Comments
+
+- The "combine the two into one editable block" fix is given only when both captures are editable blocks. When one of the two is a bakefile value, combining is not possible, so the message gives the fixed line fix alone. The cases of the bakefile value parametrised test check that wording.
+- The suggestion is also given when nothing at all sits between the two captures (the `adjacent` cases), not only for blank text.

@@ -2059,7 +2059,9 @@ class TestTemplateGrammarErrors:
             pytest.param(
                 "t.yml",
                 "a: {% editable x %}1{% endeditable %}{% editable y %}2{% endeditable %}\n",
-                "editable block 'y' needs fixed text between",
+                "editable block 'y' needs fixed text between it "
+                "and the editable block 'x' before it: combine the two into one "
+                "editable block, or add a fixed line between them",
                 id="adjacent",
             ),
             pytest.param(
@@ -2067,14 +2069,16 @@ class TestTemplateGrammarErrors:
                 "a:\n{% editable x %}\n  1\n{% endeditable %}\n\n"
                 "{% editable y %}\n  2\n{% endeditable %}\n",
                 "editable block 'y' needs fixed text that is not blank between it "
-                "and the editable block 'x' before it",
+                "and the editable block 'x' before it: combine the two into one "
+                "editable block, or add a fixed line between them",
                 id="blank-line-between-blocks",
             ),
             pytest.param(
                 "t.yml",
                 "a: {% editable x %}1{% endeditable %} {% editable y %}2{% endeditable %}\n",
                 "editable block 'y' needs fixed text that is not blank between it "
-                "and the editable block 'x' before it",
+                "and the editable block 'x' before it: combine the two into one "
+                "editable block, or add a fixed line between them",
                 id="space-between-inline-blocks",
             ),
             pytest.param(
@@ -3198,19 +3202,19 @@ class TestBakefileValues:
                 "a:\n{% editable x %}\n{% endeditable %}\n{{ bakefile.extra_jobs }}\n"
                 "{{ bakefile.project_name }}\n",
                 "bakefile value 'extra_jobs' needs fixed text between it "
-                "and the editable block 'x'",
+                "and the editable block 'x' before it: add a fixed line between them",
                 id="adjacent",
             ),
             pytest.param(
                 "a:\n{% editable x %}\n{% endeditable %}\n\n{{ bakefile.extra_jobs }}\n",
                 "bakefile value 'extra_jobs' needs fixed text that is not blank between it "
-                "and the editable block 'x' before it",
+                "and the editable block 'x' before it: add a fixed line between them",
                 id="blank-line-after-block",
             ),
             pytest.param(
                 "a:\n{{ bakefile.extra_jobs }}\n\n{% editable x %}\n{% endeditable %}\n",
                 "editable block 'x' needs fixed text that is not blank between it "
-                "and the bakefile value 'extra_jobs' before it",
+                "and the bakefile value 'extra_jobs' before it: add a fixed line between them",
                 id="blank-line-before-block",
             ),
             pytest.param(

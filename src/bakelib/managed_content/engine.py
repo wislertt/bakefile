@@ -600,9 +600,12 @@ def _check_parts(key: str, parts: list[Part]) -> None:
             before = cast("EditableBlock | BakefileValue", parts[index - 1])
             after = cast("EditableBlock | BakefileValue", parts[index + 1])
             needed = "fixed text that is not blank" if between else "fixed text"
+            both_blocks = isinstance(before, EditableBlock) and isinstance(after, EditableBlock)
+            combine = "combine the two into one editable block, or " if both_blocks else ""
             raise ManagedContentError(
                 f"template {key}: {_describe(after)} needs {needed} between it "
-                f"and the {_describe(before)} before it"
+                f"and the {_describe(before)} before it: "
+                f"{combine}add a fixed line between them"
             )
     names = [b.name for b in blocks]
     if duplicates := sorted({n for n in names if names.count(n) > 1}):
