@@ -294,7 +294,8 @@ def test_oxfmt_config_with_an_edited_block_is_kept_and_passes_oxfmt(
     with contextlib.chdir(tmp_path), context(chdir=tmp_path, dry_run=False):
         OxfmtConfigSpace().managed_content_sync()
         edited = config.read_text().replace("    ignorePatterns: [],\n", block)
-        config.write_text(edited)
+        # bytes, so Windows writes LF as sync does and oxfmt accepts the file
+        config.write_bytes(edited.encode())
         OxfmtConfigSpace().managed_content_sync()
 
     result = subprocess.run(
