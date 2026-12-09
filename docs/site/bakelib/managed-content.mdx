@@ -778,8 +778,6 @@ Bake adds the header; the template starts with the file's first real line. The p
 | `.ts`, `.js`, `.mjs`, `.cjs`, `.json5`, `.jsonc`                          | `// managed by bakefile; run "bake mc blocks" to see what you may edit`                        |
 | `.md`                                                                     | `<!-- managed by bakefile; run "bake mc blocks" to see what you may edit -->` and a blank line |
 
-A file that still starts with the earlier wording of that line (`managed by bakefile; edit only the parts marked "editable"`) is read like any other managed file, edits in its blocks included, and the next sync writes the new line.
-
 A file that still has an `(editable)` comment its template has since left out (above a block, above the line of an inline block, or at the end of that line) is not read with it. When `bake.lock` is current, which `bake lint` and the first step of `bake update` see to, the upgrade works: the block contents come from the lock and sync writes the file without the comment. When the file has edits the lock of the earlier version does not hold, or no `bake.lock` entry:
 
 - A comment above the line of an inline block stops `sync` with exit 2 and nothing written, naming the comment line as the line out of place.

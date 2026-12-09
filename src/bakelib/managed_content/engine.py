@@ -13,8 +13,6 @@ from typing import Literal, NamedTuple, Self, cast
 from urllib.parse import urlparse
 
 HEADER = 'managed by bakefile; run "bake mc blocks" to see what you may edit'
-# a repo upgrades bakelib with files that still start with this line
-PREVIOUS_HEADER = 'managed by bakefile; edit only the parts marked "editable"'
 LOCK_FILE = "bake.lock"
 REPO_KEY = "repo"
 LOCK_VERSION = 1
@@ -241,15 +239,6 @@ def comment_header(path: str) -> str:
     raise ManagedContentError(f"{path}: unsupported file type for a managed file")
 
 
-def _previous_header(header: str) -> str:
-    return header.replace(HEADER, PREVIOUS_HEADER)
-
-
-def _with_first_line(text: str, old: str, new: str) -> str:
-    old += "\n"
-    return f"{new}\n{text.removeprefix(old)}" if text.startswith(old) else text
-
-
 def normalise(text: str) -> str:
     text = text.removeprefix("\ufeff").replace("\r\n", "\n")
     if text and not text.endswith("\n"):
@@ -330,16 +319,6 @@ class Template:
         return first.split("\n", 1)[0]
 
     @cached_property
-    def previous_header(self) -> str:
-        return _previous_header(self.header)
-
-    def with_header(self, text: str) -> str:
-        return _with_first_line(text, self.previous_header, self.header)
-
-    def with_previous_header(self, text: str) -> str:
-        return _with_first_line(text, self.header, self.previous_header)
-
-    @cached_property
     def blocks(self) -> dict[str, EditableBlock]:
         return {p.name: p for p in self.parts if isinstance(p, EditableBlock)}
 
@@ -360,7 +339,7 @@ class Template:
         return re.compile("".join(pieces))
 
     def read(self, text: str) -> Reading | None:
-        match = self._pattern.fullmatch(self.with_header(text))
+        match = self._pattern.fullmatch(text)
         if match is None:
             return None
         return Reading(
@@ -781,11 +760,8 @@ def list_blocks(template: Template, current: str | None, entry: LockEntry | None
 
 def _blocks_from_lock(template: Template, entry: LockEntry | None) -> BlockListing:
     contents, _ = _carry_over(template, entry.editable if entry else {})
-    written = template.render(contents)
     # the hash is of the file as locked, so another text means the template changed since
-    unchanged = entry is not None and (
-        entry.matches(written) or entry.matches(template.with_previous_header(written))
-    )
+    unchanged = entry is not None and entry.matches(template.render(contents))
     return BlockListing(
         template.block_spans(contents), "last_written" if unchanged else "next_written"
     )
@@ -885,7 +861,6 @@ def _block_contents(
     if entry is not None and entry.matches(current):
         # unchanged since locked, so the lock holds every changed block: also the upgrade path
         return locked, []
-    current = template.with_header(current)
     if not current.startswith(template.header + "\n"):
         return _take_over(template, current, entry, force=force)
     if force:

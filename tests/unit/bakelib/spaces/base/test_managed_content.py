@@ -41,7 +41,6 @@ from tests.utils.cli import exit_code
 from tests.utils.post_update import PostUpdateProcess
 
 HEADER = 'managed by bakefile; run "bake mc blocks" to see what you may edit'
-PREVIOUS_HEADER = 'managed by bakefile; edit only the parts marked "editable"'
 DETACH_HINT = (
     "to keep it as is, call `.detach()` on its entry in `_get_managed_files()` in bakefile.py"
 )
@@ -1381,7 +1380,6 @@ def _template_space(path: str, name: str) -> BaseSpace:
     return TemplateSpace()
 
 
-ONE_BLOCK = "top\n{% editable body %}\n{% endeditable %}\nend\n"
 FIVE_BLOCKS = (
     "".join(f"fixed{n}: true\n{{% editable b{n} %}}\n{{% endeditable %}}\n" for n in range(1, 6))
     + "end: true\n"
@@ -1528,16 +1526,8 @@ class TestEditOutsideABlock:
 
 def _with_previous_first_line(text: str) -> str:
     first, rest = text.split("\n", 1)
-    return f"{first.replace(HEADER, PREVIOUS_HEADER)}\n{rest}"
-
-
-def _as_the_previous_bakelib_left_it(project: Path, path: str) -> None:
-    file = project / path
-    written = file.read_text()
-    previous = _with_previous_first_line(written)
-    file.write_text(previous)
-    lock = project / "bake.lock"
-    lock.write_text(lock.read_text().replace(_sha(written), _sha(previous)))
+    previous = first.replace(HEADER, 'managed by bakefile; edit only the parts marked "editable"')
+    return f"{previous}\n{rest}"
 
 
 BLOCKS_V1_EDITED = (
@@ -1545,103 +1535,15 @@ BLOCKS_V1_EDITED = (
     .replace("    - build\n", "    - build\n    - deploy\n")
     .replace("# (editable) extra\n", "# (editable) extra\nmore: 1\n")
 )
-BLOCKS_V1_EDITS = {
-    "version": "1.5",
-    "jobs": "jobs:\n    - build\n    - deploy\n",
-    "extra": "more: 1\n",
-}
 
 
 class TestPreviousFirstLine:
-    def test_unchanged_file_gets_the_new_first_line(self, ctx: Context, project: Path) -> None:
-        ci = project / "ci.yml"
-        with ctx:
-            BlocksSpace().managed_content_sync()
-            _as_the_previous_bakelib_left_it(project, "ci.yml")
-            BlocksSpace().managed_content_sync()
-
-        assert ci.read_text() == BLOCKS_V1
-        assert _lock_entry(project, "ci.yml")["hash"] == _sha(BLOCKS_V1)
-
-    def _assert_upgrades_and_keeps_every_block(self, project: Path) -> None:
-        BlocksSpace().managed_content_sync()
-        upgraded = _snapshot(project)
-        BlocksSpace().managed_content_sync()
-
-        assert (project / "ci.yml").read_text() == BLOCKS_V1_EDITED
-        assert _lock_entry(project, "ci.yml") == {
-            "template": f"{FIXTURES}:blocks_v1.yml",
-            "hash": _sha(BLOCKS_V1_EDITED),
-            "editable": BLOCKS_V1_EDITS,
-        }
-        assert _snapshot(project) == upgraded
-
-    def test_file_edited_and_locked_by_the_previous_bakelib_keeps_every_block(
-        self, ctx: Context, project: Path
-    ) -> None:
-        with ctx:
-            BlocksSpace().managed_content_sync()
-            (project / "ci.yml").write_text(BLOCKS_V1_EDITED)
-            BlocksSpace().managed_content_lock()
-            _as_the_previous_bakelib_left_it(project, "ci.yml")
-
-            self._assert_upgrades_and_keeps_every_block(project)
-
-    def test_file_edited_and_locked_by_this_bakelib_keeps_every_block(
-        self, ctx: Context, project: Path
-    ) -> None:
-        ci = project / "ci.yml"
-        with ctx:
-            BlocksSpace().managed_content_sync()
-            _as_the_previous_bakelib_left_it(project, "ci.yml")
-            ci.write_text(_with_previous_first_line(BLOCKS_V1_EDITED))
-            BlocksSpace().managed_content_lock()
-            assert ci.read_text() == _with_previous_first_line(BLOCKS_V1_EDITED)
-
-            self._assert_upgrades_and_keeps_every_block(project)
-
-    def test_file_edited_and_not_locked_keeps_every_block(
-        self, ctx: Context, project: Path
-    ) -> None:
-        with ctx:
-            BlocksSpace().managed_content_sync()
-            _as_the_previous_bakelib_left_it(project, "ci.yml")
-            (project / "ci.yml").write_text(_with_previous_first_line(BLOCKS_V1_EDITED))
-
-            self._assert_upgrades_and_keeps_every_block(project)
-
-    def test_file_with_no_lock_entry_keeps_every_block(self, ctx: Context, project: Path) -> None:
-        (project / "ci.yml").write_text(_with_previous_first_line(BLOCKS_V1_EDITED))
-        with ctx:
-            self._assert_upgrades_and_keeps_every_block(project)
-
-    @pytest.mark.parametrize(
-        ("path", "name", "comment"),
-        [
-            ("config.ts", "t.ts", "// {}\n"),
-            ("docs/notes.md", "t.md", "<!-- {} -->\n\n"),
-        ],
-    )
-    def test_edited_file_upgrades_in_the_other_comment_forms(
-        self, ctx: Context, project: Path, make_template, path: str, name: str, comment: str
-    ) -> None:
-        space = _template_space(path, make_template(ONE_BLOCK, name))
-        file = project / path
-        file.parent.mkdir(parents=True, exist_ok=True)
-        file.write_text(comment.format(PREVIOUS_HEADER) + "top\nmine\nend\n")
-        with ctx:
-            space.managed_content_sync()
-
-        assert file.read_text() == comment.format(HEADER) + "top\nmine\nend\n"
-        assert _lock_entry(project, path)["editable"] == {"body": "mine\n"}
-
-    def test_file_with_neither_first_line_is_still_an_error(
+    def test_edited_file_in_the_lock_is_refused_as_one_without_the_first_line(
         self, ctx: Context, project: Path, capsys: pytest.CaptureFixture
     ) -> None:
-        ci = project / "ci.yml"
         with ctx:
             BlocksSpace().managed_content_sync()
-            ci.write_text(BLOCKS_V1.replace(HEADER, "managed by bakefile; hands off"))
+            (project / "ci.yml").write_text(_with_previous_first_line(BLOCKS_V1_EDITED))
             before = _snapshot(project)
             code = _sync_exit_code(BlocksSpace())
 
@@ -1649,45 +1551,17 @@ class TestPreviousFirstLine:
         assert _snapshot(project) == before
         assert "header missing on a file bake.lock manages" in strip_ansi(capsys.readouterr().err)
 
-    def test_edit_outside_a_block_reads_as_it_does_under_the_new_first_line(
+    def test_file_with_no_lock_entry_is_refused_as_one_without_the_first_line(
         self, ctx: Context, project: Path, capsys: pytest.CaptureFixture
     ) -> None:
-        ci = project / "ci.yml"
+        (project / "ci.yml").write_text(_with_previous_first_line(BLOCKS_V1_EDITED))
+        before = _snapshot(project)
         with ctx:
-            BlocksSpace().managed_content_sync()
-            _as_the_previous_bakelib_left_it(project, "ci.yml")
-            ci.write_text(ci.read_text().replace("end: true", "end: false"))
-            before = _snapshot(project)
-            capsys.readouterr()
             code = _sync_exit_code(BlocksSpace())
 
         assert code == 2
         assert _snapshot(project) == before
-        err = strip_ansi(capsys.readouterr().err)
-        assert (
-            "ci.yml: expected 'end: true', but line 9 is 'end: false'; "
-            "the file changed since bake.lock was written.\n"
-            "You may edit, by line of the file as bake last wrote it:\n"
-            "    line 4, after `version:` (version)\n"
-        ) in err
-        assert "reinstall the previous" not in err
-
-    def test_blocks_command_reads_the_file_on_disk(
-        self, ctx: Context, project: Path, capsys: pytest.CaptureFixture
-    ) -> None:
-        with ctx:
-            BlocksSpace().managed_content_sync()
-            (project / "ci.yml").write_text(_with_previous_first_line(BLOCKS_V1_EDITED))
-            capsys.readouterr()
-            BlocksSpace().managed_content_blocks("ci.yml")
-
-        captured = capsys.readouterr()
-        assert captured.out.splitlines() == [
-            "line 4, after `version:` (version)",
-            "lines 6-8 (jobs)",
-            "line 10 (extra)",
-        ]
-        assert captured.err == ""
+        assert "exists without the managed header" in strip_ansi(capsys.readouterr().err)
 
 
 WITH_COMMENTS = """name: fixture
@@ -1800,17 +1674,6 @@ class TestDroppedComments:
 
         assert (project / "ci.yml").read_text() == WITHOUT_LABELS_WRITTEN
 
-    def test_unchanged_file_under_the_previous_first_line_loses_the_dropped_comments(
-        self, ctx: Context, project: Path, spaces: tuple[BaseSpace, BaseSpace]
-    ) -> None:
-        old, new = spaces
-        with ctx:
-            old.managed_content_sync()
-            _as_the_previous_bakelib_left_it(project, "ci.yml")
-            new.managed_content_sync()
-
-        assert (project / "ci.yml").read_text() == WITHOUT_LABELS_WRITTEN
-
     def test_file_edited_and_locked_by_the_previous_bakelib_keeps_every_block(
         self, ctx: Context, project: Path, spaces: tuple[BaseSpace, BaseSpace]
     ) -> None:
@@ -1826,20 +1689,6 @@ class TestDroppedComments:
         assert (project / "ci.yml").read_text() == WITHOUT_LABELS_EDITED
         assert _lock_entry(project, "ci.yml") == WITHOUT_LABELS_EDITED_ENTRY
         assert _snapshot(project) == upgraded
-
-    def test_file_edited_and_locked_under_the_previous_first_line_keeps_every_block(
-        self, ctx: Context, project: Path, spaces: tuple[BaseSpace, BaseSpace]
-    ) -> None:
-        old, new = spaces
-        with ctx:
-            old.managed_content_sync()
-            (project / "ci.yml").write_text(WITH_COMMENTS_EDITED)
-            old.managed_content_lock()
-            _as_the_previous_bakelib_left_it(project, "ci.yml")
-            new.managed_content_sync()
-
-        assert (project / "ci.yml").read_text() == WITHOUT_LABELS_EDITED
-        assert _lock_entry(project, "ci.yml") == WITHOUT_LABELS_EDITED_ENTRY
 
     def test_file_edited_and_not_locked_stops_at_the_comment_above_an_inline_block(
         self,
