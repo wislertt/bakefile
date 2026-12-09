@@ -48,3 +48,5 @@ jobs:
                   "${{ fromJson(needs.zerv-versioning.outputs.versions).v_major }}",
                   "${{ fromJson(needs.zerv-versioning.outputs.versions).v_major_minor }}"
                 ]
+
+    # additional jobs

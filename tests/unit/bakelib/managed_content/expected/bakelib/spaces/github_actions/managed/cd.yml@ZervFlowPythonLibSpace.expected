@@ -49,6 +49,8 @@ jobs:
                   "${{ fromJson(needs.zerv-versioning.outputs.versions).v_major_minor }}"
                 ]
 
+    # additional jobs
+
     # ====================================================
     # Checks
     # ====================================================
@@ -63,6 +65,8 @@ jobs:
     lint:
         uses: $/.github/workflows/lint.yml
 
+    # additional jobs
+
     # ====================================================
     # Deployment without environment
     # ====================================================
@@ -76,3 +80,5 @@ jobs:
         # jactionlint ignore=secrets-outside-env
         secrets:
             PYPI_API_TOKEN: ${{ secrets.PYPI_API_TOKEN }}
+
+    # additional jobs

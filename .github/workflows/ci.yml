@@ -47,12 +47,11 @@ jobs:
         with:
             tags: '["${{ fromJson(needs.zerv-versioning.outputs.versions).v_semver }}"]'
 
+    # additional jobs
+
     # ====================================================
     # Checks
     # ====================================================
-    demo:
-        uses: $/.github/workflows/demo.yml
-
     test:
         uses: $/.github/workflows/test.yml
         # repository secrets; to use an environment, take this job over in the section's block and drop the ignore
@@ -64,9 +63,14 @@ jobs:
     lint:
         uses: $/.github/workflows/lint.yml
 
+    # additional jobs
+    demo:
+        uses: $/.github/workflows/demo.yml
+
     # ====================================================
     # Deployment without environment
     # ====================================================
+    # additional jobs
     publish-test-pypi:
         if: ${{ needs.check-pre-release.outputs.has_label == 'true' }}
         needs: [zerv-versioning, check-pre-release]

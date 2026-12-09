@@ -49,12 +49,11 @@ jobs:
                   "${{ fromJson(needs.zerv-versioning.outputs.versions).v_major_minor }}"
                 ]
 
+    # additional jobs
+
     # ====================================================
     # Checks
     # ====================================================
-    demo:
-        uses: $/.github/workflows/demo.yml
-
     test:
         uses: $/.github/workflows/test.yml
         # repository secrets; to use an environment, take this job over in the section's block and drop the ignore
@@ -66,9 +65,25 @@ jobs:
     lint:
         uses: $/.github/workflows/lint.yml
 
+    # additional jobs
+    demo:
+        uses: $/.github/workflows/demo.yml
+
     # ====================================================
     # Deployment without environment
     # ====================================================
+    publish-pypi:
+        needs: zerv-versioning
+        uses: $/.github/workflows/publish.yml
+        with:
+            version: ${{ fromJson(needs.zerv-versioning.outputs.versions).pep440 }}
+            registry: pypi
+        # repository secrets; to use an environment, take this job over in the section's block and drop the ignore
+        # jactionlint ignore=secrets-outside-env
+        secrets:
+            PYPI_API_TOKEN: ${{ secrets.PYPI_API_TOKEN }}
+
+    # additional jobs
     publish-test-pypi:
         needs: zerv-versioning
         uses: $/.github/workflows/publish.yml
@@ -80,14 +95,3 @@ jobs:
         # jactionlint ignore=secrets-outside-env
         secrets:
             PYPI_API_TOKEN: ${{ secrets.TEST_PYPI_API_TOKEN }}
-
-    publish-pypi:
-        needs: zerv-versioning
-        uses: $/.github/workflows/publish.yml
-        with:
-            version: ${{ fromJson(needs.zerv-versioning.outputs.versions).pep440 }}
-            registry: pypi
-        # repository secrets; to use an environment, take this job over in the section's block and drop the ignore
-        # jactionlint ignore=secrets-outside-env
-        secrets:
-            PYPI_API_TOKEN: ${{ secrets.PYPI_API_TOKEN }}

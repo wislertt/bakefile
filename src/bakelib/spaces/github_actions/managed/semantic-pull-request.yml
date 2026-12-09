@@ -14,8 +14,6 @@ concurrency:
 {% endeditable %}
 
 jobs:
-{% editable jobs %}
-{% endeditable %}
     semantic-pull-request:
         name: semantic-pull-request
         runs-on: {% editable semantic_pull_request_runs_on %}ubuntu-latest{% endeditable %}
@@ -26,4 +24,8 @@ jobs:
               env:
                   GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 {% editable semantic_pull_request_steps %}
+{% endeditable %}
+
+    # additional jobs
+{% editable jobs %}
 {% endeditable %}

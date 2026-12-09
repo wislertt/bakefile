@@ -1,5 +1,4 @@
 workflow_keys
-jobs
 trivy_scan_runs_on
 trivy_scan_timeout
 pin_trivy_scan_actions_checkout
@@ -12,3 +11,4 @@ pin_gitleaks_actions_checkout
 pin_gitleaks_gitleaks_gitleaks_action
 gitleaks_env
 gitleaks_steps
+jobs

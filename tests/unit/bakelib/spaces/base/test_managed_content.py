@@ -2604,6 +2604,7 @@ CI_PATH = ".github/workflows/ci.yml"
 CD_PATH = ".github/workflows/cd.yml"
 HAND_WRITTEN_JOB = "    monorepo-projects:\n        uses: ./.github/workflows/affected.yml\n"
 VERSIONING_BANNER = f"    # Versioning\n    # {'=' * 52}\n"
+ADDITIONAL_JOBS = "    # additional jobs\n"
 ZERV_PIN_BLOCKS = {
     CI_PATH: {
         "pin_check_pre_release_wislertt_zerv",
@@ -2632,7 +2633,8 @@ class TestCiCdWorkflows:
             "        uses: wislertt/zerv/.github/workflows/shared-zerv-versioning.yml@"
         ) in written
         assert re.search(rf"{VERSIONING_BANNER}    [\w-]+:\n", written)
-        assert "more jobs below" not in written
+        assert written.endswith(f"\n\n{ADDITIONAL_JOBS}")
+        assert written.count(ADDITIONAL_JOBS) == 1
         assert "editable" not in _lock_entry(project, path)
 
     @pytest.mark.parametrize("path", [CI_PATH, CD_PATH])
@@ -2642,15 +2644,13 @@ class TestCiCdWorkflows:
         workflow = project / path
         with ctx:
             ManagedZervSpace().managed_content_sync()
-            edited = workflow.read_text().replace(
-                VERSIONING_BANNER, f"{VERSIONING_BANNER}{HAND_WRITTEN_JOB}\n"
-            )
+            edited = workflow.read_text() + HAND_WRITTEN_JOB
             workflow.write_text(edited)
             ManagedZervSpace().managed_content_sync()
 
-        assert f"{VERSIONING_BANNER}{HAND_WRITTEN_JOB}\n    " in edited
+        assert edited.endswith(f"\n\n{ADDITIONAL_JOBS}{HAND_WRITTEN_JOB}")
         assert workflow.read_text() == edited
-        assert _lock_entry(project, path)["editable"] == {"versioning": f"{HAND_WRITTEN_JOB}\n"}
+        assert _lock_entry(project, path)["editable"] == {"versioning": HAND_WRITTEN_JOB}
 
     @pytest.mark.parametrize("path", [CI_PATH, CD_PATH])
     def test_pin_bump_in_the_zerv_jobs_survives_sync(
@@ -2824,6 +2824,7 @@ class TestWorkflows:
         assert "jobs:\n    trivy-scan:\n" in written
         assert written.endswith(
             "              env:\n                  GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}\n"
+            f"\n{ADDITIONAL_JOBS}"
         )
         assert "(editable)" not in written
 
@@ -2908,9 +2909,10 @@ class TestWorkflows:
             "                  ignore-unfixed: true\n"
             "              name: run-trivy-scan\n"
         ) in workflow.read_text()
-        assert (
-            "jobs:\n    audit:\n        runs-on: ubuntu-latest\n\n    trivy-scan:\n"
-        ) in workflow.read_text()
+        assert workflow.read_text().endswith(
+            "                  GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}\n"
+            f"\n    audit:\n        runs-on: ubuntu-latest\n\n{ADDITIONAL_JOBS}"
+        )
         assert set(_lock_entry(project, SECURITY_PATH)["editable"]) == {"trivy_scan_inputs"}
 
     def test_company_space_inserts_gitleaks_env_and_repo_edits_permissions(
@@ -2974,7 +2976,7 @@ class TestWorkflows:
             "        timeout-minutes: 30\n"
             "        steps:\n"
         ) in written
-        assert written.endswith("              run: bake lint --all-tiers\n")
+        assert written.endswith(f"              run: bake lint --all-tiers\n\n{ADDITIONAL_JOBS}")
         assert "pre-commit" not in written
 
     def test_lint_workflow_runs_and_caches_the_hook_tool_before_linting_every_tier(
@@ -3009,6 +3011,7 @@ class TestWorkflows:
         assert "                  VERSION: ${{ inputs.version }}\n" in written
         assert written.endswith(
             '              run: bake publish --registry "$REGISTRY" --version "$VERSION"\n'
+            f"\n{ADDITIONAL_JOBS}"
         )
         assert not [line for line in written.splitlines() if "run:" in line and "inputs." in line]
 
@@ -3039,20 +3042,21 @@ class TestWorkflows:
         assert "a" * 40 in "".join(_lock_entry(project, path)["editable"].values())
 
     @pytest.mark.parametrize(("space", "path"), PINNED_WORKFLOWS)
-    def test_repo_only_job_at_the_top_of_jobs_is_kept(
+    def test_repo_only_job_under_the_additional_jobs_line_is_kept(
         self, ctx: Context, project: Path, space: type[BaseSpace], path: str
     ) -> None:
         job = "    mine:\n        runs-on: ubuntu-latest\n        steps:\n            - run: true\n"
         workflow = project / path
         with ctx:
             space().managed_content_sync()
-            edited = workflow.read_text().replace("\njobs:\n", f"\njobs:\n{job}\n")
+            edited = workflow.read_text() + job
             workflow.write_text(edited)
             space().managed_content_sync()
 
-        assert f"\njobs:\n{job}\n    " in edited
+        assert edited.endswith(f"\n\n{ADDITIONAL_JOBS}{job}")
+        assert edited.count(ADDITIONAL_JOBS) == 1
         assert workflow.read_text() == edited
-        assert _lock_entry(project, path)["editable"] == {"jobs": f"{job}\n"}
+        assert _lock_entry(project, path)["editable"] == {"jobs": job}
 
     @pytest.mark.parametrize(("space", "path", "block", "marker"), STEPS_WORKFLOWS)
     def test_repo_step_after_the_last_step_is_kept_across_sync_and_upgrade(
@@ -3093,11 +3097,17 @@ class TestWorkflows:
 
         # the repo writes its own blank line above its step; a marker is the fixed line before it
         step = "\n            - name: mine\n              run: true\n"
+        job_end = f"\n{ADDITIONAL_JOBS}"
         workflow = project / path
         with ctx:
             space().managed_content_sync()
             written = workflow.read_text()
-            edited = written.replace(marker, marker + step, 1) if marker else written + step
+            assert written.endswith(job_end)
+            edited = (
+                written.replace(marker, marker + step, 1)
+                if marker
+                else written.removesuffix(job_end) + step + job_end
+            )
             workflow.write_text(edited)
             space().managed_content_sync()
             synced = workflow.read_text()

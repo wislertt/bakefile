@@ -47,6 +47,8 @@ jobs:
         with:
             tags: '["${{ fromJson(needs.zerv-versioning.outputs.versions).v_semver }}"]'
 
+    # additional jobs
+
     # ====================================================
     # Checks
     # ====================================================
@@ -65,6 +67,9 @@ jobs:
               shell: bash
               run: bake build
 
+    # additional jobs
+
     # ====================================================
     # Extra
     # ====================================================
+    # additional jobs

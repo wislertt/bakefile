@@ -64,3 +64,5 @@ jobs:
                   REGISTRY: ${{ inputs.registry }}
                   VERSION: ${{ inputs.version }}
               run: bake publish --registry "$REGISTRY" --version "$VERSION"
+
+    # additional jobs

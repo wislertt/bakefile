@@ -1,5 +1,4 @@
 workflow_keys
-jobs
 lint_runs_on
 lint_timeout
 pin_lint_actions_checkout
@@ -7,3 +6,4 @@ pin_lint_jdx_mise_action
 pin_lint_actions_cache
 pin_lint_actions_cache_2
 lint_steps
+jobs

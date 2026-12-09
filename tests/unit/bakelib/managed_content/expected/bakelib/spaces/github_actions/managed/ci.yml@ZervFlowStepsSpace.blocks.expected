@@ -1,9 +1,9 @@
 workflow_keys
-versioning
 pin_check_pre_release_wislertt_zerv
 pin_zerv_versioning_wislertt_zerv
 pin_tag_pre_release_wislertt_zerv
-checks
+versioning
 pin_build_actions_checkout
 pin_build_jdx_mise_action
+checks
 extra

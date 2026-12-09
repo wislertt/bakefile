@@ -1,6 +1,6 @@
 workflow_keys
-jobs
 semantic_pull_request_runs_on
 semantic_pull_request_timeout
 pin_semantic_pull_request_amannn_action_semantic_pull_request
 semantic_pull_request_steps
+jobs

@@ -1,5 +1,5 @@
 workflow_keys
-versioning
 pin_semantic_release_wislertt_zerv
 pin_zerv_versioning_wislertt_zerv
 pin_create_version_prefix_tags_wislertt_zerv
+versioning

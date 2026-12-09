@@ -80,7 +80,7 @@ def _fill(
     for step in stack.steps.values():
         if workflow in step.workflows:
             text = with_step_pins(job_id, step.text.rstrip() + "\n", taken)
-            # the last phase ends the file, so its blank line goes above the step
+            # the last phase ends the job's steps, so its blank line goes above the step
             spaced = f"\n{text}" if step.phase == "after_test" else f"{text}\n"
             managed_file = managed_file.insert(step.phase, spaced)
             secrets |= step.secrets
