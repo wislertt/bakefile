@@ -761,6 +761,7 @@ BlockLines = Literal["last_written", "next_written"]
 
 @dataclass(frozen=True)
 class BlockListing:
+    text: str
     spans: tuple[BlockSpan, ...]
     lines: BlockLines
 
@@ -771,10 +772,11 @@ class BlockListing:
 
 def blocks_from_lock(template: Template, entry: LockEntry | None) -> BlockListing:
     contents, _ = _carry_over(template, entry.editable if entry else {})
+    text = template.render(contents)
     # the hash is of the file as locked, so another text means the template changed since
-    unchanged = entry is not None and entry.matches(template.render(contents))
+    unchanged = entry is not None and entry.matches(text)
     return BlockListing(
-        template.block_spans(contents), "last_written" if unchanged else "next_written"
+        text, template.block_spans(contents), "last_written" if unchanged else "next_written"
     )
 
 
@@ -893,7 +895,7 @@ def _outside_a_block(path: str, template: Template, current: str, entry: LockEnt
         )
         lines.append(f"{subject}, by line of the file as bake {listing.wrote} it:")
         lines += [f"    {span.describe()}" for span in near]
-        lines.append(f"`bake mc blocks {path}` lists every editable block.")
+        lines.append(f"`bake mc blocks {path}` draws the file with every editable block marked.")
     else:
         lines.append("The file has no editable block.")
     lines.append(f"To change another line, override it in bakefile.py; or {FORCE_OR_DETACH_HINT}.")

@@ -116,28 +116,32 @@ class ManagedContent:
                 return
             path = self._managed_path(path)
             template = templates[path]
-            current = read_file(self.root, path)
-            matches = template.block_matches(current) if current is not None else None
-            if current is None or matches is None:
-                self._list_blocks(path, template, current)
-            elif matches:
-                for line in draw_blocks(current, matches):
-                    console.echo(line, **console.VERBATIM, soft_wrap=True)
-            else:
+            if not template.blocks:
                 console.info(f"{path}: no editable block", markup=False)
+                return
+            text = read_file(self.root, path)
+            matches = template.block_matches(text) if text is not None else None
+            if text is None or matches is None:
+                text = self._as_bake_writes_it(path, template, text)
+                matches = template.block_matches(text) or ()
+            for line in draw_blocks(text, matches):
+                console.echo(line, **console.VERBATIM, soft_wrap=True)
 
-    def _list_blocks(self, path: str, template: Template, current: str | None) -> None:
+    def _as_bake_writes_it(self, path: str, template: Template, current: str | None) -> str:
         listing = blocks_from_lock(template, read_lock(self.root).get(path))
-        if not listing.spans:
-            console.info(f"{path}: no editable block", markup=False)
-            return
-        why = "does not exist" if current is None else "does not match its template"
-        console.warning(
-            f"{path}: {why}, so these are the lines of the file as bake {listing.wrote} it",
-            markup=False,
-        )
-        for span in listing.spans:
-            console.echo(span.describe(), **console.VERBATIM, soft_wrap=True)
+        if current is None:
+            console.info(
+                f"{path}: does not exist yet. This is the file as bake would write it.",
+                markup=False,
+            )
+        else:
+            console.warning(
+                f"{path}: has changes outside its editable blocks: "
+                f"{template.first_mismatch(current).text}. "
+                f"This is the file as bake {listing.wrote} it.",
+                markup=False,
+            )
+        return listing.text
 
     def _list_files(self, templates: Mapping[str, Template]) -> None:
         for path in sorted(self.managed_files):
