@@ -230,6 +230,21 @@ class _ManagedContentSpace(_ToolsSpace):
         self._require_managed_content()
         self._run_managed_lock(rebuild=True)
 
+    @command(
+        name="blocks",
+        group_name=MANAGED_CONTENT_GROUP,
+        help="List the editable blocks of a managed file",
+    )
+    def managed_content_blocks(
+        self,
+        path: Annotated[
+            str | None,
+            typer.Argument(help="A managed file; without it, every managed file is listed"),
+        ] = None,
+    ) -> None:
+        self._require_managed_content()
+        self._managed_content(Fetch.NEVER).blocks(path)
+
     @command(name="sync", group_name=MANAGED_CONTENT_GROUP, help="Write managed files")
     def managed_content_sync(
         self,

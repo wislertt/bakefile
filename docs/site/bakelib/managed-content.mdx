@@ -434,13 +434,15 @@ Each editable block carries a visible `(editable)` comment, so you can see where
 | Command                  | What it does with managed content                                                                  |
 | ------------------------ | -------------------------------------------------------------------------------------------------- |
 | `bake setup-dev`         | Locks, then writes managed files at its first checkpoint, before any platform, tools or project step |
-| `bake update`            | Locks before any upgrade, then syncs with `--refresh` once tools and dependencies upgrade          |
-| `bake lint`              | Relocks, then fails on drift, before oxfmt or any other formatter runs                             |
-| `bake mc sync`           | Locks, then writes managed files                                                                   |
-| `bake mc sync --dry-run` | Shows what would be written or deleted, writes nothing                                             |
-| `bake mc sync --force`   | Overwrites files that no longer match their template (git diff shows what is dropped)              |
-| `bake mc sync --refresh` | Also fetches [values from the network](#values-from-the-network) again, from their latest upstream |
-| `bake mc lock`           | Rebuilds `bake.lock` from the files                                                                |
+| `bake update`            | Locks before any upgrade, then syncs with `--refresh` once tools and dependencies upgrade            |
+| `bake lint`              | Relocks, then fails on drift, before oxfmt or any other formatter runs                               |
+| `bake mc sync`           | Locks, then writes managed files                                                                     |
+| `bake mc sync --dry-run` | Shows what would be written or deleted, writes nothing                                               |
+| `bake mc sync --force`   | Overwrites files that no longer match their template (git diff shows what is dropped)                |
+| `bake mc sync --refresh` | Also fetches [values from the network](#values-from-the-network) again, from their latest upstream   |
+| `bake mc lock`           | Rebuilds `bake.lock` from the files                                                                  |
+| `bake mc blocks <path>`  | Lists the [editable blocks](#editable-blocks) of one managed file, with their lines                  |
+| `bake mc blocks`         | Lists every managed file with its number of editable blocks                                          |
 
 `mc` is a short alias for the `managed-content` command group (`bake managed-content sync` works too).
 
@@ -480,13 +482,39 @@ Your content inside an editable block survives template upgrades:
 - A Renovate or `actions-up` bump inside a block is kept on the next `setup-dev`, `lint` or `update`.
 - A block the template no longer has is dropped with a note; a renamed block starts from its default. Git diff shows the dropped content.
 
-An edit outside editable blocks is drift. `sync` names the file and the first line out of place:
+`bake mc blocks <path>` lists the blocks of one managed file, one line per block, with the lines it holds in the file on disk:
 
 ```text
-✗ oxfmt.config.ts: expected '    semi: false,', but line 3 is '    semi: true,'; run `bake mc sync --force` to overwrite it (git diff shows what is dropped), or to keep it as is, call `.detach()` on its entry in `_get_managed_files()` in bakefile.py
+$ bake mc blocks .github/workflows/lint.yml
+lines 8-9 (permissions)
+new lines after line 11 (concurrency, empty)
+line 20, after `runs-on:` (lint_runs_on)
+line 21, after `timeout-minutes:` (lint_timeout)
+line 25, after `uses: actions/checkout@` (pin_lint_actions_checkout)
+line 29, after `uses: jdx/mise-action@` (pin_lint_jdx_mise_action)
+line 36, after `uses: actions/cache@` (pin_lint_actions_cache)
+line 57, after `uses: actions/cache@` (pin_lint_actions_cache_2)
+new lines after line 80 (lint_steps, empty)
+new lines after line 82 (jobs, empty)
 ```
 
-When a template changes and the file has edits the lock does not know about yet, `sync` exits 2 instead of guessing. Reinstall the previous version of the package the hint names and run `bake mc lock`, or run `bake mc sync --force` and review the diff. An upgrade always works when the lock was current, so you do not need `bake update` for it.
+An empty block has no line of its own, so it reads as the line that new lines go after. An inline block names the text before it on its line. A file with no block says so, and `bake mc blocks` with no path lists every managed file with its number of blocks. A path bake does not manage, and a [detached](#detaching-a-file) file, exit 2.
+
+An edit outside editable blocks is drift. `sync`, and the `managed-content-drift` step of `lint`, name the file, the first line out of place and the blocks nearest it, three at most:
+
+```text
+✗ oxfmt.config.ts: expected '    semi: false,', but line 3 is '    semi: true,'; the file changed since bake.lock was written.
+You may edit, by line of the file as bake last wrote it:
+    new lines after line 8 (ignore, empty)
+    new lines after line 10 (repo, empty)
+`bake mc blocks oxfmt.config.ts` lists every editable block.
+To change another line, override it in bakefile.py; or run `bake mc sync --force` to overwrite it (git diff shows what is dropped), or to keep it as is, call `.detach()` on its entry in `_get_managed_files()` in bakefile.py.
+✗ nothing written
+```
+
+A file with such an edit cannot be read, so its blocks come from `bake.lock`: the lines, there and from `bake mc blocks <path>`, are those of the file as bake last wrote it, and lines you added above a block shift it down. A file `bake.lock` does not hold yet, or whose template changed since, is listed as bake would write it.
+
+When a template changes and the file has edits the lock does not know about yet, `sync` exits 2 instead of guessing, and the message ends with one more line: ``If bakefile was upgraded since, reinstall the previous bakefile and run `bake mc lock` first.`` It names the package the template comes from, and prints only when the content in `bake.lock` no longer gives the locked file. So a hand edit in a file the installed version wrote never prints it, and a hand edit in a file an earlier version wrote from another template does. Reinstall that version and run `bake mc lock`, or run `bake mc sync --force` and review the diff. An upgrade always works when the lock was current, so you do not need `bake update` for it.
 
 ## Files without the header
 

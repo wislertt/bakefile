@@ -13,10 +13,13 @@ from .engine import (
     ManagedContentError,
     ManagedFile,
     Plan,
+    Template,
     apply_plan,
     drop_detached,
+    list_blocks,
     load_templates,
     plan_sync,
+    read_file,
     read_lock,
     relock,
     write_lock,
@@ -103,6 +106,51 @@ class ManagedContent:
             console.error(f"{path}: drift, no Space produces it any more", markup=False)
         console.error("run `bake mc sync` to update managed content", markup=False)
         raise typer.Exit(EXIT_DRIFT)
+
+    def blocks(self, path: str | None) -> None:
+        with exit_on_error():
+            templates = load_templates(self.managed_files, self.values)
+            if path is None:
+                self._list_files(templates)
+                return
+            path = self._managed_path(path)
+            current = read_file(self.root, path)
+            listing = list_blocks(templates[path], current, read_lock(self.root).get(path))
+        if not listing.spans:
+            console.info(f"{path}: no editable block", markup=False)
+            return
+        if listing.lines != "on_disk":
+            why = "does not exist" if current is None else "does not match its template"
+            console.warning(
+                f"{path}: {why}, so these are the lines of the file as bake {listing.wrote} it",
+                markup=False,
+            )
+        for span in listing.spans:
+            console.echo(span.describe(), **console.VERBATIM, soft_wrap=True)
+
+    def _list_files(self, templates: Mapping[str, Template]) -> None:
+        for path in sorted(self.managed_files):
+            if path not in templates:
+                count = "detached"
+            elif (blocks := len(templates[path].blocks)) == 0:
+                count = "no editable block"
+            else:
+                count = f"{blocks} editable block{'s' if blocks > 1 else ''}"
+            console.echo(f"{path}: {count}", **console.VERBATIM, soft_wrap=True)
+
+    def _managed_path(self, path: str) -> str:
+        root, given = self.root.resolve(), (self.root / path).resolve()
+        if given.is_relative_to(root):
+            # as the keys are written: relative to the root, with forward slashes
+            path = given.relative_to(root).as_posix()
+        managed_file = self.managed_files.get(path)
+        if managed_file is None:
+            raise ManagedContentError(
+                f"{path}: not a managed file; `bake mc blocks` lists the managed files"
+            )
+        if managed_file.detached:
+            raise ManagedContentError(f"{path}: detached, bake no longer manages it")
+        return path
 
     def _plan(self, *, force: bool) -> Plan:
         with exit_on_error():

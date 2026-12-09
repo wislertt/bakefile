@@ -1188,6 +1188,169 @@ class TestEditableBlocks:
         assert ci.read_text() == edited
 
 
+def _blocks_exit_code(space: BaseSpace, path: str | None = None) -> int:
+    return exit_code(lambda: space.managed_content_blocks(path))
+
+
+class TestBlocksCommand:
+    def test_lists_each_block_with_its_lines_in_the_file_on_disk(
+        self, ctx: Context, capsys: pytest.CaptureFixture
+    ) -> None:
+        with ctx:
+            BlocksSpace().managed_content_sync()
+            capsys.readouterr()
+            BlocksSpace().managed_content_blocks("ci.yml")
+
+        assert capsys.readouterr().out.splitlines() == [
+            "line 4, after `version:` (version)",
+            "lines 6-7 (jobs)",
+            "new lines after line 8 (extra, empty)",
+        ]
+
+    def test_edited_blocks_are_listed_where_they_are_now(
+        self, ctx: Context, project: Path, capsys: pytest.CaptureFixture
+    ) -> None:
+        with ctx:
+            BlocksSpace().managed_content_sync()
+            (project / "ci.yml").write_text(
+                BLOCKS_V1.replace("    - build\n", "    - build\n    - deploy\n").replace(
+                    "# (editable) extra\n", "# (editable) extra\nmore: 1\n"
+                )
+            )
+            before = _snapshot(project)
+            capsys.readouterr()
+            BlocksSpace().managed_content_blocks("./ci.yml")
+
+        captured = capsys.readouterr()
+        assert captured.out.splitlines() == [
+            "line 4, after `version:` (version)",
+            "lines 6-8 (jobs)",
+            "line 10 (extra)",
+        ]
+        assert captured.err == ""
+        assert _snapshot(project) == before
+
+    def test_file_with_an_edit_outside_a_block_is_listed_as_bake_last_wrote_it(
+        self, ctx: Context, project: Path, capsys: pytest.CaptureFixture
+    ) -> None:
+        ci = project / "ci.yml"
+        edited = BLOCKS_V1.replace("    - build\n", "    - build\n    - deploy\n")
+        with ctx:
+            BlocksSpace().managed_content_sync()
+            ci.write_text(edited)
+            BlocksSpace().managed_content_lock()
+            ci.write_text("# a line above\n" + edited.replace("end: true", "end: false"))
+            capsys.readouterr()
+            code = _blocks_exit_code(BlocksSpace(), "ci.yml")
+
+        assert code == 0
+        captured = capsys.readouterr()
+        assert captured.out.splitlines() == [
+            "line 4, after `version:` (version)",
+            "lines 6-8 (jobs)",
+            "new lines after line 9 (extra, empty)",
+        ]
+        assert (
+            "ci.yml: does not match its template, so these are the lines of the file "
+            "as bake last wrote it"
+        ) in strip_ansi(captured.err)
+
+    def test_file_bake_never_wrote_is_listed_as_bake_would_write_it(
+        self, ctx: Context, project: Path, capsys: pytest.CaptureFixture
+    ) -> None:
+        with ctx:
+            BlocksSpace().managed_content_blocks("ci.yml")
+
+        captured = capsys.readouterr()
+        assert captured.out.splitlines()[1] == "lines 6-7 (jobs)"
+        assert (
+            "ci.yml: does not exist, so these are the lines of the file as bake would write it"
+        ) in strip_ansi(captured.err)
+        assert not (project / "bake.lock").exists()
+
+    def test_path_bake_does_not_manage_exits_2(
+        self, ctx: Context, project: Path, capsys: pytest.CaptureFixture
+    ) -> None:
+        (project / "other.yml").write_text("a: 1\n")
+        with ctx:
+            code = _blocks_exit_code(BlocksSpace(), "other.yml")
+
+        assert code == 2
+        captured = capsys.readouterr()
+        assert captured.out == ""
+        assert "other.yml: not a managed file" in strip_ansi(captured.err)
+
+    def test_path_outside_the_project_exits_2(
+        self, ctx: Context, capsys: pytest.CaptureFixture
+    ) -> None:
+        with ctx:
+            code = _blocks_exit_code(BlocksSpace(), "../ci.yml")
+
+        assert code == 2
+        assert "../ci.yml: not a managed file" in strip_ansi(capsys.readouterr().err)
+
+    def test_inline_block_that_starts_its_line_names_only_the_line(
+        self, ctx: Context, capsys: pytest.CaptureFixture, make_template
+    ) -> None:
+        template = make_template("{% editable key %}a{% endeditable %}: 1\n")
+        with ctx:
+            _template_space("ci.yml", template).managed_content_blocks("ci.yml")
+
+        assert capsys.readouterr().out.splitlines() == ["line 2 (key)"]
+
+    def test_detached_file_exits_2(self, ctx: Context, capsys: pytest.CaptureFixture) -> None:
+        with ctx:
+            code = _blocks_exit_code(DetachableBlocksSpace(detached=True), "ci.yml")
+
+        assert code == 2
+        captured = capsys.readouterr()
+        assert captured.out == ""
+        assert "ci.yml: detached, bake no longer manages it" in strip_ansi(captured.err)
+
+    def test_file_with_no_block_says_so_and_exits_0(
+        self, ctx: Context, capsys: pytest.CaptureFixture
+    ) -> None:
+        with ctx:
+            FixtureSpace().managed_content_sync()
+            capsys.readouterr()
+            code = _blocks_exit_code(FixtureSpace(), "config.ts")
+
+        assert code == 0
+        captured = capsys.readouterr()
+        assert captured.out == ""
+        assert "config.ts: no editable block" in strip_ansi(captured.err)
+
+    def test_without_a_path_lists_every_managed_file_with_its_number_of_blocks(
+        self, ctx: Context, project: Path, capsys: pytest.CaptureFixture
+    ) -> None:
+        class ManyFilesSpace(DetachableBlocksSpace):
+            def _get_managed_files(self) -> dict[str, ManagedFile]:
+                return {
+                    **super()._get_managed_files(),
+                    "config.ts": ManagedFile(FIXTURES, "v1.ts"),
+                    "one.yml": ManagedFile.from_text("{% editable x %}\n{% endeditable %}\n"),
+                    "gone.yml": ManagedFile(FIXTURES, "missing.yml").detach(),
+                }
+
+        with ctx:
+            ManyFilesSpace().managed_content_blocks()
+
+        assert capsys.readouterr().out.splitlines() == [
+            "ci.yml: 3 editable blocks",
+            "config.ts: no editable block",
+            "gone.yml: detached",
+            "one.yml: 1 editable block",
+        ]
+        assert list(project.iterdir()) == []
+
+    def test_blocks_reachable_from_the_alias(self, project: Path) -> None:
+        obj = context(chdir=project).obj
+        result = CliRunner().invoke(BlocksSpace()._app, ["mc", "blocks", "ci.yml"], obj=obj)
+
+        assert result.exit_code == 0, result.output
+        assert "lines 6-7 (jobs)" in result.output
+
+
 TEMPLATE_PACKAGE = "mc_template_fixtures"
 
 
@@ -1212,6 +1375,150 @@ def _template_space(path: str, name: str) -> BaseSpace:
             return {path: ManagedFile(TEMPLATE_PACKAGE, name)}
 
     return TemplateSpace()
+
+
+FIVE_BLOCKS = (
+    "".join(f"fixed{n}: true\n{{% editable b{n} %}}\n{{% endeditable %}}\n" for n in range(1, 6))
+    + "end: true\n"
+)
+EDIT_OUTSIDE_A_BLOCK = (
+    "ci.yml: expected 'end: true', but line 9 is 'end: false'; "
+    "the file changed since bake.lock was written.\n"
+    "You may edit, by line of the file as bake last wrote it:\n"
+    "    line 4, after `version:` (version)\n"
+    "    lines 6-7 (jobs)\n"
+    "    new lines after line 8 (extra, empty)\n"
+    "`bake mc blocks ci.yml` lists every editable block.\n"
+    "To change another line, override it in bakefile.py; or run `bake mc sync --force`"
+)
+
+
+class TestEditOutsideABlock:
+    def test_sync_error_names_the_line_the_blocks_and_the_blocks_command(
+        self, ctx: Context, project: Path, capsys: pytest.CaptureFixture
+    ) -> None:
+        with ctx:
+            BlocksSpace().managed_content_sync()
+            (project / "ci.yml").write_text(BLOCKS_V1.replace("end: true", "end: false"))
+            capsys.readouterr()
+            code = _sync_exit_code(BlocksSpace())
+
+        assert code == 2
+        err = strip_ansi(capsys.readouterr().err)
+        assert EDIT_OUTSIDE_A_BLOCK in err
+        assert DETACH_HINT in err
+        assert "reinstall the previous" not in err
+
+    def test_lint_error_names_the_line_the_blocks_and_the_blocks_command(
+        self, ctx: Context, project: Path, capsys: pytest.CaptureFixture
+    ) -> None:
+        with ctx:
+            BlocksSpace().managed_content_sync()
+            (project / "ci.yml").write_text(BLOCKS_V1.replace("end: true", "end: false"))
+            capsys.readouterr()
+            _lint_exit_code(BlocksSpace(), ctx)
+
+        err = strip_ansi(capsys.readouterr().err)
+        assert "managed-content-drift  exit 2" in err
+        assert EDIT_OUTSIDE_A_BLOCK in err
+        assert DETACH_HINT in err
+        assert "reinstall the previous" not in err
+
+    def test_error_names_only_the_three_blocks_nearest_the_line(
+        self, ctx: Context, project: Path, capsys: pytest.CaptureFixture, make_template
+    ) -> None:
+        ci = project / "ci.yml"
+        space = _template_space("ci.yml", make_template(FIVE_BLOCKS))
+        with ctx:
+            space.managed_content_sync()
+            ci.write_text(ci.read_text().replace("fixed5: true", "fixed5: false"))
+            capsys.readouterr()
+            code = _sync_exit_code(space)
+
+        assert code == 2
+        err = strip_ansi(capsys.readouterr().err)
+        assert (
+            "but line 6 is 'fixed5: false'; the file changed since bake.lock was written.\n"
+            "The 3 of its 5 editable blocks nearest that line, "
+            "by line of the file as bake last wrote it:\n"
+            "    new lines after line 4 (b3, empty)\n"
+            "    new lines after line 5 (b4, empty)\n"
+            "    new lines after line 6 (b5, empty)\n"
+            "`bake mc blocks ci.yml` lists every editable block.\n"
+        ) in err
+
+    def test_block_that_holds_the_line_is_the_nearest_one(
+        self, ctx: Context, project: Path, capsys: pytest.CaptureFixture, make_template
+    ) -> None:
+        ci = project / "ci.yml"
+        space = _template_space("ci.yml", make_template(FIVE_BLOCKS))
+        with ctx:
+            space.managed_content_sync()
+            ci.write_text(ci.read_text().replace("fixed2: true", "mine: 1\nfixed2: true"))
+            space.managed_content_lock()
+            ci.write_text(ci.read_text().replace("fixed2: true", "fixed2: false"))
+            capsys.readouterr()
+            code = _sync_exit_code(space)
+
+        assert code == 2
+        assert (
+            "but line 3 is 'mine: 1'; the file changed since bake.lock was written.\n"
+            "The 3 of its 5 editable blocks nearest that line, "
+            "by line of the file as bake last wrote it:\n"
+            "    line 3 (b1)\n"
+            "    new lines after line 4 (b2, empty)\n"
+            "    new lines after line 5 (b3, empty)\n"
+        ) in strip_ansi(capsys.readouterr().err)
+
+    def test_file_with_no_block_says_so(
+        self, ctx: Context, project: Path, capsys: pytest.CaptureFixture
+    ) -> None:
+        config = project / "config.ts"
+        with ctx:
+            FixtureSpace().managed_content_sync()
+            config.write_text(config.read_text().replace("value: 1", "value: 3"))
+            capsys.readouterr()
+            code = _sync_exit_code(FixtureSpace())
+
+        assert code == 2
+        err = strip_ansi(capsys.readouterr().err)
+        assert "was written.\nThe file has no editable block.\nTo change another line" in err
+        assert "bake mc blocks" not in err
+
+    def test_upgrade_hint_is_the_last_line_when_the_template_changed_since_the_lock(
+        self, ctx: Context, project: Path, capsys: pytest.CaptureFixture
+    ) -> None:
+        ci = project / "ci.yml"
+        package = _distribution(FIXTURES)
+        with ctx:
+            BlocksSpace(template="blocks_v1.yml").managed_content_sync()
+            ci.write_text(BLOCKS_V1.replace("1.0", "1.5"))
+            capsys.readouterr()
+            code = _sync_exit_code(BlocksSpace(template="blocks_v2.yml"))
+
+        assert code == 2
+        lines = strip_ansi(capsys.readouterr().err).splitlines()
+        assert "You may edit, by line of the file as bake would write it:" in lines
+        assert lines[-2] == (
+            f"If {package} was upgraded since, reinstall the previous {package} and run "
+            "`bake mc lock` first."
+        )
+        assert lines[-1].endswith("nothing written")
+
+    def test_file_never_locked_is_listed_as_bake_would_write_it_without_the_upgrade_hint(
+        self, ctx: Context, project: Path, capsys: pytest.CaptureFixture
+    ) -> None:
+        (project / "ci.yml").write_text(BLOCKS_V1.replace("end: true", "end: false"))
+        with ctx:
+            code = _sync_exit_code(BlocksSpace())
+
+        assert code == 2
+        err = strip_ansi(capsys.readouterr().err)
+        assert (
+            "ci.yml: expected 'end: true', but line 9 is 'end: false'.\n"
+            "You may edit, by line of the file as bake would write it:\n"
+        ) in err
+        assert "upgraded since" not in err
 
 
 class TestTemplateGrammarErrors:
