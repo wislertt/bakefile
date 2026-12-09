@@ -429,7 +429,7 @@ Every managed file starts with a header in its own comment syntax:
 # managed by bakefile; run "bake mc blocks" to see what you may edit
 ```
 
-[`bake mc blocks <path>`](#editable-blocks) draws the file with the parts you may edit marked. The file itself has no comment that marks a block.
+[`bake mc blocks <path>`](#editable-blocks) draws the file with the parts you may edit marked. The file itself has no comment that marks a block. A repo whose managed files start with another first line follows the [upgrade note](#upgrade-note).
 
 ## Commands and exit codes
 
@@ -543,6 +543,68 @@ Any other headerless file, a hand `.gitignore` included, stops sync: it exits 2 
 Lines another tool appends to a managed `.gitignore` later land in its trailing editable block, which is not drift.
 
 A file bake wrote that no Space produces any more is deleted with its lock entry, as long as it still matches the hash in `bake.lock`. If you changed it since bake last wrote or locked it, sync keeps it as it is with a one-line note and drops its lock entry, so it becomes a hand file; `--force` does not change this, and `--dry-run` lists only the files it would delete. A file you later recreate at that path is not in the lock, so bake leaves it alone.
+
+## Upgrade note
+
+This note is for a repo whose managed files start with the previous first line, `managed by bakefile; edit only the parts marked "editable"`. The release that replaces that line also takes every `(editable)` comment out of the files bake writes, and merges, renames or moves the editable blocks in the table below. It has no [Migration](/bakelib/spaces#migrations), and bake no longer reads a file that starts with the previous first line. The first sync after the upgrade therefore takes the content of every block from `bake.lock`, so the lock must be current before you upgrade.
+
+**Commands.**
+
+1. With the version you have now, run `bake mc lock` (`bake lint` relocks too), so `bake.lock` holds every edit in your files.
+2. Upgrade bakefile in the project (`uv lock --upgrade-package bakefile`, then `uv sync`, in a uv project).
+3. Run `bake mc sync`. It needs network access: bake finds the stack section of `.gitignore` by the comment line above the file's `repo` block, and that line changed, so it fetches the section again from the latest github/gitignore, and the section may change with it.
+4. Sync prints one note for each stored edit it dropped. Copy each one from `git diff` into its new block, then run `bake mc sync` again, which stores them in `bake.lock`.
+
+`bake update` does steps 1 to 3 in one run: its first step, `managed-content-lock`, locks with the version still installed, and its last step, `managed-content-refresh`, syncs with the upgraded one.
+
+Step 3 rewrites every managed file. For a repo with an edit in each block that no longer exists, it prints:
+
+```text
+! .github/workflows/ci.yml: editable block 'concurrency' is no longer in the template, its content is dropped (git diff shows it)
+! .github/workflows/ci.yml: editable block 'events' is no longer in the template, its content is dropped (git diff shows it)
+! .github/workflows/ci.yml: editable block 'permissions' is no longer in the template, its content is dropped (git diff shows it)
+! .github/workflows/lint.yml: editable block 'concurrency' is no longer in the template, its content is dropped (git diff shows it)
+! .github/workflows/security.yml: editable block 'trivy_scan_with' is no longer in the template, its content is dropped (git diff shows it)
+! oxfmt.config.ts: editable block 'ignore' is no longer in the template, its content is dropped (git diff shows it)
+✓ .github/workflows/ci.yml: written
+```
+
+and one `written` line for each other managed file. A dropped edit is not in `bake.lock` any more: the file has the block's default in its place, and `git diff` shows your lines as removed.
+
+**What changed, by block.**
+
+| File | Block | What changed | Your stored edit |
+| --- | --- | --- | --- |
+| `ci.yml`, `cd.yml`, `security.yml`, `semantic-pull-request.yml` | `events`, `permissions`, `concurrency` | merged into one block, `workflow_keys`, which holds `on:` with its triggers, `permissions:` and `concurrency:` | dropped with a note |
+| `lint.yml`, `test.yml`, `publish.yml` | `permissions`, `concurrency` | merged into one block, `workflow_keys`; the triggers under `on:` stay fixed | dropped with a note |
+| `lint.yml`, `test.yml`, `publish.yml`, `semantic-pull-request.yml`, `security.yml` | `jobs` | moved from the end of the file to directly under `jobs:` | kept |
+| `ci.yml`, `cd.yml` | `versioning`, `checks`, `deploy_with_env`, `deploy_without_env`, `extra` | moved from the end of its section to directly under the section's banner | kept |
+| `security.yml` | `trivy_scan_with` | renamed `trivy_scan_inputs`; it holds only the inputs, under a fixed `with:` line, and the step's `name:` is now its last key | dropped with a note |
+| `security.yml` | `gitleaks_env` | moved above the fixed `GITHUB_TOKEN` line | kept |
+| `oxfmt.config.ts` | `ignore` | merged into `repo`, whose default is the line `ignorePatterns: [],` | dropped with a note |
+| `.github/renovate.json5` | `extends`, `repo` | the fixed `$schema` line moved between them | kept |
+| `.gitignore` | `repo` | the line above it is now `# Your own entries go below` | kept |
+| `.pre-commit-config.yaml` | `repo` | the line above it is now `# your own hooks, or more repos, go below` | kept |
+
+Every other block keeps its name and its place and loses only its comment: the steps blocks, the option blocks of `.pre-commit-config.yaml` and its `exclude`, every pin, runner and timeout, and the `repo` block of `.releaserc.mjs`.
+
+**Putting your edits back.**
+
+- **`workflow_keys`** holds whole keys, so write each dropped edit under its key: a trigger under `on:`, a scope under `permissions:`, and `concurrency:` with its lines. In `lint.yml`, `test.yml` and `publish.yml` the block has no `concurrency:` by default; add the key after `permissions:`, with a blank line between them.
+- **`trivy_scan_inputs`** takes the inputs only. Leave out the `with:` line your stored edit started with.
+- **`repo` of `oxfmt.config.ts`.** An edit you had in `repo` replaces the block's new default, so the upgraded file has no `ignorePatterns` at all. Write `ignorePatterns: [...],` with your patterns in `repo`, next to your other options.
+- **A moved job** has no blank line after it, because its block used to end the file or the section. oxfmt and jactionlint accept that; add the blank line inside the block if you want it.
+
+**Company Spaces.** The three template hooks of the security workflow keep their names (`jobs`, `trivy_scan_with`, `gitleaks_env`), so text a Space inserts there still renders. A `set_default()` call that names a block the table marks as dropped fails, with nothing written (`there is no editable block 'events'`): give the default of the new block instead. A CI step at `after_test` whose text ends on its pinned `uses:` line is now refused when the template loads, since the comment line that separated it from the job's steps block is gone: put a key such as `with:` or `env:` after it.
+
+**When the lock was not current.** If a file has an edit that `bake.lock` did not hold when you upgraded, step 3 exits 2 and writes nothing:
+
+```text
+✗ .github/workflows/lint.yml: managed header missing on a file bake.lock manages; run `bake mc sync --force` to overwrite it (git diff shows what is dropped)
+✗ nothing written
+```
+
+`bake mc lock` of the new version does not read such a file, so it does not help. Reinstall the version you had, run `bake mc lock`, then repeat steps 2 and 3. `bake mc sync --force` instead writes every file from the lock as it is: the edits the lock never held are gone with no note, and only `git diff` shows them.
 
 ## Changing what a Space manages
 
@@ -795,12 +857,12 @@ Bake adds the header; the template starts with the file's first real line. The p
 | `.ts`, `.js`, `.mjs`, `.cjs`, `.json5`, `.jsonc`                          | `// managed by bakefile; run "bake mc blocks" to see what you may edit`                        |
 | `.md`                                                                     | `<!-- managed by bakefile; run "bake mc blocks" to see what you may edit -->` and a blank line |
 
-A file that still has an `(editable)` comment its template has since left out (above a block, above the line of an inline block, or at the end of that line) is not read with it. When `bake.lock` is current, which `bake lint` and the first step of `bake update` see to, the upgrade works: the block contents come from the lock and sync writes the file without the comment. When the file has edits the lock of the earlier version does not hold, or no `bake.lock` entry:
+When your template stops writing a comment line it used to write (above a block, above the line of an inline block, or at the end of that line), a file that still has the comment is not read with it. When `bake.lock` is current, which `bake lint` and the first step of `bake update` see to, the upgrade works: the block contents come from the lock and sync writes the file without the comment. When the file has edits the lock of the earlier version does not hold, or no `bake.lock` entry:
 
 - A comment above the line of an inline block stops `sync` with exit 2 and nothing written, naming the comment line as the line out of place.
 - A comment above a block, or at the end of the line of an inline block, is kept as your text inside that block.
 
-To upgrade such a file, reinstall the earlier version and run `bake mc lock` before upgrading, or delete the old `(editable)` comment lines by hand. `bake mc lock` of the new version does not read the file.
+To upgrade such a file, reinstall the earlier version and run `bake mc lock` before upgrading, or delete the old comment lines by hand. `bake mc lock` of the new version does not read the file. bakelib's own templates dropped their comments together with the previous first line, which the [upgrade note](#upgrade-note) covers.
 
 Plain `.json` (no comments) and any other file type fail when the template loads. Shebang files are not supported yet.
 
@@ -809,7 +871,6 @@ Plain `.json` (no comments) and any other file type fail when the template loads
 **Editable block**, on its own lines (multi-line, may be empty):
 
 ```yaml
-# (editable) jobs
 {% editable jobs %}
 jobs:
     - build
