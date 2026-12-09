@@ -1268,6 +1268,21 @@ class TestTemplateGrammarErrors:
             ),
             pytest.param(
                 "t.yml",
+                "a:\n{% editable x %}\n  1\n{% endeditable %}\n\n"
+                "{% editable y %}\n  2\n{% endeditable %}\n",
+                "editable block 'y' needs fixed text that is not blank between it "
+                "and the editable block 'x' before it",
+                id="blank-line-between-blocks",
+            ),
+            pytest.param(
+                "t.yml",
+                "a: {% editable x %}1{% endeditable %} {% editable y %}2{% endeditable %}\n",
+                "editable block 'y' needs fixed text that is not blank between it "
+                "and the editable block 'x' before it",
+                id="space-between-inline-blocks",
+            ),
+            pytest.param(
+                "t.yml",
                 "a: {% editable x %}1{% endeditable %}\nb: {% editable x %}2{% endeditable %}\n",
                 "editable block 'x' appears twice",
                 id="duplicate",
@@ -1303,6 +1318,17 @@ class TestTemplateGrammarErrors:
         assert code == 2
         assert message in strip_ansi(capsys.readouterr().err)
         assert list(project.iterdir()) == []
+
+    def test_inline_blocks_on_one_line_load_with_a_character_between(
+        self, ctx: Context, project: Path, make_template
+    ) -> None:
+        name = make_template(
+            "a: {% editable x %}1{% endeditable %}:{% editable y %}2{% endeditable %}\n"
+        )
+        with ctx:
+            _template_space("ci.yml", name).managed_content_sync()
+
+        assert (project / "ci.yml").read_text() == f"# {HEADER}\na: 1:2\n"
 
     def test_github_expressions_are_fixed_text(
         self, ctx: Context, project: Path, make_template
@@ -2377,6 +2403,18 @@ class TestBakefileValues:
                 "bakefile value 'extra_jobs' needs fixed text between it "
                 "and the editable block 'x'",
                 id="adjacent",
+            ),
+            pytest.param(
+                "a:\n{% editable x %}\n{% endeditable %}\n\n{{ bakefile.extra_jobs }}\n",
+                "bakefile value 'extra_jobs' needs fixed text that is not blank between it "
+                "and the editable block 'x' before it",
+                id="blank-line-after-block",
+            ),
+            pytest.param(
+                "a:\n{{ bakefile.extra_jobs }}\n\n{% editable x %}\n{% endeditable %}\n",
+                "editable block 'x' needs fixed text that is not blank between it "
+                "and the bakefile value 'extra_jobs' before it",
+                id="blank-line-before-block",
             ),
             pytest.param(
                 "a: {{ bakefile.extra_jobs }}\n# {{ bakefile.project_name }}\n",

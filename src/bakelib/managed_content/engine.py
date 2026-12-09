@@ -526,11 +526,13 @@ def _check_parts(key: str, parts: list[Part]) -> None:
     blocks = [p for p in parts if isinstance(p, EditableBlock)]
     # parts alternate fixed text and captures, starting with the header
     for index in range(2, len(parts) - 1, 2):
-        if parts[index] == "":
+        between = cast("str", parts[index])
+        if not between.strip():
             before = cast("EditableBlock | BakefileValue", parts[index - 1])
             after = cast("EditableBlock | BakefileValue", parts[index + 1])
+            needed = "fixed text that is not blank" if between else "fixed text"
             raise ManagedContentError(
-                f"template {key}: {_describe(after)} needs fixed text between it "
+                f"template {key}: {_describe(after)} needs {needed} between it "
                 f"and the {_describe(before)} before it"
             )
     names = [b.name for b in blocks]
