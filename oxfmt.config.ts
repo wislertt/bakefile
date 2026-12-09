@@ -1,4 +1,4 @@
-// managed by bakefile; edit only the parts marked "editable"
+// managed by bakefile; run "bake mc blocks" to see what you may edit
 export default {
     semi: false,
     tabWidth: 4,
