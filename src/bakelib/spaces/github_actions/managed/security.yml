@@ -1,21 +1,14 @@
 name: security
+{% editable workflow_keys %}
 on:
-    # (editable) events
-{% editable events %}
     push:
     workflow_dispatch:
     schedule:
         - cron: "0 4 * * *"
-{% endeditable %}
 
-# (editable) permissions
-{% editable permissions %}
 permissions:
     contents: read
-{% endeditable %}
 
-# (editable) concurrency
-{% editable concurrency %}
 concurrency:
     group: ${{ github.workflow }}-${{ github.ref }}
     cancel-in-progress: true

@@ -2,17 +2,14 @@
 name: cd
 
 on:
-    # (editable) events
     push:
         branches:
             - main
     workflow_dispatch:
 
-# (editable) permissions
 permissions:
     contents: read
 
-# (editable) concurrency
 concurrency:
     group: cd-caller-${{ github.ref }}
     cancel-in-progress: false

@@ -1,7 +1,6 @@
 python_versions
 target_python_version
-permissions
-concurrency
+workflow_keys
 test_os
 test_runs_on
 test_timeout

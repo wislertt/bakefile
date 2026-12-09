@@ -4,14 +4,9 @@ on:
     workflow_call:
         {% hook workflow_call %}
 
-# (editable) permissions
-{% editable permissions %}
+{% editable workflow_keys %}
 permissions:
     contents: read
-{% endeditable %}
-
-# (editable) concurrency
-{% editable concurrency %}
 {% endeditable %}
 
 defaults:

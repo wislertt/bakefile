@@ -65,7 +65,7 @@ A company Space that mixes general Spaces with ones made only for the repo root 
 | `SecurityGitHubActionsSpace` | `.github/workflows/security.yml` (trivy and gitleaks)                                                                                                                                                                                                                                    |
 | `ZervFlowGitHubActionsSpace` | `.releaserc.mjs`, `.github/workflows/semantic-pull-request.yml`, `.github/workflows/ci.yml` and `.github/workflows/cd.yml` (zerv release), plus the reusable workflows your [zerv flow jobs](#the-zerv-flow) call; in ci and cd each section ends in an editable block for your own jobs |
 
-In a managed workflow the `name`, job headers and steps are fixed. The triggers under `on:` are fixed in the lint, publish and test workflows, and one editable block named `events` in ci, cd, security and semantic-pull-request (add `merge_group` there for a merge queue). Each `runs-on` and `timeout-minutes` is an inline editable block, and each pinned action is one too (everything after the `@` of its `uses:`), so a Renovate or `actions-up` pin bump and your own runner are kept. In the lint, publish, test, security and semantic-pull-request workflows each job's steps end in an editable block for steps only your repo needs, under `# (editable) more steps below`. Each of those workflows ends with an editable block for jobs only your repo needs, under `# (editable) more jobs below`; ci and cd end each of their sections in one instead. The workflows grant only read access to their jobs and add write scopes per job where a job needs them. The workflow-level `permissions:` key with its scopes is an editable block named `permissions` in every workflow (`contents: read` by default; add `id-token: write` in publish for trusted publishing, empty the block to use the repo's default token permissions, or write `permissions: read-all`), and so is `concurrency:`, named `concurrency` (cd queues its runs instead of cancelling one mid-release; publish has none by default). In the security workflow the triggers, schedule included, are one editable block. The whole trivy-action `with:` key is one editable block, `trivy_scan_with`, so you can change `exit-code` or `vuln-type` as well as add inputs, and the gitleaks-action `env` in one for more variables, such as `GITLEAKS_LICENSE`, which gitleaks-action needs in a repo an organization owns. It also marks three [template hooks](#template-hooks) for company Spaces: `trivy_scan_with` (more trivy-action inputs, inside the block), `gitleaks_env` (more gitleaks-action env) and `jobs` (jobs above the trailing block). Block and hook names follow the [rules for templates](#rules-for-templates).
+In a managed workflow the `name`, job headers and steps are fixed. Each workflow starts with one editable block named `workflow_keys`, with no comment above it. In ci, cd, security and semantic-pull-request it holds `on:` with its triggers (add `merge_group` there for a merge queue; the schedule of security is there too), `permissions:` and `concurrency:`. In the lint, publish and test workflows the triggers under `on:` are fixed, and the block holds `permissions:` and `concurrency:`. Each `runs-on` and `timeout-minutes` is an inline editable block, and each pinned action is one too (everything after the `@` of its `uses:`), so a Renovate or `actions-up` pin bump and your own runner are kept. In the lint, publish, test, security and semantic-pull-request workflows each job's steps end in an editable block for steps only your repo needs, under `# (editable) more steps below`. Each of those workflows ends with an editable block for jobs only your repo needs, under `# (editable) more jobs below`; ci and cd end each of their sections in one instead. The workflows grant only read access to their jobs and add write scopes per job where a job needs them. The workflow-level `permissions:` key with its scopes is in `workflow_keys` in every workflow (`contents: read` by default; add `id-token: write` in publish for trusted publishing, remove the key to use the repo's default token permissions, or write `permissions: read-all`), and so is `concurrency:` (cd queues its runs instead of cancelling one mid-release; lint, publish and test have none by default, so add the key there if you need it). The whole trivy-action `with:` key is one editable block, `trivy_scan_with`, so you can change `exit-code` or `vuln-type` as well as add inputs, and the gitleaks-action `env` in one for more variables, such as `GITLEAKS_LICENSE`, which gitleaks-action needs in a repo an organization owns. It also marks three [template hooks](#template-hooks) for company Spaces: `trivy_scan_with` (more trivy-action inputs, inside the block), `gitleaks_env` (more gitleaks-action env) and `jobs` (jobs above the trailing block). Block and hook names follow the [rules for templates](#rules-for-templates).
 
 bakelib ships reusable workflow templates in `bakelib.spaces.github_actions`'s `managed/` folder: `test.yml` (runs `bake test` on an OS matrix, an inline editable block), `lint.yml` (runs `bake lint --all-tiers`, and first the [hook tool's](#git-hooks) checks when your bakebook lists one, with their cache), both shared by every stack and filled from the stack Spaces you list, and `publish.yml` (runs `bake publish` for a Python library with the called version, on the repository's `.python-version` unless the caller passes `python_version`). No Space writes them on its own: with the [zerv flow](#the-zerv-flow), a kind of flow lists them in `ZervFlowJobs.workflows`, next to the [zerv flow jobs](#the-zerv-flow) that call them. The two [shipped kinds](#the-zerv-flow) do, so a bakebook that picks one gets them.
 
@@ -92,7 +92,7 @@ cargo-audit:
 
 ### The zerv flow
 
-`ZervFlowGitHubActionsSpace` writes the [zerv](https://github.com/wislertt/zerv) flow: `ci.yml` versions every pull request with zerv, `cd.yml` has semantic-release cut `vX.Y.Z` on the release branch and zerv add the `vMAJOR` and `vMAJOR.MINOR` tags, `semantic-pull-request.yml` (workflow name `semantic-pull-request`) checks pull request titles, and `.releaserc.mjs` configures semantic-release. The ci and cd workflows hold their triggers, `permissions:` and `concurrency:` in editable blocks, and their jobs come in sections, always in this order:
+`ZervFlowGitHubActionsSpace` writes the [zerv](https://github.com/wislertt/zerv) flow: `ci.yml` versions every pull request with zerv, `cd.yml` has semantic-release cut `vX.Y.Z` on the release branch and zerv add the `vMAJOR` and `vMAJOR.MINOR` tags, `semantic-pull-request.yml` (workflow name `semantic-pull-request`) checks pull request titles, and `.releaserc.mjs` configures semantic-release. The ci and cd workflows hold their triggers, `permissions:` and `concurrency:` in one editable block, `workflow_keys`, and their jobs come in sections, always in this order:
 
 | Section                        | Editable block       | Shown                      |
 | ------------------------------ | -------------------- | -------------------------- |
@@ -122,9 +122,9 @@ Each section is a ruler banner with its title, its declared jobs as fixed text i
     # (editable) more jobs below
 ```
 
-**Triggers.** The body of `on:` in ci and in cd is one editable block named `events`, under `# (editable)`, so you change when a workflow runs without detaching the file. ci defaults to `pull_request` with the types `opened`, `synchronize` and `reopened`, and cd to `push` on the release branch plus `workflow_dispatch`. Edit the block in the file and sync keeps your triggers. `permissions:` (`contents: read`) and `concurrency:` are editable blocks too, under `# (editable)`; a job that needs more declares its own `permissions:`, and a repo whose runs must not be cancelled mid-flight sets `cancel-in-progress: false` in ci's `concurrency` block.
+**Triggers.** `on:` with its triggers sits in the `workflow_keys` block of ci and of cd, so you change when a workflow runs without detaching the file. ci defaults to `pull_request` with the types `opened`, `synchronize` and `reopened`, and cd to `push` on the release branch plus `workflow_dispatch`. Edit the block in the file and sync keeps your triggers. `permissions:` (`contents: read`) and `concurrency:` are in the same block; a job that needs more declares its own `permissions:`, and a repo whose runs must not be cancelled mid-flight sets `cancel-in-progress: false` under ci's `concurrency:`.
 
-**Release branch.** `release_branch` (default `"main"`) on `ZervFlowGitHubActionsSpace` names the branch releases are cut from. It is a [bakefile value](#bakefile-values) in the `branches` of `.releaserc.mjs`, the default `push` branch of cd's `events` block and semantic-release's `allowed_workflow_dispatch_branches` in cd's versioning jobs, so one setting keeps all three in agreement:
+**Release branch.** `release_branch` (default `"main"`) on `ZervFlowGitHubActionsSpace` names the branch releases are cut from. It is a [bakefile value](#bakefile-values) in the `branches` of `.releaserc.mjs`, the default `push` branch in cd's `workflow_keys` block and semantic-release's `allowed_workflow_dispatch_branches` in cd's versioning jobs, so one setting keeps all three in agreement:
 
 ```python
 class MyBakebook(ZervFlowGitHubActionsSpace, PythonSpace):
@@ -134,22 +134,21 @@ class MyBakebook(ZervFlowGitHubActionsSpace, PythonSpace):
 
 ```yaml
 on:
-    # (editable) events
     push:
         branches:
             - main
     workflow_dispatch:
 
-# (editable) permissions
 permissions:
     contents: read
 ```
 
-A company Space changes the default for its repos with [`set_default()`](#changing-a-parents-template) on the file it gets from `super()._get_managed_files()`, here to give cd's manual run an input. The flow's sections still render in that file, and a repo that edited its block keeps its own triggers:
+A company Space changes the default for its repos with [`set_default()`](#changing-a-parents-template) on the file it gets from `super()._get_managed_files()`, here to give cd's manual run an input. The flow's sections still render in that file, and a repo that edited its block keeps its own keys:
 
 ```python
 CD = ".github/workflows/cd.yml"
-CD_EVENTS = """\
+CD_KEYS = """\
+on:
     push:
         branches:
             - main
@@ -159,17 +158,24 @@ CD_EVENTS = """\
                 description: where to deploy
                 type: choice
                 options: [staging, production]
+
+permissions:
+    contents: read
+
+concurrency:
+    group: cd-caller-${{ github.ref }}
+    cancel-in-progress: false
 """
 
 
 class CompanySpace(ZervFlowGitHubActionsSpace):
     def _get_managed_files(self):
         files = super()._get_managed_files()
-        files[CD] = files[CD].set_default("events", CD_EVENTS)
+        files[CD] = files[CD].set_default("workflow_keys", CD_KEYS)
         return files
 ```
 
-Write the text as it stands in the file, indented four spaces under `on:`.
+Write the whole block as it stands in the file: `on:`, `permissions:` and `concurrency:`, since the new default replaces all three.
 
 A Space built on a [files-only Space](#turning-it-on), as this one is on the zerv flow, needs nothing more: the check runs on the bakebook a repo creates, so each repo that lists the Space turns the switch on itself.
 
@@ -230,7 +236,7 @@ class MyBakebook(ZervFlowGitHubActionsSpace, PythonSpace):
         return steps
 ```
 
-Only bakelib's own `test.yml`, `lint.yml` and `publish.yml` are filled; a kind whose `workflows` holds another file at those paths fills its own. To replace one of them, put your file at its path in `ZervFlowJobs.workflows`, in your kind or in `_get_zerv_flow_jobs()` (`jobs.workflows[".github/workflows/test.yml"] = ManagedFile.from_text(...)`), not in `_get_managed_files()`: the flow writes every file in `workflows`, so a `_get_managed_files()` entry at the same path fails `bake mc sync` as already managed. Both shared workflows have editable `permissions` and `concurrency` blocks; `concurrency` is empty by default, since ci and cd hold it for the run.
+Only bakelib's own `test.yml`, `lint.yml` and `publish.yml` are filled; a kind whose `workflows` holds another file at those paths fills its own. To replace one of them, put your file at its path in `ZervFlowJobs.workflows`, in your kind or in `_get_zerv_flow_jobs()` (`jobs.workflows[".github/workflows/test.yml"] = ManagedFile.from_text(...)`), not in `_get_managed_files()`: the flow writes every file in `workflows`, so a `_get_managed_files()` entry at the same path fails `bake mc sync` as already managed. Each of these workflows has the `workflow_keys` block for `permissions:` and `concurrency:`; it has no `concurrency:` by default, since ci and cd hold it for the run.
 
 `lint.yml` always runs `bake lint --all-tiers`, so it runs every lint tier, a tier your bakebook adds included. When your bakebook lists a hook tool, a `run-<hook tool>` step before it runs the command the hook tool gives (`SKIP=lint pre-commit run --all-files` for `PreCommitSpace`, which leaves `lint` to the step after it), and the hook tool may add its own cache step; without a hook tool, `lint.yml` has neither. The flow reads the command from `_get_hook_tool_ci_command()`, which returns `None` on `BaseSpace`, so it never names pre-commit itself.
 
@@ -911,7 +917,7 @@ Bake fails at load, before writing anything, on a malformed or near-miss tag (`{
 
 | Kind                                       | Name                                                                         | Example                                    |
 | ------------------------------------------ | ---------------------------------------------------------------------------- | ------------------------------------------ |
-| Workflow-level block                       | no prefix                                                                    | `events`, `permissions`, `concurrency`     |
+| Workflow-level block                       | no prefix                                                                    | `workflow_keys`                            |
 | Job-level block                            | `<job>_<thing>`, the full job id in snake case                               | `trivy_scan_runs_on`, `trivy_scan_with`    |
 | Pinned `uses:`                             | `pin_<job>_<owner>_<repo>`, lowercase, each run of other characters one `_`  | `pin_trivy_scan_aquasecurity_trivy_action` |
 | Pinned pre-commit `rev:`                   | `pin_<owner>_<repo>`                                                         | `pin_gitleaks_gitleaks`                    |

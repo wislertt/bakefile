@@ -1,20 +1,13 @@
 name: semantic-pull-request
 
+{% editable workflow_keys %}
 on:
-    # (editable) events
-{% editable events %}
     pull_request:
         types: [opened, edited, synchronize, reopened]
-{% endeditable %}
 
-# (editable) permissions
-{% editable permissions %}
 permissions:
     pull-requests: read # read the pull request title
-{% endeditable %}
 
-# (editable) concurrency
-{% editable concurrency %}
 concurrency:
     group: semantic-pull-request-${{ github.event.pull_request.number || github.ref }}
     cancel-in-progress: true

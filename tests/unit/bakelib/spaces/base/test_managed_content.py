@@ -2747,9 +2747,7 @@ class TestWorkflows:
             ManagedSecuritySpace().managed_content_sync()
 
         written = (project / SECURITY_PATH).read_text()
-        assert written.startswith(
-            f"# {HEADER}\nname: security\non:\n    # (editable) events\n    push:\n"
-        )
+        assert written.startswith(f"# {HEADER}\nname: security\non:\n    push:\n")
         assert (
             "    trivy-scan:\n"
             "        name: trivy-scan\n"
@@ -2866,16 +2864,14 @@ class TestWorkflows:
 
         written = workflow.read_text()
         assert (
-            "# (editable) permissions\npermissions:\n"
-            "    contents: read\n    pull-requests: write\n\n"
-            "# (editable) concurrency\nconcurrency:\n"
+            "permissions:\n    contents: read\n    pull-requests: write\n\nconcurrency:\n"
         ) in written
         assert (
             "                  GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}\n"
             "                  # (editable) more gitleaks-action env\n"
             "                  GITLEAKS_LICENSE: ${{ secrets.GITLEAKS_LICENSE }}\n\n"
         ) in written
-        assert set(_lock_entry(project, SECURITY_PATH)["editable"]) == {"permissions"}
+        assert set(_lock_entry(project, SECURITY_PATH)["editable"]) == {"workflow_keys"}
 
     @pytest.mark.parametrize(("space", "path"), PINNED_WORKFLOWS)
     def test_no_pin_or_inline_block_carries_an_editable_comment(

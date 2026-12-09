@@ -1,6 +1,4 @@
-events
-permissions
-concurrency
+workflow_keys
 trivy_scan_runs_on
 trivy_scan_timeout
 pin_trivy_scan_actions_checkout

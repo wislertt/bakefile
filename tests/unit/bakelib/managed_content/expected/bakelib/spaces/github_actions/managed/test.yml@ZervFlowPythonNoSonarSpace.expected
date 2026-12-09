@@ -16,11 +16,8 @@ on:
             CODECOV_TOKEN:
                 required: false
 
-# (editable) permissions
 permissions:
     contents: read
-
-# (editable) concurrency
 
 defaults:
     run:

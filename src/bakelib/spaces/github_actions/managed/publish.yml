@@ -25,14 +25,9 @@ on:
             PYPI_API_TOKEN:
                 required: true
 
-# (editable) permissions
-{% editable permissions %}
+{% editable workflow_keys %}
 permissions:
     contents: read
-{% endeditable %}
-
-# (editable) concurrency
-{% editable concurrency %}
 {% endeditable %}
 
 defaults:

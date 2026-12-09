@@ -4,11 +4,11 @@
 
 **Blocked by:** 01
 
-**Status:** ready-for-agent
+**Status:** resolved
 
-- [ ] All seven workflows render with one `workflow_keys` block and no `(editable)` comment above it
-- [ ] The defaults render the same keys and values as before
-- [ ] An edit to the block survives a sync and is stored in `bake.lock` under `workflow_keys`
-- [ ] A repo with stored edits for `events`, `permissions` or `concurrency` gets the existing dropped-content note for each
-- [ ] Every workflow case passes the template suite, oxfmt and jactionlint, with its `.expected` file regenerated
-- [ ] The managed-content page describes `workflow_keys` wherever it described the three old blocks
+- [x] All seven workflows render with one `workflow_keys` block and no `(editable)` comment above it
+- [x] The defaults render the same keys and values as before
+- [x] An edit to the block survives a sync and is stored in `bake.lock` under `workflow_keys`
+- [x] A repo with stored edits for `events`, `permissions` or `concurrency` gets the existing dropped-content note for each
+- [x] Every workflow case passes the template suite, oxfmt and jactionlint, with its `.expected` file regenerated
+- [x] The managed-content page describes `workflow_keys` wherever it described the three old blocks

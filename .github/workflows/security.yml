@@ -1,17 +1,14 @@
 # managed by bakefile; run "bake mc blocks" to see what you may edit
 name: security
 on:
-    # (editable) events
     push:
     workflow_dispatch:
     schedule:
         - cron: "0 4 * * *"
 
-# (editable) permissions
 permissions:
     contents: read
 
-# (editable) concurrency
 concurrency:
     group: ${{ github.workflow }}-${{ github.ref }}
     cancel-in-progress: true

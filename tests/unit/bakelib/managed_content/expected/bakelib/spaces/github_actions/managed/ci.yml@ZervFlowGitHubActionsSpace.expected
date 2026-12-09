@@ -2,15 +2,12 @@
 name: ci
 
 on:
-    # (editable) events
     pull_request:
         types: [opened, synchronize, reopened]
 
-# (editable) permissions
 permissions:
     contents: read
 
-# (editable) concurrency
 concurrency:
     group: ci-caller-${{ github.event.pull_request.number || github.ref }}
     cancel-in-progress: true
