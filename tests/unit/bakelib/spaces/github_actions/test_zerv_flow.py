@@ -17,6 +17,7 @@ from bake.ui.logger import strip_ansi
 from bakelib.managed_content import ManagedContentError, ManagedFile
 from bakelib.spaces import github_actions
 from bakelib.spaces.base import BaseSpace, CiStep
+from bakelib.spaces.base.steps import CiPhase
 from bakelib.spaces.github_actions import (
     ZERV_CD_VERSIONING,
     ZERV_CHECK_DEPLOY_ENV_LABELS,
@@ -31,6 +32,7 @@ from bakelib.spaces.github_actions import (
     ZERV_PYTHON_LIB_WORKFLOWS,
     ZERV_TEST,
     ZERV_WORKFLOWS,
+    SecurityGitHubActionsSpace,
     ZervFlowGitHubActionsSpace,
     ZervFlowJob,
     ZervFlowJobs,
@@ -52,8 +54,7 @@ OLD_PRE_COMMIT_WORKFLOW = ".github/workflows/pre-commit.yml"
 OLD_PRE_COMMIT_TEXT = "name: pre-commit\non:\n    workflow_call:\n"
 SEMANTIC_PR_WORKFLOW = ".github/workflows/semantic-pull-request.yml"
 RULE = "    # ====================================================\n"
-MORE_JOBS = "    # (editable) more jobs below\n"
-PIN = "        # (editable) pin\n"
+MORE_JOBS = "    # additional jobs\n"
 
 
 def _zerv_pin() -> str:
@@ -477,11 +478,9 @@ class TestDeclaringJobs:
 
         assert (
             "    lint:\n"
-            f"{PIN}"
             "        uses: company/workflows/.github/workflows/lint.yml@v1\n"
             "\n"
             "    lint-docs:\n"
-            f"{PIN}"
             "        uses: company/docs.yml@v1\n"
             f"\n{MORE_JOBS}"
         ) in files[path]
@@ -497,21 +496,18 @@ class TestDeclaringJobs:
         assert text.endswith(
             f"{CHECKS_BANNER}"
             "    first:\n"
-            f"{PIN}"
             "        uses: company/first.yml@v1\n"
             "\n"
             "    test:\n"
             "        uses: ./.github/workflows/test.yml\n"
             "\n"
             "    between:\n"
-            f"{PIN}"
             "        uses: company/between.yml@v1\n"
             "\n"
             "    lint:\n"
             "        uses: ./.github/workflows/lint.yml\n"
             "\n"
             "    last:\n"
-            f"{PIN}"
             "        uses: company/last.yml@v1\n"
             f"\n{MORE_JOBS}"
         )
@@ -523,7 +519,6 @@ class TestDeclaringJobs:
         assert text.endswith(
             f"{CHECKS_BANNER}"
             "    test:\n"
-            f"{PIN}"
             "        uses: company/test.yml@v1\n"
             "\n"
             "    lint:\n"
@@ -582,7 +577,7 @@ class TestDeclaringJobs:
     ) -> None:
         files = _sync(ChangesTestTimeout, tmp_path)
 
-        assert "timeout-minutes: 45 # (editable)\n" in files[TEST_WORKFLOW]
+        assert "timeout-minutes: 45\n" in files[TEST_WORKFLOW]
 
     def test_a_list_or_tuple_assigned_to_a_section_in_the_hook_renders_as_its_jobs(
         self, tmp_path: Path
@@ -593,7 +588,6 @@ class TestDeclaringJobs:
             f"{VERSIONING_BANNER}{MORE_JOBS}\n"
             f"{RULE}    # Extra\n{RULE}"
             "    affected-projects:\n"
-            f"{PIN}"
             "        uses: company/affected.yml@v1\n\n"
             "    mine:\n"
             "        uses: a.yml\n"
@@ -656,7 +650,6 @@ class TestVersioning:
         assert block == (
             "    zerv-versioning:\n"
             "        name: zerv-versioning\n"
-            f"{PIN}"
             "        uses: wislertt/zerv/.github/workflows/shared-zerv-versioning.yml"
             f"{ZERV_PIN}\n"
         )
@@ -668,12 +661,10 @@ class TestVersioning:
 
         assert _versioning_jobs(text) == (
             "    affected-projects:\n"
-            f"{PIN}"
             "        uses: company/workflows/.github/workflows/affected.yml@v1\n"
             "\n"
             "    zerv-versioning:\n"
             "        needs: affected-projects\n"
-            f"{PIN}"
             "        uses: wislertt/zerv/.github/workflows/shared-zerv-versioning.yml@v1\n"
             "        with:\n"
             "            schema: standard-base-prerelease-post-dev-context\n"
@@ -716,7 +707,6 @@ class TestVersioning:
             "\n"
             "    zerv-versioning:\n"
             "        needs: semantic-release\n"
-            f"{PIN}"
             "        uses: wislertt/zerv/.github/workflows/shared-zerv-versioning.yml@v1\n"
             "        with:\n"
             "            schema: standard-base-prerelease-post-dev-context\n"
@@ -729,7 +719,7 @@ class TestVersioning:
         text = _sync(ExtraVersioningJob, tmp_path)[path]
 
         assert text.endswith(
-            f"\n\n    affected-projects:\n{PIN}        uses: company/affected.yml@v1\n\n{MORE_JOBS}"
+            f"\n\n    affected-projects:\n        uses: company/affected.yml@v1\n\n{MORE_JOBS}"
         )
         assert text.count("# ====") == 2
 
@@ -849,7 +839,6 @@ class TestGates:
             "        name: check-deploy-env-labels\n"
             "        permissions:\n"
             "            pull-requests: read # read the deploy-* labels of the pull request\n"
-            f"{PIN}"
             "        uses: wislertt/zerv/.github/workflows/shared-check-pr-labels-with-prefix.yml"
             f"{ZERV_PIN}\n"
             "        with:\n"
@@ -869,7 +858,6 @@ class TestGates:
             "        name: check-deploy-label\n"
             "        permissions:\n"
             "            pull-requests: read # read the deploy label of the pull request\n"
-            f"{PIN}"
             "        uses: wislertt/zerv/.github/workflows/shared-check-pr-label-and-branch.yml"
             f"{ZERV_PIN}\n"
             "        with:\n"
@@ -896,7 +884,7 @@ class TestGates:
         text = _sync(ReplacesGate, tmp_path)[CI]
 
         assert text.endswith(
-            f"    check-deploy-label:\n{PIN}        uses: company/gate.yml@v1\n\n{MORE_JOBS}"
+            f"    check-deploy-label:\n        uses: company/gate.yml@v1\n\n{MORE_JOBS}"
         )
 
     @pytest.mark.parametrize(
@@ -1197,7 +1185,6 @@ class TestOneOwnerPerJob:
         assert text.endswith(
             f"{CHECKS_BANNER}"
             "    lint:\n"
-            f"{PIN}"
             "        uses: company/workflows/.github/workflows/lint.yml@v2\n"
             "        with:\n"
             "            strict: true\n"
@@ -1220,19 +1207,16 @@ class TestOneOwnerPerJob:
         )
         assert _lock(tmp_path, CI)["editable"] == {"checks": OWN_JOB}
 
-    def test_every_pinned_call_gets_a_marker_and_its_own_block(self, tmp_path: Path) -> None:
+    def test_every_pinned_call_gets_its_own_block_and_no_comment(self, tmp_path: Path) -> None:
         text = _sync(DeclaresStepsJob, tmp_path)[CI]
 
         assert text.endswith(
             "    build:\n"
             "        runs-on: ubuntu-24.04\n"
             "        steps:\n"
-            "            # (editable) pin\n"
             "            - uses: actions/checkout@v4\n"
             "            - name: again\n"
-            "              # (editable) pin\n"
             "              uses: actions/checkout@v4 # v4\n"
-            "            # (editable) pin\n"
             "            - uses: Jdx/mise-action@v2\n"
             "            - uses: ./local/action\n"
             "            - uses: docker/login-action@v3\n"
@@ -1265,7 +1249,6 @@ class TestOneOwnerPerJob:
             "            NOTE: |\n"
             "                uses: o/env@v1\n"
             "        steps:\n"
-            "            # (editable) pin\n"
             "            - uses: actions/checkout@v4\n"
             "              with:\n"
             "                  uses: o/input@v1\n"
@@ -1275,7 +1258,6 @@ class TestOneOwnerPerJob:
             "                  - uses: o/y@v1\n"
             "                  YAML\n"
             "            - name: last\n"
-            "              # (editable) pin\n"
             "              uses: o/last@v1\n"
             f"\n{MORE_JOBS}"
         )
@@ -1284,10 +1266,8 @@ class TestOneOwnerPerJob:
         workflow = tmp_path / CI
         text = _sync(DeclaresQuotedJob, tmp_path)[CI]
         assert text.endswith(
-            "            # (editable) pin\n"
             '            - uses: "actions/checkout@v4"\n'
             "            - name: mise\n"
-            "              # (editable) pin\n"
             "              uses: 'jdx/mise-action@v2' # v2\n"
             f"\n{MORE_JOBS}"
         )
@@ -1517,7 +1497,7 @@ class TestKinds:
 
         assert files[CI].endswith(
             TEST_AND_LINT.removesuffix(MORE_JOBS)
-            + f"    lint-docs:\n{PIN}        uses: company/docs.yml@v1\n\n{MORE_JOBS}"
+            + f"    lint-docs:\n        uses: company/docs.yml@v1\n\n{MORE_JOBS}"
         )
         assert files[CD].endswith(TEST_AND_LINT)
         assert PUBLISH_WORKFLOW not in files
@@ -1549,14 +1529,12 @@ class TestKinds:
             "        name: check-deploy-env-labels\n"
             "        permissions:\n"
             "            pull-requests: read # read the deploy-* labels of the pull request\n"
-            f"{PIN}"
             "        uses: wislertt/zerv/.github/workflows/shared-check-pr-labels-with-prefix.yml"
             f"{ZERV_PIN}\n"
             "        with:\n"
             '            prefix: "deploy-"\n'
             "\n"
             "    deploy-staging:\n"
-            f"{PIN}"
             "        uses: company/deploy.yml@v1\n"
             "        with:\n"
             "            to: staging\n"
@@ -1566,7 +1544,6 @@ class TestKinds:
         assert files[CD].endswith(
             f"{DEPLOY_ENV_BANNER}"
             "    deploy-production:\n"
-            f"{PIN}"
             "        uses: company/deploy.yml@v1\n"
             "        with:\n"
             "            to: production\n"
@@ -1733,7 +1710,6 @@ class TestShippedPythonKinds:
         company_test = (
             f"\n{CHECKS_BANNER}"
             "    test:\n"
-            f"{PIN}"
             "        uses: company/workflows/.github/workflows/test.yml@v1\n"
             f"\n{MORE_JOBS}"
         )
@@ -1744,7 +1720,6 @@ class TestShippedPythonKinds:
             "        name: check-deploy-label\n"
             "        permissions:\n"
             "            pull-requests: read # read the deploy label of the pull request\n"
-            f"{PIN}"
             "        uses: wislertt/zerv/.github/workflows/shared-check-pr-label-and-branch.yml"
             f"{ZERV_PIN}\n"
             "        with:\n"
@@ -1837,7 +1812,45 @@ class PreCommitStepWithSecret(BunOnFlow):
         }
 
 
+class StepEndingOnItsPin(BunOnFlow):
+    phase: ClassVar[CiPhase] = "after_test"
+
+    def _get_ci_steps(self) -> dict[str, CiStep]:
+        text = "- name: report\n  uses: company/report-action@v1\n"
+        return {**super()._get_ci_steps(), "report": CiStep(self.phase, text, frozenset({"test"}))}
+
+
+class StepEndingOnItsPinAfterInstall(StepEndingOnItsPin):
+    phase: ClassVar[CiPhase] = "after_install"
+
+
 class TestSharedWorkflows:
+    def test_an_after_test_step_goes_under_the_last_check_with_a_blank_line_above(
+        self, tmp_path: Path
+    ) -> None:
+        text = _sync(PythonOnFlow, tmp_path)[TEST_WORKFLOW]
+
+        assert "              run: bake test\n\n            - name: upload-coverage-" in text
+        assert (
+            "                  SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}\n\n    # additional jobs\n"
+            in text
+        )
+
+    def test_an_after_test_step_that_ends_on_its_pin_is_refused_naming_the_steps_block(
+        self, tmp_path: Path, capsys: pytest.CaptureFixture
+    ) -> None:
+        err = _sync_error(StepEndingOnItsPin, tmp_path, capsys)
+
+        assert "editable block 'test_steps' needs fixed text that is not blank" in err
+        assert "'pin_test_company_report_action'" in err
+
+    def test_a_step_that_ends_on_its_pin_in_an_earlier_phase_renders(self, tmp_path: Path) -> None:
+        text = _sync(StepEndingOnItsPinAfterInstall, tmp_path)[TEST_WORKFLOW]
+
+        assert (
+            "              uses: company/report-action@v1\n\n            - name: run-tests" in text
+        )
+
     def test_a_bun_project_gets_test_and_lint_that_install_with_bun(self, tmp_path: Path) -> None:
         files = _sync(BunOnFlow, tmp_path)
 
@@ -1903,10 +1916,7 @@ class TestSharedWorkflows:
         files = _sync(PreCommitStepWithSecret, tmp_path)
 
         assert "lint-docs" not in files[TEST_WORKFLOW]
-        assert (
-            "            - name: lint-docs\n              # (editable) pin\n"
-            in files[LINT_WORKFLOW]
-        )
+        assert "            - name: lint-docs\n              uses: " in files[LINT_WORKFLOW]
         assert "    secrets:\n            DOCS_TOKEN:\n" in files[LINT_WORKFLOW]
         assert "            DOCS_TOKEN: ${{ secrets.DOCS_TOKEN }}\n" in files[CI]
         assert BARE_TEST in files[CI]
@@ -1924,7 +1934,6 @@ class TestSharedWorkflows:
         assert list(editable) == ["pin_lint_company_docs_action"]
 
 
-EVENTS_MARKER = "on:\n    # (editable) events\n"
 CI_EVENTS = "    pull_request:\n        types: [opened, synchronize, reopened]\n"
 CD_EVENTS = "    push:\n        branches:\n            - main\n    workflow_dispatch:\n"
 CD_EVENTS_WITH_INPUTS = """\
@@ -1957,50 +1966,156 @@ concurrency:
 """
 DEFAULT_PERMISSIONS = "permissions:\n    contents: read\n"
 REPO_PERMISSIONS = "permissions:\n    contents: read\n    id-token: write # trusted publishing\n"
-PERMISSIONS = f"# (editable) permissions\n{DEFAULT_PERMISSIONS}"
-CI_SETTINGS = f"{PERMISSIONS}\n# (editable) concurrency\n{CI_CONCURRENCY}\njobs:\n"
-CD_SETTINGS = f"{PERMISSIONS}\n# (editable) concurrency\n{CD_CONCURRENCY}\njobs:\n"
+SEMANTIC_PR_KEYS = """\
+on:
+    pull_request:
+        types: [opened, edited, synchronize, reopened]
+
+permissions:
+    pull-requests: read # read the pull request title
+
+concurrency:
+    group: semantic-pull-request-${{ github.event.pull_request.number || github.ref }}
+    cancel-in-progress: true
+"""
+SECURITY_KEYS = """\
+on:
+    push:
+    workflow_dispatch:
+    schedule:
+        - cron: "0 4 * * *"
+
+permissions:
+    contents: read
+
+concurrency:
+    group: ${{ github.workflow }}-${{ github.ref }}
+    cancel-in-progress: true
+"""
+SECURITY_WORKFLOW = ".github/workflows/security.yml"
+CALLED_TRIGGER = "on:\n    workflow_call:\n"
+PUBLISH_TRIGGER = """\
+        secrets:
+            PYPI_API_TOKEN:
+                required: true
+"""
+REPO_KEY = "env:\n    FORCE_COLOR: 1\n"
+EVERY_PREVIOUS_BLOCK = ["events", "permissions", "concurrency"]
+
+
+def _keys(events: str, permissions: str, concurrency: str) -> str:
+    return f"on:\n{events}\n{permissions}\n{concurrency}"
+
+
+CI_KEYS = _keys(CI_EVENTS, DEFAULT_PERMISSIONS, CI_CONCURRENCY)
+CD_KEYS = _keys(CD_EVENTS, DEFAULT_PERMISSIONS, CD_CONCURRENCY)
 
 
 class CompanyTriggers(PythonJobs):
     def _get_managed_files(self) -> dict[str, ManagedFile]:
         files = super()._get_managed_files()
-        files[CD] = files[CD].set_default("events", CD_EVENTS_WITH_INPUTS)
+        keys = _keys(CD_EVENTS_WITH_INPUTS, DEFAULT_PERMISSIONS, CD_CONCURRENCY)
+        files[CD] = files[CD].set_default("workflow_keys", keys)
         return files
 
 
-class TestTriggers:
-    @pytest.mark.parametrize(
-        ("path", "events", "settings"),
-        [(CI, CI_EVENTS, CI_SETTINGS), (CD, CD_EVENTS, CD_SETTINGS)],
-        ids=["ci", "cd"],
-    )
-    def test_the_default_triggers_sit_in_one_editable_block_above_fixed_settings(
-        self, tmp_path: Path, path: str, events: str, settings: str
-    ) -> None:
-        text = _sync(FlowOnly, tmp_path)[path]
+class EveryWorkflow(PublishJobs, SecurityGitHubActionsSpace): ...
 
-        assert f"{EVENTS_MARKER}{events}\n{settings}{VERSIONING_BANNER}" in text
+
+# the text right above the block, the block's default, and the text right below it
+WORKFLOW_KEYS = [
+    pytest.param(CI, "name: ci\n\n", CI_KEYS, "\njobs:\n", id="ci"),
+    pytest.param(CD, "name: cd\n\n", CD_KEYS, "\njobs:\n", id="cd"),
+    pytest.param(SECURITY_WORKFLOW, "name: security\n", SECURITY_KEYS, "\njobs:\n", id="security"),
+    pytest.param(
+        SEMANTIC_PR_WORKFLOW,
+        "name: semantic-pull-request\n\n",
+        SEMANTIC_PR_KEYS,
+        "\njobs:\n",
+        id="semantic-pull-request",
+    ),
+    pytest.param(
+        LINT_WORKFLOW, f"{CALLED_TRIGGER}\n", DEFAULT_PERMISSIONS, "\ndefaults:\n", id="lint"
+    ),
+    pytest.param(
+        TEST_WORKFLOW, f"{CALLED_TRIGGER}\n", DEFAULT_PERMISSIONS, "\ndefaults:\n", id="test"
+    ),
+    pytest.param(
+        PUBLISH_WORKFLOW,
+        f"{PUBLISH_TRIGGER}\n",
+        DEFAULT_PERMISSIONS,
+        "\ndefaults:\n",
+        id="publish",
+    ),
+]
+PREVIOUS_BLOCKS = [
+    pytest.param(CI, EVERY_PREVIOUS_BLOCK, id="ci"),
+    pytest.param(CD, EVERY_PREVIOUS_BLOCK, id="cd"),
+    pytest.param(SECURITY_WORKFLOW, EVERY_PREVIOUS_BLOCK, id="security"),
+    pytest.param(SEMANTIC_PR_WORKFLOW, EVERY_PREVIOUS_BLOCK, id="semantic-pull-request"),
+    pytest.param(LINT_WORKFLOW, ["permissions", "concurrency"], id="lint"),
+    pytest.param(TEST_WORKFLOW, ["permissions", "concurrency"], id="test"),
+    pytest.param(PUBLISH_WORKFLOW, ["permissions", "concurrency"], id="publish"),
+]
+ONE_KEY_EDITS = [
+    pytest.param(CI, CI_KEYS, CI_EVENTS, REPO_EVENTS, id="ci-triggers"),
+    pytest.param(CI, CI_KEYS, DEFAULT_PERMISSIONS, REPO_PERMISSIONS, id="ci-permissions"),
+    pytest.param(CI, CI_KEYS, CI_CONCURRENCY, REPO_CONCURRENCY, id="ci-concurrency"),
+    pytest.param(CD, CD_KEYS, CD_EVENTS, REPO_EVENTS, id="cd-triggers"),
+    pytest.param(CD, CD_KEYS, DEFAULT_PERMISSIONS, REPO_PERMISSIONS, id="cd-permissions"),
+    pytest.param(CD, CD_KEYS, CD_CONCURRENCY, REPO_CONCURRENCY, id="cd-concurrency"),
+]
+
+
+class TestWorkflowKeys:
+    @pytest.mark.parametrize(("path", "above", "keys", "below"), WORKFLOW_KEYS)
+    def test_the_default_keys_sit_together_with_no_comment_above_them(
+        self, tmp_path: Path, path: str, above: str, keys: str, below: str
+    ) -> None:
+        text = _sync(EveryWorkflow, tmp_path)[path]
+
+        assert f"{above}{keys}{below}" in text
         assert "editable" not in _lock(tmp_path, path)
 
-    def test_a_space_changes_the_default_triggers_of_cd(self, tmp_path: Path) -> None:
+    @pytest.mark.parametrize(("path", "above", "keys", "below"), WORKFLOW_KEYS)
+    def test_a_repo_s_edit_to_the_keys_is_kept_across_syncs_as_one_block(
+        self, tmp_path: Path, path: str, above: str, keys: str, below: str
+    ) -> None:
+        workflow = tmp_path / path
+        text = _sync(EveryWorkflow, tmp_path)[path]
+        workflow.write_text(text.replace(f"{above}{keys}", f"{above}{keys}\n{REPO_KEY}"))
+        _sync(EveryWorkflow, tmp_path)
+
+        text = _sync(EveryWorkflow, tmp_path)[path]
+
+        assert f"{above}{keys}\n{REPO_KEY}{below}" in text
+        assert _lock(tmp_path, path)["editable"] == {"workflow_keys": f"{keys}\n{REPO_KEY}"}
+
+    @pytest.mark.parametrize(("path", "keys", "default", "edit"), ONE_KEY_EDITS)
+    def test_a_repo_s_edit_to_one_key_is_stored_with_the_whole_block(
+        self, tmp_path: Path, path: str, keys: str, default: str, edit: str
+    ) -> None:
+        edited = keys.replace(default, edit)
+        workflow = tmp_path / path
+        text = _sync(FlowOnly, tmp_path)[path]
+        workflow.write_text(text.replace(default, edit))
+        _sync(FlowOnly, tmp_path)
+
+        text = _sync(FlowOnly, tmp_path)[path]
+
+        assert f"name: {Path(path).stem}\n\n{edited}\njobs:\n{VERSIONING_BANNER}" in text
+        assert _lock(tmp_path, path)["editable"] == {"workflow_keys": edited}
+
+    def test_a_space_changes_the_default_keys_of_cd(self, tmp_path: Path) -> None:
         files = _sync(CompanyTriggers, tmp_path)
 
-        assert f"{EVENTS_MARKER}{CD_EVENTS_WITH_INPUTS}\n{CD_SETTINGS}" in files[CD]
+        keys = _keys(CD_EVENTS_WITH_INPUTS, DEFAULT_PERMISSIONS, CD_CONCURRENCY)
+        assert f"name: cd\n\n{keys}\njobs:\n" in files[CD]
         assert files[CD].endswith(TEST_AND_LINT)
-        assert f"{EVENTS_MARKER}{CI_EVENTS}\n{CI_SETTINGS}" in files[CI]
+        assert f"name: ci\n\n{CI_KEYS}\njobs:\n" in files[CI]
         assert "editable" not in _lock(tmp_path, CD)
 
-    def test_a_repo_s_edit_to_the_triggers_is_kept_across_syncs(self, tmp_path: Path) -> None:
-        _sync(FlowOnly, tmp_path)
-        _edit(tmp_path, FlowOnly, CI_EVENTS, REPO_EVENTS)
-
-        text = _sync(FlowOnly, tmp_path)[CI]
-
-        assert f"{EVENTS_MARKER}{REPO_EVENTS}\n{CI_SETTINGS}{VERSIONING_BANNER}" in text
-        assert _lock(tmp_path, CI)["editable"] == {"events": REPO_EVENTS}
-
-    def test_a_repo_s_triggers_win_over_a_space_s_default(self, tmp_path: Path) -> None:
+    def test_a_repo_s_keys_win_over_a_space_s_default(self, tmp_path: Path) -> None:
         _sync(CompanyTriggers, tmp_path)
         workflow = tmp_path / CD
         workflow.write_text(workflow.read_text().replace(CD_EVENTS_WITH_INPUTS, REPO_EVENTS))
@@ -2008,70 +2123,45 @@ class TestTriggers:
 
         text = _sync(CompanyTriggers, tmp_path)[CD]
 
-        assert f"{EVENTS_MARKER}{REPO_EVENTS}\n{CD_SETTINGS}" in text
+        keys = _keys(REPO_EVENTS, DEFAULT_PERMISSIONS, CD_CONCURRENCY)
+        assert f"name: cd\n\n{keys}\njobs:\n" in text
         assert text.endswith(TEST_AND_LINT)
-        assert _lock(tmp_path, CD)["editable"] == {"events": REPO_EVENTS}
+        assert _lock(tmp_path, CD)["editable"] == {"workflow_keys": keys}
 
-    def test_a_space_changes_the_default_permissions(self, tmp_path: Path) -> None:
-        class SetsDefault(FlowOnly):
-            def _get_managed_files(self) -> dict[str, ManagedFile]:
-                files = super()._get_managed_files()
-                files[CI] = files[CI].set_default("permissions", REPO_PERMISSIONS)
-                return files
-
-        files = _sync(SetsDefault, tmp_path)
-
-        assert (
-            f"# (editable) permissions\n{REPO_PERMISSIONS}\n"
-            f"# (editable) concurrency\n{CI_CONCURRENCY}" in files[CI]
-        )
-        assert PERMISSIONS in files[CD]
-        assert "editable" not in _lock(tmp_path, CI)
-
-    @pytest.mark.parametrize(
-        ("path", "default"), [(CI, CI_CONCURRENCY), (CD, CD_CONCURRENCY)], ids=["ci", "cd"]
-    )
-    def test_a_repo_s_edit_to_concurrency_is_kept_across_syncs(
-        self, tmp_path: Path, path: str, default: str
-    ) -> None:
-        workflow = tmp_path / path
-        text = _sync(FlowOnly, tmp_path)[path]
-        workflow.write_text(text.replace(default, REPO_CONCURRENCY))
-        _sync(FlowOnly, tmp_path)
-
-        text = _sync(FlowOnly, tmp_path)[path]
-
-        assert f"{PERMISSIONS}\n# (editable) concurrency\n{REPO_CONCURRENCY}\njobs:\n" in text
-        assert _lock(tmp_path, path)["editable"] == {"concurrency": REPO_CONCURRENCY}
-
-    def test_a_stored_concurrency_value_carries_over_into_the_file(self, tmp_path: Path) -> None:
+    def test_stored_keys_carry_over_into_the_file(self, tmp_path: Path) -> None:
+        keys = _keys(CI_EVENTS, DEFAULT_PERMISSIONS, REPO_CONCURRENCY)
         _sync(FlowOnly, tmp_path)
         lock = tmp_path / "bake.lock"
         hash_line = f'hash = "{_lock(tmp_path, CI)["hash"]}"\n'
-        stored = f"editable.concurrency = {json.dumps(REPO_CONCURRENCY)}\n"
+        stored = f"editable.workflow_keys = {json.dumps(keys)}\n"
         lock.write_text(lock.read_text().replace(hash_line, hash_line + stored))
 
         text = _sync(FlowOnly, tmp_path)[CI]
 
-        assert f"{PERMISSIONS}\n# (editable) concurrency\n{REPO_CONCURRENCY}\njobs:\n" in text
-        assert _lock(tmp_path, CI)["editable"] == {"concurrency": REPO_CONCURRENCY}
+        assert f"name: ci\n\n{keys}\njobs:\n" in text
+        assert _lock(tmp_path, CI)["editable"] == {"workflow_keys": keys}
 
-    @pytest.mark.parametrize("path", [CI, CD], ids=["ci", "cd"])
-    def test_a_repo_s_edit_to_permissions_is_kept_across_syncs(
-        self, tmp_path: Path, path: str
+    @pytest.mark.parametrize(("path", "blocks"), PREVIOUS_BLOCKS)
+    def test_stored_edits_of_the_previous_blocks_drop_with_a_note_each(
+        self, tmp_path: Path, path: str, blocks: list[str], capsys: pytest.CaptureFixture
     ) -> None:
-        workflow = tmp_path / path
-        text = _sync(FlowOnly, tmp_path)[path]
-        workflow.write_text(text.replace(DEFAULT_PERMISSIONS, REPO_PERMISSIONS))
-        _sync(FlowOnly, tmp_path)
+        before = _sync(EveryWorkflow, tmp_path)[path]
+        lock = tmp_path / "bake.lock"
+        hash_line = f'hash = "{_lock(tmp_path, path)["hash"]}"\n'
+        stored = "".join(f"editable.{block} = {json.dumps(REPO_KEY)}\n" for block in blocks)
+        lock.write_text(lock.read_text().replace(hash_line, hash_line + stored))
+        capsys.readouterr()
 
-        text = _sync(FlowOnly, tmp_path)[path]
+        text = _sync(EveryWorkflow, tmp_path)[path]
 
-        assert (
-            f"# (editable) permissions\n{REPO_PERMISSIONS}\n# (editable) concurrency\nconcurrency:"
-            in text
-        )
-        assert _lock(tmp_path, path)["editable"] == {"permissions": REPO_PERMISSIONS}
+        err = strip_ansi(capsys.readouterr().err)
+        for block in blocks:
+            assert (
+                f"{path}: editable block {block!r} is no longer in the template, its content is "
+                "dropped; move it if you need it:\n"
+            ) in err
+        assert text == before
+        assert "editable" not in _lock(tmp_path, path)
 
 
 class TestReadingJobFiles:
@@ -2167,8 +2257,8 @@ STAGED_FIX = "# staged: a fix to the fixed text, ahead of the release that ships
 
 def _staged(shipped: str) -> str:
     # a repo stages a template fix: its own copy of the shipped text with one change
-    assert shipped.count("\npermissions:\n") == 1
-    return shipped.replace("\npermissions:\n", f"\n{STAGED_FIX}permissions:\n")
+    assert shipped.count("\njobs:\n") == 1
+    return shipped.replace("\njobs:\n", f"\n{STAGED_FIX}jobs:\n")
 
 
 class StagesFlowTemplates(FlowFirst):
@@ -2216,7 +2306,7 @@ class TestReplacingATemplate:
     ) -> None:
         text = _sync(StagesFlowTemplates, tmp_path)[path]
 
-        assert f"{STAGED_FIX}permissions:\n" in text
+        assert f"{STAGED_FIX}jobs:\n" in text
         assert f"jobs:\n{VERSIONING_BANNER}" in text
         assert text.endswith(TEST_AND_LINT)
         assert _lock(tmp_path, path)["template"] == f"repo:{path}"
@@ -2230,7 +2320,7 @@ class TestReplacingATemplate:
         text = _sync(StagesLintedCi, tmp_path)[CI]
 
         assert "lint.yml@v2\n" in text
-        assert f"{STAGED_FIX}permissions:\n" in text
+        assert f"{STAGED_FIX}jobs:\n" in text
 
     def test_a_repo_s_edits_carry_over_into_the_replacement_and_back(self, tmp_path: Path) -> None:
         _sync(FlowFirst, tmp_path)
@@ -2241,10 +2331,10 @@ class TestReplacingATemplate:
         staged = _sync(StagesFlowTemplates, tmp_path)[CI]
         shipped = _sync(FlowFirst, tmp_path)[CI]
 
-        assert f"{STAGED_FIX}permissions:\n" in staged
+        assert f"{STAGED_FIX}jobs:\n" in staged
         assert STAGED_FIX not in shipped
         for text in (staged, shipped):
-            assert f"{EVENTS_MARKER}{REPO_EVENTS}" in text
+            assert f"on:\n{REPO_EVENTS}\n{DEFAULT_PERMISSIONS}" in text
             assert text.endswith(TEST_AND_LINT)
 
     def test_a_detached_replaced_flow_template_gets_no_sections(self, tmp_path: Path) -> None:

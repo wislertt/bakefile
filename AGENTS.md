@@ -1,6 +1,4 @@
-<!-- managed by bakefile; edit only the parts marked "editable" -->
-
-<!-- (editable) the title and what this repo is -->
+<!-- managed by bakefile; run "bake mc blocks" to see what you may edit -->
 
 # AGENTS.md
 
@@ -8,8 +6,8 @@
 
 ## Commands
 
-- Quick check: `bake lint`.
-- Slow check: `bake lint --slow`, then `bake test`.
+- Quick automated checks (before you commit): `bake lint`.
+- Automated checks (before you call the work done): `bake lint --all-tiers`, then `bake test`.
 - Read `CONTRIBUTING.md` before running any other command.
 
 ## Read before
@@ -17,20 +15,18 @@
 - Read `CODING_STANDARDS.md` before writing code or reviewing a diff.
 - Read `docs/agents/steering.md` before editing a Steering file.
 
-<!-- (editable) this repo's pointers and rules -->
-
 - Read `docs/reference/architecture.md` before changing how bake finds, loads or runs a `bakefile.py`.
+- Read `docs/reference/ci-caching.md` before writing a GitHub Actions cache step.
+- Read "Rules for templates" in `docs/site/bakelib/managed-content.mdx` before writing or changing a managed-content template.
 - Read `src/bake/bakebook/README.md` before changing the Bakebook class, commands, env vars or context.
 - Read `src/bake/ui/README.md` before printing with the `console` helpers.
 - Read `src/bake/ui/logger/README.md` before changing logging config.
-- Read `docs/reference/ci-caching.md` before writing a GitHub Actions cache step.
-- Read "Rules for templates" in `docs/site/bakelib/managed-content.mdx` before writing or changing a managed-content template.
 - Read `src/bakelib/factories/README.md` before changing a Factory or a file it manages.
 - Read `tests/README.md` before writing tests or trying a Space with a real `bake` run.
 
-## Working rules
+## Rules
 
-- Run targeted tests (`uv run pytest <path>::<test> -v`) during development. The full suite takes about 80 seconds; the developer runs `bake test` before committing.
+- Run targeted tests (`uv run pytest <path>::<test> -v`) during development. The full suite (`bake test`) takes about 80 seconds; run it before you call the work done.
 - Write no docstrings, not even placeholders; the developer adds them where needed.
 - Do not commit automatically.
 - When working from a task list, do exactly the task named (e.g. "1.1") and stop for review.

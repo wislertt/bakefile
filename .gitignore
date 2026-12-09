@@ -1,4 +1,4 @@
-# managed by bakefile; edit only the parts marked "editable"
+# managed by bakefile; run "bake mc blocks" to see what you may edit
 
 # Created from github/gitignore@34e7fdd2349595fbbdfa2fb4958a1bd2fb0d9303
 # Templates: Global/VisualStudioCode, Global/Windows, Global/macOS, Python
@@ -341,7 +341,7 @@ __marimo__/
 .playwright-mcp/
 .scratch
 
-# (editable) more entries below
+# Your own entries go below
 ### Claude Code ###
 # Internal tracking cache
 .claude/tsc-cache/

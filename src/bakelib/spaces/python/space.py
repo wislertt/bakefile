@@ -1,7 +1,8 @@
 import importlib.util
+import os
 import shutil
 import sys
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING, ClassVar
@@ -11,6 +12,7 @@ from bake._params import VerboseBoolOption
 from bake.manage.tool_pins import tool_run_args
 from bake.ui.logger import strip_ansi
 from bakelib._params import DurationsOption
+from bakelib.factories.checks import gitignored, report_problems
 from bakelib.spaces.base import (
     BaseSpace,
     CiStep,
@@ -22,6 +24,7 @@ from bakelib.spaces.base import (
     UpdateSteps,
 )
 from bakelib.spaces.base.steps import CiWorkflow
+from bakelib.spaces.python.comments import long_comment_runs
 
 if TYPE_CHECKING:
     import zerv
@@ -68,12 +71,12 @@ PYTHON_TEST_INPUTS = {
     "python_versions": (
         "type: string\n"
         "default: \"{% editable python_versions %}['3.11', '3.12', '3.13', '3.14', '3.15']"
-        '{% endeditable %}" # (editable)\n'
+        '{% endeditable %}"\n'
         'description: "JSON array of Python versions to test"\n'
     ),
     "target_python_version": """\
 type: string
-default: "{% editable target_python_version %}3.15{% endeditable %}" # (editable)
+default: "{% editable target_python_version %}3.15{% endeditable %}"
 description: "Python version to use for coverage and SonarQube scans"
 """,
     "upload_coverage": """\
@@ -82,6 +85,46 @@ default: true
 description: "Whether to upload coverage reports"
 """,
 }
+
+
+# ruff's default excludes, plus build output; gitignored paths are filtered out later
+COMMENT_SCAN_SKIP_DIRS = frozenset(
+    {
+        ".bzr",
+        ".direnv",
+        ".eggs",
+        ".git",
+        ".hg",
+        ".mypy_cache",
+        ".nox",
+        ".pants.d",
+        ".pyenv",
+        ".pytest_cache",
+        ".pytype",
+        ".ruff_cache",
+        ".svn",
+        ".tox",
+        ".venv",
+        "__pypackages__",
+        "__pycache__",
+        "_build",
+        "buck-out",
+        "build",
+        "dist",
+        "node_modules",
+        "site-packages",
+        "target",
+        "venv",
+    }
+)
+
+
+def _python_files(root: Path) -> list[Path]:
+    found: list[Path] = []
+    for dirpath, dirnames, filenames in os.walk(root):
+        dirnames[:] = sorted(name for name in dirnames if name not in COMMENT_SCAN_SKIP_DIRS)
+        found += [Path(dirpath, name) for name in sorted(filenames) if name.endswith(".py")]
+    return found
 
 
 class PythonSpace(BaseSpace):
@@ -140,6 +183,7 @@ class PythonSpace(BaseSpace):
         check = partial(self._command_lint_step, tier="fast", at="check", parallel=True)
         tool_formatter = partial(self._python_tool_step, tier="fast", at="format")
         tool_check = partial(self._python_tool_step, tier="fast", at="check", parallel=True)
+        reads = partial(LintStep, tier="fast", at="check", parallel=True)
         return (
             super()
             ._get_lint_steps()
@@ -153,9 +197,37 @@ class PythonSpace(BaseSpace):
                     "ruff-check": tool_formatter("ruff", "check", self._ruff_check_args()),
                     "ty": tool_check("ty", "check", "--error-on-warning --no-progress ."),
                     "deptry": check("uv run deptry ."),
+                    "one-line-comments": reads(self._fail_on_long_comments),
                 }
             )
         )
+
+    def _fail_on_long_comments(self) -> None:
+        # a dry run runs no command, so this read-only check reports nothing either
+        if self.ctx.dry_run:
+            return
+        root = Path.cwd()
+        paths = sorted(_python_files(root))
+        names = [path.relative_to(root).as_posix() for path in paths]
+        ignored = gitignored(root, names)
+        report_problems(
+            problem
+            for name, path in zip(names, paths, strict=True)
+            if name not in ignored
+            for problem in self._comment_problems(path, name)
+        )
+
+    def _comment_problems(self, path: Path, name: str) -> Iterator[str]:
+        try:
+            source = path.read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError):
+            yield f"{name}: unreadable; its comments went unchecked"
+            return
+        for run in long_comment_runs(source):
+            yield (
+                f"{name}:{run.start}: a comment of {run.count} lines; "
+                "a comment is one line, and only for a non-obvious why"
+            )
 
     def _test(
         self,

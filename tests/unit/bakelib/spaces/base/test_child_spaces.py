@@ -14,7 +14,7 @@ from bakelib.spaces.base import BaseSpace
 from tests.unit.bakelib.spaces.base import managed_fixtures
 from tests.utils.cli import exit_code
 
-HEADER = 'managed by bakefile; edit only the parts marked "editable"'
+HEADER = 'managed by bakefile; run "bake mc blocks" to see what you may edit'
 FIXTURES = managed_fixtures.__name__
 CI = "ci.yml"
 

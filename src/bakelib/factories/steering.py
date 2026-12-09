@@ -2,10 +2,17 @@ from dataclasses import astuple, dataclass
 from enum import StrEnum
 
 AGENTS_MD = "AGENTS.md"
+AGENTS_INTRO = "intro"
+AGENTS_POINTERS = "pointers"
+AGENTS_RULES = "rules"
 CODING_STANDARDS_MD = "CODING_STANDARDS.md"
 CONTRIBUTING_MD = "CONTRIBUTING.md"
 GLOSSARY_MAP = "GLOSSARY-MAP.md"
 STEERING_MD = "docs/agents/steering.md"
+COMMENTS_MD = "docs/agents/comments.md"
+PROSE_MD = "docs/agents/prose.md"
+# a heading that opens a section of the repo's own, not a line under bake's
+SECTION_HEADING = "## "
 HEADINGS = ("File", "Load", "Read by", "Edit when")
 RETRO_HEADINGS = ("Label", "Routes to")
 RETRO_LABELS = {
@@ -27,6 +34,10 @@ class Load(StrEnum):
     POINTED = "pointed"
     SKILL = "skill"
     CHECK = "check"
+
+
+def holds_section_heading(text: str) -> bool:
+    return any(line.startswith(SECTION_HEADING) for line in text.splitlines())
 
 
 @dataclass(frozen=True)
@@ -70,6 +81,18 @@ BAKE_ROWS = [
     ),
     SteeringRow(
         "`CODING_STANDARDS.md`",
+        Load.POINTED,
+        "Implement, Automated review",
+        "Coding standards, Stale steering",
+    ),
+    SteeringRow(
+        f"`{COMMENTS_MD}`",
+        Load.POINTED,
+        "Implement, Automated review",
+        "Coding standards, Stale steering",
+    ),
+    SteeringRow(
+        f"`{PROSE_MD}`",
         Load.POINTED,
         "Implement, Automated review",
         "Coding standards, Stale steering",

@@ -1,6 +1,4 @@
-events
-permissions
-concurrency
+workflow_keys
 pin_check_pre_release_wislertt_zerv
 pin_zerv_versioning_wislertt_zerv
 pin_tag_pre_release_wislertt_zerv

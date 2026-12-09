@@ -6,7 +6,7 @@ Decisions: grilling on 2026-12-08, written into the Factory design doc (`src/bak
 
 Research: `research/best-practice.md`, `research/contributing-and-coding-standards.md`, `research/agents-md.md`. Seed note: `notes.md`.
 
-Integration branch: `steering-files`, branched from `factory`.
+Integration branch: `steering-files`, branched from `factory`. Stories 81 and later are built on `factory` itself.
 
 ## Problem Statement
 
@@ -18,6 +18,8 @@ A maintainer of a Factory repo still keeps the Steering files good by hand, beca
 - The retro only adds text. No step looks for a line nobody needs, for a rule that was written and still broken, or for steps a run repeats by hand.
 - A required folder that starts empty is missing after a clone.
 - Nothing fails when the design doc and the code disagree, so the doc cannot stay the standard.
+- After the first build, comments still get through. The Comments lines are advice to the writer: nothing tells a review to check each comment a diff adds, and nothing fails a run. The maintainer's fuller rules for comments and prose are in two skills on their own machine, which no review reads.
+- The Commands part names a quick check and a slow check, and does not say when to run each. The slow check uses `--slow`, which is not what CI runs.
 
 ## Solution
 
@@ -30,6 +32,7 @@ One spec builds every planned item of the design doc:
 - **Checks and folders:** a test that compares the design doc with the code, a `.gitkeep` in every required folder that can start empty, and the commented-out-code rule in the Python Space.
 - **bakefile** adopts all of it, and its own three files are cleaned up.
 - **The docs site** page for Factories is trimmed and gains a "what goes where" guide.
+- **After the line-by-line review** (stories 81 and later): the title of `AGENTS.md` becomes bake's text, the check lines say when each runs, two new Managed files hold the comment rules and the prose rules so every review applies them, a lint step fails on a comment longer than one line, and the Steering files section leaves `CODING_STANDARDS.md`.
 
 ## User Stories
 
@@ -126,6 +129,55 @@ One spec builds every planned item of the design doc:
 68. As a bake user, I want the Factories page of the docs site trimmed to what a user needs, with a "what goes where" guide, so that the site does not repeat the design doc.
 69. As the bakefile maintainer, I want each ticket to remove the "(planned)" marks of what it built, so that the doc says what exists.
 
+### `AGENTS.md` sections and seams
+
+Added after the review of tickets 01 to 12. Where these differ from stories 2, 3, 5 and 14, these replace them.
+
+70. As a repo maintainer, I want `## Rules` as a heading bake writes, with my pointers in a `pointers` Editable block and my rules in a `rules` Editable block, so that every Factory repo has the same four sections.
+71. As a repo maintainer upgrading from the `body` block, I want its content kept in `pointers` and sync to tell me to move my rules under `## Rules`, so that an upgrade loses nothing and I know the one manual step.
+72. As a repo maintainer, I want `bake lint` to fail on a `##` heading inside my blocks, and to allow a `###` heading inside `rules`, so that a procedure or a layout goes in a pointed doc and many rules can still be grouped.
+73. As the author of a slot variant or of a base class my organisation shares, I want one seam each for Read before, Rules and Agent skills, so that my class adds a line or drops an inherited one without a repo copying text.
+74. As a repo maintainer, I want bake's own lines to stay out of reach of the seams, so that the pointers to the Steering files are the same in every Factory repo.
+75. As an agent, I want `AGENTS.md` without `(editable)` comments and with a first line that points to `docs/agents/steering.md`, which lists where a repo may edit, so that every run loads fewer characters.
+76. As the bakefile maintainer, I want a PoC of managed files with no `(editable)` comment at all, so that I know whether to drop them everywhere and how to reword the first line.
+
+### Where a managed file may be edited
+
+Added after the PoC of ticket 16. Where these differ from story 75, these replace it: the first line is one sentence for every managed file, and no template sets its own.
+
+77. As a template author, I want a template to fail at load when only blank text separates two Editable blocks or bakefile values, so that an edit is never read into the neighbouring block.
+78. As a repo maintainer, I want `bake mc blocks` to list where a managed file may be edited, and the error for an edit outside a block to name the nearest blocks, so that I do not depend on comments in the file.
+79. As a repo maintainer, I want one first line in every managed file that points to `bake mc blocks`, and a file with the previous first line still read, so that the line is true for every file and an upgrade loses no edit.
+80. As an agent, I want the `(editable)` comments that are only labels removed, so that every run loads fewer characters and a comment is left only where bake needs it to read the file.
+
+### After the line-by-line review
+
+Added after the maintainer's review of `AGENTS.md` and `CODING_STANDARDS.md` (`review-checklist.md`, section 11, notes 1 to 6). Where these differ from stories 1, 4, 5, 6, 10, 20 to 23, 30 and 66, these replace them. Stories 70 to 75 are unchanged and still held.
+
+81. As a repo maintainer, I want the title `# AGENTS.md` written by bake above the `intro` Editable block, so that every Factory repo has the same title and `intro` holds only what the repo is.
+82. As a repo maintainer upgrading, I want sync to tell me to delete my own title from `intro`, so that I know the one manual step.
+83. As a repo maintainer starting a new repo, I want the placeholder of `intro` to ask only for one to three sentences on what the repo is, so that I do not write a second title.
+84. As an agent, I want the Commands part to say when each check runs: quick automated checks at pre-commit (`bake lint`), and automated checks before I call the work done (`bake lint --all-tiers`, then `bake test`), so that I know which to run and when.
+85. As a repo maintainer, I want the full check to use `--all-tiers`, so that it runs every tier, as CI does, whatever tiers my repo has.
+86. As a contributor, I want the same two check lines in the "Setup and checks" part of `CONTRIBUTING.md`, so that the two files do not disagree.
+87. As an agent writing code, I want the opening line of `CODING_STANDARDS.md` to name the automated checks (`bake lint --all-tiers`), so that I know the mechanical rules live in the full command and not only in the quick tier.
+88. As an agent reviewing a diff, I want the Comments section to say that a comment is one line, says why and not what, and is left out when unsure, so that the rule is short enough to hold while writing.
+89. As a repo maintainer, I want the Comments section to tell a review to check every comment the diff adds against `docs/agents/comments.md` and report each one that fails, so that the keep-list is a review step and not advice.
+90. As a repo maintainer, I want `docs/agents/comments.md` as a Managed file, the same in every Factory repo, holding the comments worth keeping and the rules for removing the rest, so that the rules reach every contributor and every agent.
+91. As an agent reviewing a diff, I want the Prose section to give three lines and tell a review to check the prose the diff adds (docs, commit messages, PR bodies, tickets) against `docs/agents/prose.md`, so that prose is reviewed against one full list.
+92. As a repo maintainer, I want `docs/agents/prose.md` as a Managed file holding the prose rules, with no rule on dashes or on parentheses, so that bake ships no house rule.
+93. As a repo maintainer, I want a review that reads `CODING_STANDARDS.md` to apply both rule sets with no extra command, so that I do not run a cleanup skill by hand after every build.
+94. As a repo maintainer, I want the two new files on the Steering map as bake rows, so that a retro can route a finding to them.
+95. As a Python repo maintainer, I want a lint step that fails on a comment longer than one line, with a message that states the rule, so that the one-line rule fails a run.
+96. As a Python repo maintainer, I want that lint step to be a named step, so that my bakebook class can replace or remove it.
+97. As an agent reviewing a diff to a Steering file, I want bake's pointer in `AGENTS.md` to read "before editing a Steering file or reviewing a diff to one", so that I reach `docs/agents/steering.md` without a section in `CODING_STANDARDS.md`.
+98. As a repo maintainer, I want `CODING_STANDARDS.md` to end after Prose, so that the file holds standards and no routing line.
+99. As the bakefile maintainer, I want this repo's eight pointers in `AGENTS.md` sorted by path, so that a pointer is easy to find and a new one has an obvious place.
+100.    As the bakefile maintainer, I want this repo's block of `CODING_STANDARDS.md` cut to the seam rule in two sentences and its review line, so that every run stops reading rules that apply to one kind of change or that the code already shows.
+101.    As the bakefile maintainer, I want the `mock_ctx` rule in the tests README, so that it is read when tests are written.
+102.    As the bakefile maintainer, I want this repo's rule on who runs `bake test` reworded, so that it agrees with story 84.
+103.    As the bakefile maintainer, I want this repo's code to pass the one-line comment step, so that the step is on from its first run.
+
 ## Implementation Decisions
 
 - **The design doc holds the design.** This spec does not restate part tables, forms or reasons. A ticket cites the doc section it builds.
@@ -142,6 +194,22 @@ One spec builds every planned item of the design doc:
 - **The commented-out-code rule** goes in the Python Space, not the Factory, which does not know the stack.
 - **No check of Markdown prose** for dashes or banned words.
 - **The `.claude/CLAUDE.md` link stays.** The doc carries a dated TODO to remove it.
+- **Stories 81 and later change the design doc in the ticket that changes the code.** The doc is still the standard, and the doc-versus-code test must pass after each ticket.
+- **Tickets 13, 14 and 15 stay held.** Story 81 is built on the two-block layout of today, and `AGENTS.md` keeps its two `(editable)` comments until ticket 15.
+- **The `AGENTS.md` title** is fixed text above `intro`. A managed sync step tells an upgraded repo to delete its own title while `intro` opens with one, the way `coding-standards-title` does.
+- **The two check lines,** the same in `AGENTS.md` and `CONTRIBUTING.md`:
+
+    ```markdown
+    - Quick automated checks (pre-commit): `bake lint`.
+    - Automated checks (before you call the work done): `bake lint --all-tiers`, then `bake test`.
+    ```
+
+- **`docs/agents/comments.md` and `docs/agents/prose.md`** are declared by `BaseFactory` as fixed text with no Editable block. A repo adds its own rules in its block of `CODING_STANDARDS.md` and changes a fixed line through its bakebook class (principle 4). Neither file has a budget: both are pointed.
+- **Their text is written in bake's own words** from the pstack skills `no-comments` and `unslop`, which the design doc names as the source. Left out: the skills' own steps, the persona voice, flags for a fix run, lines about one language, and the `unslop` rule on dashes and parentheses.
+- **The Comments and Prose sections** become a summary and a review line each. The draft is in note 5 of the review checklist.
+- **A review reports and does not delete.** The review-fix run removes what the review reports.
+- **The one-line comment step** is a named lint step of the Python Space, for `#` comments in Python files: two comment lines in a row fail. The Factory does not know the stack, so it ships no such step. The ticket counts what the step reports on this repo before it changes any comment, and sets the exceptions (such as a licence header) from that count.
+- **The Steering files section** is removed from `CODING_STANDARDS.md`, and bake's pointer in `AGENTS.md` is widened. If a review subagent does not get `AGENTS.md` in its context, the line goes under "Read first" in `CONTRIBUTING.md`.
 - **Glossary:** no new term is needed. "Factory slot" keeps its meaning, and the Workflow seam is described in the doc as an optional seam.
 
 ## Testing Decisions
@@ -156,6 +224,12 @@ One spec builds every planned item of the design doc:
 - **Template suite:** every new or changed template gets its expected file and block names in the existing managed-content template suite.
 - **The doc-versus-code test** is itself a test of the design doc, and is the only test that reads a file of the repo.
 - **Prior art:** the Factory sync and take-over tests, the slot tests, and the ZervFlow tests.
+- **Stories 81 and later use the same seam.**
+    - Sync cases: the two new files are written; `AGENTS.md` has its title above `intro`; `CODING_STANDARDS.md` ends after Prose.
+    - Upgrade case: a repo whose `intro` opens with a title keeps its text and gets the sync note; the note stops once the title is deleted.
+    - Lint case: a Python file with a comment of two lines fails the step with a message that states the rule, a file with one-line comments passes, and a bakebook that removes the step passes. Prior art: the tests of the commented-out-code rule.
+    - The doc-versus-code test covers the two new files through the design doc's tables.
+- A review applying the two rule sets is prose, not code. It is verified by the `/code-review` run on this build.
 - The retro's steps are prose, not code. They are verified by running one retro on this spec when it completes.
 - bakefile's adoption is verified live: `bake mc sync` up to date and `bake lint` passing on the repo.
 - Developers run targeted tests; the full `bake test` runs before commit.
@@ -171,10 +245,15 @@ One spec builds every planned item of the design doc:
 - An optional Editable block for the Workflow part.
 - GitHub ticket trackers.
 - Rollout to other repos.
+- Shipping the two skills themselves with a repo, so that a rule has one source.
+- A one-line comment step for a language other than Python.
+- A rule on dashes: this repo's own line is removed for now, and bake ships none.
+- Tickets 13, 14 and 15, which stay held.
 
 ## Further Notes
 
-- Not verified: whether ruff's docstring convention setting can replace the NumPy line in this repo's `CODING_STANDARDS.md`. The bakefile cleanup ticket checks it.
+- ruff's docstring convention setting cannot replace the NumPy line in this repo's `CODING_STANDARDS.md` (ticket 11's Comments). Open decision for the maintainer: the line stays in the block, or it is deleted. Story 100 leaves it in until that is decided.
+- Not verified: the licence of `no-comments` (`unslop` is MIT), whether a review subagent gets `AGENTS.md` in its context, whether a Factory repo can be without the `lint` pre-commit hook, and how many comments the one-line step reports on this repo.
 - The design doc's research links point into this folder. The retro that archives this spec updates them.
 - No study measures whether agents follow pointers. The `Read` line is this repo's own measure.
 - The exact Workflow text is refined after the structure is built.

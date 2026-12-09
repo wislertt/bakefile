@@ -122,6 +122,7 @@ AUDITED_SPACES = [
             "ruff-check": FAST_FORMAT,
             "ty": FAST_CHECK,
             "deptry": FAST_CHECK,
+            "one-line-comments": FAST_CHECK,
         },
     ),
     (

@@ -26,6 +26,14 @@ LOCAL_INTRO = """\
 
 Specs and tickets live as markdown files in `.tracker/`, committed to git.
 """
+ISSUE_TRACKER_SKILL = (
+    "- **Issue tracker**: markdown files in `.tracker/` (committed), not `.scratch/`. "
+    f"Read `{ISSUE_TRACKER_MD}` before reading or writing a spec or ticket."
+)
+TRIAGE_LABELS_SKILL = (
+    f"- **Triage labels**: canonical names, unchanged. Read `{TRIAGE_LABELS_MD}` "
+    "before labelling a ticket."
+)
 
 
 class LocalMarkdownTrackerFactory(BaseTicketTrackerFactory):
@@ -50,14 +58,12 @@ class LocalMarkdownTrackerFactory(BaseTicketTrackerFactory):
         layout = LintStep(check_tracker_layout, tier="fast", at="pre-format", parallel=True)
         return super()._get_lint_steps().add(self._if_managed({"tracker-layout": layout}))
 
-    def _get_issue_tracker_skill(self) -> str | None:
-        return (
-            "markdown files in `.tracker/` (committed), not `.scratch/`. "
-            f"Read `{ISSUE_TRACKER_MD}` before reading or writing a spec or ticket."
-        )
-
-    def _get_triage_labels_skill(self) -> str | None:
-        return f"canonical names, unchanged. Read `{TRIAGE_LABELS_MD}` before labelling a ticket."
+    def _get_agents_skills(self) -> dict[str, str]:
+        return {
+            **super()._get_agents_skills(),
+            "issue-tracker": ISSUE_TRACKER_SKILL,
+            "triage-labels": TRIAGE_LABELS_SKILL,
+        }
 
     def _get_contributing_tickets(self) -> str | None:
         return (

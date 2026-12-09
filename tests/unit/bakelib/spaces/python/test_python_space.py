@@ -8,6 +8,7 @@ import typer
 from bake import Context, context
 from bake.manage.tool_pins import TOOL_PINS
 from bake.ui.logger import strip_ansi
+from bakelib import LintSteps
 from bakelib.spaces.base import BaseSpace
 from bakelib.spaces.python.space import PythonSpace
 
@@ -27,6 +28,7 @@ class TestPythonSpace:
         assert "ruff check" in captured.err
         assert "ty check" in captured.err
         assert "deptry" in captured.err
+        assert "one-line-comments" in captured.err
 
     def test_lint_uses_ruff_and_ty_from_the_project_env(
         self,
@@ -104,6 +106,30 @@ class TestPythonSpace:
             OwnRulesBakebook().lint()
 
         assert command in strip_ansi(capsys.readouterr().err)
+
+    def test_a_bakebook_removes_the_one_line_comment_step(
+        self, tmp_path: Path, mock_ctx: Context, capsys: pytest.CaptureFixture
+    ) -> None:
+        # a comment of two lines, which the plain Space's lint fails on
+        (tmp_path / "module.py").write_text("value = 1\n# a comment worth keeping\n# needs more\n")
+
+        class NoOneLineComments(PythonSpace):
+            def _get_lint_steps(self) -> LintSteps:
+                return super()._get_lint_steps().remove("one-line-comments")
+
+        with mock_ctx:
+            PythonSpace().lint(plan=True)
+        assert "one-line-comments" in capsys.readouterr().out
+
+        capsys.readouterr()
+        with mock_ctx:
+            NoOneLineComments().lint(plan=True)
+        assert "one-line-comments" not in capsys.readouterr().out
+
+        capsys.readouterr()
+        with mock_ctx:
+            NoOneLineComments().lint()
+        assert "failed" not in capsys.readouterr().err
 
     def test_runs_pytest_with_coverage(
         self, mock_ctx: Context, capsys: pytest.CaptureFixture

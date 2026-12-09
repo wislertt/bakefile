@@ -63,19 +63,34 @@ What every Factory repo has, whichever variants it uses.
 
 The parts, in file order. Fixed parts come in the same place in every repo.
 
-| Part                                                  | Owner          | Kind      | Filled by                                                                              |
-| ----------------------------------------------------- | -------------- | --------- | -------------------------------------------------------------------------------------- |
-| Title, and what the repo is in one to three sentences | repo           | editable  | block `intro`                                                                          |
-| Commands: the checks every run needs                  | `BaseFactory`  | fixed     | template                                                                               |
-| Read before: bake's pointers                          | `BaseFactory`  | fixed     | template                                                                               |
-| Read before and Rules: the repo's pointers and rules  | repo           | editable  | block `body`                                                                           |
-| Agent skills: Issue tracker, Triage labels            | ticket tracker | patterned | hook `ticket_tracker`, from `_get_issue_tracker_skill()`, `_get_triage_labels_skill()` |
-| Agent skills: Domain docs, Retro notes, Retro         | `BaseFactory`  | fixed     | template                                                                               |
+| Part                                          | Owner                     | Kind      | Filled by                                             |
+| --------------------------------------------- | ------------------------- | --------- | ----------------------------------------------------- |
+| Title                                         | `BaseFactory`             | fixed     | template                                              |
+| What the repo is in one to three sentences    | repo                      | editable  | block `intro`                                         |
+| Commands: the checks every run needs          | `BaseFactory`             | fixed     | template                                              |
+| Read before: bake's pointers                  | `BaseFactory`             | fixed     | template                                              |
+| Agent skills: lines from classes              | ticket tracker, any class | patterned | hook `skills`, from `_get_agents_skills()`            |
+| Agent skills: Domain docs, Retro notes, Retro | `BaseFactory`             | fixed     | template                                              |
+| Read before: pointers from classes            | any class                 | patterned | hook `shared_pointers`, from `_get_agents_pointers()` |
+| Read before: the repo's pointers              | repo                      | editable  | block `pointers`                                      |
+| Rules: the heading                            | `BaseFactory`             | fixed     | template                                              |
+| Rules: rules from classes                     | any class                 | patterned | hook `shared_rules`, from `_get_agents_rules()`       |
+| Rules: the repo's rules                       | repo                      | editable  | block `rules`                                         |
 
-- **Two Editable blocks.** `intro` sits above Commands and `body` below bake's pointers. On upgrade a repo's `body` keeps its content, and the repo moves its title lines up to `intro` by hand once. The managed sync step `agents-md-intro` says so while `body` opens with a title.
+- **Three Editable blocks.** `intro` sits above Commands, `pointers` below bake's pointers, and `rules` under `## Rules`. The title `# AGENTS.md` is fixed text above `intro`, the way the title of `CODING_STANDARDS.md` is. On upgrade a block keeps its content, and the repo deletes its own title from the block that opens with one by hand once. The managed sync step `agents-md-intro` says so while `intro` or `pointers` opens with a title.
+- **Four fixed sections.** Commands, Read before, Rules and Agent skills, each under a heading bake writes. `## Rules` is fixed text, and the `body` block of the first tickets was split into `pointers` (under Read before) and `rules` (under Rules); those two rows above replaced its row.
+    - On upgrade the content of `body` moves to `pointers`, and a managed sync step tells the repo to move its rules under `## Rules` by hand once.
+    - The repo adds no section of its own: the `steering` lint step fails on a `##` heading inside `pointers` or `rules`. A procedure, a layout or an architecture summary goes in a pointed doc, with one line in `pointers`. A `###` heading inside `rules` is allowed, to group many rules.
+- **Section seams.** Read before, Rules and Agent skills each have one seam on `_FactoryPart`: `_get_agents_pointers()`, `_get_agents_rules()` and `_get_agents_skills()`.
+    - Each returns a dict from an id to one line, composed with `super()`. A class adds a line under a new id and drops an inherited one by removing its id, as with `_get_git_hooks()`.
+    - Order in a section: under Read before and Rules, bake's fixed lines, then the seam's lines (parent first), then the repo's Editable block. In Agent skills the seam's lines sit above bake's fixed lines, where the ticket tracker wrote them before the seam.
+    - Bake's fixed lines are not in a seam, so no class can drop them: the two pointers and the Domain docs, Retro notes and Retro lines are the same in every Factory repo. Commands has no seam.
+    - A seam line is checked like a line of the repo's blocks: a dead path in it fails `bake lint`, and it counts toward the budget. The dead-path check reads the pointers and rules seams; the skills lines sit beside the tracker's, whose `.scratch/` names a folder only the repo can gitignore, so no skills line is read.
+    - `BaseFactory` ships no rule. The seams are for a slot variant, which adds the pointer to each doc it manages, and for a base class an organisation shares between its repos.
+- **No `(editable)` comments.** The template leaves them out. A fixed heading follows every block, so bake reads the blocks without them, and where to edit is needed only by the task that edits the file, which reads `docs/agents/steering.md` first (principle 6). That file lists the places a repo may edit. The first line is the one every managed file gets, which points to `bake mc blocks`.
 - **Commands.** Three commands, the same in every repo because the base Space defines them:
-    - Quick check: `bake lint`.
-    - Slow check: `bake lint --slow`, then `bake test`.
+    - Quick automated checks (before you commit): `bake lint`.
+    - Automated checks (before you call the work done): `bake lint --all-tiers`, then `bake test`.
     - One line pointing to `CONTRIBUTING.md` for the rest (`bake setup-dev`, `bake update`, `bake --help`).
     - The file never tells an agent to read `bake --help` for the daily commands: its output is longer than the whole budget.
     - A command only this repo has, such as how to run one test, is a line in the repo's Rules.
@@ -84,6 +99,7 @@ The parts, in file order. Fixed parts come in the same place in every repo.
 - **Form of a rule:** one line, verb first, the wanted behaviour, with the exact command where one exists. No emphasis words.
 - **Checks on the repo's lines.** Review judges the form. The `steering` lint step checks that each path exists.
 - **Agent skills.** One line per skill fact, each pointer in the form above. The draft of the text is in the research note.
+    - The heading is the convention of the setup skill in `mattpocock/skills`, which finds its block by this name. It means what the agent skills need to know about this repo: the part lists no skill.
 - **No nested `AGENTS.md`.** A module's own rules go in its README, reached by a pointer. Harnesses load an `AGENTS.md` in a subfolder in different ways, and with the `.claude/CLAUDE.md` link Claude Code does not read one at all.
 - **What the file does not hold:**
     - A layout, an architecture summary, or a stack list.
@@ -100,19 +116,18 @@ The parts, in file order. Fixed parts come in the same place in every repo.
 
 ### `CODING_STANDARDS.md`
 
-- **Why managed:** Implement and Automated review must read the same standards, a diff to a Steering file must be reviewed against the steering rules, and the comment and prose rules are the same in every Factory repo.
+- **Why managed:** Implement and Automated review must read the same standards, and the comment and prose rules are the same in every Factory repo.
 - **Audience:** humans and agents.
 - **Load:** pointed, before writing code or reviewing a diff. Most repos with an agent file keep such rules in the pushed file, and the one source for a separate file reads it at review only. This design keeps both reads, because a rule first met at review costs a fix run, and the budget below limits what the read costs.
 - **Budget:** 12,000 characters (`standards_char_limit`), bake's text included.
 - **Research:** `.tracker/active/steering-files/research/contributing-and-coding-standards.md`.
 
-| Part                                                    | Owner         | Kind     | Filled by    |
-| ------------------------------------------------------- | ------------- | -------- | ------------ |
-| Opening line: mechanical rules live in the lint command | `BaseFactory` | fixed    | template     |
-| The repo's judgement calls                              | repo          | editable | block `body` |
-| Comments                                                | `BaseFactory` | fixed    | template     |
-| Prose                                                   | `BaseFactory` | fixed    | template     |
-| Steering files: one line for reviews                    | `BaseFactory` | fixed    | template     |
+| Part                                                        | Owner         | Kind     | Filled by    |
+| ----------------------------------------------------------- | ------------- | -------- | ------------ |
+| Opening line: mechanical rules live in the automated checks | `BaseFactory` | fixed    | template     |
+| The repo's judgement calls                                  | repo          | editable | block `body` |
+| Comments                                                    | `BaseFactory` | fixed    | template     |
+| Prose                                                       | `BaseFactory` | fixed    | template     |
 
 **The title and the opening line are bake's.** They sit above the block. On upgrade a repo's `body` keeps its content, and the repo deletes its own title and opening line from the block by hand once. The managed sync step `coding-standards-title` says so while `body` opens with a title. A hand-written file taken over with `--force` loses only its title line, which bake already writes.
 
@@ -123,21 +138,11 @@ The parts, in file order. Fixed parts come in the same place in every repo.
 - How a part of the system behaves: that is `docs/reference/` or a module's README.
 - A list of pointers to other docs: `AGENTS.md` and `CONTRIBUTING.md` hold those once.
 
-**Comments.** A few fixed lines, the same in every repo, because the style guides that cover comments agree on them:
+**Comments.** Two fixed lines: the rule, and the review line. The rule says a comment is one line, says why and not what, and is left out when unsure. The review line tells a review to check every comment the diff adds against `docs/agents/comments.md` and to report each one that fails. The keep-list and the rules for removing the rest live in that file, so the summary stays short enough to hold while writing.
 
-- A comment says why, not what.
-- The comments worth keeping: a license header, behaviour forced by a dependency, platform, vendor or protocol, a doc comment on a public API, a link to an issue or RFC for a constraint the code cannot express.
-- A surprise in the repo's own code gets a rename or a restructure, not a comment.
-- No comment tells the story of the change or of the session that made it.
+**Prose.** The same shape for docs, commit messages, PR bodies and tickets: one summary line (one name per thing, one idea per sentence, name the mechanism or the number) and a review line pointing at `docs/agents/prose.md`. Prose is not code, but this is the file the Automated review reads against a diff, and one read holds every rule a review applies.
 
-**Prose.** A few fixed lines for docs, commit messages, PR bodies and tickets. They sit in this file, though prose is not code, because this is the file the Automated review reads against a diff, and one file holds every rule a review applies:
-
-- One name per thing.
-- Name the mechanism or the number.
-- One idea per sentence.
-- Write for a reader who has not seen the session.
-
-**How shared standards ship.** They are fixed text in `BaseFactory`, not a Factory slot and not a class a repo adds to its bases. A slot takes exactly one variant, and standards add up: a repo may want the comment rules, the prose rules, or both. A class the repo must add is forgotten in the next new repo. A repo that disagrees with a line changes it through its bakebook class (principle 4).
+**How shared standards ship.** They are fixed text in `BaseFactory`, not a Factory slot and not a class a repo adds to its bases. The full rules ship as the two files above, each declared by `BaseFactory` as fixed text with no Editable block: a repo adds its own rules in its block of this file, and changes a fixed line through its bakebook class (principle 4). A slot takes exactly one variant, and standards add up: a repo may want the comment rules, the prose rules, or both. A class the repo must add is forgotten in the next new repo. Neither file has a budget: both are pointed.
 
 **What is not shipped.**
 
@@ -154,7 +159,7 @@ The parts, in file order. Fixed parts come in the same place in every repo.
 
 | Part                                                                                                              | Owner                       | Kind      | Filled by                                                                          |
 | ----------------------------------------------------------------------------------------------------------------- | --------------------------- | --------- | ---------------------------------------------------------------------------------- |
-| Read first: pointers to `CODING_STANDARDS.md`, `GLOSSARY-MAP.md` and `docs/adr/`                                  | `BaseFactory`               | fixed     | template                                                                           |
+| Read first: pointers to `CODING_STANDARDS.md`, `docs/agents/steering.md`, `GLOSSARY-MAP.md` and `docs/adr/`       | `BaseFactory`               | fixed     | template                                                                           |
 | Setup and checks: the three check commands of `AGENTS.md`, plus `bake setup-dev`, `bake update` and `bake --help` | `BaseFactory`               | fixed     | template                                                                           |
 | Workflow: the branch, check and release flow                                                                      | a class that knows the flow | patterned | hook `workflow`, from `_get_contributing_workflow()`, empty by default (see below) |
 | Tickets: where work is tracked                                                                                    | ticket tracker              | patterned | hook `tickets`, from `_get_contributing_tickets()`                                 |
@@ -178,6 +183,28 @@ The parts, in file order. Fixed parts come in the same place in every repo.
 - **Why managed:** how to read the glossaries and ADRs is the same in every Factory repo.
 - **Audience:** agents.
 - **Load:** pointed.
+
+| Part       | Owner         | Kind  | Filled by |
+| ---------- | ------------- | ----- | --------- |
+| Whole file | `BaseFactory` | fixed | template  |
+
+### `docs/agents/comments.md`
+
+- **Why managed:** the rules a review applies to each comment a diff adds are the same in every Factory repo, and one pointer in `CODING_STANDARDS.md` reaches them, so a review that reads that file applies them with no extra command.
+- **Audience:** humans and agents.
+- **Load:** pointed, from the Comments part of `CODING_STANDARDS.md`.
+- **Source:** the pstack skill `no-comments` (its `references/comment-sicko.md`), MIT, Lauren Tan. The text is bake's own words. Left out: the skill's own steps, the persona voice, the flags for a fix run, and its lines about one language.
+
+| Part       | Owner         | Kind  | Filled by |
+| ---------- | ------------- | ----- | --------- |
+| Whole file | `BaseFactory` | fixed | template  |
+
+### `docs/agents/prose.md`
+
+- **Why managed:** the rules a review applies to the prose a diff adds are the same in every Factory repo, and one pointer in `CODING_STANDARDS.md` reaches them.
+- **Audience:** humans and agents.
+- **Load:** pointed, from the Prose part of `CODING_STANDARDS.md`.
+- **Source:** the pstack skill `unslop`, MIT, Lauren Tan. The text is bake's own words. Left out: the rule on dashes and parentheses, and the lines that only make sense to a tool that rewrites text.
 
 | Part       | Owner         | Kind  | Filled by |
 | ---------- | ------------- | ----- | --------- |

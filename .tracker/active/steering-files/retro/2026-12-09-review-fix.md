@@ -1,0 +1,7 @@
+- **Stale steering**: `docs/site/bakelib/managed-content.mdx` said bake reads a file with a dropped `(editable)` comment; after the hard cut off it reads only the current template form.
+- **Stale steering**: `src/bakelib/factories/README.md` line 91 still marks "No `(editable)` comments" as planned, a mark of tickets 13 to 15 this run was told to leave.
+- **Coding standards**: `tests/README.md` says "Keep tests focused" but not that a parametrized `state` with an `if` cascade in the body is four tests; the review had to flag it.
+- **Automated checks**: `tests/unit/bakelib/spaces/github_actions/test_zerv_flow.py` held 19 empty string literals inside implicit concatenations and `bake lint --slow` passed.
+- **Repeated work**: restoring `src/bakelib/managed_content/engine.py` to its form before one commit took `git show <commit>^:<path>`, then each later edit applied again by hand.
+- **Tool economy**: reading `CODING_STANDARDS.md`, `tests/README.md` and `docs/agents/steering.md` in one `cat` overflowed the tool output; `tests/README.md` alone is 20,498 characters.
+- **Read**: `CODING_STANDARDS.md`, `tests/README.md`, `docs/site/bakelib/managed-content.mdx`, `docs/agents/steering.md`

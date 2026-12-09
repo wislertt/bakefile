@@ -106,6 +106,18 @@ _Avoid_: step result, status (bare)
 **Stepped command**:
 A command built from named steps that a project can add to, replace or drop by name, such as lint, setup-dev and update.
 
+**Join**:
+To make one stepped command from the steps of others, in the order given, as one collection with one plan, one tally and one tier list.
+_Avoid_: compose, chain, nest, merge
+
+**Joined command**:
+A stepped command made by a join, such as `bd` from `build` and `deploy`.
+_Avoid_: composite command, parent command, pipeline
+
+**Member command**:
+A stepped command whose steps a joined command takes. A plain command is never one.
+_Avoid_: member (bare, outside a message about a join), sub-command, child command
+
 **Lint step**:
 A step of `bake lint`.
 _Avoid_: lint hook, check (bare)
@@ -116,6 +128,10 @@ The level of a stepped command a step belongs to, which decides whether it runs 
 **Checkpoint**:
 A named point in a stepped command's run: its steps start only after every step at earlier checkpoints has finished.
 _Avoid_: stage, priority, hook, fixed-point step
+
+**Context**:
+Something a stepped command holds open across the steps of one or more checkpoints and closes afterwards, such as a cloud impersonation or a version written into a file. It opens before its first selected step and closes after its last. The object bake passes to a command is written `ctx`, never "context".
+_Avoid_: scope, wrapper, fixture
 
 **Parallel step**:
 A step safe to run at the same time as the parallel steps next to it in the same checkpoint.

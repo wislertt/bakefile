@@ -10,7 +10,7 @@ A Steering file directs an agent's work in this repo: `AGENTS.md`, which every c
 - Write what the repo cannot show: the reason behind a choice, an unwritten convention, a gotcha. Configs, scripts and `--help` speak for themselves.
 - State the behaviour you want; keep a prohibition for a hard guardrail.
 - Whoever edits a Steering file prunes it: drop stale lines and lines the model follows by default.
-- bake writes the managed parts: edit only the editable blocks by hand. When a managed line is wrong, fix it in this order:
+- bake writes the managed parts: edit only the editable blocks by hand. In `AGENTS.md`, they are the intro, the lines after bake's in Read before, and the lines after bake's in Rules. When a managed line is wrong, fix it in this order:
     1. Change it through the bakebook class in `bakefile.py`, when a setting or a seam covers it.
     2. Fix it in bakelib, by a patch or an issue.
     3. To fix it now, detach the file, with a TODO comment beside the `.detach()` call that says what to fix in bakelib, and attach it again when the release is out. A detach stops bake updating the whole file, so keep it short.
@@ -59,8 +59,6 @@ Repeated work is for steps the run did by hand that a command could do. Report t
 Load: pushed (in every context), pointed (reached through a pointer), skill (loaded with a skill) or check (run by the lint command). Read by: the task that needs the file. Edit when: the Retro notes labels that route to it.
 
 {% hook rows %}
-<!-- (editable) this repo's own rows -->
-
 {% editable repo %}
 | File        | Load    | Read by | Edit when                  |
 | ----------- | ------- | ------- | -------------------------- |

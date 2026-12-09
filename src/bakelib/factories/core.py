@@ -1,4 +1,5 @@
 import os
+from collections.abc import Mapping
 from functools import cache
 from pathlib import Path
 from typing import ClassVar
@@ -8,19 +9,25 @@ import typer
 from bake import console
 from bake.utils.exceptions import BakebookError
 from bakelib.managed_content import EXIT_ERROR, ManagedFile
-from bakelib.managed_content.engine import read_lock, repo_written_text
+from bakelib.managed_content.engine import load_templates, read_lock, repo_written_text
 from bakelib.spaces.base import BaseSpace, LintStep, LintSteps, ManagedSyncStep
 from bakelib.utils import Fetch
 
 from .glossary import BAKEFILE_TOPIC, FACTORY_TOPIC, GlossaryTopic, render_topic
 from .steering import (
+    AGENTS_INTRO,
     AGENTS_MD,
+    AGENTS_POINTERS,
+    AGENTS_RULES,
     BAKE_ROWS,
     CODING_STANDARDS_MD,
+    COMMENTS_MD,
     CONTRIBUTING_MD,
     GLOSSARY_MAP,
+    PROSE_MD,
     STEERING_MD,
     SteeringRow,
+    holds_section_heading,
     render_retro_labels,
     render_rows,
 )
@@ -37,18 +44,22 @@ _MISSING = "missing"
 SHARED_GLOSSARY = "docs/reference/SHARED-GLOSSARY.md"
 ADR_FOLDER = "docs/adr"
 GITKEEP = ".gitkeep"
-AGENTS_INTRO = "intro"
-AGENTS_BODY = "body"
+SKILLS_HEADING = "## Agent skills"
+# the block an upgrade from the one-block and body layouts moved its content out of
+MOVED_BODY = "body"
 STANDARDS_BODY = "body"
 
 
 class _FactoryPart(BaseSpace):
     # below BaseFactory and every variant, so a variant's override wins in any base order
-    def _get_issue_tracker_skill(self) -> str | None:
-        return None
+    def _get_agents_pointers(self) -> dict[str, str]:
+        return {}
 
-    def _get_triage_labels_skill(self) -> str | None:
-        return None
+    def _get_agents_rules(self) -> dict[str, str]:
+        return {}
+
+    def _get_agents_skills(self) -> dict[str, str]:
+        return {}
 
     def _get_contributing_workflow(self) -> str | None:
         return None
@@ -91,6 +102,8 @@ class BaseFactory(_FactoryPart):
                 __package__, "coding-standards.md"
             ).take_over_hand_file(into=STANDARDS_BODY),
             CONTRIBUTING_MD: self._contributing_md(),
+            COMMENTS_MD: ManagedFile(__package__, "comments.md").take_over_hand_file(),
+            PROSE_MD: ManagedFile(__package__, "prose.md").take_over_hand_file(),
             "docs/agents/domain.md": ManagedFile(__package__, "domain.md").take_over_hand_file(),
             GLOSSARY_MAP: ManagedFile(__package__, "glossary-map.md").take_over_hand_file(
                 into="repo"
@@ -127,14 +140,20 @@ class BaseFactory(_FactoryPart):
         return glossary
 
     def _agents_md(self) -> ManagedFile:
-        agents = ManagedFile(__package__, "agents.md").take_over_hand_file(into=AGENTS_BODY)
-        return _insert_filled(
-            agents,
-            [
-                ("ticket_tracker", "- **Issue tracker**: {}\n", self._get_issue_tracker_skill()),
-                ("ticket_tracker", "- **Triage labels**: {}\n", self._get_triage_labels_skill()),
-            ],
+        agents = (
+            ManagedFile(__package__, "agents.md")
+            # a hand file keeps everything above the skills, its own `## Rules` heading included
+            .take_over_hand_file(into=AGENTS_POINTERS, until=SKILLS_HEADING)
+            .move_block(MOVED_BODY, into=AGENTS_POINTERS)
         )
+        for hook, lines in (
+            ("shared_pointers", self._get_agents_pointers()),
+            ("shared_rules", self._get_agents_rules()),
+            ("skills", self._get_agents_skills()),
+        ):
+            if lines:
+                agents = agents.insert(hook, _lines(lines))
+        return agents
 
     def _contributing_md(self) -> ManagedFile:
         contributing = ManagedFile(__package__, "contributing.md").take_over_hand_file(into="repo")
@@ -152,13 +171,13 @@ class BaseFactory(_FactoryPart):
             "claude-md-link": _link_claude_md,
             "agents-md-intro": _title_note(
                 AGENTS_MD,
-                AGENTS_BODY,
-                "move the title lines (the title and what the repo is) up to editable block "
-                f"{AGENTS_INTRO!r}",
+                (AGENTS_INTRO, AGENTS_POINTERS),
+                "the title is bake's, delete it from the block",
             ),
+            "agents-md-rules": _rules_note(AGENTS_MD, AGENTS_POINTERS),
             "coding-standards-title": _title_note(
                 CODING_STANDARDS_MD,
-                STANDARDS_BODY,
+                (STANDARDS_BODY,),
                 "delete the title and the opening line under it from the block, bake writes "
                 "both above it",
             ),
@@ -184,7 +203,12 @@ class BaseFactory(_FactoryPart):
             managed_file = managed_files.get(path)
             if managed_file is None:
                 return text
-            return repo_written_text(path, managed_file, values(), text)
+            written = repo_written_text(path, managed_file, values(), text)
+            if path == AGENTS_MD and not managed_file.detached:
+                # a seam line is the repo's to fix; skills lines stay out beside the tracker's
+                written += _lines(self._get_agents_pointers())
+                written += _lines(self._get_agents_rules())
+            return written
 
         check_steering(
             Path.cwd(),
@@ -192,7 +216,32 @@ class BaseFactory(_FactoryPart):
             pushed_limit=self._char_limit("pushed_char_limit"),
             standards_limit=self._char_limit("standards_char_limit"),
             retro_notes=self._get_retro_notes_files(),
+            blocks=self._agents_blocks(managed_files, values()),
         )
+
+    def _agents_blocks(
+        self, managed_files: Mapping[str, ManagedFile], values: Mapping[str, object]
+    ) -> dict[str, tuple[int, str]]:
+        managed_file = managed_files.get(AGENTS_MD)
+        file = Path.cwd() / AGENTS_MD
+        # a detached file is the repo's own text, so none of it is a watched block
+        if managed_file is None or managed_file.detached or not file.is_file():
+            return {}
+        template = load_templates({AGENTS_MD: managed_file}, values).get(AGENTS_MD)
+        text = file.read_text(encoding="utf-8")
+        reading = template.read(text) if template else None
+        if reading is None:
+            return {}
+        watched = (AGENTS_POINTERS, AGENTS_RULES)
+        return {
+            span.name: (span.first, text[span.start : span.end])
+            for span in reading.spans
+            if span.name in watched
+        }
+
+
+def _lines(lines: Mapping[str, str]) -> str:
+    return "".join(line.removesuffix("\n") + "\n" for line in lines.values())
 
 
 def _insert_filled(
@@ -258,13 +307,32 @@ def _link_claude_md(*, dry_run: bool, force: bool) -> None:
     console.success(f"{CLAUDE_MD}: linked to {AGENTS_MD}", markup=False)
 
 
-def _title_note(path: str, block: str, fix: str) -> ManagedSyncStep:
+def _title_note(path: str, blocks: tuple[str, ...], fix: str) -> ManagedSyncStep:
     # ruff ARG001 rejects a named keyword the step does not read
     def note(**_: bool) -> None:
         entry = read_lock(Path.cwd()).get(path)
-        if entry is not None and entry.editable.get(block, "").startswith("# "):
+        if entry is None:
+            return
+        for block in blocks:
+            if entry.editable.get(block, "").startswith("# "):
+                console.warning(
+                    f"{path}: editable block {block!r} opens with a title; {fix}", markup=False
+                )
+
+    return note
+
+
+def _rules_note(path: str, block: str) -> ManagedSyncStep:
+    # ruff ARG001 rejects a named keyword the step does not read
+    def note(**_: bool) -> None:
+        entry = read_lock(Path.cwd()).get(path)
+        if entry is None:
+            return
+        if holds_section_heading(entry.editable.get(block, "")):
             console.warning(
-                f"{path}: editable block {block!r} opens with a title; {fix}", markup=False
+                f"{path}: editable block {block!r} holds rules under a '##' heading; "
+                "move them under bake's '## Rules'",
+                markup=False,
             )
 
     return note

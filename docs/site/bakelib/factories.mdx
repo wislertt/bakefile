@@ -29,28 +29,30 @@ Then run `bake mc sync`.
 
 On the first `bake mc sync`, an existing file that matches what bake writes outside its editable blocks is taken over as it is. Any other existing file stops the sync. `bake mc sync --force` then keeps your text in one editable block and writes bake's parts around it:
 
-| File                  | Your text is kept in                          |
-| --------------------- | --------------------------------------------- |
-| `AGENTS.md`           | `body`: everything above `## Agent skills`    |
-| `CODING_STANDARDS.md` | `body`: everything above `## Comments`        |
-| `CONTRIBUTING.md`     | `repo`                                        |
-| `GLOSSARY-MAP.md`     | `repo`: your entries, without the title lines |
+| File                  | Your text is kept in                           |
+| --------------------- | ---------------------------------------------- |
+| `AGENTS.md`           | `pointers`: everything above `## Agent skills` |
+| `CODING_STANDARDS.md` | `body`: everything above `## Comments`         |
+| `CONTRIBUTING.md`     | `repo`                                         |
+| `GLOSSARY-MAP.md`     | `repo`: your entries, without the title lines  |
 
-The other files are written with default blocks, so review the diff. After a forced takeover of `AGENTS.md`, move its title lines up to `intro` by hand; `bake mc sync` reminds you while `body` opens with a title. It does the same for a `CODING_STANDARDS.md` whose `body` still opens with its own title: delete that title and the opening line under it, since bake writes both above the block. A `.claude/CLAUDE.md` that is not the link to `AGENTS.md` also stops the sync, and `--force` replaces it.
+The other files are written with default blocks, so review the diff. After a forced takeover of `AGENTS.md`, delete your own title from the block that opens with one, since bake writes `# AGENTS.md` above `intro`; `bake mc sync` reminds you while `intro` or `pointers` opens with a title. It also reminds you to move your rules under `## Rules` while the `pointers` block still holds a `##` heading: a repo upgrading from the old `body` block has all of its text in `pointers`, rules included. It does the same for a `CODING_STANDARDS.md` whose `body` still opens with its own title: delete that title and the opening line under it, since bake writes both above the block. A `.claude/CLAUDE.md` that is not the link to `AGENTS.md` also stops the sync, and `--force` replaces it.
 
 ## What you get
 
-| File                                | bake writes                                                     | Editable blocks |
-| ----------------------------------- | --------------------------------------------------------------- | --------------- |
-| `AGENTS.md`                         | **Commands**, **Read before**, **Agent skills**                 | `intro`, `body` |
-| `.claude/CLAUDE.md`                 | A link to `AGENTS.md`, for Claude Code                          |                 |
-| `CODING_STANDARDS.md`               | The opening, **Comments**, **Prose**, **Steering files**        | `body`          |
-| `CONTRIBUTING.md`                   | **Read first**, **Setup and checks**, **Workflow**, **Tickets** | `repo`          |
-| `docs/agents/steering.md`           | Steering rules, Retro notes, retro steps, **Steering map**      | `repo`          |
-| `docs/agents/domain.md`             | How agents read the glossaries and `docs/adr/`                  |                 |
-| `GLOSSARY-MAP.md`                   | The Shared glossary entry                                       | `repo`          |
-| `docs/reference/SHARED-GLOSSARY.md` | [The Shared glossary](#the-shared-glossary)                     |                 |
-| `docs/adr/.gitkeep`                 | The managed header, so the folder is in git                     |                 |
+| File                                | bake writes                                                           | Editable blocks              |
+| ----------------------------------- | --------------------------------------------------------------------- | ---------------------------- |
+| `AGENTS.md`                         | The title, **Commands**, **Read before**, **Rules**, **Agent skills** | `intro`, `pointers`, `rules` |
+| `.claude/CLAUDE.md`                 | A link to `AGENTS.md`, for Claude Code                                |                              |
+| `CODING_STANDARDS.md`               | The opening, **Comments**, **Prose**                                  | `body`                       |
+| `docs/agents/comments.md`           | The comment rules a review applies, one comment at a time             |                              |
+| `docs/agents/prose.md`              | The prose rules for docs, commit messages, PR bodies and tickets      |                              |
+| `CONTRIBUTING.md`                   | **Read first**, **Setup and checks**, **Workflow**, **Tickets**       | `repo`                       |
+| `docs/agents/steering.md`           | Steering rules, Retro notes, retro steps, **Steering map**            | `repo`                       |
+| `docs/agents/domain.md`             | How agents read the glossaries and `docs/adr/`                        |                              |
+| `GLOSSARY-MAP.md`                   | The Shared glossary entry                                             | `repo`                       |
+| `docs/reference/SHARED-GLOSSARY.md` | [The Shared glossary](#the-shared-glossary)                           |                              |
+| `docs/adr/.gitkeep`                 | The managed header, so the folder is in git                           |                              |
 
 `LocalMarkdownTrackerFactory` adds:
 
@@ -64,8 +66,9 @@ It also fills the tracker lines of `AGENTS.md`, `CONTRIBUTING.md` and `docs/agen
 
 The editable blocks hold what only your repo knows. A fresh repo gets a short stub in each.
 
-- `AGENTS.md`, `intro`: the title and what the repo is, in one to three sentences.
-- `AGENTS.md`, `body`: your pointers ("Read `path` before case", one case per line) and your rules (one line each, verb first, with the exact command where one exists).
+- `AGENTS.md`, `intro`: what the repo is, in one to three sentences.
+- `AGENTS.md`, `pointers`, under **Read before**: your pointers ("Read `path` before case", one case per line).
+- `AGENTS.md`, `rules`, under bake's **Rules**: your rules, one line each, verb first, with the exact command where one exists. A section of your own (`##` heading) goes in a doc behind a pointer instead; inside `rules`, a `###` heading may group many rules.
 - `CODING_STANDARDS.md`, `body`: your own standards.
 - `CONTRIBUTING.md`, `repo`, under **More to read**: links to your own docs, such as architecture, tests and maintainer procedures.
 - `docs/agents/steering.md`, `repo`: the Steering map rows of your own docs.
@@ -97,22 +100,22 @@ When `AGENTS.md` points to a doc of your own, give that doc a row in the `repo` 
 
 A repo changes a Factory file in two ways.
 
-**Free prose goes in an editable block.** Edit the text between the `(editable)` marker and the next part bake writes. `bake mc sync` keeps it.
+**Free prose goes in an editable block.** `bake mc blocks <path>` draws a file with its editable blocks marked. `bake mc sync` keeps what you write there.
 
 **A structured change goes through the bakebook class**, by a setting or by overriding a method:
 
-| To change                               | Set or override                                                       |
-| --------------------------------------- | --------------------------------------------------------------------- |
-| The [size budgets](#budgets-and-checks) | `pushed_char_limit`, `standards_char_limit`                           |
-| Workflow in `CONTRIBUTING.md`           | `_get_contributing_workflow()`                                        |
-| Tickets in `CONTRIBUTING.md`            | `_get_contributing_tickets()`                                         |
-| The tracker lines of Agent skills       | `_get_issue_tracker_skill()`, `_get_triage_labels_skill()`            |
-| The opening of `issue-tracker.md`       | `_get_issue_tracker_intro()`                                          |
-| The tracker rows of the Steering map    | `_get_tracker_steering_rows()`                                        |
-| Where Retro notes go                    | `_get_retro_notes_location()`, `_get_retro_notes_files()`             |
-| The first steps of a retro              | `_get_retro_read_steps()`                                             |
-| The Shared glossary terms               | `_get_glossary_topics()`                                              |
-| A lint step or a managed sync step      | Remove its name in `_get_lint_steps()` or `_get_managed_sync_steps()` |
+| To change                                    | Set or override                                                         |
+| -------------------------------------------- | ----------------------------------------------------------------------- |
+| The [size budgets](#budgets-and-checks)      | `pushed_char_limit`, `standards_char_limit`                             |
+| A line of Read before, Rules or Agent skills | `_get_agents_pointers()`, `_get_agents_rules()`, `_get_agents_skills()` |
+| Workflow in `CONTRIBUTING.md`                | `_get_contributing_workflow()`                                          |
+| Tickets in `CONTRIBUTING.md`                 | `_get_contributing_tickets()`                                           |
+| The opening of `issue-tracker.md`            | `_get_issue_tracker_intro()`                                            |
+| The tracker rows of the Steering map         | `_get_tracker_steering_rows()`                                          |
+| Where Retro notes go                         | `_get_retro_notes_location()`, `_get_retro_notes_files()`               |
+| The first steps of a retro                   | `_get_retro_read_steps()`                                               |
+| The Shared glossary terms                    | `_get_glossary_topics()`                                                |
+| A lint step or a managed sync step           | Remove its name in `_get_lint_steps()` or `_get_managed_sync_steps()`   |
 
 ```python
 class MyBakebook(LocalMarkdownTrackerFactory, BaseFactory):
@@ -122,11 +125,33 @@ class MyBakebook(LocalMarkdownTrackerFactory, BaseFactory):
         return "- Open a pull request into `main`. A maintainer squash-merges it."
 ```
 
+The three `AGENTS.md` seams each return a dict from an id to one line, composed with `super()`: add a line under a new id, and drop an inherited one by leaving its id out. bake's own lines are not in a seam, so no class can drop or reorder them: its two pointers under **Read before**, and the **Domain docs**, **Retro notes** and **Retro** lines.
+
+```python
+class MyBakebook(LocalMarkdownTrackerFactory, BaseFactory):
+    bake_manage_content = True
+
+    def _get_agents_pointers(self) -> dict[str, str]:
+        return {
+            **super()._get_agents_pointers(),
+            "guide": "- Read `docs/guide.md` before working.",
+        }
+
+
+class QuietBakebook(MyBakebook):
+    def _get_agents_pointers(self) -> dict[str, str]:
+        lines = super()._get_agents_pointers()
+        del lines["guide"]
+        return lines
+```
+
+`bake lint` checks a line the pointers or rules seam adds like a line of your own: a path in it must exist or be gitignored, and every line counts toward the budget.
+
 For anything else, [change the template](/bakelib/managed-content#changing-a-parents-template) or [detach the file](/bakelib/managed-content#detaching-a-file), as with any managed file.
 
 ### A tracker variant of your own
 
-Subclass `BaseTicketTrackerFactory` (from `bakelib.factories`), set `factory_slot = "ticket tracker"`, add your `docs/agents/` files in `_get_managed_files()`, and return your text from the tracker methods in the table above. Declare a file with `ManagedFile(__package__, "<template>").take_over_hand_file()` so an existing hand copy is taken over, or `.take_over_hand_file(into="<block>")` to keep its text in that block on `--force`. A subclass of a variant fills the same slot, so it counts once.
+Subclass `BaseTicketTrackerFactory` (from `bakelib.factories`), set `factory_slot = "ticket tracker"`, add your `docs/agents/` files in `_get_managed_files()`, and return your text from the tracker methods in the table above. Declare a file with `ManagedFile(__package__, "<template>").take_over_hand_file()` so an existing hand copy is taken over, or `.take_over_hand_file(into="<block>")` to keep its text in that block on `--force`; `until="<line>"` takes the text down to that fixed line, when the hand copy may repeat one of the lines bake writes after the block. `.move_block(old, into="<block>")` keeps the edits stored under a block name the template no longer has. A subclass of a variant fills the same slot, so it counts once.
 
 ## ZervFlowFactory
 
@@ -166,13 +191,14 @@ A Factory adds three fast lint steps. Each failure names the file and the fix.
 - **`steering`** fails when:
     - a file is over its budget
     - a backticked repo path in `AGENTS.md` or in a file on the Steering map does not exist and git does not ignore it
+    - a `##` heading sits in the `pointers` or `rules` block of `AGENTS.md`; a section of your own goes in a pointed doc, and a `###` heading inside `rules` may group rules
     - `AGENTS.md` points to a `.md` or `.mdx` file with no row on the map (a folder row such as `docs/adr/` covers the files in it)
     - a map row with Load `pointed` is not reachable from `AGENTS.md` within two pointers
     - a Retro notes file is malformed (see below)
 - **`claude-md-link`** fails when `.claude/CLAUDE.md` is missing, is a regular file, or points anywhere but `AGENTS.md`. `bake mc sync --force` fixes it.
 - **`tracker-layout`** (from `LocalMarkdownTrackerFactory`) fails when `.tracker/` has a top-level entry other than `backlog`, `active`, `archive` and `.scratch` that git does not ignore, a ticket not named `NN-<slug>.md` or without a `Status:` line, or a notes file with a name `docs/agents/issue-tracker.md` does not allow.
 
-The path rules check only text you write: files bake does not manage, and editable blocks you have changed. A backticked span is read as a path only when it looks like one, so a command (`bake lint`), a placeholder (`active/<slug>/`) or code (`os.path`) is never reported. Outside `AGENTS.md` a span counts only when it has a `/` and starts with an entry at the repo root.
+The path rules check only text you write: files bake does not manage, editable blocks you have changed, and the lines the pointers and rules seams add. A backticked span is read as a path only when it looks like one, so a command (`bake lint`), a placeholder (`active/<slug>/`) or code (`os.path`) is never reported. Outside `AGENTS.md` a span counts only when it has a `/` and starts with an entry at the repo root.
 
 ### Retro notes
 

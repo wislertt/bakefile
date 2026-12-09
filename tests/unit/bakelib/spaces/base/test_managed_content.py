@@ -17,8 +17,8 @@ from typing_extensions import override
 from bake import Context
 from bake.cli.common.context import context
 from bake.ui.logger import strip_ansi
-from bake.ui.look import MARKS
-from bakelib.managed_content import ManagedContentError, ManagedFile
+from bake.ui.look import ASCII_MARKS, MARKS
+from bakelib.managed_content import ManagedContentError, ManagedFile, view
 from bakelib.managed_content.engine import _distribution
 from bakelib.refreshable_cache.fnox import FNOX_LOCAL_FILE, _ensure_gitignored
 from bakelib.spaces.base import BaseSpace
@@ -40,7 +40,7 @@ from tests.unit.bakelib.spaces.base import managed_fixtures
 from tests.utils.cli import exit_code
 from tests.utils.post_update import PostUpdateProcess
 
-HEADER = 'managed by bakefile; edit only the parts marked "editable"'
+HEADER = 'managed by bakefile; run "bake mc blocks" to see what you may edit'
 DETACH_HINT = (
     "to keep it as is, call `.detach()` on its entry in `_get_managed_files()` in bakefile.py"
 )
@@ -921,8 +921,11 @@ class TestTemplates:
     ) -> None:
         with ctx:
             _single_file_space(path, template).managed_content_sync()
+            written = (project / path).read_text()
+            _single_file_space(path, template).managed_content_sync()
 
-        assert (project / path).read_text().split("\n", 1)[0] == header
+        assert written.split("\n", 1)[0] == header
+        assert (project / path).read_text() == written
 
     @pytest.mark.parametrize(
         ("path", "template", "message"),
@@ -1189,6 +1192,328 @@ class TestEditableBlocks:
         assert ci.read_text() == edited
 
 
+LEGEND_MARKS = (
+    ": the lines between ┌ and └, and the text inside [ ]. "
+    "Bake owns every other line and refuses a change to it.\n"
+)
+BLOCKS_V1_VIEW = f"""3 parts are yours to edit, each named in < >{LEGEND_MARKS}
+1   # {HEADER}
+2   name: fixture
+3   # (editable) version
+4 │ version: [1.0]   ← <version>
+5   # (editable) jobs
+  ┌ <jobs>
+6 │ jobs:
+7 │     - build
+  └
+8   # (editable) extra
+  ┌ <extra> (empty, add lines here)
+  └
+9   end: true
+"""
+
+
+def _blocks_exit_code(space: BaseSpace, path: str | None = None) -> int:
+    return exit_code(lambda: space.managed_content_blocks(path))
+
+
+class TestBlocksCommand:
+    def test_draws_the_file_on_disk_with_each_block_marked(
+        self, ctx: Context, capsys: pytest.CaptureFixture
+    ) -> None:
+        with ctx:
+            BlocksSpace().managed_content_sync()
+            capsys.readouterr()
+            BlocksSpace().managed_content_blocks("ci.yml")
+
+        captured = capsys.readouterr()
+        assert captured.out == BLOCKS_V1_VIEW
+        assert captured.err == ""
+
+    def test_console_without_unicode_draws_the_view_with_ascii_marks(
+        self, ctx: Context, capsys: pytest.CaptureFixture, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr(view, "MARKS", ASCII_MARKS)
+        with ctx:
+            BlocksSpace().managed_content_sync()
+            capsys.readouterr()
+            BlocksSpace().managed_content_blocks("ci.yml")
+
+        assert capsys.readouterr().out == (
+            "3 parts are yours to edit, each named in < >: the lines between / and \\, "
+            "and the text inside [ ]. Bake owns every other line and refuses a change to it.\n"
+            "\n"
+            f"1   # {HEADER}\n"
+            "2   name: fixture\n"
+            "3   # (editable) version\n"
+            "4 | version: [1.0]   <- <version>\n"
+            "5   # (editable) jobs\n"
+            "  / <jobs>\n"
+            "6 | jobs:\n"
+            "7 |     - build\n"
+            "  \\\n"
+            "8   # (editable) extra\n"
+            "  / <extra> (empty, add lines here)\n"
+            "  \\\n"
+            "9   end: true\n"
+        )
+
+    def test_edited_file_is_drawn_with_the_line_numbers_it_has_on_disk(
+        self, ctx: Context, project: Path, capsys: pytest.CaptureFixture
+    ) -> None:
+        with ctx:
+            BlocksSpace().managed_content_sync()
+            (project / "ci.yml").write_text(
+                BLOCKS_V1.replace("    - build\n", "    - build\n    - deploy\n").replace(
+                    "# (editable) extra\n", "# (editable) extra\nmore: 1\n"
+                )
+            )
+            before = _snapshot(project)
+            capsys.readouterr()
+            BlocksSpace().managed_content_blocks("./ci.yml")
+
+        captured = capsys.readouterr()
+        assert captured.out == (
+            f"3 parts are yours to edit, each named in < >{LEGEND_MARKS}\n"
+            f" 1   # {HEADER}\n"
+            " 2   name: fixture\n"
+            " 3   # (editable) version\n"
+            " 4 │ version: [1.0]   ← <version>\n"
+            " 5   # (editable) jobs\n"
+            "   ┌ <jobs>\n"
+            " 6 │ jobs:\n"
+            " 7 │     - build\n"
+            " 8 │     - deploy\n"
+            "   └\n"
+            " 9   # (editable) extra\n"
+            "   ┌ <extra>\n"
+            "10 │ more: 1\n"
+            "   └\n"
+            "11   end: true\n"
+        )
+        assert captured.err == ""
+        assert _snapshot(project) == before
+
+    def test_two_inline_blocks_on_one_line_are_each_in_brackets_and_both_named(
+        self, ctx: Context, capsys: pytest.CaptureFixture, make_template
+    ) -> None:
+        template = make_template(
+            "image: {% editable name %}node{% endeditable %}:"
+            "{% editable tag %}22{% endeditable %} # pinned\n"
+        )
+        space = _template_space("ci.yml", template)
+        with ctx:
+            space.managed_content_sync()
+            capsys.readouterr()
+            space.managed_content_blocks("ci.yml")
+
+        assert capsys.readouterr().out.splitlines()[2:] == [
+            f"1   # {HEADER}",
+            "2 │ image: [node]:[22] # pinned   ← <name>, <tag>",
+        ]
+
+    def test_one_empty_block_at_the_end_of_the_file_is_framed_after_the_last_line(
+        self, ctx: Context, capsys: pytest.CaptureFixture, make_template
+    ) -> None:
+        space = _template_space(
+            "ci.yml", make_template("top\n{% editable body %}\n{% endeditable %}\n")
+        )
+        with ctx:
+            space.managed_content_sync()
+            capsys.readouterr()
+            space.managed_content_blocks("ci.yml")
+
+        assert capsys.readouterr().out == (
+            f"1 part is yours to edit, named in < >{LEGEND_MARKS}\n"
+            f"1   # {HEADER}\n"
+            "2   top\n"
+            "  ┌ <body> (empty, add lines here)\n"
+            "  └\n"
+        )
+
+    def test_blank_line_is_drawn_with_no_trailing_space(
+        self, ctx: Context, capsys: pytest.CaptureFixture, make_template
+    ) -> None:
+        space = _template_space(
+            "ci.yml", make_template("top\n\n{% editable body %}\na\n\nb\n{% endeditable %}\nend\n")
+        )
+        with ctx:
+            space.managed_content_sync()
+            capsys.readouterr()
+            space.managed_content_blocks("ci.yml")
+
+        assert capsys.readouterr().out.splitlines()[2:] == [
+            f"1   # {HEADER}",
+            "2   top",
+            "3",
+            "  ┌ <body>",
+            "4 │ a",
+            "5 │",
+            "6 │ b",
+            "  └",
+            "7   end",
+        ]
+
+    def test_file_with_an_edit_outside_a_block_is_drawn_as_bake_last_wrote_it(
+        self, ctx: Context, project: Path, capsys: pytest.CaptureFixture
+    ) -> None:
+        ci = project / "ci.yml"
+        edited = BLOCKS_V1.replace("    - build\n", "    - build\n    - deploy\n")
+        with ctx:
+            BlocksSpace().managed_content_sync()
+            ci.write_text(edited)
+            BlocksSpace().managed_content_lock()
+            ci.write_text(edited.replace("name: fixture", "name: mine\nmore: 1"))
+            before = _snapshot(project)
+            capsys.readouterr()
+            code = _blocks_exit_code(BlocksSpace(), "ci.yml")
+
+        assert code == 0
+        captured = capsys.readouterr()
+        assert captured.out == (
+            f"3 parts are yours to edit, each named in < >{LEGEND_MARKS}\n"
+            f" 1   # {HEADER}\n"
+            " 2   name: fixture\n"
+            " 3   # (editable) version\n"
+            " 4 │ version: [1.0]   ← <version>\n"
+            " 5   # (editable) jobs\n"
+            "   ┌ <jobs>\n"
+            " 6 │ jobs:\n"
+            " 7 │     - build\n"
+            " 8 │     - deploy\n"
+            "   └\n"
+            " 9   # (editable) extra\n"
+            "   ┌ <extra> (empty, add lines here)\n"
+            "   └\n"
+            "10   end: true\n"
+        )
+        assert (
+            "ci.yml: has changes outside its editable blocks: expected 'name: fixture', "
+            "but line 2 is 'name: mine'. This is the file as bake last wrote it."
+        ) in strip_ansi(captured.err)
+        assert _snapshot(project) == before
+
+    def test_file_with_drift_that_was_never_locked_is_drawn_with_the_template_defaults(
+        self, ctx: Context, project: Path, capsys: pytest.CaptureFixture
+    ) -> None:
+        (project / "ci.yml").write_text(BLOCKS_V1.replace("end: true", "end: false"))
+        with ctx:
+            BlocksSpace().managed_content_blocks("ci.yml")
+
+        captured = capsys.readouterr()
+        assert captured.out == BLOCKS_V1_VIEW
+        assert (
+            "ci.yml: has changes outside its editable blocks: expected 'end: true', "
+            "but line 9 is 'end: false'. This is the file as bake would write it."
+        ) in strip_ansi(captured.err)
+        assert not (project / "bake.lock").exists()
+
+    def test_file_that_does_not_exist_yet_is_drawn_with_the_template_defaults(
+        self, ctx: Context, project: Path, capsys: pytest.CaptureFixture
+    ) -> None:
+        with ctx:
+            BlocksSpace().managed_content_blocks("ci.yml")
+
+        captured = capsys.readouterr()
+        assert captured.out == BLOCKS_V1_VIEW
+        assert (
+            "ci.yml: does not exist yet. This is the file as bake would write it."
+        ) in strip_ansi(captured.err)
+        assert list(project.iterdir()) == []
+
+    def test_file_that_does_not_exist_yet_is_drawn_with_the_blocks_in_the_lock(
+        self, ctx: Context, project: Path, capsys: pytest.CaptureFixture
+    ) -> None:
+        ci = project / "ci.yml"
+        with ctx:
+            BlocksSpace().managed_content_sync()
+            ci.write_text(BLOCKS_V1.replace("version: 1.0", "version: 1.5"))
+            BlocksSpace().managed_content_lock()
+            ci.unlink()
+            capsys.readouterr()
+            BlocksSpace().managed_content_blocks("ci.yml")
+
+        captured = capsys.readouterr()
+        assert captured.out == BLOCKS_V1_VIEW.replace("[1.0]", "[1.5]")
+        assert (
+            "ci.yml: does not exist yet. This is the file as bake would write it."
+        ) in strip_ansi(captured.err)
+        assert not ci.exists()
+
+    def test_path_bake_does_not_manage_exits_2(
+        self, ctx: Context, project: Path, capsys: pytest.CaptureFixture
+    ) -> None:
+        (project / "other.yml").write_text("a: 1\n")
+        with ctx:
+            code = _blocks_exit_code(BlocksSpace(), "other.yml")
+
+        assert code == 2
+        captured = capsys.readouterr()
+        assert captured.out == ""
+        assert "other.yml: not a managed file" in strip_ansi(captured.err)
+
+    def test_path_outside_the_project_exits_2(
+        self, ctx: Context, capsys: pytest.CaptureFixture
+    ) -> None:
+        with ctx:
+            code = _blocks_exit_code(BlocksSpace(), "../ci.yml")
+
+        assert code == 2
+        assert "../ci.yml: not a managed file" in strip_ansi(capsys.readouterr().err)
+
+    def test_detached_file_exits_2(self, ctx: Context, capsys: pytest.CaptureFixture) -> None:
+        with ctx:
+            code = _blocks_exit_code(DetachableBlocksSpace(detached=True), "ci.yml")
+
+        assert code == 2
+        captured = capsys.readouterr()
+        assert captured.out == ""
+        assert "ci.yml: detached, bake no longer manages it" in strip_ansi(captured.err)
+
+    def test_file_with_no_block_says_so_and_exits_0(
+        self, ctx: Context, capsys: pytest.CaptureFixture
+    ) -> None:
+        with ctx:
+            FixtureSpace().managed_content_sync()
+            capsys.readouterr()
+            code = _blocks_exit_code(FixtureSpace(), "config.ts")
+
+        assert code == 0
+        captured = capsys.readouterr()
+        assert captured.out == ""
+        assert "config.ts: no editable block" in strip_ansi(captured.err)
+
+    def test_without_a_path_lists_every_managed_file_with_its_number_of_blocks(
+        self, ctx: Context, project: Path, capsys: pytest.CaptureFixture
+    ) -> None:
+        class ManyFilesSpace(DetachableBlocksSpace):
+            def _get_managed_files(self) -> dict[str, ManagedFile]:
+                return {
+                    **super()._get_managed_files(),
+                    "config.ts": ManagedFile(FIXTURES, "v1.ts"),
+                    "one.yml": ManagedFile.from_text("{% editable x %}\n{% endeditable %}\n"),
+                    "gone.yml": ManagedFile(FIXTURES, "missing.yml").detach(),
+                }
+
+        with ctx:
+            ManyFilesSpace().managed_content_blocks()
+
+        assert capsys.readouterr().out.splitlines() == [
+            "ci.yml: 3 editable blocks",
+            "config.ts: no editable block",
+            "gone.yml: detached",
+            "one.yml: 1 editable block",
+        ]
+        assert list(project.iterdir()) == []
+
+    def test_blocks_reachable_from_the_alias(self, project: Path) -> None:
+        obj = context(chdir=project).obj
+        result = CliRunner().invoke(BlocksSpace()._app, ["mc", "blocks", "ci.yml"], obj=obj)
+
+        assert result.exit_code == 0, result.output
+        assert "┌ <jobs>" in result.output
+
+
 TEMPLATE_PACKAGE = "mc_template_fixtures"
 
 
@@ -1213,6 +1538,506 @@ def _template_space(path: str, name: str) -> BaseSpace:
             return {path: ManagedFile(TEMPLATE_PACKAGE, name)}
 
     return TemplateSpace()
+
+
+FIVE_BLOCKS = (
+    "".join(f"fixed{n}: true\n{{% editable b{n} %}}\n{{% endeditable %}}\n" for n in range(1, 6))
+    + "end: true\n"
+)
+EDIT_OUTSIDE_A_BLOCK = (
+    "ci.yml: expected 'end: true', but line 9 is 'end: false'; "
+    "the file changed since bake.lock was written.\n"
+    "You may edit, by line of the file as bake last wrote it:\n"
+    "    line 4, after `version:` (version)\n"
+    "    lines 6-7 (jobs)\n"
+    "    new lines after line 8 (extra, empty)\n"
+    "`bake mc blocks ci.yml` draws the file with every editable block marked.\n"
+    "To change another line, override it in bakefile.py; or run `bake mc sync --force`"
+)
+
+
+class TestEditOutsideABlock:
+    def test_sync_error_names_the_line_the_blocks_and_the_blocks_command(
+        self, ctx: Context, project: Path, capsys: pytest.CaptureFixture
+    ) -> None:
+        with ctx:
+            BlocksSpace().managed_content_sync()
+            (project / "ci.yml").write_text(BLOCKS_V1.replace("end: true", "end: false"))
+            capsys.readouterr()
+            code = _sync_exit_code(BlocksSpace())
+
+        assert code == 2
+        err = strip_ansi(capsys.readouterr().err)
+        assert EDIT_OUTSIDE_A_BLOCK in err
+        assert DETACH_HINT in err
+        assert "reinstall the previous" not in err
+
+    def test_lint_error_names_the_line_the_blocks_and_the_blocks_command(
+        self, ctx: Context, project: Path, capsys: pytest.CaptureFixture
+    ) -> None:
+        with ctx:
+            BlocksSpace().managed_content_sync()
+            (project / "ci.yml").write_text(BLOCKS_V1.replace("end: true", "end: false"))
+            capsys.readouterr()
+            _lint_exit_code(BlocksSpace(), ctx)
+
+        err = strip_ansi(capsys.readouterr().err)
+        assert "managed-content-drift  exit 2" in err
+        assert EDIT_OUTSIDE_A_BLOCK in err
+        assert DETACH_HINT in err
+        assert "reinstall the previous" not in err
+
+    def test_error_names_only_the_three_blocks_nearest_the_line(
+        self, ctx: Context, project: Path, capsys: pytest.CaptureFixture, make_template
+    ) -> None:
+        ci = project / "ci.yml"
+        space = _template_space("ci.yml", make_template(FIVE_BLOCKS))
+        with ctx:
+            space.managed_content_sync()
+            ci.write_text(ci.read_text().replace("fixed5: true", "fixed5: false"))
+            capsys.readouterr()
+            code = _sync_exit_code(space)
+
+        assert code == 2
+        err = strip_ansi(capsys.readouterr().err)
+        assert (
+            "but line 6 is 'fixed5: false'; the file changed since bake.lock was written.\n"
+            "The 3 of its 5 editable blocks nearest that line, "
+            "by line of the file as bake last wrote it:\n"
+            "    new lines after line 4 (b3, empty)\n"
+            "    new lines after line 5 (b4, empty)\n"
+            "    new lines after line 6 (b5, empty)\n"
+            "`bake mc blocks ci.yml` draws the file with every editable block marked.\n"
+        ) in err
+
+    def test_block_that_holds_the_line_is_the_nearest_one(
+        self, ctx: Context, project: Path, capsys: pytest.CaptureFixture, make_template
+    ) -> None:
+        ci = project / "ci.yml"
+        space = _template_space("ci.yml", make_template(FIVE_BLOCKS))
+        with ctx:
+            space.managed_content_sync()
+            ci.write_text(ci.read_text().replace("fixed2: true", "mine: 1\nfixed2: true"))
+            space.managed_content_lock()
+            ci.write_text(ci.read_text().replace("fixed2: true", "fixed2: false"))
+            capsys.readouterr()
+            code = _sync_exit_code(space)
+
+        assert code == 2
+        assert (
+            "but line 3 is 'mine: 1'; the file changed since bake.lock was written.\n"
+            "The 3 of its 5 editable blocks nearest that line, "
+            "by line of the file as bake last wrote it:\n"
+            "    line 3 (b1)\n"
+            "    new lines after line 4 (b2, empty)\n"
+            "    new lines after line 5 (b3, empty)\n"
+        ) in strip_ansi(capsys.readouterr().err)
+
+    def test_inline_block_that_starts_its_line_names_only_the_line(
+        self, ctx: Context, project: Path, capsys: pytest.CaptureFixture, make_template
+    ) -> None:
+        template = make_template("{% editable key %}a{% endeditable %}: 1\n")
+        (project / "ci.yml").write_text(f"# {HEADER}\na: 2\n")
+        with ctx:
+            code = _sync_exit_code(_template_space("ci.yml", template))
+
+        assert code == 2
+        assert "it:\n    line 2 (key)\n" in strip_ansi(capsys.readouterr().err)
+
+    def test_file_with_no_block_says_so(
+        self, ctx: Context, project: Path, capsys: pytest.CaptureFixture
+    ) -> None:
+        config = project / "config.ts"
+        with ctx:
+            FixtureSpace().managed_content_sync()
+            config.write_text(config.read_text().replace("value: 1", "value: 3"))
+            capsys.readouterr()
+            code = _sync_exit_code(FixtureSpace())
+
+        assert code == 2
+        err = strip_ansi(capsys.readouterr().err)
+        assert "was written.\nThe file has no editable block.\nTo change another line" in err
+        assert "bake mc blocks" not in err
+
+    def test_upgrade_hint_is_the_last_line_when_the_template_changed_since_the_lock(
+        self, ctx: Context, project: Path, capsys: pytest.CaptureFixture
+    ) -> None:
+        ci = project / "ci.yml"
+        package = _distribution(FIXTURES)
+        with ctx:
+            BlocksSpace(template="blocks_v1.yml").managed_content_sync()
+            ci.write_text(BLOCKS_V1.replace("1.0", "1.5"))
+            capsys.readouterr()
+            code = _sync_exit_code(BlocksSpace(template="blocks_v2.yml"))
+
+        assert code == 2
+        lines = strip_ansi(capsys.readouterr().err).splitlines()
+        assert "You may edit, by line of the file as bake would write it:" in lines
+        assert lines[-2] == (
+            f"If {package} was upgraded since, reinstall the previous {package} and run "
+            "`bake mc lock` first."
+        )
+        assert lines[-1].endswith("nothing written")
+
+    def test_file_never_locked_is_listed_as_bake_would_write_it_without_the_upgrade_hint(
+        self, ctx: Context, project: Path, capsys: pytest.CaptureFixture
+    ) -> None:
+        (project / "ci.yml").write_text(BLOCKS_V1.replace("end: true", "end: false"))
+        with ctx:
+            code = _sync_exit_code(BlocksSpace())
+
+        assert code == 2
+        err = strip_ansi(capsys.readouterr().err)
+        assert (
+            "ci.yml: expected 'end: true', but line 9 is 'end: false'.\n"
+            "You may edit, by line of the file as bake would write it:\n"
+        ) in err
+        assert "upgraded since" not in err
+
+
+def _with_previous_first_line(text: str) -> str:
+    first, rest = text.split("\n", 1)
+    previous = first.replace(HEADER, 'managed by bakefile; edit only the parts marked "editable"')
+    return f"{previous}\n{rest}"
+
+
+BLOCKS_V1_EDITED = (
+    BLOCKS_V1.replace("version: 1.0", "version: 1.5")
+    .replace("    - build\n", "    - build\n    - deploy\n")
+    .replace("# (editable) extra\n", "# (editable) extra\nmore: 1\n")
+)
+
+
+class TestPreviousFirstLine:
+    def test_edited_file_in_the_lock_is_refused_as_one_without_the_first_line(
+        self, ctx: Context, project: Path, capsys: pytest.CaptureFixture
+    ) -> None:
+        with ctx:
+            BlocksSpace().managed_content_sync()
+            (project / "ci.yml").write_text(_with_previous_first_line(BLOCKS_V1_EDITED))
+            before = _snapshot(project)
+            code = _sync_exit_code(BlocksSpace())
+
+        assert code == 2
+        assert _snapshot(project) == before
+        assert "header missing on a file bake.lock manages" in strip_ansi(capsys.readouterr().err)
+
+    def test_file_with_no_lock_entry_is_refused_as_one_without_the_first_line(
+        self, ctx: Context, project: Path, capsys: pytest.CaptureFixture
+    ) -> None:
+        (project / "ci.yml").write_text(_with_previous_first_line(BLOCKS_V1_EDITED))
+        before = _snapshot(project)
+        with ctx:
+            code = _sync_exit_code(BlocksSpace())
+
+        assert code == 2
+        assert _snapshot(project) == before
+        assert "exists without the managed header" in strip_ansi(capsys.readouterr().err)
+
+
+WITH_COMMENTS = """name: fixture
+# (editable) permissions
+{% editable permissions %}
+permissions: read
+{% endeditable %}
+runs-on: {% editable runs_on %}ubuntu{% endeditable %} # (editable)
+steps:
+    - name: checkout
+      # (editable) pin
+      uses: actions/checkout@{% editable pin %}abc # v1{% endeditable %}
+    # (editable) more steps below
+{% editable steps %}
+{% endeditable %}
+"""
+WITHOUT_LABELS = (
+    WITH_COMMENTS.replace("# (editable) permissions\n", "")
+    .replace(" # (editable)\n", "\n")
+    .replace("      # (editable) pin\n", "")
+)
+WITHOUT_LABELS_WRITTEN = f"""# {HEADER}
+name: fixture
+permissions: read
+runs-on: ubuntu
+steps:
+    - name: checkout
+      uses: actions/checkout@abc # v1
+    # (editable) more steps below
+"""
+LABEL_EDITS = {
+    "permissions": "permissions: write\n",
+    "runs_on": "macos",
+    "pin": "def # v2",
+    "steps": "    - run: mine\n",
+}
+WITHOUT_LABELS_EDITED = f"""# {HEADER}
+name: fixture
+permissions: write
+runs-on: macos
+steps:
+    - name: checkout
+      uses: actions/checkout@def # v2
+    # (editable) more steps below
+    - run: mine
+"""
+WITH_COMMENTS_EDITED = f"""# {HEADER}
+name: fixture
+# (editable) permissions
+permissions: write
+runs-on: macos # (editable)
+steps:
+    - name: checkout
+      # (editable) pin
+      uses: actions/checkout@def # v2
+    # (editable) more steps below
+    - run: mine
+"""
+MARKDOWN_WITH_COMMENT = """# Title
+
+<!-- (editable) this repo's own text -->
+
+{% editable body %}
+Default text.
+{% endeditable %}
+
+## Fixed
+"""
+MARKDOWN_COMMENT = "<!-- (editable) this repo's own text -->\n\n"
+MARKDOWN_WITHOUT_COMMENT = MARKDOWN_WITH_COMMENT.replace(MARKDOWN_COMMENT, "")
+MARKDOWN_TOP = f"<!-- {HEADER} -->\n\n# Title\n\n"
+MARKDOWN_EDIT = "Mine.\n\nIn two paragraphs.\n"
+WITHOUT_LABELS_EDITED_ENTRY = {
+    "template": f"{TEMPLATE_PACKAGE}:t2.yml",
+    "hash": _sha(WITHOUT_LABELS_EDITED),
+    "editable": LABEL_EDITS,
+}
+
+
+class TestDroppedComments:
+    @pytest.fixture
+    def spaces(self, make_template) -> tuple[BaseSpace, BaseSpace]:
+        return (
+            _template_space("ci.yml", make_template(WITH_COMMENTS)),
+            _template_space("ci.yml", make_template(WITHOUT_LABELS, "t2.yml")),
+        )
+
+    @pytest.fixture
+    def markdown_spaces(self, make_template) -> tuple[BaseSpace, BaseSpace]:
+        return (
+            _template_space("notes.md", make_template(MARKDOWN_WITH_COMMENT, "t.md")),
+            _template_space("notes.md", make_template(MARKDOWN_WITHOUT_COMMENT, "t2.md")),
+        )
+
+    def test_template_without_label_comments_writes_none(
+        self, ctx: Context, project: Path, spaces: tuple[BaseSpace, BaseSpace]
+    ) -> None:
+        with ctx:
+            spaces[1].managed_content_sync()
+
+        assert (project / "ci.yml").read_text() == WITHOUT_LABELS_WRITTEN
+
+    def test_unchanged_file_loses_the_dropped_comments(
+        self, ctx: Context, project: Path, spaces: tuple[BaseSpace, BaseSpace]
+    ) -> None:
+        old, new = spaces
+        with ctx:
+            old.managed_content_sync()
+            new.managed_content_sync()
+
+        assert (project / "ci.yml").read_text() == WITHOUT_LABELS_WRITTEN
+
+    def test_file_edited_and_locked_by_the_previous_bakelib_keeps_every_block(
+        self, ctx: Context, project: Path, spaces: tuple[BaseSpace, BaseSpace]
+    ) -> None:
+        old, new = spaces
+        with ctx:
+            old.managed_content_sync()
+            (project / "ci.yml").write_text(WITH_COMMENTS_EDITED)
+            old.managed_content_lock()
+            new.managed_content_sync()
+            upgraded = _snapshot(project)
+            new.managed_content_sync()
+
+        assert (project / "ci.yml").read_text() == WITHOUT_LABELS_EDITED
+        assert _lock_entry(project, "ci.yml") == WITHOUT_LABELS_EDITED_ENTRY
+        assert _snapshot(project) == upgraded
+
+    def test_file_edited_and_not_locked_stops_at_the_comment_above_an_inline_block(
+        self,
+        ctx: Context,
+        project: Path,
+        spaces: tuple[BaseSpace, BaseSpace],
+        capsys: pytest.CaptureFixture,
+    ) -> None:
+        old, new = spaces
+        package = _distribution(TEMPLATE_PACKAGE)
+        with ctx:
+            old.managed_content_sync()
+            (project / "ci.yml").write_text(WITH_COMMENTS_EDITED)
+            before = _snapshot(project)
+            capsys.readouterr()
+            code = _sync_exit_code(new)
+
+        assert code == 2
+        assert _snapshot(project) == before
+        lines = strip_ansi(capsys.readouterr().err).splitlines()
+        assert lines[0].endswith(
+            "ci.yml: expected '      uses: actions/checkout@abc # v1', "
+            "but line 8 is '      # (editable) pin'; the file changed since bake.lock was written."
+        )
+        assert lines[-2] == (
+            f"If {package} was upgraded since, reinstall the previous {package} and run "
+            "`bake mc lock` first."
+        )
+
+    def test_file_with_no_lock_entry_stops_at_the_comment_above_an_inline_block(
+        self,
+        ctx: Context,
+        project: Path,
+        spaces: tuple[BaseSpace, BaseSpace],
+        capsys: pytest.CaptureFixture,
+    ) -> None:
+        (project / "ci.yml").write_text(WITH_COMMENTS_EDITED)
+        before = _snapshot(project)
+        with ctx:
+            code = _sync_exit_code(spaces[1])
+
+        assert code == 2
+        assert _snapshot(project) == before
+        err = strip_ansi(capsys.readouterr().err)
+        assert (
+            "ci.yml: expected '      uses: actions/checkout@abc # v1', "
+            "but line 8 is '      # (editable) pin'.\n"
+        ) in err
+        assert "upgraded since" not in err
+
+    def test_lock_by_this_bakelib_does_not_read_an_edited_file_with_the_dropped_comments(
+        self, ctx: Context, project: Path, spaces: tuple[BaseSpace, BaseSpace]
+    ) -> None:
+        old, new = spaces
+        with ctx:
+            old.managed_content_sync()
+            (project / "ci.yml").write_text(WITH_COMMENTS_EDITED)
+            before = _snapshot(project)
+            new.managed_content_lock()
+            code = _sync_exit_code(new)
+
+        assert code == 2
+        assert _snapshot(project) == before
+
+    def test_edited_file_upgrades_once_its_dropped_comments_are_deleted_by_hand(
+        self, ctx: Context, project: Path, spaces: tuple[BaseSpace, BaseSpace]
+    ) -> None:
+        old, new = spaces
+        with ctx:
+            old.managed_content_sync()
+            (project / "ci.yml").write_text(WITHOUT_LABELS_EDITED)
+            new.managed_content_sync()
+
+        assert (project / "ci.yml").read_text() == WITHOUT_LABELS_EDITED
+        assert _lock_entry(project, "ci.yml") == WITHOUT_LABELS_EDITED_ENTRY
+
+    def test_file_edited_and_not_locked_keeps_a_trailing_comment_inside_its_inline_block(
+        self, ctx: Context, project: Path, make_template
+    ) -> None:
+        inline = "runs-on: {% editable runs_on %}ubuntu{% endeditable %}\nend: true\n"
+        old = _template_space("ci.yml", make_template(inline.replace("%}\n", "%} # (editable)\n")))
+        new = _template_space("ci.yml", make_template(inline, "t2.yml"))
+        ci = project / "ci.yml"
+        with ctx:
+            old.managed_content_sync()
+            ci.write_text(ci.read_text().replace("ubuntu", "macos"))
+            new.managed_content_sync()
+
+        assert ci.read_text() == f"# {HEADER}\nruns-on: macos # (editable)\nend: true\n"
+        assert _lock_entry(project, "ci.yml")["editable"] == {"runs_on": "macos # (editable)"}
+
+    def test_blocks_command_draws_an_edited_file_not_locked_as_bake_would_write_it(
+        self,
+        ctx: Context,
+        project: Path,
+        spaces: tuple[BaseSpace, BaseSpace],
+        capsys: pytest.CaptureFixture,
+    ) -> None:
+        old, new = spaces
+        with ctx:
+            old.managed_content_sync()
+            (project / "ci.yml").write_text(WITH_COMMENTS_EDITED)
+            capsys.readouterr()
+            new.managed_content_blocks("ci.yml")
+
+        captured = capsys.readouterr()
+        assert captured.out.splitlines() == [
+            f"4 parts are yours to edit, each named in < >{LEGEND_MARKS}".rstrip("\n"),
+            "",
+            f"1   # {HEADER}",
+            "2   name: fixture",
+            "  ┌ <permissions>",
+            "3 │ permissions: read",
+            "  └",
+            "4 │ runs-on: [ubuntu]   ← <runs_on>",
+            "5   steps:",
+            "6       - name: checkout",
+            "7 │       uses: actions/checkout@[abc # v1]   ← <pin>",
+            "8       # (editable) more steps below",
+            "  ┌ <steps> (empty, add lines here)",
+            "  └",
+        ]
+        assert "This is the file as bake would write it." in strip_ansi(captured.err)
+
+    def test_unchanged_markdown_file_loses_the_comment(
+        self, ctx: Context, project: Path, markdown_spaces: tuple[BaseSpace, BaseSpace]
+    ) -> None:
+        old, new = markdown_spaces
+        with ctx:
+            old.managed_content_sync()
+            new.managed_content_sync()
+
+        assert (project / "notes.md").read_text() == MARKDOWN_TOP + "Default text.\n\n## Fixed\n"
+        assert "editable" not in _lock_entry(project, "notes.md")
+
+    def test_markdown_file_edited_and_locked_keeps_its_block_and_loses_the_comment(
+        self, ctx: Context, project: Path, markdown_spaces: tuple[BaseSpace, BaseSpace]
+    ) -> None:
+        old, new = markdown_spaces
+        notes = project / "notes.md"
+        with ctx:
+            old.managed_content_sync()
+            notes.write_text(notes.read_text().replace("Default text.\n", MARKDOWN_EDIT))
+            old.managed_content_lock()
+            new.managed_content_sync()
+
+        assert notes.read_text() == f"{MARKDOWN_TOP}{MARKDOWN_EDIT}\n## Fixed\n"
+        assert _lock_entry(project, "notes.md")["editable"] == {"body": MARKDOWN_EDIT}
+
+    def test_markdown_file_edited_and_not_locked_keeps_the_comment_inside_its_block(
+        self, ctx: Context, project: Path, markdown_spaces: tuple[BaseSpace, BaseSpace]
+    ) -> None:
+        old, new = markdown_spaces
+        notes = project / "notes.md"
+        with ctx:
+            old.managed_content_sync()
+            notes.write_text(notes.read_text().replace("Default text.\n", MARKDOWN_EDIT))
+            edited = notes.read_text()
+            new.managed_content_sync()
+
+        assert notes.read_text() == edited
+        assert _lock_entry(project, "notes.md")["editable"] == {
+            "body": f"{MARKDOWN_COMMENT}{MARKDOWN_EDIT}"
+        }
+
+    def test_markdown_file_with_no_lock_entry_keeps_the_comment_inside_its_block(
+        self, ctx: Context, project: Path, markdown_spaces: tuple[BaseSpace, BaseSpace]
+    ) -> None:
+        notes = project / "notes.md"
+        edited = f"{MARKDOWN_TOP}{MARKDOWN_COMMENT}{MARKDOWN_EDIT}\n## Fixed\n"
+        notes.write_text(edited)
+        with ctx:
+            markdown_spaces[1].managed_content_sync()
+
+        assert notes.read_text() == edited
+        assert _lock_entry(project, "notes.md")["editable"] == {
+            "body": f"{MARKDOWN_COMMENT}{MARKDOWN_EDIT}"
+        }
 
 
 class TestTemplateGrammarErrors:
@@ -1264,8 +2089,27 @@ class TestTemplateGrammarErrors:
             pytest.param(
                 "t.yml",
                 "a: {% editable x %}1{% endeditable %}{% editable y %}2{% endeditable %}\n",
-                "editable block 'y' needs fixed text between",
+                "editable block 'y' needs fixed text between it "
+                "and the editable block 'x' before it: combine the two into one "
+                "editable block, or add a fixed line between them",
                 id="adjacent",
+            ),
+            pytest.param(
+                "t.yml",
+                "a:\n{% editable x %}\n  1\n{% endeditable %}\n\n"
+                "{% editable y %}\n  2\n{% endeditable %}\n",
+                "editable block 'y' needs fixed text that is not blank between it "
+                "and the editable block 'x' before it: combine the two into one "
+                "editable block, or add a fixed line between them",
+                id="blank-line-between-blocks",
+            ),
+            pytest.param(
+                "t.yml",
+                "a: {% editable x %}1{% endeditable %} {% editable y %}2{% endeditable %}\n",
+                "editable block 'y' needs fixed text that is not blank between it "
+                "and the editable block 'x' before it: combine the two into one "
+                "editable block, or add a fixed line between them",
+                id="space-between-inline-blocks",
             ),
             pytest.param(
                 "t.yml",
@@ -1304,6 +2148,17 @@ class TestTemplateGrammarErrors:
         assert code == 2
         assert message in strip_ansi(capsys.readouterr().err)
         assert list(project.iterdir()) == []
+
+    def test_inline_blocks_on_one_line_load_with_a_character_between(
+        self, ctx: Context, project: Path, make_template
+    ) -> None:
+        name = make_template(
+            "a: {% editable x %}1{% endeditable %}:{% editable y %}2{% endeditable %}\n"
+        )
+        with ctx:
+            _template_space("ci.yml", name).managed_content_sync()
+
+        assert (project / "ci.yml").read_text() == f"# {HEADER}\na: 1:2\n"
 
     def test_github_expressions_are_fixed_text(
         self, ctx: Context, project: Path, make_template
@@ -1556,7 +2411,7 @@ SPACE_LINES = (
     "**/.ssh/*_id_*\n**/.ssh/id_*\n**/.ssh/known_hosts\n*.local.md\n*.local.toml\n"
     ".claude/settings.local.json\n.claude/worktrees/\n.env*\n.playwright-mcp/\n.scratch\n"
 )
-REPO_BLOCK = "# (editable) more entries below\n"
+REPO_BLOCK = "# Your own entries go below\n"
 HAND_GITIGNORE = (
     "# Created by https://www.toptal.com/developers/gitignore/api/python\n"
     "__pycache__/\n\n### repo ###\n/out\n"
@@ -1759,20 +2614,21 @@ class TestRenovateConfig:
             ManagedRenovateSpace().managed_content_sync()
             written = renovate.read_text()
             edited = written.replace(
-                "    // (editable) more entries below\n",
-                "    // (editable) more entries below\n    automerge: true,\n",
+                'renovate-schema.json",\n', 'renovate-schema.json",\n    automerge: true,\n'
             ).replace('"config:recommended"]', '"config:recommended", ":semanticCommits"]')
             renovate.write_text(edited)
             ManagedRenovateSpace().managed_content_sync()
 
         assert written == (
             f"// {HEADER}\n{{\n"
-            '    $schema: "https://docs.renovatebot.com/renovate-schema.json",\n'
-            "    // (editable) presets\n"
             '    extends: ["config:recommended"],\n'
-            "    // (editable) more entries below\n}\n"
+            '    $schema: "https://docs.renovatebot.com/renovate-schema.json",\n}\n'
         )
         assert renovate.read_text() == edited
+        assert _lock_entry(project, ".github/renovate.json5")["editable"] == {
+            "extends": '    extends: ["config:recommended", ":semanticCommits"],\n',
+            "repo": "    automerge: true,\n",
+        }
         assert _lock_entry(project, ".github/renovate.json5")["editable"] == {
             "extends": '    extends: ["config:recommended", ":semanticCommits"],\n',
             "repo": "    automerge: true,\n",
@@ -1809,6 +2665,8 @@ class TestZervFlowGitHubActionsSpace:
 CI_PATH = ".github/workflows/ci.yml"
 CD_PATH = ".github/workflows/cd.yml"
 HAND_WRITTEN_JOB = "    monorepo-projects:\n        uses: ./.github/workflows/affected.yml\n"
+VERSIONING_BANNER = f"    # Versioning\n    # {'=' * 52}\n"
+ADDITIONAL_JOBS = "    # additional jobs\n"
 ZERV_PIN_BLOCKS = {
     CI_PATH: {
         "pin_check_pre_release_wislertt_zerv",
@@ -1834,10 +2692,11 @@ class TestCiCdWorkflows:
         written = (project / path).read_text()
         assert "    # Versioning\n" in written
         assert (
-            "        # (editable) pin\n"
             "        uses: wislertt/zerv/.github/workflows/shared-zerv-versioning.yml@"
         ) in written
-        assert written.endswith("\n\n    # (editable) more jobs below\n")
+        assert re.search(rf"{VERSIONING_BANNER}    [\w-]+:\n", written)
+        assert written.endswith(f"\n\n{ADDITIONAL_JOBS}")
+        assert written.count(ADDITIONAL_JOBS) == 1
         assert "editable" not in _lock_entry(project, path)
 
     @pytest.mark.parametrize("path", [CI_PATH, CD_PATH])
@@ -1851,6 +2710,7 @@ class TestCiCdWorkflows:
             workflow.write_text(edited)
             ManagedZervSpace().managed_content_sync()
 
+        assert edited.endswith(f"\n\n{ADDITIONAL_JOBS}{HAND_WRITTEN_JOB}")
         assert workflow.read_text() == edited
         assert _lock_entry(project, path)["editable"] == {"versioning": HAND_WRITTEN_JOB}
 
@@ -1948,7 +2808,6 @@ FLOW_WORKFLOW_PATHS = {TEST_PATH, LINT_PATH, PUBLISH_PATH}
 
 
 PINNED_SHA = re.compile(r"@[0-9a-f]{40}\b")
-REPO_JOBS_MARKER = "    # (editable) more jobs below\n"
 WORKFLOWS = [
     pytest.param(ManagedSecuritySpace, SECURITY_PATH, id="security"),
     pytest.param(RepoWorkflowsSpace, LINT_PATH, id="lint"),
@@ -1960,16 +2819,27 @@ PINNED_WORKFLOWS = [
     *WORKFLOWS,
     pytest.param(ManagedZervSpace, SEMANTIC_PR_PATH, id="semantic-pull-request"),
 ]
-REPO_STEPS_MARKER = "            # (editable) more steps below\n"
+# the last fixed line of the trivy step, which its steps block follows
+TRIVY_STEP_END = "              name: run-trivy-scan\n"
 STEPS_WORKFLOWS = [
-    pytest.param(RepoWorkflowsSpace, LINT_PATH, "lint_steps", id="lint"),
-    pytest.param(RepoWorkflowsSpace, PUBLISH_PATH, "publish_steps", id="publish"),
-    pytest.param(RepoWorkflowsSpace, TEST_PATH, "test_steps", id="test"),
-    pytest.param(ManagedSecuritySpace, SECURITY_PATH, "trivy_scan_steps", id="security-trivy"),
+    pytest.param(RepoWorkflowsSpace, LINT_PATH, "lint_steps", None, id="lint"),
+    pytest.param(RepoWorkflowsSpace, PUBLISH_PATH, "publish_steps", None, id="publish"),
+    pytest.param(RepoWorkflowsSpace, TEST_PATH, "test_steps", None, id="test"),
+    pytest.param(
+        ManagedSecuritySpace,
+        SECURITY_PATH,
+        "trivy_scan_steps",
+        TRIVY_STEP_END,
+        id="security-trivy",
+    ),
+    pytest.param(
+        ManagedSecuritySpace, SECURITY_PATH, "gitleaks_steps", None, id="security-gitleaks"
+    ),
     pytest.param(
         ManagedZervSpace,
         SEMANTIC_PR_PATH,
         "semantic_pull_request_steps",
+        None,
         id="semantic-pull-request",
     ),
 ]
@@ -1983,41 +2853,42 @@ class TestWorkflows:
             ManagedSecuritySpace().managed_content_sync()
 
         written = (project / SECURITY_PATH).read_text()
-        assert written.startswith(
-            f"# {HEADER}\nname: security\non:\n    # (editable) events\n    push:\n"
-        )
+        assert written.startswith(f"# {HEADER}\nname: security\non:\n    push:\n")
         assert (
             "    trivy-scan:\n"
             "        name: trivy-scan\n"
-            "        runs-on: ubuntu-latest # (editable)\n"
-            "        timeout-minutes: 10 # (editable)\n"
+            "        runs-on: ubuntu-latest\n"
+            "        timeout-minutes: 10\n"
             "        steps:\n"
         ) in written
         assert (
             "    gitleaks:\n"
             "        name: gitleaks\n"
-            "        runs-on: ubuntu-latest # (editable)\n"
-            "        timeout-minutes: 10 # (editable)\n"
+            "        runs-on: ubuntu-latest\n"
+            "        timeout-minutes: 10\n"
             "        steps:\n"
         ) in written
-        assert "              # (editable) pin\n              uses: aquasecurity/trivy-action@" in (
-            written
-        )
-        assert "              # (editable) pin\n              uses: gitleaks/gitleaks-action@" in (
-            written
+        assert (
+            "            - name: run-gitleaks\n              uses: gitleaks/gitleaks-action@"
+            in written
         )
         assert (
-            "              # (editable) trivy-action inputs\n"
+            "            - uses: aquasecurity/trivy-action@"
+            "ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0\n"
             "              with:\n"
             "                  scan-type: fs\n"
             "                  format: table\n"
             '                  exit-code: "1"\n'
-            '                  vuln-type: "os,library"\n\n'
-            + REPO_STEPS_MARKER
-            + "\n    gitleaks:\n"
+            '                  vuln-type: "os,library"\n'
+            "              name: run-trivy-scan\n"
+            "\n    gitleaks:\n"
         ) in written
-        assert written.count(REPO_STEPS_MARKER) == 2
-        assert written.endswith(REPO_JOBS_MARKER)
+        assert "jobs:\n    trivy-scan:\n" in written
+        assert written.endswith(
+            "              env:\n                  GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}\n"
+            f"\n{ADDITIONAL_JOBS}"
+        )
+        assert "(editable)" not in written
 
     def test_stored_block_a_release_renamed_is_dropped_with_a_note(
         self, ctx: Context, project: Path, capsys: pytest.CaptureFixture
@@ -2035,13 +2906,39 @@ class TestWorkflows:
             ManagedSecuritySpace().managed_content_sync()
 
         assert (project / SECURITY_PATH).read_text() == written
-        assert "        runs-on: ubuntu-latest # (editable)\n" in written
+        assert "        runs-on: ubuntu-latest\n" in written
         assert "editable" not in _lock_entry(project, SECURITY_PATH)
         assert (
             f"{SECURITY_PATH}: editable block 'trivy_runs_on' is no longer in the template, its "
             "content is dropped; move it if you need it:\n    self-hosted\n"
         ) in strip_ansi(capsys.readouterr().err)
         assert "cargo" not in written
+
+    def test_trivy_inputs_stored_under_the_block_name_with_the_with_line_are_dropped_with_a_note(
+        self, ctx: Context, project: Path, capsys: pytest.CaptureFixture
+    ) -> None:
+        lock = project / "bake.lock"
+        entry = f'[managed-content."{SECURITY_PATH}"]\n'
+        stored = '              with:\n                  exit-code: "0"\n'
+        with ctx:
+            ManagedSecuritySpace().managed_content_sync()
+            written = (project / SECURITY_PATH).read_text()
+            lock.write_text(
+                lock.read_text().replace(
+                    entry, f"{entry}editable.trivy_scan_with = {json.dumps(stored)}\n"
+                )
+            )
+            capsys.readouterr()
+            ManagedSecuritySpace().managed_content_sync()
+
+        assert (project / SECURITY_PATH).read_text() == written
+        assert "              with:\n                  scan-type: fs\n" in written
+        assert 'exit-code: "1"' in written
+        assert "editable" not in _lock_entry(project, SECURITY_PATH)
+        assert (
+            f"{SECURITY_PATH}: editable block 'trivy_scan_with' is no longer in the template, its "
+            "content is dropped; move it if you need it:\n"
+        ) in strip_ansi(capsys.readouterr().err)
 
     def test_company_space_inserts_trivy_inputs_and_a_job_at_the_security_hooks(
         self, ctx: Context, project: Path
@@ -2052,7 +2949,7 @@ class TestWorkflows:
                 files[SECURITY_PATH] = (
                     files[SECURITY_PATH]
                     .insert("trivy_scan_with", "severity: HIGH,CRITICAL\n")
-                    .insert("jobs", "audit:\n    runs-on: ubuntu-latest\n")
+                    .insert("jobs", "audit:\n    runs-on: ubuntu-latest\n\n")
                 )
                 return files
 
@@ -2071,12 +2968,14 @@ class TestWorkflows:
             '                  exit-code: "0"\n'
             '                  vuln-type: "os,library"\n'
             "                  severity: HIGH,CRITICAL\n"
-            "                  ignore-unfixed: true\n\n"
+            "                  ignore-unfixed: true\n"
+            "              name: run-trivy-scan\n"
         ) in workflow.read_text()
         assert workflow.read_text().endswith(
-            "    audit:\n        runs-on: ubuntu-latest\n" + REPO_JOBS_MARKER
+            "                  GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}\n"
+            f"\n    audit:\n        runs-on: ubuntu-latest\n\n{ADDITIONAL_JOBS}"
         )
-        assert set(_lock_entry(project, SECURITY_PATH)["editable"]) == {"trivy_scan_with"}
+        assert set(_lock_entry(project, SECURITY_PATH)["editable"]) == {"trivy_scan_inputs"}
 
     def test_company_space_inserts_gitleaks_env_and_repo_edits_permissions(
         self, ctx: Context, project: Path
@@ -2100,19 +2999,17 @@ class TestWorkflows:
 
         written = workflow.read_text()
         assert (
-            "# (editable) permissions\npermissions:\n"
-            "    contents: read\n    pull-requests: write\n\n"
-            "# (editable) concurrency\nconcurrency:\n"
+            "permissions:\n    contents: read\n    pull-requests: write\n\nconcurrency:\n"
         ) in written
         assert (
+            "              env:\n"
+            "                  GITLEAKS_LICENSE: ${{ secrets.GITLEAKS_LICENSE }}\n"
             "                  GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}\n"
-            "                  # (editable) more gitleaks-action env\n"
-            "                  GITLEAKS_LICENSE: ${{ secrets.GITLEAKS_LICENSE }}\n\n"
         ) in written
-        assert set(_lock_entry(project, SECURITY_PATH)["editable"]) == {"permissions"}
+        assert set(_lock_entry(project, SECURITY_PATH)["editable"]) == {"workflow_keys"}
 
     @pytest.mark.parametrize(("space", "path"), PINNED_WORKFLOWS)
-    def test_each_pin_and_runs_on_carries_its_editable_note(
+    def test_no_pin_or_inline_block_carries_an_editable_comment(
         self, ctx: Context, project: Path, space: type[BaseSpace], path: str
     ) -> None:
         with ctx:
@@ -2122,9 +3019,9 @@ class TestWorkflows:
         uses = [i for i, line in enumerate(lines) if PINNED_SHA.search(line)]
         runs_on = [line for line in lines if "runs-on:" in line or "timeout-minutes:" in line]
         assert uses
-        assert all(lines[i - 1].strip() == "# (editable) pin" for i in uses)
+        assert all("(editable)" not in lines[i - 1] for i in uses)
         assert runs_on
-        assert all(line.endswith(" # (editable)") for line in runs_on)
+        assert all("(editable)" not in line for line in runs_on)
 
     def test_lint_workflow_lints_every_tier_and_runs_no_hook_tool_without_one(
         self, ctx: Context, project: Path
@@ -2137,13 +3034,12 @@ class TestWorkflows:
         assert (
             "jobs:\n"
             "    lint:\n        name: lint\n"
-            "        runs-on: ubuntu-latest # (editable)\n"
-            "        timeout-minutes: 30 # (editable)\n"
+            "        runs-on: ubuntu-latest\n"
+            "        timeout-minutes: 30\n"
             "        steps:\n"
         ) in written
-        assert "              run: bake lint --all-tiers\n" in written
+        assert written.endswith(f"              run: bake lint --all-tiers\n\n{ADDITIONAL_JOBS}")
         assert "pre-commit" not in written
-        assert written.endswith(REPO_JOBS_MARKER)
 
     def test_lint_workflow_runs_and_caches_the_hook_tool_before_linting_every_tier(
         self, ctx: Context, project: Path
@@ -2170,17 +3066,16 @@ class TestWorkflows:
         assert (
             "    publish:\n"
             "        name: publish\n"
-            "        runs-on: ubuntu-latest # (editable)\n"
-            "        timeout-minutes: 15 # (editable)\n"
+            "        runs-on: ubuntu-latest\n"
+            "        timeout-minutes: 15\n"
             "        steps:\n"
         ) in written
         assert "                  VERSION: ${{ inputs.version }}\n" in written
-        assert (
+        assert written.endswith(
             '              run: bake publish --registry "$REGISTRY" --version "$VERSION"\n'
-            in written
+            f"\n{ADDITIONAL_JOBS}"
         )
         assert not [line for line in written.splitlines() if "run:" in line and "inputs." in line]
-        assert written.endswith(REPO_JOBS_MARKER)
 
     @pytest.mark.parametrize("space", [ManagedPythonSpace, ManagedPythonLibSpace])
     def test_python_spaces_write_no_github_workflow(
@@ -2209,22 +3104,31 @@ class TestWorkflows:
         assert "a" * 40 in "".join(_lock_entry(project, path)["editable"].values())
 
     @pytest.mark.parametrize(("space", "path"), PINNED_WORKFLOWS)
-    def test_repo_only_job_after_the_last_marker_is_kept(
+    def test_repo_only_job_under_the_additional_jobs_line_is_kept(
         self, ctx: Context, project: Path, space: type[BaseSpace], path: str
     ) -> None:
         job = "    mine:\n        runs-on: ubuntu-latest\n        steps:\n            - run: true\n"
         workflow = project / path
         with ctx:
             space().managed_content_sync()
-            workflow.write_text(workflow.read_text() + job)
+            edited = workflow.read_text() + job
+            workflow.write_text(edited)
             space().managed_content_sync()
 
-        assert workflow.read_text().endswith(REPO_JOBS_MARKER + job)
+        assert edited.endswith(f"\n\n{ADDITIONAL_JOBS}{job}")
+        assert edited.count(ADDITIONAL_JOBS) == 1
+        assert workflow.read_text() == edited
         assert _lock_entry(project, path)["editable"] == {"jobs": job}
 
-    @pytest.mark.parametrize(("space", "path", "block"), STEPS_WORKFLOWS)
+    @pytest.mark.parametrize(("space", "path", "block", "marker"), STEPS_WORKFLOWS)
     def test_repo_step_after_the_last_step_is_kept_across_sync_and_upgrade(
-        self, ctx: Context, project: Path, space: type[BaseSpace], path: str, block: str
+        self,
+        ctx: Context,
+        project: Path,
+        space: type[BaseSpace],
+        path: str,
+        block: str,
+        marker: str | None,
     ) -> None:
         base: Any = space
 
@@ -2253,21 +3157,28 @@ class TestWorkflows:
                     upgrade(jobs.workflows)
                 return jobs
 
-        step = "            - name: mine\n              run: true\n"
+        # the repo writes its own blank line above its step; a marker is the fixed line before it
+        step = "\n            - name: mine\n              run: true\n"
+        job_end = f"\n{ADDITIONAL_JOBS}"
         workflow = project / path
         with ctx:
             space().managed_content_sync()
-            workflow.write_text(
-                workflow.read_text().replace(REPO_STEPS_MARKER, REPO_STEPS_MARKER + step, 1)
+            written = workflow.read_text()
+            assert written.endswith(job_end)
+            edited = (
+                written.replace(marker, marker + step, 1)
+                if marker
+                else written.removesuffix(job_end) + step + job_end
             )
+            workflow.write_text(edited)
             space().managed_content_sync()
             synced = workflow.read_text()
             UpgradedSpace().managed_content_sync()
 
         upgraded = workflow.read_text()
-        assert REPO_STEPS_MARKER + step in synced
+        assert synced == edited
         assert "        timeout-minutes: 30\n" in upgraded
-        assert REPO_STEPS_MARKER + step in upgraded
+        assert step in upgraded
         assert _lock_entry(project, path)["editable"] == {block: step}
 
 
@@ -2437,8 +3348,20 @@ class TestBakefileValues:
                 "a:\n{% editable x %}\n{% endeditable %}\n{{ bakefile.extra_jobs }}\n"
                 "{{ bakefile.project_name }}\n",
                 "bakefile value 'extra_jobs' needs fixed text between it "
-                "and the editable block 'x'",
+                "and the editable block 'x' before it: add a fixed line between them",
                 id="adjacent",
+            ),
+            pytest.param(
+                "a:\n{% editable x %}\n{% endeditable %}\n\n{{ bakefile.extra_jobs }}\n",
+                "bakefile value 'extra_jobs' needs fixed text that is not blank between it "
+                "and the editable block 'x' before it: add a fixed line between them",
+                id="blank-line-after-block",
+            ),
+            pytest.param(
+                "a:\n{{ bakefile.extra_jobs }}\n\n{% editable x %}\n{% endeditable %}\n",
+                "editable block 'x' needs fixed text that is not blank between it "
+                "and the bakefile value 'extra_jobs' before it: add a fixed line between them",
+                id="blank-line-before-block",
             ),
             pytest.param(
                 "a: {{ bakefile.extra_jobs }}\n# {{ bakefile.project_name }}\n",
@@ -2758,24 +3681,6 @@ class TestGitignoreTemplates:
         assert github.calls == []
         assert lint_code == 0
         assert _snapshot(project) == written
-
-    def test_file_with_the_unlabelled_marker_keeps_its_commit_on_sync(
-        self, ctx: Context, project: Path, github: FakeGitHub
-    ) -> None:
-        gitignore = project / ".gitignore"
-        with ctx:
-            ManagedSpace().managed_content_sync()
-            labelled = gitignore.read_text()
-            unlabelled = labelled.replace("# (editable) more entries below\n", "# (editable)\n")
-            gitignore.write_text(unlabelled)
-            lock = project / "bake.lock"
-            lock.write_text(lock.read_text().replace(_sha(labelled), _sha(unlabelled)))
-            github.calls.clear()
-            github.sha = SHA_2
-            ManagedSpace().managed_content_sync()
-
-        assert github.calls == []
-        assert gitignore.read_text() == labelled
 
     @pytest.mark.parametrize(
         ("space", "paths", "fetched"),

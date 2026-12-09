@@ -1,26 +1,34 @@
 import re
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 
 from .checks import gitignored, report_problems
 from .steering import (
     AGENTS_MD,
+    AGENTS_POINTERS,
+    AGENTS_RULES,
     CODING_STANDARDS_MD,
     GLOSSARY_MAP,
     RETRO_LABELS,
+    SECTION_HEADING,
     STEERING_MD,
     Load,
 )
 
 MAP_HEADING = "## Steering map"
-REPO_ROWS_MARKER = "<!-- (editable) this repo's own rows -->"
 DOC_SUFFIXES = (".md", ".mdx")
 NOTES_MAX_LINES = 10
 NOTES_MAX_CHARS = 200
 READ_LINE = "Read"
+# name: the fix a `##` heading inside the block needs
+SECTION_FIXES = {
+    AGENTS_POINTERS: "a section of its own goes in a pointed doc, with one line here",
+    AGENTS_RULES: "group rules with `###`, or move the section to a pointed doc",
+}
 _NOTE = re.compile(r"- \*\*(?P<label>[^*]+)\*\*: \S.*")
 _LINK = re.compile(r"\]\(\./([^)\s#]+)")
+_TABLE = re.compile(r"(?:^\|.*\n)+", re.MULTILINE)
 _ROW = re.compile(r"^\|(?P<file>[^|]*)\|(?P<load>[^|]*)\|", re.MULTILINE)
 _FENCE = re.compile(r"^(```|~~~).*?^\1", re.MULTILINE | re.DOTALL)
 _SPAN = re.compile(r"`([^`\n]+)`")
@@ -61,6 +69,8 @@ _EXTENSIONS = frozenset(
 _LOADS = {load.value: load for load in Load}
 
 RepoText = Callable[[str, str], str]
+# one editable block of AGENTS.md: its first line in the file, and its text
+BlockLines = tuple[int, str]
 
 
 @dataclass(frozen=True)
@@ -82,13 +92,28 @@ def check_steering(
     pushed_limit: CharLimit,
     standards_limit: CharLimit,
     retro_notes: list[Path],
+    blocks: Mapping[str, BlockLines] | None = None,
 ) -> None:
     report_problems(
         [
             *_problems(root, repo_text, pushed_limit, standards_limit),
+            *_section_problems(blocks or {}),
             *(p for notes in retro_notes for p in _notes_problems(root, notes)),
         ]
     )
+
+
+def _section_problems(blocks: Mapping[str, BlockLines]) -> Iterator[str]:
+    # the repo adds no section of its own: a `##` heading inside a block fails
+    for name, (first, text) in blocks.items():
+        if name not in SECTION_FIXES:
+            continue
+        for offset, line in enumerate(text.splitlines()):
+            if line.startswith(SECTION_HEADING):
+                yield (
+                    f"{AGENTS_MD}:{first + offset}: a `##` heading in block {name!r}; "
+                    f"{SECTION_FIXES[name]}"
+                )
 
 
 def _problems(
@@ -112,10 +137,15 @@ def _problems(
 
 
 def _pointed(steering_text: str, repo_rows: str) -> list[str]:
-    bake_rows, _, _ = steering_text.partition(REPO_ROWS_MARKER)
     # bake's example repo row is checked only once the repo edits the block
-    rows = [*_rows(bake_rows), *_rows(repo_rows)]
+    rows = [*_rows(_first_table_of_the_map(steering_text)), *_rows(repo_rows)]
     return list(dict.fromkeys(p for row in rows if row.load is Load.POINTED for p in row.paths))
+
+
+def _first_table_of_the_map(steering_text: str) -> str:
+    _, _, tables = steering_text.partition(f"\n{MAP_HEADING}\n")
+    table = _TABLE.search(tables)
+    return table[0] if table else ""
 
 
 def _rows(text: str) -> list[MapRow]:

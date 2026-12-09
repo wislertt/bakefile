@@ -3,114 +3,123 @@ revision = 1
 
 [managed-content.".github/renovate.json5"]
 template = "bakelib.spaces.misc:renovate.json5"
-hash = "sha256:59eb99629084464ad3ac90c5e105bbcd2f0d6cf7e84f32d07e5b95a263bd97fb"
+hash = "sha256:7ba3382d48d30cceb5d55074b7b12371ff09e6cf217f1a3e2638a676a03138ef"
 
 [managed-content.".github/workflows/cd.yml"]
 template = "bakelib.spaces.github_actions:cd.yml"
-hash = "sha256:922c61fb0613bfb2a9e6a241c5874c9bfef39533f0689d6fde8d7ae38f37c027"
+hash = "sha256:ba1448f7eeb240bfd37730bff5ef322633d8ce77bb98dd0c55a96301b7e75a1a"
 editable.checks = "    demo:\n        uses: $/.github/workflows/demo.yml\n"
 editable.deploy_without_env = "    publish-test-pypi:\n        needs: zerv-versioning\n        uses: $/.github/workflows/publish.yml\n        with:\n            version: ${{ fromJson(needs.zerv-versioning.outputs.versions).pep440 }}\n            registry: test-pypi\n            allow_fail: true # test-pypi is unreliable\n        # repository secrets; to use an environment, edit this job and drop the ignore\n        # jactionlint ignore=secrets-outside-env\n        secrets:\n            PYPI_API_TOKEN: ${{ secrets.TEST_PYPI_API_TOKEN }}\n"
 
 [managed-content.".github/workflows/ci.yml"]
 template = "bakelib.spaces.github_actions:ci.yml"
-hash = "sha256:bce35379317204205dd62bad0438a3ad3b99724af996f4828ec045a8afec50ae"
+hash = "sha256:ca1ecbb369a9f96299c5f0a2b443616d4575e79225691f11c217ade67cd2675f"
 editable.checks = "    demo:\n        uses: $/.github/workflows/demo.yml\n"
 editable.deploy_without_env = "    publish-test-pypi:\n        if: ${{ needs.check-pre-release.outputs.has_label == 'true' }}\n        needs: [zerv-versioning, check-pre-release]\n        uses: $/.github/workflows/publish.yml\n        with:\n            version: ${{ fromJson(needs.zerv-versioning.outputs.versions).pep440 }}\n            registry: test-pypi\n            allow_fail: true # test-pypi is unreliable\n        # repository secrets; to use an environment, edit this job and drop the ignore\n        # jactionlint ignore=secrets-outside-env\n        secrets:\n            PYPI_API_TOKEN: ${{ secrets.TEST_PYPI_API_TOKEN }}\n\n    # a release candidate: published with the pre-release tag, without waiting for the checks\n    publish-pypi:\n        if: ${{ needs.check-pre-release.outputs.is_valid == 'true' }}\n        needs: [zerv-versioning, check-pre-release]\n        uses: $/.github/workflows/publish.yml\n        with:\n            version: ${{ fromJson(needs.zerv-versioning.outputs.versions).pep440 }}\n            registry: pypi\n        # repository secrets; to use an environment, edit this job and drop the ignore\n        # jactionlint ignore=secrets-outside-env\n        secrets:\n            PYPI_API_TOKEN: ${{ secrets.PYPI_API_TOKEN }}\n"
 
 [managed-content.".github/workflows/lint.yml"]
 template = "bakelib.spaces.github_actions:lint.yml"
-hash = "sha256:a32bdebede6298ad68a96adc48a7b2b4b2e1737e7978a9e508d64e394842f2d2"
+hash = "sha256:167f9c85f06b7ee59482db5b372ae949689017c1df50050af876c5a5a38eb08f"
 
 [managed-content.".github/workflows/publish.yml"]
 template = "bakelib.spaces.github_actions:publish.yml"
-hash = "sha256:1b75bb591ce68916a6048c4339d1473c53550b736256405738f3891df7e429b2"
+hash = "sha256:6c2aa6e055abf22f4900aad3596f0e325b4f1b8bafd54e1eb1eb356bbba319e9"
 
 [managed-content.".github/workflows/security.yml"]
 template = "bakelib.spaces.github_actions:security.yml"
-hash = "sha256:f96afe2d05e14a272de58b83f2081a98c21a046804edb560307f13f2c19612d9"
+hash = "sha256:10b1f1732f11a7c0522dbb25d6e184eaba34e1eb7bd39da4613ad8574f0304f4"
 
 [managed-content.".github/workflows/semantic-pull-request.yml"]
 template = "bakelib.spaces.github_actions:semantic-pull-request.yml"
-hash = "sha256:8689c9531aa4215f0f992b5886217c8799734774e8ec1f3e4908ebc1e5ed5857"
+hash = "sha256:480c37172bec56392f444891a160481d3b620d3eb01e1761ad26039b160203ac"
 
 [managed-content.".github/workflows/test.yml"]
 template = "bakelib.spaces.github_actions:test.yml"
-hash = "sha256:9651d0db8006fef4c1481796c2067903c82e576cad67e8252a6dd8359a76b732"
+hash = "sha256:c24a23c08f4233ea2aa72579141102954b0b3a63427158ddcc4e56beb66fec4a"
 editable.jobs = "    test-integration:\n        name: test-integration\n        strategy:\n            fail-fast: false\n            matrix:\n                os: [ubuntu-latest, windows-latest, macos-latest]\n                python-version: ${{ fromJson(inputs.python_versions) }}\n        runs-on: ${{ matrix.os }}\n        timeout-minutes: 30\n\n        steps:\n            - name: checkout\n              uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1\n              with:\n                  fetch-depth: 0\n\n            - name: set-python-version\n              env:\n                  PYTHON_VERSION: ${{ matrix.python-version }}\n              run: echo \"$PYTHON_VERSION\" > .python-version\n\n            - name: setup-mise\n              uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0\n\n            - name: cache-venv\n              env:\n                  CACHE_KEY_PREFIX: venv-${{ github.workflow }}-${{ github.job }}-${{ runner.os }}-${{ matrix.python-version }}\n                  CACHE_KEY_DEPS: ${{ hashFiles('uv.lock') }}\n              uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0\n              with:\n                  path: |\n                      ~/.local/share/uv\n                      ~/.cache/uv\n                      ${{ github.workspace }}/.venv\n                  key: ${{ env.CACHE_KEY_PREFIX }}-${{ env.CACHE_KEY_DEPS }}-${{ github.run_id }}-${{ github.run_attempt }}\n                  restore-keys: |\n                      ${{ env.CACHE_KEY_PREFIX }}-${{ env.CACHE_KEY_DEPS }}-\n                      ${{ env.CACHE_KEY_PREFIX }}-\n\n            - name: install-dependencies\n              run: uv sync --all-extras --all-groups --frozen\n\n            - name: setup-path\n              run: |\n                  if [ \"$RUNNER_OS\" == \"Windows\" ]; then\n                      echo \"$GITHUB_WORKSPACE/.venv/Scripts\" >> \"$GITHUB_PATH\"\n                  else\n                      echo \"$GITHUB_WORKSPACE/.venv/bin\" >> \"$GITHUB_PATH\"\n                  fi\n\n            - name: run-integration-tests\n              run: bake test-integration\n\n    test-e2e:\n        name: test-e2e\n        strategy:\n            fail-fast: false\n            matrix:\n                os: [ubuntu-latest, windows-latest, macos-latest]\n                python-version: ${{ fromJson(inputs.python_versions) }}\n        runs-on: ${{ matrix.os }}\n        timeout-minutes: 30\n\n        steps:\n            - name: checkout\n              uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1\n              with:\n                  fetch-depth: 0\n\n            - name: set-python-version\n              env:\n                  PYTHON_VERSION: ${{ matrix.python-version }}\n              run: echo \"$PYTHON_VERSION\" > .python-version\n\n            - name: setup-mise\n              uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0\n\n            - name: cache-venv\n              env:\n                  CACHE_KEY_PREFIX: venv-${{ github.workflow }}-${{ github.job }}-${{ runner.os }}-${{ matrix.python-version }}\n                  CACHE_KEY_DEPS: ${{ hashFiles('uv.lock') }}\n              uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0\n              with:\n                  path: |\n                      ~/.local/share/uv\n                      ~/.cache/uv\n                      ${{ github.workspace }}/.venv\n                  key: ${{ env.CACHE_KEY_PREFIX }}-${{ env.CACHE_KEY_DEPS }}-${{ github.run_id }}-${{ github.run_attempt }}\n                  restore-keys: |\n                      ${{ env.CACHE_KEY_PREFIX }}-${{ env.CACHE_KEY_DEPS }}-\n                      ${{ env.CACHE_KEY_PREFIX }}-\n\n            - name: install-dependencies\n              run: uv sync --all-extras --all-groups --frozen\n\n            - name: setup-path\n              run: |\n                  if [ \"$RUNNER_OS\" == \"Windows\" ]; then\n                      echo \"$GITHUB_WORKSPACE/.venv/Scripts\" >> \"$GITHUB_PATH\"\n                  else\n                      echo \"$GITHUB_WORKSPACE/.venv/bin\" >> \"$GITHUB_PATH\"\n                  fi\n\n            # the cells build their own environments in a temp uv cache, never in the cached one\n            - name: run-e2e-tests\n              run: bake test-e2e\n"
 
 [managed-content.".gitignore"]
 template = "bakelib.spaces.base:gitignore"
-hash = "sha256:16b15d7136e83181f659c16e5c9188abd7260440450da74477cd876703273249"
+hash = "sha256:e5d31f940cef9d93b48acf5e345fc170997bd2d4a3b4403d91e32a726637f0e6"
 editable.repo = "### Claude Code ###\n# Internal tracking cache\n.claude/tsc-cache/\n\n.playwright-mcp\n*.local.toml\n.scratch\n\n# bakelib's lib package, not a build folder\n!src/bakelib/spaces/lib/\n!tests/unit/bakelib/spaces/lib/\n"
 
 [managed-content.".pre-commit-config.yaml"]
 template = "bakelib.spaces.git_hooks:pre-commit-config.yaml"
-hash = "sha256:fcd9a6c21fd05df6a45bc3581612d0e75e6de24a114c5dbd298644c57fa5acf3"
+hash = "sha256:abcd612b49971f0a16a60225343310305d09b09ff652e8b48751f27f753851ef"
 editable.check_yaml_options = "            # managed-content templates hold tags, so they are not valid YAML\n            exclude: /managed/\n"
 
 [managed-content.".releaserc.mjs"]
 template = "bakelib.spaces.github_actions:releaserc.mjs"
-hash = "sha256:a97b10fab399be4b3a8561a26aa437c320832aef696bccad859538ed92f72e08"
+hash = "sha256:e23eecb1ffde4f227e64934fbe76bc3eba6334d80ddfe99e05911d6c0cb0b423"
 
 [managed-content.".tracker/active/.gitkeep"]
 template = "bakelib.factories:gitkeep"
-hash = "sha256:028cac4130fb7329445bc890023ab31807ac6a75ad6517cf0f018cfb66bf21f9"
+hash = "sha256:13e6e02320f249367d6d5acc524add750c7d1fc11cad0bf6e7a3a7966c34253f"
 
 [managed-content.".tracker/archive/.gitkeep"]
 template = "bakelib.factories:gitkeep"
-hash = "sha256:028cac4130fb7329445bc890023ab31807ac6a75ad6517cf0f018cfb66bf21f9"
+hash = "sha256:13e6e02320f249367d6d5acc524add750c7d1fc11cad0bf6e7a3a7966c34253f"
 
 [managed-content.".tracker/backlog/.gitkeep"]
 template = "bakelib.factories:gitkeep"
-hash = "sha256:028cac4130fb7329445bc890023ab31807ac6a75ad6517cf0f018cfb66bf21f9"
+hash = "sha256:13e6e02320f249367d6d5acc524add750c7d1fc11cad0bf6e7a3a7966c34253f"
 
 [managed-content."AGENTS.md"]
 template = "bakelib.factories:agents.md"
-hash = "sha256:5b5d3e34fbf147a1eeca811ac118b5088442344bdbc2594e21bfa31eccdf80ce"
-editable.body = "- Read `docs/reference/architecture.md` before changing how bake finds, loads or runs a `bakefile.py`.\n- Read `src/bake/bakebook/README.md` before changing the Bakebook class, commands, env vars or context.\n- Read `src/bake/ui/README.md` before printing with the `console` helpers.\n- Read `src/bake/ui/logger/README.md` before changing logging config.\n- Read `docs/reference/ci-caching.md` before writing a GitHub Actions cache step.\n- Read \"Rules for templates\" in `docs/site/bakelib/managed-content.mdx` before writing or changing a managed-content template.\n- Read `src/bakelib/factories/README.md` before changing a Factory or a file it manages.\n- Read `tests/README.md` before writing tests or trying a Space with a real `bake` run.\n\n## Working rules\n\n- Run targeted tests (`uv run pytest <path>::<test> -v`) during development. The full suite takes about 80 seconds; the developer runs `bake test` before committing.\n- Write no docstrings, not even placeholders; the developer adds them where needed.\n- Do not commit automatically.\n- When working from a task list, do exactly the task named (e.g. \"1.1\") and stop for review.\n"
-editable.intro = "# AGENTS.md\n\n**bakefile** is a Python task runner (Make/Justfile alternative) that uses OOP for task reuse, and manages tasks for any project type. Two CLIs: `bake` runs tasks from `bakefile.py`; `bakefile` manages bakefile.py files and their environments.\n"
+hash = "sha256:39db1890a7281e9958d5718a7a7407e1a03d28782567405ea295ecc62b92acc7"
+editable.intro = "**bakefile** is a Python task runner (Make/Justfile alternative) that uses OOP for task reuse, and manages tasks for any project type. Two CLIs: `bake` runs tasks from `bakefile.py`; `bakefile` manages bakefile.py files and their environments.\n"
+editable.pointers = "- Read `docs/reference/architecture.md` before changing how bake finds, loads or runs a `bakefile.py`.\n- Read `docs/reference/ci-caching.md` before writing a GitHub Actions cache step.\n- Read \"Rules for templates\" in `docs/site/bakelib/managed-content.mdx` before writing or changing a managed-content template.\n- Read `src/bake/bakebook/README.md` before changing the Bakebook class, commands, env vars or context.\n- Read `src/bake/ui/README.md` before printing with the `console` helpers.\n- Read `src/bake/ui/logger/README.md` before changing logging config.\n- Read `src/bakelib/factories/README.md` before changing a Factory or a file it manages.\n- Read `tests/README.md` before writing tests or trying a Space with a real `bake` run.\n"
+editable.rules = "- Run targeted tests (`uv run pytest <path>::<test> -v`) during development. The full suite (`bake test`) takes about 80 seconds; run it before you call the work done.\n- Write no docstrings, not even placeholders; the developer adds them where needed.\n- Do not commit automatically.\n- When working from a task list, do exactly the task named (e.g. \"1.1\") and stop for review.\n"
 
 [managed-content."CODING_STANDARDS.md"]
 template = "bakelib.factories:coding-standards.md"
-hash = "sha256:a8a156c44d412ba931b910540c6332d246791c4742d49bf34eeb6ba937dc652c"
-editable.body = "The lint command runs `ruff` and `ty`.\n\n## Naming\n\n- Name the variable `bakebook` (never `bakebook_app`, `bakebook_cli`), in user `bakefile.py` files, internal code, tests and docs.\n\n## Types\n\n- Put `Field()` inside `Annotated` (`Name = Annotated[str, Field(min_length=1)]`), not on the assignment.\n\n## Docstrings\n\n- Multi-line docstrings use NumPy format.\n\n## Spaces: the seam rule\n\nEvery repo- or stack-dependent part of a Space is a named seam a repo reaches without copying. A repo that must copy a method, a template or a private name to change one thing ends up with a staging package. New and changed Spaces are reviewed against this rule.\n\n| What varies                         | Seam                                                                                                                                                                                                   |\n| ----------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |\n| A step of a command                 | A named step: a step in `_get_lint_steps()`, `_get_setup_dev_steps()`, `_get_update_steps()` or `_get_managed_sync_steps()`, a CI step in `_get_ci_steps()`. Never a call buried in a method           |\n| A value (script name, file, branch) | A class-attribute setting with a default, `None` to skip where that makes sense (`lint_script`, `trivyignore_file`, `release_branch`)                                                                  |\n| Text in a shipped template          | An editable block for facts only the repo knows, a bakefile value for a structured variation, or a template hook a Space inserts at (\"Rules for templates\" in `docs/site/bakelib/managed-content.mdx`) |\n| A whole template                    | Its entry in `_get_managed_files()`, replaceable with `ManagedFile.from_text(...)`; anything the Space adds goes in after it                                                                           |\n| A stack (Python, Node, Rust)        | The `BaseSpace` stack methods (install commands, CI cache paths and key files, CI steps, test matrix, test inputs) feeding shared templates, never a copy per stack                                    |\n\n- A repo changes a step by name (`add`, `replace` and `remove` on `LintSteps`, `SetupDevSteps` and `UpdateSteps`; replace, `del`, add on the CI and managed sync step mappings), so a step bakelib adds later still reaches it. Skipping a parent method with `super(SomeBakelibClass, self)` means a seam is missing.\n- A seam's name is public: no repo should import a `_private` name from bakelib to reach it.\n\n## Environment variables\n\n- A **setting** is named `BAKE_NAME`: a user may set it, the site documents it, and it stays stable.\n- An **internal variable** is named `_BAKE_NAME`: one bake process sets it for another. It is not documented on the site, may change in any release, and a user never sets it.\n- Each internal variable has one `ENV__BAKE_NAME` constant in `src/bake/utils/settings.py`, the only place its string appears. One the launcher reads lives in `_bake_launcher` (which cannot import `bake`) and `settings.py` re-exports it.\n- bake strips every inherited `_BAKE_*` variable from the commands it runs (`_prepare_subprocess_env`), so a `ctx.run(\"bake ...\")` or a foreach child never inherits one. The code that starts the intended child passes the variable in `env=` explicitly. The one exception is `_BAKE_NESTED`: `_prepare_subprocess_env` sets it on every command run while this bake is nested, holds the output (a captured run) or runs inside a step, since bake cannot tell which command starts another bake, and other tools ignore it.\n\n## Testing\n\n- With the `mock_ctx` fixture, assert on captured stderr (`capsys`) instead of patching. Dry-run prints every command, so output shows what would run and in what order. Patch only for error paths that would end the test, external services, or complex dependencies.\n\n```python\n# Bad: patching run to capture commands\nwith mock_ctx, patch.object(mock_ctx, \"run\", side_effect=capture_run):\n    utils.setup_tools()\n\n# Good: read the dry-run output\nwith mock_ctx:\n    utils.setup_tools()\nerr = strip_ansi(capsys.readouterr().err)\nassert \"git submodule update --init --recursive\" in err\n```\n\n## Lint checks\n\n- A new lint check of repo files reports through `report_problems` and filters with `gitignored` from `src/bakelib/factories/checks.py`, not its own copies.\n\n## House rules\n\n- In prose and in comments, write a comma, a colon, parentheses or a new sentence where an em dash or an en dash would go.\n"
+hash = "sha256:e2cb439ab2d93af67aa5f369d6cd856133cf4bb3e046377c8e7db56364772135"
+editable.body = "## Docstrings\n\n- Multi-line docstrings use NumPy format.\n\n## Spaces: the seam rule\n\nEvery repo- or stack-dependent part of a Space is a named seam a repo reaches without copying. A repo that must copy a method, a template or a private name to change one thing ends up with a staging package. New and changed Spaces are reviewed against this rule.\n"
 
 [managed-content."CONTRIBUTING.md"]
 template = "bakelib.factories:contributing.md"
-hash = "sha256:6f19b328856111aebe79e169cafb83b48d5c74cfd0c159285b75ee2e68805582"
-editable.repo = "- Architecture and load flow: [docs/reference/architecture.md](./docs/reference/architecture.md).\n- `bake lint --all-tiers` (`-a`) runs every tier, as CI does, and so adds the locked-pins guard. `bake test-integration` runs the slow tests, and `bake test-e2e` the end-to-end tests (see [tests/README.md](./tests/README.md)). Targeted runs: `uv run pytest <path>::<test> -v`.\n- Before writing tests, read [tests/README.md](./tests/README.md).\n- Dependency bumps, with any small code changes they need, can go in any PR. Give a bump its own PR only when it needs large code changes.\n- How a beta or a release candidate is published (maintainers): [docs/reference/releasing.md](./docs/reference/releasing.md).\n- How to write a GitHub Actions cache step (maintainers): [docs/reference/ci-caching.md](./docs/reference/ci-caching.md).\n"
+hash = "sha256:c4582bebec3eaeb344192f32a28756e2b1fdd01551bc6b4c2dada3038edef64e"
+editable.repo = "- Architecture and load flow: [docs/reference/architecture.md](./docs/reference/architecture.md).\n- `bake lint --all-tiers` (`-a`) adds the locked-pins guard. `bake test-integration` runs the slow tests, and `bake test-e2e` the end-to-end tests (see [tests/README.md](./tests/README.md)). Targeted runs: `uv run pytest <path>::<test> -v`.\n- Before writing tests, read [tests/README.md](./tests/README.md).\n- Dependency bumps, with any small code changes they need, can go in any PR. Give a bump its own PR only when it needs large code changes.\n- How a beta or a release candidate is published (maintainers): [docs/reference/releasing.md](./docs/reference/releasing.md).\n- How to write a GitHub Actions cache step (maintainers): [docs/reference/ci-caching.md](./docs/reference/ci-caching.md).\n"
 
 [managed-content."GLOSSARY-MAP.md"]
 template = "bakelib.factories:glossary-map.md"
-hash = "sha256:afbd0f90f2f1c78d4dd2cef0d073c17dcdd0752c7766c63e57df62d027e4d590"
+hash = "sha256:cdf8e6a233a2bd68132ccf5fc0ee08a0cdf20c3ecc27c0fef9cfeb825a367625"
 editable.repo = "- [bakefile](./docs/reference/GLOSSARY.md): bakefile's own terms (bake, bakelib, Spaces, managed content, CI, versioning, Factories)\n"
 
 [managed-content."docs/adr/.gitkeep"]
 template = "bakelib.factories:gitkeep"
-hash = "sha256:028cac4130fb7329445bc890023ab31807ac6a75ad6517cf0f018cfb66bf21f9"
+hash = "sha256:13e6e02320f249367d6d5acc524add750c7d1fc11cad0bf6e7a3a7966c34253f"
+
+[managed-content."docs/agents/comments.md"]
+template = "bakelib.factories:comments.md"
+hash = "sha256:96891c58bba8caf67899cd993d9674ab704a44ee9e51b0369215895eacf69f89"
 
 [managed-content."docs/agents/domain.md"]
 template = "bakelib.factories:domain.md"
-hash = "sha256:dbaa8f3edf2d033d788882d5f85bbefc7f712bd9ad41a92c0a87f834c8746a90"
+hash = "sha256:1ec7ad55a4685a38d6f253b59ea460e247afc274a6861d3c50d0e3a07a0bc4df"
 
 [managed-content."docs/agents/issue-tracker.md"]
 template = "bakelib.factories.tracker:local-markdown-issue-tracker.md"
-hash = "sha256:6ec5b63902bc2fd3758352d32ea1c1dec1a9ffa3b4a4f2017a2ac98296ae45b4"
+hash = "sha256:a0105ae65e0ddbddfa752385a36317cefc1a81b867b75d109ed22ebf2dc1bb55"
+
+[managed-content."docs/agents/prose.md"]
+template = "bakelib.factories:prose.md"
+hash = "sha256:8f3d8e66a043c301f4c60e7053227c886bb352b46fa248ea93b3fe949aba0816"
 
 [managed-content."docs/agents/steering.md"]
 template = "bakelib.factories:steering.md"
-hash = "sha256:0ded75e20bc9d743cf1abececcbd255de7c3635f4b6c56f740ffe7fcd95ea426"
+hash = "sha256:b76acdfa0d5595f9b3ebcfb4881cc0aaa62b83c8a027f447b0ae5c35f7c81aaf"
 editable.repo = "| File                                    | Load    | Read by                     | Edit when                                      |\n| --------------------------------------- | ------- | --------------------------- | ---------------------------------------------- |\n| `docs/reference/architecture.md`        | pointed | Explore, Implement          | Navigation, Stale steering                     |\n| `docs/reference/ci-caching.md`          | pointed | Implement, Automated review | Navigation, Stale steering                     |\n| `src/bake/bakebook/README.md`           | pointed | Implement                   | Navigation, Stale steering                     |\n| `src/bake/ui/README.md`                 | pointed | Implement                   | Navigation, Stale steering                     |\n| `src/bake/ui/logger/README.md`          | pointed | Implement                   | Navigation, Stale steering                     |\n| `src/bakelib/factories/README.md`       | pointed | Implement, Automated review | Navigation, Stale steering                     |\n| `tests/README.md`                       | pointed | Implement, Automated review | Coding standards, Tool economy, Stale steering |\n| `docs/site/bakelib/managed-content.mdx` | pointed | Implement, Automated review | Coding standards, Stale steering               |\n| `.claude/skills/software-factory/`      | skill   | Explore                     | Stale steering                                 |\n"
 
 [managed-content."docs/agents/triage-labels.md"]
 template = "bakelib.factories.tracker:local-markdown-triage-labels.md"
-hash = "sha256:79929090896c680a256b10d28893646dbd5019ef92f6d39d34cfefed06b174d1"
+hash = "sha256:b454e292b2443af7d3785676d4612981f8ef3a7d291e2f5f5e1ed5f862ef819e"
 
 [managed-content."docs/reference/SHARED-GLOSSARY.md"]
 template = "bakelib.factories:shared-glossary.md"
-hash = "sha256:298af99d2a16100911c9b2176ecdfd5753ec4b67151ec97f78179dceede4a825"
+hash = "sha256:0ba92f5f1834d85caa0ff9e7cbd2f33f731ca52f653923ce45d87200ba1a1f2c"
 
 [managed-content."oxfmt.config.ts"]
 template = "bakelib.spaces.base:oxfmt-config.ts"
-hash = "sha256:6865fb324c9123ecc97b083e70b771aa6c3d3440a1e93a75d068d42622598c95"
-editable.ignore = "        // managed-content template sources: bake renders them, so oxfmt must not reformat them\n        \"**/managed/\",\n"
+hash = "sha256:10b5ee9dfd591b80f7353ddab1615e53e98db35db112dc9b68b88e9470f12e8a"
+editable.repo = "    // managed-content template sources: bake renders them, so oxfmt must not reformat them\n    ignorePatterns: [\"**/managed/\"],\n"

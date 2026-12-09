@@ -10,7 +10,7 @@ import pytest
 from bakelib.managed_content import testing
 from bakelib.managed_content.testing import UPDATE_ENV, TemplateSuite
 
-HEADER = 'managed by bakefile; edit only the parts marked "editable"'
+HEADER = 'managed by bakefile; run "bake mc blocks" to see what you may edit'
 
 KIT_SPACES = """
 from bakelib.managed_content import ManagedFile
@@ -260,6 +260,23 @@ def test_trailing_whitespace_fails(make_kit, tmp_path: Path) -> None:
 
     with pytest.raises(AssertionError, match="line 2 has trailing whitespace"):
         kit.suite.assert_clean_and_stable(case, kit.project(tmp_path))
+
+
+def test_rendered_editable_comment_fails(make_kit, tmp_path: Path) -> None:
+    kit = make_kit(kit_yml="name: kit\n# (editable) jobs\n{% editable jobs %}\n{% endeditable %}\n")
+    (case,) = [c for c in kit.suite.cases() if c.path == "kit.yml"]
+
+    with pytest.raises(
+        AssertionError, match=r"line 3 is an \(editable\) comment: '# \(editable\) jobs'"
+    ):
+        kit.suite.assert_no_editable_comment(case, kit.project(tmp_path))
+
+
+def test_rendered_file_without_an_editable_comment_passes(make_kit, tmp_path: Path) -> None:
+    kit = make_kit(kit_yml="name: kit\n{% editable jobs %}\n{% endeditable %}\n")
+    (case,) = [c for c in kit.suite.cases() if c.path == "kit.yml"]
+
+    kit.suite.assert_no_editable_comment(case, kit.project(tmp_path))
 
 
 def test_unformatted_template_fails_oxfmt(make_kit, tmp_path: Path) -> None:

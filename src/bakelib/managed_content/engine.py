@@ -10,14 +10,15 @@ from importlib import import_module
 from importlib.metadata import distributions, packages_distributions
 from importlib.resources import files
 from pathlib import Path, PurePosixPath, PureWindowsPath
-from typing import Literal, Self, cast
+from typing import Literal, NamedTuple, Self, cast
 from urllib.parse import urlparse
 
-HEADER = 'managed by bakefile; edit only the parts marked "editable"'
+HEADER = 'managed by bakefile; run "bake mc blocks" to see what you may edit'
 LOCK_FILE = "bake.lock"
 REPO_KEY = "repo"
 LOCK_VERSION = 1
 LOCK_REVISION = 1
+NEAREST_BLOCKS = 3
 LOCK_HINT = f"run `bake mc lock` to rebuild {LOCK_FILE} from the files"
 FORCE_HINT = "run `bake mc sync --force` to overwrite it (git diff shows what is dropped)"
 FORCE_OR_DETACH_HINT = (
@@ -59,6 +60,9 @@ class ManagedFile:
     location: Location = field(default=REPO_ROOT, kw_only=True)
     hand_takeover: bool = field(default=False, kw_only=True)
     takeover_block: str | None = field(default=None, kw_only=True)
+    takeover_until: str | None = field(default=None, kw_only=True)
+    # pairs, not a dict: the frozen file is a dict key in the template suite
+    moved_blocks: tuple[tuple[str, str], ...] = field(default=(), kw_only=True)
     text: str | None = field(default=None, init=False)
     edited_text: str | None = field(default=None, init=False)
 
@@ -164,10 +168,20 @@ class ManagedFile:
     def detach(self) -> Self:
         return self._with(detached=True)
 
-    def take_over_hand_file(self, into: str | None = None) -> Self:
+    def take_over_hand_file(self, into: str | None = None, *, until: str | None = None) -> Self:
         if into is not None and into not in template_blocks(self.read_template()):
             raise ManagedContentError(f"template {self.key}: there is no editable block {into!r}")
-        return self._with(hand_takeover=True, takeover_block=into)
+        if until is not None and into is None:
+            raise ManagedContentError(
+                f"template {self.key}: takeover `until` needs an editable block in `into`"
+            )
+        return self._with(hand_takeover=True, takeover_block=into, takeover_until=until)
+
+    def move_block(self, old: str, into: str) -> Self:
+        # a renamed block keeps the edits stored under the old name, instead of dropping them
+        if into not in template_blocks(self.read_template()):
+            raise ManagedContentError(f"template {self.key}: there is no editable block {into!r}")
+        return self._with(moved_blocks=(*self.moved_blocks, (old, into)))
 
     def _edited(self, source: str) -> Self:
         template_hooks(self.key, source)
@@ -179,6 +193,8 @@ class ManagedFile:
         detached: bool = False,
         hand_takeover: bool = False,
         takeover_block: str | None = None,
+        takeover_until: str | None = None,
+        moved_blocks: tuple[tuple[str, str], ...] | None = None,
         text: str | None = None,
         edited_text: str | None = None,
     ) -> Self:
@@ -188,6 +204,8 @@ class ManagedFile:
             detached=detached or self.detached,
             hand_takeover=hand_takeover or self.hand_takeover,
             takeover_block=takeover_block or self.takeover_block,
+            takeover_until=takeover_until or self.takeover_until,
+            moved_blocks=(*self.moved_blocks, *(moved_blocks or ())),
         )
         object.__setattr__(copy, "text", self.text if text is None else text)
         object.__setattr__(
@@ -287,10 +305,58 @@ class BakefileValue:
 Part = str | EditableBlock | BakefileValue
 
 
+class Mismatch(NamedTuple):
+    line: int
+    text: str
+
+
+@dataclass(frozen=True)
+class BlockSpan:
+    name: str
+    start: int
+    end: int
+    first: int
+    last: int
+    inline_after: str | None = None
+
+    @classmethod
+    def at(cls, text: str, block: EditableBlock, start: int, end: int) -> Self:
+        first = text.count("\n", 0, start) + 1
+        if block.inline:
+            before = text[text.rfind("\n", 0, start) + 1 : start].strip()
+            return cls(block.name, start, end, first, first, inline_after=before)
+        return cls(block.name, start, end, first, text.count("\n", 0, end))
+
+    @property
+    def inline(self) -> bool:
+        return self.inline_after is not None
+
+    @property
+    def empty(self) -> bool:
+        return self.start == self.end
+
+    def describe(self) -> str:
+        if self.inline_after is not None:
+            after = f", after `{self.inline_after}`" if self.inline_after else ""
+            return f"line {self.first}{after} ({self.name})"
+        if self.last < self.first:
+            return f"new lines after line {self.last} ({self.name}, empty)"
+        where = (
+            f"line {self.first}" if self.last == self.first else f"lines {self.first}-{self.last}"
+        )
+        return f"{where} ({self.name})"
+
+    def distance(self, line: int) -> int:
+        if self.first <= line <= self.last:
+            return 0
+        return min(abs(line - self.first), abs(line - self.last))
+
+
 @dataclass(frozen=True)
 class Reading:
     editable: dict[str, str]
     changed_values: tuple[str, ...]
+    spans: tuple[BlockSpan, ...]
 
 
 def _describe(part: EditableBlock | BakefileValue) -> str:
@@ -304,12 +370,26 @@ class Template:
     parts: tuple[Part, ...]
     hand_takeover: bool = False
     takeover_block: str | None = None
+    takeover_until: str | None = None
+    moved_blocks: tuple[tuple[str, str], ...] = ()
 
     @cached_property
     def header(self) -> str:
         first = self.parts[0]
         assert isinstance(first, str)
         return first.split("\n", 1)[0]
+
+    def check_takeover(self) -> None:
+        # `until` marks a fixed line, so a takeover reaches past a line the hand file repeats
+        if self.takeover_until is None:
+            return
+        if self.takeover_block is None:
+            raise ManagedContentError(f"template {self.key}: takeover `until` needs `into`")
+        if self.takeover_until not in self._fixed_lines_after(self.takeover_block):
+            raise ManagedContentError(
+                f"template {self.key}: {self.takeover_until!r} is not a fixed line after "
+                f"editable block {self.takeover_block!r}"
+            )
 
     @cached_property
     def blocks(self) -> dict[str, EditableBlock]:
@@ -345,16 +425,16 @@ class Template:
         return re.compile("".join(pieces))
 
     def read(self, text: str) -> Reading | None:
-        return self._reading(self._pattern.fullmatch(text))
+        return self._reading(self._pattern.fullmatch(text), text)
 
     def read_without_markers(self, text: str) -> Reading | None:
         lazy, greedy = (pattern.fullmatch(text) for pattern in self._patterns_without_markers)
         # without the markers, two blocks with only a marker between them could split anywhere
         if lazy is None or greedy is None or lazy.groupdict() != greedy.groupdict():
             return None
-        return self._reading(lazy)
+        return self._reading(lazy, text)
 
-    def _reading(self, match: re.Match[str] | None) -> Reading | None:
+    def _reading(self, match: re.Match[str] | None, text: str) -> Reading | None:
         if match is None:
             return None
         return Reading(
@@ -364,22 +444,37 @@ class Template:
                 for index, p in enumerate(self.parts)
                 if isinstance(p, BakefileValue) and match[f"v{index}"] != p.text
             ),
+            spans=tuple(
+                BlockSpan.at(text, block, *match.span(f"e_{name}"))
+                for name, block in self.blocks.items()
+            ),
         )
 
     def render(self, contents: Mapping[str, str]) -> str:
-        out: list[str] = []
+        return "".join(text for _, text in self._rendered(contents))
+
+    def _rendered(self, contents: Mapping[str, str]) -> Iterator[tuple[Part, str]]:
         for part in self.parts:
             if isinstance(part, str):
-                out.append(part)
+                yield part, part
                 continue
             if isinstance(part, BakefileValue):
-                out.append(part.text)
+                yield part, part.text
                 continue
             content = contents.get(part.name, part.default)
             if not part.inline and content and not content.endswith("\n"):
                 content += "\n"
-            out.append(content)
-        return "".join(out)
+            yield part, content
+
+    def render_with_spans(self, contents: Mapping[str, str]) -> tuple[str, tuple[BlockSpan, ...]]:
+        text = self.render(contents)
+        spans: list[BlockSpan] = []
+        at = 0
+        for part, written in self._rendered(contents):
+            if isinstance(part, EditableBlock):
+                spans.append(BlockSpan.at(text, part, at, at + len(written)))
+            at += len(written)
+        return text, tuple(spans)
 
     def equals_defaults_without_header(self, text: str) -> bool:
         # the header may be followed by a blank line, which a hand file would not start with
@@ -411,7 +506,8 @@ class Template:
             (n for n, line in enumerate(lines) if line.strip() and line.rstrip("\n") not in before),
             len(lines),
         )
-        after = self._first_fixed_line_after(self.takeover_block)
+        # until marks where bake's own tail begins, when the hand file repeats a line of it
+        after = self.takeover_until or self._first_fixed_line_after(self.takeover_block)
         end = next(
             (n for n, line in enumerate(lines[start:], start) if line.rstrip("\n") == after),
             len(lines),
@@ -427,6 +523,13 @@ class Template:
             if not isinstance(part, str):
                 break
             fixed.update(line for line in _text_lines(part) if line != self.header)
+        return fixed
+
+    def _fixed_lines_after(self, block: str) -> set[str]:
+        fixed: set[str] = set()
+        for part in self.parts[self._block_index(block) + 1 :]:
+            if isinstance(part, str):
+                fixed.update(line for line in _text_lines(part) if line != self.header)
         return fixed
 
     def _first_fixed_line_after(self, block: str) -> str | None:
@@ -445,7 +548,7 @@ class Template:
             if name in self.blocks and normalise(value) != normalise(self.defaults[name])
         }
 
-    def first_mismatch(self, actual: str) -> str:
+    def first_mismatch(self, actual: str) -> Mismatch:
         skeleton = "".join(
             p if isinstance(p, str) else _INLINE if p.inline else f"{_GAP}\n" for p in self.parts
         )
@@ -464,11 +567,14 @@ class Template:
             shown = re.sub(_INLINE, lambda _: next(defaults), want)
             found = _find_line(actual_lines, pattern, at, gap)
             if found is None:
-                return f"expected '{shown}', but {_describe_line(actual_lines, at)}"
+                text = f"expected '{shown}', but {_describe_line(actual_lines, at)}"
+                return Mismatch(min(at + 1, len(actual_lines)), text)
             at, gap = found + 1, False
         if gap or at >= len(actual_lines):  # pragma: no cover
-            return "the file does not match its template"
-        return f"expected the end of the file, but line {at + 1} is '{actual_lines[at]}'"
+            return Mismatch(at, "the file does not match its template")
+        return Mismatch(
+            at + 1, f"expected the end of the file, but line {at + 1} is '{actual_lines[at]}'"
+        )
 
 
 def _text_lines(fixed: str) -> Iterator[str]:
@@ -643,12 +749,17 @@ def _check_parts(key: str, parts: list[Part]) -> None:
     blocks = [p for p in parts if isinstance(p, EditableBlock)]
     # parts alternate fixed text and captures, starting with the header
     for index in range(2, len(parts) - 1, 2):
-        if parts[index] == "":
+        between = cast("str", parts[index])
+        if not between.strip():
             before = cast("EditableBlock | BakefileValue", parts[index - 1])
             after = cast("EditableBlock | BakefileValue", parts[index + 1])
+            needed = "fixed text that is not blank" if between else "fixed text"
+            both_blocks = isinstance(before, EditableBlock) and isinstance(after, EditableBlock)
+            combine = "combine the two into one editable block, or " if both_blocks else ""
             raise ManagedContentError(
-                f"template {key}: {_describe(after)} needs fixed text between it "
-                f"and the {_describe(before)} before it"
+                f"template {key}: {_describe(after)} needs {needed} between it "
+                f"and the {_describe(before)} before it: "
+                f"{combine}add a fixed line between them"
             )
     names = [b.name for b in blocks]
     if duplicates := sorted({n for n in names if names.count(n) > 1}):
@@ -681,12 +792,15 @@ def load_templates(
         template_hooks(key, source)
         source = _HOOK.sub("", source)
         parts = parse_template(key, header, source, values)
-        templates[path] = Template(
+        templates[path] = template = Template(
             key=key,
             parts=parts,
             hand_takeover=managed_file.hand_takeover,
             takeover_block=managed_file.takeover_block,
+            takeover_until=managed_file.takeover_until,
+            moved_blocks=managed_file.moved_blocks,
         )
+        template.check_takeover()
     return templates
 
 
@@ -822,6 +936,25 @@ def relock(
     return entries
 
 
+@dataclass(frozen=True)
+class WrittenFile:
+    text: str
+    spans: tuple[BlockSpan, ...]
+    # False when the template changed since the lock: the text is what bake would write next
+    last_written: bool
+
+    @property
+    def wrote(self) -> str:
+        return "last wrote" if self.last_written else "would write"
+
+
+def written_from_lock(template: Template, entry: LockEntry | None) -> WrittenFile:
+    contents, _ = _carry_over(template, entry.editable if entry else {})
+    text, spans = template.render_with_spans(contents)
+    # the hash is of the file as locked, so another text means the template changed since
+    return WrittenFile(text, spans, last_written=entry is not None and entry.matches(text))
+
+
 @dataclass
 class Plan:
     writes: dict[str, str] = field(default_factory=dict)
@@ -852,7 +985,7 @@ def plan_sync(
         current = read_file(root, path)
         plan.notes += [f"{path}: {note}" for note in _value_notes(template, current)]
         try:
-            found, notes = _block_contents(template, current, lock.get(path), force=force)
+            found, notes = _block_contents(path, template, current, lock.get(path), force=force)
         except ManagedContentError as e:
             plan.errors.append(f"{path}: {e}")
             continue
@@ -908,7 +1041,7 @@ def _value_notes(template: Template, current: str | None) -> list[str]:
 
 
 def _block_contents(
-    template: Template, current: str | None, entry: LockEntry | None, *, force: bool
+    path: str, template: Template, current: str | None, entry: LockEntry | None, *, force: bool
 ) -> tuple[dict[str, str], list[str]]:
     locked = dict(entry.editable) if entry else {}
     if current is None:
@@ -920,13 +1053,35 @@ def _block_contents(
         return _take_over(template, current, entry, force=force)
     if force:
         return locked, []
+    raise ManagedContentError(_outside_a_block(path, template, current, entry))
+
+
+def _outside_a_block(path: str, template: Template, current: str, entry: LockEntry | None) -> str:
     mismatch = template.first_mismatch(current)
-    if entry is None:
-        raise ManagedContentError(f"{mismatch}; {FORCE_OR_DETACH_HINT}")
-    raise ManagedContentError(
-        f"{mismatch}; the file changed since {LOCK_FILE} was written. {_upgrade_hint(entry)} "
-        f"and run `bake mc lock` first; or {FORCE_OR_DETACH_HINT}"
-    )
+    written = written_from_lock(template, entry)
+    changed = f"; the file changed since {LOCK_FILE} was written" if entry is not None else ""
+    lines = [f"{mismatch.text}{changed}."]
+    if written.spans:
+        near = _nearest_spans(written.spans, mismatch.line)
+        subject = (
+            "You may edit"
+            if len(near) == len(written.spans)
+            else f"The {len(near)} of its {len(written.spans)} editable blocks nearest that line"
+        )
+        lines.append(f"{subject}, by line of the file as bake {written.wrote} it:")
+        lines += [f"    {span.describe()}" for span in near]
+        lines.append(f"`bake mc blocks {path}` draws the file with every editable block marked.")
+    else:
+        lines.append("The file has no editable block.")
+    lines.append(f"To change another line, override it in bakefile.py; or {FORCE_OR_DETACH_HINT}.")
+    if entry is not None and not written.last_written:
+        lines.append(f"{_upgrade_hint(entry)} and run `bake mc lock` first.")
+    return "\n".join(lines)
+
+
+def _nearest_spans(spans: tuple[BlockSpan, ...], line: int) -> list[BlockSpan]:
+    nearest = sorted(spans, key=lambda span: span.distance(line))[:NEAREST_BLOCKS]
+    return [span for span in spans if span in nearest]
 
 
 def _take_over(
@@ -972,6 +1127,11 @@ def _carry_over(template: Template, found: Mapping[str, str]) -> tuple[dict[str,
     for name, content in sorted(found.items()):
         block = template.blocks.get(name)
         if block is None:
+            moved = dict(template.moved_blocks).get(name)
+            if moved is not None and moved not in contents:
+                contents[moved] = content
+                notes.append(f"editable block {name!r} moved to {moved!r}, its content kept there")
+                continue
             notes += _dropped_note(name, "is no longer in the template", content)
             continue
         if block.inline:
