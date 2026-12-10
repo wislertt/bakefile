@@ -131,6 +131,31 @@ class TestPythonSpace:
             NoOneLineComments().lint()
         assert "failed" not in capsys.readouterr().err
 
+    def test_a_comment_of_two_lines_is_reported_with_its_line(self, tmp_path: Path) -> None:
+        path = tmp_path / "module.py"
+        path.write_text("value = 1\n# a comment worth keeping\n# needs more\n")
+
+        problems = list(PythonSpace()._comment_problems(path, "module.py"))
+
+        assert problems == [
+            "module.py:2: a comment of 2 lines; "
+            "a comment is one line, and only for a non-obvious why"
+        ]
+
+    @pytest.mark.parametrize("content", [b"\xff\xfe not utf-8\n", None])
+    def test_a_file_it_cannot_read_is_reported_unchecked(
+        self, tmp_path: Path, content: bytes | None
+    ) -> None:
+        path = tmp_path / "module.py"
+        if content is None:
+            path.mkdir()
+        else:
+            path.write_bytes(content)
+
+        problems = list(PythonSpace()._comment_problems(path, "module.py"))
+
+        assert problems == ["module.py: unreadable; its comments went unchecked"]
+
     def test_runs_pytest_with_coverage(
         self, mock_ctx: Context, capsys: pytest.CaptureFixture
     ) -> None:

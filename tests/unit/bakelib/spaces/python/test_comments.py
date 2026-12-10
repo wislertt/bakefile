@@ -1,3 +1,5 @@
+import pytest
+
 from bakelib.spaces.python.comments import long_comment_runs
 
 
@@ -49,3 +51,24 @@ def test_a_one_line_notice_exempts_itself_only() -> None:
         "# It keeps each frob under a second.\n"
     )
     assert long_comment_runs(source) == [(2, 2)]
+
+
+@pytest.mark.parametrize(
+    "source", ["values = (\n# a comment\n# of two lines\n", '"""open\n# a\n# b\n']
+)
+def test_a_file_that_does_not_tokenize_reports_nothing(source: str) -> None:
+    assert long_comment_runs(source) == []
+
+
+def test_comments_after_code_are_not_comment_lines() -> None:
+    source = "first = 1  # a trailing note\nsecond = 2  # another one\n"
+    assert long_comment_runs(source) == []
+
+
+def test_a_notice_below_line_two_is_not_a_licence_header() -> None:
+    source = "value = 1\n\n# Copyright 2026 The bakefile authors\n# Licensed under MIT.\n"
+    assert long_comment_runs(source) == [(3, 2)]
+
+
+def test_a_file_without_comments_reports_nothing() -> None:
+    assert long_comment_runs("value = 1\n") == []

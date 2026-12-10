@@ -48,3 +48,9 @@ Resolved on 2026-12-09 with the developer. The commands rename: `assert-deploy` 
 
 - The research trail: [verify-word.md](../research/verify-word.md) (pstack's verify, Matt's course, the check/assert boundary, the three-role partition this ticket superseded) and [industry-verification-naming.md](../research/industry-verification-naming.md) (the industry survey; its check-deploy warning was about other tools' flag semantics and did not decide the outcome). Both recommended keeping `assert-`; the developer's call overrules them.
 - Rename targets in src: `assert_setup_dev` at `src/bakelib/spaces/base/_tools.py:443`, overrides in `spaces/misc/fnox.py` and `spaces/dvc/space.py`; `assert-deploy` stubbed at `src/bakelib/bakebooks/misc/service.py:24`; docs mentions in `docs/site/bakelib/spaces.mdx` and the bakebook README.
+
+## Comments
+
+- 2026-12-10: Two changes to the Decisions above, by the developer.
+    - The glossary term "Check" is dropped: `docs/reference/GLOSSARY.md` gains no entry for check, joined command or member command, and only Join stays. "check" is a plain word; the three forms and the Avoid words (assert, verify, validate) stay as naming guidance in the spec. The glossary no longer has a Lint step entry, so the "check (bare)" Avoid line above has nothing to stay on.
+    - A check is a must-pass gate, deterministic or not, not only a deterministic one. One meaning covers both, which also matches the Steering map's load kind "check (run by the lint command)" in `docs/agents/steering.md`.

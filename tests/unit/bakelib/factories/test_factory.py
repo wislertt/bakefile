@@ -1,5 +1,6 @@
 import os
 import re
+import shutil
 import subprocess
 import sys
 import tomllib
@@ -1588,6 +1589,18 @@ class TestClaudeMdLink:
         assert forced.exit_code == 0, forced.output
         assert (project / ".claude" / "CLAUDE.md").is_symlink()
 
+    def test_a_link_the_system_refuses_warns_and_sync_goes_on(self, project: Path) -> None:
+        refused = OSError("symbolic link privilege not held")
+        with patch.object(Path, "symlink_to", side_effect=refused):
+            result = _bake(project, "mc", "sync")
+
+        assert result.exit_code == 0, result.output
+        assert (
+            ".claude/CLAUDE.md: could not link it to AGENTS.md: symbolic link privilege not held"
+        ) in _plain(result.output)
+        assert not (project / ".claude" / "CLAUDE.md").exists()
+        assert (project / "AGENTS.md").exists()
+
 
 class TestLint:
     def test_lint_reports_a_hand_edit_to_a_managed_part(
@@ -1852,6 +1865,30 @@ class TestLintTracker:
         err = strip_ansi(capsys.readouterr().err)
         assert ".tracker/stray.md:" in err
         assert ".tracker/active/feat/issues/1-x.md:" in err
+
+    @pytest.mark.parametrize("folder", [".tracker", ".tracker/active"])
+    def test_a_missing_folder_passes_the_layout_check(
+        self, project: Path, capsys: pytest.CaptureFixture, folder: str
+    ) -> None:
+        _bake(project, "mc", "sync")
+        shutil.rmtree(project / folder)
+        capsys.readouterr()
+
+        _lint(project)
+
+        assert "✓ tracker-layout" in strip_ansi(capsys.readouterr().err)
+
+    def test_hidden_files_and_folders_in_issues_are_not_tickets(
+        self, project: Path, capsys: pytest.CaptureFixture
+    ) -> None:
+        _bake(project, "mc", "sync")
+        _write(project, ".tracker/active/feat/issues/.draft.md", "# Draft\n")
+        _write(project, ".tracker/active/feat/issues/assets/diagram.md", "# Diagram\n")
+        capsys.readouterr()
+
+        code = _lint(project)
+
+        assert code == 0, strip_ansi(capsys.readouterr().err)
 
     def test_the_managed_layout_passes(self, project: Path, capsys: pytest.CaptureFixture) -> None:
         _bake(project, "mc", "sync")
@@ -2342,6 +2379,43 @@ class TestLintSteering:
         code = _lint(project)
 
         assert code == 0, strip_ansi(capsys.readouterr().err)
+
+    def test_a_gitignored_pushed_row_with_no_file_passes(
+        self, project: Path, capsys: pytest.CaptureFixture
+    ) -> None:
+        _bake(project, "mc", "sync")
+        subprocess.run(["git", "init", "-q"], cwd=project, check=True)
+        (project / ".git" / "info" / "exclude").write_text("docs/local.md\n", encoding="utf-8")
+        _repo_rows(project, "docs/local.md", load="pushed")
+        capsys.readouterr()
+
+        code = _lint(project)
+
+        assert code == 0, strip_ansi(capsys.readouterr().err)
+
+    def test_relative_paths_in_agents_md_are_not_checked(
+        self, project: Path, capsys: pytest.CaptureFixture
+    ) -> None:
+        _bake(project, "mc", "sync")
+        _agents_pointers(project, "- Upstream docs: `../sibling/README.md`, `./notes/`.\n")
+        capsys.readouterr()
+
+        code = _lint(project)
+
+        assert code == 0, strip_ansi(capsys.readouterr().err)
+
+    def test_a_tracker_variant_with_no_debriefs_passes(
+        self, project: Path, capsys: pytest.CaptureFixture
+    ) -> None:
+        _bake(project, "mc", "sync", bakebook=SilentTrackerBakebook)
+        _write(project, ".tracker/active/feat/debriefs/2026-12-07-01-implement.md", "Prose.\n")
+        capsys.readouterr()
+
+        code = _lint(project, SilentTrackerBakebook)
+
+        err = strip_ansi(capsys.readouterr().err)
+        assert code == 0, err
+        assert "✓ steering" in err
 
     def test_valid_debriefs_pass(self, project: Path, capsys: pytest.CaptureFixture) -> None:
         _bake(project, "mc", "sync")

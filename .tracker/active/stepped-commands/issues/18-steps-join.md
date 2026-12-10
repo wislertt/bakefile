@@ -4,7 +4,7 @@ Type: task
 Status: ready-for-agent
 Blocked by: 15, 16
 
-[Joining stepped commands](03-joining-stepped-commands.md), with the shared-step and shared-context answers of [A step or context shared by two member commands](11-shared-step-or-context-in-a-join.md). Prototypes: `join.py` and the trials `_join.py`, `_shape_infra.py` on `prototype/stepped-commands`. The glossary terms (join, joined command, member command) already exist.
+[Joining stepped commands](03-joining-stepped-commands.md), with the shared-step and shared-context answers of [A step or context shared by two member commands](11-shared-step-or-context-in-a-join.md). Prototypes: `join.py` and the trials `_join.py`, `_shape_infra.py` on `prototype/stepped-commands`. The glossary term Join already exists; "joined command" and "member command" are plain prose words, not glossary terms.
 
 ## What to build
 
