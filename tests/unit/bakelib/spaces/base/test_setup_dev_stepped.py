@@ -74,7 +74,7 @@ def _setup_dev_ran(
 ALL_IN_ORDER = ["pre", "platform-a", "tools-anchor", "tools-a", "project-a", "project-b"]
 
 
-def test_setup_dev_prints_a_row_per_step_in_checkpoint_order_and_adds_a_passing_tally(
+def test_setup_dev_prints_a_row_per_step_in_phase_order_and_adds_a_passing_tally(
     real_ctx: Context, capsys: pytest.CaptureFixture
 ) -> None:
     with real_ctx, patch.object(bake_settings, "platform", "macos"):
@@ -188,7 +188,7 @@ def test_setup_dev_no_fail_fast_keeps_going(
     assert plain_text(entry).splitlines()[0].startswith("setup-dev  5 passed, 1 failed in ")
 
 
-def test_setup_dev_plan_prints_every_step_by_checkpoint_and_runs_nothing(
+def test_setup_dev_plan_prints_every_step_by_phase_and_runs_nothing(
     real_ctx: Context, capsys: pytest.CaptureFixture
 ) -> None:
     with real_ctx:
@@ -198,13 +198,13 @@ def test_setup_dev_plan_prints_every_step_by_checkpoint_and_runs_nothing(
     assert captured.out.splitlines() == [
         "TIERS  ● project  ● tools  ○ platform",
         "",
-        "CHECKPOINT    STEP          TIER      WAITS FOR     SELECTED",
-        "pre           pre           project   -             yes",
-        "platform      platform-a    platform  -             no",
-        "tools         tools-anchor  tools     -             yes",
-        "              tools-a       tools     tools-anchor  yes",
-        "project       project-a     project   -             yes",
-        "              project-b     project   -             no",
+        "PHASE       STEP          TIER      WAITS FOR     SELECTED",
+        "pre         pre           project   -             yes",
+        "platform    platform-a    platform  -             no",
+        "tools       tools-anchor  tools     -             yes",
+        "            tools-a       tools     tools-anchor  yes",
+        "project     project-a     project   -             yes",
+        "            project-b     project   -             no",
     ]
     assert captured.err == ""
     assert real_ctx.summary.entries == ()
@@ -382,7 +382,7 @@ class ChildSpace(SteppedSpace):
         return steps
 
 
-def test_a_child_adds_replaces_removes_and_places_setup_dev_steps_by_checkpoint(
+def test_a_child_adds_replaces_removes_and_places_setup_dev_steps_by_phase(
     mock_ctx: Context, capsys: pytest.CaptureFixture
 ) -> None:
     assert _setup_dev_ran(capsys, mock_ctx, ChildSpace()) == [
@@ -401,7 +401,7 @@ def test_a_child_adds_replaces_removes_and_places_setup_dev_steps_by_checkpoint(
 @pytest.mark.parametrize(
     "space", [MarkerFirst, MarkerAfterStack], ids=["marker-first", "marker-after-stack"]
 )
-def test_a_sibling_space_places_setup_dev_steps_by_checkpoint_whatever_the_base_order(
+def test_a_sibling_space_places_setup_dev_steps_by_phase_whatever_the_base_order(
     space: type[BaseSpace], mock_ctx: Context, capsys: pytest.CaptureFixture
 ) -> None:
     with mock_ctx, patch.object(bake_settings, "platform", "macos"):
@@ -637,13 +637,13 @@ class LintedSpace(SteppedSpace):
         return {}
 
 
-def test_setup_dev_then_assert_setup_dev_ends_with_one_tally_per_stepped_command(
+def test_setup_dev_then_check_setup_dev_ends_with_one_tally_per_stepped_command(
     real_ctx: Context,
 ) -> None:
     space = LintedSpace()
     with real_ctx, patch.object(bake_settings, "platform", "macos"):
         space.setup_dev()
-        space.assert_setup_dev(fast=1)
+        space.check_setup_dev(fast=1)
 
     tallies = [plain_text(entry).split("  ")[0] for entry in real_ctx.summary.entries]
     assert tallies == ["setup-dev", "lint"]
@@ -664,11 +664,9 @@ class ThreeLintTiersSpace(LintedSpace):
         )
 
 
-def test_assert_setup_dev_lints_every_tier(
-    real_ctx: Context, capsys: pytest.CaptureFixture
-) -> None:
+def test_check_setup_dev_lints_every_tier(real_ctx: Context, capsys: pytest.CaptureFixture) -> None:
     with real_ctx:
-        ThreeLintTiersSpace().assert_setup_dev(fast=1)
+        ThreeLintTiersSpace().check_setup_dev(fast=1)
 
     assert commands_ran(capsys.readouterr().err) == ["slow", "slowest"]
 
@@ -748,21 +746,21 @@ def test_built_in_setup_dev_steps_run_in_the_audited_order(
     assert strip_ansi(capsys.readouterr().out).splitlines() == [
         "TIERS  ● project  ● tools  ● platform",
         "",
-        "CHECKPOINT    STEP                    TIER      WAITS FOR  LOCK    SELECTED",
-        "pre           apply-migrations        project   -          -       yes",
-        "              managed-content-sync    project   -          -       yes",
-        "platform      brew-update             platform  -          brew    yes",
-        "              brew-upgrade            platform  -          brew    yes",
-        "              brew-cleanup            platform  -          brew    yes",
-        "              mise                    platform  -          brew    yes",
-        "tools         mise-tools              tools     -          -       yes",
-        "            ┌ uv-python-upgrade       tools     -          -       yes",
-        "            │ rustup                  tools     -          rustup  yes",
-        "            └ submodules-sync         tools     -          -       yes",
-        "project       clean                   project   -          -       yes",
-        "            ┌ install-dependencies    project   -          -       yes",
-        "            └ pre-commit-install      project   -          -       yes",
-        "              fnox-age-key            project   -          fnox    yes",
-        "              fnox-bootstrap-secrets  project   -          -       yes",
-        "              dvc-remote              project   -          -       yes",
+        "PHASE       STEP                    TIER      WAITS FOR  LOCK    SELECTED",
+        "pre         apply-migrations        project   -          -       yes",
+        "            managed-content-sync    project   -          -       yes",
+        "platform    brew-update             platform  -          brew    yes",
+        "            brew-upgrade            platform  -          brew    yes",
+        "            brew-cleanup            platform  -          brew    yes",
+        "            mise                    platform  -          brew    yes",
+        "tools       mise-tools              tools     -          -       yes",
+        "          ┌ uv-python-upgrade       tools     -          -       yes",
+        "          │ rustup                  tools     -          rustup  yes",
+        "          └ submodules-sync         tools     -          -       yes",
+        "project     clean                   project   -          -       yes",
+        "          ┌ install-dependencies    project   -          -       yes",
+        "          └ pre-commit-install      project   -          -       yes",
+        "            fnox-age-key            project   -          fnox    yes",
+        "            fnox-bootstrap-secrets  project   -          -       yes",
+        "            dvc-remote              project   -          -       yes",
     ]

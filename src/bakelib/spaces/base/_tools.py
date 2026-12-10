@@ -53,13 +53,13 @@ from .step_runner import (
 )
 from .steps import (
     PLATFORM_TIER,
-    SETUP_DEV_CHECKPOINTS,
     SETUP_DEV_DEFAULT_TIER,
+    SETUP_DEV_PHASES,
     SETUP_DEV_TIERS,
     TOOLS_TIER,
-    UPDATE_CHECKPOINTS,
     UPDATE_DEFAULT_TIER,
-    UPDATE_POST_CHECKPOINT,
+    UPDATE_PHASES,
+    UPDATE_POST_PHASE,
     UPDATE_TIERS,
     CiStep,
     SetupDevStep,
@@ -98,8 +98,8 @@ def _global_keyring_env() -> dict[str, str]:
 
 
 def _split_at_post(stepped: SteppedPlan) -> tuple[list[PlannedStep], list[PlannedStep]]:
-    # a checkpoint a child adds after post also needs the upgraded code
-    later = stepped.steps.checkpoints[stepped.steps.checkpoints.index(UPDATE_POST_CHECKPOINT) :]
+    # a phase a child adds after post also needs the upgraded code
+    later = stepped.steps.phases[stepped.steps.phases.index(UPDATE_POST_PHASE) :]
     own = [item for item in stepped.planned if item.step.at not in later]
     post = [item for item in stepped.planned if item.step.at in later]
     return own, post
@@ -268,7 +268,7 @@ class _ToolsSpace(_LintSpace):
                 ),
                 "install-dependencies": project(self._run_install_commands),
             },
-            checkpoints=SETUP_DEV_CHECKPOINTS,
+            phases=SETUP_DEV_PHASES,
             tiers=SETUP_DEV_TIERS,
             default_tier=SETUP_DEV_DEFAULT_TIER,
         )
@@ -312,10 +312,10 @@ class _ToolsSpace(_LintSpace):
                 ),
                 **bakefile_level,
                 "apply-migrations": UpdateStep(
-                    self._apply_pending_migrations, at=UPDATE_POST_CHECKPOINT
+                    self._apply_pending_migrations, at=UPDATE_POST_PHASE
                 ),
             },
-            checkpoints=UPDATE_CHECKPOINTS,
+            phases=UPDATE_PHASES,
             tiers=UPDATE_TIERS,
             default_tier=UPDATE_DEFAULT_TIER,
         )
@@ -439,8 +439,8 @@ class _ToolsSpace(_LintSpace):
         else:
             console.echo("\n".join(sorted(tools.keys())))
 
-    @command(help="Assert development environment setup")
-    def assert_setup_dev(
+    @command(help="Check that the development setup is complete")
+    def check_setup_dev(
         self,
         fast: Annotated[
             int,

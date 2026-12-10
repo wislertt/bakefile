@@ -81,14 +81,14 @@ class FnoxSpace(SecretUtils[T], BaseSpace):
             )
         )
 
-    def assert_setup_dev(
+    def check_setup_dev(
         self,
         fast: Annotated[
             int,
             fast_option(help="Skip steps: -f skips tests, -ff skips tests and lint"),
         ] = 0,
     ) -> None:
-        super().assert_setup_dev(fast)
+        super().check_setup_dev(fast)
         self._assert_age_key()
         self._assert_bootstrap_secrets()
 

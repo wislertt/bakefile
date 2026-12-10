@@ -16,7 +16,7 @@ from pathlib import Path
 
 from bake import command
 from bakelib import (
-    UPDATE_CHECKPOINTS,
+    UPDATE_PHASES,
     UPDATE_DEFAULT_TIER,
     UPDATE_TIERS,
     BaseSpace,
@@ -36,7 +36,7 @@ class HandoverSpace(BaseSpace):
                 "remark-after": UpdateStep(lambda: self._remark("post-update"), at="post"),
                 "nested-bake": UpdateStep(lambda: self.ctx.run("bake seen"), at="post"),
             },
-            checkpoints=UPDATE_CHECKPOINTS,
+            phases=UPDATE_PHASES,
             tiers=UPDATE_TIERS,
             default_tier=UPDATE_DEFAULT_TIER,
         )

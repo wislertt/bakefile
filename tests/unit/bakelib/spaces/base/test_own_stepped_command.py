@@ -56,7 +56,7 @@ class ShipBakebook(Bakebook):
                 "build": Step(self._echo("build"), at="build"),
                 "typecheck": Step(self._echo("typecheck"), at="check", parallel=True),
             },
-            checkpoints=["build", "check", "release"],
+            phases=["build", "check", "release"],
         )
 
 
@@ -98,7 +98,7 @@ class TieredBakebook(ShipBakebook):
                 "test": Step(self._echo("test"), at="check", tier="medium"),
                 "e2e": Step(self._echo("e2e"), at="check", tier="slow", after="test"),
             },
-            checkpoints=["build", "check"],
+            phases=["build", "check"],
             tiers=TIERS,
             default_tier="medium",
         )
@@ -186,7 +186,7 @@ def test_a_step_named_by_include_runs_whatever_its_tier(real_ctx: Context) -> No
 class FastDefaultBakebook(TieredBakebook):
     def _get_ship_steps(self) -> Steps[Step]:
         steps = super()._get_ship_steps()
-        return Steps(dict(steps), checkpoints=steps.checkpoints, tiers=TIERS, default_tier="fast")
+        return Steps(dict(steps), phases=steps.phases, tiers=TIERS, default_tier="fast")
 
 
 def test_all_tiers_reaches_every_tier_however_far_above_the_default(real_ctx: Context) -> None:
@@ -239,11 +239,11 @@ def test_plan_starts_with_the_tier_line_and_shows_each_step_tier(real_ctx: Conte
     assert result.output.splitlines() == [
         "TIERS  ● fast  ● medium  ○ slow",
         "",
-        "CHECKPOINT    STEP   TIER    WAITS FOR  SELECTED",
-        "build         build  fast    -          yes",
-        "check         lint   fast    -          yes",
-        "              test   medium  -          yes",
-        "              e2e    slow    test       no",
+        "PHASE    STEP   TIER    WAITS FOR  SELECTED",
+        "build    build  fast    -          yes",
+        "check    lint   fast    -          yes",
+        "         test   medium  -          yes",
+        "         e2e    slow    test       no",
     ]
     assert commands_ran(result.output) == []
 
@@ -283,7 +283,7 @@ def test_help_lists_the_tier_names(real_ctx: Context) -> None:
     assert "(repeatable): fast, medium, slow" in " ".join(result.output.replace("│", "").split())
 
 
-def test_own_command_runs_steps_by_checkpoint_and_adds_a_tally(real_ctx: Context) -> None:
+def test_own_command_runs_steps_by_phase_and_adds_a_tally(real_ctx: Context) -> None:
     result = invoke(ShipBakebook(), ["--concurrency", "1"], real_ctx)
 
     assert result.exit_code == 0, result.output
@@ -298,24 +298,24 @@ def test_own_command_runs_steps_by_checkpoint_and_adds_a_tally(real_ctx: Context
     assert plain_text(tally).startswith("ship  5 passed")
 
 
-def test_own_command_without_checkpoints_runs_in_declared_order(real_ctx: Context) -> None:
+def test_own_command_without_phases_runs_in_declared_order(real_ctx: Context) -> None:
     result = invoke(FlatBakebook(), [], real_ctx)
 
     assert result.exit_code == 0, result.output
     assert commands_ran(result.output) == ["second", "first"]
 
 
-def test_own_command_plan_groups_steps_by_checkpoint_and_runs_nothing(real_ctx: Context) -> None:
+def test_own_command_plan_groups_steps_by_phase_and_runs_nothing(real_ctx: Context) -> None:
     result = invoke(ShipBakebook(), ["--plan", "--exclude", "publish"], real_ctx)
 
     assert result.exit_code == 0, result.output
     assert result.output.splitlines() == [
-        "CHECKPOINT    STEP       WAITS FOR  SELECTED",
-        "build         build      -          yes",
-        "check         test       build      yes",
-        "            ┌ lint       -          yes",
-        "            └ typecheck  -          yes",
-        "release       publish    -          no",
+        "PHASE      STEP       WAITS FOR  SELECTED",
+        "build      build      -          yes",
+        "check      test       build      yes",
+        "         ┌ lint       -          yes",
+        "         └ typecheck  -          yes",
+        "release    publish    -          no",
     ]
     assert commands_ran(result.output) == []
 
@@ -327,14 +327,14 @@ def test_own_command_plan_shows_extended_waits_a_lock_and_a_three_step_bracket(
 
     assert result.exit_code == 0, result.output
     assert result.output.splitlines() == [
-        "CHECKPOINT    STEP       WAITS FOR  LOCK   SELECTED",
-        "build         build      -          -      yes",
-        "check         test       build      -      yes",
-        "              format     -          cargo  yes",
-        "            ┌ lint       format     -      yes",
-        "            │ typecheck  -          -      yes",
-        "            └ docs       -          -      yes",
-        "release       publish    -          -      yes",
+        "PHASE      STEP       WAITS FOR  LOCK   SELECTED",
+        "build      build      -          -      yes",
+        "check      test       build      -      yes",
+        "           format     -          cargo  yes",
+        "         ┌ lint       format     -      yes",
+        "         │ typecheck  -          -      yes",
+        "         └ docs       -          -      yes",
+        "release    publish    -          -      yes",
     ]
 
 
@@ -354,10 +354,10 @@ def test_own_command_plan_styles_the_columns_and_dims_what_will_not_run(
     invoke(LockedBakebook(), ["--plan", "--exclude", "format"], real_ctx)
 
     header, build, test, fmt, lint, *_ = colour_out.getvalue().splitlines()
-    assert header == f"{DIM}CHECKPOINT    STEP       WAITS FOR  LOCK   SELECTED{RESET}"
-    assert build.startswith(f"{BLUE}build{RESET}       {BLUE}  {RESET}{BOLD}build{RESET}")
+    assert header == f"{DIM}PHASE      STEP       WAITS FOR  LOCK   SELECTED{RESET}"
+    assert build.startswith(f"{BLUE}build{RESET}    {BLUE}  {RESET}{BOLD}build{RESET}")
     assert f"{DIM}-{RESET}" in build
-    assert lint.startswith(f"            {BLUE}┌ {RESET}{BOLD}lint{RESET}")
+    assert lint.startswith(f"         {BLUE}┌ {RESET}{BOLD}lint{RESET}")
     assert f"{BOLD_DIM}format{RESET}" in fmt
     assert fmt.endswith(f"{DIM}          cargo  no{RESET}")
     assert f"{DIM}format{RESET}" in lint
@@ -371,14 +371,14 @@ def test_own_command_plan_without_unicode_draws_the_bracket_in_ascii(
 
     result = invoke(LockedBakebook(), ["--plan"], real_ctx)
 
-    assert [line[12:23] for line in result.output.splitlines()[4:7]] == [
+    assert [line[9:20] for line in result.output.splitlines()[4:7]] == [
         "/ lint     ",
         "| typecheck",
         "\\ docs     ",
     ]
 
 
-def test_own_command_plan_without_checkpoints_has_no_checkpoint_column(real_ctx: Context) -> None:
+def test_own_command_plan_without_phases_has_no_phase_column(real_ctx: Context) -> None:
     result = invoke(FlatBakebook(), ["--plan"], real_ctx)
 
     assert result.exit_code == 0, result.output
@@ -402,7 +402,7 @@ def test_own_command_placement_error_fails_before_any_step_runs(real_ctx: Contex
     assert result.exit_code == 2
     err = result.output
     assert commands_ran(err) == []
-    assert "'tag' is at 'relase', which is no checkpoint. Did you mean 'release'?" in err
+    assert "'tag' is in 'relase', which is no phase. Did you mean 'release'?" in err
 
 
 def test_own_command_failed_step_exits_1_and_fail_fast_stops_the_rest(real_ctx: Context) -> None:

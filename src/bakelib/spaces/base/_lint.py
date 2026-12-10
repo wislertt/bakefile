@@ -17,7 +17,7 @@ from bakelib._params import (
 
 from ._migrations import _MigrationsSpace
 from .step_runner import run_stepped
-from .steps import LINT_CHECKPOINTS, LINT_DEFAULT_TIER, LINT_TIERS, LintStep, LintSteps
+from .steps import LINT_DEFAULT_TIER, LINT_PHASES, LINT_TIERS, LintStep, LintSteps
 
 OXFMT_SUFFIXES = ("js", "jsx", "ts", "tsx", "css", "json", "json5", "yaml", "yml", "md", "mdx")
 
@@ -83,7 +83,7 @@ class _LintSpace(_MigrationsSpace):
                     else {}
                 ),
             },
-            checkpoints=LINT_CHECKPOINTS,
+            phases=LINT_PHASES,
             tiers=LINT_TIERS,
             default_tier=LINT_DEFAULT_TIER,
         )

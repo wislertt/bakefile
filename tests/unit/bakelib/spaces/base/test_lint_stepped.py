@@ -72,7 +72,7 @@ def _lint_ran(capsys: pytest.CaptureFixture, ctx: Context, **kwargs: Any) -> lis
     return commands_ran(capsys.readouterr().err)
 
 
-def test_lint_prints_a_row_per_step_in_checkpoint_order_and_adds_a_passing_tally(
+def test_lint_prints_a_row_per_step_in_phase_order_and_adds_a_passing_tally(
     real_ctx: Context, capsys: pytest.CaptureFixture
 ) -> None:
     with real_ctx:
@@ -215,7 +215,7 @@ def test_lint_plan_prints_every_step_in_run_order_and_runs_nothing(
     assert captured.out.splitlines() == [
         "TIERS  \u25cf fast  \u25cb slow",
         "",
-        "CHECKPOINT    STEP         TIER  WAITS FOR  LOCK    SELECTED",
+        "PHASE         STEP         TIER  WAITS FOR  LOCK    SELECTED",
         "pre-format    pre          fast  -          -       yes",
         "format        format-a     fast  -          -       yes",
         "              past-format  slow  -          rustup  no",

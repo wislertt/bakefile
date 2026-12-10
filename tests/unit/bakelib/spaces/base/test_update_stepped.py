@@ -74,13 +74,13 @@ def _update_ran(
 
 
 def _plan_table(out: str) -> list[dict[str, str]]:
-    # read by the header's columns: a checkpoint is named once, a bracket may lead the step
+    # read by the header's columns: a phase is named once, a bracket may lead the step
     lines = out.splitlines()
-    start = next(i for i, line in enumerate(lines) if line.startswith("CHECKPOINT"))
+    start = next(i for i, line in enumerate(lines) if line.startswith("PHASE"))
     header = lines[start]
     columns = [
         name
-        for name in ("CHECKPOINT", "STEP", "TIER", "WAITS FOR", "LOCK", "SELECTED")
+        for name in ("PHASE", "STEP", "TIER", "WAITS FOR", "LOCK", "SELECTED")
         if name in header
     ]
     edges = [header.index(name) for name in columns]
@@ -89,7 +89,7 @@ def _plan_table(out: str) -> list[dict[str, str]]:
         cells = [line[a:b].strip() for a, b in zip(edges, [*edges[1:], None], strict=True)]
         row = dict(zip(columns, cells, strict=True))
         row["STEP"] = row["STEP"].lstrip("┌│└ ")
-        row["CHECKPOINT"] = row["CHECKPOINT"] or rows[-1]["CHECKPOINT"]
+        row["PHASE"] = row["PHASE"] or rows[-1]["PHASE"]
         rows.append(row)
     return rows
 
@@ -251,7 +251,7 @@ def test_update_plan_prints_every_step_of_both_processes_in_run_order_and_runs_n
     assert [line.split() for line in captured.out.splitlines()] == [
         ["TIERS", "●", "project", "●", "tools", "○", "platform"],
         [],
-        ["CHECKPOINT", "STEP", "TIER", "WAITS", "FOR", "SELECTED"],
+        ["PHASE", "STEP", "TIER", "WAITS", "FOR", "SELECTED"],
         ["pre", "pre", "project", "-", "yes"],
         ["platform", "platform-a", "platform", "-", "no"],
         ["tools", "tools-anchor", "tools", "-", "yes"],
@@ -663,12 +663,12 @@ class AfterPostSpace(HandoverSpace):
         return (
             super()
             ._get_update_steps()
-            .add_checkpoint("after-post", after="post")
+            .add_phase("after-post", after="post")
             .add({"after-post-a": UpdateStep(self._echo("after-post-a"), at="after-post")})
         )
 
 
-def test_update_hands_a_step_at_a_checkpoint_after_post_over_to_post_update(
+def test_update_hands_a_step_at_a_phase_after_post_over_to_post_update(
     mock_ctx: Context, capsys: pytest.CaptureFixture
 ) -> None:
     with mock_ctx, patch.object(bake_settings, "platform", "macos"):
@@ -679,7 +679,7 @@ def test_update_hands_a_step_at_a_checkpoint_after_post_over_to_post_update(
     assert _handovers(err, mock_ctx) == [""]
 
 
-def test_post_update_runs_the_steps_at_a_checkpoint_after_post_too(
+def test_post_update_runs_the_steps_at_a_phase_after_post_too(
     real_ctx: Context, capsys: pytest.CaptureFixture
 ) -> None:
     with real_ctx, patch.object(bake_settings, "platform", "macos"):
@@ -849,7 +849,7 @@ class ChildSpace(HandoverSpace):
         return steps
 
 
-def test_a_child_adds_replaces_removes_and_places_update_steps_by_checkpoint(
+def test_a_child_adds_replaces_removes_and_places_update_steps_by_phase(
     mock_ctx: Context, capsys: pytest.CaptureFixture
 ) -> None:
     with mock_ctx, patch.object(bake_settings, "platform", "macos"):
@@ -871,7 +871,7 @@ def test_a_child_adds_replaces_removes_and_places_update_steps_by_checkpoint(
 
 
 @BOTH_ORDERS
-def test_a_sibling_space_places_update_steps_by_checkpoint_whatever_the_base_order(
+def test_a_sibling_space_places_update_steps_by_phase_whatever_the_base_order(
     space: type[BaseSpace], mock_ctx: Context, capsys: pytest.CaptureFixture
 ) -> None:
     with mock_ctx, patch.object(bake_settings, "platform", "macos"):

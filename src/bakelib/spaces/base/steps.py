@@ -7,12 +7,12 @@ from difflib import get_close_matches
 from graphlib import CycleError, TopologicalSorter
 from typing import Any, Literal, Self, TypeVar, get_args
 
-CiPhase = Literal["before_tools", "after_install", "after_test"]
+CiHook = Literal["before_tools", "after_install", "after_test"]
 CiWorkflow = Literal["test", "lint"]
 LintTier = Literal["fast", "slow"]
 SetupDevTier = Literal["project", "tools", "platform"]
 UpdateTier = SetupDevTier
-LINT_CHECKPOINTS = ("pre-format", "format", "check")
+LINT_PHASES = ("pre-format", "format", "check")
 LINT_TIERS: tuple[LintTier, ...] = get_args(LintTier)
 LINT_DEFAULT_TIER: LintTier = "fast"
 PLATFORM_TIER: SetupDevTier = "platform"
@@ -46,7 +46,7 @@ StepFunction = Callable[[], StepOutcome | subprocess.CompletedProcess[Any] | Non
 
 @dataclass(frozen=True)
 class CiStep:
-    phase: CiPhase
+    hook: CiHook
     text: str
     workflows: frozenset[CiWorkflow] = frozenset({"test", "lint"})
     secrets: frozenset[str] = frozenset()
@@ -83,8 +83,8 @@ class SetupDevStep(Step):
     tier: str = "project"
 
 
-SETUP_DEV_CHECKPOINTS = ("pre", "platform", "tools", "project", "post")
-PROJECT_CHECKPOINT = "project"
+SETUP_DEV_PHASES = ("pre", "platform", "tools", "project", "post")
+PROJECT_PHASE = "project"
 # cheapest first: -f drops platform, -ff drops tools too
 SETUP_DEV_TIERS: tuple[SetupDevTier, ...] = get_args(SetupDevTier)
 SETUP_DEV_DEFAULT_TIER = PLATFORM_TIER
@@ -96,11 +96,11 @@ class UpdateStep(Step):
     tier: str = "project"
 
 
-UPDATE_CHECKPOINTS = SETUP_DEV_CHECKPOINTS
+UPDATE_PHASES = SETUP_DEV_PHASES
 UPDATE_TIERS = SETUP_DEV_TIERS
 UPDATE_DEFAULT_TIER = SETUP_DEV_DEFAULT_TIER
 # the process boundary: its steps run in `post-update`, on the upgraded code
-UPDATE_POST_CHECKPOINT = "post"
+UPDATE_POST_PHASE = "post"
 
 
 def _names(value: str | Sequence[str]) -> tuple[str, ...]:
@@ -122,7 +122,7 @@ def name_hint(name: str, names: Iterable[str], label: str) -> str:
 
 
 def _placed_next_to(
-    kind: Literal["tier", "checkpoint"],
+    kind: Literal["tier", "phase"],
     name: str,
     names: Sequence[str],
     *,
@@ -145,7 +145,7 @@ def _placed_next_to(
 
 
 def _check_setting(
-    kind: Literal["tier", "checkpoint"],
+    kind: Literal["tier", "phase"],
     step: str,
     value: str | None,
     names: Sequence[str],
@@ -178,11 +178,11 @@ class Steps(Mapping[str, StepT]):
         self,
         steps: Mapping[str, StepT] | None = None,
         *,
-        checkpoints: Sequence[str] = (),
+        phases: Sequence[str] = (),
         tiers: Sequence[str] = (),
         default_tier: str | None = None,
     ) -> None:
-        for kind, names in (("Checkpoints", checkpoints), ("Tiers", tiers)):
+        for kind, names in (("Phases", phases), ("Tiers", tiers)):
             if repeated := [name for name, count in Counter(names).items() if count > 1]:
                 raise StepsError(f"{kind} repeat a name: {', '.join(map(repr, repeated))}.")
         self._tiers: list[str] = list(tiers)
@@ -201,13 +201,13 @@ class Steps(Mapping[str, StepT]):
             )
         self._default_tier = default_tier
         self._steps: dict[str, StepT] = {}
-        self._checkpoints: list[str] = list(checkpoints)
+        self._phases: list[str] = list(phases)
         if steps:
             self.add(steps)
 
     @property
-    def checkpoints(self) -> tuple[str, ...]:
-        return tuple(self._checkpoints)
+    def phases(self) -> tuple[str, ...]:
+        return tuple(self._phases)
 
     @property
     def tiers(self) -> tuple[str, ...]:
@@ -282,12 +282,8 @@ class Steps(Mapping[str, StepT]):
         self._steps[name] = dataclasses.replace(step, after=waits)
         return self
 
-    def add_checkpoint(
-        self, name: str, *, before: str | None = None, after: str | None = None
-    ) -> Self:
-        self._checkpoints = _placed_next_to(
-            "checkpoint", name, self._checkpoints, before=before, after=after
-        )
+    def add_phase(self, name: str, *, before: str | None = None, after: str | None = None) -> Self:
+        self._phases = _placed_next_to("phase", name, self._phases, before=before, after=after)
         return self
 
     def add_tier(self, name: str, *, before: str | None = None, after: str | None = None) -> Self:
@@ -299,8 +295,8 @@ class Steps(Mapping[str, StepT]):
 
     def run_order(self) -> list[tuple[str, ...]]:
         batches: list[tuple[str, ...]] = []
-        for checkpoint in self._checkpoints or [None]:
-            members = [name for name, step in self._steps.items() if step.at == checkpoint]
+        for phase in self._phases or [None]:
+            members = [name for name, step in self._steps.items() if step.at == phase]
             for ready in self._rounds(members):
                 together = tuple(name for name in ready if self._steps[name].parallel)
                 if together:
@@ -364,12 +360,12 @@ class Steps(Mapping[str, StepT]):
             other_at = self._steps[other].at
             if other_at == step.at:
                 inside.append(other)
-            elif self._checkpoints.index(other_at) > self._checkpoints.index(step.at):  # ty: ignore[invalid-argument-type]
+            elif self._phases.index(other_at) > self._phases.index(step.at):  # ty: ignore[invalid-argument-type]
                 raise StepsError(
-                    f"Step {name!r} is at {step.at!r} but waits for {other!r}, "
-                    f"which is at the later checkpoint {other_at!r}."
+                    f"Step {name!r} is in {step.at!r} but waits for {other!r}, "
+                    f"which is in the later phase {other_at!r}."
                 )
-            # a step at an earlier checkpoint has already finished: nothing to wait for
+            # a step in an earlier phase has already finished: nothing to wait for
         return tuple(inside)
 
     def require_tier(self, name: str) -> None:
@@ -385,7 +381,7 @@ class Steps(Mapping[str, StepT]):
     def _check_place(self, name: str, step: Step) -> None:
         _check_setting("tier", name, step.tier, self._tiers, option="tier", phrase="has tier")
         _check_not_waiting_for_itself(name, _names(step.after))
-        _check_setting("checkpoint", name, step.at, self._checkpoints, option="at", phrase="is at")
+        _check_setting("phase", name, step.at, self._phases, option="at", phrase="is in")
 
     def _missing_wait(self, name: str, other: str, existing: Iterable[str]) -> StepsError:
         return StepsError(

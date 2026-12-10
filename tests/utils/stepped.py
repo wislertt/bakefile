@@ -17,14 +17,14 @@ from bake.ui.look import MARKS
 from bake.ui.summary import SummaryEntry
 from bake.utils.settings import PlatformType
 from bakelib import (
-    LINT_CHECKPOINTS,
     LINT_DEFAULT_TIER,
+    LINT_PHASES,
     LINT_TIERS,
-    SETUP_DEV_CHECKPOINTS,
     SETUP_DEV_DEFAULT_TIER,
+    SETUP_DEV_PHASES,
     SETUP_DEV_TIERS,
-    UPDATE_CHECKPOINTS,
     UPDATE_DEFAULT_TIER,
+    UPDATE_PHASES,
     UPDATE_TIERS,
     BaseSpace,
     DvcSpace,
@@ -46,45 +46,41 @@ PLAN_BRACKETS = {"\u250c", "\u2502", "\u2514", "/", "|", "\\"}
 def plan_rows(out: str) -> dict[str, tuple[str, str, str]]:
     lines = strip_ansi(out).splitlines()
     assert lines[0].split() == ["TIERS", "\u25cf", "fast", "\u25cb", "slow"]
-    assert lines[2].split() == ["CHECKPOINT", "STEP", "TIER", "WAITS", "FOR", "SELECTED"]
+    assert lines[2].split() == ["PHASE", "STEP", "TIER", "WAITS", "FOR", "SELECTED"]
     rows: dict[str, tuple[str, str, str]] = {}
-    checkpoint = ""
+    phase = ""
     for line in lines[3:]:
         cells = line.split()
         if not line.startswith(" "):
-            checkpoint, *cells = cells
+            phase, *cells = cells
         runs = "batch" if cells[0] in PLAN_BRACKETS else "alone"
         name, tier, waits, _ = cells[1:] if runs == "batch" else cells
         assert waits == "-"
-        rows[name] = (checkpoint, tier, runs)
+        rows[name] = (phase, tier, runs)
     return rows
 
 
 def documented_lint_steps() -> dict[str, tuple[str | None, set[str]]]:
     text = SPACES_DOC.read_text(encoding="utf-8")
     section = text.split("\n## Lint steps\n", 1)[1].split("\n## ", 1)[0]
-    checkpoints: dict[str, str] = {}
+    phases: dict[str, str] = {}
     tiers: dict[str, set[str]] = {}
     for line in section.splitlines():
         if not line.startswith("|"):
             continue
         cells = [cell.strip() for cell in line.strip().strip("|").split("|")]
-        if len(cells) == 2 and cells[0].strip("`") in LINT_CHECKPOINTS:
+        if len(cells) == 2 and cells[0].strip("`") in LINT_PHASES:
             for name in re.findall(r"`([^`]+)`", cells[1]):
-                checkpoints[name] = cells[0].strip("`")
+                phases[name] = cells[0].strip("`")
         elif len(cells) == 3:
             for tier, cell in zip(LINT_TIERS, cells[1:], strict=True):
                 for name in re.findall(r"`([^`]+)`", cell):
                     tiers.setdefault(name, set()).add(tier)
-    return {
-        name: (checkpoints.get(name), tiers.get(name, set())) for name in {*checkpoints, *tiers}
-    }
+    return {name: (phases.get(name), tiers.get(name, set())) for name in {*phases, *tiers}}
 
 
 def lint_steps(steps: Mapping[str, LintStep] | None = None) -> LintSteps:
-    return LintSteps(
-        steps, checkpoints=LINT_CHECKPOINTS, tiers=LINT_TIERS, default_tier=LINT_DEFAULT_TIER
-    )
+    return LintSteps(steps, phases=LINT_PHASES, tiers=LINT_TIERS, default_tier=LINT_DEFAULT_TIER)
 
 
 def failing(code: int) -> Callable[[], None]:
@@ -119,17 +115,17 @@ def step_rows(err: str) -> list[str]:
 def setup_dev_steps(steps: dict[str, SetupDevStep]) -> SetupDevSteps:
     return Steps(
         steps,
-        checkpoints=SETUP_DEV_CHECKPOINTS,
+        phases=SETUP_DEV_PHASES,
         tiers=SETUP_DEV_TIERS,
         default_tier=SETUP_DEV_DEFAULT_TIER,
     )
 
 
 def update_steps(steps: Mapping[str, UpdateStep]) -> UpdateSteps:
-    # a test Space that starts from scratch still needs update's checkpoints and tiers
+    # a test Space that starts from scratch still needs update's phases and tiers
     return Steps(
         steps,
-        checkpoints=UPDATE_CHECKPOINTS,
+        phases=UPDATE_PHASES,
         tiers=UPDATE_TIERS,
         default_tier=UPDATE_DEFAULT_TIER,
     )
@@ -210,7 +206,7 @@ class MarkerSpace(BaseSpace):
         return (
             super()
             ._get_lint_steps()
-            .add_checkpoint("after-format", after="format")
+            .add_phase("after-format", after="format")
             .add(
                 {
                     "marker-check": self._echo_step("check"),

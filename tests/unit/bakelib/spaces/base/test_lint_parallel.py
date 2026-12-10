@@ -168,7 +168,7 @@ def test_lint_runs_a_step_that_is_not_parallel_alone_between_its_parallel_neighb
     assert _tally(real_ctx)[0].startswith("lint  5 passed in ")
 
 
-def test_lint_runs_parallel_steps_of_two_checkpoints_one_checkpoint_after_the_other(
+def test_lint_runs_parallel_steps_of_two_phases_one_phase_after_the_other(
     real_ctx: Context,
 ) -> None:
     timeline = _Timeline()

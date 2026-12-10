@@ -23,7 +23,7 @@ class MediumSpace(SteppedSpace):
             super()
             ._get_setup_dev_steps()
             .add_tier("cheap", before="project")
-            .add_checkpoint("first", before="pre")
+            .add_phase("first", before="pre")
             .add({"cheap-a": SetupDevStep(self._echo("cheap-a"), tier="cheap", at="first")})
         )
 
@@ -108,7 +108,7 @@ def test_lint_plan_shows_an_added_tier_in_the_tier_line_and_the_table(real_ctx: 
         ({"tier": ["cheap"]}, ["cheap-a"]),
     ],
 )
-def test_setup_dev_selects_a_step_on_a_tier_added_before_the_first_at_its_own_first_checkpoint(
+def test_setup_dev_selects_a_step_on_a_tier_added_before_the_first_at_its_own_first_phase(
     kwargs: dict[str, Any], expected: list[str], real_ctx: Context, capsys: pytest.CaptureFixture
 ) -> None:
     with real_ctx, patch.object(bake_settings, "platform", "macos"):

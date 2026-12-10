@@ -182,7 +182,7 @@ class TestAssertSetupDev:
         space = Demo(fnox_age_key_file=tmp_path / "age.txt")
         try:
             with mock_ctx:
-                space.assert_setup_dev(fast=2)
+                space.check_setup_dev(fast=2)
         finally:
             os.environ.pop("FNOX_X_TOKEN", None)
         err = strip_ansi(capsys.readouterr().err)

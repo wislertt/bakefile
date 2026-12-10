@@ -398,7 +398,7 @@ class TestAssertWhichPath:
 
 
 class TestAssertSetupDev:
-    def test_assert_setup_dev_with_fast_1_skips_test(self, mock_ctx: Context) -> None:
+    def test_check_setup_dev_with_fast_1_skips_test(self, mock_ctx: Context) -> None:
         base_space = MinimalTestSpace()
         mock_result = MagicMock()
         mock_result.stdout = "/usr/bin/test"
@@ -406,10 +406,10 @@ class TestAssertSetupDev:
         with mock_ctx, patch.object(mock_ctx, "run", return_value=mock_result):
             mock_ctx.dry_run = True
             with patch.object(type(base_space), "lint") as mock_lint:
-                base_space.assert_setup_dev(fast=1)
+                base_space.check_setup_dev(fast=1)
                 mock_lint.assert_called_once()
 
-    def test_assert_setup_dev_with_fast_0_runs_all(self, mock_ctx: Context) -> None:
+    def test_check_setup_dev_with_fast_0_runs_all(self, mock_ctx: Context) -> None:
         base_space = MinimalTestSpace()
         mock_result = MagicMock()
         mock_result.stdout = "/usr/bin/test"
@@ -421,11 +421,11 @@ class TestAssertSetupDev:
                 patch.object(type(base_space), "test") as mock_test,
                 suppress(typer.Exit),
             ):
-                base_space.assert_setup_dev(fast=0)
+                base_space.check_setup_dev(fast=0)
                 mock_lint.assert_called_once_with(all_tiers=True)
                 mock_test.assert_called_once()
 
-    def test_assert_setup_dev_with_fast_2_skips_test_and_lint(self, mock_ctx: Context) -> None:
+    def test_check_setup_dev_with_fast_2_skips_test_and_lint(self, mock_ctx: Context) -> None:
         base_space = MinimalTestSpace()
         mock_result = MagicMock()
         mock_result.stdout = "/usr/bin/test"
@@ -436,7 +436,7 @@ class TestAssertSetupDev:
                 patch.object(type(base_space), "lint") as mock_lint,
                 patch.object(type(base_space), "test") as mock_test,
             ):
-                base_space.assert_setup_dev(fast=2)
+                base_space.check_setup_dev(fast=2)
                 mock_lint.assert_not_called()
                 mock_test.assert_not_called()
 
@@ -450,18 +450,18 @@ class TestNoTestsByExclusion:
         result = CliRunner().invoke(NoTestsSpace()._app, ["--help"])
 
         assert result.exit_code == 0
-        assert "assert-setup-dev" in result.output
+        assert "check-setup-dev" in result.output
         assert "test-all" not in result.output
         assert "test-integration" not in result.output
         assert " test " not in result.output
 
-    def test_assert_setup_dev_skips_tests_without_a_stub(
+    def test_check_setup_dev_skips_tests_without_a_stub(
         self, mock_ctx: Context, capsys: pytest.CaptureFixture
     ) -> None:
         space = NoTestsSpace()
 
         with mock_ctx, patch.object(type(space), "lint") as mock_lint:
-            space.assert_setup_dev(fast=0)
+            space.check_setup_dev(fast=0)
 
         mock_lint.assert_called_once_with(all_tiers=True)
         err = strip_ansi(capsys.readouterr().err)
@@ -493,7 +493,7 @@ class TestAssertToolsMissing:
             pytest.raises(typer.Exit) as exc_info,
         ):
             mock_ctx.dry_run = False
-            space.assert_setup_dev(fast=2)
+            space.check_setup_dev(fast=2)
 
         assert exc_info.value.exit_code == 1
         err = strip_ansi(capsys.readouterr().err)
@@ -513,7 +513,7 @@ class TestAssertToolsMissing:
             patch("bakelib.spaces.base._tools.shutil.which", return_value="/usr/bin/elsewhere"),
         ):
             mock_ctx.dry_run = False
-            space.assert_setup_dev(fast=2)
+            space.check_setup_dev(fast=2)
 
         err = strip_ansi(capsys.readouterr().err)
         assert "elsewhere: unexpected location" in err
@@ -579,7 +579,7 @@ class TestLint:
         err = _lint_err(RepoStepsSpace(), mock_ctx, capsys, slow)
         assert err.index("oxfmt") < err.index("repo-fast")
 
-    def test_lint_slow_runs_steps_of_one_checkpoint_in_declared_order_across_tiers(
+    def test_lint_slow_runs_steps_of_one_phase_in_declared_order_across_tiers(
         self, mock_ctx: Context, capsys: pytest.CaptureFixture
     ) -> None:
         err = _lint_err(RepoStepsSpace(), mock_ctx, capsys, 1)
@@ -595,7 +595,7 @@ class TestLint:
         assert "oxfmt" not in _lint_err(SlowOxfmtSpace(), mock_ctx, capsys, 0)
         assert "oxfmt" in _lint_err(SlowOxfmtSpace(), mock_ctx, capsys, 1)
 
-    def test_replacing_what_a_step_runs_keeps_its_tier_and_checkpoint(
+    def test_replacing_what_a_step_runs_keeps_its_tier_and_phase(
         self, mock_ctx: Context, capsys: pytest.CaptureFixture
     ) -> None:
         class OtherFormatterSpace(RepoStepsSpace):

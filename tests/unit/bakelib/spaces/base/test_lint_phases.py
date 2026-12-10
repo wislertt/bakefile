@@ -57,7 +57,7 @@ def test_lint_runs_a_check_step_after_every_formatter(
 
 
 @BOTH_ORDERS
-def test_lint_runs_a_step_at_an_added_checkpoint_between_its_neighbours(
+def test_lint_runs_a_step_at_an_added_phase_between_its_neighbours(
     space: type[BaseSpace], mock_ctx: Context, capsys: pytest.CaptureFixture
 ) -> None:
     err = _lint_err(space(), mock_ctx, capsys)
@@ -66,7 +66,7 @@ def test_lint_runs_a_step_at_an_added_checkpoint_between_its_neighbours(
     assert err.index("echo after-format") < err.index("echo check")
 
 
-def test_lint_runs_steps_of_one_checkpoint_in_declared_order_unless_one_waits(
+def test_lint_runs_steps_of_one_phase_in_declared_order_unless_one_waits(
     mock_ctx: Context, capsys: pytest.CaptureFixture
 ) -> None:
     class Placed(MarkerSpace):
@@ -130,7 +130,7 @@ AUDITED_SPACES = [
             **BASE_STEPS,
             "cargo-sort": FAST_FORMAT,
             "cargo-fmt": FAST_FORMAT,
-            # parallel, but alone in its checkpoint, so it has no bracket
+            # parallel, but alone in its phase, so it has no bracket
             "clippy": ("check", "slow", "alone"),
         },
     ),
@@ -158,7 +158,7 @@ AUDITED = pytest.mark.parametrize(
 
 
 @AUDITED
-def test_built_in_lint_steps_have_the_audited_checkpoint_tier_and_batch(
+def test_built_in_lint_steps_have_the_audited_phase_tier_and_batch(
     space: type[BaseSpace],
     expected: dict[str, tuple[str, str, str]],
     mock_ctx: Context,
@@ -177,9 +177,9 @@ def test_built_in_lint_steps_are_listed_in_the_spaces_doc_tables(
     space: type[BaseSpace], expected: dict[str, tuple[str, str, str]]
 ) -> None:
     documented = documented_lint_steps()
-    for name, (checkpoint, tier, _) in expected.items():
-        doc_checkpoint, doc_tiers = documented.get(name, (None, set()))
-        assert doc_checkpoint == checkpoint, f"{name}: add it to the {checkpoint} row in {DOC}"
+    for name, (phase, tier, _) in expected.items():
+        doc_phase, doc_tiers = documented.get(name, (None, set()))
+        assert doc_phase == phase, f"{name}: add it to the {phase} row in {DOC}"
         assert tier in doc_tiers, f"{name}: add it to the {tier} steps of {space.__name__} in {DOC}"
 
 

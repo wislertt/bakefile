@@ -1647,8 +1647,8 @@ class TestLint:
         rows = plan_rows(capsys.readouterr().out)
         documented = documented_lint_steps()
         for name in ("claude-md-link", "steering", "tracker-layout"):
-            checkpoint, tier, _ = rows[name]
-            assert documented[name] == (checkpoint, {tier}), name
+            phase, tier, _ = rows[name]
+            assert documented[name] == (phase, {tier}), name
 
 
 STEERING_MARKDOWN = [

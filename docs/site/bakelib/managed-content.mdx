@@ -215,11 +215,11 @@ class MyBakebook(ZervFlowGitHubActionsSpace, PythonLibSpace):
 | `_get_ci_install_commands()` | the install commands for CI; by default `_get_install_commands()`, with `--ignore-scripts` for Bun and npm | the `install-dependencies` step of both, and of `publish.yml`, instead of the above |
 | `_get_ci_cache_paths()`      | the paths to cache                                                                                         | the `cache-deps` step of both                                                       |
 | `_get_ci_cache_key_files()`  | the files the cache key hashes                                                                             | the cache key of both                                                               |
-| `_get_ci_steps()`            | named `CiStep` values                                                                                      | the workflows each step names, at its phase                                         |
+| `_get_ci_steps()`            | named `CiStep` values                                                                                      | the workflows each step names, at its hook                                          |
 | `_get_ci_test_matrix()`      | matrix axis to value                                                                                       | the test matrix, and the test cache key, one part per axis                          |
 | `_get_ci_test_inputs()`      | `workflow_call` input name to its YAML body                                                                | the inputs of `test.yml`; an input no step or axis reads is left out                |
 
-A `CiStep` (exported from `bakelib`) is a step's YAML text at column 0, its phase (`before_tools`, before mise; `after_install`; `after_test`, after the workflow's checks), the workflows it goes in (`test`, `lint` or both) and the secrets it needs. Each workflow declares the secrets of its selected steps as `workflow_call` secrets, and the caller `test` and `lint` jobs in ci and cd pass exactly those, so a Bun repo's `test` job passes none. A pinned `uses:` in a step becomes a pin block named after the workflow's job, as in a declared job. The last `after_test` step is followed directly by the job's steps block, so its text must not end on its pinned `uses:` line: put a key such as `with:` or `env:` after it, or the template fails to load. `PythonSpace` adds the `python-version` axis and its inputs, `set-python-version` (before tools, test only), `setup-path` (after install), and `upload-coverage-reports-to-codecov` and `sonarqube-scan` (after test, test only, with `CODECOV_TOKEN` and `SONAR_TOKEN`). `PreCommitSpace` adds `cache-pre-commit` (after install, lint only), which caches pre-commit's environments. Change a stack part through these methods, not by editing the inserted text. To drop SonarQube, drop its step by name; its secret goes from `test.yml` and from the callers in ci and cd:
+A `CiStep` (exported from `bakelib`) is a step's YAML text at column 0, its hook (`before_tools`, before mise; `after_install`; `after_test`, after the workflow's checks), the workflows it goes in (`test`, `lint` or both) and the secrets it needs. Each workflow declares the secrets of its selected steps as `workflow_call` secrets, and the caller `test` and `lint` jobs in ci and cd pass exactly those, so a Bun repo's `test` job passes none. A pinned `uses:` in a step becomes a pin block named after the workflow's job, as in a declared job. The last `after_test` step is followed directly by the job's steps block, so its text must not end on its pinned `uses:` line: put a key such as `with:` or `env:` after it, or the template fails to load. `PythonSpace` adds the `python-version` axis and its inputs, `set-python-version` (before tools, test only), `setup-path` (after install), and `upload-coverage-reports-to-codecov` and `sonarqube-scan` (after test, test only, with `CODECOV_TOKEN` and `SONAR_TOKEN`). `PreCommitSpace` adds `cache-pre-commit` (after install, lint only), which caches pre-commit's environments. Change a stack part through these methods, not by editing the inserted text. To drop SonarQube, drop its step by name; its secret goes from `test.yml` and from the callers in ci and cd:
 
 ```python
 from bakelib import CiStep, PythonSpace, ZervFlowGitHubActionsSpace
@@ -435,18 +435,18 @@ Every managed file starts with a header in its own comment syntax:
 
 ## Commands and exit codes
 
-| Command                  | What it does with managed content                                                                    |
-| ------------------------ | ---------------------------------------------------------------------------------------------------- |
-| `bake setup-dev`         | Locks, then writes managed files at its first checkpoint, before any platform, tools or project step |
-| `bake update`            | Locks before any upgrade, then syncs with `--refresh` once tools and dependencies upgrade            |
-| `bake lint`              | Relocks, then fails on drift, before oxfmt or any other formatter runs                               |
-| `bake mc sync`           | Locks, then writes managed files                                                                     |
-| `bake mc sync --dry-run` | Shows what would be written or deleted, writes nothing                                               |
-| `bake mc sync --force`   | Overwrites files that no longer match their template (git diff shows what is dropped)                |
-| `bake mc sync --refresh` | Also fetches [values from the network](#values-from-the-network) again, from their latest upstream   |
-| `bake mc lock`           | Rebuilds `bake.lock` from the files                                                                  |
-| `bake mc view <path>`    | Prints one managed file with its [editable blocks](#editable-blocks) marked                          |
-| `bake mc view`           | Lists every managed file, the ones with editable blocks first with their number of blocks            |
+| Command                  | What it does with managed content                                                                  |
+| ------------------------ | -------------------------------------------------------------------------------------------------- |
+| `bake setup-dev`         | Locks, then writes managed files in its first phase, before any platform, tools or project step    |
+| `bake update`            | Locks before any upgrade, then syncs with `--refresh` once tools and dependencies upgrade          |
+| `bake lint`              | Relocks, then fails on drift, before oxfmt or any other formatter runs                             |
+| `bake mc sync`           | Locks, then writes managed files                                                                   |
+| `bake mc sync --dry-run` | Shows what would be written or deleted, writes nothing                                             |
+| `bake mc sync --force`   | Overwrites files that no longer match their template (git diff shows what is dropped)              |
+| `bake mc sync --refresh` | Also fetches [values from the network](#values-from-the-network) again, from their latest upstream |
+| `bake mc lock`           | Rebuilds `bake.lock` from the files                                                                |
+| `bake mc view <path>`    | Prints one managed file with its [editable blocks](#editable-blocks) marked                        |
+| `bake mc view`           | Lists every managed file, the ones with editable blocks first with their number of blocks          |
 
 `mc` is a short alias for the `managed-content` command group (`bake managed-content sync` works too).
 
@@ -456,7 +456,7 @@ Exit codes: `0` clean, `1` drift (from `lint`: run `bake mc sync`), `2` error. A
 
 Bake writes a file only when its content changes. A Windows checkout with CRLF line endings, a byte order mark or a missing final newline is not drift. Bake writes LF, no byte order mark and a final newline.
 
-Managed content places its steps by checkpoint, and adds them only while `bake_manage_content` is on. Its two [update steps](/bakelib/spaces#update-steps) are `managed-content-lock` at update's `pre`, before `bake update` upgrades anything, and `managed-content-refresh` at its `post`, run by the upgraded code once it has. Its `managed-content-drift` [lint step](/bakelib/spaces#lint-steps) is at lint's `pre-format`, before any formatter, and its `managed-content-sync` [setup-dev step](/bakelib/spaces#setup-dev-steps) is at setup-dev's `pre`, before any other step changes the machine or the project. So they run at the same moment whatever Spaces your bakebook lists. A `bakefile.py` that overrides one of those methods without calling `super()` skips that part.
+Managed content places its steps by phase, and adds them only while `bake_manage_content` is on. Its two [update steps](/bakelib/spaces#update-steps) are `managed-content-lock` at update's `pre`, before `bake update` upgrades anything, and `managed-content-refresh` at its `post`, run by the upgraded code once it has. Its `managed-content-drift` [lint step](/bakelib/spaces#lint-steps) is at lint's `pre-format`, before any formatter, and its `managed-content-sync` [setup-dev step](/bakelib/spaces#setup-dev-steps) is at setup-dev's `pre`, before any other step changes the machine or the project. So they run at the same moment whatever Spaces your bakebook lists. A `bakefile.py` that overrides one of those methods without calling `super()` skips that part.
 
 ## `bake.lock`
 

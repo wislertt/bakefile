@@ -44,7 +44,7 @@ def test_python_package(python_package_copy: Path) -> None:
     assert "packages" in stderr
 
     result = run(
-        [BAKE, "assert-setup-dev"],
+        [BAKE, "check-setup-dev"],
         cwd=python_package_copy,
         env=env,
         capture_output=True,

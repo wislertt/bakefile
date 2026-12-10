@@ -39,7 +39,7 @@ __all__ = [
     "SteppedPlan",
     "StepsResult",
     "add_tally",
-    "describe_checkpoint_plan",
+    "describe_phase_plan",
     "plan_stepped_or_exit",
     "run_stepped",
     "run_stepped_command",
@@ -147,7 +147,7 @@ def _selected_tiers(steps: Steps[Step], selection: StepSelectionKwargs) -> tuple
     return steps.tiers[: max(0, min(top, len(steps.tiers) - 1)) + 1]
 
 
-def _plan_by_checkpoint(
+def _plan_by_phase(
     steps: Steps[Step],
     *,
     tiers: Collection[str] | None = None,
@@ -205,9 +205,9 @@ def _brackets(plan: Sequence[PlannedStep]) -> list[str]:
     return [bracket(together(i - 1, i), together(i, i + 1)) for i in range(len(plan))]
 
 
-def _plan_header(checkpoints: bool, tiers: bool, locked: bool) -> list[str]:
+def _plan_header(phases: bool, tiers: bool, locked: bool) -> list[str]:
     return [
-        *(["CHECKPOINT"] if checkpoints else []),
+        *(["PHASE"] if phases else []),
         _STEP_COLUMN,
         *(["TIER"] if tiers else []),
         _WAITS_COLUMN,
@@ -217,15 +217,15 @@ def _plan_header(checkpoints: bool, tiers: bool, locked: bool) -> list[str]:
 
 
 def _plan_rows(
-    plan: Sequence[PlannedStep], checkpoints: bool, tiers: bool, locked: bool
+    plan: Sequence[PlannedStep], phases: bool, tiers: bool, locked: bool
 ) -> list[list[str]]:
     rows: list[list[str]] = []
     shown = None
     for item, bracket in zip(plan, _brackets(plan), strict=True):
-        checkpoint = (item.step.at or "") if item.step.at != shown else ""
+        phase = (item.step.at or "") if item.step.at != shown else ""
         rows.append(
             [
-                *([checkpoint] if checkpoints else []),
+                *([phase] if phases else []),
                 f"{bracket} {item.name}",
                 *([item.step.tier or "-"] if tiers else []),
                 ", ".join(item.waits_for) or "-",
@@ -270,17 +270,17 @@ def _plan_line(
             line.append(cell)
         line.append(" " * (width - len(cell) + 2))
     if not item.selected:
-        # a step left out reads like a skipped row; checkpoint and bracket belong to the group
+        # a step left out reads like a skipped row; phase and bracket belong to the group
         line.stylize("dim", name_start)
     return line
 
 
-def describe_checkpoint_plan(
-    plan: Sequence[PlannedStep], checkpoints: Sequence[str], tiers: Sequence[str] = ()
+def describe_phase_plan(
+    plan: Sequence[PlannedStep], phases: Sequence[str], tiers: Sequence[str] = ()
 ) -> Text:
     locked = any(item.step.machine_lock for item in plan)
-    header = _plan_header(bool(checkpoints), bool(tiers), locked)
-    rows = _plan_rows(plan, bool(checkpoints), bool(tiers), locked)
+    header = _plan_header(bool(phases), bool(tiers), locked)
+    rows = _plan_rows(plan, bool(phases), bool(tiers), locked)
     widths = [max(len(row[i]) for row in (header, *rows)) for i in range(len(header))]
     chosen = {item.name for item in plan if item.selected}
     lines = [Text("  ".join(cell.ljust(widths[i]) for i, cell in enumerate(header)), style="dim")]
@@ -663,7 +663,7 @@ class SteppedPlan:
     tiers: tuple[str, ...] | None
 
     def show(self) -> None:
-        table = describe_checkpoint_plan(self.planned, self.steps.checkpoints, self.steps.tiers)
+        table = describe_phase_plan(self.planned, self.steps.phases, self.steps.tiers)
         if self.steps.tiers:
             table = Text("\n\n").join([_describe_tiers(self.steps.tiers, self.tiers), table])
         console.echo(table, **console.VERBATIM)
@@ -676,7 +676,7 @@ def plan_stepped_or_exit(
     try:
         steps = get_steps()
         tiers = _selected_tiers(steps, selection)  # ty: ignore[invalid-argument-type]
-        planned = _plan_by_checkpoint(
+        planned = _plan_by_phase(
             steps,  # ty: ignore[invalid-argument-type]
             tiers=tiers,
             include=include,

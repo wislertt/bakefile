@@ -180,17 +180,17 @@ class DvcSpace(SecretUtils[str | None], BaseSpace):
         )
 
     @command(
-        name="assert-setup-dev",
-        help="Assert development environment setup (incl. dvc remote probe)",
+        name="check-setup-dev",
+        help="Check that the development setup is complete (incl. dvc remote probe)",
     )
-    def assert_setup_dev(
+    def check_setup_dev(
         self,
         fast: Annotated[
             int,
             fast_option(help="Skip steps: -f skips tests, -ff skips tests and lint"),
         ] = 0,
     ) -> None:
-        super().assert_setup_dev(fast)
+        super().check_setup_dev(fast)
         # hard remote touch — lint's dvc_check only ever soft-skips it
         if fast < 2:
             self._assert_dvc_remote()
@@ -345,7 +345,7 @@ class DvcSpace(SecretUtils[str | None], BaseSpace):
     def dvc_ping(self) -> None:
         """Connectivity/creds debug verb — the hard check that ``check``
         and ``lint`` deliberately never are (both stay offline-tolerant).
-        Same probe ``setup-dev`` and ``assert-setup-dev`` run."""
+        Same probe ``setup-dev`` and ``check-setup-dev`` run."""
         self._assert_dvc_remote()
 
     @command(
