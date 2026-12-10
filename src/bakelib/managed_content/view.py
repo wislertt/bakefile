@@ -1,5 +1,5 @@
 from collections import defaultdict
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 
 from rich.text import Text
@@ -97,3 +97,32 @@ def draw_blocks(text: str, spans: Sequence[BlockSpan]) -> list[Text]:
         drawn += marks.after[n]
         line_start += len(body) + 1
     return drawn + marks.before[len(bodies) + 1]
+
+
+def draw_index(counts: Mapping[str, int | None]) -> list[Text]:
+    if not counts:
+        return [Text("No managed files.")]
+    files = "1 managed file" if len(counts) == 1 else f"{len(counts)} managed files"
+    header = (
+        f"{files}. Bake owns every line outside their editable blocks. "
+        "`bake mc view <path>` draws a file with its blocks marked."
+    )
+    rows: list[tuple[str, int | None]] = [(p, n) for p, n in sorted(counts.items()) if n]
+    rows += sorted((path, count) for path, count in counts.items() if count is None)
+    width = max(len(path) for path in ["FILE", *(path for path, _ in rows)])
+    lines = [Text(header, style=_FIXED), Text()]
+    if rows:
+        lines.append(Text(f"{'FILE'.ljust(width)}  EDITABLE BLOCKS", style=_FIXED))
+    for path, count in rows:
+        cell = f"{path.ljust(width)}  "
+        if count is None:
+            lines.append(Text(f"{cell}detached", style=_FIXED))
+        else:
+            lines.append(Text.assemble(cell, _mark(str(count))))
+    no_block = sorted(path for path, count in counts.items() if count == 0)
+    if no_block:
+        names = ", ".join(no_block)
+        if rows:
+            lines.append(Text())
+        lines.append(Text(f"no editable block ({len(no_block)}): {names}", style=_FIXED))
+    return lines

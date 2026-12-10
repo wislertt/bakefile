@@ -40,7 +40,7 @@ from tests.unit.bakelib.spaces.base import managed_fixtures
 from tests.utils.cli import exit_code
 from tests.utils.post_update import PostUpdateProcess
 
-HEADER = 'managed by bakefile; run "bake mc blocks" to see what you may edit'
+HEADER = "managed by bakefile; run `bake mc view <path>` to see what you may edit"
 DETACH_HINT = (
     "to keep it as is, call `.detach()` on its entry in `_get_managed_files()` in bakefile.py"
 )
@@ -1212,18 +1212,18 @@ BLOCKS_V1_VIEW = f"""3 parts are yours to edit, each named in < >{LEGEND_MARKS}
 """
 
 
-def _blocks_exit_code(space: BaseSpace, path: str | None = None) -> int:
-    return exit_code(lambda: space.managed_content_blocks(path))
+def _view_exit_code(space: BaseSpace, path: str | None = None) -> int:
+    return exit_code(lambda: space.managed_content_view(path))
 
 
-class TestBlocksCommand:
+class TestViewCommand:
     def test_draws_the_file_on_disk_with_each_block_marked(
         self, ctx: Context, capsys: pytest.CaptureFixture
     ) -> None:
         with ctx:
             BlocksSpace().managed_content_sync()
             capsys.readouterr()
-            BlocksSpace().managed_content_blocks("ci.yml")
+            BlocksSpace().managed_content_view("ci.yml")
 
         captured = capsys.readouterr()
         assert captured.out == BLOCKS_V1_VIEW
@@ -1236,7 +1236,7 @@ class TestBlocksCommand:
         with ctx:
             BlocksSpace().managed_content_sync()
             capsys.readouterr()
-            BlocksSpace().managed_content_blocks("ci.yml")
+            BlocksSpace().managed_content_view("ci.yml")
 
         assert capsys.readouterr().out == (
             "3 parts are yours to edit, each named in < >: the lines between / and \\, "
@@ -1269,7 +1269,7 @@ class TestBlocksCommand:
             )
             before = _snapshot(project)
             capsys.readouterr()
-            BlocksSpace().managed_content_blocks("./ci.yml")
+            BlocksSpace().managed_content_view("./ci.yml")
 
         captured = capsys.readouterr()
         assert captured.out == (
@@ -1304,7 +1304,7 @@ class TestBlocksCommand:
         with ctx:
             space.managed_content_sync()
             capsys.readouterr()
-            space.managed_content_blocks("ci.yml")
+            space.managed_content_view("ci.yml")
 
         assert capsys.readouterr().out.splitlines()[2:] == [
             f"1   # {HEADER}",
@@ -1320,7 +1320,7 @@ class TestBlocksCommand:
         with ctx:
             space.managed_content_sync()
             capsys.readouterr()
-            space.managed_content_blocks("ci.yml")
+            space.managed_content_view("ci.yml")
 
         assert capsys.readouterr().out == (
             f"1 part is yours to edit, named in < >{LEGEND_MARKS}\n"
@@ -1339,7 +1339,7 @@ class TestBlocksCommand:
         with ctx:
             space.managed_content_sync()
             capsys.readouterr()
-            space.managed_content_blocks("ci.yml")
+            space.managed_content_view("ci.yml")
 
         assert capsys.readouterr().out.splitlines()[2:] == [
             f"1   # {HEADER}",
@@ -1365,7 +1365,7 @@ class TestBlocksCommand:
             ci.write_text(edited.replace("name: fixture", "name: mine\nmore: 1"))
             before = _snapshot(project)
             capsys.readouterr()
-            code = _blocks_exit_code(BlocksSpace(), "ci.yml")
+            code = _view_exit_code(BlocksSpace(), "ci.yml")
 
         assert code == 0
         captured = capsys.readouterr()
@@ -1397,7 +1397,7 @@ class TestBlocksCommand:
     ) -> None:
         (project / "ci.yml").write_text(BLOCKS_V1.replace("end: true", "end: false"))
         with ctx:
-            BlocksSpace().managed_content_blocks("ci.yml")
+            BlocksSpace().managed_content_view("ci.yml")
 
         captured = capsys.readouterr()
         assert captured.out == BLOCKS_V1_VIEW
@@ -1411,7 +1411,7 @@ class TestBlocksCommand:
         self, ctx: Context, project: Path, capsys: pytest.CaptureFixture
     ) -> None:
         with ctx:
-            BlocksSpace().managed_content_blocks("ci.yml")
+            BlocksSpace().managed_content_view("ci.yml")
 
         captured = capsys.readouterr()
         assert captured.out == BLOCKS_V1_VIEW
@@ -1430,7 +1430,7 @@ class TestBlocksCommand:
             BlocksSpace().managed_content_lock()
             ci.unlink()
             capsys.readouterr()
-            BlocksSpace().managed_content_blocks("ci.yml")
+            BlocksSpace().managed_content_view("ci.yml")
 
         captured = capsys.readouterr()
         assert captured.out == BLOCKS_V1_VIEW.replace("[1.0]", "[1.5]")
@@ -1444,25 +1444,28 @@ class TestBlocksCommand:
     ) -> None:
         (project / "other.yml").write_text("a: 1\n")
         with ctx:
-            code = _blocks_exit_code(BlocksSpace(), "other.yml")
+            code = _view_exit_code(BlocksSpace(), "other.yml")
 
         assert code == 2
         captured = capsys.readouterr()
         assert captured.out == ""
-        assert "other.yml: not a managed file" in strip_ansi(captured.err)
+        assert (
+            "other.yml: not a managed file; `bake mc view` lists the managed files"
+            in strip_ansi(captured.err)
+        )
 
     def test_path_outside_the_project_exits_2(
         self, ctx: Context, capsys: pytest.CaptureFixture
     ) -> None:
         with ctx:
-            code = _blocks_exit_code(BlocksSpace(), "../ci.yml")
+            code = _view_exit_code(BlocksSpace(), "../ci.yml")
 
         assert code == 2
         assert "../ci.yml: not a managed file" in strip_ansi(capsys.readouterr().err)
 
     def test_detached_file_exits_2(self, ctx: Context, capsys: pytest.CaptureFixture) -> None:
         with ctx:
-            code = _blocks_exit_code(DetachableBlocksSpace(detached=True), "ci.yml")
+            code = _view_exit_code(DetachableBlocksSpace(detached=True), "ci.yml")
 
         assert code == 2
         captured = capsys.readouterr()
@@ -1475,14 +1478,14 @@ class TestBlocksCommand:
         with ctx:
             FixtureSpace().managed_content_sync()
             capsys.readouterr()
-            code = _blocks_exit_code(FixtureSpace(), "config.ts")
+            code = _view_exit_code(FixtureSpace(), "config.ts")
 
         assert code == 0
         captured = capsys.readouterr()
         assert captured.out == ""
-        assert "config.ts: no editable block" in strip_ansi(captured.err)
+        assert "config.ts: no editable block; bake owns every line" in strip_ansi(captured.err)
 
-    def test_without_a_path_lists_every_managed_file_with_its_number_of_blocks(
+    def test_without_a_path_lists_every_managed_file_under_a_header(
         self, ctx: Context, project: Path, capsys: pytest.CaptureFixture
     ) -> None:
         class ManyFilesSpace(DetachableBlocksSpace):
@@ -1495,19 +1498,36 @@ class TestBlocksCommand:
                 }
 
         with ctx:
-            ManyFilesSpace().managed_content_blocks()
+            ManyFilesSpace().managed_content_view()
 
         assert capsys.readouterr().out.splitlines() == [
-            "ci.yml: 3 editable blocks",
-            "config.ts: no editable block",
-            "gone.yml: detached",
-            "one.yml: 1 editable block",
+            "4 managed files. Bake owns every line outside their editable blocks. "
+            "`bake mc view <path>` draws a file with its blocks marked.",
+            "",
+            "FILE      EDITABLE BLOCKS",
+            "ci.yml    3",
+            "one.yml   1",
+            "gone.yml  detached",
+            "",
+            "no editable block (1): config.ts",
         ]
         assert list(project.iterdir()) == []
 
-    def test_blocks_reachable_from_the_alias(self, project: Path) -> None:
+    def test_without_a_path_and_no_managed_file_says_so(
+        self, ctx: Context, capsys: pytest.CaptureFixture
+    ) -> None:
+        class NoFilesSpace(BlocksSpace):
+            def _get_managed_files(self) -> dict[str, ManagedFile]:
+                return {}
+
+        with ctx:
+            NoFilesSpace().managed_content_view()
+
+        assert capsys.readouterr().out.splitlines() == ["No managed files."]
+
+    def test_view_reachable_from_the_cli(self, project: Path) -> None:
         obj = context(chdir=project).obj
-        result = CliRunner().invoke(BlocksSpace()._app, ["mc", "blocks", "ci.yml"], obj=obj)
+        result = CliRunner().invoke(BlocksSpace()._app, ["mc", "view", "ci.yml"], obj=obj)
 
         assert result.exit_code == 0, result.output
         assert "┌ <jobs>" in result.output
@@ -1550,7 +1570,7 @@ EDIT_OUTSIDE_A_BLOCK = (
     "    line 4, after `version:` (version)\n"
     "    lines 6-7 (jobs)\n"
     "    new lines after line 8 (extra, empty)\n"
-    "`bake mc blocks ci.yml` draws the file with every editable block marked.\n"
+    "`bake mc view ci.yml` draws the file with every editable block marked.\n"
     "To change another line, override it in bakefile.py; or run `bake mc sync --force`"
 )
 
@@ -1606,7 +1626,7 @@ class TestEditOutsideABlock:
             "    new lines after line 4 (b3, empty)\n"
             "    new lines after line 5 (b4, empty)\n"
             "    new lines after line 6 (b5, empty)\n"
-            "`bake mc blocks ci.yml` draws the file with every editable block marked.\n"
+            "`bake mc view ci.yml` draws the file with every editable block marked.\n"
         ) in err
 
     def test_block_that_holds_the_line_is_the_nearest_one(
@@ -1656,7 +1676,7 @@ class TestEditOutsideABlock:
         assert code == 2
         err = strip_ansi(capsys.readouterr().err)
         assert "was written.\nThe file has no editable block.\nTo change another line" in err
-        assert "bake mc blocks" not in err
+        assert "bake mc view" not in err
 
     def test_upgrade_hint_is_the_last_line_when_the_template_changed_since_the_lock(
         self, ctx: Context, project: Path, capsys: pytest.CaptureFixture
@@ -1962,7 +1982,7 @@ class TestDroppedComments:
             old.managed_content_sync()
             (project / "ci.yml").write_text(WITH_COMMENTS_EDITED)
             capsys.readouterr()
-            new.managed_content_blocks("ci.yml")
+            new.managed_content_view("ci.yml")
 
         captured = capsys.readouterr()
         assert captured.out.splitlines() == [

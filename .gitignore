@@ -1,4 +1,4 @@
-# managed by bakefile; run "bake mc blocks" to see what you may edit
+# managed by bakefile; run `bake mc view <path>` to see what you may edit
 
 # Created from github/gitignore@34e7fdd2349595fbbdfa2fb4958a1bd2fb0d9303
 # Templates: Global/VisualStudioCode, Global/Windows, Global/macOS, Python
