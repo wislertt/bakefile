@@ -2,7 +2,7 @@ import re
 from collections.abc import Iterator
 from pathlib import Path
 
-from bakelib.factories.checks import gitignored, report_problems
+from bakelib.utils._checks import gitignored, report_problems
 
 TRACKER = ".tracker"
 KEPT_FOLDERS = ("backlog", "active", "archive")

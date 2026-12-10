@@ -12,7 +12,6 @@ from bake._params import VerboseBoolOption
 from bake.manage.tool_pins import tool_run_args
 from bake.ui.logger import strip_ansi
 from bakelib._params import DurationsOption
-from bakelib.factories.checks import gitignored, report_problems
 from bakelib.spaces.base import (
     BaseSpace,
     CiStep,
@@ -25,6 +24,7 @@ from bakelib.spaces.base import (
 )
 from bakelib.spaces.base.steps import CiWorkflow
 from bakelib.spaces.python.comments import long_comment_runs
+from bakelib.utils._checks import gitignored, report_problems
 
 if TYPE_CHECKING:
     import zerv

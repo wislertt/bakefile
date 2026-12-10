@@ -3,7 +3,8 @@ from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 
-from .checks import gitignored, report_problems
+from bakelib.utils._checks import gitignored, report_problems
+
 from .steering import (
     AGENTS_MD,
     AGENTS_POINTERS,
