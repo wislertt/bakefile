@@ -17,6 +17,10 @@ PSTACK_LICENSE_MD = f"{PSTACK_DIR}/LICENSE.md"
 # a heading that opens a section of the repo's own, not a line under bake's
 SECTION_HEADING = "## "
 HEADINGS = ("File", "Load", "Read by", "Edit when")
+_STALE_STEERING = "Stale steering"
+_IMPLEMENT_AND_REVIEW_TASKS = "Implement, Automated review"
+_CODING_STANDARDS_FINDINGS = f"Coding standards, {_STALE_STEERING}"
+_NAVIGATION_FINDINGS = f"Navigation, {_STALE_STEERING}"
 DEBRIEF_LABELS = {
     "Navigation": "an `AGENTS.md` pointer or a doc",
     "Automated checks": "the lint command, a hook or CI",
@@ -25,7 +29,7 @@ DEBRIEF_LABELS = {
     "Tool economy": "a quieter command, or an oversized doc behind a pointer",
     "No-ops": "delete the line",
     "Information access": "access to logs or a service",
-    "Stale steering": "fix the wrong or outdated line",
+    _STALE_STEERING: "fix the wrong or outdated line",
     "Human correction": "the label it reveals, from a maintainer's review comment",
     "Repeated work": (
         "a bake command, else a skill, else a doc behind a pointer. Report the steps the run "
@@ -87,41 +91,41 @@ BAKE_ROWS = [
     SteeringRow(
         "`CODING_STANDARDS.md`",
         Load.POINTED,
-        "Implement, Automated review",
-        "Coding standards, Stale steering",
+        _IMPLEMENT_AND_REVIEW_TASKS,
+        _CODING_STANDARDS_FINDINGS,
     ),
     SteeringRow(
         f"`{COMMENTS_MD}`",
         Load.POINTED,
-        "Implement, Automated review",
-        "Coding standards, Stale steering",
+        _IMPLEMENT_AND_REVIEW_TASKS,
+        _CODING_STANDARDS_FINDINGS,
     ),
     SteeringRow(
         f"`{PROSE_MD}`",
         Load.POINTED,
-        "Implement, Automated review",
-        "Coding standards, Stale steering",
+        _IMPLEMENT_AND_REVIEW_TASKS,
+        _CODING_STANDARDS_FINDINGS,
     ),
     SteeringRow(
         f"`{CONTRIBUTING_MD}`",
         Load.POINTED,
         "Explore, Implement",
-        "Navigation, Stale steering",
+        _NAVIGATION_FINDINGS,
     ),
-    SteeringRow(f"`{STEERING_MD}`", Load.POINTED, "Retro", "Stale steering"),
+    SteeringRow(f"`{STEERING_MD}`", Load.POINTED, "Retro", _STALE_STEERING),
     SteeringRow(
         f"`{DEBRIEF_MD}`",
         Load.POINTED,
         "Implement, Automated review, Retro",
-        "Stale steering",
+        _STALE_STEERING,
     ),
-    SteeringRow("`docs/agents/domain.md`", Load.POINTED, "Explore", "Navigation, Stale steering"),
+    SteeringRow("`docs/agents/domain.md`", Load.POINTED, "Explore", _NAVIGATION_FINDINGS),
     SteeringRow(
         "`GLOSSARY-MAP.md` and the glossaries it lists",
         Load.POINTED,
         "Explore, Implement",
-        "Navigation, Stale steering",
+        _NAVIGATION_FINDINGS,
     ),
     SteeringRow("`docs/adr/`", Load.POINTED, "Explore, Retro", "Human correction, Stale steering"),
-    SteeringRow("`bake lint`", Load.CHECK, "Implement, Automated review", "Automated checks"),
+    SteeringRow("`bake lint`", Load.CHECK, _IMPLEMENT_AND_REVIEW_TASKS, "Automated checks"),
 ]

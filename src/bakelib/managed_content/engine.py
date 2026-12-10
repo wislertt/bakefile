@@ -595,18 +595,22 @@ def _fixed_text(text: str, *, starts_line: bool, markers_optional: bool) -> str:
             pieces.append(re.escape(line))
             at += 1
             continue
-        # a marker takes its blank lines (below, or above on its block): a file without it matches
-        end = at + 1
-        while end < len(lines) and lines[end] == "\n":
-            end += 1
-        start = at
-        if end == at + 1:
-            while start > 0 and lines[start - 1] == "\n" and pieces[-1:] == [_BLANK_LINE]:
-                pieces.pop()
-                start -= 1
-        pieces.append(f"(?:{re.escape(''.join(lines[start:end]))})?")
-        at = end
+        at = _append_optional_marker(lines, at, pieces)
     return "".join(pieces)
+
+
+def _append_optional_marker(lines: list[str], at: int, pieces: list[str]) -> int:
+    # a marker takes its blank lines (below, or above on its block): a file without it matches
+    end = at + 1
+    while end < len(lines) and lines[end] == "\n":
+        end += 1
+    start = at
+    if end == at + 1:
+        while start > 0 and lines[start - 1] == "\n" and pieces[-1:] == [_BLANK_LINE]:
+            pieces.pop()
+            start -= 1
+    pieces.append(f"(?:{re.escape(''.join(lines[start:end]))})?")
+    return end
 
 
 def _find_line(lines: list[str], pattern: re.Pattern[str], at: int, gap: bool) -> int | None:

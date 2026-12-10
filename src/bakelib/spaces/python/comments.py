@@ -10,7 +10,7 @@ LICENCE = re.compile(r"copyright|licen[cs]e|spdx", re.IGNORECASE)
 def _comment_lines(source: str) -> dict[int, str]:
     try:
         tokens = list(tokenize.generate_tokens(io.StringIO(source).readline))
-    except (tokenize.TokenError, SyntaxError, IndentationError):
+    except (tokenize.TokenError, SyntaxError):
         # a file ruff cannot parse is ruff's problem, not this check's
         return {}
     comments: dict[int, str] = {}
