@@ -5,7 +5,7 @@ import tomllib
 from collections.abc import Callable
 from functools import partial
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, ClassVar
 
 import typer
 
@@ -19,17 +19,22 @@ from bakelib.spaces.base import (
     UpdateSteps,
 )
 from bakelib.spaces.base.machine_lock import RUSTUP_MACHINE_LOCK
+from bakelib.utils.dry_run import echo_would_remove, echo_would_set_version
+from bakelib.utils.project_dir import find_up, folder_and_parents, in_project_dir, project_cwd
 
 if TYPE_CHECKING:
     from tenacity import RetryCallState
 
 _RUSTUP_ERROR_66 = "os error 66"
 CARGO_TOML = "Cargo.toml"
+CARGO_LOCK = "Cargo.lock"
+TARGET = "target"
 
 
-def check_rust_version_matches_stable(ctx: Context):
+def check_rust_version_matches_stable(ctx: Context, *, cwd: str | None = None):
     current_rust = ctx.run(
         "rustc --version",
+        cwd=cwd,
         echo=False,
         stream=False,
         capture_output=True,
@@ -37,6 +42,7 @@ def check_rust_version_matches_stable(ctx: Context):
     )
     stable_rust = ctx.run(
         "rustup run stable rustc --version",
+        cwd=cwd,
         echo=False,
         stream=False,
         capture_output=True,
@@ -61,10 +67,13 @@ def check_rust_version_matches_stable(ctx: Context):
     )
 
 
-def _cleanup_rustup_temp_dirs() -> None:
+def _cleanup_rustup_temp_dirs(*, dry_run: bool = False) -> None:
     rustup_dir = Path.home() / ".rustup"
     for dir_path in (rustup_dir / "tmp", rustup_dir / "downloads"):
         if not dir_path.exists():
+            continue
+        if dry_run:
+            echo_would_remove(dir_path)
             continue
         try:
             shutil.rmtree(dir_path)
@@ -105,10 +114,12 @@ def run_rustup_update(
     run_fn: Callable[..., StrOrNoneCompletedProcess],
     timeout: float = 30,
     max_attempts: int = 5,
+    *,
+    dry_run: bool = False,
 ) -> None:
     # bulk-clean stale extraction dirs first: rustup's own startup cleanup
     # walks them file-by-file and can stall for minutes
-    _cleanup_rustup_temp_dirs()
+    _cleanup_rustup_temp_dirs(dry_run=dry_run)
 
     def _attempt() -> StrOrNoneCompletedProcess:
         return run_fn(
@@ -118,6 +129,10 @@ def run_rustup_update(
             capture_output=True,
             check=False,
         )
+
+    if dry_run:
+        _attempt()
+        return
 
     # pre-3.15-lazy
     from tenacity import retry, retry_if_exception_type, stop_after_attempt
@@ -169,6 +184,14 @@ def run_rustup_update(
 
 
 class RustSpace(BaseSpace):
+    rust_project_dir: ClassVar[str] = "."
+
+    def _rust_run(self, cmd: str, **kwargs: Any) -> StrOrNoneCompletedProcess:
+        return self.ctx.run(cmd, cwd=project_cwd(self.rust_project_dir), **kwargs)
+
+    def _cargo_toml(self) -> Path:
+        return Path(in_project_dir(self.rust_project_dir, CARGO_TOML))
+
     def _get_gitignore_templates(self) -> set[str]:
         return super()._get_gitignore_templates() | {"Rust"}
 
@@ -207,22 +230,25 @@ class RustSpace(BaseSpace):
         return super()._get_setup_dev_steps().add({"rustup": rustup})
 
     def _setup_rustup(self) -> None:
-        run_rustup_update(self.ctx.run)
+        run_rustup_update(self.ctx.run, dry_run=self.ctx.dry_run)
         self.ctx.run("rustup install stable")
 
     def _get_ci_cache_paths(self) -> set[str]:
+        # cargo builds a workspace into target/ beside its Cargo.lock
+        lock_dir = Path(find_up(self.rust_project_dir, CARGO_LOCK)).parent.as_posix()
         return super()._get_ci_cache_paths() | {
             "~/.cargo/registry/index",
             "~/.cargo/registry/cache",
             "~/.cargo/git/db",
-            "target",
+            in_project_dir(lock_dir, TARGET),
         }
 
     def _get_ci_cache_key_files(self) -> set[str]:
-        return super()._get_ci_cache_key_files() | {"Cargo.lock"}
+        return super()._get_ci_cache_key_files() | {find_up(self.rust_project_dir, CARGO_LOCK)}
 
     def _get_lint_steps(self) -> LintSteps:
-        formatter = partial(self._command_lint_step, tier="fast", at="format")
+        cwd = project_cwd(self.rust_project_dir)
+        formatter = partial(self._command_lint_step, tier="fast", at="format", cwd=cwd)
         return (
             super()
             ._get_lint_steps()
@@ -236,6 +262,7 @@ class RustSpace(BaseSpace):
                         "cargo +nightly clippy --all-targets --all-features -- -D warnings",
                         at="check",
                         parallel=True,
+                        cwd=cwd,
                     ),
                 }
             )
@@ -250,14 +277,16 @@ class RustSpace(BaseSpace):
                 {
                     # at a checkpoint before project, so rust-version-check reads the new toolchain
                     "rustup": UpdateStep(
-                        lambda: run_rustup_update(self.ctx.run),
+                        lambda: run_rustup_update(self.ctx.run, dry_run=self.ctx.dry_run),
                         tier="tools",
                         at="tools",
                         machine_lock=RUSTUP_MACHINE_LOCK,
                     ),
-                    "cargo-update": project(lambda: self.ctx.run("cargo update")),
+                    "cargo-update": project(lambda: self._rust_run("cargo update")),
                     "rust-version-check": project(
-                        lambda: check_rust_version_matches_stable(self.ctx)
+                        lambda: check_rust_version_matches_stable(
+                            self.ctx, cwd=project_cwd(self.rust_project_dir)
+                        )
                     ),
                 }
             )
@@ -268,21 +297,57 @@ class RustSpace(BaseSpace):
         return steps
 
     def _get_cargo(self) -> dict[str, Any]:
-        cargo_toml = Path(CARGO_TOML)
-        return tomllib.loads(cargo_toml.read_text())
+        return tomllib.loads(self._cargo_toml().read_text())
+
+    def _get_cargo_package(self) -> dict[str, Any]:
+        package = self._get_cargo().get("package")
+        if package is None:
+            raise ValueError(
+                f"{self._cargo_toml().as_posix()} has no [package]: point rust_project_dir "
+                "at the crate's folder"
+            )
+        return package
+
+    def _workspace_cargo_toml(self) -> Path:
+        # cargo's own lookup: the nearest manifest at or above the crate that has [workspace]
+        crate_dir = self._cargo_toml().resolve().parent
+        for directory in folder_and_parents(crate_dir):
+            manifest = directory / CARGO_TOML
+            if manifest.exists() and "workspace" in tomllib.loads(manifest.read_text()):
+                return _relative_to_cwd(manifest)
+        raise ValueError(
+            f"{self._cargo_toml().as_posix()} inherits its version, but no Cargo.toml at or "
+            "above it has [workspace]"
+        )
+
+    def _version_cargo_toml(self) -> tuple[Path, str]:
+        version = self._get_cargo_package().get("version")
+        if isinstance(version, dict) and version.get("workspace") is True:
+            return self._workspace_cargo_toml(), "workspace.package"
+        return self._cargo_toml(), "package"
 
     def _get_version_from_cargo_toml(self) -> str:
-        return self._get_cargo()["package"]["version"]
+        manifest, section = self._version_cargo_toml()
+        table: Any = tomllib.loads(manifest.read_text())
+        for key in section.split("."):
+            table = table.get(key, {})
+        version = table.get("version")
+        if not isinstance(version, str):
+            raise ValueError(f"{manifest.as_posix()} sets no version in [{section}]")
+        return version
 
     def _get_package_name_from_cargo_toml(self) -> str:
-        return self._get_cargo()["package"]["name"]
+        return self._get_cargo_package()["name"]
 
     @property
     def _package_name(self) -> str:
         return self._get_package_name_from_cargo_toml()
 
     def _get_version_sources(self) -> dict[str, Callable[[], str]]:
-        return {CARGO_TOML: self._get_version_from_cargo_toml, **super()._get_version_sources()}
+        return {
+            self._cargo_toml().as_posix(): self._get_version_from_cargo_toml,
+            **super()._get_version_sources(),
+        }
 
     def _set_version(self, value: str) -> None:
         super()._set_version(value)
@@ -293,19 +358,40 @@ class RustSpace(BaseSpace):
         import zerv
 
         version = zerv.render(version=version, output_format="semver")
-        cargo_toml = Path(CARGO_TOML)
+        cargo_toml, section = self._version_cargo_toml()
         original_version = self._get_version_from_cargo_toml()
-        content = cargo_toml.read_text()
-        content = re.sub(
-            r'(^version\s*=\s*)"[^"]*"',
-            rf'\1"{version}"',
-            content,
-            count=1,
-            flags=re.MULTILINE,
-        )
+        content = _set_version_in_section(cargo_toml, section, version)
+        if self.ctx.dry_run:
+            echo_would_set_version(version, cargo_toml)
+            return
         cargo_toml.write_text(content)
         console.echo(
-            f"Cargo.toml: update [bold cyan]{self._package_name}[/bold cyan] "
+            f"{cargo_toml.as_posix()}: update [bold cyan]{self._package_name}[/bold cyan] "
             f"version {original_version} => {version}",
             highlight=False,
         )
+
+
+def _set_version_in_section(manifest: Path, section: str, version: str) -> str:
+    content = manifest.read_text()
+    header = re.search(rf"^\[{re.escape(section)}\][ \t]*$", content, flags=re.MULTILINE)
+    start = header.end() if header else len(content)
+    next_header = re.search(r"^[ \t]*\[", content[start:], flags=re.MULTILINE)
+    end = start + next_header.start() if next_header else len(content)
+    body, count = re.subn(
+        r'(^[ \t]*version[ \t]*=[ \t]*)"[^"]*"',
+        rf'\g<1>"{version}"',
+        content[start:end],
+        count=1,
+        flags=re.MULTILINE,
+    )
+    if count == 0:
+        raise ValueError(f'{manifest.as_posix()} has no version = "..." line in [{section}]')
+    return content[:start] + body + content[end:]
+
+
+def _relative_to_cwd(path: Path) -> Path:
+    try:
+        return path.relative_to(Path.cwd().resolve())
+    except ValueError:
+        return path

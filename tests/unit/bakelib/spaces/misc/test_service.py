@@ -1,5 +1,3 @@
-import subprocess
-from typing import Any
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -16,18 +14,6 @@ def _invoke(space: BaseVersionedServiceSpace, args: list[str]) -> Result:
 
 
 FLOW_VERSION = "1.3.0-alpha.2"
-NO_TAGS = RuntimeError("zerv command failed: Error: No version tags are reachable from HEAD\n")
-
-
-def _untagged_repo_flow(**kwargs: Any) -> str:
-    if kwargs.get("source") != "none":
-        raise NO_TAGS
-    return f"{kwargs['tag_version']}+{kwargs['distance']}.{kwargs['output_format']}"
-
-
-def _fake_git(cmd: list[str], **_: Any) -> subprocess.CompletedProcess[str]:
-    outputs = {"rev-list": "5\n", "branch": "main\n", "rev-parse": "abc1234\n", "status": ""}
-    return subprocess.CompletedProcess(cmd, 0, stdout=outputs[cmd[1]], stderr="")
 
 
 class DockerSpace(BaseVersionedServiceSpace):
@@ -90,18 +76,6 @@ class TestBd:
         assert result.exit_code == 0
         assert space.calls == [("build", FLOW_VERSION), ("deploy", FLOW_VERSION)]
         assert zerv_flow.call_count == 1
-
-    def test_without_version_in_an_untagged_repo_counts_from_0_0_0(self) -> None:
-        space = DockerSpace(calls=[])
-
-        with (
-            patch("zerv.flow", side_effect=_untagged_repo_flow),
-            patch("bakelib.spaces.base._versioning.subprocess.run", side_effect=_fake_git),
-        ):
-            result = _invoke(space, ["bd"])
-
-        assert result.exit_code == 0, result.output
-        assert space.calls == [("build", "0.0.0+5.semver"), ("deploy", "0.0.0+5.semver")]
 
     @pytest.mark.usefixtures("zerv_flow")
     def test_echoes_the_resolved_version_in_each_step(self) -> None:

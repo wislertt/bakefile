@@ -1,0 +1,3 @@
+- **Automated checks**: in a worktree, `VIRTUAL_ENV` points at the main checkout's `.venv`; `env -u VIRTUAL_ENV uv run bake lint` runs the worktree's code and templates.
+- **Repeated work**: checking a live-display bug needed a pty run plus a pyte replay counting duplicate frames, written by hand; no bake command or test helper does it.
+- **Read**: CODING_STANDARDS.md, src/bake/ui/README.md, tests/README.md, docs/agents/debrief.md

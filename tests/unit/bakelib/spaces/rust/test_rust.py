@@ -1,4 +1,5 @@
 import subprocess
+from collections.abc import Callable
 from pathlib import Path
 from unittest import mock
 
@@ -319,3 +320,71 @@ class TestRunRustupUpdate:
 
         # Verify rmtree was never called
         mock_rmtree.assert_not_called()
+
+
+class TestDryRun:
+    @pytest.fixture
+    def rustup_temp_dirs(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> list[Path]:
+        monkeypatch.setattr(Path, "home", lambda: tmp_path)
+        # undo the autouse no_rustup_temp_cleanup stub: these tests run the real cleanup
+        monkeypatch.setattr(
+            "bakelib.spaces.rust.space._cleanup_rustup_temp_dirs", _cleanup_rustup_temp_dirs
+        )
+        dirs = [tmp_path / ".rustup" / "tmp", tmp_path / ".rustup" / "downloads"]
+        for directory in dirs:
+            directory.mkdir(parents=True)
+            (directory / "partial").write_text("stale")
+        return dirs
+
+    @pytest.mark.parametrize(
+        "run",
+        [
+            pytest.param(lambda space: space.setup_dev(tier=["tools"]), id="setup-dev"),
+            pytest.param(lambda space: space.update(include=["rustup"]), id="update"),
+        ],
+    )
+    def test_keeps_rustup_temp_dirs(
+        self,
+        mock_ctx: Context,
+        rustup_temp_dirs: list[Path],
+        run: Callable[[RustSpace], None],
+        capsys: pytest.CaptureFixture,
+    ) -> None:
+        with mock_ctx:
+            run(RustSpace())
+
+        captured = capsys.readouterr()
+        assert all((directory / "partial").exists() for directory in rustup_temp_dirs)
+        for directory in rustup_temp_dirs:
+            assert f"Would remove {directory.as_posix()}" in strip_ansi(captured.out)
+        assert "rustup update" in strip_ansi(captured.err)
+
+    def test_skips_the_retry_wrapper(self, rustup_temp_dirs: list[Path]) -> None:
+        calls: list[str] = []
+
+        def run_fn(cmd: str, **_: object) -> subprocess.CompletedProcess[str]:
+            calls.append(cmd)
+            raise subprocess.TimeoutExpired(cmd=cmd, timeout=0.1)
+
+        with pytest.raises(subprocess.TimeoutExpired):
+            run_rustup_update(run_fn, max_attempts=3, dry_run=True)
+
+        assert calls == ["rustup update"]
+        assert all((directory / "partial").exists() for directory in rustup_temp_dirs)
+
+    def test_keeps_cargo_toml(
+        self,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        mock_ctx: Context,
+        capsys: pytest.CaptureFixture,
+    ) -> None:
+        cargo_toml = tmp_path / "Cargo.toml"
+        cargo_toml.write_text(_CARGO_TOML_CONTENT)
+        monkeypatch.chdir(tmp_path)
+
+        with mock_ctx:
+            RustSpace().version("2.0.0")
+
+        assert cargo_toml.read_text() == _CARGO_TOML_CONTENT
+        assert "Would set version 2.0.0 in Cargo.toml" in strip_ansi(capsys.readouterr().out)

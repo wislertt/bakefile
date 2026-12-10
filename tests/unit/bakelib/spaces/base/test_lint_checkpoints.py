@@ -25,7 +25,7 @@ from tests.utils.stepped import (
     standalone_bakefile,
 )
 
-OXFMT_CMD = 'oxfmt "**/'
+OXFMT_CMD = 'oxfmt --no-error-on-unmatched-pattern "**/'
 RUFF_FORMAT_CMD = "ruff format"
 RUFF_CHECK_CMD = "ruff check --fix"
 TY_CMD = "ty check"
@@ -122,7 +122,6 @@ AUDITED_SPACES = [
             "ruff-check": FAST_FORMAT,
             "ty": FAST_CHECK,
             "deptry": FAST_CHECK,
-            "one-line-comments": FAST_CHECK,
         },
     ),
     (

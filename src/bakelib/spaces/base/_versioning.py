@@ -1,4 +1,3 @@
-import subprocess
 from collections.abc import Callable
 from contextlib import contextmanager
 from typing import TYPE_CHECKING, Annotated
@@ -11,34 +10,6 @@ from ._core import _CoreSpace
 
 if TYPE_CHECKING:
     import zerv
-
-_NOT_A_GIT_REPO = "Not in a git repository"
-_NO_REACHABLE_TAG = "No version tags are reachable from HEAD"
-
-
-def _git(*args: str) -> str:
-    return subprocess.run(["git", *args], capture_output=True, text=True, check=True).stdout.strip()
-
-
-# No tag (new repo, or a shallow clone that cut history above it): count from 0.0.0.
-def _untagged_flow(
-    schema: "zerv.StandardSchema", output_format: "zerv.OutputFormat | None" = None
-) -> str:
-    # pre-3.15-lazy
-    import zerv
-
-    dirty = bool(_git("status", "--porcelain"))
-    return zerv.flow(
-        output_format=output_format,
-        source="none",
-        schema=schema,
-        tag_version="0.0.0",
-        distance=int(_git("rev-list", "--count", "HEAD")),
-        bumped_branch=_git("branch", "--show-current") or None,
-        bumped_commit_hash=_git("rev-parse", "HEAD"),
-        dirty=dirty or None,
-        no_dirty=not dirty or None,
-    )
 
 
 def _semver_normalize(value: str) -> str:
@@ -94,11 +65,11 @@ class _VersioningSpace(_CoreSpace):
         import zerv
 
         try:
-            return zerv.flow(schema=schema, output_format=output_format)
-        except RuntimeError as e:
-            if _NO_REACHABLE_TAG in str(e):
-                return _untagged_flow(schema, output_format)
-            if _NOT_A_GIT_REPO not in str(e):
+            return zerv.flow(
+                schema=schema, output_format=output_format, fallback_tag_version="0.0.0"
+            )
+        except zerv.ZervError as e:
+            if e.kind != "VcsNotFound":
                 raise
             raise RuntimeError(
                 f"{self.__class__.__name__} has no version: not in a git repository. "

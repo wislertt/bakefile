@@ -17,6 +17,8 @@ bakebook = BunSpace()
 - the `Node` template from github/gitignore in the managed `.gitignore` ([Managed content](/bakelib/managed-content))
 - `bake lint` runs the `lint` and `typecheck` scripts after the `BaseSpace` checks, each skipped when `package.json` has none (see [Script names](#script-names))
 - `bake test` runs the `test` script and `bake build` runs the `build` script; either one reports the command as not available when its script is missing
+- `package.json` as a Version source when it has a top-level `version`: `bake version` reads it, and `bake version <value>` rewrites only that value ([Version](/bakelib/spaces#version))
+- the Project folder `node_project_dir` (default `"."`), where the scripts, install and update run ([Project folder](/bakelib/spaces#project-folder))
 
 `BaseNodeSpace` does nothing on its own: it does not know which package manager to run. Use one of the Spaces below.
 

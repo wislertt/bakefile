@@ -14,7 +14,7 @@ from tests.utils.cli import exit_code
 from tests.utils.post_update import PostUpdateProcess
 
 SKIP_LINE = "repo-level managed content is left to the root bakebook at"
-OXFMT_CMD = 'oxfmt "**/'
+OXFMT_CMD = 'oxfmt --no-error-on-unmatched-pattern "**/'
 FIXTURES = managed_fixtures.__name__
 
 

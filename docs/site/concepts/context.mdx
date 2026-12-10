@@ -174,6 +174,20 @@ def build(self) -> None:
         self.ctx.run("cargo build")  # runs even under bake -n
 ```
 
+A Dry run changes nothing on disk. A command that writes or deletes a file in Python, not through `ctx.run`, checks `self.ctx.dry_run` and prints what it would do instead. bakelib's Spaces print `Would remove <path>` and `Would set version <version> in <file>` with the helpers in `bakelib.utils.dry_run`:
+
+```python
+from bakelib.utils.dry_run import echo_would_remove
+
+
+@command()
+def clean(self) -> None:
+    if self.ctx.dry_run:
+        echo_would_remove("dist")
+        return
+    shutil.rmtree("dist", ignore_errors=True)
+```
+
 ## Platform
 
 `self.ctx.platform` is the platform bake runs on (`macos`, `linux`, `windows` or `other`), for a command or step that differs by platform:

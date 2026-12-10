@@ -30,6 +30,14 @@ _Avoid_: global bake, global config, user bakefile
 A repo whose `bakefile.py` uses bakelib.
 _Avoid_: child repo, consumer repo
 
+**Dry run**:
+A run under `bake -n` that prints each command and each change on disk it would make, and makes none of them.
+_Avoid_: preview, simulation, plan (a stepped command's `--plan`)
+
+**Project folder**:
+The folder, relative to its Bakebook, where one stack Space finds its manifest and runs its tool, such as `rust/` for RustSpace in a repo with one folder per language.
+_Avoid_: project dir (in prose), project root, Project-level (a kind of `bakefile.py`)
+
 ## Bakebook kinds
 
 **Root bakebook**:
@@ -148,6 +156,10 @@ A `bakefile.py` with no inline metadata, using the surrounding project's environ
 **Zerv flow**:
 The versioning and release flow where zerv versions every pull request and semantic-release cuts releases on the main branch from conventional commits.
 _Avoid_: release flow, CI/CD (bare)
+
+**Version source**:
+A manifest from which a stack Space reads and into which it writes the project's version, such as `Cargo.toml`, `pyproject.toml` or `package.json`.
+_Avoid_: version file
 
 ## Secrets
 

@@ -20,6 +20,19 @@ class PythonBunSpace(PythonSpace, BunSpace): ...
 class PythonRustSpace(PythonSpace, RustSpace): ...
 
 
+class GivenInstallSpace(BaseSpace):
+    install: str = ""
+
+    def _get_install_commands(self) -> list[str]:
+        return [self.install]
+
+
+class GivenInstallBunSpace(GivenInstallSpace, BunSpace): ...
+
+
+class GivenInstallNpmSpace(GivenInstallSpace, NpmSpace): ...
+
+
 @pytest.fixture(autouse=True)
 def project(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     monkeypatch.chdir(tmp_path)
@@ -87,6 +100,50 @@ def test_a_changed_install_command_reaches_ci() -> None:
             return ["uv sync --all-groups --frozen"]
 
     assert NoExtrasSpace()._get_ci_install_commands() == ["uv sync --all-groups --frozen"]
+
+
+@pytest.mark.parametrize(
+    ("space_cls", "install", "ci_install"),
+    [
+        (
+            GivenInstallBunSpace,
+            "bun install --frozen-lockfile --cwd nodejs",
+            "bun install --frozen-lockfile --cwd nodejs --ignore-scripts",
+        ),
+        (
+            GivenInstallBunSpace,
+            "bun i && bun add left-pad; bun run build",
+            "bun i --ignore-scripts && bun add left-pad --ignore-scripts; bun run build",
+        ),
+        (
+            GivenInstallNpmSpace,
+            "npm install --prefix web",
+            "npm install --prefix web --ignore-scripts",
+        ),
+        (
+            GivenInstallNpmSpace,
+            "npm i\nnpm ci && npm install-test",
+            "npm i --ignore-scripts\nnpm ci --ignore-scripts && npm install-test",
+        ),
+    ],
+)
+def test_a_changed_node_install_command_still_skips_lifecycle_scripts_in_ci(
+    space_cls: type[GivenInstallSpace], install: str, ci_install: str
+) -> None:
+    assert space_cls(install=install)._get_ci_install_commands() == [ci_install]
+
+
+@pytest.mark.parametrize(
+    ("space_cls", "install"),
+    [
+        (GivenInstallBunSpace, "bun install --ignore-scripts --frozen-lockfile --cwd nodejs"),
+        (GivenInstallNpmSpace, "npm ci --ignore-scripts --prefix web"),
+    ],
+)
+def test_a_node_install_command_already_skipping_lifecycle_scripts_is_unchanged(
+    space_cls: type[GivenInstallSpace], install: str
+) -> None:
+    assert space_cls(install=install)._get_ci_install_commands() == [install]
 
 
 def test_a_changed_install_command_reaches_setup_dev(

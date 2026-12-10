@@ -92,7 +92,13 @@ class StepBatch:
         self._t0 = time.monotonic()
         # a live area needs a terminal of its own; elsewhere each step prints whole when it ends
         self._live: Live | None = None
-        if self._folded is None and not self._group and collapse and console.err.is_interactive:
+        if (
+            self._host is None
+            and self._folded is None
+            and not self._group
+            and collapse
+            and console.err.is_interactive
+        ):
             self._live = _make_live(LiveFrame(display, self._lock, self._now))
         self._drawn = display if self._live is not None or self._host is not None else None
         self._nesting: AbstractContextManager[None] = (
@@ -101,7 +107,7 @@ class StepBatch:
             else nullcontext()
         )
         # printed whole as an open block, so the row reports the commands that pass, as in ctx.step
-        self._quiet_commands = self._live is None and self._folded is None and not self._group
+        self._quiet_commands = self._drawn is None and self._folded is None and not self._group
         self._ended: dict[int, tuple[list[str], int, float, _Step]] = {}
         self._printed = 0
         self._procs: set[subprocess.Popen] = set()

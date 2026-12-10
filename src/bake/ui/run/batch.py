@@ -29,6 +29,7 @@ from bake.ui.run.main import (
     COLLAPSE_LINES,
     CmdType,
     StrOrNoneCompletedProcess,
+    SubprocessEnv,
     _can_spin,
     _format_cmd_str,
     _kill_all,
@@ -49,7 +50,7 @@ class CliTask:
     name: str
     command: CmdType
     cwd: Path | str | None = None
-    env: dict[str, str] | None = None
+    env: SubprocessEnv | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -58,12 +59,12 @@ class CompletedCliTask:
     result: StrOrNoneCompletedProcess
 
 
-def spawn_env(cwd: Path | str | None = None, prepend_venv: bool = False) -> dict[str, str]:
+def spawn_env(cwd: Path | str | None = None, prepend_venv: bool = False) -> dict[str, str | None]:
     """Build a spawn-safe env dict for a child :class:`CliTask`.
 
-    Clears ``VIRTUAL_ENV`` so a parent PEP723 script env does not leak
-    into a spawned child ``bake`` process (which would load the wrong
-    bakebook). When ``prepend_venv`` is set, prepends the child's
+    Removes ``VIRTUAL_ENV`` (a ``None`` value) so a parent PEP723 script
+    env does not leak into a spawned child ``bake`` process (which would
+    load the wrong bakebook). When ``prepend_venv`` is set, prepends the child's
     ``.venv/bin`` (``.venv\\Scripts`` on Windows) to ``PATH`` so the
     child's subprocesses resolve the child's tools first.
 
@@ -77,7 +78,8 @@ def spawn_env(cwd: Path | str | None = None, prepend_venv: bool = False) -> dict
         Prepend ``<cwd>/.venv/bin`` (``<cwd>\\.venv\\Scripts`` on
         Windows) to ``PATH``. Default ``False``.
     """
-    env: dict[str, str] = {"VIRTUAL_ENV": ""}
+    # an empty VIRTUAL_ENV is a venv at the cwd to maturin, so the child gets none
+    env: dict[str, str | None] = {"VIRTUAL_ENV": None}
     if prepend_venv:
         base = os.getcwd() if cwd is None else os.path.abspath(cwd)
         scripts = "Scripts" if sys.platform == "win32" else "bin"
