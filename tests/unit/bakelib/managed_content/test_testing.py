@@ -10,7 +10,7 @@ import pytest
 from bakelib.managed_content import testing
 from bakelib.managed_content.testing import UPDATE_ENV, TemplateSuite
 
-HEADER = 'managed by bakefile; run "bake mc blocks" to see what you may edit'
+HEADER = "managed by bakefile; run `bake mc view <path>` to see what you may edit"
 
 KIT_SPACES = """
 from bakelib.managed_content import ManagedFile
