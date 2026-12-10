@@ -76,7 +76,7 @@ def _sync(project: Path, bakebook: type[BaseSpace]) -> Result:
 
 
 def _section(project: Path, heading: str) -> str:
-    return section((project / CONTRIBUTING).read_text(), heading)
+    return section((project / CONTRIBUTING).read_text(encoding="utf-8"), heading)
 
 
 class TestWorkflowPart:
@@ -84,7 +84,7 @@ class TestWorkflowPart:
         result = _sync(project, OwnWorkflowBakebook)
 
         assert result.exit_code == 0, result.output
-        text = (project / CONTRIBUTING).read_text()
+        text = (project / CONTRIBUTING).read_text(encoding="utf-8")
         assert f"`bake --help`.\n\n## Workflow\n\n{OWN_WORKFLOW}\n## Tickets\n\n" in text
 
     def test_zerv_flow_factory_writes_the_flow_its_settings_give(self, project: Path) -> None:
@@ -145,7 +145,7 @@ class TestWorkflowPart:
         result = _sync(project, bakebook)
 
         assert result.exit_code == 0, result.output
-        text = (project / CONTRIBUTING).read_text()
+        text = (project / CONTRIBUTING).read_text(encoding="utf-8")
         assert "Workflow" not in text
         assert "`bake --help`.\n\n## Tickets\n\n" in text
 

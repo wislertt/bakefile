@@ -68,11 +68,13 @@ def make_kit(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
         name = f"kit_{uuid.uuid4().hex}"
         package_dir = tmp_path / "src" / name
         (package_dir / "managed").mkdir(parents=True)
-        (package_dir / "__init__.py").write_text(textwrap.dedent(KIT_SPACES))
-        (package_dir / "managed" / "kit.yml").write_text(kit_yml)
+        (package_dir / "__init__.py").write_text(textwrap.dedent(KIT_SPACES), encoding="utf-8")
+        (package_dir / "managed" / "kit.yml").write_text(kit_yml, encoding="utf-8")
         (package_dir / "tools" / "managed").mkdir(parents=True)
-        (package_dir / "tools" / "__init__.py").write_text(textwrap.dedent(TOOL_SPACES))
-        (package_dir / "tools" / "managed" / "lint.md").write_text("# Lint\n")
+        (package_dir / "tools" / "__init__.py").write_text(
+            textwrap.dedent(TOOL_SPACES), encoding="utf-8"
+        )
+        (package_dir / "tools" / "managed" / "lint.md").write_text("# Lint\n", encoding="utf-8")
         monkeypatch.syspath_prepend(str(tmp_path / "src"))
         expected_dir = tmp_path / "expected"
         return Kit(name, package_dir, expected_dir, TemplateSuite([name], expected_dir))
@@ -106,12 +108,12 @@ def test_update_writes_the_expected_files_and_then_every_check_passes(
 
     _write_expected(kit, tmp_path, monkeypatch)
 
-    assert (kit.expected_dir / kit.name / "managed" / "kit.yml.expected").read_text() == (
-        f"# {HEADER}\nname: kit\n"
-    )
-    assert (kit.expected_dir / kit.name / "tools" / "managed" / "lint.md.expected").read_text() == (
-        f"<!-- {HEADER} -->\n\n# Lint\n"
-    )
+    assert (kit.expected_dir / kit.name / "managed" / "kit.yml.expected").read_text(
+        encoding="utf-8"
+    ) == (f"# {HEADER}\nname: kit\n")
+    assert (kit.expected_dir / kit.name / "tools" / "managed" / "lint.md.expected").read_text(
+        encoding="utf-8"
+    ) == (f"<!-- {HEADER} -->\n\n# Lint\n")
     kit.suite.assert_all_templates_declared()
     kit.suite.assert_no_stale_expected()
     for case in kit.suite.cases():
@@ -133,7 +135,7 @@ def test_changed_template_fails_with_a_diff(
 ) -> None:
     kit = make_kit()
     _write_expected(kit, tmp_path, monkeypatch)
-    (kit.package_dir / "managed" / "kit.yml").write_text("name: renamed\n")
+    (kit.package_dir / "managed" / "kit.yml").write_text("name: renamed\n", encoding="utf-8")
     (case,) = [c for c in kit.suite.cases() if c.path == "kit.yml"]
 
     with pytest.raises(AssertionError) as exc_info:
@@ -144,7 +146,7 @@ def test_changed_template_fails_with_a_diff(
 
 def test_template_no_space_writes_fails(make_kit) -> None:
     kit = make_kit()
-    (kit.package_dir / "tools" / "managed" / "orphan.yml").write_text("x: 1\n")
+    (kit.package_dir / "tools" / "managed" / "orphan.yml").write_text("x: 1\n", encoding="utf-8")
 
     with pytest.raises(AssertionError, match=r"tools/managed/orphan\.yml: no Space writes it"):
         kit.suite.assert_all_templates_declared()
@@ -152,7 +154,7 @@ def test_template_no_space_writes_fails(make_kit) -> None:
 
 def test_template_listed_as_unused_may_stay_without_a_space(make_kit) -> None:
     kit = make_kit()
-    (kit.package_dir / "tools" / "managed" / "later.yml").write_text("x: 1\n")
+    (kit.package_dir / "tools" / "managed" / "later.yml").write_text("x: 1\n", encoding="utf-8")
     suite = TemplateSuite(
         [kit.name], kit.expected_dir, unused=[f"{kit.name}/tools/managed/later.yml"]
     )
@@ -184,7 +186,9 @@ def test_stale_expected_file_fails(
 ) -> None:
     kit = make_kit()
     _write_expected(kit, tmp_path, monkeypatch)
-    (kit.expected_dir / kit.name / "managed" / "gone.yml.expected").write_text("x: 1\n")
+    (kit.expected_dir / kit.name / "managed" / "gone.yml.expected").write_text(
+        "x: 1\n", encoding="utf-8"
+    )
 
     with pytest.raises(AssertionError, match=r"stale expected files.*gone\.yml\.expected"):
         kit.suite.assert_no_stale_expected()
@@ -209,10 +213,10 @@ def test_update_writes_a_block_name_snapshot_next_to_the_expected_file(
     _write_expected(kit, tmp_path, monkeypatch)
 
     managed = kit.expected_dir / kit.name / "managed"
-    assert (managed / "kit.yml.blocks.expected").read_text() == "steps\njobs\n"
+    assert (managed / "kit.yml.blocks.expected").read_text(encoding="utf-8") == "steps\njobs\n"
     assert (
         kit.expected_dir / kit.name / "tools" / "managed" / "lint.md.blocks.expected"
-    ).read_text() == ""
+    ).read_text(encoding="utf-8") == ""
     kit.suite.assert_no_stale_expected()
 
 
@@ -231,7 +235,7 @@ def test_renamed_block_fails_against_its_snapshot_until_regenerated(
     kit = make_kit(kit_yml=KIT_WITH_BLOCKS)
     _write_expected(kit, tmp_path, monkeypatch)
     renamed = KIT_WITH_BLOCKS.replace("editable steps", "editable build_steps")
-    (kit.package_dir / "managed" / "kit.yml").write_text(renamed)
+    (kit.package_dir / "managed" / "kit.yml").write_text(renamed, encoding="utf-8")
 
     with pytest.raises(AssertionError) as exc_info:
         kit.suite.assert_block_names(_kit_case(kit), kit.project(tmp_path))
@@ -248,7 +252,9 @@ def test_stale_block_name_snapshot_fails(
 ) -> None:
     kit = make_kit()
     _write_expected(kit, tmp_path, monkeypatch)
-    (kit.expected_dir / kit.name / "managed" / "gone.yml.blocks.expected").write_text("")
+    (kit.expected_dir / kit.name / "managed" / "gone.yml.blocks.expected").write_text(
+        "", encoding="utf-8"
+    )
 
     with pytest.raises(AssertionError, match=r"stale expected files.*gone\.yml\.blocks\.expected"):
         kit.suite.assert_no_stale_expected()
@@ -330,9 +336,9 @@ def test_space_whose_output_changes_between_syncs_fails(
     name = f"flaky_{uuid.uuid4().hex}"
     package_dir = tmp_path / "src" / name
     (package_dir / "managed").mkdir(parents=True)
-    (package_dir / "__init__.py").write_text(textwrap.dedent(FLAKY_SPACES))
-    (package_dir / "managed" / "a.yml").write_text("a: 1\n")
-    (package_dir / "managed" / "b.yml").write_text("b: 1\n")
+    (package_dir / "__init__.py").write_text(textwrap.dedent(FLAKY_SPACES), encoding="utf-8")
+    (package_dir / "managed" / "a.yml").write_text("a: 1\n", encoding="utf-8")
+    (package_dir / "managed" / "b.yml").write_text("b: 1\n", encoding="utf-8")
     monkeypatch.syspath_prepend(str(tmp_path / "src"))
     suite = TemplateSuite([name], tmp_path / "expected")
     (case,) = suite.cases()
@@ -387,8 +393,10 @@ lint:
 @pytest.fixture
 def child_kit(make_kit) -> Kit:
     kit = make_kit(kit_yml=KIT_WITH_HOOK)
-    (kit.package_dir / "children.py").write_text(textwrap.dedent(CHILD_SPACES))
-    (kit.package_dir / "managed" / "snippets.py").write_text(textwrap.dedent(SNIPPETS))
+    (kit.package_dir / "children.py").write_text(textwrap.dedent(CHILD_SPACES), encoding="utf-8")
+    (kit.package_dir / "managed" / "snippets.py").write_text(
+        textwrap.dedent(SNIPPETS), encoding="utf-8"
+    )
     return kit
 
 
@@ -407,13 +415,17 @@ def test_child_combination_is_its_own_case_with_its_own_expected_file(
         f"{kit.name}/tools/managed/lint.md->docs/lint.md": "ToolSpace",
     }
     managed = kit.expected_dir / kit.name / "managed"
-    assert (managed / "kit.yml@JobKitSpace.expected").read_text() == (
+    assert (managed / "kit.yml@JobKitSpace.expected").read_text(encoding="utf-8") == (
         f"# {HEADER}\nname: kit\njobs:\n    lint:\n        runs-on: ubuntu-latest # (editable)\n"
         "\n    # (editable) more jobs below\n"
     )
-    assert (managed / "kit.yml@JobKitSpace.blocks.expected").read_text() == "lint_runs_on\njobs\n"
-    assert (managed / "kit.yml.blocks.expected").read_text() == "jobs\n"
-    assert (managed / "str.yml.expected").read_text() == f"# {HEADER}\nname: from-string\n"
+    assert (managed / "kit.yml@JobKitSpace.blocks.expected").read_text(
+        encoding="utf-8"
+    ) == "lint_runs_on\njobs\n"
+    assert (managed / "kit.yml.blocks.expected").read_text(encoding="utf-8") == "jobs\n"
+    assert (managed / "str.yml.expected").read_text(
+        encoding="utf-8"
+    ) == f"# {HEADER}\nname: from-string\n"
     kit.suite.assert_no_stale_expected()
     for case in kit.suite.cases():
         kit.suite.assert_renders(case, kit.project(tmp_path))
@@ -431,7 +443,9 @@ def test_stale_expected_file_of_a_gone_combination_fails(
 ) -> None:
     kit = child_kit
     _write_expected(kit, tmp_path, monkeypatch)
-    (kit.expected_dir / kit.name / "managed" / "kit.yml@GoneSpace.expected").write_text("")
+    (kit.expected_dir / kit.name / "managed" / "kit.yml@GoneSpace.expected").write_text(
+        "", encoding="utf-8"
+    )
 
     with pytest.raises(AssertionError, match=r"stale expected files.*kit\.yml@GoneSpace\.expected"):
         kit.suite.assert_no_stale_expected()
@@ -484,7 +498,7 @@ class TestOxfmtExecutable:
         self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
     ) -> None:
         shim = tmp_path / "oxfmt"
-        Path(f"{shim}.CMD").write_text("")
+        Path(f"{shim}.CMD").write_text("", encoding="utf-8")
         _mise_which(monkeypatch, 0, f"{shim}\n")
         _windows(monkeypatch, ".EXE;.CMD")
 

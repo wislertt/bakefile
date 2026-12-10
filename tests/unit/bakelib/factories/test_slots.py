@@ -18,7 +18,7 @@ bakebook = MyBakebook()
 
 
 def _bakefile(project: Path, body: str) -> Path:
-    (project / "bakefile.py").write_text(dedent(body))
+    (project / "bakefile.py").write_text(dedent(body), encoding="utf-8")
     return project
 
 

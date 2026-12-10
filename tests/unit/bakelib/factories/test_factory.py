@@ -226,7 +226,7 @@ def _bake(project: Path, *args: str, bakebook: type[BaseFactory] = MyBakebook) -
 
 
 def _editable(project: Path, path: str) -> dict[str, str]:
-    lock = tomllib.loads((project / "bake.lock").read_text())["managed-content"]
+    lock = tomllib.loads((project / "bake.lock").read_text(encoding="utf-8"))["managed-content"]
     return lock[path].get("editable", {})
 
 
@@ -235,7 +235,7 @@ class TestSync:
         result = _bake(project, "mc", "sync")
 
         assert result.exit_code == 0, result.output
-        assert (project / "AGENTS.md").read_text() == _agents_md()
+        assert (project / "AGENTS.md").read_text(encoding="utf-8") == _agents_md()
         assert "opens with a title" not in _plain(result.output)
         assert RULES_NOTE not in _plain(result.output)
 
@@ -269,7 +269,7 @@ class TestSync:
     ) -> None:
         _bake(project, "mc", "sync")
 
-        text = (project / path).read_text()
+        text = (project / path).read_text(encoding="utf-8")
         assert text.startswith(HEADER + title)
         assert expected in text
 
@@ -279,7 +279,7 @@ class TestSync:
         _bake(project, "mc", "sync")
 
         for path in ["AGENTS.md", "docs/agents/issue-tracker.md"]:
-            assert "GitHub" not in (project / path).read_text(), path
+            assert "GitHub" not in (project / path).read_text(encoding="utf-8"), path
 
     def test_a_second_sync_changes_nothing(self, project: Path) -> None:
         _bake(project, "mc", "sync")
@@ -295,12 +295,14 @@ class TestSync:
     def test_both_edited_blocks_survive_a_resync(self, project: Path) -> None:
         _bake(project, "mc", "sync")
         agents = project / "AGENTS.md"
-        agents.write_text(_agents_md(HAND_INTRO, HAND_POINTERS, HAND_RULES))
+        agents.write_text(_agents_md(HAND_INTRO, HAND_POINTERS, HAND_RULES), encoding="utf-8")
 
         result = _bake(project, "mc", "sync")
 
         assert result.exit_code == 0, result.output
-        assert agents.read_text() == _agents_md(HAND_INTRO, HAND_POINTERS, HAND_RULES)
+        assert agents.read_text(encoding="utf-8") == _agents_md(
+            HAND_INTRO, HAND_POINTERS, HAND_RULES
+        )
         assert _editable(project, "AGENTS.md") == {
             "intro": HAND_INTRO,
             "pointers": HAND_POINTERS,
@@ -312,13 +314,16 @@ class TestSync:
     ) -> None:
         agents = project / "AGENTS.md"
         _bake(project, "mc", "sync", bakebook=OneBlockAgentsBakebook)
-        agents.write_text(agents.read_text().replace(ONE_BLOCK_AGENTS_STUB, HAND_AGENTS))
+        agents.write_text(
+            agents.read_text(encoding="utf-8").replace(ONE_BLOCK_AGENTS_STUB, HAND_AGENTS),
+            encoding="utf-8",
+        )
         _bake(project, "mc", "lock", bakebook=OneBlockAgentsBakebook)
 
         result = _bake(project, "mc", "sync")
 
         assert result.exit_code == 0, result.output
-        assert agents.read_text() == _agents_md(pointers=HAND_AGENTS)
+        assert agents.read_text(encoding="utf-8") == _agents_md(pointers=HAND_AGENTS)
         assert _editable(project, "AGENTS.md") == {"pointers": HAND_AGENTS}
         assert MOVED_BODY_NOTE in _plain(result.output)
         assert POINTERS_TITLE_NOTE in _plain(result.output)
@@ -330,13 +335,13 @@ class TestSync:
     ) -> None:
         agents = project / "AGENTS.md"
         _bake(project, "mc", "sync", bakebook=BodyLayoutBakebook)
-        agents.write_text(_body_layout_md(HAND_AGENTS_BODY))
+        agents.write_text(_body_layout_md(HAND_AGENTS_BODY), encoding="utf-8")
         _bake(project, "mc", "lock", bakebook=BodyLayoutBakebook)
 
         result = _bake(project, "mc", "sync")
 
         assert result.exit_code == 0, result.output
-        assert agents.read_text() == _agents_md(pointers=HAND_AGENTS_BODY)
+        assert agents.read_text(encoding="utf-8") == _agents_md(pointers=HAND_AGENTS_BODY)
         assert _editable(project, "AGENTS.md") == {"pointers": HAND_AGENTS_BODY}
         assert MOVED_BODY_NOTE in _plain(result.output)
         assert RULES_NOTE in _plain(result.output)
@@ -347,11 +352,13 @@ class TestSync:
     ) -> None:
         agents = project / "AGENTS.md"
         _bake(project, "mc", "sync", bakebook=CommentsLayoutBakebook)
-        agents.write_text(_comments_layout_md(HAND_INTRO, HAND_POINTERS, HAND_RULES))
+        agents.write_text(
+            _comments_layout_md(HAND_INTRO, HAND_POINTERS, HAND_RULES), encoding="utf-8"
+        )
         _bake(project, "mc", "lock", bakebook=CommentsLayoutBakebook)
 
         result = _bake(project, "mc", "sync")
-        after = agents.read_text()
+        after = agents.read_text(encoding="utf-8")
         second = _bake(project, "mc", "sync")
 
         assert result.exit_code == 0, result.output
@@ -365,42 +372,46 @@ class TestSync:
         assert INTRO_TITLE_NOTE in _plain(result.output)
         assert second.exit_code == 0, second.output
         assert "managed content up to date" in strip_ansi(second.output)
-        assert agents.read_text() == after
+        assert agents.read_text(encoding="utf-8") == after
 
     def test_an_upgrade_from_the_file_with_comments_edited_and_not_locked_keeps_the_text(
         self, project: Path
     ) -> None:
         agents = project / "AGENTS.md"
         _bake(project, "mc", "sync", bakebook=CommentsLayoutBakebook)
-        agents.write_text(_comments_layout_md(HAND_INTRO, HAND_POINTERS, HAND_RULES))
-        before = agents.read_text()
+        agents.write_text(
+            _comments_layout_md(HAND_INTRO, HAND_POINTERS, HAND_RULES), encoding="utf-8"
+        )
+        before = agents.read_text(encoding="utf-8")
 
         result = _bake(project, "mc", "sync")
         second = _bake(project, "mc", "sync")
 
         assert result.exit_code == 0, result.output
         # the old comment line is read as repo text of the block it sat above, not dropped
-        assert agents.read_text() == before
+        assert agents.read_text(encoding="utf-8") == before
         assert _editable(project, "AGENTS.md")["intro"] == f"{INTRO_MARKER}{HAND_INTRO}"
         assert second.exit_code == 0, second.output
-        assert agents.read_text() == before
+        assert agents.read_text(encoding="utf-8") == before
 
     def test_the_upgrade_note_stops_once_the_rules_moved_under_the_fixed_heading(
         self, project: Path
     ) -> None:
         agents = project / "AGENTS.md"
         _bake(project, "mc", "sync", bakebook=BodyLayoutBakebook)
-        agents.write_text(_body_layout_md(HAND_AGENTS_BODY))
+        agents.write_text(_body_layout_md(HAND_AGENTS_BODY), encoding="utf-8")
         _bake(project, "mc", "lock", bakebook=BodyLayoutBakebook)
         noted = _bake(project, "mc", "sync")
-        agents.write_text(_agents_md(pointers=HAND_POINTERS, rules=HAND_RULES))
+        agents.write_text(_agents_md(pointers=HAND_POINTERS, rules=HAND_RULES), encoding="utf-8")
 
         result = _bake(project, "mc", "sync")
 
         assert noted.exit_code == 0, noted.output
         assert RULES_NOTE in _plain(noted.output)
         assert result.exit_code == 0, result.output
-        assert agents.read_text() == _agents_md(pointers=HAND_POINTERS, rules=HAND_RULES)
+        assert agents.read_text(encoding="utf-8") == _agents_md(
+            pointers=HAND_POINTERS, rules=HAND_RULES
+        )
         assert _editable(project, "AGENTS.md") == {
             "pointers": HAND_POINTERS,
             "rules": HAND_RULES,
@@ -412,14 +423,14 @@ class TestSync:
     ) -> None:
         agents = project / "AGENTS.md"
         _bake(project, "mc", "sync")
-        agents.write_text(_agents_md(HAND_INTRO, HAND_POINTERS))
+        agents.write_text(_agents_md(HAND_INTRO, HAND_POINTERS), encoding="utf-8")
         noted = _bake(project, "mc", "sync")
-        agents.write_text(_agents_md(INTRO_WITHOUT_TITLE, HAND_POINTERS))
+        agents.write_text(_agents_md(INTRO_WITHOUT_TITLE, HAND_POINTERS), encoding="utf-8")
 
         result = _bake(project, "mc", "sync")
 
         assert noted.exit_code == 0, noted.output
-        assert agents.read_text() == _agents_md(INTRO_WITHOUT_TITLE, HAND_POINTERS)
+        assert agents.read_text(encoding="utf-8") == _agents_md(INTRO_WITHOUT_TITLE, HAND_POINTERS)
         assert INTRO_TITLE_NOTE in _plain(noted.output)
         assert result.exit_code == 0, result.output
         assert "opens with a title" not in _plain(result.output)
@@ -427,7 +438,7 @@ class TestSync:
     def test_every_pointer_bake_writes_names_its_case(self, project: Path) -> None:
         _bake(project, "mc", "sync")
 
-        text = (project / "AGENTS.md").read_text()
+        text = (project / "AGENTS.md").read_text(encoding="utf-8")
         pointers = re.findall(r"[^.\n]*`[^`\n]+\.md`[^.\n]*", text)
         assert re.findall(r"`([^`]+\.md)`", "\n".join(pointers)) == [
             "CONTRIBUTING.md",
@@ -465,7 +476,7 @@ class TestAgentSeams:
         again = _bake(project, "mc", "sync", bakebook=SeamedBakebook)
 
         assert result.exit_code == 0, result.output
-        assert (project / "AGENTS.md").read_text() == _agents_md(
+        assert (project / "AGENTS.md").read_text(encoding="utf-8") == _agents_md(
             seam_pointers=GUIDE_POINTER,
             seam_rules=KINDNESS_RULE,
             skills=f"{TRACKER_SKILLS}{TESTS_SKILL}",
@@ -482,7 +493,7 @@ class TestAgentSeams:
         result = _bake(project, "mc", "sync", bakebook=Child)
 
         assert result.exit_code == 0, result.output
-        text = (project / "AGENTS.md").read_text()
+        text = (project / "AGENTS.md").read_text(encoding="utf-8")
         assert GUIDE_POINTER not in text
         assert KINDNESS_RULE in text
 
@@ -497,7 +508,7 @@ class TestAgentSeams:
 
         _bake(project, "mc", "sync", bakebook=Child)
 
-        rules = (project / "AGENTS.md").read_text().split(RULES_HEADING, 1)[1]
+        rules = (project / "AGENTS.md").read_text(encoding="utf-8").split(RULES_HEADING, 1)[1]
         assert rules.index("- Sleep well.\n") < rules.index("- Drink water.\n")
 
     def test_a_class_that_returns_an_empty_dict_from_every_seam_still_gets_bakes_lines(
@@ -516,7 +527,7 @@ class TestAgentSeams:
         result = _bake(project, "mc", "sync", bakebook=Empty)
 
         assert result.exit_code == 0, result.output
-        assert (project / "AGENTS.md").read_text() == _agents_md(skills="")
+        assert (project / "AGENTS.md").read_text(encoding="utf-8") == _agents_md(skills="")
 
     def test_dropping_the_tracker_ids_loses_the_tracker_lines(self, project: Path) -> None:
         class NoTrackerSkills(MyBakebook):
@@ -531,7 +542,7 @@ class TestAgentSeams:
         result = _bake(project, "mc", "sync", bakebook=NoTrackerSkills)
 
         assert result.exit_code == 0, result.output
-        assert (project / "AGENTS.md").read_text() == _agents_md(skills="")
+        assert (project / "AGENTS.md").read_text(encoding="utf-8") == _agents_md(skills="")
 
 
 KEPT_FOLDERS = ["docs/adr", ".tracker/backlog", ".tracker/active", ".tracker/archive"]
@@ -546,7 +557,7 @@ class TestRequiredFolders:
         result = _bake(project, "mc", "sync")
 
         assert result.exit_code == 0, result.output
-        assert (project / folder / ".gitkeep").read_text() == GITKEEP_TEXT
+        assert (project / folder / ".gitkeep").read_text(encoding="utf-8") == GITKEEP_TEXT
 
     def test_a_second_sync_leaves_the_gitkeep_files_alone(self, project: Path) -> None:
         _bake(project, "mc", "sync")
@@ -556,7 +567,7 @@ class TestRequiredFolders:
 
         assert "managed content up to date" in strip_ansi(result.output)
         assert (project / "bake.lock").read_bytes() == lock
-        assert [(project / f / ".gitkeep").read_text() for f in KEPT_FOLDERS] == [
+        assert [(project / f / ".gitkeep").read_text(encoding="utf-8") for f in KEPT_FOLDERS] == [
             GITKEEP_TEXT
         ] * len(KEPT_FOLDERS)
 
@@ -569,8 +580,8 @@ class TestRequiredFolders:
         result = _bake(project, "mc", "sync")
 
         assert result.exit_code == 0, result.output
-        assert (project / folder / ".gitkeep").read_text() == GITKEEP_TEXT
-        assert (project / folder / "0001-mine.md").read_text() == "# Mine\n"
+        assert (project / folder / ".gitkeep").read_text(encoding="utf-8") == GITKEEP_TEXT
+        assert (project / folder / "0001-mine.md").read_text(encoding="utf-8") == "# Mine\n"
 
     def test_an_empty_hand_gitkeep_gains_the_header_without_force(self, project: Path) -> None:
         _write(project, "docs/adr/.gitkeep", "")
@@ -578,66 +589,74 @@ class TestRequiredFolders:
         result = _bake(project, "mc", "sync")
 
         assert result.exit_code == 0, result.output
-        assert (project / "docs/adr/.gitkeep").read_text() == GITKEEP_TEXT
+        assert (project / "docs/adr/.gitkeep").read_text(encoding="utf-8") == GITKEEP_TEXT
 
     def test_domain_md_says_the_adr_folder_exists_instead_of_creating_it_lazily(
         self, project: Path
     ) -> None:
         _bake(project, "mc", "sync")
 
-        domain = (project / "docs/agents/domain.md").read_text()
+        domain = (project / "docs/agents/domain.md").read_text(encoding="utf-8")
         assert "lazily" not in domain
         assert "`docs/adr/` always exists: bake keeps it with a `.gitkeep`" in domain
 
 
 class TestTakeOver:
     def test_force_keeps_a_hand_agents_md_in_pointers(self, project: Path) -> None:
-        (project / "AGENTS.md").write_text(f"{HAND_AGENTS}\n## Agent skills\n\nMy own skills.\n")
+        (project / "AGENTS.md").write_text(
+            f"{HAND_AGENTS}\n## Agent skills\n\nMy own skills.\n", encoding="utf-8"
+        )
 
         result = _bake(project, "mc", "sync", "--force")
 
         assert result.exit_code == 0, result.output
-        assert (project / "AGENTS.md").read_text() == _agents_md(pointers=HAND_AGENTS)
+        assert (project / "AGENTS.md").read_text(encoding="utf-8") == _agents_md(
+            pointers=HAND_AGENTS
+        )
         assert _editable(project, "AGENTS.md") == {"pointers": HAND_AGENTS}
         assert POINTERS_TITLE_NOTE in _plain(result.output)
         assert RULES_NOTE in _plain(result.output)
 
     def test_force_keeps_a_hand_agents_md_put_where_bake_wrote_one(self, project: Path) -> None:
         _bake(project, "mc", "sync")
-        (project / "AGENTS.md").write_text(HAND_AGENTS)
+        (project / "AGENTS.md").write_text(HAND_AGENTS, encoding="utf-8")
 
         result = _bake(project, "mc", "sync", "--force")
 
         assert result.exit_code == 0, result.output
-        assert (project / "AGENTS.md").read_text() == _agents_md(pointers=HAND_AGENTS)
+        assert (project / "AGENTS.md").read_text(encoding="utf-8") == _agents_md(
+            pointers=HAND_AGENTS
+        )
 
     def test_a_hand_agents_md_matching_the_template_is_taken_over_without_force(
         self, project: Path
     ) -> None:
         (project / "AGENTS.md").write_text(
-            _agents_md(HAND_INTRO, HAND_POINTERS).removeprefix(HEADER)
+            _agents_md(HAND_INTRO, HAND_POINTERS).removeprefix(HEADER), encoding="utf-8"
         )
 
         result = _bake(project, "mc", "sync")
 
         assert result.exit_code == 0, result.output
-        assert (project / "AGENTS.md").read_text() == _agents_md(HAND_INTRO, HAND_POINTERS)
+        assert (project / "AGENTS.md").read_text(encoding="utf-8") == _agents_md(
+            HAND_INTRO, HAND_POINTERS
+        )
 
     def test_hand_docs_agents_files_gain_only_the_header(self, project: Path) -> None:
         _bake(project, "mc", "sync")
         written = {
-            path: (project / path).read_text()
+            path: (project / path).read_text(encoding="utf-8")
             for path in ["docs/agents/issue-tracker.md", "docs/agents/triage-labels.md"]
         }
         (project / "bake.lock").unlink()
         for path, text in written.items():
-            (project / path).write_text(text.removeprefix(HEADER))
+            (project / path).write_text(text.removeprefix(HEADER), encoding="utf-8")
 
         result = _bake(project, "mc", "sync")
 
         assert result.exit_code == 0, result.output
         for path, text in written.items():
-            assert (project / path).read_text() == text, path
+            assert (project / path).read_text(encoding="utf-8") == text, path
 
 
 ISSUE_TRACKER = "docs/agents/issue-tracker.md"
@@ -669,7 +688,7 @@ class TestTrackerLayout:
     ) -> None:
         _bake(project, "mc", "sync", bakebook=bakebook)
 
-        assert expected in (project / ISSUE_TRACKER).read_text()
+        assert expected in (project / ISSUE_TRACKER).read_text(encoding="utf-8")
 
     @pytest.mark.parametrize("bakebook", [MyBakebook])
     @pytest.mark.parametrize(
@@ -682,13 +701,13 @@ class TestTrackerLayout:
         _bake(project, "mc", "sync", bakebook=bakebook)
 
         for path in [ISSUE_TRACKER, TRIAGE_LABELS]:
-            assert gone not in (project / path).read_text(), path
+            assert gone not in (project / path).read_text(encoding="utf-8"), path
             assert _editable(project, path) == {}, path
 
     def test_triage_labels_md_ends_with_the_status_note(self, project: Path) -> None:
         _bake(project, "mc", "sync")
 
-        text = (project / TRIAGE_LABELS).read_text()
+        text = (project / TRIAGE_LABELS).read_text(encoding="utf-8")
         assert text.endswith("these are `Status:` values; `resolved` is the terminal state.\n")
 
 
@@ -696,11 +715,11 @@ SHARED = "docs/reference/SHARED-GLOSSARY.md"
 
 
 def _topics(project: Path) -> list[str]:
-    return re.findall(r"^## (.+)$", (project / SHARED).read_text(), re.MULTILINE)
+    return re.findall(r"^## (.+)$", (project / SHARED).read_text(encoding="utf-8"), re.MULTILINE)
 
 
 def _terms(project: Path, topic: str) -> list[str]:
-    topic_text = section((project / SHARED).read_text(), topic)
+    topic_text = section((project / SHARED).read_text(encoding="utf-8"), topic)
     return re.findall(r"^\*\*(.+)\*\*:$", topic_text, re.MULTILINE)
 
 
@@ -715,13 +734,13 @@ class TestSharedGlossary:
 
         assert result.exit_code == 0, result.output
         assert not (project / SHARED).exists()
-        assert "Shared glossary" not in (project / "GLOSSARY-MAP.md").read_text()
+        assert "Shared glossary" not in (project / "GLOSSARY-MAP.md").read_text(encoding="utf-8")
 
     def test_a_topic_writes_the_shared_glossary(self, project: Path) -> None:
         result = _bake(project, "mc", "sync", bakebook=WithBakefileTopic)
 
         assert result.exit_code == 0, result.output
-        text = (project / SHARED).read_text()
+        text = (project / SHARED).read_text(encoding="utf-8")
         assert text.startswith(f"{HEADER}# Shared glossary\n")
         assert "Add new terms to this repo's own glossary" in text
         assert _topics(project) == ["Bakefile"]
@@ -815,7 +834,7 @@ class TestSharedGlossary:
         assert _topics(project) == ["Bakefile", "Billing"]
         assert (
             (project / SHARED)
-            .read_text()
+            .read_text(encoding="utf-8")
             .endswith(
                 "## Billing\n\nWords for money.\n\n**Invoice**:\nA request for payment.\n"
                 "_Avoid_: bill\n"
@@ -840,12 +859,14 @@ class TestGlossaryMap:
         result = _bake(project, "mc", "sync")
 
         assert result.exit_code == 0, result.output
-        assert (project / "GLOSSARY-MAP.md").read_text() == f"{HEADER}{MAP_HEAD}{ROOT_ENTRY}"
+        assert (project / "GLOSSARY-MAP.md").read_text(
+            encoding="utf-8"
+        ) == f"{HEADER}{MAP_HEAD}{ROOT_ENTRY}"
 
     def test_lists_the_shared_glossary_first_when_there_is_one(self, project: Path) -> None:
         _bake(project, "mc", "sync", bakebook=WithBakefileTopic)
 
-        assert (project / "GLOSSARY-MAP.md").read_text() == (
+        assert (project / "GLOSSARY-MAP.md").read_text(encoding="utf-8") == (
             f"{HEADER}{MAP_HEAD}{SHARED_LINE}{ROOT_ENTRY}"
         )
 
@@ -856,30 +877,36 @@ class TestGlossaryMap:
 
     def test_edited_entries_survive_a_resync(self, project: Path) -> None:
         _bake(project, "mc", "sync")
-        (project / "GLOSSARY-MAP.md").write_text(f"{HEADER}{MAP_HEAD}{HAND_MAP_ENTRIES}")
+        (project / "GLOSSARY-MAP.md").write_text(
+            f"{HEADER}{MAP_HEAD}{HAND_MAP_ENTRIES}", encoding="utf-8"
+        )
 
         _bake(project, "mc", "sync")
 
-        assert (project / "GLOSSARY-MAP.md").read_text() == f"{HEADER}{MAP_HEAD}{HAND_MAP_ENTRIES}"
+        assert (project / "GLOSSARY-MAP.md").read_text(
+            encoding="utf-8"
+        ) == f"{HEADER}{MAP_HEAD}{HAND_MAP_ENTRIES}"
         assert _editable(project, "GLOSSARY-MAP.md") == {"repo": HAND_MAP_ENTRIES}
 
     def test_takes_over_an_existing_map_and_keeps_its_entries(self, project: Path) -> None:
-        (project / "GLOSSARY-MAP.md").write_text(f"{MAP_HEAD}{HAND_MAP_ENTRIES}")
+        (project / "GLOSSARY-MAP.md").write_text(f"{MAP_HEAD}{HAND_MAP_ENTRIES}", encoding="utf-8")
 
         result = _bake(project, "mc", "sync")
 
         assert result.exit_code == 0, result.output
-        assert (project / "GLOSSARY-MAP.md").read_text() == f"{HEADER}{MAP_HEAD}{HAND_MAP_ENTRIES}"
+        assert (project / "GLOSSARY-MAP.md").read_text(
+            encoding="utf-8"
+        ) == f"{HEADER}{MAP_HEAD}{HAND_MAP_ENTRIES}"
 
     def test_force_adds_the_shared_line_to_an_existing_map(self, project: Path) -> None:
-        (project / "GLOSSARY-MAP.md").write_text(f"{MAP_HEAD}{HAND_MAP_ENTRIES}")
+        (project / "GLOSSARY-MAP.md").write_text(f"{MAP_HEAD}{HAND_MAP_ENTRIES}", encoding="utf-8")
 
         refused = _bake(project, "mc", "sync", bakebook=WithBakefileTopic)
         forced = _bake(project, "mc", "sync", "--force", bakebook=WithBakefileTopic)
 
         assert refused.exit_code == 2
         assert forced.exit_code == 0, forced.output
-        assert (project / "GLOSSARY-MAP.md").read_text() == (
+        assert (project / "GLOSSARY-MAP.md").read_text(encoding="utf-8") == (
             f"{HEADER}{MAP_HEAD}{SHARED_LINE}{HAND_MAP_ENTRIES}"
         )
 
@@ -900,7 +927,7 @@ def _map_rows(project: Path) -> list[str]:
 
 
 def _section(project: Path, heading: str) -> str:
-    return section((project / STEERING).read_text(), heading)
+    return section((project / STEERING).read_text(encoding="utf-8"), heading)
 
 
 def _step(project: Path, name: str) -> str:
@@ -913,7 +940,7 @@ class TestSteering:
         result = _bake(project, "mc", "sync")
 
         assert result.exit_code == 0, result.output
-        text = (project / STEERING).read_text()
+        text = (project / STEERING).read_text(encoding="utf-8")
         assert text.startswith(f"{HEADER}# Steering files\n")
         headings = re.findall(r"^## (.+)$", text, re.MULTILINE)
         assert headings == [
@@ -927,14 +954,14 @@ class TestSteering:
         result = _bake(project, "mc", "sync")
 
         assert result.exit_code == 0, result.output
-        text = (project / DEBRIEF).read_text()
+        text = (project / DEBRIEF).read_text(encoding="utf-8")
         assert text.startswith(f"{HEADER}# Debrief\n")
         assert re.findall(r"^## (.+)$", text, re.MULTILINE) == ["Labels"]
 
     def test_the_debrief_lists_every_label(self, project: Path) -> None:
         _bake(project, "mc", "sync")
 
-        labels_text = section((project / DEBRIEF).read_text(), "Labels")
+        labels_text = section((project / DEBRIEF).read_text(encoding="utf-8"), "Labels")
         labels = re.findall(r"^- \*\*([^*]+)\*\*: ", labels_text, re.M)
         assert labels == [
             "Navigation",
@@ -954,7 +981,7 @@ class TestSteering:
     def test_the_debrief_describes_the_read_line(self, project: Path) -> None:
         _bake(project, "mc", "sync")
 
-        text = (project / DEBRIEF).read_text()
+        text = (project / DEBRIEF).read_text(encoding="utf-8")
         assert "`- **Read**: <files>`" in text
         assert "It does not count toward the limits" in text
         assert not re.search(r"^- \*\*Read\*\*", section(text, "Labels"), re.M)
@@ -964,7 +991,7 @@ class TestSteering:
     ) -> None:
         _bake(project, "mc", "sync")
 
-        text = (project / DEBRIEF).read_text()
+        text = (project / DEBRIEF).read_text(encoding="utf-8")
         assert "`.tracker/active/<slug>/debriefs/<YYYY-MM-DD>-<NN>-<task>.md`" in text
         assert "`.tracker/archive/<YYYY-MM-DD>-<slug>.md`" in text
         retro = _section(project, "Running a retro")
@@ -1093,12 +1120,14 @@ class TestSteering:
     def test_every_edit_when_cell_names_debrief_labels(self, project: Path) -> None:
         _bake(project, "mc", "sync")
         path = project / STEERING
-        _, default = _above_and_repo_rows(path.read_text())
+        _, default = _above_and_repo_rows(path.read_text(encoding="utf-8"))
         row = "| `README.md` | pointed | Explore | Navigation, Repeated work |\n"
-        path.write_text(path.read_text().replace(default, default + row))
+        path.write_text(
+            path.read_text(encoding="utf-8").replace(default, default + row), encoding="utf-8"
+        )
 
-        text = path.read_text()
-        labels_text = section((project / DEBRIEF).read_text(), "Labels")
+        text = path.read_text(encoding="utf-8")
+        labels_text = section((project / DEBRIEF).read_text(encoding="utf-8"), "Labels")
         labels = set(re.findall(r"^- \*\*([^*]+)\*\*: ", labels_text, re.M))
         cells = re.findall(r"^\| `[^|]+\|[^|]+\|[^|]+\| ([^|]+?) +\|", text, re.MULTILINE)
         assert cells[-1] == "Navigation, Repeated work"
@@ -1107,13 +1136,15 @@ class TestSteering:
     def test_edited_repo_rows_survive_a_resync(self, project: Path) -> None:
         _bake(project, "mc", "sync")
         path = project / STEERING
-        _, default = _above_and_repo_rows(path.read_text())
-        path.write_text(path.read_text().replace(default, HAND_ROWS))
+        _, default = _above_and_repo_rows(path.read_text(encoding="utf-8"))
+        path.write_text(
+            path.read_text(encoding="utf-8").replace(default, HAND_ROWS), encoding="utf-8"
+        )
 
         result = _bake(project, "mc", "sync")
 
         assert result.exit_code == 0, result.output
-        assert path.read_text().endswith(HAND_ROWS)
+        assert path.read_text(encoding="utf-8").endswith(HAND_ROWS)
         assert _editable(project, STEERING) == {"repo": HAND_ROWS}
         assert _map_rows(project)[-1] == "`CONTRIBUTING.md`"
 
@@ -1121,13 +1152,15 @@ class TestSteering:
     def test_the_trailing_repo_notes_block_is_gone(self, project: Path, path: str) -> None:
         _bake(project, "mc", "sync")
 
-        assert "this repo's own notes" not in (project / path).read_text()
+        assert "this repo's own notes" not in (project / path).read_text(encoding="utf-8")
         assert "repo" not in _editable(project, path)
 
     def test_domain_md_read_first_is_managed(self, project: Path) -> None:
         _bake(project, "mc", "sync")
 
-        assert "(editable) read first" not in (project / "docs/agents/domain.md").read_text()
+        assert "(editable) read first" not in (project / "docs/agents/domain.md").read_text(
+            encoding="utf-8"
+        )
         assert _editable(project, "docs/agents/domain.md") == {}
 
 
@@ -1203,7 +1236,7 @@ class TestCodingStandards:
         result = _bake(project, "mc", "sync")
 
         assert result.exit_code == 0, result.output
-        assert (project / CODING_STANDARDS).read_text() == (
+        assert (project / CODING_STANDARDS).read_text(encoding="utf-8") == (
             f"{HEADER}{STANDARDS_OPENING}{STANDARDS_STUB}\n{STANDARDS_FIXED_END}"
         )
 
@@ -1221,14 +1254,14 @@ class TestCodingStandards:
         self, project: Path
     ) -> None:
         path = project / CODING_STANDARDS
-        path.write_text(HAND_STANDARDS)
+        path.write_text(HAND_STANDARDS, encoding="utf-8")
 
         refused = _bake(project, "mc", "sync")
         forced = _bake(project, "mc", "sync", "--force")
 
         assert refused.exit_code != 0
         assert forced.exit_code == 0, forced.output
-        assert path.read_text() == (
+        assert path.read_text(encoding="utf-8") == (
             f"{HEADER}{STANDARDS_OPENING}{HAND_RULES}\n{STANDARDS_FIXED_END}"
         )
         assert _editable(project, CODING_STANDARDS) == {"body": HAND_RULES}
@@ -1236,13 +1269,16 @@ class TestCodingStandards:
     def test_an_upgrade_from_the_one_block_template_keeps_the_body(self, project: Path) -> None:
         path = project / CODING_STANDARDS
         _bake(project, "mc", "sync", bakebook=OneBlockStandardsBakebook)
-        path.write_text(path.read_text().replace(ONE_BLOCK_STUB, HAND_STANDARDS))
+        path.write_text(
+            path.read_text(encoding="utf-8").replace(ONE_BLOCK_STUB, HAND_STANDARDS),
+            encoding="utf-8",
+        )
         _bake(project, "mc", "lock", bakebook=OneBlockStandardsBakebook)
 
         result = _bake(project, "mc", "sync")
 
         assert result.exit_code == 0, result.output
-        assert path.read_text() == (
+        assert path.read_text(encoding="utf-8") == (
             f"{HEADER}{STANDARDS_OPENING}{HAND_STANDARDS}\n{STANDARDS_FIXED_END}"
         )
         assert _editable(project, CODING_STANDARDS) == {"body": HAND_STANDARDS}
@@ -1253,7 +1289,9 @@ class TestCodingStandards:
         _bake(project, "mc", "sync")
         _standards_body(project, HAND_STANDARDS)
         noted = _bake(project, "mc", "sync")
-        path.write_text(path.read_text().replace(HAND_STANDARDS, HAND_RULES))
+        path.write_text(
+            path.read_text(encoding="utf-8").replace(HAND_STANDARDS, HAND_RULES), encoding="utf-8"
+        )
 
         result = _bake(project, "mc", "sync")
 
@@ -1276,14 +1314,14 @@ class TestCodingStandards:
         again = _bake(project, "mc", "sync", bakebook=OwnProseLineBakebook)
 
         assert result.exit_code == 0, result.output
-        assert (project / CODING_STANDARDS).read_text() == (
+        assert (project / CODING_STANDARDS).read_text(encoding="utf-8") == (
             f"{HEADER}{STANDARDS_OPENING}{STANDARDS_STUB}\n"
             f"{STANDARDS_COMMENTS}{STANDARDS_PROSE.replace(theirs, mine)}"
         )
         assert "managed content up to date" in strip_ansi(again.output)
 
     def test_a_second_sync_after_takeover_changes_nothing(self, project: Path) -> None:
-        (project / CODING_STANDARDS).write_text(HAND_STANDARDS)
+        (project / CODING_STANDARDS).write_text(HAND_STANDARDS, encoding="utf-8")
         _bake(project, "mc", "sync", "--force")
         before = (project / CODING_STANDARDS).read_bytes()
 
@@ -1298,7 +1336,10 @@ class TestCodingStandards:
     ) -> None:
         _bake(project, "mc", "sync")
         path = project / CODING_STANDARDS
-        path.write_text(path.read_text().replace("reports each one that fails", "reports none"))
+        path.write_text(
+            path.read_text(encoding="utf-8").replace("reports each one that fails", "reports none"),
+            encoding="utf-8",
+        )
         capsys.readouterr()
 
         code = _lint(project)
@@ -1325,7 +1366,7 @@ class TestCommentsAndProseDocs:
             (COMMENTS_DOC, "# Comment Sicko\n", COMMENTS_KEEP, COMMENTS_SURPRISE),
             (PROSE_DOC, "# Unslop\n", PROSE_PLAIN),
         ]:
-            text = (project / path).read_text()
+            text = (project / path).read_text(encoding="utf-8")
             assert text.startswith(HEADER + title), path
             for line in expected:
                 assert line in text, path
@@ -1334,8 +1375,8 @@ class TestCommentsAndProseDocs:
 
     def test_the_two_files_hold_the_rules_of_their_kind(self, project: Path) -> None:
         _bake(project, "mc", "sync")
-        comments = (project / COMMENTS_DOC).read_text()
-        prose = (project / PROSE_DOC).read_text()
+        comments = (project / COMMENTS_DOC).read_text(encoding="utf-8")
+        prose = (project / PROSE_DOC).read_text(encoding="utf-8")
 
         assert "When I am not sure a keep clause applies, the comment dies." in comments
         assert "`MUST KILL`" in comments
@@ -1358,7 +1399,10 @@ class TestCommentsAndProseDocs:
     ) -> None:
         _bake(project, "mc", "sync")
         file = project / path
-        file.write_text(file.read_text().replace(line, f"{line}A line of mine.\n"))
+        file.write_text(
+            file.read_text(encoding="utf-8").replace(line, f"{line}A line of mine.\n"),
+            encoding="utf-8",
+        )
         capsys.readouterr()
 
         code = _lint(project)
@@ -1415,7 +1459,7 @@ class TestContributing:
         result = _bake(project, "mc", "sync")
 
         assert result.exit_code == 0, result.output
-        assert (project / CONTRIBUTING).read_text() == (
+        assert (project / CONTRIBUTING).read_text(encoding="utf-8") == (
             f"{HEADER}{CONTRIBUTING_FIXED}{CONTRIBUTING_TICKETS}{CONTRIBUTING_MORE}"
             f"{CONTRIBUTING_STUB}"
         )
@@ -1424,19 +1468,21 @@ class TestContributing:
         _bake(project, "mc", "sync")
         path = project / CONTRIBUTING
         edited = "- Architecture: `docs/reference/architecture.md`.\n"
-        path.write_text(path.read_text().replace(CONTRIBUTING_STUB, edited))
+        path.write_text(
+            path.read_text(encoding="utf-8").replace(CONTRIBUTING_STUB, edited), encoding="utf-8"
+        )
 
         result = _bake(project, "mc", "sync")
 
         assert result.exit_code == 0, result.output
-        assert path.read_text().endswith(f"{CONTRIBUTING_MORE}{edited}")
+        assert path.read_text(encoding="utf-8").endswith(f"{CONTRIBUTING_MORE}{edited}")
         assert _editable(project, CONTRIBUTING) == {"repo": edited}
 
     def test_a_tracker_variant_that_fills_no_seam_gets_no_tickets_part(self, project: Path) -> None:
         result = _bake(project, "mc", "sync", bakebook=SilentTrackerBakebook)
 
         assert result.exit_code == 0, result.output
-        text = (project / CONTRIBUTING).read_text()
+        text = (project / CONTRIBUTING).read_text(encoding="utf-8")
         assert text == f"{HEADER}{CONTRIBUTING_FIXED}{CONTRIBUTING_MORE}{CONTRIBUTING_STUB}"
         assert "tracker" not in text
 
@@ -1444,20 +1490,20 @@ class TestContributing:
         self, project: Path
     ) -> None:
         path = project / CONTRIBUTING
-        path.write_text(HAND_CONTRIBUTING)
+        path.write_text(HAND_CONTRIBUTING, encoding="utf-8")
 
         refused = _bake(project, "mc", "sync")
         forced = _bake(project, "mc", "sync", "--force")
 
         assert refused.exit_code != 0
         assert forced.exit_code == 0, forced.output
-        assert path.read_text() == (
+        assert path.read_text(encoding="utf-8") == (
             f"{HEADER}{CONTRIBUTING_FIXED}{CONTRIBUTING_TICKETS}{CONTRIBUTING_MORE}{HAND_WORKFLOW}"
         )
         assert _editable(project, CONTRIBUTING) == {"repo": HAND_WORKFLOW}
 
     def test_a_second_sync_after_takeover_changes_nothing(self, project: Path) -> None:
-        (project / CONTRIBUTING).write_text(HAND_CONTRIBUTING)
+        (project / CONTRIBUTING).write_text(HAND_CONTRIBUTING, encoding="utf-8")
         _bake(project, "mc", "sync", "--force")
         before = (project / CONTRIBUTING).read_bytes()
 
@@ -1470,7 +1516,7 @@ class TestContributing:
     def test_the_steering_map_lists_it_as_a_pointed_bake_row(self, project: Path) -> None:
         _bake(project, "mc", "sync")
 
-        bake_rows, _ = _above_and_repo_rows((project / STEERING).read_text())
+        bake_rows, _ = _above_and_repo_rows((project / STEERING).read_text(encoding="utf-8"))
         assert re.search(r"^\| `CONTRIBUTING.md` +\| pointed \|", bake_rows, re.MULTILINE)
 
     def test_lint_passes_with_a_repo_row_for_the_same_file(
@@ -1489,7 +1535,10 @@ class TestContributing:
     ) -> None:
         _bake(project, "mc", "sync")
         path = project / CONTRIBUTING
-        path.write_text(path.read_text().replace("`bake setup-dev`", "`make setup`"))
+        path.write_text(
+            path.read_text(encoding="utf-8").replace("`bake setup-dev`", "`make setup`"),
+            encoding="utf-8",
+        )
         capsys.readouterr()
 
         code = _lint(project)
@@ -1529,7 +1578,7 @@ class TestClaudeMdLink:
 
     def test_a_hand_claude_md_fails_and_force_replaces_it(self, project: Path) -> None:
         (project / ".claude").mkdir()
-        (project / ".claude" / "CLAUDE.md").write_text("# my own\n")
+        (project / ".claude" / "CLAUDE.md").write_text("# my own\n", encoding="utf-8")
 
         refused = _bake(project, "mc", "sync")
         forced = _bake(project, "mc", "sync", "--force")
@@ -1546,7 +1595,10 @@ class TestLint:
     ) -> None:
         _bake(project, "mc", "sync")
         agents = project / "AGENTS.md"
-        agents.write_text(agents.read_text().replace("multi-context.", "single-context."))
+        agents.write_text(
+            agents.read_text(encoding="utf-8").replace("multi-context.", "single-context."),
+            encoding="utf-8",
+        )
 
         code = _lint(project)
 
@@ -1560,7 +1612,10 @@ class TestLint:
     ) -> None:
         _bake(project, "mc", "sync", bakebook=WithBakefileTopic)
         shared = project / SHARED
-        shared.write_text(shared.read_text().replace("A class that holds", "A thing that holds"))
+        shared.write_text(
+            shared.read_text(encoding="utf-8").replace("A class that holds", "A thing that holds"),
+            encoding="utf-8",
+        )
         capsys.readouterr()
 
         code = _lint(project, WithBakefileTopic)
@@ -1595,7 +1650,7 @@ class TestNoLabelComments:
         _bake(project, "mc", "sync")
 
         for path, _, _, _ in STEERING_MARKDOWN:
-            assert "(editable)" not in (project / path).read_text(), path
+            assert "(editable)" not in (project / path).read_text(encoding="utf-8"), path
 
     @pytest.mark.parametrize(
         ("path", "block", "last_line"), [case[:3] for case in STEERING_MARKDOWN]
@@ -1605,15 +1660,15 @@ class TestNoLabelComments:
     ) -> None:
         _bake(project, "mc", "sync")
         file = project / path
-        before, found, after = file.read_text().rpartition(last_line)
+        before, found, after = file.read_text(encoding="utf-8").rpartition(last_line)
         assert found
         edited = f"{before}{last_line}mine\n{after}"
-        file.write_text(edited)
+        file.write_text(edited, encoding="utf-8")
 
         result = _bake(project, "mc", "sync")
 
         assert result.exit_code == 0, result.output
-        assert file.read_text() == edited
+        assert file.read_text(encoding="utf-8") == edited
         assert _editable(project, path)[block].endswith(f"{last_line}mine\n")
 
     @pytest.mark.parametrize(("path", "fixed"), [(case[0], case[3]) for case in STEERING_MARKDOWN])
@@ -1622,8 +1677,11 @@ class TestNoLabelComments:
     ) -> None:
         _bake(project, "mc", "sync")
         file = project / path
-        assert f"{fixed}\n" in file.read_text()
-        file.write_text(file.read_text().replace(f"{fixed}\n", f"{fixed} of mine\n"))
+        assert f"{fixed}\n" in file.read_text(encoding="utf-8")
+        file.write_text(
+            file.read_text(encoding="utf-8").replace(f"{fixed}\n", f"{fixed} of mine\n"),
+            encoding="utf-8",
+        )
         capsys.readouterr()
 
         code = _lint(project)
@@ -1660,7 +1718,7 @@ class TestLintClaudeMdLink:
         _bake(project, "mc", "sync")
         link = project / ".claude" / "CLAUDE.md"
         link.unlink()
-        link.write_text("# my own\n")
+        link.write_text("# my own\n", encoding="utf-8")
         capsys.readouterr()
 
         code = _lint(project)
@@ -1704,7 +1762,7 @@ NOTE = "- **Navigation**: `docs/guide.md` is reached from nowhere.\n"
 def _write(project: Path, path: str, text: str = "Status: ready-for-agent\n") -> None:
     file = project / path
     file.parent.mkdir(parents=True, exist_ok=True)
-    file.write_text(text)
+    file.write_text(text, encoding="utf-8")
 
 
 class TestLintTracker:
@@ -1727,7 +1785,7 @@ class TestLintTracker:
     ) -> None:
         _bake(project, "mc", "sync")
         subprocess.run(["git", "init", "-q"], cwd=project, check=True)
-        (project / ".git" / "info" / "exclude").write_text(".tracker/tmp/\n")
+        (project / ".git" / "info" / "exclude").write_text(".tracker/tmp/\n", encoding="utf-8")
         (project / ".tracker" / "tmp").mkdir(parents=True)
         capsys.readouterr()
 
@@ -1835,25 +1893,32 @@ class TestLintTracker:
 
 def _agents_pointers(project: Path, pointers: str) -> None:
     agents = project / "AGENTS.md"
-    agents.write_text(agents.read_text().replace(POINTERS_STUB, pointers))
+    agents.write_text(
+        agents.read_text(encoding="utf-8").replace(POINTERS_STUB, pointers), encoding="utf-8"
+    )
 
 
 def _agents_rules(project: Path, rules: str) -> None:
     agents = project / "AGENTS.md"
-    agents.write_text(agents.read_text().replace(RULES_STUB, rules))
+    agents.write_text(
+        agents.read_text(encoding="utf-8").replace(RULES_STUB, rules), encoding="utf-8"
+    )
 
 
 def _standards_body(project: Path, body: str) -> None:
     standards = project / CODING_STANDARDS
-    standards.write_text(standards.read_text().replace(STANDARDS_STUB, body))
+    standards.write_text(
+        standards.read_text(encoding="utf-8").replace(STANDARDS_STUB, body), encoding="utf-8"
+    )
 
 
 def _repo_rows(project: Path, *files: str, load: str = "pointed") -> None:
     steering = project / "docs" / "agents" / "steering.md"
-    head, _ = _above_and_repo_rows(steering.read_text())
+    head, _ = _above_and_repo_rows(steering.read_text(encoding="utf-8"))
     rows = "".join(f"| `{file}` | {load} | Explore | Navigation |\n" for file in files)
     steering.write_text(
-        f"{head}\n\n| File | Load | Read by | Edit when |\n| - | - | - | - |\n{rows}"
+        f"{head}\n\n| File | Load | Read by | Edit when |\n| - | - | - | - |\n{rows}",
+        encoding="utf-8",
     )
 
 
@@ -1916,7 +1981,9 @@ class TestLintSteering:
     ) -> None:
         _bake(project, "mc", "sync")
         _agents_pointers(project, "## Layout\n\n- Tickets: `.tracker/`.\n")
-        line = (project / "AGENTS.md").read_text().splitlines().index("## Layout") + 1
+        line = (project / "AGENTS.md").read_text(encoding="utf-8").splitlines().index(
+            "## Layout"
+        ) + 1
         capsys.readouterr()
 
         code = _lint(project)
@@ -1933,7 +2000,9 @@ class TestLintSteering:
     ) -> None:
         _bake(project, "mc", "sync")
         _agents_rules(project, "## Grouping\n\n- Be kind.\n")
-        line = (project / "AGENTS.md").read_text().splitlines().index("## Grouping") + 1
+        line = (project / "AGENTS.md").read_text(encoding="utf-8").splitlines().index(
+            "## Grouping"
+        ) + 1
         capsys.readouterr()
 
         code = _lint(project)
@@ -1976,7 +2045,9 @@ class TestLintSteering:
     ) -> None:
         _bake(project, "mc", "sync")
         subprocess.run(["git", "init", "-q"], cwd=project, check=True)
-        (project / ".git" / "info" / "exclude").write_text("docs/tmp/\nnotes.txt\nscratch/\n")
+        (project / ".git" / "info" / "exclude").write_text(
+            "docs/tmp/\nnotes.txt\nscratch/\n", encoding="utf-8"
+        )
         _agents_pointers(
             project,
             "- Tickets: `docs/<slug>/NN-<slug>.md`, `docs/*/retro/`, `docs/agents/…`.\n"
@@ -2193,7 +2264,9 @@ class TestLintSteering:
         _write(project, "docs/reference/GLOSSARY.md", "# Glossary\n")
         glossary_map = project / "GLOSSARY-MAP.md"
         glossary_map.write_text(
-            glossary_map.read_text() + "- [own](./docs/reference/GLOSSARY.md): own terms\n"
+            glossary_map.read_text(encoding="utf-8")
+            + "- [own](./docs/reference/GLOSSARY.md): own terms\n",
+            encoding="utf-8",
         )
         _repo_rows(project, "docs/guide.md")
         _agents_pointers(
