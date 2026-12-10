@@ -1,7 +1,7 @@
 from pathlib import Path
 from typing import ClassVar
 
-from bakelib.factories.core import TICKET_TRACKER, BaseTicketTrackerFactory, kept_folders
+from bakelib.factories.core import TICKET_TRACKER_SLOT, BaseTicketTrackerFactory, kept_folders
 from bakelib.factories.steering import Load, SteeringRow
 from bakelib.managed_content import ManagedFile
 from bakelib.spaces.base import LintStep, LintSteps
@@ -37,7 +37,7 @@ TRIAGE_LABELS_SKILL = (
 
 
 class LocalMarkdownTrackerFactory(BaseTicketTrackerFactory):
-    factory_slot: ClassVar[str] = TICKET_TRACKER
+    factory_slot: ClassVar[str] = TICKET_TRACKER_SLOT
 
     def _get_managed_files(self) -> dict[str, ManagedFile]:
         return {
@@ -45,7 +45,7 @@ class LocalMarkdownTrackerFactory(BaseTicketTrackerFactory):
             ISSUE_TRACKER_MD: ManagedFile(__package__, "local-markdown-issue-tracker.md")
             .insert("intro", self._get_issue_tracker_intro())
             .take_over_hand_file(),
-            "docs/agents/triage-labels.md": ManagedFile(
+            TRIAGE_LABELS_MD: ManagedFile(
                 __package__, "local-markdown-triage-labels.md"
             ).take_over_hand_file(),
             **kept_folders(*(f"{TRACKER}/{folder}" for folder in KEPT_FOLDERS)),

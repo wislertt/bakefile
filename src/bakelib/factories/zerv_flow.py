@@ -1,13 +1,13 @@
 from bakelib.spaces.github_actions import ZervFlowGitHubActionsSpace
 
-from .core import _FactoryPart
+from .core import FactoryPart
 
 CHECKS_SECTION = "checks"
 ZERV_VERSIONING_JOB = "zerv-versioning"
 SEMANTIC_RELEASE_JOB = "semantic-release"
 
 
-class ZervFlowFactory(ZervFlowGitHubActionsSpace, _FactoryPart):
+class ZervFlowFactory(ZervFlowGitHubActionsSpace, FactoryPart):
     def _get_contributing_workflow(self) -> str | None:
         branch = self.release_branch
         ci = self._declared_zerv_flow_jobs("ci")

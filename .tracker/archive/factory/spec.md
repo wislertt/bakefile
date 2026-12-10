@@ -64,6 +64,7 @@ A repo opts in by listing `BaseFactory` and one ticket tracker variant as bases 
 25. As a repo maintainer who tracks tickets locally but files GitHub Issues when asked, I want a variant that adds "GitHub Issues on `<repo>` only when I ask" and the `gh` commands, so that agents default to local tickets and know how to file on GitHub.
 26. As a repo maintainer, I want that GitHub repo set as a bakefile value, so that each repo names its own.
 27. As the bakefile maintainer, I want bakefile to adopt the local-markdown-with-GitHub variant, so that its steering files match how it works today.
+    - Note (2026-12-10): stories 25 to 27 no longer hold. `LocalMarkdownWithGitHubTrackerFactory` and `github_issues_repo` were removed on 2026-12-08. See `.tracker/backlog/github-tracker-steering.md`.
 
 ### Shared glossary
 
@@ -118,6 +119,7 @@ A repo opts in by listing `BaseFactory` and one ticket tracker variant as bases 
 
 - Data types `GlossaryTerm` and `GlossaryTopic`, exported from `bakelib.factories` only, not top-level `bakelib` (maintainer decision, 2026-11-29). A topic has a name, an optional intro line and its terms; `with_term` replaces a term of the same name or appends, `without_term` removes one. Both return a new topic.
 - `BaseFactory` exposes the topic list through an overridable hook (`_get_glossary_topics()`). The default returns the Bakefile and Factory topics. A child adds through `super()`; dropping a whole topic is an override without `super()`.
+    - Note (2026-12-10): `BaseFactory._get_glossary_topics()` (`src/bakelib/factories/core.py`) now returns no topics by default. bakefile's own `bakefile.py` adds the Bakefile topic with the Factory terms. `src/bakelib/factories/README.md`, "Which terms ship", records the change.
 - Topic contents in v1:
     - **Bakefile**: Bakebook, Space, Managed file, Editable block, with an intro pointing to the bakefile docs site for the rest.
     - **Factory**: Factory, Factory slot (Matt's slot list: ticket tracker, ticket source, git host, orchestrator, runner, observability platform; harness and model are not a slot), Ticket tracker. Factory task waits until a task is built.

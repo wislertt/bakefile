@@ -33,7 +33,7 @@ Studies of agent instruction files found that they grow and rarely shrink, and t
 
 A Factory slot is a part of the Factory that a variant class fills. `REQUIRED_SLOTS` in `core.py` lists them, and bakelib has one, the ticket tracker. A bakebook lists exactly one variant per slot in its bases, or it fails to start.
 
-`BaseFactory` and every variant inherit `_FactoryPart`, which holds the seams with empty defaults, so a variant's override wins in any base order.
+`BaseFactory` and every variant inherit `FactoryPart`, which holds the seams with empty defaults, so a variant's override wins in any base order.
 
 | Slot           | Variant                       | Fills                                                                                                                                                                                                                                                                  |
 | -------------- | ----------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -81,7 +81,7 @@ The parts, in file order. Fixed parts come in the same place in every repo.
 - **Four fixed sections.** Commands, Read before, Rules and Agent skills, each under a heading bake writes. `## Rules` is fixed text, and the `body` block of the first tickets was split into `pointers` (under Read before) and `rules` (under Rules); those two rows above replaced its row.
     - On upgrade the content of `body` moves to `pointers`, and a managed sync step tells the repo to move its rules under `## Rules` by hand once.
     - The repo adds no section of its own: the `steering` lint step fails on a `##` heading inside `pointers` or `rules`. A procedure, a layout or an architecture summary goes in a pointed doc, with one line in `pointers`. A `###` heading inside `rules` is allowed, to group many rules.
-- **Section seams.** Read before, Rules and Agent skills each have one seam on `_FactoryPart`: `_get_agents_pointers()`, `_get_agents_rules()` and `_get_agents_skills()`.
+- **Section seams.** Read before, Rules and Agent skills each have one seam on `FactoryPart`: `_get_agents_pointers()`, `_get_agents_rules()` and `_get_agents_skills()`.
     - Each returns a dict from an id to one line, composed with `super()`. A class adds a line under a new id and drops an inherited one by removing its id, as with `_get_git_hooks()`.
     - Order in a section: under Read before and Rules, bake's fixed lines, then the seam's lines (parent first), then the repo's Editable block. In Agent skills the seam's lines sit above bake's fixed lines, where the ticket tracker wrote them before the seam.
     - Bake's fixed lines are not in a seam, so no class can drop them: the two pointers and the Domain docs, Debrief and Retro lines are the same in every Factory repo. Commands has no seam.
@@ -138,7 +138,11 @@ The parts, in file order. Fixed parts come in the same place in every repo.
 - How a part of the system behaves: that is `docs/reference/` or a module's README.
 - A list of pointers to other docs: `AGENTS.md` and `CONTRIBUTING.md` hold those once.
 
-**Comments.** Two fixed lines: the rule, and the review line. The rule says a comment is one line, says why and not what, and is left out when unsure. The review line tells a review to check every comment the diff adds against `docs/agents/pstack/comment-sicko.md` and to report each one that fails. The keep-list and the rules for removing the rest live in that file, so the summary stays short enough to hold while writing.
+**Comments.** Fixed lines only, and none of them is the one-line rule: that rule has no exceptions, so the Python Space's `one-line-comments` lint step enforces it (principle 7).
+
+- The review line tells a review to check every comment the diff adds against `docs/agents/pstack/comment-sicko.md` and to report each one that fails. The keep-list and the rules for removing the rest live in that file.
+- The constraint-comment line says when a `do not remove` style comment may stay, and otherwise has the rule encoded as a type, check, test or lint step, with approval, before the comment goes.
+- The `TODO`, `WAITING` and `SOMEDAY` lines keep those comments despite `comment-sicko.md` and fix the form of each marker, with any date as `YYYY-MM-DD`.
 
 **Prose.** The same shape for docs, commit messages, PR bodies and tickets: one summary line (one name per thing, one idea per sentence, name the mechanism or the number) and a review line pointing at `docs/agents/pstack/unslop.md`. Prose is not code, but this is the file the Automated review reads against a diff, and one read holds every rule a review applies.
 
@@ -165,8 +169,8 @@ The parts, in file order. Fixed parts come in the same place in every repo.
 | Tickets: where work is tracked                                                                                                                    | ticket tracker              | patterned | hook `tickets`, from `_get_contributing_tickets()`                                 |
 | More to read: architecture, tests, the maintainer procedures in `docs/reference/`                                                                 | repo                        | editable  | block `repo`                                                                       |
 
-- **Workflow is an optional seam, not a slot.** `_FactoryPart` declares `_get_contributing_workflow()` with an empty default, the way it declares the tracker seams. A slot is required and takes exactly one variant; this part is neither.
-    - **Filled by `ZervFlowFactory`:** a class in `src/bakelib/factories/` that inherits `ZervFlowGitHubActionsSpace` and `_FactoryPart`. A repo lists it in place of `ZervFlowGitHubActionsSpace`. The Space itself knows nothing of the Factory.
+- **Workflow is an optional seam, not a slot.** `FactoryPart` declares `_get_contributing_workflow()` with an empty default, the way it declares the tracker seams. A slot is required and takes exactly one variant; this part is neither.
+    - **Filled by `ZervFlowFactory`:** a class in `src/bakelib/factories/` that inherits `ZervFlowGitHubActionsSpace` and `FactoryPart`. A repo lists it in place of `ZervFlowGitHubActionsSpace`. The Space itself knows nothing of the Factory.
     - **Filled by another class or the repo:** a class for a different flow overrides the same seam, and so can the repo's own bakebook class (principle 4).
     - **Filled by nobody:** the file has no Workflow section. A repo that lists plain `ZervFlowGitHubActionsSpace` gets no section and no error.
     - **What the text holds:** only what the class derives from its settings, so it cannot go stale: the release branch (`release_branch`), the check jobs CI declares, and one line each for how a version and a release come about. The version line is written only when CI declares the `zerv-versioning` job, and the release line only when CD declares the `semantic-release` job. The wording is a draft.
@@ -443,7 +447,7 @@ Detaching is per file: bake stops updating every Managed block in it, not only t
 
 1. Write or change its entry here first, under the class that owns it: why managed, audience, load, budget, and one owner and kind for each part. A file with no shared text gets a row in the unmanaged table of its class.
 2. Check it against the principles. The usual failures are a fact that already has a home, tracker text in `BaseFactory`, and a rule that should be a lint step.
-3. Change the template and the seams. A patterned part gets a named Template hook and a seam on `_FactoryPart` with an empty default.
+3. Change the template and the seams. A patterned part gets a named Template hook and a seam on `FactoryPart` with an empty default.
 4. Give the file a row in the Steering map (`BAKE_ROWS`, or the variant's rows).
 5. Update the user guide, `docs/site/bakelib/factories.mdx`, with only what a bake user needs.
 6. Run `tests/unit/bakelib/factories/test_design_doc.py`. It fails when the files, Editable blocks and Template hooks named in the parts tables here differ from the code, and skips a row or a file heading marked "(planned)". It also fails when the "Which home for which content" list here differs from the one in the `steering.md` template.

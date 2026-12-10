@@ -21,3 +21,4 @@ The retro steps in `docs/agents/steering.md` gain what the Factory design doc (`
 - `docs/agents/steering.md` grew from 8,223 to 11,362 characters (measured after merging `factory`, which added a map row). Most of the growth is the "Which home for which content" table (about 1,400 characters).
 - The content table is fixed text in `docs/agents/steering.md` itself, because a Factory repo does not have the design doc. The Route step names it by its heading.
 - The "(planned)" report is fixed text worded for any repo ("in the repo's docs"), not a line only bakefile gets: the template has no seam for one repo's step. The design doc says so.
+- 2026-12-10: the "(planned)" report is dropped. Commit 070751c6 removed it from `src/bakelib/factories/managed/steering.md`, and the retro no longer lists "(planned)" marks. Spec story 54 records the drop.

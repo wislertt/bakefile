@@ -92,6 +92,7 @@ The local-markdown ticket tracker variant manages a fixed `.tracker/` layout (`b
 46. As a repo maintainer, I want a block editable only when it holds facts only my repo knows and no skill, check or bake code reads its structure, so that the steering files cannot drift where the factory depends on them.
 47. As a repo maintainer, I want the issue-tracker title and intro and its conventions managed, so that the layout the tracker check enforces is the layout the file describes.
 48. As a repo maintainer, I want "PRs as a request surface" to be a boolean bakefile value rendered into the issue-tracker file, so that `/triage` reads a flag bake validates.
+    - Note (2026-12-10): this value lived on `LocalMarkdownWithGitHubTrackerFactory` as `prs_as_requests`; the class and the value were removed on 2026-12-08. See `.tracker/backlog/github-tracker-steering.md`.
 49. As a repo maintainer, I want the triage labels table and the `domain.md` "read first" list managed, so that the `Status:` values and reading order stay shared.
 50. As a repo maintainer, I want the trailing "this repo's own notes" blocks removed from `AGENTS.md`, `issue-tracker.md`, `triage-labels.md` and `domain.md`, so that repo notes go in the `AGENTS.md` body or a doc on the map.
 51. As a repo maintainer, I want the `AGENTS.md` body, the `CODING_STANDARDS.md` body, `GLOSSARY-MAP.md`'s own glossaries and the map's repo rows to stay editable, so that I keep control of my repo's facts.
@@ -109,6 +110,7 @@ The local-markdown ticket tracker variant manages a fixed `.tracker/` layout (`b
 ### Glossary
 
 59. As an agent in any Factory repo, I want Steering file, Steering map and Retro notes in the Shared glossary's Factory topic, so that the words match across repos.
+    - Note (2026-12-10): `BaseFactory._get_glossary_topics()` (`src/bakelib/factories/core.py`) now returns no topics by default. bakefile's own `bakefile.py` adds the Bakefile topic with the Factory terms. `src/bakelib/factories/README.md`, "Which terms ship", records the change.
 
 ### bakefile adoption and release
 
@@ -164,6 +166,7 @@ The local-markdown ticket tracker variant manages a fixed `.tracker/` layout (`b
 
 - The local-markdown variant's managed issue-tracker text describes the layout, the archive move, backlog promotion and the `.scratch/` mapping to `active/`. The current "delete the feature folder when done" and "seed deleted once a spec takes it" rules are replaced.
 - `LocalMarkdownWithGitHubTrackerFactory` keeps what tickets 02 and 04 gave it (the layout, the "PRs as a request surface" value, its map rows) and is frozen: nothing more is added to it in this spec, and its GitHub behaviour is unreviewed until the grilling in `.tracker/backlog/github-tracker-steering.md`.
+    - Note (2026-12-10): `LocalMarkdownWithGitHubTrackerFactory`, `github_issues_repo` and `prs_as_requests` were removed on 2026-12-08. See `.tracker/backlog/github-tracker-steering.md`.
 - bakefile's own `bakefile.py` uses `LocalMarkdownTrackerFactory` (local tracker only) until then.
 - "PRs as a request surface" becomes a boolean bakefile value on the tracker variant, default false.
 

@@ -106,7 +106,7 @@ One spec builds every planned item of the design doc:
 51. As a maintainer, I want the retro to check whether a rule is already written before a Coding standards finding adds a line, so that a broken rule becomes a lint step or a reworded line and never a second line.
 52. As a maintainer, I want the retro to report the size of each budgeted file before and after its edits, so that a retro that only adds text shows in its own commit.
 53. As a maintainer, I want the retro to list every Factory file the bakebook detaches, so that a short detach does not become permanent.
-54. As the bakefile maintainer, I want bakefile's own retro to list every "(planned)" mark whose code has landed, so that the design doc stays true.
+54. Dropped. The retro does not list "(planned)" marks whose code has landed. Commit ed69a1c6 added the step to `src/bakelib/factories/managed/steering.md`, and commit 070751c6 removed it.
 55. As a maintainer, I want the Route step to use the content table ("Which home for which content"), so that a finding that belongs in an ADR or a reference doc has a route.
 56. As a maintainer, I want the maintenance rules to give the order of fixes when bake's own text is wrong (bakebook class, then bakelib, then a short detach with a TODO), so that the retro knows what to do with a Stale steering line it cannot edit.
 
@@ -145,6 +145,8 @@ Added after the review of tickets 01 to 12. Where these differ from stories 2, 3
 
 Added after the PoC of ticket 16. Where these differ from story 75, these replace it: the first line is one sentence for every managed file, and no template sets its own.
 
+Stories 78 and 79 no longer hold as written. The mc-blocks and mc-view efforts on `main` (`.tracker/archive/mc-blocks/spec.md`, `.tracker/archive/mc-view/spec.md`) renamed the command to `bake mc view`, made its first line ``managed by bakefile; run `bake mc view <path>` to see what you may edit``, and removed the fallback for an earlier first line. Commit 070751c6 brought this branch in line. Tickets 18 and 19 record the revert.
+
 77. As a template author, I want a template to fail at load when only blank text separates two Editable blocks or bakefile values, so that an edit is never read into the neighbouring block.
 78. As a repo maintainer, I want `bake mc blocks` to list where a managed file may be edited, and the error for an edit outside a block to name the nearest blocks, so that I do not depend on comments in the file.
 79. As a repo maintainer, I want one first line in every managed file that points to `bake mc blocks`, and a file with the previous first line still read, so that the line is true for every file and an upgrade loses no edit.
@@ -157,11 +159,11 @@ Added after the maintainer's review of `AGENTS.md` and `CODING_STANDARDS.md` (`r
 81. As a repo maintainer, I want the title `# AGENTS.md` written by bake above the `intro` Editable block, so that every Factory repo has the same title and `intro` holds only what the repo is.
 82. As a repo maintainer upgrading, I want sync to tell me to delete my own title from `intro`, so that I know the one manual step.
 83. As a repo maintainer starting a new repo, I want the placeholder of `intro` to ask only for one to three sentences on what the repo is, so that I do not write a second title.
-84. As an agent, I want the Commands part to say when each check runs: quick automated checks at pre-commit (`bake lint`), and automated checks before I call the work done (`bake lint --all-tiers`, then `bake test`), so that I know which to run and when.
+84. As an agent, I want the Commands part to say when each check runs: quick automated checks before I commit (`bake lint`), and automated checks before I open a pull request (`bake lint --all-tiers`, then `bake test`), so that I know which to run and when.
 85. As a repo maintainer, I want the full check to use `--all-tiers`, so that it runs every tier, as CI does, whatever tiers my repo has.
 86. As a contributor, I want the same two check lines in the "Setup and checks" part of `CONTRIBUTING.md`, so that the two files do not disagree.
 87. As an agent writing code, I want the opening line of `CODING_STANDARDS.md` to name the automated checks (`bake lint --all-tiers`), so that I know the mechanical rules live in the full command and not only in the quick tier.
-88. As an agent reviewing a diff, I want the Comments section to say that a comment is one line, says why and not what, and is left out when unsure, so that the rule is short enough to hold while writing.
+88. As an agent reviewing a diff, I want the Comments section to leave out the one-line rule, so that a mechanical rule lives only in the automated checks: the `one-line-comments` lint step (story 95) enforces it. Commit 070751c6 removed the line.
 89. As a repo maintainer, I want the Comments section to tell a review to check every comment the diff adds against `docs/agents/comments.md` and report each one that fails, so that the keep-list is a review step and not advice.
 90. As a repo maintainer, I want `docs/agents/comments.md` as a Managed file, the same in every Factory repo, holding the comments worth keeping and the rules for removing the rest, so that the rules reach every contributor and every agent.
 91. As an agent reviewing a diff, I want the Prose section to give three lines and tell a review to check the prose the diff adds (docs, commit messages, PR bodies, tickets) against `docs/agents/prose.md`, so that prose is reviewed against one full list.
@@ -177,6 +179,15 @@ Added after the maintainer's review of `AGENTS.md` and `CODING_STANDARDS.md` (`r
 101.    As the bakefile maintainer, I want the `mock_ctx` rule in the tests README, so that it is read when tests are written.
 102.    As the bakefile maintainer, I want this repo's rule on who runs `bake test` reworded, so that it agrees with story 84.
 103.    As the bakefile maintainer, I want this repo's code to pass the one-line comment step, so that the step is on from its first run.
+
+### Shipped without a story
+
+Added on 2026-12-10. These are in the code, but no story above asks for them. Each cites where it is recorded.
+
+104.    As an agent reviewing a diff, I want a constraint-comment line in the Comments section of `CODING_STANDARDS.md`, and `TODO`, `WAITING` and `SOMEDAY` lines that keep those comments and fix the form of each marker. Commit 070751c6; the factories README (`src/bakelib/factories/README.md`), "Comments".
+105.    As a maintainer, I want the maintenance rules in `docs/agents/steering.md` to say when to write, rewrite, fold and delete an ADR. Commit 6de9e773; `src/bakelib/factories/managed/steering.md`.
+106.    As a repo maintainer, I want bake to write a `.gitkeep` in `docs/reference/`, as it does for `docs/adr/` (story 59). Commit 070751c6; the factories README, "`docs/reference/.gitkeep`".
+107.    As a maintainer, I want the Read step of the retro to report a spec folder with debriefs but no Automated review debrief as an Automated checks finding. Commit d8c05b55, worded then for Retro notes; `src/bakelib/factories/tracker/retro-read-steps.md`.
 
 ## Implementation Decisions
 
@@ -200,13 +211,13 @@ Added after the maintainer's review of `AGENTS.md` and `CODING_STANDARDS.md` (`r
 - **The two check lines,** the same in `AGENTS.md` and `CONTRIBUTING.md`:
 
     ```markdown
-    - Quick automated checks (pre-commit): `bake lint`.
-    - Automated checks (before you call the work done): `bake lint --all-tiers`, then `bake test`.
+    - Quick automated checks (before you commit): `bake lint`.
+    - Automated checks (before you open a pull request): `bake lint --all-tiers`, then `bake test`.
     ```
 
 - **`docs/agents/comments.md` and `docs/agents/prose.md`** are declared by `BaseFactory` as fixed text with no Editable block. A repo adds its own rules in its block of `CODING_STANDARDS.md` and changes a fixed line through its bakebook class (principle 4). Neither file has a budget: both are pointed.
 - **`comments.md` copies the pstack agent `comment-sicko` as written, and `prose.md` copies the `unslop` rules as written**; the design doc names both sources.
-- **The Comments and Prose sections** become a summary and a review line each. The draft is in note 5 of the review checklist.
+- **The Prose section** becomes a summary and a review line. The draft is in note 5 of the review checklist. **The Comments section** has a review line and the lines of story 104, and no summary line (story 88).
 - **A review reports and does not delete.** The review-fix run removes what the review reports.
 - **The one-line comment step** is a named lint step of the Python Space, for `#` comments in Python files: two comment lines in a row fail. The Factory does not know the stack, so it ships no such step. The ticket counts what the step reports on this repo before it changes any comment, and sets the exceptions (such as a licence header) from that count.
 - **The Steering files section** is removed from `CODING_STANDARDS.md`, and bake's pointer in `AGENTS.md` is widened. If a review subagent does not get `AGENTS.md` in its context, the line goes under "Read first" in `CONTRIBUTING.md`.

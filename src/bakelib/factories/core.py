@@ -35,12 +35,11 @@ from .steering import (
 )
 from .steering_check import CharLimit, check_steering
 
-TICKET_TRACKER = "ticket tracker"
+TICKET_TRACKER_SLOT = "ticket tracker"
 # each required slot with the variant bakelib ships for it, named when the slot is empty
-REQUIRED_SLOTS: dict[str, str] = {TICKET_TRACKER: "LocalMarkdownTrackerFactory"}
+REQUIRED_SLOTS: dict[str, str] = {TICKET_TRACKER_SLOT: "LocalMarkdownTrackerFactory"}
 
 CLAUDE_MD = ".claude/CLAUDE.md"
-# relative, so the link survives moving or cloning the repo
 CLAUDE_MD_TARGET = os.path.join("..", AGENTS_MD)
 _MISSING = "missing"
 SHARED_GLOSSARY = "docs/reference/SHARED-GLOSSARY.md"
@@ -57,7 +56,7 @@ MOVED_BODY = "body"
 STANDARDS_BODY = "body"
 
 
-class _FactoryPart(BaseSpace):
+class FactoryPart(BaseSpace):
     # below BaseFactory and every variant, so a variant's override wins in any base order
     def _get_agents_pointers(self) -> dict[str, str]:
         return {}
@@ -87,11 +86,11 @@ class _FactoryPart(BaseSpace):
         return []
 
 
-class BaseTicketTrackerFactory(_FactoryPart):
+class BaseTicketTrackerFactory(FactoryPart):
     pass
 
 
-class BaseFactory(_FactoryPart):
+class BaseFactory(FactoryPart):
     files_only: ClassVar[bool] = True
     repo_root_only: ClassVar[bool] = True
     pushed_char_limit: ClassVar[int] = 6000

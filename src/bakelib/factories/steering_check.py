@@ -23,7 +23,6 @@ DOC_SUFFIXES = (".md", ".mdx")
 DEBRIEF_MAX_LINES = 10
 DEBRIEF_MAX_CHARS = 200
 READ_LINE = "Read"
-# name: the fix a `##` heading inside the block needs
 SECTION_FIXES = {
     AGENTS_POINTERS: "a section of its own goes in a pointed doc, with one line here",
     AGENTS_RULES: "group rules with `###`, or move the section to a pointed doc",
@@ -71,7 +70,6 @@ _EXTENSIONS = frozenset(
 _LOADS = {load.value: load for load in Load}
 
 RepoText = Callable[[str, str], str]
-# one editable block of AGENTS.md: its first line in the file, and its text
 BlockLines = tuple[int, str]
 
 
@@ -94,12 +92,12 @@ def check_steering(
     pushed_limit: CharLimit,
     standards_limit: CharLimit,
     debriefs: list[Path],
-    blocks: Mapping[str, BlockLines] | None = None,
+    blocks: Mapping[str, BlockLines],
 ) -> None:
     report_problems(
         [
             *_problems(root, repo_text, pushed_limit, standards_limit),
-            *_section_problems(blocks or {}),
+            *_section_problems(blocks),
             *(p for debrief in debriefs for p in _debrief_problems(root, debrief)),
         ]
     )
@@ -208,7 +206,6 @@ def _is_repo_path(root: Path, span: str, at_root: bool) -> bool:
         return False
     if "/" in span and (root / first).exists():
         return True
-    # AGENTS.md sits at the root, so its names are root paths when they look like files or folders
     return at_root and (span.endswith("/") or _has_known_extension(span))
 
 
@@ -256,7 +253,6 @@ def _names(file: Path) -> list[str]:
 
 
 def _doc_pointers(root: Path, agents: str) -> Iterator[str]:
-    # AGENTS.md sits at the root, so a bare name there is a root path too
     for span in dict.fromkeys(_SPAN.findall(_FENCE.sub("", agents))):
         if span.endswith(DOC_SUFFIXES) and not _NOT_A_PATH.search(span) and (root / span).is_file():
             yield span
