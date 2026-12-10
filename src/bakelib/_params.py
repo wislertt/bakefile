@@ -30,7 +30,9 @@ DurationsOption = Annotated[
 
 IncludeOption = Annotated[
     list[str] | None,
-    typer.Option("--include", help="Run only steps whose name matches this name or glob"),
+    typer.Option(
+        "--include", help="Also run steps whose name matches this name or glob, whatever their tier"
+    ),
 ]
 ExcludeOption = Annotated[
     list[str] | None,
@@ -53,6 +55,10 @@ def tier_option(tiers: Sequence[str] = (), help: str | None = None):
 TierOption = Annotated[list[str] | None, tier_option()]
 AllTiersOption = Annotated[
     bool, typer.Option("--all-tiers", "-a", help=f"Run every tier{_SEE_PLAN}")
+]
+NoTiersOption = Annotated[
+    bool,
+    typer.Option("--no-tiers", "-n", help="Start from no steps: run only what --include names"),
 ]
 # a child can add a tier, so the help of a stepped command names none
 StepsFastOption = Annotated[
@@ -95,6 +101,7 @@ __all__ = [
     "FastBoolOption",
     "FastOption",
     "IncludeOption",
+    "NoTiersOption",
     "PlanOption",
     "PublishTokenOption",
     "PublishVersionOption",

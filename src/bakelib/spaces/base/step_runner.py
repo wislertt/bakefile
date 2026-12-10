@@ -7,7 +7,7 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import AbstractContextManager, contextmanager, nullcontext
 from dataclasses import dataclass
 from fnmatch import fnmatchcase
-from typing import TypedDict, Unpack
+from typing import Any, TypedDict, Unpack
 
 import typer
 from rich.markup import escape
@@ -30,7 +30,7 @@ from bake.ui.summary import RunSummary, StepsResult
 from bakelib.utils._concurrency import auto_concurrency
 
 from .machine_lock import machine_lock
-from .steps import Skip, Step, Steps, StepsError, StepT, Warn, name_hint
+from .steps import ContextSpan, Skip, Step, Steps, StepsError, StepT, Warn, name_hint
 
 __all__ = [
     "PlannedStep",
@@ -86,14 +86,7 @@ class RowWidth:
     value: int = 0
 
 
-def _selection(
-    names: Collection[str],
-    *,
-    tiers: Collection[str] | None,
-    include: Sequence[str] | None,
-    exclude: Sequence[str] | None,
-) -> Callable[[str, Step], bool]:
-    include, exclude = include or [], exclude or []
+def _check_patterns(names: Collection[str], include: Sequence[str], exclude: Sequence[str]) -> None:
     for option, patterns in (("include", include), ("exclude", exclude)):
         for pattern in patterns:
             if not any(fnmatchcase(name, pattern) for name in names):
@@ -102,14 +95,9 @@ def _selection(
                     f"{name_hint(pattern, names, 'Existing steps')}"
                 )
 
-    def selected(name: str, step: Step) -> bool:
-        if tiers is not None and step.tier not in tiers:
-            return False
-        if include and not any(fnmatchcase(name, pattern) for pattern in include):
-            return False
-        return not any(fnmatchcase(name, pattern) for pattern in exclude)
 
-    return selected
+def _matches(name: str, patterns: Sequence[str]) -> bool:
+    return any(fnmatchcase(name, pattern) for pattern in patterns)
 
 
 class StepSelectionKwargs(TypedDict, total=False):
@@ -117,8 +105,25 @@ class StepSelectionKwargs(TypedDict, total=False):
     slow: int
     tier: Sequence[str] | None
     all_tiers: bool
+    no_tiers: bool
     include: Sequence[str] | None
     exclude: Sequence[str] | None
+
+
+def _check_no_tiers(command: str, selection: StepSelectionKwargs) -> None:
+    if not selection.get("no_tiers", False):
+        return
+    tier_flags = ("fast", "slow", "tier", "all_tiers")
+    if any(selection.get(flag) for flag in tier_flags):
+        raise StepsError(
+            "--no-tiers starts from no steps, so -s, -f, --tier and -a cannot be used with it."
+        )
+    if not selection.get("include"):
+        # a mistyped `bake deploy -n` lands here, so the line says where the dry run flag goes
+        raise StepsError(
+            "--no-tiers selects no step. Add --include NAME, "
+            f"or for a dry run put -n before the command: bake -n {command}."
+        )
 
 
 def _selected_tiers(steps: Steps[Step], selection: StepSelectionKwargs) -> tuple[str, ...] | None:
@@ -126,6 +131,8 @@ def _selected_tiers(steps: Steps[Step], selection: StepSelectionKwargs) -> tuple
     slow = selection.get("slow", 0)
     tier = selection.get("tier")
     all_tiers = selection.get("all_tiers", False)
+    if selection.get("no_tiers", False):
+        return ()
     if all_tiers and (fast or slow or tier):
         raise StepsError(
             "--all-tiers picks every tier, so -s, -f and --tier cannot be used with it."
@@ -156,31 +163,30 @@ def _plan_by_phase(
 ) -> list[PlannedStep]:
     # ordered first, so a placement error shows before a misspelt --include
     order = steps.run_order()
-    # a step named by --include runs whatever its tier
-    by_tier = None if include else tiers
-    selected = _selection(list(steps), tiers=by_tier, include=include, exclude=exclude)
-    return [
-        PlannedStep(
-            name,
-            steps[name],
-            selected(name, steps[name]),
-            batch=index,
-            waits_for=steps.waits_for(name),
-            tier_left_out=by_tier is not None and steps[name].tier not in by_tier,
-        )
-        for index, batch in enumerate(order)
-        for name in batch
-    ]
+    include, exclude = include or [], exclude or []
+    _check_patterns(list(steps), include, exclude)
+    planned: list[PlannedStep] = []
+    for index, batch in enumerate(order):
+        for name in batch:
+            step = steps[name]
+            # the tiers pick a base, --include adds to it whatever the tier, --exclude wins
+            kept = tiers is None or step.tier in tiers or _matches(name, include)
+            planned.append(
+                PlannedStep(
+                    name,
+                    step,
+                    kept and not _matches(name, exclude),
+                    batch=index,
+                    waits_for=steps.waits_for(name),
+                    tier_left_out=not kept,
+                )
+            )
+    return planned
 
 
-def _describe_tiers(tiers: Sequence[str], selected: Collection[str] | None) -> Text:
+def _describe_tiers(tiers: Sequence[str], selected: Collection[str]) -> Text:
     line = Text()
     line.append("TIERS", style="dim")
-    if selected is None:
-        line.append(
-            f"  {', '.join(tiers)}  (--include picks the steps, whatever their tier)", style="dim"
-        )
-        return line
     on, off = ("\u25cf", "\u25cb") if supports_unicode() else ("*", "-")
     for tier in tiers:
         chosen = tier in selected
@@ -275,21 +281,100 @@ def _plan_line(
     return line
 
 
+def _context_places(
+    plan: Sequence[PlannedStep], contexts: Sequence[ContextSpan]
+) -> tuple[dict[int, list[str]], dict[int, list[str]]]:
+    # where a run opens and closes each context: around the batches of its first and last step
+    opens: dict[int, list[str]] = {}
+    closes: dict[int, list[str]] = {}
+    for span in contexts:
+        inside = [item.batch for item in plan if item.selected and item.step.at in span.phases]
+        if not inside:
+            continue
+        start = next(i for i, item in enumerate(plan) if item.batch == inside[0])
+        end = max(i for i, item in enumerate(plan) if item.batch == inside[-1])
+        opens.setdefault(start, []).append(span.name)
+        # outer first in, last out
+        closes.setdefault(end, []).insert(0, span.name)
+    return opens, closes
+
+
+def _with_context_rows(
+    plan: Sequence[PlannedStep],
+    rows: Sequence[list[str]],
+    contexts: Sequence[ContextSpan],
+    header: Sequence[str],
+) -> list[tuple[PlannedStep | None, list[str]]]:
+    opens, closes = _context_places(plan, contexts)
+    step_column = header.index(_STEP_COLUMN)
+    placed: list[tuple[PlannedStep | None, list[str]]] = []
+
+    def context_row(verb: str, name: str) -> list[str]:
+        row = [""] * len(header)
+        row[step_column] = f"  {verb} {name}"
+        return row
+
+    for index, (item, row) in enumerate(zip(plan, rows, strict=True)):
+        for name in opens.get(index, []):
+            opening = context_row("open", name)
+            if step_column:
+                # an open row before a phase's first step carries the phase's name
+                opening[0], row[0] = row[0], ""
+            placed.append((None, opening))
+        placed.append((item, row))
+        placed += [(None, context_row("close", name)) for name in closes.get(index, [])]
+    return placed
+
+
+def _context_line(header: Sequence[str], row: Sequence[str], widths: Sequence[int]) -> Text:
+    line = Text()
+    for title, cell, width in zip(header, row, widths, strict=True):
+        if title == _STEP_COLUMN:
+            verb, name = cell.split(maxsplit=1)
+            line.append(f"  {verb} ")
+            line.append(name, style="bold")
+        else:
+            line.append(cell, style=BLUE)
+        line.append(" " * (width - len(cell) + 2))
+    return line
+
+
+def _not_opened(span: ContextSpan) -> Text:
+    first, last = span.phases[0], span.phases[-1]
+    where = "" if first is None else f" in {first}" if first == last else f" from {first} to {last}"
+    line = Text(span.name, style="bold")
+    line.append(f" is not opened: no step{where} is selected.", style="dim")
+    return line
+
+
 def describe_phase_plan(
-    plan: Sequence[PlannedStep], phases: Sequence[str], tiers: Sequence[str] = ()
+    plan: Sequence[PlannedStep],
+    phases: Sequence[str],
+    tiers: Sequence[str] = (),
+    contexts: Sequence[ContextSpan] = (),
 ) -> Text:
     locked = any(item.step.machine_lock for item in plan)
     header = _plan_header(bool(phases), bool(tiers), locked)
-    rows = _plan_rows(plan, bool(phases), bool(tiers), locked)
-    widths = [max(len(row[i]) for row in (header, *rows)) for i in range(len(header))]
+    rows = _with_context_rows(
+        plan, _plan_rows(plan, bool(phases), bool(tiers), locked), contexts, header
+    )
+    widths = [
+        max(len(row[i]) for row in (header, *(row for _, row in rows))) for i in range(len(header))
+    ]
     chosen = {item.name for item in plan if item.selected}
     lines = [Text("  ".join(cell.ljust(widths[i]) for i, cell in enumerate(header)), style="dim")]
     lines += [
-        _plan_line(item, header, row, widths, chosen) for item, row in zip(plan, rows, strict=True)
+        _context_line(header, row, widths)
+        if item is None
+        else _plan_line(item, header, row, widths, chosen)
+        for item, row in rows
     ]
     for line in lines:
         line.rstrip()
-    return Text("\n").join(lines)
+    table = Text("\n").join(lines)
+    selected_phases = {item.step.at for item in plan if item.selected}
+    unopened = [_not_opened(span) for span in contexts if not selected_phases & set(span.phases)]
+    return Text("\n\n").join([table, Text("\n").join(unopened)]) if unopened else table
 
 
 def _show_traceback(exc: Exception) -> None:
@@ -562,6 +647,91 @@ def _run_batch(
         _run_together(ctx, batch, result, options, workers=workers, name_width=width.value)
 
 
+@dataclass(frozen=True)
+class _Opened:
+    span: ContextSpan
+    inside: tuple[str, ...]
+    manager: AbstractContextManager[Any]
+
+
+class _Contexts:
+    # opened and closed on the main thread between batches, so parallel steps share one opening
+    def __init__(
+        self,
+        ctx: Context,
+        spans: Sequence[ContextSpan],
+        selected: Sequence[PlannedStep],
+        result: StepsResult,
+        width: RowWidth,
+    ) -> None:
+        self.ctx, self.result, self.width = ctx, result, width
+        inside = [
+            (span, tuple(item.name for item in selected if item.step.at in span.phases))
+            for span in spans
+        ]
+        # a context with no selected step is not opened
+        self.spans = [(span, names) for span, names in inside if names]
+        self.opened: list[_Opened] = []
+        # the steps of a context that failed to open
+        self.blocked: set[str] = set()
+        labels = [len(f"close {span.name}") for span, _ in self.spans]
+        width.value = max([width.value, *labels])
+
+    def open_before(self, batch: Sequence[PlannedStep], fail_fast: bool) -> list[PlannedStep]:
+        names = {item.name for item in batch}
+        for span, inside in self.spans:
+            stopped = fail_fast and bool(self.result.failed)
+            if inside[0] in names and inside[0] not in self.blocked and not stopped:
+                self._open(span, inside)
+        self.result.skipped += [item.name for item in batch if item.name in self.blocked]
+        return [item for item in batch if item.name not in self.blocked]
+
+    def close_after(self, batch: Sequence[PlannedStep], fail_fast: bool) -> None:
+        if fail_fast and self.result.failed:
+            self.close_all(None)
+            return
+        names = {item.name for item in batch}
+        while self.opened and self.opened[-1].inside[-1] in names:
+            self._close(self.opened.pop(), None)
+
+    def close_all(self, exc: BaseException | None) -> None:
+        # innermost first
+        while self.opened:
+            self._close(self.opened.pop(), exc)
+
+    def _open(self, span: ContextSpan, inside: tuple[str, ...]) -> None:
+        made: list[AbstractContextManager[Any]] = []
+
+        def enter() -> None:
+            manager = span.context.create_context()
+            manager.__enter__()
+            made.append(manager)
+
+        label = f"open {span.name}"
+        code, _ = _run_alone(self.ctx, label, Step(enter), width=self.width)
+        if code:
+            self.result.failed.append((label, code))
+            self.blocked.update(inside)
+        else:
+            self.opened.append(_Opened(span, inside, made[0]))
+
+    def _close(self, opened: _Opened, exc: BaseException | None) -> None:
+        # a failed step is recorded, not raised: only Ctrl-C reaches __exit__ as an exception
+        exc_info = (type(exc), exc, exc.__traceback__) if exc is not None else (None, None, None)
+
+        def leave() -> None:
+            try:
+                opened.manager.__exit__(*exc_info)
+            except BaseException as raised:
+                if raised is not exc:
+                    raise
+
+        label = f"close {opened.span.name}"
+        code, _ = _run_alone(self.ctx, label, Step(leave), width=self.width)
+        if code:
+            self.result.failed.append((label, code))
+
+
 def _count_interrupted(result: StepsResult, selected: Sequence[PlannedStep]) -> None:
     seen = result.step_names()
     result.skipped += [item.name for item in selected if item.name not in seen]
@@ -575,17 +745,22 @@ def run_steps(
     *,
     name_width: RowWidth | None = None,
     result: StepsResult | None = None,
+    contexts: Sequence[ContextSpan] = (),
 ) -> StepsResult:
     selected = [item for item in plan if item.selected]
     width = name_width if name_width is not None else RowWidth(row_name_width(plan))
     # the caller's own result still holds the counts when Ctrl-C ends the run
     result = result if result is not None else StepsResult()
     result.not_run = [item.name for item in plan if item.tier_left_out]
+    opened = _Contexts(ctx, contexts, selected, result, width)
     t0 = time.monotonic()
     try:
         for batch in _batches(selected):
-            _run_batch(ctx, batch, result, options, width)
-    except KeyboardInterrupt:
+            if runnable := opened.open_before(batch, options.fail_fast):
+                _run_batch(ctx, runnable, result, options, width)
+            opened.close_after(batch, options.fail_fast)
+    except KeyboardInterrupt as exc:
+        opened.close_all(exc)
         _count_interrupted(result, selected)
         # raised, not returned: a caller that ignores the result must still stop on Ctrl-C
         raise
@@ -630,6 +805,7 @@ def run_stepped_command(
     then: Callable[[StepsResult], None] | None = None,
     name_width: RowWidth | None = None,
     verbose: bool = False,
+    contexts: Sequence[ContextSpan] = (),
 ) -> None:
     result = StepsResult()
     # left False when the runner itself fails: then there is nothing to count
@@ -638,7 +814,9 @@ def run_stepped_command(
     with ctx.override_show_output(ctx.show_output or verbose):
         try:
             try:
-                run_steps(ctx, plan, options, name_width=name_width, result=result)
+                run_steps(
+                    ctx, plan, options, name_width=name_width, result=result, contexts=contexts
+                )
                 counted = True
             except KeyboardInterrupt:
                 counted = True
@@ -659,21 +837,26 @@ def run_stepped_command(
 class SteppedPlan:
     steps: Steps[Step]
     planned: list[PlannedStep]
-    # None when no tier filter applies: no tiers, or --include picks the steps
+    # None when the command has no tiers
     tiers: tuple[str, ...] | None
+    # outer first, the order they open in
+    contexts: Sequence[ContextSpan] = ()
 
     def show(self) -> None:
-        table = describe_phase_plan(self.planned, self.steps.phases, self.steps.tiers)
+        table = describe_phase_plan(
+            self.planned, self.steps.phases, self.steps.tiers, self.contexts
+        )
         if self.steps.tiers:
-            table = Text("\n\n").join([_describe_tiers(self.steps.tiers, self.tiers), table])
+            table = Text("\n\n").join([_describe_tiers(self.steps.tiers, self.tiers or ()), table])
         console.echo(table, **console.VERBATIM)
 
 
 def plan_stepped_or_exit(
-    get_steps: Callable[[], Steps[StepT]], **selection: Unpack[StepSelectionKwargs]
+    command: str, get_steps: Callable[[], Steps[StepT]], **selection: Unpack[StepSelectionKwargs]
 ) -> SteppedPlan:
     include = selection.get("include")
     try:
+        _check_no_tiers(command, selection)
         steps = get_steps()
         tiers = _selected_tiers(steps, selection)  # ty: ignore[invalid-argument-type]
         planned = _plan_by_phase(
@@ -682,11 +865,12 @@ def plan_stepped_or_exit(
             include=include,
             exclude=selection.get("exclude"),
         )
+        contexts = steps.context_spans()
     except StepsError as exc:
         # every placement and selection error shows here, before any step runs: one line
         console.error(str(exc), **console.VERBATIM)
         raise typer.Exit(2) from None
-    return SteppedPlan(steps, planned, None if include else tiers)  # ty: ignore[invalid-argument-type]
+    return SteppedPlan(steps, planned, tiers, contexts)  # ty: ignore[invalid-argument-type]
 
 
 def run_stepped(
@@ -701,9 +885,11 @@ def run_stepped(
     verbose: bool = False,
     **selection: Unpack[StepSelectionKwargs],
 ) -> None:
-    stepped = plan_stepped_or_exit(get_steps, **selection)
+    stepped = plan_stepped_or_exit(command, get_steps, **selection)
     if plan:
         stepped.show()
         return
     options = StepRunOptions(fail_fast=fail_fast, concurrency=concurrency, around=around)
-    run_stepped_command(ctx, command, stepped.planned, options, verbose=verbose)
+    run_stepped_command(
+        ctx, command, stepped.planned, options, verbose=verbose, contexts=stepped.contexts
+    )

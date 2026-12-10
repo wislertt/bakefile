@@ -26,6 +26,7 @@ class ShipBakebook(Bakebook):
         slow: params.SlowOption = 0,
         tier: Annotated[list[str] | None, params.tier_option(TIERS)] = None,
         all_tiers: params.AllTiersOption = False,
+        no_tiers: params.NoTiersOption = False,
         include: params.IncludeOption = None,
         exclude: params.ExcludeOption = None,
         plan: params.PlanOption = False,
@@ -40,6 +41,7 @@ class ShipBakebook(Bakebook):
             slow=slow,
             tier=tier,
             all_tiers=all_tiers,
+            no_tiers=no_tiers,
             include=include,
             exclude=exclude,
             plan=plan,
@@ -178,9 +180,16 @@ def test_a_step_named_by_include_runs_whatever_its_tier(real_ctx: Context) -> No
     result = invoke(TieredBakebook(), ["-f", "--include", "e2e"], real_ctx)
 
     assert result.exit_code == 0, result.output
-    assert commands_ran(result.output) == ["e2e"]
+    assert commands_ran(result.output) == ["build", "lint", "e2e"]
     [tally] = real_ctx.summary.entries
-    assert "not run" not in plain_text(tally)
+    assert plain_text(tally).startswith("ship  3 passed, 1 not run in ")
+
+
+def test_own_command_takes_no_tiers(real_ctx: Context) -> None:
+    result = invoke(TieredBakebook(), ["-n", "--include", "e2e"], real_ctx)
+
+    assert result.exit_code == 0, result.output
+    assert commands_ran(result.output) == ["e2e"]
 
 
 class FastDefaultBakebook(TieredBakebook):
@@ -202,13 +211,6 @@ def test_all_tiers_does_nothing_on_a_command_without_tiers(real_ctx: Context) ->
 
     assert result.exit_code == 0, result.output
     assert commands_ran(result.output) == ["second", "first"]
-
-
-def test_a_step_named_by_include_runs_alone_with_all_tiers(real_ctx: Context) -> None:
-    result = invoke(TieredBakebook(), ["-a", "--include", "e2e"], real_ctx)
-
-    assert result.exit_code == 0, result.output
-    assert commands_ran(result.output) == ["e2e"]
 
 
 def test_exclude_drops_a_waited_for_step_and_its_waiter_still_runs(real_ctx: Context) -> None:
@@ -246,14 +248,6 @@ def test_plan_starts_with_the_tier_line_and_shows_each_step_tier(real_ctx: Conte
         "         e2e    slow    test       no",
     ]
     assert commands_ran(result.output) == []
-
-
-def test_plan_with_include_says_include_picks_the_steps(real_ctx: Context) -> None:
-    result = invoke(TieredBakebook(), ["--plan", "--include", "e2e"], real_ctx)
-
-    assert result.output.splitlines()[0] == (
-        "TIERS  fast, medium, slow  (--include picks the steps, whatever their tier)"
-    )
 
 
 def test_plan_tier_line_without_unicode_marks_tiers_in_ascii(
@@ -389,8 +383,8 @@ def test_own_command_plan_without_phases_has_no_phase_column(real_ctx: Context) 
     ]
 
 
-def test_own_command_include_runs_only_the_named_steps(real_ctx: Context) -> None:
-    result = invoke(ShipBakebook(), ["--include", "test", "--include", "build"], real_ctx)
+def test_own_command_no_tiers_and_include_run_only_the_named_steps(real_ctx: Context) -> None:
+    result = invoke(ShipBakebook(), ["-n", "--include", "test", "--include", "build"], real_ctx)
 
     assert result.exit_code == 0, result.output
     assert commands_ran(result.output) == ["build", "test"]

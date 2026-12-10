@@ -133,8 +133,11 @@ def test_update_prints_a_row_per_step_in_stage_order_and_adds_a_passing_tally(
         ({"tier": ["platform"]}, ["platform-a"]),
         ({"tier": ["tools"]}, ["tools-anchor", "tools-a"]),
         ({"tier": ["tools", "platform"]}, ["platform-a", "tools-anchor", "tools-a"]),
-        ({"include": ["tools-*", "pre"]}, ["pre", "tools-anchor", "tools-a"]),
-        ({"fast": 2, "include": ["tools-*", "pre"]}, ["pre", "tools-anchor", "tools-a"]),
+        ({"no_tiers": True, "include": ["tools-*", "pre"]}, ["pre", "tools-anchor", "tools-a"]),
+        (
+            {"fast": 2, "include": ["tools-*"]},
+            ["pre", "tools-anchor", "tools-a", "project-a", "project-b"],
+        ),
         ({"exclude": ["*-a"]}, ["pre", "tools-anchor", "project-b"]),
     ],
     ids=lambda value: (
@@ -294,6 +297,7 @@ def test_update_runs_the_steps_below_post_then_starts_post_update(
         ({"tier": ["project"]}, "--tier project"),
         ({"tier": ["project", "tools"]}, "--tier project --tier tools"),
         ({"all_tiers": True}, "--all-tiers"),
+        ({"no_tiers": True, "include": ["post-*"]}, "--no-tiers --include 'post-*'"),
         ({"fail_fast": False}, "--no-fail-fast"),
         ({"concurrency": 3}, "--concurrency 3"),
         ({"verbose": True}, "-v"),
@@ -361,7 +365,7 @@ def test_update_passes_the_concurrency_budget_it_was_given_on_to_post_update(
 
 @pytest.mark.parametrize(
     "kwargs",
-    [{"tier": ["platform"]}, {"exclude": ["post-*"]}, {"include": ["pre"]}],
+    [{"tier": ["platform"]}, {"exclude": ["post-*"]}, {"no_tiers": True, "include": ["pre"]}],
     ids=lambda value: " ".join(f"{k}={v}" for k, v in value.items()),
 )
 def test_update_starts_no_second_process_when_no_selected_step_sits_at_post(
@@ -693,7 +697,7 @@ def test_post_update_runs_the_steps_at_a_phase_after_post_too(
     [
         ({"fast": 2}, ["post-a"]),
         ({"tier": ["tools"]}, ["post-tools"]),
-        ({"include": ["post-t*"]}, ["post-tools"]),
+        ({"no_tiers": True, "include": ["post-t*"]}, ["post-tools"]),
         ({"exclude": ["post-a", "pre"]}, ["post-tools"]),
     ],
     ids=lambda value: (
@@ -733,7 +737,7 @@ def test_update_cli_takes_the_selection_flags(real_ctx: Context) -> None:
             SteppedSpace(),
             [
                 "update",
-                "-f",
+                "-n",
                 "--include",
                 "tools-*",
                 "--include",
@@ -1131,7 +1135,7 @@ def test_update_stops_when_mise_upgrade_fails(real_ctx: Context) -> None:
         patch.object(real_ctx, "run", side_effect=typer.Exit(1)),
         pytest.raises(typer.Exit),
     ):
-        BaseSpace().update(include=["mise-upgrade"])
+        BaseSpace().update(no_tiers=True, include=["mise-upgrade"])
 
     assert [entry.severity for entry in real_ctx.summary.entries] == ["error"]
 

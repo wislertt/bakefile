@@ -97,8 +97,11 @@ def test_setup_dev_prints_a_row_per_step_in_phase_order_and_adds_a_passing_tally
         ({"tier": ["platform"]}, ["platform-a"]),
         ({"tier": ["tools"]}, ["tools-anchor", "tools-a"]),
         ({"tier": ["platform", "project"]}, ["pre", "platform-a", "project-a", "project-b"]),
-        ({"include": ["tools-*", "pre"]}, ["pre", "tools-anchor", "tools-a"]),
-        ({"fast": 2, "include": ["tools-*", "pre"]}, ["pre", "tools-anchor", "tools-a"]),
+        ({"no_tiers": True, "include": ["tools-*", "pre"]}, ["pre", "tools-anchor", "tools-a"]),
+        (
+            {"fast": 2, "include": ["tools-*"]},
+            ["pre", "tools-anchor", "tools-a", "project-a", "project-b"],
+        ),
         ({"exclude": ["*-a"]}, ["pre", "tools-anchor", "project-b"]),
     ],
     ids=lambda value: (
@@ -231,7 +234,7 @@ def test_setup_dev_cli_takes_the_selection_flags(real_ctx: Context) -> None:
             SteppedSpace(),
             [
                 "setup-dev",
-                "-f",
+                "-n",
                 "--include",
                 "tools-*",
                 "--include",

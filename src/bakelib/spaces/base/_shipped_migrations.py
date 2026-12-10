@@ -172,7 +172,8 @@ class MigratePrettierConfig(_FormatterConfigMigration):
             if _unconvertible(path):
                 console.error(
                     f"oxfmt --migrate=prettier cannot read {path}: convert it to "
-                    ".prettierrc.json, then run `bake setup-dev --include apply-migrations`",
+                    ".prettierrc.json, then run "
+                    "`bake setup-dev --no-tiers --include apply-migrations`",
                     markup=False,
                 )
                 raise typer.Exit(EXIT_ERROR)

@@ -12,6 +12,12 @@
 
 **Tier decides whether a step runs; phase decides when.** Neither sets the other: `managed-content-lock` is a project-tier step that must run in update's `pre`. A command declares its tiers in order and a required default tier, and a child adds a tier next to an existing one, so a tier the parent adds in a later release stays. Phases do not select.
 
+**The tiers pick a base, `--include` adds steps, `--exclude` removes them.** A run selects the steps of its selected tiers, plus every step an `--include` names whatever its tier, minus every step an `--exclude` names: `--exclude` wins. The tier flags keep their meaning next to `--include`, so `bake lint --include clippy` runs the fast steps and `clippy`. `--no-tiers` (`-n`) empties the base, on a command with tiers and on one without: `bake deploy --no-tiers --include upload` runs exactly `upload`. It takes no tier flag, and with no `--include` it is an error, since it selects nothing.
+
+**`-n` after the command is `--no-tiers`; before it, the dry run.** Global options end at the first argument, as `-v`, `-f` and `-c` already mean one thing before the command and another after it. A mistyped `bake deploy -n` hits the empty-selection error, whose line says where the dry run flag goes. The two rules are kept together: the mistake is safe only while an empty selection is an error.
+
+**A step declares no need.** `after=` is an order, never a need, and no selection flag runs a step because another waits for it. A step run without the artifact it reads fails with one line that names the command to run first.
+
 **`before=` places tiers and phases, never steps.** Tiers and phases are positions in one ordered list, so "before `fast`" says only where a name goes, and it is the only way to add one ahead of the first. A step's `before=` would be a wait kept on another step, which is what the `extend` rule above avoids.
 
 **Remove, rename and reorder are a rebuild, not operations.** A child that needs them builds a new collection from the parent's steps with its own tiers, phases and default tier. A parent step left on a tier or phase the rebuild dropped fails at placement with its name, so a rebuild never loses a step silently.
@@ -25,6 +31,8 @@
 ## Consequences
 
 - A step renamed or removed upstream stops every builder that names it with an error. Placing by phase names no other step, so the docs prefer it to `after=`.
+- The tally counts as "not run" every step the tiers left out and `--include` did not add back, so a `--no-tiers` run says it skipped part of the work. An excluded step stays uncounted.
+- "Only this step" takes two flags. Every case found is a CI line written once.
 
 ## Considered Options
 
@@ -41,3 +49,10 @@
 - **A reserved `--tier all`.** Rejected: it takes a name a project could want for a tier, and mixes picking tiers exactly with picking every one. `--all-tiers` is its own flag.
 - **Keeping `bake lint --slow` in CI.** Rejected: it selects one tier above the default, so a tier a project adds above `slow`, or a default moved to an added tier, leaves checks out of CI without a sign.
 - **Tier names in `--help` read from the steps builder.** Rejected: the help comes from the command's signature, written once in bakelib, so naming a bakebook's tiers would mean running its builder on every `--help`, and a broken builder would break help. `--plan` already shows the tiers.
+- **A strict `--include` that replaces the tier selection**, until 2026-12. Rejected: the word reads as "add this" while the flag meant "only this", "the default tier plus one more step" could not be said, and the tier flags next to it did nothing. It changed meaning with no alias.
+- **A strict `--include` plus `--also NAME` for the additive case.** Rejected: two flags whose names both read as "add".
+- **`--only NAME` for the strict case.** Rejected: a second way to pick a base beside the tiers, and it leaves `--only x --include y` to explain. `--no-tiers` keeps one model.
+- **`--from NAME` and `--to NAME`, a range cut of the plan.** Rejected: too much for the two cases it served, resuming after a failure and stopping early, which `--include` and `--exclude` with globs cover. It would also select by position in the order, which this ADR keeps apart from selection.
+- **`--resume`, where bake remembers the last failed step.** Rejected: it needs state saved between runs, which a stepped command has none of.
+- **A `needs=` field, or `--include` running what a step waits for.** Rejected: the upload-once job runs `upload` on a `dist/` another job built, and running `build` first would wipe it.
+- **Long form only for `--no-tiers`.** Rejected: `-n` after the command is free, and the flag is typed by hand in the development loop.

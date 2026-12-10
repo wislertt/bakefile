@@ -2,9 +2,12 @@ import dataclasses
 import subprocess
 from collections import Counter
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
+from contextlib import AbstractContextManager
 from dataclasses import KW_ONLY, dataclass
 from difflib import get_close_matches
+from enum import Enum, auto
 from graphlib import CycleError, TopologicalSorter
+from types import MappingProxyType
 from typing import Any, Literal, Self, TypeVar, get_args
 
 CiHook = Literal["before_tools", "after_install", "after_test"]
@@ -103,6 +106,35 @@ UPDATE_DEFAULT_TIER = SETUP_DEV_DEFAULT_TIER
 UPDATE_POST_PHASE = "post"
 
 
+class _Keep(Enum):
+    KEEP = auto()
+
+
+# returns a new context manager: called when the context opens, never while steps are built
+CreateContext = Callable[[], AbstractContextManager[Any]]
+
+
+@dataclass(frozen=True)
+class PhaseContext:
+    create_context: CreateContext
+    _: KW_ONLY
+    # the edges: it spans from the earliest named phase to the latest; empty is the whole command
+    phases: tuple[str, ...] = ()
+    help: str | None = None
+
+
+@dataclass(frozen=True)
+class ContextSpan:
+    name: str
+    context: PhaseContext
+    # every phase it spans, in run order; (None,) for a command with no phases
+    phases: tuple[str | None, ...]
+
+    def describe(self) -> str:
+        first, last = self.phases[0], self.phases[-1]
+        return f"{first}" if first == last else f"{first} to {last}"
+
+
 def _names(value: str | Sequence[str]) -> tuple[str, ...]:
     return (value,) if isinstance(value, str) else tuple(value)
 
@@ -184,6 +216,7 @@ def _command_names(members: Sequence[object]) -> list[str]:
     joined = "Steps.join takes what a stepped command returns"
     seen: list[str] = []
     came_from: dict[str, str] = {}
+    context_from: dict[str, str] = {}
     for member in members:
         if not isinstance(member, Steps):
             raise StepsError(
@@ -207,6 +240,14 @@ def _command_names(members: Sequence[object]) -> list[str]:
                     "so they cannot be joined. Rename one of the two after what it serves."
                 )
             came_from[step_name] = name
+        for context_name in member.contexts:
+            if context_name in context_from:
+                raise StepsError(
+                    f"Context {context_name!r} is in both {context_from[context_name]!r} and "
+                    f"{name!r}, so they cannot be joined. Rename one of the two after what it "
+                    "serves."
+                )
+            context_from[context_name] = name
     return seen
 
 
@@ -263,12 +304,21 @@ class Steps(Mapping[str, StepT]):
         self.command: str | None = None
         self._steps: dict[str, StepT] = {}
         self._phases: list[str] = list(phases)
+        self._contexts: dict[str, PhaseContext] = {}
         if steps:
             self.add(steps)
+        # a rebuild keeps the parent's contexts, so a child never loses one silently
+        for name, context in (steps.contexts if isinstance(steps, Steps) else {}).items():
+            self._check_context(name, context)
+            self._contexts[name] = context
 
     @property
     def phases(self) -> tuple[str, ...]:
         return tuple(self._phases)
+
+    @property
+    def contexts(self) -> Mapping[str, PhaseContext]:
+        return MappingProxyType(self._contexts)
 
     @property
     def tiers(self) -> tuple[str, ...]:
@@ -333,6 +383,10 @@ class Steps(Mapping[str, StepT]):
                     for step_name, step in member.items()
                 }
             )
+            for context_name, context in member.contexts.items():
+                # a whole-command context keeps to its member's phases at the join
+                phases = [phase_of[phase] for phase in context.phases] or phase_of.values()
+                joined._contexts[context_name] = dataclasses.replace(context, phases=tuple(phases))
         return joined
 
     def replace(self, name: str, step: StepT | None = None, /, **changes: Any) -> Self:
@@ -374,6 +428,44 @@ class Steps(Mapping[str, StepT]):
         self._phases = _placed_next_to("phase", name, self._phases, before=before, after=after)
         return self
 
+    def add_context(
+        self,
+        name: str,
+        create_context: CreateContext,
+        *,
+        phases: Sequence[str] = (),
+        help: str | None = None,
+    ) -> Self:
+        if name in self._contexts:
+            raise StepsError(f"Context {name!r} already exists. {self._listed_contexts()}")
+        context = PhaseContext(create_context, phases=tuple(phases), help=help)
+        self._check_context(name, context)
+        self._contexts[name] = context
+        return self
+
+    def replace_context(
+        self,
+        name: str,
+        create_context: CreateContext | None = None,
+        *,
+        phases: Sequence[str] | None = None,
+        help: str | _Keep | None = _Keep.KEEP,
+    ) -> Self:
+        current = self._require_context(name)
+        context = PhaseContext(
+            create_context or current.create_context,
+            phases=current.phases if phases is None else tuple(phases),
+            help=current.help if help is _Keep.KEEP else help,
+        )
+        self._check_context(name, context)
+        self._contexts[name] = context
+        return self
+
+    def remove_context(self, name: str) -> Self:
+        self._require_context(name)
+        del self._contexts[name]
+        return self
+
     def add_tier(self, name: str, *, before: str | None = None, after: str | None = None) -> Self:
         self._tiers = _placed_next_to("tier", name, self._tiers, before=before, after=after)
         return self
@@ -391,6 +483,25 @@ class Steps(Mapping[str, StepT]):
                     batches.append(together)
                 batches += [(name,) for name in ready if not self._steps[name].parallel]
         return batches
+
+    def context_spans(self) -> list[ContextSpan]:
+        phases: list[str | None] = [*self._phases] or [None]
+        spans: list[ContextSpan] = []
+        for name, context in self._contexts.items():
+            # read here, not when declared: a phase a child adds between the edges is inside
+            edges = [phases.index(phase) for phase in context.phases] or [0, len(phases) - 1]
+            spans.append(ContextSpan(name, context, tuple(phases[min(edges) : max(edges) + 1])))
+        for index, span in enumerate(spans):
+            for other in spans[index + 1 :]:
+                shared = set(span.phases) & set(other.phases)
+                if shared and shared != set(span.phases) and shared != set(other.phases):
+                    raise StepsError(
+                        f"Contexts {span.name!r} ({span.describe()}) and "
+                        f"{other.name!r} ({other.describe()}) overlap, and neither holds the "
+                        "other. One must close before the other opens, or span all of it."
+                    )
+        # the wider opens first; of two over the same phases, the first declared
+        return sorted(spans, key=lambda span: (phases.index(span.phases[0]), -len(span.phases)))
 
     def _rounds(self, members: Sequence[str]) -> list[list[str]]:
         written = {name: self._waits_inside(name) for name in members}
@@ -470,6 +581,26 @@ class Steps(Mapping[str, StepT]):
         _check_setting("tier", name, step.tier, self._tiers, option="tier", phrase="has tier")
         _check_not_waiting_for_itself(name, _names(step.after))
         _check_setting("phase", name, step.at, self._phases, option="at", phrase="is in")
+
+    def _listed_contexts(self) -> str:
+        return listing("Contexts", self._contexts)
+
+    def _require_context(self, name: str) -> PhaseContext:
+        if name not in self._contexts:
+            raise StepsError(
+                f"No context named {name!r}.{name_hint(name, self._contexts, 'Contexts')}"
+            )
+        return self._contexts[name]
+
+    def _check_context(self, name: str, context: PhaseContext) -> None:
+        if context.phases and not self._phases:
+            raise StepsError(f"This command has no phases, so context {name!r} cannot use phases=.")
+        for phase in context.phases:
+            if phase not in self._phases:
+                raise StepsError(
+                    f"Context {name!r} spans {phase!r}, which is no phase."
+                    f"{name_hint(phase, self._phases, 'Phases')}"
+                )
 
     def _missing_wait(self, name: str, other: str, existing: Iterable[str]) -> StepsError:
         return StepsError(

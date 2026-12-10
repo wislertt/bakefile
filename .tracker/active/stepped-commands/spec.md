@@ -31,7 +31,7 @@ Steps and contexts take an optional one-line `help=`, shown in a last `HELP` col
 
 `lint` and `setup-dev` move onto the decorator, the platform dry run becomes a context over the `platform` phase, `around=` goes, and `update` stays hand-written on the runner's lower pieces. `assert-setup-dev` renames to `check-setup-dev`.
 
-Breaking changes ship in the beta with no aliases and no Migration: `--include` adds instead of filtering (ADR 0013, once ticket 17 folds ADR 0025 into it), the checkpoint names become phase names, and the command rename. The release note lists them.
+Breaking changes ship in the beta with no aliases and no Migration: `--include` adds instead of filtering (ADR 0013), the checkpoint names become phase names, and the command rename. The release note lists them.
 
 ## User Stories
 
@@ -98,7 +98,7 @@ Breaking changes ship in the beta with no aliases and no Migration: `--include` 
 
 ### Selection
 
-- The model (ADR 0013, once ticket 17 folds ADR 0025 into it): the tiers pick a base, `--include` adds steps to it whatever their tier, `--exclude` removes steps and still wins, `--no-tiers` (`-n`, Python argument `no_tiers=True`) starts from no steps on a command with tiers and on one without.
+- The model (ADR 0013): the tiers pick a base, `--include` adds steps to it whatever their tier, `--exclude` removes steps and still wins, `--no-tiers` (`-n`, Python argument `no_tiers=True`) starts from no steps on a command with tiers and on one without.
 - `--no-tiers` cannot be used with `-s`, `-f`, `--tier` or `-a`. With no `--include` it is an error, exit code 2: `✗ --no-tiers selects no step. Add --include NAME, or for a dry run put -n before the command: bake -n deploy.`
 - `-n` after the command is `--no-tiers`; before it, the dry run. The launcher stops reading global options at the first argument, as it does for `-v`, `-f` and `-c`. The empty-selection error is what makes a mistyped `bake deploy -n` safe, and the spec states the two rules together.
 - `-s`, `-f`, `--tier` and `-a` combine with `--include`; nothing is silently ignored any more.

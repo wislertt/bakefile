@@ -398,7 +398,8 @@ The three commands share these flags, and each is also a Python argument (`self.
 | `-f`, `--fast`                   | Select one tier less than the default; repeat for fewer                                             |
 | `--tier NAME`                    | Run only the steps of that tier; repeat for more. Not with `-s`, `-f` or `-a`                       |
 | `-a`, `--all-tiers`              | Run every tier. Not with `-s`, `-f` or `--tier`                                                     |
-| `--include NAME`                 | Run only the steps matching this name or glob, whatever their tier; repeat for more                 |
+| `-n`, `--no-tiers`               | Start from no steps: run only what `--include` names. Not with `-s`, `-f`, `--tier` or `-a`         |
+| `--include NAME`                 | Also run the steps matching this name or glob, whatever their tier; repeat for more                 |
 | `--exclude NAME`                 | Skip the steps matching this name or glob; repeat for more                                          |
 | `--plan`                         | Print the tiers and every step in run order, grouped by phase; run nothing                          |
 | `--fail-fast` / `--no-fail-fast` | Stop at the first failed step, or keep going                                                        |
@@ -409,7 +410,9 @@ All three commands take `-s` and `-f`. The default of `bake setup-dev` and `bake
 
 - Lint keeps going after a failure, so one run shows everything to fix. Setup-dev and update stop at the first failure, so a later step never runs on a broken state. `--fail-fast` and `--no-fail-fast` flip either default.
 - Under fail fast, a failure among steps running at the same time lets the running ones finish and starts no new step.
-- A step named by `--include` runs whatever its tier: `bake lint --include clippy` runs `clippy`, a slow step, without `-s`, and `-a` changes nothing about it. `--exclude` applies after `--include`.
+- The tiers pick a base, `--include` adds steps to it whatever their tier, and `--exclude` removes steps and wins over both: `bake lint --include clippy` runs the fast steps and `clippy`, a slow step. The tier flags combine with `--include`.
+- `--no-tiers` starts from no steps, on a command with tiers and on one without, so `bake lint --no-tiers --include clippy` runs only `clippy`. With no `--include` it ends the command with exit code 2, since it selects nothing.
+- `-n` after the command is `--no-tiers`; before it, the dry run: `bake -n lint -n --include clippy` is a dry run of `clippy` alone. bake reads its own options only up to the command, as with `-v`, `-f` and `-c`, and a mistyped `bake lint -n` stops at the empty-selection error, whose line says where the dry run flag goes.
 - `--help` describes `-s`, `-f` and `--tier` without naming a tier, so it stays right for a bakebook that added one. `--plan` shows the tiers.
 - CI runs `bake lint --all-tiers` ([lint.yml](/bakelib/managed-content#the-zerv-flow)), so a tier a project adds is checked in CI with no change to the workflow.
 - An `--include` or `--exclude` name that matches no step ends the command with one error line that lists the step names and exit code 2. A hook that names a step that does not exist, an unknown `--tier` and every placement error end it the same way.
@@ -437,7 +440,7 @@ release    package    medium  -          -     yes
            smoke      slow    package    -     no
 ```
 
-- The tier line marks the selected tiers with `●` and the others with `○` (`*` and `-` without Unicode). With `--include` it says that include picks the steps instead.
+- The tier line marks the selected tiers with `●` and the others with `○` (`*` and `-` without Unicode). Under `--no-tiers` every tier shows `○`.
 - `PHASE` names each phase once, where its steps begin. A command without phases has no such column.
 - A bracket (`┌ │ └`, or `/ | \` without Unicode) joins the steps that run together. A step without one runs alone.
 - `TIER` shows when the command has tiers, and `LOCK` when any step has a machine lock.
@@ -459,7 +462,7 @@ Each step prints one row, named by its key. On a terminal the row is live while 
 ```
 
 - "Skipped" counts the steps that returned `Skip` and the steps never started after a fail-fast stop.
-- "Not run" counts the steps the selected tiers left out (`✓ stepped  4 passed, 6 not run in 3.1s`), so the tally says a run skipped part of the work. A step left out by `--include` or `--exclude` is not counted.
+- "Not run" counts the steps the selected tiers left out and `--include` did not add back (`✓ stepped  4 passed, 6 not run in 3.1s`), so the tally says a run skipped part of the work, `--no-tiers` runs included. A step left out by `--exclude` is not counted.
 - A tally with a warned step and no failed one is a warning (`! update  15 passed, 1 warned in 42.6s`).
 - The tally is an entry of the [run summary](/concepts/context#run-summary), so a run that chains two stepped commands ends with one tally for each. [Running lint](/bakelib/spaces#running-lint) has the details of the rows.
 
@@ -603,6 +606,59 @@ def _build_wheel(self) -> None:
     self.ctx.run("uv build")
     self._wheel_built = True
 ```
+
+### Contexts
+
+A context holds something open across the steps of one or more phases and closes it afterwards: a cloud impersonation, or a version written into a file and restored. Declare it on the collection with `add_context(name, create_context, phases=...)`:
+
+```python
+from collections.abc import Generator
+from contextlib import contextmanager
+from functools import partial
+
+from bake import Bakebook
+from bakelib import Step, Steps
+
+
+class MyBakebook(Bakebook):
+    @contextmanager
+    def _version_bump(self, version: str) -> Generator[None]:
+        self.ctx.run(f"zerv version --write {version}")
+        try:
+            yield
+        finally:
+            self.ctx.run("git checkout -- pyproject.toml")
+
+    def _get_build_steps(self, version: str) -> Steps[Step]:
+        steps = Steps({...}, phases=("prepare", "compile", "check"))
+        return steps.add_context(
+            "build-version", partial(self._version_bump, version), phases=("compile", "check")
+        )
+```
+
+- `create_context` returns a new context manager. It is called when the context opens, never while the steps are built, so `--plan` starts nothing.
+- `phases=` names the edges: the context spans from the earliest named phase to the latest, every phase between included, also one a child adds there later. Left out, it spans the whole command, the only form a command with no phases has. A step added to a spanned phase is inside with nothing more to write.
+- A child changes contexts in the builder: `replace_context(name, create_context=None, phases=None)` changes only what it is given, `remove_context(name)` drops one, `.contexts` reads them by name. A [rebuild](#removing-renaming-or-reordering-tiers-and-phases) keeps the parent's contexts and fails by name when it drops a context's phase.
+- Contexts nest or stay apart. Two whose phases overlap without one holding the other end the command with one error line naming both and exit code 2, before any step runs. Of two over the same phases, the first declared is the outer one.
+
+**A context is not opened when none of its steps is selected.** Otherwise it opens before its first selected step and closes after its last, on the main thread between batches, so parallel steps inside share one opening. Opening and closing are rows of their own, `open build-version` and `close build-version`, folded like a step's row when they pass and showing what the context printed and its traceback when they fail. A passing open or close is not counted in the tally.
+
+**Write a context as `try` and `finally`.** A failed step is not raised into it: `__exit__` sees no exception, so a context that rolls back only on an error never rolls back. With fail fast it closes at once and the remaining steps are skipped; without it, the rest of the span runs inside, then it closes. Ctrl-C closes every open context, innermost first, with `KeyboardInterrupt` as the exception. A dry run opens contexts as any run does, so a context handles a dry run itself, as a step does.
+
+A context that fails to open skips its selected steps and is the failed line of the tally (`✗ open build-version (exit 4)`); one that fails to close fails the run the same way. Steps outside it still run unless fail fast is on.
+
+`--plan` shows the `open` and `close` rows where this run has them; an `open` row before a phase's first step carries the phase's name. A context with no selected step gets a line under the table:
+
+```
+$ bake build --plan --exclude wheel
+PHASE      STEP   WAITS FOR  SELECTED
+prepare    clean  -          yes
+compile    wheel  -          no
+
+build-version is not opened: no step from compile to check is selected.
+```
+
+A join carries each member's contexts, their phases prefixed like the rest (`build:compile to build:check`); a whole-command context keeps to the phases that member has at the join. Context names are not prefixed, so the same name in two members ends the joined command with exit code 2 when it runs or plans, as a step name does.
 
 ### An option one Space owns
 

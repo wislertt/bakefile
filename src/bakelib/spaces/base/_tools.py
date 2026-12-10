@@ -28,6 +28,7 @@ from bakelib._params import (
     ExcludeOption,
     FailFastOption,
     IncludeOption,
+    NoTiersOption,
     PlanOption,
     StepsFastOption,
     StepsSlowOption,
@@ -120,6 +121,8 @@ class _UpdateFlags:
             args.append("-" + "s" * slow)
         if self.selection.get("all_tiers", False):
             args.append("--all-tiers")
+        if self.selection.get("no_tiers", False):
+            args.append("--no-tiers")
         for option, values in (
             ("--tier", self.selection.get("tier")),
             ("--include", self.selection.get("include")),
@@ -355,6 +358,7 @@ class _ToolsSpace(_LintSpace):
         slow: StepsSlowOption = 0,
         tier: TierOption = None,
         all_tiers: AllTiersOption = False,
+        no_tiers: NoTiersOption = False,
         include: IncludeOption = None,
         exclude: ExcludeOption = None,
         plan: PlanOption = False,
@@ -371,6 +375,7 @@ class _ToolsSpace(_LintSpace):
             slow=slow,
             tier=tier,
             all_tiers=all_tiers,
+            no_tiers=no_tiers,
             include=include,
             exclude=exclude,
             plan=plan,
@@ -466,6 +471,7 @@ class _ToolsSpace(_LintSpace):
         slow: StepsSlowOption = 0,
         tier: TierOption = None,
         all_tiers: AllTiersOption = False,
+        no_tiers: NoTiersOption = False,
         include: IncludeOption = None,
         exclude: ExcludeOption = None,
         plan: PlanOption = False,
@@ -479,6 +485,7 @@ class _ToolsSpace(_LintSpace):
                 slow=slow,
                 tier=tier,
                 all_tiers=all_tiers,
+                no_tiers=no_tiers,
                 include=include,
                 exclude=exclude,
             ),
@@ -519,6 +526,7 @@ class _ToolsSpace(_LintSpace):
         slow: StepsSlowOption = 0,
         tier: TierOption = None,
         all_tiers: AllTiersOption = False,
+        no_tiers: NoTiersOption = False,
         include: IncludeOption = None,
         exclude: ExcludeOption = None,
         fail_fast: FailFastOption = True,
@@ -531,6 +539,7 @@ class _ToolsSpace(_LintSpace):
                 slow=slow,
                 tier=tier,
                 all_tiers=all_tiers,
+                no_tiers=no_tiers,
                 include=include,
                 exclude=exclude,
             ),
@@ -547,6 +556,7 @@ class _ToolsSpace(_LintSpace):
 
     def _plan_update(self, flags: _UpdateFlags) -> SteppedPlan:
         return plan_stepped_or_exit(
+            "update",
             lambda: self._platform_steps_alone_if_unsupported(self._get_update_steps()),
             **flags.selection,
         )

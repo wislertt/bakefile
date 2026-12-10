@@ -131,7 +131,7 @@ class TestSetupDevSteps:
         monkeypatch.chdir(tmp_path)
         space = FnoxSpace(fnox_age_key_file=key_file)
         with mock_ctx:
-            space.setup_dev(include=["fnox-*"])
+            space.setup_dev(no_tiers=True, include=["fnox-*"])
         err = strip_ansi(capsys.readouterr().err)
         assert "age-keygen" in err
 

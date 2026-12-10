@@ -18,6 +18,7 @@ from bakelib._params import (
     ExcludeOption,
     FailFastOption,
     IncludeOption,
+    NoTiersOption,
     PlanOption,
     StepsFastOption,
     StepsSlowOption,
@@ -40,6 +41,7 @@ class SteppedOptions(TypedDict, total=False):
     slow: int
     tier: Sequence[str] | None
     all_tiers: bool
+    no_tiers: bool
     include: Sequence[str] | None
     exclude: Sequence[str] | None
     plan: bool
@@ -54,6 +56,7 @@ def _shared_options(fail_fast: bool) -> dict[str, tuple[Any, Any]]:
         "slow": (StepsSlowOption, 0),
         "tier": (TierOption, None),
         "all_tiers": (AllTiersOption, False),
+        "no_tiers": (NoTiersOption, False),
         "include": (IncludeOption, None),
         "exclude": (ExcludeOption, None),
         "plan": (PlanOption, False),

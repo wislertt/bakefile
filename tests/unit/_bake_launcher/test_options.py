@@ -68,6 +68,8 @@ CASES = [
     ["-c", "hello", "other"],
     ["--chain", "hello"],
     ["-nc", "hello"],
+    ["hello", "-n"],
+    ["-n", "hello", "-n", "--include", "x"],
     ["--log-pretty", "hello"],
     ["--no-log-pretty", "hello"],
     ["--bake-log", "debug", "hello"],

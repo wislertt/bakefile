@@ -1,7 +1,7 @@
 # Selection: `--include` adds, `--no-tiers` starts from none
 
 Type: task
-Status: ready-for-agent
+Status: resolved
 Blocked by: 15, 16
 
 [Selection beyond tiers](02-selection-beyond-tiers.md), implementing ADR 0025 (already written on this branch). The prototype's runner in `join.py` on `prototype/stepped-commands` shows the additive `--include` and `--no-tiers`.
@@ -22,8 +22,20 @@ A CI line like `bake deploy --no-tiers --include upload` runs exactly the named 
 
 ## Acceptance criteria
 
-- [ ] `--no-tiers --include NAME` runs exactly the named steps, whatever their tier; the empty-selection error line matches the spec
-- [ ] `--include` adds to the tier selection; `--exclude` wins over `--include`; tier flags combine with `--include`
-- [ ] `bake -n lint` is still the dry run; `bake lint -n` is `--no-tiers`
-- [ ] The tally and `--plan` reflect the new selection; the counts match the spec
-- [ ] The decorator, `update` and `post-update` all take `--no-tiers`; the comparison tests pass
+- [x] `--no-tiers --include NAME` runs exactly the named steps, whatever their tier; the empty-selection error line matches the spec
+- [x] `--include` adds to the tier selection; `--exclude` wins over `--include`; tier flags combine with `--include`
+- [x] `bake -n lint` is still the dry run; `bake lint -n` is `--no-tiers`
+- [x] The tally and `--plan` reflect the new selection; the counts match the spec
+- [x] The decorator, `update` and `post-update` all take `--no-tiers`; the comparison tests pass
+
+## Comments
+
+Resolved on 2026-12-10. Decisions made at implementation:
+
+- `--no-tiers` sits after `--all-tiers` among the shared options (`_shared_options`, `SteppedOptions`), and in the hand-written `setup-dev`, `update` and `post-update` blocks. `update` passes `--no-tiers` on to `post-update`.
+- `plan_stepped_or_exit` now takes the command name first, so the empty-selection line names the real command (`bake -n ship`), not `deploy`. Both `--no-tiers` errors are checked before the builder runs.
+- A step both outside the tiers and excluded still counts as "not run", as before: only a step the tiers kept and `--exclude` dropped is uncounted.
+- The launcher needed no change; tests cover `bake -n deploy`, `bake deploy -n` and `bake -n deploy -n --include upload` through the real `bake` entry.
+- Callers moved to `no_tiers=True` / `--no-tiers`: bakefile's tests (unit and `tests/integration/fixtures/bakelib/`), the `migrate-prettier-config` error line and the docs. zerv's tests still pass `include=` with `slow=1` and need `no_tiers=True` (and no `slow=1`).
+
+Release-note line (breaking, no alias): `--include` now adds steps to the tier selection instead of replacing it, and `--exclude` still wins. To run only the named steps, add `--no-tiers` (`-n` after the command, `no_tiers=True` in Python): `bake setup-dev --no-tiers --include apply-migrations`. `-n` before the command is still the dry run.

@@ -137,7 +137,7 @@ def test_lint_tier_runs_only_that_tier(real_ctx: Context, capsys: pytest.Capture
 def test_lint_include_keeps_the_matching_steps_whatever_their_tier(
     real_ctx: Context, capsys: pytest.CaptureFixture
 ) -> None:
-    assert _lint_ran(capsys, real_ctx, include=["check-a", "slow-check"]) == [
+    assert _lint_ran(capsys, real_ctx, no_tiers=True, include=["check-a", "slow-check"]) == [
         "check-a",
         "slow-check",
     ]
@@ -339,7 +339,7 @@ def test_lint_opens_a_group_per_step_in_github_actions(
 def test_lint_cli_takes_the_selection_flags(real_ctx: Context) -> None:
     result = invoke(
         SteppedSpace(),
-        ["lint", "-s", "--include", "check-*", "--include", "slow-*", "--exclude", "check-b"],
+        ["lint", "-n", "--include", "check-*", "--include", "slow-*", "--exclude", "check-b"],
         real_ctx,
     )
 

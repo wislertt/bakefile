@@ -340,7 +340,9 @@ class TestDryRun:
         "run",
         [
             pytest.param(lambda space: space.setup_dev(tier=["tools"]), id="setup-dev"),
-            pytest.param(lambda space: space.update(include=["rustup"]), id="update"),
+            pytest.param(
+                lambda space: space.update(no_tiers=True, include=["rustup"]), id="update"
+            ),
         ],
     )
     def test_keeps_rustup_temp_dirs(
