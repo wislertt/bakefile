@@ -146,7 +146,7 @@ __all__ = [
 ]
 
 
-# importing every Space and Bakebook up front loads modules a bakefile never uses (ADR 0022)
+# eager exports load Spaces a bakefile never uses; deferring is safe as no module has import effects
 _SUBMODULES = {  # pre-3.15-lazy
     "params": "bakelib._params",
     "suppress": "bakelib.utils.suppress",

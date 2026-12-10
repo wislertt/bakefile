@@ -84,6 +84,7 @@ def expand_args(args: Sequence[str]) -> list[str]:
     return out
 
 
+# not typer: importing it costs about 30ms against a launcher of about 55ms
 def parse_bake_options(args: Sequence[str]) -> BakeOptions | None:
     try:
         values, rest = _parse([arg for arg in args if arg not in _STRIPPED], _FLAG_OPTIONS)

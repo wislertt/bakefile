@@ -18,6 +18,7 @@ A CI line like `bake deploy --no-tiers --include upload` runs exactly the named 
 - `params.NoTiersOption` is exported; the decorator gains the eleventh shared option; `update` and `post-update` gain it in their hand-written blocks, `update` passes it on to `post-update`, and the comparison tests refresh.
 - Breaking change, no alias or transition: `--include` changes meaning. Release-note line drafted (callers found when the ticket resolved: zerv's tests, bakefile's docs, tests and one shipped migration; no workflow in a local repo passes `--include`).
 - The docs of the flags change on the stepped commands page.
+- ADR 0025 folds into ADR 0013 as the selection rule, with its rejected options, and its file is deleted. Tickets 02 and 25 and the spec then point to ADR 0013.
 
 ## Acceptance criteria
 

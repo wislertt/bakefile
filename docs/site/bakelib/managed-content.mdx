@@ -24,7 +24,7 @@ The switch lives in code only: no environment variable or setting reads it, so C
 
 While it is off, bake leaves your managed files and `bake.lock` as they are: nothing is read, written, checked or deleted. `bake --help` hides the `managed-content` group, and `bake mc sync` and `bake mc lock` exit 2 with "managed content is off: set `bake_manage_content = True` on your bakebook class in bakefile.py". `setup-dev`, `update` and `lint` run none of the managed-content steps, so `bake lint` reports no drift. `bake lint` still runs oxfmt; the repo owns `oxfmt.config.ts`, `.gitignore` and, with `PreCommitSpace`, `.pre-commit-config.yaml` by hand. Turning it back on goes through the normal sync: a change you made outside the editable blocks while it was off stops sync with the `--force` hint instead of being overwritten.
 
-**Files-only Spaces need it on.** `ZervFlowGitHubActionsSpace`, `SecurityGitHubActionsSpace` and `RenovateSpace` only write files, so a bakebook that lists one with the switch off fails when bake loads `bakefile.py` and creates it (`bakebook = MyBakebook()`). The error names the Space and both fixes: turn the switch on, or remove the Space. For zerv flow and security it adds that `GitHubActionsSpace` keeps jactionlint and pin bumps, so you can list it instead.
+**Files-only Spaces need it on.** `ZervFlowGitHubActionsSpace`, `SecurityGitHubActionsSpace`, `RenovateSpace` and `BaseFactory` only write files, so a bakebook that lists one with the switch off fails when bake loads `bakefile.py` and creates it (`bakebook = MyBakebook()`). The error names the Space and both fixes: turn the switch on, or remove the Space. For zerv flow and security it adds that `GitHubActionsSpace` keeps jactionlint and pin bumps, so you can list it instead.
 
 **Git hooks need a hook tool.** A Space that declares a [git hook](#git-hooks) other than `lint` needs a hook tool in your bakebook, and the switch on so the hook tool can write the hook into its config. `DvcSpace` declares `dvc-push`, which keeps `bake dvc gc --cloud` safe, so a bakebook that lists `DvcSpace` also lists `PreCommitSpace` and sets `bake_manage_content = True`, or it fails at load.
 
@@ -43,7 +43,7 @@ Each managed file belongs either at the repo root or in the bakebook's own direc
 
 The switch keeps its meaning: a company Space can set `bake_manage_content = True` once, and its non-root bakebooks still load and run.
 
-**Spaces made only for the repo root fail in a non-root bakebook.** `PreCommitSpace`, `ZervFlowGitHubActionsSpace`, `SecurityGitHubActionsSpace`, `RenovateSpace` and `DvcSpace` install repo hook scripts or write files git and GitHub read only at the repo root, so a non-root bakebook that lists one (or a subclass of one) fails when bake loads `bakefile.py` and creates the bakebook, before the files-only and git-hook checks. The error names every such Space and the git root bake found:
+**Spaces made only for the repo root fail in a non-root bakebook.** `PreCommitSpace`, `ZervFlowGitHubActionsSpace`, `SecurityGitHubActionsSpace`, `RenovateSpace`, `DvcSpace` and `BaseFactory` install repo hook scripts or write files git, GitHub and agents read only at the repo root, so a non-root bakebook that lists one (or a subclass of one) fails when bake loads `bakefile.py` and creates the bakebook, before the files-only and git-hook checks. The error names every such Space and the git root bake found:
 
 ```text
 MyBakebook: `PreCommitSpace` only works at the repo root, so it belongs in the root bakebook at /path/to/repo, not in this non-root bakebook at /path/to/repo/services/api: list it in the bakefile.py at the git root and remove it here
@@ -538,9 +538,11 @@ When a template changes and the file has edits the lock does not know about yet,
 
 ## Files without the header
 
-A file at a managed path without the header (a hand `oxfmt.config.ts`, `renovate.json5`, `.releaserc.mjs` or workflow) is taken over with a note, without `--force`, when it matches what bake would write outside the editable blocks, apart from the header. The content of each editable block is kept from your file and recorded in `bake.lock`, so pins and settings you set survive. This covers a file first written by bake (or copied from a rendered one) with the header removed, and whole fixed files such as `.releaserc.mjs`.
+A file at a managed path without the header (a hand `oxfmt.config.ts`, `renovate.json5`, `.releaserc.mjs` or workflow) is taken over with a note, without `--force`, when it matches what bake would write outside the editable blocks, apart from the header. The content of each editable block is kept from your file and recorded in `bake.lock`, so pins and settings you set survive. This covers a file first written by bake (or copied from a rendered one) with the header removed, and whole fixed files such as `.releaserc.mjs`. A [bakefile value](#bakefile-values) counts as fixed text here: a headerless file whose value differs from what bake would write is not taken over.
 
 Any other headerless file, a hand `.gitignore` included, stops sync: it exits 2 with nothing written, whatever the file type. Run `bake mc sync --force` once to write the template with default editable blocks; your old content stays in git history, so review the diff and move what you still need back into the editable blocks. For a `.gitignore`, that is the block under `# Your own entries go below` at the end of the file, and a section you pasted from toptal is replaced by listing the templates you need in `_get_gitignore_templates()`. To keep your own file instead, such as a company workflow the template does not fit, [detach it](#detaching-a-file).
+
+The files a Factory manages are the exception: with `--force`, bake keeps the hand text of `AGENTS.md` and some other Steering files in one editable block instead of dropping it ([Factories](/bakelib/factories#a-repo-that-already-has-these-files)). A Space opts a file in with `ManagedFile.take_over_hand_file()`.
 
 Lines another tool appends to a managed `.gitignore` later land in its trailing editable block, which is not drift.
 

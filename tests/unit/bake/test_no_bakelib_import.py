@@ -1,3 +1,4 @@
+# bakelib is the optional `lib` extra, so a plain bakefile install must carry no Space code
 import ast
 from pathlib import Path
 

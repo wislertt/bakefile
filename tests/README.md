@@ -124,7 +124,7 @@ The matrix, one module per area: `test_inline.py` and `test_project_states.py` (
 bake test-e2e
 uv run pytest tests/e2e/startup/test_project_level.py -v
 STARTUP_E2E_FULL=1 uv run pytest tests/e2e/ -n auto
-# on Python 3.15+, the same matrix with PEP 810 lazy imports forced off (ADR 0021)
+# on Python 3.15+, the same matrix with PEP 810 lazy imports forced off
 PYTHON_LAZY_IMPORTS=normal STARTUP_E2E_FULL=1 uv run pytest tests/e2e/ -n auto
 ```
 

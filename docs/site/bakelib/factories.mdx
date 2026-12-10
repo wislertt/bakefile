@@ -82,20 +82,20 @@ The editable blocks hold what only your repo knows. A fresh repo gets a short st
 
 Each kind of content has one home, and other files point to it. Your repo carries the same table in `docs/agents/steering.md`, where a retro uses it.
 
-| You want to write down                                         | Put it in                                        |
-| -------------------------------------------------------------- | ------------------------------------------------ |
-| What the project is and how to use it                          | The root `README.md`, which bake does not write  |
-| A step every contributor follows, a command to run             | `CONTRIBUTING.md`, block `repo`                  |
-| A procedure only a maintainer runs (a release, CI conventions) | `docs/reference/`, linked from `CONTRIBUTING.md` |
-| A judgement call about code, comments or prose                 | `CODING_STANDARDS.md`, block `body`              |
-| A rule with no exceptions                                      | A [lint step](/bakelib/stepped-commands)         |
-| What a word of your project's domain means                     | Your own glossary, or a module's `GLOSSARY.md`   |
-| What a tooling or workflow word means                          | The Steering file that uses it                   |
-| Why a decision was made                                        | An ADR in `docs/adr/`                            |
-| How the system works now                                       | `docs/reference/`, or a module's README          |
-| A procedure only agents follow                                 | A doc of your own in `docs/agents/`              |
-| What an agent must know on every run                           | `AGENTS.md`: a fact, a pointer or a rule         |
-| Work in progress: specs, tickets, research                     | The ticket tracker (`.tracker/`)                 |
+| You want to write down                                         | Put it in                                                                     |
+| -------------------------------------------------------------- | ----------------------------------------------------------------------------- |
+| What the project is and how to use it                          | The root `README.md`, which bake does not write                               |
+| A step every contributor follows, a command to run             | `CONTRIBUTING.md`, block `repo`                                               |
+| A procedure only a maintainer runs (a release, CI conventions) | `docs/reference/`, linked from `CONTRIBUTING.md`                              |
+| A judgement call about code, comments or prose                 | `CODING_STANDARDS.md`, block `body`                                           |
+| A rule with no exceptions                                      | A [lint step](/bakelib/stepped-commands), or a test for a fact about the code |
+| What a word of your project's domain means                     | Your own glossary, or a module's `GLOSSARY.md`                                |
+| What a tooling or workflow word means                          | The Steering file that uses it                                                |
+| Why a decision was made                                        | An ADR in `docs/adr/`                                                         |
+| How the system works now                                       | `docs/reference/`, or a module's README                                       |
+| A procedure only agents follow                                 | A doc of your own in `docs/agents/`                                           |
+| What an agent must know on every run                           | `AGENTS.md`: a fact, a pointer or a rule                                      |
+| Work in progress: specs, tickets, research                     | The ticket tracker (`.tracker/`)                                              |
 
 When `AGENTS.md` points to a doc of your own, give that doc a row in the `repo` block of the Steering map, or `bake lint` fails.
 

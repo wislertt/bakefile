@@ -1,10 +1,8 @@
----
-status: accepted
----
-
 # `--include` adds to the tier selection, and `--no-tiers` starts from no steps
 
-ADR 0013 let `--include NAME` replace the tier selection: it ran exactly the named steps, and `-s`, `-f`, `--tier` and `-a` next to it did nothing. The word reads as "add this" while the flag meant "only this", and "the default tier plus one more step" could not be said at all. Decided on 2026-12-09, before `build` and `deploy` become stepped commands whose CI jobs run one step each.
+Not built yet: [ticket 17](../../.tracker/active/stepped-commands/issues/17-selection-include-adds-no-tiers.md) builds it and folds this ADR into ADR 0013.
+
+Today `--include NAME` replaces the tier selection: it runs exactly the named steps, and `-s`, `-f`, `--tier` and `-a` next to it do nothing. The word reads as "add this" while the flag means "only this", and "the default tier plus one more step" cannot be said at all. This matters before `build` and `deploy` become stepped commands whose CI jobs run one step each.
 
 ## Decision
 

@@ -23,7 +23,7 @@ Studies of agent instruction files found that they grow and rarely shrink, and t
 4. **A repo changes a file in two ways.** Free prose goes in an Editable block. A structured variation (a value, a row, a replaced paragraph) goes through the repo's bakebook class, by a setting or a seam. This is the seam rule under Library scope in `CODING_STANDARDS.md`.
 5. **What depends on a slot comes from its variant.** `BaseFactory` writes nothing about a particular ticket tracker. It declares the seam with an empty default, and the variant fills it. This file follows the same split: the base section names no path that belongs to a variant, and a file or folder is described under the class that owns it.
 6. **Only `AGENTS.md` is pushed.** Every other Steering file is pointed, and each pointer names the case that should reach the file ("before writing tests: ..."). Facts go in the pushed file and procedures in pointed files.
-7. **A rule with no exceptions is a lint step.** Prose is for judgement calls. Where a lint step already enforces a rule, the prose says only what an agent needs to pass the first time.
+7. **A rule with no exceptions is a lint step, or a test when it is a fact about the code.** Prose is for judgement calls. Where a lint step already enforces a rule, the prose says only what an agent needs to pass the first time.
 8. **Bake's text is short.** A new managed line needs a reason why a repo's other docs do not already say it, and in `AGENTS.md` a reason why a pointer is not enough.
 9. **Files read often have a size budget.** The budget is in characters, because characters track tokens and line counts do not. Only `AGENTS.md` and `CODING_STANDARDS.md` have one. Each budget is a setting on the Factory class, so a repo's bakebook class can change it. An edit that takes a file over its budget fails `bake lint`, so it must cut text or move it to a pointed doc.
 10. **Cutting text is a step of the retro.** Debriefs record friction, so they add text reliably and remove it by luck. A line that is only unused gets in no run's way, so no run reports it: the retro has to look for it. The steps are in "The retro" below.
@@ -45,7 +45,7 @@ The files are listed under the class that owns them: first `BaseFactory`, then e
 
 Each managed file's entry has the same fields. In a parts table, Owner is who writes the part, Kind is fixed, patterned or editable, and Filled by names the Template hook and its seam, or the Editable block.
 
-A Factory takes over a hand-written file at a managed path (`docs/adr/0024-factory-takes-over-hand-files.md`).
+A Factory takes over a hand-written file at a managed path (`docs/adr/0006-managed-files-and-bake-lock.md`).
 
 ## Base Factory (`BaseFactory`)
 
@@ -281,7 +281,7 @@ A repo adds no term here. A child class may add a topic through the seam.
 
 ### `docs/adr/.gitkeep`
 
-- **Why managed:** git keeps no empty folder, and `docs/adr/` can start empty, so bake puts it in git from the first sync. It carries a header because bake does not take over a file with no header (`docs/adr/0009-no-adoption-of-headerless-files.md`).
+- **Why managed:** git keeps no empty folder, and `docs/adr/` can start empty, so bake puts it in git from the first sync. It carries a header because bake does not take over a file with no header (`docs/adr/0006-managed-files-and-bake-lock.md`).
 - **Audience:** nobody reads it: it only puts the folder in git.
 - **Load:** none.
 
@@ -321,7 +321,7 @@ All the content here is the repo's own, so bake writes none of it (principle 11)
 - A step every contributor follows, a command to run: `CONTRIBUTING.md`.
 - A procedure only a maintainer runs (a release, CI conventions): `docs/reference/`, linked from `CONTRIBUTING.md`.
 - A judgement call about how to write code, comments or prose: `CODING_STANDARDS.md`.
-- A rule with no exceptions: a lint step.
+- A rule with no exceptions: a lint step, or a test when it is a fact about the code.
 - What a word of the project's domain means: the repo's glossary, or a module's. A tooling or workflow word: the Steering file that uses it.
 - Why a decision was made: an ADR in `docs/adr/`.
 - How the system works now: `docs/reference/`, or a module's README.

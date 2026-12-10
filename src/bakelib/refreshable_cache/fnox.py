@@ -93,6 +93,7 @@ class FnoxFetchFn(FetchFn[str]):
     profile: str | None = None
 
     def __call__(self) -> str:
+        # bypass a user-enabled fnox daemon so our TTL stays the only invalidation layer
         cmd = ["--no-daemon"]
         if self.profile is not None:
             cmd += ["--profile", self.profile]

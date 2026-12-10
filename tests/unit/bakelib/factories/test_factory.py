@@ -1009,10 +1009,14 @@ class TestSteering:
         assert "`AGENTS.md`" in prune
         assert "every Steering file an approved edit touches" in prune
         assert "the glossary entries and ADRs the spec touched" in prune
-        assert "by the prune rule in the Maintenance rules" in prune
+        assert "Propose cuts by the Maintenance rules" in prune
         rules = _section(project, "Maintenance rules")
         assert "Cut a line that is stale, said elsewhere" in rules
         assert "move it behind a pointer instead" in rules
+        assert "Internal code is never hard to reverse" in rules
+        assert "Write no amendment section, no superseded or deprecated status" in rules
+        assert "Before deleting an ADR, move any reason only it holds" in rules
+        assert "Never reuse an ADR number" in rules
         assert "approves each cut" in prune
         assert "names each cut" in _step(project, "Close")
 

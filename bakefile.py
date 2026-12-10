@@ -155,6 +155,7 @@ class MyBakebook(
 
     def _update_locked_pins(self) -> None:
         original_text = PYPROJECT_PATH.read_text()
+        # exact pins cap their own upgrade, so relax them before `uv lock --upgrade`
         relaxed_text, relaxed = relax_locked_pins(original_text)
         if relaxed:
             console.info(f"Relaxed {len(relaxed)} [locked] pins to base floors", markup=False)
