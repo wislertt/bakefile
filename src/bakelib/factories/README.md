@@ -135,8 +135,9 @@ The parts, in file order. Fixed parts come in the same place in every repo.
 - How a part of the system behaves: that is `docs/reference/` or a module's README.
 - A list of pointers to other docs: `AGENTS.md` and `CONTRIBUTING.md` hold those once.
 
-**Comments.** Fixed lines only, and none of them is the one-line rule: that rule has no exceptions, so the Python Space's `one-line-comments` lint step enforces it (principle 7).
+**Comments.** Fixed lines only.
 
+- The one-line line says a comment is one line, and only for a non-obvious why. It is text, not a lint step: a repo may keep a longer comment where it has a reason, such as a generated file.
 - The review line tells a review to check every comment the diff adds against `docs/agents/pstack/comment-sicko.md` and to report each one that fails. The keep-list and the rules for removing the rest live in that file.
 - The constraint-comment line says when a `do not remove` style comment may stay, and otherwise has the rule encoded as a type, check, test or lint step, with approval, before the comment goes.
 - The `TODO`, `WAITING` and `SOMEDAY` lines keep those comments despite `comment-sicko.md` and fix the form of each marker, with any date as `YYYY-MM-DD`.

@@ -191,7 +191,7 @@ class MyBakebook(
 
     def _get_lint_steps(self) -> LintSteps:
         steps = super()._get_lint_steps()
-        # 238 two-line comments (ticket 25); the guard keeps lint on a released bakefile working
+        # bakefile 0.0.102 still ships this step; drop the guard once no bake on PATH has it
         if "one-line-comments" in steps:
             steps = steps.remove("one-line-comments")
         return steps.add(

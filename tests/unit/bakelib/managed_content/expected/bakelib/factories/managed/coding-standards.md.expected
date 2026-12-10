@@ -8,6 +8,7 @@ Write here the judgement calls a review applies: each as the rule, one line of r
 
 ## Comments
 
+- A comment is one line, and only for a non-obvious why.
 - A review checks every comment the diff adds against `docs/agents/pstack/comment-sicko.md` and reports each one that fails.
 - A constraint comment says `do not remove`, `do not change wording`, or `talk to X before changing`. Keep it only when its rule is about something we cannot change. Otherwise offer the cheapest type, runtime check, test, or CI lint that enforces the rule, and wait for approval. If approved, encode the rule, then delete the comment. If not, delete the comment and report the constraint as open.
 - `TODO`, `WAITING` and `SOMEDAY` comments stay. They override `comment-sicko.md`. Each names the work concisely in the form `MARKER(fields): text`, with any date as `YYYY-MM-DD`.

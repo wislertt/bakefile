@@ -85,7 +85,7 @@ bakebook = PythonSpace()
 
 Available commands:
 
-- `bake lint` - Run oxfmt, toml-sort, ruff format, ruff check, ty, deptry, the one-line-comment check
+- `bake lint` - Run oxfmt, toml-sort, ruff format, ruff check, ty, deptry
 - `bake test` - Run pytest with coverage on `tests/unit/`
 - `bake test-integration` - Run integration tests from `tests/integration/`
 - `bake test-all` - Run all tests
@@ -99,8 +99,6 @@ Available commands:
 The ruff and ty steps run the project environment's ruff and ty (`uv run ruff`, `uv run ty`) when they are installed in `.venv`, so the project's lockfile picks their versions. Otherwise they run the versions bakefile was tested with through `uv tool run`, with ty pointed at `.venv` by `--python`.
 
 The ruff check step turns on ruff's commented-out-code rule (`--extend-select ERA001`) on top of the rules the project selects, so a line of commented-out code fails `bake lint`. The flag outranks `ignore` in the project's ruff config: exempt a path with `per-file-ignores`, or a line with `# noqa: ERA001`. The rules come from the `ruff_extend_select` class attribute (default `("ERA001",)`): set it to other rule codes to pass those instead, or to `()` to pass no `--extend-select` flag.
-
-The one-line-comments step reads every Python file of the project (gitignored paths skipped) and fails when a comment spans two or more lines. A comment is one line, and only for a non-obvious why. A licence header at the top of a file and PEP 723 inline script metadata are exempt, and the step reports nothing in a dry run. Remove it by name in the bakebook when a repo keeps longer comments on purpose: `steps.remove("one-line-comments")` in `_get_lint_steps()` ([Lint steps](#lint-steps)).
 
 ## MintlifySpace
 
@@ -236,17 +234,17 @@ A custom Space is a Bakebook like any other - publish it as a package to share i
 
 `_get_lint_steps()` returns the steps as a `LintSteps` collection of name to `LintStep`, and each Space extends its parent's collection with `super()`. Every step also names its checkpoint with `at=`: `pre-format`, `format` or `check`. `bake lint` runs the checkpoints in that order, and the steps of one checkpoint in the collection's order, which is base order. So every Space's formatters run before any Space's checks, whatever the base order.
 
-| Checkpoint   | Steps                                                                                                                                                |
-| ------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `pre-format` | `expired-migrations`, `pending-migrations`, `managed-content-drift`, `claude-md-link`, `steering`, `tracker-layout`                                  |
-| `format`     | `oxfmt`, `toml-sort-mise`, `pep723-bakefile-lint`, `toml-sort-pyproject`, `ruff-format`, `ruff-check`, `cargo-sort`, `cargo-fmt`, `lint-script`      |
-| `check`      | `ty`, `deptry`, `one-line-comments`, `clippy`, `typecheck-script`, `stray-lockfiles`, `jactionlint`, `jactionlint-online`, `docs-check`, `dvc-check` |
+| Checkpoint   | Steps                                                                                                                                           |
+| ------------ | ----------------------------------------------------------------------------------------------------------------------------------------------- |
+| `pre-format` | `expired-migrations`, `pending-migrations`, `managed-content-drift`, `claude-md-link`, `steering`, `tracker-layout`                             |
+| `format`     | `oxfmt`, `toml-sort-mise`, `pep723-bakefile-lint`, `toml-sort-pyproject`, `ruff-format`, `ruff-check`, `cargo-sort`, `cargo-fmt`, `lint-script` |
+| `check`      | `ty`, `deptry`, `clippy`, `typecheck-script`, `stray-lockfiles`, `jactionlint`, `jactionlint-online`, `docs-check`, `dvc-check`                 |
 
 | Space                           | Fast steps                                                                                      | Slow steps           |
 | ------------------------------- | ----------------------------------------------------------------------------------------------- | -------------------- |
 | `BaseSpace`                     | `expired-migrations`, `pending-migrations`, `oxfmt`, `toml-sort-mise`, `pep723-bakefile-lint`\* |                      |
 | `BaseSpace`, managed content on | `managed-content-drift`                                                                         |                      |
-| `PythonSpace`                   | `toml-sort-pyproject`, `ruff-format`, `ruff-check`, `ty`, `deptry`, `one-line-comments`         |                      |
+| `PythonSpace`                   | `toml-sort-pyproject`, `ruff-format`, `ruff-check`, `ty`, `deptry`                              |                      |
 | `RustSpace`                     | `cargo-sort`, `cargo-fmt`                                                                       | `clippy`             |
 | `GitHubActionsSpace`            | `jactionlint`                                                                                   | `jactionlint-online` |
 | `DvcSpace`                      | `dvc-check`                                                                                     |                      |

@@ -61,20 +61,6 @@ class TestSubfolderProject:
             Run(f"{ty} check --python .venv --error-on-warning --no-progress .", "python")
         ]
 
-    def test_one_line_comments_reads_only_the_project_folder(
-        self, project: Path, capsys: pytest.CaptureFixture
-    ) -> None:
-        long_comment = "# one\n# two\nx = 1\n"
-        (project / "python" / "inside.py").write_text(long_comment)
-        (project / "outside.py").write_text(long_comment)
-
-        with context(chdir=project), pytest.raises(typer.Exit):
-            SubfolderSpace()._fail_on_long_comments()
-
-        err = capsys.readouterr().err
-        assert "python/inside.py:1" in err
-        assert "outside.py" not in err
-
     def test_test_runs_the_project_unit_tests_in_the_project_folder(
         self, project: Path, dry: Context, runs: list[Run]
     ) -> None:

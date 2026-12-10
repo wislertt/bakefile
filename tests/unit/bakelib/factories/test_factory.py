@@ -1182,6 +1182,7 @@ STANDARDS_STUB = (
 )
 STANDARDS_COMMENTS = (
     "## Comments\n\n"
+    "- A comment is one line, and only for a non-obvious why.\n"
     "- A review checks every comment the diff adds against `docs/agents/pstack/comment-sicko.md` "
     "and reports each one that fails.\n"
     "- A constraint comment says `do not remove`, `do not change wording`, or "
