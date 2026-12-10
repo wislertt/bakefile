@@ -210,6 +210,23 @@ class TestStepBatch:
         assert lines[lines.index(rows[1]) + 1] == f"  │ {MARKS.cmd} exit 3"
         assert "from-a" not in live.getvalue()
 
+    def test_batch_inside_a_collapsing_step_starts_no_live_area_of_its_own(
+        self, live: io.StringIO, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        _ = live
+        frames: list[object] = []
+        monkeypatch.setattr(
+            step_batch_module, "_make_live", lambda frame: frames.append(frame) or _NoLive(frame)
+        )
+
+        with (
+            console.step("Outer", collapse=True),
+            StepBatch(["a", "b"], collapse=True) as batch,
+        ):
+            _run_each_on_a_thread(batch, {"a": "echo from-a", "b": "echo from-b"})
+
+        assert frames == []
+
     def test_interactive_command_in_a_batch_step_is_an_error(self, live: io.StringIO) -> None:
         _ = live
         with (
