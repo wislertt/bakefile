@@ -96,6 +96,7 @@ __all__ = [
 ]
 
 
+# other names stay eager: the CLI imports nearly all of bake, and some hit cycles when loaded first
 # pre-3.15-lazy
 def __getattr__(name: str) -> Any:
     if name == "__version__":

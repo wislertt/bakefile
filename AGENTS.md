@@ -1,53 +1,40 @@
+<!-- managed by bakefile; run `bake mc view <path>` to see what you may edit -->
+
 # AGENTS.md
 
 **bakefile** is a Python task runner (Make/Justfile alternative) that uses OOP for task reuse, and manages tasks for any project type. Two CLIs: `bake` runs tasks from `bakefile.py`; `bakefile` manages bakefile.py files and their environments.
 
-## Read before working
+## Commands
 
-- Before adding or editing code: `CODING_STANDARDS.md` (coding standards, including test conventions).
-- Vocabulary: `GLOSSARY.md`. Why things are the way they are: `docs/adr/`.
-- Architecture and load flow: `docs/reference/architecture.md`.
-- Bakebook class, commands, env vars, context: `src/bake/bakebook/README.md`. Console output helpers: `src/bake/ui/README.md`. Logging config: `src/bake/ui/logger/README.md`.
-- GitHub Actions caching: `CONTRIBUTING.md`.
-- Before writing or changing a managed-content template: "Rules for templates" in `docs/site/bakelib/managed-content.mdx`.
-- When something fails or behaves oddly: `docs/troubleshooting/`.
-- Before writing tests: `tests/README.md`.
-- Commands: `bake --help` (`bake lint`, `bake test`, `bake test-integration`).
+- Quick automated checks (before you commit): `bake lint`.
+- Automated checks (before you open a pull request): `bake lint --all-tiers`, then `bake test`.
+- Read `CONTRIBUTING.md` before running any other command.
 
-## Working rules
+## Read before
 
-- Run targeted tests (`uv run pytest <path>::<test> -v`) during development. The full suite takes about 80 seconds; the developer runs `bake test` before committing.
+- Read `CODING_STANDARDS.md` before writing code or reviewing a diff.
+- Read `docs/agents/steering.md` before editing a Steering file.
+
+- Read `docs/reference/architecture.md` before changing how bake finds, loads or runs a `bakefile.py`.
+- Read `docs/reference/ci-caching.md` before writing a GitHub Actions cache step.
+- Read "Rules for templates" in `docs/site/bakelib/managed-content.mdx` before writing or changing a managed-content template.
+- Read `src/bake/bakebook/README.md` before changing the Bakebook class, commands, env vars or context.
+- Read `src/bake/ui/README.md` before printing with the `console` helpers.
+- Read `src/bake/ui/logger/README.md` before changing logging config.
+- Read `src/bakelib/factories/README.md` before changing a Factory or a file it manages.
+- Read `tests/README.md` before writing tests or trying a Space with a real `bake` run.
+
+## Rules
+
+- During work, run only the targeted tests for what you changed: `uv run pytest <path>::<test> -v`.
 - Write no docstrings, not even placeholders; the developer adds them where needed.
 - Do not commit automatically.
 - When working from a task list, do exactly the task named (e.g. "1.1") and stop for review.
 
-## Trying a Space for real (`bakebook2` pattern)
-
-Unit tests mock commands; real UX needs a real `bake` run. Add a temporary second bakebook at the bottom of `bakefile.py`, a subclass of the Space under test that exposes its private steps:
-
-```python
-# TEMP: try <Space> for real (remove after evaluation)
-class Trybook(SomeSpace[str | None]):
-    @command(name="foo-setup", help="Run only the foo part of setup-dev")
-    def foo_setup(self) -> None:
-        self._ensure_foo()
-
-
-bakebook2 = Trybook()
-```
-
-Run it with `bake -b bakebook2 foo-setup` (or any `bakebook2` command, e.g. `bake -b bakebook2 setup-dev -ff`). Remove the TEMP block after evaluation.
-
 ## Agent skills
 
-### Issue tracker
-
-Local markdown under `.tracker/` (committed), never `.scratch/`; GitHub Issues on `wislertt/bakefile` only when I ask for it. See `docs/agents/issue-tracker.md`.
-
-### Triage labels
-
-Default vocabulary (`needs-triage`, `needs-info`, `ready-for-agent`, `ready-for-human`, `wontfix`). See `docs/agents/triage-labels.md`.
-
-### Domain docs
-
-Single-context. See `docs/agents/domain.md`.
+- **Issue tracker**: markdown files in `.tracker/` (committed), not `.scratch/`. Read `docs/agents/issue-tracker.md` before reading or writing a spec or ticket.
+- **Triage labels**: canonical names, unchanged. Read `docs/agents/triage-labels.md` before labelling a ticket.
+- **Domain docs**: multi-context. Read `docs/agents/domain.md` before exploring code or naming a thing.
+- **Debrief**: write one after every Implement, Automated review and review-fix run, before opening a PR or resolving a ticket. Read `docs/agents/debrief.md` before writing it.
+- **Retro**: read "Running a retro" in `docs/agents/steering.md` before a retro; it replaces a skill's own retro steps.

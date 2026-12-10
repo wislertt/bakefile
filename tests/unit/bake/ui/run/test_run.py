@@ -2876,6 +2876,11 @@ class TestWaitInSlices:
 
 
 _TIOCSCTTY = {"darwin": 0x20007461, "linux": 0x540E}.get(sys.platform)
+_END = "<<script-ended>>"
+# macOS can drop pty output still unread when the child exits, so the child waits to be killed
+_HOLD_THE_TERMINAL = (
+    f"import atexit, time\natexit.register(lambda: (print({_END!r}, flush=True), time.sleep(30)))\n"
+)
 
 
 def _run_on_a_terminal(script: str, *, ctrl_c_after: bytes | None = None) -> str:
@@ -2890,7 +2895,7 @@ def _run_on_a_terminal(script: str, *, ctrl_c_after: bytes | None = None) -> str
         fcntl.ioctl(sfd, request, 0)
 
     proc = subprocess.Popen(
-        [sys.executable, "-c", script],
+        [sys.executable, "-c", _HOLD_THE_TERMINAL + script],
         stdin=sfd,
         stdout=sfd,
         stderr=sfd,
@@ -2911,6 +2916,8 @@ def _run_on_a_terminal(script: str, *, ctrl_c_after: bytes | None = None) -> str
                 if not data:
                     break
                 out += data
+                if _END.encode() in out:
+                    break
             if ctrl_c_after is not None and not sent and ctrl_c_after in out:
                 os.write(mfd, b"\x03")
                 sent = True
@@ -2920,7 +2927,8 @@ def _run_on_a_terminal(script: str, *, ctrl_c_after: bytes | None = None) -> str
         proc.kill()
         proc.wait()
         os.close(mfd)
-    return strip_ansi(out.decode(errors="replace")).replace("\r", "")
+    text = strip_ansi(out.decode(errors="replace")).replace("\r", "")
+    return text.replace(f"{_END}\n", "")
 
 
 # `true`, not `:`: a failed redirection on a special builtin exits dash, Ubuntu's sh
@@ -3040,6 +3048,8 @@ class TestInteractive:
 
         assert time.monotonic() - start < 3
 
+    # lost its output after ^C once on a macOS runner, cause not reproduced locally
+    @flaky_on_macos_ci()
     def test_ctrl_c_is_kept_until_the_command_ends_even_when_it_exits_1(self) -> None:
         cmd = "trap 'kill $!; exit 1' INT; echo ready-$((40 + 2)); sleep 30 & wait"
         text = _run_on_a_terminal(

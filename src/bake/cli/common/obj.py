@@ -125,6 +125,7 @@ class BakefileObject:
         self,
         allow_missing: bool,
         reinvoke_cli_module: CliModule | None = None,
+        allow_load_error: bool = False,
     ):
         if self.bakebook is not None:
             return
@@ -155,9 +156,8 @@ class BakefileObject:
             console.error(str(e))
             raise SystemExit(1) from e
         except BakebookError as e:
-            if allow_missing:
-                # e.g. `bake --help` with a broken bakefile: stay quiet on
-                # console (help must work), keep the cause for -vvv
+            # a cause is a load error (e.g. in the constructor): shown even for help
+            if allow_missing and (e.__cause__ is None or allow_load_error):
                 logger.debug("Bakebook load failed", exc_info=e)
                 return
             self._print_bakebook_error(e)
@@ -177,6 +177,10 @@ class BakefileObject:
             console.err.print(f"[bold red]{exc_to_show.__class__.__name__}:[/bold red]", end=" ")
             console.err.print(exc_to_show)
             console.err.print(f"Searched in: {self.search_dir}\n")
+        elif self.bake_log_verbosity < 1:
+            console.err.print(f"[bold red]{exc_to_show.__class__.__name__}:[/bold red]", end=" ")
+            console.err.print(exc_to_show, markup=False)
+            console.err.print("Run with -v for the traceback.")
         else:
             # pre-3.15-lazy
             from rich.traceback import Traceback
@@ -241,6 +245,10 @@ def bakefile_obj_app_args(
 
     args = [arg for arg in args if arg not in prohibited_non_bakefile_obj_app_args]
     return args
+
+
+def is_version_requested() -> bool:
+    return "--version" in get_args()
 
 
 def is_bakebook_optional(remaining_args: list[str] | None) -> bool:

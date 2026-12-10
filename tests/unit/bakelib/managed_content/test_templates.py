@@ -5,6 +5,13 @@ from pathlib import Path
 import pytest
 
 from bake.cli.common.context import context
+from bakelib.factories import (
+    BAKEFILE_TOPIC,
+    BaseFactory,
+    GlossaryTopic,
+    LocalMarkdownTrackerFactory,
+    ZervFlowFactory,
+)
 from bakelib.managed_content import ManagedFile
 from bakelib.managed_content.testing import (
     STAND_IN_GITIGNORE,
@@ -142,6 +149,19 @@ class ZervFlowStepsSpace(ManagedFlow):
     )
 
 
+class LocalMarkdownFactory(LocalMarkdownTrackerFactory, BaseFactory):
+    pass
+
+
+class ZervFlowLocalMarkdownFactory(ZervFlowFactory, LocalMarkdownFactory):
+    pass
+
+
+class SharedGlossaryFactory(LocalMarkdownFactory):
+    def _get_glossary_topics(self) -> list[GlossaryTopic]:
+        return [BAKEFILE_TOPIC]
+
+
 PIN_LAST_JOB = """\
 name: call
 permissions:
@@ -195,7 +215,9 @@ SUITE = TemplateSuite(
     packages=["bake", "bakelib"],
     expected_dir=Path(__file__).parent / "expected",
     gitignore_upstream=GITHUB_GITIGNORE_SNAPSHOT,
-    space_attrs={DvcSpace: {"dvc_remote_name": "origin", "dvc_remote_url": "s3://bucket"}},
+    space_attrs={
+        DvcSpace: {"dvc_remote_name": "origin", "dvc_remote_url": "s3://bucket"},
+    },
     spaces=[
         ZervFlowPythonSpace,
         ZervFlowPythonLibSpace,
@@ -211,6 +233,9 @@ SUITE = TemplateSuite(
         ZervFlowPinLastJobSpace,
         CompanySecuritySpace,
         DvcPreCommitSpace,
+        LocalMarkdownFactory,
+        ZervFlowLocalMarkdownFactory,
+        SharedGlossaryFactory,
     ],
 )
 CASES = SUITE.cases()
@@ -293,7 +318,7 @@ def test_oxfmt_config_with_an_edited_block_is_kept_and_passes_oxfmt(
     config = tmp_path / OXFMT_CONFIG
     with contextlib.chdir(tmp_path), context(chdir=tmp_path, dry_run=False):
         OxfmtConfigSpace().managed_content_sync()
-        edited = config.read_text().replace("    ignorePatterns: [],\n", block)
+        edited = config.read_text(encoding="utf-8").replace("    ignorePatterns: [],\n", block)
         # bytes, so Windows writes LF as sync does and oxfmt accepts the file
         config.write_bytes(edited.encode())
         OxfmtConfigSpace().managed_content_sync()
@@ -305,6 +330,6 @@ def test_oxfmt_config_with_an_edited_block_is_kept_and_passes_oxfmt(
         text=True,
         check=False,
     )
-    assert config.read_text() == edited
+    assert config.read_text(encoding="utf-8") == edited
     assert block in edited
     assert result.returncode == 0, result.stdout + result.stderr

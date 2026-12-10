@@ -8,6 +8,7 @@ import typer
 from bake import Context, context
 from bake.manage.tool_pins import TOOL_PINS
 from bake.ui.logger import strip_ansi
+from bakelib import LintSteps
 from bakelib.spaces.base import BaseSpace
 from bakelib.spaces.python.space import PythonSpace
 
@@ -27,6 +28,7 @@ class TestPythonSpace:
         assert "ruff check" in captured.err
         assert "ty check" in captured.err
         assert "deptry" in captured.err
+        assert "one-line-comments" in captured.err
 
     def test_lint_uses_ruff_and_ty_from_the_project_env(
         self,
@@ -48,7 +50,7 @@ class TestPythonSpace:
 
         err = strip_ansi(capsys.readouterr().err)
         assert "uv run ruff format --exit-non-zero-on-format ." in err
-        assert "uv run ruff check --fix --exit-non-zero-on-fix ." in err
+        assert "uv run ruff check --fix --exit-non-zero-on-fix --extend-select ERA001 ." in err
         assert "uv run ty check --error-on-warning --no-progress ." in err
         assert "uv tool run" not in err
 
@@ -67,9 +69,92 @@ class TestPythonSpace:
         ruff = f"uv tool run ruff@{TOOL_PINS['ruff']}"
         ty = f"uv tool run ty@{TOOL_PINS['ty']}"
         assert f"{ruff} format --exit-non-zero-on-format ." in err
-        assert f"{ruff} check --fix --exit-non-zero-on-fix ." in err
+        assert f"{ruff} check --fix --exit-non-zero-on-fix --extend-select ERA001 ." in err
         # without --python, ty under uv tool run resolves imports against its own tool env
         assert f"{ty} check --python .venv --error-on-warning --no-progress ." in err
+
+    def test_lint_turns_on_the_commented_out_code_rule(
+        self, mock_ctx: Context, capsys: pytest.CaptureFixture
+    ) -> None:
+        with mock_ctx:
+            PythonSpace().lint()
+
+        err = strip_ansi(capsys.readouterr().err)
+        assert "ruff check --fix --exit-non-zero-on-fix --extend-select ERA001 ." in err
+
+    @pytest.mark.parametrize(
+        ("rules", "command"),
+        [
+            (
+                ("ERA001", "T20"),
+                "ruff check --fix --exit-non-zero-on-fix --extend-select ERA001,T20 .",
+            ),
+            ((), "ruff check --fix --exit-non-zero-on-fix ."),
+        ],
+    )
+    def test_a_bakebook_changes_or_empties_the_extra_ruff_rules(
+        self,
+        mock_ctx: Context,
+        capsys: pytest.CaptureFixture,
+        rules: tuple[str, ...],
+        command: str,
+    ) -> None:
+        class OwnRulesBakebook(PythonSpace):
+            ruff_extend_select = rules
+
+        with mock_ctx:
+            OwnRulesBakebook().lint()
+
+        assert command in strip_ansi(capsys.readouterr().err)
+
+    def test_a_bakebook_removes_the_one_line_comment_step(
+        self, tmp_path: Path, mock_ctx: Context, capsys: pytest.CaptureFixture
+    ) -> None:
+        # a comment of two lines, which the plain Space's lint fails on
+        (tmp_path / "module.py").write_text("value = 1\n# a comment worth keeping\n# needs more\n")
+
+        class NoOneLineComments(PythonSpace):
+            def _get_lint_steps(self) -> LintSteps:
+                return super()._get_lint_steps().remove("one-line-comments")
+
+        with mock_ctx:
+            PythonSpace().lint(plan=True)
+        assert "one-line-comments" in capsys.readouterr().out
+
+        capsys.readouterr()
+        with mock_ctx:
+            NoOneLineComments().lint(plan=True)
+        assert "one-line-comments" not in capsys.readouterr().out
+
+        capsys.readouterr()
+        with mock_ctx:
+            NoOneLineComments().lint()
+        assert "failed" not in capsys.readouterr().err
+
+    def test_a_comment_of_two_lines_is_reported_with_its_line(self, tmp_path: Path) -> None:
+        path = tmp_path / "module.py"
+        path.write_text("value = 1\n# a comment worth keeping\n# needs more\n")
+
+        problems = list(PythonSpace()._comment_problems(path, "module.py"))
+
+        assert problems == [
+            "module.py:2: a comment of 2 lines; "
+            "a comment is one line, and only for a non-obvious why"
+        ]
+
+    @pytest.mark.parametrize("content", [b"\xff\xfe not utf-8\n", None])
+    def test_a_file_it_cannot_read_is_reported_unchecked(
+        self, tmp_path: Path, content: bytes | None
+    ) -> None:
+        path = tmp_path / "module.py"
+        if content is None:
+            path.mkdir()
+        else:
+            path.write_bytes(content)
+
+        problems = list(PythonSpace()._comment_problems(path, "module.py"))
+
+        assert problems == ["module.py: unreadable; its comments went unchecked"]
 
     def test_runs_pytest_with_coverage(
         self, mock_ctx: Context, capsys: pytest.CaptureFixture

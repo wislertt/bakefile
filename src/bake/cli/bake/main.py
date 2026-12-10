@@ -19,7 +19,12 @@ from bake.cli.common.app import (
     show_help_if_no_command,
 )
 from bake.cli.common.context import Context
-from bake.cli.common.obj import BakefileObject, is_bakebook_optional, load_bakefile_object
+from bake.cli.common.obj import (
+    BakefileObject,
+    is_bakebook_optional,
+    is_version_requested,
+    load_bakefile_object,
+)
 from bake.cli.common.params import (
     BakebookNameOption,
     BakeLogOption,
@@ -125,6 +130,7 @@ def main(handover: "Handover | None" = None):
     bakefile_obj.get_bakebook(
         allow_missing=is_bakebook_optional(remaining_args=bakefile_obj.remaining_args),
         reinvoke_cli_module="bake.cli.bake",
+        allow_load_error=is_version_requested(),
     )
 
     bakefile_obj.warn_if_no_bakebook()

@@ -142,10 +142,10 @@ class TemplateSuite:
         expected_path = self.expected_dir / expected_name
         if os.environ.get(UPDATE_ENV) == "1":
             expected_path.parent.mkdir(parents=True, exist_ok=True)
-            expected_path.write_text(actual)
+            expected_path.write_text(actual, encoding="utf-8")
         if not expected_path.is_file():
             raise AssertionError(f"{expected_path} is missing; {UPDATE_HINT}")
-        expected = expected_path.read_text()
+        expected = expected_path.read_text(encoding="utf-8")
         if actual != expected:
             diff = difflib.unified_diff(
                 expected.splitlines(keepends=True),
@@ -213,7 +213,9 @@ class TemplateSuite:
         (project_dir / LOCK_FILE).unlink()
         with self._space_in(case, project_dir) as space:
             space.managed_content_lock()
-        lock = tomllib.loads((project_dir / LOCK_FILE).read_text())["managed-content"]
+        lock = tomllib.loads((project_dir / LOCK_FILE).read_text(encoding="utf-8"))[
+            "managed-content"
+        ]
         if case.path not in lock:  # pragma: no cover
             raise AssertionError(f"{case}: the written file does not read back under its template")
         if changed := lock[case.path].get("editable"):

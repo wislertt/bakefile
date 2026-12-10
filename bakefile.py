@@ -16,10 +16,12 @@ from bake import (
     console,
 )
 from bakelib import (
+    BaseFactory,
     FnoxSpace,
     ForeachCommand,
     LintStep,
     LintSteps,
+    LocalMarkdownTrackerFactory,
     MetaBakebook,
     MintlifySpace,
     PreCommitSpace,
@@ -28,8 +30,15 @@ from bakelib import (
     SecurityGitHubActionsSpace,
     UpdateStep,
     UpdateSteps,
-    ZervFlowGitHubActionsSpace,
+    ZervFlowFactory,
     params,
+)
+from bakelib.factories import (
+    BAKEFILE_TOPIC,
+    FACTORY,
+    FACTORY_SLOT,
+    FACTORY_TERMS,
+    GlossaryTopic,
 )
 from bakelib.spaces.github_actions import (
     ZERV_FLOW_PYTHON_LIB,
@@ -60,7 +69,7 @@ def hello_args(
 
 
 class MyBakebook(
-    ZervFlowGitHubActionsSpace,
+    ZervFlowFactory,
     SecurityGitHubActionsSpace,
     RenovateSpace,
     PythonLibSpace,
@@ -69,6 +78,8 @@ class MyBakebook(
     DemoBakebook,
     MetaBakebook,
     PreCommitSpace,
+    LocalMarkdownTrackerFactory,
+    BaseFactory,
 ):
     bake_manage_content = True
     bake_log: str = DEFAULT_BAKE_LOG
@@ -102,6 +113,10 @@ class MyBakebook(
         mise_tools = super()._get_mise_tools()
         mise_tools.remove("pipx:bakefile[extras=locked]")
         return mise_tools
+
+    def _get_glossary_topics(self) -> list[GlossaryTopic]:
+        # bakefile is the product here, so its own words are shared domain terms
+        return [BAKEFILE_TOPIC.with_terms(FACTORY, FACTORY_SLOT, *FACTORY_TERMS)]
 
     def _get_zerv_flow_jobs(self) -> ZervFlowJobs:
         jobs = super()._get_zerv_flow_jobs()
@@ -140,6 +155,7 @@ class MyBakebook(
 
     def _update_locked_pins(self) -> None:
         original_text = PYPROJECT_PATH.read_text()
+        # exact pins cap their own upgrade, so relax them before `uv lock --upgrade`
         relaxed_text, relaxed = relax_locked_pins(original_text)
         if relaxed:
             console.info(f"Relaxed {len(relaxed)} [locked] pins to base floors", markup=False)
@@ -174,10 +190,12 @@ class MyBakebook(
             TOOL_PINS_PATH.write_text(new_text)
 
     def _get_lint_steps(self) -> LintSteps:
-        return (
-            super()
-            ._get_lint_steps()
-            .add({"locked-pins": LintStep(self._guard_locked_pins, at="check", parallel=True)})
+        steps = super()._get_lint_steps()
+        # 238 two-line comments (ticket 25); the guard keeps lint on a released bakefile working
+        if "one-line-comments" in steps:
+            steps = steps.remove("one-line-comments")
+        return steps.add(
+            {"locked-pins": LintStep(self._guard_locked_pins, at="check", parallel=True)}
         )
 
     def _guard_locked_pins(self) -> None:

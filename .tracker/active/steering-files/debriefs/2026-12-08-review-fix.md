@@ -1,0 +1,6 @@
+- **Repeated work**: renaming the `CONTRIBUTING.md` block took `bake mc lock` then `bake mc sync` by hand to keep this repo's block text under the new name in `bake.lock`.
+- **Automated checks**: the content table in `src/bakelib/factories/managed/steering.md` had drifted from `src/bakelib/factories/README.md` by one cell before a test compared them.
+- **Stale steering**: `docs/site/bakelib/factories.mdx` still said a forced takeover keeps `CODING_STANDARDS.md` text above "Steering files"; the block ends at "Comments".
+- **Coding standards**: ruff ARG001 leaves `**_: bool` as the only form for a managed sync step that reads neither `dry_run` nor `force` (`src/bakelib/factories/core.py`).
+- **Stale steering**: the Test Utilities list in `tests/README.md` names `configs.py`, `context.py` and other files that `tests/utils/` does not hold.
+- **Read**: `CODING_STANDARDS.md`, `tests/README.md`, `src/bakelib/factories/README.md`, `docs/site/bakelib/managed-content.mdx`, `docs/agents/steering.md`

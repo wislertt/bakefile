@@ -1,6 +1,8 @@
+import re
 from collections.abc import Callable, Mapping
 from contextlib import AbstractContextManager
 from functools import partial
+from pathlib import Path
 from typing import ClassVar
 from unittest.mock import PropertyMock, patch
 
@@ -36,6 +38,47 @@ from bakelib import (
     UpdateSteps,
 )
 from bakelib.spaces.base.steps import StepFunction, Steps
+
+SPACES_DOC = Path(__file__).parents[2] / "docs" / "site" / "bakelib" / "spaces.mdx"
+PLAN_BRACKETS = {"\u250c", "\u2502", "\u2514", "/", "|", "\\"}
+
+
+def plan_rows(out: str) -> dict[str, tuple[str, str, str]]:
+    lines = strip_ansi(out).splitlines()
+    assert lines[0].split() == ["TIERS", "\u25cf", "fast", "\u25cb", "slow"]
+    assert lines[2].split() == ["CHECKPOINT", "STEP", "TIER", "WAITS", "FOR", "SELECTED"]
+    rows: dict[str, tuple[str, str, str]] = {}
+    checkpoint = ""
+    for line in lines[3:]:
+        cells = line.split()
+        if not line.startswith(" "):
+            checkpoint, *cells = cells
+        runs = "batch" if cells[0] in PLAN_BRACKETS else "alone"
+        name, tier, waits, _ = cells[1:] if runs == "batch" else cells
+        assert waits == "-"
+        rows[name] = (checkpoint, tier, runs)
+    return rows
+
+
+def documented_lint_steps() -> dict[str, tuple[str | None, set[str]]]:
+    text = SPACES_DOC.read_text(encoding="utf-8")
+    section = text.split("\n## Lint steps\n", 1)[1].split("\n## ", 1)[0]
+    checkpoints: dict[str, str] = {}
+    tiers: dict[str, set[str]] = {}
+    for line in section.splitlines():
+        if not line.startswith("|"):
+            continue
+        cells = [cell.strip() for cell in line.strip().strip("|").split("|")]
+        if len(cells) == 2 and cells[0].strip("`") in LINT_CHECKPOINTS:
+            for name in re.findall(r"`([^`]+)`", cells[1]):
+                checkpoints[name] = cells[0].strip("`")
+        elif len(cells) == 3:
+            for tier, cell in zip(LINT_TIERS, cells[1:], strict=True):
+                for name in re.findall(r"`([^`]+)`", cell):
+                    tiers.setdefault(name, set()).add(tier)
+    return {
+        name: (checkpoints.get(name), tiers.get(name, set())) for name in {*checkpoints, *tiers}
+    }
 
 
 def lint_steps(steps: Mapping[str, LintStep] | None = None) -> LintSteps:

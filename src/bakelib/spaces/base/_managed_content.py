@@ -1,6 +1,6 @@
 import warnings
 from pathlib import Path
-from typing import Annotated, Any, ClassVar, NamedTuple
+from typing import Annotated, Any, ClassVar, NamedTuple, Protocol
 
 import typer
 
@@ -40,6 +40,10 @@ TURN_ON_MANAGED_CONTENT = f"set `{SWITCH} = True` on your bakebook class in bake
 warnings.filterwarnings(
     "ignore", message=rf'Field name "{SWITCH}" in ".*" shadows an attribute in parent'
 )
+
+
+class ManagedSyncStep(Protocol):
+    def __call__(self, *, dry_run: bool, force: bool) -> None: ...
 
 
 class _PlacedFiles(NamedTuple):
@@ -137,6 +141,11 @@ class _ManagedContentSpace(_ToolsSpace):
     def _run_managed_sync(self, *, dry_run: bool, force: bool, refresh: bool = False) -> None:
         fetch = Fetch.REFRESH if refresh else Fetch.WHEN_NEEDED
         self._managed_content(fetch).sync(dry_run=dry_run, force=force)
+        for step in self._get_managed_sync_steps().values():
+            step(dry_run=dry_run, force=force)
+
+    def _get_managed_sync_steps(self) -> dict[str, ManagedSyncStep]:
+        return {}
 
     def _get_lint_steps(self) -> LintSteps:
         # before any formatter, so drift is reported against the files as committed

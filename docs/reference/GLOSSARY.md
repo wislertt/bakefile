@@ -1,0 +1,166 @@
+# bakefile
+
+A Python task runner (Make/Justfile alternative) where tasks are methods on reusable, composable classes. Terms such as Bakebook, Space and Factory are in the Shared glossary; this file holds the rest.
+
+## Language
+
+**bakefile**:
+The product: the PyPI package and this repository, never the file or the management command.
+_Avoid_: "the bakefile" for the file, "bakefile project"
+
+**`bakefile.py`**:
+The user's task definition file, the Python equivalent of a Makefile, always written with the extension.
+_Avoid_: `bakefile` (bare), Makefile
+
+**`bake` CLI**:
+The command that loads a `bakefile.py` and runs its Bakebook commands.
+
+**`bakefile` CLI**:
+The command that manages `bakefile.py` files and their environments.
+_Avoid_: `bakefile` (bare)
+
+**bakelib**:
+The optional library of prebuilt Spaces and utilities, an extension built on `bake` that `bake` never imports.
+
+**Global `bakefile.py`**:
+The `bakefile.py` in the user's global bake directory, with commands usable from any directory.
+_Avoid_: global bake, global config, user bakefile
+
+**Downstream repo**:
+A repo whose `bakefile.py` uses bakelib.
+_Avoid_: child repo, consumer repo
+
+## Bakebook kinds
+
+**Root bakebook**:
+A Bakebook whose `bakefile.py` sits at a git root, or in no git repo, so it owns the repo-level content such as managed files, git hooks and workflows.
+_Avoid_: main bakebook, top-level bakebook
+
+**Non-root bakebook**:
+A Bakebook whose `bakefile.py` sits below the git root, such as one per service directory, leaving repo-level content to the Root bakebook.
+_Avoid_: sub bakebook (clashes with SubBakebook), service bakebook, nested bakebook, child bakebook
+
+**Utils**:
+A reusable Bakebook, not a Space, that adds one capability (such as clean or secrets) to any Bakebook.
+_Avoid_: helper, Tools, Mixin
+
+**Vars**:
+A reusable Bakebook that holds variables only.
+_Avoid_: EnvVars, Settings, Mixin
+
+**Env**:
+A deployment environment a project runs against, such as dev, staging or prod.
+_Avoid_: environment variables, Python environment (for this word)
+
+**Env Bakebook**:
+A Bakebook bound to one Env; an `EnvBakebooks` holds one per Env and picks which one runs.
+_Avoid_: environment family, Env mixin
+
+**MetaBakebook**:
+A Bakebook that runs commands in the SubBakebooks below it, each in its own `bake` process.
+_Avoid_: orchestrator (a Factory part), workspace, monorepo, collection, member, child bakefile
+
+**SubBakebook**:
+The Bakebook of a `bakefile.py` below a MetaBakebook, run but never imported by it. Written sub-Bakebook in running prose.
+_Avoid_: child bakefile, child, member, workspace, subproject
+
+**Foreach command**:
+A command a MetaBakebook declares for `bake foreach` to run in its SubBakebooks.
+_Avoid_: allowed command
+
+**Service**:
+Something a project builds and deploys instead of publishing, such as infra or a container image.
+_Avoid_: app
+
+## Steps
+
+**Step**:
+A named, timed unit of a command's work with its own pass or fail line.
+_Avoid_: group, section, phase, task (a bake command)
+
+**Stepped command**:
+A command built from named steps that a project can add to, replace or drop by name, such as lint, setup-dev and update.
+
+**Join**:
+To make one stepped command from the steps of others, in the order given, as one collection with one plan, one tally and one tier list.
+_Avoid_: compose, chain, nest, merge
+
+**Tier**:
+The level of a stepped command a step belongs to, which decides whether it runs (lint: fast, slow). A run selects every tier up to a point, the default tier unless told otherwise.
+
+**Checkpoint**:
+A named point in a stepped command's run: its steps start only after every step at earlier checkpoints has finished.
+_Avoid_: stage, priority, hook, fixed-point step
+
+**Context**:
+Something a stepped command holds open across the steps of one or more checkpoints and closes afterwards, such as a cloud impersonation or a version written into a file. The object bake passes to a command is written `ctx`, never "context".
+_Avoid_: scope, wrapper, fixture
+
+**CI step**:
+A named step a stack Space adds to the shared test or lint workflow.
+_Avoid_: job (a CI step is one step inside a job)
+
+## Managed content
+
+**Managed content**:
+Content in a project's files that a Space owns, so every project using the Space carries the same version.
+_Avoid_: generated file, snippet
+
+**Template**:
+The source of a managed file: the text of the Space that declares it plus what child Spaces add.
+_Avoid_: blueprint, skeleton
+
+**Template hook**:
+A named spot in a template where child Spaces add text.
+_Avoid_: hook (bare), insertion point, slot, fragment
+
+**Takeover**:
+Bake starting to manage a file that exists without the managed header.
+_Avoid_: adoption, import
+
+**Detached file**:
+A managed file the project owns by hand: its Spaces still declare it, but bake neither writes, checks nor deletes it.
+_Avoid_: unmanaged file, ejected file
+
+**Drift**:
+A difference between the managed content on disk and what its Spaces would write now.
+_Avoid_: out of sync, stale
+
+## Git hooks
+
+**Git hook**:
+A command a Space declares to run on the whole repo at one or more git stages, in no hook tool's format.
+_Avoid_: hook (bare), pre-commit hook
+
+**Hook tool**:
+The one Space a bakebook lists to install and run its git hooks, such as `PreCommitSpace`.
+_Avoid_: hook manager, hook runner
+
+## Environments and releases
+
+**Bakefile-level**:
+A `bakefile.py` with its own PEP 723 inline metadata and an isolated environment.
+_Avoid_: standalone (in prose), script mode
+
+**Project-level**:
+A `bakefile.py` with no inline metadata, using the surrounding project's environment.
+
+**Zerv flow**:
+The versioning and release flow where zerv versions every pull request and semantic-release cuts releases on the main branch from conventional commits.
+_Avoid_: release flow, CI/CD (bare)
+
+## Secrets
+
+**Fetch function**:
+A callable that obtains one secret's value from its origin, such as a remote vault.
+_Avoid_: provider, loader
+
+**Refreshable cache**:
+A disposable local layer over fetch functions that stores secret values with a TTL.
+_Avoid_: secret store, vault
+
+## Factories
+
+**Factory task**:
+One kind of agent run a Factory starts on a ticket or pull request, such as implement or review.
+_Avoid_: task (a bake command), job, agent workflow

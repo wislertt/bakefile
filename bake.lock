@@ -52,6 +52,85 @@ editable.check_yaml_options = "            # managed-content templates hold tags
 template = "bakelib.spaces.github_actions:releaserc.mjs"
 hash = "sha256:de4828af972e58d6457ce582243c9624989d0b8b4f1fc789edf53ac16cfc75f8"
 
+[managed-content.".tracker/active/.gitkeep"]
+template = "bakelib.factories:gitkeep"
+hash = "sha256:7f3c74ca250ec46efbe027be47329fbe020db13957b4553ae29e7ef090598b46"
+
+[managed-content.".tracker/archive/.gitkeep"]
+template = "bakelib.factories:gitkeep"
+hash = "sha256:7f3c74ca250ec46efbe027be47329fbe020db13957b4553ae29e7ef090598b46"
+
+[managed-content.".tracker/backlog/.gitkeep"]
+template = "bakelib.factories:gitkeep"
+hash = "sha256:7f3c74ca250ec46efbe027be47329fbe020db13957b4553ae29e7ef090598b46"
+
+[managed-content."AGENTS.md"]
+template = "bakelib.factories:agents.md"
+hash = "sha256:0a33d69ae912ab405bbd71f79a6eb7e47560495c05329ccac75ef3efd0b72ec0"
+editable.intro = "**bakefile** is a Python task runner (Make/Justfile alternative) that uses OOP for task reuse, and manages tasks for any project type. Two CLIs: `bake` runs tasks from `bakefile.py`; `bakefile` manages bakefile.py files and their environments.\n"
+editable.pointers = "- Read `docs/reference/architecture.md` before changing how bake finds, loads or runs a `bakefile.py`.\n- Read `docs/reference/ci-caching.md` before writing a GitHub Actions cache step.\n- Read \"Rules for templates\" in `docs/site/bakelib/managed-content.mdx` before writing or changing a managed-content template.\n- Read `src/bake/bakebook/README.md` before changing the Bakebook class, commands, env vars or context.\n- Read `src/bake/ui/README.md` before printing with the `console` helpers.\n- Read `src/bake/ui/logger/README.md` before changing logging config.\n- Read `src/bakelib/factories/README.md` before changing a Factory or a file it manages.\n- Read `tests/README.md` before writing tests or trying a Space with a real `bake` run.\n"
+editable.rules = "- During work, run only the targeted tests for what you changed: `uv run pytest <path>::<test> -v`.\n- Write no docstrings, not even placeholders; the developer adds them where needed.\n- Do not commit automatically.\n- When working from a task list, do exactly the task named (e.g. \"1.1\") and stop for review.\n"
+
+[managed-content."CODING_STANDARDS.md"]
+template = "bakelib.factories:coding-standards.md"
+hash = "sha256:c6202fb9e2690128155e5ecc713614b5bcdcfca62ff066d911d279e25be0a3fd"
+editable.body = "## Docstrings\n\n- Multi-line docstrings use NumPy format.\n\n## Library scope\n\n`src/` holds only general-purpose code. A piece may be opinionated, but any repo can opt into it as it is, and nothing in it names or assumes a specific project. A need specific to particular projects, teams or organisations belongs outside `src/`, in code that subclasses and overrides ours (`docs/site/concepts/sharing-tasks.mdx`). Every part that differs between downstream repos or stacks is a named seam, so extending bakefile never means copying its code or using a private name. A change that needs such a copy has found a missing seam. Review every change under `src/` against these rules.\n\n## Startup\n\n- Mark hand-written laziness for startup (an import moved into a function, a module `__getattr__`, a lazy export table) with `# pre-3.15-lazy`. PEP 810 lazy imports make it redundant on 3.15+, and a startup test lists every marked place once `requires-python` reaches 3.15.\n\n## Naming\n\n- A reusable Bakebook's class name ends in its kind: `Space`, `Utils`, `Vars`, `EnvBakebook`, or `Factory` for a Space that sets up part of a Factory. Any other ends in `Bakebook`.\n- The `Base` prefix marks a class that does not work until the user adds to it, such as `BaseSpace`. A class complete as it is has no `Base`, even when others build on it.\n"
+
+[managed-content."CONTRIBUTING.md"]
+template = "bakelib.factories:contributing.md"
+hash = "sha256:35e8478536cbb2cc5d08af637618aa861d8ea21f617bee30f0939c6fbf953937"
+editable.repo = "- Architecture and load flow: [docs/reference/architecture.md](./docs/reference/architecture.md).\n- `bake lint --all-tiers` (`-a`) adds the locked-pins guard. `bake test-integration` runs the slow tests, and `bake test-e2e` the end-to-end tests (see [tests/README.md](./tests/README.md)). Targeted runs: `uv run pytest <path>::<test> -v`.\n- Before writing tests, read [tests/README.md](./tests/README.md).\n- Dependency bumps, with any small code changes they need, can go in any PR. Give a bump its own PR only when it needs large code changes.\n- How a beta or a release candidate is published (maintainers): [docs/reference/releasing.md](./docs/reference/releasing.md).\n- How to write a GitHub Actions cache step (maintainers): [docs/reference/ci-caching.md](./docs/reference/ci-caching.md).\n"
+
+[managed-content."GLOSSARY-MAP.md"]
+template = "bakelib.factories:glossary-map.md"
+hash = "sha256:5aeafae9afa89b36582c8eaaffb259473691bd8c5e7009616af741b621eb4e71"
+editable.repo = "- [bakefile](./docs/reference/GLOSSARY.md): bakefile's own terms (bake, bakelib, Bakebook kinds, steps, managed content, git hooks, environments, secrets)\n"
+
+[managed-content."docs/adr/.gitkeep"]
+template = "bakelib.factories:gitkeep"
+hash = "sha256:7f3c74ca250ec46efbe027be47329fbe020db13957b4553ae29e7ef090598b46"
+
+[managed-content."docs/agents/debrief.md"]
+template = "bakelib.factories:debrief.md"
+hash = "sha256:56e22a3c836505b981dbd1596dcb6701e5470f7dd389d3ebd72106058e3be2b4"
+
+[managed-content."docs/agents/domain.md"]
+template = "bakelib.factories:domain.md"
+hash = "sha256:1744129badaab7f2373e7c33fa7da2689dfbad57b74c27dbe4e545e96908b3f2"
+
+[managed-content."docs/agents/issue-tracker.md"]
+template = "bakelib.factories.tracker:local-markdown-issue-tracker.md"
+hash = "sha256:1bce473018bd47b1af15c4972625c0f3a9740e4ee74fd0e71d4f1ffc24d75ee7"
+
+[managed-content."docs/agents/pstack/LICENSE.md"]
+template = "bakelib.factories:pstack-license.md"
+hash = "sha256:66286273b197099858f560104bb365e0c6e1ce989115f8a01832feace035b70e"
+
+[managed-content."docs/agents/pstack/comment-sicko.md"]
+template = "bakelib.factories:comment-sicko.md"
+hash = "sha256:f39849de0a2f20c482e56c17f46ee17ba94bd831ce42da214a2bbfe524cb1edb"
+
+[managed-content."docs/agents/pstack/unslop.md"]
+template = "bakelib.factories:unslop.md"
+hash = "sha256:1d7cb7ab244a1f73bd4d8a1478e85658d87ae7d6ea8bb2517994c17711684b1f"
+
+[managed-content."docs/agents/steering.md"]
+template = "bakelib.factories:steering.md"
+hash = "sha256:c613b22b9508f4337076cff7acfb4909e87fe9a3a5ecfbf832d274c1e818ff2a"
+editable.repo = "| File                                    | Load    | Read by                     | Edit when                                      |\n| --------------------------------------- | ------- | --------------------------- | ---------------------------------------------- |\n| `docs/reference/architecture.md`        | pointed | Explore, Implement          | Navigation, Stale steering                     |\n| `docs/reference/ci-caching.md`          | pointed | Implement, Automated review | Navigation, Stale steering                     |\n| `src/bake/bakebook/README.md`           | pointed | Implement                   | Navigation, Stale steering                     |\n| `src/bake/ui/README.md`                 | pointed | Implement                   | Navigation, Stale steering                     |\n| `src/bake/ui/logger/README.md`          | pointed | Implement                   | Navigation, Stale steering                     |\n| `src/bakelib/factories/README.md`       | pointed | Implement, Automated review | Navigation, Stale steering                     |\n| `tests/README.md`                       | pointed | Implement, Automated review | Coding standards, Tool economy, Stale steering |\n| `docs/site/bakelib/managed-content.mdx` | pointed | Implement, Automated review | Coding standards, Stale steering               |\n| `.claude/skills/software-factory/`      | skill   | Explore                     | Stale steering                                 |\n"
+
+[managed-content."docs/agents/triage-labels.md"]
+template = "bakelib.factories.tracker:local-markdown-triage-labels.md"
+hash = "sha256:f3f19cb3adcfd8c31c24b0372b4ce9d5da92cee289b7ed8b9164000c02fcd554"
+
+[managed-content."docs/reference/.gitkeep"]
+template = "bakelib.factories:gitkeep"
+hash = "sha256:7f3c74ca250ec46efbe027be47329fbe020db13957b4553ae29e7ef090598b46"
+
+[managed-content."docs/reference/SHARED-GLOSSARY.md"]
+template = "bakelib.factories:shared-glossary.md"
+hash = "sha256:9a76cbd7547bfef74b8dd6f2379433c5300169cc14822a1674a66b345b22df65"
+
 [managed-content."oxfmt.config.ts"]
 template = "bakelib.spaces.base:oxfmt-config.ts"
 hash = "sha256:3b25898fdbeb550288207a731e470314e0fdeb0f3937527f9206551b41c28a2b"

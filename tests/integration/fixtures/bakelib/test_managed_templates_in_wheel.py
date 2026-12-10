@@ -24,7 +24,7 @@ RESOLVE_TEMPLATES = textwrap.dedent(
             and not inspect.isabstract(space_cls)
         ):
             for path, managed_file in space_cls.__new__(space_cls)._get_managed_files().items():
-                assert managed_file.read_template(), path
+                assert managed_file.text is not None or managed_file.read_template(), path
                 print(path)
     """
 )

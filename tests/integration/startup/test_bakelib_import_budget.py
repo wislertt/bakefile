@@ -21,6 +21,7 @@ BAKELIB_BLOCKLIST = [
 UNUSED_BY_COMMON_SPACES = [
     "bakelib.bakebooks.environ",
     "bakelib.bakebooks.meta",
+    "bakelib.factories",
     "bakelib.spaces.dvc",
     "bakelib.spaces.misc",
     "bakelib.spaces.node",

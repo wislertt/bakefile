@@ -124,7 +124,7 @@ The matrix, one module per area: `test_inline.py` and `test_project_states.py` (
 bake test-e2e
 uv run pytest tests/e2e/startup/test_project_level.py -v
 STARTUP_E2E_FULL=1 uv run pytest tests/e2e/ -n auto
-# on Python 3.15+, the same matrix with PEP 810 lazy imports forced off (ADR 0021)
+# on Python 3.15+, the same matrix with PEP 810 lazy imports forced off
 PYTHON_LAZY_IMPORTS=normal STARTUP_E2E_FULL=1 uv run pytest tests/e2e/ -n auto
 ```
 
@@ -214,7 +214,7 @@ BAKE_UPDATE_EXPECTED=1 uv run pytest tests/unit/bakelib/managed_content/test_tem
 
 The checks live in `bakelib.managed_content.testing.TemplateSuite`, so a package that ships its own Spaces and `managed/` folders reuses them with its own package names and expected folder. `test_templates.py` is the example to copy. `assert_no_editable_comment` fails when a rendered file has an `(editable)` comment, which no shipped template writes above a block.
 
-Unit tests never fetch github/gitignore templates from the network. An autouse fixture in `tests/unit/conftest.py` patches `BaseSpace._get_gitignore_upstream()` to `STAND_IN_GITIGNORE` (`bakelib.managed_content.testing`), which writes one line per template, so Space commands that sync a `.gitignore` stay offline. `TemplateSuite` uses the same stand-in unless it is given `gitignore_upstream`. `test_templates.py` passes one that reads a snapshot of the templates `BaseSpace` lists (the three `Global/` ones and `Python`) in `github_gitignore/`, so the expected `.gitignore` shows real content; refresh the snapshot by hand when you want newer upstream text.
+Unit tests never fetch github/gitignore templates from the network. An autouse fixture in `tests/unit/conftest.py` patches `BaseSpace._get_gitignore_upstream()` to `STAND_IN_GITIGNORE` (`bakelib.managed_content.testing`), which writes one line per template, so Space commands that sync a `.gitignore` stay offline. `TemplateSuite` uses the same stand-in unless it is given `gitignore_upstream`. `test_templates.py` passes one that reads a snapshot of the templates `BaseSpace` lists (the three `Global/` ones and `Python`) in `github_gitignore/`, so the expected `.gitignore` shows real content; refresh the snapshot by hand when you want newer upstream text. In a test project with managed content on, `.gitignore` is managed (a hand edit is drift), so a test that needs a gitignored path runs `git init` and writes it to `info/exclude` in that project's git folder.
 
 Managed content is off unless a Space sets `bake_manage_content = True`, so a lint test of a Space checks no managed content drift by default. A test of managed content sets the switch on its own test Space; `TemplateSuite` sets it on every Space it renders.
 
@@ -222,7 +222,24 @@ Managed content is off unless a Space sets `bake_manage_content = True`, so a li
 
 The step runner (`bakelib/spaces/base/step_runner.py`) has no test file of its own, on purpose. Its tests call `lint`, `setup_dev` or `update` on a small test Space and assert on what a user sees: the commands that ran, their order, the rows, the tally and the exit code (`test_lint_stepped.py`, `test_lint_parallel.py`, `test_lint_checkpoints.py`, `test_lint_machine_lock.py`, `test_setup_dev_stepped.py`, `test_update_stepped.py` in `tests/unit/bakelib/spaces/base/`). So the runner can be rewritten without touching them. `Steps` (`test_steps.py`, and its checkpoint ordering in `test_checkpoints.py`) and the machine lock (`test_machine_lock.py`) are tested on their own. `test_own_stepped_command.py` runs a plain bakebook's own stepped command through `run_stepped`.
 
-`CODING_STANDARDS.md` says to read the dry-run output instead of patching `ctx.run`. The one exception is a test that runs `bake update` and needs what `post-update` reports back (`test_update_stepped.py`, and update tests in `test_managed_content.py`, `test_github.py` and `test_zerv_flow.py`): it patches `ctx.run` with `PostUpdateProcess.run` (`tests/utils/post_update.py`). That is a stand-in for the second bake process, which no unit test may start, not a way to capture commands.
+With the `mock_ctx` fixture, assert on captured stderr (`capsys`) instead of patching `ctx.run`. Dry-run prints every command, so output shows what would run and in what order. Patch only for error paths that would end the test, external services, or complex dependencies. The one exception is a test that runs `bake update` and needs what `post-update` reports back (`test_update_stepped.py`, and update tests in `test_managed_content.py`, `test_github.py` and `test_zerv_flow.py`): it patches `ctx.run` with `PostUpdateProcess.run` (`tests/utils/post_update.py`). That is a stand-in for the second bake process, which no unit test may start, not a way to capture commands.
+
+## Trying a Space for real (`bakebook2` pattern)
+
+Unit tests mock commands; real UX needs a real `bake` run. Add a temporary second bakebook at the bottom of `bakefile.py`, a subclass of the Space under test that exposes its private steps:
+
+```python
+# TEMP: try <Space> for real (remove after evaluation)
+class Trybook(SomeSpace[str | None]):
+    @command(name="foo-setup", help="Run only the foo part of setup-dev")
+    def foo_setup(self) -> None:
+        self._ensure_foo()
+
+
+bakebook2 = Trybook()
+```
+
+Run it with `bake -b bakebook2 foo-setup` (or any `bakebook2` command, e.g. `bake -b bakebook2 setup-dev -ff`). Remove the TEMP block after evaluation.
 
 ## Test Utilities
 
@@ -231,6 +248,8 @@ Shared test utilities are available in `tests/utils/`:
 - `cli.py` - CLI running utilities
 - `configs.py` - Test configuration helpers
 - `context.py` - Context mocking utilities
+- `design_doc.py` - `design_doc_differences`: the managed files, Editable blocks and Template hooks that differ between the parts tables of the Factory design doc (`src/bakelib/factories/README.md`) and a set of managed files. A row or a file heading marked "(planned)" is skipped. `tests/unit/bakelib/factories/test_design_doc.py` is the one test that reads a doc of the repo. `list_under`: the items of the list below a heading, which the check of the "Which home for which content" list compares
+- `markdown.py` - `section`: the text of one `## ` section of a Markdown file
 - `env_vars.py` - Environment variable isolation
 - `logger.py` - Logger state management
 - `paths.py` - Path fixtures
@@ -261,7 +280,7 @@ Available in `tests/conftest.py`:
 - `isolate_machine_locks` (autouse, `tests/unit/conftest.py`) - Point `machine_locks_dir()` at a temp folder, so a step with a machine lock never waits on, or blocks, a real bake on this machine
 - `real_ctx`, `log_console`, `terminal`, `platform_space` (`tests/unit/bakelib/spaces/base/conftest.py`) - For the stepped command tests: a context that is not dry in `tmp_path`, a console that is neither interactive nor in GitHub Actions (the log shape, which `real_ctx` and `terminal` build on), an interactive terminal captured in a buffer with no live redraw, and a fresh `PlatformSpace`
 - `no_real_platform_tools` (autouse, `tests/unit/conftest.py`) - Outside a dry run, refuse `setup_mise`, `install_mise_tools` and any `ctx.run` of a command that changes the machine or the project's dependencies (`brew`, `rustup`, `mise upgrade`, `uv sync`, `bake ... post-update` and the rest of its list), and fail the test at teardown if one was reached. Never weaken it: give the test Space its own steps, or use `mock_ctx`
-- `UV_EXCLUDE_NEWER=1 hour` (set in `pytest_configure`, `tests/conftest.py`) - uv skips files uploaded in the last hour, so a dependency mid-release with wheels for only some platforms cannot fail the suite. Set before any fixture runs, so module and session scoped builds get it too. With it set, any uv command run in the repo rewrites the repo's `uv.lock`, so `pytest_sessionfinish` fails the run if `uv.lock` changed: run uv in a temp project, or keep a test Space's lint and setup-dev to the steps it checks
+- `UV_EXCLUDE_NEWER=1 hour` (set in `pytest_configure`, `tests/conftest.py`) - uv skips files uploaded in the last hour, so a dependency mid-release with wheels for only some platforms cannot fail the suite. The cutoff applies per file, so `UV_NO_BUILD_PACKAGE=zerv-version` stops uv building zerv from an sdist whose wheel is still too new: it takes the previous release instead. Set before any fixture runs, so module and session scoped builds get it too. With it set, any uv command run in the repo rewrites the repo's `uv.lock`, so `pytest_sessionfinish` fails the run if `uv.lock` changed: run uv in a temp project, or keep a test Space's lint and setup-dev to the steps it checks
 
 ## Guidelines
 

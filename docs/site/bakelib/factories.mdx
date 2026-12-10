@@ -1,0 +1,236 @@
+---
+title: Factories
+description: Keep the files that tell agents how a repo works the same in every repo, by composing a Factory from one variant per slot.
+---
+
+A **Factory** is the automated pipeline that turns tickets into merged pull requests through agent runs. bakelib's part of it is the **Steering files**: `AGENTS.md` and the files it points to, which tell an agent (and a human) how the repo works. A Factory writes them as [managed content](/bakelib/managed-content), so every repo that uses it has the same layout, the same pointers and the same checks, and each repo fills in only what it alone knows.
+
+## Setting one up
+
+List `BaseFactory` and one ticket tracker variant in the bases of the root bakebook:
+
+```python
+from bakelib import BaseFactory, LocalMarkdownTrackerFactory, PythonLibSpace
+
+
+class MyBakebook(PythonLibSpace, LocalMarkdownTrackerFactory, BaseFactory):
+    bake_manage_content = True
+
+
+bakebook = MyBakebook()
+```
+
+Then run `bake mc sync`.
+
+- A Factory needs `bake_manage_content = True` and the root bakebook. Loading fails otherwise. It works beside any other Space.
+- The ticket tracker is a **factory slot**: a part that exactly one variant class fills, in any base order. With no variant, or with two, loading fails and names the slot and the classes. bakelib ships one variant, `LocalMarkdownTrackerFactory`, for specs and tickets kept as markdown files in `.tracker/`.
+
+### A repo that already has these files
+
+On the first `bake mc sync`, an existing file that matches what bake writes outside its editable blocks is taken over as it is. Any other existing file stops the sync. `bake mc sync --force` then keeps your text in one editable block and writes bake's parts around it:
+
+| File                  | Your text is kept in                           |
+| --------------------- | ---------------------------------------------- |
+| `AGENTS.md`           | `pointers`: everything above `## Agent skills` |
+| `CODING_STANDARDS.md` | `body`: everything above `## Comments`         |
+| `CONTRIBUTING.md`     | `repo`                                         |
+| `GLOSSARY-MAP.md`     | `repo`: your entries, without the title lines  |
+
+The other files are written with default blocks, so review the diff. After a forced takeover of `AGENTS.md`, delete your own title from the block that opens with one, since bake writes `# AGENTS.md` above `intro`; `bake mc sync` reminds you while `intro` or `pointers` opens with a title. It also reminds you to move your rules under `## Rules` while the `pointers` block still holds a `##` heading: a repo upgrading from the old `body` block has all of its text in `pointers`, rules included. It does the same for a `CODING_STANDARDS.md` whose `body` still opens with its own title: delete that title and the opening line under it, since bake writes both above the block. A `.claude/CLAUDE.md` that is not the link to `AGENTS.md` also stops the sync, and `--force` replaces it.
+
+## What you get
+
+| File                                  | bake writes                                                           | Editable blocks              |
+| ------------------------------------- | --------------------------------------------------------------------- | ---------------------------- |
+| `AGENTS.md`                           | The title, **Commands**, **Read before**, **Rules**, **Agent skills** | `intro`, `pointers`, `rules` |
+| `.claude/CLAUDE.md`                   | A link to `AGENTS.md`, for Claude Code                                |                              |
+| `CODING_STANDARDS.md`                 | The opening, **Comments**, **Prose**                                  | `body`                       |
+| `docs/agents/pstack/comment-sicko.md` | The comment rules a review applies, one comment at a time             |                              |
+| `docs/agents/pstack/unslop.md`        | The prose rules for docs, commit messages, PR bodies and tickets      |                              |
+| `CONTRIBUTING.md`                     | **Read first**, **Setup and checks**, **Workflow**, **Tickets**       | `repo`                       |
+| `docs/agents/steering.md`             | Steering rules, retro steps, **Steering map**                         | `repo`                       |
+| `docs/agents/debrief.md`              | The debrief format and labels, and where debriefs go                  |                              |
+| `docs/agents/domain.md`               | How agents read the glossaries and `docs/adr/`                        |                              |
+| `GLOSSARY-MAP.md`                     | The Shared glossary entry, when there is one                          | `repo`                       |
+| `docs/reference/SHARED-GLOSSARY.md`   | [The Shared glossary](#the-shared-glossary), only when it has topics  |                              |
+| `docs/adr/.gitkeep`                   | The managed header, so the folder is in git                           |                              |
+| `docs/reference/.gitkeep`             | The managed header, so the folder is in git                           |                              |
+
+`LocalMarkdownTrackerFactory` adds:
+
+| File                                         | bake writes                            |
+| -------------------------------------------- | -------------------------------------- |
+| `docs/agents/issue-tracker.md`               | The `.tracker/` layout and conventions |
+| `docs/agents/triage-labels.md`               | The triage role to label table         |
+| `.tracker/{backlog,active,archive}/.gitkeep` | The managed header                     |
+
+It also fills the tracker lines of `AGENTS.md`, `CONTRIBUTING.md` and `docs/agents/steering.md`. Its two docs have no editable block: `bake lint` reports a hand edit as drift and `bake mc sync` restores the file.
+
+The editable blocks hold what only your repo knows. A fresh repo gets a short stub in each.
+
+- `AGENTS.md`, `intro`: what the repo is, in one to three sentences.
+- `AGENTS.md`, `pointers`, under **Read before**: your pointers ("Read `path` before case", one case per line).
+- `AGENTS.md`, `rules`, under bake's **Rules**: your rules, one line each, verb first, with the exact command where one exists. A section of your own (`##` heading) goes in a doc behind a pointer instead; inside `rules`, a `###` heading may group many rules.
+- `CODING_STANDARDS.md`, `body`: your own standards.
+- `CONTRIBUTING.md`, `repo`, under **More to read**: links to your own docs, such as architecture, tests and maintainer procedures.
+- `docs/agents/steering.md`, `repo`: the Steering map rows of your own docs.
+- `GLOSSARY-MAP.md`, `repo`: your own glossaries, by default the root `GLOSSARY.md`.
+
+`CONTRIBUTING.md` has its **Workflow** section only with [`ZervFlowFactory`](#zervflowfactory) or text of your own.
+
+## What goes where
+
+Each kind of content has one home, and other files point to it. Your repo carries the same table in `docs/agents/steering.md`, where a retro uses it.
+
+| You want to write down                                         | Put it in                                                                     |
+| -------------------------------------------------------------- | ----------------------------------------------------------------------------- |
+| What the project is and how to use it                          | The root `README.md`, which bake does not write                               |
+| A step every contributor follows, a command to run             | `CONTRIBUTING.md`, block `repo`                                               |
+| A procedure only a maintainer runs (a release, CI conventions) | `docs/reference/`, linked from `CONTRIBUTING.md`                              |
+| A judgement call about code, comments or prose                 | `CODING_STANDARDS.md`, block `body`                                           |
+| A rule with no exceptions                                      | A [lint step](/bakelib/stepped-commands), or a test for a fact about the code |
+| What a word of your project's domain means                     | Your own glossary, or a module's `GLOSSARY.md`                                |
+| What a tooling or workflow word means                          | The Steering file that uses it                                                |
+| Why a decision was made                                        | An ADR in `docs/adr/`                                                         |
+| How the system works now                                       | `docs/reference/`, or a module's README                                       |
+| A procedure only agents follow                                 | A doc of your own in `docs/agents/`                                           |
+| What an agent must know on every run                           | `AGENTS.md`: a fact, a pointer or a rule                                      |
+| Work in progress: specs, tickets, research                     | The ticket tracker (`.tracker/`)                                              |
+
+When `AGENTS.md` points to a doc of your own, give that doc a row in the `repo` block of the Steering map, or `bake lint` fails.
+
+## Changing a file
+
+A repo changes a Factory file in two ways.
+
+**Free prose goes in an editable block.** `bake mc view <path>` draws a file with its editable blocks marked. `bake mc sync` keeps what you write there.
+
+**A structured change goes through the bakebook class**, by a setting or by overriding a method:
+
+| To change                                    | Set or override                                                         |
+| -------------------------------------------- | ----------------------------------------------------------------------- |
+| The [size budgets](#budgets-and-checks)      | `pushed_char_limit`, `standards_char_limit`                             |
+| A line of Read before, Rules or Agent skills | `_get_agents_pointers()`, `_get_agents_rules()`, `_get_agents_skills()` |
+| Workflow in `CONTRIBUTING.md`                | `_get_contributing_workflow()`                                          |
+| Tickets in `CONTRIBUTING.md`                 | `_get_contributing_tickets()`                                           |
+| The opening of `issue-tracker.md`            | `_get_issue_tracker_intro()`                                            |
+| The tracker rows of the Steering map         | `_get_tracker_steering_rows()`                                          |
+| Where debriefs go                            | `_get_debrief_location()`, `_get_debrief_files()`                       |
+| The first steps of a retro                   | `_get_retro_read_steps()`                                               |
+| The Shared glossary terms                    | `_get_glossary_topics()`                                                |
+| A lint step or a managed sync step           | Remove its name in `_get_lint_steps()` or `_get_managed_sync_steps()`   |
+
+```python
+class MyBakebook(LocalMarkdownTrackerFactory, BaseFactory):
+    bake_manage_content = True
+
+    def _get_contributing_workflow(self) -> str | None:
+        return "- Open a pull request into `main`. A maintainer squash-merges it."
+```
+
+The three `AGENTS.md` seams each return a dict from an id to one line, composed with `super()`: add a line under a new id, and drop an inherited one by leaving its id out. bake's own lines are not in a seam, so no class can drop or reorder them: its two pointers under **Read before**, and the **Domain docs**, **Debrief** and **Retro** lines.
+
+```python
+class MyBakebook(LocalMarkdownTrackerFactory, BaseFactory):
+    bake_manage_content = True
+
+    def _get_agents_pointers(self) -> dict[str, str]:
+        return {
+            **super()._get_agents_pointers(),
+            "guide": "- Read `docs/guide.md` before working.",
+        }
+
+
+class QuietBakebook(MyBakebook):
+    def _get_agents_pointers(self) -> dict[str, str]:
+        lines = super()._get_agents_pointers()
+        del lines["guide"]
+        return lines
+```
+
+`bake lint` checks a line the pointers or rules seam adds like a line of your own: a path in it must exist or be gitignored, and every line counts toward the budget.
+
+For anything else, [change the template](/bakelib/managed-content#changing-a-parents-template) or [detach the file](/bakelib/managed-content#detaching-a-file), as with any managed file.
+
+### A tracker variant of your own
+
+Subclass `BaseTicketTrackerFactory` (from `bakelib.factories`), set `factory_slot = "ticket tracker"`, add your `docs/agents/` files in `_get_managed_files()`, and return your text from the tracker methods in the table above. Declare a file with `ManagedFile(__package__, "<template>").take_over_hand_file()` so an existing hand copy is taken over, or `.take_over_hand_file(into="<block>")` to keep its text in that block on `--force`; `until="<line>"` takes the text down to that fixed line, when the hand copy may repeat one of the lines bake writes after the block. `.move_block(old, into="<block>")` keeps the edits stored under a block name the template no longer has. A subclass of a variant fills the same slot, so it counts once.
+
+## ZervFlowFactory
+
+`CONTRIBUTING.md` has a **Workflow** section only when a class says what the flow is. `ZervFlowFactory` is [`ZervFlowGitHubActionsSpace`](/bakelib/managed-content#the-zerv-flow) plus that text. List it in place of the Space:
+
+```python
+from bakelib import BaseFactory, LocalMarkdownTrackerFactory, PythonLibSpace, ZervFlowFactory
+
+
+class MyBakebook(ZervFlowFactory, PythonLibSpace, LocalMarkdownTrackerFactory, BaseFactory):
+    bake_manage_content = True
+```
+
+The section then states the release branch (`release_branch`), the check jobs CI runs on a pull request, and how a version and a release come about. bake derives each line from the flow's settings, so the section follows them when they change: the version line is written only when CI declares the `zerv-versioning` job, and the release line only when CD declares the `semantic-release` job.
+
+It is not a slot. With plain `ZervFlowGitHubActionsSpace`, or no flow class, the file has no Workflow section and nothing fails. For another flow, override `_get_contributing_workflow()` as shown above.
+
+## Budgets and checks
+
+Two files have a size budget in characters, bake's text included. Change one by setting it on the bakebook:
+
+| File                                            | Setting                | Default |
+| ----------------------------------------------- | ---------------------- | ------- |
+| `AGENTS.md`, and any map row with Load `pushed` | `pushed_char_limit`    | 6,000   |
+| `CODING_STANDARDS.md`                           | `standards_char_limit` | 12,000  |
+
+```python
+class MyBakebook(LocalMarkdownTrackerFactory, BaseFactory):
+    bake_manage_content = True
+    pushed_char_limit = 8000
+```
+
+`CONTRIBUTING.md` has no budget. A file over its budget fails `bake lint`: cut text, or move it to a doc behind a pointer.
+
+A Factory adds three fast lint steps. Each failure names the file and the fix.
+
+- **`steering`** fails when:
+    - a file is over its budget
+    - a backticked repo path in `AGENTS.md` or in a file on the Steering map does not exist and git does not ignore it
+    - a `##` heading sits in the `pointers` or `rules` block of `AGENTS.md`; a section of your own goes in a pointed doc, and a `###` heading inside `rules` may group rules
+    - `AGENTS.md` points to a `.md` or `.mdx` file with no row on the map (a folder row such as `docs/adr/` covers the files in it)
+    - a map row with Load `pointed` is not reachable from `AGENTS.md` within two pointers
+    - a debrief is malformed (see below)
+- **`claude-md-link`** fails when `.claude/CLAUDE.md` is missing, is a regular file, or points anywhere but `AGENTS.md`. `bake mc sync --force` fixes it.
+- **`tracker-layout`** (from `LocalMarkdownTrackerFactory`) fails when `.tracker/` has a top-level entry other than `backlog`, `active`, `archive` and `.scratch` that git does not ignore, a ticket not named `NN-<slug>.md` or without a `Status:` line, or a debrief with a name `docs/agents/issue-tracker.md` does not allow.
+
+The path rules check only text you write: files bake does not manage, editable blocks you have changed, and the lines the pointers and rules seams add. A backticked span is read as a path only when it looks like one, so a command (`bake lint`), a placeholder (`active/<slug>/`) or code (`os.path`) is never reported. Outside `AGENTS.md` a span counts only when it has a `/` and starts with an entry at the repo root.
+
+### Debriefs
+
+Every Implement, Automated review and review-fix run writes a debrief: what in the repo slowed it down, one fact per line. A retro later routes each line to an edit through the Steering map. `docs/agents/debrief.md` in your repo gives the labels and the file names, and `docs/agents/steering.md` gives the retro steps.
+
+The `steering` step fails on a debrief with more than ten lines, a line over 200 characters, a line not shaped `- **<Label>**: <fact>`, or a label not in the Labels list of `docs/agents/debrief.md`. The one `Read` line, which lists the pointed files the run opened, stands outside the ten lines and the 200 characters; a second `Read` line fails.
+
+## The Shared glossary
+
+`docs/reference/SHARED-GLOSSARY.md` gives every repo built from your Factory the same definitions of the domain terms they share, such as your company's business words. `BaseFactory` ships no terms, so bake writes neither the file nor its `GLOSSARY-MAP.md` entry until your Factory returns a topic; returning none again deletes the file on the next sync. bake writes it whole, and new terms of your own go in your own glossary, which bake never reads or writes. Nothing checks that your glossary does not repeat a shared term.
+
+The terms come in **glossary topics**, each a `##` heading. Return them from `_get_glossary_topics()`, with `GlossaryTerm` and `GlossaryTopic` from `bakelib.factories`:
+
+```python
+from bakelib import BaseFactory, LocalMarkdownTrackerFactory
+from bakelib.factories import GlossaryTerm, GlossaryTopic
+
+BILLING = GlossaryTopic(
+    "Billing",
+    intro="Terms every service of ours shares.",
+    terms=(GlossaryTerm("Invoice", "A request for payment.", avoid="bill"),),
+)
+
+
+class MyBakebook(LocalMarkdownTrackerFactory, BaseFactory):
+    bake_manage_content = True
+
+    def _get_glossary_topics(self) -> list[GlossaryTopic]:
+        return [*super()._get_glossary_topics(), BILLING]
+```
+
+`with_terms` takes any number of terms: each replaces the term of the same name in place, or is appended. `without_terms` removes the named terms, and fails without removing any if one is missing. Both return a new topic, so a child Factory extends its parent's topic with `with_terms`. To pass a group, unpack a tuple, such as `with_terms(*FACTORY_TERMS)`. bakefile's own words are there too, `BAKEFILE_TOPIC` and `FACTORY_TERMS`, for a repo that wants them; they are tooling words, so most repos do not. A term has a `name`, a `definition` of one or two sentences and an optional `avoid` line, the words not to use for it.

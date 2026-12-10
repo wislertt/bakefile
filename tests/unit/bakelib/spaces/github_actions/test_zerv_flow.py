@@ -2158,7 +2158,7 @@ class TestWorkflowKeys:
         for block in blocks:
             assert (
                 f"{path}: editable block {block!r} is no longer in the template, its content is "
-                "dropped (git diff shows it)"
+                "dropped; move it if you need it:\n"
             ) in err
         assert text == before
         assert "editable" not in _lock(tmp_path, path)

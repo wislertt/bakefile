@@ -1,4 +1,5 @@
 from ._git_hooks import LINT_GIT_HOOK, GitHook, GitStage
+from ._managed_content import ManagedSyncStep
 from .migration import Migration
 from .space import BaseSpace
 from .step_runner import run_stepped
@@ -45,6 +46,7 @@ __all__ = [
     "GitStage",
     "LintStep",
     "LintSteps",
+    "ManagedSyncStep",
     "Migration",
     "SetupDevStep",
     "SetupDevSteps",

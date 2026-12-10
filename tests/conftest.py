@@ -47,6 +47,8 @@ def pytest_configure() -> None:
     _repo_uv_lock_at_start = REPO_UV_LOCK.read_bytes() if REPO_UV_LOCK.exists() else None
     # before any fixture, so wider-scoped builds skip a dependency mid-release too
     os.environ["UV_EXCLUDE_NEWER"] = "1 hour"
+    # the cutoff is per file, so an sdist can pass while its wheel does not; never build zerv
+    os.environ["UV_NO_BUILD_PACKAGE"] = "zerv-version"
 
 
 def pytest_sessionfinish(session: pytest.Session) -> None:

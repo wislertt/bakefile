@@ -16,6 +16,11 @@ if TYPE_CHECKING:
     from bakelib.bakebooks.meta import ForeachCommand, MetaBakebook, SubBakebook
     from bakelib.bakebooks.misc import BaseServiceUtils, CiVars, CleanUtils
     from bakelib.bakebooks.secret import SecretUtils
+    from bakelib.factories import (
+        BaseFactory,
+        LocalMarkdownTrackerFactory,
+        ZervFlowFactory,
+    )
     from bakelib.managed_content import ManagedFile
     from bakelib.spaces.base import (
         LINT_CHECKPOINTS,
@@ -80,6 +85,7 @@ __all__ = [
     "UPDATE_DEFAULT_TIER",
     "UPDATE_TIERS",
     "BaseEnv",
+    "BaseFactory",
     "BaseLibSpace",
     "BaseNodeSpace",
     "BaseServiceUtils",
@@ -101,6 +107,7 @@ __all__ = [
     "GitHubActionsSpace",
     "LintStep",
     "LintSteps",
+    "LocalMarkdownTrackerFactory",
     "ManagedFile",
     "MediaDvcSpace",
     "MetaBakebook",
@@ -129,6 +136,7 @@ __all__ = [
     "UpdateStep",
     "UpdateSteps",
     "Warn",
+    "ZervFlowFactory",
     "ZervFlowGitHubActionsSpace",
     "__version__",
     "get_bakebook",
@@ -138,7 +146,7 @@ __all__ = [
 ]
 
 
-# importing every Space and Bakebook up front loads modules a bakefile never uses (ADR 0022)
+# eager exports load Spaces a bakefile never uses; deferring is safe as no module has import effects
 _SUBMODULES = {  # pre-3.15-lazy
     "params": "bakelib._params",
     "suppress": "bakelib.utils.suppress",
@@ -158,6 +166,11 @@ _EXPORTS_BY_MODULE = {  # pre-3.15-lazy
     "bakelib.bakebooks.meta": ("ForeachCommand", "MetaBakebook", "SubBakebook"),
     "bakelib.bakebooks.misc": ("BaseServiceUtils", "CiVars", "CleanUtils"),
     "bakelib.bakebooks.secret": ("SecretUtils",),
+    "bakelib.factories": (
+        "BaseFactory",
+        "LocalMarkdownTrackerFactory",
+        "ZervFlowFactory",
+    ),
     "bakelib.managed_content": ("ManagedFile",),
     "bakelib.spaces.base": (
         "LINT_CHECKPOINTS",

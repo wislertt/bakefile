@@ -1,8 +1,8 @@
-# Stdlib only and self-contained: the re-invocation runs this file's source with -c (ADR 0021).
+# Stdlib only and self-contained: the re-invocation runs this file's source with -c.
 import os
 import sys
 
-# only code bake ships or depends on is deferred, so a user's bakefile and its imports stay eager
+# user imports stay eager: lazy ones fail off sys.path, lose import-time commands, skip the uv sync
 PACKAGES = frozenset(
     {
         "__main__",
@@ -48,6 +48,7 @@ _SITE_PACKAGES = "site-packages" + os.sep
 _stdlib_importers: dict[str, bool] = {}
 
 # outside the codes of click (1, 2), bake (127, 130), sysexits (64 to 78), shells and signals (126+)
+# a task exiting 86 reads as this signal and reports 1: the accepted cost of a stdlib-only signal
 EXIT_BAKEFILE_NOT_LOADED = 86
 # bake.bakebook.get.load_module registers the user's bakefile under this name before running it
 BAKEFILE_MODULE = "bakefile"

@@ -1,0 +1,21 @@
+# CODING_STANDARDS.md
+
+Mechanical rules live in the automated checks (`bake lint --all-tiers`). This file holds the judgement calls.
+
+{% editable body %}
+Write here the judgement calls a review applies: each as the rule, one line of reason, and a bad and good pair where one helps.
+{% endeditable %}
+
+## Comments
+
+- A review checks every comment the diff adds against `docs/agents/pstack/comment-sicko.md` and reports each one that fails.
+- A constraint comment says `do not remove`, `do not change wording`, or `talk to X before changing`. Keep it only when its rule is about something we cannot change. Otherwise offer the cheapest type, runtime check, test, or CI lint that enforces the rule, and wait for approval. If approved, encode the rule, then delete the comment. If not, delete the comment and report the constraint as open.
+- `TODO`, `WAITING` and `SOMEDAY` comments stay. They override `comment-sicko.md`. Each names the work concisely in the form `MARKER(fields): text`, with any date as `YYYY-MM-DD`.
+- `TODO` may name an owner, a date or both: `TODO(owner, 2027-03-01): text`.
+- `WAITING` must name a revisit date and should link what it waits on: `WAITING(2027-03-01): drop the flag once https://github.com/org/repo/pull/123 ships`.
+- `SOMEDAY` carries no commitment and may name an owner: `SOMEDAY(owner): text`.
+
+## Prose
+
+- One name per thing. One idea per sentence. Name the mechanism or the number.
+- A review checks the prose the diff adds (docs, commit messages, PR bodies, tickets) against `docs/agents/pstack/unslop.md` and reports each line that fails.

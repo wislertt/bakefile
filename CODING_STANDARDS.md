@@ -1,65 +1,36 @@
+<!-- managed by bakefile; run `bake mc view <path>` to see what you may edit -->
+
 # CODING_STANDARDS.md
 
-**Coding standards for bakefile, enforced in review**
-
-Mechanical rules live in `ruff` and `ty` (`bake lint`). This file holds the judgement calls.
-
-## Naming
-
-- Name the variable `bakebook` (never `bakebook_app`, `bakebook_cli`), in user `bakefile.py` files, internal code, tests and docs.
-
-## Types
-
-- Put `Field()` inside `Annotated` (`Name = Annotated[str, Field(min_length=1)]`), not on the assignment.
+Mechanical rules live in the automated checks (`bake lint --all-tiers`). This file holds the judgement calls.
 
 ## Docstrings
 
 - Multi-line docstrings use NumPy format.
 
-## Spaces: the seam rule
+## Library scope
 
-Every repo- or stack-dependent part of a Space is a named seam a repo reaches without copying. A repo that must copy a method, a template or a private name to change one thing ends up with a staging package. New and changed Spaces are reviewed against this rule.
+`src/` holds only general-purpose code. A piece may be opinionated, but any repo can opt into it as it is, and nothing in it names or assumes a specific project. A need specific to particular projects, teams or organisations belongs outside `src/`, in code that subclasses and overrides ours (`docs/site/concepts/sharing-tasks.mdx`). Every part that differs between downstream repos or stacks is a named seam, so extending bakefile never means copying its code or using a private name. A change that needs such a copy has found a missing seam. Review every change under `src/` against these rules.
 
-| What varies                         | Seam                                                                                                                                                                |
-| ----------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| A step of a command                 | A named step: a step in `_get_lint_steps()`, `_get_setup_dev_steps()` or `_get_update_steps()`, a CI step in `_get_ci_steps()`. Never a call buried in a method     |
-| A value (script name, file, branch) | A class-attribute setting with a default, `None` to skip where that makes sense (`lint_script`, `trivyignore_file`, `release_branch`)                               |
-| Text in a shipped template          | An editable block, or a template hook a Space inserts at ("Rules for templates" in `docs/site/bakelib/managed-content.mdx`)                                         |
-| A whole template                    | Its entry in `_get_managed_files()`, replaceable with `ManagedFile.from_text(...)`; anything the Space adds goes in after it                                        |
-| A stack (Python, Node, Rust)        | The `BaseSpace` stack methods (install commands, CI cache paths and key files, CI steps, test matrix, test inputs) feeding shared templates, never a copy per stack |
+## Startup
 
-- A repo changes a step by name (`add`, `replace` and `remove` on `LintSteps`, `SetupDevSteps` and `UpdateSteps`; replace, `del`, add on the CI step mapping), so a step bakelib adds later still reaches it. Skipping a parent method with `super(SomeBakelibClass, self)` means a seam is missing.
-- A seam's name is public: no repo should import a `_private` name from bakelib to reach it.
+- Mark hand-written laziness for startup (an import moved into a function, a module `__getattr__`, a lazy export table) with `# pre-3.15-lazy`. PEP 810 lazy imports make it redundant on 3.15+, and a startup test lists every marked place once `requires-python` reaches 3.15.
 
-## Environment variables
+## Naming
 
-- A **setting** is named `BAKE_NAME`: a user may set it, the site documents it, and it stays stable.
-- An **internal variable** is named `_BAKE_NAME`: one bake process sets it for another. It is not documented on the site, may change in any release, and a user never sets it.
-- Each internal variable has one `ENV__BAKE_NAME` constant in `src/bake/utils/settings.py`, the only place its string appears. One the launcher reads lives in `_bake_launcher` (which cannot import `bake`) and `settings.py` re-exports it.
-- bake strips every inherited `_BAKE_*` variable from the commands it runs (`_prepare_subprocess_env`), so a `ctx.run("bake ...")` or a foreach child never inherits one. The code that starts the intended child passes the variable in `env=` explicitly. The one exception is `_BAKE_NESTED`: `_prepare_subprocess_env` sets it on every command run while this bake is nested, holds the output (a captured run) or runs inside a step, since bake cannot tell which command starts another bake, and other tools ignore it.
+- A reusable Bakebook's class name ends in its kind: `Space`, `Utils`, `Vars`, `EnvBakebook`, or `Factory` for a Space that sets up part of a Factory. Any other ends in `Bakebook`.
+- The `Base` prefix marks a class that does not work until the user adds to it, such as `BaseSpace`. A class complete as it is has no `Base`, even when others build on it.
 
-## Testing
+## Comments
 
-- With the `mock_ctx` fixture, assert on captured stderr (`capsys`) instead of patching. Dry-run prints every command, so output shows what would run and in what order. Patch only for error paths that would end the test, external services, or complex dependencies.
+- A review checks every comment the diff adds against `docs/agents/pstack/comment-sicko.md` and reports each one that fails.
+- A constraint comment says `do not remove`, `do not change wording`, or `talk to X before changing`. Keep it only when its rule is about something we cannot change. Otherwise offer the cheapest type, runtime check, test, or CI lint that enforces the rule, and wait for approval. If approved, encode the rule, then delete the comment. If not, delete the comment and report the constraint as open.
+- `TODO`, `WAITING` and `SOMEDAY` comments stay. They override `comment-sicko.md`. Each names the work concisely in the form `MARKER(fields): text`, with any date as `YYYY-MM-DD`.
+- `TODO` may name an owner, a date or both: `TODO(owner, 2027-03-01): text`.
+- `WAITING` must name a revisit date and should link what it waits on: `WAITING(2027-03-01): drop the flag once https://github.com/org/repo/pull/123 ships`.
+- `SOMEDAY` carries no commitment and may name an owner: `SOMEDAY(owner): text`.
 
-```python
-# Bad: patching run to capture commands
-with mock_ctx, patch.object(mock_ctx, "run", side_effect=capture_run):
-    utils.setup_tools()
+## Prose
 
-# Good: read the dry-run output
-with mock_ctx:
-    utils.setup_tools()
-err = strip_ansi(capsys.readouterr().err)
-assert "git submodule update --init --recursive" in err
-```
-
-## Reference
-
-Read the matching file when working in that area:
-
-- Bakebook class, commands, env vars, context: `src/bake/bakebook/README.md`
-- `console` output helpers and colors: `src/bake/ui/README.md`
-- Verbosity and logging config (user-facing: `docs/site/usage/logging.mdx`): `src/bake/ui/logger/README.md`
-- GitHub Actions caching: `CONTRIBUTING.md`
-- Writing a managed-content template (what must be editable, block and hook names, no `(editable)` comment above a block): "Rules for templates" in `docs/site/bakelib/managed-content.mdx`
+- One name per thing. One idea per sentence. Name the mechanism or the number.
+- A review checks the prose the diff adds (docs, commit messages, PR bodies, tickets) against `docs/agents/pstack/unslop.md` and reports each line that fails.
