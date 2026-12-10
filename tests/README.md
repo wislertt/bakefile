@@ -248,7 +248,7 @@ Shared test utilities are available in `tests/utils/`:
 - `cli.py` - CLI running utilities
 - `configs.py` - Test configuration helpers
 - `context.py` - Context mocking utilities
-- `design_doc.py` - `design_doc_differences`: the managed files, Editable blocks and Template hooks that differ between the parts tables of the Factory design doc (`src/bakelib/factories/README.md`) and a set of managed files. A row or a file heading marked "(planned)" is skipped. `tests/unit/bakelib/factories/test_design_doc.py` is the one test that reads a doc of the repo. `table_under`: the rows of the table below a heading, which the check of the "Which home for which content" table compares
+- `design_doc.py` - `design_doc_differences`: the managed files, Editable blocks and Template hooks that differ between the parts tables of the Factory design doc (`src/bakelib/factories/README.md`) and a set of managed files. A row or a file heading marked "(planned)" is skipped. `tests/unit/bakelib/factories/test_design_doc.py` is the one test that reads a doc of the repo. `list_under`: the items of the list below a heading, which the check of the "Which home for which content" list compares
 - `markdown.py` - `section`: the text of one `## ` section of a Markdown file
 - `env_vars.py` - Environment variable isolation
 - `logger.py` - Logger state management

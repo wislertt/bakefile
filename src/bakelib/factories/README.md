@@ -20,13 +20,13 @@ Studies of agent instruction files found that they grow and rarely shrink, and t
     - A Managed block is **fixed** when its words are the same in every Factory repo. The template of the class that declares the file holds them.
     - A Managed block is **patterned** when a parent gives the structure and a child fills the detail: the template has a Template hook, and a seam method on a child class returns the text. The child is a slot variant or the repo's own bakebook class.
     - An Editable block holds what only the repo knows.
-4. **A repo changes a file in two ways.** Free prose goes in an Editable block. A structured variation (a value, a row, a replaced paragraph) goes through the repo's bakebook class, by a setting or a seam. This is the seam rule in `CODING_STANDARDS.md`.
+4. **A repo changes a file in two ways.** Free prose goes in an Editable block. A structured variation (a value, a row, a replaced paragraph) goes through the repo's bakebook class, by a setting or a seam. This is the seam rule under Library scope in `CODING_STANDARDS.md`.
 5. **What depends on a slot comes from its variant.** `BaseFactory` writes nothing about a particular ticket tracker. It declares the seam with an empty default, and the variant fills it. This file follows the same split: the base section names no path that belongs to a variant, and a file or folder is described under the class that owns it.
 6. **Only `AGENTS.md` is pushed.** Every other Steering file is pointed, and each pointer names the case that should reach the file ("before writing tests: ..."). Facts go in the pushed file and procedures in pointed files.
 7. **A rule with no exceptions is a lint step.** Prose is for judgement calls. Where a lint step already enforces a rule, the prose says only what an agent needs to pass the first time.
 8. **Bake's text is short.** A new managed line needs a reason why a repo's other docs do not already say it, and in `AGENTS.md` a reason why a pointer is not enough.
 9. **Files read often have a size budget.** The budget is in characters, because characters track tokens and line counts do not. Only `AGENTS.md` and `CODING_STANDARDS.md` have one. Each budget is a setting on the Factory class, so a repo's bakebook class can change it. An edit that takes a file over its budget fails `bake lint`, so it must cut text or move it to a pointed doc.
-10. **Cutting text is a step of the retro.** Retro notes record friction, so they add text reliably and remove it by luck. A line that is only unused gets in no run's way, so no run reports it: the retro has to look for it. The steps are in "The retro" below.
+10. **Cutting text is a step of the retro.** Debriefs record friction, so they add text reliably and remove it by luck. A line that is only unused gets in no run's way, so no run reports it: the retro has to look for it. The steps are in "The retro" below.
 11. **A file with no shared text is not managed.** A managed file that is one Editable block adds nothing. For such a file the Factory fixes only the path and the job, so that managed files can point to it and every kind of content has one home.
 
 ## Slots
@@ -35,9 +35,9 @@ A Factory slot is a part of the Factory that a variant class fills. `REQUIRED_SL
 
 `BaseFactory` and every variant inherit `_FactoryPart`, which holds the seams with empty defaults, so a variant's override wins in any base order.
 
-| Slot           | Variant                       | Fills                                                                                                                                                                                                                   |
-| -------------- | ----------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Ticket tracker | `LocalMarkdownTrackerFactory` | its two docs, a `.gitkeep` in each of the three `.tracker/` folders, the tracker paragraphs in `AGENTS.md`, the Tickets part of `CONTRIBUTING.md`, the tracker rows and retro text in `docs/agents/steering.md`, a lint |
+| Slot           | Variant                       | Fills                                                                                                                                                                                                                                                                  |
+| -------------- | ----------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Ticket tracker | `LocalMarkdownTrackerFactory` | its two docs, a `.gitkeep` in each of the three `.tracker/` folders, the tracker paragraphs in `AGENTS.md`, the Tickets part of `CONTRIBUTING.md`, the tracker rows and retro text in `docs/agents/steering.md`, where debriefs go in `docs/agents/debrief.md`, a lint |
 
 ## The files
 
@@ -63,19 +63,19 @@ What every Factory repo has, whichever variants it uses.
 
 The parts, in file order. Fixed parts come in the same place in every repo.
 
-| Part                                          | Owner                     | Kind      | Filled by                                             |
-| --------------------------------------------- | ------------------------- | --------- | ----------------------------------------------------- |
-| Title                                         | `BaseFactory`             | fixed     | template                                              |
-| What the repo is in one to three sentences    | repo                      | editable  | block `intro`                                         |
-| Commands: the checks every run needs          | `BaseFactory`             | fixed     | template                                              |
-| Read before: bake's pointers                  | `BaseFactory`             | fixed     | template                                              |
-| Agent skills: lines from classes              | ticket tracker, any class | patterned | hook `skills`, from `_get_agents_skills()`            |
-| Agent skills: Domain docs, Retro notes, Retro | `BaseFactory`             | fixed     | template                                              |
-| Read before: pointers from classes            | any class                 | patterned | hook `shared_pointers`, from `_get_agents_pointers()` |
-| Read before: the repo's pointers              | repo                      | editable  | block `pointers`                                      |
-| Rules: the heading                            | `BaseFactory`             | fixed     | template                                              |
-| Rules: rules from classes                     | any class                 | patterned | hook `shared_rules`, from `_get_agents_rules()`       |
-| Rules: the repo's rules                       | repo                      | editable  | block `rules`                                         |
+| Part                                       | Owner                     | Kind      | Filled by                                             |
+| ------------------------------------------ | ------------------------- | --------- | ----------------------------------------------------- |
+| Title                                      | `BaseFactory`             | fixed     | template                                              |
+| What the repo is in one to three sentences | repo                      | editable  | block `intro`                                         |
+| Commands: the checks every run needs       | `BaseFactory`             | fixed     | template                                              |
+| Read before: bake's pointers               | `BaseFactory`             | fixed     | template                                              |
+| Agent skills: lines from classes           | ticket tracker, any class | patterned | hook `skills`, from `_get_agents_skills()`            |
+| Agent skills: Domain docs, Debrief, Retro  | `BaseFactory`             | fixed     | template                                              |
+| Read before: pointers from classes         | any class                 | patterned | hook `shared_pointers`, from `_get_agents_pointers()` |
+| Read before: the repo's pointers           | repo                      | editable  | block `pointers`                                      |
+| Rules: the heading                         | `BaseFactory`             | fixed     | template                                              |
+| Rules: rules from classes                  | any class                 | patterned | hook `shared_rules`, from `_get_agents_rules()`       |
+| Rules: the repo's rules                    | repo                      | editable  | block `rules`                                         |
 
 - **Three Editable blocks.** `intro` sits above Commands, `pointers` below bake's pointers, and `rules` under `## Rules`. The title `# AGENTS.md` is fixed text above `intro`, the way the title of `CODING_STANDARDS.md` is. On upgrade a block keeps its content, and the repo deletes its own title from the block that opens with one by hand once. The managed sync step `agents-md-intro` says so while `intro` or `pointers` opens with a title.
 - **Four fixed sections.** Commands, Read before, Rules and Agent skills, each under a heading bake writes. `## Rules` is fixed text, and the `body` block of the first tickets was split into `pointers` (under Read before) and `rules` (under Rules); those two rows above replaced its row.
@@ -84,13 +84,13 @@ The parts, in file order. Fixed parts come in the same place in every repo.
 - **Section seams.** Read before, Rules and Agent skills each have one seam on `_FactoryPart`: `_get_agents_pointers()`, `_get_agents_rules()` and `_get_agents_skills()`.
     - Each returns a dict from an id to one line, composed with `super()`. A class adds a line under a new id and drops an inherited one by removing its id, as with `_get_git_hooks()`.
     - Order in a section: under Read before and Rules, bake's fixed lines, then the seam's lines (parent first), then the repo's Editable block. In Agent skills the seam's lines sit above bake's fixed lines, where the ticket tracker wrote them before the seam.
-    - Bake's fixed lines are not in a seam, so no class can drop them: the two pointers and the Domain docs, Retro notes and Retro lines are the same in every Factory repo. Commands has no seam.
+    - Bake's fixed lines are not in a seam, so no class can drop them: the two pointers and the Domain docs, Debrief and Retro lines are the same in every Factory repo. Commands has no seam.
     - A seam line is checked like a line of the repo's blocks: a dead path in it fails `bake lint`, and it counts toward the budget. The dead-path check reads the pointers and rules seams; the skills lines sit beside the tracker's, whose `.scratch/` names a folder only the repo can gitignore, so no skills line is read.
     - `BaseFactory` ships no rule. The seams are for a slot variant, which adds the pointer to each doc it manages, and for a base class an organisation shares between its repos.
-- **No `(editable)` comments.** The template leaves them out. A fixed heading follows every block, so bake reads the blocks without them, and where to edit is needed only by the task that edits the file, which reads `docs/agents/steering.md` first (principle 6). That file lists the places a repo may edit. The first line is the one every managed file gets, which points to `bake mc blocks`.
+- **No `(editable)` comments.** The template leaves them out. A fixed heading follows every block, so bake reads the blocks without them, and where to edit is needed only by the task that edits the file, which reads `docs/agents/steering.md` first (principle 6). That file says to edit only the Editable blocks. The first line is the one every managed file gets, which points to `bake mc view <path>`.
 - **Commands.** Three commands, the same in every repo because the base Space defines them:
     - Quick automated checks (before you commit): `bake lint`.
-    - Automated checks (before you call the work done): `bake lint --all-tiers`, then `bake test`.
+    - Automated checks (before you open a pull request): `bake lint --all-tiers`, then `bake test`.
     - One line pointing to `CONTRIBUTING.md` for the rest (`bake setup-dev`, `bake update`, `bake --help`).
     - The file never tells an agent to read `bake --help` for the daily commands: its output is longer than the whole budget.
     - A command only this repo has, such as how to run one test, is a line in the repo's Rules.
@@ -138,9 +138,9 @@ The parts, in file order. Fixed parts come in the same place in every repo.
 - How a part of the system behaves: that is `docs/reference/` or a module's README.
 - A list of pointers to other docs: `AGENTS.md` and `CONTRIBUTING.md` hold those once.
 
-**Comments.** Two fixed lines: the rule, and the review line. The rule says a comment is one line, says why and not what, and is left out when unsure. The review line tells a review to check every comment the diff adds against `docs/agents/comments.md` and to report each one that fails. The keep-list and the rules for removing the rest live in that file, so the summary stays short enough to hold while writing.
+**Comments.** Two fixed lines: the rule, and the review line. The rule says a comment is one line, says why and not what, and is left out when unsure. The review line tells a review to check every comment the diff adds against `docs/agents/pstack/comment-sicko.md` and to report each one that fails. The keep-list and the rules for removing the rest live in that file, so the summary stays short enough to hold while writing.
 
-**Prose.** The same shape for docs, commit messages, PR bodies and tickets: one summary line (one name per thing, one idea per sentence, name the mechanism or the number) and a review line pointing at `docs/agents/prose.md`. Prose is not code, but this is the file the Automated review reads against a diff, and one read holds every rule a review applies.
+**Prose.** The same shape for docs, commit messages, PR bodies and tickets: one summary line (one name per thing, one idea per sentence, name the mechanism or the number) and a review line pointing at `docs/agents/pstack/unslop.md`. Prose is not code, but this is the file the Automated review reads against a diff, and one read holds every rule a review applies.
 
 **How shared standards ship.** They are fixed text in `BaseFactory`, not a Factory slot and not a class a repo adds to its bases. The full rules ship as the two files above, each declared by `BaseFactory` as fixed text with no Editable block: a repo adds its own rules in its block of this file, and changes a fixed line through its bakebook class (principle 4). A slot takes exactly one variant, and standards add up: a repo may want the comment rules, the prose rules, or both. A class the repo must add is forgotten in the next new repo. Neither file has a budget: both are pointed.
 
@@ -157,13 +157,13 @@ The parts, in file order. Fixed parts come in the same place in every repo.
 - **Budget:** none. The file stays short because it routes: a procedure only a maintainer runs lives in `docs/reference/`, and this file links to it.
 - **Research:** `.tracker/active/steering-files/research/contributing-and-coding-standards.md`.
 
-| Part                                                                                                              | Owner                       | Kind      | Filled by                                                                          |
-| ----------------------------------------------------------------------------------------------------------------- | --------------------------- | --------- | ---------------------------------------------------------------------------------- |
-| Read first: pointers to `CODING_STANDARDS.md`, `docs/agents/steering.md`, `GLOSSARY-MAP.md` and `docs/adr/`       | `BaseFactory`               | fixed     | template                                                                           |
-| Setup and checks: the three check commands of `AGENTS.md`, plus `bake setup-dev`, `bake update` and `bake --help` | `BaseFactory`               | fixed     | template                                                                           |
-| Workflow: the branch, check and release flow                                                                      | a class that knows the flow | patterned | hook `workflow`, from `_get_contributing_workflow()`, empty by default (see below) |
-| Tickets: where work is tracked                                                                                    | ticket tracker              | patterned | hook `tickets`, from `_get_contributing_tickets()`                                 |
-| More to read: architecture, tests, the maintainer procedures in `docs/reference/`                                 | repo                        | editable  | block `repo`                                                                       |
+| Part                                                                                                                                              | Owner                       | Kind      | Filled by                                                                          |
+| ------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------- | --------- | ---------------------------------------------------------------------------------- |
+| Read first: pointers to `CODING_STANDARDS.md`, `docs/agents/steering.md`, `GLOSSARY-MAP.md` and `docs/adr/`                                       | `BaseFactory`               | fixed     | template                                                                           |
+| Setup and checks: the three check commands of `AGENTS.md`, plus the global `bake` install line, `bake setup-dev`, `bake update` and `bake --help` | `BaseFactory`               | fixed     | template                                                                           |
+| Workflow: the branch, check and release flow                                                                                                      | a class that knows the flow | patterned | hook `workflow`, from `_get_contributing_workflow()`, empty by default (see below) |
+| Tickets: where work is tracked                                                                                                                    | ticket tracker              | patterned | hook `tickets`, from `_get_contributing_tickets()`                                 |
+| More to read: architecture, tests, the maintainer procedures in `docs/reference/`                                                                 | repo                        | editable  | block `repo`                                                                       |
 
 - **Workflow is an optional seam, not a slot.** `_FactoryPart` declares `_get_contributing_workflow()` with an empty default, the way it declares the tracker seams. A slot is required and takes exactly one variant; this part is neither.
     - **Filled by `ZervFlowFactory`:** a class in `src/bakelib/factories/` that inherits `ZervFlowGitHubActionsSpace` and `_FactoryPart`. A repo lists it in place of `ZervFlowGitHubActionsSpace`. The Space itself knows nothing of the Factory.
@@ -188,23 +188,34 @@ The parts, in file order. Fixed parts come in the same place in every repo.
 | ---------- | ------------- | ----- | --------- |
 | Whole file | `BaseFactory` | fixed | template  |
 
-### `docs/agents/comments.md`
+### `docs/agents/pstack/comment-sicko.md`
 
 - **Why managed:** the rules a review applies to each comment a diff adds are the same in every Factory repo, and one pointer in `CODING_STANDARDS.md` reaches them, so a review that reads that file applies them with no extra command.
 - **Audience:** humans and agents.
 - **Load:** pointed, from the Comments part of `CODING_STANDARDS.md`.
-- **Source:** the pstack skill `no-comments` (its `references/comment-sicko.md`), MIT, Lauren Tan. The text is bake's own words. Left out: the skill's own steps, the persona voice, the flags for a fix run, and its lines about one language.
+- **Source:** the pstack agent `comment-sicko`, as the `backnotprop/pstack` port has it (`skills/no-comments/references/comment-sicko.md`), MIT, Lauren Tan. The port adds the external-claim rule and `REVIEW` to Cursor's original (`cursor/plugins`, `pstack/agents/comment-sicko.md`). The file is copied as written, without the frontmatter, under `docs/agents/pstack/` with the licence.
 
 | Part       | Owner         | Kind  | Filled by |
 | ---------- | ------------- | ----- | --------- |
 | Whole file | `BaseFactory` | fixed | template  |
 
-### `docs/agents/prose.md`
+### `docs/agents/pstack/unslop.md`
 
 - **Why managed:** the rules a review applies to the prose a diff adds are the same in every Factory repo, and one pointer in `CODING_STANDARDS.md` reaches them.
 - **Audience:** humans and agents.
 - **Load:** pointed, from the Prose part of `CODING_STANDARDS.md`.
-- **Source:** the pstack skill `unslop`, MIT, Lauren Tan. The text is bake's own words. Left out: the rule on dashes and parentheses, and the lines that only make sense to a tool that rewrites text.
+- **Source:** the pstack skill `unslop` (`cursor/plugins`, `pstack/skills/unslop/SKILL.md`), MIT, Lauren Tan. The file is copied as written, without the frontmatter, under `docs/agents/pstack/` with the licence. Each numbered rule is a `- 3\.` bullet, so a Markdown formatter cannot renumber it.
+
+| Part       | Owner         | Kind  | Filled by |
+| ---------- | ------------- | ----- | --------- |
+| Whole file | `BaseFactory` | fixed | template  |
+
+### `docs/agents/pstack/LICENSE.md`
+
+- **Why managed:** the pstack licence is MIT, which requires its notice to travel with the two files copied from it.
+- **Audience:** humans.
+- **Load:** none: no Steering file points to it.
+- **Source:** `cursor/plugins`, `pstack/LICENSE`, as written, with a `#` before its first line so it is a Markdown heading.
 
 | Part       | Owner         | Kind  | Filled by |
 | ---------- | ------------- | ----- | --------- |
@@ -212,18 +223,18 @@ The parts, in file order. Fixed parts come in the same place in every repo.
 
 ### `GLOSSARY-MAP.md`
 
-- **Why managed:** every Factory repo lists the Shared glossary first, so new terms go to the repo's own glossary.
+- **Why managed:** when a Factory ships a Shared glossary, every repo lists it first, so new terms go to the repo's own glossary.
 - **Audience:** humans and agents.
 - **Load:** pointed.
 
-| Part                      | Owner         | Kind     | Filled by    |
-| ------------------------- | ------------- | -------- | ------------ |
-| The Shared glossary line  | `BaseFactory` | fixed    | template     |
-| The repo's own glossaries | repo          | editable | block `repo` |
+| Part                      | Owner         | Kind      | Filled by                                                     |
+| ------------------------- | ------------- | --------- | ------------------------------------------------------------- |
+| The Shared glossary line  | `BaseFactory` | patterned | hook `shared`, only when `_get_glossary_topics()` returns any |
+| The repo's own glossaries | repo          | editable  | block `repo`                                                  |
 
 ### `docs/reference/SHARED-GLOSSARY.md`
 
-- **Why managed:** every Factory repo uses the same words for the same things (`docs/adr/0023-shared-glossary-in-its-own-file.md`).
+- **Why managed:** repos built from one Factory use the same words for the same things (`docs/adr/0023-shared-glossary-in-its-own-file.md`).
 - **Audience:** humans and agents.
 - **Load:** pointed, through `GLOSSARY-MAP.md`.
 
@@ -233,31 +244,54 @@ The parts, in file order. Fixed parts come in the same place in every repo.
 
 A repo adds no term here. A child class may add a topic through the seam.
 
+**Which terms ship.** None: `BaseFactory._get_glossary_topics()` returns no topic, so bake writes no Shared glossary and no map line for it. A glossary holds a product's domain terms, and bake's words (Managed file, Steering file, Debrief and the rest) are tooling: each is defined in the Steering file that uses it. The seam is for a Factory whose repos share real domain terms, such as a company Factory. bakelib keeps its own words as constants, `BAKEFILE_TOPIC` and `FACTORY_TERMS`, and bakefile's own `bakefile.py` ships them, because there bakefile is the product.
+
 ### `docs/agents/steering.md`
 
-- **Why managed:** the rules for maintaining Steering files, the Retro notes labels and the steps of a retro are the same in every Factory repo.
+- **Why managed:** the rules for maintaining Steering files and the steps of a retro are the same in every Factory repo.
 - **Audience:** agents.
 - **Load:** pointed, before a retro or an edit to a Steering file.
-- **Guarded by:** the `steering` lint step (the Steering map's rows, and the format of Retro notes files).
+- **Guarded by:** the `steering` lint step (the Steering map's rows).
 
-| Part                                            | Owner          | Kind      | Filled by                                                 |
-| ----------------------------------------------- | -------------- | --------- | --------------------------------------------------------- |
-| Maintenance rules                               | `BaseFactory`  | fixed     | template                                                  |
-| Retro notes labels                              | `BaseFactory`  | patterned | hook `retro_labels`, from `RETRO_LABELS` (`steering.py`)  |
-| Where Retro notes go                            | ticket tracker | patterned | hook `notes_location`, from `_get_retro_notes_location()` |
-| Retro: the archive and read steps               | ticket tracker | patterned | hook `retro_read`, from `_get_retro_read_steps()`         |
-| Retro: the route step                           | `BaseFactory`  | fixed     | template                                                  |
-| Retro: the prune step                           | `BaseFactory`  | fixed     | template                                                  |
-| Retro: the report step (sizes and state checks) | `BaseFactory`  | fixed     | template                                                  |
-| Retro: the close step                           | `BaseFactory`  | fixed     | template                                                  |
-| Which home for which content                    | `BaseFactory`  | fixed     | template                                                  |
-| Steering map: bake's rows                       | `BaseFactory`  | patterned | hook `rows`, from `BAKE_ROWS` (`steering.py`)             |
-| Steering map: the tracker's rows                | ticket tracker | patterned | hook `rows`, from `_get_tracker_steering_rows()`          |
-| Steering map: the repo's rows                   | repo           | editable  | block `repo`                                              |
+| Part                                            | Owner          | Kind      | Filled by                                         |
+| ----------------------------------------------- | -------------- | --------- | ------------------------------------------------- |
+| Maintenance rules, with the prune rule          | `BaseFactory`  | fixed     | template                                          |
+| Retro: the archive and read steps               | ticket tracker | patterned | hook `retro_read`, from `_get_retro_read_steps()` |
+| Retro: the route step                           | `BaseFactory`  | fixed     | template                                          |
+| Retro: the prune step                           | `BaseFactory`  | fixed     | template                                          |
+| Retro: the report step (sizes and state checks) | `BaseFactory`  | fixed     | template                                          |
+| Retro: the close step                           | `BaseFactory`  | fixed     | template                                          |
+| Which home for which content                    | `BaseFactory`  | fixed     | template                                          |
+| Steering map: bake's rows                       | `BaseFactory`  | patterned | hook `rows`, from `BAKE_ROWS` (`steering.py`)     |
+| Steering map: the tracker's rows                | ticket tracker | patterned | hook `rows`, from `_get_tracker_steering_rows()`  |
+| Steering map: the repo's rows                   | repo           | editable  | block `repo`                                      |
+
+### `docs/agents/debrief.md`
+
+- **Why managed:** the debrief format and its labels are the same in every Factory repo, and the `steering` lint step checks each debrief against them.
+- **Audience:** agents.
+- **Load:** pointed, before an Implement, Automated review or review-fix run writes its debrief, and in the Read step of a retro.
+- **Guarded by:** the `steering` lint step (the format of each debrief).
+
+| Part              | Owner          | Kind      | Filled by                                               |
+| ----------------- | -------------- | --------- | ------------------------------------------------------- |
+| The format        | `BaseFactory`  | fixed     | template                                                |
+| The labels        | `BaseFactory`  | patterned | hook `labels`, from `DEBRIEF_LABELS` (`steering.py`)    |
+| Where debriefs go | ticket tracker | patterned | hook `debrief_location`, from `_get_debrief_location()` |
 
 ### `docs/adr/.gitkeep`
 
-- **Why managed:** git keeps no empty folder, and `docs/adr/` can start empty, so bake puts it in git from the first sync. It is the only base folder that needs one, because `docs/reference/` always holds the Shared glossary. It carries a header because bake does not take over a file with no header (`docs/adr/0009-no-adoption-of-headerless-files.md`).
+- **Why managed:** git keeps no empty folder, and `docs/adr/` can start empty, so bake puts it in git from the first sync. It carries a header because bake does not take over a file with no header (`docs/adr/0009-no-adoption-of-headerless-files.md`).
+- **Audience:** nobody reads it: it only puts the folder in git.
+- **Load:** none.
+
+| Part       | Owner         | Kind  | Filled by                           |
+| ---------- | ------------- | ----- | ----------------------------------- |
+| Whole file | `BaseFactory` | fixed | template `gitkeep`, the header only |
+
+### `docs/reference/.gitkeep`
+
+- **Why managed:** as for `docs/adr/.gitkeep`. `docs/agents/steering.md` routes maintainer procedures and how-it-works docs to `docs/reference/`, so the folder must exist before anything goes there. The template is the one `docs/adr/.gitkeep` uses.
 - **Audience:** nobody reads it: it only puts the folder in git.
 - **Load:** none.
 
@@ -283,21 +317,19 @@ All the content here is the repo's own, so bake writes none of it (principle 11)
 
 ### Which home for which content
 
-| Content                                                        | Home                                             |
-| -------------------------------------------------------------- | ------------------------------------------------ |
-| What the project is and how to use it                          | root `README.md`                                 |
-| A step every contributor follows, a command to run             | `CONTRIBUTING.md`                                |
-| A procedure only a maintainer runs (a release, CI conventions) | `docs/reference/`, linked from `CONTRIBUTING.md` |
-| A judgement call about how to write code, comments or prose    | `CODING_STANDARDS.md`                            |
-| A rule with no exceptions                                      | a lint step                                      |
-| What a word means                                              | the repo's glossary, or a module's               |
-| Why a decision was made                                        | an ADR in `docs/adr/`                            |
-| How the system works now                                       | `docs/reference/`, or a module's README          |
-| A procedure only agents follow                                 | `docs/agents/`                                   |
-| What an agent must know on every run                           | `AGENTS.md`, as a fact or a pointer              |
-| Work in progress: specs, tickets, research                     | the ticket tracker                               |
+- What the project is and how to use it: root `README.md`.
+- A step every contributor follows, a command to run: `CONTRIBUTING.md`.
+- A procedure only a maintainer runs (a release, CI conventions): `docs/reference/`, linked from `CONTRIBUTING.md`.
+- A judgement call about how to write code, comments or prose: `CODING_STANDARDS.md`.
+- A rule with no exceptions: a lint step.
+- What a word of the project's domain means: the repo's glossary, or a module's. A tooling or workflow word: the Steering file that uses it.
+- Why a decision was made: an ADR in `docs/adr/`.
+- How the system works now: `docs/reference/`, or a module's README.
+- A procedure only agents follow: `docs/agents/`.
+- What an agent must know on every run: `AGENTS.md`, as a fact or a pointer.
+- Work in progress (specs, tickets, research): the ticket tracker.
 
-The Route step of the retro uses this table. The Steering map lists only Steering files, so a finding that belongs in an ADR or a reference doc has no row there to follow. A Factory repo does not have this file, so `docs/agents/steering.md` carries the table under the same heading, and the Route step names that heading. `test_design_doc.py` fails when the two tables differ. The ticket tracker of the last row is the slot variant described below.
+The Route step of the retro uses this list. The Steering map lists only Steering files, so a finding that belongs in an ADR or a reference doc has no row there to follow. A Factory repo does not have this file, so `docs/agents/steering.md` carries the list under the same heading, and the Route step names that heading. `test_design_doc.py` fails when the two lists differ. The ticket tracker of the last row is the slot variant described below.
 
 ## Ticket tracker slot: `LocalMarkdownTrackerFactory`
 
@@ -357,21 +389,22 @@ The one variant bakelib has. Tickets are markdown files committed in the repo.
 
 ### What it fills in base files
 
-| File                      | Part                                                                     |
-| ------------------------- | ------------------------------------------------------------------------ |
-| `AGENTS.md`               | Agent skills: Issue tracker, Triage labels                               |
-| `docs/agents/steering.md` | Where Retro notes go, the archive and read steps, the tracker's map rows |
-| `CONTRIBUTING.md`         | Tickets: where work is tracked                                           |
+| File                      | Part                                                          |
+| ------------------------- | ------------------------------------------------------------- |
+| `AGENTS.md`               | Agent skills: Issue tracker, Triage labels                    |
+| `docs/agents/steering.md` | The archive and read steps of a retro, the tracker's map rows |
+| `docs/agents/debrief.md`  | Where debriefs go                                             |
+| `CONTRIBUTING.md`         | Tickets: where work is tracked                                |
 
 ### Folders the tracker does not manage
 
 bake writes no file here but the `.gitkeep`. The layout is fixed by `docs/agents/issue-tracker.md` and checked by the `tracker-layout` lint step.
 
-| Path                | Holds                                                                     |
-| ------------------- | ------------------------------------------------------------------------- |
-| `.tracker/backlog/` | Work that is not a spec yet                                               |
-| `.tracker/active/`  | One folder per spec in progress: the spec, tickets, research, Retro notes |
-| `.tracker/archive/` | Completed specs, moved there by a retro                                   |
+| Path                | Holds                                                                  |
+| ------------------- | ---------------------------------------------------------------------- |
+| `.tracker/backlog/` | Work that is not a spec yet                                            |
+| `.tracker/active/`  | One folder per spec in progress: the spec, tickets, research, debriefs |
+| `.tracker/archive/` | Completed specs, moved there by a retro                                |
 
 Nothing here is lasting knowledge. A retro moves what should last to its home in "Which home for which content".
 
@@ -379,25 +412,24 @@ bake writes a `.gitkeep` in each of these three folders, as it does for `docs/ad
 
 ## The retro
 
-The retro is the one routine that changes Steering files, so it is where they are kept small. Its steps are bake's text in `docs/agents/steering.md`. Where Retro notes are stored and read belongs to the ticket tracker variant.
+The retro is the one routine that changes Steering files, so it is where they are kept small. Its steps are bake's text in `docs/agents/steering.md`. Where debriefs are stored and read belongs to the ticket tracker variant.
 
-What exists today: a run writes Retro notes, each line with one of ten labels (`RETRO_LABELS` in `steering.py`), and the retro routes each line to a fix through the Steering map. Every label reports friction a run felt. The retro also looks for three things no run can feel.
+What exists today: a run writes a debrief, each line with one of ten labels (`DEBRIEF_LABELS` in `steering.py`), and the retro routes each line to a fix through the Steering map. Every label reports friction a run felt. The retro also looks for three things no run can feel.
 
 **Text nobody needs.** The prune step finds it, with evidence:
 
-- Retro notes get a `Read` line listing the pointed files the run opened. It is not a label and routes nowhere. A pointed file no run read across a whole spec has a badly worded pointer or is not needed.
-- The retro reads whole: `AGENTS.md` every time, every Steering file an approved edit touches, and the docs of the code its spec changed (the module's README and the `docs/reference/` pages that name it).
-- It proposes lines to cut: stale, said elsewhere, enforced by a lint step, or followed by default. It may propose a doubtful line without proof. The maintainer approves each cut, the retro commit names each one, and a later note restores a line whose mistake comes back.
+- A debrief gets a `Read` line listing the pointed files the run opened. It is not a label and routes nowhere. A pointed file no run read across a whole spec has a badly worded pointer or is not needed.
+- The retro reads whole: `AGENTS.md` every time, every Steering file an approved edit touches, the docs of the code its spec changed (the module's README and the `docs/reference/` pages that name it), and the glossary entries and ADRs its spec touched, checked against the code by the `/domain-modeling` rules.
+- It proposes cuts by the prune rule in the maintenance rules: stale, said elsewhere (the executable copy stays), found by reading the repo, followed by default, too vague to change behaviour, or in conflict with another line. A line that still matters but not on every run moves behind a pointer. It may propose a doubtful line without proof. The maintainer approves each cut, and the retro commit names each one.
 
-**Work done by hand again and again.** A label, Repeated work: steps a run did by hand that a command could do. A run cannot know it repeats another run, so it reports the steps, and the retro sees them in several notes files. The route is a bake command when the steps are always the same, then a skill when they need judgement, then a doc behind a pointer. A command comes first because it adds no text to a Steering file (principle 7).
+**Work done by hand again and again.** A label, Repeated work: steps a run did by hand that a command could do. A run cannot know it repeats another run, so it reports the steps, and the retro sees them in several debriefs. The route is a bake command when the steps are always the same, then a skill when they need judgement, then a doc behind a pointer. A command comes first because it adds no text to a Steering file (principle 7).
 
-**A rule that was written and still broken.** Before a Coding standards finding adds a line, the retro checks whether the rule is already written. When it is, the fix is a lint step or a reworded line, never a second line.
+**A rule that was written and still broken.** The retro never adds a second copy of a written rule. When a finding repeats one, the fix is a lint step or a reworded line.
 
 **What the retro reports besides findings:**
 
 - The size in characters of each file with a budget, before and after its edits, so a retro that only adds text shows in its own commit.
 - Every Factory file the bakebook detaches.
-- Every "(planned)" mark in the repo's docs whose code has landed. The line is fixed text in every repo, and it finds something only where a doc uses the mark, which today is this file.
 
 **When bake's own text is wrong.** A run reports the line as Stale steering and does not need to know who wrote it. The retro cannot edit a Managed block, so the maintenance rules in `docs/agents/steering.md` give the fix, in this order:
 
@@ -414,4 +446,4 @@ Detaching is per file: bake stops updating every Managed block in it, not only t
 3. Change the template and the seams. A patterned part gets a named Template hook and a seam on `_FactoryPart` with an empty default.
 4. Give the file a row in the Steering map (`BAKE_ROWS`, or the variant's rows).
 5. Update the user guide, `docs/site/bakelib/factories.mdx`, with only what a bake user needs.
-6. Run `tests/unit/bakelib/factories/test_design_doc.py`. It fails when the files, Editable blocks and Template hooks named in the parts tables here differ from the code, and skips a row or a file heading marked "(planned)". It also fails when the "Which home for which content" table here differs from the one in the `steering.md` template.
+6. Run `tests/unit/bakelib/factories/test_design_doc.py`. It fails when the files, Editable blocks and Template hooks named in the parts tables here differ from the code, and skips a row or a file heading marked "(planned)". It also fails when the "Which home for which content" list here differs from the one in the `steering.md` template.

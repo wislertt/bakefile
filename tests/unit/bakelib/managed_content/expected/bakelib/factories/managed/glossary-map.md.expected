@@ -1,9 +1,7 @@
-<!-- managed by bakefile; run "bake mc blocks" to see what you may edit -->
+<!-- managed by bakefile; run `bake mc view <path>` to see what you may edit -->
 
 # Glossary Map
 
 ## Contexts
-
-- [Shared glossary](./docs/reference/SHARED-GLOSSARY.md): the terms every repo built with the bakefile Factory shares, managed by bake; add new terms to one of this repo's own glossaries below, never to it
 
 - [GLOSSARY.md](./GLOSSARY.md): this repo's own terms

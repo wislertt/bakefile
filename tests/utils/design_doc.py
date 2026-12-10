@@ -92,17 +92,15 @@ def _doc_files(doc: str) -> dict[str, _DocFile]:
     return {path: doc_file for path, doc_file in files.items() if doc_file.has_parts}
 
 
-def table_under(text: str, heading: str) -> list[list[str]]:
+def list_under(text: str, heading: str) -> list[str]:
     _, found, rest = f"\n{text}".partition(f"\n{heading}\n")
     assert found, f"no heading {heading!r}"
-    rows: list[list[str]] = []
+    items: list[str] = []
     for line in rest.lstrip("\n").splitlines():
-        if not line.startswith("|"):
+        if not line.startswith("- "):
             break
-        cells = _cells(line)
-        if not all(set(cell) <= {"-", ":"} for cell in cells):
-            rows.append(cells)
-    return rows
+        items.append(line.removeprefix("- "))
+    return items
 
 
 def _cells(line: str) -> list[str]:

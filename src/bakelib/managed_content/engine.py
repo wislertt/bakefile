@@ -13,7 +13,7 @@ from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import Literal, NamedTuple, Self, cast
 from urllib.parse import urlparse
 
-HEADER = 'managed by bakefile; run "bake mc blocks" to see what you may edit'
+HEADER = "managed by bakefile; run `bake mc view <path>` to see what you may edit"
 LOCK_FILE = "bake.lock"
 REPO_KEY = "repo"
 LOCK_VERSION = 1
@@ -1070,7 +1070,7 @@ def _outside_a_block(path: str, template: Template, current: str, entry: LockEnt
         )
         lines.append(f"{subject}, by line of the file as bake {written.wrote} it:")
         lines += [f"    {span.describe()}" for span in near]
-        lines.append(f"`bake mc blocks {path}` draws the file with every editable block marked.")
+        lines.append(f"`bake mc view {path}` draws the file with every editable block marked.")
     else:
         lines.append("The file has no editable block.")
     lines.append(f"To change another line, override it in bakefile.py; or {FORCE_OR_DETACH_HINT}.")

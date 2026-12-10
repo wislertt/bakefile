@@ -1,4 +1,4 @@
-<!-- managed by bakefile; run "bake mc blocks" to see what you may edit -->
+<!-- managed by bakefile; run `bake mc view <path>` to see what you may edit -->
 
 # AGENTS.md
 
@@ -7,7 +7,7 @@
 ## Commands
 
 - Quick automated checks (before you commit): `bake lint`.
-- Automated checks (before you call the work done): `bake lint --all-tiers`, then `bake test`.
+- Automated checks (before you open a pull request): `bake lint --all-tiers`, then `bake test`.
 - Read `CONTRIBUTING.md` before running any other command.
 
 ## Read before
@@ -26,7 +26,7 @@
 
 ## Rules
 
-- Run targeted tests (`uv run pytest <path>::<test> -v`) during development. The full suite (`bake test`) takes about 80 seconds; run it before you call the work done.
+- During work, run only the targeted tests for what you changed: `uv run pytest <path>::<test> -v`.
 - Write no docstrings, not even placeholders; the developer adds them where needed.
 - Do not commit automatically.
 - When working from a task list, do exactly the task named (e.g. "1.1") and stop for review.
@@ -36,5 +36,5 @@
 - **Issue tracker**: markdown files in `.tracker/` (committed), not `.scratch/`. Read `docs/agents/issue-tracker.md` before reading or writing a spec or ticket.
 - **Triage labels**: canonical names, unchanged. Read `docs/agents/triage-labels.md` before labelling a ticket.
 - **Domain docs**: multi-context. Read `docs/agents/domain.md` before exploring code or naming a thing.
-- **Retro notes**: write them after every Implement, Automated review and review-fix run, before opening a PR or resolving a ticket. Read `docs/agents/steering.md` before writing them.
+- **Debrief**: write one after every Implement, Automated review and review-fix run, before opening a PR or resolving a ticket. Read `docs/agents/debrief.md` before writing it.
 - **Retro**: read "Running a retro" in `docs/agents/steering.md` before a retro; it replaces a skill's own retro steps.

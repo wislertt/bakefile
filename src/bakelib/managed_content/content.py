@@ -25,7 +25,7 @@ from .engine import (
     write_lock,
     written_from_lock,
 )
-from .view import draw_blocks
+from .view import draw_blocks, draw_index
 
 EXIT_DRIFT = 1
 EXIT_ERROR = 2
@@ -109,7 +109,7 @@ class ManagedContent:
         console.error("run `bake mc sync` to update managed content", markup=False)
         raise typer.Exit(EXIT_DRIFT)
 
-    def blocks(self, path: str | None) -> None:
+    def view(self, path: str | None) -> None:
         with exit_on_error():
             templates = load_templates(self.managed_files, self.values)
             if path is None:
@@ -118,7 +118,7 @@ class ManagedContent:
             path = self._managed_path(path)
             template = templates[path]
             if not template.blocks:
-                console.info(f"{path}: no editable block", markup=False)
+                console.info(f"{path}: no editable block; bake owns every line", markup=False)
                 return
             text = read_file(self.root, path)
             reading = template.read(text) if text is not None else None
@@ -147,14 +147,12 @@ class ManagedContent:
         return written
 
     def _list_files(self, templates: Mapping[str, Template]) -> None:
-        for path in sorted(self.managed_files):
-            if path not in templates:
-                count = "detached"
-            elif (blocks := len(templates[path].blocks)) == 0:
-                count = "no editable block"
-            else:
-                count = f"{blocks} editable block{'s' if blocks > 1 else ''}"
-            console.echo(f"{path}: {count}", **console.VERBATIM, soft_wrap=True)
+        counts = {
+            path: len(templates[path].blocks) if path in templates else None
+            for path in self.managed_files
+        }
+        for line in draw_index(counts):
+            console.echo(line, **console.VERBATIM, soft_wrap=True)
 
     def _managed_path(self, path: str) -> str:
         root, given = self.root.resolve(), (self.root / path).resolve()
@@ -164,7 +162,7 @@ class ManagedContent:
         managed_file = self.managed_files.get(path)
         if managed_file is None:
             raise ManagedContentError(
-                f"{path}: not a managed file; `bake mc blocks` lists the managed files"
+                f"{path}: not a managed file; `bake mc view` lists the managed files"
             )
         if managed_file.detached:
             raise ManagedContentError(f"{path}: detached, bake no longer manages it")

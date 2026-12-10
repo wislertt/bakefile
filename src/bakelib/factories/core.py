@@ -13,7 +13,7 @@ from bakelib.managed_content.engine import load_templates, read_lock, repo_writt
 from bakelib.spaces.base import BaseSpace, LintStep, LintSteps, ManagedSyncStep
 from bakelib.utils import Fetch
 
-from .glossary import BAKEFILE_TOPIC, FACTORY_TOPIC, GlossaryTopic, render_topic
+from .glossary import GlossaryTopic, render_topic
 from .steering import (
     AGENTS_INTRO,
     AGENTS_MD,
@@ -23,12 +23,14 @@ from .steering import (
     CODING_STANDARDS_MD,
     COMMENTS_MD,
     CONTRIBUTING_MD,
+    DEBRIEF_MD,
     GLOSSARY_MAP,
     PROSE_MD,
+    PSTACK_LICENSE_MD,
     STEERING_MD,
     SteeringRow,
     holds_section_heading,
-    render_retro_labels,
+    render_debrief_labels,
     render_rows,
 )
 from .steering_check import CharLimit, check_steering
@@ -42,7 +44,12 @@ CLAUDE_MD = ".claude/CLAUDE.md"
 CLAUDE_MD_TARGET = os.path.join("..", AGENTS_MD)
 _MISSING = "missing"
 SHARED_GLOSSARY = "docs/reference/SHARED-GLOSSARY.md"
+SHARED_GLOSSARY_ENTRY = (
+    f"- [Shared glossary](./{SHARED_GLOSSARY}): the terms this repo shares with other repos, "
+    "managed by bake; add new terms to one of this repo's own glossaries below, never to it"
+)
 ADR_FOLDER = "docs/adr"
+REFERENCE_FOLDER = "docs/reference"
 GITKEEP = ".gitkeep"
 SKILLS_HEADING = "## Agent skills"
 # the block an upgrade from the one-block and body layouts moved its content out of
@@ -70,13 +77,13 @@ class _FactoryPart(BaseSpace):
     def _get_tracker_steering_rows(self) -> list[SteeringRow]:
         return []
 
-    def _get_retro_notes_location(self) -> str | None:
+    def _get_debrief_location(self) -> str | None:
         return None
 
     def _get_retro_read_steps(self) -> str | None:
         return None
 
-    def _get_retro_notes_files(self) -> list[Path]:
+    def _get_debrief_files(self) -> list[Path]:
         return []
 
 
@@ -95,6 +102,7 @@ class BaseFactory(_FactoryPart):
         _check_slots(type(self))
 
     def _get_managed_files(self) -> dict[str, ManagedFile]:
+        topics = self._get_glossary_topics()
         return {
             **super()._get_managed_files(),
             AGENTS_MD: self._agents_md(),
@@ -102,40 +110,46 @@ class BaseFactory(_FactoryPart):
                 __package__, "coding-standards.md"
             ).take_over_hand_file(into=STANDARDS_BODY),
             CONTRIBUTING_MD: self._contributing_md(),
-            COMMENTS_MD: ManagedFile(__package__, "comments.md").take_over_hand_file(),
-            PROSE_MD: ManagedFile(__package__, "prose.md").take_over_hand_file(),
+            COMMENTS_MD: ManagedFile(__package__, "comment-sicko.md").take_over_hand_file(),
+            PROSE_MD: ManagedFile(__package__, "unslop.md").take_over_hand_file(),
+            PSTACK_LICENSE_MD: ManagedFile(__package__, "pstack-license.md"),
             "docs/agents/domain.md": ManagedFile(__package__, "domain.md").take_over_hand_file(),
-            GLOSSARY_MAP: ManagedFile(__package__, "glossary-map.md").take_over_hand_file(
-                into="repo"
-            ),
-            SHARED_GLOSSARY: self._shared_glossary(),
+            GLOSSARY_MAP: self._glossary_map(topics),
+            **({SHARED_GLOSSARY: self._shared_glossary(topics)} if topics else {}),
             STEERING_MD: self._steering_md(),
-            **kept_folders(ADR_FOLDER),
+            DEBRIEF_MD: self._debrief_md(),
+            **kept_folders(ADR_FOLDER, REFERENCE_FOLDER),
         }
 
-    def _steering_md(self) -> ManagedFile:
-        steering = (
-            ManagedFile(__package__, "steering.md")
+    def _debrief_md(self) -> ManagedFile:
+        debrief = (
+            ManagedFile(__package__, "debrief.md")
             .take_over_hand_file()
-            .insert("retro_labels", render_retro_labels())
+            .insert("labels", render_debrief_labels())
         )
-        steering = _insert_filled(
-            steering,
-            [
-                ("notes_location", "{}\n\n", self._get_retro_notes_location()),
-                # the read steps run on into the template's own numbered steps, so no blank line
-                ("retro_read", "{}\n", self._get_retro_read_steps()),
-            ],
+        return _insert_filled(
+            debrief, [("debrief_location", "{}\n\n", self._get_debrief_location())]
         )
+
+    def _steering_md(self) -> ManagedFile:
+        steering = ManagedFile(__package__, "steering.md").take_over_hand_file()
+        # the read steps run on into the template's own steps, so no blank line
+        steering = _insert_filled(steering, [("retro_read", "{}\n", self._get_retro_read_steps())])
         rows = [*BAKE_ROWS, *self._get_tracker_steering_rows()]
         return steering.insert("rows", render_rows(rows))
 
     def _get_glossary_topics(self) -> list[GlossaryTopic]:
-        return [BAKEFILE_TOPIC, FACTORY_TOPIC]
+        return []
 
-    def _shared_glossary(self) -> ManagedFile:
+    def _glossary_map(self, topics: list[GlossaryTopic]) -> ManagedFile:
+        glossary_map = ManagedFile(__package__, "glossary-map.md").take_over_hand_file(into="repo")
+        return _insert_filled(
+            glossary_map, [("shared", "{}\n", SHARED_GLOSSARY_ENTRY if topics else None)]
+        )
+
+    def _shared_glossary(self, topics: list[GlossaryTopic]) -> ManagedFile:
         glossary = ManagedFile(__package__, "shared-glossary.md").take_over_hand_file()
-        for topic in self._get_glossary_topics():
+        for topic in topics:
             glossary = glossary.insert("topics", render_topic(topic))
         return glossary
 
@@ -215,7 +229,7 @@ class BaseFactory(_FactoryPart):
             repo_text,
             pushed_limit=self._char_limit("pushed_char_limit"),
             standards_limit=self._char_limit("standards_char_limit"),
-            retro_notes=self._get_retro_notes_files(),
+            debriefs=self._get_debrief_files(),
             blocks=self._agents_blocks(managed_files, values()),
         )
 
@@ -255,7 +269,10 @@ def _insert_filled(
 
 def kept_folders(*folders: str) -> dict[str, ManagedFile]:
     # one template for every folder, whichever class declares it
-    return {f"{folder}/{GITKEEP}": ManagedFile(__package__, "gitkeep") for folder in folders}
+    return {
+        f"{folder}/{GITKEEP}": ManagedFile.from_text("", package=__package__, name="gitkeep")
+        for folder in folders
+    }
 
 
 def _check_slots(cls: type[BaseSpace]) -> None:

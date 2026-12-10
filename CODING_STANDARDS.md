@@ -1,4 +1,4 @@
-<!-- managed by bakefile; run "bake mc blocks" to see what you may edit -->
+<!-- managed by bakefile; run `bake mc view <path>` to see what you may edit -->
 
 # CODING_STANDARDS.md
 
@@ -8,16 +8,25 @@ Mechanical rules live in the automated checks (`bake lint --all-tiers`). This fi
 
 - Multi-line docstrings use NumPy format.
 
-## Spaces: the seam rule
+## Library scope
 
-Every repo- or stack-dependent part of a Space is a named seam a repo reaches without copying. A repo that must copy a method, a template or a private name to change one thing ends up with a staging package. New and changed Spaces are reviewed against this rule.
+`src/` holds only general-purpose code. A piece may be opinionated, but any repo can opt into it as it is, and nothing in it names or assumes a specific project. A need specific to particular projects, teams or organisations belongs outside `src/`, in code that subclasses and overrides ours (`docs/site/concepts/sharing-tasks.mdx`). Every part that differs between downstream repos or stacks is a named seam, so extending bakefile never means copying its code or using a private name. A change that needs such a copy has found a missing seam. Review every change under `src/` against these rules.
+
+## Naming
+
+- A reusable Bakebook's class name ends in its kind: `Space`, `Utils`, `Vars`, `EnvBakebook`, or `Factory` for a Space that sets up part of a Factory. Any other ends in `Bakebook`.
+- The `Base` prefix marks a class that does not work until the user adds to it, such as `BaseSpace`. A class complete as it is has no `Base`, even when others build on it.
 
 ## Comments
 
-- A comment is one line and says why, not what. When unsure, leave it out.
-- A review checks every comment the diff adds against `docs/agents/comments.md` and reports each one that fails.
+- A review checks every comment the diff adds against `docs/agents/pstack/comment-sicko.md` and reports each one that fails.
+- A constraint comment says `do not remove`, `do not change wording`, or `talk to X before changing`. Keep it only when its rule is about something we cannot change. Otherwise offer the cheapest type, runtime check, test, or CI lint that enforces the rule, and wait for approval. If approved, encode the rule, then delete the comment. If not, delete the comment and report the constraint as open.
+- `TODO`, `WAITING` and `SOMEDAY` comments stay. They override `comment-sicko.md`. Each names the work concisely in the form `MARKER(fields): text`, with any date as `YYYY-MM-DD`.
+- `TODO` may name an owner, a date or both: `TODO(owner, 2027-03-01): text`.
+- `WAITING` must name a revisit date and should link what it waits on: `WAITING(2027-03-01): drop the flag once https://github.com/org/repo/pull/123 ships`.
+- `SOMEDAY` carries no commitment and may name an owner: `SOMEDAY(owner): text`.
 
 ## Prose
 
 - One name per thing. One idea per sentence. Name the mechanism or the number.
-- A review checks the prose the diff adds (docs, commit messages, PR bodies, tickets) against `docs/agents/prose.md` and reports each line that fails.
+- A review checks the prose the diff adds (docs, commit messages, PR bodies, tickets) against `docs/agents/pstack/unslop.md` and reports each line that fails.

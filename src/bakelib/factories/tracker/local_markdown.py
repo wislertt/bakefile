@@ -6,7 +6,7 @@ from bakelib.factories.steering import Load, SteeringRow
 from bakelib.managed_content import ManagedFile
 from bakelib.spaces.base import LintStep, LintSteps
 
-from .layout import KEPT_FOLDERS, TRACKER, check_tracker_layout, retro_notes_files
+from .layout import KEPT_FOLDERS, TRACKER, check_tracker_layout, debrief_files
 
 ISSUE_TRACKER_MD = "docs/agents/issue-tracker.md"
 TRIAGE_LABELS_MD = "docs/agents/triage-labels.md"
@@ -19,7 +19,7 @@ STEERING_ROWS = [
     ),
     SteeringRow(f"`{TRIAGE_LABELS_MD}`", Load.POINTED, "Explore", "Stale steering"),
 ]
-RETRO_NOTES_LOCATION = Path(__file__).parent / "retro-notes-location.md"
+DEBRIEF_LOCATION = Path(__file__).parent / "debrief-location.md"
 RETRO_READ_STEPS = Path(__file__).parent / "retro-read-steps.md"
 LOCAL_INTRO = """\
 # Issue tracker: local markdown in `.tracker/`
@@ -74,11 +74,11 @@ class LocalMarkdownTrackerFactory(BaseTicketTrackerFactory):
     def _get_tracker_steering_rows(self) -> list[SteeringRow]:
         return [*super()._get_tracker_steering_rows(), *STEERING_ROWS]
 
-    def _get_retro_notes_location(self) -> str | None:
-        return RETRO_NOTES_LOCATION.read_text(encoding="utf-8")
+    def _get_debrief_location(self) -> str | None:
+        return DEBRIEF_LOCATION.read_text(encoding="utf-8")
 
     def _get_retro_read_steps(self) -> str | None:
         return RETRO_READ_STEPS.read_text(encoding="utf-8")
 
-    def _get_retro_notes_files(self) -> list[Path]:
-        return retro_notes_files(Path.cwd())
+    def _get_debrief_files(self) -> list[Path]:
+        return debrief_files(Path.cwd())

@@ -40,19 +40,21 @@ The other files are written with default blocks, so review the diff. After a for
 
 ## What you get
 
-| File                                | bake writes                                                           | Editable blocks              |
-| ----------------------------------- | --------------------------------------------------------------------- | ---------------------------- |
-| `AGENTS.md`                         | The title, **Commands**, **Read before**, **Rules**, **Agent skills** | `intro`, `pointers`, `rules` |
-| `.claude/CLAUDE.md`                 | A link to `AGENTS.md`, for Claude Code                                |                              |
-| `CODING_STANDARDS.md`               | The opening, **Comments**, **Prose**                                  | `body`                       |
-| `docs/agents/comments.md`           | The comment rules a review applies, one comment at a time             |                              |
-| `docs/agents/prose.md`              | The prose rules for docs, commit messages, PR bodies and tickets      |                              |
-| `CONTRIBUTING.md`                   | **Read first**, **Setup and checks**, **Workflow**, **Tickets**       | `repo`                       |
-| `docs/agents/steering.md`           | Steering rules, Retro notes, retro steps, **Steering map**            | `repo`                       |
-| `docs/agents/domain.md`             | How agents read the glossaries and `docs/adr/`                        |                              |
-| `GLOSSARY-MAP.md`                   | The Shared glossary entry                                             | `repo`                       |
-| `docs/reference/SHARED-GLOSSARY.md` | [The Shared glossary](#the-shared-glossary)                           |                              |
-| `docs/adr/.gitkeep`                 | The managed header, so the folder is in git                           |                              |
+| File                                  | bake writes                                                           | Editable blocks              |
+| ------------------------------------- | --------------------------------------------------------------------- | ---------------------------- |
+| `AGENTS.md`                           | The title, **Commands**, **Read before**, **Rules**, **Agent skills** | `intro`, `pointers`, `rules` |
+| `.claude/CLAUDE.md`                   | A link to `AGENTS.md`, for Claude Code                                |                              |
+| `CODING_STANDARDS.md`                 | The opening, **Comments**, **Prose**                                  | `body`                       |
+| `docs/agents/pstack/comment-sicko.md` | The comment rules a review applies, one comment at a time             |                              |
+| `docs/agents/pstack/unslop.md`        | The prose rules for docs, commit messages, PR bodies and tickets      |                              |
+| `CONTRIBUTING.md`                     | **Read first**, **Setup and checks**, **Workflow**, **Tickets**       | `repo`                       |
+| `docs/agents/steering.md`             | Steering rules, retro steps, **Steering map**                         | `repo`                       |
+| `docs/agents/debrief.md`              | The debrief format and labels, and where debriefs go                  |                              |
+| `docs/agents/domain.md`               | How agents read the glossaries and `docs/adr/`                        |                              |
+| `GLOSSARY-MAP.md`                     | The Shared glossary entry, when there is one                          | `repo`                       |
+| `docs/reference/SHARED-GLOSSARY.md`   | [The Shared glossary](#the-shared-glossary), only when it has topics  |                              |
+| `docs/adr/.gitkeep`                   | The managed header, so the folder is in git                           |                              |
+| `docs/reference/.gitkeep`             | The managed header, so the folder is in git                           |                              |
 
 `LocalMarkdownTrackerFactory` adds:
 
@@ -87,7 +89,8 @@ Each kind of content has one home, and other files point to it. Your repo carrie
 | A procedure only a maintainer runs (a release, CI conventions) | `docs/reference/`, linked from `CONTRIBUTING.md` |
 | A judgement call about code, comments or prose                 | `CODING_STANDARDS.md`, block `body`              |
 | A rule with no exceptions                                      | A [lint step](/bakelib/stepped-commands)         |
-| What a word means                                              | Your own glossary, or a module's `GLOSSARY.md`   |
+| What a word of your project's domain means                     | Your own glossary, or a module's `GLOSSARY.md`   |
+| What a tooling or workflow word means                          | The Steering file that uses it                   |
 | Why a decision was made                                        | An ADR in `docs/adr/`                            |
 | How the system works now                                       | `docs/reference/`, or a module's README          |
 | A procedure only agents follow                                 | A doc of your own in `docs/agents/`              |
@@ -100,7 +103,7 @@ When `AGENTS.md` points to a doc of your own, give that doc a row in the `repo` 
 
 A repo changes a Factory file in two ways.
 
-**Free prose goes in an editable block.** `bake mc blocks <path>` draws a file with its editable blocks marked. `bake mc sync` keeps what you write there.
+**Free prose goes in an editable block.** `bake mc view <path>` draws a file with its editable blocks marked. `bake mc sync` keeps what you write there.
 
 **A structured change goes through the bakebook class**, by a setting or by overriding a method:
 
@@ -112,7 +115,7 @@ A repo changes a Factory file in two ways.
 | Tickets in `CONTRIBUTING.md`                 | `_get_contributing_tickets()`                                           |
 | The opening of `issue-tracker.md`            | `_get_issue_tracker_intro()`                                            |
 | The tracker rows of the Steering map         | `_get_tracker_steering_rows()`                                          |
-| Where Retro notes go                         | `_get_retro_notes_location()`, `_get_retro_notes_files()`               |
+| Where debriefs go                            | `_get_debrief_location()`, `_get_debrief_files()`                       |
 | The first steps of a retro                   | `_get_retro_read_steps()`                                               |
 | The Shared glossary terms                    | `_get_glossary_topics()`                                                |
 | A lint step or a managed sync step           | Remove its name in `_get_lint_steps()` or `_get_managed_sync_steps()`   |
@@ -125,7 +128,7 @@ class MyBakebook(LocalMarkdownTrackerFactory, BaseFactory):
         return "- Open a pull request into `main`. A maintainer squash-merges it."
 ```
 
-The three `AGENTS.md` seams each return a dict from an id to one line, composed with `super()`: add a line under a new id, and drop an inherited one by leaving its id out. bake's own lines are not in a seam, so no class can drop or reorder them: its two pointers under **Read before**, and the **Domain docs**, **Retro notes** and **Retro** lines.
+The three `AGENTS.md` seams each return a dict from an id to one line, composed with `super()`: add a line under a new id, and drop an inherited one by leaving its id out. bake's own lines are not in a seam, so no class can drop or reorder them: its two pointers under **Read before**, and the **Domain docs**, **Debrief** and **Retro** lines.
 
 ```python
 class MyBakebook(LocalMarkdownTrackerFactory, BaseFactory):
@@ -194,40 +197,40 @@ A Factory adds three fast lint steps. Each failure names the file and the fix.
     - a `##` heading sits in the `pointers` or `rules` block of `AGENTS.md`; a section of your own goes in a pointed doc, and a `###` heading inside `rules` may group rules
     - `AGENTS.md` points to a `.md` or `.mdx` file with no row on the map (a folder row such as `docs/adr/` covers the files in it)
     - a map row with Load `pointed` is not reachable from `AGENTS.md` within two pointers
-    - a Retro notes file is malformed (see below)
+    - a debrief is malformed (see below)
 - **`claude-md-link`** fails when `.claude/CLAUDE.md` is missing, is a regular file, or points anywhere but `AGENTS.md`. `bake mc sync --force` fixes it.
-- **`tracker-layout`** (from `LocalMarkdownTrackerFactory`) fails when `.tracker/` has a top-level entry other than `backlog`, `active`, `archive` and `.scratch` that git does not ignore, a ticket not named `NN-<slug>.md` or without a `Status:` line, or a notes file with a name `docs/agents/issue-tracker.md` does not allow.
+- **`tracker-layout`** (from `LocalMarkdownTrackerFactory`) fails when `.tracker/` has a top-level entry other than `backlog`, `active`, `archive` and `.scratch` that git does not ignore, a ticket not named `NN-<slug>.md` or without a `Status:` line, or a debrief with a name `docs/agents/issue-tracker.md` does not allow.
 
 The path rules check only text you write: files bake does not manage, editable blocks you have changed, and the lines the pointers and rules seams add. A backticked span is read as a path only when it looks like one, so a command (`bake lint`), a placeholder (`active/<slug>/`) or code (`os.path`) is never reported. Outside `AGENTS.md` a span counts only when it has a `/` and starts with an entry at the repo root.
 
-### Retro notes
+### Debriefs
 
-Every Implement, Automated review and review-fix run writes a Retro notes file: what in the repo slowed it down, one fact per line. A retro later routes each line to an edit through the Steering map. `docs/agents/steering.md` in your repo gives the labels, the file names and the steps.
+Every Implement, Automated review and review-fix run writes a debrief: what in the repo slowed it down, one fact per line. A retro later routes each line to an edit through the Steering map. `docs/agents/debrief.md` in your repo gives the labels and the file names, and `docs/agents/steering.md` gives the retro steps.
 
-The `steering` step fails on a notes file with more than ten lines, a line over 200 characters, a line not shaped `- **<Label>**: <fact>`, or a label not in the Retro notes table. The one `Read` line, which lists the pointed files the run opened, stands outside the ten lines and the 200 characters; a second `Read` line fails.
+The `steering` step fails on a debrief with more than ten lines, a line over 200 characters, a line not shaped `- **<Label>**: <fact>`, or a label not in the Labels list of `docs/agents/debrief.md`. The one `Read` line, which lists the pointed files the run opened, stands outside the ten lines and the 200 characters; a second `Read` line fails.
 
 ## The Shared glossary
 
-`docs/reference/SHARED-GLOSSARY.md` gives every Factory repo the same definitions of the terms they share. bake writes it whole, and new terms of your own go in your own glossary, which bake never reads or writes. Nothing checks that your glossary does not repeat a shared term.
+`docs/reference/SHARED-GLOSSARY.md` gives every repo built from your Factory the same definitions of the domain terms they share, such as your company's business words. `BaseFactory` ships no terms, so bake writes neither the file nor its `GLOSSARY-MAP.md` entry until your Factory returns a topic; returning none again deletes the file on the next sync. bake writes it whole, and new terms of your own go in your own glossary, which bake never reads or writes. Nothing checks that your glossary does not repeat a shared term.
 
-The terms come in **glossary topics**, each a `##` heading. `BaseFactory` ships two, **Bakefile** and **Factory**. Adjust them in `_get_glossary_topics()`, with `GlossaryTerm` and `GlossaryTopic` from `bakelib.factories`:
+The terms come in **glossary topics**, each a `##` heading. Return them from `_get_glossary_topics()`, with `GlossaryTerm` and `GlossaryTopic` from `bakelib.factories`:
 
 ```python
 from bakelib import BaseFactory, LocalMarkdownTrackerFactory
 from bakelib.factories import GlossaryTerm, GlossaryTopic
+
+BILLING = GlossaryTopic(
+    "Billing",
+    intro="Terms every service of ours shares.",
+    terms=(GlossaryTerm("Invoice", "A request for payment.", avoid="bill"),),
+)
 
 
 class MyBakebook(LocalMarkdownTrackerFactory, BaseFactory):
     bake_manage_content = True
 
     def _get_glossary_topics(self) -> list[GlossaryTopic]:
-        bakefile, factory = super()._get_glossary_topics()
-        billing = GlossaryTopic(
-            "Billing",
-            intro="Terms every service of ours shares.",
-            terms=(GlossaryTerm("Invoice", "A request for payment.", avoid="bill"),),
-        )
-        return [bakefile.without_term("Editable block"), factory, billing]
+        return [*super()._get_glossary_topics(), BILLING]
 ```
 
-`with_term` replaces the term of the same name or appends a new one, and `without_term` removes one (it fails on a name the topic does not have); both return a new topic. A term has a `name`, a `definition` of one or two sentences and an optional `avoid` line, the words not to use for it.
+`with_terms` takes any number of terms: each replaces the term of the same name in place, or is appended. `without_terms` removes the named terms, and fails without removing any if one is missing. Both return a new topic, so a child Factory extends its parent's topic with `with_terms`. To pass a group, unpack a tuple, such as `with_terms(*FACTORY_TERMS)`. bakefile's own words are there too, `BAKEFILE_TOPIC` and `FACTORY_TERMS`, for a repo that wants them; they are tooling words, so most repos do not. A term has a `name`, a `definition` of one or two sentences and an optional `avoid` line, the words not to use for it.

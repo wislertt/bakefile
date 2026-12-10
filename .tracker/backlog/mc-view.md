@@ -2,7 +2,7 @@
 
 Status: needs-triage
 
-Raised on 2026-12-09, after mc-blocks shipped ([../active/mc-blocks/spec.md](../active/mc-blocks/spec.md), PR #192). Two problems, shipped together because they edit the same strings.
+Raised on 2026-12-09, after mc-blocks shipped ([../archive/mc-blocks/spec.md](../archive/mc-blocks/spec.md), PR #192). Two problems, shipped together because they edit the same strings.
 
 The command is the only noun in the `mc` group: `sync` and `lock` are verbs. It stopped listing blocks in PR #192 and draws the file now, so the name names what the command once did; its own help text reads "Show a managed file with its editable blocks marked".
 

@@ -33,6 +33,13 @@ from bakelib import (
     ZervFlowFactory,
     params,
 )
+from bakelib.factories import (
+    BAKEFILE_TOPIC,
+    FACTORY,
+    FACTORY_SLOT,
+    FACTORY_TERMS,
+    GlossaryTopic,
+)
 from bakelib.spaces.github_actions import (
     ZERV_FLOW_PYTHON_LIB,
     ZervFlowJobs,
@@ -106,6 +113,10 @@ class MyBakebook(
         mise_tools = super()._get_mise_tools()
         mise_tools.remove("pipx:bakefile[extras=locked]")
         return mise_tools
+
+    def _get_glossary_topics(self) -> list[GlossaryTopic]:
+        # bakefile is the product here, so its own words are shared domain terms
+        return [BAKEFILE_TOPIC.with_terms(FACTORY, FACTORY_SLOT, *FACTORY_TERMS)]
 
     def _get_zerv_flow_jobs(self) -> ZervFlowJobs:
         jobs = super()._get_zerv_flow_jobs()

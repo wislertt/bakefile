@@ -1,4 +1,4 @@
-// managed by bakefile; run "bake mc blocks" to see what you may edit
+// managed by bakefile; run `bake mc view <path>` to see what you may edit
 const types = ["feat", "fix", "chore", "docs", "style", "refactor", "perf", "test", "build", "ci", "revert"]
 
 const types_glob = `{${types.join(",")}}`

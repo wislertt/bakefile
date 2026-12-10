@@ -76,7 +76,7 @@ One spec builds every planned item of the design doc:
 
 28. As a repo maintainer, I want `bake mc sync` to write `CONTRIBUTING.md`, so that every Factory repo has the same route for contributors.
 29. As a contributor, I want a "Read first" part pointing to `CODING_STANDARDS.md`, `GLOSSARY-MAP.md` and `docs/adr/`, so that I find the standards, the vocabulary and the decisions.
-30. As a contributor, I want a "Setup and checks" part with the three check commands plus `bake setup-dev`, `bake update` and `bake --help`, so that I can set up and verify my work.
+30. As a contributor, I want a "Setup and checks" part with the three check commands plus how to install `bake` globally (uv or mise), `bake setup-dev`, `bake update` and `bake --help`, so that I can set up and verify my work.
 31. As a contributor, I want a Tickets part that says where work is tracked, so that I know where to file and find work.
 32. As a repo maintainer, I want the Tickets part filled by the ticket tracker variant, so that the base Factory names no tracker.
 33. As a repo maintainer, I want a "More to read" Editable block for my architecture, test and maintainer docs, so that the file routes to what only my repo has.
@@ -205,7 +205,7 @@ Added after the maintainer's review of `AGENTS.md` and `CODING_STANDARDS.md` (`r
     ```
 
 - **`docs/agents/comments.md` and `docs/agents/prose.md`** are declared by `BaseFactory` as fixed text with no Editable block. A repo adds its own rules in its block of `CODING_STANDARDS.md` and changes a fixed line through its bakebook class (principle 4). Neither file has a budget: both are pointed.
-- **Their text is written in bake's own words** from the pstack skills `no-comments` and `unslop`, which the design doc names as the source. Left out: the skills' own steps, the persona voice, flags for a fix run, lines about one language, and the `unslop` rule on dashes and parentheses.
+- **`comments.md` copies the pstack agent `comment-sicko` as written, and `prose.md` copies the `unslop` rules as written**; the design doc names both sources.
 - **The Comments and Prose sections** become a summary and a review line each. The draft is in note 5 of the review checklist.
 - **A review reports and does not delete.** The review-fix run removes what the review reports.
 - **The one-line comment step** is a named lint step of the Python Space, for `#` comments in Python files: two comment lines in a row fail. The Factory does not know the stack, so it ships no such step. The ticket counts what the step reports on this repo before it changes any comment, and sets the exceptions (such as a licence header) from that count.
@@ -252,8 +252,8 @@ Added after the maintainer's review of `AGENTS.md` and `CODING_STANDARDS.md` (`r
 
 ## Further Notes
 
-- ruff's docstring convention setting cannot replace the NumPy line in this repo's `CODING_STANDARDS.md` (ticket 11's Comments). Open decision for the maintainer: the line stays in the block, or it is deleted. Story 100 leaves it in until that is decided.
-- Not verified: the licence of `no-comments` (`unslop` is MIT), whether a review subagent gets `AGENTS.md` in its context, whether a Factory repo can be without the `lint` pre-commit hook, and how many comments the one-line step reports on this repo.
+- ruff's docstring convention setting cannot replace the NumPy line in this repo's `CODING_STANDARDS.md` (ticket 11's Comments). The maintainer decided to keep the line in the block.
+- Not verified: whether a review subagent gets `AGENTS.md` in its context, whether a Factory repo can be without the `lint` pre-commit hook, and how many comments the one-line step reports on this repo.
 - The design doc's research links point into this folder. The retro that archives this spec updates them.
 - No study measures whether agents follow pointers. The `Read` line is this repo's own measure.
 - The exact Workflow text is refined after the structure is built.

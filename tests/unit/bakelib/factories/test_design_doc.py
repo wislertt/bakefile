@@ -1,15 +1,16 @@
 from pathlib import Path
 
 from bakelib import BaseFactory, LocalMarkdownTrackerFactory
+from bakelib.factories import BAKEFILE_TOPIC, GlossaryTopic
 from bakelib.managed_content import ManagedFile
 from bakelib.spaces.base import BaseSpace
-from tests.utils.design_doc import design_doc_differences, table_under
+from tests.utils.design_doc import design_doc_differences, list_under
 
 DESIGN_DOC = Path(__file__).parents[4] / "src" / "bakelib" / "factories" / "README.md"
 GLOSSARY_MAP = "GLOSSARY-MAP.md"
 SHARED_GLOSSARY = "docs/reference/SHARED-GLOSSARY.md"
 STEERING = "docs/agents/steering.md"
-CONTENT_TABLE = "Which home for which content"
+CONTENT_LIST = "Which home for which content"
 SMALL_DOC = """\
 ## Base Factory (`BaseFactory`)
 
@@ -43,6 +44,10 @@ class PlainSpace(BaseSpace):
 
 class FactoryBakebook(LocalMarkdownTrackerFactory, BaseFactory):
     bake_manage_content = True
+
+    # a topic makes bake write the Shared glossary, which the design doc describes
+    def _get_glossary_topics(self) -> list[GlossaryTopic]:
+        return [BAKEFILE_TOPIC]
 
 
 def _factory_files(bakebook: BaseSpace) -> dict[str, ManagedFile]:
@@ -143,16 +148,15 @@ def test_a_row_that_loses_its_planned_mark_is_compared() -> None:
     ]
 
 
-def test_steering_md_carries_the_content_table_of_the_design_doc() -> None:
+def test_steering_md_carries_the_content_list_of_the_design_doc() -> None:
     template = FactoryBakebook()._get_managed_files()[STEERING].read_template()
 
-    in_doc = table_under(DESIGN_DOC.read_text(encoding="utf-8"), f"### {CONTENT_TABLE}")
-    assert in_doc[0] == ["Content", "Home"]
-    assert ["Why a decision was made", "an ADR in `docs/adr/`"] in in_doc
-    assert table_under(template, f"## {CONTENT_TABLE}") == in_doc
+    in_doc = list_under(DESIGN_DOC.read_text(encoding="utf-8"), f"### {CONTENT_LIST}")
+    assert "Why a decision was made: an ADR in `docs/adr/`." in in_doc
+    assert list_under(template, f"## {CONTENT_LIST}") == in_doc
 
 
-def test_table_under_reads_the_rows_below_a_heading_up_to_the_first_other_line() -> None:
-    doc = "# Doc\n\n## Homes\n\n| A  | B |\n| -- | - |\n| x  | `y` |\n\nText.\n\n| c | d |\n"
+def test_list_under_reads_the_items_below_a_heading_up_to_the_first_other_line() -> None:
+    doc = "# Doc\n\n## Homes\n\n- x: `y`.\n- z: w.\n\nText.\n\n- c: d.\n"
 
-    assert table_under(doc, "## Homes") == [["A", "B"], ["x", "`y`"]]
+    assert list_under(doc, "## Homes") == ["x: `y`.", "z: w."]

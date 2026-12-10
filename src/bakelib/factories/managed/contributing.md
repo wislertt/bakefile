@@ -9,9 +9,10 @@
 
 ## Setup and checks
 
+- Install the `bake` CLI once, globally: `uv tool install "bakefile[locked]"` or `mise use -g 'pipx:bakefile[extras=locked]'`.
 - Set up the repo: `bake setup-dev`.
 - Quick automated checks (before you commit): `bake lint`.
-- Automated checks (before you call the work done): `bake lint --all-tiers`, then `bake test`.
+- Automated checks (before you open a pull request): `bake lint --all-tiers`, then `bake test`.
 - Update tools and dependencies: `bake update`.
 - Every other command: `bake --help`.
 

@@ -9,13 +9,15 @@ CODING_STANDARDS_MD = "CODING_STANDARDS.md"
 CONTRIBUTING_MD = "CONTRIBUTING.md"
 GLOSSARY_MAP = "GLOSSARY-MAP.md"
 STEERING_MD = "docs/agents/steering.md"
-COMMENTS_MD = "docs/agents/comments.md"
-PROSE_MD = "docs/agents/prose.md"
+DEBRIEF_MD = "docs/agents/debrief.md"
+PSTACK_DIR = "docs/agents/pstack"
+COMMENTS_MD = f"{PSTACK_DIR}/comment-sicko.md"
+PROSE_MD = f"{PSTACK_DIR}/unslop.md"
+PSTACK_LICENSE_MD = f"{PSTACK_DIR}/LICENSE.md"
 # a heading that opens a section of the repo's own, not a line under bake's
 SECTION_HEADING = "## "
 HEADINGS = ("File", "Load", "Read by", "Edit when")
-RETRO_HEADINGS = ("Label", "Routes to")
-RETRO_LABELS = {
+DEBRIEF_LABELS = {
     "Navigation": "an `AGENTS.md` pointer or a doc",
     "Automated checks": "the lint command, a hook or CI",
     "Coding standards": "`CODING_STANDARDS.md`",
@@ -25,7 +27,10 @@ RETRO_LABELS = {
     "Information access": "access to logs or a service",
     "Stale steering": "fix the wrong or outdated line",
     "Human correction": "the label it reveals, from a maintainer's review comment",
-    "Repeated work": "a bake command, else a skill, else a doc behind a pointer",
+    "Repeated work": (
+        "a bake command, else a skill, else a doc behind a pointer. Report the steps the run "
+        "did by hand; the retro spots the repeats across debriefs"
+    ),
 }
 
 
@@ -52,8 +57,8 @@ def render_rows(rows: list[SteeringRow]) -> str:
     return render_table(HEADINGS, [astuple(row) for row in rows])
 
 
-def render_retro_labels() -> str:
-    return render_table(RETRO_HEADINGS, list(RETRO_LABELS.items()))
+def render_debrief_labels() -> str:
+    return "".join(f"- **{label}**: {routes}.\n" for label, routes in DEBRIEF_LABELS.items())
 
 
 def render_table(headings: tuple[str, ...], rows: list[tuple[str, ...]]) -> str:
@@ -103,7 +108,13 @@ BAKE_ROWS = [
         "Explore, Implement",
         "Navigation, Stale steering",
     ),
-    SteeringRow("`docs/agents/steering.md`", Load.POINTED, "Retro", "Stale steering"),
+    SteeringRow(f"`{STEERING_MD}`", Load.POINTED, "Retro", "Stale steering"),
+    SteeringRow(
+        f"`{DEBRIEF_MD}`",
+        Load.POINTED,
+        "Implement, Automated review, Retro",
+        "Stale steering",
+    ),
     SteeringRow("`docs/agents/domain.md`", Load.POINTED, "Explore", "Navigation, Stale steering"),
     SteeringRow(
         "`GLOSSARY-MAP.md` and the glossaries it lists",

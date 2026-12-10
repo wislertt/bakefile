@@ -1,4 +1,4 @@
-<!-- managed by bakefile; run "bake mc blocks" to see what you may edit -->
+<!-- managed by bakefile; run `bake mc view <path>` to see what you may edit -->
 
 # Domain Docs
 
@@ -13,19 +13,18 @@ If a glossary doesn't exist, or `docs/adr/` holds no ADR yet, **proceed silently
 
 ## File structure
 
-This repo is multi-context: `GLOSSARY-MAP.md` at the root lists two kinds of glossary, each with its path.
+`GLOSSARY-MAP.md` at the root lists every glossary this repo uses, each with its path.
 
-- **The Shared glossary** (`docs/reference/SHARED-GLOSSARY.md`): the terms every repo built with the bakefile Factory shares. bake writes it from `bakefile.py`, so never edit it or add terms to it; `bake mc sync` reverts any change.
+- **A Shared glossary**, when the map lists one (`docs/reference/SHARED-GLOSSARY.md`): terms this repo shares with other repos. bake writes it, so never edit it or add terms to it; `bake mc sync` reverts any change.
 - **This repo's own glossaries**: every other entry in the map, wherever the map says they live. New terms go in one of these.
 
 ```
 /
 ├── GLOSSARY-MAP.md                      ← where every glossary lives
-├── docs/
-│   ├── adr/
-│   │   ├── 0001-event-sourced-orders.md
-│   │   └── 0002-postgres-for-write-model.md
-│   └── reference/SHARED-GLOSSARY.md     ← written by bake
+├── GLOSSARY.md                          ← this repo's own terms
+├── docs/adr/
+│   ├── 0001-event-sourced-orders.md
+│   └── 0002-postgres-for-write-model.md
 └── src/
 ```
 
@@ -33,7 +32,7 @@ This repo is multi-context: `GLOSSARY-MAP.md` at the root lists two kinds of glo
 
 When your output names a domain concept (in an issue title, a refactor proposal, a hypothesis, a test name), use the term as defined in the glossaries `GLOSSARY-MAP.md` lists. Don't drift to synonyms a glossary explicitly avoids.
 
-If the concept you need isn't in any of them yet, that's a signal: either you're inventing language the project doesn't use (reconsider) or there's a real gap (note it for `/domain-modeling`, which adds it to this repo's own glossary, never to the Shared glossary).
+If the concept you need isn't in any of them yet, that's a signal: either you're inventing language the project doesn't use (reconsider) or there's a real gap (note it for `/domain-modeling`, which adds it to this repo's own glossary, never to a Shared glossary).
 
 ## Flag ADR conflicts
 

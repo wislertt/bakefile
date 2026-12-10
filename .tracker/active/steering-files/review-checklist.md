@@ -34,108 +34,109 @@ Each "Decide" line is a place where the build differs from the spec or the desig
         - [x] Your four rules under `## Working rules` (the heading becomes `## Rules` in ticket 13).
         - [x] Agent skills, the five lines: Issue tracker, Triage labels, Domain docs, Retro notes, Retro.
         - [x] The placeholder text a new repo gets in each Editable block (in the template).
-- [ ] `CODING_STANDARDS.md`
-    - Reviewed. Changes asked: section 11, notes 4, 5 and 6. One decision is open: the NumPy docstring line (note 4).
+- [x] `CODING_STANDARDS.md`
+    - Reviewed. Changes asked: section 11, notes 4, 5 and 6.
     - [x] Decide: the title is now bake's fixed text, so the opening line can sit under it.
         - Change asked: the opening line names the full check command (section 11, note 4).
     - [x] Your "Reference" list became "House rules", with the dash rule added.
         - Change asked: "House rules" and the dash rule are deleted for now (section 11, note 4).
     - [x] Your tagline was removed. "The lint command runs `ruff` and `ty`." was kept.
         - Change asked: that line is deleted (section 11, note 4).
-    - [ ] The NumPy docstring line stays (ruff's convention setting cannot replace it; reason in ticket 11's Comments).
-        - Open: keep the line, or delete it (section 11, note 4).
-- [ ] `CONTRIBUTING.md`
-    - [ ] The file is now managed (taken over). Check the "Read first", "Setup and checks", Workflow and Tickets text bake writes.
-    - [ ] Three of your lines that repeated bake's text were removed from your block.
-    - [ ] The Editable block was renamed from `body` to `repo`.
-- [ ] `docs/agents/steering.md`
-    - [ ] The retro steps: Archive, Read, Route, Prune, Report, Close.
-    - [ ] Decide: the "(planned)" report is fixed text in every repo. Story 54 says bakefile only.
-    - [ ] Decide: the content table is copied here ("Which home for which content"). A test fails if it differs from the design doc.
-    - [ ] The Repeated work label in Retro notes.
-- [ ] `docs/agents/domain.md` (two-line change)
+    - [x] The NumPy docstring line stays (ruff's convention setting cannot replace it; reason in ticket 11's Comments).
+        - Decided: keep the line (section 11, note 4).
+- [x] `CONTRIBUTING.md`
+    - [x] The file is now managed (taken over). Check the "Read first", "Setup and checks", Workflow and Tickets text bake writes.
+        - Change made: "Setup and checks" opens with a line on installing the `bake` CLI globally with uv or mise.
+    - [x] Three of your lines that repeated bake's text were removed from your block.
+    - [x] The Editable block was renamed from `body` to `repo`.
+- [x] `docs/agents/steering.md`
+    - [x] The retro steps: Archive, Read, Route, Prune, Report, Close.
+    - [x] Decide: the "(planned)" report is fixed text in every repo. Story 54 says bakefile only.
+    - [x] Decide: the content table is copied here ("Which home for which content"). A test fails if it differs from the design doc.
+    - [x] The Repeated work label in Retro notes.
+- [x] `docs/agents/domain.md` (two-line change)
 
 ## 2. Where your moved text landed
 
 Check nothing was lost or reworded on the way.
 
-- [ ] `docs/reference/ci-caching.md` (CI caching, moved whole from `CONTRIBUTING.md`)
-- [ ] `docs/reference/releasing.md` (release material, moved whole)
-- [ ] `docs/site/getting-started/installation.mdx` ("Trying a beta or release candidate", both pre-release sections)
-- [ ] `tests/README.md`
-    - [ ] The `bakebook2` procedure from `AGENTS.md`.
-    - [ ] One sentence reworded to drop the path `.git/info/exclude` (the steering check reported it as dead inside a worktree).
-    - [ ] Known gap: the Test Utilities list names files `tests/utils/` does not hold.
+- [x] `docs/reference/ci-caching.md` (CI caching, moved whole from `CONTRIBUTING.md`)
+- [x] `docs/reference/releasing.md` (release material, moved whole)
+- [x] `docs/site/getting-started/installation.mdx` ("Trying a beta or release candidate", both pre-release sections)
+- [x] `tests/README.md`
+    - [x] The `bakebook2` procedure from `AGENTS.md`.
+    - [x] One sentence reworded to drop the path `.git/info/exclude` (the steering check reported it as dead inside a worktree).
+    - [x] Known gap: the Test Utilities list names files `tests/utils/` does not hold.
 
 ## 3. The design doc
 
-- [ ] `src/bakelib/factories/README.md`
-    - [ ] Implementers edited it to match what they built. Read the whole diff: this file is the standard, so every changed sentence is a changed decision.
-    - [ ] The "830 against 946" line was dropped.
-    - [ ] The remaining "(planned)" marks are still true.
+- [x] `src/bakelib/factories/README.md`
+    - [x] Implementers edited it to match what they built. Read the whole diff: this file is the standard, so every changed sentence is a changed decision.
+    - [x] The "830 against 946" line was dropped.
+    - [x] The remaining "(planned)" marks are still true.
 
 ## 4. Templates (what every Factory repo gets)
 
 The files in section 1 are these templates rendered for this repo. Read them for wording, since other repos get the same text.
 
-- [ ] `src/bakelib/factories/managed/agents.md`
-- [ ] `src/bakelib/factories/managed/coding-standards.md`
-- [ ] `src/bakelib/factories/managed/contributing.md`
-- [ ] `src/bakelib/factories/managed/steering.md`
-- [ ] `src/bakelib/factories/managed/domain.md`
-- [ ] `src/bakelib/factories/managed/gitkeep` (and `docs/adr/.gitkeep`, the three tracker `.gitkeep` files)
+- [x] `src/bakelib/factories/managed/agents.md`
+- [x] `src/bakelib/factories/managed/coding-standards.md`
+- [x] `src/bakelib/factories/managed/contributing.md`
+- [x] `src/bakelib/factories/managed/steering.md`
+- [x] `src/bakelib/factories/managed/domain.md`
+- [x] `src/bakelib/factories/managed/gitkeep` (and `docs/adr/.gitkeep`, the three tracker `.gitkeep` files)
 
 ## 5. Public behaviour changes
 
-- [ ] Breaking: `pushed_line_limit` is removed. `pushed_char_limit = 6000` and `standards_char_limit = 12000` replace it. Check the two numbers.
-- [ ] Decide: the `Read` line stands outside the ten-line and 200-character limits, and a second `Read` line fails the check. The spec did not ask for either. (`src/bakelib/factories/steering_check.py`)
-- [ ] Decide: `_get_issue_tracker_skill()` and `_get_triage_labels_skill()` now return only the text after the bold label, so an existing override renders differently. (`src/bakelib/factories/tracker/local_markdown.py`)
-- [ ] New seams `_get_contributing_tickets()` and `_get_contributing_workflow()`. (`src/bakelib/factories/core.py`)
-- [ ] New `ZervFlowFactory`, and `MyBakebook` in `bakefile.py` now lists it. (`src/bakelib/factories/zerv_flow.py`)
-- [ ] Decide: ERA001 is a class setting, `PythonSpace.ruff_extend_select`, not ruff config as story 62 says. (`src/bakelib/spaces/python/space.py`)
-- [ ] `template_blocks` is now public and `.gitkeep` gets a `#` header. (`src/bakelib/managed_content/engine.py`)
-- [ ] Sync notes `agents-md-intro` and `coding-standards-title` tell an upgraded repo what to delete by hand.
-- [ ] Known quirk: `bake mc sync` stops with "expected '## Workflow'" when the class swap and a `CONTRIBUTING.md` block edit land together.
+- [x] Breaking: `pushed_line_limit` is removed. `pushed_char_limit = 6000` and `standards_char_limit = 12000` replace it. Check the two numbers.
+- [x] Decide: the `Read` line stands outside the ten-line and 200-character limits, and a second `Read` line fails the check. The spec did not ask for either. (`src/bakelib/factories/steering_check.py`)
+- [x] Decide: `_get_issue_tracker_skill()` and `_get_triage_labels_skill()` now return only the text after the bold label, so an existing override renders differently. (`src/bakelib/factories/tracker/local_markdown.py`)
+- [x] New seams `_get_contributing_tickets()` and `_get_contributing_workflow()`. (`src/bakelib/factories/core.py`)
+- [x] New `ZervFlowFactory`, and `MyBakebook` in `bakefile.py` now lists it. (`src/bakelib/factories/zerv_flow.py`)
+- [x] Decide: ERA001 is a class setting, `PythonSpace.ruff_extend_select`, not ruff config as story 62 says. (`src/bakelib/spaces/python/space.py`)
+- [x] `template_blocks` is now public and `.gitkeep` gets a `#` header. (`src/bakelib/managed_content/engine.py`)
+- [x] Sync notes `agents-md-intro` and `coding-standards-title` tell an upgraded repo what to delete by hand.
+- [x] Known quirk: `bake mc sync` stops with "expected '## Workflow'" when the class swap and a `CONTRIBUTING.md` block edit land together.
 
 ## 6. Site docs
 
-- [ ] `docs/site/bakelib/factories.mdx` (trimmed from 2,444 to 1,943 words, with the "what goes where" guide)
-- [ ] `docs/site/bakelib/managed-content.mdx`
-- [ ] `docs/site/bakelib/spaces.mdx`
+- [x] `docs/site/bakelib/factories.mdx` (trimmed from 2,444 to 1,943 words, with the "what goes where" guide)
+- [x] `docs/site/bakelib/managed-content.mdx`
+- [x] `docs/site/bakelib/spaces.mdx`
 
 ## 7. Tests
 
 A skim is enough: the suite passes (4,991 passed, 1 skipped, 3 xfailed).
 
-- [ ] `tests/unit/bakelib/factories/test_design_doc.py` and `tests/utils/design_doc.py` (the doc-versus-code test; check it compares what you want compared)
-- [ ] `tests/unit/bakelib/factories/test_factory.py`, `test_zerv_flow.py`, `test_slots.py`
-- [ ] The `*.expected` files under `tests/unit/bakelib/factories/managed/`
+- [x] `tests/unit/bakelib/factories/test_design_doc.py` and `tests/utils/design_doc.py` (the doc-versus-code test; check it compares what you want compared)
+- [x] `tests/unit/bakelib/factories/test_factory.py`, `test_zerv_flow.py`, `test_slots.py`
+- [x] The `*.expected` files under `tests/unit/bakelib/factories/managed/`
 
 ## 8. Process
 
-- [ ] Hook skipped: the first commits of tickets 02, 03, 07, 08 and 09 were made with `SKIP=lint`. Lint was rerun after every merge and passes now.
-- [ ] Read the Retro notes in `retro/` (one per ticket, plus the review fix).
-- [ ] Left as is: `**_: bool` (ruff ARG001 needs it).
+- [x] Hook skipped: the first commits of tickets 02, 03, 07, 08 and 09 were made with `SKIP=lint`. Lint was rerun after every merge and passes now.
+- [x] Read the Retro notes in `retro/` (one per ticket, plus the review fix).
+- [x] Left as is: `**_: bool` (ruff ARG001 needs it).
 
 ## 9. Your steps, when you name them
 
-- [ ] Run the retro on this spec. The spec names it as the check of the retro steps. It archives this folder and updates the design doc's research links.
-- [ ] Squash merge `factory` to `main`, and push.
+- [x] Run the retro on this spec. The spec names it as the check of the retro steps. It archives this folder and updates the design doc's research links.
+- [x] Squash merge `factory` to `main`, and push.
 
 ## 10. Agreed after the review started (not built yet)
 
 The `AGENTS.md` design we agreed in the grilling session. The design doc holds it, marked "(planned)", and the spec has stories 70 to 80.
 
-- [ ] Read the planned bullets and rows under `AGENTS.md` in `src/bakelib/factories/README.md`.
-- [ ] Ticket 13: fixed `## Rules` heading, `pointers` and `rules` blocks, no `##` heading of the repo's own.
-- [ ] Ticket 14: one seam each for Read before, Rules and Agent skills (`_get_agents_pointers()`, `_get_agents_rules()`, `_get_agents_skills()`).
-- [ ] Ticket 16 (resolved): PoC of no `(editable)` comment in any managed file. Read its `## Answer`: the comments cannot go everywhere, because in workflow and config files a comment is the fixed line between two blocks.
-- [ ] Ticket 17: a template fails to load when only blank text separates two blocks or bakefile values.
-- [ ] Ticket 18: `bake mc blocks`, and an error for an edit outside a block that names the nearest blocks.
-- [ ] Ticket 19: one first line for every managed file, `managed by bakefile; run "bake mc blocks" to see what you may edit`.
-- [ ] Ticket 20: drop the `(editable)` comments that are only labels (the other four Steering markdown files; inline blocks and pins if a test passes).
-- [ ] Ticket 15: `AGENTS.md` without `(editable)` comments, with the first line of ticket 19.
-- [ ] Decided, nothing to build: the `## Agent skills` heading keeps its name.
+- [x] Read the planned bullets and rows under `AGENTS.md` in `src/bakelib/factories/README.md`.
+- [x] Ticket 13: fixed `## Rules` heading, `pointers` and `rules` blocks, no `##` heading of the repo's own.
+- [x] Ticket 14: one seam each for Read before, Rules and Agent skills (`_get_agents_pointers()`, `_get_agents_rules()`, `_get_agents_skills()`).
+- [x] Ticket 16 (resolved): PoC of no `(editable)` comment in any managed file. Read its `## Answer`: the comments cannot go everywhere, because in workflow and config files a comment is the fixed line between two blocks.
+- [x] Ticket 17: a template fails to load when only blank text separates two blocks or bakefile values.
+- [x] Ticket 18: `bake mc blocks`, and an error for an edit outside a block that names the nearest blocks.
+- [x] Ticket 19: one first line for every managed file, `managed by bakefile; run "bake mc blocks" to see what you may edit`.
+- [x] Ticket 20: drop the `(editable)` comments that are only labels (the other four Steering markdown files; inline blocks and pins if a test passes).
+- [x] Ticket 15: `AGENTS.md` without `(editable)` comments, with the first line of ticket 19.
+- [x] Decided, nothing to build: the `## Agent skills` heading keeps its name.
 
 ## 11. Review notes (changes asked, not built yet)
 
@@ -207,3 +208,14 @@ Notes from the line-by-line review. They become tickets together, and are built 
     - `CODING_STANDARDS.md` then ends after Prose.
     - It changes the part table under `CODING_STANDARDS.md` and the "Bake's pointers" bullet under `AGENTS.md` in `src/bakelib/factories/README.md`.
     - To check when built: whether a review subagent gets `AGENTS.md` in its context on its own. If it does not, the line goes under Read first in `CONTRIBUTING.md`, which `/code-review` always reads.
+7. **`docs/agents/steering.md`: split out the Debrief, and rename Retro notes to Debrief.** Built and committed (`86796a8c`); the drafts are deleted.
+    - `docs/agents/debrief.md` (new managed file): the format, the labels as a list, and the location hook. Every Implement, Automated review and review-fix run reads it, so it stays small.
+    - `docs/agents/steering.md` keeps the Maintenance rules, the retro steps, "Which home" (now a list) and the Steering map. Only an edit to a Steering file or a retro reads it.
+    - Cuts in `steering.md`: the "Read this file before…" sentence, the `AGENTS.md` holds pointers rule, the mechanical-rule line, the list of `AGENTS.md` editable blocks, the `writing-for-agents` line, the restore sentence in Close, and the "(planned)" report item (bakefile only; the design doc's own opening line already says to remove the mark when its code lands).
+    - Prune: one rule in the Maintenance rules holds the cut tests (stale, said elsewhere with the executable copy kept, found by reading the repo, followed by default, too vague, in conflict, or move behind a pointer). The retro's Prune step points to it, and also reads the glossary entries and ADRs the spec touched, checked against the code by the `/domain-modeling` rules. Source: Matt's pruning lessons (crash course 05-steering 09 to 11, cohort 02-domain-language 07 to 10, 06-feedback-loops 02).
+    - Rename: "Retro notes" becomes "Debrief" (glossary _Avoid_: retro notes, session log, learnings), and the `retro/` folder of a spec becomes `debriefs/`. The `AGENTS.md` line becomes "**Debrief**: write one after every … run … Read `docs/agents/debrief.md` before writing it." No migration: only `.tracker/active/steering-files/retro/` exists, and the Factory has not shipped.
+    - Bug fix: the template numbers the retro steps from `3.`, assuming the `retro_read` hook gives exactly two (`steering.md@BaseFactory.expected` starts at `3.`). Decided: option A, the steps become bullets named in bold (`- **Route**: …`), in the template and in the hook text, so no step count is assumed.
+    - No default for a repo with no tracker: the ticket tracker slot is required (`_check_slots`), so only the `BaseFactory` snapshot renders without one.
+    - Two-column tables become lists (labels, "Which home"); the Steering map stays a table.
+    - It changes: `render_retro_labels()`, the `_get_retro_notes_*` seams and `retro-notes-location.md`, `tracker/layout.py` (`retro` folder checks), the steering check, the Shared glossary, the Factory file list and design doc tables, the Steering map rows, tests and snapshots.
+    - Open: Matt deletes a superseded ADR, while `/domain-modeling`'s `ADR-FORMAT.md` keeps it with a `superseded by` status.

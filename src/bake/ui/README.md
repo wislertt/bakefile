@@ -238,7 +238,7 @@ The runners own processes, threads, fail-fast and the exit code; they send event
 
 Pieces the batch display and the console helpers share:
 
-- `MARKS`: one mark per meaning, `ASCII_MARKS` when the console's encoding has no Unicode (`supports_unicode()`, the rule `console.ARROW` follows): `●` (`*`) an entry or a step starts, `✓`/`✗` (`+`/`x`) a result, `!` a warning, `❯` (`>`) a shell command, `│` (`|`) gutter of captured output and of an editable block in `bake mc blocks`, `┌`/`└` (`/`/`\`) the frame around that block, `←` (`<-`) points at the name of an inline one.
+- `MARKS`: one mark per meaning, `ASCII_MARKS` when the console's encoding has no Unicode (`supports_unicode()`, the rule `console.ARROW` follows): `●` (`*`) an entry or a step starts, `✓`/`✗` (`+`/`x`) a result, `!` a warning, `❯` (`>`) a shell command, `│` (`|`) gutter of captured output and of an editable block in `bake mc view`, `┌`/`└` (`/`/`\`) the frame around that block, `←` (`<-`) points at the name of an inline one.
 - `format_duration(seconds)`: `0.8s`, `1m05s`.
 - `result_line(name, exit_code, seconds, name_width=..., name_style=..., status=..., note=..., indent=...)`: `✓ name  time`, `! name  time`, `- name  note  time` or `✗ name  exit N  time`; `name_style` is `bold`, or `dim` for a command inside a step.
 - `start_line(name, command, name_width=...)`: `● name  $ command`; `command=None` prints `● name` alone.

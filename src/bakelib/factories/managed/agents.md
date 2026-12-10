@@ -7,7 +7,7 @@ Say what this repo is in one to three sentences, with the fact a newcomer gets w
 ## Commands
 
 - Quick automated checks (before you commit): `bake lint`.
-- Automated checks (before you call the work done): `bake lint --all-tiers`, then `bake test`.
+- Automated checks (before you open a pull request): `bake lint --all-tiers`, then `bake test`.
 - Read `CONTRIBUTING.md` before running any other command.
 
 ## Read before
@@ -31,5 +31,5 @@ Say what this repo is in one to three sentences, with the fact a newcomer gets w
 
 {% hook skills %}
 - **Domain docs**: multi-context. Read `docs/agents/domain.md` before exploring code or naming a thing.
-- **Retro notes**: write them after every Implement, Automated review and review-fix run, before opening a PR or resolving a ticket. Read `docs/agents/steering.md` before writing them.
+- **Debrief**: write one after every Implement, Automated review and review-fix run, before opening a PR or resolving a ticket. Read `docs/agents/debrief.md` before writing it.
 - **Retro**: read "Running a retro" in `docs/agents/steering.md` before a retro; it replaces a skill's own retro steps.

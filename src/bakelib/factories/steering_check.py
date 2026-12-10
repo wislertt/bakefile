@@ -9,8 +9,9 @@ from .steering import (
     AGENTS_POINTERS,
     AGENTS_RULES,
     CODING_STANDARDS_MD,
+    DEBRIEF_LABELS,
+    DEBRIEF_MD,
     GLOSSARY_MAP,
-    RETRO_LABELS,
     SECTION_HEADING,
     STEERING_MD,
     Load,
@@ -18,8 +19,8 @@ from .steering import (
 
 MAP_HEADING = "## Steering map"
 DOC_SUFFIXES = (".md", ".mdx")
-NOTES_MAX_LINES = 10
-NOTES_MAX_CHARS = 200
+DEBRIEF_MAX_LINES = 10
+DEBRIEF_MAX_CHARS = 200
 READ_LINE = "Read"
 # name: the fix a `##` heading inside the block needs
 SECTION_FIXES = {
@@ -91,14 +92,14 @@ def check_steering(
     *,
     pushed_limit: CharLimit,
     standards_limit: CharLimit,
-    retro_notes: list[Path],
+    debriefs: list[Path],
     blocks: Mapping[str, BlockLines] | None = None,
 ) -> None:
     report_problems(
         [
             *_problems(root, repo_text, pushed_limit, standards_limit),
             *_section_problems(blocks or {}),
-            *(p for notes in retro_notes for p in _notes_problems(root, notes)),
+            *(p for debrief in debriefs for p in _debrief_problems(root, debrief)),
         ]
     )
 
@@ -260,35 +261,36 @@ def _doc_pointers(root: Path, agents: str) -> Iterator[str]:
             yield span
 
 
-def _notes_problems(root: Path, notes: Path) -> Iterator[str]:
-    name = notes.relative_to(root).as_posix()
+def _debrief_problems(root: Path, debrief: Path) -> Iterator[str]:
+    name = debrief.relative_to(root).as_posix()
     lines = [
         (number, line)
-        for number, line in enumerate(notes.read_text(encoding="utf-8").splitlines(), 1)
+        for number, line in enumerate(debrief.read_text(encoding="utf-8").splitlines(), 1)
         if line.strip()
     ]
     read_line_numbers = [number for number, line in lines if _label(line) == READ_LINE]
     facts = [(number, line) for number, line in lines if number not in read_line_numbers]
-    if len(facts) > NOTES_MAX_LINES:
+    if len(facts) > DEBRIEF_MAX_LINES:
         yield (
-            f"{name}: {len(facts)} lines, over the limit of {NOTES_MAX_LINES}; keep the facts "
+            f"{name}: {len(facts)} lines, over the limit of {DEBRIEF_MAX_LINES}; keep the facts "
             "that matter most"
         )
     for number in read_line_numbers[1:]:
         yield f"{name}:{number}: a second `{READ_LINE}` line; list every file on one"
     for number, line in facts:
         where = f"{name}:{number}"
-        if len(line) > NOTES_MAX_CHARS:
+        if len(line) > DEBRIEF_MAX_CHARS:
             yield (
-                f"{where}: {len(line)} characters, over the limit of {NOTES_MAX_CHARS}; shorten it"
+                f"{where}: {len(line)} characters, over the limit of {DEBRIEF_MAX_CHARS}; "
+                "shorten it"
             )
         label = _label(line)
         if label is None:
             yield f"{where}: not a `- **<Label>**: <fact>` line; rewrite it as one"
-        elif label not in RETRO_LABELS:
+        elif label not in DEBRIEF_LABELS:
             yield (
-                f"{where}: unknown label `{label}`; use a label from the Retro notes "
-                f"table in {STEERING_MD}"
+                f"{where}: unknown label `{label}`; use a label from the Labels list "
+                f"in {DEBRIEF_MD}"
             )
 
 

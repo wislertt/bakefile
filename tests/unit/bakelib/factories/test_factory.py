@@ -16,14 +16,22 @@ from bakelib import (
     BaseFactory,
     LocalMarkdownTrackerFactory,
 )
-from bakelib.factories import BaseTicketTrackerFactory, GlossaryTerm, GlossaryTopic
+from bakelib.factories import (
+    BAKEFILE_TOPIC,
+    FACTORY,
+    FACTORY_SLOT,
+    FACTORY_TERMS,
+    BaseTicketTrackerFactory,
+    GlossaryTerm,
+    GlossaryTopic,
+)
 from bakelib.managed_content import ManagedFile
 from bakelib.spaces.base import ManagedSyncStep
 from tests.utils.cli import exit_code
 from tests.utils.markdown import section
 from tests.utils.stepped import documented_lint_steps, plan_rows
 
-HEADER = '<!-- managed by bakefile; run "bake mc blocks" to see what you may edit -->\n\n'
+HEADER = "<!-- managed by bakefile; run `bake mc view <path>` to see what you may edit -->\n\n"
 TITLE = "# AGENTS.md\n\n"
 INTRO_MARKER = "<!-- (editable) the title and what this repo is -->\n\n"
 INTRO_STUB = (
@@ -32,7 +40,7 @@ INTRO_STUB = (
 COMMANDS = (
     "## Commands\n\n"
     "- Quick automated checks (before you commit): `bake lint`.\n"
-    "- Automated checks (before you call the work done): `bake lint --all-tiers`, "
+    "- Automated checks (before you open a pull request): `bake lint --all-tiers`, "
     "then `bake test`.\n"
     "- Read `CONTRIBUTING.md` before running any other command.\n\n"
 )
@@ -58,9 +66,9 @@ TRACKER_SKILLS = (
 BASE_SKILLS = (
     "- **Domain docs**: multi-context. "
     "Read `docs/agents/domain.md` before exploring code or naming a thing.\n"
-    "- **Retro notes**: write them after every Implement, Automated review and "
+    "- **Debrief**: write one after every Implement, Automated review and "
     "review-fix run, before opening a PR or resolving a ticket. "
-    "Read `docs/agents/steering.md` before writing them.\n"
+    "Read `docs/agents/debrief.md` before writing it.\n"
     '- **Retro**: read "Running a retro" in `docs/agents/steering.md` before a retro; '
     "it replaces a skill's own retro steps.\n"
 )
@@ -428,7 +436,7 @@ class TestSync:
             "docs/agents/issue-tracker.md",
             "docs/agents/triage-labels.md",
             "docs/agents/domain.md",
-            "docs/agents/steering.md",
+            "docs/agents/debrief.md",
             "docs/agents/steering.md",
         ]
         for pointer in pointers:
@@ -527,7 +535,7 @@ class TestAgentSeams:
 
 
 KEPT_FOLDERS = ["docs/adr", ".tracker/backlog", ".tracker/active", ".tracker/archive"]
-GITKEEP_TEXT = '# managed by bakefile; run "bake mc blocks" to see what you may edit\n'
+GITKEEP_TEXT = "# managed by bakefile; run `bake mc view <path>` to see what you may edit\n"
 
 
 class TestRequiredFolders:
@@ -696,15 +704,27 @@ def _terms(project: Path, topic: str) -> list[str]:
     return re.findall(r"^\*\*(.+)\*\*:$", topic_text, re.MULTILINE)
 
 
+class WithBakefileTopic(MyBakebook):
+    def _get_glossary_topics(self) -> list[GlossaryTopic]:
+        return [BAKEFILE_TOPIC]
+
+
 class TestSharedGlossary:
-    def test_writes_the_default_topics_with_their_terms(self, project: Path) -> None:
+    def test_ships_no_shared_glossary_by_default(self, project: Path) -> None:
         result = _bake(project, "mc", "sync")
+
+        assert result.exit_code == 0, result.output
+        assert not (project / SHARED).exists()
+        assert "Shared glossary" not in (project / "GLOSSARY-MAP.md").read_text()
+
+    def test_a_topic_writes_the_shared_glossary(self, project: Path) -> None:
+        result = _bake(project, "mc", "sync", bakebook=WithBakefileTopic)
 
         assert result.exit_code == 0, result.output
         text = (project / SHARED).read_text()
         assert text.startswith(f"{HEADER}# Shared glossary\n")
         assert "Add new terms to this repo's own glossary" in text
-        assert _topics(project) == ["Bakefile", "Factory"]
+        assert _topics(project) == ["Bakefile"]
         assert _terms(project, "Bakefile") == [
             "Bakebook",
             "Space",
@@ -712,74 +732,76 @@ class TestSharedGlossary:
             "Editable block",
             "Managed block",
         ]
-        assert _terms(project, "Factory") == [
+        assert "https://bakefile.wisl.dev" in text
+
+    def test_dropping_every_topic_deletes_the_shared_glossary(self, project: Path) -> None:
+        _bake(project, "mc", "sync", bakebook=WithBakefileTopic)
+
+        result = _bake(project, "mc", "sync")
+
+        assert result.exit_code == 0, result.output
+        assert not (project / SHARED).exists()
+
+    def test_bakefile_expands_its_topic_with_the_factory_terms(self, project: Path) -> None:
+        class BakefileRepo(MyBakebook):
+            def _get_glossary_topics(self) -> list[GlossaryTopic]:
+                return [BAKEFILE_TOPIC.with_terms(FACTORY, FACTORY_SLOT, *FACTORY_TERMS)]
+
+        _bake(project, "mc", "sync", bakebook=BakefileRepo)
+
+        assert _topics(project) == ["Bakefile"]
+        assert _terms(project, "Bakefile") == [
+            "Bakebook",
+            "Space",
+            "Managed file",
+            "Editable block",
+            "Managed block",
             "Factory",
             "Factory slot",
             "Ticket tracker",
             "Steering file",
             "Steering map",
-            "Retro notes",
+            "Debrief",
         ]
-        assert "https://bakefile.wisl.dev" in text.split("\n## Bakefile\n", 1)[1]
 
-    def test_with_term_replaces_a_term_of_the_same_name_in_place(self, project: Path) -> None:
+    def test_with_terms_replaces_in_place_and_appends_in_order(self) -> None:
         sharper = GlossaryTerm("Space", "A Space, as this repo says it.", avoid="mixin")
+        task = GlossaryTerm("Factory task", "One kind of agent run.")
 
-        class Sharper(MyBakebook):
-            def _get_glossary_topics(self) -> list[GlossaryTopic]:
-                return [t.with_term(sharper) for t in super()._get_glossary_topics()[:1]]
+        topic = BAKEFILE_TOPIC.with_terms(sharper, task)
 
-        _bake(project, "mc", "sync", bakebook=Sharper)
-
-        assert _terms(project, "Bakefile") == [
+        assert [t.name for t in topic.terms] == [
             "Bakebook",
             "Space",
             "Managed file",
             "Editable block",
             "Managed block",
-        ]
-        assert "**Space**:\nA Space, as this repo says it.\n_Avoid_: mixin\n\n**Managed" in (
-            (project / SHARED).read_text()
-        )
-
-    def test_with_term_appends_a_new_term_and_without_term_removes_one(self, project: Path) -> None:
-        class Adjusted(MyBakebook):
-            def _get_glossary_topics(self) -> list[GlossaryTopic]:
-                bakefile, factory = super()._get_glossary_topics()
-                return [
-                    bakefile.without_term("Space"),
-                    factory.with_term(GlossaryTerm("Factory task", "One kind of agent run.")),
-                ]
-
-        _bake(project, "mc", "sync", bakebook=Adjusted)
-
-        assert _terms(project, "Bakefile") == [
-            "Bakebook",
-            "Managed file",
-            "Editable block",
-            "Managed block",
-        ]
-        assert _terms(project, "Factory") == [
-            "Factory",
-            "Factory slot",
-            "Ticket tracker",
-            "Steering file",
-            "Steering map",
-            "Retro notes",
             "Factory task",
         ]
-        assert (
-            (project / SHARED).read_text().endswith("**Factory task**:\nOne kind of agent run.\n")
-        )
+        assert topic.terms[1] == sharper
 
-    def test_without_term_of_a_missing_term_fails(self) -> None:
+    def test_with_terms_keeps_the_last_of_two_terms_with_one_name(self) -> None:
+        first = GlossaryTerm("Widget", "A thing.")
+        last = GlossaryTerm("Widget", "A better thing.")
+
+        topic = GlossaryTopic("Mine").with_terms(first, last)
+
+        assert topic.terms == (last,)
+
+    def test_without_terms_removes_several(self) -> None:
+        topic = BAKEFILE_TOPIC.without_terms("Space", "Managed block")
+
+        assert [t.name for t in topic.terms] == ["Bakebook", "Managed file", "Editable block"]
+
+    def test_without_terms_with_a_missing_name_fails_and_removes_nothing(self) -> None:
         topic = GlossaryTopic("Mine", terms=(GlossaryTerm("Widget", "A thing."),))
 
         with pytest.raises(ValueError, match="glossary topic 'Mine' has no term 'Gadget'"):
-            topic.without_term("Gadget")
+            topic.without_terms("Widget", "Gadget")
+        assert [t.name for t in topic.terms] == ["Widget"]
 
     def test_a_child_factory_adds_a_topic_through_super(self, project: Path) -> None:
-        class ChildFactory(MyBakebook):
+        class ChildFactory(WithBakefileTopic):
             def _get_glossary_topics(self) -> list[GlossaryTopic]:
                 mine = GlossaryTopic(
                     "Billing",
@@ -790,7 +812,7 @@ class TestSharedGlossary:
 
         _bake(project, "mc", "sync", bakebook=ChildFactory)
 
-        assert _topics(project) == ["Bakefile", "Factory", "Billing"]
+        assert _topics(project) == ["Bakefile", "Billing"]
         assert (
             (project / SHARED)
             .read_text()
@@ -800,34 +822,31 @@ class TestSharedGlossary:
             )
         )
 
-    def test_an_override_without_super_drops_a_topic(self, project: Path) -> None:
-        class NoBakefileTopic(MyBakebook):
-            def _get_glossary_topics(self) -> list[GlossaryTopic]:
-                return [t for t in super()._get_glossary_topics() if t.name != "Bakefile"]
 
-        _bake(project, "mc", "sync", bakebook=NoBakefileTopic)
-
-        assert _topics(project) == ["Factory"]
-
-
-MAP_HEAD = (
-    "# Glossary Map\n\n## Contexts\n\n"
-    "- [Shared glossary](./docs/reference/SHARED-GLOSSARY.md): the terms every repo built with "
-    "the bakefile Factory shares, managed by bake; add new terms to one of this repo's own "
-    "glossaries below, never to it\n\n"
+MAP_HEAD = "# Glossary Map\n\n## Contexts\n\n"
+SHARED_LINE = (
+    "- [Shared glossary](./docs/reference/SHARED-GLOSSARY.md): the terms this repo shares with "
+    "other repos, managed by bake; add new terms to one of this repo's own glossaries below, "
+    "never to it\n"
 )
 HAND_MAP_ENTRIES = (
     "- `<vault>/repos/a/GLOSSARY.md`: the a repo\n- `<vault>/repos/b/GLOSSARY.md`: the b repo\n"
 )
+ROOT_ENTRY = "- [GLOSSARY.md](./GLOSSARY.md): this repo's own terms\n"
 
 
 class TestGlossaryMap:
-    def test_lists_the_shared_glossary_then_the_root_glossary(self, project: Path) -> None:
+    def test_lists_only_the_root_glossary_by_default(self, project: Path) -> None:
         result = _bake(project, "mc", "sync")
 
         assert result.exit_code == 0, result.output
+        assert (project / "GLOSSARY-MAP.md").read_text() == f"{HEADER}{MAP_HEAD}{ROOT_ENTRY}"
+
+    def test_lists_the_shared_glossary_first_when_there_is_one(self, project: Path) -> None:
+        _bake(project, "mc", "sync", bakebook=WithBakefileTopic)
+
         assert (project / "GLOSSARY-MAP.md").read_text() == (
-            f"{HEADER}{MAP_HEAD}- [GLOSSARY.md](./GLOSSARY.md): this repo's own terms\n"
+            f"{HEADER}{MAP_HEAD}{SHARED_LINE}{ROOT_ENTRY}"
         )
 
     def test_never_writes_the_repo_glossary(self, project: Path) -> None:
@@ -844,19 +863,29 @@ class TestGlossaryMap:
         assert (project / "GLOSSARY-MAP.md").read_text() == f"{HEADER}{MAP_HEAD}{HAND_MAP_ENTRIES}"
         assert _editable(project, "GLOSSARY-MAP.md") == {"repo": HAND_MAP_ENTRIES}
 
-    def test_force_keeps_the_entries_of_an_existing_map(self, project: Path) -> None:
-        hand = f"# Glossary Map\n\n## Contexts\n\n{HAND_MAP_ENTRIES}"
-        (project / "GLOSSARY-MAP.md").write_text(hand)
+    def test_takes_over_an_existing_map_and_keeps_its_entries(self, project: Path) -> None:
+        (project / "GLOSSARY-MAP.md").write_text(f"{MAP_HEAD}{HAND_MAP_ENTRIES}")
 
-        refused = _bake(project, "mc", "sync")
-        forced = _bake(project, "mc", "sync", "--force")
+        result = _bake(project, "mc", "sync")
+
+        assert result.exit_code == 0, result.output
+        assert (project / "GLOSSARY-MAP.md").read_text() == f"{HEADER}{MAP_HEAD}{HAND_MAP_ENTRIES}"
+
+    def test_force_adds_the_shared_line_to_an_existing_map(self, project: Path) -> None:
+        (project / "GLOSSARY-MAP.md").write_text(f"{MAP_HEAD}{HAND_MAP_ENTRIES}")
+
+        refused = _bake(project, "mc", "sync", bakebook=WithBakefileTopic)
+        forced = _bake(project, "mc", "sync", "--force", bakebook=WithBakefileTopic)
 
         assert refused.exit_code == 2
         assert forced.exit_code == 0, forced.output
-        assert (project / "GLOSSARY-MAP.md").read_text() == f"{HEADER}{MAP_HEAD}{HAND_MAP_ENTRIES}"
+        assert (project / "GLOSSARY-MAP.md").read_text() == (
+            f"{HEADER}{MAP_HEAD}{SHARED_LINE}{HAND_MAP_ENTRIES}"
+        )
 
 
 STEERING = "docs/agents/steering.md"
+DEBRIEF = "docs/agents/debrief.md"
 STEERING_HEADING = "| File | Load | Read by | Edit when |"
 HAND_ROWS = (
     "| File              | Load    | Read by   | Edit when  |\n"
@@ -875,7 +904,7 @@ def _section(project: Path, heading: str) -> str:
 
 
 def _step(project: Path, name: str) -> str:
-    steps = re.split(r"^\d\. ", _section(project, "Running a retro"), flags=re.MULTILINE)
+    steps = re.split(r"^- ", _section(project, "Running a retro"), flags=re.MULTILINE)
     return next(step for step in steps if step.startswith(f"**{name}**: "))
 
 
@@ -889,20 +918,25 @@ class TestSteering:
         headings = re.findall(r"^## (.+)$", text, re.MULTILINE)
         assert headings == [
             "Maintenance rules",
-            "Retro notes",
             "Running a retro",
             "Which home for which content",
             "Steering map",
         ]
-        assert "`writing-for-agents`" in text.split("\n## Retro notes\n", 1)[0]
 
-    def test_retro_notes_list_every_label(self, project: Path) -> None:
+    def test_sync_writes_debrief_md_with_the_format_and_labels(self, project: Path) -> None:
+        result = _bake(project, "mc", "sync")
+
+        assert result.exit_code == 0, result.output
+        text = (project / DEBRIEF).read_text()
+        assert text.startswith(f"{HEADER}# Debrief\n")
+        assert re.findall(r"^## (.+)$", text, re.MULTILINE) == ["Labels"]
+
+    def test_the_debrief_lists_every_label(self, project: Path) -> None:
         _bake(project, "mc", "sync")
 
-        notes = _section(project, "Retro notes")
-        labels = re.findall(r"^\| ([A-Z][A-Za-z. -]+?) +\|", notes, re.M)
+        labels_text = section((project / DEBRIEF).read_text(), "Labels")
+        labels = re.findall(r"^- \*\*([^*]+)\*\*: ", labels_text, re.M)
         assert labels == [
-            "Label",
             "Navigation",
             "Automated checks",
             "Coding standards",
@@ -915,42 +949,36 @@ class TestSteering:
             "Repeated work",
         ]
         route = "a bake command, else a skill, else a doc behind a pointer"
-        assert re.search(rf"^\| Repeated work +\| {route} +\|$", notes, re.M)
+        assert re.search(rf"^- \*\*Repeated work\*\*: {route}\. ", labels_text, re.M)
 
-    def test_retro_notes_describe_the_read_line(self, project: Path) -> None:
+    def test_the_debrief_describes_the_read_line(self, project: Path) -> None:
         _bake(project, "mc", "sync")
 
-        notes = _section(project, "Retro notes")
-        assert "`- **Read**: <files>`" in notes
-        assert "It is not a label and routes nowhere" in notes
-        assert not re.search(r"^\| Read +\|", notes, re.M)
+        text = (project / DEBRIEF).read_text()
+        assert "`- **Read**: <files>`" in text
+        assert "It does not count toward the limits" in text
+        assert not re.search(r"^- \*\*Read\*\*", section(text, "Labels"), re.M)
 
     def test_the_local_markdown_variant_says_where_notes_go_and_how_retro_archives(
         self, project: Path
     ) -> None:
         _bake(project, "mc", "sync")
 
-        text = (project / STEERING).read_text()
-        assert "`.tracker/active/<slug>/retro/<YYYY-MM-DD>-<NN>-<task>.md`" in text
+        text = (project / DEBRIEF).read_text()
+        assert "`.tracker/active/<slug>/debriefs/<YYYY-MM-DD>-<NN>-<task>.md`" in text
         assert "`.tracker/archive/<YYYY-MM-DD>-<slug>.md`" in text
         retro = _section(project, "Running a retro")
         assert "from `.tracker/active/` to `.tracker/archive/`" in retro
         assert "`chore(retro): …`" in retro
-        assert "no `<YYYY-MM-DD>-review.md` missed its Automated review notes" in retro
+        assert "no `<YYYY-MM-DD>-review.md` missed its Automated review debrief" in retro
 
     def test_the_retro_steps_come_in_the_design_doc_order(self, project: Path) -> None:
         _bake(project, "mc", "sync")
 
         retro = _section(project, "Running a retro")
-        steps = re.findall(r"^(\d)\. \*\*([A-Za-z]+)\*\*: ", retro, re.MULTILINE)
-        assert steps == [
-            ("1", "Archive"),
-            ("2", "Read"),
-            ("3", "Route"),
-            ("4", "Prune"),
-            ("5", "Report"),
-            ("6", "Close"),
-        ]
+        steps = re.findall(r"^- \*\*([A-Za-z]+)\*\*: ", retro, re.MULTILINE)
+        assert steps == ["Archive", "Read", "Route", "Prune", "Report", "Close"]
+        assert not re.search(r"^\d+\. ", retro, re.MULTILINE)
 
     def test_the_route_step_names_the_content_table_by_a_heading_of_the_file(
         self, project: Path
@@ -961,7 +989,7 @@ class TestSteering:
         assert "the Steering map" in route
         assert '"Which home for which content" below' in route
         homes = re.findall(
-            r"^\| ([^|]+?) +\| ([^|]+?) +\|$",
+            r"^- (.+?): (.+)\.$",
             _section(project, "Which home for which content"),
             re.MULTILINE,
         )
@@ -972,8 +1000,7 @@ class TestSteering:
         _bake(project, "mc", "sync")
 
         route = _step(project, "Route")
-        assert "Before a Coding standards finding adds a line" in route
-        assert "never a second line" in route
+        assert "Never add a second copy of a written rule" in route
 
     def test_the_prune_step_says_what_to_read_and_which_lines_to_cut(self, project: Path) -> None:
         _bake(project, "mc", "sync")
@@ -981,20 +1008,21 @@ class TestSteering:
         prune = _step(project, "Prune")
         assert "`AGENTS.md`" in prune
         assert "every Steering file an approved edit touches" in prune
-        assert "stale, said elsewhere, enforced by a lint step, or followed by default" in prune
+        assert "the glossary entries and ADRs the spec touched" in prune
+        assert "by the prune rule in the Maintenance rules" in prune
+        rules = _section(project, "Maintenance rules")
+        assert "Cut a line that is stale, said elsewhere" in rules
+        assert "move it behind a pointer instead" in rules
         assert "approves each cut" in prune
         assert "names each cut" in _step(project, "Close")
 
-    def test_the_report_step_lists_sizes_detached_files_and_landed_planned_marks(
-        self, project: Path
-    ) -> None:
+    def test_the_report_step_lists_sizes_and_detached_files(self, project: Path) -> None:
         _bake(project, "mc", "sync")
 
         report = _step(project, "Report")
         assert "size in characters" in report
         assert "before and after" in report
         assert "`.detach()`" in report
-        assert '"(planned)"' in report
 
     def test_the_maintenance_rules_order_the_fixes_for_wrong_bake_text(self, project: Path) -> None:
         _bake(project, "mc", "sync")
@@ -1004,15 +1032,11 @@ class TestSteering:
         places = [rules.index(fix) for fix in fixes]
         assert places == sorted(places)
 
-    def test_the_maintenance_rules_name_the_editable_places_of_agents_md(
-        self, project: Path
-    ) -> None:
+    def test_the_maintenance_rules_limit_hand_edits_to_editable_blocks(self, project: Path) -> None:
         _bake(project, "mc", "sync")
 
         rules = _section(project, "Maintenance rules")
-        assert "the intro" in rules
-        assert "the lines after bake's in Read before" in rules
-        assert "the lines after bake's in Rules" in rules
+        assert "edit only the editable blocks by hand" in rules
 
     def test_a_detached_steering_md_names_no_dead_path(
         self, project: Path, capsys: pytest.CaptureFixture
@@ -1039,10 +1063,11 @@ class TestSteering:
         assert _map_rows(project) == [
             "`AGENTS.md`",
             "`CODING_STANDARDS.md`",
-            "`docs/agents/comments.md`",
-            "`docs/agents/prose.md`",
+            "`docs/agents/pstack/comment-sicko.md`",
+            "`docs/agents/pstack/unslop.md`",
             "`CONTRIBUTING.md`",
             "`docs/agents/steering.md`",
+            "`docs/agents/debrief.md`",
             "`docs/agents/domain.md`",
             "`GLOSSARY-MAP.md` and the glossaries it lists",
             "`docs/adr/`",
@@ -1061,7 +1086,7 @@ class TestSteering:
         assert cells[0] == "Explore, Implement, Automated review, Retro"
         assert all(set(cell.split(", ")) <= tasks for cell in cells), cells
 
-    def test_every_edit_when_cell_names_retro_labels(self, project: Path) -> None:
+    def test_every_edit_when_cell_names_debrief_labels(self, project: Path) -> None:
         _bake(project, "mc", "sync")
         path = project / STEERING
         _, default = _above_and_repo_rows(path.read_text())
@@ -1069,8 +1094,8 @@ class TestSteering:
         path.write_text(path.read_text().replace(default, default + row))
 
         text = path.read_text()
-        notes = section(text, "Retro notes")
-        labels = set(re.findall(r"^\| ([A-Z][A-Za-z. -]+?) +\|", notes, re.M)) - {"Label"}
+        labels_text = section((project / DEBRIEF).read_text(), "Labels")
+        labels = set(re.findall(r"^- \*\*([^*]+)\*\*: ", labels_text, re.M))
         cells = re.findall(r"^\| `[^|]+\|[^|]+\|[^|]+\| ([^|]+?) +\|", text, re.MULTILINE)
         assert cells[-1] == "Navigation, Repeated work"
         assert all(set(cell.split(", ")) <= labels for cell in cells), cells
@@ -1101,11 +1126,6 @@ class TestSteering:
         assert "(editable) read first" not in (project / "docs/agents/domain.md").read_text()
         assert _editable(project, "docs/agents/domain.md") == {}
 
-    def test_the_shared_glossary_has_the_steering_terms(self, project: Path) -> None:
-        _bake(project, "mc", "sync")
-
-        assert _terms(project, "Factory")[-3:] == ["Steering file", "Steering map", "Retro notes"]
-
 
 def _above_and_repo_rows(steering_text: str) -> tuple[str, str]:
     above, _, repo_rows = steering_text.rpartition("\n\n")
@@ -1124,15 +1144,26 @@ STANDARDS_STUB = (
 )
 STANDARDS_COMMENTS = (
     "## Comments\n\n"
-    "- A comment is one line and says why, not what. When unsure, leave it out.\n"
-    "- A review checks every comment the diff adds against `docs/agents/comments.md` "
-    "and reports each one that fails.\n\n"
+    "- A review checks every comment the diff adds against `docs/agents/pstack/comment-sicko.md` "
+    "and reports each one that fails.\n"
+    "- A constraint comment says `do not remove`, `do not change wording`, or "
+    "`talk to X before changing`. Keep it only when its rule is about something we cannot "
+    "change. Otherwise offer the cheapest type, runtime check, test, or CI lint that enforces "
+    "the rule, and wait for approval. If approved, encode the rule, then delete the comment. "
+    "If not, delete the comment and report the constraint as open.\n"
+    "- `TODO`, `WAITING` and `SOMEDAY` comments stay. They override `comment-sicko.md`. "
+    "Each names the work concisely in the form `MARKER(fields): text`, "
+    "with any date as `YYYY-MM-DD`.\n"
+    "- `TODO` may name an owner, a date or both: `TODO(owner, 2027-03-01): text`.\n"
+    "- `WAITING` must name a revisit date and should link what it waits on: "
+    "`WAITING(2027-03-01): drop the flag once https://github.com/org/repo/pull/123 ships`.\n"
+    "- `SOMEDAY` carries no commitment and may name an owner: `SOMEDAY(owner): text`.\n\n"
 )
 STANDARDS_PROSE = (
     "## Prose\n\n"
     "- One name per thing. One idea per sentence. Name the mechanism or the number.\n"
     "- A review checks the prose the diff adds (docs, commit messages, PR bodies, tickets) "
-    "against `docs/agents/prose.md` and reports each line that fails.\n"
+    "against `docs/agents/pstack/unslop.md` and reports each line that fails.\n"
 )
 # the fixed tail the one-block template before ticket 24 wrote, kept for the upgrade fixture
 STANDARDS_STEERING = (
@@ -1272,17 +1303,11 @@ class TestCodingStandards:
         assert f"✗ {CODING_STANDARDS}" in strip_ansi(capsys.readouterr().err)
 
 
-COMMENTS_DOC = "docs/agents/comments.md"
-PROSE_DOC = "docs/agents/prose.md"
-COMMENTS_KEEP = "- A license or legal header.\n"
-COMMENTS_SURPRISE = (
-    "- A surprise in the repo's own code gets a rename, an extraction, a type or a restructure "
-    "that makes the behaviour obvious, not a comment.\n"
-)
-PROSE_PLAIN = (
-    "- One name per thing: pick the term and repeat it. A second name for the same thing "
-    "reads as a second thing.\n"
-)
+COMMENTS_DOC = "docs/agents/pstack/comment-sicko.md"
+PROSE_DOC = "docs/agents/pstack/unslop.md"
+COMMENTS_KEEP = "- Legal or license headers.\n"
+COMMENTS_SURPRISE = "- Doc comments that define a public API contract.\n"
+PROSE_PLAIN = "- 11\\. One name per thing. Repeat it.\n"
 
 
 class TestCommentsAndProseDocs:
@@ -1293,8 +1318,8 @@ class TestCommentsAndProseDocs:
 
         assert result.exit_code == 0, result.output
         for path, title, *expected in [
-            (COMMENTS_DOC, "# Comments\n", COMMENTS_KEEP, COMMENTS_SURPRISE),
-            (PROSE_DOC, "# Prose\n", PROSE_PLAIN),
+            (COMMENTS_DOC, "# Comment Sicko\n", COMMENTS_KEEP, COMMENTS_SURPRISE),
+            (PROSE_DOC, "# Unslop\n", PROSE_PLAIN),
         ]:
             text = (project / path).read_text()
             assert text.startswith(HEADER + title), path
@@ -1308,21 +1333,20 @@ class TestCommentsAndProseDocs:
         comments = (project / COMMENTS_DOC).read_text()
         prose = (project / PROSE_DOC).read_text()
 
-        assert "- A comment says why, not what" in comments
-        assert "When unsure whether a keep applies, the comment goes" in comments
-        assert "the story of the change" in comments
-        assert "the story of the change" not in prose
-        assert "- One idea per sentence" in prose
-        assert "not seen the session" in prose
-        for dashes in ["em dash", "en dash"]:
-            assert dashes not in prose, dashes
-        assert "parentheses" not in prose
+        assert "When I am not sure a keep clause applies, the comment dies." in comments
+        assert "`MUST KILL`" in comments
+        assert "`MUST KILL`" not in prose
+        assert "- 28\\. One idea per sentence" in prose
+        assert "- 13\\. No em dashes" in prose
 
     @pytest.mark.parametrize(
         ("path", "line"),
         [
-            (COMMENTS_DOC, "- A comment says why, not what: the code already says what.\n"),
-            (PROSE_DOC, "- One idea per sentence. Split a sentence the reader has to reread.\n"),
+            (COMMENTS_DOC, "- Issue or RFC links that explain a constraint code cannot express.\n"),
+            (
+                PROSE_DOC,
+                "- 28\\. One idea per sentence. Split a sentence the reader has to reread.\n",
+            ),
         ],
     )
     def test_a_hand_edit_to_a_fixed_line_fails_lint_as_drift(
@@ -1351,9 +1375,11 @@ CONTRIBUTING_FIXED = (
     "- Read `GLOSSARY-MAP.md` and the glossaries it lists before naming something new.\n"
     "- Read `docs/adr/` before changing a decision already made.\n\n"
     "## Setup and checks\n\n"
+    '- Install the `bake` CLI once, globally: `uv tool install "bakefile[locked]"` '
+    "or `mise use -g 'pipx:bakefile[extras=locked]'`.\n"
     "- Set up the repo: `bake setup-dev`.\n"
     "- Quick automated checks (before you commit): `bake lint`.\n"
-    "- Automated checks (before you call the work done): `bake lint --all-tiers`, "
+    "- Automated checks (before you open a pull request): `bake lint --all-tiers`, "
     "then `bake test`.\n"
     "- Update tools and dependencies: `bake update`.\n"
     "- Every other command: `bake --help`.\n\n"
@@ -1528,12 +1554,12 @@ class TestLint:
     def test_lint_reports_a_hand_edit_to_the_shared_glossary(
         self, project: Path, capsys: pytest.CaptureFixture
     ) -> None:
-        _bake(project, "mc", "sync")
+        _bake(project, "mc", "sync", bakebook=WithBakefileTopic)
         shared = project / SHARED
         shared.write_text(shared.read_text().replace("A class that holds", "A thing that holds"))
         capsys.readouterr()
 
-        code = _lint(project)
+        code = _lint(project, WithBakefileTopic)
 
         assert code != 0
         assert f"✗ {SHARED}" in strip_ansi(capsys.readouterr().err)
@@ -1749,8 +1775,8 @@ class TestLintTracker:
         assert code != 0
         err = strip_ansi(capsys.readouterr().err)
         assert (
-            ".tracker/archive/old-feature.md: a single file in .tracker/archive/ must be Retro "
-            "notes named <YYYY-MM-DD>-<slug>.md; rename it, or move it into a spec folder"
+            ".tracker/archive/old-feature.md: a single file in .tracker/archive/ must be a "
+            "debrief named <YYYY-MM-DD>-<slug>.md; rename it, or move it into a spec folder"
         ) in err
 
     def test_every_problem_is_reported(self, project: Path, capsys: pytest.CaptureFixture) -> None:
@@ -1773,7 +1799,7 @@ class TestLintTracker:
         _write(project, ".tracker/active/feat/spec.md", "# Feat\n")
         _write(project, ".tracker/active/feat/issues/01-first.md", "# 01\n\nStatus: resolved\n")
         _write(project, ".tracker/active/feat/research/notes.md", "# r\n")
-        _write(project, ".tracker/active/feat/retro/2026-12-07-01-implement.md", NOTE)
+        _write(project, ".tracker/active/feat/debriefs/2026-12-07-01-implement.md", NOTE)
         _write(project, ".tracker/archive/old/issues/12-done-thing.md", "Status: resolved\n")
         _write(project, ".tracker/archive/2026-12-07-small-fix.md", NOTE)
         capsys.readouterr()
@@ -2240,11 +2266,11 @@ class TestLintSteering:
 
         assert code == 0, strip_ansi(capsys.readouterr().err)
 
-    def test_valid_retro_notes_pass(self, project: Path, capsys: pytest.CaptureFixture) -> None:
+    def test_valid_debriefs_pass(self, project: Path, capsys: pytest.CaptureFixture) -> None:
         _bake(project, "mc", "sync")
-        _write(project, ".tracker/active/feat/retro/2026-12-07-01-implement.md", NOTE * 10)
-        _write(project, ".tracker/active/feat/retro/2026-12-07-review.md", NOTE)
-        _write(project, ".tracker/archive/old/retro/2026-12-06-03-review-fix.md", NOTE)
+        _write(project, ".tracker/active/feat/debriefs/2026-12-07-01-implement.md", NOTE * 10)
+        _write(project, ".tracker/active/feat/debriefs/2026-12-07-review.md", NOTE)
+        _write(project, ".tracker/archive/old/debriefs/2026-12-06-03-review-fix.md", NOTE)
         _write(project, ".tracker/archive/2026-12-07-small-fix.md", f"{NOTE}\n{NOTE}")
         capsys.readouterr()
 
@@ -2252,14 +2278,14 @@ class TestLintSteering:
 
         assert code == 0, strip_ansi(capsys.readouterr().err)
 
-    def test_notes_with_a_read_line_and_repeated_work_pass(
+    def test_a_debrief_with_a_read_line_and_repeated_work_passes(
         self, project: Path, capsys: pytest.CaptureFixture
     ) -> None:
         _bake(project, "mc", "sync")
         files = ", ".join(f"`docs/reference/page-{n:02}.md`" for n in range(10))
         _write(
             project,
-            ".tracker/active/feat/retro/2026-12-07-01-implement.md",
+            ".tracker/active/feat/debriefs/2026-12-07-01-implement.md",
             f"{NOTE * 9}- **Repeated work**: ran `uv lock` then `bake mc sync` by hand.\n"
             f"- **Read**: {files}\n",
         )
@@ -2273,17 +2299,17 @@ class TestLintSteering:
         ("path", "text", "problem"),
         [
             (
-                ".tracker/active/feat/retro/notes.md",
+                ".tracker/active/feat/debriefs/notes.md",
                 NOTE,
-                ".tracker/active/feat/retro/notes.md: Retro notes must be named "
+                ".tracker/active/feat/debriefs/notes.md: a debrief must be named "
                 "<YYYY-MM-DD>-<NN>-<task>.md or <YYYY-MM-DD>-<task>.md, <task> one of "
                 "implement, review, review-fix; rename it",
             ),
             (
-                ".tracker/archive/old/retro/2026-12-07-01-implement.md",
+                ".tracker/archive/old/debriefs/2026-12-07-01-implement.md",
                 "- **Gotcha**: a fact.\n",
-                ".tracker/archive/old/retro/2026-12-07-01-implement.md:1: unknown label "
-                "`Gotcha`; use a label from the Retro notes table in docs/agents/steering.md",
+                ".tracker/archive/old/debriefs/2026-12-07-01-implement.md:1: unknown label "
+                "`Gotcha`; use a label from the Labels list in docs/agents/debrief.md",
             ),
             (
                 ".tracker/archive/2026-12-07-small-fix.md",
@@ -2292,26 +2318,26 @@ class TestLintSteering:
                 "line; rewrite it as one",
             ),
             (
-                ".tracker/active/feat/retro/2026-12-07-01-implement.md",
+                ".tracker/active/feat/debriefs/2026-12-07-01-implement.md",
                 "- **Read**: `CODING_STANDARDS.md`\n- **Read**: `docs/agents/steering.md`\n",
-                ".tracker/active/feat/retro/2026-12-07-01-implement.md:2: a second `Read` "
+                ".tracker/active/feat/debriefs/2026-12-07-01-implement.md:2: a second `Read` "
                 "line; list every file on one",
             ),
             (
-                ".tracker/active/feat/retro/2026-12-07-01-implement.md",
+                ".tracker/active/feat/debriefs/2026-12-07-01-implement.md",
                 NOTE * 11,
-                ".tracker/active/feat/retro/2026-12-07-01-implement.md: 11 lines, over the "
+                ".tracker/active/feat/debriefs/2026-12-07-01-implement.md: 11 lines, over the "
                 "limit of 10; keep the facts that matter most",
             ),
             (
-                ".tracker/active/feat/retro/2026-12-07-01-implement.md",
+                ".tracker/active/feat/debriefs/2026-12-07-01-implement.md",
                 f"- **No-ops**: {'x' * 190}\n",
-                ".tracker/active/feat/retro/2026-12-07-01-implement.md:1: 204 characters, over "
+                ".tracker/active/feat/debriefs/2026-12-07-01-implement.md:1: 204 characters, over "
                 "the limit of 200; shorten it",
             ),
         ],
     )
-    def test_bad_retro_notes_fail_naming_the_fix(
+    def test_bad_debriefs_fail_naming_the_fix(
         self, project: Path, capsys: pytest.CaptureFixture, path: str, text: str, problem: str
     ) -> None:
         _bake(project, "mc", "sync")

@@ -16,3 +16,4 @@ A Factory writes the terms every project shares into their own fully managed fil
 - Every adopting project becomes multi-context in the domain-modeling sense, so the managed `docs/agents/domain.md` and the `AGENTS.md` Domain docs paragraph point to `GLOSSARY-MAP.md`.
 - A grilling session may try to add terms to the Shared glossary; its managed header and map entry say to add them to the project's own glossary, and the next `mc sync` reverts any edit.
 - No check stops a project term from repeating a shared one (v1); a project removes its duplicates by hand.
+- `BaseFactory` ships no terms: bake's own words are tooling, not a project's domain, and each is defined in the Steering file that uses it. bake writes the Shared glossary and its map line only when a Factory supplies a topic, such as a company Factory sharing business terms.

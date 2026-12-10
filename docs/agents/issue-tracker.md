@@ -1,4 +1,4 @@
-<!-- managed by bakefile; run "bake mc blocks" to see what you may edit -->
+<!-- managed by bakefile; run `bake mc view <path>` to see what you may edit -->
 
 # Issue tracker: local markdown in `.tracker/`
 
@@ -9,8 +9,8 @@ Specs and tickets live as markdown files in `.tracker/`, committed to git.
 ### Layout
 
 - `.tracker/backlog/<slug>.md`: work not yet a spec, or moved out of one, with `Status: needs-triage`. A big item is a folder, `.tracker/backlog/<slug>/notes.md`, with its `research/` or `poc/` beside it.
-- `.tracker/active/<slug>/`: one spec in progress, the slug matching the branch name where there is one. It holds `spec.md` (or `map.md` for `/wayfinder`), the tickets in `issues/`, and optionally `notes.md`, `research/`, `poc/` and `retro/`.
-- `.tracker/archive/<slug>/`: a completed spec, the same shape as in `active/`. A single file in `archive/` holds the Retro notes of a small task with no spec folder.
+- `.tracker/active/<slug>/`: one spec in progress, the slug matching the branch name where there is one. It holds `spec.md` (or `map.md` for `/wayfinder`), the tickets in `issues/`, and optionally `notes.md`, `research/`, `poc/` and `debriefs/`.
+- `.tracker/archive/<slug>/`: a completed spec, the same shape as in `active/`. A single file in `archive/` holds the debrief of a small task with no spec folder.
 - `.tracker/.scratch/` (gitignored): untracked working notes, such as for an effort whose work happens outside this repo. One-off research goes in the repo root's gitignored `.scratch/research/`.
 
 Wherever a skill says `.scratch/`, it means `.tracker/active/`: a skill's `.scratch/<slug>/` is `.tracker/active/<slug>/`.

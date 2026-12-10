@@ -6,7 +6,9 @@ import pytest
 
 from bake.cli.common.context import context
 from bakelib.factories import (
+    BAKEFILE_TOPIC,
     BaseFactory,
+    GlossaryTopic,
     LocalMarkdownTrackerFactory,
     ZervFlowFactory,
 )
@@ -155,6 +157,11 @@ class ZervFlowLocalMarkdownFactory(ZervFlowFactory, LocalMarkdownFactory):
     pass
 
 
+class SharedGlossaryFactory(LocalMarkdownFactory):
+    def _get_glossary_topics(self) -> list[GlossaryTopic]:
+        return [BAKEFILE_TOPIC]
+
+
 PIN_LAST_JOB = """\
 name: call
 permissions:
@@ -228,6 +235,7 @@ SUITE = TemplateSuite(
         DvcPreCommitSpace,
         LocalMarkdownFactory,
         ZervFlowLocalMarkdownFactory,
+        SharedGlossaryFactory,
     ],
 )
 CASES = SUITE.cases()
