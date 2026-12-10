@@ -107,13 +107,12 @@ class BaseNodeSpace(BaseSpace):
         return package_json.exists() and "version" in json.loads(package_json.read_text())
 
     def _get_version_sources(self) -> dict[str, Callable[[], str]]:
-        # an app's package.json often has no version, so its version stays the git one
-        own = (
-            {PACKAGE_JSON: self._get_version_from_package_json}
+        package_json_source = (
+            {self._node_path(PACKAGE_JSON).as_posix(): self._get_version_from_package_json}
             if self._has_package_json_version()
             else {}
         )
-        return {**own, **super()._get_version_sources()}
+        return {**package_json_source, **super()._get_version_sources()}
 
     def _set_version(self, value: str) -> None:
         super()._set_version(value)

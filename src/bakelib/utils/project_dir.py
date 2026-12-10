@@ -19,7 +19,7 @@ def folder_and_parents(folder: str | Path) -> list[Path]:
 
 
 def find_up(project_dir: str, name: str) -> str:
-    # a workspace keeps its lockfile, target/ and .venv at its root, above the member
+    # a workspace keeps its lockfile at its root, above the member
     for candidate in folder_and_parents(project_dir):
         if (candidate / name).exists():
             return in_project_dir(candidate.as_posix(), name)

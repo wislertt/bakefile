@@ -134,3 +134,17 @@ class TestMixedBakebook:
             pytest.raises(ValueError, match=r"Version mismatch: .*package\.json: 1\.2\.4"),
         ):
             _ = self.Everything()._version
+
+    def test_a_mismatch_names_each_file_in_its_project_folder(
+        self, crate: Path, package: Path
+    ) -> None:
+        _ = crate
+        (package / "package.json").write_text('{"name": "pkg", "version": "1.2.4"}\n')
+
+        with context(chdir=package.parent), pytest.raises(ValueError) as error:
+            _ = self.Everything()._version
+
+        assert str(error.value) == (
+            "Version mismatch: rust/Cargo.toml: 1.2.3, pyproject.toml: 1.2.3, "
+            "nodejs/package.json: 1.2.4"
+        )

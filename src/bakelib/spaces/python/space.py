@@ -339,7 +339,7 @@ class PythonSpace(BaseSpace):
 
     def _get_version_sources(self) -> dict[str, Callable[[], str]]:
         return {
-            "pyproject.toml": self._get_version_from_pyproject_toml,
+            self._python_path(PYPROJECT_TOML).as_posix(): self._get_version_from_pyproject_toml,
             **super()._get_version_sources(),
         }
 

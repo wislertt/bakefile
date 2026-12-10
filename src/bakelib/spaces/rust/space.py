@@ -344,7 +344,10 @@ class RustSpace(BaseSpace):
         return self._get_package_name_from_cargo_toml()
 
     def _get_version_sources(self) -> dict[str, Callable[[], str]]:
-        return {CARGO_TOML: self._get_version_from_cargo_toml, **super()._get_version_sources()}
+        return {
+            self._cargo_toml().as_posix(): self._get_version_from_cargo_toml,
+            **super()._get_version_sources(),
+        }
 
     def _set_version(self, value: str) -> None:
         super()._set_version(value)

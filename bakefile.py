@@ -190,12 +190,10 @@ class MyBakebook(
             TOOL_PINS_PATH.write_text(new_text)
 
     def _get_lint_steps(self) -> LintSteps:
-        steps = super()._get_lint_steps()
-        # bakefile 0.0.102 still ships this step; drop the guard once no bake on PATH has it
-        if "one-line-comments" in steps:
-            steps = steps.remove("one-line-comments")
-        return steps.add(
-            {"locked-pins": LintStep(self._guard_locked_pins, at="check", parallel=True)}
+        return (
+            super()
+            ._get_lint_steps()
+            .add({"locked-pins": LintStep(self._guard_locked_pins, at="check", parallel=True)})
         )
 
     def _guard_locked_pins(self) -> None:
