@@ -52,7 +52,7 @@ def no_local_mise_tools(monkeypatch: pytest.MonkeyPatch) -> None:
 @pytest.fixture(autouse=True)
 def no_rustup_temp_cleanup(monkeypatch: pytest.MonkeyPatch) -> None:
     # the cleanup rmtrees the real ~/.rustup/tmp and downloads; xdist workers race on them
-    monkeypatch.setattr("bakelib.spaces.rust.space._cleanup_rustup_temp_dirs", lambda: None)
+    monkeypatch.setattr("bakelib.spaces.rust.space._cleanup_rustup_temp_dirs", lambda **_: None)
 
 
 @pytest.fixture(autouse=True)

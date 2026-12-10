@@ -256,6 +256,7 @@ Shared test utilities are available in `tests/utils/`:
 - `names.py` - `canonical_name`: a distribution name normalised as PEP 503 says
 - `projects.py` - Project fixtures (UV projects, empty folders, etc.)
 - `flaky.py` - Flaky test handling
+- `runs.py` - `Run` and `record_runs`: patch `Context.run` to record each command with its `cwd`, which a dry run does not print; the `runs` fixture in `tests/unit/bakelib/spaces/conftest.py` wraps it for the Project folder tests
 - `post_update.py` - `PostUpdateProcess`, which stands in for the second bake process of `bake update` (see [Stepped commands](#stepped-commands))
 - `bakefiles/run_summary.py` - The `bakefile.py` the run summary tests copy into a temp project and run through `run_cli`
 - `startup_trace.py` - `run_traced`, `TracedRun` and `installed_command`: run an installed command with the startup trace on and read the trace

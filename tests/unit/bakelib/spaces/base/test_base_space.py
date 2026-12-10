@@ -566,6 +566,12 @@ class TestLint:
         assert "repo-fast" in err
         assert ("repo-slow" in err) is runs_slow
 
+    def test_oxfmt_passes_when_no_file_matches(
+        self, mock_ctx: Context, capsys: pytest.CaptureFixture
+    ) -> None:
+        err = _lint_err(RepoStepsSpace(), mock_ctx, capsys, 0)
+        assert "oxfmt --no-error-on-unmatched-pattern" in err
+
     @pytest.mark.parametrize("slow", [0, 1])
     def test_lint_runs_steps_in_base_order(
         self, mock_ctx: Context, capsys: pytest.CaptureFixture, slow: int
@@ -599,7 +605,7 @@ class TestLint:
                 return steps
 
         err = _lint_err(OtherFormatterSpace(), mock_ctx, capsys, 0)
-        assert 'oxfmt "**/' not in err
+        assert 'oxfmt --no-error-on-unmatched-pattern "**/' not in err
         assert err.index("other-formatter") < err.index("repo-fast")
 
     def test_removing_a_step_skips_it_in_every_tier(

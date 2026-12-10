@@ -10,7 +10,7 @@ An item marked **(planned)** is agreed but not built yet. Remove the mark when i
 
 A Factory writes the Steering files of a repo and keeps them the same across every repo that uses it. A human and an agent then follow the same workflow, and Human review and Automated review judge against the same standards.
 
-Studies of agent instruction files found that they grow and rarely shrink, and that generated text helps least when it repeats the repo's other docs (`.tracker/active/steering-files/research/best-practice.md`). So the design keeps bake's own text short, gives each fact one home, and makes cutting text a routine step.
+Studies of agent instruction files found that they grow and rarely shrink, and that generated text helps least when it repeats the repo's other docs. So the design keeps bake's own text short, gives each fact one home, and makes cutting text a routine step.
 
 ## Principles
 
@@ -58,8 +58,6 @@ What every Factory repo has, whichever variants it uses.
 - **Load:** pushed.
 - **Budget:** 6,000 characters (`pushed_char_limit`), bake's text included.
 - **Guarded by:** the `steering` lint step (budget, dead paths, pointers not on the Steering map).
-
-- **Research:** `.tracker/active/steering-files/research/agents-md.md`.
 
 The parts, in file order. Fixed parts come in the same place in every repo.
 
@@ -120,7 +118,6 @@ The parts, in file order. Fixed parts come in the same place in every repo.
 - **Audience:** humans and agents.
 - **Load:** pointed, before writing code or reviewing a diff. Most repos with an agent file keep such rules in the pushed file, and the one source for a separate file reads it at review only. This design keeps both reads, because a rule first met at review costs a fix run, and the budget below limits what the read costs.
 - **Budget:** 12,000 characters (`standards_char_limit`), bake's text included.
-- **Research:** `.tracker/active/steering-files/research/contributing-and-coding-standards.md`.
 
 | Part                                                        | Owner         | Kind     | Filled by    |
 | ----------------------------------------------------------- | ------------- | -------- | ------------ |
@@ -159,7 +156,6 @@ The parts, in file order. Fixed parts come in the same place in every repo.
 - **Audience:** humans and agents.
 - **Load:** pointed.
 - **Budget:** none. The file stays short because it routes: a procedure only a maintainer runs lives in `docs/reference/`, and this file links to it.
-- **Research:** `.tracker/active/steering-files/research/contributing-and-coding-standards.md`.
 
 | Part                                                                                                                                              | Owner                       | Kind      | Filled by                                                                          |
 | ------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------- | --------- | ---------------------------------------------------------------------------------- |
@@ -331,7 +327,7 @@ All the content here is the repo's own, so bake writes none of it (principle 11)
 - How the system works now: `docs/reference/`, or a module's README.
 - A procedure only agents follow: `docs/agents/`.
 - What an agent must know on every run: `AGENTS.md`, as a fact or a pointer.
-- Work in progress (specs, tickets, research): the ticket tracker.
+- Work in progress (specs, tickets, research): the ticket tracker. It is temporary, so nothing outside it links into it: a doc that needs a finding from it states the finding itself.
 
 The Route step of the retro uses this list. The Steering map lists only Steering files, so a finding that belongs in an ADR or a reference doc has no row there to follow. A Factory repo does not have this file, so `docs/agents/steering.md` carries the list under the same heading, and the Route step names that heading. `test_design_doc.py` fails when the two lists differ. The ticket tracker of the last row is the slot variant described below.
 

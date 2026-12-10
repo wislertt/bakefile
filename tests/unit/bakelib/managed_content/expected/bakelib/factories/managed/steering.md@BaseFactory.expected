@@ -48,7 +48,7 @@ A Steering file directs an agent's work in this repo: `AGENTS.md`, which every c
 - How the system works now: `docs/reference/`, or a module's README.
 - A procedure only agents follow: `docs/agents/`.
 - What an agent must know on every run: `AGENTS.md`, as a fact or a pointer.
-- Work in progress (specs, tickets, research): the ticket tracker.
+- Work in progress (specs, tickets, research): the ticket tracker. It is temporary, so nothing outside it links into it: a doc that needs a finding from it states the finding itself.
 
 ## Steering map
 

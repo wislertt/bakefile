@@ -40,6 +40,39 @@ How these helpers earn their keep across real repos: [bakefile in practice: the 
 
 A `bakefile.py` at the git root (or in no git repo) is a **root bakebook**; one below it, such as one per service directory, is a **non-root bakebook**. Spaces marked "root bakebook only" above (`PreCommitSpace`, `ZervFlowGitHubActionsSpace`, `SecurityGitHubActionsSpace`, `RenovateSpace`, `DvcSpace`, `BaseFactory`) fail at load in a non-root bakebook, with an error that names each of them and the git root; list them in the root `bakefile.py`. Every other Space works in both. With managed content on, a non-root bakebook leaves repo-level files such as `.gitignore` and `oxfmt.config.ts` to the root bakebook, and `bake setup-dev` and `bake update` say so in one line. A company Space that mixes the two kinds splits into a root Space and a service Space. See [Root and non-root bakebooks](/bakelib/managed-content#root-and-non-root-bakebooks).
 
+### Project folder
+
+Each stack Space works in its Project folder: the folder, relative to the bakebook, that holds its manifest. A class attribute names it, one per Space, so one bakebook that lists several stack Spaces gives each its own:
+
+- `python_project_dir` on `PythonSpace` (holds `pyproject.toml`)
+- `rust_project_dir` on `RustSpace` (holds `Cargo.toml`)
+- `node_project_dir` on `BunSpace` and `NpmSpace` (holds `package.json`)
+
+The default `"."` (or `""`) is the bakebook's own folder. A repo with one folder per language lists all three Spaces in one root bakebook:
+
+```python
+from bakelib import BunSpace, PythonSpace, RustSpace
+
+
+class MyBakebook(RustSpace, PythonSpace, BunSpace):
+    rust_project_dir = "rust"
+    python_project_dir = "python"
+    node_project_dir = "nodejs"
+
+
+bakebook = MyBakebook()
+```
+
+What follows the Project folder:
+
+- `PythonSpace`: the lint steps, `test`, `test-all`, `test-integration`, `uv version`, and the `.venv` that `bake tools` checks `python` against.
+- `PythonSpace` in a uv workspace: the uv root is the nearest folder at or above the Project folder whose `pyproject.toml` has `[tool.uv.workspace]`, else the Project folder itself. Install and update run `uv sync --directory <uv root>`, and `uv lock --upgrade` runs at the uv root. From a workspace member, `uv sync` adds `--all-packages` and `uv version <value>` adds `--no-sync`, so the root package and the other members stay in the shared `.venv`. `.venv` and `uv.lock` are the uv root's.
+- `RustSpace`: the lint steps, `cargo update`, the Rust version check, and the `Cargo.toml` it reads and writes the version in.
+- `BunSpace` and `NpmSpace`: the `package.json` scripts, `bun update` or `npm update`, the install command (`bun install --cwd <folder>`, `npm ci --prefix <folder>`), and the stray lockfile check, which also looks in every folder above the Project folder up to the bakebook.
+- The CI cache of every stack Space: the paths and key files for `.venv`, `uv.lock`, `target`, `Cargo.lock`, `node_modules`, `bun.lock`, `package-lock.json` and `package.json`. `Cargo.lock`, `bun.lock` and `package-lock.json` are the nearest one at or above the Project folder, so a workspace lockfile at the repo root is the one hashed, and `target` and `node_modules` sit beside it.
+
+Repo-level work stays with the bakebook: managed files, git hooks, workflows, oxfmt and the publish commands.
+
 ## PythonSpace
 
 `PythonSpace` provides common tasks for Python projects:
@@ -497,9 +530,11 @@ class MySpace(PythonSpace):
 
 ## Version
 
-`bake version` works in any git repo. A Space with no version file reads the version from git through [zerv](https://github.com/wislertt/zerv), using its `_version_schema` (default `standard-base-prerelease-post-dev`). Before any tag is reachable, as in a new repo or a shallow CI clone, the version counts from `0.0.0` (for example `0.0.1-alpha.14467.post.3`). Outside a git repo, `bake version` fails and says so.
+`bake version` works in any git repo. A Space with no version file reads the version from git through [zerv](https://github.com/wislertt/zerv), using its `_version_schema` (default `standard-base-prerelease-post-dev`). Before any tag is reachable in a new repo, the version counts from `0.0.0` (for example `0.0.1-alpha.14467.post.3`). A shallow clone with no visible tag fails with zerv's shallow clone error (`ShallowRepository`) instead of guessing a version, so check out with `fetch-depth: 0` in CI. Outside a git repo, `bake version` fails and says so.
 
-`PythonSpace` reads `pyproject.toml` and `RustSpace` reads `Cargo.toml` instead. A Space that composes both (`class MySpace(RustSpace, PythonSpace)`) reads both files, and they must agree: `bake version` fails on a mismatch, naming each file and its version. Format variants agree (`1.2.3a1` in `pyproject.toml` and `1.2.3-alpha.1` in `Cargo.toml`); the version is shown in the format of the first base. `bake version <value>` writes the value to every file; with only the git version it does nothing, since there is no file to write.
+These Version sources replace git: `PythonSpace` reads `pyproject.toml`, `RustSpace` reads `Cargo.toml`, and `BunSpace` and `NpmSpace` read `package.json` when it has a top-level `version` (an app's `package.json` without one keeps the git version). A Space that composes several (`class MySpace(RustSpace, PythonSpace, BunSpace)`) reads every file, and they must agree: `bake version` fails on a mismatch, naming each file and its version. Format variants agree (`1.2.3a1` in `pyproject.toml` and `1.2.3-alpha.1` in `Cargo.toml`); the version is shown in the format of the first base. `bake version <value>` writes the value to every file (in `package.json` only the `version` value changes, in its semver form); with only the git version it does nothing, since there is no file to write.
+
+`RustSpace` reads the `Cargo.toml` in its [Project folder](#project-folder), so a crate in `rust/` under a virtual workspace root (a root `Cargo.toml` with `[workspace]` and no `[package]`) sets `rust_project_dir = "rust"`. A crate with `version.workspace = true` reads and writes `[workspace.package].version` in the nearest `Cargo.toml` at or above it that has `[workspace]`. A `Cargo.toml` with no `[package]`, a crate with no version, or a workspace with no `[workspace.package].version` fails with a message that names the file.
 
 To add a version source of your own, extend `_get_version_sources()`, putting your entry first and spreading `super()` after it so the other sources stay checked:
 

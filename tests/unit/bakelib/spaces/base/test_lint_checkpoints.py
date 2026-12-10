@@ -25,7 +25,7 @@ from tests.utils.stepped import (
     standalone_bakefile,
 )
 
-OXFMT_CMD = 'oxfmt "**/'
+OXFMT_CMD = 'oxfmt --no-error-on-unmatched-pattern "**/'
 RUFF_FORMAT_CMD = "ruff format"
 RUFF_CHECK_CMD = "ruff check --fix"
 TY_CMD = "ty check"

@@ -791,7 +791,7 @@ class TestLock:
         assert (project / "bake.lock").read_text() == "<<<<<<< HEAD\n"
 
 
-OXFMT_CMD = 'oxfmt "**/'
+OXFMT_CMD = 'oxfmt --no-error-on-unmatched-pattern "**/'
 
 
 class TestLint:

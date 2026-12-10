@@ -858,11 +858,18 @@ class TestCliTaskRunnerBase:
 
 
 class TestSpawnEnv:
-    def test_no_args_clears_virtual_env_only(self) -> None:
-        assert spawn_env() == {"VIRTUAL_ENV": ""}
+    def test_no_args_removes_virtual_env_only(self) -> None:
+        assert spawn_env() == {"VIRTUAL_ENV": None}
 
-    def test_clears_virtual_env_by_default(self) -> None:
-        assert spawn_env("some/dir") == {"VIRTUAL_ENV": ""}
+    def test_removes_virtual_env_by_default(self) -> None:
+        assert spawn_env("some/dir") == {"VIRTUAL_ENV": None}
+
+    def test_child_env_has_no_virtual_env_when_the_parent_has_one(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setenv("VIRTUAL_ENV", "/parent/.venv")
+
+        assert "VIRTUAL_ENV" not in main_module._prepare_subprocess_env(spawn_env())
 
     def test_no_path_key_when_not_prepend(self) -> None:
         assert "PATH" not in spawn_env("proj")
@@ -892,18 +899,20 @@ class TestSpawnEnv:
     ) -> None:
         monkeypatch.setenv("PATH", "/usr/bin")
         monkeypatch.chdir(tmp_path)
-        env = spawn_env(prepend_venv=True)
+        path = spawn_env(prepend_venv=True)["PATH"]
 
-        assert env["PATH"].startswith(str(tmp_path / ".venv"))
+        assert path is not None
+        assert path.startswith(str(tmp_path / ".venv"))
 
     def test_prepend_venv_resolves_relative_cwd_to_absolute(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         monkeypatch.setenv("PATH", "/usr/bin")
-        env = spawn_env(tmp_path, prepend_venv=True)
+        path = spawn_env(tmp_path, prepend_venv=True)["PATH"]
 
-        assert env["PATH"].startswith(str(tmp_path / ".venv"))
-        assert os.path.isabs(env["PATH"].split(os.pathsep)[0])
+        assert path is not None
+        assert path.startswith(str(tmp_path / ".venv"))
+        assert os.path.isabs(path.split(os.pathsep)[0])
 
 
 class TestSequentialCollapse:

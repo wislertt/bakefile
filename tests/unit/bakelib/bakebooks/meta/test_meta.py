@@ -74,11 +74,11 @@ def commands(runner: FakeRunner) -> list[list[str]]:
     return [list(task.command) for task in runner.tasks]
 
 
-def envs_without_path(runner: FakeRunner) -> list[dict[str, str]]:
+def envs_without_path(runner: FakeRunner) -> list[dict[str, str | None]]:
     return [{k: v for k, v in (task.env or {}).items() if k != "PATH"} for task in runner.tasks]
 
 
-def budgets(runner: FakeRunner) -> list[str]:
+def budgets(runner: FakeRunner) -> list[str | None]:
     return [(task.env or {})[ENV__BAKE_CONCURRENCY_BUDGET] for task in runner.tasks]
 
 
@@ -182,7 +182,7 @@ class TestForeachForwarding:
         ]
         assert runner.kwargs["max_workers"] == 1
 
-    def test_sub_bakebook_gets_its_env_vars_and_a_cleared_virtual_env(
+    def test_sub_bakebook_gets_its_env_vars_and_no_virtual_env(
         self, runners: dict[str, list[FakeRunner]]
     ) -> None:
         bakebook = MetaBakebook(
@@ -194,8 +194,8 @@ class TestForeachForwarding:
 
         (runner,) = runners["parallel"]
         assert envs_without_path(runner) == [
-            {"VIRTUAL_ENV": "", "ENV": "dev", ENV__BAKE_CONCURRENCY_BUDGET: "4"},
-            {"VIRTUAL_ENV": "", ENV__BAKE_CONCURRENCY_BUDGET: "4"},
+            {"VIRTUAL_ENV": None, "ENV": "dev", ENV__BAKE_CONCURRENCY_BUDGET: "4"},
+            {"VIRTUAL_ENV": None, ENV__BAKE_CONCURRENCY_BUDGET: "4"},
         ]
 
     def test_sub_bakebook_runs_with_its_own_venv_bin_first_on_path(
@@ -208,7 +208,7 @@ class TestForeachForwarding:
 
         (runner,) = runners["parallel"]
         scripts = "Scripts" if sys.platform == "win32" else "bin"
-        assert [(task.env or {})["PATH"].split(os.pathsep)[0] for task in runner.tasks] == [
+        assert [str((task.env or {})["PATH"]).split(os.pathsep)[0] for task in runner.tasks] == [
             str(project / "infra" / ".venv" / scripts),
             str(project / "apps" / "web" / ".venv" / scripts),
         ]
@@ -257,7 +257,7 @@ class TestSubBakebooks:
         (runner,) = runners["parallel"]
         assert (
             envs_without_path(runner)
-            == [{"VIRTUAL_ENV": "", "ENV": "dev", ENV__BAKE_CONCURRENCY_BUDGET: "4"}] * 2
+            == [{"VIRTUAL_ENV": None, "ENV": "dev", ENV__BAKE_CONCURRENCY_BUDGET: "4"}] * 2
         )
 
     def test_sub_bakebook_declared_twice_runs_once(

@@ -3,10 +3,12 @@ import subprocess
 from typing import TYPE_CHECKING, Literal, get_args
 
 from bakelib.spaces.lib.publisher import Publisher
+from bakelib.utils.dry_run import echo_would_remove
 
 if TYPE_CHECKING:
     from bake.cli.common.context import Context
 
+DIST = "dist"
 PyPIRegistry = Literal["test-pypi", "pypi"]
 
 
@@ -56,5 +58,7 @@ class PyPIPublisher(Publisher):
 
     @classmethod
     def _pre_publish_setup(cls, ctx: "Context") -> None:
-        _ = ctx
-        shutil.rmtree("dist", ignore_errors=True)
+        if ctx.dry_run:
+            echo_would_remove(DIST)
+            return
+        shutil.rmtree(DIST, ignore_errors=True)

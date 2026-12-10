@@ -30,8 +30,9 @@ class _LintSpace(_MigrationsSpace):
         at: str,
         tier: str = "slow",
         parallel: bool = False,
+        cwd: str | None = None,
     ) -> LintStep:
-        return LintStep(lambda: self.ctx.run(command), at=at, tier=tier, parallel=parallel)
+        return LintStep(lambda: self.ctx.run(command, cwd=cwd), at=at, tier=tier, parallel=parallel)
 
     def _lint_standalone_bakefile(self) -> None:
         self.ctx.run("bakefile lint")
@@ -88,7 +89,7 @@ class _LintSpace(_MigrationsSpace):
         )
 
     def _oxfmt(self) -> None:
-        self.ctx.run(f'oxfmt "**/*.{{{",".join(OXFMT_SUFFIXES)}}}"')
+        self.ctx.run(f'oxfmt --no-error-on-unmatched-pattern "**/*.{{{",".join(OXFMT_SUFFIXES)}}}"')
 
     def _toml_sort_mise(self) -> None:
         for mise_toml in (Path(".mise.toml"), Path("mise.toml")):

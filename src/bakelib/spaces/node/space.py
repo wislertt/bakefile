@@ -1,10 +1,12 @@
 import json
+import re
+from collections.abc import Callable
 from pathlib import Path
-from typing import ClassVar
+from typing import Any, ClassVar
 
 import typer
 
-from bake import command, console, style
+from bake import CmdType, StrOrNoneCompletedProcess, command, console, style
 from bakelib.spaces.base import (
     BaseSpace,
     LintStep,
@@ -12,6 +14,8 @@ from bakelib.spaces.base import (
     UpdateStep,
     UpdateSteps,
 )
+from bakelib.utils.dry_run import echo_would_set_version
+from bakelib.utils.project_dir import find_up, folder_and_parents, in_project_dir, project_cwd
 
 LOCKFILES: dict[str, str] = {
     "bun.lock": "bun",
@@ -25,18 +29,57 @@ LOCKFILES: dict[str, str] = {
 BUN_INSTALL = "bun install --frozen-lockfile"
 NPM_INSTALL = "npm ci"
 PACKAGE_JSON = "package.json"
+BUN_LOCK = "bun.lock"
+NPM_LOCK = "package-lock.json"
+NODE_MODULES = "node_modules"
+_VERSION_FIELD = re.compile(r'"version"\s*:\s*(?P<value>"(?:[^"\\]|\\.)*")')
 
 
-def _skipping_lifecycle_scripts(commands: list[str], install: str) -> list[str]:
+IGNORE_SCRIPTS = "--ignore-scripts"
+
+
+def _install_segment(package_manager: str, subcommands: str) -> re.Pattern[str]:
+    return re.compile(
+        rf"(?P<install>(?<![\w./-]){package_manager}\s+(?:{subcommands})(?![\w-])[^;&|\n]*?)"
+        r"(?P<end>\s*(?:[;&|\n]|$))"
+    )
+
+
+_BUN_INSTALL_SEGMENT = _install_segment("bun", "install|i|add")
+_NPM_INSTALL_SEGMENT = _install_segment("npm", "ci|install|i")
+
+
+def _skipping_lifecycle_scripts(commands: list[str], segment: re.Pattern[str]) -> list[str]:
     # a compromised dependency's lifecycle scripts would run with the CI runner's secrets
-    return [
-        f"{command} --ignore-scripts" if command == install else command for command in commands
-    ]
+    def add_flag(match: re.Match[str]) -> str:
+        if IGNORE_SCRIPTS in match["install"].split():
+            return match[0]
+        return f"{match['install']} {IGNORE_SCRIPTS}{match['end']}"
+
+    return [segment.sub(add_flag, command) for command in commands]
+
+
+def _with_version(content: str, version: str) -> str | None:
+    # the first "version" key may belong to a nested object, so each one is tried in turn
+    expected = {**json.loads(content), "version": version}
+    for match in _VERSION_FIELD.finditer(content):
+        start, end = match.span("value")
+        candidate = f"{content[:start]}{json.dumps(version)}{content[end:]}"
+        if json.loads(candidate) == expected:
+            return candidate
+    return None
 
 
 class BaseNodeSpace(BaseSpace):
     lint_script: ClassVar[str | None] = "lint"
     typecheck_script: ClassVar[str | None] = "typecheck"
+    node_project_dir: ClassVar[str] = "."
+
+    def _node_run(self, cmd: CmdType, **kwargs: Any) -> StrOrNoneCompletedProcess:
+        return self.ctx.run(cmd, cwd=project_cwd(self.node_project_dir), **kwargs)
+
+    def _node_path(self, name: str) -> Path:
+        return Path(in_project_dir(self.node_project_dir, name))
 
     def _package_manager(self) -> str:
         self._method_not_available("_package_manager")
@@ -51,13 +94,53 @@ class BaseNodeSpace(BaseSpace):
         return {**super()._get_required_cli_tools(), "node": None}
 
     def _scripts(self) -> dict[str, str]:
-        package_json = Path(PACKAGE_JSON)
+        package_json = self._node_path(PACKAGE_JSON)
         if not package_json.exists():
             return {}
         return json.loads(package_json.read_text()).get("scripts", {})
 
+    def _get_version_from_package_json(self) -> str:
+        return json.loads(self._node_path(PACKAGE_JSON).read_text())["version"]
+
+    def _has_package_json_version(self) -> bool:
+        package_json = self._node_path(PACKAGE_JSON)
+        return package_json.exists() and "version" in json.loads(package_json.read_text())
+
+    def _get_version_sources(self) -> dict[str, Callable[[], str]]:
+        # an app's package.json often has no version, so its version stays the git one
+        own = (
+            {PACKAGE_JSON: self._get_version_from_package_json}
+            if self._has_package_json_version()
+            else {}
+        )
+        return {**own, **super()._get_version_sources()}
+
+    def _set_version(self, value: str) -> None:
+        super()._set_version(value)
+        if self._has_package_json_version():
+            self._set_version_in_package_json(value)
+
+    def _set_version_in_package_json(self, version: str) -> None:
+        # pre-3.15-lazy
+        import zerv
+
+        version = zerv.render(version=version, output_format="semver")
+        package_json = self._node_path(PACKAGE_JSON)
+        original_version = self._get_version_from_package_json()
+        content = _with_version(package_json.read_text(), version)
+        if content is None:
+            raise ValueError(f"{package_json.as_posix()} has no top-level version to set")
+        if self.ctx.dry_run:
+            echo_would_set_version(version, package_json)
+            return
+        package_json.write_text(content)
+        console.echo(
+            f"{package_json.as_posix()}: update version {original_version} => {version}",
+            highlight=False,
+        )
+
     def _run_script(self, name: str) -> None:
-        self.ctx.run(f"{self._package_manager()} run {name}")
+        self._node_run(f"{self._package_manager()} run {name}")
 
     def _run_script_or_not_available(self, name: str) -> None:
         if name not in self._scripts():
@@ -73,17 +156,19 @@ class BaseNodeSpace(BaseSpace):
 
     def _fail_on_stray_lockfiles(self) -> None:
         package_manager = self._package_manager()
+        # a workspace keeps its lockfile above the package, so a stray one there counts too
         stray = [
-            name
+            directory / name
+            for directory in folder_and_parents(self.node_project_dir)
             for name, owner in LOCKFILES.items()
-            if owner != package_manager and Path(name).exists()
+            if owner != package_manager and (directory / name).exists()
         ]
         if not stray:
             return
-        for name in stray:
+        for path in stray:
             console.error(
-                f"{style.code(name)} is a {LOCKFILES[name]} lockfile, but this repo uses "
-                f"{package_manager} ({type(self).__name__}): delete it",
+                f"{style.code(path.as_posix())} is a {LOCKFILES[path.name]} lockfile, but this "
+                f"repo uses {package_manager} ({type(self).__name__}): delete it",
                 highlight=False,
             )
         raise typer.Exit(1)
@@ -122,20 +207,32 @@ class BunSpace(BaseNodeSpace):
     def _package_manager(self) -> str:
         return "bun"
 
+    def _bun_install(self) -> str:
+        cwd = project_cwd(self.node_project_dir)
+        return BUN_INSTALL if cwd is None else f"{BUN_INSTALL} --cwd {cwd}"
+
     def _get_install_commands(self) -> list[str]:
-        return [*super()._get_install_commands(), BUN_INSTALL]
+        return [*super()._get_install_commands(), self._bun_install()]
 
     def _get_ci_install_commands(self) -> list[str]:
-        return _skipping_lifecycle_scripts(super()._get_ci_install_commands(), BUN_INSTALL)
+        return _skipping_lifecycle_scripts(super()._get_ci_install_commands(), _BUN_INSTALL_SEGMENT)
 
     def _get_ci_cache_paths(self) -> set[str]:
-        return super()._get_ci_cache_paths() | {"~/.bun/install/cache", "node_modules"}
+        # bun installs a workspace into node_modules/ beside its bun.lock
+        lock_dir = Path(find_up(self.node_project_dir, BUN_LOCK)).parent.as_posix()
+        return super()._get_ci_cache_paths() | {
+            "~/.bun/install/cache",
+            in_project_dir(lock_dir, NODE_MODULES),
+        }
 
     def _get_ci_cache_key_files(self) -> set[str]:
-        return super()._get_ci_cache_key_files() | {"bun.lock", PACKAGE_JSON}
+        return super()._get_ci_cache_key_files() | {
+            find_up(self.node_project_dir, BUN_LOCK),
+            self._node_path(PACKAGE_JSON).as_posix(),
+        }
 
     def _get_update_steps(self) -> UpdateSteps:
-        update = UpdateStep(lambda: self.ctx.run("bun update"), at="project", parallel=True)
+        update = UpdateStep(lambda: self._node_run("bun update"), at="project", parallel=True)
         return super()._get_update_steps().add({"bun-update": update})
 
 
@@ -146,19 +243,26 @@ class NpmSpace(BaseNodeSpace):
     def _get_required_cli_tools(self) -> dict[str, set[Path] | None]:
         return {**super()._get_required_cli_tools(), "npm": None}
 
+    def _npm_install(self) -> str:
+        cwd = project_cwd(self.node_project_dir)
+        return NPM_INSTALL if cwd is None else f"{NPM_INSTALL} --prefix {cwd}"
+
     def _get_install_commands(self) -> list[str]:
-        return [*super()._get_install_commands(), NPM_INSTALL]
+        return [*super()._get_install_commands(), self._npm_install()]
 
     def _get_ci_install_commands(self) -> list[str]:
-        return _skipping_lifecycle_scripts(super()._get_ci_install_commands(), NPM_INSTALL)
+        return _skipping_lifecycle_scripts(super()._get_ci_install_commands(), _NPM_INSTALL_SEGMENT)
 
     def _get_ci_cache_paths(self) -> set[str]:
         # npm ci deletes node_modules, so only the download cache is worth keeping
         return super()._get_ci_cache_paths() | {"~/.npm"}
 
     def _get_ci_cache_key_files(self) -> set[str]:
-        return super()._get_ci_cache_key_files() | {"package-lock.json", PACKAGE_JSON}
+        return super()._get_ci_cache_key_files() | {
+            find_up(self.node_project_dir, NPM_LOCK),
+            self._node_path(PACKAGE_JSON).as_posix(),
+        }
 
     def _get_update_steps(self) -> UpdateSteps:
-        update = UpdateStep(lambda: self.ctx.run("npm update"), at="project", parallel=True)
+        update = UpdateStep(lambda: self._node_run("npm update"), at="project", parallel=True)
         return super()._get_update_steps().add({"npm-update": update})

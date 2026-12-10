@@ -132,7 +132,7 @@ requires-dist = [
     { name = "typing-extensions", marker = "extra == 'locked'", specifier = "==4.16.0" },
     { name = "uv", specifier = ">=0.9.20" },
     { name = "uv", marker = "extra == 'locked'", specifier = "==0.13.13" },
-    { name = "zerv-version", marker = "extra == 'lib'", specifier = ">=0.8.0" },
+    { name = "zerv-version", marker = "extra == 'lib'", specifier = ">=0.8.49" },
 ]
 provides-extras = ["locked", "lib"]
 
