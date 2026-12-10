@@ -72,13 +72,14 @@ def test_on_a_terminal_the_step_row_prints_above_its_nested_rows(
 
     rows = _rows(terminal.getvalue())
     assert [row.split()[:2] for row in rows] == [
+        ["check"],
         [MARKS.ok, "short"],
         [MARKS.ok, "nests"],
         [MARKS.ok, LONG],
         [MARKS.ok, "b"],
         [MARKS.ok, "after"],
     ]
-    assert rows[2].startswith("  ") and rows[3].startswith("  ")
+    assert rows[3].startswith("  ") and rows[4].startswith("  ")
 
 
 def test_a_nested_row_wider_than_the_plan_moves_the_time_of_its_step_and_the_rows_after(
@@ -89,7 +90,8 @@ def test_a_nested_row_wider_than_the_plan_moves_the_time_of_its_step_and_the_row
     with real_ctx:
         space.lint()
 
-    short, *rest = _rows(terminal.getvalue())
+    phase, short, *rest = _rows(terminal.getvalue())
+    assert phase == "check"
     # a row printed before the wider one cannot move
     assert len(short) == len(f"{MARKS.ok} short  0.0s")
     assert {len(row) for row in rest} == {len(f"  {MARKS.ok} {LONG}  0.0s")}
@@ -121,7 +123,9 @@ def test_a_sequential_batch_in_a_step_row_runs_captured_under_it(
     with real_ctx:
         space.lint()
 
-    assert [row.split()[1] for row in _rows(terminal.getvalue())] == [
+    phase, *rows = _rows(terminal.getvalue())
+    assert phase == "check"
+    assert [row.split()[1] for row in rows] == [
         "short",
         "nests",
         LONG,
@@ -162,13 +166,14 @@ def test_a_failed_nested_row_keeps_its_output_under_the_step_row(
         NestingSpace().lint()
 
     rows = _rows(terminal.getvalue())
-    assert [row.split()[:2] for row in rows[:4]] == [
+    assert [row.split()[:2] for row in rows[:5]] == [
+        ["check"],
         [MARKS.ok, "short"],
         [MARKS.fail, "nests"],
         [MARKS.fail, LONG],
         [MARKS.gutter, "why"],
     ]
-    assert rows[3].endswith("why it failed")
+    assert rows[4].endswith("why it failed")
 
 
 class DeclaringSpace(NestingSpace):
@@ -184,6 +189,7 @@ def test_a_step_that_names_its_nested_rows_lines_up_every_row_of_the_run(
     with real_ctx:
         DeclaringSpace().lint()
 
-    rows = _rows(terminal.getvalue())
+    phase, *rows = _rows(terminal.getvalue())
+    assert phase == "check"
     assert [row.split()[1] for row in rows] == ["short", "nests", LONG, "b", "after"]
     assert {len(row) for row in rows} == {len(f"  {MARKS.ok} {LONG}  0.0s")}

@@ -1,7 +1,7 @@
 # help texts for bakelib's own steps
 
 Type: task
-Status: ready-for-agent
+Status: resolved
 Blocked by: 21
 
 [Step descriptions in the plan](09-step-descriptions-in-the-plan.md)'s rule for shipped steps.
@@ -19,6 +19,16 @@ The steps of lint, setup-dev and update that need a text have one, and the rule 
 
 ## Acceptance criteria
 
-- [ ] Every shipped step of the three commands either has a tool's name or carries a `help=` under the rule
-- [ ] `--plan` on lint, setup-dev and update shows the texts in the `HELP` column
-- [ ] The naming guidance states the rule
+- [x] Every shipped step of the three commands either has a tool's name or carries a `help=` under the rule
+- [x] `--plan` on lint, setup-dev and update shows the texts in the `HELP` column
+- [x] The naming guidance states the rule
+
+## Comments
+
+Resolved on 2026-12-10. Steps that got a text:
+
+- lint: `expired-migrations`, `pending-migrations`, `managed-content-drift`, `claude-md-link`, `steering`, `tracker-layout`, `stray-lockfiles`, `lint-script`, `typecheck-script`, `docs-check`, `dvc-check`.
+- setup-dev: `apply-migrations`, `managed-content-sync`, `clean`, `install-dependencies`, `submodules-sync`, `fnox-age-key`, `fnox-bootstrap-secrets`, `dvc-remote`, and the `unsupported-platform` context.
+- update: `managed-content-lock`, `managed-content-refresh`, `apply-migrations`, `rust-version-check`, `action-pin-sources`, `submodules-update`.
+- A tool and its subcommand count as a tool's name (`cargo-update`, `pre-commit-install`, `pep723-bakefile-sync`); `TOOL_NAMED` in `tests/unit/bakelib/spaces/base/test_shipped_step_help.py` lists every such shipped step, and the test fails on a new step that is in neither group.
+- `one-line-comments` no longer exists, so it has no text.

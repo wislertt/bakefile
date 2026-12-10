@@ -520,20 +520,6 @@ class TestAssertToolsMissing:
         assert "Missing tools" not in err
 
 
-class TestSetupDev:
-    def test_setup_dev_shows_warning_on_non_macos(
-        self, mock_ctx: Context, capsys: pytest.CaptureFixture
-    ) -> None:
-        base_space = MinimalTestSpace()
-
-        with patch.object(bake_settings, "platform", "linux"), mock_ctx:
-            base_space.setup_dev()
-
-        captured = capsys.readouterr()
-        err = strip_ansi(captured.err)
-        assert "dry-run mode" in err.lower()
-
-
 class RepoStepsSpace(MinimalTestSpace):
     def _get_lint_steps(self, **options: object) -> LintSteps:
         return (
@@ -726,18 +712,6 @@ class TestUpdate:
 
         assert "bakefile lock --upgrade" not in run_calls
         assert "bakefile sync" not in run_calls
-
-    def test_update_shows_warning_on_non_macos(
-        self, mock_ctx: Context, capsys: pytest.CaptureFixture
-    ) -> None:
-        base_space = MinimalTestSpace()
-
-        with patch.object(bake_settings, "platform", "linux"), mock_ctx:
-            base_space.update()
-
-        captured = capsys.readouterr()
-        err = strip_ansi(captured.err)
-        assert "dry-run mode" in err.lower()
 
 
 class TestChildVersionSetterExtensibility:

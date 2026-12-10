@@ -33,8 +33,13 @@ class _LintSpace(_MigrationsSpace):
         formatter = partial(LintStep, tier="fast", at="format")
         return LintSteps(
             {
-                "expired-migrations": pre_format(self._fail_on_expired_migrations),
-                "pending-migrations": pre_format(self._fail_on_pending_migrations),
+                "expired-migrations": pre_format(
+                    self._fail_on_expired_migrations,
+                    help="Fail on an expired Migration this project defines",
+                ),
+                "pending-migrations": pre_format(
+                    self._fail_on_pending_migrations, help="Fail while a Migration waits to apply"
+                ),
                 "oxfmt": formatter(self._oxfmt),
                 "toml-sort-mise": formatter(self._toml_sort_mise),
                 # a writer: bakefile lint runs ruff format and ruff check --fix on bakefile.py

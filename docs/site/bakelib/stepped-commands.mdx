@@ -11,7 +11,7 @@ description: bake lint, setup-dev and update are built from named steps. How a s
 | `bake setup-dev` | `_get_setup_dev_steps()` | `SetupDevSteps` | `SetupDevStep` | `pre`, `platform`, `tools`, `project`, `post` | `project`, `tools`, **`platform`** |
 | `bake update`    | `_get_update_steps()`    | `UpdateSteps`   | `UpdateStep`   | `pre`, `platform`, `tools`, `project`, `post` | `project`, `tools`, **`platform`** |
 
-All of these names import from `bakelib`. Each Space extends its parent's collection with `super()`, and the hook is the way a project changes the steps. `lint()` is a [decorated stepped command](#your-own-stepped-command), so a child overrides it only to add a parameter; `setup_dev()` and `update()` are never overridden.
+All of these names import from `bakelib`. Each Space extends its parent's collection with `super()`, and the hook is the way a project changes the steps. `lint()` and `setup_dev()` are [decorated stepped commands](#your-own-stepped-command), so a child overrides one only to add a parameter; `update()` is never overridden.
 
 ## A step
 
@@ -29,19 +29,21 @@ LintStep(
     machine_lock=None,  # a name held across bake processes
     interactive=False,  # may prompt
     nested_rows=(),  # rows it prints under its own
+    help=None,  # one line --plan shows
 )
 ```
 
-| Field          | Default                                    | Meaning                                                                                                                                                                  |
-| -------------- | ------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `run`          | required                                   | What the step does. It reads what it needs from `self` and `self.ctx`, and the platform from `self.ctx.platform`, and may return [what it reports](#what-a-step-reports) |
-| `tier`         | `slow` in lint, `project` in the other two | Whether the step runs: the flags of a run select tiers                                                                                                                   |
-| `at`           | required when the command has phases       | The phase the step runs in                                                                                                                                               |
-| `after`        | `()`                                       | One name or several: steps the step waits for ([Placing a step](#placing-a-step))                                                                                        |
-| `parallel`     | `False`                                    | Whether the step may run at the same time as the parallel steps next to it                                                                                               |
-| `machine_lock` | `None`                                     | A name the step holds while it runs, in every bake process of the user ([machine locks](/bakelib/spaces#machine-locks-and-interactive-steps))                            |
-| `interactive`  | `False`                                    | The step may prompt, so it stays an open block and cannot be `parallel`                                                                                                  |
-| `nested_rows`  | `()`                                       | The names of the rows the step prints under its own, such as a `foreach`'s. Every row of the run is padded to fit them, so the times line up from the first row          |
+| Field          | Default                                    | Meaning                                                                                                                                                                                                                                                                         |
+| -------------- | ------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `run`          | required                                   | What the step does. It reads what it needs from `self` and `self.ctx`, and the platform from `self.ctx.platform`, and may return [what it reports](#what-a-step-reports)                                                                                                        |
+| `tier`         | `slow` in lint, `project` in the other two | Whether the step runs: the flags of a run select tiers                                                                                                                                                                                                                          |
+| `at`           | required when the command has phases       | The phase the step runs in                                                                                                                                                                                                                                                      |
+| `after`        | `()`                                       | One name or several: steps the step waits for ([Placing a step](#placing-a-step))                                                                                                                                                                                               |
+| `parallel`     | `False`                                    | Whether the step may run at the same time as the parallel steps next to it                                                                                                                                                                                                      |
+| `machine_lock` | `None`                                     | A name the step holds while it runs, in every bake process of the user ([machine locks](/bakelib/spaces#machine-locks-and-interactive-steps))                                                                                                                                   |
+| `interactive`  | `False`                                    | The step may prompt, so it stays an open block and cannot be `parallel`                                                                                                                                                                                                         |
+| `nested_rows`  | `()`                                       | The names of the rows the step prints under its own, such as a `foreach`'s. Every row of the run is padded to fit them, so the times line up from the first row                                                                                                                 |
+| `help`         | `None`                                     | One plain line saying what the step is for, shown only in the `HELP` column of [the plan](#the-plan). Like a command's `help=`: a short phrase that starts with a verb, with no full stop. A line break raises `ValueError` where the step is written; `""` is the same as none |
 
 Steps do not pass values to each other. [Step size and names](/bakelib/spaces#step-size-and-names) says how large a step should be and what to call it.
 
@@ -209,7 +211,7 @@ Now `gen-docs` runs with the formatters and the two checks run together, about t
 A hook returns a `Steps` collection. It reads like a mapping (`steps["ty"]`, `"ty" in steps`, `len(steps)`, iteration in order) and changes only through four verbs, each of which returns the collection:
 
 - `add({name: step, ...})` adds steps under new names, after the existing ones.
-- `replace(name, tier=..., run=...)` changes only what is passed and keeps the rest of the step. `replace(name, step)` restates the whole step. One form per call. `replace(name, after=...)` sets every wait, dropping any an `extend` added; use `extend` to add one.
+- `replace(name, tier=..., run=...)` changes only what is passed and keeps the rest of the step. `replace(name, step)` restates the whole step. One form per call. `replace(name, after=...)` sets every wait, dropping any an `extend` added; use `extend` to add one. `replace(name, run=...)` keeps the step's `help`: when the new `run` does something else, pass `help=` in the same call, and `help=None` clears it.
 - `remove(name, ...)` drops one or more steps.
 - `extend(name, after=...)` makes an existing step also wait for one or more steps, and keeps its declared place ([Placing a step](#placing-a-step)).
 
@@ -446,6 +448,7 @@ release    package    medium  -          -     yes
 - `TIER` shows when the command has tiers, and `LOCK` when any step has a machine lock.
 - `WAITS FOR` lists only the waits a step wrote, with `after=` or `extend`, not the ones declared order adds. A waited-for step that will not run is dimmed.
 - A row that will not run is dimmed from the step name on, and its `SELECTED` is `no`.
+- `HELP` is the last column, shown when any step or context has a `help`; a row without one is blank there. On a terminal too narrow for a text, it wraps inside the column at word breaks, never narrower than 20 characters, with the bracket carried down; nothing is cut. Not on a terminal, each row stays one line. The text shows nowhere else: not on a run's row, in the tally or in `--help`.
 
 ### Rows and tally
 
@@ -638,7 +641,8 @@ class MyBakebook(Bakebook):
 
 - `create_context` returns a new context manager. It is called when the context opens, never while the steps are built, so `--plan` starts nothing.
 - `phases=` names the edges: the context spans from the earliest named phase to the latest, every phase between included, also one a child adds there later. Left out, it spans the whole command, the only form a command with no phases has. A step added to a spanned phase is inside with nothing more to write.
-- A child changes contexts in the builder: `replace_context(name, create_context=None, phases=None)` changes only what it is given, `remove_context(name)` drops one, `.contexts` reads them by name. A [rebuild](#removing-renaming-or-reordering-tiers-and-phases) keeps the parent's contexts and fails by name when it drops a context's phase.
+- `help=` takes one line under the same rules as a step's, and `--plan` shows it on the `open` row; the `close` row stays bare.
+- A child changes contexts in the builder: `replace_context(name, create_context=None, phases=None, help=...)` changes only what it is given (`help=None` clears the text), `remove_context(name)` drops one, `.contexts` reads them by name. A [rebuild](#removing-renaming-or-reordering-tiers-and-phases) keeps the parent's contexts and fails by name when it drops a context's phase.
 - Contexts nest or stay apart. Two whose phases overlap without one holding the other end the command with one error line naming both and exit code 2, before any step runs. Of two over the same phases, the first declared is the outer one.
 
 **A context is not opened when none of its steps is selected.** Otherwise it opens before its first selected step and closes after its last, on the main thread between batches, so parallel steps inside share one opening. Opening and closing are rows of their own, `open build-version` and `close build-version`, folded like a step's row when they pass and showing what the context printed and its traceback when they fail. A passing open or close is not counted in the tally.

@@ -3,12 +3,12 @@ import shlex
 import shutil
 import tempfile
 import time
-from collections.abc import Callable, Generator
-from contextlib import AbstractContextManager, contextmanager
+from collections.abc import Callable, Sequence
+from contextlib import AbstractContextManager
 from dataclasses import dataclass
 from functools import partial
 from pathlib import Path
-from typing import Annotated
+from typing import Annotated, Unpack
 
 import orjson
 import typer
@@ -42,17 +42,17 @@ from .machine_lock import BREW_MACHINE_LOCK
 from .step_runner import (
     PlannedStep,
     RowWidth,
-    StepAround,
     SteppedPlan,
     StepRunOptions,
     StepSelectionKwargs,
     StepsResult,
     plan_stepped_or_exit,
     row_name_width,
-    run_stepped,
     run_stepped_command,
 )
+from .stepped_command import SteppedOptions, StepsT, stepped_command
 from .steps import (
+    PLATFORM_PHASE,
     PLATFORM_TIER,
     SETUP_DEV_DEFAULT_TIER,
     SETUP_DEV_PHASES,
@@ -63,15 +63,16 @@ from .steps import (
     UPDATE_POST_PHASE,
     UPDATE_TIERS,
     CiStep,
+    ContextSpan,
     SetupDevStep,
     SetupDevSteps,
-    Steps,
     StepT,
     UpdateStep,
     UpdateSteps,
 )
 
 _FORCE_COLOR_VARIABLES = ("FORCE_COLOR", "CLICOLOR_FORCE")
+APPLY_MIGRATIONS_HELP = "Apply the pending Migrations"
 
 
 def orjson_default(obj):
@@ -146,49 +147,27 @@ class _ToolsSpace(_LintSpace):
     def _platform_supported(self) -> bool:
         return self.ctx.platform in self._get_supported_platforms()
 
-    def _platform_steps_alone_if_unsupported(self, steps: Steps[StepT]) -> Steps[StepT]:
-        if self._platform_supported():
-            return steps
-        # the dry-run override is process-wide, so a platform step must not share a batch
-        for name, step in steps.items():
-            if step.tier == PLATFORM_TIER and step.parallel:
-                steps.replace(name, parallel=False)
-        return steps
-
     def _announce_stepped_command(self) -> None:
         # a hook: tools have nothing to say before setup-dev and update; managed content extends it
         pass
 
-    def _announce_platform(self) -> None:
-        # between folded rows it reads as noise
-        if self.ctx.verbosity or self.ctx.show_output:
-            console.echo(f"Detected platform: {self.ctx.platform}")
-        if not self._platform_supported():
-            console.warning(
-                f"Platform '{self.ctx.platform}' is not officially supported. "
-                "Platform steps will run in dry-run mode."
-            )
-
     def _platform_dry_run(self) -> AbstractContextManager[None]:
-        return self.ctx.override_dry_run(self.ctx.dry_run or not self._platform_supported())
+        console.echo(f"Detected platform: {self.ctx.platform}")
+        self.ctx.summary.warning(
+            f"Platform {self.ctx.platform!r} is not officially supported, "
+            "so the platform phase runs as a dry run."
+        )
+        return self.ctx.override_dry_run(True)
 
-    def _platform_step_context(self) -> StepAround:
-        announced = False
-
-        @contextmanager
-        def around(item: PlannedStep) -> Generator[None]:
-            nonlocal announced
-            if item.step.tier != PLATFORM_TIER:
-                yield
-                return
-            if not announced:
-                # once per run, before the first platform step's row
-                announced = True
-                self._announce_platform()
-            with self._platform_dry_run():
-                yield
-
-        return around
+    def _add_platform_context(self, steps: StepsT) -> StepsT:
+        if self._platform_supported() or PLATFORM_PHASE not in steps.phases:
+            return steps
+        return steps.add_context(
+            "unsupported-platform",
+            self._platform_dry_run,
+            phases=(PLATFORM_PHASE,),
+            help="Run the platform phase as a dry run",
+        )
 
     def _get_mise_tools(self) -> set[str]:
         return {
@@ -251,25 +230,33 @@ class _ToolsSpace(_LintSpace):
 
     def _get_setup_dev_steps(self) -> SetupDevSteps:
         platform = partial(
-            SetupDevStep, tier=PLATFORM_TIER, at="platform", machine_lock=BREW_MACHINE_LOCK
+            SetupDevStep, tier=PLATFORM_TIER, at=PLATFORM_PHASE, machine_lock=BREW_MACHINE_LOCK
         )
         project = partial(SetupDevStep, at="project", parallel=True)
         return SetupDevSteps(
             {
-                "apply-migrations": SetupDevStep(self._apply_pending_migrations, at="pre"),
+                "apply-migrations": SetupDevStep(
+                    self._apply_pending_migrations, at="pre", help=APPLY_MIGRATIONS_HELP
+                ),
                 **self._brew_steps(platform),
                 # brew install fails on a concurrent brew run, so it takes brew's lock too
                 "mise": platform(lambda: setup_mise(self.ctx)),
                 # first at tools and alone: it provides uv and rustup for the tools steps after it
                 "mise-tools": SetupDevStep(self._install_mise_tools, tier=TOOLS_TIER, at="tools"),
                 # first at project and alone: it may remove the venv the project steps fill
-                "clean": SetupDevStep(self._clean_for_setup_dev, at="project"),
+                "clean": SetupDevStep(
+                    self._clean_for_setup_dev,
+                    at="project",
+                    help="Remove gitignored files but the default excludes",
+                ),
                 **(
                     {"pep723-bakefile-sync": project(self._sync_bakefile_level)}
                     if self.ctx.obj.is_standalone_bakefile
                     else {}
                 ),
-                "install-dependencies": project(self._run_install_commands),
+                "install-dependencies": project(
+                    self._run_install_commands, help="Install the project's dependencies"
+                ),
             },
             phases=SETUP_DEV_PHASES,
             tiers=SETUP_DEV_TIERS,
@@ -301,7 +288,7 @@ class _ToolsSpace(_LintSpace):
                     partial(
                         UpdateStep,
                         tier=PLATFORM_TIER,
-                        at="platform",
+                        at=PLATFORM_PHASE,
                         machine_lock=BREW_MACHINE_LOCK,
                     )
                 ),
@@ -315,7 +302,7 @@ class _ToolsSpace(_LintSpace):
                 ),
                 **bakefile_level,
                 "apply-migrations": UpdateStep(
-                    self._apply_pending_migrations, at=UPDATE_POST_PHASE
+                    self._apply_pending_migrations, at=UPDATE_POST_PHASE, help=APPLY_MIGRATIONS_HELP
                 ),
             },
             phases=UPDATE_PHASES,
@@ -335,12 +322,9 @@ class _ToolsSpace(_LintSpace):
         *,
         then: Callable[[StepsResult], None] | None = None,
         name_width: RowWidth | None = None,
+        contexts: Sequence[ContextSpan] = (),
     ) -> None:
-        options = StepRunOptions(
-            fail_fast=flags.fail_fast,
-            concurrency=flags.concurrency,
-            around=self._platform_step_context(),
-        )
+        options = StepRunOptions(fail_fast=flags.fail_fast, concurrency=flags.concurrency)
         run_stepped_command(
             self.ctx,
             command,
@@ -349,41 +333,14 @@ class _ToolsSpace(_LintSpace):
             then=then,
             name_width=name_width,
             verbose=flags.verbose,
+            contexts=contexts,
         )
 
-    @command(help="Setup development environment")
-    def setup_dev(
-        self,
-        fast: StepsFastOption = 0,
-        slow: StepsSlowOption = 0,
-        tier: TierOption = None,
-        all_tiers: AllTiersOption = False,
-        no_tiers: NoTiersOption = False,
-        include: IncludeOption = None,
-        exclude: ExcludeOption = None,
-        plan: PlanOption = False,
-        fail_fast: FailFastOption = True,
-        concurrency: ConcurrencyOption = 0,
-        verbose: StepsVerboseOption = False,
-    ) -> None:
+    @stepped_command(help="Setup development environment", fail_fast=True)
+    def setup_dev(self, **_: Unpack[SteppedOptions]) -> SetupDevSteps:
+        # the one print a stepped command's body makes: it changes nothing, so it shows on --plan
         self._announce_stepped_command()
-        run_stepped(
-            self.ctx,
-            "setup-dev",
-            lambda: self._platform_steps_alone_if_unsupported(self._get_setup_dev_steps()),
-            fast=fast,
-            slow=slow,
-            tier=tier,
-            all_tiers=all_tiers,
-            no_tiers=no_tiers,
-            include=include,
-            exclude=exclude,
-            plan=plan,
-            fail_fast=fail_fast,
-            concurrency=concurrency,
-            around=self._platform_step_context(),
-            verbose=verbose,
-        )
+        return self._add_platform_context(self._get_setup_dev_steps())
 
     def _assert_which_path(
         self,
@@ -517,7 +474,9 @@ class _ToolsSpace(_LintSpace):
 
         # post-update plans the same steps, so the rows of both processes line up
         width = RowWidth(row_name_width(planned))
-        self._run_update_part("update", own, flags, then=hand_over, name_width=width)
+        self._run_update_part(
+            "update", own, flags, then=hand_over, name_width=width, contexts=stepped.contexts
+        )
 
     @command(name="post-update", hidden=True, help="Finish `bake update` with the upgraded code")
     def post_update(
@@ -552,12 +511,14 @@ class _ToolsSpace(_LintSpace):
         _, after = _split_at_post(stepped)
         # wider than its plan when a row of update was
         width = RowWidth(max(row_name_width(planned), int(os.environ.get(ENV__BAKE_ROW_WIDTH, 0))))
-        self._run_update_part("post-update", after, flags, name_width=width)
+        self._run_update_part(
+            "post-update", after, flags, name_width=width, contexts=stepped.contexts
+        )
 
     def _plan_update(self, flags: _UpdateFlags) -> SteppedPlan:
         return plan_stepped_or_exit(
             "update",
-            lambda: self._platform_steps_alone_if_unsupported(self._get_update_steps()),
+            lambda: self._add_platform_context(self._get_update_steps()),
             **flags.selection,
         )
 

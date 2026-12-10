@@ -1,7 +1,7 @@
 # Phase lines in the run
 
 Type: task
-Status: ready-for-agent
+Status: resolved
 Blocked by: 18, 19
 
 [Phases in the run](14-phases-in-the-run.md). The form is visible in the prototype: `context.py`'s runner prints it, so `bake -C scripts/prototype/stepped_commands -f _context.py -b bakebook bd` shows every phase line in dim.
@@ -20,8 +20,18 @@ A run, not only `--plan`, says where it is: a long `bd` stream can tell build fr
 
 ## Acceptance criteria
 
-- [ ] A run prints one dim line per phase change, first phase included, before the phase's first step and `open` row
-- [ ] A joined command's lines use the prefixed phase names; lint's lines are uniform with the same rules
-- [ ] A parallel batch prints its line before the batch starts
-- [ ] The plan, `help=` and the tally are unchanged
-- [ ] The narrow-terminal and dry-run behaviour is decided, implemented and tested
+- [x] A run prints one dim line per phase change, first phase included, before the phase's first step and `open` row
+- [x] A joined command's lines use the prefixed phase names; lint's lines are uniform with the same rules
+- [x] A parallel batch prints its line before the batch starts
+- [x] The plan, `help=` and the tally are unchanged
+- [x] The narrow-terminal and dry-run behaviour is decided, implemented and tested
+
+## Comments
+
+Resolved on 2026-12-10. Decisions made at implementation:
+
+- `_show_phase` in `src/bakelib/spaces/base/step_runner.py` prints the line on stderr with the step rows, from `run_steps`' batch loop before `open_before`. A command with no phases prints none.
+- Narrow terminal: the line prints whole on one line, never wrapped or cut, so a tailed log keeps the full name. bake's console already prints that way (overflow `ignore`), so no option is passed.
+- Dry run: the lines print as on any run, since a dry run walks the same steps and contexts.
+- A run inside an open step indents its lines two spaces per step around it, like its rows; inside a step's window they fold with the rows, unindented.
+- Tests: `tests/unit/bakelib/spaces/base/test_phase_lines.py`; `rows_and_phase_lines` in `tests/utils/stepped.py` reads rows and whole dim lines from a colour terminal, a phase shown as `[name]`.

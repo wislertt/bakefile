@@ -179,19 +179,25 @@ class BaseNodeSpace(BaseSpace):
             .add(
                 {
                     "stray-lockfiles": LintStep(
-                        self._fail_on_stray_lockfiles, tier="fast", at="check", parallel=True
+                        self._fail_on_stray_lockfiles,
+                        tier="fast",
+                        at="check",
+                        parallel=True,
+                        help="Fail on another package manager's lockfile",
                     ),
                     # the repo's own script may fix files, so it runs with the formatters
                     "lint-script": LintStep(
                         lambda: self._run_script_if_present(self.lint_script),
                         tier="fast",
                         at="format",
+                        help="Run the package.json lint script, if any",
                     ),
                     "typecheck-script": LintStep(
                         lambda: self._run_script_if_present(self.typecheck_script),
                         tier="fast",
                         at="check",
                         parallel=True,
+                        help="Run the package.json typecheck script, if any",
                     ),
                 }
             )

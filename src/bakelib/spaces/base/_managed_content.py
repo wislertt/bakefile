@@ -154,6 +154,7 @@ class _ManagedContentSpace(_ToolsSpace):
             tier="fast",
             at="pre-format",
             parallel=True,
+            help="Fail when a managed file differs from bake's text",
         )
         return (
             super()
@@ -164,16 +165,21 @@ class _ManagedContentSpace(_ToolsSpace):
     def _get_setup_dev_steps(self) -> SetupDevSteps:
         # with the files as they are, before anything changes: it needs no installed tool
         sync = SetupDevStep(
-            lambda: self._run_managed_sync(dry_run=self.ctx.dry_run, force=False), at="pre"
+            lambda: self._run_managed_sync(dry_run=self.ctx.dry_run, force=False),
+            at="pre",
+            help="Write the managed files from their templates",
         )
         return super()._get_setup_dev_steps().add(self._if_managed({"managed-content-sync": sync}))
 
     def _get_update_steps(self) -> UpdateSteps:
         # lock with the outgoing templates, before upgrades replace them
-        lock = UpdateStep(self._run_managed_lock, at="pre")
+        lock = UpdateStep(
+            self._run_managed_lock, at="pre", help="Lock the managed files to the current templates"
+        )
         refresh = UpdateStep(
             lambda: self._run_managed_sync(dry_run=self.ctx.dry_run, force=False, refresh=True),
             at="post",
+            help="Fetch new templates and rewrite the managed files",
         )
         return (
             super()

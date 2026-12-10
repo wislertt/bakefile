@@ -1,6 +1,6 @@
 import os
 from collections.abc import Mapping
-from functools import cache
+from functools import cache, partial
 from pathlib import Path
 from typing import ClassVar
 
@@ -197,8 +197,11 @@ class BaseFactory(FactoryPart):
         }
 
     def _get_lint_steps(self, **options: object) -> LintSteps:
-        link = LintStep(_check_claude_md_link, tier="fast", at="pre-format", parallel=True)
-        steering = LintStep(self._check_steering, tier="fast", at="pre-format", parallel=True)
+        fast_check = partial(LintStep, tier="fast", at="pre-format", parallel=True)
+        link = fast_check(_check_claude_md_link, help=f"Check {CLAUDE_MD} links to {AGENTS_MD}")
+        steering = fast_check(
+            self._check_steering, help="Check the Steering files' budgets, paths and pointers"
+        )
         return (
             super()
             ._get_lint_steps(**options)

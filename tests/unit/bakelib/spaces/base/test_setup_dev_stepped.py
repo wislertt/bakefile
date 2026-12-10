@@ -11,7 +11,6 @@ import typer
 from filelock import FileLock
 
 from bake import Context
-from bake.cli.common.context import context
 from bake.ui.logger import strip_ansi
 from bake.ui.look import MARKS
 from bake.utils.settings import PlatformType, bake_settings
@@ -475,59 +474,101 @@ def test_setup_dev_runs_the_platform_then_the_tools_steps(
     assert [err.index(text) for text in order] == sorted(err.index(text) for text in order)
 
 
-def test_an_unsupported_platform_runs_every_platform_step_dry_and_warns_once(
+UNSUPPORTED_STARTS = [
+    "pre",
+    "open unsupported-platform",
+    "platform-a",
+    "platform-b",
+    "at-platform",
+    "close unsupported-platform",
+    "tools-a",
+]
+# a dry-run row prints its start only, and the close row starts inside the dry run
+UNSUPPORTED_ROWS = ["✓ pre", "! open unsupported-platform", "✓ tools-a"]
+UNSUPPORTED_WARNING = (
+    "Platform 'linux' is not officially supported, so the platform phase runs as a dry run."
+)
+
+
+def _started_rows(err: str) -> list[str]:
+    start = f"{MARKS.start} "
+    lines = strip_ansi(err).splitlines()
+    return [line.removeprefix(start) for line in lines if line.startswith(start)]
+
+
+def test_an_unsupported_platform_runs_the_platform_phase_dry_inside_open_and_close_rows(
     platform_space: PlatformSpace, real_ctx: Context, capsys: pytest.CaptureFixture
 ) -> None:
     with real_ctx, patch.object(bake_settings, "platform", "linux"):
         platform_space.setup_dev()
 
-    assert sorted(platform_space.seen) == [
-        ("at-platform", "linux", False),
+    # by phase, not by tier: at-platform is a project-tier step
+    assert platform_space.seen == [
+        ("pre", "linux", False),
         ("platform-a", "linux", True),
         ("platform-b", "linux", True),
-        ("pre", "linux", False),
+        ("at-platform", "linux", True),
         ("tools-a", "linux", False),
     ]
     captured = capsys.readouterr()
-    err = strip_ansi(captured.err)
-    # the platform line is for -v: between folded rows it reads as noise
-    assert "Detected platform" not in captured.out
-    assert err.count("is not officially supported") == 1
-    assert err.index("pre") < err.index("is not officially supported") < err.index("platform-a")
+    assert _started_rows(captured.err) == UNSUPPORTED_STARTS
+    assert step_rows(captured.err) == UNSUPPORTED_ROWS
+    # the warned open row unfolds, so its line shows
+    assert captured.out.count("Detected platform: linux") == 1
+    warning, tally = real_ctx.summary.entries
+    assert (warning.severity, plain_text(warning)) == ("warning", UNSUPPORTED_WARNING)
+    assert plain_text(tally).startswith("setup-dev  5 passed in ")
     assert real_ctx.dry_run is False
 
 
-def test_a_supported_platform_prints_no_platform_line_and_no_warning(
-    platform_space: PlatformSpace, real_ctx: Context, capsys: pytest.CaptureFixture
+@pytest.mark.parametrize("verbose", [False, True], ids=["folded", "verbose"])
+def test_a_supported_platform_prints_no_platform_rows_line_or_warning(
+    verbose: bool,
+    platform_space: PlatformSpace,
+    real_ctx: Context,
+    capsys: pytest.CaptureFixture,
 ) -> None:
     with real_ctx, patch.object(bake_settings, "platform", "macos"):
-        platform_space.setup_dev()
+        platform_space.setup_dev(verbose=verbose)
 
     assert ("platform-a", "macos", False) in platform_space.seen
     captured = capsys.readouterr()
     assert "Detected platform" not in captured.out
-    assert "not officially supported" not in strip_ansi(captured.err)
+    assert step_rows(captured.err) == [
+        "✓ pre",
+        "✓ platform-a",
+        "✓ platform-b",
+        "✓ at-platform",
+        "✓ tools-a",
+    ]
+    assert [entry.severity for entry in real_ctx.summary.entries] == ["success"]
 
 
-def test_a_verbose_run_prints_the_detected_platform_once(
-    platform_space: PlatformSpace, tmp_path: Path, capsys: pytest.CaptureFixture
+def test_a_supported_platform_plans_no_platform_rows(
+    platform_space: PlatformSpace, mock_ctx: Context, capsys: pytest.CaptureFixture
 ) -> None:
-    with (
-        context(chdir=tmp_path, dry_run=False, verbosity=1),
-        patch.object(bake_settings, "platform", "macos"),
-    ):
-        platform_space.setup_dev()
+    with mock_ctx, patch.object(bake_settings, "platform", "macos"):
+        platform_space.setup_dev(plan=True)
 
-    assert capsys.readouterr().out.count("Detected platform: macos") == 1
+    assert "unsupported-platform" not in capsys.readouterr().out
 
 
-def test_the_command_verbose_flag_prints_the_detected_platform(
-    platform_space: PlatformSpace, real_ctx: Context, capsys: pytest.CaptureFixture
+def test_an_unsupported_platform_plans_its_open_and_close_rows(
+    platform_space: PlatformSpace, mock_ctx: Context, capsys: pytest.CaptureFixture
 ) -> None:
-    with real_ctx, patch.object(bake_settings, "platform", "macos"):
-        platform_space.setup_dev(verbose=True)
+    with mock_ctx, patch.object(bake_settings, "platform", "linux"):
+        platform_space.setup_dev(plan=True)
 
-    assert capsys.readouterr().out.count("Detected platform: macos") == 1
+    out = strip_ansi(capsys.readouterr().out)
+    order = [
+        " pre ",
+        "open unsupported-platform",
+        " platform-a ",
+        " at-platform ",
+        "close unsupported-platform",
+        " tools-a ",
+    ]
+    assert [out.index(text) for text in order] == sorted(out.index(text) for text in order)
 
 
 def test_a_space_can_support_another_platform(
@@ -542,53 +583,41 @@ def test_a_space_can_support_another_platform(
         LinuxSpace().setup_dev()
 
     assert ("platform-a", "linux", False) in PlatformSpace.seen
-    assert "not officially supported" not in strip_ansi(capsys.readouterr().err)
+    assert "unsupported-platform" not in strip_ansi(capsys.readouterr().err)
 
 
-def test_no_platform_line_prints_when_no_platform_step_is_selected(
+def test_no_platform_rows_print_when_no_platform_step_is_selected(
     platform_space: PlatformSpace, real_ctx: Context, capsys: pytest.CaptureFixture
 ) -> None:
     with real_ctx, patch.object(bake_settings, "platform", "linux"):
-        platform_space.setup_dev(fast=1)
+        platform_space.setup_dev(tier=["tools"])
 
-    captured = capsys.readouterr()
-    assert "Detected platform" not in captured.out
-    assert "not officially supported" not in strip_ansi(captured.err)
+    assert step_rows(capsys.readouterr().err) == ["✓ tools-a"]
+    assert [entry.severity for entry in real_ctx.summary.entries] == ["success"]
 
 
-@pytest.mark.parametrize("concurrency", [1, 2], ids=["alone", "in a batch"])
-def test_a_platform_step_fails_when_its_platform_handling_raises(
-    concurrency: int, real_ctx: Context, capsys: pytest.CaptureFixture
+@pytest.mark.usefixtures("platform_space")
+def test_the_platform_phase_is_skipped_when_its_platform_handling_fails_to_open(
+    real_ctx: Context, capsys: pytest.CaptureFixture
 ) -> None:
-    class BrokenPlatformSpace(BaseSpace):
+    class BrokenPlatformSpace(PlatformSpace):
         def _platform_dry_run(self) -> AbstractContextManager[None]:
             raise RuntimeError("no platform today")
 
-        def _get_setup_dev_steps(self) -> SetupDevSteps:
-            platform = partial(
-                SetupDevStep, lambda: None, tier="platform", at="platform", parallel=True
-            )
-            return setup_dev_steps(
-                {
-                    "platform-a": platform(),
-                    "platform-b": platform(),
-                    "project-a": SetupDevStep(lambda: None, at="project"),
-                }
-            )
-
     with (
         real_ctx,
-        patch.object(bake_settings, "platform", "macos"),
+        patch.object(bake_settings, "platform", "linux"),
         pytest.raises(typer.Exit) as exc_info,
     ):
-        BrokenPlatformSpace().setup_dev(fail_fast=False, concurrency=concurrency)
+        BrokenPlatformSpace().setup_dev(fail_fast=False)
 
     assert exc_info.value.exit_code == 1
+    assert [name for name, *_ in PlatformSpace.seen] == ["pre", "tools-a"]
     assert "RuntimeError: no platform today" in strip_ansi(capsys.readouterr().err)
-    [entry] = real_ctx.summary.entries
-    first, *rest = plain_text(entry).splitlines()
-    assert first.startswith("setup-dev  1 passed, 2 failed in ")
-    assert rest == ["  ✗ platform-a (exit 1)", "  ✗ platform-b (exit 1)"]
+    [tally] = real_ctx.summary.entries
+    first, *rest = plain_text(tally).splitlines()
+    assert first.startswith("setup-dev  2 passed, 1 failed, 3 skipped in ")
+    assert rest == ["  ✗ open unsupported-platform (exit 1)"]
 
 
 def test_a_parallel_step_waiting_for_a_machine_lock_says_so_while_it_waits(
@@ -749,9 +778,11 @@ def test_built_in_setup_dev_steps_run_in_the_audited_order(
     assert strip_ansi(capsys.readouterr().out).splitlines() == [
         "TIERS  ● project  ● tools  ● platform",
         "",
-        "PHASE       STEP                    TIER      WAITS FOR  LOCK    SELECTED",
-        "pre         apply-migrations        project   -          -       yes",
-        "            managed-content-sync    project   -          -       yes",
+        "PHASE       STEP                    TIER      WAITS FOR  LOCK    SELECTED  HELP",
+        "pre         apply-migrations        project   -          -       yes       "
+        "Apply the pending Migrations",
+        "            managed-content-sync    project   -          -       yes       "
+        "Write the managed files from their templates",
         "platform    brew-update             platform  -          brew    yes",
         "            brew-upgrade            platform  -          brew    yes",
         "            brew-cleanup            platform  -          brew    yes",
@@ -759,11 +790,17 @@ def test_built_in_setup_dev_steps_run_in_the_audited_order(
         "tools       mise-tools              tools     -          -       yes",
         "          ┌ uv-python-upgrade       tools     -          -       yes",
         "          │ rustup                  tools     -          rustup  yes",
-        "          └ submodules-sync         tools     -          -       yes",
-        "project     clean                   project   -          -       yes",
-        "          ┌ install-dependencies    project   -          -       yes",
+        "          └ submodules-sync         tools     -          -       yes       "
+        "Check out the git submodules at their pinned commits",
+        "project     clean                   project   -          -       yes       "
+        "Remove gitignored files but the default excludes",
+        "          ┌ install-dependencies    project   -          -       yes       "
+        "Install the project's dependencies",
         "          └ pre-commit-install      project   -          -       yes",
-        "            fnox-age-key            project   -          fnox    yes",
-        "            fnox-bootstrap-secrets  project   -          -       yes",
-        "            dvc-remote              project   -          -       yes",
+        "            fnox-age-key            project   -          fnox    yes       "
+        "Create the age key fnox decrypts with",
+        "            fnox-bootstrap-secrets  project   -          -       yes       "
+        "Prompt for each bootstrap secret not yet cached",
+        "            dvc-remote              project   -          -       yes       "
+        "Configure and probe the dvc remote",
     ]

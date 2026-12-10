@@ -391,9 +391,10 @@ def test_lint_on_a_terminal_folds_a_pass_to_its_row_and_keeps_a_failure_under_th
         ShellSpace().lint()
 
     lines = strip_ansi(terminal.getvalue()).splitlines()
-    assert lines[0].rsplit("  ", 1)[0] == "✓ passes      "
-    assert lines[1].rsplit("  ", 1)[0] == "✗ fails-longer  exit 3"
-    assert [line.strip() for line in lines[2:4]] == [
+    assert lines[0] == "check"
+    assert lines[1].rsplit("  ", 1)[0] == "✓ passes      "
+    assert lines[2].rsplit("  ", 1)[0] == "✗ fails-longer  exit 3"
+    assert [line.strip() for line in lines[3:5]] == [
         f"│ {MARKS.cmd} echo boom; exit 3",
         "│ boom",
     ]
@@ -440,7 +441,8 @@ def test_global_verbosity_alone_keeps_passing_steps_folded(
         ShellSpace().lint()
 
     lines = strip_ansi(terminal.getvalue()).splitlines()
-    assert lines[0].rsplit("  ", 1)[0] == "✓ passes      "
+    assert lines[0] == "check"
+    assert lines[1].rsplit("  ", 1)[0] == "✓ passes      "
     assert "fine" not in "".join(lines)
 
 

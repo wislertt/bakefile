@@ -1,7 +1,7 @@
 # setup-dev onto the decorator; the platform dry run becomes a context
 
 Type: task
-Status: ready-for-agent
+Status: resolved
 Blocked by: 16, 19
 
 [Moving lint, setup-dev and update onto the decorator](06-moving-lint-setup-dev-update.md). Builds on the decorator and the contexts tickets; `update` stays hand-written here and is not touched.
@@ -19,8 +19,18 @@ Blocked by: 16, 19
 
 ## Acceptance criteria
 
-- [ ] `setup-dev` is decorated and behaves exactly as before on a supported platform, announcement included
-- [ ] On an unsupported platform, the `platform` phase runs as a dry run inside `open`/`close` rows, with the summary warning and the detected-platform line in the `open` row
-- [ ] On a supported platform, no platform rows or platform line print
-- [ ] A platform-phase step a child adds runs as a dry run by phase, whatever its tier; a step of another phase runs for real
-- [ ] `around=` no longer exists on the runner; the suite passes without it
+- [x] `setup-dev` is decorated and behaves exactly as before on a supported platform, announcement included
+- [x] On an unsupported platform, the `platform` phase runs as a dry run inside `open`/`close` rows, with the summary warning and the detected-platform line in the `open` row
+- [x] On a supported platform, no platform rows or platform line print
+- [x] A platform-phase step a child adds runs as a dry run by phase, whatever its tier; a step of another phase runs for real
+- [x] `around=` no longer exists on the runner; the suite passes without it
+
+## Comments
+
+Resolved on 2026-12-10. Decisions made at implementation:
+
+- The context is added by `_add_platform_context(steps)` in `src/bakelib/spaces/base/_tools.py`, called from the decorated `setup_dev` body and from `_plan_update`, not inside `_get_setup_dev_steps`/`_get_update_steps`. A child that builds those collections from scratch, without `super()`, still gets the dry run, as it did with `around=`. It is skipped when the collection has no `platform` phase. `PLATFORM_PHASE` joins `PROJECT_PHASE` in `steps.py`.
+- `_platform_dry_run()` prints "Detected platform: <name>", adds the summary warning "Platform 'linux' is not officially supported, so the platform phase runs as a dry run." and returns `ctx.override_dry_run(True)`. The warning marks the row `! open unsupported-platform`, and a warned row unfolds, so the platform line shows without `-v` too. On a supported platform nothing prints, `-v` included (the old `-v` platform line is gone).
+- In the dry run a platform-phase row prints only its `●` line, as before; the `close unsupported-platform` row starts inside the dry run and prints the same way.
+- `_announce_platform`, `_platform_step_context` and `_platform_steps_alone_if_unsupported` are gone; `StepAround`, `StepRunOptions.around`, `run_stepped(around=)` and the runner's per-step wrapper are gone, with no alias. `_run_update_part` passes `contexts=` to both parts; post-update's steps sit outside the `platform` phase, so it never opens the context.
+- Docs: the platform paragraph in `docs/site/bakelib/spaces.mdx` states the phase rule; `docs/site/bakelib/stepped-commands.mdx` names `setup_dev()` as decorated. Ticket 25 reworks the page.

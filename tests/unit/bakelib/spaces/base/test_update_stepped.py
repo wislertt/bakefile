@@ -989,37 +989,51 @@ def test_update_f_updates_the_rust_toolchain_before_the_uv_tools_batch(
     )
 
 
-def test_an_unsupported_platform_runs_every_platform_step_dry_and_warns_once(
+def test_an_unsupported_platform_runs_the_platform_phase_dry_inside_open_and_close_rows(
     platform_space: PlatformSpace, real_ctx: Context, capsys: pytest.CaptureFixture
 ) -> None:
     with real_ctx, patch.object(bake_settings, "platform", "linux"):
         platform_space.update()
 
-    assert sorted(platform_space.seen) == [
-        ("at-platform", "linux", False),
+    # by phase, not by tier: at-platform is a project-tier step
+    assert platform_space.seen == [
+        ("pre", "linux", False),
         ("platform-a", "linux", True),
         ("platform-b", "linux", True),
-        ("pre", "linux", False),
+        ("at-platform", "linux", True),
         ("tools-a", "linux", False),
     ]
     captured = capsys.readouterr()
-    err = strip_ansi(captured.err)
-    # the platform line is for -v: between folded rows it reads as noise
-    assert "Detected platform" not in captured.out
-    assert err.count("is not officially supported") == 1
-    assert err.index("pre") < err.index("is not officially supported") < err.index("platform-a")
+    assert step_rows(captured.err) == ["✓ pre", "! open unsupported-platform", "✓ tools-a"]
+    assert "close unsupported-platform" in strip_ansi(captured.err)
+    assert captured.out.count("Detected platform: linux") == 1
+    warning, tally = real_ctx.summary.entries
+    assert plain_text(warning) == (
+        "Platform 'linux' is not officially supported, so the platform phase runs as a dry run."
+    )
+    assert plain_text(tally).startswith("update  5 passed in ")
     assert real_ctx.dry_run is False
 
 
-def test_no_platform_line_prints_when_no_platform_step_is_selected(
-    platform_space: PlatformSpace, real_ctx: Context, capsys: pytest.CaptureFixture
+@pytest.mark.parametrize(
+    ("platform", "kwargs"),
+    [("macos", {"verbose": True}), ("linux", {"tier": ["tools"]})],
+    ids=["supported", "no platform step selected"],
+)
+def test_no_platform_rows_print_on_a_supported_platform_or_without_a_platform_step(
+    platform: str,
+    kwargs: dict[str, Any],
+    platform_space: PlatformSpace,
+    real_ctx: Context,
+    capsys: pytest.CaptureFixture,
 ) -> None:
-    with real_ctx, patch.object(bake_settings, "platform", "linux"):
-        platform_space.update(fast=1)
+    with real_ctx, patch.object(bake_settings, "platform", platform):
+        platform_space.update(**kwargs)
 
     captured = capsys.readouterr()
     assert "Detected platform" not in captured.out
-    assert "not officially supported" not in strip_ansi(captured.err)
+    assert "unsupported-platform" not in strip_ansi(captured.err)
+    assert [entry.severity for entry in real_ctx.summary.entries] == ["success"]
 
 
 ALONE = ("alone", "-")

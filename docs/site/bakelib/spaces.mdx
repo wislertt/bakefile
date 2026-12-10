@@ -323,9 +323,9 @@ An `--include` or `--exclude` name that matches no step fails and lists the step
 $ bake lint --plan --exclude "ruff-*"
 TIERS  ● fast  ○ slow
 
-PHASE         STEP                 TIER  WAITS FOR  SELECTED
-pre-format  ┌ expired-migrations   fast  -          yes
-            └ pending-migrations   fast  -          yes
+PHASE         STEP                 TIER  WAITS FOR  SELECTED  HELP
+pre-format  ┌ expired-migrations   fast  -          yes       Fail on an expired Migration this project defines
+            └ pending-migrations   fast  -          yes       Fail while a Migration waits to apply
 format        oxfmt                fast  -          yes
               toml-sort-mise       fast  -          yes
               toml-sort-pyproject  fast  -          yes
@@ -427,6 +427,7 @@ class MySpace(PythonSpace):
 - A step is the smallest unit a project would want to replace, drop, or see pass or fail on its own row.
 - Steps do not pass values to each other. Commands that share a computed value, or make no sense apart, are one step whose `run` is a method; a value several steps need comes from a method on the Space.
 - Name a step for its tool or subject, in kebab case (`rustup`, `clean`, `install-dependencies`). The same work has the same name in every command, and a verb suffix appears only when one tool has several steps (`brew-update`, `brew-upgrade`, `mise-tools`).
+- Give a step `help=` only when its name is not a tool's name. A step named for its tool, or its tool and subcommand (`ruff-format`, `oxfmt`, `ty`, `rustup`, `cargo-update`), needs none. A step named for a subject (`steering`, `claude-md-link`, `install-dependencies`, `expired-migrations`) gets one: a short phrase that starts with a verb, with no full stop. The text shows in the `HELP` column of `--plan`.
 
 ### Running setup-dev
 
@@ -459,7 +460,7 @@ The flags behave as in [lint](#running-lint), with one difference: setup-dev sto
     ✗ install-dependencies (exit 1)
 ```
 
-Before the first platform step, setup-dev prints the detected platform once. On a platform the Space does not support (`_get_supported_platforms()`, macOS by default) it warns once and every platform-tier step runs as a dry run: its commands print and do not start.
+On a platform the Space does not support (`_get_supported_platforms()`, macOS by default), setup-dev and update run the `platform` phase as a dry run: every step at that phase prints its commands and starts none, whatever its tier, and the steps of the other phases run for real. The dry run is a [context](/bakelib/stepped-commands#contexts) named `unsupported-platform`: its `open unsupported-platform` row prints the detected platform and adds a warning to the run summary, and a `close unsupported-platform` row ends it. On a supported platform neither row prints.
 
 A run that chains both (`bake -c setup-dev check-setup-dev`) ends with one tally for each stepped command, `setup-dev` then `lint`.
 

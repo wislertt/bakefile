@@ -1,7 +1,7 @@
 # Step and context help in the plan
 
 Type: task
-Status: ready-for-agent
+Status: resolved
 Blocked by: 19
 
 [Step descriptions in the plan](09-step-descriptions-in-the-plan.md). The drawn table in that ticket is the target.
@@ -20,8 +20,18 @@ Blocked by: 19
 
 ## Acceptance criteria
 
-- [ ] The plan shows the `HELP` column only when a text exists; the drawn table in the ticket renders as shown
-- [ ] Wrapping holds on a narrow terminal: word breaks, the bracket carried, dimming on unselected rows; non-terminal output stays one line per row
-- [ ] A newline in a `help=` raises where the step is written
-- [ ] `replace` keeps, overrides and clears a text; a context's text is on the `open` row only
-- [ ] A joined plan carries the texts unchanged, with the prefix as the only member marker
+- [x] The plan shows the `HELP` column only when a text exists; the drawn table in the ticket renders as shown
+- [x] Wrapping holds on a narrow terminal: word breaks, the bracket carried, dimming on unselected rows; non-terminal output stays one line per row
+- [x] A newline in a `help=` raises where the step is written
+- [x] `replace` keeps, overrides and clears a text; a context's text is on the `open` row only
+- [x] A joined plan carries the texts unchanged, with the prefix as the only member marker
+
+## Comments
+
+Resolved on 2026-12-10. Decisions made at implementation:
+
+- `Step.help` and `PhaseContext.help` are checked in `__post_init__` (`_one_line_help` in `steps.py`): any line break `str.splitlines` knows raises `ValueError`, and `""` is stored as `None`, so code reads `steps[name].help is None` for both.
+- `SteppedPlan.show` wraps only when `console.out.is_interactive`, so a pipe and GitHub Actions (a forced terminal that is not interactive) keep one row per step; it prints with `soft_wrap=True`, so rich never wraps a row itself. The column is at least 20 characters (`_MIN_HELP_WIDTH` in `step_runner.py`); a word longer than the column stays whole.
+- An unselected row's wrapped lines dim only the text; the carried bracket stays blue, as on the row itself. An `open` row's wrapped lines are never dimmed.
+- `plan_rows` in `tests/utils/stepped.py` accepts the six-word header with or without `HELP` and ignores the text, so ticket 24's texts leave its callers as they are.
+- Docs: the field table, the `replace` line, the "The plan" list and the "Contexts" list of `docs/site/bakelib/stepped-commands.mdx`. The naming rule in `spaces.mdx` "Step size and names" is left to ticket 24.

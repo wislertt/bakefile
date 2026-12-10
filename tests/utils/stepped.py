@@ -48,7 +48,8 @@ PLAN_BRACKETS = {"\u250c", "\u2502", "\u2514", "/", "|", "\\"}
 def plan_rows(out: str) -> dict[str, tuple[str, str, str]]:
     lines = strip_ansi(out).splitlines()
     assert lines[0].split() == ["TIERS", "\u25cf", "fast", "\u25cb", "slow"]
-    assert lines[2].split() == ["PHASE", "STEP", "TIER", "WAITS", "FOR", "SELECTED"]
+    header = ["PHASE", "STEP", "TIER", "WAITS", "FOR", "SELECTED"]
+    assert lines[2].split() in (header, [*header, "HELP"])
     rows: dict[str, tuple[str, str, str]] = {}
     phase = ""
     for line in lines[3:]:
@@ -56,10 +57,20 @@ def plan_rows(out: str) -> dict[str, tuple[str, str, str]]:
         if not line.startswith(" "):
             phase, *cells = cells
         runs = "batch" if cells[0] in PLAN_BRACKETS else "alone"
-        name, tier, waits, _ = cells[1:] if runs == "batch" else cells
+        # off a terminal a step's help stays on its row: the words after SELECTED
+        name, tier, waits, _, *_help = cells[1:] if runs == "batch" else cells
         assert waits == "-"
         rows[name] = (phase, tier, runs)
     return rows
+
+
+def plan_help(out: str) -> dict[str, str]:
+    lines = strip_ansi(out).splitlines()
+    header = lines[2]
+    if "HELP" not in header:
+        return {line[header.index("STEP") :].split()[0]: "" for line in lines[3:]}
+    step, help = header.index("STEP"), header.index("HELP")
+    return {line[step:].split()[0]: line[help:].strip() for line in lines[3:]}
 
 
 def documented_lint_steps() -> dict[str, tuple[str | None, set[str]]]:
@@ -112,6 +123,20 @@ def padded_step_rows(err: str) -> list[str]:
 
 def step_rows(err: str) -> list[str]:
     return [row.rstrip() for row in padded_step_rows(err)]
+
+
+_DIM_LINE = re.compile(r"^\x1b\[2m(\S[^\x1b]*)\x1b\[0m$")
+
+
+def rows_and_phase_lines(out: str) -> list[str]:
+    # a phase line is a whole dim line, so the output must come from a colour terminal
+    lines: list[str] = []
+    for line in out.splitlines():
+        if dim := _DIM_LINE.match(line):
+            lines.append(f"[{dim[1]}]")
+        else:
+            lines += step_rows(line)
+    return lines
 
 
 def setup_dev_steps(steps: dict[str, SetupDevStep]) -> SetupDevSteps:

@@ -128,7 +128,11 @@ class GitHubActionsSpace(BaseSpace, CiVars):
         project = [name for name, step in steps.items() if step.at == PROJECT_PHASE]
         steps.add(
             {
-                "action-pin-sources": UpdateStep(self._run_action_pin_sources_step, at="project"),
+                "action-pin-sources": UpdateStep(
+                    self._run_action_pin_sources_step,
+                    at="project",
+                    help="Bump the action pins in the listed source files",
+                ),
                 "actions-up": UpdateStep(self._actions_up, at="project", parallel=True),
             }
         )

@@ -320,6 +320,7 @@ def test_lint_batch_in_a_log_prints_each_step_whole_and_in_plan_order(
 
     lines = [line for line in strip_ansi(capfd.readouterr().err).splitlines() if line]
     assert [line.rsplit("  ", 1)[0] if line[0] in "✓✗" else line for line in lines] == [
+        "check",
         "● slow",
         f"{MARKS.cmd} sleep 0.3; echo from-slow",
         "from-slow",

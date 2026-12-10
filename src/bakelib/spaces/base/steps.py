@@ -55,6 +55,12 @@ class CiStep:
     secrets: frozenset[str] = frozenset()
 
 
+def _one_line_help(kind: str, help: str | None) -> str | None:
+    if help and help.splitlines() != [help]:
+        raise ValueError(f"A {kind}'s help is one line, with no line break: {help!r}")
+    return help or None
+
+
 @dataclass(frozen=True)
 class Step:
     run: StepFunction
@@ -68,10 +74,12 @@ class Step:
     interactive: bool = False
     # the rows it prints under its own, e.g. a foreach's: the plan pads every row to fit them
     nested_rows: tuple[str, ...] = ()
+    help: str | None = None
 
     def __post_init__(self) -> None:
         if self.interactive and self.parallel:
             raise ValueError("An interactive step cannot be parallel: it needs the terminal alone")
+        object.__setattr__(self, "help", _one_line_help("step", self.help))
 
 
 @dataclass(frozen=True)
@@ -86,8 +94,9 @@ class SetupDevStep(Step):
     tier: str = "project"
 
 
-SETUP_DEV_PHASES = ("pre", "platform", "tools", "project", "post")
+PLATFORM_PHASE = "platform"
 PROJECT_PHASE = "project"
+SETUP_DEV_PHASES = ("pre", PLATFORM_PHASE, "tools", PROJECT_PHASE, "post")
 # cheapest first: -f drops platform, -ff drops tools too
 SETUP_DEV_TIERS: tuple[SetupDevTier, ...] = get_args(SetupDevTier)
 SETUP_DEV_DEFAULT_TIER = PLATFORM_TIER
@@ -121,6 +130,9 @@ class PhaseContext:
     # the edges: it spans from the earliest named phase to the latest; empty is the whole command
     phases: tuple[str, ...] = ()
     help: str | None = None
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "help", _one_line_help("context", self.help))
 
 
 @dataclass(frozen=True)

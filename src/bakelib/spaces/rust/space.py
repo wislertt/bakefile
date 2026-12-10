@@ -286,7 +286,8 @@ class RustSpace(BaseSpace):
                     "rust-version-check": project(
                         lambda: check_rust_version_matches_stable(
                             self.ctx, cwd=project_cwd(self.rust_project_dir)
-                        )
+                        ),
+                        help="Warn when the project's Rust differs from stable",
                     ),
                 }
             )

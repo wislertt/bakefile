@@ -32,13 +32,20 @@ class SubmodulesSpace(BaseSpace):
 
     def _get_update_steps(self) -> UpdateSteps:
         update = UpdateStep(
-            lambda: self._sync_submodules(frozen=False), at="project", parallel=True
+            lambda: self._sync_submodules(frozen=False),
+            at="project",
+            parallel=True,
+            help="Move the git submodules to their remote's latest commit",
         )
         return super()._get_update_steps().add({"submodules-update": update})
 
     def _get_setup_dev_steps(self) -> SetupDevSteps:
         sync = SetupDevStep(
-            lambda: self._sync_submodules(frozen=True), tier="tools", at="tools", parallel=True
+            lambda: self._sync_submodules(frozen=True),
+            tier="tools",
+            at="tools",
+            parallel=True,
+            help="Check out the git submodules at their pinned commits",
         )
         return super()._get_setup_dev_steps().add({"submodules-sync": sync})
 

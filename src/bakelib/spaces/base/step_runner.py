@@ -1,10 +1,11 @@
 import re
+import textwrap
 import threading
 import time
 import traceback
 from collections.abc import Callable, Collection, Generator, Sequence
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import AbstractContextManager, contextmanager, nullcontext
+from contextlib import AbstractContextManager, contextmanager
 from dataclasses import dataclass
 from fnmatch import fnmatchcase
 from typing import Any, TypedDict, Unpack
@@ -23,6 +24,7 @@ from bake.ui.run.step import (
     current_step,
     exit_code_of,
     mark_step,
+    step_depth,
 )
 from bake.ui.run.step_batch import StepBatch
 from bake.ui.style import BLUE
@@ -49,6 +51,9 @@ __all__ = [
 WARNING_OUTPUT_LINES = 10
 _STEP_COLUMN = "  STEP"
 _WAITS_COLUMN = "WAITS FOR"
+_HELP_COLUMN = "HELP"
+# below this the terminal wraps the line itself
+_MIN_HELP_WIDTH = 20
 _ERROR_LINE = re.compile(r"\berror\b", re.IGNORECASE)
 
 
@@ -65,19 +70,10 @@ class PlannedStep:
     tier_left_out: bool = False
 
 
-# around the row, not inside it: what it prints must not fold into a passing step
-StepAround = Callable[[PlannedStep], AbstractContextManager[None]]
-
-
-def _no_around(_item: PlannedStep) -> AbstractContextManager[None]:
-    return nullcontext()
-
-
 @dataclass(frozen=True, kw_only=True)
 class StepRunOptions:
     fail_fast: bool = False
     concurrency: int = 0
-    around: StepAround = _no_around
 
 
 @dataclass(slots=True)
@@ -195,8 +191,12 @@ def _describe_tiers(tiers: Sequence[str], selected: Collection[str]) -> Text:
     return line
 
 
+def _bracket_marks() -> tuple[str, str, str]:
+    return ("\u250c", "\u2502", "\u2514") if supports_unicode() else ("/", "|", "\\")
+
+
 def _brackets(plan: Sequence[PlannedStep]) -> list[str]:
-    top, middle, bottom = ("\u250c", "\u2502", "\u2514") if supports_unicode() else ("/", "|", "\\")
+    top, middle, bottom = _bracket_marks()
 
     def together(first: int, second: int) -> bool:
         if not 0 <= first < second < len(plan):
@@ -211,7 +211,7 @@ def _brackets(plan: Sequence[PlannedStep]) -> list[str]:
     return [bracket(together(i - 1, i), together(i, i + 1)) for i in range(len(plan))]
 
 
-def _plan_header(phases: bool, tiers: bool, locked: bool) -> list[str]:
+def _plan_header(phases: bool, tiers: bool, locked: bool, helped: bool) -> list[str]:
     return [
         *(["PHASE"] if phases else []),
         _STEP_COLUMN,
@@ -219,11 +219,12 @@ def _plan_header(phases: bool, tiers: bool, locked: bool) -> list[str]:
         _WAITS_COLUMN,
         *(["LOCK"] if locked else []),
         "SELECTED",
+        *([_HELP_COLUMN] if helped else []),
     ]
 
 
 def _plan_rows(
-    plan: Sequence[PlannedStep], phases: bool, tiers: bool, locked: bool
+    plan: Sequence[PlannedStep], phases: bool, tiers: bool, locked: bool, helped: bool
 ) -> list[list[str]]:
     rows: list[list[str]] = []
     shown = None
@@ -237,6 +238,7 @@ def _plan_rows(
                 ", ".join(item.waits_for) or "-",
                 *([item.step.machine_lock or "-"] if locked else []),
                 "yes" if item.selected else "no",
+                *([item.step.help or ""] if helped else []),
             ]
         )
         shown = item.step.at
@@ -268,6 +270,8 @@ def _plan_line(
             line.append(cell[2:], style="bold")
         elif before_step:
             line.append(cell, style=BLUE)
+        elif title == _HELP_COLUMN:
+            line.append(cell)
         elif cell == "-":
             line.append(cell, style="dim")
         elif title == _WAITS_COLUMN:
@@ -306,6 +310,7 @@ def _with_context_rows(
     header: Sequence[str],
 ) -> list[tuple[PlannedStep | None, list[str]]]:
     opens, closes = _context_places(plan, contexts)
+    help_of = {span.name: span.context.help for span in contexts}
     step_column = header.index(_STEP_COLUMN)
     placed: list[tuple[PlannedStep | None, list[str]]] = []
 
@@ -317,6 +322,8 @@ def _with_context_rows(
     for index, (item, row) in enumerate(zip(plan, rows, strict=True)):
         for name in opens.get(index, []):
             opening = context_row("open", name)
+            if header[-1] == _HELP_COLUMN:
+                opening[-1] = help_of[name] or ""
             if step_column:
                 # an open row before a phase's first step carries the phase's name
                 opening[0], row[0] = row[0], ""
@@ -334,7 +341,7 @@ def _context_line(header: Sequence[str], row: Sequence[str], widths: Sequence[in
             line.append(f"  {verb} ")
             line.append(name, style="bold")
         else:
-            line.append(cell, style=BLUE)
+            line.append(cell, style="" if title == _HELP_COLUMN else BLUE)
         line.append(" " * (width - len(cell) + 2))
     return line
 
@@ -347,28 +354,57 @@ def _not_opened(span: ContextSpan) -> Text:
     return line
 
 
+def _wrapped_help(cell: str, width: int) -> list[str]:
+    if len(cell) <= width:
+        return [cell]
+    # a word longer than the column stays whole: nothing is cut
+    return textwrap.wrap(cell, width, break_long_words=False, break_on_hyphens=False)
+
+
+def _help_line(
+    header: Sequence[str], widths: Sequence[int], row: Sequence[str], text: str, dim: bool
+) -> Text:
+    step_column = header.index(_STEP_COLUMN)
+    top, middle, _ = _bracket_marks()
+    carry = middle if row[step_column][:1] in (top, middle) else " "
+    line = Text(" " * sum(width + 2 for width in widths[:step_column]))
+    line.append(carry, style=BLUE)
+    line.append(" " * (sum(width + 2 for width in widths[step_column:-1]) - len(carry)))
+    line.append(text, style="dim" if dim else "")
+    return line
+
+
 def describe_phase_plan(
     plan: Sequence[PlannedStep],
     phases: Sequence[str],
     tiers: Sequence[str] = (),
     contexts: Sequence[ContextSpan] = (),
+    width: int | None = None,
 ) -> Text:
     locked = any(item.step.machine_lock for item in plan)
-    header = _plan_header(bool(phases), bool(tiers), locked)
+    helped = any(item.step.help for item in plan) or any(span.context.help for span in contexts)
+    header = _plan_header(bool(phases), bool(tiers), locked, helped)
     rows = _with_context_rows(
-        plan, _plan_rows(plan, bool(phases), bool(tiers), locked), contexts, header
+        plan, _plan_rows(plan, bool(phases), bool(tiers), locked, helped), contexts, header
     )
     widths = [
         max(len(row[i]) for row in (header, *(row for _, row in rows))) for i in range(len(header))
     ]
+    help_width = None
+    if helped and width is not None:
+        help_width = max(_MIN_HELP_WIDTH, width - sum(column + 2 for column in widths[:-1]))
     chosen = {item.name for item in plan if item.selected}
     lines = [Text("  ".join(cell.ljust(widths[i]) for i, cell in enumerate(header)), style="dim")]
-    lines += [
-        _context_line(header, row, widths)
-        if item is None
-        else _plan_line(item, header, row, widths, chosen)
-        for item, row in rows
-    ]
+    for item, row in rows:
+        first, *rest = [row[-1]] if help_width is None else _wrapped_help(row[-1], help_width)
+        cells = [*row[:-1], first]
+        lines.append(
+            _context_line(header, cells, widths)
+            if item is None
+            else _plan_line(item, header, cells, widths, chosen)
+        )
+        dim = item is not None and not item.selected
+        lines += [_help_line(header, widths, row, text, dim) for text in rest]
     for line in lines:
         line.rstrip()
     table = Text("\n").join(lines)
@@ -504,30 +540,18 @@ def _batches(selected: Sequence[PlannedStep]) -> list[list[PlannedStep]]:
     return batches
 
 
-def _around_failed(exc: BaseException) -> int:
-    # no row was open to show it: the step never started, or had already ended
-    if isinstance(exc, Exception) and not isinstance(exc, typer.Exit):
-        _show_traceback(exc)
-    return exit_code_of(exc) or 1
-
-
 def _run_one(
     ctx: Context,
     item: PlannedStep,
     result: StepsResult,
     *,
     width: RowWidth,
-    around: StepAround,
 ) -> None:
-    status: RowStatus = "passed"
     try:
-        with _exit_fails_the_step(), around(item):
-            code, status = _run_alone(ctx, item.name, item.step, width=width)
+        code, status = _run_alone(ctx, item.name, item.step, width=width)
     except KeyboardInterrupt:
         result.failed.append((item.name, INTERRUPTED_EXIT_CODE))
         raise
-    except Exception as exc:
-        code = _around_failed(exc)
     result.record(item.name, code, status)
 
 
@@ -559,11 +583,8 @@ class _Together:
         if self.stop.is_set():
             return
         self.codes[item.name] = None
-        try:
-            with self.ctx.in_thread(), _exit_fails_the_step(), self.options.around(item):
-                code = self.run_in_row(display, item)
-        except Exception as exc:
-            code = _around_failed(exc)
+        with self.ctx.in_thread():
+            code = self.run_in_row(display, item)
         if self.options.fail_fast and code:
             self.stop.set()
         self.codes[item.name] = code
@@ -642,7 +663,7 @@ def _run_batch(
             if options.fail_fast and result.failed:
                 result.skipped.append(item.name)
             else:
-                _run_one(ctx, item, result, width=width, around=options.around)
+                _run_one(ctx, item, result, width=width)
     else:
         _run_together(ctx, batch, result, options, workers=workers, name_width=width.value)
 
@@ -754,8 +775,10 @@ def run_steps(
     result.not_run = [item.name for item in plan if item.tier_left_out]
     opened = _Contexts(ctx, contexts, selected, result, width)
     t0 = time.monotonic()
+    phase: str | None = None
     try:
         for batch in _batches(selected):
+            phase = _show_phase(batch[0].step.at, phase)
             if runnable := opened.open_before(batch, options.fail_fast):
                 _run_batch(ctx, runnable, result, options, width)
             opened.close_after(batch, options.fail_fast)
@@ -767,6 +790,15 @@ def run_steps(
     finally:
         result.seconds = time.monotonic() - t0
     return result
+
+
+def _show_phase(phase: str | None, shown: str | None) -> str | None:
+    if phase is not None and phase != shown:
+        outer = current_step()
+        # a step's window lines up its own rows; an open step indents them
+        indent = 0 if outer is None or outer.window is not None else ROW_INDENT * step_depth()
+        console.echo(" " * indent + phase, stderr=True, style="dim", **console.VERBATIM)
+    return phase
 
 
 def _tally_message(command: str, result: StepsResult) -> str:
@@ -843,12 +875,14 @@ class SteppedPlan:
     contexts: Sequence[ContextSpan] = ()
 
     def show(self) -> None:
+        # not a terminal (a pipe, a CI log): one row per step, however long its help
+        width = console.out.width if console.out.is_interactive else None
         table = describe_phase_plan(
-            self.planned, self.steps.phases, self.steps.tiers, self.contexts
+            self.planned, self.steps.phases, self.steps.tiers, self.contexts, width
         )
         if self.steps.tiers:
             table = Text("\n\n").join([_describe_tiers(self.steps.tiers, self.tiers or ()), table])
-        console.echo(table, **console.VERBATIM)
+        console.echo(table, soft_wrap=True, **console.VERBATIM)
 
 
 def plan_stepped_or_exit(
@@ -881,7 +915,6 @@ def run_stepped(
     plan: bool = False,
     fail_fast: bool = False,
     concurrency: int = 0,
-    around: StepAround = _no_around,
     verbose: bool = False,
     **selection: Unpack[StepSelectionKwargs],
 ) -> None:
@@ -889,7 +922,7 @@ def run_stepped(
     if plan:
         stepped.show()
         return
-    options = StepRunOptions(fail_fast=fail_fast, concurrency=concurrency, around=around)
+    options = StepRunOptions(fail_fast=fail_fast, concurrency=concurrency)
     run_stepped_command(
         ctx, command, stepped.planned, options, verbose=verbose, contexts=stepped.contexts
     )

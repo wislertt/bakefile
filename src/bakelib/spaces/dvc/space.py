@@ -162,7 +162,11 @@ class DvcSpace(SecretUtils[str | None], BaseSpace):
             .add(
                 {
                     # alone: it may need the environment install-dependencies built
-                    "dvc-remote": SetupDevStep(self._setup_dvc_remote, at="project"),
+                    "dvc-remote": SetupDevStep(
+                        self._setup_dvc_remote,
+                        at="project",
+                        help="Configure and probe the dvc remote",
+                    ),
                 }
             )
         )
@@ -173,11 +177,14 @@ class DvcSpace(SecretUtils[str | None], BaseSpace):
 
     def _get_lint_steps(self, **options: object) -> LintSteps:
         # exits 1 only for un-backed dirs, so it is safe to block a commit on
-        return (
-            super()
-            ._get_lint_steps(**options)
-            .add({"dvc-check": LintStep(self.dvc_check, tier="fast", at="check", parallel=True)})
+        check = LintStep(
+            self.dvc_check,
+            tier="fast",
+            at="check",
+            parallel=True,
+            help="Check that git and dvc agree on the tracked data",
         )
+        return super()._get_lint_steps(**options).add({"dvc-check": check})
 
     @command(
         name="check-setup-dev",

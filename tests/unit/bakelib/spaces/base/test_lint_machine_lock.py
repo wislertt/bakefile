@@ -206,8 +206,9 @@ def test_an_interactive_step_is_an_open_block_on_a_terminal_while_the_others_fol
         PromptSpace().lint()
 
     lines = strip_ansi(terminal.getvalue()).splitlines()
-    assert lines[0].rsplit("  ", 1)[0] == f"{MARKS.ok} quiet  "
-    assert lines[1:3] == ["● prompts", f"{MARKS.cmd} echo asked"]
+    assert lines[0] == "check"
+    assert lines[1].rsplit("  ", 1)[0] == f"{MARKS.ok} quiet  "
+    assert lines[2:4] == ["● prompts", f"{MARKS.cmd} echo asked"]
     assert f"{MARKS.cmd} echo fine" not in lines
 
 
