@@ -76,9 +76,9 @@ from bakelib import LintStep, LintSteps, NpmSpace
 
 
 class MyBakebook(NpmSpace):
-    def _get_lint_steps(self) -> LintSteps:
+    def _get_lint_steps(self, **options: object) -> LintSteps:
         lint_css = LintStep(lambda: self._run_script("lint:css"), tier="fast")
-        return super()._get_lint_steps().add({"lint-css": lint_css})
+        return super()._get_lint_steps(**options).add({"lint-css": lint_css})
 
 
 bakebook = MyBakebook()

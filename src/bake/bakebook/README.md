@@ -111,6 +111,10 @@ bakebook = MyBakebook()
 - Use `@command(name="custom")` for custom command names
 - Undecorated methods remain as helper methods (not exposed as commands)
 
+**Undecorated overrides of a wrapping decorator:**
+
+A decorator that sets `BAKE_REDECORATE` (`bake/utils/constants.py`) on its function, as bakelib's `@stepped_command` does with its settings, has every undecorated override of that method wrapped the same way when the bakebook registers its commands (`_wrap_undecorated_overrides` in `bakebook.py`). The wrap happens on the class that wrote the override, so `super()` meets a wrapped method at every level of the MRO. A mixin's override is wrapped once, by the first bakebook that registers it; a later bakebook that puts it over a parent with other settings fails with a `BakebookError`. A plain `@command` override is left alone and ends the wrapping above it.
+
 **Excluding inherited commands:**
 
 A subclass drops inherited commands by listing their method names (not command names) in `__exclude_command_methods__`. The list replaces the parent's; extend it with `[*Parent.__exclude_command_methods__, ...]`. An entry that matches no command method fails at load with a `BakebookError` naming it, so a typo such as `test-all` for `test_all` cannot leave the command showing.

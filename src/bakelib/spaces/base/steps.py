@@ -173,6 +173,65 @@ def _check_not_waiting_for_itself(name: str, waits: Sequence[str]) -> None:
         )
 
 
+def _phases_at_join(name: str, member: "Steps[Any]") -> dict[str | None, str]:
+    # build's prepare becomes build:prepare; a member with no phases becomes one, named after it
+    if not member.phases:
+        return {None: name}
+    return {phase: f"{name}:{phase}" for phase in member.phases}
+
+
+def _command_names(members: Sequence[object]) -> list[str]:
+    joined = "Steps.join takes what a stepped command returns"
+    seen: list[str] = []
+    came_from: dict[str, str] = {}
+    for member in members:
+        if not isinstance(member, Steps):
+            raise StepsError(
+                f"{joined}, and got {type(member).__name__}: a plain command is no member "
+                "command, use its method as a step: Step(self.plan)."
+            )
+        name = member.command
+        if name is None:
+            raise StepsError(
+                f"{joined}, and got steps that no stepped command returned ({', '.join(member)}): "
+                "call the command, as in self.build(...), "
+                "not its builder, as in self._get_build_steps(...)."
+            )
+        if name in seen:
+            raise StepsError(f"{name!r} is a member command twice.")
+        seen.append(name)
+        for step_name in member:
+            if step_name in came_from:
+                raise StepsError(
+                    f"Step {step_name!r} is in both {came_from[step_name]!r} and {name!r}, "
+                    "so they cannot be joined. Rename one of the two after what it serves."
+                )
+            came_from[step_name] = name
+    return seen
+
+
+def _joined_tiers(
+    members: Sequence["Steps[Any]"], tiers: Sequence[str] | None, default_tier: str | None
+) -> tuple[tuple[str, ...], str | None]:
+    if tiers is not None:
+        return tuple(tiers), default_tier
+    if default_tier is not None:
+        raise StepsError("Steps.join takes default_tier= only with tiers=.")
+    tiered = [member for member in members if member.tiers]
+    # lists are never merged: when they differ, the author states the joined command's own
+    if len({(member.tiers, member.default_tier) for member in tiered}) > 1:
+        each = "; ".join(
+            f"{member.command!r} has {', '.join(member.tiers)} (default {member.default_tier})"
+            for member in tiered
+        )
+        raise StepsError(
+            f"The member commands' tiers differ: {each}. Give Steps.join tiers= and default_tier=."
+        )
+    if tiered:
+        return tiered[0].tiers, tiered[0].default_tier
+    return (), None
+
+
 class Steps(Mapping[str, StepT]):
     def __init__(
         self,
@@ -200,6 +259,8 @@ class Steps(Mapping[str, StepT]):
                 f"Default tier {default_tier!r} is no tier.{self._tier_hint(default_tier)}"
             )
         self._default_tier = default_tier
+        # the stepped command that returned this collection, None for one a builder made
+        self.command: str | None = None
         self._steps: dict[str, StepT] = {}
         self._phases: list[str] = list(phases)
         if steps:
@@ -246,6 +307,33 @@ class Steps(Mapping[str, StepT]):
                     raise self._missing_wait(name, other, [*self._steps, *others])
         self._steps.update(steps)
         return self
+
+    @classmethod
+    def join(
+        cls,
+        *members: "Steps[Any]",
+        tiers: Sequence[str] | None = None,
+        default_tier: str | None = None,
+    ) -> "Steps[Any]":
+        names = _command_names(members)
+        joined_tiers, joined_default = _joined_tiers(members, tiers, default_tier)
+        joined: Steps[Any] = cls(tiers=joined_tiers, default_tier=joined_default)
+        # a member with no tiers runs on the first tier, which -f never drops
+        fallback = joined_tiers[0] if joined_tiers else None
+        for name, member in zip(names, members, strict=True):
+            phase_of = _phases_at_join(name, member)
+            joined._phases += phase_of.values()
+            joined.add(
+                {
+                    step_name: dataclasses.replace(
+                        step,
+                        at=phase_of[step.at],
+                        tier=step.tier if member.tiers else fallback,
+                    )
+                    for step_name, step in member.items()
+                }
+            )
+        return joined
 
     def replace(self, name: str, step: StepT | None = None, /, **changes: Any) -> Self:
         current = self._require(name)

@@ -630,7 +630,7 @@ def test_a_parallel_step_waiting_for_a_machine_lock_says_so_while_it_waits(
 
 
 class LintedSpace(SteppedSpace):
-    def _get_lint_steps(self) -> LintSteps:
+    def _get_lint_steps(self, **_: object) -> LintSteps:
         return lint_steps({"check": LintStep(lambda: None, tier="fast", at="check")})
 
     def _get_required_cli_tools(self) -> dict[str, set[Path] | None]:
@@ -650,10 +650,10 @@ def test_setup_dev_then_check_setup_dev_ends_with_one_tally_per_stepped_command(
 
 
 class ThreeLintTiersSpace(LintedSpace):
-    def _get_lint_steps(self) -> LintSteps:
+    def _get_lint_steps(self, **options: object) -> LintSteps:
         return (
             super()
-            ._get_lint_steps()
+            ._get_lint_steps(**options)
             .add_tier("slowest", after="slow")
             .add(
                 {

@@ -271,8 +271,8 @@ from bakelib import LintStep, LintSteps, PythonSpace
 
 
 class MySpace(PythonSpace):
-    def _get_lint_steps(self) -> LintSteps:
-        steps = super()._get_lint_steps()
+    def _get_lint_steps(self, **options: object) -> LintSteps:
+        steps = super()._get_lint_steps(**options)
         steps.replace("ty", tier="slow")
         steps.remove("deptry")
         steps.add(

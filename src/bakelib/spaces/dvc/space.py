@@ -171,11 +171,11 @@ class DvcSpace(SecretUtils[str | None], BaseSpace):
         self._ensure_dvc_remote()
         self._assert_dvc_remote()
 
-    def _get_lint_steps(self) -> LintSteps:
+    def _get_lint_steps(self, **options: object) -> LintSteps:
         # exits 1 only for un-backed dirs, so it is safe to block a commit on
         return (
             super()
-            ._get_lint_steps()
+            ._get_lint_steps(**options)
             .add({"dvc-check": LintStep(self.dvc_check, tier="fast", at="check", parallel=True)})
         )
 

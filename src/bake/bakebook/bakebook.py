@@ -20,6 +20,8 @@ from bake._typer_compat import TyperCommand, TyperGroup, get_current_context
 from bake.cli.common.context import BakeCommand, Context
 from bake.utils.constants import (
     BAKE_COMMAND_KWARGS,
+    BAKE_REDECORATE,
+    BAKE_REDECORATED_FROM,
     DEFAULT_BAKE_LOG,
     DEFAULT_BAKE_LOG_PRETTY,
     DEFAULT_BAKE_LOG_VERBOSITY,
@@ -137,6 +139,65 @@ def _get_command_kwargs_from_class(base: type, method_name: str) -> CommandKwarg
 
     # Regular function/method - check if it has metadata
     return _try_get_command_metadata(func_or_descriptor)
+
+
+def _check_no_silent_pick(cls: type, name: str) -> None:
+    overrides = [
+        klass
+        for klass in cls.__mro__
+        if name in klass.__dict__ and any(name in base.__dict__ for base in klass.__mro__[1:])
+    ]
+    if not overrides:
+        return
+    picked = overrides[0]
+    unrelated = [klass for klass in overrides[1:] if not issubclass(picked, klass)]
+    if unrelated:
+        others = ", ".join(klass.__qualname__ for klass in unrelated)
+        raise BakebookError(
+            f"{cls.__qualname__} gets {name} from {picked.__qualname__}, but {others} "
+            f"{'overrides' if len(unrelated) == 1 else 'override'} it too and neither inherits "
+            f"from the other: write {name} in {cls.__qualname__}."
+        )
+
+
+def _wrap_undecorated_overrides(cls: type) -> None:
+    # super() must meet a decorated method at every level, so each override is wrapped where written
+    names = {
+        name
+        for klass in cls.__mro__
+        for name, value in vars(klass).items()
+        if hasattr(value, BAKE_REDECORATE)
+    }
+    for name in names:
+        _check_no_silent_pick(cls, name)
+        redecorate: Any = None
+        source: type | None = None
+        for klass in reversed(cls.__mro__):
+            if name not in klass.__dict__:
+                continue
+            method = klass.__dict__[name]
+            own = getattr(method, BAKE_REDECORATE, None)
+            if own is None:
+                if isinstance(method, types.FunctionType) and not hasattr(
+                    method, BAKE_COMMAND_KWARGS
+                ):
+                    if redecorate is not None:
+                        wrapped = redecorate(method)
+                        setattr(wrapped, BAKE_REDECORATED_FROM, source)
+                        setattr(klass, name, wrapped)
+                    continue
+                # a plain command or attribute replaces the decorated method
+                redecorate, source = None, None
+                continue
+            wrapped_from = getattr(method, BAKE_REDECORATED_FROM, None)
+            if wrapped_from is not None and redecorate is not None and own != redecorate:
+                raise BakebookError(
+                    f"{klass.__qualname__}.{name} took its settings from "
+                    f"{wrapped_from.__qualname__} when it was first registered, but in "
+                    f"{cls.__qualname__} it overrides {source.__qualname__ if source else '?'}, "
+                    f"whose settings differ: decorate {klass.__qualname__}.{name} itself."
+                )
+            redecorate, source = own, wrapped_from or klass
 
 
 @dataclass
@@ -484,6 +545,7 @@ class Bakebook(BaseSettings):
         return None
 
     def _register_marked_methods(self) -> None:
+        _wrap_undecorated_overrides(type(self))
         excluded = set(self.__class__.__exclude_command_methods__)
         logger.debug("Excluding %d methods: %s", len(excluded), excluded)
 

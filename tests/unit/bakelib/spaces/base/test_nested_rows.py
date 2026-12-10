@@ -32,7 +32,7 @@ class NestingSpace(BaseSpace):
         else:
             ParallelCliTaskRunner(tasks, max_workers=1, show_summary=False).run()
 
-    def _get_lint_steps(self) -> LintSteps:
+    def _get_lint_steps(self, **_: object) -> LintSteps:
         return lint_steps(
             {
                 "short": LintStep(lambda: None, tier="fast", at="check"),
@@ -172,8 +172,8 @@ def test_a_failed_nested_row_keeps_its_output_under_the_step_row(
 
 
 class DeclaringSpace(NestingSpace):
-    def _get_lint_steps(self) -> LintSteps:
-        return super()._get_lint_steps().replace("nests", nested_rows=(LONG, "b"))
+    def _get_lint_steps(self, **options: object) -> LintSteps:
+        return super()._get_lint_steps(**options).replace("nests", nested_rows=(LONG, "b"))
 
 
 def test_a_step_that_names_its_nested_rows_lines_up_every_row_of_the_run(

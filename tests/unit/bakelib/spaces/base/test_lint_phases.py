@@ -70,8 +70,8 @@ def test_lint_runs_steps_of_one_phase_in_declared_order_unless_one_waits(
     mock_ctx: Context, capsys: pytest.CaptureFixture
 ) -> None:
     class Placed(MarkerSpace):
-        def _get_lint_steps(self) -> LintSteps:
-            steps = super()._get_lint_steps()
+        def _get_lint_steps(self, **options: object) -> LintSteps:
+            steps = super()._get_lint_steps(**options)
             steps.add({"last": self._echo_step("last"), "placed": self._echo_step("placed")})
             return steps.extend("marker-check", after="placed")
 

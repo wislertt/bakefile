@@ -44,11 +44,13 @@ if TYPE_CHECKING:
         Skip,
         Step,
         StepOutcome,
+        SteppedOptions,
         Steps,
         UpdateStep,
         UpdateSteps,
         Warn,
         run_stepped,
+        stepped_command,
     )
     from bakelib.spaces.dvc import DvcSpace, MediaDvcSpace
     from bakelib.spaces.git_hooks import PreCommitSpace
@@ -129,6 +131,7 @@ __all__ = [
     "StagingEnvBakebook",
     "Step",
     "StepOutcome",
+    "SteppedOptions",
     "Steps",
     "SubBakebook",
     "SubmodulesSpace",
@@ -142,6 +145,7 @@ __all__ = [
     "get_bakebook",
     "params",
     "run_stepped",
+    "stepped_command",
     "suppress",
 ]
 
@@ -194,11 +198,13 @@ _EXPORTS_BY_MODULE = {  # pre-3.15-lazy
         "Skip",
         "Step",
         "StepOutcome",
+        "SteppedOptions",
         "Steps",
         "UpdateStep",
         "UpdateSteps",
         "Warn",
         "run_stepped",
+        "stepped_command",
     ),
     "bakelib.spaces.dvc": ("DvcSpace", "MediaDvcSpace"),
     "bakelib.spaces.git_hooks": ("PreCommitSpace",),

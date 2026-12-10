@@ -10,10 +10,10 @@ from tests.utils.stepped import SteppedSpace, commands_ran, invoke
 
 
 class MediumSpace(SteppedSpace):
-    def _get_lint_steps(self) -> LintSteps:
+    def _get_lint_steps(self, **options: object) -> LintSteps:
         return (
             super()
-            ._get_lint_steps()
+            ._get_lint_steps(**options)
             .add_tier("medium", after="fast")
             .add({"medium-check": LintStep(self._echo("medium-check"), tier="medium", at="check")})
         )
@@ -37,8 +37,8 @@ class MediumSpace(SteppedSpace):
 
 
 class MediumDefaultSpace(MediumSpace):
-    def _get_lint_steps(self) -> LintSteps:
-        return super()._get_lint_steps().set_default_tier("medium")
+    def _get_lint_steps(self, **options: object) -> LintSteps:
+        return super()._get_lint_steps(**options).set_default_tier("medium")
 
 
 def _lint_ran(

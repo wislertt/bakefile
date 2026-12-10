@@ -3,6 +3,7 @@ from ._managed_content import ManagedSyncStep
 from .migration import Migration
 from .space import BaseSpace
 from .step_runner import run_stepped
+from .stepped_command import SteppedOptions, stepped_command
 from .steps import (
     LINT_DEFAULT_TIER,
     LINT_PHASES,
@@ -53,9 +54,11 @@ __all__ = [
     "Skip",
     "Step",
     "StepOutcome",
+    "SteppedOptions",
     "Steps",
     "UpdateStep",
     "UpdateSteps",
     "Warn",
     "run_stepped",
+    "stepped_command",
 ]

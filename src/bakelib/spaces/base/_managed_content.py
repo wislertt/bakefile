@@ -147,7 +147,7 @@ class _ManagedContentSpace(_ToolsSpace):
     def _get_managed_sync_steps(self) -> dict[str, ManagedSyncStep]:
         return {}
 
-    def _get_lint_steps(self) -> LintSteps:
+    def _get_lint_steps(self, **options: object) -> LintSteps:
         # before any formatter, so drift is reported against the files as committed
         drift = LintStep(
             self._check_managed_content_drift,
@@ -155,7 +155,11 @@ class _ManagedContentSpace(_ToolsSpace):
             at="pre-format",
             parallel=True,
         )
-        return super()._get_lint_steps().add(self._if_managed({"managed-content-drift": drift}))
+        return (
+            super()
+            ._get_lint_steps(**options)
+            .add(self._if_managed({"managed-content-drift": drift}))
+        )
 
     def _get_setup_dev_steps(self) -> SetupDevSteps:
         # with the files as they are, before anything changes: it needs no installed tool

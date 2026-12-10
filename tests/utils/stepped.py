@@ -9,12 +9,14 @@ from unittest.mock import PropertyMock, patch
 import pytest
 import typer
 from rich.text import Text
+from typer.main import get_command_name
 from typer.testing import CliRunner, Result
 
 from bake import Bakebook, Context
 from bake.ui.logger import strip_ansi
 from bake.ui.look import MARKS
 from bake.ui.summary import SummaryEntry
+from bake.utils.constants import BAKE_REDECORATE
 from bake.utils.settings import PlatformType
 from bakelib import (
     LINT_DEFAULT_TIER,
@@ -135,6 +137,16 @@ def invoke(bakebook: Bakebook, args: list[str], ctx: Context) -> Result:
     return CliRunner().invoke(bakebook._app, args, obj=ctx.obj)
 
 
+def plan_every_stepped_command(bakebook: Bakebook, ctx: Context) -> dict[str, int]:
+    # a join's clash shows only when it plans, never at load: plan each stepped command
+    names = [
+        command.name or get_command_name(getattr(command.callback, "__name__", ""))
+        for command in bakebook._app.registered_commands
+        if command.callback is not None and hasattr(command.callback, BAKE_REDECORATE)
+    ]
+    return {name: invoke(bakebook, [name, "--plan"], ctx).exit_code for name in names}
+
+
 def standalone_bakefile(ctx: Context, standalone: bool) -> AbstractContextManager[object]:
     return patch.object(
         type(ctx.obj), "is_standalone_bakefile", new_callable=PropertyMock, return_value=standalone
@@ -154,7 +166,7 @@ class SteppedSpace(BaseSpace):
         # a dry-run command prints its line and starts no process
         return lambda: self.ctx.run(f"echo {name}", dry_run=True)
 
-    def _get_lint_steps(self) -> LintSteps:
+    def _get_lint_steps(self, **_: object) -> LintSteps:
         return lint_steps(
             {
                 "check-a": LintStep(self._echo("check-a"), tier="fast", at="check"),
@@ -202,10 +214,10 @@ class MarkerSpace(BaseSpace):
     def _echo_step(self, spot: str, at: str = "check") -> LintStep:
         return LintStep(self._marker(spot), tier="fast", at=at)
 
-    def _get_lint_steps(self) -> LintSteps:
+    def _get_lint_steps(self, **options: object) -> LintSteps:
         return (
             super()
-            ._get_lint_steps()
+            ._get_lint_steps(**options)
             .add_phase("after-format", after="format")
             .add(
                 {

@@ -33,3 +33,7 @@ GET_BAKEFILE_OBJECT = "get_bakefile_object"
 # Others
 BAKEBOOK_NAME_IN_SAMPLES = "__bakebook__"
 BAKE_COMMAND_KWARGS = "_bake_command_kwargs"
+# on a decorated command: wraps an undecorated override of it with the same settings at registration
+BAKE_REDECORATE = "_bake_redecorate"
+# on an override wrapped at registration: the class whose decorated method gave it its settings
+BAKE_REDECORATED_FROM = "_bake_redecorated_from"

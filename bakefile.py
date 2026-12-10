@@ -189,10 +189,10 @@ class MyBakebook(
         if changes and not self.ctx.dry_run:
             TOOL_PINS_PATH.write_text(new_text)
 
-    def _get_lint_steps(self) -> LintSteps:
+    def _get_lint_steps(self, **options: object) -> LintSteps:
         return (
             super()
-            ._get_lint_steps()
+            ._get_lint_steps(**options)
             .add({"locked-pins": LintStep(self._guard_locked_pins, at="check", parallel=True)})
         )
 

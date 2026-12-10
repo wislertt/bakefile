@@ -246,12 +246,12 @@ class RustSpace(BaseSpace):
     def _get_ci_cache_key_files(self) -> set[str]:
         return super()._get_ci_cache_key_files() | {find_up(self.rust_project_dir, CARGO_LOCK)}
 
-    def _get_lint_steps(self) -> LintSteps:
+    def _get_lint_steps(self, **options: object) -> LintSteps:
         cwd = project_cwd(self.rust_project_dir)
         formatter = partial(self._command_lint_step, tier="fast", at="format", cwd=cwd)
         return (
             super()
-            ._get_lint_steps()
+            ._get_lint_steps(**options)
             .add(
                 {
                     "cargo-sort": formatter("cargo sort"),

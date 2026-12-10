@@ -24,20 +24,20 @@ from tests.utils.stepped import (
 
 
 class FailingSpace(SteppedSpace):
-    def _get_lint_steps(self) -> LintSteps:
+    def _get_lint_steps(self, **options: object) -> LintSteps:
         return (
             super()
-            ._get_lint_steps()
+            ._get_lint_steps(**options)
             .replace("format-a", run=failing(3))
             .replace("check-a", run=failing(1))
         )
 
 
 class PlanSpace(SteppedSpace):
-    def _get_lint_steps(self) -> LintSteps:
+    def _get_lint_steps(self, **options: object) -> LintSteps:
         return (
             super()
-            ._get_lint_steps()
+            ._get_lint_steps(**options)
             .add(
                 {
                     "pre": LintStep(self._echo("pre"), tier="fast", at="pre-format", parallel=True),
@@ -55,7 +55,7 @@ class PlanSpace(SteppedSpace):
 
 
 class ShellSpace(BaseSpace):
-    def _get_lint_steps(self) -> LintSteps:
+    def _get_lint_steps(self, **_: object) -> LintSteps:
         return lint_steps(
             {
                 "passes": LintStep(lambda: self.ctx.run("echo fine"), tier="fast", at="check"),
@@ -171,8 +171,8 @@ def test_lint_cli_ends_with_one_error_line_for_a_hook_that_names_no_step(
     real_ctx: Context,
 ) -> None:
     class Misspelt(SteppedSpace):
-        def _get_lint_steps(self):
-            return super()._get_lint_steps().remove("chekc-a")
+        def _get_lint_steps(self, **options: object):
+            return super()._get_lint_steps(**options).remove("chekc-a")
 
     result = invoke(Misspelt(), ["lint"], real_ctx)
 
@@ -246,8 +246,8 @@ def test_lint_adds_an_interrupted_tally_on_ctrl_c(real_ctx: Context) -> None:
         raise KeyboardInterrupt
 
     class Interrupted(SteppedSpace):
-        def _get_lint_steps(self) -> LintSteps:
-            return super()._get_lint_steps().replace("check-a", run=interrupt)
+        def _get_lint_steps(self, **options: object) -> LintSteps:
+            return super()._get_lint_steps(**options).replace("check-a", run=interrupt)
 
     with real_ctx, pytest.raises(KeyboardInterrupt):
         Interrupted().lint()
@@ -268,8 +268,8 @@ def test_lint_counts_a_step_that_calls_sys_exit_as_failed_and_keeps_going(
         sys.exit(4)
 
     class Exits(SteppedSpace):
-        def _get_lint_steps(self) -> LintSteps:
-            return super()._get_lint_steps().replace(name, run=exits)
+        def _get_lint_steps(self, **options: object) -> LintSteps:
+            return super()._get_lint_steps(**options).replace(name, run=exits)
 
     with real_ctx, pytest.raises(typer.Exit) as exc_info:
         Exits().lint()
@@ -286,8 +286,8 @@ def test_lint_shows_the_error_of_a_step_that_raises_and_keeps_going(
         raise RuntimeError("no [config] found")
 
     class Broken(SteppedSpace):
-        def _get_lint_steps(self) -> LintSteps:
-            return super()._get_lint_steps().replace("format-a", run=broken)
+        def _get_lint_steps(self, **options: object) -> LintSteps:
+            return super()._get_lint_steps(**options).replace("format-a", run=broken)
 
     with real_ctx, pytest.raises(typer.Exit) as exc_info:
         Broken().lint()
@@ -305,8 +305,8 @@ def test_lint_on_a_terminal_shows_the_error_of_a_step_that_raises_under_its_row(
         raise RuntimeError("no [config] found")
 
     class Broken(SteppedSpace):
-        def _get_lint_steps(self) -> LintSteps:
-            return super()._get_lint_steps().replace("format-a", run=broken)
+        def _get_lint_steps(self, **options: object) -> LintSteps:
+            return super()._get_lint_steps(**options).replace("format-a", run=broken)
 
     with real_ctx, pytest.raises(typer.Exit):
         Broken().lint()
@@ -410,7 +410,7 @@ def test_lint_verbose_shows_every_step_in_full(real_ctx: Context, terminal: io.S
 
 
 class ParallelShellSpace(BaseSpace):
-    def _get_lint_steps(self) -> LintSteps:
+    def _get_lint_steps(self, **_: object) -> LintSteps:
         return lint_steps(
             {
                 name: LintStep(

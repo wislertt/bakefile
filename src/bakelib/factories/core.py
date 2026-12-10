@@ -196,12 +196,12 @@ class BaseFactory(FactoryPart):
             ),
         }
 
-    def _get_lint_steps(self) -> LintSteps:
+    def _get_lint_steps(self, **options: object) -> LintSteps:
         link = LintStep(_check_claude_md_link, tier="fast", at="pre-format", parallel=True)
         steering = LintStep(self._check_steering, tier="fast", at="pre-format", parallel=True)
         return (
             super()
-            ._get_lint_steps()
+            ._get_lint_steps(**options)
             .add(self._if_managed({"claude-md-link": link, "steering": steering}))
         )
 

@@ -55,10 +55,10 @@ class GitHubActionsSpace(BaseSpace, CiVars):
     def _get_migrations(self) -> dict[str, Migration]:
         return {**super()._get_migrations(), "remove-actionlint": RemoveActionlint()}
 
-    def _get_lint_steps(self) -> LintSteps:
+    def _get_lint_steps(self, **options: object) -> LintSteps:
         return (
             super()
-            ._get_lint_steps()
+            ._get_lint_steps(**options)
             .add(
                 {
                     "jactionlint": LintStep(

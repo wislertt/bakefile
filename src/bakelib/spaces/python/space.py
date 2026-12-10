@@ -178,7 +178,7 @@ class PythonSpace(BaseSpace):
             args += ["--extend-select", ",".join(self.ruff_extend_select)]
         return " ".join([*args, "."])
 
-    def _get_lint_steps(self) -> LintSteps:
+    def _get_lint_steps(self, **options: object) -> LintSteps:
         cwd = project_cwd(self.python_project_dir)
         formatter = partial(self._command_lint_step, tier="fast", at="format", cwd=cwd)
         check = partial(self._command_lint_step, tier="fast", at="check", parallel=True, cwd=cwd)
@@ -186,7 +186,7 @@ class PythonSpace(BaseSpace):
         tool_check = partial(self._python_tool_step, tier="fast", at="check", parallel=True)
         return (
             super()
-            ._get_lint_steps()
+            ._get_lint_steps(**options)
             .add(
                 {
                     "toml-sort-pyproject": formatter(

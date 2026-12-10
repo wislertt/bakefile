@@ -535,10 +535,10 @@ class TestSetupDev:
 
 
 class RepoStepsSpace(MinimalTestSpace):
-    def _get_lint_steps(self) -> LintSteps:
+    def _get_lint_steps(self, **options: object) -> LintSteps:
         return (
             super()
-            ._get_lint_steps()
+            ._get_lint_steps(**options)
             .add(
                 {
                     "repo-slow": LintStep(lambda: self.ctx.run("repo-slow"), at="check"),
@@ -589,8 +589,8 @@ class TestLint:
         self, mock_ctx: Context, capsys: pytest.CaptureFixture
     ) -> None:
         class SlowOxfmtSpace(MinimalTestSpace):
-            def _get_lint_steps(self) -> LintSteps:
-                return super()._get_lint_steps().replace("oxfmt", tier="slow")
+            def _get_lint_steps(self, **options: object) -> LintSteps:
+                return super()._get_lint_steps(**options).replace("oxfmt", tier="slow")
 
         assert "oxfmt" not in _lint_err(SlowOxfmtSpace(), mock_ctx, capsys, 0)
         assert "oxfmt" in _lint_err(SlowOxfmtSpace(), mock_ctx, capsys, 1)
@@ -599,8 +599,8 @@ class TestLint:
         self, mock_ctx: Context, capsys: pytest.CaptureFixture
     ) -> None:
         class OtherFormatterSpace(RepoStepsSpace):
-            def _get_lint_steps(self) -> LintSteps:
-                steps = super()._get_lint_steps()
+            def _get_lint_steps(self, **options: object) -> LintSteps:
+                steps = super()._get_lint_steps(**options)
                 steps.replace("oxfmt", run=lambda: self.ctx.run("other-formatter"))
                 return steps
 
@@ -612,8 +612,8 @@ class TestLint:
         self, mock_ctx: Context, capsys: pytest.CaptureFixture
     ) -> None:
         class NoOxfmtSpace(MinimalTestSpace):
-            def _get_lint_steps(self) -> LintSteps:
-                return super()._get_lint_steps().remove("oxfmt")
+            def _get_lint_steps(self, **options: object) -> LintSteps:
+                return super()._get_lint_steps(**options).remove("oxfmt")
 
         assert "oxfmt" not in _lint_err(NoOxfmtSpace(), mock_ctx, capsys, 1)
 
@@ -621,8 +621,8 @@ class TestLint:
         self, mock_ctx: Context, capsys: pytest.CaptureFixture
     ) -> None:
         class TypoSpace(MinimalTestSpace):
-            def _get_lint_steps(self) -> LintSteps:
-                return super()._get_lint_steps().remove("oxfnt")
+            def _get_lint_steps(self, **options: object) -> LintSteps:
+                return super()._get_lint_steps(**options).remove("oxfnt")
 
         with mock_ctx, pytest.raises(typer.Exit) as exc_info:
             TypoSpace().lint()

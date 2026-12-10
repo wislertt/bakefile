@@ -11,7 +11,7 @@ description: bake lint, setup-dev and update are built from named steps. How a s
 | `bake setup-dev` | `_get_setup_dev_steps()` | `SetupDevSteps` | `SetupDevStep` | `pre`, `platform`, `tools`, `project`, `post` | `project`, `tools`, **`platform`** |
 | `bake update`    | `_get_update_steps()`    | `UpdateSteps`   | `UpdateStep`   | `pre`, `platform`, `tools`, `project`, `post` | `project`, `tools`, **`platform`** |
 
-All of these names import from `bakelib`. Each Space extends its parent's collection with `super()`, and the hook is the only thing a project overrides: never `lint()`, `setup_dev()` or `update()` itself.
+All of these names import from `bakelib`. Each Space extends its parent's collection with `super()`, and the hook is the way a project changes the steps. `lint()` is a [decorated stepped command](#your-own-stepped-command), so a child overrides it only to add a parameter; `setup_dev()` and `update()` are never overridden.
 
 ## A step
 
@@ -109,8 +109,8 @@ from bakelib import LintStep, LintSteps, PythonSpace
 
 
 class MySpace(PythonSpace):
-    def _get_lint_steps(self) -> LintSteps:
-        steps = super()._get_lint_steps()
+    def _get_lint_steps(self, **options: object) -> LintSteps:
+        steps = super()._get_lint_steps(**options)
         steps.add_tier("medium", after="fast")
         steps.add(
             {"schema": LintStep(lambda: self.ctx.run("uv run check-schema"), tier="medium", at="check")}
@@ -166,8 +166,8 @@ from bakelib import BaseSpace, LintStep, LintSteps
 
 
 class MySpace(BaseSpace):
-    def _get_lint_steps(self) -> LintSteps:
-        steps = super()._get_lint_steps()
+    def _get_lint_steps(self, **options: object) -> LintSteps:
+        steps = super()._get_lint_steps(**options)
         steps.add(
             {
                 "types": LintStep(lambda: self.ctx.run("sleep 1"), tier="fast", at="check", parallel=True),
@@ -191,8 +191,8 @@ No bracket joins `types` and `links`, so they do not run together. The three run
 
 ```python
 class Fixed(MySpace):
-    def _get_lint_steps(self) -> LintSteps:
-        return super()._get_lint_steps().replace("gen-docs", at="format")
+    def _get_lint_steps(self, **options: object) -> LintSteps:
+        return super()._get_lint_steps(**options).replace("gen-docs", at="format")
 ```
 
 ```
@@ -220,8 +220,8 @@ from bakelib import LintStep, LintSteps, PythonSpace
 
 
 class MySpace(PythonSpace):
-    def _get_lint_steps(self) -> LintSteps:
-        steps = super()._get_lint_steps()
+    def _get_lint_steps(self, **options: object) -> LintSteps:
+        steps = super()._get_lint_steps(**options)
         steps.replace("ty", tier="slow")
         steps.remove("deptry")
         steps.add(
@@ -257,8 +257,8 @@ from bakelib import LintSteps, PythonSpace
 
 
 class MySpace(PythonSpace):
-    def _get_lint_steps(self) -> LintSteps:
-        parent = super()._get_lint_steps()
+    def _get_lint_steps(self, **options: object) -> LintSteps:
+        parent = super()._get_lint_steps(**options)
         steps = {
             name: dataclasses.replace(step, tier="full") if step.tier == "slow" else step
             for name, step in parent.items()
@@ -465,43 +465,19 @@ Each step prints one row, named by its key. On a terminal the row is live while 
 
 ## Your own stepped command
 
-Any bakebook can build a stepped command with the pieces bakelib uses: `Step` and `Steps` for the steps, `run_stepped` to plan and run them, and the option types in `bakelib.params` for the flags. It gets the rows, the tally, `--plan` and every selection flag.
+Any bakebook can build a stepped command with the pieces bakelib uses: `Step` and `Steps` for the steps and `@stepped_command` for the command. It gets the rows, the tally, `--plan` and every selection flag.
 
 ```python
-from bake import Bakebook, command
-from bakelib import Step, Steps, params, run_stepped
+from typing import Unpack
+
+from bake import Bakebook
+from bakelib import Step, Steps, SteppedOptions, stepped_command
 
 
 class MyBakebook(Bakebook):
-    @command(help="Build, check and package")
-    def ship(
-        self,
-        fast: params.StepsFastOption = 0,
-        slow: params.StepsSlowOption = 0,
-        tier: params.TierOption = None,
-        all_tiers: params.AllTiersOption = False,
-        include: params.IncludeOption = None,
-        exclude: params.ExcludeOption = None,
-        plan: params.PlanOption = False,
-        fail_fast: params.FailFastOption = False,
-        concurrency: params.ConcurrencyOption = 0,
-        verbose: params.StepsVerboseOption = False,
-    ) -> None:
-        run_stepped(
-            self.ctx,
-            "ship",
-            self._get_ship_steps,
-            fast=fast,
-            slow=slow,
-            tier=tier,
-            all_tiers=all_tiers,
-            include=include,
-            exclude=exclude,
-            plan=plan,
-            fail_fast=fail_fast,
-            concurrency=concurrency,
-            verbose=verbose,
-        )
+    @stepped_command(help="Build, check and package")
+    def ship(self, **_: Unpack[SteppedOptions]) -> Steps[Step]:
+        return self._get_ship_steps()
 
     def _get_ship_steps(self) -> Steps[Step]:
         return Steps(
@@ -534,16 +510,19 @@ package    package  fast  -          yes
 ```
 
 - `Steps` takes the steps, then optional `phases`, optional `tiers` and a `default_tier`, which is required when there are tiers and must be one of them. A repeated phase or tier name is an error. A child changes the default with `set_default_tier(name)`.
-- `StepsFastOption`, `StepsSlowOption`, `TierOption` and `AllTiersOption` are the options bakelib's own stepped commands use. Their help names no tier and points to `--plan`, so it stays right when a child adds a tier.
-- `run_stepped` takes the hook, not the collection, so every run builds the steps fresh and a child's override of `_get_ship_steps()` applies.
+- `@stepped_command` takes every argument of `@command`, plus `fail_fast=` for the command's default (off unless given). It adds the [shared flags](#running-one) after the method's own parameters, and a method parameter with one of their names fails when the class is defined.
+- The decorated method builds the steps and runs nothing: it returns the builder's collection, passing its own parameters on (`return self._get_ship_steps(target)` for a `target: Annotated[str, typer.Option()]` parameter). A method that returns anything but `Steps` ends the command with one error line and exit code 2 at its first run or `--plan`.
+- `**_: Unpack[SteppedOptions]` lets a type checker accept the shared flags in a Python call (`self.ship(exclude=["e2e"])`). It is optional; bakelib's own stepped commands carry it.
+- Called from Python, the command runs, then returns its `Steps`.
+- The flags' help names no tier and points to `--plan`, so it stays right when a child adds a tier.
 - A command with neither phases nor tiers is `Steps({...})`: its steps run in declared order, and `-s` and `-f` do nothing.
 
-A child changes the command through the hook, with the verbs above. Here it adds a schema check that both quick checks wait for, and a `publish` phase after `package`:
+A child changes the command through the builder, with the verbs above. Here it adds a schema check that both quick checks wait for, and a `publish` phase after `package`:
 
 ```python
 class MyChild(MyBakebook):
-    def _get_ship_steps(self) -> Steps[Step]:
-        steps = super()._get_ship_steps()
+    def _get_ship_steps(self, **options: object) -> Steps[Step]:
+        steps = super()._get_ship_steps(**options)
         steps.add({"schema": Step(lambda: self.ctx.run("make schema"), at="check", tier="fast")})
         for name in ("lint", "unit"):
             steps.extend(name, after="schema")
@@ -567,5 +546,96 @@ publish    upload   slow  -          yes
 ```
 
 `schema` was added last, and it runs first at `check`, because `lint` and `unit` now wait for it. The two still run together.
+
+A child that adds a parameter overrides the method itself, with no decorator: bake wraps the override with its nearest decorated parent's settings when it registers the commands, so the help, `fail_fast=` and the shared flags carry over, and `super().ship()` returns the parent's steps.
+
+```python
+class MyTargetedChild(MyBakebook):
+    def ship(self, target: Annotated[str, typer.Option()] = "prod") -> Steps[Step]:
+        steps = super().ship()
+        steps.add({"deploy": Step(lambda: self.ctx.run(f"make deploy-{target}"), at="package", tier="fast")})
+        return steps
+```
+
+A stepped command called while another stepped command builds its steps only builds its own and returns them, which is how `super().ship()` works here. So a builder that calls `self.lint()` to lint before it builds lints nothing, with no error; a shared flag passed in such a call (`self.lint(fast=1)`) is an error.
+
+A mixin that overrides a stepped command is wrapped once, with the settings of the first bakebook that registers it. A second bakebook that puts the same mixin over a parent with other settings fails when it registers its commands: decorate the mixin's method itself.
+
+### Joining stepped commands
+
+`Steps.join` makes one stepped command from others: `bake bd FLAGS` runs exactly the steps `bake build FLAGS` then `bake deploy FLAGS` would, in one plan and one tally.
+
+```python
+@stepped_command(help="Build, then deploy", fail_fast=True)
+def bd(self, version: VersionOption = None, registry: RegistryOption = "pypi") -> Steps[Step]:
+    version = self._resolve_version(version)
+    return Steps.join(self.build(version), self.deploy(version, registry))
+```
+
+```
+$ bake bd --plan
+TIERS  ● fast  ○ slow
+
+PHASE            STEP         TIER  WAITS FOR  SELECTED
+build:prepare    clean        fast  -          yes
+build:compile    wheel        fast  -          yes
+build:check      wheel-check  slow  -          no
+deploy           upload       fast  -          yes
+                 tag          fast  -          yes
+```
+
+- Each member is a call to a stepped command, `self.build(version)`, which only builds its steps (the rule above). `Steps.join` refuses a builder's collection (`self._get_build_steps(...)`): call the command. A plain command is never a member: use its method as a step, `Step(self.plan)`, and the plain command stays. A join of one member is allowed.
+- Phases are prefixed with the member's name: `build`'s `prepare` is `build:prepare`, and a member with no phases becomes one phase named after it, `deploy`. A joined command used as a member is prefixed again: `ship` over `bd` shows `bd:build:prepare`.
+- Step names are not prefixed, so `--include upload` means the same step in `bd` and in `deploy`. A step name in two members, or the same member twice, ends the joined command with one error line and exit code 2 when it runs or plans; nothing shows when the bakebook loads, so a test that runs `--plan` on every stepped command catches it.
+- One tier list. Members that have tiers must share the list and the default, and the joined command takes them; the steps of a member with no tiers take the first tier, which `-f` never drops. When the lists differ, the join fails naming each; state the joined command's own with `Steps.join(..., tiers=(...), default_tier=...)`, and a step on a tier outside it fails by name. Lists are never merged.
+- `fail_fast` comes from the command that was run: `bd`'s setting, whatever `build` and `deploy` say.
+- The result is an ordinary `Steps`: an override of `bd` changes it with the verbs, `add_phase`, `add_tier` and `set_default_tier`. A child changes a member through that member's builder (`_get_build_steps`), and every joined command that has it follows.
+
+The joined command's body runs at `--plan` too, so it resolves a shared value there only when that changes nothing and needs no step, as `_resolve_version` above. A value that needs a step to compute (a version tool a step builds) is passed unresolved to each member, and the step that computes it keeps it on `self`, where a later step reads it.
+
+Steps pass no values; a value one step makes for a later one lives on `self`, and a consumer run alone computes it when it is missing. When two members need the same work, rename rather than share: each step or context is named after what it serves (`build-version`, `deploy-version`), since one name in two members is an error, even for the same function. Work that costs something twice guards itself on `self` and prints one line when it returns early:
+
+```python
+def _build_wheel(self) -> None:
+    if self._wheel_built:
+        console.echo("wheel already built in this run")
+        return
+    self.ctx.run("uv build")
+    self._wheel_built = True
+```
+
+### An option one Space owns
+
+A command's parameters reach its steps through the builder's arguments, relayed by the builders that do not know them. A Space's builder ends in `**options` and hands them to `super()`, and takes by name the options it knows. The base's builder takes only what it knows, so an option no builder consumes (a typo such as `registy=`, or a Space that drops `**options`) fails with Python's own `unexpected keyword argument` error, naming the builder, when the command plans or runs. Every bakelib lint builder above the base relays this way. Below, `BuildDeploy` is the base: its decorated `deploy(version)` returns `self._get_deploy_steps(version)`, a builder with no `**options`.
+
+```python
+class Python(BuildDeploy):
+    def deploy(self, version: VersionOption = None, registry: RegistryOption = "test-pypi") -> Steps[Step]:
+        return self._get_deploy_steps(version, registry=registry)
+
+    def _get_deploy_steps(self, version: str | None, *, registry: str = "test-pypi", **options: object) -> Steps[Step]:
+        steps = super()._get_deploy_steps(version, **options)
+        if registry not in ("test-pypi", "pypi"):
+            return steps  # not a value this Space owns: its steps stay out
+        return steps.add({"pypi-upload": Step(partial(self._upload, registry), at="release")})
+
+
+class Service(BuildDeploy):
+    def _get_deploy_steps(self, version: str | None, **options: object) -> Steps[Step]:
+        steps = super()._get_deploy_steps(version, **options)
+        return steps.add({"image-release": Step(partial(self._release, version), at="release")})
+
+
+class Platform(Service, Python):
+    pass
+```
+
+- Signatures are never merged. The Space that owns an option writes the command when it is the only one, as `Python` writes `deploy` here; when several Spaces add options to one command, the class that combines them writes it. The default lives on that signature.
+- Several Spaces can share one option name (`--registry` for PyPI and crates.io). Each validates its own values and leaves its steps out for values it does not own, so the plan changes with the flag.
+- When two classes that do not inherit from each other both override the same stepped command and the bakebook's own class writes none of them, registration fails naming the classes: write the command in the bakebook. This rule holds for every stepped command; a plain `@command` keeps Python's method resolution order.
+- An option is for what the user picks per run (`--registry`, `--token`). A value the project fixes is a field of the bakebook, which can also read it from an environment variable.
+- A type checker (`ty`) accepts a relaying builder with `**options: object`, and reports a builder that drops `**options` over a relaying base as an invalid override, so a forgotten relay shows before any run. A builder that takes a new option by name over a relaying base needs one `# ty: ignore[incompatible-method-override]`, unless the Space derives straight from the base or both Spaces declare the same name. `ty` also reports two unrelated overrides of one command; the registration check catches them for a bakebook that skips the type checker.
+
+`run_stepped`, with the option types in `bakelib.params`, is the hand-written form: a `@command` method that writes the shared flags out and hands them to `run_stepped(self.ctx, "ship", self._get_ship_steps, ...)`. It is for a method that must do work after the run.
 
 `SteppedDemoBakebook` in this repo's `scripts/demo/stepped.py` is a working example with three tiers, a machine lock and a written wait. Run `bake demo stepped --plan`, then try `-s`, `-f`, `--tier` and `-a` on it.
