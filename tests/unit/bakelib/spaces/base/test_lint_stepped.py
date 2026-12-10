@@ -15,6 +15,7 @@ from bakelib import BaseSpace, LintStep, LintSteps
 from tests.utils.stepped import (
     SteppedSpace,
     commands_ran,
+    echo,
     failing,
     invoke,
     lint_steps,
@@ -40,10 +41,10 @@ class PlanSpace(SteppedSpace):
             ._get_lint_steps(**options)
             .add(
                 {
-                    "pre": LintStep(self._echo("pre"), tier="fast", at="pre-format", parallel=True),
-                    "past-format": LintStep(self._echo("past"), at="format", machine_lock="rustup"),
+                    "pre": LintStep(echo(self, "pre"), tier="fast", at="pre-format", parallel=True),
+                    "past-format": LintStep(echo(self, "past"), at="format", machine_lock="rustup"),
                     "anchor": LintStep(
-                        self._echo("anchor"),
+                        echo(self, "anchor"),
                         tier="fast",
                         at="check",
                         after="check-b",

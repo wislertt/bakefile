@@ -3,7 +3,7 @@ from ._managed_content import ManagedSyncStep
 from .migration import Migration
 from .space import BaseSpace
 from .step_runner import run_stepped
-from .stepped_command import SteppedOptions, stepped_command
+from .stepped import SteppedOptions, stepped_command
 from .steps import (
     LINT_DEFAULT_TIER,
     LINT_PHASES,

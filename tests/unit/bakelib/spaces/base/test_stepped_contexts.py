@@ -7,9 +7,9 @@ import typer
 
 from bake import Bakebook, Context
 from bakelib import Step, SteppedOptions, Steps, stepped_command
-from bakelib.spaces.base.steps import StepFunction
 from tests.utils.stepped import (
     commands_ran,
+    echo,
     failing,
     invoke,
     plain_text,
@@ -19,9 +19,6 @@ from tests.utils.stepped import (
 
 
 class Service(Bakebook):
-    def _echo(self, text: str) -> StepFunction:
-        return lambda: self.ctx.run(f"echo {text}", dry_run=True)
-
     @contextmanager
     def _impersonation(self) -> Generator[None]:
         self.ctx.run("echo impersonate", dry_run=True)
@@ -37,11 +34,11 @@ class Service(Bakebook):
     def _get_deploy_steps(self) -> Steps[Step]:
         steps = Steps(
             {
-                "read-version": Step(self._echo("read-version"), at="prepare"),
-                "credentials": Step(self._echo("credentials"), at="release"),
-                "upgrade": Step(self._echo("upgrade"), at="release"),
-                "assert-digest": Step(self._echo("assert-digest"), at="verify"),
-                "report": Step(self._echo("report"), at="report"),
+                "read-version": Step(echo(self, "read-version"), at="prepare"),
+                "credentials": Step(echo(self, "credentials"), at="release"),
+                "upgrade": Step(echo(self, "upgrade"), at="release"),
+                "assert-digest": Step(echo(self, "assert-digest"), at="verify"),
+                "report": Step(echo(self, "report"), at="report"),
             },
             phases=("prepare", "release", "verify", "report"),
         )
@@ -274,7 +271,7 @@ class Parallel(Service):
 
     def _get_deploy_steps(self) -> Steps[Step]:
         rollout = {
-            name: Step(self._echo(name), at="release", parallel=True)
+            name: Step(echo(self, name), at="release", parallel=True)
             for name in ("rollout-api", "rollout-worker")
         }
         return (
@@ -391,7 +388,7 @@ class Child(Service):
 
     def _get_deploy_steps(self) -> Steps[Step]:
         steps = super()._get_deploy_steps()
-        steps.add({"sync-jobs": Step(self._echo("sync-jobs"), at="verify")})
+        steps.add({"sync-jobs": Step(echo(self, "sync-jobs"), at="verify")})
         return steps.add_context("port-forward", self._port_forward, phases=("verify",))
 
 
@@ -418,9 +415,6 @@ def test_a_childs_step_in_a_spanned_phase_is_inside_and_its_context_nests(
 class Crate(Bakebook):
     upload_context: str = "upload-version"
 
-    def _echo(self, text: str) -> StepFunction:
-        return lambda: self.ctx.run(f"echo {text}", dry_run=True)
-
     @contextmanager
     def _version_bump(self, version: str) -> Generator[None]:
         self.ctx.run(f"echo bump-{version}", dry_run=True)
@@ -433,9 +427,9 @@ class Crate(Bakebook):
     def build(self) -> Steps[Step]:
         steps = Steps(
             {
-                "version-tool": Step(self._echo("version-tool"), at="prepare"),
-                "compile": Step(self._echo("compile"), at="compile"),
-                "package": Step(self._echo("package"), at="check"),
+                "version-tool": Step(echo(self, "version-tool"), at="prepare"),
+                "compile": Step(echo(self, "compile"), at="compile"),
+                "package": Step(echo(self, "package"), at="check"),
             },
             phases=("prepare", "compile", "check"),
         )
@@ -445,7 +439,7 @@ class Crate(Bakebook):
 
     @stepped_command(help="Publish the crate")
     def deploy(self) -> Steps[Step]:
-        steps = Steps({"publish": Step(self._echo("publish")), "tag": Step(self._echo("tag"))})
+        steps = Steps({"publish": Step(echo(self, "publish")), "tag": Step(echo(self, "tag"))})
         return steps.add_context(self.upload_context, lambda: self._version_bump("1.0"))
 
     @stepped_command(help="Build, then deploy")

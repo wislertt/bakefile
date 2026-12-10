@@ -5,9 +5,9 @@ import typer
 
 from bake import Bakebook, Context
 from bakelib import Step, Steps, stepped_command
-from bakelib.spaces.base.steps import StepFunction
 from tests.utils.stepped import (
     commands_ran,
+    echo,
     failing,
     invoke,
     plain_text,
@@ -19,9 +19,6 @@ RegistryOption = Annotated[str, typer.Option(help="Registry to upload to")]
 
 
 class Library(Bakebook):
-    def _echo(self, text: str) -> StepFunction:
-        return lambda: self.ctx.run(f"echo {text}", dry_run=True)
-
     def _resolve_version(self, version: str | None) -> str:
         return version or "0.1.0"
 
@@ -32,9 +29,9 @@ class Library(Bakebook):
     def _get_build_steps(self, version: str) -> Steps[Step]:
         return Steps(
             {
-                "clean": Step(self._echo("clean"), tier="fast", at="prepare"),
-                "wheel": Step(self._echo(f"wheel-{version}"), tier="fast", at="compile"),
-                "wheel-check": Step(self._echo("wheel-check"), tier="slow", at="check"),
+                "clean": Step(echo(self, "clean"), tier="fast", at="prepare"),
+                "wheel": Step(echo(self, f"wheel-{version}"), tier="fast", at="compile"),
+                "wheel-check": Step(echo(self, "wheel-check"), tier="slow", at="check"),
             },
             phases=("prepare", "compile", "check"),
             tiers=("fast", "slow"),
@@ -50,8 +47,8 @@ class Library(Bakebook):
     def _get_deploy_steps(self, version: str, registry: str) -> Steps[Step]:
         return Steps(
             {
-                "upload": Step(self._echo(f"upload-{version}-{registry}")),
-                "tag": Step(self._echo(f"tag-{version}")),
+                "upload": Step(echo(self, f"upload-{version}-{registry}")),
+                "tag": Step(echo(self, f"tag-{version}")),
             }
         )
 
@@ -97,7 +94,7 @@ def test_a_joined_command_runs_what_its_members_run_in_turn(
 
 class Clash(Library):
     def _get_deploy_steps(self, version: str, registry: str) -> Steps[Step]:
-        return super()._get_deploy_steps(version, registry).add({"clean": Step(self._echo("rm"))})
+        return super()._get_deploy_steps(version, registry).add({"clean": Step(echo(self, "rm"))})
 
 
 @pytest.mark.parametrize("flags", [[], ["--plan"]], ids=["run", "plan"])
@@ -116,7 +113,7 @@ def test_a_step_name_in_two_member_commands_fails_the_joined_command_with_exit_2
 
 class Child(Library):
     def _get_build_steps(self, version: str) -> Steps[Step]:
-        sdist = Step(self._echo("sdist"), tier="fast", at="compile")
+        sdist = Step(echo(self, "sdist"), tier="fast", at="compile")
         return super()._get_build_steps(version).add({"sdist": sdist})
 
     def bd(self, version: VersionOption = None, registry: RegistryOption = "pypi") -> Steps[Step]:
@@ -124,7 +121,7 @@ class Child(Library):
             super()
             .bd(version, registry)
             .add_phase("gate", after="build:check")
-            .add({"approve": Step(self._echo("approve"), tier="fast", at="gate")})
+            .add({"approve": Step(echo(self, "approve"), tier="fast", at="gate")})
             .add_tier("release", after="slow")
             .replace("tag", tier="release")
         )
@@ -138,7 +135,7 @@ class Child(Library):
 
     @stepped_command(help="Check the deployed version")
     def verify(self) -> Steps[Step]:
-        return Steps({"smoke": Step(self._echo("smoke"))})
+        return Steps({"smoke": Step(echo(self, "smoke"))})
 
     @stepped_command(help="Deploy alone")
     def release(self) -> Steps[Step]:

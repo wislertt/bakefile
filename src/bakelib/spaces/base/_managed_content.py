@@ -162,16 +162,20 @@ class _ManagedContentSpace(_ToolsSpace):
             .add(self._if_managed({"managed-content-drift": drift}))
         )
 
-    def _get_setup_dev_steps(self) -> SetupDevSteps:
+    def _get_setup_dev_steps(self, **options: object) -> SetupDevSteps:
         # with the files as they are, before anything changes: it needs no installed tool
         sync = SetupDevStep(
             lambda: self._run_managed_sync(dry_run=self.ctx.dry_run, force=False),
             at="pre",
             help="Write the managed files from their templates",
         )
-        return super()._get_setup_dev_steps().add(self._if_managed({"managed-content-sync": sync}))
+        return (
+            super()
+            ._get_setup_dev_steps(**options)
+            .add(self._if_managed({"managed-content-sync": sync}))
+        )
 
-    def _get_update_steps(self) -> UpdateSteps:
+    def _get_update_steps(self, **options: object) -> UpdateSteps:
         # lock with the outgoing templates, before upgrades replace them
         lock = UpdateStep(
             self._run_managed_lock, at="pre", help="Lock the managed files to the current templates"
@@ -183,7 +187,7 @@ class _ManagedContentSpace(_ToolsSpace):
         )
         return (
             super()
-            ._get_update_steps()
+            ._get_update_steps(**options)
             .add(
                 self._if_managed({"managed-content-lock": lock, "managed-content-refresh": refresh})
             )

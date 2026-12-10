@@ -9,18 +9,14 @@ from bake import Bakebook, Context
 from bake.utils.constants import CMD_BAKE, DEFAULT_FILE_NAME
 from bake.utils.settings import bake_settings
 from bakelib import Step, SteppedOptions, Steps, stepped_command
-from bakelib.spaces.base.steps import StepFunction
 from tests.conftest import RunCli
-from tests.utils.stepped import commands_ran, invoke, plain_text
+from tests.utils.stepped import commands_ran, echo, invoke, plain_text
 
 TIERS = ("fast", "slow")
 TargetOption = Annotated[str, typer.Option("--target", help="Where to ship")]
 
 
 class ShipBakebook(Bakebook):
-    def _echo(self, name: str) -> StepFunction:
-        return lambda: self.ctx.run(f"echo {name}", dry_run=True)
-
     @stepped_command(help="Build, check and ship")
     def ship(self, target: TargetOption = "prod", **_: Unpack[SteppedOptions]) -> Steps[Step]:
         return self._get_ship_steps(target)
@@ -28,10 +24,10 @@ class ShipBakebook(Bakebook):
     def _get_ship_steps(self, target: str) -> Steps[Step]:
         return Steps(
             {
-                "build": Step(self._echo("build"), at="build", tier="fast"),
-                "lint": Step(self._echo("lint"), at="check", tier="fast"),
-                "e2e": Step(self._echo("e2e"), at="check", tier="slow"),
-                "upload": Step(self._echo(f"upload-{target}"), at="ship", tier="fast"),
+                "build": Step(echo(self, "build"), at="build", tier="fast"),
+                "lint": Step(echo(self, "lint"), at="check", tier="fast"),
+                "e2e": Step(echo(self, "e2e"), at="check", tier="slow"),
+                "upload": Step(echo(self, f"upload-{target}"), at="ship", tier="fast"),
             },
             phases=("build", "check", "ship"),
             tiers=TIERS,
@@ -51,14 +47,14 @@ def test_a_decorated_command_runs_its_builder_steps_and_adds_a_tally(real_ctx: C
 class ChildBakebook(ShipBakebook):
     def ship(self, target: TargetOption = "prod", **_: Unpack[SteppedOptions]) -> Steps[Step]:
         return (
-            super().ship(target).add({"notify": Step(self._echo("notify"), at="ship", tier="fast")})
+            super().ship(target).add({"notify": Step(echo(self, "notify"), at="ship", tier="fast")})
         )
 
 
 class LintFirstBakebook(ShipBakebook):
     @stepped_command(help="Check only")
     def check(self, **_: Unpack[SteppedOptions]) -> Steps[Step]:
-        return Steps({"check": Step(self._echo("check"))})
+        return Steps({"check": Step(echo(self, "check"))})
 
     def _get_ship_steps(self, target: str) -> Steps[Step]:
         self.check()

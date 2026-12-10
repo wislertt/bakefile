@@ -1,28 +1,27 @@
 import inspect
+import re
 from typing import Any, get_args
 
 import pytest
+import typer
+import typer.main
 from typer.models import OptionInfo
 
 from bake import Bakebook, Context, command
 from bake.utils.exceptions import BakebookError
 from bakelib import BaseSpace, Step, Steps, stepped_command
-from tests.utils.stepped import commands_ran, invoke
-
-
-def _echo(bakebook: Bakebook, name: str) -> Step:
-    return Step(lambda: bakebook.ctx.run(f"echo {name}", dry_run=True))
+from tests.utils.stepped import commands_ran, documented_first_column, echo, invoke
 
 
 class A(Bakebook):
     @stepped_command(help="Release from A", fail_fast=True)
     def release(self) -> Steps[Step]:
-        return Steps({"a": _echo(self, "a")})
+        return Steps({"a": Step(echo(self, "a"))})
 
 
 class B(A):
     def release(self) -> Steps[Step]:
-        return super().release().add({"b": _echo(self, "b")})
+        return super().release().add({"b": Step(echo(self, "b"))})
 
 
 class C(B):
@@ -31,13 +30,13 @@ class C(B):
 
 class D(C):
     def release(self) -> Steps[Step]:
-        return super().release().add({"d": _echo(self, "d")})
+        return super().release().add({"d": Step(echo(self, "d"))})
 
 
 class E(D):
     @stepped_command(help="Release from E")
     def release(self) -> Steps[Step]:
-        return super().release().add({"e": _echo(self, "e")})
+        return super().release().add({"e": Step(echo(self, "e"))})
 
 
 class F(E):
@@ -83,6 +82,29 @@ def test_update_writes_out_the_decorator_shared_options(method: str, left_out: s
     assert written == expected
 
 
+def test_the_stepped_commands_page_lists_every_shared_flag() -> None:
+    class Probe(Bakebook):
+        @stepped_command()
+        def probe(self) -> Steps[Step]:
+            return Steps()
+
+    app = typer.Typer(add_completion=False)
+    app.command()(Probe().probe)
+    shipped = {
+        flag
+        for param in typer.main.get_command(app).params
+        for flag in [*param.opts, *param.secondary_opts]
+        if flag != "--help"
+    }
+    documented = {
+        flag
+        for cell in documented_first_column("## Running one")
+        for flag in re.findall(r"`(-[-\w]+)", cell.replace(" / ", "` `"))
+    }
+
+    assert documented == shipped
+
+
 def test_a_parameter_named_like_a_shared_option_fails_when_the_class_is_defined() -> None:
     with pytest.raises(BakebookError) as raised:
 
@@ -123,7 +145,7 @@ def test_super_meets_a_stepped_command_at_every_level_of_a_six_class_chain(
 
 class Mixin(Bakebook):
     def release(self) -> Steps[Step]:
-        return super().release().add({"mixin": _echo(self, "mixin")})  # ty: ignore[missing-attribute]
+        return super().release().add({"mixin": Step(echo(self, "mixin"))})  # ty: ignore[missing-attribute]
 
 
 class WithA(Mixin, A):
@@ -148,7 +170,7 @@ def test_a_mixin_over_two_parents_whose_settings_differ_fails_at_the_second() ->
 
 class EnvRelease(A):
     def release(self) -> Steps[Step]:
-        return super().release().add({"env": _echo(self, "env")})
+        return super().release().add({"env": Step(echo(self, "env"))})
 
 
 class SilentPick(EnvRelease, B):

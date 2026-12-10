@@ -155,10 +155,10 @@ class DvcSpace(SecretUtils[str | None], BaseSpace):
         tracked = (f"/{pattern}" for pattern in self.dvc_track_globs)
         return {*super()._get_default_exclude_patterns(), ".dvc", *tracked}
 
-    def _get_setup_dev_steps(self) -> SetupDevSteps:
+    def _get_setup_dev_steps(self, **options: object) -> SetupDevSteps:
         return (
             super()
-            ._get_setup_dev_steps()
+            ._get_setup_dev_steps(**options)
             .add(
                 {
                     # alone: it may need the environment install-dependencies built

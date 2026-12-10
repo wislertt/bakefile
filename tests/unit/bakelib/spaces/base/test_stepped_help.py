@@ -17,13 +17,10 @@ from bakelib import (
     UpdateStep,
     stepped_command,
 )
-from bakelib.spaces.base.steps import StepFunction
+from tests.utils.stepped import echo
 
 
 class Deploy(Bakebook):
-    def _echo(self, text: str) -> StepFunction:
-        return lambda: self.ctx.run(f"echo {text}", dry_run=True)
-
     @contextmanager
     def _impersonation(self) -> Generator[None]:
         yield
@@ -39,16 +36,16 @@ class Deploy(Bakebook):
     def _get_deploy_steps(self) -> Steps[Step]:
         steps = Steps(
             {
-                "cluster-credentials": Step(self._echo("credentials"), at="configure"),
+                "cluster-credentials": Step(echo(self, "credentials"), at="configure"),
                 "rollout-api": Step(
-                    self._echo("api"),
+                    echo(self, "api"),
                     at="verify",
                     parallel=True,
                     help="Wait for the api rollout to finish",
                 ),
-                "rollout-worker": Step(self._echo("worker"), at="verify", parallel=True),
+                "rollout-worker": Step(echo(self, "worker"), at="verify", parallel=True),
                 "warning": Step(
-                    self._echo("warning"), at="report", help="Warn when the sync left jobs behind"
+                    echo(self, "warning"), at="report", help="Warn when the sync left jobs behind"
                 ),
             },
             phases=("configure", "verify", "report"),

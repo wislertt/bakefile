@@ -64,10 +64,10 @@ class FnoxSpace(SecretUtils[T], BaseSpace):
         tools["fnox"] = None
         return tools
 
-    def _get_setup_dev_steps(self) -> SetupDevSteps:
+    def _get_setup_dev_steps(self, **options: object) -> SetupDevSteps:
         return (
             super()
-            ._get_setup_dev_steps()
+            ._get_setup_dev_steps(**options)
             .add(
                 {
                     # check-then-keygen races when several fnox repos set up at once

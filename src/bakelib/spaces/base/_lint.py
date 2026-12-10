@@ -3,7 +3,7 @@ from pathlib import Path
 from typing import Unpack
 
 from ._migrations import _MigrationsSpace
-from .stepped_command import SteppedOptions, stepped_command
+from .stepped import SteppedOptions, stepped_command
 from .steps import LINT_DEFAULT_TIER, LINT_PHASES, LINT_TIERS, LintStep, LintSteps
 
 OXFMT_SUFFIXES = ("js", "jsx", "ts", "tsx", "css", "json", "json5", "yaml", "yml", "md", "mdx")

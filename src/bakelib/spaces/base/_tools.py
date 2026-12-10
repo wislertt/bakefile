@@ -50,7 +50,7 @@ from .step_runner import (
     row_name_width,
     run_stepped_command,
 )
-from .stepped_command import SteppedOptions, StepsT, stepped_command
+from .stepped import SteppedOptions, StepsT, stepped_command
 from .steps import (
     PLATFORM_PHASE,
     PLATFORM_TIER,
@@ -151,7 +151,7 @@ class _ToolsSpace(_LintSpace):
         # a hook: tools have nothing to say before setup-dev and update; managed content extends it
         pass
 
-    def _platform_dry_run(self) -> AbstractContextManager[None]:
+    def _unsupported_platform(self) -> AbstractContextManager[None]:
         console.echo(f"Detected platform: {self.ctx.platform}")
         self.ctx.summary.warning(
             f"Platform {self.ctx.platform!r} is not officially supported, "
@@ -160,11 +160,11 @@ class _ToolsSpace(_LintSpace):
         return self.ctx.override_dry_run(True)
 
     def _add_platform_context(self, steps: StepsT) -> StepsT:
-        if self._platform_supported() or PLATFORM_PHASE not in steps.phases:
+        if self._platform_supported():
             return steps
         return steps.add_context(
             "unsupported-platform",
-            self._platform_dry_run,
+            self._unsupported_platform,
             phases=(PLATFORM_PHASE,),
             help="Run the platform phase as a dry run",
         )
@@ -233,7 +233,7 @@ class _ToolsSpace(_LintSpace):
             SetupDevStep, tier=PLATFORM_TIER, at=PLATFORM_PHASE, machine_lock=BREW_MACHINE_LOCK
         )
         project = partial(SetupDevStep, at="project", parallel=True)
-        return SetupDevSteps(
+        steps = SetupDevSteps(
             {
                 "apply-migrations": SetupDevStep(
                     self._apply_pending_migrations, at="pre", help=APPLY_MIGRATIONS_HELP
@@ -262,6 +262,7 @@ class _ToolsSpace(_LintSpace):
             tiers=SETUP_DEV_TIERS,
             default_tier=SETUP_DEV_DEFAULT_TIER,
         )
+        return self._add_platform_context(steps)
 
     def _clean_for_setup_dev(self) -> None:
         self.clean(exclude_patterns=None, default_excludes=True)
@@ -282,7 +283,7 @@ class _ToolsSpace(_LintSpace):
             if self.ctx.obj.is_standalone_bakefile
             else {}
         )
-        return UpdateSteps(
+        steps = UpdateSteps(
             {
                 **self._brew_steps(
                     partial(
@@ -309,6 +310,7 @@ class _ToolsSpace(_LintSpace):
             tiers=UPDATE_TIERS,
             default_tier=UPDATE_DEFAULT_TIER,
         )
+        return self._add_platform_context(steps)
 
     def _upgrade_bakefile_level(self) -> None:
         self.ctx.run("bakefile lock --upgrade")
@@ -340,7 +342,7 @@ class _ToolsSpace(_LintSpace):
     def setup_dev(self, **_: Unpack[SteppedOptions]) -> SetupDevSteps:
         # the one print a stepped command's body makes: it changes nothing, so it shows on --plan
         self._announce_stepped_command()
-        return self._add_platform_context(self._get_setup_dev_steps())
+        return self._get_setup_dev_steps()
 
     def _assert_which_path(
         self,
@@ -518,7 +520,7 @@ class _ToolsSpace(_LintSpace):
     def _plan_update(self, flags: _UpdateFlags) -> SteppedPlan:
         return plan_stepped_or_exit(
             "update",
-            lambda: self._add_platform_context(self._get_update_steps()),
+            self._get_update_steps,
             **flags.selection,
         )
 

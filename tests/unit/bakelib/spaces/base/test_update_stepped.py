@@ -41,6 +41,7 @@ from tests.utils.stepped import (
     PlatformSpace,
     SteppedSpace,
     commands_ran,
+    echo,
     failing,
     invoke,
     padded_step_rows,
@@ -172,8 +173,8 @@ def test_update_cli_ends_with_one_error_line_for_a_hook_that_names_no_step(
     real_ctx: Context,
 ) -> None:
     class Misspelt(SteppedSpace):
-        def _get_update_steps(self):
-            return super()._get_update_steps().remove("tols-a")
+        def _get_update_steps(self, **options: object):
+            return super()._get_update_steps(**options).remove("tols-a")
 
     result = invoke(Misspelt(), ["update"], real_ctx)
 
@@ -185,8 +186,8 @@ def test_update_cli_ends_with_one_error_line_for_a_hook_that_names_no_step(
 
 
 class FailingSpace(SteppedSpace):
-    def _get_update_steps(self) -> UpdateSteps:
-        return super()._get_update_steps().replace("tools-a", run=failing(3))
+    def _get_update_steps(self, **options: object) -> UpdateSteps:
+        return super()._get_update_steps(**options).replace("tools-a", run=failing(3))
 
 
 def test_update_stops_at_the_first_failure_and_counts_the_rest_as_skipped(
@@ -231,14 +232,14 @@ def test_update_no_fail_fast_keeps_going(real_ctx: Context, capsys: pytest.Captu
 
 
 class HandoverSpace(SteppedSpace):
-    def _get_update_steps(self) -> UpdateSteps:
+    def _get_update_steps(self, **options: object) -> UpdateSteps:
         return (
             super()
-            ._get_update_steps()
+            ._get_update_steps(**options)
             .add(
                 {
-                    "post-a": UpdateStep(self._echo("post-a"), at="post"),
-                    "post-tools": UpdateStep(self._echo("post-tools"), tier="tools", at="post"),
+                    "post-a": UpdateStep(echo(self, "post-a"), at="post"),
+                    "post-tools": UpdateStep(echo(self, "post-tools"), tier="tools", at="post"),
                 }
             )
         )
@@ -418,10 +419,10 @@ def test_update_names_a_summary_file_for_post_update_in_its_environment(
 
 
 class RemarkingSpace(HandoverSpace):
-    def _get_update_steps(self) -> UpdateSteps:
+    def _get_update_steps(self, **options: object) -> UpdateSteps:
         return (
             super()
-            ._get_update_steps()
+            ._get_update_steps(**options)
             .replace("pre", run=lambda: self.ctx.summary.info("remark of update"))
         )
 
@@ -519,8 +520,8 @@ def test_a_fail_fast_stop_counts_the_steps_at_post_left_out_by_tier_as_not_run(
     real_ctx: Context,
 ) -> None:
     class FailsInProject(HandoverSpace):
-        def _get_update_steps(self) -> UpdateSteps:
-            return super()._get_update_steps().replace("project-a", run=failing(3))
+        def _get_update_steps(self, **options: object) -> UpdateSteps:
+            return super()._get_update_steps(**options).replace("project-a", run=failing(3))
 
     child = PostUpdateProcess(died=True)
 
@@ -585,8 +586,8 @@ def test_an_interrupted_post_update_ends_the_one_tally_as_interrupted(real_ctx: 
 
 
 class FailingHandoverSpace(HandoverSpace):
-    def _get_update_steps(self) -> UpdateSteps:
-        return super()._get_update_steps().replace("tools-a", run=failing(3))
+    def _get_update_steps(self, **options: object) -> UpdateSteps:
+        return super()._get_update_steps(**options).replace("tools-a", run=failing(3))
 
 
 def test_update_does_not_start_post_update_after_a_fail_fast_stop(
@@ -663,12 +664,12 @@ def test_post_update_runs_only_the_steps_at_post_and_adds_its_own_tally(
 
 
 class AfterPostSpace(HandoverSpace):
-    def _get_update_steps(self) -> UpdateSteps:
+    def _get_update_steps(self, **options: object) -> UpdateSteps:
         return (
             super()
-            ._get_update_steps()
+            ._get_update_steps(**options)
             .add_phase("after-post", after="post")
-            .add({"after-post-a": UpdateStep(self._echo("after-post-a"), at="after-post")})
+            .add({"after-post-a": UpdateStep(echo(self, "after-post-a"), at="after-post")})
         )
 
 
@@ -717,8 +718,8 @@ def test_post_update_exits_1_for_a_failed_step_and_skips_the_rest(
     real_ctx: Context, capsys: pytest.CaptureFixture
 ) -> None:
     class FailsAfterUpgrade(HandoverSpace):
-        def _get_update_steps(self) -> UpdateSteps:
-            return super()._get_update_steps().replace("post-a", run=failing(2))
+        def _get_update_steps(self, **options: object) -> UpdateSteps:
+            return super()._get_update_steps(**options).replace("post-a", run=failing(2))
 
     with real_ctx, pytest.raises(typer.Exit) as exc_info:
         FailsAfterUpgrade().post_update()
@@ -808,8 +809,8 @@ def test_update_cli_s_adds_back_a_tier_that_ff_dropped(real_ctx: Context) -> Non
 
 
 class ProjectDefaultSpace(HandoverSpace):
-    def _get_update_steps(self) -> UpdateSteps:
-        return super()._get_update_steps().set_default_tier("project")
+    def _get_update_steps(self, **options: object) -> UpdateSteps:
+        return super()._get_update_steps(**options).set_default_tier("project")
 
 
 def test_update_cli_all_tiers_runs_every_tier_in_both_processes(real_ctx: Context) -> None:
@@ -834,19 +835,19 @@ def test_post_update_cli_takes_s(real_ctx: Context) -> None:
 
 
 class ChildSpace(HandoverSpace):
-    def _get_update_steps(self) -> UpdateSteps:
-        steps = super()._get_update_steps()
+    def _get_update_steps(self, **options: object) -> UpdateSteps:
+        steps = super()._get_update_steps(**options)
         steps.add(
             {
                 "after-anchor": UpdateStep(
-                    self._echo("after-anchor"), tier="tools", at="tools", after="tools-anchor"
+                    echo(self, "after-anchor"), tier="tools", at="tools", after="tools-anchor"
                 ),
-                "appended": UpdateStep(self._echo("appended"), at="project"),
-                "between": UpdateStep(self._echo("between"), at="project", after="project-a"),
+                "appended": UpdateStep(echo(self, "appended"), at="project"),
+                "between": UpdateStep(echo(self, "between"), at="project", after="project-a"),
             }
         )
         steps.extend("project-b", after="between")
-        steps.replace("project-b", run=self._echo("own-project-b"))
+        steps.replace("project-b", run=echo(self, "own-project-b"))
         steps.replace("platform-a", tier="project")
         steps.replace("post-a", at="project")
         steps.remove("pre", "post-tools")
@@ -1155,11 +1156,11 @@ def test_update_stops_when_mise_upgrade_fails(real_ctx: Context) -> None:
 
 
 class LongNameSpace(HandoverSpace):
-    def _get_update_steps(self) -> UpdateSteps:
+    def _get_update_steps(self, **options: object) -> UpdateSteps:
         return (
             super()
-            ._get_update_steps()
-            .add({"a-step-with-a-long-name": UpdateStep(self._echo("long"), at="project")})
+            ._get_update_steps(**options)
+            .add({"a-step-with-a-long-name": UpdateStep(echo(self, "long"), at="project")})
         )
 
 
@@ -1183,11 +1184,11 @@ def test_the_rows_of_update_and_post_update_share_one_name_width(
 
 
 class WideningSpace(HandoverSpace):
-    def _get_update_steps(self) -> UpdateSteps:
+    def _get_update_steps(self, **options: object) -> UpdateSteps:
         # stands in for a step whose nested rows are wider than any step name
         return (
             super()
-            ._get_update_steps()
+            ._get_update_steps(**options)
             .add({"widens": UpdateStep(lambda: widen_step(40), at="project")})
         )
 

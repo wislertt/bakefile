@@ -42,6 +42,7 @@ from bakelib import (
 from bakelib.spaces.base.steps import StepFunction, Steps
 
 SPACES_DOC = Path(__file__).parents[2] / "docs" / "site" / "bakelib" / "spaces.mdx"
+STEPPED_DOC = SPACES_DOC.with_name("stepped-commands.mdx")
 PLAN_BRACKETS = {"\u250c", "\u2502", "\u2514", "/", "|", "\\"}
 
 
@@ -90,6 +91,14 @@ def documented_lint_steps() -> dict[str, tuple[str | None, set[str]]]:
                 for name in re.findall(r"`([^`]+)`", cell):
                     tiers.setdefault(name, set()).add(tier)
     return {name: (phases.get(name), tiers.get(name, set())) for name in {*phases, *tiers}}
+
+
+def documented_first_column(heading: str) -> list[str]:
+    text = STEPPED_DOC.read_text(encoding="utf-8")
+    section = text.split(f"\n{heading}\n", 1)[1]
+    table = section.split("\n|", 1)[1].split("\n\n", 1)[0]
+    # the header row and the |---| row come first
+    return [line.strip("|").split("|")[0].strip() for line in ("|" + table).splitlines()[2:]]
 
 
 def lint_steps(steps: Mapping[str, LintStep] | None = None) -> LintSteps:
@@ -178,6 +187,11 @@ def standalone_bakefile(ctx: Context, standalone: bool) -> AbstractContextManage
     )
 
 
+def echo(bakebook: Bakebook, text: str) -> StepFunction:
+    # a dry-run command prints its line and starts no process
+    return lambda: bakebook.ctx.run(f"echo {text}", dry_run=True)
+
+
 class NoLive:
     def __init__(self, _frame: object) -> None: ...
 
@@ -187,47 +201,43 @@ class NoLive:
 
 
 class SteppedSpace(BaseSpace):
-    def _echo(self, name: str) -> StepFunction:
-        # a dry-run command prints its line and starts no process
-        return lambda: self.ctx.run(f"echo {name}", dry_run=True)
-
     def _get_lint_steps(self, **_: object) -> LintSteps:
         return lint_steps(
             {
-                "check-a": LintStep(self._echo("check-a"), tier="fast", at="check"),
-                "format-a": LintStep(self._echo("format-a"), tier="fast", at="format"),
-                "slow-check": LintStep(self._echo("slow-check"), at="check"),
-                "check-b": LintStep(self._echo("check-b"), tier="fast", at="check"),
+                "check-a": LintStep(echo(self, "check-a"), tier="fast", at="check"),
+                "format-a": LintStep(echo(self, "format-a"), tier="fast", at="format"),
+                "slow-check": LintStep(echo(self, "slow-check"), at="check"),
+                "check-b": LintStep(echo(self, "check-b"), tier="fast", at="check"),
             }
         )
 
-    def _get_setup_dev_steps(self) -> SetupDevSteps:
+    def _get_setup_dev_steps(self, **_: object) -> SetupDevSteps:
         return setup_dev_steps(
             {
-                "project-a": SetupDevStep(self._echo("project-a"), at="project"),
+                "project-a": SetupDevStep(echo(self, "project-a"), at="project"),
                 "tools-a": SetupDevStep(
-                    self._echo("tools-a"), tier="tools", at="tools", after="tools-anchor"
+                    echo(self, "tools-a"), tier="tools", at="tools", after="tools-anchor"
                 ),
                 "platform-a": SetupDevStep(
-                    self._echo("platform-a"), tier="platform", at="platform"
+                    echo(self, "platform-a"), tier="platform", at="platform"
                 ),
-                "pre": SetupDevStep(self._echo("pre"), at="pre"),
-                "project-b": SetupDevStep(self._echo("project-b"), at="project"),
-                "tools-anchor": SetupDevStep(self._echo("tools-anchor"), tier="tools", at="tools"),
+                "pre": SetupDevStep(echo(self, "pre"), at="pre"),
+                "project-b": SetupDevStep(echo(self, "project-b"), at="project"),
+                "tools-anchor": SetupDevStep(echo(self, "tools-anchor"), tier="tools", at="tools"),
             }
         )
 
-    def _get_update_steps(self) -> UpdateSteps:
+    def _get_update_steps(self, **_: object) -> UpdateSteps:
         return update_steps(
             {
-                "project-a": UpdateStep(self._echo("project-a"), at="project"),
+                "project-a": UpdateStep(echo(self, "project-a"), at="project"),
                 "tools-a": UpdateStep(
-                    self._echo("tools-a"), tier="tools", at="tools", after="tools-anchor"
+                    echo(self, "tools-a"), tier="tools", at="tools", after="tools-anchor"
                 ),
-                "platform-a": UpdateStep(self._echo("platform-a"), tier="platform", at="platform"),
-                "pre": UpdateStep(self._echo("pre"), at="pre"),
-                "project-b": UpdateStep(self._echo("project-b"), at="project"),
-                "tools-anchor": UpdateStep(self._echo("tools-anchor"), tier="tools", at="tools"),
+                "platform-a": UpdateStep(echo(self, "platform-a"), tier="platform", at="platform"),
+                "pre": UpdateStep(echo(self, "pre"), at="pre"),
+                "project-b": UpdateStep(echo(self, "project-b"), at="project"),
+                "tools-anchor": UpdateStep(echo(self, "tools-anchor"), tier="tools", at="tools"),
             }
         )
 
@@ -253,10 +263,10 @@ class MarkerSpace(BaseSpace):
             )
         )
 
-    def _get_setup_dev_steps(self) -> SetupDevSteps:
+    def _get_setup_dev_steps(self, **options: object) -> SetupDevSteps:
         return (
             super()
-            ._get_setup_dev_steps()
+            ._get_setup_dev_steps(**options)
             .add(
                 {
                     "marker-pre": SetupDevStep(self._marker("at-pre"), at="pre"),
@@ -271,10 +281,10 @@ class MarkerSpace(BaseSpace):
             .extend("clean", after="marker-before-clean")
         )
 
-    def _get_update_steps(self) -> UpdateSteps:
+    def _get_update_steps(self, **options: object) -> UpdateSteps:
         return (
             super()
-            ._get_update_steps()
+            ._get_update_steps(**options)
             .add(
                 {
                     "marker-project": UpdateStep(self._marker("project"), at="project"),
@@ -313,8 +323,10 @@ class PlatformSpace(BaseSpace):
     def _record(self, name: str) -> Callable[[], None]:
         return lambda: self.seen.append((name, self.ctx.platform, self.ctx.dry_run))
 
-    def _get_setup_dev_steps(self) -> SetupDevSteps:
-        return setup_dev_steps(
+    def _get_setup_dev_steps(self, **options: object) -> SetupDevSteps:
+        # emptied, not built from scratch: the base's platform context stays
+        steps = super()._get_setup_dev_steps(**options)
+        return steps.remove(*steps).add(
             {
                 "pre": SetupDevStep(self._record("pre"), at="pre"),
                 "platform-a": SetupDevStep(
@@ -330,9 +342,10 @@ class PlatformSpace(BaseSpace):
             }
         )
 
-    def _get_update_steps(self) -> UpdateSteps:
+    def _get_update_steps(self, **options: object) -> UpdateSteps:
         platform = partial(UpdateStep, at="platform", parallel=True)
-        return update_steps(
+        steps = super()._get_update_steps(**options)
+        return steps.remove(*steps).add(
             {
                 "pre": UpdateStep(self._record("pre"), at="pre"),
                 "platform-a": UpdateStep(

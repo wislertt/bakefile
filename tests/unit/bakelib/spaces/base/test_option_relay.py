@@ -6,23 +6,33 @@ import typer
 
 from bake import Bakebook, Context
 from bake.cli.common.context import context
+from bake.ui.logger import strip_ansi
 from bakelib import (
     BaseFactory,
     BaseSpace,
     BunSpace,
+    FnoxSpace,
     GitHubActionsSpace,
     LintStep,
     LintSteps,
     LocalMarkdownTrackerFactory,
     MintlifySpace,
+    NpmSpace,
+    PreCommitSpace,
     PythonSpace,
     RustSpace,
+    SetupDevStep,
+    SetupDevSteps,
     Step,
     Steps,
+    SubmodulesSpace,
+    UpdateStep,
+    UpdateSteps,
     stepped_command,
 )
 from bakelib.spaces.base._lint import _LintSpace
-from tests.utils.stepped import ConfiguredDvcSpace, commands_ran, invoke, plan_rows
+from bakelib.spaces.base._tools import _ToolsSpace
+from tests.utils.stepped import ConfiguredDvcSpace, commands_ran, echo, invoke, plan_rows
 
 VersionOption = Annotated[str, typer.Option(help="Version to release")]
 PyRegistry = Annotated[Literal["test-pypi", "pypi"], typer.Option(help="Upload registry")]
@@ -33,15 +43,12 @@ AnyRegistry = Annotated[
 
 
 class Deploy(Bakebook):
-    def _echo(self, name: str) -> Step:
-        return Step(lambda: self.ctx.run(f"echo {name}", dry_run=True))
-
     @stepped_command(help="Release what build made", fail_fast=True)
     def deploy(self, version: VersionOption = "1.0") -> Steps[Step]:
         return self._get_deploy_steps(version)
 
     def _get_deploy_steps(self, version: str) -> Steps[Step]:
-        return Steps({"tag": self._echo(f"tag-{version}")})
+        return Steps({"tag": Step(echo(self, f"tag-{version}"))})
 
 
 class Python(Deploy):
@@ -56,13 +63,13 @@ class Python(Deploy):
         steps = super()._get_deploy_steps(version, **options)
         if registry not in ("test-pypi", "pypi"):
             return steps
-        return steps.add({"wheel-upload": self._echo(f"uv-publish-{registry}")})
+        return steps.add({"wheel-upload": Step(echo(self, f"uv-publish-{registry}"))})
 
 
 class Service(Deploy):
     def _get_deploy_steps(self, version: str, **options: object) -> Steps[Step]:
         steps = super()._get_deploy_steps(version, **options)
-        return steps.add({"image-release": self._echo(f"image-{version}")})
+        return steps.add({"image-release": Step(echo(self, f"image-{version}"))})
 
 
 class Platform(Service, Python):
@@ -101,7 +108,7 @@ class Rust(Deploy):
         steps = super()._get_deploy_steps(version, **options)
         if registry != "crates":
             return steps
-        return steps.add({"cargo-publish": self._echo("cargo-publish")})
+        return steps.add({"cargo-publish": Step(echo(self, "cargo-publish"))})
 
 
 class Wheel(Rust):
@@ -117,7 +124,7 @@ class Wheel(Rust):
         steps = super()._get_deploy_steps(version, registry=registry, **options)
         if registry not in ("test-pypi", "pypi"):
             return steps
-        return steps.add({"wheel-upload": self._echo(f"uv-publish-{registry}")})
+        return steps.add({"wheel-upload": Step(echo(self, f"uv-publish-{registry}"))})
 
 
 @pytest.mark.parametrize(
@@ -210,3 +217,55 @@ def test_every_shipped_lint_builder_relays_an_option_it_does_not_know(
         Book().lint(plan=True)
 
     assert "probe-relayed" in plan_rows(capsys.readouterr().out)
+
+
+class ToolsProbe(_ToolsSpace):
+    # sits under every shipped setup-dev and update builder, as Probe does for lint
+    def _get_setup_dev_steps(self, *, probe: str = "none", **options: object) -> SetupDevSteps:
+        step = SetupDevStep(lambda: None, at="pre")
+        return super()._get_setup_dev_steps(**options).add({f"probe-{probe}": step})
+
+    def _get_update_steps(self, *, probe: str = "none", **options: object) -> UpdateSteps:
+        step = UpdateStep(lambda: None, at="pre")
+        return super()._get_update_steps(**options).add({f"probe-{probe}": step})
+
+
+@pytest.mark.parametrize("command", ["setup_dev", "update"])
+@pytest.mark.parametrize(
+    "shipped",
+    [
+        BaseSpace,
+        PythonSpace,
+        RustSpace,
+        BunSpace,
+        NpmSpace,
+        ConfiguredDvcSpace,
+        GitHubActionsSpace,
+        FnoxSpace,
+        SubmodulesSpace,
+        PreCommitSpace,
+    ],
+    ids=lambda shipped: shipped.__name__,
+)
+def test_every_shipped_setup_dev_and_update_builder_relays_an_option_it_does_not_know(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture,
+    shipped: type,
+    command: str,
+) -> None:
+    class Book(shipped, ToolsProbe):  # ty: ignore[unsupported-base]
+        bake_manage_content = True
+
+        def _get_setup_dev_steps(self, **options: object) -> SetupDevSteps:
+            return super()._get_setup_dev_steps(probe="relayed", **options)
+
+        def _get_update_steps(self, **options: object) -> UpdateSteps:
+            return super()._get_update_steps(probe="relayed", **options)
+
+    monkeypatch.chdir(tmp_path)
+    capsys.readouterr()
+    with context(chdir=tmp_path):
+        getattr(Book(), command)(plan=True)
+
+    assert " probe-relayed " in strip_ansi(capsys.readouterr().out)

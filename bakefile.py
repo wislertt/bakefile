@@ -124,11 +124,11 @@ class MyBakebook(
         jobs.ci.deploy_without_env.shown = True
         return jobs
 
-    def _get_update_steps(self) -> UpdateSteps:
+    def _get_update_steps(self, **options: object) -> UpdateSteps:
         # alone, so after the project batch: locked-pins re-locks what uv-upgrade wrote
         return (
             super()
-            ._get_update_steps()
+            ._get_update_steps(**options)
             .add(
                 {
                     "locked-pins-update": UpdateStep(self._update_locked_pins, at="project"),

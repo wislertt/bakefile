@@ -245,22 +245,19 @@ def _command_names(members: Sequence[object]) -> list[str]:
         if name in seen:
             raise StepsError(f"{name!r} is a member command twice.")
         seen.append(name)
-        for step_name in member:
-            if step_name in came_from:
-                raise StepsError(
-                    f"Step {step_name!r} is in both {came_from[step_name]!r} and {name!r}, "
-                    "so they cannot be joined. Rename one of the two after what it serves."
-                )
-            came_from[step_name] = name
-        for context_name in member.contexts:
-            if context_name in context_from:
-                raise StepsError(
-                    f"Context {context_name!r} is in both {context_from[context_name]!r} and "
-                    f"{name!r}, so they cannot be joined. Rename one of the two after what it "
-                    "serves."
-                )
-            context_from[context_name] = name
+        _claim("Step", member, came_from, name)
+        _claim("Context", member.contexts, context_from, name)
     return seen
+
+
+def _claim(kind: str, names: Iterable[str], owners: dict[str, str], command: str) -> None:
+    for name in names:
+        if name in owners:
+            raise StepsError(
+                f"{kind} {name!r} is in both {owners[name]!r} and {command!r}, so they cannot be "
+                "joined. Rename one of the two after what it serves."
+            )
+        owners[name] = command
 
 
 def _joined_tiers(

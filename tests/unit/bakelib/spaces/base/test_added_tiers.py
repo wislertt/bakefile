@@ -6,7 +6,7 @@ import pytest
 from bake import Context
 from bake.utils.settings import bake_settings
 from bakelib import LintStep, LintSteps, SetupDevStep, SetupDevSteps, UpdateStep, UpdateSteps
-from tests.utils.stepped import SteppedSpace, commands_ran, invoke
+from tests.utils.stepped import SteppedSpace, commands_ran, echo, invoke
 
 
 class MediumSpace(SteppedSpace):
@@ -15,24 +15,24 @@ class MediumSpace(SteppedSpace):
             super()
             ._get_lint_steps(**options)
             .add_tier("medium", after="fast")
-            .add({"medium-check": LintStep(self._echo("medium-check"), tier="medium", at="check")})
+            .add({"medium-check": LintStep(echo(self, "medium-check"), tier="medium", at="check")})
         )
 
-    def _get_setup_dev_steps(self) -> SetupDevSteps:
+    def _get_setup_dev_steps(self, **options: object) -> SetupDevSteps:
         return (
             super()
-            ._get_setup_dev_steps()
+            ._get_setup_dev_steps(**options)
             .add_tier("cheap", before="project")
             .add_phase("first", before="pre")
-            .add({"cheap-a": SetupDevStep(self._echo("cheap-a"), tier="cheap", at="first")})
+            .add({"cheap-a": SetupDevStep(echo(self, "cheap-a"), tier="cheap", at="first")})
         )
 
-    def _get_update_steps(self) -> UpdateSteps:
+    def _get_update_steps(self, **options: object) -> UpdateSteps:
         return (
             super()
-            ._get_update_steps()
+            ._get_update_steps(**options)
             .add_tier("cheap", before="project")
-            .add({"cheap-a": UpdateStep(self._echo("cheap-a"), tier="cheap", at="pre")})
+            .add({"cheap-a": UpdateStep(echo(self, "cheap-a"), tier="cheap", at="pre")})
         )
 
 

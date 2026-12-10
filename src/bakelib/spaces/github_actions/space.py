@@ -123,8 +123,8 @@ class GitHubActionsSpace(BaseSpace, CiVars):
     def _run_action_pin_sources_step(self) -> None:
         self._bump_action_pin_sources()
 
-    def _get_update_steps(self) -> UpdateSteps:
-        steps = super()._get_update_steps()
+    def _get_update_steps(self, **options: object) -> UpdateSteps:
+        steps = super()._get_update_steps(**options)
         project = [name for name, step in steps.items() if step.at == PROJECT_PHASE]
         steps.add(
             {

@@ -8,17 +8,13 @@ from bake.ui import console
 from bake.ui.look import MARKS
 from bakelib import Step, Steps, params, run_stepped
 from bakelib.spaces.base import step_runner
-from bakelib.spaces.base.steps import StepFunction
-from tests.utils.stepped import commands_ran, failing, invoke, plain_text
+from tests.utils.stepped import commands_ran, echo, failing, invoke, plain_text
 
 BLUE, BOLD, DIM, BOLD_DIM, RESET = "\x1b[34m", "\x1b[1m", "\x1b[2m", "\x1b[1;2m", "\x1b[0m"
 TIERS = ("fast", "medium", "slow")
 
 
 class ShipBakebook(Bakebook):
-    def _echo(self, name: str) -> StepFunction:
-        return lambda: self.ctx.run(f"echo {name}", dry_run=True)
-
     @command(name="ship", help="Build, test and publish")
     def ship(
         self,
@@ -52,11 +48,11 @@ class ShipBakebook(Bakebook):
     def _get_ship_steps(self) -> Steps[Step]:
         return Steps(
             {
-                "publish": Step(self._echo("publish"), at="release"),
-                "test": Step(self._echo("test"), at="check", after="build"),
-                "lint": Step(self._echo("lint"), at="check", parallel=True),
-                "build": Step(self._echo("build"), at="build"),
-                "typecheck": Step(self._echo("typecheck"), at="check", parallel=True),
+                "publish": Step(echo(self, "publish"), at="release"),
+                "test": Step(echo(self, "test"), at="check", after="build"),
+                "lint": Step(echo(self, "lint"), at="check", parallel=True),
+                "build": Step(echo(self, "build"), at="build"),
+                "typecheck": Step(echo(self, "typecheck"), at="check", parallel=True),
             },
             phases=["build", "check", "release"],
         )
@@ -64,13 +60,13 @@ class ShipBakebook(Bakebook):
 
 class FlatBakebook(ShipBakebook):
     def _get_ship_steps(self) -> Steps[Step]:
-        return Steps({"second": Step(self._echo("second")), "first": Step(self._echo("first"))})
+        return Steps({"second": Step(echo(self, "second")), "first": Step(echo(self, "first"))})
 
 
 class MisplacedBakebook(ShipBakebook):
     def _get_ship_steps(self) -> Steps[Step]:
         steps = super()._get_ship_steps()
-        steps.add({"tag": Step(self._echo("tag"), at="relase")})
+        steps.add({"tag": Step(echo(self, "tag"), at="relase")})
         return steps
 
 
@@ -79,8 +75,8 @@ class LockedBakebook(ShipBakebook):
         steps = super()._get_ship_steps()
         steps.add(
             {
-                "docs": Step(self._echo("docs"), at="check", parallel=True),
-                "format": Step(self._echo("format"), at="check", machine_lock="cargo"),
+                "docs": Step(echo(self, "docs"), at="check", parallel=True),
+                "format": Step(echo(self, "format"), at="check", machine_lock="cargo"),
             }
         )
         return steps.extend("lint", after="format")
@@ -95,10 +91,10 @@ class TieredBakebook(ShipBakebook):
     def _get_ship_steps(self) -> Steps[Step]:
         return Steps(
             {
-                "build": Step(self._echo("build"), at="build", tier="fast"),
-                "lint": Step(self._echo("lint"), at="check", tier="fast"),
-                "test": Step(self._echo("test"), at="check", tier="medium"),
-                "e2e": Step(self._echo("e2e"), at="check", tier="slow", after="test"),
+                "build": Step(echo(self, "build"), at="build", tier="fast"),
+                "lint": Step(echo(self, "lint"), at="check", tier="fast"),
+                "test": Step(echo(self, "test"), at="check", tier="medium"),
+                "e2e": Step(echo(self, "e2e"), at="check", tier="slow", after="test"),
             },
             phases=["build", "check"],
             tiers=TIERS,

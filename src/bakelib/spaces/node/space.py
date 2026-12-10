@@ -236,9 +236,9 @@ class BunSpace(BaseNodeSpace):
             self._node_path(PACKAGE_JSON).as_posix(),
         }
 
-    def _get_update_steps(self) -> UpdateSteps:
+    def _get_update_steps(self, **options: object) -> UpdateSteps:
         update = UpdateStep(lambda: self._node_run("bun update"), at="project", parallel=True)
-        return super()._get_update_steps().add({"bun-update": update})
+        return super()._get_update_steps(**options).add({"bun-update": update})
 
 
 class NpmSpace(BaseNodeSpace):
@@ -268,6 +268,6 @@ class NpmSpace(BaseNodeSpace):
             self._node_path(PACKAGE_JSON).as_posix(),
         }
 
-    def _get_update_steps(self) -> UpdateSteps:
+    def _get_update_steps(self, **options: object) -> UpdateSteps:
         update = UpdateStep(lambda: self._node_run("npm update"), at="project", parallel=True)
-        return super()._get_update_steps().add({"npm-update": update})
+        return super()._get_update_steps(**options).add({"npm-update": update})

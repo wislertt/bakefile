@@ -291,13 +291,15 @@ Override `_get_lint_steps()`, not `lint()` itself.
 
 ### Running lint
 
-Each step prints one row, named by its key. On a terminal the row is live while the step runs and folds to `✓ name  time` on a pass; a failed step keeps its full output under its row. Steps that run at the same time share one live display, a row each showing the step's last line of output, and a row folds as its step ends. Piped output and `bake lint -v` show every step in full, and GitHub Actions folds each step into its own group; there, steps that ran at the same time print one after another in plan order, each whole once it has ended. A `console.success` or `console.info` message from a step belongs to its row (gone on a pass, under the row on a failure), and a `console.warning` or `console.error` prints at once, above the row. Lint keeps going after a failure, so one run shows everything to fix, then exits 1 if any step failed, whatever that step's own exit code. The tally is the last line of the run:
+Each step prints one row, named by its key. On a terminal the row is live while the step runs and folds to `✓ name  time` on a pass; a failed step keeps its full output under its row. Steps that run at the same time share one live display, a row each showing the step's last line of output, and a row folds as its step ends. Piped output and `bake lint -v` show every step in full, and GitHub Actions folds each step into its own group; there, steps that ran at the same time print one after another in plan order, each whole once it has ended. A `console.success` or `console.info` message from a step belongs to its row (gone on a pass, under the row on a failure), and a `console.warning` or `console.error` prints at once, above the row. Lint keeps going after a failure, so one run shows everything to fix, then exits 1 if any step failed, whatever that step's own exit code. A dim line names each phase where it begins ([phase lines](/bakelib/stepped-commands#phase-lines)), and the tally is the last line of the run:
 
 ```
+format
 ✓ oxfmt        0.2s
 ✗ ruff-check   exit 1  0.1s
   │ ❯ uv run ruff check --fix .
   │ ...
+check
 ✓ ty           0.6s
 
 ✗ lint  2 passed, 1 failed in 0.9s
@@ -338,7 +340,7 @@ check       ┌ ty                   fast  -          yes
             └ clippy               slow  -          no
 ```
 
-That is a Space built on `RustSpace` and `PythonSpace`. A bracket joins the steps that run together, and `WAITS FOR` lists the waits a step wrote with `after=` or `extend`. A `LOCK` column appears when a step has a machine lock, as in `bake setup-dev --plan`. [The plan](/bakelib/stepped-commands#the-plan) explains every column.
+That is a Space built on `RustSpace` and `PythonSpace`. A bracket joins the steps that run together, and `WAITS FOR` lists the waits a step wrote with `after=` or `extend`. A `LOCK` column appears when a step has a machine lock, as in `bake setup-dev --plan`, and `HELP` says what a step is for when its name is not a tool's name ([Step size and names](#step-size-and-names)). [The plan](/bakelib/stepped-commands#the-plan) explains every column.
 
 The flags are also Python arguments, for a command that runs lint itself:
 
@@ -400,8 +402,8 @@ from bakelib import PythonSpace, SetupDevStep, SetupDevSteps
 
 
 class MySpace(PythonSpace):
-    def _get_setup_dev_steps(self) -> SetupDevSteps:
-        steps = super()._get_setup_dev_steps()
+    def _get_setup_dev_steps(self, **options: object) -> SetupDevSteps:
+        steps = super()._get_setup_dev_steps(**options)
         steps.remove("brew-cleanup")
         steps.replace("brew-upgrade", run=lambda: self.ctx.run("brew bundle"))
         steps.add(
@@ -420,7 +422,7 @@ class MySpace(PythonSpace):
             self.ctx.run("sudo apt-get install -y graphviz", interactive=True)
 ```
 
-`replace("brew-upgrade", run=...)` keeps the step's tier, phase, machine lock and interactive flag. A step takes no arguments: it reads what it needs from `self` and `self.ctx`, and the platform from `self.ctx.platform`. Override `_get_setup_dev_steps()`, not `setup_dev()` itself, and change what installs the project's dependencies in `_get_install_commands()`, which CI reads too.
+`replace("brew-upgrade", run=...)` keeps the step's tier, phase, machine lock and interactive flag. A step takes no arguments: it reads what it needs from `self` and `self.ctx`, and the platform from `self.ctx.platform`. Change the steps in `_get_setup_dev_steps()`. `setup_dev()` is a [decorated stepped command](/bakelib/stepped-commands#your-own-stepped-command), so override it only to add a parameter, and build on `super().setup_dev()` there. The base builder adds the [platform context](#running-setup-dev), so a Space that builds on `super()._get_setup_dev_steps(**options)` keeps it. Change what installs the project's dependencies in `_get_install_commands()`, which CI reads too.
 
 ### Step size and names
 
@@ -460,7 +462,7 @@ The flags behave as in [lint](#running-lint), with one difference: setup-dev sto
     ✗ install-dependencies (exit 1)
 ```
 
-On a platform the Space does not support (`_get_supported_platforms()`, macOS by default), setup-dev and update run the `platform` phase as a dry run: every step at that phase prints its commands and starts none, whatever its tier, and the steps of the other phases run for real. The dry run is a [context](/bakelib/stepped-commands#contexts) named `unsupported-platform`: its `open unsupported-platform` row prints the detected platform and adds a warning to the run summary, and a `close unsupported-platform` row ends it. On a supported platform neither row prints.
+On a platform the Space does not support (`_get_supported_platforms()`, macOS by default), setup-dev and update run the `platform` phase as a dry run: every step at that phase prints its commands and starts none, whatever its tier, and the steps of the other phases run for real. The dry run is a [context](/bakelib/stepped-commands#contexts) named `unsupported-platform`: its `open unsupported-platform` row prints the detected platform and adds a warning to the run summary, and a `close unsupported-platform` row ends it. On a supported platform neither row prints. The base builders `_get_setup_dev_steps()` and `_get_update_steps()` add the context, so a child that rebuilds from the parent's collection keeps it, and a child that drops the `platform` phase fails with the context's name.
 
 A run that chains both (`bake -c setup-dev check-setup-dev`) ends with one tally for each stepped command, `setup-dev` then `lint`.
 
@@ -504,8 +506,8 @@ from bakelib import PythonSpace, UpdateStep, UpdateSteps
 
 
 class MySpace(PythonSpace):
-    def _get_update_steps(self) -> UpdateSteps:
-        steps = super()._get_update_steps()
+    def _get_update_steps(self, **options: object) -> UpdateSteps:
+        steps = super()._get_update_steps(**options)
         steps.remove("uv-tool-upgrade")
         steps.add(
             {

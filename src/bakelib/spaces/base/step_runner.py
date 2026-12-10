@@ -285,6 +285,10 @@ def _plan_line(
     return line
 
 
+def _selected_inside(span: ContextSpan, plan: Sequence[PlannedStep]) -> list[PlannedStep]:
+    return [item for item in plan if item.selected and item.step.at in span.phases]
+
+
 def _context_places(
     plan: Sequence[PlannedStep], contexts: Sequence[ContextSpan]
 ) -> tuple[dict[int, list[str]], dict[int, list[str]]]:
@@ -292,13 +296,12 @@ def _context_places(
     opens: dict[int, list[str]] = {}
     closes: dict[int, list[str]] = {}
     for span in contexts:
-        inside = [item.batch for item in plan if item.selected and item.step.at in span.phases]
+        inside = [item.batch for item in _selected_inside(span, plan)]
         if not inside:
             continue
         start = next(i for i, item in enumerate(plan) if item.batch == inside[0])
         end = max(i for i, item in enumerate(plan) if item.batch == inside[-1])
         opens.setdefault(start, []).append(span.name)
-        # outer first in, last out
         closes.setdefault(end, []).insert(0, span.name)
     return opens, closes
 
@@ -347,8 +350,10 @@ def _context_line(header: Sequence[str], row: Sequence[str], widths: Sequence[in
 
 
 def _not_opened(span: ContextSpan) -> Text:
-    first, last = span.phases[0], span.phases[-1]
-    where = "" if first is None else f" in {first}" if first == last else f" from {first} to {last}"
+    if span.phases[0] is None:
+        where = ""
+    else:
+        where = f" in {span.describe()}" if len(span.phases) == 1 else f" from {span.describe()}"
     line = Text(span.name, style="bold")
     line.append(f" is not opened: no step{where} is selected.", style="dim")
     return line
@@ -408,8 +413,7 @@ def describe_phase_plan(
     for line in lines:
         line.rstrip()
     table = Text("\n").join(lines)
-    selected_phases = {item.step.at for item in plan if item.selected}
-    unopened = [_not_opened(span) for span in contexts if not selected_phases & set(span.phases)]
+    unopened = [_not_opened(span) for span in contexts if not _selected_inside(span, plan)]
     return Text("\n\n").join([table, Text("\n").join(unopened)]) if unopened else table
 
 
@@ -653,6 +657,7 @@ def _run_batch(
     result: StepsResult,
     options: StepRunOptions,
     width: RowWidth,
+    phase_line: "_PhaseLine",
 ) -> None:
     workers = min(options.concurrency or auto_concurrency(), len(batch))
     if options.fail_fast and result.failed:
@@ -663,9 +668,26 @@ def _run_batch(
             if options.fail_fast and result.failed:
                 result.skipped.append(item.name)
             else:
+                phase_line.show()
                 _run_one(ctx, item, result, width=width)
     else:
+        phase_line.show()
         _run_together(ctx, batch, result, options, workers=workers, name_width=width.value)
+
+
+class _PhaseLine:
+    def __init__(self) -> None:
+        self.phase: str | None = None
+        self.shown: str | None = None
+
+    def show(self) -> None:
+        if self.phase is None or self.phase == self.shown:
+            return
+        outer = current_step()
+        # a step's window lines up its own rows; an open step indents them
+        indent = 0 if outer is None or outer.window is not None else ROW_INDENT * step_depth()
+        console.echo(" " * indent + self.phase, stderr=True, style="dim", **console.VERBATIM)
+        self.shown = self.phase
 
 
 @dataclass(frozen=True)
@@ -684,28 +706,28 @@ class _Contexts:
         selected: Sequence[PlannedStep],
         result: StepsResult,
         width: RowWidth,
+        phase_line: _PhaseLine,
     ) -> None:
-        self.ctx, self.result, self.width = ctx, result, width
-        inside = [
-            (span, tuple(item.name for item in selected if item.step.at in span.phases))
+        self.ctx, self.result, self.width, self.phase_line = ctx, result, width, phase_line
+        self.spans = [
+            (span, names)
             for span in spans
+            if (names := tuple(item.name for item in _selected_inside(span, selected)))
         ]
-        # a context with no selected step is not opened
-        self.spans = [(span, names) for span, names in inside if names]
         self.opened: list[_Opened] = []
-        # the steps of a context that failed to open
-        self.blocked: set[str] = set()
+        self.steps_of_failed_opens: set[str] = set()
         labels = [len(f"close {span.name}") for span, _ in self.spans]
         width.value = max([width.value, *labels])
 
     def open_before(self, batch: Sequence[PlannedStep], fail_fast: bool) -> list[PlannedStep]:
         names = {item.name for item in batch}
+        failed_opens = self.steps_of_failed_opens
         for span, inside in self.spans:
             stopped = fail_fast and bool(self.result.failed)
-            if inside[0] in names and inside[0] not in self.blocked and not stopped:
+            if inside[0] in names and inside[0] not in failed_opens and not stopped:
                 self._open(span, inside)
-        self.result.skipped += [item.name for item in batch if item.name in self.blocked]
-        return [item for item in batch if item.name not in self.blocked]
+        self.result.skipped += [item.name for item in batch if item.name in failed_opens]
+        return [item for item in batch if item.name not in failed_opens]
 
     def close_after(self, batch: Sequence[PlannedStep], fail_fast: bool) -> None:
         if fail_fast and self.result.failed:
@@ -716,7 +738,6 @@ class _Contexts:
             self._close(self.opened.pop(), None)
 
     def close_all(self, exc: BaseException | None) -> None:
-        # innermost first
         while self.opened:
             self._close(self.opened.pop(), exc)
 
@@ -729,10 +750,11 @@ class _Contexts:
             made.append(manager)
 
         label = f"open {span.name}"
+        self.phase_line.show()
         code, _ = _run_alone(self.ctx, label, Step(enter), width=self.width)
         if code:
             self.result.failed.append((label, code))
-            self.blocked.update(inside)
+            self.steps_of_failed_opens.update(inside)
         else:
             self.opened.append(_Opened(span, inside, made[0]))
 
@@ -773,14 +795,14 @@ def run_steps(
     # the caller's own result still holds the counts when Ctrl-C ends the run
     result = result if result is not None else StepsResult()
     result.not_run = [item.name for item in plan if item.tier_left_out]
-    opened = _Contexts(ctx, contexts, selected, result, width)
+    phase_line = _PhaseLine()
+    opened = _Contexts(ctx, contexts, selected, result, width, phase_line)
     t0 = time.monotonic()
-    phase: str | None = None
     try:
         for batch in _batches(selected):
-            phase = _show_phase(batch[0].step.at, phase)
+            phase_line.phase = batch[0].step.at
             if runnable := opened.open_before(batch, options.fail_fast):
-                _run_batch(ctx, runnable, result, options, width)
+                _run_batch(ctx, runnable, result, options, width, phase_line)
             opened.close_after(batch, options.fail_fast)
     except KeyboardInterrupt as exc:
         opened.close_all(exc)
@@ -790,15 +812,6 @@ def run_steps(
     finally:
         result.seconds = time.monotonic() - t0
     return result
-
-
-def _show_phase(phase: str | None, shown: str | None) -> str | None:
-    if phase is not None and phase != shown:
-        outer = current_step()
-        # a step's window lines up its own rows; an open step indents them
-        indent = 0 if outer is None or outer.window is not None else ROW_INDENT * step_depth()
-        console.echo(" " * indent + phase, stderr=True, style="dim", **console.VERBATIM)
-    return phase
 
 
 def _tally_message(command: str, result: StepsResult) -> str:

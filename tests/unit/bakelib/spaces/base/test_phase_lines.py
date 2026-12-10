@@ -4,13 +4,14 @@ from contextlib import contextmanager
 from typing import Unpack
 
 import pytest
+import typer
 
 from bake import Bakebook, Context
 from bake.ui import console
 from bake.ui.logger import strip_ansi
 from bakelib import Step, SteppedOptions, Steps, stepped_command
 from bakelib.spaces.base.steps import StepFunction
-from tests.utils.stepped import SteppedSpace, rows_and_phase_lines
+from tests.utils.stepped import SteppedSpace, failing, rows_and_phase_lines
 
 
 class Service(Bakebook):
@@ -118,6 +119,55 @@ def test_a_dry_run_names_its_phases_as_a_run_does(mock_ctx: Context, terminal: i
         "[release]",
         "[verify]",
     ]
+
+
+class Halting(Bakebook):
+    @contextmanager
+    def _broken(self) -> Generator[None]:
+        raise RuntimeError("no impersonation today")
+        yield
+
+    @stepped_command(help="Fail early")
+    def deploy(self, **_: Unpack[SteppedOptions]) -> Steps[Step]:
+        steps = Steps(
+            {
+                "read-version": Step(failing(3), at="prepare"),
+                "upgrade": Step(lambda: None, at="release"),
+                "assert-digest": Step(lambda: None, at="verify"),
+                "report": Step(lambda: None, at="report"),
+            },
+            phases=("prepare", "release", "verify", "report"),
+        )
+        return steps.add_context("impersonation", self._broken, phases=("release", "verify"))
+
+
+def test_a_fail_fast_stop_names_no_phase_after_the_failure(
+    real_ctx: Context, terminal: io.StringIO
+) -> None:
+    with real_ctx, pytest.raises(typer.Exit):
+        Halting().deploy(fail_fast=True)
+
+    assert _squeezed(terminal) == ["[prepare]", "✗ read-version exit 3"]
+
+
+def test_a_context_that_fails_to_open_names_only_the_phase_of_its_open_row(
+    real_ctx: Context, terminal: io.StringIO
+) -> None:
+    with real_ctx, pytest.raises(typer.Exit):
+        Halting().deploy(fail_fast=False)
+
+    assert _squeezed(terminal) == [
+        "[prepare]",
+        "✗ read-version exit 3",
+        "[release]",
+        "✗ open impersonation exit 1",
+        "[report]",
+        "✓ report",
+    ]
+
+
+def _squeezed(terminal: io.StringIO) -> list[str]:
+    return [" ".join(line.split()) for line in rows_and_phase_lines(terminal.getvalue())]
 
 
 class LongPhase(Bakebook):

@@ -27,7 +27,7 @@ from bakelib import (
 
 
 class HandoverSpace(BaseSpace):
-    def _get_update_steps(self) -> UpdateSteps:
+    def _get_update_steps(self, **options: object) -> UpdateSteps:
         return Steps(
             {
                 "greet": UpdateStep(lambda: self.ctx.run("echo greet"), at="project"),

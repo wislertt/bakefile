@@ -27,9 +27,10 @@ from bakelib import (
     SetupDevStep,
     SetupDevSteps,
     SubmodulesSpace,
+    UpdateSteps,
 )
 from bakelib.spaces.base import machine_lock as machine_lock_module
-from bakelib.spaces.base.steps import SetupDevTier
+from bakelib.spaces.base.steps import PLATFORM_PHASE, SetupDevTier
 from tests.utils.stepped import (
     ConfiguredDvcSpace,
     ManagedPythonSpace,
@@ -39,6 +40,7 @@ from tests.utils.stepped import (
     PlatformSpace,
     SteppedSpace,
     commands_ran,
+    echo,
     failing,
     invoke,
     lint_steps,
@@ -58,8 +60,8 @@ def project(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
 
 
 class FailingSpace(SteppedSpace):
-    def _get_setup_dev_steps(self) -> SetupDevSteps:
-        return super()._get_setup_dev_steps().replace("tools-a", run=failing(3))
+    def _get_setup_dev_steps(self, **options: object) -> SetupDevSteps:
+        return super()._get_setup_dev_steps(**options).replace("tools-a", run=failing(3))
 
 
 def _setup_dev_ran(
@@ -135,8 +137,8 @@ def test_setup_dev_cli_ends_with_one_error_line_for_a_hook_that_names_no_step(
     real_ctx: Context,
 ) -> None:
     class Misspelt(SteppedSpace):
-        def _get_setup_dev_steps(self):
-            return super()._get_setup_dev_steps().remove("tols-a")
+        def _get_setup_dev_steps(self, **options: object):
+            return super()._get_setup_dev_steps(**options).remove("tols-a")
 
     result = invoke(Misspelt(), ["setup-dev"], real_ctx)
 
@@ -272,8 +274,8 @@ def test_setup_dev_cli_takes_tier_more_than_once_with_plan(real_ctx: Context) ->
 
 
 class ProjectDefaultSpace(SteppedSpace):
-    def _get_setup_dev_steps(self) -> SetupDevSteps:
-        return super()._get_setup_dev_steps().set_default_tier("project")
+    def _get_setup_dev_steps(self, **options: object) -> SetupDevSteps:
+        return super()._get_setup_dev_steps(**options).set_default_tier("project")
 
 
 @pytest.mark.parametrize(
@@ -365,20 +367,20 @@ def test_setup_dev_cli_all_tiers_runs_every_tier_whatever_the_default(real_ctx: 
 
 
 class ChildSpace(SteppedSpace):
-    def _get_setup_dev_steps(self) -> SetupDevSteps:
-        steps = super()._get_setup_dev_steps()
+    def _get_setup_dev_steps(self, **options: object) -> SetupDevSteps:
+        steps = super()._get_setup_dev_steps(**options)
         steps.add(
             {
-                "post": SetupDevStep(self._echo("post"), at="post"),
+                "post": SetupDevStep(echo(self, "post"), at="post"),
                 "after-anchor": SetupDevStep(
-                    self._echo("after-anchor"), tier="tools", at="tools", after="tools-anchor"
+                    echo(self, "after-anchor"), tier="tools", at="tools", after="tools-anchor"
                 ),
-                "appended": SetupDevStep(self._echo("appended"), at="project"),
-                "before-b": SetupDevStep(self._echo("before-b"), at="project"),
+                "appended": SetupDevStep(echo(self, "appended"), at="project"),
+                "before-b": SetupDevStep(echo(self, "before-b"), at="project"),
             }
         )
         steps.extend("project-b", after="before-b")
-        steps.replace("project-b", run=self._echo("own-project-b"))
+        steps.replace("project-b", run=echo(self, "own-project-b"))
         steps.replace("platform-a", tier="project")
         steps.remove("pre")
         return steps
@@ -601,7 +603,7 @@ def test_the_platform_phase_is_skipped_when_its_platform_handling_fails_to_open(
     real_ctx: Context, capsys: pytest.CaptureFixture
 ) -> None:
     class BrokenPlatformSpace(PlatformSpace):
-        def _platform_dry_run(self) -> AbstractContextManager[None]:
+        def _unsupported_platform(self) -> AbstractContextManager[None]:
             raise RuntimeError("no platform today")
 
     with (
@@ -626,7 +628,7 @@ def test_a_parallel_step_waiting_for_a_machine_lock_says_so_while_it_waits(
     waiting_shown = threading.Event()
 
     class LockedSpace(BaseSpace):
-        def _get_setup_dev_steps(self) -> SetupDevSteps:
+        def _get_setup_dev_steps(self, **_: object) -> SetupDevSteps:
             tools = partial(SetupDevStep, lambda: None, tier="tools", at="tools", parallel=True)
             return setup_dev_steps({"rustup": tools(machine_lock="rustup"), "other": tools()})
 
@@ -689,8 +691,8 @@ class ThreeLintTiersSpace(LintedSpace):
             .add_tier("slowest", after="slow")
             .add(
                 {
-                    "slow": LintStep(self._echo("slow"), tier="slow", at="check"),
-                    "slowest": LintStep(self._echo("slowest"), tier="slowest", at="check"),
+                    "slow": LintStep(echo(self, "slow"), tier="slow", at="check"),
+                    "slowest": LintStep(echo(self, "slowest"), tier="slowest", at="check"),
                 }
             )
         )
@@ -804,3 +806,40 @@ def test_built_in_setup_dev_steps_run_in_the_audited_order(
         "            dvc-remote              project   -          -       yes       "
         "Configure and probe the dvc remote",
     ]
+
+
+class DropsSetupDevPlatform(BaseSpace):
+    def _get_setup_dev_steps(self, **options: object) -> SetupDevSteps:
+        parent = super()._get_setup_dev_steps(**options)
+        parent.remove(*(name for name, step in parent.items() if step.at == PLATFORM_PHASE))
+        phases = [phase for phase in parent.phases if phase != PLATFORM_PHASE]
+        return SetupDevSteps(
+            parent, phases=phases, tiers=parent.tiers, default_tier=parent.default_tier
+        )
+
+
+class DropsUpdatePlatform(BaseSpace):
+    def _get_update_steps(self, **options: object) -> UpdateSteps:
+        parent = super()._get_update_steps(**options)
+        parent.remove(*(name for name, step in parent.items() if step.at == PLATFORM_PHASE))
+        phases = [phase for phase in parent.phases if phase != PLATFORM_PHASE]
+        return UpdateSteps(
+            parent, phases=phases, tiers=parent.tiers, default_tier=parent.default_tier
+        )
+
+
+@pytest.mark.parametrize(
+    ("space", "command"),
+    [(DropsSetupDevPlatform, "setup-dev"), (DropsUpdatePlatform, "update")],
+    ids=["setup-dev", "update"],
+)
+def test_a_child_rebuilding_without_the_platform_phase_fails_by_the_platform_context_name(
+    real_ctx: Context, space: type[BaseSpace], command: str
+) -> None:
+    with patch.object(bake_settings, "platform", "linux"):
+        result = invoke(space(), [command, "--plan"], real_ctx)
+
+    assert result.exit_code == 2, result.output
+    assert "Context 'unsupported-platform' spans 'platform', which is no phase." in strip_ansi(
+        result.output
+    )

@@ -206,6 +206,40 @@ def test_bakefile_sibling_named_like_a_stdlib_module_runs_its_imports_eagerly(
     assert run.result.stdout.splitlines() == ["sibling yes"]
 
 
+# SteppedOptions first: reifying it imports the submodule named like the decorator
+STEPPED_BAKEFILE = """\
+from typing import Unpack
+
+from bake import Bakebook
+from bakelib import SteppedOptions, Step, Steps, stepped_command
+
+
+class Book(Bakebook):
+    @stepped_command(help="Ship it")
+    def ship(self, **_: Unpack[SteppedOptions]) -> Steps[Step]:
+        return Steps({"compile": Step(lambda: None)})
+
+
+bakebook = Book()
+"""
+
+
+@pytest.fixture(scope="module")
+def stepped_project(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    return project_with_repo_venv(
+        tmp_path_factory.mktemp("lazy_stepped") / "project", {"bakefile.py": STEPPED_BAKEFILE}
+    )
+
+
+@pytest.mark.parametrize(("in_process", "env"), _PROCESS_AND_MODE)
+def test_bakefile_imports_the_stepped_command_decorator_beside_its_options(
+    in_process: bool, env: dict[str, str], stepped_project: Path
+) -> None:
+    run = _bake(stepped_project, "ship", "--plan", in_process=in_process, env=env)
+
+    assert "compile" in run.result.stdout
+
+
 MARKER = "# pre-3.15-lazy"
 
 

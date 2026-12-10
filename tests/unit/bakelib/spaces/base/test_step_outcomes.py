@@ -13,7 +13,7 @@ from tests.utils.stepped import plain_text, step_rows, update_steps
 class OutcomeSpace(BaseSpace):
     parallel: ClassVar[bool] = False
 
-    def _get_update_steps(self) -> UpdateSteps:
+    def _get_update_steps(self, **_: object) -> UpdateSteps:
         return update_steps(
             {
                 "returns-a-process": UpdateStep(
