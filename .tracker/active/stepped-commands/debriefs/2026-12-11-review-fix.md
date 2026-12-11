@@ -2,4 +2,5 @@
 - **Stale steering**: `.tracker/active/stepped-commands/map.md` pointed at the engine's old bakelib paths; it now names `src/bake/steps/` and `src/bake/bakebook/stepped.py`.
 - **Automated checks**: the update options test in `tests/unit/bakelib/spaces/base/test_stepped_command_registration.py` now also checks the left-out option exists and that `fail_fast` defaults to true, since both sides of its comparison come from `stepped.py`.
 - **Automated checks**: a plan test that does not patch `bake_settings.platform` passes on macOS and fails on Linux and Windows CI, since only there the `unsupported-platform` context adds rows; `PLATFORM=linux uv run pytest` reproduces it locally.
+- **Automated checks**: `bake lint` formats `examples/` with the root line length, but `tests/integration/examples/test_python_package.py` runs ruff in a temp copy at the default 88, so an example line between the two limits passes lint and fails integration; `ruff format --isolated --check examples/python-package/` catches it locally.
 - **Read**: .claude/CLAUDE.md, CODING_STANDARDS.md, docs/agents/debrief.md

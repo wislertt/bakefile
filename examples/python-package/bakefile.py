@@ -17,7 +17,7 @@ class MyBakebook(PythonSpace):
     def build(self) -> None:
         self.ctx.run("uv build")
 
-    @stepped_command(help="Warm the local caches: a stepped command with a machine lock")
+    @stepped_command(help="Warm local caches: a stepped command with a machine lock")
     def warm(self) -> Steps[Step]:
         return self._get_warm_steps()
 
