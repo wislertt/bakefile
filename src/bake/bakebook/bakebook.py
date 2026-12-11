@@ -1,3 +1,4 @@
+import functools
 import logging
 import types
 import warnings
@@ -20,6 +21,7 @@ from bake._typer_compat import TyperCommand, TyperGroup, get_current_context
 from bake.cli.common.context import BakeCommand, Context
 from bake.utils.constants import (
     BAKE_COMMAND_KWARGS,
+    BAKE_LAZY_INIT_GUARD,
     BAKE_REDECORATE,
     BAKE_REDECORATED_FROM,
     DEFAULT_BAKE_LOG,
@@ -162,6 +164,33 @@ def _check_no_silent_pick(cls: type, name: str) -> None:
             f"{'overrides' if len(unrelated) == 1 else 'override'} it too and neither inherits "
             f"from the other: write {name} in {cls.__qualname__}."
         )
+
+
+def _run_once(lazy_init: Callable[["Bakebook"], None]) -> Callable[["Bakebook"], None]:
+    @functools.wraps(lazy_init)
+    def run_once(self: "Bakebook") -> None:
+        if self._lazy_init_done:
+            return
+        if self._lazy_init_running:
+            # a super() call inside the outermost lazy_init
+            lazy_init(self)
+            return
+        self._lazy_init_running = True
+        try:
+            lazy_init(self)
+        finally:
+            self._lazy_init_running = False
+        self._lazy_init_done = True
+
+    setattr(run_once, BAKE_LAZY_INIT_GUARD, True)
+    return run_once
+
+
+def _guard_lazy_init(cls: type["Bakebook"]) -> None:
+    # an override (own or from a plain mixin) is wrapped where it becomes the resolved method
+    lazy_init = cls.lazy_init
+    if not getattr(lazy_init, BAKE_LAZY_INIT_GUARD, False):
+        cls.lazy_init = _run_once(lazy_init)  # ty: ignore[invalid-assignment]
 
 
 def _wrap_undecorated_overrides(cls: type) -> None:
@@ -474,14 +503,12 @@ class Bakebook(BaseSettings):
         []
     )
 
-    _auto_lazy_init: ClassVar[bool] = (
-        # True: __init__ auto-calls lazy_init(). Set False to defer it, then
-        # call lazy_init() manually when construction shouldn't run lazy init work yet.
-        True
-    )
+    _lazy_init_done: bool = PrivateAttr(default=False)
+    _lazy_init_running: bool = PrivateAttr(default=False)
 
     def __init_subclass__(cls, **kwargs: Any) -> None:
         super().__init_subclass__(**kwargs)
+        _guard_lazy_init(cls)
         # The merged snapshot is born before type.__new__ (pydantic injects it
         # into the namespace), making this the earliest correctable point. Keep
         # this write early: later placement leaves a window where pydantic
@@ -525,8 +552,6 @@ class Bakebook(BaseSettings):
         super().__init__(**kwargs)
         self._register_marked_methods()
         self._run_init_steps()
-        if type(self)._auto_lazy_init:
-            self.lazy_init()
 
     def _get_command_kwargs(self, method: CommandFunction) -> CommandKwargs | None:
         """Get command kwargs from a method, static method, or class method."""
@@ -617,7 +642,7 @@ class Bakebook(BaseSettings):
                 f"Cannot register command '{cmd_name}' in group '{cmd_kwargs.group_name}': "
                 f"a command with this name already exists in the group"
             )
-        group.app.command(**cmd_kwargs.to_typer_kwargs())(method)
+        group.app.command(**cmd_kwargs.to_typer_kwargs())(self._lazy_init_first(method))
 
     def _register_app_command(
         self, method: CommandFunction, cmd_kwargs: CommandKwargs, cmd_name: str
@@ -636,7 +661,7 @@ class Bakebook(BaseSettings):
             raise CommandConflictError(
                 f"Cannot register command '{cmd_name}': a command with this name already exists"
             )
-        self._app.command(**cmd_kwargs.to_typer_kwargs())(method)
+        self._app.command(**cmd_kwargs.to_typer_kwargs())(self._lazy_init_first(method))
 
     def _get_or_create_group(self, name: str) -> CommandGroup:
         """Get existing command group or create with config from get_group_kwargs()."""
@@ -695,6 +720,26 @@ class Bakebook(BaseSettings):
 
         run_init_steps(self._get_init_steps())
 
+    def _lazy_init_first(self, command: Callable[..., Any]) -> Callable[..., Any]:
+        # only the CLI's call runs lazy_init: the method itself stays unwrapped
+        if isinstance(command, types.MethodType):
+            function = command.__func__
+
+            @functools.wraps(function)
+            def run_method(owner: Any, *args: Any, **kwargs: Any) -> Any:
+                self.lazy_init()
+                return function(owner, *args, **kwargs)
+
+            return types.MethodType(run_method, command.__self__)
+
+        @functools.wraps(command)
+        def run_command(*args: Any, **kwargs: Any) -> Any:
+            self.lazy_init()
+            return command(*args, **kwargs)
+
+        return run_command
+
+    @_run_once
     def lazy_init(self) -> None:
         self.setup_logging()
 
@@ -725,7 +770,7 @@ class Bakebook(BaseSettings):
         if cls is None:
             cls = BakeCommand
 
-        return self._app.command(
+        register = self._app.command(
             name=name,
             cls=cls,
             context_settings=context_settings,
@@ -739,3 +784,9 @@ class Bakebook(BaseSettings):
             deprecated=deprecated,
             rich_help_panel=rich_help_panel,
         )
+
+        def decorator(f: CommandFunctionType) -> CommandFunctionType:
+            register(self._lazy_init_first(f))
+            return f
+
+        return decorator

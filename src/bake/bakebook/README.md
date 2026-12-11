@@ -269,6 +269,11 @@ from bake import Bakebook
 | -------------------------- | -------------------------------------- |
 | `command(*args, **kwargs)` | Register commands (delegates to Typer) |
 | `setup_logging()`          | Configure logging from bakebook fields |
+| `lazy_init()`              | Heavy set-up, run once (see below)     |
+
+**When `lazy_init()` runs (ADR 0025):**
+
+`lazy_init()` is lazy: deferred until needed, and run once. Construction and `get_bakebook()` never run it. Under `bake` it runs just before the first command body of that bakebook: `_register_command` and `command()` register a wrapper that calls `lazy_init()` and then the command, so `--help`, tab completion and listing never run it, and calling a command method from Python does not either. From Python without the CLI, call `lazy_init()` yourself. `__init_subclass__` wraps every `lazy_init` override in a per-instance guard (`_run_once`), so a second call, a nested or chained command does nothing, with or without `super()`; a call that raises leaves the guard unset. With EnvBakebooks only the selected env runs a command, so only it runs `lazy_init()`.
 
 **Environment Variable Configuration:**
 

@@ -38,6 +38,10 @@ _Avoid_: preview, simulation, plan (a stepped command's `--plan`)
 The folder, relative to its Bakebook, where one stack Space finds its manifest and runs its tool, such as `rust/` for RustSpace in a repo with one folder per language.
 _Avoid_: project dir (in prose), project root, Project-level (a kind of `bakefile.py`)
 
+**Lazy**:
+Deferred until it is needed, and run once, as `lazy_init` runs at a bakebook's first command and never again.
+_Avoid_: deferred (for work that may run twice), on demand
+
 ## Bakebook kinds
 
 **Root bakebook**:

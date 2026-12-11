@@ -56,7 +56,6 @@ def get_bakebook(
     env_value: str | None = None,
     fallback_env_value: str | None = None,
     load_dotenv: bool = True,
-    lazy_init: bool = True,
 ) -> E:
     bakebooks_by_env = _build_bakebook_dict(bakebooks=bakebooks)
     env_value = _resolve_env_value(
@@ -65,9 +64,4 @@ def get_bakebook(
         fallback_env_value=fallback_env_value,
         load_dotenv=load_dotenv,
     )
-    selected = _select_bakebook(bakebooks_by_env=bakebooks_by_env, env_value=env_value)
-
-    if lazy_init:
-        selected.lazy_init()
-
-    return selected
+    return _select_bakebook(bakebooks_by_env=bakebooks_by_env, env_value=env_value)

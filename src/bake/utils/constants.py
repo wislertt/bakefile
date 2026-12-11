@@ -37,3 +37,5 @@ BAKE_COMMAND_KWARGS = "_bake_command_kwargs"
 BAKE_REDECORATE = "_bake_redecorate"
 # on an override wrapped at registration: the class whose decorated method gave it its settings
 BAKE_REDECORATED_FROM = "_bake_redecorated_from"
+# on a lazy_init that runs once per bakebook
+BAKE_LAZY_INIT_GUARD = "_bake_lazy_init_guard"

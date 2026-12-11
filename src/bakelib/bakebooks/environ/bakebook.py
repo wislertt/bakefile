@@ -1,4 +1,4 @@
-from typing import Any, ClassVar, Generic, TypeVar
+from typing import Any, Generic, TypeVar
 
 from pydantic.fields import FieldInfo
 from pydantic_settings import BaseSettings, PydanticBaseSettingsSource
@@ -32,12 +32,6 @@ def _get_expected_env_type(cls: type) -> type | None:
 
 
 class EnvBakebook(Bakebook, Generic[E]):
-    _auto_lazy_init: ClassVar[bool] = (
-        # Defer lazy_init: one instance is created per env, but only the selected
-        # env's bakebook runs. get_bakebook() calls lazy_init() on the chosen one.
-        False
-    )
-
     env: E
 
     def __init_subclass__(cls, **kwargs: Any) -> None:

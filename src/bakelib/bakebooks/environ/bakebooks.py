@@ -58,7 +58,6 @@ class EnvBakebooks(Generic[E]):
         env_value: str | None = None,
         fallback_env_value: str | None = None,
         load_dotenv: bool = True,
-        lazy_init: bool = True,
     ) -> E:
         return get_bakebook(
             cls.all(),
@@ -66,5 +65,4 @@ class EnvBakebooks(Generic[E]):
             env_value=env_value,
             fallback_env_value=fallback_env_value,
             load_dotenv=load_dotenv,
-            lazy_init=lazy_init,
         )
