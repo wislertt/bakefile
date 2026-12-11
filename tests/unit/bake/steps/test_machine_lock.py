@@ -10,17 +10,13 @@ from typing import Any
 
 import pytest
 
-from bakelib.spaces.base import machine_lock as machine_lock_module
-from bakelib.spaces.base.machine_lock import (
-    _pid_alive,
-    machine_lock,
-    machine_locks_dir,
-)
+from bake.steps import machine_lock as machine_lock_module
+from bake.steps.machine_lock import _pid_alive, machine_lock, machine_locks_dir
 
 # the holder details are the process's own command line and folder, as in a real `bake update`
 _HOLD = """
 import os, sys, time
-from bakelib.spaces.base.machine_lock import machine_lock
+from bake.steps.machine_lock import machine_lock
 
 name, folder = sys.argv[1:]
 os.chdir(folder)
@@ -36,7 +32,7 @@ def cache_home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     home = tmp_path / "cache"
     monkeypatch.setenv("XDG_CACHE_HOME", str(home))
     # the real resolver again: the autouse fixture points it at a fixed temp folder
-    monkeypatch.setattr("bakelib.spaces.base.machine_lock.machine_locks_dir", machine_locks_dir)
+    monkeypatch.setattr("bake.steps.machine_lock.machine_locks_dir", machine_locks_dir)
     return home
 
 

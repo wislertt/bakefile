@@ -8,7 +8,7 @@ Every decision for the stepped command mechanism is made and proven on a prototy
 
 ## Notes
 
-- Domain: bakelib's stepped commands. Read `docs/site/bakelib/stepped-commands.mdx`, `docs/adr/0013-stepped-commands-order-by-checkpoints.md` and the Steps section of `docs/reference/GLOSSARY.md` before any ticket. The code is `src/bakelib/spaces/base/steps.py` and `step_runner.py`.
+- Domain: stepped commands. Read `docs/site/concepts/stepped-commands.mdx`, `docs/adr/0013-stepped-commands-order-by-phases.md` and the Steps section of `docs/reference/GLOSSARY.md` before any ticket. The engine is in `src/bake/steps/` and the decorators in `src/bake/bakebook/stepped.py`; the shipped steps stay in `src/bakelib/spaces/base/steps.py`.
 - Seeds: [notes.md](notes.md) holds the decorator proposal and the publish problem this map started from.
 - Research: [personal repos](research/personal-repos.md) and [patterns from service repos](research/service-repo-patterns.md). Read both before a prototype ticket: they hold the real shapes the design must serve.
 - Skills: grilling tickets use `grilling` and `domain-modeling`; prototype tickets use `prototype`.

@@ -88,7 +88,7 @@ def _err(capsys: pytest.CaptureFixture) -> str:
 
 def _apply_step(space: BaseSpace) -> None:
     # the one step, so a run that is not dry starts no other step's commands
-    space.setup_dev(include=["apply-migrations"])
+    space.setup_dev(no_tiers=True, include=["apply-migrations"])
 
 
 class FailingMigration(UnuseToolMigration):
@@ -117,7 +117,7 @@ class TestLintMigrations:
 
         # the one step, so a run that is not dry formats nothing in the repo
         with mock_ctx, pytest.raises(typer.Exit) as exc_info:
-            space.lint(include=["pending-migrations"])
+            space.lint(no_tiers=True, include=["pending-migrations"])
 
         assert exc_info.value.exit_code == 1
         err = _err(capsys)

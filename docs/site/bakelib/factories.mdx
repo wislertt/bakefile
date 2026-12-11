@@ -82,20 +82,20 @@ The editable blocks hold what only your repo knows. A fresh repo gets a short st
 
 Each kind of content has one home, and other files point to it. Your repo carries the same table in `docs/agents/steering.md`, where a retro uses it.
 
-| You want to write down                                         | Put it in                                                                     |
-| -------------------------------------------------------------- | ----------------------------------------------------------------------------- |
-| What the project is and how to use it                          | The root `README.md`, which bake does not write                               |
-| A step every contributor follows, a command to run             | `CONTRIBUTING.md`, block `repo`                                               |
-| A procedure only a maintainer runs (a release, CI conventions) | `docs/reference/`, linked from `CONTRIBUTING.md`                              |
-| A judgement call about code, comments or prose                 | `CODING_STANDARDS.md`, block `body`                                           |
-| A rule with no exceptions                                      | A [lint step](/bakelib/stepped-commands), or a test for a fact about the code |
-| What a word of your project's domain means                     | Your own glossary, or a module's `GLOSSARY.md`                                |
-| What a tooling or workflow word means                          | The Steering file that uses it                                                |
-| Why a decision was made                                        | An ADR in `docs/adr/`                                                         |
-| How the system works now                                       | `docs/reference/`, or a module's README                                       |
-| A procedure only agents follow                                 | A doc of your own in `docs/agents/`                                           |
-| What an agent must know on every run                           | `AGENTS.md`: a fact, a pointer or a rule                                      |
-| Work in progress: specs, tickets, research                     | The ticket tracker (`.tracker/`)                                              |
+| You want to write down                                         | Put it in                                                                      |
+| -------------------------------------------------------------- | ------------------------------------------------------------------------------ |
+| What the project is and how to use it                          | The root `README.md`, which bake does not write                                |
+| A step every contributor follows, a command to run             | `CONTRIBUTING.md`, block `repo`                                                |
+| A procedure only a maintainer runs (a release, CI conventions) | `docs/reference/`, linked from `CONTRIBUTING.md`                               |
+| A judgement call about code, comments or prose                 | `CODING_STANDARDS.md`, block `body`                                            |
+| A rule with no exceptions                                      | A [lint step](/concepts/stepped-commands), or a test for a fact about the code |
+| What a word of your project's domain means                     | Your own glossary, or a module's `GLOSSARY.md`                                 |
+| What a tooling or workflow word means                          | The Steering file that uses it                                                 |
+| Why a decision was made                                        | An ADR in `docs/adr/`                                                          |
+| How the system works now                                       | `docs/reference/`, or a module's README                                        |
+| A procedure only agents follow                                 | A doc of your own in `docs/agents/`                                            |
+| What an agent must know on every run                           | `AGENTS.md`: a fact, a pointer or a rule                                       |
+| Work in progress: specs, tickets, research                     | The ticket tracker (`.tracker/`)                                               |
 
 When `AGENTS.md` points to a doc of your own, give that doc a row in the `repo` block of the Steering map, or `bake lint` fails.
 
@@ -207,7 +207,7 @@ The path rules check only text you write: files bake does not manage, editable b
 
 Every Implement, Automated review and review-fix run writes a debrief: what in the repo slowed it down, one fact per line. A retro later routes each line to an edit through the Steering map. `docs/agents/debrief.md` in your repo gives the labels and the file names, and `docs/agents/steering.md` gives the retro steps.
 
-The `steering` step fails on a debrief with more than ten lines, a line over 200 characters, a line not shaped `- **<Label>**: <fact>`, or a label not in the Labels list of `docs/agents/debrief.md`. The one `Read` line, which lists the pointed files the run opened, stands outside the ten lines and the 200 characters; a second `Read` line fails.
+The `steering` step fails on a debrief with a line not shaped `- **<Label>**: <fact>`, or a label not in the Labels list of `docs/agents/debrief.md`. A debrief has one `Read` line, which lists the pointed files the run opened; a second `Read` line fails.
 
 ## The Shared glossary
 

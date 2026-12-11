@@ -50,7 +50,7 @@ jobs:
               run: echo "$PYTHON_VERSION" > .python-version
 
             - name: setup-mise
-              uses: jdx/mise-action@{% editable pin_publish_jdx_mise_action %}7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0{% endeditable %}
+              uses: jdx/mise-action@{% editable pin_publish_jdx_mise_action %}138657d3802327733c2c415677eb495ff96a46ca # v5.6.0{% endeditable %}
 
             {% hook install %}
             - name: setup-path

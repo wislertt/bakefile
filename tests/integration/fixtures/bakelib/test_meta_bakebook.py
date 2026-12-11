@@ -158,8 +158,8 @@ import json
 import time
 from pathlib import Path
 
-from bake import Bakebook, command
-from bakelib import Step, Steps, run_stepped
+from bake import Bakebook, Step, Steps, command
+from bake.steps.runner import run_stepped
 
 
 def fill() -> None:

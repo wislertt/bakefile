@@ -14,11 +14,11 @@ from rich.text import Text
 
 from bake import Context
 from bake.cli.common.context import context
+from bake.steps import machine_lock as machine_lock_module
+from bake.steps.machine_lock import machine_lock
 from bake.ui.logger import strip_ansi
 from bake.ui.look import MARKS
 from bakelib import BaseSpace, LintStep, LintSteps
-from bakelib.spaces.base import machine_lock as machine_lock_module
-from bakelib.spaces.base.machine_lock import machine_lock
 from tests.utils.stepped import lint_steps
 
 
@@ -44,7 +44,7 @@ def _lock_space(held: dict[str, bool]) -> BaseSpace:
         return run
 
     class LockSpace(BaseSpace):
-        def _get_lint_steps(self) -> LintSteps:
+        def _get_lint_steps(self, **_: object) -> LintSteps:
             return lint_steps(
                 {
                     "brew": LintStep(record("brew"), tier="fast", at="check", machine_lock="brew"),
@@ -95,7 +95,7 @@ def _crash() -> None:
 
 def test_a_failed_step_releases_its_machine_lock(real_ctx: Context) -> None:
     class FailingLockSpace(BaseSpace):
-        def _get_lint_steps(self) -> LintSteps:
+        def _get_lint_steps(self, **_: object) -> LintSteps:
             return lint_steps(
                 {"brew": LintStep(_crash, tier="fast", at="check", machine_lock="brew")},
             )
@@ -143,7 +143,7 @@ def test_ctrl_c_ends_a_parallel_step_that_waits_for_its_machine_lock(
         time.sleep(0.3)
 
     class WaitingSpace(BaseSpace):
-        def _get_lint_steps(self) -> LintSteps:
+        def _get_lint_steps(self, **_: object) -> LintSteps:
             return lint_steps(
                 {
                     "interrupts": LintStep(interrupt, tier="fast", at="check", parallel=True),
@@ -185,7 +185,7 @@ def test_a_dry_run_takes_no_machine_lock(tmp_path: Path, held_elsewhere: threadi
 
 
 class PromptSpace(BaseSpace):
-    def _get_lint_steps(self) -> LintSteps:
+    def _get_lint_steps(self, **_: object) -> LintSteps:
         return lint_steps(
             {
                 "quiet": LintStep(lambda: self.ctx.run("echo fine"), tier="fast", at="check"),
@@ -206,8 +206,9 @@ def test_an_interactive_step_is_an_open_block_on_a_terminal_while_the_others_fol
         PromptSpace().lint()
 
     lines = strip_ansi(terminal.getvalue()).splitlines()
-    assert lines[0].rsplit("  ", 1)[0] == f"{MARKS.ok} quiet  "
-    assert lines[1:3] == ["● prompts", f"{MARKS.cmd} echo asked"]
+    assert lines[0] == "check"
+    assert lines[1].rsplit("  ", 1)[0] == f"{MARKS.ok} quiet  "
+    assert lines[2:4] == ["● prompts", f"{MARKS.cmd} echo asked"]
     assert f"{MARKS.cmd} echo fine" not in lines
 
 

@@ -1,0 +1,6 @@
+- **Automated checks**: `ty` flags a test Space whose setup-dev or update builder drops `**options` over a relaying Space; the relay touched `tests/utils/stepped.py`, eight tests and `bakefile.py`.
+- **Coding standards**: a test Space that builds setup-dev or update steps from scratch loses the platform context; `PlatformSpace` in `tests/utils/stepped.py` empties `super()`'s collection.
+- **Repeated work**: `plan_rows` in `tests/utils/stepped.py` asserts lint's tier header, so a setup-dev or update `--plan` test checks the row text with `strip_ansi` instead.
+- **Automated checks**: the worktree guard refused Bash heredocs and compound commands naming several paths; the Edit tool and single `perl -pi` or `sed -i` calls worked.
+- **Tool economy**: pytest cuts list diffs; `-o truncation_limit_lines=0 -o truncation_limit_chars=0` prints the full diff of a rows-and-phase-lines assertion.
+- **Read**: .claude/CLAUDE.md, CODING_STANDARDS.md, docs/agents/debrief.md

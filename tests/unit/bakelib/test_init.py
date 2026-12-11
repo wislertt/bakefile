@@ -9,14 +9,14 @@ import pytest
 import bakelib
 
 EXPORTS = {
-    "LINT_CHECKPOINTS",
+    "LINT_PHASES",
     "LINT_DEFAULT_TIER",
     "LINT_TIERS",
-    "PROJECT_CHECKPOINT",
-    "SETUP_DEV_CHECKPOINTS",
+    "PROJECT_PHASE",
+    "SETUP_DEV_PHASES",
     "SETUP_DEV_DEFAULT_TIER",
     "SETUP_DEV_TIERS",
-    "UPDATE_CHECKPOINTS",
+    "UPDATE_PHASES",
     "UPDATE_DEFAULT_TIER",
     "UPDATE_TIERS",
     "BaseEnv",
@@ -46,12 +46,6 @@ EXPORTS = {
     "SetupDevSteps",
     "UpdateStep",
     "UpdateSteps",
-    "Skip",
-    "Warn",
-    "Step",
-    "StepOutcome",
-    "Steps",
-    "run_stepped",
     "ManagedFile",
     "MediaDvcSpace",
     "MetaBakebook",
@@ -90,6 +84,18 @@ RENAMED = [
     "ProdEnvMixin",
     "ServiceSpaceMixin",
     "BaseServiceSpace",
+]
+
+# the stepped engine moved into bake, with no re-export from bakelib
+MOVED_TO_BAKE = [
+    "Skip",
+    "Step",
+    "StepOutcome",
+    "SteppedOptions",
+    "Steps",
+    "Warn",
+    "run_stepped",
+    "stepped_command",
 ]
 
 
@@ -188,6 +194,12 @@ def test_exports_every_public_reusable_bakebook_and_extension_point() -> None:
 
 @pytest.mark.parametrize("name", RENAMED)
 def test_renamed_names_are_gone(name: str) -> None:
+    with pytest.raises(ImportError):
+        exec(f"from bakelib import {name}")
+
+
+@pytest.mark.parametrize("name", MOVED_TO_BAKE)
+def test_names_moved_to_bake_are_gone(name: str) -> None:
     with pytest.raises(ImportError):
         exec(f"from bakelib import {name}")
 

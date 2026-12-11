@@ -45,7 +45,7 @@ class TestSubfolderProject:
         self, dry: Context, runs: list[Run]
     ) -> None:
         with dry:
-            SubfolderSpace().lint(include=_PYTHON_LINT_STEPS)
+            SubfolderSpace().lint(no_tiers=True, include=_PYTHON_LINT_STEPS)
 
         assert len(runs) == len(_PYTHON_LINT_STEPS)
         assert {run.cwd for run in runs} == {"python"}
@@ -54,7 +54,7 @@ class TestSubfolderProject:
         self, dry: Context, runs: list[Run]
     ) -> None:
         with dry:
-            SubfolderSpace().lint(include=["ty"])
+            SubfolderSpace().lint(no_tiers=True, include=["ty"])
 
         ty = f"uv tool run ty@{TOOL_PINS['ty']}"
         assert runs == [
@@ -138,7 +138,7 @@ class TestSubfolderProject:
         with context(chdir=project, dry_run=True):
             space = SubfolderSpace()
             install = space._get_install_commands()
-            space.update(include=["uv-upgrade"])
+            space.update(no_tiers=True, include=["uv-upgrade"])
 
         assert "uv sync --all-extras --all-groups --frozen --directory python" in install
         assert runs == [
@@ -156,7 +156,7 @@ class TestDefaultProjectFolder:
 
         with context(chdir=tmp_path, dry_run=True):
             space = PythonSpace()
-            space.lint(include=_PYTHON_LINT_STEPS)
+            space.lint(no_tiers=True, include=_PYTHON_LINT_STEPS)
             space.test()
             space.version("9.9.9")
 

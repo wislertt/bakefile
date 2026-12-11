@@ -172,26 +172,32 @@ class BaseNodeSpace(BaseSpace):
             )
         raise typer.Exit(1)
 
-    def _get_lint_steps(self) -> LintSteps:
+    def _get_lint_steps(self, **options: object) -> LintSteps:
         return (
             super()
-            ._get_lint_steps()
+            ._get_lint_steps(**options)
             .add(
                 {
                     "stray-lockfiles": LintStep(
-                        self._fail_on_stray_lockfiles, tier="fast", at="check", parallel=True
+                        self._fail_on_stray_lockfiles,
+                        tier="fast",
+                        at="check",
+                        parallel=True,
+                        help="Fail on another package manager's lockfile",
                     ),
                     # the repo's own script may fix files, so it runs with the formatters
                     "lint-script": LintStep(
                         lambda: self._run_script_if_present(self.lint_script),
                         tier="fast",
                         at="format",
+                        help="Run the package.json lint script, if any",
                     ),
                     "typecheck-script": LintStep(
                         lambda: self._run_script_if_present(self.typecheck_script),
                         tier="fast",
                         at="check",
                         parallel=True,
+                        help="Run the package.json typecheck script, if any",
                     ),
                 }
             )
@@ -230,9 +236,9 @@ class BunSpace(BaseNodeSpace):
             self._node_path(PACKAGE_JSON).as_posix(),
         }
 
-    def _get_update_steps(self) -> UpdateSteps:
+    def _get_update_steps(self, **options: object) -> UpdateSteps:
         update = UpdateStep(lambda: self._node_run("bun update"), at="project", parallel=True)
-        return super()._get_update_steps().add({"bun-update": update})
+        return super()._get_update_steps(**options).add({"bun-update": update})
 
 
 class NpmSpace(BaseNodeSpace):
@@ -262,6 +268,6 @@ class NpmSpace(BaseNodeSpace):
             self._node_path(PACKAGE_JSON).as_posix(),
         }
 
-    def _get_update_steps(self) -> UpdateSteps:
+    def _get_update_steps(self, **options: object) -> UpdateSteps:
         update = UpdateStep(lambda: self._node_run("npm update"), at="project", parallel=True)
-        return super()._get_update_steps().add({"npm-update": update})
+        return super()._get_update_steps(**options).add({"npm-update": update})

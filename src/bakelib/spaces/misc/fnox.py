@@ -14,7 +14,7 @@ from bakelib.refreshable_cache.registry import (
 )
 from bakelib.refreshable_cache.utils import FetchDeclinedError, FetchFn, can_prompt
 from bakelib.spaces.base import BaseSpace, SetupDevStep, SetupDevSteps
-from bakelib.spaces.base.machine_lock import FNOX_MACHINE_LOCK
+from bakelib.spaces.base.steps import FNOX_MACHINE_LOCK
 
 T = TypeVar("T")
 
@@ -64,31 +64,37 @@ class FnoxSpace(SecretUtils[T], BaseSpace):
         tools["fnox"] = None
         return tools
 
-    def _get_setup_dev_steps(self) -> SetupDevSteps:
+    def _get_setup_dev_steps(self, **options: object) -> SetupDevSteps:
         return (
             super()
-            ._get_setup_dev_steps()
+            ._get_setup_dev_steps(**options)
             .add(
                 {
                     # check-then-keygen races when several fnox repos set up at once
                     "fnox-age-key": SetupDevStep(
-                        self._ensure_age_key, at="project", machine_lock=FNOX_MACHINE_LOCK
+                        self._ensure_age_key,
+                        at="project",
+                        machine_lock=FNOX_MACHINE_LOCK,
+                        help="Create the age key fnox decrypts with",
                     ),
                     "fnox-bootstrap-secrets": SetupDevStep(
-                        self._ensure_bootstrap_secrets, at="project", interactive=True
+                        self._ensure_bootstrap_secrets,
+                        at="project",
+                        interactive=True,
+                        help="Prompt for each bootstrap secret not yet cached",
                     ),
                 }
             )
         )
 
-    def assert_setup_dev(
+    def check_setup_dev(
         self,
         fast: Annotated[
             int,
             fast_option(help="Skip steps: -f skips tests, -ff skips tests and lint"),
         ] = 0,
     ) -> None:
-        super().assert_setup_dev(fast)
+        super().check_setup_dev(fast)
         self._assert_age_key()
         self._assert_bootstrap_secrets()
 

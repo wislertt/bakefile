@@ -178,7 +178,7 @@ class PythonSpace(BaseSpace):
             args += ["--extend-select", ",".join(self.ruff_extend_select)]
         return " ".join([*args, "."])
 
-    def _get_lint_steps(self) -> LintSteps:
+    def _get_lint_steps(self, **options: object) -> LintSteps:
         cwd = project_cwd(self.python_project_dir)
         formatter = partial(self._command_lint_step, tier="fast", at="format", cwd=cwd)
         check = partial(self._command_lint_step, tier="fast", at="check", parallel=True, cwd=cwd)
@@ -186,7 +186,7 @@ class PythonSpace(BaseSpace):
         tool_check = partial(self._python_tool_step, tier="fast", at="check", parallel=True)
         return (
             super()
-            ._get_lint_steps()
+            ._get_lint_steps(**options)
             .add(
                 {
                     "toml-sort-pyproject": formatter(
@@ -265,11 +265,11 @@ class PythonSpace(BaseSpace):
         else:
             self._command_not_available("test_all")
 
-    def _get_setup_dev_steps(self) -> SetupDevSteps:
+    def _get_setup_dev_steps(self, **options: object) -> SetupDevSteps:
         upgrade = SetupDevStep(
             lambda: self.ctx.run("uv python upgrade"), tier="tools", at="tools", parallel=True
         )
-        return super()._get_setup_dev_steps().add({"uv-python-upgrade": upgrade})
+        return super()._get_setup_dev_steps(**options).add({"uv-python-upgrade": upgrade})
 
     def _get_install_commands(self) -> list[str]:
         return [*super()._get_install_commands(), self._uv_sync(frozen=True)]
@@ -307,9 +307,9 @@ class PythonSpace(BaseSpace):
     def _get_ci_test_inputs(self) -> dict[str, str]:
         return {**super()._get_ci_test_inputs(), **PYTHON_TEST_INPUTS}
 
-    def _get_update_steps(self) -> UpdateSteps:
+    def _get_update_steps(self, **options: object) -> UpdateSteps:
         upgrade = UpdateStep(self._upgrade_dependencies, at="project", parallel=True)
-        return super()._get_update_steps().add({"uv-upgrade": upgrade})
+        return super()._get_update_steps(**options).add({"uv-upgrade": upgrade})
 
     def _upgrade_dependencies(self) -> None:
         self.ctx.run("uv lock --upgrade", cwd=project_cwd(self._uv_root()))

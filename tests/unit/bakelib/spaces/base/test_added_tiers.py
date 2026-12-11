@@ -6,39 +6,39 @@ import pytest
 from bake import Context
 from bake.utils.settings import bake_settings
 from bakelib import LintStep, LintSteps, SetupDevStep, SetupDevSteps, UpdateStep, UpdateSteps
-from tests.utils.stepped import SteppedSpace, commands_ran, invoke
+from tests.utils.stepped import SteppedSpace, commands_ran, echo, invoke
 
 
 class MediumSpace(SteppedSpace):
-    def _get_lint_steps(self) -> LintSteps:
+    def _get_lint_steps(self, **options: object) -> LintSteps:
         return (
             super()
-            ._get_lint_steps()
+            ._get_lint_steps(**options)
             .add_tier("medium", after="fast")
-            .add({"medium-check": LintStep(self._echo("medium-check"), tier="medium", at="check")})
+            .add({"medium-check": LintStep(echo(self, "medium-check"), tier="medium", at="check")})
         )
 
-    def _get_setup_dev_steps(self) -> SetupDevSteps:
+    def _get_setup_dev_steps(self, **options: object) -> SetupDevSteps:
         return (
             super()
-            ._get_setup_dev_steps()
+            ._get_setup_dev_steps(**options)
             .add_tier("cheap", before="project")
-            .add_checkpoint("first", before="pre")
-            .add({"cheap-a": SetupDevStep(self._echo("cheap-a"), tier="cheap", at="first")})
+            .add_phase("first", before="pre")
+            .add({"cheap-a": SetupDevStep(echo(self, "cheap-a"), tier="cheap", at="first")})
         )
 
-    def _get_update_steps(self) -> UpdateSteps:
+    def _get_update_steps(self, **options: object) -> UpdateSteps:
         return (
             super()
-            ._get_update_steps()
+            ._get_update_steps(**options)
             .add_tier("cheap", before="project")
-            .add({"cheap-a": UpdateStep(self._echo("cheap-a"), tier="cheap", at="pre")})
+            .add({"cheap-a": UpdateStep(echo(self, "cheap-a"), tier="cheap", at="pre")})
         )
 
 
 class MediumDefaultSpace(MediumSpace):
-    def _get_lint_steps(self) -> LintSteps:
-        return super()._get_lint_steps().set_default_tier("medium")
+    def _get_lint_steps(self, **options: object) -> LintSteps:
+        return super()._get_lint_steps(**options).set_default_tier("medium")
 
 
 def _lint_ran(
@@ -108,7 +108,7 @@ def test_lint_plan_shows_an_added_tier_in_the_tier_line_and_the_table(real_ctx: 
         ({"tier": ["cheap"]}, ["cheap-a"]),
     ],
 )
-def test_setup_dev_selects_a_step_on_a_tier_added_before_the_first_at_its_own_first_checkpoint(
+def test_setup_dev_selects_a_step_on_a_tier_added_before_the_first_at_its_own_first_phase(
     kwargs: dict[str, Any], expected: list[str], real_ctx: Context, capsys: pytest.CaptureFixture
 ) -> None:
     with real_ctx, patch.object(bake_settings, "platform", "macos"):

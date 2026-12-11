@@ -88,7 +88,7 @@ def get_warning_label(github_actions: bool | None = None) -> str:
     return f"{MARKS.warn} " if not github_actions else "::warning::"
 
 
-def exit_code(run: Callable[[], None]) -> int:
+def exit_code(run: Callable[[], object]) -> int:
     try:
         run()
     except typer.Exit as e:

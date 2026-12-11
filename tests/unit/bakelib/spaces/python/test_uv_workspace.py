@@ -52,7 +52,7 @@ class TestWorkspaceMember:
 
     def test_update_locks_and_syncs_the_workspace(self, workspace: Path, runs: list[Run]) -> None:
         with context(chdir=workspace, dry_run=True):
-            MemberSpace().update(include=["uv-upgrade"])
+            MemberSpace().update(no_tiers=True, include=["uv-upgrade"])
 
         assert runs == [
             Run("uv lock --upgrade"),
@@ -96,7 +96,7 @@ class TestWorkspaceMember:
         self, workspace: Path, runs: list[Run]
     ) -> None:
         with context(chdir=workspace, dry_run=True):
-            MemberSpace().lint(include=["ty"])
+            MemberSpace().lint(no_tiers=True, include=["ty"])
 
         ty = f"uv tool run ty@{TOOL_PINS['ty']}"
         assert runs == [
@@ -109,7 +109,7 @@ class TestWorkspaceRoot:
         with context(chdir=workspace, dry_run=True):
             space = PythonSpace()
             install = space._get_install_commands()
-            space.update(include=["uv-upgrade"])
+            space.update(no_tiers=True, include=["uv-upgrade"])
             space.version("9.9.9")
 
         assert "uv sync --all-extras --all-groups --frozen" in install

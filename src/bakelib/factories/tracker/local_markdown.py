@@ -54,9 +54,15 @@ class LocalMarkdownTrackerFactory(BaseTicketTrackerFactory):
     def _get_issue_tracker_intro(self) -> str:
         return LOCAL_INTRO
 
-    def _get_lint_steps(self) -> LintSteps:
-        layout = LintStep(check_tracker_layout, tier="fast", at="pre-format", parallel=True)
-        return super()._get_lint_steps().add(self._if_managed({"tracker-layout": layout}))
+    def _get_lint_steps(self, **options: object) -> LintSteps:
+        layout = LintStep(
+            check_tracker_layout,
+            tier="fast",
+            at="pre-format",
+            parallel=True,
+            help="Check the folders and files in .tracker/",
+        )
+        return super()._get_lint_steps(**options).add(self._if_managed({"tracker-layout": layout}))
 
     def _get_agents_skills(self) -> dict[str, str]:
         return {

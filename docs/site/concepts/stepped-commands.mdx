@@ -1,0 +1,807 @@
+---
+title: Stepped commands
+description: A stepped command is built from named steps. How a step is selected by tier, ordered by phase and run, how a project adds, replaces, removes or extends one and adds tiers and phases, and how a bakebook builds a stepped command of its own, holds a context open across phases and joins two commands into one.
+---
+
+A **stepped command** runs a set of named **steps**, and a project changes that set by name instead of overriding the command. It is a `bake` feature: `stepped_command`, `Step` and `Steps` import from `bake`, as `command` does, and any bakebook can build one ([Your own stepped command](#your-own-stepped-command)). bakelib's `bake lint`, `bake setup-dev` and `bake update` are stepped commands, and this page uses them as examples: a project changes their steps in the builders `_get_lint_steps()`, `_get_setup_dev_steps()` and `_get_update_steps()`. The steps each Space ships, and what is particular to one command, are on the Spaces page: [lint steps](/bakelib/spaces#lint-steps), [setup-dev steps](/bakelib/spaces#setup-dev-steps) and [update steps](/bakelib/spaces#update-steps).
+
+## A step
+
+A step is a function that takes no arguments, plus fields that say whether, when and how it runs:
+
+```python
+from bakelib import LintStep
+
+LintStep(
+    lambda: print("checked"),  # run: called with no arguments
+    tier="fast",  # whether it runs
+    at="check",  # its phase: when it runs
+    after=(),  # steps of its phase it waits for
+    parallel=True,  # safe to overlap with its neighbours
+    machine_lock=None,  # a name held across bake processes
+    interactive=False,  # may prompt
+    nested_rows=(),  # rows it prints under its own
+    help=None,  # one line --plan shows
+)
+```
+
+| Field          | Default                                    | Meaning                                                                                                                                                                  |
+| -------------- | ------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `run`          | required                                   | What the step does. It reads what it needs from `self` and `self.ctx`, and the platform from `self.ctx.platform`, and may return [what it reports](#what-a-step-reports) |
+| `tier`         | `slow` in lint, `project` in the other two | Whether the step runs: the flags of a run select tiers                                                                                                                   |
+| `at`           | required when the command has phases       | The phase the step runs in                                                                                                                                               |
+| `after`        | `()`                                       | One name or several: steps the step waits for ([Placing a step](#placing-a-step))                                                                                        |
+| `parallel`     | `False`                                    | Whether the step may run at the same time as the parallel steps next to it                                                                                               |
+| `machine_lock` | `None`                                     | A name the step holds while it runs, in every bake process of the user ([machine locks](/bakelib/spaces#machine-locks-and-interactive-steps))                            |
+| `interactive`  | `False`                                    | The step may prompt, so it stays an open block and cannot be `parallel`                                                                                                  |
+| `nested_rows`  | `()`                                       | The names of the rows the step prints under its own, such as a `foreach`'s. Every row of the run is padded to fit them, so the times line up from the first row          |
+| `help`         | `None`                                     | One plain line saying what the step is for ([Help texts](#help-texts))                                                                                                   |
+
+Steps do not pass values to each other ([Conventions](#conventions)). [Step size and names](/bakelib/spaces#step-size-and-names) says how large a step should be and what to call it.
+
+### Help texts
+
+`help=` tells a user what a step is for, so they can pick names for `--include` from [the plan](#the-plan). It follows a command's `help=`: a short phrase that starts with a verb, with no full stop (`help="Check the folders and files in .tracker/"`).
+
+- One plain line, printed as written. A line break raises `ValueError` where the step is written, and `""` is the same as none, so code reads `steps[name].help is None` for both.
+- It shows only in the `HELP` column of `--plan`: not on a run's row, in the tally, in the "matches no step" error or in `--help`.
+- A [context](#contexts) takes `help=` under the same rules, shown on its `open` row.
+- `replace(name, run=...)` keeps the text ([Changing the steps](#changing-the-steps)).
+- A [join](#joining-stepped-commands) carries every text unchanged; the phase prefix says which member a step comes from.
+- bakelib gives a step a text only where its name is not a tool's name ([Step size and names](/bakelib/spaces#step-size-and-names)).
+
+## What a step reports
+
+A step ends in one of four outcomes, shown on its row and counted in the tally:
+
+| Outcome | Row                    | The step                                                                                                | The run                                        |
+| ------- | ---------------------- | ------------------------------------------------------------------------------------------------------- | ---------------------------------------------- |
+| passed  | `✓ name  time`         | returns `None`, or the `CompletedProcess` of a lambda around `ctx.run`                                  | goes on                                        |
+| warned  | `! name  time`         | returns `Warn(...)`, or something inside it adds a [run summary](/concepts/context#run-summary) warning | goes on, and the exit code stays 0             |
+| skipped | `- name  reason  time` | returns `Skip(reason)`                                                                                  | goes on                                        |
+| failed  | `✗ name  exit N  time` | raises, or a command it runs fails                                                                      | stops under fail fast, and the command exits 1 |
+
+A step's function is typed `Callable[[], Skip | Warn | CompletedProcess | None]`, so a type checker catches a step that returns `Skip` instead of `Skip("...")`, or a value bake does not read. A `def` step without a `return` returns `None`; a helper whose result the step does not need is called from a `def` step that drops it.
+
+The exit code separates a warning from a failure. Whether a failure stops the run is the run's `--fail-fast`, never the step's choice, so there is no "failed but carry on" outcome: a step whose failure does not matter returns `Warn`.
+
+To fail a step, raise: `typer.Exit(code)`, or let a failing `ctx.run` raise. A [run summary](/concepts/context#run-summary) error added inside a step only adds an entry and leaves the row, the tally and the exit code alone, so a step that adds one and returns still passes. Unlike a warning, an error entry never marks a step, because then a call would change the exit code depending on whether it ran inside a step.
+
+```python
+from bake import Skip, StepOutcome, Warn
+
+
+def _upgrade_tools(self) -> StepOutcome | None:
+    if not self._tools_file().exists():
+        return Skip("no tools file")
+    result = self.ctx.run("tool upgrade", check=False, capture_output=True)
+    if result.returncode:
+        return Warn("tool upgrade failed", output=result.stdout + result.stderr, hint="see the tool's docs")
+    return None
+```
+
+`Warn(message, output=..., hint=...)` adds one run summary warning: the message, the part of `output` that says why, then the hint. From `output` it keeps at most 10 lines, starting at the first line that mentions an error (the last lines when none does), without blank lines or the earlier frames of a progress bar. The summary prints the warning under the command's tally, as `! step-name: message`, then the hint, then those lines dimmed in their own colours. A warning the step adds itself with `ctx.summary.warning` still marks its row, but prints in the order it was added. A row that folds on a pass drops its output, so this is how the reason reaches the summary.
+
+A step that never applies to a kind of repo is left out of the collection rather than skipped: `BaseSpace` adds `pep723-bakefile-lint`, `pep723-bakefile-sync` and `pep723-bakefile-upgrade` only when `bakefile.py` has PEP 723 metadata, so a project-level repo never sees it, in `--plan` either. `Skip` is for a step that applies but has nothing to do on this run.
+
+## Tier and phase
+
+The two are separate on purpose. A **tier** answers "does this step run in this run?" and a **phase** answers "when?". Neither sets the other: `managed-content-lock` is a `project` step, so `bake update -ff` still runs it, and it sits at `pre`, before every upgrade.
+
+### Tiers
+
+A command declares its tiers in order, cheapest first, and a **default tier**. A plain run selects every tier up to the default. Each `-s` selects one tier more, each `-f` one tier less, never past either end: the first tier is always selected, so `bake lint -f` still runs the fast steps. `--tier NAME` picks tiers exactly and may repeat. `--all-tiers` (`-a`) picks every tier, however many the command has. `--tier` and `--all-tiers` cannot be used with each other, or with `-s` or `-f`.
+
+| Command               | Tiers                          | Plain run | Flags                                                                        |
+| --------------------- | ------------------------------ | --------- | ---------------------------------------------------------------------------- |
+| `lint`                | `fast`, `slow`                 | `fast`    | `-s` adds `slow`                                                             |
+| `setup-dev`, `update` | `project`, `tools`, `platform` | all three | `-f` leaves out `platform`, `-ff` leaves out `tools` too; `-s` adds one back |
+
+So `bake lint --tier slow` runs only the slow steps, `bake update --tier tools --tier platform` runs every step but the project ones, and `bake lint -a` runs every lint step, as CI does. `--help` names no tier, since a project can [add one](#adding-a-tier); `--plan` prints the command's tiers. An unknown name fails and suggests the closest one:
+
+```
+✗ No tier named 'slwo'. Did you mean 'slow'? Tiers: fast, slow.
+```
+
+A step's tier must be one of its command's tiers. A command without tiers takes steps without one.
+
+### Adding a tier
+
+`add_tier(name, after=existing)` or `add_tier(name, before=existing)` adds a tier next to one the command has, so a project can split its checks by cost without restating the parent's tiers. Here a `medium` lint tier sits between `fast` and `slow`:
+
+```python
+from bakelib import LintStep, LintSteps, PythonSpace
+
+
+class MySpace(PythonSpace):
+    def _get_lint_steps(self, **options: object) -> LintSteps:
+        steps = super()._get_lint_steps(**options)
+        steps.add_tier("medium", after="fast")
+        steps.add(
+            {"schema": LintStep(lambda: self.ctx.run("uv run check-schema"), tier="medium", at="check")}
+        )
+        return steps
+```
+
+```
+$ bake lint -s --plan
+TIERS  ● fast  ● medium  ○ slow
+```
+
+- Plain `bake lint` still runs `fast` only; `-s` adds `medium`, `-ss` adds `slow` too, and `--tier medium` runs only `schema`.
+- `before=` places a tier ahead of any, the first included: `add_tier("cheap", before="project")` on setup-dev's steps gives a tier below `project`, which `-fff` selects alone.
+- Pass exactly one of `before=` and `after=`. Both, neither, a neighbour that does not exist or a name that already exists fails where you wrote it, with the closest name and the existing tiers.
+- A tier the parent adds in a later release stays, since the child names only its own.
+- A step's `tier` is a plain string, so a step on a tier you added type checks. The collection checks the name when the step is added, so add the tier first.
+- `set_default_tier("medium")` makes a plain run select it too ([Changing the steps](#changing-the-steps)).
+
+### Phases
+
+A command declares its phases in order, and they run in series: a step in a phase starts only after every step in the earlier phases has finished.
+
+| Command               | Phases                                        | What they mean                                                                                                 |
+| --------------------- | --------------------------------------------- | -------------------------------------------------------------------------------------------------------------- |
+| `lint`                | `pre-format`, `format`, `check`               | `pre-format` sees the files as committed, `format` holds every step that writes files, `check` only reads them |
+| `setup-dev`, `update` | `pre`, `platform`, `tools`, `project`, `post` | `pre` sees the code and files as they are, before anything changes. `post` comes after the project steps       |
+
+When a command has phases, every step names one with `at=`. A step without `at=`, or with a name that is no phase, fails before any step runs:
+
+```
+✗ Step 'tag' is in 'relase', which is no phase. Did you mean 'release'? Phases: prepare, check, release.
+```
+
+A command without phases runs its steps in declared order, and `at=` on one of its steps is an error.
+
+In update, `post` is also a process boundary: the steps there, and in any phase a Space adds after it, run in a second bake process, on the code the upgrades installed ([update steps](/bakelib/spaces#update-steps)).
+
+## How a run is ordered
+
+1. Phases run in declared order.
+2. Inside a phase, steps run in the order they were added, which is base order: a parent's steps before its child's.
+3. A step that waits for another (`after=`, or `extend`) keeps its declared place and runs after it. Only a waited-for step declared later moves: it comes up to run just before the first step that waits for it.
+4. Neighbouring steps that are both `parallel` run at the same time, up to `--concurrency`. Any other step runs alone: nothing else of that run executes meanwhile.
+5. The selected tiers, `--include` and `--exclude` decide which planned steps run. They never change the order.
+
+A step runs alone unless it says `parallel=True`, so a forgotten flag costs speed and never two tools writing one file. Mark a step parallel when it only reads, or writes files no neighbour touches. `parallel` never changes the order `--plan` prints, only which neighbours overlap.
+
+The fourth rule has one cost: **a step that runs alone between two parallel steps of one phase splits them into two batches.** Here `gen-docs` writes files, so it is not parallel, and it sits between two checks:
+
+```python
+from bakelib import BaseSpace, LintStep, LintSteps
+
+
+class MySpace(BaseSpace):
+    def _get_lint_steps(self, **options: object) -> LintSteps:
+        steps = super()._get_lint_steps(**options)
+        steps.add(
+            {
+                "types": LintStep(lambda: self.ctx.run("sleep 1"), tier="fast", at="check", parallel=True),
+                "gen-docs": LintStep(lambda: self.ctx.run("sleep 1"), tier="fast", at="check"),
+                "links": LintStep(lambda: self.ctx.run("sleep 1"), tier="fast", at="check", parallel=True),
+            }
+        )
+        return steps
+```
+
+The `check` rows of `bake lint --plan`:
+
+```
+PHASE    STEP      TIER  WAITS FOR  SELECTED
+check    types     fast  -          yes
+         gen-docs  fast  -          yes
+         links     fast  -          yes
+```
+
+No bracket joins `types` and `links`, so they do not run together. The three run one after another, about three seconds: `types`, then `gen-docs` alone, then `links`. That is slower and still correct, and bake prints no warning for it. A step that writes files belongs at `format`, which also keeps the checks together:
+
+```python
+class Fixed(MySpace):
+    def _get_lint_steps(self, **options: object) -> LintSteps:
+        return super()._get_lint_steps(**options).replace("gen-docs", at="format")
+```
+
+```
+PHASE     STEP      TIER  WAITS FOR  SELECTED
+format    gen-docs  fast  -          yes
+check   ┌ types     fast  -          yes
+        └ links     fast  -          yes
+```
+
+Now `gen-docs` runs with the formatters and the two checks run together, about two seconds.
+
+## Changing the steps
+
+A builder returns a `Steps` collection. It reads like a mapping (`steps["ty"]`, `"ty" in steps`, `len(steps)`, iteration in order) and changes only through four verbs, each of which returns the collection:
+
+- `add({name: step, ...})` adds steps under new names, after the existing ones.
+- `replace(name, tier=..., run=...)` changes only what is passed and keeps the rest of the step. `replace(name, step)` restates the whole step. One form per call. `replace(name, after=...)` sets every wait, dropping any an `extend` added; use `extend` to add one. `replace(name, run=...)` keeps the step's `help`: when the new `run` does something else, pass `help=` in the same call, and `help=None` clears it.
+- `remove(name, ...)` drops one or more steps.
+- `extend(name, after=...)` makes an existing step also wait for one or more steps, and keeps its declared place ([Placing a step](#placing-a-step)).
+
+`set_default_tier(name)` changes which tiers a plain run selects, for a child that wants `bake lint` to run its slow steps too: `return super()._get_lint_steps().set_default_tier("slow")`. An unknown tier is an error.
+
+```python
+from bakelib import LintStep, LintSteps, PythonSpace
+
+
+class MySpace(PythonSpace):
+    def _get_lint_steps(self, **options: object) -> LintSteps:
+        steps = super()._get_lint_steps(**options)
+        steps.replace("ty", tier="slow")
+        steps.remove("deptry")
+        steps.add(
+            {
+                "check-schema": LintStep(
+                    lambda: self.ctx.run("uv run check-schema"), tier="fast", at="check", parallel=True
+                )
+            }
+        )
+        return steps
+```
+
+Every verb fails on the wrong name, suggests the closest one and lists the names that exist, so a typo never leaves the old step running and an add never replaces a step you did not know about:
+
+```
+✗ Step 'ty' already exists. Existing steps: ty, oxfmt.
+✗ No step named 'tyy'. Did you mean 'ty'? Existing steps: ty, oxfmt.
+```
+
+- Prefer `replace(name, run=...)` to restating a step: it keeps the tier, the phase, the machine lock and the interactive flag without your knowing them.
+- A builder builds a new collection on every call, so changing what `super()` returned is safe.
+- Annotate the builder with `LintSteps`, `SetupDevSteps` or `UpdateSteps`, and a type checker flags a wrong shape before anything runs. A builder that returns a plain dict still runs, since the command only reads the result, but a child that calls `.add(...)` on that dict fails with `AttributeError`.
+- A step renamed or removed upstream stops the command with one of the errors above in every repo whose builder names it, until that builder is fixed.
+
+### Removing, renaming or reordering tiers and phases
+
+There is no verb for these. Rebuild the collection instead: pass the parent's steps to a new one with your own phases, tiers and default tier. Here a project renames lint's `slow` tier to `full`:
+
+```python
+import dataclasses
+
+from bakelib import LintSteps, PythonSpace
+
+
+class MySpace(PythonSpace):
+    def _get_lint_steps(self, **options: object) -> LintSteps:
+        parent = super()._get_lint_steps(**options)
+        steps = {
+            name: dataclasses.replace(step, tier="full") if step.tier == "slow" else step
+            for name, step in parent.items()
+        }
+        return LintSteps(
+            steps, phases=parent.phases, tiers=("fast", "full"), default_tier="fast"
+        )
+```
+
+Every parent step is placed again in the new collection, so a step left on a tier or phase the rebuild dropped fails with its name, before any step runs. Without the `dataclasses.replace`, a `RustSpace` bakebook would fail on `clippy`:
+
+```
+✗ Step 'clippy' has tier 'slow', which is no tier. Tiers: fast, full.
+```
+
+Move or remove such a step in the rebuild. A rebuild names every tier and phase, so one the parent adds in a later release reaches your bakebook only when you add it too; when you only add, prefer [`add_tier`](#adding-a-tier) and [`add_phase`](#placing-a-step).
+
+### Extending a parent's step
+
+To run more work around a parent's step, **prefer a new step that waits for it**. It gets its own row, its own time and its own `--exclude`, and the parent's step stays as it is:
+
+```python
+steps.add(
+    {
+        "pre-build": SetupDevStep(
+            lambda: self.ctx.run("uv run pre-build"), at="project", after="install-dependencies"
+        )
+    }
+)
+```
+
+To run work before it, add your step and make the parent's step wait for it with [`extend`](#placing-a-step).
+
+When the work must happen inside the parent's step, wrap its `run` with `replace(name, run=...)`. The wrapper is now the step's `run`, so it must return the wrapped run's [`Skip` or `Warn`](#what-a-step-reports) itself; one that drops it turns a skip or a warning of the parent's step into a pass:
+
+```python
+from subprocess import CompletedProcess
+
+from bake import StepOutcome
+from bakelib import PythonSpace, SetupDevSteps
+
+
+class MySpace(PythonSpace):
+    def _get_setup_dev_steps(self, **options: object) -> SetupDevSteps:
+        steps = super()._get_setup_dev_steps(**options)
+        install = steps["install-dependencies"].run
+
+        def install_then_pre_build() -> StepOutcome | CompletedProcess | None:
+            outcome = install()
+            self.ctx.run("uv run pre-build")
+            return outcome
+
+        return steps.replace("install-dependencies", run=install_then_pre_build)
+```
+
+## Placing a step
+
+**Prefer a phase.** `at=` names no other step, so it survives a rename upstream and works whatever Spaces the bakebook lists:
+
+```python
+from bakelib import PythonSpace, SetupDevStep, SetupDevSteps
+
+
+class MySpace(PythonSpace):
+    def _get_setup_dev_steps(self, **options: object) -> SetupDevSteps:
+        steps = super()._get_setup_dev_steps(**options)
+        steps.add(
+            {
+                "gcloud": SetupDevStep(
+                    lambda: self.ctx.run("gcloud components update --quiet"),
+                    tier="tools",
+                    at="tools",
+                    parallel=True,
+                )
+            }
+        )
+        return steps
+```
+
+`gcloud` runs at `tools`, after `mise-tools`, which is first there and alone, and with the other parallel tools steps.
+
+**Use `after=` for an order inside one phase.** It names the steps the new step waits for:
+
+```python
+steps.add(
+    {
+        "hooks-path": SetupDevStep(
+            lambda: self.ctx.run("git config core.hooksPath .hooks"),
+            at="project",
+            after="install-dependencies",
+        )
+    }
+)
+```
+
+- A name in an earlier phase is allowed and has no effect: that step has already finished.
+- A name in a later phase is an error, since the step cannot wait for it.
+- A name that does not exist fails where you wrote it, with the closest name and the existing ones. Steps of one `add` call may name each other.
+- Every step keeps its declared place, `after=` or not: a wait only holds a step back until what it names has finished. A step you add is declared after the parent's, so it runs late in its phase; to run it earlier, give it a phase of its own.
+- `hooks-path` above runs alone, after the batch `install-dependencies` is in, so it does not split it.
+
+**Use `extend` to make an existing step wait for yours.** It adds names to the `after=` of a parent's step without replacing it, and the step keeps its declared place. This is how `GitHubActionsSpace` makes every project upgrade wait for `action-pin-sources`:
+
+```python
+from bakelib import GitHubActionsSpace, UpdateStep, UpdateSteps
+
+
+class MySpace(GitHubActionsSpace):
+    def _get_update_steps(self, **options: object) -> UpdateSteps:
+        steps = super()._get_update_steps(**options)
+        steps.add({"render-workflows": UpdateStep(self._render_workflows, at="project")})
+        steps.extend("actions-up", after="render-workflows")
+        return steps
+```
+
+A written wait beats declared order: `render-workflows` was added last, and it moves up to run just before `actions-up`. `extend` checks each name when you call it, and may be called again on the same step to add more.
+
+Waits that form a loop fail with the loop spelled out, and so does a removed step that another step still waits for. Every placement error is raised before any step runs:
+
+```
+✗ Steps wait for each other in a loop: unit -> e2e -> unit.
+✗ Step 'e2e' waits for 'unit', which was removed.
+```
+
+**Add a phase of your own** with `add_phase(name, after=existing)` or `add_phase(name, before=existing)`, for a phase the parent does not have. `before=` may place it ahead of the first phase. Pass exactly one of the two; an unknown neighbour or a repeated name is an error, as for [a tier](#adding-a-tier).
+
+Steps take `after=` and never `before=`: a step's place is a wait, and a `before=` would keep that wait on the other step. Tiers and phases are positions in one ordered list, so for them `before=` only says where the name goes.
+
+**A Space does not name a sibling Space's step.** A Space knows the steps of its own bases and nothing of the Spaces a bakebook lists beside it, so a name from a sibling fails in every bakebook without that sibling. Between siblings, place by phase: `GitHubActionsSpace` puts `jactionlint` at lint's `check` and so runs after the formatters of `PythonSpace`, `RustSpace` and any Space written later, without naming one. A repo's own bakebook inherits from every Space it lists, so it may name any of their steps.
+
+## Running one
+
+Every stepped command takes these flags, and each is also a Python argument (`self.lint(slow=1, exclude=["gen-*"], fail_fast=True)`):
+
+| Flag                             | Effect                                                                                              |
+| -------------------------------- | --------------------------------------------------------------------------------------------------- |
+| `-s`, `--slow`                   | Select one tier more than the default; repeat for more                                              |
+| `-f`, `--fast`                   | Select one tier less than the default; repeat for fewer                                             |
+| `--tier NAME`                    | Run only the steps of that tier; repeat for more. Not with `-s`, `-f` or `-a`                       |
+| `-a`, `--all-tiers`              | Run every tier. Not with `-s`, `-f` or `--tier`                                                     |
+| `-n`, `--no-tiers`               | Start from no steps: run only what `--include` names. Not with `-s`, `-f`, `--tier` or `-a`         |
+| `--include NAME`                 | Also run the steps matching this name or glob, whatever their tier; repeat for more                 |
+| `--exclude NAME`                 | Skip the steps matching this name or glob; repeat for more                                          |
+| `--plan`                         | Print the tiers and every step in run order, grouped by phase; run nothing                          |
+| `--fail-fast` / `--no-fail-fast` | Stop at the first failed step, or keep going                                                        |
+| `-c N`, `--concurrency N`        | How many parallel steps run at once: `0` (the default) is one per CPU, `1` runs every step in order |
+| `-v`, `--verbose`                | Show every step's output, passing ones included: no step or batch row folds                         |
+
+All three commands take `-s` and `-f`. The default of `bake setup-dev` and `bake update` is already their top tier, so there `-s` changes the selection only after `-f` (`-ff -s` runs the same steps as `-f`), or when a Space declares a lower default tier.
+
+- Lint keeps going after a failure, so one run shows everything to fix. Setup-dev and update stop at the first failure, so a later step never runs on a broken state. `--fail-fast` and `--no-fail-fast` flip either default.
+- Under fail fast, a failure among steps running at the same time lets the running ones finish and starts no new step.
+- `--help` describes `-s`, `-f` and `--tier` without naming a tier, so it stays right for a bakebook that added one. `--plan` shows the tiers.
+- CI runs `bake lint --all-tiers` ([lint.yml](/bakelib/managed-content#the-zerv-flow)), so a tier a project adds is checked in CI with no change to the workflow.
+- A builder that names a step that does not exist, an unknown `--tier` and every placement error end the command with one error line and exit code 2.
+- A dry run (`bake -n lint`) prints every step's commands one at a time, takes no machine lock and adds no tally.
+- `-v` after the command (`bake lint -v`) unfolds every step and batch of the run, of a stepped command one of its steps starts, and of a [`foreach`](/bakelib/meta-bakebook#bake-foreach) one of its steps runs. The global `bake -v` before the command sets the log level only: `bake -v lint` keeps passing steps folded.
+
+### Selecting steps
+
+The tiers pick a base, `--include` adds steps to it whatever their tier, `--exclude` removes steps and wins over both, and `--no-tiers` starts from no steps. Selection never changes the order.
+
+- `bake lint --include clippy` runs the fast steps and `clippy`, a slow step. The tier flags (`-s`, `-f`, `--tier`, `-a`) combine with `--include`.
+- `bake lint --no-tiers --include clippy` runs only `clippy`. `--no-tiers` works on a command with tiers and on one without, and cannot be used with `-s`, `-f`, `--tier` or `-a`.
+- `--no-tiers` with no `--include` selects nothing, so it ends the command with exit code 2:
+
+```
+✗ --no-tiers selects no step. Add --include NAME, or for a dry run put -n before the command: bake -n lint.
+```
+
+- `-n` after the command is `--no-tiers`; before it, the dry run. bake reads its own options only up to the command, as with `-v`, `-f` and `-c`, so `bake -n lint -n --include clippy` is a dry run of `clippy` alone, and a mistyped `bake lint -n` stops at the error above, which says where the dry run flag goes.
+- An `--include` or `--exclude` name or glob that matches no step ends the command with one error line that lists the step names and exit code 2, so a typo never runs the step you meant to skip.
+- A step the builder leaves out of this run (one leg of a matrix only, or not in CI) does not exist in it, so `--include` on it gives the same "matches no step" error.
+- `--plan` shows the selection: under `--no-tiers` every tier is `○` and only the included steps say `yes`. The tally counts as "not run" the steps the tiers left out and `--include` did not add back ([Rows and tally](#rows-and-tally)).
+
+### The plan
+
+`--plan` is the way to see why a step sits where it does. It prints a tier line, then a table:
+
+```
+$ bake demo stepped --plan
+TIERS  ● fast  ● medium  ○ slow
+
+PHASE      STEP       TIER    WAITS FOR  LOCK  SELECTED
+prepare    fetch      fast    -          -     yes
+           generate   fast    fetch      -     yes
+check      format     fast    -          demo  yes
+         ┌ lint       fast    -          -     yes
+         │ typecheck  medium  -          -     yes
+         └ docs       medium  -          -     yes
+           test       medium  -          -     yes
+           e2e        slow    test       -     no
+release    package    medium  -          -     yes
+           smoke      slow    package    -     no
+```
+
+- The tier line marks the selected tiers with `●` and the others with `○` (`*` and `-` without Unicode). Under `--no-tiers` every tier shows `○`.
+- `PHASE` names each phase once, where its steps begin. A phase with no step is not shown. A command without phases has no such column.
+- A bracket (`┌ │ └`, or `/ | \` without Unicode) joins the steps that run together. A step without one runs alone.
+- `TIER` shows when the command has tiers, and `LOCK` when any step has a machine lock.
+- `WAITS FOR` lists only the waits a step wrote, with `after=` or `extend`, not the ones declared order adds. A waited-for step that will not run is dimmed.
+- A row that will not run is dimmed from the step name on, and its `SELECTED` is `no`.
+- `HELP` is the last column, shown when any step or context has a [help text](#help-texts); a row without one is blank there. On a terminal too narrow for a text, it wraps inside the column at word breaks, never narrower than 20 characters, with the bracket carried down and an unselected row's extra lines dimmed; nothing is cut. Not on a terminal, each row stays one line, so a CI log has one row per step.
+- A [context](#contexts) adds an `open <name>` and a `close <name>` row where this run opens and closes it, and a line under the table when none of its steps is selected.
+
+### Rows and tally
+
+Each step prints one row, named by its key. On a terminal the row is live while the step runs and folds to `✓ name  time` on a pass; a failed step keeps its full output under its row. Rows a step opens inside itself (a nested `ctx.step`, or the rows of a `foreach` it runs) are indented under it, and on a terminal the step's row stays above them. Name a step's nested rows in `nested_rows` (a `MetaBakebook` gives its SubBakebook names with `self._sub_bakebook_names()`) and every row lines up from the first; a nested row it does not name, longer than every step name, moves the time column right for that step and the rows after it. In a step shown as an open block (an interactive step, or any step under `-v`), a command that passes prints no result line of its own, as its step's row reports it, whatever the log verbosity. The command ends with a tally, the last line of the run, and exits 1 when any step failed, whatever that step's own exit code:
+
+```
+✓ one    0.0s
+✗ two    exit 2  0.0s
+  │ ❯ echo two; exit 2
+  │ two
+
+✗ setup-dev  1 passed, 1 failed, 1 skipped in 0.1s
+    ✗ two (exit 2)
+```
+
+- "Skipped" counts the steps that returned `Skip` and the steps never started after a fail-fast stop.
+- "Not run" counts the steps the selected tiers left out and `--include` did not add back (`✓ stepped  4 passed, 6 not run in 3.1s`), so the tally says a run skipped part of the work, `--no-tiers` runs included. A step left out by `--exclude` is not counted.
+- A tally with a warned step and no failed one is a warning (`! update  15 passed, 1 warned in 42.6s`).
+- The tally is an entry of the [run summary](/concepts/context#run-summary), so a run that chains two stepped commands ends with one tally for each. [Running lint](/bakelib/spaces#running-lint) has the details of the rows.
+
+### Phase lines
+
+A run prints the phase's name once, dim, where the phase changes: before the phase's first row, and before its `open` row when a [context](#contexts) opens there. A dry run of a [joined command](#joining-stepped-commands) reads:
+
+```
+$ bake -n bd --version 1.2.0 --exclude upload --exclude tag
+build:prepare
+● clean
+❯ rm -rf dist
+build:compile
+● open build-version
+❯ uv version 1.2.0
+● wheel
+❯ uv build --wheel
+build:check
+● wheel-check
+❯ uvx twine check dist/*
+● close build-version
+❯ git checkout -- pyproject.toml
+```
+
+- The line is the only view of the phases a CI log gets, so a failure far down a tailed log says where it happened. Lint prints two or three, a joined command one per prefixed phase.
+- A command without phases prints none. A phase prints its line only when one of its steps starts or its `open` row runs, so a phase with no selected step, a phase after a fail-fast stop, and a phase whose steps sit in a context that failed to open print none.
+- The lines print on stderr with the rows, on a dry run as on any run. A parallel batch shares its phase, so the line prints once before it.
+- On a narrow terminal the line prints whole on one line, never wrapped or cut.
+- A run inside a step indents its phase lines with its rows.
+
+## Your own stepped command
+
+Any bakebook can build a stepped command with the pieces bakelib's commands use, all imported from `bake`: `Step` and `Steps` for the steps and `@stepped_command` for the command. It gets the rows, the tally, `--plan` and every selection flag.
+
+```python
+from typing import Unpack
+
+from bake import Bakebook, Step, Steps, SteppedOptions, stepped_command
+
+
+class MyBakebook(Bakebook):
+    @stepped_command(help="Build, check and package")
+    def ship(self, **_: Unpack[SteppedOptions]) -> Steps[Step]:
+        return self._get_ship_steps()
+
+    def _get_ship_steps(self) -> Steps[Step]:
+        return Steps(
+            {
+                "compile": Step(lambda: self.ctx.run("make"), at="build", tier="fast"),
+                "lint": Step(lambda: self.ctx.run("make lint"), at="check", tier="fast", parallel=True),
+                "unit": Step(lambda: self.ctx.run("make test"), at="check", tier="fast", parallel=True),
+                "e2e": Step(lambda: self.ctx.run("make e2e"), at="check", tier="slow", after="unit"),
+                "package": Step(lambda: self.ctx.run("make dist"), at="package", tier="fast"),
+            },
+            phases=("build", "check", "package"),
+            tiers=("fast", "slow"),
+            default_tier="fast",
+        )
+
+
+bakebook = MyBakebook()
+```
+
+```
+$ bake ship --plan
+TIERS  ● fast  ○ slow
+
+PHASE      STEP     TIER  WAITS FOR  SELECTED
+build      compile  fast  -          yes
+check    ┌ lint     fast  -          yes
+         └ unit     fast  -          yes
+           e2e      slow  unit       no
+package    package  fast  -          yes
+```
+
+- `Steps` takes the steps, then optional `phases`, optional `tiers` and a `default_tier`, which is required when there are tiers and must be one of them. A repeated phase or tier name is an error. A child changes the default with `set_default_tier(name)`.
+- `@stepped_command` takes every argument of `@command`, plus `fail_fast=` for the command's default (off unless given). Leave it off for a command like lint, which keeps going so one run shows everything; set it on for a build or a deploy, so a later phase never runs on a broken state. It adds the [shared flags](#running-one) after the method's own parameters, and a method parameter with one of their names fails when the class is defined.
+- The decorated method builds the steps and runs nothing: it returns the builder's collection, passing its own parameters on (`return self._get_ship_steps(target)` for a `target: Annotated[str, typer.Option()]` parameter). A method that returns anything but `Steps` ends the command with one error line and exit code 2 at its first run or `--plan`.
+- `**_: Unpack[SteppedOptions]` lets a type checker accept the shared flags in a Python call (`self.ship(exclude=["e2e"])`). It is optional; bakelib's own stepped commands carry it.
+- Called from Python, the command runs, then returns its `Steps`.
+- The flags' help names no tier and points to `--plan`, so it stays right when a child adds a tier.
+- A command with neither phases nor tiers is `Steps({...})`: its steps run in declared order, and `-s` and `-f` do nothing.
+
+A child changes the command through the builder, with the verbs above. Here it adds a schema check that both quick checks wait for, and a `publish` phase after `package`:
+
+```python
+class MyChild(MyBakebook):
+    def _get_ship_steps(self, **options: object) -> Steps[Step]:
+        steps = super()._get_ship_steps(**options)
+        steps.add({"schema": Step(lambda: self.ctx.run("make schema"), at="check", tier="fast")})
+        for name in ("lint", "unit"):
+            steps.extend(name, after="schema")
+        steps.add_phase("publish", after="package")
+        steps.add({"upload": Step(lambda: self.ctx.run("make upload"), at="publish", tier="slow")})
+        return steps
+```
+
+```
+$ bake ship -s --plan
+TIERS  ● fast  ● slow
+
+PHASE      STEP     TIER  WAITS FOR  SELECTED
+build      compile  fast  -          yes
+check      schema   fast  -          yes
+         ┌ lint     fast  schema     yes
+         └ unit     fast  schema     yes
+           e2e      slow  unit       yes
+package    package  fast  -          yes
+publish    upload   slow  -          yes
+```
+
+`schema` was added last, and it runs first at `check`, because `lint` and `unit` now wait for it. The two still run together.
+
+A child that adds a parameter overrides the method itself, with no decorator: bake wraps the override with its nearest decorated parent's settings when it registers the commands, so the help, `fail_fast=` and the shared flags carry over, and `super().ship()` returns the parent's steps.
+
+```python
+from typing import Annotated
+
+import typer
+
+
+class MyTargetedChild(MyBakebook):
+    def ship(self, target: Annotated[str, typer.Option()] = "prod") -> Steps[Step]:
+        steps = super().ship()
+        steps.add({"deploy": Step(lambda: self.ctx.run(f"make deploy-{target}"), at="package", tier="fast")})
+        return steps
+```
+
+**The build-time rule.** A stepped command called while another stepped command builds its steps only builds its own and returns them, which is how `super().ship()` works here. So a builder that calls `self.lint()` to lint before it builds lints nothing, with no error; a shared flag passed in such a call (`self.lint(fast=1)`) is an error.
+
+A mixin that overrides a stepped command is wrapped once, with the settings of the first bakebook that registers it. A second bakebook that puts the same mixin over a parent with other settings fails when it registers its commands: decorate the mixin's method itself.
+
+### Contexts
+
+A context holds something open across the steps of one or more phases and closes it afterwards: a cloud impersonation, or a version written into a file and restored. Declare it on the collection the builder returns, with `add_context(name, create_context, phases=..., help=...)`. Here `build` writes the release version into `pyproject.toml` around the steps that read it:
+
+```python
+from collections.abc import Generator
+from contextlib import contextmanager
+from functools import partial
+from typing import Annotated, Unpack
+
+import typer
+
+from bake import Bakebook, Step, Steps, SteppedOptions, stepped_command
+
+VersionOption = Annotated[str, typer.Option(help="The version to release")]
+
+
+class ReleaseBakebook(Bakebook):
+    @stepped_command(help="Build the wheel", fail_fast=True)
+    def build(self, version: VersionOption, **_: Unpack[SteppedOptions]) -> Steps[Step]:
+        return self._get_build_steps(version)
+
+    @contextmanager
+    def _version_bump(self, version: str) -> Generator[None]:
+        self.ctx.run(f"uv version {version}")
+        try:
+            yield
+        finally:
+            self.ctx.run("git checkout -- pyproject.toml")
+
+    def _get_build_steps(self, version: str) -> Steps[Step]:
+        steps = Steps(
+            {
+                "clean": Step(lambda: self.ctx.run("rm -rf dist"), at="prepare"),
+                "wheel": Step(lambda: self.ctx.run("uv build --wheel"), at="compile"),
+                "wheel-check": Step(
+                    lambda: self.ctx.run("uvx twine check dist/*"),
+                    at="check",
+                    help="Check that PyPI can render the wheel's metadata",
+                ),
+            },
+            phases=("prepare", "compile", "check"),
+        )
+        return steps.add_context(
+            "build-version",
+            partial(self._version_bump, version),
+            phases=("compile", "check"),
+            help="Write the version into pyproject.toml, then restore it",
+        )
+```
+
+```
+$ bake build --version 1.2.0 --plan
+PHASE      STEP                 WAITS FOR  SELECTED  HELP
+prepare    clean                -          yes
+compile    open build-version                        Write the version into pyproject.toml, then restore it
+           wheel                -          yes
+check      wheel-check          -          yes       Check that PyPI can render the wheel's metadata
+           close build-version
+```
+
+- `create_context` returns a new context manager. It is called when the context opens, never while the steps are built, so `--plan` starts nothing.
+- `phases=` names the edges: the context spans from the earliest named phase to the latest, every phase between included, also one a child adds there later. Left out, it spans the whole command, the only form a command with no phases has. A step added to a spanned phase is inside with nothing more to write.
+- `help=` is a [help text](#help-texts), shown on the `open` row; the `close` row stays bare.
+- A child changes contexts in the builder: `replace_context(name, create_context=None, phases=None, help=...)` changes only what it is given (`help=None` clears the text), `remove_context(name)` drops one, `.contexts` reads them by name. A [rebuild](#removing-renaming-or-reordering-tiers-and-phases) keeps the parent's contexts and fails by name when it drops a context's phase.
+- Contexts nest or stay apart. Two whose phases overlap without one holding the other end the command with one error line naming both and exit code 2, before any step runs. Of two over the same phases, the first declared is the outer one.
+
+**A context is not opened when none of its steps is selected.** Otherwise it opens before its first selected step and closes after its last, on the main thread between batches, so parallel steps inside share one opening. Opening and closing are rows of their own, `open build-version` and `close build-version`, folded like a step's row when they pass and showing what the context printed and its traceback when they fail. A passing open or close is not counted in the tally. `--plan` shows the two rows where this run has them, and a context with no selected step gets a line under the table ([an example](#joining-stepped-commands)).
+
+**Write a context as `try` and `finally`.** A failed step is not raised into it: `__exit__` sees no exception, so a context that rolls back only on an error never rolls back. With fail fast it closes at once and the remaining steps are skipped; without it, the rest of the span runs inside, then it closes. Ctrl-C closes every open context, innermost first, with `KeyboardInterrupt` as the exception. A dry run opens contexts as any run does, so a context handles a dry run itself, as a step does.
+
+A context that fails to open skips its selected steps and is the failed line of the tally (`✗ open build-version (exit 4)`); one that fails to close fails the run the same way. Steps outside it still run unless fail fast is on.
+
+### Joining stepped commands
+
+`Steps.join` makes one stepped command from others: `bake bd FLAGS` runs exactly the steps `bake build FLAGS` then `bake deploy FLAGS` would, in one plan and one tally. Add a `deploy` and a `bd` to `ReleaseBakebook`:
+
+```python
+    @stepped_command(help="Upload and tag a release", fail_fast=True)
+    def deploy(self, version: VersionOption, **_: Unpack[SteppedOptions]) -> Steps[Step]:
+        return self._get_deploy_steps(version)
+
+    @stepped_command(help="Build, then deploy", fail_fast=True)
+    def bd(self, version: VersionOption, **_: Unpack[SteppedOptions]) -> Steps[Step]:
+        return Steps.join(self.build(version), self.deploy(version))
+
+    def _get_deploy_steps(self, version: str) -> Steps[Step]:
+        return Steps(
+            {
+                "upload": Step(lambda: self.ctx.run("uv publish")),
+                "tag": Step(lambda: self.ctx.run(f"git tag v{version}")),
+            }
+        )
+```
+
+```
+$ bake bd --version 1.2.0 --plan
+PHASE            STEP                 WAITS FOR  SELECTED  HELP
+build:prepare    clean                -          yes
+build:compile    open build-version                        Write the version into pyproject.toml, then restore it
+                 wheel                -          yes
+build:check      wheel-check          -          yes       Check that PyPI can render the wheel's metadata
+                 close build-version
+deploy           upload               -          yes
+                 tag                  -          yes
+```
+
+Select one step of it with `--no-tiers` and `--include` ([Selecting steps](#selecting-steps)). `build-version` holds none of the selected steps, so it is not opened:
+
+```
+$ bake bd --version 1.2.0 -n --include upload --plan
+PHASE            STEP         WAITS FOR  SELECTED  HELP
+build:prepare    clean        -          no
+build:compile    wheel        -          no
+build:check      wheel-check  -          no        Check that PyPI can render the wheel's metadata
+deploy           upload       -          yes
+                 tag          -          no
+
+build-version is not opened: no step from build:compile to build:check is selected.
+```
+
+- Each member is a call to a stepped command, `self.build(version)`, which only builds its steps (the build-time rule above). `Steps.join` refuses a builder's collection (`self._get_build_steps(...)`): call the command. A plain command is never a member: use its method as a step, `Step(self.plan)`, and the plain command stays. A join of one member is allowed.
+- Phases are prefixed with the member's name: `build`'s `prepare` is `build:prepare`, and a member with no phases becomes one phase named after it, `deploy`. A joined command used as a member is prefixed again: `ship` over `bd` shows `bd:build:prepare`.
+- Step and context names are not prefixed, so `--include upload` means the same step in `bd` and in `deploy`. A step or context name in two members, or the same member twice, ends the joined command with one error line and exit code 2 when it runs or plans; nothing shows when the bakebook loads, so a test that runs `--plan` on every stepped command catches it.
+- A join carries each member's contexts, their phases prefixed like the rest (`build:compile to build:check`). A whole-command context keeps to the phases its member has at the join.
+- One tier list. Members that have tiers must share the list and the default, and the joined command takes them; the steps of a member with no tiers take the first tier, which `-f` never drops. When the lists differ, the join fails naming each; state the joined command's own with `Steps.join(..., tiers=(...), default_tier=...)`, and a step on a tier outside it fails by name. Lists are never merged.
+- `fail_fast` comes from the command that was run: `bd`'s setting, whatever `build` and `deploy` say.
+- The result is an ordinary `Steps`: an override of `bd` changes it with the verbs, `add_phase`, `add_tier` and `set_default_tier`, and one context over the whole joined command is added there by hand. A child changes a member through that member's builder (`_get_build_steps`), and every joined command that has it follows.
+
+The joined command's body runs at `--plan` too, so it resolves a shared value there only when that changes nothing and needs no step (a default read from a file, say). A value that needs a step to compute (a version tool a step builds) is passed unresolved to each member, and the step that computes it keeps it on `self` ([Conventions](#conventions)).
+
+When two members need the same work, rename rather than share: each step or context is named after what it serves (`build-version`, `deploy-version`), since one name in two members is an error, even for the same function. Work that costs something twice guards itself on `self` and prints one line when it returns early:
+
+```python
+def _build_wheel(self) -> None:
+    if self._wheel_built:
+        console.echo("wheel already built in this run")
+        return
+    self.ctx.run("uv build")
+    self._wheel_built = True
+```
+
+### An option one Space owns
+
+A command's parameters reach its steps through the builder's arguments, relayed by the builders that do not know them. A Space's builder ends in `**options` and hands them to `super()`, and takes by name the options it knows. The base's builder takes only what it knows, so an option no builder consumes (a typo such as `registy=`, or a Space that drops `**options`) fails with Python's own `unexpected keyword argument` error, naming the builder, when the command plans or runs. Every bakelib lint, setup-dev and update builder above the base relays this way. Below, `BuildDeploy` is the base: its decorated `deploy(version)` returns `self._get_deploy_steps(version)`, a builder with no `**options`.
+
+```python
+class Python(BuildDeploy):
+    def deploy(self, version: VersionOption = None, registry: RegistryOption = "test-pypi") -> Steps[Step]:
+        return self._get_deploy_steps(version, registry=registry)
+
+    def _get_deploy_steps(self, version: str | None, *, registry: str = "test-pypi", **options: object) -> Steps[Step]:
+        steps = super()._get_deploy_steps(version, **options)
+        if registry not in ("test-pypi", "pypi"):
+            return steps  # not a value this Space owns: its steps stay out
+        return steps.add({"pypi-upload": Step(partial(self._upload, registry), at="release")})
+
+
+class Service(BuildDeploy):
+    def _get_deploy_steps(self, version: str | None, **options: object) -> Steps[Step]:
+        steps = super()._get_deploy_steps(version, **options)
+        return steps.add({"image-release": Step(partial(self._release, version), at="release")})
+
+
+class Platform(Service, Python):
+    pass
+```
+
+- Signatures are never merged. The Space that owns an option writes the command when it is the only one, as `Python` writes `deploy` here; when several Spaces add options to one command, the class that combines them writes it. The default lives on that signature.
+- Several Spaces can share one option name (`--registry` for PyPI and crates.io). Each validates its own values and leaves its steps out for values it does not own, so the plan changes with the flag.
+- When two classes that do not inherit from each other both override the same stepped command and the bakebook's own class writes none of them, registration fails naming the classes: write the command in the bakebook. This rule holds for every stepped command; a plain `@command` keeps Python's method resolution order.
+- An option is for what the user picks per run (`--registry`, `--token`). A value the project fixes is a field of the bakebook, which can also read it from an environment variable.
+- A type checker (`ty`) accepts a relaying builder with `**options: object`, and reports a builder that drops `**options` over a relaying base as an invalid override, so a forgotten relay shows before any run. A builder that takes a new option by name over a relaying base needs one `# ty: ignore[incompatible-method-override]`, unless the Space derives straight from the base or both Spaces declare the same name. `ty` also reports two unrelated overrides of one command; the registration check catches them for a bakebook that skips the type checker.
+
+### Conventions
+
+The runner enforces none of these; bakelib's own commands follow them, and a bakebook's should.
+
+- **Steps pass no values.** A command's parameters reach its steps through the builder's arguments, relayed by the builders that do not know them ([An option one Space owns](#an-option-one-space-owns)). A value one step makes for a later one lives on `self`, and a consumer run alone (`--no-tiers --include`) computes it itself when it is missing. Artifacts travel on disk or in a registry.
+- **A step or context that needs another's work fails naming the command to run first**, such as "dist/ is empty: run bake build first". This covers a context's opening too. There is no `needs=` field and no `--from` or `--to`.
+- **A step the builder leaves out does not exist in that run**, so `--include` on it gives the "matches no step" error ([Selecting steps](#selecting-steps)).
+- **A step that only reports on another says so when it runs alone**, so a selected report with nothing to report on is not read as a pass of the work.
+- **A phase with no step is not shown**, in the plan or as a [phase line](#phase-lines).
+- **`fail_fast`**: a command like lint keeps going so one run shows everything; a build or a deploy sets it on.
+
+A method that must do work after the run is a `@command` with `@stepped_options()` under it: the method takes the [shared flags](#running-one) as `**options: Unpack[SteppedOptions]`, hands them on to a stepped command (`self.ship(**options)`), then does its own work unless `options.get("plan")` is set. `@stepped_options` takes `fail_fast=` as `@stepped_command` does, and `without=` names flags to leave out.
+
+`SteppedDemoBakebook` in this repo's `scripts/demo/stepped.py` is a working example with three tiers, a machine lock and a written wait. Run `bake demo stepped --plan`, then try `-s`, `-f`, `--tier` and `-a` on it.

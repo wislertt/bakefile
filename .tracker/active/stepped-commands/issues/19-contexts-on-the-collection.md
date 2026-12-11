@@ -1,7 +1,7 @@
 # Contexts on the collection
 
 Type: task
-Status: ready-for-agent
+Status: resolved
 Blocked by: 15, 18
 
 [A context that spans steps](04-context-that-spans-steps.md). Prototypes: `context.py` and the trial `_context.py` on `prototype/stepped-commands` (books for the child, the clash, the overlap, the failures, the interrupt and the dry run). The largest ticket in the spec; the prototype is the reference.
@@ -33,8 +33,20 @@ def _get_build_steps(self, version: str) -> Steps[Step]:
 
 ## Acceptance criteria
 
-- [ ] A test bakebook's context opens before its first selected step and closes after its last, with `open`/`close` rows, and opens nothing when no step of its span is selected
-- [ ] Failure, `fail_fast`, Ctrl-C and the dry run each behave as the spec says; the failing-open and failing-close tallies match
-- [ ] The overlap error names both contexts; a rebuild keeps contexts and fails by name on a dropped phase
-- [ ] Under a join, a member command's context spans the prefixed phases and a context-name clash errors at run or plan
-- [ ] The docs state `try`/`finally`, the no-exception-on-failed-step rule, and the not-opened rule
+- [x] A test bakebook's context opens before its first selected step and closes after its last, with `open`/`close` rows, and opens nothing when no step of its span is selected
+- [x] Failure, `fail_fast`, Ctrl-C and the dry run each behave as the spec says; the failing-open and failing-close tallies match
+- [x] The overlap error names both contexts; a rebuild keeps contexts and fails by name on a dropped phase
+- [x] Under a join, a member command's context spans the prefixed phases and a context-name clash errors at run or plan
+- [x] The docs state `try`/`finally`, the no-exception-on-failed-step rule, and the not-opened rule
+
+## Comments
+
+Resolved on 2026-12-10. Decisions made at implementation:
+
+- `PhaseContext(create_context, phases=, help=)` is what `.contexts` returns; `help=` is stored only, ticket 21 validates and shows it. `replace_context(help=None)` clears it, leaving `help=` out keeps it.
+- `Steps.context_spans()` returns `ContextSpan`s outer first, every spanned phase listed (`(None,)` for a command with no phases), and raises the overlap error. `plan_stepped_or_exit` calls it, so `SteppedPlan.contexts` carries them and `run_steps`/`run_stepped_command` take `contexts=`.
+- The runner's `_Contexts` in `step_runner.py` opens and closes between batches in `run_steps`' own loop; `open`/`close` rows run through `_run_alone`, so they fold and show tracebacks like a step's row. Row width grows to fit `close <name>`.
+- In `--plan`, an `open` row goes before the first row of its first selected step's batch, so it never splits a parallel bracket.
+- A context name equal to a step name is allowed: the rows read `open x` and `x`.
+- Not done here: `update` does not pass `contexts=` to its two parts (`_run_update_part` in `_tools.py`); ticket 20 wires it when the platform context replaces `around=`.
+- Docs: a "Contexts" subsection under "Your own stepped command" in `docs/site/bakelib/stepped-commands.mdx`; ticket 25 reworks the page.

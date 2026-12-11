@@ -45,7 +45,7 @@ class TestSubfolderPackage:
         self, space_cls: type[BunSpace], manager: str, package: Path, runs: list[Run]
     ) -> None:
         with context(chdir=package.parent, dry_run=True):
-            space_cls().update(include=[f"{manager}-update"])
+            space_cls().update(no_tiers=True, include=[f"{manager}-update"])
 
         assert runs == [Run(f"{manager} update", "nodejs")]
 

@@ -6,6 +6,7 @@ import typer
 
 from bake import command, console
 from bake.bakebook.bakebook import GroupKwargs
+from bake.steps.steps import StepT
 from bakelib.managed_content import (
     BAKEBOOK_DIR,
     EXIT_ERROR,
@@ -26,7 +27,6 @@ from .steps import (
     LintSteps,
     SetupDevStep,
     SetupDevSteps,
-    StepT,
     UpdateStep,
     UpdateSteps,
 )
@@ -147,33 +147,47 @@ class _ManagedContentSpace(_ToolsSpace):
     def _get_managed_sync_steps(self) -> dict[str, ManagedSyncStep]:
         return {}
 
-    def _get_lint_steps(self) -> LintSteps:
+    def _get_lint_steps(self, **options: object) -> LintSteps:
         # before any formatter, so drift is reported against the files as committed
         drift = LintStep(
             self._check_managed_content_drift,
             tier="fast",
             at="pre-format",
             parallel=True,
-        )
-        return super()._get_lint_steps().add(self._if_managed({"managed-content-drift": drift}))
-
-    def _get_setup_dev_steps(self) -> SetupDevSteps:
-        # with the files as they are, before anything changes: it needs no installed tool
-        sync = SetupDevStep(
-            lambda: self._run_managed_sync(dry_run=self.ctx.dry_run, force=False), at="pre"
-        )
-        return super()._get_setup_dev_steps().add(self._if_managed({"managed-content-sync": sync}))
-
-    def _get_update_steps(self) -> UpdateSteps:
-        # lock with the outgoing templates, before upgrades replace them
-        lock = UpdateStep(self._run_managed_lock, at="pre")
-        refresh = UpdateStep(
-            lambda: self._run_managed_sync(dry_run=self.ctx.dry_run, force=False, refresh=True),
-            at="post",
+            help="Fail when a managed file differs from bake's text",
         )
         return (
             super()
-            ._get_update_steps()
+            ._get_lint_steps(**options)
+            .add(self._if_managed({"managed-content-drift": drift}))
+        )
+
+    def _get_setup_dev_steps(self, **options: object) -> SetupDevSteps:
+        # with the files as they are, before anything changes: it needs no installed tool
+        sync = SetupDevStep(
+            lambda: self._run_managed_sync(dry_run=self.ctx.dry_run, force=False),
+            at="pre",
+            help="Write the managed files from their templates",
+        )
+        return (
+            super()
+            ._get_setup_dev_steps(**options)
+            .add(self._if_managed({"managed-content-sync": sync}))
+        )
+
+    def _get_update_steps(self, **options: object) -> UpdateSteps:
+        # lock with the outgoing templates, before upgrades replace them
+        lock = UpdateStep(
+            self._run_managed_lock, at="pre", help="Lock the managed files to the current templates"
+        )
+        refresh = UpdateStep(
+            lambda: self._run_managed_sync(dry_run=self.ctx.dry_run, force=False, refresh=True),
+            at="post",
+            help="Fetch new templates and rewrite the managed files",
+        )
+        return (
+            super()
+            ._get_update_steps(**options)
             .add(
                 self._if_managed({"managed-content-lock": lock, "managed-content-refresh": refresh})
             )

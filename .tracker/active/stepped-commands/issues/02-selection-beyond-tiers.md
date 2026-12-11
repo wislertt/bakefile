@@ -30,7 +30,7 @@ Open points, with the charting session's recommendations:
 
 ## Answer
 
-Resolved on 2026-12-09 by grilling. Recorded in [ADR 0025](../../../../docs/adr/0025-include-adds-to-the-tier-selection.md). The charting session's recommendations (`--also`, `--from`, `--to`, a strict `--include`) were all dropped.
+Resolved on 2026-12-09 by grilling. Recorded in [ADR 0013](../../../../docs/adr/0013-stepped-commands-order-by-phases.md) (first written as ADR 0025, folded into 0013 by ticket 17). The charting session's recommendations (`--also`, `--from`, `--to`, a strict `--include`) were all dropped.
 
 **The model**: the tiers pick a base, `--include` adds steps, `--exclude` removes steps.
 

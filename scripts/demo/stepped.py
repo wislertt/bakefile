@@ -1,5 +1,5 @@
-from bake import Bakebook
-from bakelib import Step, Steps, params, run_stepped
+from bake import Bakebook, Step, Steps, params
+from bake.steps.runner import run_stepped
 from scripts.demo._common import (
     demo_failing,
     demo_passing,
@@ -74,14 +74,12 @@ class SteppedDemoBakebook(Bakebook):
                     after="package",
                 ),
             },
-            checkpoints=["prepare", "check", "release"],
+            phases=["prepare", "check", "release"],
             tiers=DEMO_TIERS,
             default_tier="medium",
         )
 
-    @scene(
-        "stepped", help="A stepped command: checkpoints, a parallel batch, a lock and three tiers"
-    )
+    @scene("stepped", help="A stepped command: phases, a parallel batch, a lock and three tiers")
     def demo_stepped(
         self,
         fast: params.StepsFastOption = 0,
@@ -136,7 +134,7 @@ class SteppedDemoBakebook(Bakebook):
             ),
         )
 
-    @scene("stepped-flat", help="A stepped command without checkpoints or tiers, in declared order")
+    @scene("stepped-flat", help="A stepped command without phases or tiers, in declared order")
     def demo_stepped_flat(self) -> None:
         show_scene()
         run_stepped(

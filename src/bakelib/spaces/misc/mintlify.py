@@ -21,6 +21,11 @@ class MintlifySpace(BaseSpace):
     def _get_required_cli_tools(self) -> dict[str, set[Path] | None]:
         return {**super()._get_required_cli_tools(), "mint": None}
 
-    def _get_lint_steps(self) -> LintSteps:
-        docs_check = LintStep(self.docs_check, at="check", parallel=True)
-        return super()._get_lint_steps().add({"docs-check": docs_check})
+    def _get_lint_steps(self, **options: object) -> LintSteps:
+        docs_check = LintStep(
+            self.docs_check,
+            at="check",
+            parallel=True,
+            help="Check the Mintlify docs for broken links",
+        )
+        return super()._get_lint_steps(**options).add({"docs-check": docs_check})

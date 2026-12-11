@@ -15,6 +15,7 @@ from bakelib import BaseSpace, LintStep, LintSteps
 from tests.utils.stepped import (
     SteppedSpace,
     commands_ran,
+    echo,
     failing,
     invoke,
     lint_steps,
@@ -24,26 +25,26 @@ from tests.utils.stepped import (
 
 
 class FailingSpace(SteppedSpace):
-    def _get_lint_steps(self) -> LintSteps:
+    def _get_lint_steps(self, **options: object) -> LintSteps:
         return (
             super()
-            ._get_lint_steps()
+            ._get_lint_steps(**options)
             .replace("format-a", run=failing(3))
             .replace("check-a", run=failing(1))
         )
 
 
 class PlanSpace(SteppedSpace):
-    def _get_lint_steps(self) -> LintSteps:
+    def _get_lint_steps(self, **options: object) -> LintSteps:
         return (
             super()
-            ._get_lint_steps()
+            ._get_lint_steps(**options)
             .add(
                 {
-                    "pre": LintStep(self._echo("pre"), tier="fast", at="pre-format", parallel=True),
-                    "past-format": LintStep(self._echo("past"), at="format", machine_lock="rustup"),
+                    "pre": LintStep(echo(self, "pre"), tier="fast", at="pre-format", parallel=True),
+                    "past-format": LintStep(echo(self, "past"), at="format", machine_lock="rustup"),
                     "anchor": LintStep(
-                        self._echo("anchor"),
+                        echo(self, "anchor"),
                         tier="fast",
                         at="check",
                         after="check-b",
@@ -55,7 +56,7 @@ class PlanSpace(SteppedSpace):
 
 
 class ShellSpace(BaseSpace):
-    def _get_lint_steps(self) -> LintSteps:
+    def _get_lint_steps(self, **_: object) -> LintSteps:
         return lint_steps(
             {
                 "passes": LintStep(lambda: self.ctx.run("echo fine"), tier="fast", at="check"),
@@ -72,7 +73,7 @@ def _lint_ran(capsys: pytest.CaptureFixture, ctx: Context, **kwargs: Any) -> lis
     return commands_ran(capsys.readouterr().err)
 
 
-def test_lint_prints_a_row_per_step_in_checkpoint_order_and_adds_a_passing_tally(
+def test_lint_prints_a_row_per_step_in_phase_order_and_adds_a_passing_tally(
     real_ctx: Context, capsys: pytest.CaptureFixture
 ) -> None:
     with real_ctx:
@@ -137,7 +138,7 @@ def test_lint_tier_runs_only_that_tier(real_ctx: Context, capsys: pytest.Capture
 def test_lint_include_keeps_the_matching_steps_whatever_their_tier(
     real_ctx: Context, capsys: pytest.CaptureFixture
 ) -> None:
-    assert _lint_ran(capsys, real_ctx, include=["check-a", "slow-check"]) == [
+    assert _lint_ran(capsys, real_ctx, no_tiers=True, include=["check-a", "slow-check"]) == [
         "check-a",
         "slow-check",
     ]
@@ -171,8 +172,8 @@ def test_lint_cli_ends_with_one_error_line_for_a_hook_that_names_no_step(
     real_ctx: Context,
 ) -> None:
     class Misspelt(SteppedSpace):
-        def _get_lint_steps(self):
-            return super()._get_lint_steps().remove("chekc-a")
+        def _get_lint_steps(self, **options: object):
+            return super()._get_lint_steps(**options).remove("chekc-a")
 
     result = invoke(Misspelt(), ["lint"], real_ctx)
 
@@ -215,7 +216,7 @@ def test_lint_plan_prints_every_step_in_run_order_and_runs_nothing(
     assert captured.out.splitlines() == [
         "TIERS  \u25cf fast  \u25cb slow",
         "",
-        "CHECKPOINT    STEP         TIER  WAITS FOR  LOCK    SELECTED",
+        "PHASE         STEP         TIER  WAITS FOR  LOCK    SELECTED",
         "pre-format    pre          fast  -          -       yes",
         "format        format-a     fast  -          -       yes",
         "              past-format  slow  -          rustup  no",
@@ -246,8 +247,8 @@ def test_lint_adds_an_interrupted_tally_on_ctrl_c(real_ctx: Context) -> None:
         raise KeyboardInterrupt
 
     class Interrupted(SteppedSpace):
-        def _get_lint_steps(self) -> LintSteps:
-            return super()._get_lint_steps().replace("check-a", run=interrupt)
+        def _get_lint_steps(self, **options: object) -> LintSteps:
+            return super()._get_lint_steps(**options).replace("check-a", run=interrupt)
 
     with real_ctx, pytest.raises(KeyboardInterrupt):
         Interrupted().lint()
@@ -268,8 +269,8 @@ def test_lint_counts_a_step_that_calls_sys_exit_as_failed_and_keeps_going(
         sys.exit(4)
 
     class Exits(SteppedSpace):
-        def _get_lint_steps(self) -> LintSteps:
-            return super()._get_lint_steps().replace(name, run=exits)
+        def _get_lint_steps(self, **options: object) -> LintSteps:
+            return super()._get_lint_steps(**options).replace(name, run=exits)
 
     with real_ctx, pytest.raises(typer.Exit) as exc_info:
         Exits().lint()
@@ -286,8 +287,8 @@ def test_lint_shows_the_error_of_a_step_that_raises_and_keeps_going(
         raise RuntimeError("no [config] found")
 
     class Broken(SteppedSpace):
-        def _get_lint_steps(self) -> LintSteps:
-            return super()._get_lint_steps().replace("format-a", run=broken)
+        def _get_lint_steps(self, **options: object) -> LintSteps:
+            return super()._get_lint_steps(**options).replace("format-a", run=broken)
 
     with real_ctx, pytest.raises(typer.Exit) as exc_info:
         Broken().lint()
@@ -305,8 +306,8 @@ def test_lint_on_a_terminal_shows_the_error_of_a_step_that_raises_under_its_row(
         raise RuntimeError("no [config] found")
 
     class Broken(SteppedSpace):
-        def _get_lint_steps(self) -> LintSteps:
-            return super()._get_lint_steps().replace("format-a", run=broken)
+        def _get_lint_steps(self, **options: object) -> LintSteps:
+            return super()._get_lint_steps(**options).replace("format-a", run=broken)
 
     with real_ctx, pytest.raises(typer.Exit):
         Broken().lint()
@@ -339,7 +340,7 @@ def test_lint_opens_a_group_per_step_in_github_actions(
 def test_lint_cli_takes_the_selection_flags(real_ctx: Context) -> None:
     result = invoke(
         SteppedSpace(),
-        ["lint", "-s", "--include", "check-*", "--include", "slow-*", "--exclude", "check-b"],
+        ["lint", "-n", "--include", "check-*", "--include", "slow-*", "--exclude", "check-b"],
         real_ctx,
     )
 
@@ -391,9 +392,10 @@ def test_lint_on_a_terminal_folds_a_pass_to_its_row_and_keeps_a_failure_under_th
         ShellSpace().lint()
 
     lines = strip_ansi(terminal.getvalue()).splitlines()
-    assert lines[0].rsplit("  ", 1)[0] == "✓ passes      "
-    assert lines[1].rsplit("  ", 1)[0] == "✗ fails-longer  exit 3"
-    assert [line.strip() for line in lines[2:4]] == [
+    assert lines[0] == "check"
+    assert lines[1].rsplit("  ", 1)[0] == "✓ passes      "
+    assert lines[2].rsplit("  ", 1)[0] == "✗ fails-longer  exit 3"
+    assert [line.strip() for line in lines[3:5]] == [
         f"│ {MARKS.cmd} echo boom; exit 3",
         "│ boom",
     ]
@@ -410,7 +412,7 @@ def test_lint_verbose_shows_every_step_in_full(real_ctx: Context, terminal: io.S
 
 
 class ParallelShellSpace(BaseSpace):
-    def _get_lint_steps(self) -> LintSteps:
+    def _get_lint_steps(self, **_: object) -> LintSteps:
         return lint_steps(
             {
                 name: LintStep(
@@ -440,7 +442,8 @@ def test_global_verbosity_alone_keeps_passing_steps_folded(
         ShellSpace().lint()
 
     lines = strip_ansi(terminal.getvalue()).splitlines()
-    assert lines[0].rsplit("  ", 1)[0] == "✓ passes      "
+    assert lines[0] == "check"
+    assert lines[1].rsplit("  ", 1)[0] == "✓ passes      "
     assert "fine" not in "".join(lines)
 
 

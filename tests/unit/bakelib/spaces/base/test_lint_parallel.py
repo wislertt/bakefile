@@ -11,11 +11,11 @@ from rich.text import Text
 from typer.testing import CliRunner
 
 from bake import Context, console
+from bake.steps.steps import StepFunction
 from bake.ui.logger import strip_ansi
 from bake.ui.look import MARKS
 from bake.utils.settings import ENV__BAKE_CONCURRENCY_BUDGET, bake_settings
 from bakelib import BaseSpace, LintStep, LintSteps
-from bakelib.spaces.base.steps import StepFunction
 from tests.utils.stepped import (
     failing,
     lint_steps,
@@ -27,7 +27,7 @@ MEET_SECONDS = 5
 
 def _space(steps: dict[str, LintStep]) -> BaseSpace:
     class Space(BaseSpace):
-        def _get_lint_steps(self) -> LintSteps:
+        def _get_lint_steps(self, **_: object) -> LintSteps:
             return lint_steps(steps)
 
     return Space()
@@ -168,7 +168,7 @@ def test_lint_runs_a_step_that_is_not_parallel_alone_between_its_parallel_neighb
     assert _tally(real_ctx)[0].startswith("lint  5 passed in ")
 
 
-def test_lint_runs_parallel_steps_of_two_checkpoints_one_checkpoint_after_the_other(
+def test_lint_runs_parallel_steps_of_two_phases_one_phase_after_the_other(
     real_ctx: Context,
 ) -> None:
     timeline = _Timeline()
@@ -202,7 +202,7 @@ def test_lint_gives_a_step_on_a_worker_thread_the_command_context(real_ctx: Cont
     meet = _meeting(2)
 
     class Space(BaseSpace):
-        def _get_lint_steps(self) -> LintSteps:
+        def _get_lint_steps(self, **_: object) -> LintSteps:
             see = _check(_in_turn(meet, lambda: seen.append(self.ctx)))
             return lint_steps({"check-a": see, "check-b": see})
 
@@ -278,7 +278,7 @@ def test_lint_batch_on_a_terminal_is_a_row_per_step_with_a_failure_under_the_gut
     real_ctx: Context, terminal: io.StringIO
 ) -> None:
     class Space(BaseSpace):
-        def _get_lint_steps(self) -> LintSteps:
+        def _get_lint_steps(self, **_: object) -> LintSteps:
             return lint_steps(
                 {
                     "passes": _check(lambda: self.ctx.run("echo fine")),
@@ -307,7 +307,7 @@ def test_lint_batch_in_a_log_prints_each_step_whole_and_in_plan_order(
     real_ctx: Context, capfd: pytest.CaptureFixture[str]
 ) -> None:
     class Space(BaseSpace):
-        def _get_lint_steps(self) -> LintSteps:
+        def _get_lint_steps(self, **_: object) -> LintSteps:
             return lint_steps(
                 {
                     "slow": _check(lambda: self.ctx.run("sleep 0.3; echo from-slow")),
@@ -320,6 +320,7 @@ def test_lint_batch_in_a_log_prints_each_step_whole_and_in_plan_order(
 
     lines = [line for line in strip_ansi(capfd.readouterr().err).splitlines() if line]
     assert [line.rsplit("  ", 1)[0] if line[0] in "✓✗" else line for line in lines] == [
+        "check",
         "● slow",
         f"{MARKS.cmd} sleep 0.3; echo from-slow",
         "from-slow",
@@ -388,7 +389,7 @@ def test_lint_dry_run_prints_parallel_steps_in_plan_order(
     mock_ctx: Context, capsys: pytest.CaptureFixture
 ) -> None:
     class Space(BaseSpace):
-        def _get_lint_steps(self) -> LintSteps:
+        def _get_lint_steps(self, **_: object) -> LintSteps:
             return lint_steps(
                 {
                     name: _check(lambda name=name: self.ctx.run(f"echo {name}"))
@@ -418,7 +419,7 @@ def test_lint_ctrl_c_in_a_batch_ends_its_commands_and_adds_an_interrupted_tally(
     both_run = _meeting(2)
 
     class Space(BaseSpace):
-        def _get_lint_steps(self) -> LintSteps:
+        def _get_lint_steps(self, **_: object) -> LintSteps:
             def interrupt() -> None:
                 both_run()
                 _thread.interrupt_main()

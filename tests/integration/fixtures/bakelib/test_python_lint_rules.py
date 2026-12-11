@@ -17,7 +17,7 @@ def ruff_check(folder: Path, source: str, monkeypatch: pytest.MonkeyPatch) -> in
     monkeypatch.chdir(folder)
     try:
         with context(chdir=folder):
-            PythonSpace().lint(include=["ruff-check"])
+            PythonSpace().lint(no_tiers=True, include=["ruff-check"])
     except typer.Exit as e:
         return int(e.exit_code)
     return 0

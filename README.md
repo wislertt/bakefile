@@ -97,7 +97,7 @@ cd bakefile
 uv tool install bakefile
 
 bake setup-dev        # Setup development environment (macOS only)
-bake assert-setup-dev # Verify the setup is correct
+bake check-setup-dev   # Check that the development setup is complete
 
 bake test             # Unit tests (fast)
 bake test-integration # Integration tests (slow, real subprocess)

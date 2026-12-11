@@ -30,9 +30,9 @@ from bake._typer_compat import (
 )
 from bake.bakebook.bakebook import CommandFunction, CommandKwargs, GroupKwargs
 from bake.ui.run.step import current_step
+from bake.utils._concurrency import auto_concurrency
 from bake.utils.constants import DEFAULT_FILE_NAME
 from bake.utils.settings import ENV__BAKE_CONCURRENCY_BUDGET
-from bakelib.utils._concurrency import auto_concurrency
 
 
 @dataclass(frozen=True)

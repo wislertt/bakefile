@@ -18,18 +18,10 @@ if TYPE_CHECKING:
     from filelock import FileLock
 
 __all__ = [
-    "BREW_MACHINE_LOCK",
-    "FNOX_MACHINE_LOCK",
-    "RUSTUP_MACHINE_LOCK",
     "WAIT_REPEAT_SECONDS",
     "machine_lock",
     "machine_locks_dir",
 ]
-
-# the names bakelib's own steps hold; a step of another Space that runs the same tool takes its name
-BREW_MACHINE_LOCK = "brew"
-RUSTUP_MACHINE_LOCK = "rustup"
-FNOX_MACHINE_LOCK = "fnox"
 
 WAIT_REPEAT_SECONDS = 30.0
 _POLL_SECONDS = 0.1

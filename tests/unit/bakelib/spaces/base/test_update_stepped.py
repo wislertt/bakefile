@@ -17,6 +17,7 @@ from bake.utils.settings import (
     ENV__BAKE_CONCURRENCY_BUDGET,
     ENV__BAKE_ROW_WIDTH,
     ENV__BAKE_RUN_SUMMARY_FILE,
+    PlatformType,
     bake_settings,
 )
 from bakelib import (
@@ -41,6 +42,7 @@ from tests.utils.stepped import (
     PlatformSpace,
     SteppedSpace,
     commands_ran,
+    echo,
     failing,
     invoke,
     padded_step_rows,
@@ -74,13 +76,13 @@ def _update_ran(
 
 
 def _plan_table(out: str) -> list[dict[str, str]]:
-    # read by the header's columns: a checkpoint is named once, a bracket may lead the step
+    # read by the header's columns: a phase is named once, a bracket may lead the step
     lines = out.splitlines()
-    start = next(i for i, line in enumerate(lines) if line.startswith("CHECKPOINT"))
+    start = next(i for i, line in enumerate(lines) if line.startswith("PHASE"))
     header = lines[start]
     columns = [
         name
-        for name in ("CHECKPOINT", "STEP", "TIER", "WAITS FOR", "LOCK", "SELECTED")
+        for name in ("PHASE", "STEP", "TIER", "WAITS FOR", "LOCK", "SELECTED")
         if name in header
     ]
     edges = [header.index(name) for name in columns]
@@ -89,7 +91,7 @@ def _plan_table(out: str) -> list[dict[str, str]]:
         cells = [line[a:b].strip() for a, b in zip(edges, [*edges[1:], None], strict=True)]
         row = dict(zip(columns, cells, strict=True))
         row["STEP"] = row["STEP"].lstrip("┌│└ ")
-        row["CHECKPOINT"] = row["CHECKPOINT"] or rows[-1]["CHECKPOINT"]
+        row["PHASE"] = row["PHASE"] or rows[-1]["PHASE"]
         rows.append(row)
     return rows
 
@@ -133,8 +135,11 @@ def test_update_prints_a_row_per_step_in_stage_order_and_adds_a_passing_tally(
         ({"tier": ["platform"]}, ["platform-a"]),
         ({"tier": ["tools"]}, ["tools-anchor", "tools-a"]),
         ({"tier": ["tools", "platform"]}, ["platform-a", "tools-anchor", "tools-a"]),
-        ({"include": ["tools-*", "pre"]}, ["pre", "tools-anchor", "tools-a"]),
-        ({"fast": 2, "include": ["tools-*", "pre"]}, ["pre", "tools-anchor", "tools-a"]),
+        ({"no_tiers": True, "include": ["tools-*", "pre"]}, ["pre", "tools-anchor", "tools-a"]),
+        (
+            {"fast": 2, "include": ["tools-*"]},
+            ["pre", "tools-anchor", "tools-a", "project-a", "project-b"],
+        ),
         ({"exclude": ["*-a"]}, ["pre", "tools-anchor", "project-b"]),
     ],
     ids=lambda value: (
@@ -169,8 +174,8 @@ def test_update_cli_ends_with_one_error_line_for_a_hook_that_names_no_step(
     real_ctx: Context,
 ) -> None:
     class Misspelt(SteppedSpace):
-        def _get_update_steps(self):
-            return super()._get_update_steps().remove("tols-a")
+        def _get_update_steps(self, **options: object):
+            return super()._get_update_steps(**options).remove("tols-a")
 
     result = invoke(Misspelt(), ["update"], real_ctx)
 
@@ -182,8 +187,8 @@ def test_update_cli_ends_with_one_error_line_for_a_hook_that_names_no_step(
 
 
 class FailingSpace(SteppedSpace):
-    def _get_update_steps(self) -> UpdateSteps:
-        return super()._get_update_steps().replace("tools-a", run=failing(3))
+    def _get_update_steps(self, **options: object) -> UpdateSteps:
+        return super()._get_update_steps(**options).replace("tools-a", run=failing(3))
 
 
 def test_update_stops_at_the_first_failure_and_counts_the_rest_as_skipped(
@@ -228,14 +233,14 @@ def test_update_no_fail_fast_keeps_going(real_ctx: Context, capsys: pytest.Captu
 
 
 class HandoverSpace(SteppedSpace):
-    def _get_update_steps(self) -> UpdateSteps:
+    def _get_update_steps(self, **options: object) -> UpdateSteps:
         return (
             super()
-            ._get_update_steps()
+            ._get_update_steps(**options)
             .add(
                 {
-                    "post-a": UpdateStep(self._echo("post-a"), at="post"),
-                    "post-tools": UpdateStep(self._echo("post-tools"), tier="tools", at="post"),
+                    "post-a": UpdateStep(echo(self, "post-a"), at="post"),
+                    "post-tools": UpdateStep(echo(self, "post-tools"), tier="tools", at="post"),
                 }
             )
         )
@@ -251,7 +256,7 @@ def test_update_plan_prints_every_step_of_both_processes_in_run_order_and_runs_n
     assert [line.split() for line in captured.out.splitlines()] == [
         ["TIERS", "●", "project", "●", "tools", "○", "platform"],
         [],
-        ["CHECKPOINT", "STEP", "TIER", "WAITS", "FOR", "SELECTED"],
+        ["PHASE", "STEP", "TIER", "WAITS", "FOR", "SELECTED"],
         ["pre", "pre", "project", "-", "yes"],
         ["platform", "platform-a", "platform", "-", "no"],
         ["tools", "tools-anchor", "tools", "-", "yes"],
@@ -294,6 +299,7 @@ def test_update_runs_the_steps_below_post_then_starts_post_update(
         ({"tier": ["project"]}, "--tier project"),
         ({"tier": ["project", "tools"]}, "--tier project --tier tools"),
         ({"all_tiers": True}, "--all-tiers"),
+        ({"no_tiers": True, "include": ["post-*"]}, "--no-tiers --include 'post-*'"),
         ({"fail_fast": False}, "--no-fail-fast"),
         ({"concurrency": 3}, "--concurrency 3"),
         ({"verbose": True}, "-v"),
@@ -361,7 +367,7 @@ def test_update_passes_the_concurrency_budget_it_was_given_on_to_post_update(
 
 @pytest.mark.parametrize(
     "kwargs",
-    [{"tier": ["platform"]}, {"exclude": ["post-*"]}, {"include": ["pre"]}],
+    [{"tier": ["platform"]}, {"exclude": ["post-*"]}, {"no_tiers": True, "include": ["pre"]}],
     ids=lambda value: " ".join(f"{k}={v}" for k, v in value.items()),
 )
 def test_update_starts_no_second_process_when_no_selected_step_sits_at_post(
@@ -414,10 +420,10 @@ def test_update_names_a_summary_file_for_post_update_in_its_environment(
 
 
 class RemarkingSpace(HandoverSpace):
-    def _get_update_steps(self) -> UpdateSteps:
+    def _get_update_steps(self, **options: object) -> UpdateSteps:
         return (
             super()
-            ._get_update_steps()
+            ._get_update_steps(**options)
             .replace("pre", run=lambda: self.ctx.summary.info("remark of update"))
         )
 
@@ -515,8 +521,8 @@ def test_a_fail_fast_stop_counts_the_steps_at_post_left_out_by_tier_as_not_run(
     real_ctx: Context,
 ) -> None:
     class FailsInProject(HandoverSpace):
-        def _get_update_steps(self) -> UpdateSteps:
-            return super()._get_update_steps().replace("project-a", run=failing(3))
+        def _get_update_steps(self, **options: object) -> UpdateSteps:
+            return super()._get_update_steps(**options).replace("project-a", run=failing(3))
 
     child = PostUpdateProcess(died=True)
 
@@ -581,8 +587,8 @@ def test_an_interrupted_post_update_ends_the_one_tally_as_interrupted(real_ctx: 
 
 
 class FailingHandoverSpace(HandoverSpace):
-    def _get_update_steps(self) -> UpdateSteps:
-        return super()._get_update_steps().replace("tools-a", run=failing(3))
+    def _get_update_steps(self, **options: object) -> UpdateSteps:
+        return super()._get_update_steps(**options).replace("tools-a", run=failing(3))
 
 
 def test_update_does_not_start_post_update_after_a_fail_fast_stop(
@@ -659,16 +665,16 @@ def test_post_update_runs_only_the_steps_at_post_and_adds_its_own_tally(
 
 
 class AfterPostSpace(HandoverSpace):
-    def _get_update_steps(self) -> UpdateSteps:
+    def _get_update_steps(self, **options: object) -> UpdateSteps:
         return (
             super()
-            ._get_update_steps()
-            .add_checkpoint("after-post", after="post")
-            .add({"after-post-a": UpdateStep(self._echo("after-post-a"), at="after-post")})
+            ._get_update_steps(**options)
+            .add_phase("after-post", after="post")
+            .add({"after-post-a": UpdateStep(echo(self, "after-post-a"), at="after-post")})
         )
 
 
-def test_update_hands_a_step_at_a_checkpoint_after_post_over_to_post_update(
+def test_update_hands_a_step_at_a_phase_after_post_over_to_post_update(
     mock_ctx: Context, capsys: pytest.CaptureFixture
 ) -> None:
     with mock_ctx, patch.object(bake_settings, "platform", "macos"):
@@ -679,7 +685,7 @@ def test_update_hands_a_step_at_a_checkpoint_after_post_over_to_post_update(
     assert _handovers(err, mock_ctx) == [""]
 
 
-def test_post_update_runs_the_steps_at_a_checkpoint_after_post_too(
+def test_post_update_runs_the_steps_at_a_phase_after_post_too(
     real_ctx: Context, capsys: pytest.CaptureFixture
 ) -> None:
     with real_ctx, patch.object(bake_settings, "platform", "macos"):
@@ -693,7 +699,7 @@ def test_post_update_runs_the_steps_at_a_checkpoint_after_post_too(
     [
         ({"fast": 2}, ["post-a"]),
         ({"tier": ["tools"]}, ["post-tools"]),
-        ({"include": ["post-t*"]}, ["post-tools"]),
+        ({"no_tiers": True, "include": ["post-t*"]}, ["post-tools"]),
         ({"exclude": ["post-a", "pre"]}, ["post-tools"]),
     ],
     ids=lambda value: (
@@ -713,8 +719,8 @@ def test_post_update_exits_1_for_a_failed_step_and_skips_the_rest(
     real_ctx: Context, capsys: pytest.CaptureFixture
 ) -> None:
     class FailsAfterUpgrade(HandoverSpace):
-        def _get_update_steps(self) -> UpdateSteps:
-            return super()._get_update_steps().replace("post-a", run=failing(2))
+        def _get_update_steps(self, **options: object) -> UpdateSteps:
+            return super()._get_update_steps(**options).replace("post-a", run=failing(2))
 
     with real_ctx, pytest.raises(typer.Exit) as exc_info:
         FailsAfterUpgrade().post_update()
@@ -733,7 +739,7 @@ def test_update_cli_takes_the_selection_flags(real_ctx: Context) -> None:
             SteppedSpace(),
             [
                 "update",
-                "-f",
+                "-n",
                 "--include",
                 "tools-*",
                 "--include",
@@ -804,8 +810,8 @@ def test_update_cli_s_adds_back_a_tier_that_ff_dropped(real_ctx: Context) -> Non
 
 
 class ProjectDefaultSpace(HandoverSpace):
-    def _get_update_steps(self) -> UpdateSteps:
-        return super()._get_update_steps().set_default_tier("project")
+    def _get_update_steps(self, **options: object) -> UpdateSteps:
+        return super()._get_update_steps(**options).set_default_tier("project")
 
 
 def test_update_cli_all_tiers_runs_every_tier_in_both_processes(real_ctx: Context) -> None:
@@ -830,26 +836,26 @@ def test_post_update_cli_takes_s(real_ctx: Context) -> None:
 
 
 class ChildSpace(HandoverSpace):
-    def _get_update_steps(self) -> UpdateSteps:
-        steps = super()._get_update_steps()
+    def _get_update_steps(self, **options: object) -> UpdateSteps:
+        steps = super()._get_update_steps(**options)
         steps.add(
             {
                 "after-anchor": UpdateStep(
-                    self._echo("after-anchor"), tier="tools", at="tools", after="tools-anchor"
+                    echo(self, "after-anchor"), tier="tools", at="tools", after="tools-anchor"
                 ),
-                "appended": UpdateStep(self._echo("appended"), at="project"),
-                "between": UpdateStep(self._echo("between"), at="project", after="project-a"),
+                "appended": UpdateStep(echo(self, "appended"), at="project"),
+                "between": UpdateStep(echo(self, "between"), at="project", after="project-a"),
             }
         )
         steps.extend("project-b", after="between")
-        steps.replace("project-b", run=self._echo("own-project-b"))
+        steps.replace("project-b", run=echo(self, "own-project-b"))
         steps.replace("platform-a", tier="project")
         steps.replace("post-a", at="project")
         steps.remove("pre", "post-tools")
         return steps
 
 
-def test_a_child_adds_replaces_removes_and_places_update_steps_by_checkpoint(
+def test_a_child_adds_replaces_removes_and_places_update_steps_by_phase(
     mock_ctx: Context, capsys: pytest.CaptureFixture
 ) -> None:
     with mock_ctx, patch.object(bake_settings, "platform", "macos"):
@@ -871,7 +877,7 @@ def test_a_child_adds_replaces_removes_and_places_update_steps_by_checkpoint(
 
 
 @BOTH_ORDERS
-def test_a_sibling_space_places_update_steps_by_checkpoint_whatever_the_base_order(
+def test_a_sibling_space_places_update_steps_by_phase_whatever_the_base_order(
     space: type[BaseSpace], mock_ctx: Context, capsys: pytest.CaptureFixture
 ) -> None:
     with mock_ctx, patch.object(bake_settings, "platform", "macos"):
@@ -985,37 +991,51 @@ def test_update_f_updates_the_rust_toolchain_before_the_uv_tools_batch(
     )
 
 
-def test_an_unsupported_platform_runs_every_platform_step_dry_and_warns_once(
+def test_an_unsupported_platform_runs_the_platform_phase_dry_inside_open_and_close_rows(
     platform_space: PlatformSpace, real_ctx: Context, capsys: pytest.CaptureFixture
 ) -> None:
     with real_ctx, patch.object(bake_settings, "platform", "linux"):
         platform_space.update()
 
-    assert sorted(platform_space.seen) == [
-        ("at-platform", "linux", False),
+    # by phase, not by tier: at-platform is a project-tier step
+    assert platform_space.seen == [
+        ("pre", "linux", False),
         ("platform-a", "linux", True),
         ("platform-b", "linux", True),
-        ("pre", "linux", False),
+        ("at-platform", "linux", True),
         ("tools-a", "linux", False),
     ]
     captured = capsys.readouterr()
-    err = strip_ansi(captured.err)
-    # the platform line is for -v: between folded rows it reads as noise
-    assert "Detected platform" not in captured.out
-    assert err.count("is not officially supported") == 1
-    assert err.index("pre") < err.index("is not officially supported") < err.index("platform-a")
+    assert step_rows(captured.err) == ["✓ pre", "! open unsupported-platform", "✓ tools-a"]
+    assert "close unsupported-platform" in strip_ansi(captured.err)
+    assert captured.out.count("Detected platform: linux") == 1
+    warning, tally = real_ctx.summary.entries
+    assert plain_text(warning) == (
+        "Platform 'linux' is not officially supported, so the platform phase runs as a dry run."
+    )
+    assert plain_text(tally).startswith("update  5 passed in ")
     assert real_ctx.dry_run is False
 
 
-def test_no_platform_line_prints_when_no_platform_step_is_selected(
-    platform_space: PlatformSpace, real_ctx: Context, capsys: pytest.CaptureFixture
+@pytest.mark.parametrize(
+    ("platform", "kwargs"),
+    [("macos", {"verbose": True}), ("linux", {"tier": ["tools"]})],
+    ids=["supported", "no platform step selected"],
+)
+def test_no_platform_rows_print_on_a_supported_platform_or_without_a_platform_step(
+    platform: str,
+    kwargs: dict[str, Any],
+    platform_space: PlatformSpace,
+    real_ctx: Context,
+    capsys: pytest.CaptureFixture,
 ) -> None:
-    with real_ctx, patch.object(bake_settings, "platform", "linux"):
-        platform_space.update(fast=1)
+    with real_ctx, patch.object(bake_settings, "platform", platform):
+        platform_space.update(**kwargs)
 
     captured = capsys.readouterr()
     assert "Detected platform" not in captured.out
-    assert "not officially supported" not in strip_ansi(captured.err)
+    assert "unsupported-platform" not in strip_ansi(captured.err)
+    assert [entry.severity for entry in real_ctx.summary.entries] == ["success"]
 
 
 ALONE = ("alone", "-")
@@ -1091,38 +1111,54 @@ def test_built_in_update_steps_match_the_audit(
     } == expected
 
 
+UPDATE_PLAN = [
+    "managed-content-lock",
+    "brew-update",
+    "brew-upgrade",
+    "brew-cleanup",
+    "mise-upgrade",
+    "rustup",
+    "uv-python-upgrade",
+    "uv-tool-upgrade",
+    "action-pin-sources",
+    "pre-commit-autoupdate",
+    "bun-update",
+    "uv-upgrade",
+    "cargo-update",
+    "rust-version-check",
+    "submodules-update",
+    "actions-up",
+    "apply-migrations",
+    "managed-content-refresh",
+]
+
+# on any other platform the platform phase runs inside the unsupported-platform context
+UPDATE_PLAN_UNSUPPORTED = [
+    UPDATE_PLAN[0],
+    "open unsupported-platform",
+    *UPDATE_PLAN[1:4],
+    "close unsupported-platform",
+    *UPDATE_PLAN[4:],
+]
+
+
+@pytest.mark.parametrize(
+    ("platform", "expected"),
+    [("macos", UPDATE_PLAN), ("linux", UPDATE_PLAN_UNSUPPORTED)],
+    ids=["supported", "unsupported"],
+)
 def test_built_in_update_steps_run_in_the_audited_order(
-    mock_ctx: Context, capsys: pytest.CaptureFixture
+    mock_ctx: Context, capsys: pytest.CaptureFixture, platform: PlatformType, expected: list[str]
 ) -> None:
     class Everything(
         GitHubActionsSpace, SubmodulesSpace, RustSpace, PythonSpace, BunSpace, PreCommitSpace
     ):
         bake_manage_content = True
 
-    with mock_ctx:
+    with mock_ctx, patch.object(bake_settings, "platform", platform):
         Everything().update(plan=True)
 
-    names = [row["STEP"] for row in _plan_table(capsys.readouterr().out)]
-    assert names == [
-        "managed-content-lock",
-        "brew-update",
-        "brew-upgrade",
-        "brew-cleanup",
-        "mise-upgrade",
-        "rustup",
-        "uv-python-upgrade",
-        "uv-tool-upgrade",
-        "action-pin-sources",
-        "pre-commit-autoupdate",
-        "bun-update",
-        "uv-upgrade",
-        "cargo-update",
-        "rust-version-check",
-        "submodules-update",
-        "actions-up",
-        "apply-migrations",
-        "managed-content-refresh",
-    ]
+    assert [row["STEP"] for row in _plan_table(capsys.readouterr().out)] == expected
 
 
 def test_update_stops_when_mise_upgrade_fails(real_ctx: Context) -> None:
@@ -1131,17 +1167,17 @@ def test_update_stops_when_mise_upgrade_fails(real_ctx: Context) -> None:
         patch.object(real_ctx, "run", side_effect=typer.Exit(1)),
         pytest.raises(typer.Exit),
     ):
-        BaseSpace().update(include=["mise-upgrade"])
+        BaseSpace().update(no_tiers=True, include=["mise-upgrade"])
 
     assert [entry.severity for entry in real_ctx.summary.entries] == ["error"]
 
 
 class LongNameSpace(HandoverSpace):
-    def _get_update_steps(self) -> UpdateSteps:
+    def _get_update_steps(self, **options: object) -> UpdateSteps:
         return (
             super()
-            ._get_update_steps()
-            .add({"a-step-with-a-long-name": UpdateStep(self._echo("long"), at="project")})
+            ._get_update_steps(**options)
+            .add({"a-step-with-a-long-name": UpdateStep(echo(self, "long"), at="project")})
         )
 
 
@@ -1165,11 +1201,11 @@ def test_the_rows_of_update_and_post_update_share_one_name_width(
 
 
 class WideningSpace(HandoverSpace):
-    def _get_update_steps(self) -> UpdateSteps:
+    def _get_update_steps(self, **options: object) -> UpdateSteps:
         # stands in for a step whose nested rows are wider than any step name
         return (
             super()
-            ._get_update_steps()
+            ._get_update_steps(**options)
             .add({"widens": UpdateStep(lambda: widen_step(40), at="project")})
         )
 

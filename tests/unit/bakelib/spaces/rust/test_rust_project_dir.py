@@ -36,7 +36,7 @@ def _cargo_runs(runs: list[Run]) -> list[Run]:
 class TestSubfolderCrate:
     def test_lint_runs_cargo_in_the_project_folder(self, project: Path, runs: list[Run]) -> None:
         with context(chdir=project, dry_run=True):
-            SubfolderSpace().lint(slow=1, include=_RUST_LINT_STEPS)
+            SubfolderSpace().lint(no_tiers=True, include=_RUST_LINT_STEPS)
 
         assert len(runs) == len(_RUST_LINT_STEPS)
         assert {run.cwd for run in runs} == {"rust"}
@@ -45,7 +45,7 @@ class TestSubfolderCrate:
         self, project: Path, runs: list[Run]
     ) -> None:
         with context(chdir=project, dry_run=True):
-            SubfolderSpace().update(include=["cargo-update", "rust-version-check"])
+            SubfolderSpace().update(no_tiers=True, include=["cargo-update", "rust-version-check"])
 
         assert sorted(_cargo_runs(runs), key=lambda run: run.cmd) == [
             Run("cargo update", "rust"),
@@ -102,8 +102,8 @@ class TestDefaultProjectFolder:
 
         with context(chdir=tmp_path, dry_run=True):
             space = RustSpace()
-            space.lint(slow=1, include=_RUST_LINT_STEPS)
-            space.update(include=["cargo-update"])
+            space.lint(no_tiers=True, include=_RUST_LINT_STEPS)
+            space.update(no_tiers=True, include=["cargo-update"])
             paths, key_files = space._get_ci_cache_paths(), space._get_ci_cache_key_files()
 
         assert {run.cwd for run in runs} == {None}

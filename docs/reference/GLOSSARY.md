@@ -84,7 +84,7 @@ _Avoid_: app
 
 **Step**:
 A named, timed unit of a command's work with its own pass or fail line.
-_Avoid_: group, section, phase, task (a bake command)
+_Avoid_: group, section, task (a bake command)
 
 **Stepped command**:
 A command built from named steps that a project can add to, replace or drop by name, such as lint, setup-dev and update.
@@ -96,12 +96,12 @@ _Avoid_: compose, chain, nest, merge
 **Tier**:
 The level of a stepped command a step belongs to, which decides whether it runs (lint: fast, slow). A run selects every tier up to a point, the default tier unless told otherwise.
 
-**Checkpoint**:
-A named point in a stepped command's run: its steps start only after every step at earlier checkpoints has finished.
-_Avoid_: stage, priority, hook, fixed-point step
+**Phase**:
+A named part of a stepped command's run that holds steps. Phases run in series: a step starts only after every step of the earlier phases has finished.
+_Avoid_: checkpoint, stage, priority, hook, fixed-point step
 
 **Context**:
-Something a stepped command holds open across the steps of one or more checkpoints and closes afterwards, such as a cloud impersonation or a version written into a file. The object bake passes to a command is written `ctx`, never "context".
+Something a stepped command holds open across the steps of one or more phases and closes afterwards, such as a cloud impersonation or a version written into a file. The object bake passes to a command is written `ctx`, never "context".
 _Avoid_: scope, wrapper, fixture
 
 **CI step**:

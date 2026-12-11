@@ -2,7 +2,7 @@ check-deploy-env-labels:
     name: check-deploy-env-labels
     permissions:
         pull-requests: read # read the deploy-* labels of the pull request
-    uses: wislertt/zerv/.github/workflows/shared-check-pr-labels-with-prefix.yml@26d8369cde3e039ad7f6b87fdb67d56b7ba7a288 # v0.8.49
+    uses: wislertt/zerv/.github/workflows/shared-check-pr-labels-with-prefix.yml@9ed6f1ceac790ad4eb3c5712a37b683f99f030b2 # v0.8.50
     with:
         prefix: "deploy-"
 
@@ -10,6 +10,6 @@ check-deploy-label:
     name: check-deploy-label
     permissions:
         pull-requests: read # read the deploy label of the pull request
-    uses: wislertt/zerv/.github/workflows/shared-check-pr-label-and-branch.yml@26d8369cde3e039ad7f6b87fdb67d56b7ba7a288 # v0.8.49
+    uses: wislertt/zerv/.github/workflows/shared-check-pr-label-and-branch.yml@9ed6f1ceac790ad4eb3c5712a37b683f99f030b2 # v0.8.50
     with:
         target_label: "deploy"

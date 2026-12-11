@@ -31,7 +31,7 @@ Steps and contexts take an optional one-line `help=`, shown in a last `HELP` col
 
 `lint` and `setup-dev` move onto the decorator, the platform dry run becomes a context over the `platform` phase, `around=` goes, and `update` stays hand-written on the runner's lower pieces. `assert-setup-dev` renames to `check-setup-dev`.
 
-Breaking changes ship in the beta with no aliases and no Migration: `--include` adds instead of filtering (ADR 0013, once ticket 17 folds ADR 0025 into it), the checkpoint names become phase names, and the command rename. The release note lists them.
+Breaking changes ship in the beta with no aliases and no Migration: `--include` adds instead of filtering (ADR 0013), the checkpoint names become phase names, and the command rename. The release note lists them.
 
 ## User Stories
 
@@ -94,11 +94,11 @@ Breaking changes ship in the beta with no aliases and no Migration: `--include` 
 - The build-time rule: a stepped command called while another stepped command builds its steps only builds its own and returns them. This is what makes `super().release(version).add(...)` work in an override and what lets a join take a member's steps. A shared option passed in such a call is an error. Called at any other time, a stepped command runs, then returns its `Steps`. The docs state the rule where they show an override, since a builder that calls `self.lint()` to lint before building lints nothing, with no error.
 - A method that does not return `Steps` fails with one line and exit 2 at the first run or `--plan`: `Stepped command 'release' returned NoneType: Bad.release must return Steps.` With a return annotation, a type checker also flags it on the decorator line.
 - For a type checker to accept shared options in a Python call (`self.release(exclude=[...])`), the method adds `**_: Unpack[SteppedOptions]`. It is optional: bakelib's own stepped commands carry it, a one-off command need not.
-- The shared options are today's ten plus `--no-tiers` (`-n`, `params.NoTiersOption`), eleven. The `params` option types and `run_stepped` stay exported, so a hand-written stepped command keeps working; `test_own_stepped_command.py` stays with it.
+- The shared options are today's ten plus `--no-tiers` (`-n`, `params.NoTiersOption`), eleven. Ticket 26 superseded the rest of this line: the option types live in `bake.params`, `run_stepped` is internal to `bake.steps.runner`, and a command that must do work after the run takes the shared options through `@stepped_options`.
 
 ### Selection
 
-- The model (ADR 0013, once ticket 17 folds ADR 0025 into it): the tiers pick a base, `--include` adds steps to it whatever their tier, `--exclude` removes steps and still wins, `--no-tiers` (`-n`, Python argument `no_tiers=True`) starts from no steps on a command with tiers and on one without.
+- The model (ADR 0013): the tiers pick a base, `--include` adds steps to it whatever their tier, `--exclude` removes steps and still wins, `--no-tiers` (`-n`, Python argument `no_tiers=True`) starts from no steps on a command with tiers and on one without.
 - `--no-tiers` cannot be used with `-s`, `-f`, `--tier` or `-a`. With no `--include` it is an error, exit code 2: `✗ --no-tiers selects no step. Add --include NAME, or for a dry run put -n before the command: bake -n deploy.`
 - `-n` after the command is `--no-tiers`; before it, the dry run. The launcher stops reading global options at the first argument, as it does for `-v`, `-f` and `-c`. The empty-selection error is what makes a mistyped `bake deploy -n` safe, and the spec states the two rules together.
 - `-s`, `-f`, `--tier` and `-a` combine with `--include`; nothing is silently ignored any more.
@@ -183,10 +183,10 @@ def _get_build_steps(self, version: str) -> Steps[Step]:
 - No `before=`, `then=` or `around=` on the decorator.
 - `around=` goes, from the runner too, with no alias. Its one use becomes the platform context above.
 - `update` and the hidden `post-update` stay hand-written on the runner's lower pieces with `then=`, which stay internal with `update` their only caller. It needs the plan before the run, the raw flags, a shared row width and a merged tally; a phase that starts a new process was rejected as a concept built for one user. The lower pieces run contexts, since update's `platform` phase carries the same context as setup-dev's, before `post`, so it opens and closes in the first process.
-- No helper for the hand-written options: `update` and `post-update` write the eleven shared options out, and a test compares their names, types and help to the decorator's, `post-update` having no `--plan` as the stated exception. `_UpdateFlags` passes `--no-tiers` on to `post-update`.
+- `update` and `post-update` take the eleven shared options through `@stepped_options` (ticket 26 superseded writing them out), and a test checks they match the decorator's, `post-update` having no `--plan` as the stated exception. `_UpdateFlags` passes `--no-tiers` on to `post-update`.
 - `update` cannot be a member command: `Steps.join` refuses steps that did not come from a decorated command.
 - The docs wording "every platform-tier step runs as a dry run" changes to the phase rule. `assert-setup-dev` calls `lint(all_tiers=True)` from Python, which the decorator supports.
-- The stepped commands page shows the decorator as the only full example; the hand-written `run_stepped` form is one short paragraph: it exists, it takes the same options, and it is for a method that must do work after the run.
+- The stepped commands page shows the decorator as the only full example; `@stepped_options` gets one short paragraph (ticket 26 superseded the `run_stepped` one): it takes the same options, and it is for a method that must do work after the run.
 
 ### Conventions the spec states
 

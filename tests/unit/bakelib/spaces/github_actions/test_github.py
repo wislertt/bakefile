@@ -322,7 +322,9 @@ class TestRemoveActionlintMigration:
             ),
             patch("bakelib.spaces.base._tools.install_mise_tools"),
         ):
-            GitHubActionsSpace().setup_dev(include=["apply-migrations", "mise-tools"])
+            GitHubActionsSpace().setup_dev(
+                no_tiers=True, include=["apply-migrations", "mise-tools"]
+            )
 
         cmds = [cmd for cmd, _ in calls]
         assert cmds.index("mise unuse actionlint") < cmds.index("mise use 'jactionlint'")

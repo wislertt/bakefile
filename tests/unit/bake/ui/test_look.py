@@ -2,9 +2,18 @@ import io
 
 import pytest
 from rich.console import Console
+from rich.text import Text
 
 from bake.ui.logger.capsys import strip_ansi
-from bake.ui.look import UNICODE_MARKS, format_duration, gutter_block, print_lines
+from bake.ui.look import (
+    UNICODE_MARKS,
+    RowName,
+    format_duration,
+    gutter_block,
+    print_lines,
+    result_line,
+    start_line,
+)
 
 
 def printed(*, terminal: bool, interactive: bool | None = None) -> list[str]:
@@ -63,3 +72,22 @@ def test_a_group_stays_in_the_gutter_as_the_outer_group_is_open() -> None:
     console = Console(file=file, width=30, force_terminal=False)
     print_lines(console, gutter_block(["::group::inner", "::endgroup::"], marks=UNICODE_MARKS))
     assert file.getvalue().splitlines() == ["  │ ::group::inner", "  │ ::endgroup::"]
+
+
+def _styles(line: Text) -> dict[str, str]:
+    return {line.plain[span.start : span.end]: str(span.style) for span in line.spans}
+
+
+def test_a_context_row_shows_its_verb_in_blue_and_its_name_bold() -> None:
+    name = RowName("open", "warm-marker")
+
+    for line in (start_line(name, None), result_line(name, 0, 0.1)):
+        assert "open warm-marker" in line.plain
+        assert _styles(line)["open"] == "blue"
+        assert _styles(line)[" warm-marker"] == "bold"
+
+
+def test_a_step_row_named_like_a_context_row_stays_bold() -> None:
+    line = result_line("open warm-marker", 0, 0.1)
+
+    assert _styles(line)["open warm-marker"] == "bold"

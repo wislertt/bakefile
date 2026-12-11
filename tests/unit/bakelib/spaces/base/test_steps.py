@@ -1,12 +1,20 @@
 from collections.abc import Mapping
-from dataclasses import FrozenInstanceError
+from dataclasses import FrozenInstanceError, fields
 
 import pytest
 
-from bakelib import LINT_TIERS, LintStep, LintSteps, Step
+from bake import Step
+from bakelib import LINT_TIERS, LintStep, LintSteps
+from tests.utils.stepped import documented_first_column
 
 
 def _noop() -> None: ...
+
+
+def test_the_stepped_commands_page_lists_every_step_field() -> None:
+    documented = [cell.strip("`") for cell in documented_first_column("## A step")]
+
+    assert documented == [field.name for field in fields(Step)]
 
 
 class TestStep:

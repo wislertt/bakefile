@@ -1,7 +1,7 @@
 # `Steps.join`
 
 Type: task
-Status: ready-for-agent
+Status: resolved
 Blocked by: 15, 16
 
 [Joining stepped commands](03-joining-stepped-commands.md), with the shared-step and shared-context answers of [A step or context shared by two member commands](11-shared-step-or-context-in-a-join.md). Prototypes: `join.py` and the trials `_join.py`, `_shape_infra.py` on `prototype/stepped-commands`. The glossary term Join already exists; "joined command" and "member command" are plain prose words, not glossary terms.
@@ -33,8 +33,18 @@ def bd(self, version: VersionOption = None, registry: RegistryOption = "pypi") -
 
 ## Acceptance criteria
 
-- [ ] A joined command on a test bakebook plans and runs with prefixed phases, one tally and the flag rule above
-- [ ] The tier-list rules hold: shared list taken, differing lists refused naming both, stated list honoured, member-without-none takes the first tier and `-f` keeps it
-- [ ] The step-name clash, the same member twice and the builder-collection refusal each fail with the spec's lines and exit codes
-- [ ] A joined command works as a member command (double prefix) and accepts the verbs after the join
-- [ ] The bakebook-plans-every-command test exists and catches a clash
+- [x] A joined command on a test bakebook plans and runs with prefixed phases, one tally and the flag rule above
+- [x] The tier-list rules hold: shared list taken, differing lists refused naming both, stated list honoured, member-without-none takes the first tier and `-f` keeps it
+- [x] The step-name clash, the same member twice and the builder-collection refusal each fail with the spec's lines and exit codes
+- [x] A joined command works as a member command (double prefix) and accepts the verbs after the join
+- [x] The bakebook-plans-every-command test exists and catches a clash
+
+## Comments
+
+Resolved on 2026-12-10. Decisions made at implementation:
+
+- `Steps.join` lives in `src/bakelib/spaces/base/steps.py` with module helpers `_command_names` (every refusal and the step-name clash), `_joined_tiers` and `_phases_at_join`. `_phases_at_join(name, member)` maps each member phase to its joined name, `None` to the member's name for a member with no phases; ticket 19 can map a member's context phases through it, a whole-command context taking all the mapping's values.
+- The spec gives no exact error lines for the join, so they were written here: "The member commands' tiers differ: 'build' has fast, slow (default fast); 'verify' has ... Give Steps.join tiers= and default_tier=.", "'build' is a member command twice.", "Step 'wheel' is in both 'build' and 'package', so they cannot be joined. Rename one of the two after what it serves.", and a builder's collection or a plain command's `None` each get a "Steps.join takes what a stepped command returns" line. `default_tier=` without `tiers=` is refused.
+- A one-member join gives its phase the member's name (`deploy`); `deploy:apply` appears one level up, when that join is a member of `bd`.
+- `plan_every_stepped_command(bakebook, ctx)` in `tests/utils/stepped.py` runs `--plan` on every registered stepped command and returns each exit code.
+- Docs: a "Joining stepped commands" subsection under "Your own stepped command" in `docs/site/bakelib/stepped-commands.mdx`, with both forms of a shared value, the rename rule and the guard on `self`; ticket 25 reworks the page.

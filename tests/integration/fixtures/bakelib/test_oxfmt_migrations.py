@@ -112,9 +112,9 @@ def apply(
     try:
         with ctx:
             if update:
-                space.update(include=include)
+                space.update(no_tiers=True, include=include)
             else:
-                space.setup_dev(include=include)
+                space.setup_dev(no_tiers=True, include=include)
     except typer.Exit as e:
         return int(e.exit_code)
     return 0
@@ -152,7 +152,7 @@ def assert_settled(space: BaseSpace, folder: Path, monkeypatch: pytest.MonkeyPat
         pending = [key for key, m in space.collect_migrations().items() if m.check(ctx)]
         assert pending == []
         # what `bake lint` reports must agree
-        space.lint(include=["pending-migrations"])
+        space.lint(no_tiers=True, include=["pending-migrations"])
 
 
 def assert_no_lint_diff(oxfmt: str, folder: Path, before: str | None) -> None:
@@ -500,7 +500,7 @@ def test_bake_setup_dev_in_a_nested_folder_under_the_root_config(
     write(repo, {"oxfmt.config.ts": ts_config(ROOT)})
     write(repo / "svc", {**PRETTIERRC, "bakefile.py": textwrap.dedent(OFF_BAKEFILE)})
 
-    result = bake(repo / "svc", "setup-dev", "--include", "apply-migrations")
+    result = bake(repo / "svc", "setup-dev", "--no-tiers", "--include", "apply-migrations")
 
     assert result.returncode == 0, result.stdout + result.stderr
     assert not (repo / "svc" / "oxfmt.config.ts").exists()
@@ -514,7 +514,7 @@ def test_bake_setup_dev_switching_the_root_to_managed_content(
     _ = real_bake
     write(repo, {**PRETTIERRC, "bakefile.py": textwrap.dedent(ON_BAKEFILE)})
 
-    args = ("--include", "apply-migrations", "--include", "managed-content-sync")
+    args = ("--no-tiers", "--include", "apply-migrations", "--include", "managed-content-sync")
     result = bake(repo, "setup-dev", *args)
 
     assert result.returncode == 0, result.stdout + result.stderr
@@ -528,7 +528,7 @@ def test_bake_update_applies_them_too(
     _ = real_bake
     write(repo, {**PRETTIERRC, "bakefile.py": textwrap.dedent(OFF_BAKEFILE)})
 
-    result = bake(repo, "update", "--include", "apply-migrations")
+    result = bake(repo, "update", "--no-tiers", "--include", "apply-migrations")
 
     assert result.returncode == 0, result.stdout + result.stderr
     assert listing(repo) == sorted(["bakefile.py", *CONVERTED_FILES])
@@ -544,7 +544,7 @@ def test_bake_foreach_setup_dev_across_nested_bakebooks(
         write(repo / name, {**PRETTIERRC, "bakefile.py": textwrap.dedent(OFF_BAKEFILE)})
 
     # nothing covers the nested folders yet, so each converts its own
-    result = bake(repo, "foreach", "setup-dev", "--include", "apply-migrations")
+    result = bake(repo, "foreach", "setup-dev", "--no-tiers", "--include", "apply-migrations")
     assert result.returncode == 0, result.stdout + result.stderr
     for name in ("a", "b"):
         assert listing(repo / name) == sorted(["bakefile.py", *CONVERTED_FILES])
@@ -555,7 +555,7 @@ def test_bake_foreach_setup_dev_across_nested_bakebooks(
     write(repo / "c", {**PRETTIERRC, "bakefile.py": textwrap.dedent(OFF_BAKEFILE)})
     meta = META_BAKEFILE.replace('["a", "b"]', '["c"]')
     write(repo, {"bakefile.py": textwrap.dedent(meta)})
-    result = bake(repo, "foreach", "setup-dev", "--include", "apply-migrations")
+    result = bake(repo, "foreach", "setup-dev", "--no-tiers", "--include", "apply-migrations")
     assert result.returncode == 0, result.stdout + result.stderr
     assert listing(repo / "c") == [".prettierrc.json", "bakefile.py"]
     assert_formats_like(oxfmt, repo / "c", ROOT, tmp_path)

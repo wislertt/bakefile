@@ -650,7 +650,7 @@ class TestVerbose:
         self, runners: dict[str, list[FakeRunner]]
     ) -> None:
         class RootSpace(BaseSpace, MetaBakebook):
-            def _get_lint_steps(self) -> LintSteps:
+            def _get_lint_steps(self, **_: object) -> LintSteps:
                 return lint_steps(
                     {
                         "examples": LintStep(

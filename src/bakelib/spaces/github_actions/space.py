@@ -8,7 +8,7 @@ import typer
 from bake import Context, console
 from bakelib.bakebooks.misc import CiVars
 from bakelib.spaces.base import (
-    PROJECT_CHECKPOINT,
+    PROJECT_PHASE,
     BaseSpace,
     LintStep,
     LintSteps,
@@ -55,10 +55,10 @@ class GitHubActionsSpace(BaseSpace, CiVars):
     def _get_migrations(self) -> dict[str, Migration]:
         return {**super()._get_migrations(), "remove-actionlint": RemoveActionlint()}
 
-    def _get_lint_steps(self) -> LintSteps:
+    def _get_lint_steps(self, **options: object) -> LintSteps:
         return (
             super()
-            ._get_lint_steps()
+            ._get_lint_steps(**options)
             .add(
                 {
                     "jactionlint": LintStep(
@@ -123,12 +123,16 @@ class GitHubActionsSpace(BaseSpace, CiVars):
     def _run_action_pin_sources_step(self) -> None:
         self._bump_action_pin_sources()
 
-    def _get_update_steps(self) -> UpdateSteps:
-        steps = super()._get_update_steps()
-        project = [name for name, step in steps.items() if step.at == PROJECT_CHECKPOINT]
+    def _get_update_steps(self, **options: object) -> UpdateSteps:
+        steps = super()._get_update_steps(**options)
+        project = [name for name, step in steps.items() if step.at == PROJECT_PHASE]
         steps.add(
             {
-                "action-pin-sources": UpdateStep(self._run_action_pin_sources_step, at="project"),
+                "action-pin-sources": UpdateStep(
+                    self._run_action_pin_sources_step,
+                    at="project",
+                    help="Bump the action pins in the listed source files",
+                ),
                 "actions-up": UpdateStep(self._actions_up, at="project", parallel=True),
             }
         )

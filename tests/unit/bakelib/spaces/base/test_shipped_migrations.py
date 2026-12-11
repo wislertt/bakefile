@@ -439,7 +439,7 @@ class TestLintReportsThem:
         key: str,
     ) -> None:
         with mock_ctx, pytest.raises(typer.Exit):
-            space_cls().lint(include=["pending-migrations"])
+            space_cls().lint(no_tiers=True, include=["pending-migrations"])
 
         err = strip_ansi(capsys.readouterr().err)
         assert f"Migration {key} applies" in err

@@ -18,7 +18,7 @@ from bakelib.spaces.base import (
     UpdateStep,
     UpdateSteps,
 )
-from bakelib.spaces.base.machine_lock import RUSTUP_MACHINE_LOCK
+from bakelib.spaces.base.steps import RUSTUP_MACHINE_LOCK
 from bakelib.utils.dry_run import echo_would_remove, echo_would_set_version
 from bakelib.utils.project_dir import find_up, folder_and_parents, in_project_dir, project_cwd
 
@@ -218,7 +218,7 @@ class RustSpace(BaseSpace):
         tools["cargo-tarpaulin"] = None
         return tools
 
-    def _get_setup_dev_steps(self) -> SetupDevSteps:
+    def _get_setup_dev_steps(self, **options: object) -> SetupDevSteps:
         # rustup races on a concurrent run in another bake process
         rustup = SetupDevStep(
             self._setup_rustup,
@@ -227,7 +227,7 @@ class RustSpace(BaseSpace):
             parallel=True,
             machine_lock=RUSTUP_MACHINE_LOCK,
         )
-        return super()._get_setup_dev_steps().add({"rustup": rustup})
+        return super()._get_setup_dev_steps(**options).add({"rustup": rustup})
 
     def _setup_rustup(self) -> None:
         run_rustup_update(self.ctx.run, dry_run=self.ctx.dry_run)
@@ -246,12 +246,12 @@ class RustSpace(BaseSpace):
     def _get_ci_cache_key_files(self) -> set[str]:
         return super()._get_ci_cache_key_files() | {find_up(self.rust_project_dir, CARGO_LOCK)}
 
-    def _get_lint_steps(self) -> LintSteps:
+    def _get_lint_steps(self, **options: object) -> LintSteps:
         cwd = project_cwd(self.rust_project_dir)
         formatter = partial(self._command_lint_step, tier="fast", at="format", cwd=cwd)
         return (
             super()
-            ._get_lint_steps()
+            ._get_lint_steps(**options)
             .add(
                 {
                     "cargo-sort": formatter("cargo sort"),
@@ -268,14 +268,14 @@ class RustSpace(BaseSpace):
             )
         )
 
-    def _get_update_steps(self) -> UpdateSteps:
+    def _get_update_steps(self, **options: object) -> UpdateSteps:
         project = partial(UpdateStep, at="project", parallel=True)
         steps = (
             super()
-            ._get_update_steps()
+            ._get_update_steps(**options)
             .add(
                 {
-                    # at a checkpoint before project, so rust-version-check reads the new toolchain
+                    # in a phase before project, so rust-version-check reads the new toolchain
                     "rustup": UpdateStep(
                         lambda: run_rustup_update(self.ctx.run, dry_run=self.ctx.dry_run),
                         tier="tools",
@@ -286,7 +286,8 @@ class RustSpace(BaseSpace):
                     "rust-version-check": project(
                         lambda: check_rust_version_matches_stable(
                             self.ctx, cwd=project_cwd(self.rust_project_dir)
-                        )
+                        ),
+                        help="Warn when the project's Rust differs from stable",
                     ),
                 }
             )

@@ -14,20 +14,19 @@ import json
 import os
 from pathlib import Path
 
-from bake import command
+from bake import Steps, command
 from bakelib import (
-    UPDATE_CHECKPOINTS,
+    UPDATE_PHASES,
     UPDATE_DEFAULT_TIER,
     UPDATE_TIERS,
     BaseSpace,
-    Steps,
     UpdateStep,
     UpdateSteps,
 )
 
 
 class HandoverSpace(BaseSpace):
-    def _get_update_steps(self) -> UpdateSteps:
+    def _get_update_steps(self, **options: object) -> UpdateSteps:
         return Steps(
             {
                 "greet": UpdateStep(lambda: self.ctx.run("echo greet"), at="project"),
@@ -36,7 +35,7 @@ class HandoverSpace(BaseSpace):
                 "remark-after": UpdateStep(lambda: self._remark("post-update"), at="post"),
                 "nested-bake": UpdateStep(lambda: self.ctx.run("bake seen"), at="post"),
             },
-            checkpoints=UPDATE_CHECKPOINTS,
+            phases=UPDATE_PHASES,
             tiers=UPDATE_TIERS,
             default_tier=UPDATE_DEFAULT_TIER,
         )

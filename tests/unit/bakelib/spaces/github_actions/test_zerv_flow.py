@@ -17,7 +17,7 @@ from bake.ui.logger import strip_ansi
 from bakelib.managed_content import ManagedContentError, ManagedFile
 from bakelib.spaces import github_actions
 from bakelib.spaces.base import BaseSpace, CiStep
-from bakelib.spaces.base.steps import CiPhase
+from bakelib.spaces.base.steps import CiHook
 from bakelib.spaces.github_actions import (
     ZERV_CD_VERSIONING,
     ZERV_CHECK_DEPLOY_ENV_LABELS,
@@ -1813,15 +1813,15 @@ class PreCommitStepWithSecret(BunOnFlow):
 
 
 class StepEndingOnItsPin(BunOnFlow):
-    phase: ClassVar[CiPhase] = "after_test"
+    hook: ClassVar[CiHook] = "after_test"
 
     def _get_ci_steps(self) -> dict[str, CiStep]:
         text = "- name: report\n  uses: company/report-action@v1\n"
-        return {**super()._get_ci_steps(), "report": CiStep(self.phase, text, frozenset({"test"}))}
+        return {**super()._get_ci_steps(), "report": CiStep(self.hook, text, frozenset({"test"}))}
 
 
 class StepEndingOnItsPinAfterInstall(StepEndingOnItsPin):
-    phase: ClassVar[CiPhase] = "after_install"
+    hook: ClassVar[CiHook] = "after_install"
 
 
 class TestSharedWorkflows:
@@ -1844,7 +1844,7 @@ class TestSharedWorkflows:
         assert "editable block 'test_steps' needs fixed text that is not blank" in err
         assert "'pin_test_company_report_action'" in err
 
-    def test_a_step_that_ends_on_its_pin_in_an_earlier_phase_renders(self, tmp_path: Path) -> None:
+    def test_a_step_that_ends_on_its_pin_at_an_earlier_hook_renders(self, tmp_path: Path) -> None:
         text = _sync(StepEndingOnItsPinAfterInstall, tmp_path)[TEST_WORKFLOW]
 
         assert (

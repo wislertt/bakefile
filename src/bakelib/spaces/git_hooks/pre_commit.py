@@ -100,8 +100,8 @@ class PreCommitSpace(BaseSpace):
         hook_types = " ".join(f"--hook-type {stage}" for stage in self._hook_types())
         self.ctx.run(f"pre-commit install {hook_types}")
 
-    def _get_setup_dev_steps(self) -> SetupDevSteps:
-        steps = super()._get_setup_dev_steps()
+    def _get_setup_dev_steps(self, **options: object) -> SetupDevSteps:
+        steps = super()._get_setup_dev_steps(**options)
         if not self._hook_types():
             return steps
         return steps.add(
@@ -112,8 +112,8 @@ class PreCommitSpace(BaseSpace):
             }
         )
 
-    def _get_update_steps(self) -> UpdateSteps:
+    def _get_update_steps(self, **options: object) -> UpdateSteps:
         autoupdate = UpdateStep(
             lambda: self.ctx.run("pre-commit autoupdate"), at="project", parallel=True
         )
-        return super()._get_update_steps().add({"pre-commit-autoupdate": autoupdate})
+        return super()._get_update_steps(**options).add({"pre-commit-autoupdate": autoupdate})

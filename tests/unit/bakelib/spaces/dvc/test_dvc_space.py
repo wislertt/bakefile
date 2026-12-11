@@ -639,12 +639,12 @@ class TestLifecycleHooks:
         assert "No dvc repo" in output
 
     @pytest.mark.usefixtures("synced")
-    def test_assert_setup_dev_probes_remote(
+    def test_check_setup_dev_probes_remote(
         self, mock_ctx: Context, capsys: pytest.CaptureFixture
     ) -> None:
         space = DvcSpaceImpl()
         with mock_ctx:
-            space.assert_setup_dev(fast=1)
+            space.check_setup_dev(fast=1)
         err = strip_ansi(capsys.readouterr().err)
         assert "dvc ls-url s3://test-bucket\n" in err
         assert f"{MARKS.start} Probing dvc remote" in err

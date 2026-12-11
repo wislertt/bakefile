@@ -124,11 +124,11 @@ class MyBakebook(
         jobs.ci.deploy_without_env.shown = True
         return jobs
 
-    def _get_update_steps(self) -> UpdateSteps:
+    def _get_update_steps(self, **options: object) -> UpdateSteps:
         # alone, so after the project batch: locked-pins re-locks what uv-upgrade wrote
         return (
             super()
-            ._get_update_steps()
+            ._get_update_steps(**options)
             .add(
                 {
                     "locked-pins-update": UpdateStep(self._update_locked_pins, at="project"),
@@ -189,10 +189,10 @@ class MyBakebook(
         if changes and not self.ctx.dry_run:
             TOOL_PINS_PATH.write_text(new_text)
 
-    def _get_lint_steps(self) -> LintSteps:
+    def _get_lint_steps(self, **options: object) -> LintSteps:
         return (
             super()
-            ._get_lint_steps()
+            ._get_lint_steps(**options)
             .add({"locked-pins": LintStep(self._guard_locked_pins, at="check", parallel=True)})
         )
 

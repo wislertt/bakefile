@@ -131,7 +131,7 @@ class TestSetupDevSteps:
         monkeypatch.chdir(tmp_path)
         space = FnoxSpace(fnox_age_key_file=key_file)
         with mock_ctx:
-            space.setup_dev(include=["fnox-*"])
+            space.setup_dev(no_tiers=True, include=["fnox-*"])
         err = strip_ansi(capsys.readouterr().err)
         assert "age-keygen" in err
 
@@ -173,7 +173,7 @@ class TestAssertSetupDev:
         class Demo(FnoxSpace[str | None]):
             fnox_bootstrap_secrets: ClassVar[Mapping[str, str]] = {"FNOX_X_TOKEN": "Tok"}
 
-            def _get_lint_steps(self) -> LintSteps:
+            def _get_lint_steps(self, **_: object) -> LintSteps:
                 raise AssertionError("fast=2 must skip lint")
 
             def test(self) -> None:
@@ -182,7 +182,7 @@ class TestAssertSetupDev:
         space = Demo(fnox_age_key_file=tmp_path / "age.txt")
         try:
             with mock_ctx:
-                space.assert_setup_dev(fast=2)
+                space.check_setup_dev(fast=2)
         finally:
             os.environ.pop("FNOX_X_TOKEN", None)
         err = strip_ansi(capsys.readouterr().err)

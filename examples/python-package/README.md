@@ -47,7 +47,7 @@ bake hello
 bake setup-dev
 
 # Assert development environment setup
-bake assert-setup-dev
+bake check-setup-dev
 
 # Run linters and formatters
 bake lint

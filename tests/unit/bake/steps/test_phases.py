@@ -1,9 +1,8 @@
 import pytest
 
-from bakelib import Step, Steps
-from bakelib.spaces.base.steps import StepsError
+from bake import Step, Steps, StepsError
 
-CHECKPOINTS = ("pre", "main", "post")
+PHASES = ("pre", "main", "post")
 
 
 def _noop() -> None: ...
@@ -18,17 +17,17 @@ def _parallel(at: str | None = None, **kwargs: object) -> Step:
 
 
 def _steps(steps: dict[str, Step] | None = None) -> Steps[Step]:
-    return Steps(steps, checkpoints=CHECKPOINTS)
+    return Steps(steps, phases=PHASES)
 
 
-class TestWithoutCheckpoints:
+class TestWithoutPhases:
     def test_steps_run_in_declared_order(self) -> None:
         steps = Steps({"b": _step(), "a": _step(), "c": _step()})
 
         assert steps.run_order() == [("b",), ("a",), ("c",)]
 
     def test_at_is_an_error(self) -> None:
-        with pytest.raises(StepsError, match="no checkpoints, so 'a' cannot use at="):
+        with pytest.raises(StepsError, match="no phases, so 'a' cannot use at="):
             Steps({"a": _step("main")})
 
     def test_after_still_orders_steps(self) -> None:
@@ -40,43 +39,43 @@ class TestWithoutCheckpoints:
         assert Steps().run_order() == []
 
 
-class TestCheckpoints:
-    def test_checkpoints_run_in_series_whatever_the_declared_order(self) -> None:
+class TestPhases:
+    def test_phases_run_in_series_whatever_the_declared_order(self) -> None:
         steps = _steps({"late": _step("post"), "mid": _step("main"), "early": _step("pre")})
 
         assert steps.run_order() == [("early",), ("mid",), ("late",)]
 
-    def test_one_checkpoint_keeps_declared_order(self) -> None:
-        steps = Steps({"b": _step("only"), "a": _step("only")}, checkpoints=["only"])
+    def test_one_phase_keeps_declared_order(self) -> None:
+        steps = Steps({"b": _step("only"), "a": _step("only")}, phases=["only"])
 
         assert steps.run_order() == [("b",), ("a",)]
 
-    def test_an_empty_checkpoint_is_passed_over(self) -> None:
+    def test_an_empty_phase_is_passed_over(self) -> None:
         steps = _steps({"a": _step("pre"), "b": _step("post")})
 
         assert steps.run_order() == [("a",), ("b",)]
 
-    def test_duplicate_checkpoint_names_are_an_error(self) -> None:
-        with pytest.raises(StepsError, match="Checkpoints repeat a name: 'main'"):
-            Steps(checkpoints=["pre", "main", "main"])
+    def test_duplicate_phase_names_are_an_error(self) -> None:
+        with pytest.raises(StepsError, match="Phases repeat a name: 'main'"):
+            Steps(phases=["pre", "main", "main"])
 
-    def test_a_step_without_at_is_an_error_listing_the_checkpoints(self) -> None:
+    def test_a_step_without_at_is_an_error_listing_the_phases(self) -> None:
         with pytest.raises(
-            StepsError, match=r"'a' has no checkpoint: give it at=\. Checkpoints: pre, main, post\."
+            StepsError, match=r"'a' has no phase: give it at=\. Phases: pre, main, post\."
         ):
             _steps({"a": _step()})
 
-    def test_an_unknown_checkpoint_suggests_the_closest_and_lists_them(self) -> None:
+    def test_an_unknown_phase_suggests_the_closest_and_lists_them(self) -> None:
         with pytest.raises(
             StepsError,
-            match=r"'a' is at 'mian', which is no checkpoint\. Did you mean 'main'\? "
-            r"Checkpoints: pre, main, post\.",
+            match=r"'a' is in 'mian', which is no phase\. Did you mean 'main'\? "
+            r"Phases: pre, main, post\.",
         ):
             _steps({"a": _step("mian")})
 
 
 class TestAfter:
-    def test_after_inside_a_checkpoint_orders_steps(self) -> None:
+    def test_after_inside_a_phase_orders_steps(self) -> None:
         steps = _steps({"b": _step("main", after="a"), "a": _step("main")})
 
         assert steps.run_order() == [("a",), ("b",)]
@@ -98,17 +97,17 @@ class TestAfter:
 
         assert steps.run_order() == [("a",), ("b",), ("c",)]
 
-    def test_after_naming_an_earlier_checkpoint_has_no_effect(self) -> None:
+    def test_after_naming_an_earlier_phase_has_no_effect(self) -> None:
         steps = _steps({"a": _step("pre"), "b": _step("main"), "c": _step("main", after="a")})
 
         assert steps.run_order() == [("a",), ("b",), ("c",)]
 
-    def test_after_naming_a_later_checkpoint_is_an_error(self) -> None:
+    def test_after_naming_a_later_phase_is_an_error(self) -> None:
         steps = _steps({"late": _step("post"), "a": _step("main", after="late")})
 
         with pytest.raises(
             StepsError,
-            match="'a' is at 'main' but waits for 'late', which is at the later checkpoint 'post'",
+            match="'a' is in 'main' but waits for 'late', which is in the later phase 'post'",
         ):
             steps.run_order()
 
@@ -236,7 +235,7 @@ class TestParallel:
 
         assert steps.run_order() == [("a", "b", "c"), ("late",)]
 
-    def test_parallel_groups_do_not_cross_checkpoints(self) -> None:
+    def test_parallel_groups_do_not_cross_phases(self) -> None:
         steps = _steps({"a": _parallel("pre"), "b": _parallel("main")})
 
         assert steps.run_order() == [("a",), ("b",)]
@@ -292,15 +291,15 @@ class TestChangingSteps:
         with pytest.raises(StepsError, match="'b' waits for 'a', which was removed"):
             steps.run_order()
 
-    def test_replace_moving_a_step_to_another_checkpoint_moves_it(self) -> None:
+    def test_replace_moving_a_step_to_another_phase_moves_it(self) -> None:
         steps = _steps({"a": _step("main"), "b": _step("main")}).replace("b", at="pre")
 
         assert steps.run_order() == [("b",), ("a",)]
 
-    def test_replace_with_an_unknown_checkpoint_is_an_error(self) -> None:
+    def test_replace_with_an_unknown_phase_is_an_error(self) -> None:
         steps = _steps({"a": _step("main")})
 
-        with pytest.raises(StepsError, match="'a' is at 'pots', which is no checkpoint"):
+        with pytest.raises(StepsError, match="'a' is in 'pots', which is no phase"):
             steps.replace("a", at="pots")
 
     def test_replace_of_a_misspelt_step_suggests_the_closest(self) -> None:
@@ -319,7 +318,7 @@ class TestChangingSteps:
             steps.remove("bta")
 
 
-class TestAddCheckpoint:
+class TestAddPhase:
     @pytest.mark.parametrize(
         ("after", "expected"),
         [
@@ -328,30 +327,28 @@ class TestAddCheckpoint:
             ("post", ["pre", "main", "post", "mine"]),
         ],
     )
-    def test_a_child_checkpoint_goes_after_the_one_named(
-        self, after: str, expected: list[str]
-    ) -> None:
-        steps = _steps().add_checkpoint("mine", after=after)
+    def test_a_child_phase_goes_after_the_one_named(self, after: str, expected: list[str]) -> None:
+        steps = _steps().add_phase("mine", after=after)
 
-        assert list(steps.checkpoints) == expected
+        assert list(steps.phases) == expected
 
-    def test_steps_at_a_child_checkpoint_run_in_its_place(self) -> None:
+    def test_steps_at_a_child_phase_run_in_its_place(self) -> None:
         steps = _steps({"a": _step("pre"), "b": _step("main")})
-        steps.add_checkpoint("mine", after="pre").add({"c": _step("mine")})
+        steps.add_phase("mine", after="pre").add({"c": _step("mine")})
 
         assert steps.run_order() == [("a",), ("c",), ("b",)]
 
-    def test_an_unknown_anchor_suggests_the_closest_checkpoint(self) -> None:
+    def test_an_unknown_anchor_suggests_the_closest_phase(self) -> None:
         with pytest.raises(
             StepsError,
-            match=r"No checkpoint named 'mian'\. Did you mean 'main'\? "
-            r"Checkpoints: pre, main, post",
+            match=r"No phase named 'mian'\. Did you mean 'main'\? "
+            r"Phases: pre, main, post",
         ):
-            _steps().add_checkpoint("mine", after="mian")
+            _steps().add_phase("mine", after="mian")
 
-    def test_a_repeated_checkpoint_name_is_an_error(self) -> None:
-        with pytest.raises(StepsError, match="Checkpoint 'main' already exists"):
-            _steps().add_checkpoint("main", after="pre")
+    def test_a_repeated_phase_name_is_an_error(self) -> None:
+        with pytest.raises(StepsError, match="Phase 'main' already exists"):
+            _steps().add_phase("main", after="pre")
 
     @pytest.mark.parametrize(
         ("before", "expected"),
@@ -361,54 +358,54 @@ class TestAddCheckpoint:
             ("post", ["pre", "main", "mine", "post"]),
         ],
     )
-    def test_a_child_checkpoint_goes_before_the_one_named(
+    def test_a_child_phase_goes_before_the_one_named(
         self, before: str, expected: list[str]
     ) -> None:
-        steps = _steps().add_checkpoint("mine", before=before)
+        steps = _steps().add_phase("mine", before=before)
 
-        assert list(steps.checkpoints) == expected
+        assert list(steps.phases) == expected
 
-    def test_steps_at_a_checkpoint_before_the_first_run_first(self) -> None:
+    def test_steps_at_a_phase_before_the_first_run_first(self) -> None:
         steps = _steps({"a": _step("pre"), "b": _step("main")})
-        steps.add_checkpoint("mine", before="pre").add({"c": _step("mine")})
+        steps.add_phase("mine", before="pre").add({"c": _step("mine")})
 
         assert steps.run_order() == [("c",), ("a",), ("b",)]
 
-    def test_an_unknown_before_suggests_the_closest_checkpoint(self) -> None:
+    def test_an_unknown_before_suggests_the_closest_phase(self) -> None:
         with pytest.raises(
             StepsError,
-            match=r"No checkpoint named 'psot'\. Did you mean 'post'\? "
-            r"Checkpoints: pre, main, post\.",
+            match=r"No phase named 'psot'\. Did you mean 'post'\? "
+            r"Phases: pre, main, post\.",
         ):
-            _steps().add_checkpoint("mine", before="psot")
+            _steps().add_phase("mine", before="psot")
 
     def test_both_before_and_after_is_an_error(self) -> None:
         with pytest.raises(
-            StepsError, match=r"Place checkpoint 'mine' with before= or after=, not both\."
+            StepsError, match=r"Place phase 'mine' with before= or after=, not both\."
         ):
-            _steps().add_checkpoint("mine", before="main", after="pre")
+            _steps().add_phase("mine", before="main", after="pre")
 
     def test_neither_before_nor_after_is_an_error(self) -> None:
         with pytest.raises(
             StepsError,
-            match=r"Place checkpoint 'mine' with before= or after=\. "
-            r"Checkpoints: pre, main, post\.",
+            match=r"Place phase 'mine' with before= or after=\. "
+            r"Phases: pre, main, post\.",
         ):
-            _steps().add_checkpoint("mine")
+            _steps().add_phase("mine")
 
-    def test_a_repeated_name_placed_before_lists_the_checkpoints(self) -> None:
+    def test_a_repeated_name_placed_before_lists_the_phases(self) -> None:
         with pytest.raises(
-            StepsError, match=r"^Checkpoint 'main' already exists\. Checkpoints: pre, main, post\.$"
+            StepsError, match=r"^Phase 'main' already exists\. Phases: pre, main, post\.$"
         ):
-            _steps().add_checkpoint("main", before="pre")
+            _steps().add_phase("main", before="pre")
 
 
 class TestRebuild:
-    def test_a_rebuild_dropping_a_checkpoint_a_parent_step_uses_names_the_step(self) -> None:
+    def test_a_rebuild_dropping_a_phase_a_parent_step_uses_names_the_step(self) -> None:
         parent = _steps({"a": _step("pre"), "b": _step("main")})
 
-        with pytest.raises(StepsError, match=r"Step 'b' is at 'main', which is no checkpoint\."):
-            Steps(parent, checkpoints=("pre", "post"))
+        with pytest.raises(StepsError, match=r"Step 'b' is in 'main', which is no phase\."):
+            Steps(parent, phases=("pre", "post"))
 
     def test_a_rebuild_dropping_a_tier_a_parent_step_uses_names_the_step(self) -> None:
         parent = _tiered({"a": _step(tier="fast"), "b": _step(tier="medium")})
@@ -416,17 +413,15 @@ class TestRebuild:
         with pytest.raises(StepsError, match=r"Step 'b' has tier 'medium', which is no tier\."):
             Steps(parent, tiers=("fast", "slow"), default_tier="fast")
 
-    def test_a_rebuild_reorders_checkpoints_and_tiers(self) -> None:
+    def test_a_rebuild_reorders_phases_and_tiers(self) -> None:
         parent = Steps(
             {"a": _step("pre", tier="slow"), "b": _step("main", tier="fast")},
-            checkpoints=CHECKPOINTS,
+            phases=PHASES,
             tiers=TIERS,
             default_tier="medium",
         )
 
-        steps = Steps(
-            parent, checkpoints=("main", "pre"), tiers=("slow", "fast"), default_tier="slow"
-        )
+        steps = Steps(parent, phases=("main", "pre"), tiers=("slow", "fast"), default_tier="slow")
 
         assert steps.run_order() == [("b",), ("a",)]
         assert steps.tiers == ("slow", "fast")
@@ -526,10 +521,10 @@ class TestTiers:
         assert steps.run_order() == [("a",), ("b",)]
         assert steps["a"].tier == "slow"
 
-    def test_tiers_and_checkpoints_combine(self) -> None:
+    def test_tiers_and_phases_combine(self) -> None:
         steps = Steps(
             {"late": _step("post", tier="fast"), "early": _step("pre", tier="slow")},
-            checkpoints=CHECKPOINTS,
+            phases=PHASES,
             tiers=TIERS,
             default_tier="fast",
         )

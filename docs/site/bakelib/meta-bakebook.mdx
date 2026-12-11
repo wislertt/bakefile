@@ -106,7 +106,7 @@ bake foreach update -- --help  # bake update --help in every SubBakebook
 
 - The default arguments apply only when you pass none after the command. Any argument of yours replaces them all, so count flags such as `-f` never add up.
 - A command whose entry sets no `concurrency` uses `foreach_concurrency`, an int that defaults to `0`. Set it to make a root run its SubBakebooks in order by default (Terraform layers, for example).
-- `verbose=True` (default `False`) says the command takes `-v`, as the [stepped commands](/bakelib/stepped-commands) `lint`, `setup-dev` and `update` do. Under `bake foreach -v`, foreach appends `-v` after the command's arguments, defaults included, only for such a command.
+- `verbose=True` (default `False`) says the command takes `-v`, as the [stepped commands](/concepts/stepped-commands) `lint`, `setup-dev` and `update` do. Under `bake foreach -v`, foreach appends `-v` after the command's arguments, defaults included, only for such a command.
 
 ### A foreach command's SubBakebooks
 
