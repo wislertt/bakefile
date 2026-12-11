@@ -66,6 +66,47 @@ bakebook = MyBakebook()
 url = bakebook.database_url
 ```
 
+### Init steps
+
+A bakebook that computes values from its fields declares that work as init steps, returned by `_get_init_steps()`: a `Steps` collection (ADR 0013) with the phases `set`, `resolve` and `validate` and no steps. Each layer calls `super()` and edits the collection by name with `add`, `extend` (insert after), `replace` and `remove`; a wrong name raises `StepsError`.
+
+```python
+from bake import Bakebook, InitStep, Steps, unwrap
+
+
+class ArtifactRegistryUtils(Bakebook):
+    image_name: str | None = None
+    artifact_name: str | None = None
+
+    def _get_init_steps(self) -> Steps[InitStep]:
+        return (
+            super()
+            ._get_init_steps()
+            .add(
+                {
+                    "ar_set": InitStep(self._set_image, at="set"),
+                    "ar_artifact": InitStep(self._set_artifact, at="set"),
+                    "ar_validate": InitStep(lambda: unwrap(self.artifact_name), at="validate"),
+                }
+            )
+        )
+
+
+class CloudRunUtils(ArtifactRegistryUtils):
+    def _get_init_steps(self) -> Steps[InitStep]:
+        steps = super()._get_init_steps()
+        steps.add({"cloud_run_defaults": InitStep(self._set_run_defaults, at="set")})
+        # the parent's set reads the image name, so the child's defaults run first
+        steps.extend("ar_set", after="cloud_run_defaults")
+        return steps.replace("ar_artifact", run=self._set_run_artifact)
+```
+
+- Init steps run one at a time when the bakebook is constructed, after its fields load and its commands register: every layer's `set` before any `resolve`, every `resolve` before any `validate`, declared order inside a phase unless `after=` says otherwise (ADR 0024).
+- They run for every env an EnvBakebook group builds, so a bad config in any env fails at load. Keep them cheap; heavy work goes in `lazy_init()`.
+- A step passes or raises, and its exception comes out of construction unchanged. Returning `Skip` or `Warn` raises `StepsError` naming the step.
+- `InitStep` holds a function, `at=` and `after=`. Setting `tier`, `parallel`, `machine_lock`, `interactive` or `nested_rows` raises at declaration; a plain `Step` with one of them raises when the bakebook is constructed.
+- Init steps print nothing. A class that does not override `_get_init_steps()` never loads the step engine (`bake.steps`).
+
 ### Class Methods as Commands
 
 Users can define methods as commands with `@bake.command()`:

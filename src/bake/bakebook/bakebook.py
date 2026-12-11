@@ -6,7 +6,7 @@ from contextvars import ContextVar
 from dataclasses import dataclass
 from functools import cached_property
 from inspect import get_annotations, getattr_static
-from typing import Annotated, Any, ClassVar
+from typing import TYPE_CHECKING, Annotated, Any, ClassVar
 
 import typer
 from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, field_validator
@@ -32,6 +32,10 @@ from bake.utils.exceptions import (
     ContextNotAvailableError,
 )
 from bake.utils.settings import bake_settings
+
+if TYPE_CHECKING:
+    from bake.steps.init import InitStep
+    from bake.steps.steps import Steps
 
 logger = logging.getLogger(__name__)
 
@@ -520,6 +524,7 @@ class Bakebook(BaseSettings):
     def __init__(self, **kwargs: Any) -> None:
         super().__init__(**kwargs)
         self._register_marked_methods()
+        self._run_init_steps()
         if type(self)._auto_lazy_init:
             self.lazy_init()
 
@@ -676,6 +681,19 @@ class Bakebook(BaseSettings):
     def get_bake_log_thread_local_context(self) -> dict[str, ContextVar[Any]]:
         """Override to inject ContextVars into bake's logger output."""
         return {}
+
+    def _get_init_steps(self) -> "Steps[InitStep]":
+        from bake.steps.init import base_init_steps  # pre-3.15-lazy
+
+        return base_init_steps()
+
+    def _run_init_steps(self) -> None:
+        # the step engine loads only for a class that declares init steps
+        if type(self)._get_init_steps is Bakebook._get_init_steps:
+            return
+        from bake.steps.init import run_init_steps  # pre-3.15-lazy
+
+        run_init_steps(self._get_init_steps())
 
     def lazy_init(self) -> None:
         self.setup_logging()
