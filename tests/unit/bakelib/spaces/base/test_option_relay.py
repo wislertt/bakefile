@@ -4,7 +4,7 @@ from typing import Annotated, Literal
 import pytest
 import typer
 
-from bake import Bakebook, Context
+from bake import Bakebook, Context, Step, Steps, stepped_command
 from bake.cli.common.context import context
 from bake.ui.logger import strip_ansi
 from bakelib import (
@@ -23,12 +23,9 @@ from bakelib import (
     RustSpace,
     SetupDevStep,
     SetupDevSteps,
-    Step,
-    Steps,
     SubmodulesSpace,
     UpdateStep,
     UpdateSteps,
-    stepped_command,
 )
 from bakelib.spaces.base._lint import _LintSpace
 from bakelib.spaces.base._tools import _ToolsSpace

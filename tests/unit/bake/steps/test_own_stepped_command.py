@@ -3,11 +3,11 @@ from typing import Annotated
 
 import pytest
 
-from bake import Bakebook, Context, command
+from bake import Bakebook, Context, Step, Steps, command, params
+from bake.steps import runner as step_runner
+from bake.steps.runner import run_stepped
 from bake.ui import console
 from bake.ui.look import MARKS
-from bakelib import Step, Steps, params, run_stepped
-from bakelib.spaces.base import step_runner
 from tests.utils.stepped import commands_ran, echo, failing, invoke, plain_text
 
 BLUE, BOLD, DIM, BOLD_DIM, RESET = "\x1b[34m", "\x1b[1m", "\x1b[2m", "\x1b[1;2m", "\x1b[0m"

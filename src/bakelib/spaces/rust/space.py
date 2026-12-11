@@ -18,7 +18,7 @@ from bakelib.spaces.base import (
     UpdateStep,
     UpdateSteps,
 )
-from bakelib.spaces.base.machine_lock import RUSTUP_MACHINE_LOCK
+from bakelib.spaces.base.steps import RUSTUP_MACHINE_LOCK
 from bakelib.utils.dry_run import echo_would_remove, echo_would_set_version
 from bakelib.utils.project_dir import find_up, folder_and_parents, in_project_dir, project_cwd
 

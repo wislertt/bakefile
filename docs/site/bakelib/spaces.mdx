@@ -228,9 +228,17 @@ A custom Space is a Bakebook like any other - publish it as a package to share i
 
 ## Lint steps
 
-`bake lint`, `bake setup-dev` and `bake update` are stepped commands: [Stepped commands](/bakelib/stepped-commands) describes the model the three share, and this section and the next two list each command's steps and what is particular to it.
+`bake lint`, `bake setup-dev` and `bake update` are stepped commands: [Stepped commands](/concepts/stepped-commands) describes the model the three share, and this section and the next two list each command's steps and what is particular to it.
 
-`bake lint` runs named **lint steps**, each in the fast or the slow tier. Plain `bake lint` (and the `lint` git hook) runs the fast steps; `bake lint --slow` adds the slow ones, and `bake lint --all-tiers` runs every tier, a tier a project [adds](/bakelib/stepped-commands#adding-a-tier) included, as CI does. A step is slow unless its Space marks it fast, which a Space does only for a quick check that needs no network.
+| Command          | Hook                     | Returns         | Step type      | Phases                                        | Tiers (default in bold)            |
+| ---------------- | ------------------------ | --------------- | -------------- | --------------------------------------------- | ---------------------------------- |
+| `bake lint`      | `_get_lint_steps()`      | `LintSteps`     | `LintStep`     | `pre-format`, `format`, `check`               | **`fast`**, `slow`                 |
+| `bake setup-dev` | `_get_setup_dev_steps()` | `SetupDevSteps` | `SetupDevStep` | `pre`, `platform`, `tools`, `project`, `post` | `project`, `tools`, **`platform`** |
+| `bake update`    | `_get_update_steps()`    | `UpdateSteps`   | `UpdateStep`   | `pre`, `platform`, `tools`, `project`, `post` | `project`, `tools`, **`platform`** |
+
+These names import from `bakelib`; `Step`, `Steps` and `@stepped_command` import from `bake`. Each Space extends its parent's collection with `super()`, and the hook is the way a project changes the steps. `lint()` and `setup_dev()` are [decorated stepped commands](/concepts/stepped-commands#your-own-stepped-command), so a child overrides one only to add a parameter. `update()` and its hidden `post-update` stay hand-written on the runner's lower pieces, which stay internal: update plans before it runs and runs its `post` phase in a second bake process. A child never overrides `update()`; it changes `_get_update_steps()`.
+
+`bake lint` runs named **lint steps**, each in the fast or the slow tier. Plain `bake lint` (and the `lint` git hook) runs the fast steps; `bake lint --slow` adds the slow ones, and `bake lint --all-tiers` runs every tier, a tier a project [adds](/concepts/stepped-commands#adding-a-tier) included, as CI does. A step is slow unless its Space marks it fast, which a Space does only for a quick check that needs no network.
 
 `_get_lint_steps()` returns the steps as a `LintSteps` collection of name to `LintStep`, and each Space extends its parent's collection with `super()`. Every step also names its phase with `at=`: `pre-format`, `format` or `check`. `bake lint` runs the phases in that order, and the steps of one phase in the collection's order, which is base order. So every Space's formatters run before any Space's checks, whatever the base order.
 
@@ -285,13 +293,13 @@ class MySpace(PythonSpace):
         return steps
 ```
 
-To place a step, prefer a phase: `at=` names no other step, so it survives a rename upstream. Use `after=` or `extend` only for an order inside one phase ([Placing a step](/bakelib/stepped-commands#placing-a-step)). A Space does not name a sibling Space's step, which is missing in a bakebook without that sibling; a repo's own bakebook may name anything it inherits.
+To place a step, prefer a phase: `at=` names no other step, so it survives a rename upstream. Use `after=` or `extend` only for an order inside one phase ([Placing a step](/concepts/stepped-commands#placing-a-step)). A Space does not name a sibling Space's step, which is missing in a bakebook without that sibling; a repo's own bakebook may name anything it inherits.
 
 Override `_get_lint_steps()`, not `lint()` itself.
 
 ### Running lint
 
-Each step prints one row, named by its key. On a terminal the row is live while the step runs and folds to `✓ name  time` on a pass; a failed step keeps its full output under its row. Steps that run at the same time share one live display, a row each showing the step's last line of output, and a row folds as its step ends. Piped output and `bake lint -v` show every step in full, and GitHub Actions folds each step into its own group; there, steps that ran at the same time print one after another in plan order, each whole once it has ended. A `console.success` or `console.info` message from a step belongs to its row (gone on a pass, under the row on a failure), and a `console.warning` or `console.error` prints at once, above the row. Lint keeps going after a failure, so one run shows everything to fix, then exits 1 if any step failed, whatever that step's own exit code. A dim line names each phase where it begins ([phase lines](/bakelib/stepped-commands#phase-lines)), and the tally is the last line of the run:
+Each step prints one row, named by its key. On a terminal the row is live while the step runs and folds to `✓ name  time` on a pass; a failed step keeps its full output under its row. Steps that run at the same time share one live display, a row each showing the step's last line of output, and a row folds as its step ends. Piped output and `bake lint -v` show every step in full, and GitHub Actions folds each step into its own group; there, steps that ran at the same time print one after another in plan order, each whole once it has ended. A `console.success` or `console.info` message from a step belongs to its row (gone on a pass, under the row on a failure), and a `console.warning` or `console.error` prints at once, above the row. Lint keeps going after a failure, so one run shows everything to fix, then exits 1 if any step failed, whatever that step's own exit code. A dim line names each phase where it begins ([phase lines](/concepts/stepped-commands#phase-lines)), and the tally is the last line of the run:
 
 ```
 format
@@ -340,7 +348,7 @@ check       ┌ ty                   fast  -          yes
             └ clippy               slow  -          no
 ```
 
-That is a Space built on `RustSpace` and `PythonSpace`. A bracket joins the steps that run together, and `WAITS FOR` lists the waits a step wrote with `after=` or `extend`. A `LOCK` column appears when a step has a machine lock, as in `bake setup-dev --plan`, and `HELP` says what a step is for when its name is not a tool's name ([Step size and names](#step-size-and-names)). [The plan](/bakelib/stepped-commands#the-plan) explains every column.
+That is a Space built on `RustSpace` and `PythonSpace`. A bracket joins the steps that run together, and `WAITS FOR` lists the waits a step wrote with `after=` or `extend`. A `LOCK` column appears when a step has a machine lock, as in `bake setup-dev --plan`, and `HELP` says what a step is for when its name is not a tool's name ([Step size and names](#step-size-and-names)). [The plan](/concepts/stepped-commands#the-plan) explains every column.
 
 The flags are also Python arguments, for a command that runs lint itself:
 
@@ -422,7 +430,7 @@ class MySpace(PythonSpace):
             self.ctx.run("sudo apt-get install -y graphviz", interactive=True)
 ```
 
-`replace("brew-upgrade", run=...)` keeps the step's tier, phase, machine lock and interactive flag. A step takes no arguments: it reads what it needs from `self` and `self.ctx`, and the platform from `self.ctx.platform`. Change the steps in `_get_setup_dev_steps()`. `setup_dev()` is a [decorated stepped command](/bakelib/stepped-commands#your-own-stepped-command), so override it only to add a parameter, and build on `super().setup_dev()` there. The base builder adds the [platform context](#running-setup-dev), so a Space that builds on `super()._get_setup_dev_steps(**options)` keeps it. Change what installs the project's dependencies in `_get_install_commands()`, which CI reads too.
+`replace("brew-upgrade", run=...)` keeps the step's tier, phase, machine lock and interactive flag. A step takes no arguments: it reads what it needs from `self` and `self.ctx`, and the platform from `self.ctx.platform`. Change the steps in `_get_setup_dev_steps()`. `setup_dev()` is a [decorated stepped command](/concepts/stepped-commands#your-own-stepped-command), so override it only to add a parameter, and build on `super().setup_dev()` there. The base builder adds the [platform context](#running-setup-dev), so a Space that builds on `super()._get_setup_dev_steps(**options)` keeps it. Change what installs the project's dependencies in `_get_install_commands()`, which CI reads too.
 
 ### Step size and names
 
@@ -462,7 +470,7 @@ The flags behave as in [lint](#running-lint), with one difference: setup-dev sto
     ✗ install-dependencies (exit 1)
 ```
 
-On a platform the Space does not support (`_get_supported_platforms()`, macOS by default), setup-dev and update run the `platform` phase as a dry run: every step at that phase prints its commands and starts none, whatever its tier, and the steps of the other phases run for real. The dry run is a [context](/bakelib/stepped-commands#contexts) named `unsupported-platform`: its `open unsupported-platform` row prints the detected platform and adds a warning to the run summary, and a `close unsupported-platform` row ends it. On a supported platform neither row prints. The base builders `_get_setup_dev_steps()` and `_get_update_steps()` add the context, so a child that rebuilds from the parent's collection keeps it, and a child that drops the `platform` phase fails with the context's name.
+On a platform the Space does not support (`_get_supported_platforms()`, macOS by default), setup-dev and update run the `platform` phase as a dry run: every step at that phase prints its commands and starts none, whatever its tier, and the steps of the other phases run for real. The dry run is a [context](/concepts/stepped-commands#contexts) named `unsupported-platform`: its `open unsupported-platform` row prints the detected platform and adds a warning to the run summary, and a `close unsupported-platform` row ends it. On a supported platform neither row prints. The base builders `_get_setup_dev_steps()` and `_get_update_steps()` add the context, so a child that rebuilds from the parent's collection keeps it, and a child that drops the `platform` phase fails with the context's name.
 
 A run that chains both (`bake -c setup-dev check-setup-dev`) ends with one tally for each stepped command, `setup-dev` then `lint`.
 
@@ -653,6 +661,6 @@ Both keep `.prettierignore`, which oxfmt still reads. Until applied, each shows 
 - [Refreshable cache](/bakelib/cache) - cached fetched values with refresh
 - [Secrets](/bakelib/secrets) - tracked secrets with `bake secret` commands
 - [MetaBakebook](/bakelib/meta-bakebook) - run a command in each sub-Bakebook with `bake foreach`
-- [Stepped commands](/bakelib/stepped-commands) - how lint, setup-dev and update select, order and run their steps
+- [Stepped commands](/concepts/stepped-commands) - how lint, setup-dev and update select, order and run their steps
 
 For more details, see the [bakelib source](https://github.com/wislertt/bakefile/tree/main/src/bakelib).

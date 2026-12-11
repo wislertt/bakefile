@@ -28,6 +28,8 @@
 
 **A step reports its outcome by what it returns.** `Skip` or `Warn`; anything else, `None` included, is a pass, and a failure raises. A step that never applies to a kind of repo is left out of the collection, so `--plan` shows only what can run.
 
+**Stepped commands are a `bake` feature, and Spaces ship commands built on it.** A stepped command needs only a Bakebook and its `ctx`, never a Space, so `stepped_command`, `Step` and `Steps` import from `bake`, as `command` does. bakelib keeps only what its Spaces ship on the engine: `lint`, `setup-dev` and `update`, with their step types, phases, tiers and steps.
+
 ## Consequences
 
 - A step renamed or removed upstream stops every builder that names it with an error. Placing by phase names no other step, so the docs prefer it to `after=`.

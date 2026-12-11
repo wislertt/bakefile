@@ -1,12 +1,15 @@
 import re
 from collections.abc import Generator
+from pathlib import Path
 from typing import Any
 
 import keyring
 import keyring.backend
 import pytest
 
-from bake import Context
+from bake import Context, console
+from bake.cli.common.context import context
+from bake.utils.settings import bake_settings
 from bakelib.managed_content.testing import STAND_IN_GITIGNORE
 from bakelib.spaces.base import BaseSpace
 from bakelib.spaces.base import _tools as tools_module
@@ -55,13 +58,26 @@ def no_rustup_temp_cleanup(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr("bakelib.spaces.rust.space._cleanup_rustup_temp_dirs", lambda **_: None)
 
 
+@pytest.fixture
+def log_console(monkeypatch: pytest.MonkeyPatch) -> None:
+    # under `bake test` on a terminal the console is interactive; most tests read the log shape
+    monkeypatch.setattr(console.err, "is_interactive", False)
+    monkeypatch.setattr(bake_settings, "github_actions", False)
+
+
+@pytest.fixture
+def real_ctx(tmp_path: Path, log_console: None) -> Context:
+    _ = log_console
+    return context(chdir=tmp_path, dry_run=False)
+
+
 @pytest.fixture(autouse=True)
 def isolate_machine_locks(
     tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     # a step with a machine lock must not wait on, or block, a real bake on this machine
     locks_dir = tmp_path_factory.mktemp("machine-locks")
-    monkeypatch.setattr("bakelib.spaces.base.machine_lock.machine_locks_dir", lambda: locks_dir)
+    monkeypatch.setattr("bake.steps.machine_lock.machine_locks_dir", lambda: locks_dir)
 
 
 # what setup-dev and update run to change the machine or the project's dependencies

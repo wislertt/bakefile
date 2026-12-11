@@ -11,11 +11,11 @@ from rich.text import Text
 from typer.testing import CliRunner
 
 from bake import Context, console
+from bake.steps.steps import StepFunction
 from bake.ui.logger import strip_ansi
 from bake.ui.look import MARKS
 from bake.utils.settings import ENV__BAKE_CONCURRENCY_BUDGET, bake_settings
 from bakelib import BaseSpace, LintStep, LintSteps
-from bakelib.spaces.base.steps import StepFunction
 from tests.utils.stepped import (
     failing,
     lint_steps,

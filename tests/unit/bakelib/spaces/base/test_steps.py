@@ -3,7 +3,8 @@ from dataclasses import FrozenInstanceError, fields
 
 import pytest
 
-from bakelib import LINT_TIERS, LintStep, LintSteps, Step
+from bake import Step
+from bakelib import LINT_TIERS, LintStep, LintSteps
 from tests.utils.stepped import documented_first_column
 
 

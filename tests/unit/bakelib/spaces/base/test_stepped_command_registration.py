@@ -7,9 +7,9 @@ import typer
 import typer.main
 from typer.models import OptionInfo
 
-from bake import Bakebook, Context, command
+from bake import Bakebook, Context, Step, Steps, command, stepped_command
 from bake.utils.exceptions import BakebookError
-from bakelib import BaseSpace, Step, Steps, stepped_command
+from bakelib import BaseSpace
 from tests.utils.stepped import commands_ran, documented_first_column, echo, invoke
 
 
@@ -73,13 +73,17 @@ def test_stepped_command_takes_every_argument_of_command_plus_fail_fast() -> Non
 @pytest.mark.parametrize(
     ("method", "left_out"), [("update", set()), ("post_update", {"plan"})], ids=str
 )
-def test_update_writes_out_the_decorator_shared_options(method: str, left_out: set[str]) -> None:
-    written = _shared(dict(inspect.signature(getattr(BaseSpace(), method)).parameters))
-    expected = {
-        name: option for name, option in _decorator_options().items() if name not in left_out
-    }
+def test_update_takes_the_shared_options_but_left_out_ones_and_fails_fast(
+    method: str, left_out: set[str]
+) -> None:
+    parameters = dict(inspect.signature(getattr(BaseSpace(), method)).parameters)
+    decorator = _decorator_options()
 
-    assert written == expected
+    assert left_out <= decorator.keys()
+    assert _shared(parameters) == {
+        name: option for name, option in decorator.items() if name not in left_out
+    }
+    assert parameters["fail_fast"].default is True
 
 
 def test_the_stepped_commands_page_lists_every_shared_flag() -> None:

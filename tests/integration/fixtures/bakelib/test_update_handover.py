@@ -14,13 +14,12 @@ import json
 import os
 from pathlib import Path
 
-from bake import command
+from bake import Steps, command
 from bakelib import (
     UPDATE_PHASES,
     UPDATE_DEFAULT_TIER,
     UPDATE_TIERS,
     BaseSpace,
-    Steps,
     UpdateStep,
     UpdateSteps,
 )

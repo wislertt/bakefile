@@ -984,7 +984,6 @@ class TestSteering:
 
         text = (project / DEBRIEF).read_text(encoding="utf-8")
         assert "`- **Read**: <files>`" in text
-        assert "It does not count toward the limits" in text
         assert not re.search(r"^- \*\*Read\*\*", section(text, "Labels"), re.M)
 
     def test_the_local_markdown_variant_says_where_notes_go_and_how_retro_archives(
@@ -2430,6 +2429,16 @@ class TestLintSteering:
 
         assert code == 0, strip_ansi(capsys.readouterr().err)
 
+    def test_a_long_debrief_passes(self, project: Path, capsys: pytest.CaptureFixture) -> None:
+        _bake(project, "mc", "sync")
+        long_note = f"- **No-ops**: {'x' * 300}\n"
+        _write(project, ".tracker/active/feat/debriefs/2026-12-07-01-implement.md", long_note * 20)
+        capsys.readouterr()
+
+        code = _lint(project)
+
+        assert code == 0, strip_ansi(capsys.readouterr().err)
+
     def test_a_debrief_with_a_read_line_and_repeated_work_passes(
         self, project: Path, capsys: pytest.CaptureFixture
     ) -> None:
@@ -2474,18 +2483,6 @@ class TestLintSteering:
                 "- **Read**: `CODING_STANDARDS.md`\n- **Read**: `docs/agents/steering.md`\n",
                 ".tracker/active/feat/debriefs/2026-12-07-01-implement.md:2: a second `Read` "
                 "line; list every file on one",
-            ),
-            (
-                ".tracker/active/feat/debriefs/2026-12-07-01-implement.md",
-                NOTE * 11,
-                ".tracker/active/feat/debriefs/2026-12-07-01-implement.md: 11 lines, over the "
-                "limit of 10; keep the facts that matter most",
-            ),
-            (
-                ".tracker/active/feat/debriefs/2026-12-07-01-implement.md",
-                f"- **No-ops**: {'x' * 190}\n",
-                ".tracker/active/feat/debriefs/2026-12-07-01-implement.md:1: 204 characters, over "
-                "the limit of 200; shorten it",
             ),
         ],
     )

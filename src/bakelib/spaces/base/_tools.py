@@ -8,38 +8,15 @@ from contextlib import AbstractContextManager
 from dataclasses import dataclass
 from functools import partial
 from pathlib import Path
-from typing import Annotated, Unpack
+from typing import Annotated, Unpack, cast
 
 import orjson
 import typer
 
-from bake import command, console
+from bake import SteppedOptions, command, console, stepped_command, stepped_options
 from bake._params import fast_option
-from bake.ui.run.step import INTERRUPTED_EXIT_CODE
-from bake.utils.settings import (
-    ENV__BAKE_CONCURRENCY_BUDGET,
-    ENV__BAKE_ROW_WIDTH,
-    ENV__BAKE_RUN_SUMMARY_FILE,
-    PlatformType,
-)
-from bakelib._params import (
-    AllTiersOption,
-    ConcurrencyOption,
-    ExcludeOption,
-    FailFastOption,
-    IncludeOption,
-    NoTiersOption,
-    PlanOption,
-    StepsFastOption,
-    StepsSlowOption,
-    StepsVerboseOption,
-    TierOption,
-)
-from bakelib.utils._mise import add_missing_mise_tools, install_mise_tools, setup_mise
-
-from ._lint import _LintSpace
-from .machine_lock import BREW_MACHINE_LOCK
-from .step_runner import (
+from bake.bakebook.stepped import StepsT
+from bake.steps.runner import (
     PlannedStep,
     RowWidth,
     SteppedPlan,
@@ -50,8 +27,19 @@ from .step_runner import (
     row_name_width,
     run_stepped_command,
 )
-from .stepped import SteppedOptions, StepsT, stepped_command
+from bake.steps.steps import ContextSpan, StepT
+from bake.ui.run.step import INTERRUPTED_EXIT_CODE
+from bake.utils.settings import (
+    ENV__BAKE_CONCURRENCY_BUDGET,
+    ENV__BAKE_ROW_WIDTH,
+    ENV__BAKE_RUN_SUMMARY_FILE,
+    PlatformType,
+)
+from bakelib.utils._mise import add_missing_mise_tools, install_mise_tools, setup_mise
+
+from ._lint import _LintSpace
 from .steps import (
+    BREW_MACHINE_LOCK,
     PLATFORM_PHASE,
     PLATFORM_TIER,
     SETUP_DEV_DEFAULT_TIER,
@@ -63,10 +51,8 @@ from .steps import (
     UPDATE_POST_PHASE,
     UPDATE_TIERS,
     CiStep,
-    ContextSpan,
     SetupDevStep,
     SetupDevSteps,
-    StepT,
     UpdateStep,
     UpdateSteps,
 )
@@ -113,6 +99,23 @@ class _UpdateFlags:
     fail_fast: bool = True
     concurrency: int = 0
     verbose: bool = False
+
+    @classmethod
+    def from_options(cls, options: SteppedOptions) -> "_UpdateFlags":
+        selection = cast(
+            StepSelectionKwargs,
+            {
+                key: value
+                for key, value in options.items()
+                if key in StepSelectionKwargs.__optional_keys__
+            },
+        )
+        return cls(
+            selection=selection,
+            fail_fast=options.get("fail_fast", True),
+            concurrency=options.get("concurrency", 0),
+            verbose=options.get("verbose", False),
+        )
 
     def as_args(self) -> list[str]:
         args: list[str] = []
@@ -424,37 +427,12 @@ class _ToolsSpace(_LintSpace):
                     self.test()
 
     @command(help="Upgrade all dependencies")
-    def update(
-        self,
-        fast: StepsFastOption = 0,
-        slow: StepsSlowOption = 0,
-        tier: TierOption = None,
-        all_tiers: AllTiersOption = False,
-        no_tiers: NoTiersOption = False,
-        include: IncludeOption = None,
-        exclude: ExcludeOption = None,
-        plan: PlanOption = False,
-        fail_fast: FailFastOption = True,
-        concurrency: ConcurrencyOption = 0,
-        verbose: StepsVerboseOption = False,
-    ) -> None:
-        flags = _UpdateFlags(
-            selection=StepSelectionKwargs(
-                fast=fast,
-                slow=slow,
-                tier=tier,
-                all_tiers=all_tiers,
-                no_tiers=no_tiers,
-                include=include,
-                exclude=exclude,
-            ),
-            fail_fast=fail_fast,
-            concurrency=concurrency,
-            verbose=verbose,
-        )
+    @stepped_options(fail_fast=True)
+    def update(self, **options: Unpack[SteppedOptions]) -> None:
+        flags = _UpdateFlags.from_options(options)
         self._announce_stepped_command()
         stepped = self._plan_update(flags)
-        if plan:
+        if options.get("plan", False):
             stepped.show()
             return
         planned = stepped.planned
@@ -466,7 +444,7 @@ class _ToolsSpace(_LintSpace):
         def hand_over(result: StepsResult) -> None:
             if not handed_over:
                 result.not_run += post_not_run
-            elif result.interrupted or (fail_fast and result.failed):
+            elif result.interrupted or (flags.fail_fast and result.failed):
                 # one tally for the whole update: these steps never started either
                 result.skipped += handed_over
                 result.not_run += post_not_run
@@ -481,33 +459,9 @@ class _ToolsSpace(_LintSpace):
         )
 
     @command(name="post-update", hidden=True, help="Finish `bake update` with the upgraded code")
-    def post_update(
-        self,
-        fast: StepsFastOption = 0,
-        slow: StepsSlowOption = 0,
-        tier: TierOption = None,
-        all_tiers: AllTiersOption = False,
-        no_tiers: NoTiersOption = False,
-        include: IncludeOption = None,
-        exclude: ExcludeOption = None,
-        fail_fast: FailFastOption = True,
-        concurrency: ConcurrencyOption = 0,
-        verbose: StepsVerboseOption = False,
-    ) -> None:
-        flags = _UpdateFlags(
-            selection=StepSelectionKwargs(
-                fast=fast,
-                slow=slow,
-                tier=tier,
-                all_tiers=all_tiers,
-                no_tiers=no_tiers,
-                include=include,
-                exclude=exclude,
-            ),
-            fail_fast=fail_fast,
-            concurrency=concurrency,
-            verbose=verbose,
-        )
+    @stepped_options(fail_fast=True, without=("plan",))
+    def post_update(self, **options: Unpack[SteppedOptions]) -> None:
+        flags = _UpdateFlags.from_options(options)
         stepped = self._plan_update(flags)
         planned = stepped.planned
         _, after = _split_at_post(stepped)

@@ -6,11 +6,10 @@ from typing import Unpack
 import pytest
 import typer
 
-from bake import Bakebook, Context
+from bake import Bakebook, Context, Step, SteppedOptions, Steps, stepped_command
+from bake.steps.steps import StepFunction
 from bake.ui import console
 from bake.ui.logger import strip_ansi
-from bakelib import Step, SteppedOptions, Steps, stepped_command
-from bakelib.spaces.base.steps import StepFunction
 from tests.utils.stepped import SteppedSpace, failing, rows_and_phase_lines
 
 

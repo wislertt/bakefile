@@ -113,7 +113,7 @@ bakebook = MyBakebook()
 
 **Undecorated overrides of a wrapping decorator:**
 
-A decorator that sets `BAKE_REDECORATE` (`bake/utils/constants.py`) on its function, as bakelib's `@stepped_command` does with its settings, has every undecorated override of that method wrapped the same way when the bakebook registers its commands (`_wrap_undecorated_overrides` in `bakebook.py`). The wrap happens on the class that wrote the override, so `super()` meets a wrapped method at every level of the MRO. A mixin's override is wrapped once, by the first bakebook that registers it; a later bakebook that puts it over a parent with other settings fails with a `BakebookError`. A plain `@command` override is left alone and ends the wrapping above it.
+A decorator that sets `BAKE_REDECORATE` (`bake/utils/constants.py`) on its function, as `@stepped_command` (`bake/bakebook/stepped.py`) does with its settings, has every undecorated override of that method wrapped the same way when the bakebook registers its commands (`_wrap_undecorated_overrides` in `bakebook.py`). The wrap happens on the class that wrote the override, so `super()` meets a wrapped method at every level of the MRO. A mixin's override is wrapped once, by the first bakebook that registers it; a later bakebook that puts it over a parent with other settings fails with a `BakebookError`. A plain `@command` override is left alone and ends the wrapping above it.
 
 **Excluding inherited commands:**
 

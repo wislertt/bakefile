@@ -13,8 +13,7 @@ from pathlib import Path
 
 import typer
 
-from bake import Bakebook, command, console
-from bakelib import Step, Steps, params, run_stepped
+from bake import Bakebook, Step, Steps, command, console, params, stepped_command
 
 logger = logging.getLogger(__name__)
 
@@ -36,13 +35,9 @@ class MyBakebook(Bakebook):
         self.ctx.run("bakefile lock --upgrade")
         self.ctx.run("bakefile sync")
 
-    @command(help="Warm the local caches: a stepped command with a machine lock")
-    def warm(
-        self,
-        plan: params.PlanOption = False,
-        verbose: params.StepsVerboseOption = False,
-    ) -> None:
-        run_stepped(self.ctx, "warm", self._get_warm_steps, plan=plan, verbose=verbose)
+    @stepped_command(help="Warm the local caches: a stepped command with a machine lock")
+    def warm(self) -> Steps[Step]:
+        return self._get_warm_steps()
 
     def _get_warm_steps(self) -> Steps[Step]:
         return Steps(

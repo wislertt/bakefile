@@ -3,8 +3,7 @@ from typing import Annotated
 import pytest
 import typer
 
-from bake import Bakebook, Context
-from bakelib import Step, Steps, stepped_command
+from bake import Bakebook, Context, Step, Steps, stepped_command
 from tests.utils.stepped import (
     commands_ran,
     echo,

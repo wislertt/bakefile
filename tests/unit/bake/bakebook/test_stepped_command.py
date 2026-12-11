@@ -5,10 +5,9 @@ from typing import Annotated, Unpack
 import pytest
 import typer
 
-from bake import Bakebook, Context
+from bake import Bakebook, Context, Step, SteppedOptions, Steps, command, stepped_command
 from bake.utils.constants import CMD_BAKE, DEFAULT_FILE_NAME
 from bake.utils.settings import bake_settings
-from bakelib import Step, SteppedOptions, Steps, stepped_command
 from tests.conftest import RunCli
 from tests.utils.stepped import commands_ran, echo, invoke, plain_text
 
@@ -155,6 +154,27 @@ def test_an_undecorated_override_builds_on_super_and_keeps_the_parent_settings(
     assert plain_text(tally).startswith("ship  4 passed, 1 not run in ")
 
 
+class PlainShipBakebook(ShipBakebook):
+    @command(help="Ship by hand")
+    def ship(self) -> None:  # ty: ignore[incompatible-method-override]
+        self.ctx.run("echo plain", dry_run=True)
+
+
+class PlainShipChildBakebook(PlainShipBakebook):
+    def ship(self) -> None:
+        self.ctx.run("echo child", dry_run=True)
+
+
+def test_an_undecorated_override_below_a_plain_command_stays_plain(real_ctx: Context) -> None:
+    help_text = invoke(PlainShipChildBakebook(), ["--help"], real_ctx).output
+    result = invoke(PlainShipChildBakebook(), [], real_ctx)
+
+    assert "--plan" not in help_text
+    assert result.exit_code == 0, result.output
+    assert commands_ran(result.output) == ["child"]
+    assert real_ctx.summary.entries == ()
+
+
 def test_a_stepped_command_called_while_another_builds_only_builds(real_ctx: Context) -> None:
     result = invoke(LintFirstBakebook(), ["ship"], real_ctx)
 
@@ -284,8 +304,7 @@ def test_plan_with_include_shows_the_selected_tiers(real_ctx: Context) -> None:
 
 
 DEPLOY_BAKEFILE = """
-    from bake import Bakebook
-    from bakelib import Step, Steps, stepped_command
+    from bake import Bakebook, Step, Steps, stepped_command
 
 
     class DeployBakebook(Bakebook):

@@ -5,18 +5,10 @@ from typing import Unpack
 
 import pytest
 
-from bake import Bakebook, Context
+from bake import Bakebook, Context, Step, SteppedOptions, Steps, stepped_command
 from bake.ui import console
 from bake.ui.logger import strip_ansi
-from bakelib import (
-    LintStep,
-    SetupDevStep,
-    Step,
-    SteppedOptions,
-    Steps,
-    UpdateStep,
-    stepped_command,
-)
+from bakelib import LintStep, SetupDevStep, UpdateStep
 from tests.utils.stepped import echo
 
 

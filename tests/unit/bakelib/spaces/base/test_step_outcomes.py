@@ -3,10 +3,10 @@ from typing import ClassVar
 
 import pytest
 
-from bake import Context
+from bake import Context, Skip, Warn
+from bake.steps.runner import WARNING_OUTPUT_LINES, warning_output
 from bake.ui.look import MARKS
-from bakelib import BaseSpace, Skip, UpdateStep, UpdateSteps, Warn
-from bakelib.spaces.base.step_runner import WARNING_OUTPUT_LINES, warning_output
+from bakelib import BaseSpace, UpdateStep, UpdateSteps
 from tests.utils.stepped import plain_text, step_rows, update_steps
 
 

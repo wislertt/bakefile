@@ -42,6 +42,8 @@ from bake.utils.settings import bake_settings
 from bake.utils.unwrap import unwrap
 
 if TYPE_CHECKING:
+    from bake.bakebook.stepped import SteppedOptions, stepped_command, stepped_options
+    from bake.steps.steps import Skip, Step, StepOutcome, Steps, StepsError, Warn
     from bake.ui.logger import GCPJsonSink, GCPLogKey, logger
 
     __version__: str
@@ -63,7 +65,14 @@ __all__ = [
     "LogKey",
     "ParallelCliTaskRunner",
     "SequentialCliTaskRunner",
+    "Skip",
+    "Step",
+    "StepOutcome",
+    "SteppedOptions",
+    "Steps",
+    "StepsError",
     "StrOrNoneCompletedProcess",
+    "Warn",
     "__version__",
     "argv_to_multiline_cmd",
     "bake_settings",
@@ -90,10 +99,22 @@ __all__ = [
     "serialize_bake_log",
     "setup_logging",
     "spawn_env",
+    "stepped_command",
+    "stepped_options",
     "strip_ansi",
     "style",
     "unwrap",
 ]
+
+
+_STEPPED = {  # pre-3.15-lazy
+    **dict.fromkeys(
+        ("SteppedOptions", "stepped_command", "stepped_options"), "bake.bakebook.stepped"
+    ),
+    **dict.fromkeys(
+        ("Skip", "Step", "StepOutcome", "Steps", "StepsError", "Warn"), "bake.steps.steps"
+    ),
+}
 
 
 # other names stay eager: the CLI imports nearly all of bake, and some hit cycles when loaded first
@@ -109,6 +130,13 @@ def __getattr__(name: str) -> Any:
         from bake.ui import logger as ui_logger
 
         return getattr(ui_logger, name)
+    # the stepped engine loads only for a bakefile that uses it
+    if name in _STEPPED:
+        from importlib import import_module
+
+        value = getattr(import_module(_STEPPED[name]), name)
+        globals()[name] = value
+        return value
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 

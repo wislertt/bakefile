@@ -4,6 +4,20 @@ from unittest.mock import patch
 import pytest
 
 import bake
+from bake.bakebook.stepped import SteppedOptions, stepped_command, stepped_options
+from bake.steps.steps import Skip, Step, StepOutcome, Steps, StepsError, Warn
+
+STEPPED_EXPORTS = {
+    "Skip": Skip,
+    "Step": Step,
+    "StepOutcome": StepOutcome,
+    "SteppedOptions": SteppedOptions,
+    "Steps": Steps,
+    "StepsError": StepsError,
+    "Warn": Warn,
+    "stepped_command": stepped_command,
+    "stepped_options": stepped_options,
+}
 
 
 @pytest.fixture
@@ -43,3 +57,11 @@ def test_star_import_includes_version() -> None:
     namespace: dict[str, object] = {}
     exec("from bake import *", namespace)
     assert namespace["__version__"] == version("bakefile")
+
+
+@pytest.mark.parametrize("name", sorted(STEPPED_EXPORTS))
+def test_exports_the_stepped_engine_like_command(name: str) -> None:
+    namespace: dict[str, object] = {}
+    exec(f"from bake import {name}", namespace)
+    assert name in bake.__all__
+    assert namespace[name] is STEPPED_EXPORTS[name]

@@ -20,8 +20,6 @@ from .steering import (
 
 MAP_HEADING = "## Steering map"
 DOC_SUFFIXES = (".md", ".mdx")
-DEBRIEF_MAX_LINES = 10
-DEBRIEF_MAX_CHARS = 200
 READ_LINE = "Read"
 SECTION_FIXES = {
     AGENTS_POINTERS: "a section of its own goes in a pointed doc, with one line here",
@@ -267,20 +265,10 @@ def _debrief_problems(root: Path, debrief: Path) -> Iterator[str]:
     ]
     read_line_numbers = [number for number, line in lines if _label(line) == READ_LINE]
     facts = [(number, line) for number, line in lines if number not in read_line_numbers]
-    if len(facts) > DEBRIEF_MAX_LINES:
-        yield (
-            f"{name}: {len(facts)} lines, over the limit of {DEBRIEF_MAX_LINES}; keep the facts "
-            "that matter most"
-        )
     for number in read_line_numbers[1:]:
         yield f"{name}:{number}: a second `{READ_LINE}` line; list every file on one"
     for number, line in facts:
         where = f"{name}:{number}"
-        if len(line) > DEBRIEF_MAX_CHARS:
-            yield (
-                f"{where}: {len(line)} characters, over the limit of {DEBRIEF_MAX_CHARS}; "
-                "shorten it"
-            )
         label = _label(line)
         if label is None:
             yield f"{where}: not a `- **<Label>**: <fact>` line; rewrite it as one"

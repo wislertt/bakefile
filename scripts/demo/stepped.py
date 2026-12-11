@@ -1,5 +1,5 @@
-from bake import Bakebook
-from bakelib import Step, Steps, params, run_stepped
+from bake import Bakebook, Step, Steps, params
+from bake.steps.runner import run_stepped
 from scripts.demo._common import (
     demo_failing,
     demo_passing,

@@ -14,7 +14,9 @@ import typer
 from rich.markup import escape
 from rich.text import Text
 
-from bake import Context
+from bake.cli.common.context import Context
+from bake.steps.machine_lock import machine_lock
+from bake.steps.steps import ContextSpan, Skip, Step, Steps, StepsError, StepT, Warn, name_hint
 from bake.ui import console
 from bake.ui.look import MARKS, RowStatus, format_duration, supports_unicode
 from bake.ui.run.main import wait_interruptibly
@@ -29,10 +31,7 @@ from bake.ui.run.step import (
 from bake.ui.run.step_batch import StepBatch
 from bake.ui.style import BLUE
 from bake.ui.summary import RunSummary, StepsResult
-from bakelib.utils._concurrency import auto_concurrency
-
-from .machine_lock import machine_lock
-from .steps import ContextSpan, Skip, Step, Steps, StepsError, StepT, Warn, name_hint
+from bake.utils._concurrency import auto_concurrency
 
 __all__ = [
     "PlannedStep",

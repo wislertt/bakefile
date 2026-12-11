@@ -3,8 +3,7 @@ from collections.abc import Mapping, Sequence
 
 import pytest
 
-from bakelib import Step, Steps
-from bakelib.spaces.base.steps import StepsError
+from bake import Step, Steps, StepsError
 
 
 def _noop() -> None: ...

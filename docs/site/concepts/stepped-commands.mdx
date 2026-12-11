@@ -1,17 +1,9 @@
 ---
 title: Stepped commands
-description: bake lint, setup-dev and update are built from named steps. How a step is selected by tier, ordered by phase and run, how a project adds, replaces, removes or extends one and adds tiers and phases, and how a bakebook builds a stepped command of its own, holds a context open across phases and joins two commands into one.
+description: A stepped command is built from named steps. How a step is selected by tier, ordered by phase and run, how a project adds, replaces, removes or extends one and adds tiers and phases, and how a bakebook builds a stepped command of its own, holds a context open across phases and joins two commands into one.
 ---
 
-`bake lint`, `bake setup-dev` and `bake update` are **stepped commands**: each runs a set of named **steps**, and a project changes that set by name instead of overriding the command. This page is the model the three share. The steps each Space ships, and what is particular to one command, are on the Spaces page: [lint steps](/bakelib/spaces#lint-steps), [setup-dev steps](/bakelib/spaces#setup-dev-steps) and [update steps](/bakelib/spaces#update-steps). Any bakebook can build a stepped command of its own from the same pieces ([Your own stepped command](#your-own-stepped-command)).
-
-| Command          | Hook                     | Returns         | Step type      | Phases                                        | Tiers (default in bold)            |
-| ---------------- | ------------------------ | --------------- | -------------- | --------------------------------------------- | ---------------------------------- |
-| `bake lint`      | `_get_lint_steps()`      | `LintSteps`     | `LintStep`     | `pre-format`, `format`, `check`               | **`fast`**, `slow`                 |
-| `bake setup-dev` | `_get_setup_dev_steps()` | `SetupDevSteps` | `SetupDevStep` | `pre`, `platform`, `tools`, `project`, `post` | `project`, `tools`, **`platform`** |
-| `bake update`    | `_get_update_steps()`    | `UpdateSteps`   | `UpdateStep`   | `pre`, `platform`, `tools`, `project`, `post` | `project`, `tools`, **`platform`** |
-
-All of these names import from `bakelib`. Each Space extends its parent's collection with `super()`, and the hook is the way a project changes the steps. `lint()` and `setup_dev()` are [decorated stepped commands](#your-own-stepped-command), so a child overrides one only to add a parameter. `update()` and its hidden `post-update` stay hand-written on the runner's lower pieces, which stay internal: update plans before it runs and runs its `post` phase in a second bake process. A child never overrides `update()`; it changes `_get_update_steps()`.
+A **stepped command** runs a set of named **steps**, and a project changes that set by name instead of overriding the command. It is a `bake` feature: `stepped_command`, `Step` and `Steps` import from `bake`, as `command` does, and any bakebook can build one ([Your own stepped command](#your-own-stepped-command)). bakelib's `bake lint`, `bake setup-dev` and `bake update` are stepped commands, and this page uses them as examples: a project changes their steps in the builders `_get_lint_steps()`, `_get_setup_dev_steps()` and `_get_update_steps()`. The steps each Space ships, and what is particular to one command, are on the Spaces page: [lint steps](/bakelib/spaces#lint-steps), [setup-dev steps](/bakelib/spaces#setup-dev-steps) and [update steps](/bakelib/spaces#update-steps).
 
 ## A step
 
@@ -76,7 +68,7 @@ The exit code separates a warning from a failure. Whether a failure stops the ru
 To fail a step, raise: `typer.Exit(code)`, or let a failing `ctx.run` raise. A [run summary](/concepts/context#run-summary) error added inside a step only adds an entry and leaves the row, the tally and the exit code alone, so a step that adds one and returns still passes. Unlike a warning, an error entry never marks a step, because then a call would change the exit code depending on whether it ran inside a step.
 
 ```python
-from bakelib import Skip, StepOutcome, Warn
+from bake import Skip, StepOutcome, Warn
 
 
 def _upgrade_tools(self) -> StepOutcome | None:
@@ -219,7 +211,7 @@ Now `gen-docs` runs with the formatters and the two checks run together, about t
 
 ## Changing the steps
 
-A hook returns a `Steps` collection. It reads like a mapping (`steps["ty"]`, `"ty" in steps`, `len(steps)`, iteration in order) and changes only through four verbs, each of which returns the collection:
+A builder returns a `Steps` collection. It reads like a mapping (`steps["ty"]`, `"ty" in steps`, `len(steps)`, iteration in order) and changes only through four verbs, each of which returns the collection:
 
 - `add({name: step, ...})` adds steps under new names, after the existing ones.
 - `replace(name, tier=..., run=...)` changes only what is passed and keeps the rest of the step. `replace(name, step)` restates the whole step. One form per call. `replace(name, after=...)` sets every wait, dropping any an `extend` added; use `extend` to add one. `replace(name, run=...)` keeps the step's `help`: when the new `run` does something else, pass `help=` in the same call, and `help=None` clears it.
@@ -255,9 +247,9 @@ Every verb fails on the wrong name, suggests the closest one and lists the names
 ```
 
 - Prefer `replace(name, run=...)` to restating a step: it keeps the tier, the phase, the machine lock and the interactive flag without your knowing them.
-- A hook builds a new collection on every call, so changing what `super()` returned is safe.
-- Annotate the hook with `LintSteps`, `SetupDevSteps` or `UpdateSteps`, and a type checker flags a wrong shape before anything runs. A hook that returns a plain dict still runs, since the command only reads the result, but a child that calls `.add(...)` on that dict fails with `AttributeError`.
-- A step renamed or removed upstream stops the command with one of the errors above in every repo whose hook names it, until that hook is fixed.
+- A builder builds a new collection on every call, so changing what `super()` returned is safe.
+- Annotate the builder with `LintSteps`, `SetupDevSteps` or `UpdateSteps`, and a type checker flags a wrong shape before anything runs. A builder that returns a plain dict still runs, since the command only reads the result, but a child that calls `.add(...)` on that dict fails with `AttributeError`.
+- A step renamed or removed upstream stops the command with one of the errors above in every repo whose builder names it, until that builder is fixed.
 
 ### Removing, renaming or reordering tiers and phases
 
@@ -310,7 +302,8 @@ When the work must happen inside the parent's step, wrap its `run` with `replace
 ```python
 from subprocess import CompletedProcess
 
-from bakelib import PythonSpace, SetupDevSteps, StepOutcome
+from bake import StepOutcome
+from bakelib import PythonSpace, SetupDevSteps
 
 
 class MySpace(PythonSpace):
@@ -403,7 +396,7 @@ Steps take `after=` and never `before=`: a step's place is a wait, and a `before
 
 ## Running one
 
-The three commands share these flags, and each is also a Python argument (`self.lint(slow=1, exclude=["gen-*"], fail_fast=True)`):
+Every stepped command takes these flags, and each is also a Python argument (`self.lint(slow=1, exclude=["gen-*"], fail_fast=True)`):
 
 | Flag                             | Effect                                                                                              |
 | -------------------------------- | --------------------------------------------------------------------------------------------------- |
@@ -425,7 +418,7 @@ All three commands take `-s` and `-f`. The default of `bake setup-dev` and `bake
 - Under fail fast, a failure among steps running at the same time lets the running ones finish and starts no new step.
 - `--help` describes `-s`, `-f` and `--tier` without naming a tier, so it stays right for a bakebook that added one. `--plan` shows the tiers.
 - CI runs `bake lint --all-tiers` ([lint.yml](/bakelib/managed-content#the-zerv-flow)), so a tier a project adds is checked in CI with no change to the workflow.
-- A hook that names a step that does not exist, an unknown `--tier` and every placement error end the command with one error line and exit code 2.
+- A builder that names a step that does not exist, an unknown `--tier` and every placement error end the command with one error line and exit code 2.
 - A dry run (`bake -n lint`) prints every step's commands one at a time, takes no machine lock and adds no tally.
 - `-v` after the command (`bake lint -v`) unfolds every step and batch of the run, of a stepped command one of its steps starts, and of a [`foreach`](/bakelib/meta-bakebook#bake-foreach) one of its steps runs. The global `bake -v` before the command sets the log level only: `bake -v lint` keeps passing steps folded.
 
@@ -524,13 +517,12 @@ build:check
 
 ## Your own stepped command
 
-Any bakebook can build a stepped command with the pieces bakelib uses: `Step` and `Steps` for the steps and `@stepped_command` for the command. It gets the rows, the tally, `--plan` and every selection flag.
+Any bakebook can build a stepped command with the pieces bakelib's commands use, all imported from `bake`: `Step` and `Steps` for the steps and `@stepped_command` for the command. It gets the rows, the tally, `--plan` and every selection flag.
 
 ```python
 from typing import Unpack
 
-from bake import Bakebook
-from bakelib import Step, Steps, SteppedOptions, stepped_command
+from bake import Bakebook, Step, Steps, SteppedOptions, stepped_command
 
 
 class MyBakebook(Bakebook):
@@ -637,8 +629,7 @@ from typing import Annotated, Unpack
 
 import typer
 
-from bake import Bakebook
-from bakelib import Step, Steps, SteppedOptions, stepped_command
+from bake import Bakebook, Step, Steps, SteppedOptions, stepped_command
 
 VersionOption = Annotated[str, typer.Option(help="The version to release")]
 
@@ -811,6 +802,6 @@ The runner enforces none of these; bakelib's own commands follow them, and a bak
 - **A phase with no step is not shown**, in the plan or as a [phase line](#phase-lines).
 - **`fail_fast`**: a command like lint keeps going so one run shows everything; a build or a deploy sets it on.
 
-`run_stepped`, with the option types in `bakelib.params`, is the hand-written form: a `@command` method that writes the shared flags out and hands them to `run_stepped(self.ctx, "ship", self._get_ship_steps, ...)`. It takes the same options and gives the same rows, tally and `--plan`. Use it only for a method that must do work after the run; anything else is a decorated command.
+A method that must do work after the run is a `@command` with `@stepped_options()` under it: the method takes the [shared flags](#running-one) as `**options: Unpack[SteppedOptions]`, hands them on to a stepped command (`self.ship(**options)`), then does its own work unless `options.get("plan")` is set. `@stepped_options` takes `fail_fast=` as `@stepped_command` does, and `without=` names flags to leave out.
 
 `SteppedDemoBakebook` in this repo's `scripts/demo/stepped.py` is a working example with three tiers, a machine lock and a written wait. Run `bake demo stepped --plan`, then try `-s`, `-f`, `--tier` and `-a` on it.

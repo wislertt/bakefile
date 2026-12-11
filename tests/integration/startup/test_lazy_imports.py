@@ -206,12 +206,11 @@ def test_bakefile_sibling_named_like_a_stdlib_module_runs_its_imports_eagerly(
     assert run.result.stdout.splitlines() == ["sibling yes"]
 
 
-# SteppedOptions first: reifying it imports the submodule named like the decorator
+# SteppedOptions first: reifying it loads the module that defines the decorator, never shadowing it
 STEPPED_BAKEFILE = """\
 from typing import Unpack
 
-from bake import Bakebook
-from bakelib import SteppedOptions, Step, Steps, stepped_command
+from bake import Bakebook, SteppedOptions, Step, Steps, stepped_command
 
 
 class Book(Bakebook):

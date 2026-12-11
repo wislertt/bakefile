@@ -6,6 +6,7 @@ import typer
 
 from bake import command, console
 from bake.bakebook.bakebook import GroupKwargs
+from bake.steps.steps import StepT
 from bakelib.managed_content import (
     BAKEBOOK_DIR,
     EXIT_ERROR,
@@ -26,7 +27,6 @@ from .steps import (
     LintSteps,
     SetupDevStep,
     SetupDevSteps,
-    StepT,
     UpdateStep,
     UpdateSteps,
 )

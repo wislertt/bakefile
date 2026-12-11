@@ -14,7 +14,7 @@ from bakelib.refreshable_cache.registry import (
 )
 from bakelib.refreshable_cache.utils import FetchDeclinedError, FetchFn, can_prompt
 from bakelib.spaces.base import BaseSpace, SetupDevStep, SetupDevSteps
-from bakelib.spaces.base.machine_lock import FNOX_MACHINE_LOCK
+from bakelib.spaces.base.steps import FNOX_MACHINE_LOCK
 
 T = TypeVar("T")
 

@@ -52,6 +52,7 @@ version = "0.0.0"
 source = { editable = "." }
 dependencies = [
     { name = "beautysh" },
+    { name = "filelock" },
     { name = "loguru" },
     { name = "orjson" },
     { name = "pydantic" },
@@ -66,7 +67,6 @@ dependencies = [
 
 [package.optional-dependencies]
 lib = [
-    { name = "filelock" },
     { name = "keyring" },
     { name = "pathspec" },
     { name = "tenacity" },
@@ -74,6 +74,7 @@ lib = [
 ]
 locked = [
     { name = "beautysh" },
+    { name = "filelock" },
     { name = "loguru" },
     { name = "orjson" },
     { name = "pydantic" },
@@ -108,7 +109,8 @@ dev = [
 requires-dist = [
     { name = "beautysh", specifier = ">=6.4.2" },
     { name = "beautysh", marker = "extra == 'locked'", specifier = "==6.4.3" },
-    { name = "filelock", marker = "extra == 'lib'", specifier = ">=4.3.2" },
+    { name = "filelock", specifier = ">=4.3.2" },
+    { name = "filelock", marker = "extra == 'locked'", specifier = "==4.4.2" },
     { name = "keyring", marker = "extra == 'lib'", specifier = ">=25.7.0" },
     { name = "loguru", specifier = ">=0.7.3" },
     { name = "loguru", marker = "extra == 'locked'", specifier = "==0.8.0" },

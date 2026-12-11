@@ -5,8 +5,7 @@ from typing import ClassVar, Unpack
 import pytest
 import typer
 
-from bake import Bakebook, Context
-from bakelib import Step, SteppedOptions, Steps, stepped_command
+from bake import Bakebook, Context, Step, SteppedOptions, Steps, stepped_command
 from tests.utils.stepped import (
     commands_ran,
     echo,
@@ -502,6 +501,17 @@ def test_a_context_name_in_two_member_commands_fails_the_joined_command_with_exi
         "Context 'build-version' is in both 'build' and 'deploy', so they cannot be joined. "
         "Rename one of the two after what it serves."
     )
+
+
+def test_the_plan_names_an_unopened_context_of_a_command_without_phases(
+    real_ctx: Context,
+) -> None:
+    result = invoke(
+        Crate(), ["deploy", "--plan", "--exclude", "publish", "--exclude", "tag"], real_ctx
+    )
+
+    assert result.exit_code == 0, result.output
+    assert result.output.splitlines()[-1] == "upload-version is not opened: no step is selected."
 
 
 def test_planning_every_stepped_command_catches_a_context_clash(real_ctx: Context) -> None:

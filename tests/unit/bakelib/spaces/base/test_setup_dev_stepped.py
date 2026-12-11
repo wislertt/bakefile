@@ -11,6 +11,7 @@ import typer
 from filelock import FileLock
 
 from bake import Context
+from bake.steps import machine_lock as machine_lock_module
 from bake.ui.logger import strip_ansi
 from bake.ui.look import MARKS
 from bake.utils.settings import PlatformType, bake_settings
@@ -29,7 +30,6 @@ from bakelib import (
     SubmodulesSpace,
     UpdateSteps,
 )
-from bakelib.spaces.base import machine_lock as machine_lock_module
 from bakelib.spaces.base.steps import PLATFORM_PHASE, SetupDevTier
 from tests.utils.stepped import (
     ConfiguredDvcSpace,

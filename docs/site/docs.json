@@ -80,6 +80,10 @@
         {
             "source": "/getting-started",
             "destination": "/"
+        },
+        {
+            "source": "/bakelib/stepped-commands",
+            "destination": "/concepts/stepped-commands"
         }
     ],
     "navbar": {
@@ -111,6 +115,7 @@
                     "concepts/sharing-tasks",
                     "concepts/commands",
                     "concepts/context",
+                    "concepts/stepped-commands",
                     "concepts/pep723"
                 ]
             },
@@ -126,7 +131,6 @@
                 "group": "bakelib",
                 "pages": [
                     "bakelib/spaces",
-                    "bakelib/stepped-commands",
                     "bakelib/node",
                     "bakelib/factories",
                     "bakelib/environments",

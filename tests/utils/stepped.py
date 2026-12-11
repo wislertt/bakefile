@@ -12,7 +12,8 @@ from rich.text import Text
 from typer.main import get_command_name
 from typer.testing import CliRunner, Result
 
-from bake import Bakebook, Context
+from bake import Bakebook, Context, Steps
+from bake.steps.steps import StepFunction
 from bake.ui.logger import strip_ansi
 from bake.ui.look import MARKS
 from bake.ui.summary import SummaryEntry
@@ -39,10 +40,9 @@ from bakelib import (
     UpdateStep,
     UpdateSteps,
 )
-from bakelib.spaces.base.steps import StepFunction, Steps
 
 SPACES_DOC = Path(__file__).parents[2] / "docs" / "site" / "bakelib" / "spaces.mdx"
-STEPPED_DOC = SPACES_DOC.with_name("stepped-commands.mdx")
+STEPPED_DOC = SPACES_DOC.parents[1] / "concepts" / "stepped-commands.mdx"
 PLAN_BRACKETS = {"\u250c", "\u2502", "\u2514", "/", "|", "\\"}
 
 

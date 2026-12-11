@@ -1,18 +1,14 @@
 import functools
 import inspect
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Collection
 from contextvars import ContextVar
 from dataclasses import dataclass
 from types import FunctionType
-from typing import Any, ParamSpec, TypedDict, TypeVar, cast
+from typing import Any, ParamSpec, TypeVar, cast
 
 from typer.main import get_command_name
 
-from bake import Bakebook, command
-from bake._typer_compat import TyperCommand
-from bake.utils.constants import BAKE_REDECORATE
-from bake.utils.exceptions import BakebookError
-from bakelib._params import (
+from bake._params import (
     AllTiersOption,
     ConcurrencyOption,
     ExcludeOption,
@@ -25,25 +21,23 @@ from bakelib._params import (
     StepsVerboseOption,
     TierOption,
 )
-
-from .step_runner import run_stepped
-from .steps import Steps, StepsError
+from bake._typer_compat import TyperCommand
+from bake.bakebook.bakebook import Bakebook
+from bake.bakebook.decorator import command
+from bake.steps.runner import StepSelectionKwargs, run_stepped
+from bake.steps.steps import Steps, StepsError
+from bake.utils.constants import BAKE_REDECORATE
+from bake.utils.exceptions import BakebookError
 
 P = ParamSpec("P")
 StepsT = TypeVar("StepsT", bound=Steps[Any])
+T = TypeVar("T")
 
 # set while a stepped command builds its steps: a stepped command called then only builds
 _BUILDING: ContextVar[bool] = ContextVar("_BUILDING", default=False)
 
 
-class SteppedOptions(TypedDict, total=False):
-    fast: int
-    slow: int
-    tier: Sequence[str] | None
-    all_tiers: bool
-    no_tiers: bool
-    include: Sequence[str] | None
-    exclude: Sequence[str] | None
+class SteppedOptions(StepSelectionKwargs, total=False):
     plan: bool
     fail_fast: bool
     concurrency: int
@@ -64,6 +58,47 @@ def _shared_options(fail_fast: bool) -> dict[str, tuple[Any, Any]]:
         "concurrency": (ConcurrencyOption, 0),
         "verbose": (StepsVerboseOption, False),
     }
+
+
+def _add_options(
+    method: Callable[..., Any], signature: inspect.Signature, shared: dict[str, tuple[Any, Any]]
+) -> None:
+    own = [
+        parameter
+        for parameter in signature.parameters.values()
+        if parameter.kind is not inspect.Parameter.VAR_KEYWORD
+    ]
+    added = [
+        inspect.Parameter(key, inspect.Parameter.KEYWORD_ONLY, default=default, annotation=option)
+        for key, (option, default) in shared.items()
+    ]
+    method.__signature__ = signature.replace(parameters=[*own, *added])  # ty: ignore[missing-attribute]
+    method.__annotations__ = {
+        **{parameter.name: parameter.annotation for parameter in own[1:]},
+        **{key: option for key, (option, _) in shared.items()},
+    }
+    if signature.return_annotation is not inspect.Signature.empty:
+        method.__annotations__["return"] = signature.return_annotation
+
+
+def stepped_options(
+    *, fail_fast: bool = False, without: Collection[str] = ()
+) -> Callable[[Callable[P, T]], Callable[P, T]]:
+    # for a command that runs its steps itself: it takes the options as **options
+    def decorator(method: Callable[P, T]) -> Callable[P, T]:
+        shared = {
+            key: value for key, value in _shared_options(fail_fast).items() if key not in without
+        }
+        defaults = {key: default for key, (_, default) in shared.items()}
+
+        @functools.wraps(method)
+        def run(*args: P.args, **kwargs: P.kwargs) -> T:
+            return method(*args, **(defaults | kwargs))
+
+        _add_options(run, inspect.signature(method), shared)
+        return run
+
+    return decorator
 
 
 @dataclass(frozen=True)
@@ -126,17 +161,7 @@ def _decorate(build: FunctionType, settings: _SteppedSettings) -> Callable[..., 
         run_stepped(self.ctx, command_name, get_steps, **options)
         return built[-1]
 
-    added = [
-        inspect.Parameter(key, inspect.Parameter.KEYWORD_ONLY, default=default, annotation=option)
-        for key, (option, default) in shared.items()
-    ]
-    run.__signature__ = signature.replace(parameters=[*own, *added])  # ty: ignore[missing-attribute]
-    run.__annotations__ = {
-        **{parameter.name: parameter.annotation for parameter in own[1:]},
-        **{key: option for key, (option, _) in shared.items()},
-    }
-    if signature.return_annotation is not inspect.Signature.empty:
-        run.__annotations__["return"] = signature.return_annotation
+    _add_options(run, signature, shared)
     setattr(run, BAKE_REDECORATE, settings)
     return command(settings.name, **settings.command_kwargs)(run)
 

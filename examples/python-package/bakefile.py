@@ -1,5 +1,5 @@
-from bake import command, console
-from bakelib import PythonSpace, Step, Steps, params, run_stepped
+from bake import Step, Steps, command, console, stepped_command
+from bakelib import PythonSpace, params
 
 
 class MyBakebook(PythonSpace):
@@ -17,13 +17,9 @@ class MyBakebook(PythonSpace):
     def build(self) -> None:
         self.ctx.run("uv build")
 
-    @command(help="Warm the local caches: a stepped command with a machine lock")
-    def warm(
-        self,
-        plan: params.PlanOption = False,
-        verbose: params.StepsVerboseOption = False,
-    ) -> None:
-        run_stepped(self.ctx, "warm", self._get_warm_steps, plan=plan, verbose=verbose)
+    @stepped_command(help="Warm the local caches: a stepped command with a machine lock")
+    def warm(self) -> Steps[Step]:
+        return self._get_warm_steps()
 
     def _get_warm_steps(self) -> Steps[Step]:
         return Steps(

@@ -14,11 +14,11 @@ from rich.text import Text
 
 from bake import Context
 from bake.cli.common.context import context
+from bake.steps import machine_lock as machine_lock_module
+from bake.steps.machine_lock import machine_lock
 from bake.ui.logger import strip_ansi
 from bake.ui.look import MARKS
 from bakelib import BaseSpace, LintStep, LintSteps
-from bakelib.spaces.base import machine_lock as machine_lock_module
-from bakelib.spaces.base.machine_lock import machine_lock
 from tests.utils.stepped import lint_steps
 
 

@@ -1,0 +1,4 @@
+- **Stale steering**: `.tracker/active/stepped-commands/spec.md` still described `run_stepped` as exported and `update` writing its options out after ticket 26 changed both; the lines now say ticket 26 superseded them.
+- **Stale steering**: `.tracker/active/stepped-commands/map.md` pointed at the engine's old bakelib paths; it now names `src/bake/steps/` and `src/bake/bakebook/stepped.py`.
+- **Automated checks**: the update options test in `tests/unit/bakelib/spaces/base/test_stepped_command_registration.py` now also checks the left-out option exists and that `fail_fast` defaults to true, since both sides of its comparison come from `stepped.py`.
+- **Read**: .claude/CLAUDE.md, CODING_STANDARDS.md, docs/agents/debrief.md
