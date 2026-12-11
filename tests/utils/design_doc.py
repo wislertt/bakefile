@@ -7,7 +7,7 @@ from bakelib.managed_content.engine import template_blocks, template_hooks
 
 PLANNED_MARK = "(planned)"
 FILLED_BY = "Filled by"
-_FILE_HEADING = re.compile(r"### `(?P<path>[^`]+)`(?P<rest>.*)")
+_FILE_HEADING = re.compile(r"#{2,3} `(?P<path>[^`]+)`(?P<rest>.*)")
 _DOC_ITEM = re.compile(r"\b(?P<kind>block|hook) `(?P<name>[^`]+)`")
 _KINDS = {"block": "Editable block", "hook": "Template hook"}
 IN_DOC_ONLY = "is in the design doc, not in the code"

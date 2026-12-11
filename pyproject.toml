@@ -143,7 +143,7 @@ exclude = ["docs", "scripts"]
 [tool.uv.build-backend]
 module-name = ["_bake_launcher", "bake", "bakelib"]
 module-root = "src"
-wheel-exclude = ["**/README.md"]
+wheel-exclude = ["**/README.md", "**/_docs/**"]
 
 [[tool.uv.index]]
 name = "test-pypi"

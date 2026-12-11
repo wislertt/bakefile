@@ -73,14 +73,20 @@ Load: pushed (in every context), pointed (reached through a pointer), skill (loa
 | `docs/agents/issue-tracker.md`                | pointed | Explore, Implement, Retro                   | Navigation, Stale steering                                         |
 | `docs/agents/triage-labels.md`                | pointed | Explore                                     | Stale steering                                                     |
 
-| File                                    | Load    | Read by                     | Edit when                                      |
-| --------------------------------------- | ------- | --------------------------- | ---------------------------------------------- |
-| `docs/reference/architecture.md`        | pointed | Explore, Implement          | Navigation, Stale steering                     |
-| `docs/reference/ci-caching.md`          | pointed | Implement, Automated review | Navigation, Stale steering                     |
-| `src/bake/bakebook/README.md`           | pointed | Implement                   | Navigation, Stale steering                     |
-| `src/bake/ui/README.md`                 | pointed | Implement                   | Navigation, Stale steering                     |
-| `src/bake/ui/logger/README.md`          | pointed | Implement                   | Navigation, Stale steering                     |
-| `src/bakelib/factories/README.md`       | pointed | Implement, Automated review | Navigation, Stale steering                     |
-| `tests/README.md`                       | pointed | Implement, Automated review | Coding standards, Tool economy, Stale steering |
-| `docs/site/bakelib/managed-content.mdx` | pointed | Implement, Automated review | Coding standards, Stale steering               |
-| `.claude/skills/software-factory/`      | skill   | Explore                     | Stale steering                                 |
+| File                                             | Load    | Read by                     | Edit when                                      |
+| ------------------------------------------------ | ------- | --------------------------- | ---------------------------------------------- |
+| `docs/reference/architecture.md`                 | pointed | Explore, Implement          | Navigation, Stale steering                     |
+| `docs/reference/ci-caching.md`                   | pointed | Implement, Automated review | Navigation, Stale steering                     |
+| `src/bake/bakebook/README.md`                    | pointed | Implement                   | Navigation, Stale steering                     |
+| `src/bake/ui/README.md`                          | pointed | Implement                   | Navigation, Stale steering                     |
+| `src/bake/ui/logger/README.md`                   | pointed | Implement                   | Navigation, Stale steering                     |
+| `src/bakelib/factories/README.md`                | pointed | Implement, Automated review | Navigation, Stale steering                     |
+| `src/bakelib/factories/_docs/base-factory.md`    | pointed | Implement, Automated review | Navigation, Stale steering                     |
+| `src/bakelib/factories/_docs/tracker-factory.md` | pointed | Implement, Automated review | Navigation, Stale steering                     |
+| `src/bakelib/factories/_docs/retro.md`           | pointed | Implement                   | Navigation, Stale steering                     |
+| `tests/README.md`                                | pointed | Implement, Automated review | Coding standards, Tool economy, Stale steering |
+| `tests/_docs/managed-content.md`                 | pointed | Implement, Automated review | Coding standards, Stale steering               |
+| `tests/_docs/stepped-commands.md`                | pointed | Implement, Automated review | Coding standards, Stale steering               |
+| `tests/_docs/try-a-space.md`                     | pointed | Implement                   | Navigation, Stale steering                     |
+| `docs/site/bakelib/managed-content.mdx`          | pointed | Implement, Automated review | Coding standards, Stale steering               |
+| `.claude/skills/software-factory/`               | skill   | Explore                     | Stale steering                                 |

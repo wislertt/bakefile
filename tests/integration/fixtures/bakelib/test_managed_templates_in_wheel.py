@@ -2,7 +2,10 @@ import os
 import subprocess
 import sys
 import textwrap
+import zipfile
 from pathlib import Path
+
+import pytest
 
 REPO_ROOT = Path(__file__).parents[4]
 
@@ -30,12 +33,15 @@ RESOLVE_TEMPLATES = textwrap.dedent(
 )
 
 
-def test_every_declared_template_resolves_from_the_built_wheel(tmp_path: Path) -> None:
-    subprocess.run(
-        ["uv", "build", "--wheel", "--out-dir", str(tmp_path)], cwd=REPO_ROOT, check=True
-    )
-    (wheel,) = tmp_path.glob("bakefile-*.whl")
+@pytest.fixture(scope="module")
+def wheel(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    out_dir = tmp_path_factory.mktemp("wheel")
+    subprocess.run(["uv", "build", "--wheel", "--out-dir", str(out_dir)], cwd=REPO_ROOT, check=True)
+    (built,) = out_dir.glob("bakefile-*.whl")
+    return built
 
+
+def test_every_declared_template_resolves_from_the_built_wheel(wheel: Path, tmp_path: Path) -> None:
     result = subprocess.run(
         [sys.executable, "-c", RESOLVE_TEMPLATES, str(wheel)],
         cwd=tmp_path,
@@ -48,3 +54,9 @@ def test_every_declared_template_resolves_from_the_built_wheel(tmp_path: Path) -
 
     assert result.returncode == 0, result.stderr
     assert "oxfmt.config.ts" in result.stdout.splitlines()
+
+
+def test_the_built_wheel_ships_no_maintainer_docs(wheel: Path) -> None:
+    names = zipfile.ZipFile(wheel).namelist()
+
+    assert [name for name in names if name.endswith("README.md") or "/_docs/" in name] == []

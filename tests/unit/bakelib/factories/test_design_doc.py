@@ -6,7 +6,13 @@ from bakelib.managed_content import ManagedFile
 from bakelib.spaces.base import BaseSpace
 from tests.utils.design_doc import design_doc_differences, list_under
 
-DESIGN_DOC = Path(__file__).parents[4] / "src" / "bakelib" / "factories" / "README.md"
+FACTORIES_DIR = Path(__file__).parents[4] / "src" / "bakelib" / "factories"
+DESIGN_DOC_FILES = (
+    "README.md",
+    "_docs/base-factory.md",
+    "_docs/tracker-factory.md",
+    "_docs/retro.md",
+)
 GLOSSARY_MAP = "GLOSSARY-MAP.md"
 SHARED_GLOSSARY = "docs/reference/SHARED-GLOSSARY.md"
 STEERING = "docs/agents/steering.md"
@@ -50,6 +56,12 @@ class FactoryBakebook(LocalMarkdownTrackerFactory, BaseFactory):
         return [BAKEFILE_TOPIC]
 
 
+def _design_doc() -> str:
+    return "\n".join(
+        (FACTORIES_DIR / name).read_text(encoding="utf-8") for name in DESIGN_DOC_FILES
+    )
+
+
 def _factory_files(bakebook: BaseSpace) -> dict[str, ManagedFile]:
     of_any_space = PlainSpace()._get_managed_files()
     return {
@@ -60,7 +72,7 @@ def _factory_files(bakebook: BaseSpace) -> dict[str, ManagedFile]:
 
 
 def _differences(bakebook: BaseSpace) -> list[str]:
-    return design_doc_differences(DESIGN_DOC.read_text(encoding="utf-8"), _factory_files(bakebook))
+    return design_doc_differences(_design_doc(), _factory_files(bakebook))
 
 
 def _renamed(managed_file: ManagedFile, old: str, new: str) -> ManagedFile:
@@ -151,7 +163,7 @@ def test_a_row_that_loses_its_planned_mark_is_compared() -> None:
 def test_steering_md_carries_the_content_list_of_the_design_doc() -> None:
     template = FactoryBakebook()._get_managed_files()[STEERING].read_template()
 
-    in_doc = list_under(DESIGN_DOC.read_text(encoding="utf-8"), f"### {CONTENT_LIST}")
+    in_doc = list_under(_design_doc(), f"## {CONTENT_LIST}")
     assert "Why a decision was made: an ADR in `docs/adr/`." in in_doc
     assert list_under(template, f"## {CONTENT_LIST}") == in_doc
 
