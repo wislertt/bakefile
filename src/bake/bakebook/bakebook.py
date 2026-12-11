@@ -170,34 +170,51 @@ def _wrap_undecorated_overrides(cls: type) -> None:
     }
     for name in names:
         _check_no_silent_pick(cls, name)
-        redecorate: Any = None
-        source: type | None = None
-        for klass in reversed(cls.__mro__):
-            if name not in klass.__dict__:
-                continue
-            method = klass.__dict__[name]
-            own = getattr(method, BAKE_REDECORATE, None)
-            if own is None:
-                if isinstance(method, types.FunctionType) and not hasattr(
-                    method, BAKE_COMMAND_KWARGS
-                ):
-                    if redecorate is not None:
-                        wrapped = redecorate(method)
-                        setattr(wrapped, BAKE_REDECORATED_FROM, source)
-                        setattr(klass, name, wrapped)
-                    continue
-                # a plain command or attribute replaces the decorated method
-                redecorate, source = None, None
-                continue
+        _wrap_overrides_of(cls, name)
+
+
+def _is_undecorated_override(method: Any) -> bool:
+    return isinstance(method, types.FunctionType) and not hasattr(method, BAKE_COMMAND_KWARGS)
+
+
+def _wrap_overrides_of(cls: type, name: str) -> None:
+    redecorate: Any = None
+    source: type | None = None
+    for klass in reversed(cls.__mro__):
+        if name not in klass.__dict__:
+            continue
+        method = klass.__dict__[name]
+        own = getattr(method, BAKE_REDECORATE, None)
+        if own is not None:
             wrapped_from = getattr(method, BAKE_REDECORATED_FROM, None)
-            if wrapped_from is not None and redecorate is not None and own != redecorate:
-                raise BakebookError(
-                    f"{klass.__qualname__}.{name} took its settings from "
-                    f"{wrapped_from.__qualname__} when it was first registered, but in "
-                    f"{cls.__qualname__} it overrides {source.__qualname__ if source else '?'}, "
-                    f"whose settings differ: decorate {klass.__qualname__}.{name} itself."
-                )
+            _check_same_settings(cls, klass, name, wrapped_from, own, redecorate, source)
             redecorate, source = own, wrapped_from or klass
+        elif not _is_undecorated_override(method):
+            # a plain command or attribute replaces the decorated method
+            redecorate, source = None, None
+        elif redecorate is not None:
+            wrapped = redecorate(method)
+            setattr(wrapped, BAKE_REDECORATED_FROM, source)
+            setattr(klass, name, wrapped)
+
+
+def _check_same_settings(
+    cls: type,
+    klass: type,
+    name: str,
+    wrapped_from: type | None,
+    own: Any,
+    redecorate: Any,
+    source: type | None,
+) -> None:
+    if wrapped_from is None or redecorate is None or own == redecorate:
+        return
+    raise BakebookError(
+        f"{klass.__qualname__}.{name} took its settings from "
+        f"{wrapped_from.__qualname__} when it was first registered, but in "
+        f"{cls.__qualname__} it overrides {source.__qualname__ if source else '?'}, "
+        f"whose settings differ: decorate {klass.__qualname__}.{name} itself."
+    )
 
 
 @dataclass

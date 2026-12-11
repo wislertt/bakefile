@@ -222,6 +222,26 @@ def _plan_header(phases: bool, tiers: bool, locked: bool, helped: bool) -> list[
     ]
 
 
+def _plan_row(
+    item: PlannedStep,
+    bracket: str,
+    phase: str,
+    phases: bool,
+    tiers: bool,
+    locked: bool,
+    helped: bool,
+) -> list[str]:
+    return [
+        *([phase] if phases else []),
+        f"{bracket} {item.name}",
+        *([item.step.tier or "-"] if tiers else []),
+        ", ".join(item.waits_for) or "-",
+        *([item.step.machine_lock or "-"] if locked else []),
+        "yes" if item.selected else "no",
+        *([item.step.help or ""] if helped else []),
+    ]
+
+
 def _plan_rows(
     plan: Sequence[PlannedStep], phases: bool, tiers: bool, locked: bool, helped: bool
 ) -> list[list[str]]:
@@ -229,17 +249,7 @@ def _plan_rows(
     shown = None
     for item, bracket in zip(plan, _brackets(plan), strict=True):
         phase = (item.step.at or "") if item.step.at != shown else ""
-        rows.append(
-            [
-                *([phase] if phases else []),
-                f"{bracket} {item.name}",
-                *([item.step.tier or "-"] if tiers else []),
-                ", ".join(item.waits_for) or "-",
-                *([item.step.machine_lock or "-"] if locked else []),
-                "yes" if item.selected else "no",
-                *([item.step.help or ""] if helped else []),
-            ]
-        )
+        rows.append(_plan_row(item, bracket, phase, phases, tiers, locked, helped))
         shown = item.step.at
     return rows
 

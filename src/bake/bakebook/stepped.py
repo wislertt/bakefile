@@ -143,7 +143,7 @@ def _decorate(build: FunctionType, settings: _SteppedSettings) -> Callable[..., 
 
     @functools.wraps(build)
     def run(self: Bakebook, *args: Any, **kwargs: Any) -> Steps[Any]:
-        given = {key: kwargs.pop(key) for key in list(kwargs) if key in shared}
+        given = {key: kwargs.pop(key) for key in shared if key in kwargs}
         if _BUILDING.get():
             if given:
                 raise StepsError(
@@ -166,7 +166,7 @@ def _decorate(build: FunctionType, settings: _SteppedSettings) -> Callable[..., 
     return command(settings.name, **settings.command_kwargs)(run)
 
 
-def stepped_command(
+def stepped_command(  # NOSONAR
     name: str | None = None,
     *,
     group_name: str | None = None,
