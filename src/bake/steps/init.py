@@ -49,10 +49,24 @@ def _refuse_skip_and_warn(name: str, outcome: object) -> None:
 
 
 def _show_warn(name: str, outcome: object) -> None:
+    if not isinstance(outcome, Warn):
+        return
+    from bake._typer_compat import get_current_context  # pre-3.15-lazy
+    from bake.cli.common.context import Context  # pre-3.15-lazy
+    from bake.steps.runner import warning_output  # pre-3.15-lazy
     from bake.ui import console  # pre-3.15-lazy
 
-    if isinstance(outcome, Warn):
-        console.warning(f"Lazy-init step {name!r}: {outcome.message}", **console.VERBATIM)
+    message = f"Lazy-init step {name!r}: {outcome.message}"
+    ctx = get_current_context(silent=True)
+    # without the CLI there is no run summary to print it at the end
+    if not isinstance(ctx, Context):
+        console.warning(message, **console.VERBATIM)
+        return
+    ctx.summary.warning(
+        "\n".join([message, *([outcome.hint] if outcome.hint else [])]),
+        markup=False,
+        output=tuple(warning_output(outcome.output)),
+    )
 
 
 def run_init_steps(steps: Steps[InitStep]) -> None:

@@ -136,7 +136,7 @@ class GcpUtils(Bakebook):
 ```
 
 - A step added with `add` runs after `lazy_setup_logging`, so it can log. A step placed before it with `extend("lazy_setup_logging", after=...)` runs before logging is set up. The collection has no phases; a child may add them.
-- A step that returns `Warn` shows `! Lazy-init step 'name': message` through `console.warning`, and the next step runs. `Skip` is quiet. An exception fails the command and leaves the `lazy_init` guard unset.
+- A step that returns `Warn` adds `! Lazy-init step 'name': message` (then its hint and output) to the run summary, which prints after the command's output, and the next step runs. When `lazy_init()` runs outside a `bake` command there is no run summary, so the warning prints at once through `console.warning`. `Skip` is quiet. An exception fails the command and leaves the `lazy_init` guard unset.
 - A lazy-init step is an `InitStep` too, usually with no `at=`. A plain `Step` that sets a run-only field raises when `lazy_init()` runs.
 - A class that overrides `lazy_init()` without calling `super()` runs no lazy-init steps, its own code only. A class that does not override `get_lazy_init_steps()` never loads the step engine: `lazy_init()` calls `setup_logging()` directly.
 

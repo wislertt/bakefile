@@ -3,3 +3,5 @@
 - **Navigation**: `src/bakelib/spaces/base/_core.py` forwards `--bake-log` to the post-update `bake` from `BakefileObject.bake_log`, so a change to that field's meaning reaches `tests/unit/bakelib/spaces/base/test_migration.py`.
 - **Automated checks**: `tests/unit/bake/cli/common/test_logging_integration.py` builds a `BakefileObject` by hand; with `bake_log: str | None` a non-None value there now acts as an explicit `--bake-log` and overrides the bakebook's field.
 - **Read**: CODING_STANDARDS.md, docs/agents/domain.md, docs/agents/debrief.md, tests/README.md, src/bake/bakebook/README.md
+- **Navigation**: a stepped command's `Warn` goes to the run summary through `RunSummary.warning` (`src/bake/ui/summary.py`), which prints after the command's output; lazy-init steps now do the same from `src/bake/steps/init.py`, reaching it through the current typer context, and print at once only when no `bake` command is running.
+- **Automated checks**: a test that checks the run summary prints after a command's output must have the command write to stderr, since `run_cli` captures stdout and stderr apart (`tests/unit/bake/bakebook/test_lazy_init_cli.py`).

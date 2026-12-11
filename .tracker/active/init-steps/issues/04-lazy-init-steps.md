@@ -16,3 +16,7 @@ Status: resolved
 - [x] A bakebook that overrides no lazy-init hook does not import the step engine (startup test)
 - [x] Glossary gains **Lazy-init step**; the Step entry notes that it prints no pass or fail line
 - [x] Bakebook README describes lazy-init steps
+
+## Comments
+
+- 2026-12-11: after review, a lazy-init Warn goes to the run summary (printed after the command's output, with hint and output) instead of printing at once; it still prints at once outside a `bake` command. The spec's Outcomes decision is updated to match.

@@ -24,7 +24,7 @@ def bootstrap_logging(global_min_log_level: int, **setup_kwargs: Any) -> bool:
         if _bootstrapped or _lazy_settings is not None:
             return False
         _bootstrapped = True
-        _setup_when_needed(global_min_log_level, **setup_kwargs)
+        _defer_setup_logging(global_min_log_level, **setup_kwargs)
         return True
 
 
@@ -42,7 +42,7 @@ def lazy_setup_logging(global_min_log_level: int, **setup_kwargs: Any) -> None:
                 f"Logging is already set up with {first}; a second set-up asked for {second}"
             )
         _lazy_settings = settings
-        _setup_when_needed(global_min_log_level, **setup_kwargs)
+        _defer_setup_logging(global_min_log_level, **setup_kwargs)
 
 
 def _reset_logging_guards() -> None:
@@ -53,7 +53,7 @@ def _reset_logging_guards() -> None:
         cancel_pending_setup()
 
 
-def _setup_when_needed(global_min_log_level: int, **setup_kwargs: Any) -> None:
+def _defer_setup_logging(global_min_log_level: int, **setup_kwargs: Any) -> None:
     def setup() -> None:
         from bake.ui.logger.setup import setup_logging
 

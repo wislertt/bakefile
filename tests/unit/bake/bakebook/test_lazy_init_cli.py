@@ -93,3 +93,43 @@ def test_standalone_command_runs_lazy_init_before_its_body(project: Path, run_cl
 
     assert captured.exit_code == 0
     assert captured.out.splitlines() == ["lazy_init ran", "standalone ran"]
+
+
+WARNING_BAKEFILE = """\
+import sys
+
+from bake import Bakebook, InitStep, Steps, Warn, command
+
+
+class Book(Bakebook):
+    def get_lazy_init_steps(self) -> Steps[InitStep]:
+        steps = super().get_lazy_init_steps()
+        return steps.add(
+            {"quota": InitStep(lambda: Warn("quota is at 90%", hint="raise the quota"))}
+        )
+
+    @command()
+    def long(self) -> None:
+        for i in range(200):
+            print(f"line {i}", file=sys.stderr, flush=True)
+
+
+bakebook = Book()
+"""
+
+
+def test_lazy_init_warning_prints_in_the_run_summary_after_command_output(
+    tmp_path: Path, run_cli: RunCli
+) -> None:
+    (tmp_path / "bakefile.py").write_text(WARNING_BAKEFILE)
+
+    captured = run_cli(command=CMD_BAKE, dir_path=tmp_path, args=["long"])
+
+    assert captured.exit_code == 0
+    err = [line for line in captured.err.splitlines() if line]
+    assert err[-3:] == [
+        "line 199",
+        "! Lazy-init step 'quota': quota is at 90%",
+        "  raise the quota",
+    ]
+    assert sum("quota is at 90%" in line for line in err) == 1
