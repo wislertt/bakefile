@@ -72,7 +72,7 @@ class BakeSettings(BaseSettings):
     xdg_config_home: Path | None = None
     # up to ~0.15 GB per env with bakefile[lib], so this warns at roughly 5 GB
     bake_script_env_warn_limit: Annotated[int, Field(ge=0)] = DEFAULT_SCRIPT_ENV_WARN_LIMIT
-    # the CLI's -v and --bake-log win over the bakebook's fields
+    # held process-wide so every later setup_bake_logging, a bakebook's override too, gets them
     _cli_log_verbosity: int | None = PrivateAttr(default=None)
     _cli_bake_log: str | None = PrivateAttr(default=None)
 
@@ -94,16 +94,16 @@ class BakeSettings(BaseSettings):
         return self.github_actions and not self.bake_nested
 
     def bootstrap_bake_logging(
-        self, bake_log: str, verbosity: int, bake_log_pretty: bool, is_bake_log_given: bool
+        self, bake_log: str | None, default_bake_log: str, verbosity: int, bake_log_pretty: bool
     ) -> None:
         armed = deferred.bootstrap_logging(
-            level_per_module=parse_bake_log(bake_log),
+            level_per_module=parse_bake_log(default_bake_log if bake_log is None else bake_log),
             is_pretty_log=bake_log_pretty,
             global_min_log_level=_VERBOSITY_TO_LOG_LEVEL[verbosity],
         )
         if armed:
             self._cli_log_verbosity = verbosity
-            self._cli_bake_log = bake_log if is_bake_log_given else None
+            self._cli_bake_log = bake_log
 
     def setup_bake_logging(
         self,

@@ -15,10 +15,10 @@ class Recording(Bakebook):
 
 
 class Parent(Recording):
-    def _get_init_steps(self) -> Steps[InitStep]:
+    def get_init_steps(self) -> Steps[InitStep]:
         return (
             super()
-            ._get_init_steps()
+            .get_init_steps()
             .add(
                 {
                     "parent_set": InitStep(self._record("parent_set"), at="set"),
@@ -30,10 +30,10 @@ class Parent(Recording):
 
 
 class Child(Parent):
-    def _get_init_steps(self) -> Steps[InitStep]:
+    def get_init_steps(self) -> Steps[InitStep]:
         return (
             super()
-            ._get_init_steps()
+            .get_init_steps()
             .add(
                 {
                     "child_validate": InitStep(self._record("child_validate"), at="validate"),
@@ -59,8 +59,8 @@ class TestPhaseOrder:
 class TestChildEdits:
     def test_a_child_step_placed_after_runs_where_the_parent_step_waits_for_it(self) -> None:
         class Early(Parent):
-            def _get_init_steps(self) -> Steps[InitStep]:
-                steps = super()._get_init_steps()
+            def get_init_steps(self) -> Steps[InitStep]:
+                steps = super().get_init_steps()
                 steps.add({"child_defaults": InitStep(self._record("child_defaults"), at="set")})
                 return steps.extend("parent_set", after="child_defaults")
 
@@ -68,16 +68,16 @@ class TestChildEdits:
 
     def test_a_replaced_parent_step_runs_the_child_function_in_its_place(self) -> None:
         class Replacing(Parent):
-            def _get_init_steps(self) -> Steps[InitStep]:
-                steps = super()._get_init_steps()
+            def get_init_steps(self) -> Steps[InitStep]:
+                steps = super().get_init_steps()
                 return steps.replace("parent_resolve", run=self._record("child_resolve"))
 
         assert Replacing()._ran == ["parent_set", "child_resolve", "parent_validate"]
 
     def test_a_removed_parent_step_does_not_run(self) -> None:
         class Removing(Parent):
-            def _get_init_steps(self) -> Steps[InitStep]:
-                return super()._get_init_steps().remove("parent_validate")
+            def get_init_steps(self) -> Steps[InitStep]:
+                return super().get_init_steps().remove("parent_validate")
 
         assert Removing()._ran == ["parent_set", "parent_resolve"]
 
@@ -92,8 +92,8 @@ class TestChildEdits:
     )
     def test_a_wrong_step_name_raises(self, edit: Callable[[Steps[InitStep]], object]) -> None:
         class Wrong(Parent):
-            def _get_init_steps(self) -> Steps[InitStep]:
-                steps = super()._get_init_steps()
+            def get_init_steps(self) -> Steps[InitStep]:
+                steps = super().get_init_steps()
                 edit(steps)
                 return steps
 
@@ -115,7 +115,7 @@ class TestRunOnlyFields:
     def test_an_init_step_that_sets_one_raises_when_declared(
         self, field: str, value: object
     ) -> None:
-        with pytest.raises(StepsError, match=rf"An init step cannot set {field}="):
+        with pytest.raises(StepsError, match=rf"An InitStep cannot set {field}="):
             InitStep(lambda: None, at="set", **{field: value})  # ty: ignore[invalid-argument-type]
 
     # a tier is refused by the collection itself: init steps have no tiers
@@ -127,8 +127,8 @@ class TestRunOnlyFields:
         step = Step(lambda: None, at="set", **{field: value})  # ty: ignore[invalid-argument-type]
 
         class Plain(Bakebook):
-            def _get_init_steps(self) -> Steps[InitStep]:
-                return super()._get_init_steps().add({"plain": step})  # ty: ignore[invalid-argument-type]
+            def get_init_steps(self) -> Steps[InitStep]:
+                return super().get_init_steps().add({"plain": step})  # ty: ignore[invalid-argument-type]
 
         with pytest.raises(StepsError, match=rf"Init step 'plain' cannot set {field}="):
             Plain()
@@ -142,8 +142,8 @@ class TestOutcomes:
             raise error
 
         class Raising(Bakebook):
-            def _get_init_steps(self) -> Steps[InitStep]:
-                return super()._get_init_steps().add({"check": InitStep(fail, at="validate")})
+            def get_init_steps(self) -> Steps[InitStep]:
+                return super().get_init_steps().add({"check": InitStep(fail, at="validate")})
 
         with pytest.raises(ValueError) as caught:
             Raising()
@@ -152,9 +152,9 @@ class TestOutcomes:
     @pytest.mark.parametrize("outcome", [Skip("not here"), Warn("careful")], ids=["skip", "warn"])
     def test_skip_or_warn_raises_naming_the_step(self, outcome: Skip | Warn) -> None:
         class Outcome(Bakebook):
-            def _get_init_steps(self) -> Steps[InitStep]:
+            def get_init_steps(self) -> Steps[InitStep]:
                 step = InitStep(lambda: outcome, at="set")
-                return super()._get_init_steps().add({"region": step})
+                return super().get_init_steps().add({"region": step})
 
         with pytest.raises(
             StepsError,
@@ -176,10 +176,10 @@ class ArtifactRegistryUtils(Bakebook):
     ar_docker_image_name: str | None = None
     ar_docker_artifact_name: str | None = None
 
-    def _get_init_steps(self) -> Steps[InitStep]:
+    def get_init_steps(self) -> Steps[InitStep]:
         return (
             super()
-            ._get_init_steps()
+            .get_init_steps()
             .add(
                 {
                     "ar_docker_set": InitStep(self._set_ar_docker_vars, at="set"),
@@ -204,8 +204,8 @@ class CloudRunUtils(ArtifactRegistryUtils):
     run_name_description: str = "api"
     run_region_name: str | None = None
 
-    def _get_init_steps(self) -> Steps[InitStep]:
-        steps = super()._get_init_steps()
+    def get_init_steps(self) -> Steps[InitStep]:
+        steps = super().get_init_steps()
         steps.add({"cloud_run_defaults": InitStep(self._set_cloud_run_defaults, at="set")})
         steps.extend("ar_docker_set", after="cloud_run_defaults")
         return steps.replace("ar_docker_artifact", run=self._set_run_artifact)
@@ -251,10 +251,10 @@ ENVS_BUILT: list[str] = []
 class RecordingEnvBakebook(EnvBakebook[BaseEnv]):
     region: str = "asia-southeast1"
 
-    def _get_init_steps(self) -> Steps[InitStep]:
+    def get_init_steps(self) -> Steps[InitStep]:
         return (
             super()
-            ._get_init_steps()
+            .get_init_steps()
             .add(
                 {
                     "record": InitStep(lambda: ENVS_BUILT.append(str(self.env)), at="set"),

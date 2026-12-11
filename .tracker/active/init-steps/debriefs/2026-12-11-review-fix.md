@@ -1,0 +1,5 @@
+- **Coding standards**: `Steps` is invariant under ty, so a runner typed `Steps[Step]` rejects the `Steps[InitStep]` a hook returns; `src/bake/steps/init.py` types its runners `Steps[InitStep]` and tests that add a plain `Step` keep their `ty: ignore[invalid-argument-type]`.
+- **Navigation**: the base `Bakebook.lazy_init` gets its run-once guard from the `Bakebook._guard_lazy_init()` call at the end of `src/bake/bakebook/bakebook.py`, since `__init_subclass__` runs only for subclasses.
+- **Navigation**: `src/bakelib/spaces/base/_core.py` forwards `--bake-log` to the post-update `bake` from `BakefileObject.bake_log`, so a change to that field's meaning reaches `tests/unit/bakelib/spaces/base/test_migration.py`.
+- **Automated checks**: `tests/unit/bake/cli/common/test_logging_integration.py` builds a `BakefileObject` by hand; with `bake_log: str | None` a non-None value there now acts as an explicit `--bake-log` and overrides the bakebook's field.
+- **Read**: CODING_STANDARDS.md, docs/agents/domain.md, docs/agents/debrief.md, tests/README.md, src/bake/bakebook/README.md

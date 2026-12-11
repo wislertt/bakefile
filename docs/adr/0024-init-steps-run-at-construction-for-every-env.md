@@ -1,6 +1,6 @@
 # Init steps run at construction, for every env
 
-A bakebook built from layers of Spaces and mixins computes derived values after its fields load. Each layer used to add its own init hook and chain to its parent with `super()`, so a parent validated before a child had filled its values, and a child replaced a parent's piece by letting it run and then overwriting the result. A bakebook now declares this work as **init steps**: named steps in a `Steps` collection with the phases set, resolve and validate, which a child edits by name through `_get_init_steps()` (ADR 0013).
+A bakebook built from layers of Spaces and mixins computes derived values after its fields load. Each layer used to add its own init hook and chain to its parent with `super()`, so a parent validated before a child had filled its values, and a child replaced a parent's piece by letting it run and then overwriting the result. A bakebook now declares this work as **init steps**: named steps in a `Steps` collection with the phases set, resolve and validate, which a child edits by name through `get_init_steps()` (ADR 0013).
 
 ## Decision
 
@@ -10,7 +10,7 @@ A bakebook built from layers of Spaces and mixins computes derived values after 
 
 **An init step has only a function, a phase and its waits.** `InitStep` raises at declaration when it sets a field only a stepped command's run reads (tier, parallel, machine lock, interactive, nested rows), and the init runner raises the same way, naming the step, for a plain `Step`. Init steps print no pass or fail line, are untimed, and never show in `--help` or a plan.
 
-**A bakebook that declares no init steps does not load the step engine.** Bakebook runs the init collection only when a class overrides `_get_init_steps()`, so a plain `bakefile.py` starts as fast as before.
+**A bakebook that declares no init steps does not load the step engine.** Bakebook runs the init collection only when a class overrides `get_init_steps()`, so a plain `bakefile.py` starts as fast as before.
 
 ## Consequences
 

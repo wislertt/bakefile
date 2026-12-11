@@ -36,7 +36,7 @@ from bake.utils.exceptions import (
 from bake.utils.settings import bake_settings
 
 if TYPE_CHECKING:
-    from bake.steps.init import InitStep, LazyInitStep
+    from bake.steps.init import InitStep
     from bake.steps.steps import Steps
 
 logger = logging.getLogger(__name__)
@@ -164,33 +164,6 @@ def _check_no_silent_pick(cls: type, name: str) -> None:
             f"{'overrides' if len(unrelated) == 1 else 'override'} it too and neither inherits "
             f"from the other: write {name} in {cls.__qualname__}."
         )
-
-
-def _run_once(lazy_init: Callable[["Bakebook"], None]) -> Callable[["Bakebook"], None]:
-    @functools.wraps(lazy_init)
-    def run_once(self: "Bakebook") -> None:
-        if self._lazy_init_done:
-            return
-        if self._lazy_init_running:
-            # a super() call inside the outermost lazy_init
-            lazy_init(self)
-            return
-        self._lazy_init_running = True
-        try:
-            lazy_init(self)
-        finally:
-            self._lazy_init_running = False
-        self._lazy_init_done = True
-
-    setattr(run_once, BAKE_LAZY_INIT_GUARD, True)
-    return run_once
-
-
-def _guard_lazy_init(cls: type["Bakebook"]) -> None:
-    # an override (own or from a plain mixin) is wrapped where it becomes the resolved method
-    lazy_init = cls.lazy_init
-    if not getattr(lazy_init, BAKE_LAZY_INIT_GUARD, False):
-        cls.lazy_init = _run_once(lazy_init)  # ty: ignore[invalid-assignment]
 
 
 def _wrap_undecorated_overrides(cls: type) -> None:
@@ -469,25 +442,16 @@ class Bakebook(BaseSettings):
         env_file=".env", env_file_encoding="utf-8", extra="ignore"
     )
 
-    # Logging lifecycle (src/bake/ui/logger/README.md):
-    # - CLI bootstrap: before the bakefile loads, from CLI args and env vars
-    # - Bakebook set-up: lazy_init's lazy_setup_logging step calls setup_logging() at first command
-    # - User explicit setup: lazy_init() or setup_logging() called directly (non-CLI entry)
-
     bake_log: str = (
-        # Logging config (level per module), used by the bakebook set-up.
-        # An explicit CLI `--bake-log` (or env `BAKE_LOG`) wins over it.
+        # under the CLI an explicit --bake-log or BAKE_LOG wins over it
         DEFAULT_BAKE_LOG
     )
     bake_log_verbosity: BakeLogVerbosityField = (
-        # Global log-level floor: 0 = silent, 1 = WARNING+, 2 = INFO+, 3 = DEBUG+.
-        # Only affects non-CLI entry (e.g. `uv run test.py`).
-        # Under the CLI, `-v`/`-vv`/`-vvv` always win over it.
+        # under the CLI, -v/-vv/-vvv always win over it
         DEFAULT_BAKE_LOG_VERBOSITY
     )
     bake_log_pretty: bool = (
-        # Use pretty log format (vs JSON), used by the bakebook set-up.
-        # The CLI bootstrap reads `--log-pretty`/`--no-log-pretty` or env `BAKE_LOG_PRETTY`.
+        # unlike bake_log, it wins over the CLI's --log-pretty once lazy_init sets up logging
         DEFAULT_BAKE_LOG_PRETTY
     )
 
@@ -502,11 +466,11 @@ class Bakebook(BaseSettings):
     )
 
     _lazy_init_done: bool = PrivateAttr(default=False)
-    _lazy_init_running: bool = PrivateAttr(default=False)
+    _lazy_init_outermost: Callable[..., None] | None = PrivateAttr(default=None)
 
     def __init_subclass__(cls, **kwargs: Any) -> None:
         super().__init_subclass__(**kwargs)
-        _guard_lazy_init(cls)
+        cls._guard_lazy_init()
         # The merged snapshot is born before type.__new__ (pydantic injects it
         # into the namespace), making this the earliest correctable point. Keep
         # this write early: later placement leaves a window where pydantic
@@ -705,52 +669,76 @@ class Bakebook(BaseSettings):
         """Override to inject ContextVars into bake's logger output."""
         return {}
 
-    def _get_init_steps(self) -> "Steps[InitStep]":
+    def get_init_steps(self) -> "Steps[InitStep]":
         from bake.steps.init import base_init_steps  # pre-3.15-lazy
 
         return base_init_steps()
 
-    def _run_init_steps(self) -> None:
-        # the step engine loads only for a class that declares init steps
-        if type(self)._get_init_steps is Bakebook._get_init_steps:
-            return
-        from bake.steps.init import run_init_steps  # pre-3.15-lazy
-
-        run_init_steps(self._get_init_steps())
-
-    def _lazy_init_first(self, command: Callable[..., Any]) -> Callable[..., Any]:
-        # only the CLI's call runs lazy_init: the method itself stays unwrapped
-        if isinstance(command, types.MethodType):
-            function = command.__func__
-
-            @functools.wraps(function)
-            def run_method(owner: Any, *args: Any, **kwargs: Any) -> Any:
-                self.lazy_init()
-                return function(owner, *args, **kwargs)
-
-            return types.MethodType(run_method, command.__self__)
-
-        @functools.wraps(command)
-        def run_command(*args: Any, **kwargs: Any) -> Any:
-            self.lazy_init()
-            return command(*args, **kwargs)
-
-        return run_command
-
-    def _get_lazy_init_steps(self) -> "Steps[LazyInitStep]":
+    def get_lazy_init_steps(self) -> "Steps[InitStep]":
         from bake.steps.init import base_lazy_init_steps  # pre-3.15-lazy
 
         return base_lazy_init_steps(self.setup_logging)
 
-    @_run_once
+    @classmethod
+    def _overrides(cls, hook: str) -> bool:
+        return getattr(cls, hook) is not getattr(Bakebook, hook)
+
+    def _run_init_steps(self) -> None:
+        if not self._overrides("get_init_steps"):
+            return
+        from bake.steps.init import run_init_steps  # pre-3.15-lazy
+
+        run_init_steps(self.get_init_steps())
+
+    def _lazy_init_first(self, command: Callable[..., Any]) -> Callable[..., Any]:
+        is_method = isinstance(command, types.MethodType)
+        function = command.__func__ if is_method else command
+
+        @functools.wraps(function)
+        def run(*args: Any, **kwargs: Any) -> Any:
+            self.lazy_init()
+            return function(*args, **kwargs)
+
+        # bound, so the signature typer reads drops self as it does for the method
+        return types.MethodType(run, command.__self__) if is_method else run
+
     def lazy_init(self) -> None:
-        # the step engine loads only for a class that declares lazy-init steps
-        if type(self)._get_lazy_init_steps is Bakebook._get_lazy_init_steps:
+        if not self._overrides("get_lazy_init_steps"):
             self.setup_logging()
             return
         from bake.steps.init import run_lazy_init_steps  # pre-3.15-lazy
 
-        run_lazy_init_steps(self._get_lazy_init_steps())
+        run_lazy_init_steps(self.get_lazy_init_steps())
+
+    @classmethod
+    def _guard_lazy_init(cls) -> None:
+        lazy_init = cls.lazy_init
+        if getattr(lazy_init, BAKE_LAZY_INIT_GUARD, False):
+            return
+
+        @functools.wraps(lazy_init)
+        def lazy_init_once(self: "Bakebook") -> None:
+            self._run_lazy_init_once(lazy_init_once, lazy_init)
+
+        setattr(lazy_init_once, BAKE_LAZY_INIT_GUARD, True)
+        cls.lazy_init = lazy_init_once  # ty: ignore[invalid-assignment]
+
+    def _run_lazy_init_once(
+        self, guarded: Callable[..., None], lazy_init: Callable[["Bakebook"], None]
+    ) -> None:
+        outermost = self._lazy_init_outermost
+        if self._lazy_init_done or guarded is outermost:
+            return
+        if outermost is not None:
+            # a parent's lazy_init reached through super()
+            lazy_init(self)
+            return
+        self._lazy_init_outermost = guarded
+        try:
+            lazy_init(self)
+        finally:
+            self._lazy_init_outermost = None
+        self._lazy_init_done = True
 
     def setup_logging(self) -> None:
         bake_settings.setup_bake_logging(
@@ -799,3 +787,6 @@ class Bakebook(BaseSettings):
             return f
 
         return decorator
+
+
+Bakebook._guard_lazy_init()

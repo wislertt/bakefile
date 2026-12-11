@@ -28,7 +28,7 @@ def _set_up(obj: BakefileObject) -> None:
 
 
 def _make_obj(
-    bake_log: str = "debug",
+    bake_log: str | None = None,
     bake_log_verbosity: int = 0,
     bakebook: Bakebook | None = None,
 ) -> BakefileObject:

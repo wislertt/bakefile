@@ -68,7 +68,7 @@ url = bakebook.database_url
 
 ### Init steps
 
-A bakebook that computes values from its fields declares that work as init steps, returned by `_get_init_steps()`: a `Steps` collection (ADR 0013) with the phases `set`, `resolve` and `validate` and no steps. Each layer calls `super()` and edits the collection by name with `add`, `extend` (insert after), `replace` and `remove`; a wrong name raises `StepsError`.
+A bakebook that computes values from its fields declares that work as init steps, returned by `get_init_steps()`: a `Steps` collection (ADR 0013) with the phases `set`, `resolve` and `validate` and no steps. Each layer calls `super()` and edits the collection by name with `add`, `extend` (insert after), `replace` and `remove`; a wrong name raises `StepsError`.
 
 ```python
 from bake import Bakebook, InitStep, Steps, unwrap
@@ -78,10 +78,10 @@ class ArtifactRegistryUtils(Bakebook):
     image_name: str | None = None
     artifact_name: str | None = None
 
-    def _get_init_steps(self) -> Steps[InitStep]:
+    def get_init_steps(self) -> Steps[InitStep]:
         return (
             super()
-            ._get_init_steps()
+            .get_init_steps()
             .add(
                 {
                     "ar_set": InitStep(self._set_image, at="set"),
@@ -93,8 +93,8 @@ class ArtifactRegistryUtils(Bakebook):
 
 
 class CloudRunUtils(ArtifactRegistryUtils):
-    def _get_init_steps(self) -> Steps[InitStep]:
-        steps = super()._get_init_steps()
+    def get_init_steps(self) -> Steps[InitStep]:
+        steps = super().get_init_steps()
         steps.add({"cloud_run_defaults": InitStep(self._set_run_defaults, at="set")})
         # the parent's set reads the image name, so the child's defaults run first
         steps.extend("ar_set", after="cloud_run_defaults")
@@ -104,24 +104,24 @@ class CloudRunUtils(ArtifactRegistryUtils):
 - Init steps run one at a time when the bakebook is constructed, after its fields load and its commands register: every layer's `set` before any `resolve`, every `resolve` before any `validate`, declared order inside a phase unless `after=` says otherwise (ADR 0024).
 - They run for every env an EnvBakebook group builds, so a bad config in any env fails at load. Keep them cheap; heavy work goes in `lazy_init()`.
 - A step passes or raises, and its exception comes out of construction unchanged. Returning `Skip` or `Warn` raises `StepsError` naming the step.
-- `InitStep` holds a function, `at=` and `after=`. Setting `tier`, `parallel`, `machine_lock`, `interactive` or `nested_rows` raises at declaration; a plain `Step` with one of them raises when the bakebook is constructed.
-- Init steps print nothing. A class that does not override `_get_init_steps()` never loads the step engine (`bake.steps`).
+- `InitStep` declares both init steps and lazy-init steps. It holds a function, `at=` and `after=`. Setting `tier`, `parallel`, `machine_lock`, `interactive` or `nested_rows` raises at declaration; a plain `Step` with one of them raises when the bakebook is constructed.
+- Init steps print nothing. A class that does not override `get_init_steps()` never loads the step engine (`bake.steps`).
 
 ### Lazy-init steps
 
-Heavy or side-effect set-up (auth, a client, quieting a noisy library) goes in lazy-init steps, returned by `_get_lazy_init_steps()`: a `Steps` collection that holds one step, `lazy_setup_logging`, which calls the bakebook's `setup_logging()`. `lazy_init()` runs the collection, so the steps run once, at the bakebook's first command (see "When `lazy_init()` runs" below). A child edits the collection by name as it edits init steps; a wrong name raises `StepsError`.
+Heavy or side-effect set-up (auth, a client, quieting a noisy library) goes in lazy-init steps, returned by `get_lazy_init_steps()`: a `Steps` collection that holds one step, `lazy_setup_logging`, which calls the bakebook's `setup_logging()`. `lazy_init()` runs the collection, so the steps run once, at the bakebook's first command (see "When `lazy_init()` runs" below). A child edits the collection by name as it edits init steps; a wrong name raises `StepsError`.
 
 ```python
-from bake import Bakebook, LazyInitStep, Skip, Steps, Warn
+from bake import Bakebook, InitStep, Skip, Steps, Warn
 
 
 class GcpUtils(Bakebook):
-    def _get_lazy_init_steps(self) -> Steps[LazyInitStep]:
-        steps = super()._get_lazy_init_steps()
+    def get_lazy_init_steps(self) -> Steps[InitStep]:
+        steps = super().get_lazy_init_steps()
         steps.add(
             {
-                "quiet_stdout": LazyInitStep(self._quiet_stdout),
-                "gcp_auth": LazyInitStep(self._check_auth),
+                "quiet_stdout": InitStep(self._quiet_stdout),
+                "gcp_auth": InitStep(self._check_auth),
             }
         )
         # quiet_stdout must run before logging is set up; gcp_auth runs after it by declared order
@@ -137,8 +137,8 @@ class GcpUtils(Bakebook):
 
 - A step added with `add` runs after `lazy_setup_logging`, so it can log. A step placed before it with `extend("lazy_setup_logging", after=...)` runs before logging is set up. The collection has no phases; a child may add them.
 - A step that returns `Warn` shows `! Lazy-init step 'name': message` through `console.warning`, and the next step runs. `Skip` is quiet. An exception fails the command and leaves the `lazy_init` guard unset.
-- `LazyInitStep` holds a function and `after=`. Setting `tier`, `parallel`, `machine_lock`, `interactive` or `nested_rows` raises at declaration; a plain `Step` with one of them raises when `lazy_init()` runs.
-- A class that overrides `lazy_init()` without calling `super()` runs no lazy-init steps, its own code only. A class that does not override `_get_lazy_init_steps()` never loads the step engine: `lazy_init()` calls `setup_logging()` directly.
+- A lazy-init step is an `InitStep` too, usually with no `at=`. A plain `Step` that sets a run-only field raises when `lazy_init()` runs.
+- A class that overrides `lazy_init()` without calling `super()` runs no lazy-init steps, its own code only. A class that does not override `get_lazy_init_steps()` never loads the step engine: `lazy_init()` calls `setup_logging()` directly.
 
 ### Class Methods as Commands
 
@@ -306,7 +306,7 @@ from bake import Bakebook
 
 **When `lazy_init()` runs (ADR 0025):**
 
-`lazy_init()` is lazy: deferred until needed, and run once. Construction and `get_bakebook()` never run it. Under `bake` it runs just before the first command body of that bakebook: `_register_command` and `command()` register a wrapper that calls `lazy_init()` and then the command, so `--help`, tab completion and listing never run it, and calling a command method from Python does not either. From Python without the CLI, call `lazy_init()` yourself. `__init_subclass__` wraps every `lazy_init` override in a per-instance guard (`_run_once`), so a second call, a nested or chained command does nothing, with or without `super()`; a call that raises leaves the guard unset. With EnvBakebooks only the selected env runs a command, so only it runs `lazy_init()`.
+`lazy_init()` is lazy: deferred until needed, and run once. Construction and `get_bakebook()` never run it. Under `bake` it runs just before the first command body of that bakebook: `_register_command` and `command()` register a wrapper that calls `lazy_init()` and then the command, so `--help`, tab completion and listing never run it, and calling a command method from Python does not either. From Python without the CLI, call `lazy_init()` yourself. `__init_subclass__` wraps every `lazy_init` override in a per-instance guard (`Bakebook._guard_lazy_init`), so a second call, a nested or chained command does nothing, with or without `super()`. While `lazy_init` runs, a parent's `lazy_init` reached through `super()` runs, and a call to `self.lazy_init()` (from an override, a lazy-init step, or a command a step runs) does nothing. A call that raises leaves the guard unset. With EnvBakebooks only the selected env runs a command, so only it runs `lazy_init()`.
 
 **Logging order under `bake`:** the CLI arms `bootstrap_logging` before the bakefile loads, so load errors are logged; init steps run at construction; at the first command, `lazy_init()` runs its `lazy_setup_logging` step, which calls `setup_logging()`, which replaces the bootstrap through the `lazy_setup_logging` logger function. An override of `setup_logging()` (a custom JSON sink) therefore applies under `bake`. Where no command of a bakebook runs (a `bakefile` CLI command, a missing bakefile), the bootstrap stays in force. See `src/bake/ui/logger/README.md`.
 

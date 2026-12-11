@@ -95,7 +95,7 @@ A named step of a bakebook's own set-up that runs when the bakebook is construct
 _Avoid_: init hook, post-init
 
 **Lazy-init step**:
-A named step of a bakebook's heavy or side-effect set-up that runs from `lazy_init`, once, at the bakebook's first command. The first holds `lazy_setup_logging`. It passes, raises, returns Warn (a warning, then the next step) or returns Skip (quiet).
+A named step of a bakebook's heavy or side-effect set-up that runs from `lazy_init`, once, at the bakebook's first command. It is declared with `InitStep`, as an init step is. The first holds `lazy_setup_logging`. It passes, raises, returns Warn (a warning, then the next step) or returns Skip (quiet).
 _Avoid_: lazy hook, startup step
 
 **Stepped command**:

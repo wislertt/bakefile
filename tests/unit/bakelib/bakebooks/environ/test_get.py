@@ -9,11 +9,15 @@ from tests.utils.bakebook import DevEnvBB, ProdEnvBB, StagingEnvBB
 from tests.utils.cli import CMD_BAKE, RunCli
 
 ENV_BAKEFILE = """\
-from bake import command
+from bake import InitStep, Steps, command
 from bakelib.bakebooks.environ import BaseEnv, EnvBakebook, get_bakebook
 
 
 class Book(EnvBakebook[BaseEnv]):
+    def get_init_steps(self) -> Steps[InitStep]:
+        step = InitStep(lambda: print(f"init steps ran for {self.env}"), at="set")
+        return super().get_init_steps().add({"record": step})
+
     def lazy_init(self) -> None:
         print(f"lazy_init ran for {self.env}")
 
@@ -130,7 +134,7 @@ class TestGetBakebookLazyInit:
         assert result is bb_prod
         assert calls == []
 
-    def test_only_the_selected_env_runs_lazy_init_under_bake(
+    def test_init_steps_run_for_every_env_and_lazy_init_for_the_selected_one(
         self, tmp_path: Path, run_cli: RunCli, monkeypatch: pytest.MonkeyPatch
     ):
         (tmp_path / "bakefile.py").write_text(ENV_BAKEFILE)
@@ -139,11 +143,12 @@ class TestGetBakebookLazyInit:
         captured = run_cli(command=CMD_BAKE, dir_path=tmp_path, args=["hello"])
 
         assert captured.exit_code == 0
-        assert captured.out.splitlines() == ["lazy_init ran for prod", "hello ran for prod"]
-
-    def test_lazy_init_argument_is_gone(self):
-        with pytest.raises(TypeError, match="lazy_init"):
-            get_bakebook([DevEnvBB()], lazy_init=False)  # ty: ignore[unknown-argument]
+        assert captured.out.splitlines() == [
+            "init steps ran for dev",
+            "init steps ran for prod",
+            "lazy_init ran for prod",
+            "hello ran for prod",
+        ]
 
 
 class TestGetBakebookFallbackEnv:

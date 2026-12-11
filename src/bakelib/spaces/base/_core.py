@@ -8,7 +8,6 @@ from bake.utils.constants import (
     DEFAULT_BAKE_LOG_PRETTY,
     DEFAULT_BAKEBOOK_NAME,
     DEFAULT_FILE_NAME,
-    get_default_bake_log,
 )
 from bakelib.bakebooks.misc import CleanUtils
 
@@ -51,7 +50,7 @@ class _CoreSpace(CleanUtils, Bakebook):
         # not --dry-run: a dry run only prints this command, and a real one has nothing to pass
         if obj.bake_log_verbosity:
             options += " -" + "v" * obj.bake_log_verbosity
-        if obj.bake_log != get_default_bake_log(obj.file_name):
+        if obj.bake_log is not None:
             options += f" --bake-log {shlex.quote(obj.bake_log)}"
         if obj.bake_log_pretty != DEFAULT_BAKE_LOG_PRETTY:
             options += " --log-pretty" if obj.bake_log_pretty else " --no-log-pretty"

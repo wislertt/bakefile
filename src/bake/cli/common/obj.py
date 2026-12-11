@@ -23,7 +23,6 @@ from bake.manage.find_python import is_standalone_bakefile
 from bake.ui import console
 from bake.ui.summary import RunSummary
 from bake.utils.constants import (
-    DEFAULT_BAKE_LOG,
     DEFAULT_BAKE_LOG_PRETTY,
     DEFAULT_BAKE_LOG_VERBOSITY,
     DEFAULT_BAKEBOOK_NAME,
@@ -74,8 +73,7 @@ class BakefileObject:
     bake_log_verbosity: int = DEFAULT_BAKE_LOG_VERBOSITY
     dry_run: bool = DEFAULT_DRY_RUN
     show_output: bool = False
-    bake_log: str = DEFAULT_BAKE_LOG
-    is_bake_log_given: bool = False
+    bake_log: str | None = None
     bake_log_pretty: bool = DEFAULT_BAKE_LOG_PRETTY
     remaining_args: list[str] | None = None
     is_chain_commands: bool = DEFAULT_IS_CHAIN_COMMAND
@@ -200,9 +198,9 @@ class BakefileObject:
     def bootstrap_logging(self) -> None:
         bake_settings.bootstrap_bake_logging(
             bake_log=self.bake_log,
+            default_bake_log=get_default_bake_log(self.file_name),
             verbosity=self.bake_log_verbosity,
             bake_log_pretty=self.bake_log_pretty,
-            is_bake_log_given=self.is_bake_log_given,
         )
 
 
@@ -275,8 +273,6 @@ def _get_bakefile_object(
     if use_global and chdir is not None:
         raise BadParameter("-g/--global cannot be used with -C/--chdir")
 
-    effective_bake_log = bake_log if bake_log is not None else get_default_bake_log(file_name)
-
     if bake_log_verbosity is not None:
         effective_bake_log_verbosity = bake_log_verbosity
     elif bake_log is not None:
@@ -293,8 +289,7 @@ def _get_bakefile_object(
         use_global=use_global,
         bake_log_verbosity=effective_bake_log_verbosity,
         dry_run=dry_run,
-        bake_log=effective_bake_log,
-        is_bake_log_given=bake_log is not None,
+        bake_log=bake_log,
         bake_log_pretty=bake_log_pretty,
         remaining_args=remaining_args,
         is_chain_commands=is_chain_commands,

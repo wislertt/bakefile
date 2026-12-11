@@ -3,7 +3,7 @@ from collections.abc import Callable
 import pytest
 from pydantic import PrivateAttr
 
-from bake import Bakebook, LazyInitStep, Skip, Step, StepOutcome, Steps, StepsError, Warn
+from bake import Bakebook, InitStep, Skip, Step, StepOutcome, Steps, StepsError, Warn
 
 
 class Recording(Bakebook):
@@ -17,8 +17,8 @@ class Recording(Bakebook):
 
 
 class Heavy(Recording):
-    def _get_lazy_init_steps(self) -> Steps[LazyInitStep]:
-        return super()._get_lazy_init_steps().add({"heavy": LazyInitStep(self._record("heavy"))})
+    def get_lazy_init_steps(self) -> Steps[InitStep]:
+        return super().get_lazy_init_steps().add({"heavy": InitStep(self._record("heavy"))})
 
 
 class TestOrder:
@@ -32,9 +32,9 @@ class TestOrder:
 
     def test_a_child_step_placed_before_lazy_setup_logging_runs_first(self) -> None:
         class Quiet(Heavy):
-            def _get_lazy_init_steps(self) -> Steps[LazyInitStep]:
-                steps = super()._get_lazy_init_steps()
-                steps.add({"quiet_stdout": LazyInitStep(self._record("quiet_stdout"))})
+            def get_lazy_init_steps(self) -> Steps[InitStep]:
+                steps = super().get_lazy_init_steps()
+                steps.add({"quiet_stdout": InitStep(self._record("quiet_stdout"))})
                 return steps.extend("lazy_setup_logging", after="quiet_stdout")
 
         bb = Quiet()
@@ -50,12 +50,23 @@ class TestOrder:
 
         assert bb._ran == ["setup_logging", "heavy"]
 
+    def test_a_step_calling_lazy_init_again_runs_the_steps_once(self) -> None:
+        class Reentrant(Heavy):
+            def get_lazy_init_steps(self) -> Steps[InitStep]:
+                steps = super().get_lazy_init_steps()
+                return steps.add({"again": InitStep(lambda: self.lazy_init())})
+
+        bb = Reentrant()
+        bb.lazy_init()
+
+        assert bb._ran == ["setup_logging", "heavy"]
+
 
 class TestChildEdits:
     def test_a_replaced_step_runs_the_child_function_in_its_place(self) -> None:
         class Replacing(Heavy):
-            def _get_lazy_init_steps(self) -> Steps[LazyInitStep]:
-                return super()._get_lazy_init_steps().replace("heavy", run=self._record("light"))
+            def get_lazy_init_steps(self) -> Steps[InitStep]:
+                return super().get_lazy_init_steps().replace("heavy", run=self._record("light"))
 
         bb = Replacing()
         bb.lazy_init()
@@ -64,8 +75,8 @@ class TestChildEdits:
 
     def test_a_removed_step_does_not_run(self) -> None:
         class Removing(Heavy):
-            def _get_lazy_init_steps(self) -> Steps[LazyInitStep]:
-                return super()._get_lazy_init_steps().remove("lazy_setup_logging")
+            def get_lazy_init_steps(self) -> Steps[InitStep]:
+                return super().get_lazy_init_steps().remove("lazy_setup_logging")
 
         bb = Removing()
         bb.lazy_init()
@@ -81,10 +92,10 @@ class TestChildEdits:
         ],
         ids=["remove", "replace", "extend-after"],
     )
-    def test_a_wrong_step_name_raises(self, edit: Callable[[Steps[LazyInitStep]], object]) -> None:
+    def test_a_wrong_step_name_raises(self, edit: Callable[[Steps[InitStep]], object]) -> None:
         class Wrong(Heavy):
-            def _get_lazy_init_steps(self) -> Steps[LazyInitStep]:
-                steps = super()._get_lazy_init_steps()
+            def get_lazy_init_steps(self) -> Steps[InitStep]:
+                steps = super().get_lazy_init_steps()
                 edit(steps)
                 return steps
 
@@ -105,10 +116,10 @@ class TestOutcomes:
         self, capsys: pytest.CaptureFixture[str]
     ) -> None:
         class Warning(Heavy):
-            def _get_lazy_init_steps(self) -> Steps[LazyInitStep]:
-                steps = super()._get_lazy_init_steps()
+            def get_lazy_init_steps(self) -> Steps[InitStep]:
+                steps = super().get_lazy_init_steps()
                 steps.add(
-                    {"auth": LazyInitStep(_returning(self, "auth", Warn("token expires [soon]")))}
+                    {"auth": InitStep(_returning(self, "auth", Warn("token expires [soon]")))}
                 )
                 return steps.extend("heavy", after="auth")
 
@@ -121,9 +132,9 @@ class TestOutcomes:
 
     def test_skip_is_quiet_and_later_steps_run(self, capsys: pytest.CaptureFixture[str]) -> None:
         class Skipping(Heavy):
-            def _get_lazy_init_steps(self) -> Steps[LazyInitStep]:
-                steps = super()._get_lazy_init_steps()
-                steps.add({"auth": LazyInitStep(_returning(self, "auth", Skip("no token")))})
+            def get_lazy_init_steps(self) -> Steps[InitStep]:
+                steps = super().get_lazy_init_steps()
+                steps.add({"auth": InitStep(_returning(self, "auth", Skip("no token")))})
                 return steps.extend("heavy", after="auth")
 
         bb = Skipping()
@@ -138,8 +149,8 @@ class TestOutcomes:
         class Raising(Heavy):
             _fail: bool = PrivateAttr(default=True)
 
-            def _get_lazy_init_steps(self) -> Steps[LazyInitStep]:
-                return super()._get_lazy_init_steps().add({"registry": LazyInitStep(self._reach)})
+            def get_lazy_init_steps(self) -> Steps[InitStep]:
+                return super().get_lazy_init_steps().add({"registry": InitStep(self._reach)})
 
             def _reach(self) -> None:
                 if self._fail:
@@ -167,13 +178,6 @@ RUN_ONLY_FIELDS = {
 
 
 class TestRunOnlyFields:
-    @pytest.mark.parametrize(("field", "value"), RUN_ONLY_FIELDS.items())
-    def test_a_lazy_init_step_that_sets_one_raises_when_declared(
-        self, field: str, value: object
-    ) -> None:
-        with pytest.raises(StepsError, match=rf"A lazy-init step cannot set {field}="):
-            LazyInitStep(lambda: None, **{field: value})  # ty: ignore[invalid-argument-type]
-
     # a tier is refused by the collection itself: lazy-init steps have no tiers
     @pytest.mark.parametrize(
         ("field", "value"),
@@ -183,8 +187,8 @@ class TestRunOnlyFields:
         step = Step(lambda: None, **{field: value})  # ty: ignore[invalid-argument-type]
 
         class Plain(Recording):
-            def _get_lazy_init_steps(self) -> Steps[LazyInitStep]:
-                return super()._get_lazy_init_steps().add({"plain": step})  # ty: ignore[invalid-argument-type]
+            def get_lazy_init_steps(self) -> Steps[InitStep]:
+                return super().get_lazy_init_steps().add({"plain": step})  # ty: ignore[invalid-argument-type]
 
         with pytest.raises(StepsError, match=rf"Lazy-init step 'plain' cannot set {field}="):
             Plain().lazy_init()

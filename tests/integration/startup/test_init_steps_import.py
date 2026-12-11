@@ -27,8 +27,8 @@ from bake import Bakebook, InitStep, Steps, console
 class Book(Bakebook):
     greeting: str = "hi"
 
-    def _get_init_steps(self) -> Steps[InitStep]:
-        return super()._get_init_steps().add({"shout": InitStep(self._shout, at="set")})
+    def get_init_steps(self) -> Steps[InitStep]:
+        return super().get_init_steps().add({"shout": InitStep(self._shout, at="set")})
 
     def _shout(self) -> None:
         self.greeting = self.greeting.upper()
@@ -43,14 +43,14 @@ def hello() -> None:
 """
 
 WITH_LAZY_INIT_STEPS = """\
-from bake import Bakebook, LazyInitStep, Steps, console
+from bake import Bakebook, InitStep, Steps, console
 
 
 class Book(Bakebook):
     greeting: str = "hi"
 
-    def _get_lazy_init_steps(self) -> Steps[LazyInitStep]:
-        return super()._get_lazy_init_steps().add({"shout": LazyInitStep(self._shout)})
+    def get_lazy_init_steps(self) -> Steps[InitStep]:
+        return super().get_lazy_init_steps().add({"shout": InitStep(self._shout)})
 
     def _shout(self) -> None:
         self.greeting = self.greeting.upper()

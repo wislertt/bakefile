@@ -43,7 +43,7 @@ from bake.utils.unwrap import unwrap
 
 if TYPE_CHECKING:
     from bake.bakebook.stepped import SteppedOptions, stepped_command, stepped_options
-    from bake.steps.init import InitStep, LazyInitStep
+    from bake.steps.init import InitStep
     from bake.steps.steps import Skip, Step, StepOutcome, Steps, StepsError, Warn
     from bake.ui.logger import GCPJsonSink, GCPLogKey, logger
 
@@ -64,7 +64,6 @@ __all__ = [
     "GCPLogKey",
     "GroupKwargs",
     "InitStep",
-    "LazyInitStep",
     "LogKey",
     "ParallelCliTaskRunner",
     "SequentialCliTaskRunner",
@@ -117,7 +116,7 @@ _STEPPED = {  # pre-3.15-lazy
     **dict.fromkeys(
         ("Skip", "Step", "StepOutcome", "Steps", "StepsError", "Warn"), "bake.steps.steps"
     ),
-    **dict.fromkeys(("InitStep", "LazyInitStep"), "bake.steps.init"),
+    "InitStep": "bake.steps.init",
 }
 
 

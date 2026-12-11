@@ -59,7 +59,10 @@ class TestSetupBakeLogging:
     ) -> None:
         settings = BakeSettings()
         settings.bootstrap_bake_logging(
-            bake_log="warning,cli=debug", verbosity=3, bake_log_pretty=False, is_bake_log_given=True
+            bake_log="warning,cli=debug",
+            default_bake_log="warning",
+            verbosity=3,
+            bake_log_pretty=False,
         )
 
         settings.setup_bake_logging(bake_log="error", verbosity=1, bake_log_pretty=False)
@@ -72,7 +75,7 @@ class TestSetupBakeLogging:
     ) -> None:
         settings = BakeSettings()
         settings.bootstrap_bake_logging(
-            bake_log="debug", verbosity=3, bake_log_pretty=False, is_bake_log_given=False
+            bake_log=None, default_bake_log="debug", verbosity=3, bake_log_pretty=False
         )
 
         settings.setup_bake_logging(bake_log="error", verbosity=1, bake_log_pretty=False)
@@ -86,10 +89,10 @@ class TestSetupBakeLogging:
     def test_second_bootstrap_does_nothing(self, capsys: pytest.CaptureFixture[str]) -> None:
         settings = BakeSettings()
         settings.bootstrap_bake_logging(
-            bake_log="warning", verbosity=1, bake_log_pretty=False, is_bake_log_given=False
+            bake_log=None, default_bake_log="warning", verbosity=1, bake_log_pretty=False
         )
         settings.bootstrap_bake_logging(
-            bake_log="debug", verbosity=3, bake_log_pretty=False, is_bake_log_given=False
+            bake_log=None, default_bake_log="debug", verbosity=3, bake_log_pretty=False
         )
 
         logging.getLogger("test_second_bootstrap").info("info suppressed")

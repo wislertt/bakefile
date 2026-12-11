@@ -167,13 +167,12 @@ class TestGetBakefileObjectBakeLogDefaults:
     @pytest.mark.parametrize(
         "bake_log_input,bake_log_verbosity_input,expected_bake_log,expected_verbosity",
         [
-            # Smart default with default verbosity
-            (None, None, "warning,bake=debug,bakelib=debug,bakefile=debug", 0),
-            (None, 0, "warning,bake=debug,bakelib=debug,bakefile=debug", 0),
-            # Smart default with custom verbosity
-            (None, 1, "warning,bake=debug,bakelib=debug,bakefile=debug", 1),
-            (None, 2, "warning,bake=debug,bakelib=debug,bakefile=debug", 2),
-            (None, 3, "warning,bake=debug,bakelib=debug,bakefile=debug", 3),
+            # Not given: the bootstrap falls back to the smart default
+            (None, None, None, 0),
+            (None, 0, None, 0),
+            (None, 1, None, 1),
+            (None, 2, None, 2),
+            (None, 3, None, 3),
             # Custom bake_log with inferred verbosity (bake_log_verbosity=None)
             ("error,myapp=info", None, "error,myapp=info", 2),
             ("error,myapp=error,something=warning", None, "error,myapp=error,something=warning", 1),
@@ -193,7 +192,7 @@ class TestGetBakefileObjectBakeLogDefaults:
         mock_ctx: Context,
         bake_log_input: str | None,
         bake_log_verbosity_input: int,
-        expected_bake_log: str,
+        expected_bake_log: str | None,
         expected_verbosity: int,
     ) -> None:
         result: BakefileObject = _get_bakefile_object(
@@ -224,7 +223,7 @@ class TestGetBakefileObjectBakeLogDefaults:
         )
 
         assert isinstance(result, BakefileObject)
-        assert result.bake_log == "warning,bake=debug,bakelib=debug,bakefile=debug"
+        assert result.bake_log is None
         assert result.bake_log_verbosity == 0
         assert result.bake_log_pretty is expected_pretty
 
@@ -468,10 +467,10 @@ class TestBakefileObjectBootstrapLogging:
         )
         obj.bootstrap_logging()
         mock_bake_settings.bootstrap_bake_logging.assert_called_once_with(
-            bake_log="warning,bake=debug,bakelib=debug,bakefile=debug",
+            bake_log=None,
+            default_bake_log="warning,bake=debug,bakelib=debug,bakefile=debug",
             verbosity=verbosity,
             bake_log_pretty=True,
-            is_bake_log_given=False,
         )
 
     @patch("bake.cli.common.obj.bake_settings")
@@ -482,15 +481,14 @@ class TestBakefileObjectBootstrapLogging:
             bakebook_name=DEFAULT_BAKEBOOK_NAME,
             bake_log_verbosity=2,
             bake_log="debug",
-            is_bake_log_given=True,
             bake_log_pretty=False,
         )
         obj.bootstrap_logging()
         mock_bake_settings.bootstrap_bake_logging.assert_called_once_with(
             bake_log="debug",
+            default_bake_log="warning,bake=debug,bakelib=debug,bakefile=debug",
             verbosity=2,
             bake_log_pretty=False,
-            is_bake_log_given=True,
         )
 
 
