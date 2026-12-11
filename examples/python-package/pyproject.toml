@@ -32,3 +32,6 @@ bakefile = ["bake", "bakelib"]
 
 [tool.uv.sources]
 bakefile = { path = "../../", editable = true }
+
+[tool.ruff]
+line-length = 88

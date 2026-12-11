@@ -4,7 +4,7 @@ import sys
 import sysconfig
 from pathlib import Path
 
-from _bake_launcher.target_python import UvRunner
+from _bake_launcher.target_python import UvEnv, UvRunner
 from _bake_launcher.trace import ENV__BAKE_NESTED, INTERNAL_ENV_PREFIX
 
 
@@ -72,13 +72,16 @@ def uv_env(*, colors_enabled: bool) -> dict[str, str]:
 
 def uv_runner(*, colors_enabled: bool) -> UvRunner:
     uv_bin = find_uv_bin()
-    env = uv_env(colors_enabled=colors_enabled)
+    base_env = uv_env(colors_enabled=colors_enabled)
 
-    def run_uv(cmd: list[str], cwd: Path) -> subprocess.CompletedProcess[str]:
+    def run_uv(
+        cmd: list[str], cwd: Path, *, env: UvEnv | None = None
+    ) -> subprocess.CompletedProcess[str]:
+        merged = {**base_env, **(env or {})}
         return subprocess.run(
             [uv_bin, *cmd],
             cwd=cwd,
-            env=env,
+            env={k: v for k, v in merged.items() if v is not None},
             capture_output=True,
             text=True,
             encoding="utf-8",

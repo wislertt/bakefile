@@ -1,0 +1,5 @@
+- **Navigation**: the project Python lookup has two `UvRunner` implementations, `uv_runner` in `src/_bake_launcher/uv.py` and `uv_python_find` in `src/bake/manage/find_python.py`, so an env change for a uv call goes in `find_project_python` (`src/_bake_launcher/target_python.py`) and both runners honour its `env` override.
+- **Information access**: setting `BAKE_LOG` makes the launcher fall back (`UnsupportedSettingsError("bake_log")` in `src/_bake_launcher/settings.py`), so a debug-logged `bake` run exercises bake's `run_uv` path, never the launcher's `uv_runner`; prove a launcher fix with a second run without `BAKE_LOG`.
+- **Tool economy**: `BAKE_LOG` (`src/bake/ui/logger/README.md`) needs a default level first (`warning,bake=debug`); `bake=debug` alone raises a `ValueError` after a long traceback.
+- **Stale steering**: `CONTRIBUTING.md` told worktree users to run `env -u VIRTUAL_ENV uv run bake lint`; `find_project_python` now drops a `VIRTUAL_ENV` outside the project root, so the line is gone.
+- **Read**: `docs/agents/debrief.md`, `CONTRIBUTING.md`

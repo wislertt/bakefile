@@ -24,19 +24,20 @@ A Steering file directs an agent's work in this repo: `AGENTS.md`, which every c
 - bake writes the managed parts: edit only the editable blocks by hand. When a managed line is wrong, fix it in this order:
     1. Change it through the bakebook class in `bakefile.py`, when a setting or a seam covers it.
     2. Fix it in bakelib, by a patch or an issue.
-    3. To fix it now, detach the file, with a TODO comment beside the `.detach()` call that says what to fix in bakelib, and attach it again when the release is out. A detach stops bake updating the whole file, so keep it short.
+    3. To fix it now, replace the template with a staged copy (`ManagedFile.from_text`) that changes only the wrong line, with a TODO comment that says what to fix in bakelib, and delete the copy when the release is out. Detach only a file that has diverged for good.
 - Route each change through the Steering map below.
 
 ## Running a retro
 
 - **Archive**: move every completed spec folder from `.tracker/active/` to `.tracker/archive/`. A folder is completed when every ticket in its `issues/` has `Status: resolved` (every child ticket for a `/wayfinder` map); a folder with no tickets yet stays active.
-- **Read**: read `docs/agents/debrief.md` for the labels, then every debrief in `.tracker/archive/` (`archive/*/debriefs/` and the single debrief files), and the session log when one exists. A spec folder whose `debriefs/` has debriefs but no `<YYYY-MM-DD>-review.md` missed its Automated review debrief: report that as an Automated checks finding.
+- **Read**: read `docs/agents/debrief.md` for the labels, then every debrief in `.tracker/archive/` (`archive/*/debriefs/` and the single debrief files), and the session log when one exists. A spec folder whose `debriefs/` has debriefs but no `<YYYY-MM-DD>-review.md` missed its Automated review debrief: report that as an Automated checks finding. At Close, the specs read are the spec folders in `.tracker/archive/`.
+- **Watch**: read every watch in `.tracker/state/retro/`, one `<slug>.md` file per finding a past retro rejected only because it was seen once. A finding that matches a watch is its second sighting: route it and delete the watch. At Close, write each finding this retro rejected only because it was seen once as a watch: a title, its label, the fact, `Seen: <YYYY-MM-DD>` and `Missed: 0`. Add one to `Missed:` on each watch this retro did not see, and delete it at 2.
 - **Route**: match each finding by its label to a row of the Steering map, or, when no row fits, to its home in "Which home for which content" below. Present the proposed edits for the maintainer's approval. Never add a second copy of a written rule: propose a lint step or a reworded line instead. A wrong managed line follows the fix order in the Maintenance rules. A rejected finding becomes an ADR only when it passes the three-part test.
 - **Prune**: read the whole `AGENTS.md`, every Steering file an approved edit touches, the docs of the code the spec changed (the module's README and the `docs/reference/` pages that name it), and the glossary entries and ADRs the spec touched. Propose cuts by the Maintenance rules. Check each glossary entry and ADR against the code and apply the `/domain-modeling` rules. A doubtful line needs no proof. A pointed file that no `Read` line names across a whole spec has a badly worded pointer or is not needed. The maintainer approves each cut.
 - **Report**: apply the approved edits and cuts, then report beside the findings:
     - The size in characters of each file with a size budget (`AGENTS.md` and `CODING_STANDARDS.md`), before and after the edits.
-    - Every managed file `bakefile.py` detaches (a `.detach()` call).
-- **Close**: delete every debrief read, accepted or rejected. When the maintainer asks for the commit, commit the archive moves, the edits and the deletions as one `chore(retro): …` that says what it consumed, names each cut and gives the sizes.
+    - Every managed file `bakefile.py` replaces with a staged copy (`ManagedFile.from_text`) or detaches (`.detach()`).
+- **Close**: delete every debrief read, accepted or rejected, and every spec read; git keeps them. When the maintainer asks for the commit, commit the archive moves, the edits and the deletions as one `chore(retro): …` that says what it consumed, names each cut and gives the sizes.
 
 ## Which home for which content
 
@@ -72,14 +73,20 @@ Load: pushed (in every context), pointed (reached through a pointer), skill (loa
 | `docs/agents/issue-tracker.md`                | pointed | Explore, Implement, Retro                   | Navigation, Stale steering                                         |
 | `docs/agents/triage-labels.md`                | pointed | Explore                                     | Stale steering                                                     |
 
-| File                                    | Load    | Read by                     | Edit when                                      |
-| --------------------------------------- | ------- | --------------------------- | ---------------------------------------------- |
-| `docs/reference/architecture.md`        | pointed | Explore, Implement          | Navigation, Stale steering                     |
-| `docs/reference/ci-caching.md`          | pointed | Implement, Automated review | Navigation, Stale steering                     |
-| `src/bake/bakebook/README.md`           | pointed | Implement                   | Navigation, Stale steering                     |
-| `src/bake/ui/README.md`                 | pointed | Implement                   | Navigation, Stale steering                     |
-| `src/bake/ui/logger/README.md`          | pointed | Implement                   | Navigation, Stale steering                     |
-| `src/bakelib/factories/README.md`       | pointed | Implement, Automated review | Navigation, Stale steering                     |
-| `tests/README.md`                       | pointed | Implement, Automated review | Coding standards, Tool economy, Stale steering |
-| `docs/site/bakelib/managed-content.mdx` | pointed | Implement, Automated review | Coding standards, Stale steering               |
-| `.claude/skills/software-factory/`      | skill   | Explore                     | Stale steering                                 |
+| File                                             | Load    | Read by                     | Edit when                                      |
+| ------------------------------------------------ | ------- | --------------------------- | ---------------------------------------------- |
+| `docs/reference/architecture.md`                 | pointed | Explore, Implement          | Navigation, Stale steering                     |
+| `docs/reference/ci-caching.md`                   | pointed | Implement, Automated review | Navigation, Stale steering                     |
+| `src/bake/bakebook/README.md`                    | pointed | Implement                   | Navigation, Stale steering                     |
+| `src/bake/ui/README.md`                          | pointed | Implement                   | Navigation, Stale steering                     |
+| `src/bake/ui/logger/README.md`                   | pointed | Implement                   | Navigation, Stale steering                     |
+| `src/bakelib/factories/README.md`                | pointed | Implement, Automated review | Navigation, Stale steering                     |
+| `src/bakelib/factories/_docs/base-factory.md`    | pointed | Implement, Automated review | Navigation, Stale steering                     |
+| `src/bakelib/factories/_docs/tracker-factory.md` | pointed | Implement, Automated review | Navigation, Stale steering                     |
+| `src/bakelib/factories/_docs/retro.md`           | pointed | Implement                   | Navigation, Stale steering                     |
+| `tests/README.md`                                | pointed | Implement, Automated review | Coding standards, Tool economy, Stale steering |
+| `tests/_docs/managed-content.md`                 | pointed | Implement, Automated review | Coding standards, Stale steering               |
+| `tests/_docs/stepped-commands.md`                | pointed | Implement, Automated review | Coding standards, Stale steering               |
+| `tests/_docs/try-a-space.md`                     | pointed | Implement                   | Navigation, Stale steering                     |
+| `docs/site/bakelib/managed-content.mdx`          | pointed | Implement, Automated review | Coding standards, Stale steering               |
+| `.claude/skills/software-factory/`               | skill   | Explore                     | Stale steering                                 |

@@ -34,6 +34,7 @@ Work is tracked as markdown files under `.tracker/`, committed to git. Read `doc
 - Architecture and load flow: [docs/reference/architecture.md](./docs/reference/architecture.md).
 - `bake lint --all-tiers` (`-a`) adds the locked-pins guard. `bake test-integration` runs the slow tests, and `bake test-e2e` the end-to-end tests (see [tests/README.md](./tests/README.md)). Targeted runs: `uv run pytest <path>::<test> -v`.
 - Before writing tests, read [tests/README.md](./tests/README.md).
+- `bake lint` exits 1 on the run in which a formatter (ruff format, oxfmt) rewrites a file; run it again.
 - Dependency bumps, with any small code changes they need, can go in any PR. Give a bump its own PR only when it needs large code changes.
 - How a beta or a release candidate is published (maintainers): [docs/reference/releasing.md](./docs/reference/releasing.md).
 - How to write a GitHub Actions cache step (maintainers): [docs/reference/ci-caching.md](./docs/reference/ci-caching.md).

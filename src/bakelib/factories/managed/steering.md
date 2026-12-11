@@ -22,7 +22,7 @@ A Steering file directs an agent's work in this repo: `AGENTS.md`, which every c
 - bake writes the managed parts: edit only the editable blocks by hand. When a managed line is wrong, fix it in this order:
     1. Change it through the bakebook class in `bakefile.py`, when a setting or a seam covers it.
     2. Fix it in bakelib, by a patch or an issue.
-    3. To fix it now, detach the file, with a TODO comment beside the `.detach()` call that says what to fix in bakelib, and attach it again when the release is out. A detach stops bake updating the whole file, so keep it short.
+    3. To fix it now, replace the template with a staged copy (`ManagedFile.from_text`) that changes only the wrong line, with a TODO comment that says what to fix in bakelib, and delete the copy when the release is out. Detach only a file that has diverged for good.
 - Route each change through the Steering map below.
 
 ## Running a retro
@@ -32,8 +32,8 @@ A Steering file directs an agent's work in this repo: `AGENTS.md`, which every c
 - **Prune**: read the whole `AGENTS.md`, every Steering file an approved edit touches, the docs of the code the spec changed (the module's README and the `docs/reference/` pages that name it), and the glossary entries and ADRs the spec touched. Propose cuts by the Maintenance rules. Check each glossary entry and ADR against the code and apply the `/domain-modeling` rules. A doubtful line needs no proof. A pointed file that no `Read` line names across a whole spec has a badly worded pointer or is not needed. The maintainer approves each cut.
 - **Report**: apply the approved edits and cuts, then report beside the findings:
     - The size in characters of each file with a size budget (`AGENTS.md` and `CODING_STANDARDS.md`), before and after the edits.
-    - Every managed file `bakefile.py` detaches (a `.detach()` call).
-- **Close**: delete every debrief read, accepted or rejected. When the maintainer asks for the commit, commit the archive moves, the edits and the deletions as one `chore(retro): …` that says what it consumed, names each cut and gives the sizes.
+    - Every managed file `bakefile.py` replaces with a staged copy (`ManagedFile.from_text`) or detaches (`.detach()`).
+- **Close**: delete every debrief read, accepted or rejected, and every spec read; git keeps them. When the maintainer asks for the commit, commit the archive moves, the edits and the deletions as one `chore(retro): …` that says what it consumed, names each cut and gives the sizes.
 
 ## Which home for which content
 

@@ -30,6 +30,6 @@ Say what this repo is in one to three sentences, with the fact a newcomer gets w
 ## Agent skills
 
 {% hook skills %}
-- **Domain docs**: multi-context. Read `docs/agents/domain.md` before exploring code or naming a thing.
+- **Domain docs**: multi-context. Read `docs/agents/domain.md` before naming a new class, command, option or step, or exploring code.
 - **Debrief**: write one after every Implement, Automated review and review-fix run, before opening a PR or resolving a ticket. Read `docs/agents/debrief.md` before writing it.
 - **Retro**: read "Running a retro" in `docs/agents/steering.md` before a retro; it replaces a skill's own retro steps.
