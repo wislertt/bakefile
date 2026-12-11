@@ -454,10 +454,10 @@ class TestIsBakebookOptional:
         assert is_bakebook_optional(remaining_args=remaining_args) is expected
 
 
-class TestBakefileObjectSetupLogging:
+class TestBakefileObjectBootstrapLogging:
     @pytest.mark.parametrize("verbosity", [0, 1, 2, 3])
     @patch("bake.cli.common.obj.bake_settings")
-    def test_setup_logging_fallback_no_bakebook(
+    def test_bootstrap_logging_defaults(
         self, mock_bake_settings: MagicMock, verbosity: int
     ) -> None:
         obj = BakefileObject(
@@ -466,94 +466,31 @@ class TestBakefileObjectSetupLogging:
             bakebook_name=DEFAULT_BAKEBOOK_NAME,
             bake_log_verbosity=verbosity,
         )
-        obj.setup_logging()
-        mock_bake_settings.setup_bake_logging.assert_called_once_with(
+        obj.bootstrap_logging()
+        mock_bake_settings.bootstrap_bake_logging.assert_called_once_with(
             bake_log="warning,bake=debug,bakelib=debug,bakefile=debug",
             verbosity=verbosity,
             bake_log_pretty=True,
-            thread_local_context={},
-        )
-
-    @pytest.mark.parametrize("verbosity", [0, 1, 2, 3])
-    @patch("bake.cli.common.obj.bake_settings")
-    def test_setup_logging_with_bakebook(
-        self, mock_bake_settings: MagicMock, verbosity: int
-    ) -> None:
-        obj = BakefileObject(
-            chdir=Path("."),
-            file_name=DEFAULT_FILE_NAME,
-            bakebook_name=DEFAULT_BAKEBOOK_NAME,
-            bake_log_verbosity=verbosity,
-        )
-        mock_bakebook = MagicMock(spec=Bakebook)
-        mock_bakebook.bake_log = "warning,bake=debug,bakelib=debug,bakefile=debug"
-        mock_bakebook.bake_log_pretty = True
-        mock_bakebook.get_bake_log_thread_local_context.return_value = {}
-        obj.bakebook = mock_bakebook
-
-        obj.setup_logging()
-
-        mock_bake_settings.setup_bake_logging.assert_called_once_with(
-            bake_log="warning,bake=debug,bakelib=debug,bakefile=debug",
-            verbosity=verbosity,
-            bake_log_pretty=True,
-            thread_local_context={},
+            is_bake_log_given=False,
         )
 
     @patch("bake.cli.common.obj.bake_settings")
-    def test_setup_logging_fallback_with_bake_log_option(
-        self, mock_bake_settings: MagicMock
-    ) -> None:
-        obj = BakefileObject(
-            chdir=Path("."),
-            file_name=DEFAULT_FILE_NAME,
-            bakebook_name=DEFAULT_BAKEBOOK_NAME,
-            bake_log_verbosity=2,
-            bake_log="info,myapp=debug",
-        )
-        obj.setup_logging()
-        mock_bake_settings.setup_bake_logging.assert_called_once_with(
-            bake_log="info,myapp=debug",
-            verbosity=2,
-            bake_log_pretty=True,
-            thread_local_context={},
-        )
-
-    @patch("bake.cli.common.obj.bake_settings")
-    def test_setup_logging_fallback_with_bake_log_pretty_false_option(
-        self, mock_bake_settings: MagicMock
-    ) -> None:
-        obj = BakefileObject(
-            chdir=Path("."),
-            file_name=DEFAULT_FILE_NAME,
-            bakebook_name=DEFAULT_BAKEBOOK_NAME,
-            bake_log_verbosity=2,
-            bake_log_pretty=False,
-        )
-        obj.setup_logging()
-        mock_bake_settings.setup_bake_logging.assert_called_once_with(
-            bake_log="warning,bake=debug,bakelib=debug,bakefile=debug",
-            verbosity=2,
-            bake_log_pretty=False,
-            thread_local_context={},
-        )
-
-    @patch("bake.cli.common.obj.bake_settings")
-    def test_setup_logging_fallback_with_both_options(self, mock_bake_settings: MagicMock) -> None:
+    def test_bootstrap_logging_with_both_options(self, mock_bake_settings: MagicMock) -> None:
         obj = BakefileObject(
             chdir=Path("."),
             file_name=DEFAULT_FILE_NAME,
             bakebook_name=DEFAULT_BAKEBOOK_NAME,
             bake_log_verbosity=2,
             bake_log="debug",
+            is_bake_log_given=True,
             bake_log_pretty=False,
         )
-        obj.setup_logging()
-        mock_bake_settings.setup_bake_logging.assert_called_once_with(
+        obj.bootstrap_logging()
+        mock_bake_settings.bootstrap_bake_logging.assert_called_once_with(
             bake_log="debug",
             verbosity=2,
             bake_log_pretty=False,
-            thread_local_context={},
+            is_bake_log_given=True,
         )
 
 

@@ -2,10 +2,9 @@ import contextlib
 import logging
 import os
 import sys
-from contextvars import ContextVar
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING
 
 import typer
 from pydantic import ValidationError
@@ -76,6 +75,7 @@ class BakefileObject:
     dry_run: bool = DEFAULT_DRY_RUN
     show_output: bool = False
     bake_log: str = DEFAULT_BAKE_LOG
+    is_bake_log_given: bool = False
     bake_log_pretty: bool = DEFAULT_BAKE_LOG_PRETTY
     remaining_args: list[str] | None = None
     is_chain_commands: bool = DEFAULT_IS_CHAIN_COMMAND
@@ -149,7 +149,6 @@ class BakefileObject:
             self.bakebook = get_bakebook_from_target_dir_path(
                 target_dir_path=bakefile_path, bakebook_name=self.bakebook_name
             )
-            self.setup_logging()
         except BakefileNotFoundError as e:
             if allow_missing:
                 return
@@ -198,22 +197,12 @@ class BakefileObject:
                 console.echo(f"Searched in: {self.search_dir}")
             console.echo("Run `bake -vvv <command>` for details if the bakefile failed to load.\n")
 
-    def setup_logging(self):
-        bake_settings._bake_logging_setup = False
-        if self.bakebook is not None:
-            bake_log = self.bakebook.bake_log
-            bake_log_pretty = self.bakebook.bake_log_pretty
-            thread_local_context = self.bakebook.get_bake_log_thread_local_context()
-        else:
-            bake_log = self.bake_log
-            bake_log_pretty = self.bake_log_pretty
-            thread_local_context: dict[str, ContextVar[Any]] = {}
-
-        bake_settings.setup_bake_logging(
-            bake_log=bake_log,
+    def bootstrap_logging(self) -> None:
+        bake_settings.bootstrap_bake_logging(
+            bake_log=self.bake_log,
             verbosity=self.bake_log_verbosity,
-            bake_log_pretty=bake_log_pretty,
-            thread_local_context=thread_local_context,
+            bake_log_pretty=self.bake_log_pretty,
+            is_bake_log_given=self.is_bake_log_given,
         )
 
 
@@ -305,6 +294,7 @@ def _get_bakefile_object(
         bake_log_verbosity=effective_bake_log_verbosity,
         dry_run=dry_run,
         bake_log=effective_bake_log,
+        is_bake_log_given=bake_log is not None,
         bake_log_pretty=bake_log_pretty,
         remaining_args=remaining_args,
         is_chain_commands=is_chain_commands,
@@ -346,7 +336,7 @@ def load_bakefile_object(
 ) -> BakefileObject:
     trace.phase("main")
     bakefile_obj = get_bakefile_object(rich_markup_mode=rich_markup_mode)
-    bakefile_obj.setup_logging()
+    bakefile_obj.bootstrap_logging()
     if handover is None:
         bakefile_obj.resolve_bakefile_path()
     else:

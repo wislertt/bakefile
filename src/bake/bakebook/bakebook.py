@@ -469,27 +469,25 @@ class Bakebook(BaseSettings):
         env_file=".env", env_file_encoding="utf-8", extra="ignore"
     )
 
-    # Logging lifecycle:
-    # - CLI initial setup: before bakebook object is loaded (CLI args/env vars)
-    # - CLI post-bakebook setup: after bakebook object is loaded (bakebook fields)
-    # - User explicit setup: setup_logging() called directly by user (non-CLI entry)
+    # Logging lifecycle (src/bake/ui/logger/README.md):
+    # - CLI bootstrap: before the bakefile loads, from CLI args and env vars
+    # - Bakebook set-up: lazy_init calls setup_logging() at the bakebook's first command
+    # - User explicit setup: lazy_init() or setup_logging() called directly (non-CLI entry)
 
     bake_log: str = (
-        # Logging config (level per module).
-        # Affects CLI post-bakebook setup and user explicit setup.
-        # Can also be set via CLI `--bake-log` or env `BAKE_LOG` (CLI initial setup).
+        # Logging config (level per module), used by the bakebook set-up.
+        # An explicit CLI `--bake-log` (or env `BAKE_LOG`) wins over it.
         DEFAULT_BAKE_LOG
     )
     bake_log_verbosity: BakeLogVerbosityField = (
         # Global log-level floor: 0 = silent, 1 = WARNING+, 2 = INFO+, 3 = DEBUG+.
         # Only affects non-CLI entry (e.g. `uv run test.py`).
-        # CLI entry is fully controlled by `-v`/`-vv`/`-vvv` flags (CLI initial setup).
+        # Under the CLI, `-v`/`-vv`/`-vvv` always win over it.
         DEFAULT_BAKE_LOG_VERBOSITY
     )
     bake_log_pretty: bool = (
-        # Use pretty log format (vs JSON). Affects CLI post-bakebook setup and user explicit setup.
-        # Can also be set via CLI `--log-pretty`/`--no-log-pretty` or env `BAKE_LOG_PRETTY`
-        # (CLI initial setup).
+        # Use pretty log format (vs JSON), used by the bakebook set-up.
+        # The CLI bootstrap reads `--log-pretty`/`--no-log-pretty` or env `BAKE_LOG_PRETTY`.
         DEFAULT_BAKE_LOG_PRETTY
     )
 

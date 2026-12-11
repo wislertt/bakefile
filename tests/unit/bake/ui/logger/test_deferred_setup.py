@@ -94,7 +94,7 @@ def test_in_process_setup_waits_while_nothing_reaches_the_level(
     fresh_process: None, capsys: pytest.CaptureFixture[str]
 ) -> None:
     _ = fresh_process
-    deferred.setup_logging_when_needed(logging.WARNING, is_pretty_log=True)
+    deferred.bootstrap_logging(logging.WARNING, is_pretty_log=True)
 
     logging.getLogger("app.module").info("quiet line")
 
@@ -106,7 +106,7 @@ def test_in_process_first_record_at_the_level_sets_up_and_logs_it(
     fresh_process: None, capsys: pytest.CaptureFixture[str]
 ) -> None:
     _ = fresh_process
-    deferred.setup_logging_when_needed(
+    deferred.bootstrap_logging(
         logging.INFO, level_per_module={"": logging.INFO}, is_pretty_log=True
     )
 
@@ -124,7 +124,7 @@ def test_in_process_loguru_imported_by_a_task_follows_the_config(
     fresh_process: None, capsys: pytest.CaptureFixture[str]
 ) -> None:
     _ = fresh_process
-    deferred.setup_logging_when_needed(
+    deferred.bootstrap_logging(
         logging.INFO, level_per_module={"": logging.INFO}, is_pretty_log=True
     )
 
@@ -138,10 +138,39 @@ def test_in_process_loguru_imported_by_a_task_follows_the_config(
     assert not any(isinstance(f, deferred._SetupOnLoguruImport) for f in sys.meta_path)
 
 
+def test_in_process_lazy_setup_replaces_the_pending_bootstrap(
+    fresh_process: None, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _ = fresh_process
+    deferred.bootstrap_logging(logging.WARNING, is_pretty_log=True)
+    deferred.lazy_setup_logging(
+        logging.INFO, level_per_module={"": logging.INFO}, is_pretty_log=True
+    )
+
+    assert "loguru" not in sys.modules
+    logging.getLogger("app.module").info("lazy line")
+
+    assert "lazy line" in strip_ansi(capsys.readouterr().err)
+
+
+def test_in_process_bootstrap_after_lazy_setup_does_nothing(
+    fresh_process: None, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _ = fresh_process
+    deferred.lazy_setup_logging(
+        logging.INFO, level_per_module={"": logging.INFO}, is_pretty_log=True
+    )
+    deferred.bootstrap_logging(logging.CRITICAL + 1, is_pretty_log=True)
+
+    logging.getLogger("app.module").info("lazy line")
+
+    assert "lazy line" in strip_ansi(capsys.readouterr().err)
+
+
 def test_in_process_setup_again_keeps_one_loguru_finder(fresh_process: None) -> None:
     _ = fresh_process
-    deferred.setup_logging_when_needed(logging.WARNING)
-    deferred.setup_logging_when_needed(logging.WARNING)
+    deferred.bootstrap_logging(logging.WARNING)
+    deferred.lazy_setup_logging(logging.WARNING)
 
     finders = [f for f in sys.meta_path if isinstance(f, deferred._SetupOnLoguruImport)]
     assert len(finders) == 1

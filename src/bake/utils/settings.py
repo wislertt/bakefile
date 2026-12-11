@@ -18,7 +18,7 @@ from _bake_launcher.trace import ENV__BAKE_REINVOKED as ENV__BAKE_REINVOKED
 from _bake_launcher.trace import ENV__BAKE_STARTUP_TRACE as ENV__BAKE_STARTUP_TRACE
 from _bake_launcher.trace import INTERNAL_ENV_PREFIX as INTERNAL_ENV_PREFIX
 from bake.bakebook.utils import parse_bake_log
-from bake.ui.logger.deferred import setup_logging_when_needed
+from bake.ui.logger import deferred
 
 if TYPE_CHECKING:
     from bake.ui.logger.utils import JsonSink, PrettyLogFormatter
@@ -72,7 +72,9 @@ class BakeSettings(BaseSettings):
     xdg_config_home: Path | None = None
     # up to ~0.15 GB per env with bakefile[lib], so this warns at roughly 5 GB
     bake_script_env_warn_limit: Annotated[int, Field(ge=0)] = DEFAULT_SCRIPT_ENV_WARN_LIMIT
-    _bake_logging_setup: bool = PrivateAttr(default=False)
+    # the CLI's -v and --bake-log win over the bakebook's fields
+    _cli_log_verbosity: int | None = PrivateAttr(default=None)
+    _cli_bake_log: str | None = PrivateAttr(default=None)
 
     @property
     def global_bake_dir(self) -> Path:
@@ -91,6 +93,18 @@ class BakeSettings(BaseSettings):
         # a nested bake prints as a local one: the bake around it holds the output and its group
         return self.github_actions and not self.bake_nested
 
+    def bootstrap_bake_logging(
+        self, bake_log: str, verbosity: int, bake_log_pretty: bool, is_bake_log_given: bool
+    ) -> None:
+        armed = deferred.bootstrap_logging(
+            level_per_module=parse_bake_log(bake_log),
+            is_pretty_log=bake_log_pretty,
+            global_min_log_level=_VERBOSITY_TO_LOG_LEVEL[verbosity],
+        )
+        if armed:
+            self._cli_log_verbosity = verbosity
+            self._cli_bake_log = bake_log if is_bake_log_given else None
+
     def setup_bake_logging(
         self,
         bake_log: str,
@@ -101,10 +115,11 @@ class BakeSettings(BaseSettings):
         pretty_log_formatter_class: "type[PrettyLogFormatter] | None" = None,
         timezone: tzinfo | None = None,
     ) -> None:
-        if self._bake_logging_setup:
-            return
-
-        setup_logging_when_needed(
+        if self._cli_log_verbosity is not None:
+            verbosity = self._cli_log_verbosity
+        if self._cli_bake_log is not None:
+            bake_log = self._cli_bake_log
+        deferred.lazy_setup_logging(
             level_per_module=parse_bake_log(bake_log),
             thread_local_context=thread_local_context,
             is_pretty_log=bake_log_pretty,
@@ -113,7 +128,11 @@ class BakeSettings(BaseSettings):
             timezone=timezone,
             global_min_log_level=_VERBOSITY_TO_LOG_LEVEL[verbosity],
         )
-        self._bake_logging_setup = True
+
+    def _reset_logging(self) -> None:
+        self._cli_log_verbosity = None
+        self._cli_bake_log = None
+        deferred._reset_logging_guards()
 
 
 bake_settings = BakeSettings()

@@ -268,12 +268,14 @@ from bake import Bakebook
 | Method                     | Purpose                                |
 | -------------------------- | -------------------------------------- |
 | `command(*args, **kwargs)` | Register commands (delegates to Typer) |
-| `setup_logging()`          | Configure logging from bakebook fields |
+| `setup_logging()`          | Set up logging from bakebook fields    |
 | `lazy_init()`              | Heavy set-up, run once (see below)     |
 
 **When `lazy_init()` runs (ADR 0025):**
 
 `lazy_init()` is lazy: deferred until needed, and run once. Construction and `get_bakebook()` never run it. Under `bake` it runs just before the first command body of that bakebook: `_register_command` and `command()` register a wrapper that calls `lazy_init()` and then the command, so `--help`, tab completion and listing never run it, and calling a command method from Python does not either. From Python without the CLI, call `lazy_init()` yourself. `__init_subclass__` wraps every `lazy_init` override in a per-instance guard (`_run_once`), so a second call, a nested or chained command does nothing, with or without `super()`; a call that raises leaves the guard unset. With EnvBakebooks only the selected env runs a command, so only it runs `lazy_init()`.
+
+**Logging order under `bake`:** the CLI arms `bootstrap_logging` before the bakefile loads, so load errors are logged; init steps run at construction; at the first command, `lazy_init()` calls `setup_logging()`, which replaces the bootstrap through `lazy_setup_logging`. An override of `setup_logging()` (a custom JSON sink) therefore applies under `bake`. Where no command of a bakebook runs (a `bakefile` CLI command, a missing bakefile), the bootstrap stays in force. See `src/bake/ui/logger/README.md`.
 
 **Environment Variable Configuration:**
 

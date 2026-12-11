@@ -5,6 +5,7 @@ from unittest.mock import patch
 
 import pytest
 
+from bake.ui.logger.deferred import LoggingSetupError
 from bake.utils import settings as settings_module
 from bake.utils.settings import (
     ENV__BAKE_REINVOKED,
@@ -30,23 +31,69 @@ class TestReinvokedMarker:
 
 
 class TestSetupBakeLogging:
-    def test_setup_bake_logging_only_called_once(self, capsys: pytest.CaptureFixture[str]) -> None:
+    def test_second_setup_with_the_same_settings_does_nothing(
+        self, capsys: pytest.CaptureFixture[str]
+    ) -> None:
         settings = BakeSettings()
 
-        # First call: only WARNING+ passes (verbosity=1)
+        settings.setup_bake_logging(bake_log="warning", verbosity=1, bake_log_pretty=False)
         settings.setup_bake_logging(bake_log="warning", verbosity=1, bake_log_pretty=False)
 
-        # Second call: would allow DEBUG (verbosity=3) — but should be a no-op
-        settings.setup_bake_logging(bake_log="debug", verbosity=3, bake_log_pretty=False)
+        logging.getLogger("test_same_setup").warning("warning appears once")
+        assert capsys.readouterr().err.count("warning appears once") == 1
 
-        # Verify the first config is still active: INFO should be suppressed
-        logger = logging.getLogger("test_setup_bake_logging_idempotent")
-        logger.info("info should be suppressed")
-        logger.warning("warning should appear")
+    def test_second_setup_with_different_settings_raises_naming_both(self) -> None:
+        settings = BakeSettings()
+        settings.setup_bake_logging(bake_log="warning", verbosity=1, bake_log_pretty=False)
 
-        captured = capsys.readouterr()
-        assert "info should be suppressed" not in captured.err
-        assert "warning should appear" in captured.err
+        with pytest.raises(LoggingSetupError) as exc_info:
+            settings.setup_bake_logging(bake_log="debug", verbosity=3, bake_log_pretty=False)
+
+        assert str(exc_info.value) == (
+            "Logging is already set up with global_min_log_level=30, level_per_module={'': 30}; "
+            "a second set-up asked for global_min_log_level=10, level_per_module={'': 10}"
+        )
+
+    def test_cli_verbosity_and_bake_log_win_over_the_bakebooks(
+        self, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        settings = BakeSettings()
+        settings.bootstrap_bake_logging(
+            bake_log="warning,cli=debug", verbosity=3, bake_log_pretty=False, is_bake_log_given=True
+        )
+
+        settings.setup_bake_logging(bake_log="error", verbosity=1, bake_log_pretty=False)
+
+        logging.getLogger("cli").debug("cli debug appears")
+        assert "cli debug appears" in capsys.readouterr().err
+
+    def test_bakebook_bake_log_used_when_cli_gave_none(
+        self, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        settings = BakeSettings()
+        settings.bootstrap_bake_logging(
+            bake_log="debug", verbosity=3, bake_log_pretty=False, is_bake_log_given=False
+        )
+
+        settings.setup_bake_logging(bake_log="error", verbosity=1, bake_log_pretty=False)
+
+        logging.getLogger("book").warning("warning hidden by the bakebook's bake_log")
+        logging.getLogger("book").error("error appears")
+        err = capsys.readouterr().err
+        assert "warning hidden" not in err
+        assert "error appears" in err
+
+    def test_second_bootstrap_does_nothing(self, capsys: pytest.CaptureFixture[str]) -> None:
+        settings = BakeSettings()
+        settings.bootstrap_bake_logging(
+            bake_log="warning", verbosity=1, bake_log_pretty=False, is_bake_log_given=False
+        )
+        settings.bootstrap_bake_logging(
+            bake_log="debug", verbosity=3, bake_log_pretty=False, is_bake_log_given=False
+        )
+
+        logging.getLogger("test_second_bootstrap").info("info suppressed")
+        assert "info suppressed" not in capsys.readouterr().err
 
 
 class TestColorsEnabled:
