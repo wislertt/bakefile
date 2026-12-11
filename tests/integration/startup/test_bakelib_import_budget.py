@@ -52,14 +52,9 @@ bakebook = MyBakebook()
 @pytest.fixture(scope="module")
 def bakelib_help(tmp_path_factory: pytest.TempPathFactory) -> TracedRun:
     project = tmp_path_factory.mktemp("bakelib_project")
-    (project / "pyproject.toml").write_text('[project]\nname = "fixture"\nversion = "0.0.0"\n')
     (project / "bakefile.py").write_text(COMMON_SPACES_BAKEFILE)
-    # uv python find picks the active venv, so bake runs the bakefile in its own process
-    run = run_traced(
-        [str(installed_command("bake")), "--help"],
-        cwd=project,
-        env={"VIRTUAL_ENV": sys.prefix, **EAGER_IMPORTS},
-    )
+    # with no project root there is no project Python, so bake runs the bakefile in its own process
+    run = run_traced([str(installed_command("bake")), "--help"], cwd=project, env=EAGER_IMPORTS)
     assert run.result.returncode == 0, run.result.stderr
     return run
 

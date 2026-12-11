@@ -1,5 +1,5 @@
 import importlib.metadata
-import sys
+import shutil
 import tomllib
 from pathlib import Path
 
@@ -75,13 +75,20 @@ def project(tmp_path_factory: pytest.TempPathFactory) -> Path:
     )
 
 
+def _without_project(project: Path) -> Path:
+    copy = project.with_name("no_project")
+    if not copy.exists():
+        shutil.copytree(project, copy, ignore=shutil.ignore_patterns(".venv", "pyproject.toml"))
+    return copy
+
+
 def _bake(
     project: Path, *args: str, in_process: bool = False, env: dict[str, str] | None = None
 ) -> TracedRun:
-    # uv python find picks the active venv: the tests' own runs bake in process
-    venv = {"VIRTUAL_ENV": sys.prefix} if in_process else NO_ACTIVE_VENV
+    # with no project root there is no project Python, so bake runs the bakefile in its own process
+    cwd = _without_project(project) if in_process else project
     run = run_traced(
-        [str(installed_command("bake")), *args], cwd=project, env={**venv, **(env or {})}
+        [str(installed_command("bake")), *args], cwd=cwd, env={**NO_ACTIVE_VENV, **(env or {})}
     )
     assert run.result.returncode == 0, run.result.stdout + run.result.stderr
     assert run.one("handover", "first")["mode"] == ("in_process" if in_process else "reinvoke")
