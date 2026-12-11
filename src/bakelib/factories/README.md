@@ -35,9 +35,9 @@ A Factory slot is a part of the Factory that a variant class fills. `REQUIRED_SL
 
 `BaseFactory` and every variant inherit `FactoryPart`, which holds the seams with empty defaults, so a variant's override wins in any base order.
 
-| Slot           | Variant                       | Fills                                                                                                                                                                                                                                                                  |
-| -------------- | ----------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Ticket tracker | `LocalMarkdownTrackerFactory` | its two docs, a `.gitkeep` in each of the three `.tracker/` folders, the tracker paragraphs in `AGENTS.md`, the Tickets part of `CONTRIBUTING.md`, the tracker rows and retro text in `docs/agents/steering.md`, where debriefs go in `docs/agents/debrief.md`, a lint |
+| Slot           | Variant                       | Fills                                                                                                                                                                                                                                                          |
+| -------------- | ----------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Ticket tracker | `LocalMarkdownTrackerFactory` | its two docs, a `.gitkeep` in each folder of `KEPT_FOLDERS`, the tracker paragraphs in `AGENTS.md`, the Tickets part of `CONTRIBUTING.md`, the tracker rows and retro text in `docs/agents/steering.md`, where debriefs go in `docs/agents/debrief.md`, a lint |
 
 ## The files
 
