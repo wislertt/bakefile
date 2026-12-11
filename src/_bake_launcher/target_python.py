@@ -1,10 +1,11 @@
+import os
 import re
 import subprocess
 import sys
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Literal
+from typing import Literal, Protocol
 
 from _bake_launcher import trace
 from _bake_launcher.inline import is_standalone_bakefile
@@ -26,8 +27,16 @@ class _LauncherLogger:
 
 logger = _LauncherLogger()
 
+# a None value removes the variable from the child's env
+UvEnv = Mapping[str, str | None]
+
+
 # bake passes its own run_uv; the launcher cannot import the uv package
-UvRunner = Callable[[list[str], Path], "subprocess.CompletedProcess[str]"]
+class UvRunner(Protocol):
+    def __call__(
+        self, cmd: list[str], cwd: Path, *, env: UvEnv | None = None
+    ) -> "subprocess.CompletedProcess[str]": ...
+
 
 CliModule = Literal["bake.cli.bake", "bake.cli.bakefile"]
 
@@ -42,9 +51,11 @@ class TargetPythonLookup:
     project_root: Path | None = None
 
 
-def traced_uv(run_uv: UvRunner, cmd: list[str], cwd: Path) -> subprocess.CompletedProcess[str]:
+def traced_uv(
+    run_uv: UvRunner, cmd: list[str], cwd: Path, *, env: UvEnv | None = None
+) -> subprocess.CompletedProcess[str]:
     trace.subprocess_started(["uv", *cmd], "uv")
-    return run_uv(cmd, cwd)
+    return run_uv(cmd, cwd, env=env)
 
 
 def _probe(argv: list[str]) -> subprocess.CompletedProcess[bytes]:
@@ -110,8 +121,18 @@ def find_bakefile_python(bakefile_path: Path, run_uv: UvRunner) -> Path | None:
     return python_path
 
 
+def _foreign_virtual_env_override(project_root: Path) -> UvEnv | None:
+    virtual_env = os.environ.get("VIRTUAL_ENV")
+    if not virtual_env or Path(virtual_env).resolve().is_relative_to(project_root.resolve()):
+        return None
+    # uv python find prefers any active venv; uv run ignores one outside the project, so match it
+    logger.debug(f"Ignoring VIRTUAL_ENV={virtual_env}: outside project root {project_root}")
+    return {"VIRTUAL_ENV": None}
+
+
 def find_project_python(project_root: Path, run_uv: UvRunner) -> Path | None:
-    result = traced_uv(run_uv, ["python", "find", "-v"], project_root)
+    env = _foreign_virtual_env_override(project_root)
+    result = traced_uv(run_uv, ["python", "find", "-v"], project_root, env=env)
 
     # uv's log line for each interpreter: https://github.com/astral-sh/uv/blob/543f1f3f5924d1d2734fd718381e6f0d0f6f70b5/crates/uv-python/src/discovery.rs#L3169-L3184
     stderr = result.stderr.strip()

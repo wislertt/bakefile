@@ -7,6 +7,7 @@ from _bake_launcher.script_envs import script_env_cache_dir
 from _bake_launcher.target_python import (
     CliModule,
     TargetPythonLookup,
+    UvEnv,
     find_bakefile_lock,
     find_bakefile_python,
     find_project_lock,
@@ -22,12 +23,16 @@ from bake.utils.exceptions import PythonNotFoundError
 logger = logging.getLogger(__name__)
 
 
-def uv_python_find(cmd: list[str], cwd: Path) -> subprocess.CompletedProcess[str]:
-    return run_uv(cmd, check=False, cwd=cwd, echo=False)
+def uv_python_find(
+    cmd: list[str], cwd: Path, *, env: UvEnv | None = None
+) -> subprocess.CompletedProcess[str]:
+    return run_uv(cmd, check=False, cwd=cwd, echo=False, env=env)
 
 
-def _uv_sync(cmd: list[str], cwd: Path) -> subprocess.CompletedProcess[str]:
-    return run_uv(cmd, check=True, cwd=cwd, echo=False)
+def _uv_sync(
+    cmd: list[str], cwd: Path, *, env: UvEnv | None = None
+) -> subprocess.CompletedProcess[str]:
+    return run_uv(cmd, check=True, cwd=cwd, echo=False, env=env)
 
 
 def _invalid_inline_metadata(error: inline.InvalidInlineMetadataError) -> BakebookError:
