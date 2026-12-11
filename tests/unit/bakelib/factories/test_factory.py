@@ -66,7 +66,8 @@ TRACKER_SKILLS = (
 )
 BASE_SKILLS = (
     "- **Domain docs**: multi-context. "
-    "Read `docs/agents/domain.md` before exploring code or naming a thing.\n"
+    "Read `docs/agents/domain.md` before naming a new class, command, option or step, "
+    "or exploring code.\n"
     "- **Debrief**: write one after every Implement, Automated review and "
     "review-fix run, before opening a PR or resolving a ticket. "
     "Read `docs/agents/debrief.md` before writing it.\n"
@@ -546,7 +547,13 @@ class TestAgentSeams:
         assert (project / "AGENTS.md").read_text(encoding="utf-8") == _agents_md(skills="")
 
 
-KEPT_FOLDERS = ["docs/adr", ".tracker/backlog", ".tracker/active", ".tracker/archive"]
+KEPT_FOLDERS = [
+    "docs/adr",
+    ".tracker/backlog",
+    ".tracker/active",
+    ".tracker/archive",
+    ".tracker/state/retro",
+]
 GITKEEP_TEXT = "# managed by bakefile; run `bake mc view <path>` to see what you may edit\n"
 
 
@@ -1004,7 +1011,7 @@ class TestSteering:
 
         retro = _section(project, "Running a retro")
         steps = re.findall(r"^- \*\*([A-Za-z]+)\*\*: ", retro, re.MULTILINE)
-        assert steps == ["Archive", "Read", "Route", "Prune", "Report", "Close"]
+        assert steps == ["Archive", "Read", "Watch", "Route", "Prune", "Report", "Close"]
         assert not re.search(r"^\d+\. ", retro, re.MULTILINE)
 
     def test_the_route_step_names_the_content_table_by_a_heading_of_the_file(
@@ -1854,6 +1861,37 @@ class TestLintTracker:
             "debrief named <YYYY-MM-DD>-<slug>.md; rename it, or move it into a spec folder"
         ) in err
 
+    @pytest.mark.parametrize("name", ["2026-12-08-review-fix.md", "2026-12-08-02-review-fix.md"])
+    def test_a_review_fix_debrief_without_a_review_debrief_fails(
+        self, project: Path, capsys: pytest.CaptureFixture, name: str
+    ) -> None:
+        _bake(project, "mc", "sync")
+        _write(project, ".tracker/active/feat/debriefs/2026-12-07-01-implement.md", NOTE)
+        _write(project, f".tracker/active/feat/debriefs/{name}", NOTE)
+        capsys.readouterr()
+
+        code = _lint(project)
+
+        assert code != 0
+        err = strip_ansi(capsys.readouterr().err)
+        assert (
+            ".tracker/active/feat/debriefs: a review-fix debrief needs the Automated review "
+            "debrief it fixes; add <YYYY-MM-DD>-review.md to this folder"
+        ) in err
+
+    def test_a_review_fix_debrief_beside_a_review_debrief_passes(
+        self, project: Path, capsys: pytest.CaptureFixture
+    ) -> None:
+        _bake(project, "mc", "sync")
+        _write(project, ".tracker/active/feat/debriefs/2026-12-07-review.md", NOTE)
+        _write(project, ".tracker/active/feat/debriefs/2026-12-08-review-fix.md", NOTE)
+        _write(project, ".tracker/active/feat/debriefs/2026-12-08-02-review-fix.md", NOTE)
+        capsys.readouterr()
+
+        code = _lint(project)
+
+        assert code == 0, strip_ansi(capsys.readouterr().err)
+
     def test_every_problem_is_reported(self, project: Path, capsys: pytest.CaptureFixture) -> None:
         _bake(project, "mc", "sync")
         _write(project, ".tracker/stray.md")
@@ -1919,6 +1957,8 @@ class TestLintTracker:
             ".tracker/active",
             ".tracker/archive",
             ".tracker/backlog",
+            ".tracker/state",
+            ".tracker/state/retro",
         ]
         capsys.readouterr()
 
@@ -2421,6 +2461,7 @@ class TestLintSteering:
         _bake(project, "mc", "sync")
         _write(project, ".tracker/active/feat/debriefs/2026-12-07-01-implement.md", NOTE * 10)
         _write(project, ".tracker/active/feat/debriefs/2026-12-07-review.md", NOTE)
+        _write(project, ".tracker/archive/old/debriefs/2026-12-06-review.md", NOTE)
         _write(project, ".tracker/archive/old/debriefs/2026-12-06-03-review-fix.md", NOTE)
         _write(project, ".tracker/archive/2026-12-07-small-fix.md", f"{NOTE}\n{NOTE}")
         capsys.readouterr()

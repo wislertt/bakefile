@@ -64,9 +64,13 @@ hash = "sha256:7f3c74ca250ec46efbe027be47329fbe020db13957b4553ae29e7ef090598b46"
 template = "bakelib.factories:gitkeep"
 hash = "sha256:7f3c74ca250ec46efbe027be47329fbe020db13957b4553ae29e7ef090598b46"
 
+[managed-content.".tracker/state/retro/.gitkeep"]
+template = "bakelib.factories:gitkeep"
+hash = "sha256:7f3c74ca250ec46efbe027be47329fbe020db13957b4553ae29e7ef090598b46"
+
 [managed-content."AGENTS.md"]
 template = "bakelib.factories:agents.md"
-hash = "sha256:0a33d69ae912ab405bbd71f79a6eb7e47560495c05329ccac75ef3efd0b72ec0"
+hash = "sha256:fc5fc8b09478c707a4db15f6a05583ae165b05faaf6616cc5298788b3066dc05"
 editable.intro = "**bakefile** is a Python task runner (Make/Justfile alternative) that uses OOP for task reuse, and manages tasks for any project type. Two CLIs: `bake` runs tasks from `bakefile.py`; `bakefile` manages bakefile.py files and their environments.\n"
 editable.pointers = "- Read `docs/reference/architecture.md` before changing how bake finds, loads or runs a `bakefile.py`.\n- Read `docs/reference/ci-caching.md` before writing a GitHub Actions cache step.\n- Read \"Rules for templates\" in `docs/site/bakelib/managed-content.mdx` before writing or changing a managed-content template.\n- Read `src/bake/bakebook/README.md` before changing the Bakebook class, commands, env vars or context.\n- Read `src/bake/ui/README.md` before printing with the `console` helpers.\n- Read `src/bake/ui/logger/README.md` before changing logging config.\n- Read `src/bakelib/factories/README.md` before changing a Factory or a file it manages.\n- Read `tests/README.md` before writing tests or trying a Space with a real `bake` run.\n"
 editable.rules = "- During work, run only the targeted tests for what you changed: `uv run pytest <path>::<test> -v`.\n- Write no docstrings, not even placeholders; the developer adds them where needed.\n- Do not commit automatically.\n- When working from a task list, do exactly the task named (e.g. \"1.1\") and stop for review.\n"
@@ -78,8 +82,8 @@ editable.body = "## Docstrings\n\n- Multi-line docstrings use NumPy format.\n\n#
 
 [managed-content."CONTRIBUTING.md"]
 template = "bakelib.factories:contributing.md"
-hash = "sha256:35e8478536cbb2cc5d08af637618aa861d8ea21f617bee30f0939c6fbf953937"
-editable.repo = "- Architecture and load flow: [docs/reference/architecture.md](./docs/reference/architecture.md).\n- `bake lint --all-tiers` (`-a`) adds the locked-pins guard. `bake test-integration` runs the slow tests, and `bake test-e2e` the end-to-end tests (see [tests/README.md](./tests/README.md)). Targeted runs: `uv run pytest <path>::<test> -v`.\n- Before writing tests, read [tests/README.md](./tests/README.md).\n- Dependency bumps, with any small code changes they need, can go in any PR. Give a bump its own PR only when it needs large code changes.\n- How a beta or a release candidate is published (maintainers): [docs/reference/releasing.md](./docs/reference/releasing.md).\n- How to write a GitHub Actions cache step (maintainers): [docs/reference/ci-caching.md](./docs/reference/ci-caching.md).\n"
+hash = "sha256:0629a5a643b4beecd78eb725c7c6dedcbc62f35146a45ccca1b135fad3845733"
+editable.repo = "- Architecture and load flow: [docs/reference/architecture.md](./docs/reference/architecture.md).\n- `bake lint --all-tiers` (`-a`) adds the locked-pins guard. `bake test-integration` runs the slow tests, and `bake test-e2e` the end-to-end tests (see [tests/README.md](./tests/README.md)). Targeted runs: `uv run pytest <path>::<test> -v`.\n- Before writing tests, read [tests/README.md](./tests/README.md).\n- In a git worktree, run `env -u VIRTUAL_ENV uv run bake lint`: the inherited `VIRTUAL_ENV` and the `bake` on PATH run the main checkout's code and templates.\n- `bake lint` exits 1 on the run in which a formatter (ruff format, oxfmt) rewrites a file; run it again.\n- Dependency bumps, with any small code changes they need, can go in any PR. Give a bump its own PR only when it needs large code changes.\n- How a beta or a release candidate is published (maintainers): [docs/reference/releasing.md](./docs/reference/releasing.md).\n- How to write a GitHub Actions cache step (maintainers): [docs/reference/ci-caching.md](./docs/reference/ci-caching.md).\n"
 
 [managed-content."GLOSSARY-MAP.md"]
 template = "bakelib.factories:glossary-map.md"
@@ -100,7 +104,7 @@ hash = "sha256:1744129badaab7f2373e7c33fa7da2689dfbad57b74c27dbe4e545e96908b3f2"
 
 [managed-content."docs/agents/issue-tracker.md"]
 template = "bakelib.factories.tracker:local-markdown-issue-tracker.md"
-hash = "sha256:1bce473018bd47b1af15c4972625c0f3a9740e4ee74fd0e71d4f1ffc24d75ee7"
+hash = "sha256:620380f1a7e585fe88c1a945a333eeecab58616c319225bbececa3e18372b28e"
 
 [managed-content."docs/agents/pstack/LICENSE.md"]
 template = "bakelib.factories:pstack-license.md"
@@ -116,7 +120,7 @@ hash = "sha256:1d7cb7ab244a1f73bd4d8a1478e85658d87ae7d6ea8bb2517994c17711684b1f"
 
 [managed-content."docs/agents/steering.md"]
 template = "bakelib.factories:steering.md"
-hash = "sha256:a8837b452bc549b6178895f9b3335b5bd9394f76c8e911579ddbac86c15dbb76"
+hash = "sha256:ffac723a07065d51ce8d1eb895b90f7b402a1d814152e284478d9788f1c4a3c6"
 editable.repo = "| File                                    | Load    | Read by                     | Edit when                                      |\n| --------------------------------------- | ------- | --------------------------- | ---------------------------------------------- |\n| `docs/reference/architecture.md`        | pointed | Explore, Implement          | Navigation, Stale steering                     |\n| `docs/reference/ci-caching.md`          | pointed | Implement, Automated review | Navigation, Stale steering                     |\n| `src/bake/bakebook/README.md`           | pointed | Implement                   | Navigation, Stale steering                     |\n| `src/bake/ui/README.md`                 | pointed | Implement                   | Navigation, Stale steering                     |\n| `src/bake/ui/logger/README.md`          | pointed | Implement                   | Navigation, Stale steering                     |\n| `src/bakelib/factories/README.md`       | pointed | Implement, Automated review | Navigation, Stale steering                     |\n| `tests/README.md`                       | pointed | Implement, Automated review | Coding standards, Tool economy, Stale steering |\n| `docs/site/bakelib/managed-content.mdx` | pointed | Implement, Automated review | Coding standards, Stale steering               |\n| `.claude/skills/software-factory/`      | skill   | Explore                     | Stale steering                                 |\n"
 
 [managed-content."docs/agents/triage-labels.md"]

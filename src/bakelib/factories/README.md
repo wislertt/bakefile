@@ -257,7 +257,7 @@ A repo adds no term here. A child class may add a topic through the seam.
 | Part                                            | Owner          | Kind      | Filled by                                         |
 | ----------------------------------------------- | -------------- | --------- | ------------------------------------------------- |
 | Maintenance rules, with the prune rule          | `BaseFactory`  | fixed     | template                                          |
-| Retro: the archive and read steps               | ticket tracker | patterned | hook `retro_read`, from `_get_retro_read_steps()` |
+| Retro: the archive, read and watch steps        | ticket tracker | patterned | hook `retro_read`, from `_get_retro_read_steps()` |
 | Retro: the route step                           | `BaseFactory`  | fixed     | template                                          |
 | Retro: the prune step                           | `BaseFactory`  | fixed     | template                                          |
 | Retro: the report step (sizes and state checks) | `BaseFactory`  | fixed     | template                                          |
@@ -388,28 +388,39 @@ The one variant bakelib has. Tickets are markdown files committed in the repo.
 | ---------- | ----------------------------- | ----- | ----------------------------------- |
 | Whole file | `LocalMarkdownTrackerFactory` | fixed | template `gitkeep`, the header only |
 
+### `.tracker/state/retro/.gitkeep`
+
+- **Why managed:** as for `.tracker/backlog/.gitkeep`.
+- **Audience:** nobody reads it: it only puts the folder in git.
+- **Load:** none.
+
+| Part       | Owner                         | Kind  | Filled by                           |
+| ---------- | ----------------------------- | ----- | ----------------------------------- |
+| Whole file | `LocalMarkdownTrackerFactory` | fixed | template `gitkeep`, the header only |
+
 ### What it fills in base files
 
-| File                      | Part                                                          |
-| ------------------------- | ------------------------------------------------------------- |
-| `AGENTS.md`               | Agent skills: Issue tracker, Triage labels                    |
-| `docs/agents/steering.md` | The archive and read steps of a retro, the tracker's map rows |
-| `docs/agents/debrief.md`  | Where debriefs go                                             |
-| `CONTRIBUTING.md`         | Tickets: where work is tracked                                |
+| File                      | Part                                                                 |
+| ------------------------- | -------------------------------------------------------------------- |
+| `AGENTS.md`               | Agent skills: Issue tracker, Triage labels                           |
+| `docs/agents/steering.md` | The archive, read and watch steps of a retro, the tracker's map rows |
+| `docs/agents/debrief.md`  | Where debriefs go                                                    |
+| `CONTRIBUTING.md`         | Tickets: where work is tracked                                       |
 
 ### Folders the tracker does not manage
 
 bake writes no file here but the `.gitkeep`. The layout is fixed by `docs/agents/issue-tracker.md` and checked by the `tracker-layout` lint step.
 
-| Path                | Holds                                                                  |
-| ------------------- | ---------------------------------------------------------------------- |
-| `.tracker/backlog/` | Work that is not a spec yet                                            |
-| `.tracker/active/`  | One folder per spec in progress: the spec, tickets, research, debriefs |
-| `.tracker/archive/` | Completed specs, moved there by a retro                                |
+| Path                    | Holds                                                                  |
+| ----------------------- | ---------------------------------------------------------------------- |
+| `.tracker/backlog/`     | Work that is not a spec yet                                            |
+| `.tracker/active/`      | One folder per spec in progress: the spec, tickets, research, debriefs |
+| `.tracker/archive/`     | Completed specs, moved there by a retro and deleted when it closes     |
+| `.tracker/state/retro/` | Watches: findings a retro saw once, kept by its Watch step             |
 
 Nothing here is lasting knowledge. A retro moves what should last to its home in "Which home for which content".
 
-bake writes a `.gitkeep` in each of these three folders, as it does for `docs/adr/`.
+bake writes a `.gitkeep` in each of these four folders, as it does for `docs/adr/`.
 
 ## The retro
 

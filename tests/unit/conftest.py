@@ -58,6 +58,12 @@ def no_rustup_temp_cleanup(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr("bakelib.spaces.rust.space._cleanup_rustup_temp_dirs", lambda **_: None)
 
 
+@pytest.fixture(autouse=True)
+def pin_platform(monkeypatch: pytest.MonkeyPatch) -> None:
+    # on any other host the unsupported-platform context adds rows to setup-dev and update plans
+    monkeypatch.setattr(bake_settings, "platform", "macos")
+
+
 @pytest.fixture
 def log_console(monkeypatch: pytest.MonkeyPatch) -> None:
     # under `bake test` on a terminal the console is interactive; most tests read the log shape

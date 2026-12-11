@@ -33,7 +33,7 @@ A Steering file directs an agent's work in this repo: `AGENTS.md`, which every c
 - **Report**: apply the approved edits and cuts, then report beside the findings:
     - The size in characters of each file with a size budget (`AGENTS.md` and `CODING_STANDARDS.md`), before and after the edits.
     - Every managed file `bakefile.py` detaches (a `.detach()` call).
-- **Close**: delete every debrief read, accepted or rejected. When the maintainer asks for the commit, commit the archive moves, the edits and the deletions as one `chore(retro): …` that says what it consumed, names each cut and gives the sizes.
+- **Close**: delete every debrief read, accepted or rejected, and every spec folder in `.tracker/archive/`; git keeps them. When the maintainer asks for the commit, commit the archive moves, the edits and the deletions as one `chore(retro): …` that says what it consumed, names each cut and gives the sizes.
 
 ## Which home for which content
 

@@ -103,6 +103,14 @@ class MyBakebook(
     def test(self, durations: params.DurationsOption = None) -> None:
         self._test(tests_paths="tests/unit/", parallel=True, durations=durations)
 
+    @command(help="Refresh the templates' expected files, then sync this repo's managed files")
+    def update_expected(self) -> None:
+        self.ctx.run(
+            "uv run pytest tests/unit/bakelib/managed_content/test_templates.py -q",
+            env={"BAKE_UPDATE_EXPECTED": "1"},
+        )
+        self.ctx.run("uv run bake mc sync")
+
     @command(help="Run end-to-end tests (slow)")
     def test_e2e(self, durations: params.DurationsOption = None) -> None:
         self._test(

@@ -5,8 +5,8 @@ from pathlib import Path
 from bakelib.utils._checks import gitignored, report_problems
 
 TRACKER = ".tracker"
-KEPT_FOLDERS = ("backlog", "active", "archive")
-TOP_LEVEL = (*KEPT_FOLDERS, ".scratch")
+KEPT_FOLDERS = ("backlog", "active", "archive", "state/retro")
+TOP_LEVEL = (*(folder.split("/")[0] for folder in KEPT_FOLDERS), ".scratch")
 SPEC_FOLDERS = ("active", "archive")
 DEBRIEFS = "debriefs"
 _SLUG = r"[a-z0-9]+(?:-[a-z0-9]+)*"
@@ -16,6 +16,8 @@ DEBRIEF_TASKS = ("implement", "review", "review-fix")
 DEBRIEF_NAME = re.compile(
     rf"\d{{4}}-\d{{2}}-\d{{2}}-(?:\d{{2,}}-)?(?:{'|'.join(DEBRIEF_TASKS)})\.md"
 )
+REVIEW_FIX_NAME = re.compile(r"\d{4}-\d{2}-\d{2}-(?:\d{2,}-)?review-fix\.md")
+REVIEW_NAME = re.compile(r"\d{4}-\d{2}-\d{2}-review\.md")
 STATUS_LINE = re.compile(r"^Status:", re.MULTILINE)
 
 
@@ -39,7 +41,8 @@ def _top_level_problems(root: Path, tracker: Path) -> Iterator[str]:
         if _rel(root, entry) not in ignored:
             yield (
                 f"{_rel(root, entry)}: not part of the tracker layout; move it into "
-                f"{TRACKER}/backlog/, {TRACKER}/active/ or {TRACKER}/archive/, or gitignore it"
+                f"{TRACKER}/backlog/, {TRACKER}/active/, {TRACKER}/archive/ or {TRACKER}/state/, "
+                "or gitignore it"
             )
 
 
@@ -52,6 +55,7 @@ def _spec_folder_problems(root: Path, folder: Path) -> Iterator[str]:
         if entry.is_dir():
             yield from _ticket_problems(root, entry / "issues")
             yield from _debrief_name_problems(root, entry / DEBRIEFS)
+            yield from _missing_review_problems(root, entry / DEBRIEFS)
         elif folder.name == "archive" and not SINGLE_DEBRIEF_NAME.fullmatch(entry.name):
             yield (
                 f"{_rel(root, entry)}: a single file in {TRACKER}/archive/ must be a debrief "
@@ -81,6 +85,16 @@ def _debrief_name_problems(root: Path, debriefs: Path) -> Iterator[str]:
                 f"{_rel(root, debrief)}: a debrief must be named <YYYY-MM-DD>-<NN>-<task>.md or "
                 f"<YYYY-MM-DD>-<task>.md, <task> one of {', '.join(DEBRIEF_TASKS)}; rename it"
             )
+
+
+def _missing_review_problems(root: Path, debriefs: Path) -> Iterator[str]:
+    names = [debrief.name for debrief in _visible_files(debriefs)]
+    has_fix = any(REVIEW_FIX_NAME.fullmatch(name) for name in names)
+    if has_fix and not any(REVIEW_NAME.fullmatch(name) for name in names):
+        yield (
+            f"{_rel(root, debriefs)}: a review-fix debrief needs the Automated review "
+            "debrief it fixes; add <YYYY-MM-DD>-review.md to this folder"
+        )
 
 
 def debrief_files(root: Path) -> list[Path]:
