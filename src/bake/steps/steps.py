@@ -510,13 +510,14 @@ class Steps(Mapping[str, StepT]):
         # checked again here: replace can change at=, and a removed step leaves its waiters behind
         self._check_place(name, step)
         inside: list[str] = []
+        phases: list[str | None] = [*self._phases]
         for other in self.waits_for(name):
             if other not in self._steps:
                 raise StepsError(f"Step {name!r} waits for {other!r}, which was removed.")
             other_at = self._steps[other].at
             if other_at == step.at:
                 inside.append(other)
-            elif self._phases.index(other_at) > self._phases.index(step.at):  # ty: ignore[invalid-argument-type]
+            elif phases.index(other_at) > phases.index(step.at):
                 raise StepsError(
                     f"Step {name!r} is in {step.at!r} but waits for {other!r}, "
                     f"which is in the later phase {other_at!r}."

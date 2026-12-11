@@ -8,7 +8,7 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import AbstractContextManager, contextmanager
 from dataclasses import dataclass
 from fnmatch import fnmatchcase
-from typing import Any, TypedDict, Unpack
+from typing import Any, Generic, TypedDict, Unpack
 
 import typer
 from rich.markup import escape
@@ -121,7 +121,7 @@ def _check_no_tiers(command: str, selection: StepSelectionKwargs) -> None:
         )
 
 
-def _selected_tiers(steps: Steps[Step], selection: StepSelectionKwargs) -> tuple[str, ...] | None:
+def _selected_tiers(steps: Steps[StepT], selection: StepSelectionKwargs) -> tuple[str, ...] | None:
     fast = selection.get("fast", 0)
     slow = selection.get("slow", 0)
     tier = selection.get("tier")
@@ -150,7 +150,7 @@ def _selected_tiers(steps: Steps[Step], selection: StepSelectionKwargs) -> tuple
 
 
 def _plan_by_phase(
-    steps: Steps[Step],
+    steps: Steps[StepT],
     *,
     tiers: Collection[str] | None = None,
     include: Sequence[str] | None = None,
@@ -890,8 +890,8 @@ def run_stepped_command(
 
 
 @dataclass(frozen=True)
-class SteppedPlan:
-    steps: Steps[Step]
+class SteppedPlan(Generic[StepT]):
+    steps: Steps[StepT]
     planned: list[PlannedStep]
     # None when the command has no tiers
     tiers: tuple[str, ...] | None
@@ -911,14 +911,14 @@ class SteppedPlan:
 
 def plan_stepped_or_exit(
     command: str, get_steps: Callable[[], Steps[StepT]], **selection: Unpack[StepSelectionKwargs]
-) -> SteppedPlan:
+) -> SteppedPlan[StepT]:
     include = selection.get("include")
     try:
         _check_no_tiers(command, selection)
         steps = get_steps()
-        tiers = _selected_tiers(steps, selection)  # ty: ignore[invalid-argument-type]
+        tiers = _selected_tiers(steps, selection)
         planned = _plan_by_phase(
-            steps,  # ty: ignore[invalid-argument-type]
+            steps,
             tiers=tiers,
             include=include,
             exclude=selection.get("exclude"),
@@ -928,7 +928,7 @@ def plan_stepped_or_exit(
         # every placement and selection error shows here, before any step runs: one line
         console.error(str(exc), **console.VERBATIM)
         raise typer.Exit(2) from None
-    return SteppedPlan(steps, planned, tiers, contexts)  # ty: ignore[invalid-argument-type]
+    return SteppedPlan(steps, planned, tiers, contexts)
 
 
 def run_stepped(

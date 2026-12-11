@@ -9,7 +9,7 @@ from inspect import get_annotations, getattr_static
 from typing import Annotated, Any, ClassVar
 
 import typer
-from pydantic import BaseModel, Field, PrivateAttr, field_validator
+from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, field_validator
 from pydantic.fields import FieldInfo
 from pydantic.warnings import PydanticDeprecationWarning
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -428,7 +428,7 @@ def _fix_model_config_mro(cls: type[BaseModel]) -> None:
             resolved[key] = value
 
     if resolved != cls.__dict__.get("model_config"):
-        cls.model_config = resolved  # ty: ignore[invalid-assignment]
+        cls.model_config = ConfigDict(**resolved)
 
 
 class Bakebook(BaseSettings):
