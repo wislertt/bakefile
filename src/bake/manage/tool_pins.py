@@ -1,8 +1,8 @@
 # uvx, not dependencies: ~50MB per script env, and our floors would bind the project's ruff/ty
 # rewritten from uv.lock by `bake update`; the locked-pins lint step fails on drift
 TOOL_PINS = {
-    "ruff": "0.17.6",
-    "ty": "1.3.0",
+    "ruff": "0.17.7",
+    "ty": "1.4.0",
 }
 
 

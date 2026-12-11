@@ -45,7 +45,7 @@ dependencies = [
 # a pin, add a trailing `# hold` comment to its line; `bake update` skips it.
 locked = [
   "beautysh==6.4.3",
-  "filelock==4.4.2",
+  "filelock==4.5.0",
   "loguru==0.8.0",
   "orjson==3.13.0",
   "pydantic-settings==2.16.4",
@@ -55,7 +55,7 @@ locked = [
   "rich==15.0.0",
   "typer==0.29.3",
   "typing-extensions==4.16.0",
-  "uv==0.13.13"
+  "uv==0.13.14"
 ]
 lib = [
   "keyring>=25.7.0",
