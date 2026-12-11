@@ -166,8 +166,8 @@ def _decorate(build: FunctionType, settings: _SteppedSettings) -> Callable[..., 
     return command(settings.name, **settings.command_kwargs)(run)
 
 
-def stepped_command(  # NOSONAR
-    name: str | None = None,
+def stepped_command(
+    name: str | None = None,  # NOSONAR
     *,
     group_name: str | None = None,
     cls: type[TyperCommand] | None = None,
