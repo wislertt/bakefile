@@ -1054,19 +1054,22 @@ class TestSteering:
         assert "approves each cut" in prune
         assert "names each cut" in _step(project, "Close")
 
-    def test_the_report_step_lists_sizes_and_detached_files(self, project: Path) -> None:
+    def test_the_report_step_lists_sizes_staged_copies_and_detached_files(
+        self, project: Path
+    ) -> None:
         _bake(project, "mc", "sync")
 
         report = _step(project, "Report")
         assert "size in characters" in report
         assert "before and after" in report
+        assert "`ManagedFile.from_text`" in report
         assert "`.detach()`" in report
 
     def test_the_maintenance_rules_order_the_fixes_for_wrong_bake_text(self, project: Path) -> None:
         _bake(project, "mc", "sync")
 
         rules = _section(project, "Maintenance rules")
-        fixes = ["the bakebook class", "in bakelib", "detach the file", "TODO"]
+        fixes = ["the bakebook class", "in bakelib", "staged copy", "TODO", "Detach only"]
         places = [rules.index(fix) for fix in fixes]
         assert places == sorted(places)
 

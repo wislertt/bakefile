@@ -19,12 +19,12 @@ What exists today: a run writes a debrief, each line with one of ten labels (`DE
 **What the retro reports besides findings:**
 
 - The size in characters of each file with a budget, before and after its edits, so a retro that only adds text shows in its own commit.
-- Every Factory file the bakebook detaches.
+- Every Factory file the bakebook replaces with a staged copy or detaches.
 
 **When bake's own text is wrong.** A run reports the line as Stale steering and does not need to know who wrote it. The retro cannot edit a Managed block, so the maintenance rules in `docs/agents/steering.md` give the fix, in this order:
 
 1. Change it through the bakebook class, when a setting or a seam covers it.
 2. Fix it in bakelib, by a patch or an issue.
-3. To fix it now, detach the file, with a TODO comment beside the `.detach()` call that says what to fix in bakelib, and attach it again when the release is out.
+3. To fix it now, replace the template with a staged copy (`ManagedFile.from_text`) that changes only the wrong line, with a TODO comment that says what to fix in bakelib, and delete the copy when the release is out.
 
-Detaching is per file: bake stops updating every Managed block in it, not only the wrong one. So a detach is meant to be short, and the retro lists each one.
+A staged copy keeps the file managed: its editable blocks still sync and lint still checks it, but it misses later upstream changes to its other lines until it is deleted. So a copy is meant to be short, and the retro lists each one. Detach only a file that has diverged for good: bake stops updating and checking all of it.
