@@ -18,7 +18,7 @@ from bake.cli.common.context import Context
 from bake.steps.machine_lock import machine_lock
 from bake.steps.steps import ContextSpan, Skip, Step, Steps, StepsError, StepT, Warn, name_hint
 from bake.ui import console
-from bake.ui.look import MARKS, RowStatus, format_duration, supports_unicode
+from bake.ui.look import MARKS, RowName, RowStatus, format_duration, supports_unicode
 from bake.ui.run.main import wait_interruptibly
 from bake.ui.run.step import (
     INTERRUPTED_EXIT_CODE,
@@ -340,7 +340,9 @@ def _context_line(header: Sequence[str], row: Sequence[str], widths: Sequence[in
     for title, cell, width in zip(header, row, widths, strict=True):
         if title == _STEP_COLUMN:
             verb, name = cell.split(maxsplit=1)
-            line.append(f"  {verb} ")
+            line.append("  ")
+            line.append(verb, style=BLUE)
+            line.append(" ")
             line.append(name, style="bold")
         else:
             line.append(cell, style="" if title == _HELP_COLUMN else BLUE)
@@ -748,7 +750,7 @@ class _Contexts:
             manager.__enter__()
             made.append(manager)
 
-        label = f"open {span.name}"
+        label = RowName("open", span.name)
         self.phase_line.show()
         code, _ = _run_alone(self.ctx, label, Step(enter), width=self.width)
         if code:
@@ -768,7 +770,7 @@ class _Contexts:
                 if raised is not exc:
                     raise
 
-        label = f"close {opened.span.name}"
+        label = RowName("close", opened.span.name)
         code, _ = _run_alone(self.ctx, label, Step(leave), width=self.width)
         if code:
             self.result.failed.append((label, code))

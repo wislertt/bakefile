@@ -9,6 +9,8 @@
 # ///
 
 import logging
+from collections.abc import Generator
+from contextlib import contextmanager
 from pathlib import Path
 
 import typer
@@ -16,6 +18,8 @@ import typer
 from bake import Bakebook, Step, Steps, command, console, params, stepped_command
 
 logger = logging.getLogger(__name__)
+
+WARM_MARKER = ".warm-marker"
 
 
 class MyBakebook(Bakebook):
@@ -35,26 +39,48 @@ class MyBakebook(Bakebook):
         self.ctx.run("bakefile lock --upgrade")
         self.ctx.run("bakefile sync")
 
-    @stepped_command(help="Warm the local caches: a stepped command with a machine lock")
+    @stepped_command(
+        help="Warm the local caches: a stepped command with a machine lock and a context"
+    )
     def warm(self) -> Steps[Step]:
         return self._get_warm_steps()
 
+    @contextmanager
+    def _warm_marker(self) -> Generator[None]:
+        self.ctx.run(f"touch {WARM_MARKER}")
+        try:
+            yield
+        finally:
+            self.ctx.run(f"rm -f {WARM_MARKER}")
+
     def _get_warm_steps(self) -> Steps[Step]:
-        return Steps(
+        steps = Steps(
             {
                 # every bake process on the machine shares the cache, so one fills it at a time
                 "fill-cache": Step(
                     lambda: self.ctx.run("sleep 1 && echo 'cache filled'"),
                     machine_lock="examples-cache",
+                    at="fill",
                 ),
                 "index-pages": Step(
-                    lambda: self.ctx.run("sleep 0.5 && echo 'pages indexed'"), parallel=True
+                    lambda: self.ctx.run(f"sleep 0.5 && ls {WARM_MARKER} && echo 'pages indexed'"),
+                    parallel=True,
+                    at="index",
                 ),
                 "index-assets": Step(
-                    lambda: self.ctx.run("sleep 0.5 && echo 'assets indexed'"), parallel=True
+                    lambda: self.ctx.run(f"sleep 0.5 && ls {WARM_MARKER} && echo 'assets indexed'"),
+                    parallel=True,
+                    at="index",
                 ),
-                "verify": Step(lambda: self.ctx.run("echo 'cache verified'")),
-            }
+                "verify": Step(lambda: self.ctx.run("echo 'cache verified'"), at="verify"),
+            },
+            phases=("fill", "index", "verify"),
+        )
+        return steps.add_context(
+            "warm-marker",
+            self._warm_marker,
+            phases=("index",),
+            help="Create a marker file the index steps read, then remove it",
         )
 
     @command(help="Check the example's config")

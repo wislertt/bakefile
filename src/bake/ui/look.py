@@ -2,7 +2,7 @@ import re
 import sys
 from collections.abc import Iterable
 from dataclasses import dataclass
-from typing import Literal
+from typing import Literal, Self
 
 from rich.color import ColorSystem
 from rich.console import Console, ConsoleOptions
@@ -17,6 +17,7 @@ __all__ = [
     "UNICODE_MARKS",
     "GutterLine",
     "Marks",
+    "RowName",
     "RowStatus",
     "cmd_line",
     "format_duration",
@@ -96,6 +97,23 @@ def format_duration(seconds: float) -> str:
     return f"{minutes}m{secs:02d}s"
 
 
+class RowName(str):
+    __slots__ = ("verb",)
+    verb: str
+
+    def __new__(cls, verb: str, name: str) -> Self:
+        row = super().__new__(cls, f"{verb} {name}")
+        row.verb = verb
+        return row
+
+
+def _append_name(line: Text, name: str, style: str) -> None:
+    if isinstance(name, RowName):
+        line.append(name.verb, style="blue")
+        name = name[len(name.verb) :]
+    line.append(name, style=style)
+
+
 def _pad(name: str, name_width: int) -> str:
     return " " * max(0, name_width - len(name))
 
@@ -122,7 +140,7 @@ def result_line(
     else:
         line.append(marks.ok, style="green")
     line.append(" ")
-    line.append(name, style=name_style)
+    _append_name(line, name, name_style)
     line.append(_pad(name, name_width))
     line.append("  ")
     if exit_code:
@@ -141,7 +159,7 @@ def start_line(
     line = Text(" " * indent)
     line.append(marks.start, style="blue")
     line.append(" ")
-    line.append(name, style="bold")
+    _append_name(line, name, "bold")
     if command is not None:
         line.append(_pad(name, name_width))
         line.append(f"  $ {command}", style="dim")
