@@ -766,46 +766,56 @@ def test_built_in_setup_dev_steps_match_the_audit(
     assert all(not step.after for step in steps.values())
 
 
+SETUP_DEV_PLAN = [
+    "TIERS ● project ● tools ● platform",
+    "PHASE STEP TIER WAITS FOR LOCK SELECTED HELP",
+    "pre apply-migrations project - - yes Apply the pending Migrations",
+    "managed-content-sync project - - yes Write the managed files from their templates",
+    "platform brew-update platform - brew yes",
+    "brew-upgrade platform - brew yes",
+    "brew-cleanup platform - brew yes",
+    "mise platform - brew yes",
+    "tools mise-tools tools - - yes",
+    "┌ uv-python-upgrade tools - - yes",
+    "│ rustup tools - rustup yes",
+    "└ submodules-sync tools - - yes Check out the git submodules at their pinned commits",
+    "project clean project - - yes Remove gitignored files but the default excludes",
+    "┌ install-dependencies project - - yes Install the project's dependencies",
+    "└ pre-commit-install project - - yes",
+    "fnox-age-key project - fnox yes Create the age key fnox decrypts with",
+    "fnox-bootstrap-secrets project - - yes Prompt for each bootstrap secret not yet cached",
+    "dvc-remote project - - yes Configure and probe the dvc remote",
+]
+
+# on any other platform the platform phase runs inside the unsupported-platform context
+SETUP_DEV_PLAN_UNSUPPORTED = [
+    *SETUP_DEV_PLAN[:4],
+    "platform open unsupported-platform Run the platform phase as a dry run",
+    "brew-update platform - brew yes",
+    *SETUP_DEV_PLAN[5:8],
+    "close unsupported-platform",
+    *SETUP_DEV_PLAN[8:],
+]
+
+
+@pytest.mark.parametrize(
+    ("platform", "expected"),
+    [("macos", SETUP_DEV_PLAN), ("linux", SETUP_DEV_PLAN_UNSUPPORTED)],
+    ids=["supported", "unsupported"],
+)
 def test_built_in_setup_dev_steps_run_in_the_audited_order(
-    mock_ctx: Context, capsys: pytest.CaptureFixture
+    mock_ctx: Context, capsys: pytest.CaptureFixture, platform: PlatformType, expected: list[str]
 ) -> None:
     class Everything(
         ConfiguredDvcSpace, FnoxSpace, SubmodulesSpace, RustSpace, PythonSpace, PreCommitSpace
     ):
         bake_manage_content = True
 
-    with mock_ctx:
+    with mock_ctx, patch.object(bake_settings, "platform", platform):
         Everything().setup_dev(plan=True)
 
-    assert strip_ansi(capsys.readouterr().out).splitlines() == [
-        "TIERS  ● project  ● tools  ● platform",
-        "",
-        "PHASE       STEP                    TIER      WAITS FOR  LOCK    SELECTED  HELP",
-        "pre         apply-migrations        project   -          -       yes       "
-        "Apply the pending Migrations",
-        "            managed-content-sync    project   -          -       yes       "
-        "Write the managed files from their templates",
-        "platform    brew-update             platform  -          brew    yes",
-        "            brew-upgrade            platform  -          brew    yes",
-        "            brew-cleanup            platform  -          brew    yes",
-        "            mise                    platform  -          brew    yes",
-        "tools       mise-tools              tools     -          -       yes",
-        "          ┌ uv-python-upgrade       tools     -          -       yes",
-        "          │ rustup                  tools     -          rustup  yes",
-        "          └ submodules-sync         tools     -          -       yes       "
-        "Check out the git submodules at their pinned commits",
-        "project     clean                   project   -          -       yes       "
-        "Remove gitignored files but the default excludes",
-        "          ┌ install-dependencies    project   -          -       yes       "
-        "Install the project's dependencies",
-        "          └ pre-commit-install      project   -          -       yes",
-        "            fnox-age-key            project   -          fnox    yes       "
-        "Create the age key fnox decrypts with",
-        "            fnox-bootstrap-secrets  project   -          -       yes       "
-        "Prompt for each bootstrap secret not yet cached",
-        "            dvc-remote              project   -          -       yes       "
-        "Configure and probe the dvc remote",
-    ]
+    lines = strip_ansi(capsys.readouterr().out).splitlines()
+    assert [" ".join(line.split()) for line in lines if line] == expected
 
 
 class DropsSetupDevPlatform(BaseSpace):

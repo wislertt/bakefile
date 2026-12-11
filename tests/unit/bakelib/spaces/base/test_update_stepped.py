@@ -17,6 +17,7 @@ from bake.utils.settings import (
     ENV__BAKE_CONCURRENCY_BUDGET,
     ENV__BAKE_ROW_WIDTH,
     ENV__BAKE_RUN_SUMMARY_FILE,
+    PlatformType,
     bake_settings,
 )
 from bakelib import (
@@ -1110,38 +1111,54 @@ def test_built_in_update_steps_match_the_audit(
     } == expected
 
 
+UPDATE_PLAN = [
+    "managed-content-lock",
+    "brew-update",
+    "brew-upgrade",
+    "brew-cleanup",
+    "mise-upgrade",
+    "rustup",
+    "uv-python-upgrade",
+    "uv-tool-upgrade",
+    "action-pin-sources",
+    "pre-commit-autoupdate",
+    "bun-update",
+    "uv-upgrade",
+    "cargo-update",
+    "rust-version-check",
+    "submodules-update",
+    "actions-up",
+    "apply-migrations",
+    "managed-content-refresh",
+]
+
+# on any other platform the platform phase runs inside the unsupported-platform context
+UPDATE_PLAN_UNSUPPORTED = [
+    UPDATE_PLAN[0],
+    "open unsupported-platform",
+    *UPDATE_PLAN[1:4],
+    "close unsupported-platform",
+    *UPDATE_PLAN[4:],
+]
+
+
+@pytest.mark.parametrize(
+    ("platform", "expected"),
+    [("macos", UPDATE_PLAN), ("linux", UPDATE_PLAN_UNSUPPORTED)],
+    ids=["supported", "unsupported"],
+)
 def test_built_in_update_steps_run_in_the_audited_order(
-    mock_ctx: Context, capsys: pytest.CaptureFixture
+    mock_ctx: Context, capsys: pytest.CaptureFixture, platform: PlatformType, expected: list[str]
 ) -> None:
     class Everything(
         GitHubActionsSpace, SubmodulesSpace, RustSpace, PythonSpace, BunSpace, PreCommitSpace
     ):
         bake_manage_content = True
 
-    with mock_ctx:
+    with mock_ctx, patch.object(bake_settings, "platform", platform):
         Everything().update(plan=True)
 
-    names = [row["STEP"] for row in _plan_table(capsys.readouterr().out)]
-    assert names == [
-        "managed-content-lock",
-        "brew-update",
-        "brew-upgrade",
-        "brew-cleanup",
-        "mise-upgrade",
-        "rustup",
-        "uv-python-upgrade",
-        "uv-tool-upgrade",
-        "action-pin-sources",
-        "pre-commit-autoupdate",
-        "bun-update",
-        "uv-upgrade",
-        "cargo-update",
-        "rust-version-check",
-        "submodules-update",
-        "actions-up",
-        "apply-migrations",
-        "managed-content-refresh",
-    ]
+    assert [row["STEP"] for row in _plan_table(capsys.readouterr().out)] == expected
 
 
 def test_update_stops_when_mise_upgrade_fails(real_ctx: Context) -> None:
