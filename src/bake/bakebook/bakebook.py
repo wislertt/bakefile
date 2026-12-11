@@ -36,7 +36,7 @@ from bake.utils.exceptions import (
 from bake.utils.settings import bake_settings
 
 if TYPE_CHECKING:
-    from bake.steps.init import InitStep
+    from bake.steps.init import InitStep, LazyInitStep
     from bake.steps.steps import Steps
 
 logger = logging.getLogger(__name__)
@@ -471,7 +471,7 @@ class Bakebook(BaseSettings):
 
     # Logging lifecycle (src/bake/ui/logger/README.md):
     # - CLI bootstrap: before the bakefile loads, from CLI args and env vars
-    # - Bakebook set-up: lazy_init calls setup_logging() at the bakebook's first command
+    # - Bakebook set-up: lazy_init's lazy_setup_logging step calls setup_logging() at first command
     # - User explicit setup: lazy_init() or setup_logging() called directly (non-CLI entry)
 
     bake_log: str = (
@@ -737,9 +737,20 @@ class Bakebook(BaseSettings):
 
         return run_command
 
+    def _get_lazy_init_steps(self) -> "Steps[LazyInitStep]":
+        from bake.steps.init import base_lazy_init_steps  # pre-3.15-lazy
+
+        return base_lazy_init_steps(self.setup_logging)
+
     @_run_once
     def lazy_init(self) -> None:
-        self.setup_logging()
+        # the step engine loads only for a class that declares lazy-init steps
+        if type(self)._get_lazy_init_steps is Bakebook._get_lazy_init_steps:
+            self.setup_logging()
+            return
+        from bake.steps.init import run_lazy_init_steps  # pre-3.15-lazy
+
+        run_lazy_init_steps(self._get_lazy_init_steps())
 
     def setup_logging(self) -> None:
         bake_settings.setup_bake_logging(

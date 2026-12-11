@@ -107,6 +107,39 @@ class CloudRunUtils(ArtifactRegistryUtils):
 - `InitStep` holds a function, `at=` and `after=`. Setting `tier`, `parallel`, `machine_lock`, `interactive` or `nested_rows` raises at declaration; a plain `Step` with one of them raises when the bakebook is constructed.
 - Init steps print nothing. A class that does not override `_get_init_steps()` never loads the step engine (`bake.steps`).
 
+### Lazy-init steps
+
+Heavy or side-effect set-up (auth, a client, quieting a noisy library) goes in lazy-init steps, returned by `_get_lazy_init_steps()`: a `Steps` collection that holds one step, `lazy_setup_logging`, which calls the bakebook's `setup_logging()`. `lazy_init()` runs the collection, so the steps run once, at the bakebook's first command (see "When `lazy_init()` runs" below). A child edits the collection by name as it edits init steps; a wrong name raises `StepsError`.
+
+```python
+from bake import Bakebook, LazyInitStep, Skip, Steps, Warn
+
+
+class GcpUtils(Bakebook):
+    def _get_lazy_init_steps(self) -> Steps[LazyInitStep]:
+        steps = super()._get_lazy_init_steps()
+        steps.add(
+            {
+                "quiet_stdout": LazyInitStep(self._quiet_stdout),
+                "gcp_auth": LazyInitStep(self._check_auth),
+            }
+        )
+        # quiet_stdout must run before logging is set up; gcp_auth runs after it by declared order
+        return steps.extend("lazy_setup_logging", after="quiet_stdout")
+
+    def _check_auth(self) -> Warn | Skip | None:
+        if not self.project_id:
+            return Skip("no project")
+        if self._token_expires_soon():
+            return Warn("the gcloud token expires in under an hour")
+        return None
+```
+
+- A step added with `add` runs after `lazy_setup_logging`, so it can log. A step placed before it with `extend("lazy_setup_logging", after=...)` runs before logging is set up. The collection has no phases; a child may add them.
+- A step that returns `Warn` shows `! Lazy-init step 'name': message` through `console.warning`, and the next step runs. `Skip` is quiet. An exception fails the command and leaves the `lazy_init` guard unset.
+- `LazyInitStep` holds a function and `after=`. Setting `tier`, `parallel`, `machine_lock`, `interactive` or `nested_rows` raises at declaration; a plain `Step` with one of them raises when `lazy_init()` runs.
+- A class that overrides `lazy_init()` without calling `super()` runs no lazy-init steps, its own code only. A class that does not override `_get_lazy_init_steps()` never loads the step engine: `lazy_init()` calls `setup_logging()` directly.
+
 ### Class Methods as Commands
 
 Users can define methods as commands with `@bake.command()`:
@@ -275,7 +308,7 @@ from bake import Bakebook
 
 `lazy_init()` is lazy: deferred until needed, and run once. Construction and `get_bakebook()` never run it. Under `bake` it runs just before the first command body of that bakebook: `_register_command` and `command()` register a wrapper that calls `lazy_init()` and then the command, so `--help`, tab completion and listing never run it, and calling a command method from Python does not either. From Python without the CLI, call `lazy_init()` yourself. `__init_subclass__` wraps every `lazy_init` override in a per-instance guard (`_run_once`), so a second call, a nested or chained command does nothing, with or without `super()`; a call that raises leaves the guard unset. With EnvBakebooks only the selected env runs a command, so only it runs `lazy_init()`.
 
-**Logging order under `bake`:** the CLI arms `bootstrap_logging` before the bakefile loads, so load errors are logged; init steps run at construction; at the first command, `lazy_init()` calls `setup_logging()`, which replaces the bootstrap through `lazy_setup_logging`. An override of `setup_logging()` (a custom JSON sink) therefore applies under `bake`. Where no command of a bakebook runs (a `bakefile` CLI command, a missing bakefile), the bootstrap stays in force. See `src/bake/ui/logger/README.md`.
+**Logging order under `bake`:** the CLI arms `bootstrap_logging` before the bakefile loads, so load errors are logged; init steps run at construction; at the first command, `lazy_init()` runs its `lazy_setup_logging` step, which calls `setup_logging()`, which replaces the bootstrap through the `lazy_setup_logging` logger function. An override of `setup_logging()` (a custom JSON sink) therefore applies under `bake`. Where no command of a bakebook runs (a `bakefile` CLI command, a missing bakefile), the bootstrap stays in force. See `src/bake/ui/logger/README.md`.
 
 **Environment Variable Configuration:**
 

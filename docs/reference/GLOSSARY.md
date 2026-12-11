@@ -87,12 +87,16 @@ _Avoid_: app
 ## Steps
 
 **Step**:
-A named, timed unit of a command's work with its own pass or fail line. An init step is a kind of step that prints no pass or fail line.
+A named, timed unit of a command's work with its own pass or fail line. An init step and a lazy-init step are kinds of step that print no pass or fail line.
 _Avoid_: group, section, task (a bake command)
 
 **Init step**:
 A named step of a bakebook's own set-up that runs when the bakebook is constructed, for every env, in the phases set, resolve and validate. It passes or raises, and is untimed and unlisted.
 _Avoid_: init hook, post-init
+
+**Lazy-init step**:
+A named step of a bakebook's heavy or side-effect set-up that runs from `lazy_init`, once, at the bakebook's first command. The first holds `lazy_setup_logging`. It passes, raises, returns Warn (a warning, then the next step) or returns Skip (quiet).
+_Avoid_: lazy hook, startup step
 
 **Stepped command**:
 A command built from named steps that a project can add to, replace or drop by name, such as lint, setup-dev and update.
