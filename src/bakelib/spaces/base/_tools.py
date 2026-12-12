@@ -228,7 +228,7 @@ class _ToolsSpace(_LintSpace):
         return [BuildTarget("ubuntu-latest")]
 
     def _get_deploy_jobs(self) -> list[DeployJob]:
-        return [DeployJob("cd", "pypi")]
+        return []
 
     def _brew_steps(self, step: Callable[..., StepT]) -> dict[str, StepT]:
         return {

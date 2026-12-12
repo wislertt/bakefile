@@ -15,6 +15,7 @@ from bakelib.spaces.base import BaseSpace, Migration
 
 NO_CHECKS = "No checks for this project."
 _ALIAS = re.compile(r"\bBaseServiceUtils\b")
+_OLD_PATH = re.compile(r"\bbakelib\.bakebooks\.misc\b(?!\.)")
 
 
 def _project_files_using_alias(cls: type) -> tuple[Path, ...]:
@@ -57,6 +58,8 @@ class RenameBaseServiceUtils(Migration):
             )
             if not ctx.dry_run:
                 text = path.read_text(encoding="utf-8")
+                # bakelib exports all of bakebooks.misc, so the import keeps its other names
+                text = _OLD_PATH.sub("bakelib", text)
                 path.write_text(_ALIAS.sub("BaseDeployableSpace", text), encoding="utf-8")
 
 

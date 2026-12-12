@@ -1,4 +1,3 @@
-import shutil
 from pathlib import Path
 from typing import Annotated, Unpack
 
@@ -11,9 +10,10 @@ from bakelib._params import (
     PublishTokenOption,
     RegistryDryRunOption,
 )
+from bakelib.spaces.base import DeployJob
 from bakelib.spaces.lib import BaseLibSpace, Publisher
 from bakelib.spaces.lib.registry import check_registry_has_version
-from bakelib.utils.dry_run import echo_would_remove
+from bakelib.utils.dry_run import remove_tree
 
 from .pypi import DIST, PyPIPublisher
 from .space import PythonSpace
@@ -31,6 +31,9 @@ class PythonLibSpace(PythonSpace, BaseLibSpace):
         if registry in PyPIPublisher.valid_registries:
             return PyPIPublisher(registry)
         return super().get_publisher(registry)
+
+    def _get_deploy_jobs(self) -> list[DeployJob]:
+        return [*super()._get_deploy_jobs(), DeployJob("cd", "pypi")]
 
     def deploy(
         self,
@@ -101,7 +104,8 @@ class PythonLibSpace(PythonSpace, BaseLibSpace):
             .add(
                 {
                     "clean-dist": Step(
-                        self._clean_dist, help=f"Remove {DIST}/ from an earlier build"
+                        lambda: remove_tree(DIST, dry_run=self.ctx.dry_run),
+                        help=f"Remove {DIST}/ from an earlier build",
                     ),
                     "uv-build": Step(lambda: self.ctx.run("uv build"), help=f"Build into {DIST}/"),
                 }
@@ -127,6 +131,14 @@ class PythonLibSpace(PythonSpace, BaseLibSpace):
         )
         if registry not in PyPIPublisher.valid_registries:
             return steps
+        if dry_run:
+            steps.add(
+                {
+                    "build-if-needed": Step(
+                        self._build_if_no_wheel, help=f"Build when {DIST}/ has no wheel"
+                    )
+                }
+            )
         return steps.add(
             {
                 "uv-publish": Step(
@@ -136,11 +148,11 @@ class PythonLibSpace(PythonSpace, BaseLibSpace):
             }
         )
 
-    def _clean_dist(self) -> None:
-        if self.ctx.dry_run:
-            echo_would_remove(DIST)
+    def _build_if_no_wheel(self) -> None:
+        if any(Path(DIST).glob("*.whl")):
+            console.echo(f"{DIST}/ has a wheel: no build needed", highlight=False)
             return
-        shutil.rmtree(DIST, ignore_errors=True)
+        self.build()
 
     def _upload_dist(self, registry: str, token: str | None, *, check: bool) -> None:
         # a dry run's build only printed, so dist/ may hold nothing yet

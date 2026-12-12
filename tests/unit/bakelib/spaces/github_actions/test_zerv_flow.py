@@ -1889,6 +1889,20 @@ class UnknownWorkflow(PicksShippedPythonLib):
         return [DeployJob("release", "pypi")]  # ty: ignore[invalid-argument-type]
 
 
+class PicksPythonLibKindWithoutALibrary(PythonSpace, ManagedFlow):
+    zerv_flow = ZERV_FLOW_PYTHON_LIB
+
+
+class DeploysTwiceToOneRegistry(PicksShippedPythonLib):
+    def _get_deploy_jobs(self) -> list[DeployJob]:
+        return [DeployJob("cd", "pypi"), DeployJob("cd", "pypi", allow_fail=True)]
+
+
+class DeploysToCrates(PicksShippedPythonLib):
+    def _get_deploy_jobs(self) -> list[DeployJob]:
+        return [DeployJob("cd", "crates")]
+
+
 class TestDeployJobs:
     def test_bakefile_s_list_builds_once_per_workflow_and_deploys_in_parallel(
         self, tmp_path: Path
@@ -1930,6 +1944,11 @@ class TestDeployJobs:
         assert files[CD].endswith(SHIPPED_TEST_AND_LINT)
         assert BUILD_WORKFLOW in files
 
+    def test_only_a_library_deploys_by_default(self, tmp_path: Path) -> None:
+        files = _sync(PicksPythonLibKindWithoutALibrary, tmp_path)
+
+        assert files[CD].endswith(SHIPPED_TEST_AND_LINT)
+
     def test_the_deploy_jobs_of_a_workflow_share_one_pin_block_per_action(
         self, tmp_path: Path
     ) -> None:
@@ -1943,6 +1962,30 @@ class TestDeployJobs:
         assert text.count("uses: actions/checkout@") == 1
         assert f"uses: actions/checkout@{bumped}\n" in text
         assert _lock(tmp_path, CD)["editable"] == {"pin_deploy_actions_checkout": bumped}
+
+    def test_a_deploy_job_s_runner_timeout_and_own_steps_are_editable(self, tmp_path: Path) -> None:
+        _sync(BakefileDeploys, tmp_path)
+        workflow = tmp_path / CD
+        own_step = "            - name: notify\n              run: echo done\n"
+        text = workflow.read_text()
+        text = text.replace("runs-on: ubuntu-latest\n", "runs-on: macos-latest\n", 1)
+        text = text.replace("timeout-minutes: 15\n", "timeout-minutes: 30\n", 1)
+        text = text.replace(
+            '              run: bake deploy --registry "$REGISTRY"\n',
+            f'              run: bake deploy --registry "$REGISTRY"\n{own_step}',
+        )
+        workflow.write_text(text)
+
+        text = _sync(BakefileDeploys, tmp_path)[CD]
+
+        assert "runs-on: macos-latest\n" in text
+        assert "timeout-minutes: 30\n" in text
+        assert own_step in text
+        assert _lock(tmp_path, CD)["editable"] == {
+            "deploy_pypi_runs_on": "macos-latest",
+            "deploy_pypi_timeout": "30",
+            "deploy_steps": own_step,
+        }
 
     def test_when_in_cd_fails_naming_check_pre_release(
         self, tmp_path: Path, capsys: pytest.CaptureFixture
@@ -1964,6 +2007,18 @@ class TestDeployJobs:
         err = _sync_error(UnknownWhen, tmp_path, capsys)
 
         assert "when is 'nightly'; give one of ['pre-release-label', 'release-candidate']" in err
+
+    def test_two_deploy_jobs_to_one_registry_in_a_workflow_fail(
+        self, tmp_path: Path, capsys: pytest.CaptureFixture
+    ) -> None:
+        err = _sync_error(DeploysTwiceToOneRegistry, tmp_path, capsys)
+
+        assert "cd deploys to 'pypi' twice" in err
+
+    def test_a_crates_deploy_job_fails(self, tmp_path: Path, capsys: pytest.CaptureFixture) -> None:
+        err = _sync_error(DeploysToCrates, tmp_path, capsys)
+
+        assert "registry 'crates' has no generated deploy job" in err
 
     def test_an_unknown_workflow_fails(self, tmp_path: Path, capsys: pytest.CaptureFixture) -> None:
         err = _sync_error(UnknownWorkflow, tmp_path, capsys)

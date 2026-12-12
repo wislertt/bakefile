@@ -20,6 +20,7 @@ class Uv:
     def __init__(self) -> None:
         self.ran: list[str] = []
         self.printed: list[str] = []
+        self.printed_envs: list[dict[str, str]] = []
         self.publish_envs: list[dict[str, str]] = []
         self.publish_returncode = 0
         self.publish_stderr = ""
@@ -31,6 +32,7 @@ class Uv:
         dry_run = kwargs.get("dry_run")
         if dry_run or (dry_run is None and ctx.obj.dry_run):
             self.printed.append(text.strip())
+            self.printed_envs.append(dict(kwargs.get("env") or {}))
             return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
         self.ran.append(text.strip())
         if text == "uv build":
@@ -199,6 +201,22 @@ def test_a_dry_run_deploy_only_prints_with_or_without_a_token(
     assert uv.ran == []
 
 
+@pytest.mark.parametrize("use_env", [False, True])
+def test_a_dry_run_deploy_reads_no_token(
+    mock_ctx: Context, uv: Uv, log_console: None, monkeypatch: pytest.MonkeyPatch, use_env: bool
+) -> None:
+    _ = log_console
+    built()
+    monkeypatch.setenv("BAKE_PUBLISH_TOKEN", "from-env")
+    args = [] if use_env else ["--token", "t"]
+
+    result = invoke(PythonLibSpace(), ["deploy", "--registry", "pypi", *args], mock_ctx)
+
+    assert result.exit_code == 0, result.output
+    assert uv.printed == ["uv publish"]
+    assert uv.printed_envs == [{}]
+
+
 def test_a_library_keeps_no_publish_token_vault(real_ctx: Context, uv: Uv) -> None:
     _ = uv
     result = invoke(PythonLibSpace(), ["secret", "list"], real_ctx)
@@ -231,6 +249,23 @@ def test_deploy_dry_run_runs_the_registry_check_without_a_token(
     index = " --index test-pypi" if registry == "test-pypi" else ""
     assert uv.ran == [f"uv publish --dry-run{index}"]
     assert uv.publish_envs == [{}]
+
+
+@pytest.mark.usefixtures("zerv_flow")
+def test_deploy_dry_run_on_an_empty_dist_builds_first(real_ctx: Context, uv: Uv) -> None:
+    result = invoke(PythonLibSpace(), ["deploy", "--registry", "pypi", "--dry-run"], real_ctx)
+
+    assert result.exit_code == 0, result.output
+    assert uv.ran == ["uv version 1.3.0a2", "uv build", "uv version 0.1.0", "uv publish --dry-run"]
+
+
+def test_deploy_dry_run_with_a_wheel_in_dist_does_not_build(real_ctx: Context, uv: Uv) -> None:
+    built()
+
+    result = invoke(PythonLibSpace(), ["deploy", "--registry", "pypi", "--dry-run"], real_ctx)
+
+    assert result.exit_code == 0, result.output
+    assert uv.ran == ["uv publish --dry-run"]
 
 
 def test_deploy_dry_run_has_no_short_form(real_ctx: Context, uv: Uv) -> None:
@@ -319,6 +354,15 @@ def test_publish_is_a_deprecated_alias_of_bd(real_ctx: Context, uv: Uv) -> None:
         " ".join(strip_ansi(result.output).split())
     )
     assert uv.ran == ["uv version 1.2.3", "uv build", "uv version 0.1.0", "uv publish"]
+
+
+@pytest.mark.usefixtures("uv")
+def test_publish_plan_prints_no_deprecation_warning(real_ctx: Context) -> None:
+    result = invoke(PythonLibSpace(), ["publish", "--version", "1.2.3", "--plan"], real_ctx)
+
+    assert result.exit_code == 0, result.output
+    assert "'bake publish' is deprecated" not in strip_ansi(result.output)
+    assert "publish-deprecated" in strip_ansi(result.output)
 
 
 MUSL = "x86_64-unknown-linux-musl"

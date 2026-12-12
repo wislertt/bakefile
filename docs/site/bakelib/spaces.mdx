@@ -201,7 +201,7 @@ bake check-deploy --registry pypi --version 1.2.0   # check that the release lan
 - Without a token, `deploy` uploads by trusted publishing: `uv publish --trusted-publishing always` for PyPI and TestPyPI. Trusted publishing needs the OIDC token GitHub Actions gives a job, so outside GitHub Actions `deploy` with no token fails before the upload with "No token: deploy runs from CI by trusted publishing, or pass --token."
 - For a one-off, such as a new crate's first upload, pass `--token` or set `BAKE_PUBLISH_TOKEN`. bake keeps no publish token anywhere: no vault, no keyring.
 - `bake -n deploy` is a Dry run: it prints the upload command and reads no token, uploads nothing and writes nothing, with or without `--token`.
-- `bake deploy --dry-run` runs the Registry tool's own check without a token and uploads nothing: `uv publish --dry-run` or `cargo publish --dry-run`. It has no short form, since `-n` after the command is `--no-tiers`. `bd --dry-run` builds, then runs the same check. With `bake -n` as well, `-n` wins and bake only prints.
+- `bake deploy --dry-run` runs the Registry tool's own check without a token and uploads nothing: `uv publish --dry-run` or `cargo publish --dry-run`. It has no short form, since `-n` after the command is `--no-tiers`. On a Python Library with no wheel in `dist/`, its `build-if-needed` step runs `bake build` first, at the version zerv resolves; `bd --dry-run` builds at its own version, so that step finds the wheel and skips. Without `--dry-run`, an empty `dist/` still fails with "Run 'bake build' first". With `bake -n` as well, `-n` wins and bake only prints.
 - Each Library Space checks the `--registry` values it owns and adds its upload step only for those: `PythonLibSpace` takes `test-pypi` (the default) and `pypi`, `RustLibSpace` takes `crates`. A value no Space owns fails with "Invalid registry".
 - `RustLibSpace`'s `deploy` takes `--version`, since `cargo publish` packs from source at upload time: inside the `deploy-version` context, which writes the version into `Cargo.toml` and restores it after, it cleans `target/package`, then runs `cargo publish`. Without `--version`, the version comes from git through zerv. `bd --version` gives both members the same version.
 - In CI, crates.io takes a token from `rust-lang/crates-io-auth-action`: pass its output as `BAKE_PUBLISH_TOKEN` (or `--token`), and bake hands it to cargo as `CARGO_REGISTRY_TOKEN`.
@@ -246,11 +246,11 @@ bakebook = MyBakebook()
 
 #### `publish` is deprecated
 
-`bake publish` is a deprecated alias of `bake bd`, with the same options, and prints a warning. The `replace-bake-publish` Migration rewrites `bake publish` to `bake bd` in `.github/workflows/`, so `bake setup-dev` or `bake update` moves you over; the alias goes when the Migration expires. A `publish` call elsewhere, such as in a script, you change yourself.
+`bake publish` is a deprecated alias of `bake bd`, with the same options, and prints a warning from its first step, `publish-deprecated`. The `replace-bake-publish` Migration rewrites `bake publish` to `bake bd` in `.github/workflows/`, so `bake setup-dev` or `bake update` moves you over; the alias goes when the Migration expires. A `publish` call elsewhere, such as in a script, you change yourself.
 
 ### Renamed from the Service classes
 
-- `BaseServiceUtils` is a deprecated alias of `BaseDeployableSpace`. Its `rename-base-service-utils` Migration renames it in your project's files, so `bake setup-dev` or `bake update` moves you over; the alias goes when the Migration expires. It is now a Space, so a project on it also gets `BaseSpace`'s commands.
+- `BaseServiceUtils` is a deprecated alias of `BaseDeployableSpace`. It still imports from its old path, `bakelib.bakebooks.misc`. Its `rename-base-service-utils` Migration renames it in your project's files and moves that import to `bakelib`, so `bake setup-dev` or `bake update` moves you over; the alias goes when the Migration expires. It is now a Space, so a project on it also gets `BaseSpace`'s commands.
 - `BaseVersionedServiceSpace` is renamed to `BaseVersionedDeployableSpace`, with no alias.
 - `assert-deploy` is renamed to `check-deploy`, with no alias: change any `bake assert-deploy` in CI, and move an `assert_deploy` override into `_get_check_deploy_steps`.
 - A `build`, `deploy` or `bd` override that ran the work in the method body becomes steps in the builder.

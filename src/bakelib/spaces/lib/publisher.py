@@ -57,6 +57,9 @@ class Publisher(ABC):
         result = ctx.run(command, stream=True, env=env, check=False, capture_output=True)
         return PublishResult(result=result, status=self._status(result))
 
+    def print_upload(self, ctx: "Context", *, token: bool, check: bool = False) -> None:
+        ctx.run(self._upload_command(token=token, check=check))
+
     def _status(self, result: subprocess.CompletedProcess[str]) -> PublishStatus:
         if self._is_already_exists_error(result):
             return PublishStatus.ALREADY_EXISTS

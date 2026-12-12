@@ -1,4 +1,3 @@
-import shutil
 from typing import Annotated, Unpack
 
 import typer
@@ -14,7 +13,7 @@ from bakelib._params import (
 )
 from bakelib.spaces.lib import BaseLibSpace, Publisher
 from bakelib.spaces.lib.registry import check_registry_has_version
-from bakelib.utils.dry_run import echo_would_remove
+from bakelib.utils.dry_run import remove_tree
 
 from .crates import TARGET_PACKAGE, CratesPublisher
 from .space import RustSpace
@@ -128,7 +127,8 @@ class RustLibSpace(RustSpace, BaseLibSpace):
         steps.add(
             {
                 "clean-package": Step(
-                    self._clean_package, help=f"Remove {TARGET_PACKAGE}/ from an earlier upload"
+                    lambda: remove_tree(TARGET_PACKAGE, dry_run=self.ctx.dry_run),
+                    help=f"Remove {TARGET_PACKAGE}/ from an earlier upload",
                 ),
                 "cargo-publish": Step(
                     lambda: self._upload(registry, token, check=dry_run),
@@ -142,9 +142,3 @@ class RustLibSpace(RustSpace, BaseLibSpace):
             lambda: self._version_bump_context(version),
             help="Sets the crate's version for the upload",
         )
-
-    def _clean_package(self) -> None:
-        if self.ctx.dry_run:
-            echo_would_remove(TARGET_PACKAGE)
-            return
-        shutil.rmtree(TARGET_PACKAGE, ignore_errors=True)

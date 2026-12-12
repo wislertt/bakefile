@@ -11,6 +11,8 @@ BUILD_JOB = "build"
 VERSIONING_JOB = "zerv-versioning"
 PRE_RELEASE_JOB = "check-pre-release"
 STEPS_ANCHOR = "deploy-steps"
+# crates.io accepts trusted publishing from a reusable workflow, so its upload needs no job here
+UNGENERATED_REGISTRIES = ("crates",)
 REGISTRY = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*")
 WHEN_CONDITIONS: dict[DeployWhen, str] = {
     "pre-release-label": f"needs.{PRE_RELEASE_JOB}.outputs.has_label == 'true'",
@@ -18,8 +20,8 @@ WHEN_CONDITIONS: dict[DeployWhen, str] = {
 }
 DEPLOY_HEAD = """\
 name: deploy-{registry}
-{needs}runs-on: ubuntu-latest
-timeout-minutes: 15
+{needs}runs-on: {{% editable {block}_runs_on %}}ubuntu-latest{{% endeditable %}}
+timeout-minutes: {{% editable {block}_timeout %}}15{{% endeditable %}}
 permissions:
     contents: read
     id-token: write # upload by trusted publishing
@@ -48,6 +50,8 @@ DEPLOY_STEPS = """\
 
 - name: deploy
   run: bake deploy --registry "$REGISTRY"
+{{% editable deploy_steps %}}
+{{% endeditable %}}
 """
 ALLOW_FAIL = """\
 # allow_fail: a failed upload shows red without failing the workflow
@@ -64,24 +68,40 @@ def _if(whens: Collection[DeployWhen]) -> str:
     return f"if: ${{{{ {' || '.join(WHEN_CONDITIONS[when] for when in whens)} }}}}\n"
 
 
-def _check(workflow: DeployWorkflow, deploy: DeployJob, declared: Collection[str]) -> None:
-    where = f"_get_deploy_jobs(): {deploy}"
-    if not REGISTRY.fullmatch(deploy.registry):
-        raise ManagedContentError(
-            f"{where}: registry {deploy.registry!r} is not a lowercase name with dashes, as "
-            f"`--registry` takes"
-        )
-    if deploy.when is None:
-        return
-    if deploy.when not in WHEN_CONDITIONS:
-        raise ManagedContentError(
-            f"{where}: when is {deploy.when!r}; give one of {list(WHEN_CONDITIONS)} or None"
-        )
-    if workflow != "ci" or PRE_RELEASE_JOB not in declared:
-        raise ManagedContentError(
-            f"{where}: a deploy job with a `when` reads the outputs of job {PRE_RELEASE_JOB!r}, "
-            f"which ci declares with ZERV_CI_VERSIONING; drop `when` or move the job to ci"
-        )
+def _reject_invalid_deploy_jobs(
+    workflow: DeployWorkflow, deploys: list[DeployJob], declared: Collection[str]
+) -> None:
+    registries: set[str] = set()
+    for deploy in deploys:
+        where = f"_get_deploy_jobs(): {deploy}"
+        if not REGISTRY.fullmatch(deploy.registry):
+            raise ManagedContentError(
+                f"{where}: registry {deploy.registry!r} is not a lowercase name with dashes, as "
+                f"`--registry` takes"
+            )
+        if deploy.registry in UNGENERATED_REGISTRIES:
+            raise ManagedContentError(
+                f"{where}: registry {deploy.registry!r} has no generated deploy job; write the "
+                f"job in the section's block"
+            )
+        if deploy.registry in registries:
+            raise ManagedContentError(
+                f"{where}: {workflow} deploys to {deploy.registry!r} twice; list each Registry "
+                f"once per workflow"
+            )
+        registries.add(deploy.registry)
+        if deploy.when is None:
+            continue
+        if deploy.when not in WHEN_CONDITIONS:
+            raise ManagedContentError(
+                f"{where}: when is {deploy.when!r}; give one of {list(WHEN_CONDITIONS)} or None"
+            )
+        if workflow != "ci" or PRE_RELEASE_JOB not in declared:
+            raise ManagedContentError(
+                f"{where}: a deploy job with a `when` reads the outputs of job "
+                f"{PRE_RELEASE_JOB!r}, which ci declares with ZERV_CI_VERSIONING; drop `when` or "
+                f"move the job to ci"
+            )
 
 
 def by_workflow(deploys: list[DeployJob]) -> dict[DeployWorkflow, list[DeployJob]]:
@@ -103,8 +123,7 @@ def deploy_jobs(
 ) -> list[tuple[str, str]]:
     if not deploys:
         return []
-    for deploy in deploys:
-        _check(workflow, deploy, declared)
+    _reject_invalid_deploy_jobs(workflow, deploys, declared)
     if VERSIONING_JOB not in declared:
         raise ManagedContentError(
             f"_get_deploy_jobs(): {workflow} has deploy jobs but declares no job "
@@ -126,14 +145,14 @@ def deploy_jobs(
         needs = [BUILD_JOB] + ([PRE_RELEASE_JOB] if deploy.when else [])
         head = _needs(needs) + (_if([deploy.when]) if deploy.when else "")
         head += ALLOW_FAIL if deploy.allow_fail else ""
-        text = DEPLOY_HEAD.format(registry=deploy.registry, needs=head)
+        job = f"deploy-{deploy.registry}"
+        text = DEPLOY_HEAD.format(registry=deploy.registry, needs=head, block=job.replace("-", "_"))
         if position == 0:
-            # the later jobs alias these steps, so each pin is one block for every deploy job
-            # an anchor no job aliases fails jactionlint
+            # later jobs alias these steps for one pin block each; an unaliased anchor fails lint
             anchor = f" &{STEPS_ANCHOR}" if len(deploys) > 1 else ""
             text += f"steps:{anchor}\n{indent(steps)}"
             text = "".join(line for line, _ in pin_blocks("deploy", text, set()))
         else:
             text += f"steps: *{STEPS_ANCHOR}\n"
-        jobs.append((f"deploy-{deploy.registry}", text))
+        jobs.append((job, text))
     return jobs

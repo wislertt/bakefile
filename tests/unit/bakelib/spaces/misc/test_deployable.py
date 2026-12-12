@@ -285,9 +285,14 @@ class Infra(BaseServiceUtils):
 """
 
 
-def _load_project_space(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> BaseDeployableSpace:
+OLD_PATH_BAKEFILE = PROJECT_BAKEFILE.replace("from bakelib ", "from bakelib.bakebooks.misc ")
+
+
+def _load_project_space(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, text: str = PROJECT_BAKEFILE
+) -> BaseDeployableSpace:
     path = tmp_path / "bakefile.py"
-    path.write_text(PROJECT_BAKEFILE)
+    path.write_text(text)
     spec = importlib.util.spec_from_file_location("deployable_project_bakefile", path)
     assert spec is not None and spec.loader is not None
     module = importlib.util.module_from_spec(spec)
@@ -320,6 +325,26 @@ class TestBaseServiceUtilsAlias:
     ) -> None:
         monkeypatch.chdir(tmp_path)
         space = _load_project_space(tmp_path, monkeypatch)
+
+        result = invoke(
+            space, ["setup-dev", "--no-tiers", "--include", "apply-migrations"], real_ctx
+        )
+
+        assert result.exit_code == 0, result.output
+        assert (tmp_path / "bakefile.py").read_text() == PROJECT_BAKEFILE.replace(
+            "BaseServiceUtils", "BaseDeployableSpace"
+        )
+
+    def test_the_deprecated_import_path_still_imports_it(self) -> None:
+        from bakelib.bakebooks import misc
+
+        assert misc.BaseServiceUtils is BaseServiceUtils
+
+    def test_setup_dev_moves_the_deprecated_import_path_to_bakelib(
+        self, real_ctx: Context, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.chdir(tmp_path)
+        space = _load_project_space(tmp_path, monkeypatch, OLD_PATH_BAKEFILE)
 
         result = invoke(
             space, ["setup-dev", "--no-tiers", "--include", "apply-migrations"], real_ctx

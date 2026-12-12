@@ -13,12 +13,15 @@ PINNED_USES = re.compile(
 KEY_LINE = re.compile(r"(?P<indent> *)(?P<dash>- +)?(?=[^\s#-])")
 # an anchor lets later jobs alias the steps, so their pins are written once
 STEPS_KEY = re.compile(r"steps:(?:\s+&[\w-]+)?\s*(?:#.*)?")
+# a block's tags stay at column 0, as the engine needs; its text keeps its own indent
+BLOCK_TAG_LINE = re.compile(r"\{% (?:end)?editable\b[^%]*%\}$")
 TEMPLATE_TAG = re.compile(r"\{%|\{\{-?\s*bakefile\b")
 
 
 def indent(text: str) -> str:
     return "".join(
-        f"{JOB_BODY_INDENT}{line}" if line.strip() else line for line in text.splitlines(True)
+        f"{JOB_BODY_INDENT}{line}" if line.strip() and not BLOCK_TAG_LINE.match(line) else line
+        for line in text.splitlines(True)
     )
 
 

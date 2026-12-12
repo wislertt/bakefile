@@ -113,8 +113,18 @@ class BaseLibSpace(BaseVersionedDeployableSpace):
         dry_run: RegistryDryRunOption = False,
         **_: Unpack[SteppedOptions],
     ) -> Steps[Step]:
-        console.warning(PUBLISH_DEPRECATED)
-        return self.bd(registry=registry, token=token, version=version, dry_run=dry_run)
+        steps = self.bd(registry=registry, token=token, version=version, dry_run=dry_run)
+        # a step, not a print in the body: the body also runs at --plan
+        steps.add_phase("deprecation", before=steps.phases[0])
+        return steps.add(
+            {
+                "publish-deprecated": Step(
+                    lambda: console.warning(PUBLISH_DEPRECATED),
+                    at="deprecation",
+                    help="Warns that publish is an alias of bd",
+                )
+            }
+        )
 
     def check_deploy(  # ty: ignore[incompatible-method-override]
         self,
@@ -158,14 +168,16 @@ class BaseLibSpace(BaseVersionedDeployableSpace):
 
     def _upload(self, registry: str, token: str | None, *, check: bool = False) -> None:
         publisher = self.get_publisher(registry)
+        if self.ctx.dry_run:
+            given = not check and bool(token or self.bake_publish_token)
+            publisher.print_upload(self.ctx, token=given, check=check)
+            return
         resolved = None if check else self._publish_token(token)
         # trusted publishing needs the OIDC token only GitHub Actions gives a job
-        if not (check or resolved or self.ctx.dry_run or bake_settings.github_actions):
+        if not (check or resolved or bake_settings.github_actions):
             console.error(NO_TOKEN, markup=False)
             raise typer.Exit(1)
-        publish_result = publisher.upload(self.ctx, resolved, check=check)
-        if not self.ctx.dry_run:
-            self._handle_publish_result(publish_result)
+        self._handle_publish_result(publisher.upload(self.ctx, resolved, check=check))
 
     def _handle_publish_result(self, publish_result: PublishResult) -> None:
         match publish_result.status:
