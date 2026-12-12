@@ -4,7 +4,7 @@ from typing import Annotated, Unpack
 import typer
 
 from bake import Step, SteppedOptions, Steps
-from bakelib._params import BdVersionOption, PublishTokenOption
+from bakelib._params import BdVersionOption, PublishTokenOption, RegistryDryRunOption
 from bakelib.spaces.lib import BaseLibSpace, Publisher
 from bakelib.utils.dry_run import echo_would_remove
 
@@ -28,9 +28,10 @@ class RustLibSpace(RustSpace, BaseLibSpace):
         *,
         registry: CratesRegistryOption = "crates",
         token: PublishTokenOption = None,
+        dry_run: RegistryDryRunOption = False,
         **options: Unpack[SteppedOptions],
     ) -> Steps[Step]:
-        return super().deploy(registry=registry, token=token, **options)
+        return super().deploy(registry=registry, token=token, dry_run=dry_run, **options)
 
     def bd(
         self,
@@ -38,9 +39,12 @@ class RustLibSpace(RustSpace, BaseLibSpace):
         registry: CratesRegistryOption = "crates",
         token: PublishTokenOption = None,
         version: BdVersionOption = None,
+        dry_run: RegistryDryRunOption = False,
         **options: Unpack[SteppedOptions],
     ) -> Steps[Step]:
-        return super().bd(registry=registry, token=token, version=version, **options)
+        return super().bd(
+            registry=registry, token=token, version=version, dry_run=dry_run, **options
+        )
 
     def publish(
         self,
@@ -48,14 +52,25 @@ class RustLibSpace(RustSpace, BaseLibSpace):
         registry: CratesRegistryOption = "crates",
         token: PublishTokenOption = None,
         version: BdVersionOption = None,
+        dry_run: RegistryDryRunOption = False,
         **options: Unpack[SteppedOptions],
     ) -> Steps[Step]:
-        return super().publish(registry=registry, token=token, version=version, **options)
+        return super().publish(
+            registry=registry, token=token, version=version, dry_run=dry_run, **options
+        )
 
     def _get_deploy_steps(
-        self, version: str | None, *, registry: str, token: str | None = None, **options: object
+        self,
+        version: str | None,
+        *,
+        registry: str,
+        token: str | None = None,
+        dry_run: bool = False,
+        **options: object,
     ) -> Steps[Step]:
-        steps = super()._get_deploy_steps(version, registry=registry, token=token, **options)
+        steps = super()._get_deploy_steps(
+            version, registry=registry, token=token, dry_run=dry_run, **options
+        )
         if registry not in CratesPublisher.valid_registries:
             return steps
         return steps.add(
@@ -64,7 +79,8 @@ class RustLibSpace(RustSpace, BaseLibSpace):
                     self._clean_package, help=f"Remove {TARGET_PACKAGE}/ from an earlier upload"
                 ),
                 "cargo-publish": Step(
-                    lambda: self._upload(registry, token), help="Package and upload the crate"
+                    lambda: self._upload(registry, token, check=dry_run),
+                    help="Package and upload the crate",
                 ),
             }
         )

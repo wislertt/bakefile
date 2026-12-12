@@ -128,7 +128,7 @@ A Deployable is something a project builds and then deploys: a Library or a Serv
 ```text
 BaseDeployableSpace              build, deploy, bd, check-deploy (no --version)
 └── BaseVersionedDeployableSpace build --version, bd --version (resolved once), check-deploy --version
-    └── BaseLibSpace             deploy --registry --token (no --version)
+    └── BaseLibSpace             deploy --registry --token --dry-run (no --version)
         ├── PythonLibSpace       registries test-pypi, pypi
         └── RustLibSpace         registry crates
 ```
@@ -197,6 +197,10 @@ bake bd --registry pypi --version 1.2.0   # both, in one plan
 - `build` on `PythonLibSpace` has two steps, `clean-dist` and `uv-build`, inside the `build-version` context, which sets the project's version for the build and restores it after. Without `--version`, the version comes from git through zerv.
 - `deploy` takes `--registry` and `--token`, and no `--version`: the files in `dist/` carry it. On a `dist/` with no wheel it fails with "dist/ has no wheel. Run 'bake build' first."
 - An upload the Registry already has ("File already exists") counts as success, so a re-run of a half-failed release is safe.
+- Without a token, `deploy` uploads by trusted publishing: `uv publish --trusted-publishing always` for PyPI and TestPyPI. Trusted publishing needs the OIDC token GitHub Actions gives a job, so outside GitHub Actions `deploy` with no token fails before the upload with "No token: deploy runs from CI by trusted publishing, or pass --token."
+- For a one-off, such as a new crate's first upload, pass `--token` or set `BAKE_PUBLISH_TOKEN`. bake keeps no publish token anywhere: no vault, no keyring.
+- `bake -n deploy` is a Dry run: it prints the upload command and reads no token, uploads nothing and writes nothing, with or without `--token`.
+- `bake deploy --dry-run` runs the Registry tool's own check without a token and uploads nothing: `uv publish --dry-run` or `cargo publish --dry-run`. It has no short form, since `-n` after the command is `--no-tiers`. `bd --dry-run` builds, then runs the same check. With `bake -n` as well, `-n` wins and bake only prints.
 - Each Library Space checks the `--registry` values it owns and adds its upload step only for those: `PythonLibSpace` takes `test-pypi` (the default) and `pypi`, `RustLibSpace` takes `crates`. A value no Space owns fails with "Invalid registry".
 - `RustLibSpace`'s `deploy` cleans `target/package`, then runs `cargo publish`, which packs from source.
 
