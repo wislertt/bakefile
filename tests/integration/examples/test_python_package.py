@@ -1,3 +1,4 @@
+import re
 import sys
 from pathlib import Path
 
@@ -29,8 +30,8 @@ def test_python_package(python_package_copy: Path) -> None:
     assert result.returncode == 0
     # no assert on `uv python upgrade` output: fresh CI runners install Python
     # instead of printing the warm-machine "already on latest patch" message
-    assert "Installed" in stderr
-    assert "packages" in stderr
+    # setup-dev keeps the venv bake runs from, so uv sync may only check it
+    assert re.search(r"(Installed|Checked) \d+ packages", stderr)
 
     result = run(
         [BAKE, "update", "-v"],

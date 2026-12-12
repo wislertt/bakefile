@@ -89,7 +89,7 @@ Available commands:
 - `bake test` - Run pytest with coverage on `tests/unit/`
 - `bake test-integration` - Run integration tests from `tests/integration/`
 - `bake test-all` - Run all tests
-- `bake clean` - Clean gitignored files (with exclusions)
+- `bake clean` - Clean gitignored files (with exclusions), keeping git repositories; `--keep-running-venv` also keeps the venv bake runs from
 - `bake clean-all` - Clean all gitignored files
 - `bake setup-dev` - Setup Python development environment
 - `bake tools` - List development tools
@@ -401,7 +401,7 @@ A step's phase says when it runs: `pre`, `platform`, `tools`, `project` or `post
 | `fnox-seed-secrets`    | `FnoxSpace`                     | `project`  | project  | an [Opt-in step](#opt-in-steps): reports whether each seed secret is in env or cached, and names `bake setup-fnox` when one is missing |
 | `dvc-remote`           | `DvcSpace`                      | `project`  | project  | sets the DVC remote, then probes it                                                                                                    |
 
-- `mise-tools` and `clean` are first in their phase and run alone: `mise-tools` provides `uv` and `rustup` for the tools steps after it, and `clean` may remove the environment the project steps fill. A step added at `tools` or `project` runs after them without naming them.
+- `mise-tools` and `clean` are first in their phase and run alone: `mise-tools` provides `uv` and `rustup` for the tools steps after it, and `clean` may remove a venv the project steps fill. It runs with `--keep-running-venv`, so it keeps the venv bake runs from. A step added at `tools` or `project` runs after them without naming them.
 - The parallel steps are the three tools steps after `mise-tools` and `pre-commit-install`, `pep723-bakefile-sync` and `install-dependencies`. Every other step runs alone, so a step added after the project batch (as `FnoxSpace` and `DvcSpace` do) starts once the install has ended.
 - The three brew steps and `mise` hold the machine lock `brew`, `rustup` holds `rustup` and `fnox-age-key` holds `fnox`. `brew-upgrade` is an interactive step: a cask upgrade may ask for the sudo password.
 

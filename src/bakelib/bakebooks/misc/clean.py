@@ -1,4 +1,5 @@
 import shutil
+import sys
 from pathlib import Path
 from typing import Annotated
 
@@ -31,7 +32,10 @@ def _should_remove_path(path: Path, dry_run: bool) -> None:
 
 
 def remove_git_clean_candidates(
-    git_clean_dry_run_output: str, exclude_patterns: set[str], dry_run: bool
+    git_clean_dry_run_output: str,
+    exclude_patterns: set[str],
+    dry_run: bool,
+    keep_running_venv: bool = False,
 ) -> None:
     # pre-3.15-lazy
     import pathspec
@@ -41,6 +45,8 @@ def remove_git_clean_candidates(
         GitIgnoreBasicPattern,
         exclude_patterns,
     )
+
+    running_venv = Path(sys.prefix).resolve() if keep_running_venv else None
 
     for line in git_clean_dry_run_output.splitlines():
         line = line.strip()
@@ -58,6 +64,10 @@ def remove_git_clean_candidates(
             _skip_msg(path, "git repository ", dry_run)
             continue
 
+        if running_venv and running_venv.is_relative_to(path.resolve()):
+            _skip_msg(path, "running venv ", dry_run)
+            continue
+
         _should_remove_path(path, dry_run)
 
 
@@ -69,6 +79,7 @@ class CleanUtils(Bakebook):
         self,
         exclude_patterns: list[str] | None,
         default_excludes: bool,
+        keep_running_venv: bool,
     ):
         results = self.ctx.run(
             "git clean -fdX -n",
@@ -89,6 +100,7 @@ class CleanUtils(Bakebook):
             git_clean_dry_run_output=results.stdout,
             exclude_patterns=exclude_patterns,
             dry_run=self.ctx.dry_run,
+            keep_running_venv=keep_running_venv,
         )
 
     @command(help="Clean gitignored files with optional exclusions")
@@ -109,10 +121,15 @@ class CleanUtils(Bakebook):
                 "(.env, .cache, .scratch, .local, *.local, *.local.*)"
             ),
         ] = True,
+        keep_running_venv: Annotated[
+            bool,
+            typer.Option(help="Keep the venv bake runs from"),
+        ] = False,
     ) -> None:
         self._clean(
             exclude_patterns=exclude_patterns,
             default_excludes=default_excludes,
+            keep_running_venv=keep_running_venv,
         )
 
     @command(help="Clean all gitignored files")
