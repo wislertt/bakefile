@@ -12,6 +12,7 @@ from bake.ui.logger.capsys import strip_ansi
 from bake.utils.settings import bake_settings
 from bakelib._params import (
     BdVersionOption,
+    CheckDeployVersionOption,
     PublishTokenOption,
     RegistryDryRunOption,
     RegistryOption,
@@ -114,6 +115,24 @@ class BaseLibSpace(BaseVersionedDeployableSpace):
     ) -> Steps[Step]:
         console.warning(PUBLISH_DEPRECATED)
         return self.bd(registry=registry, token=token, version=version, dry_run=dry_run)
+
+    def check_deploy(  # ty: ignore[incompatible-method-override]
+        self,
+        *,
+        registry: RegistryOption,
+        version: CheckDeployVersionOption = None,
+        **_: Unpack[SteppedOptions],
+    ) -> Steps[Step]:
+        self.get_publisher(registry)
+        return self._or_no_checks(
+            self._get_check_deploy_steps(self._determine_new_version(version), registry=registry)
+        )
+
+    def _get_check_deploy_steps(  # ty: ignore[incompatible-method-override]
+        self, version: str, *, registry: str, **options: object
+    ) -> Steps[Step]:
+        _ = registry
+        return super()._get_check_deploy_steps(version, **options)
 
     def _get_migrations(self) -> dict[str, Migration]:
         return {**super()._get_migrations(), "replace-bake-publish": ReplaceBakePublish()}

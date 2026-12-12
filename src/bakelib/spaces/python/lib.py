@@ -5,8 +5,14 @@ from typing import Annotated, Unpack
 import typer
 
 from bake import Step, SteppedOptions, Steps, console
-from bakelib._params import BdVersionOption, PublishTokenOption, RegistryDryRunOption
+from bakelib._params import (
+    BdVersionOption,
+    CheckDeployVersionOption,
+    PublishTokenOption,
+    RegistryDryRunOption,
+)
 from bakelib.spaces.lib import BaseLibSpace, Publisher
+from bakelib.spaces.lib.registry import check_registry_has_version
 from bakelib.utils.dry_run import echo_would_remove
 
 from .pypi import DIST, PyPIPublisher
@@ -60,6 +66,32 @@ class PythonLibSpace(PythonSpace, BaseLibSpace):
     ) -> Steps[Step]:
         return super().publish(
             registry=registry, token=token, version=version, dry_run=dry_run, **options
+        )
+
+    def check_deploy(
+        self,
+        *,
+        registry: PyPIRegistryOption = "test-pypi",
+        version: CheckDeployVersionOption = None,
+        **options: Unpack[SteppedOptions],
+    ) -> Steps[Step]:
+        return super().check_deploy(registry=registry, version=version, **options)
+
+    def _get_check_deploy_steps(
+        self, version: str, *, registry: str, **options: object
+    ) -> Steps[Step]:
+        steps = super()._get_check_deploy_steps(version, registry=registry, **options)
+        if registry not in PyPIPublisher.valid_registries:
+            return steps
+        return steps.add(
+            {
+                "registry-has-version": Step(
+                    lambda: check_registry_has_version(
+                        self.ctx, registry, self._package_name, version, Path(DIST)
+                    ),
+                    help=f"Check that the Registry has the version and every file in {DIST}/",
+                )
+            }
         )
 
     def _get_build_steps(self, version: str, **options: object) -> Steps[Step]:

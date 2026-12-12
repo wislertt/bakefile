@@ -128,7 +128,7 @@ A Deployable is something a project builds and then deploys: a Library or a Serv
 ```text
 BaseDeployableSpace              build, deploy, bd, check-deploy (no --version)
 └── BaseVersionedDeployableSpace build --version, bd --version (resolved once), check-deploy --version
-    └── BaseLibSpace             deploy --registry --token --dry-run (no --version)
+    └── BaseLibSpace             deploy --registry --token --dry-run (no --version), check-deploy --registry
         ├── PythonLibSpace       registries test-pypi, pypi
         └── RustLibSpace         registry crates
 ```
@@ -192,6 +192,7 @@ A Library builds its files once, then uploads them to a Registry:
 bake build --version 1.2.0           # clean dist/, then uv build at 1.2.0
 bake deploy --registry pypi          # upload what dist/ holds, without building
 bake bd --registry pypi --version 1.2.0   # both, in one plan
+bake check-deploy --registry pypi --version 1.2.0   # check that the release landed
 ```
 
 - `build` on `PythonLibSpace` has two steps, `clean-dist` and `uv-build`, inside the `build-version` context, which sets the project's version for the build and restores it after. Without `--version`, the version comes from git through zerv.
@@ -203,6 +204,7 @@ bake bd --registry pypi --version 1.2.0   # both, in one plan
 - `bake deploy --dry-run` runs the Registry tool's own check without a token and uploads nothing: `uv publish --dry-run` or `cargo publish --dry-run`. It has no short form, since `-n` after the command is `--no-tiers`. `bd --dry-run` builds, then runs the same check. With `bake -n` as well, `-n` wins and bake only prints.
 - Each Library Space checks the `--registry` values it owns and adds its upload step only for those: `PythonLibSpace` takes `test-pypi` (the default) and `pypi`, `RustLibSpace` takes `crates`. A value no Space owns fails with "Invalid registry".
 - `RustLibSpace`'s `deploy` cleans `target/package`, then runs `cargo publish`, which packs from source.
+- `check-deploy` takes `--registry` and has one step, `registry-has-version`. It asks the Registry for the version's files and their sha256 (PyPI and TestPyPI through the JSON API, crates.io through its API). The check fails when the Registry does not have the version. When `dist/` holds files, the check fails naming a `dist/` file the Registry does not have or whose sha256 differs, and warns about a Registry file that is not in `dist/` (an sdist from an earlier run, say). Without `dist/` it checks the version only and prints a line saying so. On crates.io it always checks the version only, since cargo packs the crate at upload time. Without `--version`, the version comes from git through zerv.
 
 To change how a Library builds, override `_get_build_steps(version, **options)` and swap steps by name. A Rust-backed Python package that builds with maturin and checks one target's wheel:
 

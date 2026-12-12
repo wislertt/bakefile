@@ -4,8 +4,14 @@ from typing import Annotated, Unpack
 import typer
 
 from bake import Step, SteppedOptions, Steps
-from bakelib._params import BdVersionOption, PublishTokenOption, RegistryDryRunOption
+from bakelib._params import (
+    BdVersionOption,
+    CheckDeployVersionOption,
+    PublishTokenOption,
+    RegistryDryRunOption,
+)
 from bakelib.spaces.lib import BaseLibSpace, Publisher
+from bakelib.spaces.lib.registry import check_registry_has_version
 from bakelib.utils.dry_run import echo_would_remove
 
 from .crates import TARGET_PACKAGE, CratesPublisher
@@ -57,6 +63,32 @@ class RustLibSpace(RustSpace, BaseLibSpace):
     ) -> Steps[Step]:
         return super().publish(
             registry=registry, token=token, version=version, dry_run=dry_run, **options
+        )
+
+    def check_deploy(
+        self,
+        *,
+        registry: CratesRegistryOption = "crates",
+        version: CheckDeployVersionOption = None,
+        **options: Unpack[SteppedOptions],
+    ) -> Steps[Step]:
+        return super().check_deploy(registry=registry, version=version, **options)
+
+    def _get_check_deploy_steps(
+        self, version: str, *, registry: str, **options: object
+    ) -> Steps[Step]:
+        steps = super()._get_check_deploy_steps(version, registry=registry, **options)
+        if registry not in CratesPublisher.valid_registries:
+            return steps
+        return steps.add(
+            {
+                "registry-has-version": Step(
+                    lambda: check_registry_has_version(
+                        self.ctx, registry, self._package_name, version
+                    ),
+                    help="Check that the Registry has the version",
+                )
+            }
         )
 
     def _get_deploy_steps(
