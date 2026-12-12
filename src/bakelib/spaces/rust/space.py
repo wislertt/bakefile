@@ -311,10 +311,9 @@ class RustSpace(BaseSpace):
             )
         )
 
-    # relays any arguments, as RustSpace joins a versioned or an unversioned Deployable's build
-    def _get_build_steps(
-        self, *args: object, target: object = None, **options: object
-    ) -> Steps[Step]:
+    # Any keeps it compatible with any Deployable's builder, before or after it in the MRO
+    def _get_build_steps(self, *args: Any, **options: Any) -> Steps[Step]:
+        target = options.pop("target", None)
         steps: Steps[Step] = super()._get_build_steps(*args, **options)  # ty: ignore[missing-attribute]
         if not target:
             return steps
