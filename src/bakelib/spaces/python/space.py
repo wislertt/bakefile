@@ -20,10 +20,11 @@ from bakelib.spaces.base import (
     LintSteps,
     SetupDevStep,
     SetupDevSteps,
+    TokenPermission,
     UpdateStep,
     UpdateSteps,
 )
-from bakelib.spaces.base.steps import CiWorkflow, TokenPermission
+from bakelib.spaces.base.steps import CiWorkflow
 from bakelib.utils.project_dir import folder_and_parents, in_project_dir, project_cwd
 
 if TYPE_CHECKING:
@@ -67,11 +68,18 @@ CODECOV = f"""\
       verbose: true
 """
 SONARQUBE_SCAN = f"""\
+- name: sonarqube-auth
+  id: sonarqube-auth
+  if: ${{{{ {ON_TARGET} && {OWN_REPO} }}}}
+  uses: SonarSource/sonarqube-auth-action@b372e2c2930aadfcc4f4399446da1e12772709ad # v1.2.0
+
 - name: sonarqube-scan
   if: ${{{{ {ON_TARGET} && {OWN_REPO} }}}}
   uses: SonarSource/sonarqube-scan-action@70bad232163b09d998ea0707ee80c0ec80798c16 # v8.5.1
-  env:
-      SONAR_TOKEN: ${{{{ secrets.SONAR_TOKEN }}}}
+  with:
+      args: >-
+          -Dsonar.organization=${{{{ steps.sonarqube-auth.outputs.organization }}}}
+          -Dsonar.projectKey=${{{{ steps.sonarqube-auth.outputs.project-key }}}}
 """
 PYTHON_TEST_INPUTS = {
     "python_versions": (
@@ -298,7 +306,12 @@ class PythonSpace(BaseSpace):
                 permissions={"id-token": ID_TOKEN_FOR_CODECOV},
             ),
             "sonarqube-scan": CiStep(
-                "after_test", SONARQUBE_SCAN, TEST_ONLY, frozenset({"SONAR_TOKEN"})
+                "after_test",
+                SONARQUBE_SCAN,
+                TEST_ONLY,
+                permissions={
+                    "id-token": TokenPermission("write", "SonarQube Cloud secretless analysis")
+                },
             ),
         }
 

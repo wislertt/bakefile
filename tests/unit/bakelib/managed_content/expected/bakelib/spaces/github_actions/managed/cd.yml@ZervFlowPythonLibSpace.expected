@@ -57,12 +57,8 @@ jobs:
     test:
         permissions:
             contents: read
-            id-token: write # upload coverage to Codecov by OIDC
+            id-token: write # upload coverage to Codecov by OIDC; SonarQube Cloud secretless analysis
         uses: $/.github/workflows/test.yml
-        # repository secrets; to use an environment, take this job over in the section's block and drop the ignore
-        # jactionlint ignore=secrets-outside-env
-        secrets:
-            SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
 
     lint:
         uses: $/.github/workflows/lint.yml
