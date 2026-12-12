@@ -1,3 +1,4 @@
+import os
 import sys
 from abc import ABC, abstractmethod
 from collections.abc import Callable
@@ -77,7 +78,8 @@ def can_prompt() -> bool:
 
 @dataclass(frozen=True)
 class UserInputFetchFn(FetchFn[str]):
-    """FetchFn whose source is the user typing the value (hidden input).
+    """FetchFn whose source is the user typing the value (hidden input), or
+    the env var named ``key`` when it is set.
 
     Empty input or no terminal declines, so refresh keeps the stored value.
     ``label`` defaults to the ``key``.
@@ -89,6 +91,8 @@ class UserInputFetchFn(FetchFn[str]):
         return "run this command in an interactive terminal to set it"
 
     def __call__(self) -> str:
+        if value := os.environ.get(self.key):
+            return value
         label = self.label or self.key
         if not can_prompt():
             console.warning(

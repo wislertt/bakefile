@@ -216,6 +216,23 @@ class TestUserInputFetchFn:
         with pytest.raises(FetchDeclinedError):
             UserInputFetchFn(key="DB_PASSWORD")()
 
+    def test_env_value_skips_the_prompt(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        def no_prompt(*_a: object, **_k: object) -> str:
+            raise AssertionError("must not prompt when the key is in env")
+
+        monkeypatch.setenv("DB_PASSWORD", "from-env")
+        monkeypatch.setattr("bakelib.refreshable_cache.utils.can_prompt", lambda: False)
+        monkeypatch.setattr("bakelib.refreshable_cache.utils.typer.prompt", no_prompt)
+        assert UserInputFetchFn(key="DB_PASSWORD")() == "from-env"
+
+    def test_empty_env_value_falls_back_to_the_prompt(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setenv("DB_PASSWORD", "")
+        monkeypatch.setattr("bakelib.refreshable_cache.utils.can_prompt", lambda: True)
+        monkeypatch.setattr("bakelib.refreshable_cache.utils.typer.prompt", lambda *_a, **_k: "v")
+        assert UserInputFetchFn(key="DB_PASSWORD")() == "v"
+
     def test_seed_secret_is_a_user_input_fetch_fn(self) -> None:
         assert issubclass(SeedSecretFetchFn, UserInputFetchFn)
         assert SeedSecretFetchFn(key="K").label == "seed secret"

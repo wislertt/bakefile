@@ -10,3 +10,7 @@ Status: resolved
 - [x] Rows for: available from env, available from cache, missing (naming `bake setup-fnox`); tally passes in all three
 - [x] `check-setup-dev` reports a missing seed secret without failing
 - [x] `setup-fnox` prompts and stores, with the existing skip and decline behaviour covered
+
+## Comments
+
+- 2026-12-12: After the PR opened: `UserInputFetchFn` returns the env var named by its key before prompting, and `setup-fnox` no longer skips on no terminal first, so `FNOX_BWS_ACCESS_TOKEN=... bake setup-fnox` stores the token without a prompt, in CI too. Only the explicit key counts; `BWS_ACCESS_TOKEN` is not copied.

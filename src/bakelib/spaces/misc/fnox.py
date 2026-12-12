@@ -18,7 +18,7 @@ from bakelib.refreshable_cache.registry import (
     RefreshableCacheRegistry,
     SecretUtilsFnoxCacheRegistry,
 )
-from bakelib.refreshable_cache.utils import FetchDeclinedError, FetchFn, can_prompt
+from bakelib.refreshable_cache.utils import FetchDeclinedError, FetchFn
 from bakelib.spaces.base import BaseSpace, OptIn, SetupDevStep, SetupDevSteps
 from bakelib.spaces.base.steps import FNOX_MACHINE_LOCK
 
@@ -155,9 +155,6 @@ class FnoxSpace(SecretUtils[T], BaseSpace):
                 continue
             if self.ctx.dry_run:
                 console.info(f"Would prompt for {name} (dry run)")
-                continue
-            if not can_prompt():
-                self._report_skipped_seed_secret(name)
                 continue
             console.info(f"{label} will be stored age-encrypted as {name}")
             try:

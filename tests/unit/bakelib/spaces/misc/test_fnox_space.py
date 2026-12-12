@@ -189,7 +189,6 @@ def _seed_store(value: str = "tok-value-123") -> None:
 
 
 def _patch_prompt(monkeypatch: pytest.MonkeyPatch, answer: str) -> None:
-    monkeypatch.setattr("bakelib.spaces.misc.fnox.can_prompt", lambda: True)
     monkeypatch.setattr("bakelib.refreshable_cache.utils.can_prompt", lambda: True)
     monkeypatch.setattr("bakelib.refreshable_cache.fnox.typer.prompt", lambda *_a, **_k: answer)
 
@@ -205,7 +204,6 @@ def _forbid_prompt(monkeypatch: pytest.MonkeyPatch) -> None:
     def _no_prompt(*_a: object, **_k: object) -> str:
         raise AssertionError("setup-dev must not prompt for a seed secret")
 
-    monkeypatch.setattr("bakelib.spaces.misc.fnox.can_prompt", lambda: True)
     monkeypatch.setattr("bakelib.refreshable_cache.utils.can_prompt", lambda: True)
     monkeypatch.setattr("bakelib.refreshable_cache.fnox.typer.prompt", _no_prompt)
 
@@ -441,7 +439,8 @@ class TestSetupFnoxSeedSecrets:
     ) -> None:
         _require_real_bins()
         _patch_fnox_store(monkeypatch, tmp_path)
-        monkeypatch.setattr("bakelib.spaces.misc.fnox.can_prompt", lambda: False)
+        monkeypatch.delenv("FNOX_X_TOKEN", raising=False)
+        monkeypatch.setattr("bakelib.refreshable_cache.utils.can_prompt", lambda: False)
         space = _demo_space(tmp_path / "age.txt")
         with context(chdir=tmp_path, dry_run=False):
             space.setup_fnox()
@@ -558,6 +557,24 @@ class TestSeedSecrets:
         with context(chdir=tmp_path, dry_run=False):
             _demo_space(tmp_path / "age.txt").setup_fnox()
         assert os.environ["FNOX_X_TOKEN"] == "from-env"
+
+    def test_setup_fnox_stores_env_value_without_a_terminal(
+        self, capsys: pytest.CaptureFixture, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    ) -> None:
+        _require_real_bins()
+        _patch_fnox_store(monkeypatch, tmp_path)
+        monkeypatch.setattr(MemoryCache, "_storage", {})
+        monkeypatch.setenv("FNOX_X_TOKEN", "from-env")
+        monkeypatch.setattr("bakelib.refreshable_cache.utils.can_prompt", lambda: False)
+        space = _demo_space(tmp_path / "age.txt")
+        with context(chdir=tmp_path, dry_run=False):
+            space.setup_fnox()
+        monkeypatch.delenv("FNOX_X_TOKEN")
+        monkeypatch.setattr(MemoryCache, "_storage", {})
+        assert space.vault().get("FNOX_X_TOKEN") == "from-env"
+        err = strip_ansi(capsys.readouterr().err)
+        assert "FNOX_X_TOKEN: cached" in err
+        assert "Skipped" not in err
 
 
 def _reader_space() -> FnoxSpace[str]:
