@@ -32,6 +32,8 @@ FNOX_GITIGNORE_LINE = "*.local.toml"
 FNOX_CACHE_PROVIDER = "bake-cache-age"
 #: Env override for the cache store; read at call time, not import.
 FNOX_CACHE_FILE_ENV = "BAKE_FNOX_CACHE_FILE"
+# fnox's bitwarden-sm provider reads FNOX_BWS_ACCESS_TOKEN, then BWS_ACCESS_TOKEN
+FNOX_ENV_FALLBACKS: dict[str, tuple[str, ...]] = {"FNOX_BWS_ACCESS_TOKEN": ("BWS_ACCESS_TOKEN",)}
 
 
 def run_fnox(cmd: list[str] | tuple[str, ...]) -> subprocess.CompletedProcess[str]:
@@ -78,11 +80,15 @@ def _auth_failed_hint(stderr: str) -> str | None:
     if "auth_failed" not in stderr:
         return None
     return (
-        "Provider auth failed — its seed secret is missing or rejected. "
-        "Rerun setup-dev's fnox step (`bake setup-fnox`) to re-store it; if the "
-        "provider's env var (e.g. BWS_ACCESS_TOKEN / FNOX_BWS_ACCESS_TOKEN) is "
-        "exported in your shell, it may be stale — env wins over the store."
+        "Provider auth failed: its seed secret is missing or rejected. "
+        "Run `bake setup-fnox` to store it again. If the provider's env var "
+        "(such as FNOX_BWS_ACCESS_TOKEN or BWS_ACCESS_TOKEN) is exported in your shell, "
+        "it may be stale: env wins over the store."
     )
+
+
+def seed_secret_in_env(name: str) -> bool:
+    return any(os.environ.get(each) for each in (name, *FNOX_ENV_FALLBACKS.get(name, ())))
 
 
 def _missing_seed_secrets_hint(names: list[str]) -> str:
@@ -99,11 +105,8 @@ class FnoxFetchFn(FetchFn[str]):
     """FetchFn that shells out to ``fnox get`` (see ``run_fnox`` for the
     leak-safety constraints)."""
 
-    #: Seed secrets fnox's providers read from env; FnoxSpace sets these when it
-    #: builds its vault, so any failed read can name the ones still unset.
-    seed_secrets: ClassVar[tuple[str, ...]] = ()
-
     profile: str | None = None
+    seed_secrets: tuple[str, ...] = ()
 
     def __call__(self) -> str:
         # bypass a user-enabled fnox daemon so our TTL stays the only invalidation layer
@@ -117,10 +120,9 @@ class FnoxFetchFn(FetchFn[str]):
             # first stderr line only: fnox's own summary, not a stack dump
             summary = stderr.splitlines()[0] if stderr else "unknown error"
             console.error(f"fnox get {self.key} failed: {summary}")
-            if missing := [name for name in self.seed_secrets if not os.environ.get(name)]:
-                console.error(_missing_seed_secrets_hint(missing))
-            elif hint := _auth_failed_hint(stderr):
-                console.error(hint)
+            if hint := _auth_failed_hint(stderr):
+                missing = [name for name in self.seed_secrets if not seed_secret_in_env(name)]
+                console.error(_missing_seed_secrets_hint(missing) if missing else hint)
             raise typer.Exit(1)
         return (result.stdout or "").strip()
 

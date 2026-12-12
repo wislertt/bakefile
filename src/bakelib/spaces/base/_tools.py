@@ -51,7 +51,7 @@ from .steps import (
     UPDATE_POST_PHASE,
     UPDATE_TIERS,
     CiStep,
-    OptInStep,
+    OptIn,
     SetupDevStep,
     SetupDevSteps,
     UpdateStep,
@@ -430,8 +430,8 @@ class _ToolsSpace(_LintSpace):
 
     def _report_opt_in_steps(self) -> None:
         for name, step in self._get_setup_dev_steps().items():
-            if isinstance(step, OptInStep):
-                console.info(f"{name}: {step.status()}", markup=False)
+            if isinstance(step.run, OptIn):
+                console.info(f"{name}: {step.run.status()}", markup=False)
 
     @command(help="Upgrade all dependencies")
     @stepped_options(fail_fast=True)

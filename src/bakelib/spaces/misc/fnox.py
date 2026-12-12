@@ -1,5 +1,6 @@
 import os
 from collections.abc import Mapping
+from dataclasses import replace
 from pathlib import Path
 from typing import Annotated, Any, ClassVar, TypeVar, cast
 
@@ -11,16 +12,18 @@ from bakelib.refreshable_cache.fnox import (
     DEFAULT_AGE_KEY_FILE,
     FnoxFetchFn,
     SeedSecretFetchFn,
+    seed_secret_in_env,
 )
 from bakelib.refreshable_cache.registry import (
     RefreshableCacheRegistry,
     SecretUtilsFnoxCacheRegistry,
 )
 from bakelib.refreshable_cache.utils import FetchDeclinedError, FetchFn, can_prompt
-from bakelib.spaces.base import BaseSpace, OptInStep, SetupDevStep, SetupDevSteps
+from bakelib.spaces.base import BaseSpace, OptIn, SetupDevStep, SetupDevSteps
 from bakelib.spaces.base.steps import FNOX_MACHINE_LOCK
 
 T = TypeVar("T")
+SEED_SECRETS_STEP = "fnox-seed-secrets"
 
 
 class FnoxSpace(SecretUtils[T], BaseSpace):
@@ -49,15 +52,20 @@ class FnoxSpace(SecretUtils[T], BaseSpace):
             ),
         )
 
+    def _vault_fetch_fn(self, fetch_fn: FetchFn[T]) -> FetchFn[T]:
+        if isinstance(fetch_fn, FnoxFetchFn) and not fetch_fn.seed_secrets:
+            seeded = replace(fetch_fn, seed_secrets=tuple(self.fnox_seed_secrets))
+            return cast("FetchFn[T]", seeded)
+        return fetch_fn
+
     def _setup_vault(self, vault: RefreshableCacheRegistry[T]) -> None:
-        FnoxFetchFn.seed_secrets = tuple(self.fnox_seed_secrets)
         for name in self.fnox_seed_secrets:
             if vault.has_value(name):
                 self._export_seed_secret(name, cast("str", vault.get(name)))
 
     def _export_seed_secret(self, name: str, value: str) -> None:
         # fnox reads provider credentials from env only; env (CI/user shell) wins
-        if not os.environ.get(name):
+        if not seed_secret_in_env(name):
             os.environ[name] = value
 
     def _get_mise_tools(self) -> set[str]:
@@ -84,10 +92,12 @@ class FnoxSpace(SecretUtils[T], BaseSpace):
                         machine_lock=FNOX_MACHINE_LOCK,
                         help="Create the age key fnox decrypts with",
                     ),
-                    "fnox-seed-secrets": OptInStep(
-                        check=self._has_seed_secrets,
-                        action=self._ensure_seed_secrets,
-                        command="setup-fnox",
+                    SEED_SECRETS_STEP: SetupDevStep(
+                        OptIn(
+                            check=self._has_seed_secrets,
+                            action=self._ensure_seed_secrets,
+                            command="setup-fnox",
+                        ),
                         at="project",
                         help="Check each seed secret is in env or cached",
                     ),
@@ -108,7 +118,10 @@ class FnoxSpace(SecretUtils[T], BaseSpace):
     @command(help="Create the age key and ask for each seed secret not yet cached")
     def setup_fnox(self) -> None:
         self._ensure_age_key()
-        self._ensure_seed_secrets()
+        steps = self._get_setup_dev_steps()
+        if SEED_SECRETS_STEP in steps:
+            run = steps[SEED_SECRETS_STEP].run
+            (run.action if isinstance(run, OptIn) else run)()
 
     def _ensure_age_key(self) -> None:
         key_file = self._age_key_file()
@@ -160,7 +173,9 @@ class FnoxSpace(SecretUtils[T], BaseSpace):
         if not self.fnox_seed_secrets:
             return True
         vault = self.vault()
-        return all(os.environ.get(name) or vault.has_value(name) for name in self.fnox_seed_secrets)
+        return all(
+            seed_secret_in_env(name) or vault.has_value(name) for name in self.fnox_seed_secrets
+        )
 
     def _report_skipped_seed_secret(self, name: str) -> None:
         console.info(

@@ -3,7 +3,7 @@ import shutil
 import subprocess
 from collections.abc import Mapping
 from pathlib import Path
-from typing import ClassVar, get_origin
+from typing import Any, ClassVar, get_origin
 
 import pytest
 import typer
@@ -20,7 +20,8 @@ from bakelib.refreshable_cache import (
     SecretUtilsFnoxCacheRegistry,
     SecretUtilsKeyringCacheRegistry,
 )
-from bakelib.spaces.base import BaseSpace
+from bakelib.refreshable_cache import fnox as fnox_module
+from bakelib.spaces.base import BaseSpace, OptIn, SetupDevSteps
 from bakelib.spaces.misc.fnox import FnoxSpace
 from tests.utils.stepped import plain_text, step_rows
 
@@ -252,19 +253,62 @@ class TestSeedSecretStepInSetupDev:
         assert entry.severity == "success"
         assert plain_text(entry).startswith("setup-dev  1 passed, 9 not run in ")
 
+    def test_bws_access_token_makes_fnox_bws_access_token_ready(
+        self,
+        real_ctx: Context,
+        capsys: pytest.CaptureFixture,
+        monkeypatch: pytest.MonkeyPatch,
+        tmp_path: Path,
+    ) -> None:
+        _require_real_bins()
+        _patch_fnox_store(monkeypatch, tmp_path)
+        monkeypatch.delenv("FNOX_BWS_ACCESS_TOKEN", raising=False)
+        monkeypatch.setenv("BWS_ACCESS_TOKEN", "from-env")
+        _forbid_prompt(monkeypatch)
+
+        class Bws(FnoxSpace[str | None]):
+            fnox_seed_secrets: ClassVar[Mapping[str, str]] = {"FNOX_BWS_ACCESS_TOKEN": "Bws"}
+
+        with real_ctx:
+            Bws(fnox_age_key_file=tmp_path / "age.txt").setup_dev(
+                no_tiers=True, include=["fnox-seed-secrets"]
+            )
+        assert _seed_secret_row(capsys.readouterr().err) == "✓ fnox-seed-secrets ready"
+        assert "FNOX_BWS_ACCESS_TOKEN" not in os.environ
+
+    def test_dry_run_shows_the_row_and_prompts_nothing(
+        self,
+        mock_ctx: Context,
+        capsys: pytest.CaptureFixture,
+        monkeypatch: pytest.MonkeyPatch,
+        tmp_path: Path,
+    ) -> None:
+        _require_real_bins()
+        _patch_fnox_store(monkeypatch, tmp_path)
+        monkeypatch.delenv("FNOX_X_TOKEN", raising=False)
+        _forbid_prompt(monkeypatch)
+        with mock_ctx:
+            _demo_space(tmp_path / "age.txt").setup_dev(
+                no_tiers=True, include=["fnox-seed-secrets"]
+            )
+        err = strip_ansi(capsys.readouterr().err).splitlines()
+        assert err[-2:] == ["● fnox-seed-secrets", "not set up, run `bake setup-fnox`"]
+        assert mock_ctx.summary.entries == ()
+
 
 class TestCheckSetupDevSeedSecrets:
     @pytest.mark.parametrize(
-        ("cached", "line"),
+        ("source", "line"),
         [
-            (True, "fnox-seed-secrets: ready"),
-            (False, "fnox-seed-secrets: not set up, run `bake setup-fnox`"),
+            ("env", "fnox-seed-secrets: ready"),
+            ("cache", "fnox-seed-secrets: ready"),
+            ("missing", "fnox-seed-secrets: not set up, run `bake setup-fnox`"),
         ],
-        ids=["cached", "missing"],
+        ids=["env", "cache", "missing"],
     )
     def test_reports_without_failing(
         self,
-        cached: bool,
+        source: str,
         line: str,
         mock_ctx: Context,
         capsys: pytest.CaptureFixture,
@@ -274,7 +318,9 @@ class TestCheckSetupDevSeedSecrets:
         _require_real_bins()
         _patch_fnox_store(monkeypatch, tmp_path)
         monkeypatch.delenv("FNOX_X_TOKEN", raising=False)
-        if cached:
+        if source == "env":
+            monkeypatch.setenv("FNOX_X_TOKEN", "from-env")
+        elif source == "cache":
             _seed_store()
 
         class Demo(FnoxSpace[str | None]):
@@ -290,6 +336,65 @@ class TestCheckSetupDevSeedSecrets:
         assert f"✓ age key: {tmp_path / 'age.txt'}" in lines
         assert line in lines
         assert not [line for line in lines if "FNOX_X_TOKEN" in line]
+
+
+def test_bws_access_token_in_env_wins_over_a_cached_fnox_bws_access_token(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    _require_real_bins()
+    _patch_fnox_store(monkeypatch, tmp_path)
+    monkeypatch.setattr(MemoryCache, "_storage", {})
+    FnoxCache(
+        key="FNOX_BWS_ACCESS_TOKEN", namespace="bakebook", fetch_fn=lambda: "", cached_type=str
+    ).set("cached-token")
+    monkeypatch.delenv("FNOX_BWS_ACCESS_TOKEN", raising=False)
+    monkeypatch.setenv("BWS_ACCESS_TOKEN", "from-env")
+
+    class Bws(FnoxSpace[str | None]):
+        fnox_seed_secrets: ClassVar[Mapping[str, str]] = {"FNOX_BWS_ACCESS_TOKEN": "Bws"}
+
+    try:
+        Bws().vault()
+        assert "FNOX_BWS_ACCESS_TOKEN" not in os.environ
+    finally:
+        os.environ.pop("FNOX_BWS_ACCESS_TOKEN", None)
+
+
+class TestSetupFnoxRunsTheSeedSecretStepsAction:
+    def test_a_replaced_step_changes_what_setup_fnox_does(
+        self, mock_ctx: Context, tmp_path: Path
+    ) -> None:
+        acted: list[str] = []
+
+        class Replaced(FnoxSpace[str | None]):
+            def _get_setup_dev_steps(self, **options: object) -> SetupDevSteps:
+                opt_in = OptIn(
+                    check=lambda: False, action=lambda: acted.append("own"), command="setup-fnox"
+                )
+                return (
+                    super()._get_setup_dev_steps(**options).replace("fnox-seed-secrets", run=opt_in)
+                )
+
+        (tmp_path / "age.txt").write_text("AGE-SECRET-KEY-1...")
+        with mock_ctx:
+            Replaced(fnox_age_key_file=tmp_path / "age.txt").setup_fnox()
+        assert acted == ["own"]
+
+    def test_a_dropped_step_leaves_setup_fnox_making_only_the_age_key(
+        self, mock_ctx: Context, tmp_path: Path, capsys: pytest.CaptureFixture
+    ) -> None:
+        class Dropped(FnoxSpace[str | None]):
+            fnox_seed_secrets: ClassVar[Mapping[str, str]] = {"FNOX_X_TOKEN": "Tok"}
+
+            def _get_setup_dev_steps(self, **options: object) -> SetupDevSteps:
+                return super()._get_setup_dev_steps(**options).remove("fnox-seed-secrets")
+
+        (tmp_path / "age.txt").write_text("AGE-SECRET-KEY-1...")
+        with mock_ctx:
+            Dropped(fnox_age_key_file=tmp_path / "age.txt").setup_fnox()
+        err = strip_ansi(capsys.readouterr().err)
+        assert f"age key: {tmp_path / 'age.txt'}" in err
+        assert "FNOX_X_TOKEN" not in err
 
 
 class TestSetupFnoxSeedSecrets:
@@ -472,7 +577,14 @@ class TestReadWithoutSeedSecret:
         _patch_fnox_store(monkeypatch, tmp_path)
         # MemoryCache is process-wide; earlier tests may have stored the seed secret
         monkeypatch.setattr(MemoryCache, "_storage", {})
-        (tmp_path / "fnox.toml").write_text("")
+        real_run = fnox_module.run
+
+        def remote_auth_fails(argv: list[str], **kwargs: Any) -> subprocess.CompletedProcess[str]:
+            if argv[-2:] == ["get", "REMOTE_KEY"]:
+                return subprocess.CompletedProcess(argv, 1, "", "Error: auth_failed: no token")
+            return real_run(argv, **kwargs)
+
+        monkeypatch.setattr(fnox_module, "run", remote_auth_fails)
 
     def test_failed_read_names_missing_seed_secret_and_setup_fnox(
         self, capsys: pytest.CaptureFixture, monkeypatch: pytest.MonkeyPatch
@@ -498,6 +610,7 @@ class TestReadWithoutSeedSecret:
         err = strip_ansi(capsys.readouterr().err)
         assert "fnox get REMOTE_KEY failed" in err
         assert "Seed secret" not in err
+        assert "env wins over the store" in err
 
     def test_env_seed_secret_is_not_reported_missing(
         self, capsys: pytest.CaptureFixture, monkeypatch: pytest.MonkeyPatch
@@ -507,3 +620,4 @@ class TestReadWithoutSeedSecret:
             _reader_space().get_secret("REMOTE_KEY")
         err = strip_ansi(capsys.readouterr().err)
         assert "Seed secret" not in err
+        assert "env wins over the store" in err

@@ -34,9 +34,12 @@ class SecretUtils(Bakebook, Generic[T]):
         if self._vault is None:
             self._vault = self._cache_registry_cls(namespace=self.get_secret_namespace())
             for fetch_fn in self.get_secret_fetch_fns():
-                self._vault.insert_cache(fetch_fn.key, fetch_fn=fetch_fn)
+                self._vault.insert_cache(fetch_fn.key, fetch_fn=self._vault_fetch_fn(fetch_fn))
             self._setup_vault(self._vault)
         return self._vault
+
+    def _vault_fetch_fn(self, fetch_fn: FetchFn[T]) -> FetchFn[T]:
+        return fetch_fn
 
     def _setup_vault(self, vault: RefreshableCacheRegistry[T]) -> None:
         # intentionally empty: the default vault is fully wired by the

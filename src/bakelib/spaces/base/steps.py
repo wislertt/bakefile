@@ -2,7 +2,7 @@ from collections.abc import Callable, Mapping
 from dataclasses import KW_ONLY, dataclass, field
 from typing import Literal, get_args
 
-from bake.steps.steps import Step, StepFunction, Steps
+from bake.steps.steps import Step, Steps
 from bake.ui import console
 from bake.ui.run.step import mark_step
 
@@ -51,18 +51,12 @@ class SetupDevStep(Step):
 
 
 @dataclass(frozen=True)
-class OptInStep(SetupDevStep):
-    run: StepFunction = field(init=False)
-    _: KW_ONLY
+class OptIn:
     check: Callable[[], bool]
     action: Callable[[], object]
     command: str
 
-    def __post_init__(self) -> None:
-        object.__setattr__(self, "run", self.report)
-        super().__post_init__()
-
-    def report(self) -> None:
+    def __call__(self) -> None:
         status = self.status()
         console.info(status, markup=False)
         mark_step("passed", status)

@@ -4,7 +4,7 @@ from dataclasses import dataclass, field
 from typing import NamedTuple
 
 from bakelib.managed_content import ManagedFile
-from bakelib.spaces.base.steps import CiStep, CiWorkflow, TokenPermission
+from bakelib.spaces.base.steps import CiStep, CiWorkflow, TokenAccess
 
 from ._job_text import as_lines, indent, with_step_pins
 
@@ -29,27 +29,36 @@ SHARED_WORKFLOWS: dict[CiWorkflow, SharedWorkflow] = {
 PUBLISH = SharedWorkflow(".github/workflows/publish.yml", ManagedFile(__package__, "publish.yml"))
 
 
+@dataclass(frozen=True)
+class Grant:
+    access: TokenAccess
+    reasons: tuple[str, ...]
+
+
 @dataclass
 class CallerNeeds:
     secrets: set[str] = field(default_factory=set)
-    permissions: dict[str, TokenPermission] = field(default_factory=dict)
+    permissions: dict[str, Grant] = field(default_factory=dict)
 
     def add(self, step: CiStep) -> None:
         self.secrets |= step.secrets
         for scope, wanted in step.permissions.items():
             held = self.permissions.get(scope)
             if held is None or (held.access, wanted.access) == ("read", "write"):
-                self.permissions[scope] = wanted
-            elif held.access == wanted.access and wanted.why not in held.why.split("; "):
-                self.permissions[scope] = TokenPermission(held.access, f"{held.why}; {wanted.why}")
+                self.permissions[scope] = Grant(wanted.access, (wanted.why,))
+            elif held.access == wanted.access and wanted.why not in held.reasons:
+                self.permissions[scope] = Grant(held.access, (*held.reasons, wanted.why))
 
 
-def permissions_key(permissions: Mapping[str, TokenPermission]) -> str:
+def permissions_key(permissions: Mapping[str, Grant]) -> str:
     if not permissions:
         return ""
     # a job's permissions key replaces the workflow's, so the job grants checkout's read again
     lines = [] if "contents" in permissions else ["    contents: read"]
-    lines += [f"    {scope}: {grant.access} # {grant.why}" for scope, grant in permissions.items()]
+    lines += [
+        f"    {scope}: {grant.access} # {'; '.join(grant.reasons)}"
+        for scope, grant in permissions.items()
+    ]
     return "permissions:\n" + as_lines(lines)
 
 

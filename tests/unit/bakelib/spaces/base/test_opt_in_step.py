@@ -4,7 +4,7 @@ import pytest
 
 from bake import Context
 from bake.ui.logger import strip_ansi
-from bakelib import OptInStep, SetupDevSteps
+from bakelib import OptIn, SetupDevStep, SetupDevSteps
 from tests.utils.stepped import SteppedSpace, plain_text, step_rows
 
 
@@ -27,10 +27,8 @@ class AccessSpace(SteppedSpace):
             ._get_setup_dev_steps(**options)
             .add(
                 {
-                    "access-a": OptInStep(
-                        check=lambda: self.access,
-                        action=self._act,
-                        command="setup-access",
+                    "access-a": SetupDevStep(
+                        OptIn(check=lambda: self.access, action=self._act, command="setup-access"),
                         at="project",
                     )
                 }
@@ -82,7 +80,13 @@ class DroppedSpace(AccessSpace):
 
 class ReplacedSpace(AccessSpace):
     def _get_setup_dev_steps(self, **options: object) -> SetupDevSteps:
-        return super()._get_setup_dev_steps(**options).replace("access-a", check=lambda: True)
+        opt_in = OptIn(check=lambda: True, action=self._act, command="setup-access")
+        return super()._get_setup_dev_steps(**options).replace("access-a", run=opt_in)
+
+
+class PlainSpace(AccessSpace):
+    def _get_setup_dev_steps(self, **options: object) -> SetupDevSteps:
+        return super()._get_setup_dev_steps(**options).replace("access-a", run=self._act)
 
 
 def test_a_project_drops_an_opt_in_step_by_name(
@@ -103,6 +107,17 @@ def test_a_project_replaces_an_opt_in_steps_check_by_name(
         ReplacedSpace(access=False).setup_dev()
 
     assert _row(capsys.readouterr().err, "access-a") == "✓ access-a ready"
+
+
+def test_replacing_an_opt_in_steps_run_with_a_function_makes_it_a_normal_step(
+    real_ctx: Context, capsys: pytest.CaptureFixture
+) -> None:
+    space = PlainSpace(access=False)
+    with real_ctx:
+        space.setup_dev()
+
+    assert _row(capsys.readouterr().err, "access-a") == "✓ access-a"
+    assert space.acted == 1
 
 
 @pytest.mark.parametrize(

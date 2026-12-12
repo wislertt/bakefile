@@ -54,7 +54,7 @@ EXPORTS = {
     "Migration",
     "MintlifySpace",
     "NpmSpace",
-    "OptInStep",
+    "OptIn",
     "ProdEnvBakebook",
     "PreCommitSpace",
     "PythonLibSpace",
