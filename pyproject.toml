@@ -55,7 +55,7 @@ locked = [
   "rich==15.0.0",
   "typer==0.29.3",
   "typing-extensions==4.16.0",
-  "uv==0.13.14"
+  "uv==0.13.15"
 ]
 lib = [
   "keyring>=25.7.0",
