@@ -451,33 +451,32 @@ See `docs/site/bakelib/managed-content.mdx` for the `.pre-commit-config.yaml` `P
 
 ---
 
-### Service commands (bakelib)
+### Deployable commands (bakelib)
 
-A Bakebook that builds and deploys something takes its service commands from bakelib, picking the class by whether a version flows through `bd`:
+A Bakebook that builds and deploys something (a Deployable) takes its commands from bakelib's tree, picking the class by whether a version flows through `bd` (`src/bakelib/spaces/misc/deployable.py`):
 
-- `BaseServiceUtils`, on bare `Bakebook`, for infra with no artifact (Terraform): `service_name`, `build`, `deploy`, `assert-deploy` and `destroy` stubs to override, and `bd`, which runs `build` then `deploy`.
-- `BaseVersionedServiceSpace`, on `BaseServiceUtils` and `BaseSpace`, for a service that ships an artifact (a Docker image): `build`, `deploy` and `bd` take `--version`. `bd` resolves the version once (the zerv flow version when not given) and passes the same value to `build` and `deploy`.
+- `BaseDeployableSpace`, on `BaseSpace`: `service_name`, and `build`, `deploy`, `bd` and `check-deploy` as stepped commands with no `--version`, grown through `_get_build_steps`, `_get_deploy_steps` and `_get_check_deploy_steps`. `destroy` stays a plain stub.
+- `BaseVersionedDeployableSpace`, on `BaseDeployableSpace`: `build`, `deploy`, `bd` and `check-deploy` take `--version`, and each builder takes the version as its first argument. `build` and `check-deploy` resolve a missing version through zerv (`_determine_new_version`); `bd` resolves it once in its body and passes it to both members; `deploy` passes it on as given, `None` included.
 
-```python
-from bake import console
-from bakelib import BaseVersionedServiceSpace, params
+Rules the tree keeps:
 
-
-class ApiSpace(BaseVersionedServiceSpace):
-    service_name: str | None = "api"
-
-    def build(self, version: params.BuildVersionOption = None) -> None:
-        self.ctx.run(f"docker build -t api:{version} .")
-
-    def deploy(self, version: params.DeployVersionOption = None) -> None:
-        console.echo(f"Deploying api:{version}")
-```
-
-`bd` only computes and passes the version; it never writes it into manifests (`pyproject.toml`, `Cargo.toml`). A Space whose artifact reads them, such as a wheel built into an image, wraps its own `build` in the version bump context:
+- `bd` is `Steps.join(self.build(...), self.deploy(...))`, never `check-deploy`.
+- `fail_fast` is on for `build`, `deploy` and `bd`, off for `check-deploy`. No tiers.
+- `check-deploy` with no steps gets a `no-checks` step that prints "No checks for this project." and passes. It is a step, not a print in the body, because the body also runs at `--plan` and inside a join.
+- The base builders take only what they know; a Space's builder ends in `**options` and relays them to `super()`, so an unknown option fails with `unexpected keyword argument`. The versioned commands and builders carry `# ty: ignore[incompatible-method-override]` for their version parameter.
+- `BaseServiceUtils` is a deprecated subclass alias of `BaseDeployableSpace`. Its `rename-base-service-utils` Migration (`RenameBaseServiceUtils`) finds the project's own classes that subclass it directly (not those in `site-packages`) and rewrites the name in their files; remove the alias and the Migration when it expires.
 
 ```python
-class WheelApiSpace(PythonSpace, BaseVersionedServiceSpace):
-    def build(self, version: params.BuildVersionOption = None) -> None:
-        with self._version_bump_context(version):
-            self.ctx.run(f"docker build -t api:{version} .")
+from functools import partial
+
+from bake import Step, Steps
+from bakelib import BaseVersionedDeployableSpace, PythonSpace
+
+
+class WheelApiSpace(PythonSpace, BaseVersionedDeployableSpace):
+    def _get_build_steps(self, version: str, **options: object) -> Steps[Step]:
+        steps = super()._get_build_steps(version, **options)
+        steps.add({"image-build": Step(lambda: self.ctx.run(f"docker build -t api:{version} ."))})
+        # bd writes no manifest; a Space whose artifact reads one wraps its steps in the bump
+        return steps.add_context("build-version", partial(self._version_bump_context, version))
 ```

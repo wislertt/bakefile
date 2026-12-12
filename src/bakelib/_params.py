@@ -16,10 +16,16 @@ from bake._params import (
 PublishTokenOption = Annotated[str | None, typer.Option(help="Publish token")]
 PublishVersionOption = Annotated[str | None, typer.Option(help="Version to publish")]
 
-BuildVersionOption = Annotated[str | None, typer.Option(help="Version to build")]
+BuildVersionOption = Annotated[
+    str | None, typer.Option(help="Version to build (zerv flow when not given)")
+]
 DeployVersionOption = Annotated[str | None, typer.Option(help="Version to deploy")]
 BdVersionOption = Annotated[
     str | None, typer.Option(help="Version to build and deploy (zerv flow when not given)")
+]
+
+CheckDeployVersionOption = Annotated[
+    str | None, typer.Option(help="Version to check (zerv flow when not given)")
 ]
 
 DurationsOption = Annotated[
@@ -31,6 +37,7 @@ __all__ = [
     "BakeLogVerbosityField",
     "BdVersionOption",
     "BuildVersionOption",
+    "CheckDeployVersionOption",
     "DeployVersionOption",
     "DurationsOption",
     "FastBoolOption",

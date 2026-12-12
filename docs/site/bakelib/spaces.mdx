@@ -11,7 +11,7 @@ pip install "bakefile[lib]"
 
 bakelib is optional. bakefile works without it, and you can write your own Bakebook classes if you prefer different conventions.
 
-A **Space** is a Bakebook preconfigured for a project type. Spaces share a common base and compose through inheritance: `BaseSpace` holds the shared tasks (lint, clean, setup-dev, tools, update, version), then `PythonSpace` and `RustSpace` add language-specific lint, test, and tool setup, and `PythonLibSpace` and `RustLibSpace` add publishing on top. `BaseNodeSpace` does the same for Node, and `BunSpace` and `NpmSpace` name its package manager. `PreCommitSpace`, `GitHubActionsSpace`, `RenovateSpace`, `DvcSpace`, `MintlifySpace`, `BaseVersionedServiceSpace`, `SubmodulesSpace`, and `TrivySpace` extend `BaseSpace` directly; `SecurityGitHubActionsSpace` and `ZervFlowGitHubActionsSpace` build on `GitHubActionsSpace`. A repo lists the ones it wants.
+A **Space** is a Bakebook preconfigured for a project type. Spaces share a common base and compose through inheritance: `BaseSpace` holds the shared tasks (lint, clean, setup-dev, tools, update, version), then `PythonSpace` and `RustSpace` add language-specific lint, test, and tool setup, and `PythonLibSpace` and `RustLibSpace` add publishing on top. `BaseNodeSpace` does the same for Node, and `BunSpace` and `NpmSpace` name its package manager. `PreCommitSpace`, `GitHubActionsSpace`, `RenovateSpace`, `DvcSpace`, `MintlifySpace`, `BaseDeployableSpace`, `SubmodulesSpace`, and `TrivySpace` extend `BaseSpace` directly; `SecurityGitHubActionsSpace` and `ZervFlowGitHubActionsSpace` build on `GitHubActionsSpace`. A repo lists the ones it wants.
 
 How these helpers earn their keep across real repos: [bakefile in practice: the supporting cast](https://wisl.dev/blog/bakefile-supporting-cast/).
 
@@ -30,7 +30,7 @@ How these helpers earn their keep across real repos: [bakefile in practice: the 
 - `RenovateSpace` - manages `.github/renovate.json5`; a files-only Space, so it needs managed content on; root bakebook only
 - `DvcSpace` - DVC data commands, lint and setup; declares the `dvc-push` git hook at pre-push, which keeps `bake dvc gc --cloud` safe, so a bakebook that lists it also lists `PreCommitSpace` and sets `bake_manage_content = True`; root bakebook only
 - `MintlifySpace` - Mintlify docs commands: `docs` and `docs-check`, which `bake lint --slow` runs ([MintlifySpace](#mintlifyspace))
-- `BaseVersionedServiceSpace` - service commands with one version for `build` and `deploy` ([Services](#services))
+- `BaseDeployableSpace`, `BaseVersionedDeployableSpace` - `build`, `deploy`, `bd` and `check-deploy` as stepped commands, without or with one version ([Deployables](#deployables))
 - `SubmodulesSpace` - sync git submodules; works in a non-root bakebook too
 - `TrivySpace` - local trivy scan with `bake scan`, kept out of `lint` ([TrivySpace](#trivyspace))
 - `FnoxSpace` - installs `age`, `fnox` and `bws`, makes the age key, swaps in the fnox-backed secret cache and reads seed secrets from `fnox_seed_secrets` ([Secrets](/bakelib/secrets))
@@ -121,47 +121,72 @@ Available commands:
 
 It installs the CLI through mise as the `mint` npm package. The site lives in `docs/site` by default; set `mintlify_docs_dir` to move it. The Space manages no site content: `docs.json`, the pages and `.mintignore` stay yours.
 
-## Services
+## Deployables
 
-bakelib has two bases for something you build and deploy, split by whether a version flows through `bd`. Override the commands you need; the rest report that they are not available.
+A Deployable is something a project builds and then deploys: a Library or a Service. Its Spaces form one tree:
 
-`BaseServiceUtils` is a Utils, not a Space: it adds `build`, `deploy`, `assert-deploy`, `destroy` and `bd` (build, then deploy) to any Bakebook, with a `service_name` field. Use it for infra with no artifact, such as Terraform, where a version means nothing:
+```text
+BaseDeployableSpace              build, deploy, bd, check-deploy (no --version)
+└── BaseVersionedDeployableSpace build --version, bd --version (resolved once), check-deploy --version
+```
+
+A Service project subclasses one of the two directly. All four commands are [stepped commands](/concepts/stepped-commands): each starts with no steps, and you add yours by name in its builder (`_get_build_steps`, `_get_deploy_steps`, `_get_check_deploy_steps`), so `--plan`, `--include` and `--exclude` work on each.
+
+- `bd` is a join of `build` and `deploy`: `bake bd` runs the steps `bake build` then `bake deploy` would, in one plan. It does not run `check-deploy`.
+- `check-deploy` checks that the deployment succeeded and is healthy, and runs after `deploy`. With no steps it prints "No checks for this project." and passes, so CI can call it unconditionally.
+- `build`, `deploy` and `bd` stop at the first failed step; `check-deploy` runs every check. None of them has tiers.
+- `destroy` stays a plain command, which reports that it is not available until you override it.
+
+`BaseDeployableSpace` fits infra with no artifact, such as Terraform, where a version means nothing:
 
 ```python
-from bake import Bakebook
-from bakelib import BaseServiceUtils
+from bake import Step, Steps
+from bakelib import BaseDeployableSpace
 
 
-class Infra(BaseServiceUtils, Bakebook):
+class Infra(BaseDeployableSpace):
     service_name: str | None = "network"
 
-    def deploy(self) -> None:
-        self.ctx.run("terraform apply")
+    def _get_deploy_steps(self, **options: object) -> Steps[Step]:
+        steps = super()._get_deploy_steps(**options)
+        return steps.add({"terraform-apply": Step(lambda: self.ctx.run("terraform apply"))})
 
 
 bakebook = Infra()
 ```
 
-`BaseVersionedServiceSpace` is a Space for a service that ships an artifact, such as a Docker image. `build`, `deploy` and `bd` take `--version`; `bd` resolves the version once (the zerv flow version when not given) and passes the same value to both steps, so the image you build is the one you deploy:
+`BaseVersionedDeployableSpace` fits a Service that ships an artifact, such as a Docker image. `build`, `bd` and `check-deploy` resolve the version from git through zerv when `--version` is not given; `bd` resolves it once and passes the same value to both members, so the image you build is the one you deploy. `deploy` takes `--version` too but leaves it as given, so a Space can read it off the built image instead. Each builder takes the version first:
 
 ```python
-from bakelib import BaseVersionedServiceSpace, params
+from bake import Step, Steps
+from bakelib import BaseVersionedDeployableSpace
 
 
-class Api(BaseVersionedServiceSpace):
+class Api(BaseVersionedDeployableSpace):
     service_name: str | None = "api"
 
-    def build(self, version: params.BuildVersionOption = None) -> None:
-        self.ctx.run(f"docker build -t api:{version} .")
+    def _get_build_steps(self, version: str, **options: object) -> Steps[Step]:
+        steps = super()._get_build_steps(version, **options)
+        return steps.add({"image-build": Step(lambda: self.ctx.run(f"docker build -t api:{version} ."))})
 
-    def deploy(self, version: params.DeployVersionOption = None) -> None:
-        self.ctx.run(f"docker push api:{version}")
+    def _get_deploy_steps(self, version: str | None, **options: object) -> Steps[Step]:
+        steps = super()._get_deploy_steps(version, **options)
+        return steps.add({"image-push": Step(lambda: self.ctx.run(f"docker push api:{version}"))})
 
 
 bakebook = Api()
 ```
 
-`bake bd` writes no version into `pyproject.toml` or `Cargo.toml`. If the artifact reads it (a wheel built into the image), wrap your own `build` in `self._version_bump_context(version)`.
+A builder ends in `**options` and passes them to `super()`; the base builders take only what they know, so an option no builder takes fails with Python's `unexpected keyword argument` error. A Space that adds an option writes the command that takes it and relays it through the builders, and overrides `bd` too when the join should take it ([An option one Space owns](/concepts/stepped-commands#an-option-one-space-owns)).
+
+`bake bd` writes no version into `pyproject.toml` or `Cargo.toml`. If the artifact reads it (a wheel built into the image), add a context around your build steps that enters `self._version_bump_context(version)`.
+
+### Renamed from the Service classes
+
+- `BaseServiceUtils` is a deprecated alias of `BaseDeployableSpace`. Its `rename-base-service-utils` Migration renames it in your project's files, so `bake setup-dev` or `bake update` moves you over; the alias goes when the Migration expires. It is now a Space, so a project on it also gets `BaseSpace`'s commands.
+- `BaseVersionedServiceSpace` is renamed to `BaseVersionedDeployableSpace`, with no alias.
+- `assert-deploy` is renamed to `check-deploy`, with no alias: change any `bake assert-deploy` in CI, and move an `assert_deploy` override into `_get_check_deploy_steps`.
+- A `build`, `deploy` or `bd` override that ran the work in the method body becomes steps in the builder.
 
 ## TrivySpace
 

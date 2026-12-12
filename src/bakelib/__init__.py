@@ -14,7 +14,7 @@ if TYPE_CHECKING:
         get_bakebook,
     )
     from bakelib.bakebooks.meta import ForeachCommand, MetaBakebook, SubBakebook
-    from bakelib.bakebooks.misc import BaseServiceUtils, CiVars, CleanUtils
+    from bakelib.bakebooks.misc import CiVars, CleanUtils
     from bakelib.bakebooks.secret import SecretUtils
     from bakelib.factories import (
         BaseFactory,
@@ -55,7 +55,9 @@ if TYPE_CHECKING:
     )
     from bakelib.spaces.lib import BaseLibSpace
     from bakelib.spaces.misc import (
-        BaseVersionedServiceSpace,
+        BaseDeployableSpace,
+        BaseServiceUtils,
+        BaseVersionedDeployableSpace,
         FnoxSpace,
         MintlifySpace,
         RenovateSpace,
@@ -80,13 +82,14 @@ __all__ = [
     "UPDATE_DEFAULT_TIER",
     "UPDATE_PHASES",
     "UPDATE_TIERS",
+    "BaseDeployableSpace",
     "BaseEnv",
     "BaseFactory",
     "BaseLibSpace",
     "BaseNodeSpace",
     "BaseServiceUtils",
     "BaseSpace",
-    "BaseVersionedServiceSpace",
+    "BaseVersionedDeployableSpace",
     "BunSpace",
     "CiStep",
     "CiVars",
@@ -156,7 +159,7 @@ _EXPORTS_BY_MODULE = {  # pre-3.15-lazy
         "get_bakebook",
     ),
     "bakelib.bakebooks.meta": ("ForeachCommand", "MetaBakebook", "SubBakebook"),
-    "bakelib.bakebooks.misc": ("BaseServiceUtils", "CiVars", "CleanUtils"),
+    "bakelib.bakebooks.misc": ("CiVars", "CleanUtils"),
     "bakelib.bakebooks.secret": ("SecretUtils",),
     "bakelib.factories": (
         "BaseFactory",
@@ -197,7 +200,9 @@ _EXPORTS_BY_MODULE = {  # pre-3.15-lazy
     ),
     "bakelib.spaces.lib": ("BaseLibSpace",),
     "bakelib.spaces.misc": (
-        "BaseVersionedServiceSpace",
+        "BaseDeployableSpace",
+        "BaseServiceUtils",
+        "BaseVersionedDeployableSpace",
         "FnoxSpace",
         "MintlifySpace",
         "RenovateSpace",
