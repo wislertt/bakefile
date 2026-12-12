@@ -66,6 +66,7 @@ EXPORTS = {
     "SecurityGitHubActionsSpace",
     "StagingEnvBakebook",
     "SubmodulesSpace",
+    "TokenPermission",
     "TrivySpace",
     "ZervFlowFactory",
     "ZervFlowGitHubActionsSpace",

@@ -42,6 +42,7 @@ if TYPE_CHECKING:
         OptInStep,
         SetupDevStep,
         SetupDevSteps,
+        TokenPermission,
         UpdateStep,
         UpdateSteps,
     )
@@ -124,6 +125,7 @@ __all__ = [
     "StagingEnvBakebook",
     "SubBakebook",
     "SubmodulesSpace",
+    "TokenPermission",
     "TrivySpace",
     "UpdateStep",
     "UpdateSteps",
@@ -182,6 +184,7 @@ _EXPORTS_BY_MODULE = {  # pre-3.15-lazy
         "OptInStep",
         "SetupDevStep",
         "SetupDevSteps",
+        "TokenPermission",
         "UpdateStep",
         "UpdateSteps",
     ),

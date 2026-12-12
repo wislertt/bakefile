@@ -1,10 +1,10 @@
 import re
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import NamedTuple
 
 from bakelib.managed_content import ManagedFile
-from bakelib.spaces.base.steps import CiStep, CiWorkflow
+from bakelib.spaces.base.steps import CiStep, CiWorkflow, TokenPermission
 
 from ._job_text import as_lines, indent, with_step_pins
 
@@ -27,6 +27,30 @@ SHARED_WORKFLOWS: dict[CiWorkflow, SharedWorkflow] = {
     ),
 }
 PUBLISH = SharedWorkflow(".github/workflows/publish.yml", ManagedFile(__package__, "publish.yml"))
+
+
+@dataclass
+class CallerNeeds:
+    secrets: set[str] = field(default_factory=set)
+    permissions: dict[str, TokenPermission] = field(default_factory=dict)
+
+    def add(self, step: CiStep) -> None:
+        self.secrets |= step.secrets
+        for scope, wanted in step.permissions.items():
+            held = self.permissions.get(scope)
+            if held is None or (held.access, wanted.access) == ("read", "write"):
+                self.permissions[scope] = wanted
+            elif held.access == wanted.access and wanted.why not in held.why.split("; "):
+                self.permissions[scope] = TokenPermission(held.access, f"{held.why}; {wanted.why}")
+
+
+def permissions_key(permissions: Mapping[str, TokenPermission]) -> str:
+    if not permissions:
+        return ""
+    # a job's permissions key replaces the workflow's, so the job grants checkout's read again
+    lines = [] if "contents" in permissions else ["    contents: read"]
+    lines += [f"    {scope}: {grant.access} # {grant.why}" for scope, grant in permissions.items()]
+    return "permissions:\n" + as_lines(lines)
 
 
 class HookToolRun(NamedTuple):
@@ -69,21 +93,23 @@ def workflow_call(inputs: Mapping[str, str], secrets: set[str]) -> str:
 
 def _fill(
     workflow: CiWorkflow, shared: SharedWorkflow, stack: StackCi
-) -> tuple[ManagedFile, set[str]]:
+) -> tuple[ManagedFile, CallerNeeds]:
     install = install_step(stack.install_commands)
     managed_file = shared.template.insert("install", install) if install else shared.template
     if stack.cache_paths:
         managed_file = managed_file.insert("cache_paths", as_lines(sorted(stack.cache_paths)))
     taken = set(EDITABLE_OPEN.findall(managed_file.read_template()))
     job_id = workflow.replace("-", "_")
-    secrets: set[str] = set()
+    needs = CallerNeeds()
     for step in stack.steps.values():
         if workflow in step.workflows:
             text = with_step_pins(job_id, step.text.rstrip() + "\n", taken)
             # the last hook ends the job's steps, so its blank line goes above the step
             spaced = f"\n{text}" if step.hook == "after_test" else f"{text}\n"
             managed_file = managed_file.insert(step.hook, spaced)
-            secrets |= step.secrets
+            needs.add(step)
+    if permissions := permissions_key(needs.permissions):
+        managed_file = managed_file.insert("job_permissions", permissions)
     if shared.runs_hook_tool and stack.hook_tool_run is not None:
         tool, command = stack.hook_tool_run
         run = f"- name: run-{tool}\n  run: {command}\n\n"
@@ -100,20 +126,20 @@ def _fill(
             for name, body in stack.test_inputs.items()
             if re.search(rf"\binputs\.{re.escape(name)}\b", text)
         }
-    if call := workflow_call(inputs, secrets):
+    if call := workflow_call(inputs, needs.secrets):
         managed_file = managed_file.insert("workflow_call", call)
-    return managed_file, secrets
+    return managed_file, needs
 
 
 def fill_shared_workflows(
     workflows: dict[str, ManagedFile], stack: StackCi
-) -> dict[CiWorkflow, set[str]]:
+) -> dict[CiWorkflow, CallerNeeds]:
     # only bakelib's own templates have the hooks; a replaced one is the replacer's to fill
     install = install_step(stack.install_commands)
     if workflows.get(PUBLISH.path) == PUBLISH.template and install:
         workflows[PUBLISH.path] = PUBLISH.template.insert("install", install)
-    secrets: dict[CiWorkflow, set[str]] = {}
+    needs: dict[CiWorkflow, CallerNeeds] = {}
     for workflow, shared in SHARED_WORKFLOWS.items():
         if workflows.get(shared.path) == shared.template:
-            workflows[shared.path], secrets[workflow] = _fill(workflow, shared, stack)
-    return secrets
+            workflows[shared.path], needs[workflow] = _fill(workflow, shared, stack)
+    return needs

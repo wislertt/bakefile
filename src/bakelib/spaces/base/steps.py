@@ -1,4 +1,4 @@
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import KW_ONLY, dataclass, field
 from typing import Literal, get_args
 
@@ -8,6 +8,7 @@ from bake.ui.run.step import mark_step
 
 CiHook = Literal["before_tools", "after_install", "after_test"]
 CiWorkflow = Literal["test", "lint"]
+TokenAccess = Literal["read", "write"]
 LintTier = Literal["fast", "slow"]
 SetupDevTier = Literal["project", "tools", "platform"]
 UpdateTier = SetupDevTier
@@ -23,11 +24,18 @@ FNOX_MACHINE_LOCK = "fnox"
 
 
 @dataclass(frozen=True)
+class TokenPermission:
+    access: TokenAccess
+    why: str
+
+
+@dataclass(frozen=True)
 class CiStep:
     hook: CiHook
     text: str
     workflows: frozenset[CiWorkflow] = frozenset({"test", "lint"})
     secrets: frozenset[str] = frozenset()
+    permissions: Mapping[str, TokenPermission] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)

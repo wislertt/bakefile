@@ -19,7 +19,7 @@ from bakelib.managed_content.testing import (
     TemplateSuite,
     _mise_executable,
 )
-from bakelib.spaces.base import BaseSpace, CiStep
+from bakelib.spaces.base import BaseSpace, CiStep, TokenPermission
 from bakelib.spaces.dvc import DvcSpace
 from bakelib.spaces.git_hooks import PreCommitSpace
 from bakelib.spaces.github_actions import (
@@ -96,6 +96,32 @@ class ZervFlowPythonNoSonarSpace(ZervFlowPythonSpace):
     def _get_ci_steps(self) -> dict[str, CiStep]:
         steps = super()._get_ci_steps()
         del steps["sonarqube-scan"]
+        return steps
+
+
+OIDC_STEP = """\
+- name: request-oidc-token
+  run: echo "$ACTIONS_ID_TOKEN_REQUEST_URL"
+"""
+
+
+class ZervFlowOidcStepSpace(ManagedFlow):
+    zerv_flow = ZERV_FLOW
+
+    def _get_ci_steps(self) -> dict[str, CiStep]:
+        step = CiStep(
+            "after_test",
+            OIDC_STEP,
+            workflows=frozenset({"test"}),
+            permissions={"id-token": TokenPermission("write", "request an OIDC token")},
+        )
+        return {**super()._get_ci_steps(), "request-oidc-token": step}
+
+
+class ZervFlowOidcStepDroppedSpace(ZervFlowOidcStepSpace):
+    def _get_ci_steps(self) -> dict[str, CiStep]:
+        steps = super()._get_ci_steps()
+        del steps["request-oidc-token"]
         return steps
 
 
@@ -227,6 +253,8 @@ SUITE = TemplateSuite(
         ZervFlowPythonBunSpace,
         ZervFlowPythonPreCommitSpace,
         ZervFlowPythonNoSonarSpace,
+        ZervFlowOidcStepSpace,
+        ZervFlowOidcStepDroppedSpace,
         ZervFlowMinimalSpace,
         ZervFlowGatesSpace,
         ZervFlowStepsSpace,

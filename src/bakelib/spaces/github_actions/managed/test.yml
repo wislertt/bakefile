@@ -16,6 +16,7 @@ defaults:
 jobs:
     test:
         name: test
+        {% hook job_permissions %}
         strategy:
             fail-fast: false
             matrix:
