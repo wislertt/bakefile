@@ -1,0 +1,20 @@
+# 01: Init steps on a Bakebook
+
+Status: resolved
+
+**What to build:** a bakebook, or a chain of Space and mixin layers, declares its init work as named init steps in a `Steps` collection with the default phases set, resolve and validate. A child gets its parent's collection from an overridable hook through `super()` and adds, inserts after, replaces or removes steps by name; a wrong name raises `StepsError`. Init steps run one at a time in phase order when the bakebook is constructed, for every env. A bakebook that declares none behaves as today and does not load the step engine. See the spec's Init steps, Outcomes, Step type and No step engine at startup decisions.
+
+**Blocked by:** None (can start immediately)
+
+- [x] Init steps from every layer run in phase order: every set before any resolve, every resolve before any validate, declared order within a phase unless `after=` says otherwise
+- [x] A child can add, insert after, replace and remove a parent's init step by name; a wrong name raises `StepsError`
+- [x] An init step's exception comes out of construction unchanged
+- [x] An init step that returns Skip or Warn raises `StepsError` naming the step and saying those outcomes are allowed only in lazy-init steps
+- [x] An init step that sets a run-only field (tier, parallel, machine lock, interactive, nested rows) raises when declared
+- [x] Init steps print no pass or fail lines
+- [x] With EnvBakebooks, init steps run once for every env when `get_bakebook()` builds them
+- [x] A bakebook that overrides no init-step hook does not import the step engine (startup test)
+- [x] A test ports the POC's Cloud Run chain shape (insert before a parent's set step, replace a parent's piece) and shows the workaround-free result
+- [x] Glossary gains **Init step**; the Step entry notes that init steps print no pass or fail line
+- [x] ADR: init steps run at construction for every env, and why (bad config in any env fails at load)
+- [x] Bakebook README describes init steps

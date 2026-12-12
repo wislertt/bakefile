@@ -10,9 +10,50 @@ from typing import Any
 
 _lock = threading.RLock()
 _pending: Callable[[], None] | None = None
+_bootstrapped = False
+_lazy_settings: dict[str, Any] | None = None
 
 
-def setup_logging_when_needed(global_min_log_level: int, **setup_kwargs: Any) -> None:
+class LoggingSetupError(RuntimeError):
+    pass
+
+
+def bootstrap_logging(global_min_log_level: int, **setup_kwargs: Any) -> bool:
+    global _bootstrapped
+    with _lock:
+        if _bootstrapped or _lazy_settings is not None:
+            return False
+        _bootstrapped = True
+        _defer_setup_logging(global_min_log_level, **setup_kwargs)
+        return True
+
+
+def lazy_setup_logging(global_min_log_level: int, **setup_kwargs: Any) -> None:
+    global _lazy_settings
+    settings = {"global_min_log_level": global_min_log_level, **setup_kwargs}
+    with _lock:
+        if _lazy_settings is not None:
+            if settings == _lazy_settings:
+                return
+            keys = [key for key in settings if settings[key] != _lazy_settings.get(key)]
+            first = ", ".join(f"{key}={_lazy_settings.get(key)!r}" for key in keys)
+            second = ", ".join(f"{key}={settings[key]!r}" for key in keys)
+            raise LoggingSetupError(
+                f"Logging is already set up with {first}; a second set-up asked for {second}"
+            )
+        _lazy_settings = settings
+        _defer_setup_logging(global_min_log_level, **setup_kwargs)
+
+
+def _reset_logging_guards() -> None:
+    global _bootstrapped, _lazy_settings
+    with _lock:
+        _bootstrapped = False
+        _lazy_settings = None
+        cancel_pending_setup()
+
+
+def _defer_setup_logging(global_min_log_level: int, **setup_kwargs: Any) -> None:
     def setup() -> None:
         from bake.ui.logger.setup import setup_logging
 

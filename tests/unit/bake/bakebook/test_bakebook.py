@@ -393,15 +393,12 @@ class TestSetupLogging:
     def test_setup_logging_passes_default_thread_local_context(self) -> None:
         from bake.utils.settings import BakeSettings
 
-        class _NoAutoBakebook(Bakebook):
-            _auto_lazy_init: ClassVar[bool] = False
-
         fresh_settings = BakeSettings()
         with (
             patch("bake.bakebook.bakebook.bake_settings", fresh_settings),
             patch.object(BakeSettings, "setup_bake_logging") as mock_setup,
         ):
-            bb = _NoAutoBakebook()
+            bb = Bakebook()
             bb.setup_logging()
 
         mock_setup.assert_called_once()
@@ -415,8 +412,6 @@ class TestSetupLogging:
         user_var: ContextVar[str | None] = ContextVar("user_var", default=None)
 
         class MyBakebook(Bakebook):
-            _auto_lazy_init: ClassVar[bool] = False
-
             def get_bake_log_thread_local_context(self) -> dict[str, ContextVar]:
                 return {"user_var": user_var}
 
@@ -433,30 +428,121 @@ class TestSetupLogging:
 
 
 class TestLazyInit:
-    def test_lazy_init_runs_on_construction(self) -> None:
-        class CustomBakebook(Bakebook):
-            lazy_init_called: ClassVar[bool] = False
+    def test_construction_does_not_run_lazy_init(self) -> None:
+        calls: list[str] = []
 
+        class CustomBakebook(Bakebook):
             def lazy_init(self) -> None:
-                CustomBakebook.lazy_init_called = True
+                calls.append("lazy_init")
 
         CustomBakebook()
-        assert CustomBakebook.lazy_init_called is True
 
-    def test_lazy_init_skipped_when_auto_disabled(self) -> None:
+        assert calls == []
+
+    def test_lazy_init_runs_once(self) -> None:
+        calls: list[str] = []
+
         class CustomBakebook(Bakebook):
-            _auto_lazy_init: ClassVar[bool] = False
-            lazy_init_called: ClassVar[bool] = False
-
             def lazy_init(self) -> None:
-                CustomBakebook.lazy_init_called = True
+                calls.append("lazy_init")
 
-        CustomBakebook()
-        assert CustomBakebook.lazy_init_called is False
+        bb = CustomBakebook()
+        bb.lazy_init()
+        bb.lazy_init()
+
+        assert calls == ["lazy_init"]
+
+    def test_lazy_init_guard_is_per_instance(self) -> None:
+        calls: list[str] = []
+
+        class CustomBakebook(Bakebook):
+            def lazy_init(self) -> None:
+                calls.append("lazy_init")
+
+        CustomBakebook().lazy_init()
+        CustomBakebook().lazy_init()
+
+        assert calls == ["lazy_init", "lazy_init"]
+
+    def test_raising_lazy_init_runs_again_on_next_call(self) -> None:
+        calls: list[str] = []
+
+        class CustomBakebook(Bakebook):
+            def lazy_init(self) -> None:
+                super().lazy_init()
+                calls.append("lazy_init")
+                if len(calls) == 1:
+                    raise RuntimeError("heavy set-up failed")
+
+        bb = CustomBakebook()
+        with pytest.raises(RuntimeError, match="heavy set-up failed"):
+            bb.lazy_init()
+        bb.lazy_init()
+        bb.lazy_init()
+
+        assert calls == ["lazy_init", "lazy_init"]
+
+    def test_override_chain_with_super_runs_every_layer_once(self) -> None:
+        calls: list[str] = []
+
+        class Parent(Bakebook):
+            def lazy_init(self) -> None:
+                super().lazy_init()
+                calls.append("parent")
+
+        class Mixin:
+            def lazy_init(self) -> None:
+                super().lazy_init()  # ty: ignore[missing-attribute]
+                calls.append("mixin")
+
+        class Child(Mixin, Parent):
+            def lazy_init(self) -> None:
+                super().lazy_init()
+                calls.append("child")
+
+        bb = Child()
+        bb.lazy_init()
+        bb.lazy_init()
+
+        assert calls == ["parent", "mixin", "child"]
+
+    def test_override_calling_lazy_init_again_runs_it_once(self) -> None:
+        calls: list[str] = []
+
+        class CustomBakebook(Bakebook):
+            def lazy_init(self) -> None:
+                super().lazy_init()
+                calls.append("lazy_init")
+                self.lazy_init()
+
+        bb = CustomBakebook()
+        bb.lazy_init()
+        bb.lazy_init()
+
+        assert calls == ["lazy_init"]
+
+    def test_parent_calling_lazy_init_again_runs_the_chain_once(self) -> None:
+        calls: list[str] = []
+
+        class Parent(Bakebook):
+            def lazy_init(self) -> None:
+                super().lazy_init()
+                calls.append("parent")
+                self.lazy_init()
+
+        class Child(Parent):
+            def lazy_init(self) -> None:
+                super().lazy_init()
+                calls.append("child")
+
+        Child().lazy_init()
+
+        assert calls == ["parent", "child"]
 
     def test_default_lazy_init_calls_setup_logging(self) -> None:
+        bb = Bakebook()
         with patch.object(Bakebook, "setup_logging") as mock_setup:
-            Bakebook()
+            bb.lazy_init()
         mock_setup.assert_called_once()
 
 

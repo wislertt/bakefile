@@ -131,3 +131,10 @@ bake --no-log-pretty build     # JSON logs
 ### Advanced
 
 For advanced needs, override `setup_logging()` (e.g. a custom JSON sink like `GCPJsonSink` for GCP Cloud Logging) or `get_bake_log_thread_local_context()` (inject trace IDs into each log line) on your Bakebook.
+
+### When logging is set up
+
+1. Before your `bakefile.py` loads, bake sets up logging from the flags and env vars above, so an error while loading is logged.
+2. Just before the first command of your bakebook runs, its `lazy_init()` runs the `lazy_setup_logging` lazy-init step, which calls `setup_logging()` and replaces that first set-up with your bakebook's fields and any `setup_logging()` override. `-v` and an explicit `--bake-log` still win over the bakebook's `bake_log_verbosity` and `bake_log`.
+
+Either way, loguru loads only when a log line clears the verbosity floor or a task imports it, so a run that logs nothing stays fast. Logging is set up once per process: calling `setup_logging()` again with the same settings does nothing, and with different settings raises `LoggingSetupError`.

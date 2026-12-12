@@ -1,3 +1,4 @@
+import functools
 import logging
 import types
 import warnings
@@ -6,7 +7,7 @@ from contextvars import ContextVar
 from dataclasses import dataclass
 from functools import cached_property
 from inspect import get_annotations, getattr_static
-from typing import Annotated, Any, ClassVar
+from typing import TYPE_CHECKING, Annotated, Any, ClassVar
 
 import typer
 from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, field_validator
@@ -20,6 +21,7 @@ from bake._typer_compat import TyperCommand, TyperGroup, get_current_context
 from bake.cli.common.context import BakeCommand, Context
 from bake.utils.constants import (
     BAKE_COMMAND_KWARGS,
+    BAKE_LAZY_INIT_GUARD,
     BAKE_REDECORATE,
     BAKE_REDECORATED_FROM,
     DEFAULT_BAKE_LOG,
@@ -32,6 +34,10 @@ from bake.utils.exceptions import (
     ContextNotAvailableError,
 )
 from bake.utils.settings import bake_settings
+
+if TYPE_CHECKING:
+    from bake.steps.init import InitStep
+    from bake.steps.steps import Steps
 
 logger = logging.getLogger(__name__)
 
@@ -436,27 +442,16 @@ class Bakebook(BaseSettings):
         env_file=".env", env_file_encoding="utf-8", extra="ignore"
     )
 
-    # Logging lifecycle:
-    # - CLI initial setup: before bakebook object is loaded (CLI args/env vars)
-    # - CLI post-bakebook setup: after bakebook object is loaded (bakebook fields)
-    # - User explicit setup: setup_logging() called directly by user (non-CLI entry)
-
     bake_log: str = (
-        # Logging config (level per module).
-        # Affects CLI post-bakebook setup and user explicit setup.
-        # Can also be set via CLI `--bake-log` or env `BAKE_LOG` (CLI initial setup).
+        # under the CLI an explicit --bake-log or BAKE_LOG wins over it
         DEFAULT_BAKE_LOG
     )
     bake_log_verbosity: BakeLogVerbosityField = (
-        # Global log-level floor: 0 = silent, 1 = WARNING+, 2 = INFO+, 3 = DEBUG+.
-        # Only affects non-CLI entry (e.g. `uv run test.py`).
-        # CLI entry is fully controlled by `-v`/`-vv`/`-vvv` flags (CLI initial setup).
+        # under the CLI, -v/-vv/-vvv always win over it
         DEFAULT_BAKE_LOG_VERBOSITY
     )
     bake_log_pretty: bool = (
-        # Use pretty log format (vs JSON). Affects CLI post-bakebook setup and user explicit setup.
-        # Can also be set via CLI `--log-pretty`/`--no-log-pretty` or env `BAKE_LOG_PRETTY`
-        # (CLI initial setup).
+        # unlike bake_log, it wins over the CLI's --log-pretty once lazy_init sets up logging
         DEFAULT_BAKE_LOG_PRETTY
     )
 
@@ -470,14 +465,12 @@ class Bakebook(BaseSettings):
         []
     )
 
-    _auto_lazy_init: ClassVar[bool] = (
-        # True: __init__ auto-calls lazy_init(). Set False to defer it, then
-        # call lazy_init() manually when construction shouldn't run lazy init work yet.
-        True
-    )
+    _lazy_init_done: bool = PrivateAttr(default=False)  # NOSONAR
+    _lazy_init_outermost: Callable[..., None] | None = PrivateAttr(default=None)
 
     def __init_subclass__(cls, **kwargs: Any) -> None:
         super().__init_subclass__(**kwargs)
+        cls._guard_lazy_init()
         # The merged snapshot is born before type.__new__ (pydantic injects it
         # into the namespace), making this the earliest correctable point. Keep
         # this write early: later placement leaves a window where pydantic
@@ -520,8 +513,7 @@ class Bakebook(BaseSettings):
     def __init__(self, **kwargs: Any) -> None:
         super().__init__(**kwargs)
         self._register_marked_methods()
-        if type(self)._auto_lazy_init:
-            self.lazy_init()
+        self._run_init_steps()
 
     def _get_command_kwargs(self, method: CommandFunction) -> CommandKwargs | None:
         """Get command kwargs from a method, static method, or class method."""
@@ -612,7 +604,7 @@ class Bakebook(BaseSettings):
                 f"Cannot register command '{cmd_name}' in group '{cmd_kwargs.group_name}': "
                 f"a command with this name already exists in the group"
             )
-        group.app.command(**cmd_kwargs.to_typer_kwargs())(method)
+        group.app.command(**cmd_kwargs.to_typer_kwargs())(self._lazy_init_first(method))
 
     def _register_app_command(
         self, method: CommandFunction, cmd_kwargs: CommandKwargs, cmd_name: str
@@ -631,7 +623,7 @@ class Bakebook(BaseSettings):
             raise CommandConflictError(
                 f"Cannot register command '{cmd_name}': a command with this name already exists"
             )
-        self._app.command(**cmd_kwargs.to_typer_kwargs())(method)
+        self._app.command(**cmd_kwargs.to_typer_kwargs())(self._lazy_init_first(method))
 
     def _get_or_create_group(self, name: str) -> CommandGroup:
         """Get existing command group or create with config from get_group_kwargs()."""
@@ -677,8 +669,76 @@ class Bakebook(BaseSettings):
         """Override to inject ContextVars into bake's logger output."""
         return {}
 
+    def get_init_steps(self) -> "Steps[InitStep]":
+        from bake.steps.init import base_init_steps  # pre-3.15-lazy
+
+        return base_init_steps()
+
+    def get_lazy_init_steps(self) -> "Steps[InitStep]":
+        from bake.steps.init import base_lazy_init_steps  # pre-3.15-lazy
+
+        return base_lazy_init_steps(self.setup_logging)
+
+    @classmethod
+    def _overrides(cls, hook: str) -> bool:
+        return getattr(cls, hook) is not getattr(Bakebook, hook)
+
+    def _run_init_steps(self) -> None:
+        if not self._overrides("get_init_steps"):
+            return
+        from bake.steps.init import run_init_steps  # pre-3.15-lazy
+
+        run_init_steps(self.get_init_steps())
+
+    def _lazy_init_first(self, command: Callable[..., Any]) -> Callable[..., Any]:
+        is_method = isinstance(command, types.MethodType)
+        function = command.__func__ if is_method else command
+
+        @functools.wraps(function)
+        def run(*args: Any, **kwargs: Any) -> Any:
+            self.lazy_init()
+            return function(*args, **kwargs)
+
+        # bound, so the signature typer reads drops self as it does for the method
+        return types.MethodType(run, command.__self__) if is_method else run
+
     def lazy_init(self) -> None:
-        self.setup_logging()
+        if not self._overrides("get_lazy_init_steps"):
+            self.setup_logging()
+            return
+        from bake.steps.init import run_lazy_init_steps  # pre-3.15-lazy
+
+        run_lazy_init_steps(self.get_lazy_init_steps())
+
+    @classmethod
+    def _guard_lazy_init(cls) -> None:
+        lazy_init = cls.lazy_init
+        if getattr(lazy_init, BAKE_LAZY_INIT_GUARD, False):
+            return
+
+        @functools.wraps(lazy_init)
+        def lazy_init_once(self: "Bakebook") -> None:
+            self._run_lazy_init_once(lazy_init_once, lazy_init)
+
+        setattr(lazy_init_once, BAKE_LAZY_INIT_GUARD, True)
+        cls.lazy_init = lazy_init_once  # ty: ignore[invalid-assignment]
+
+    def _run_lazy_init_once(
+        self, guarded: Callable[..., None], lazy_init: Callable[["Bakebook"], None]
+    ) -> None:
+        outermost = self._lazy_init_outermost
+        if self._lazy_init_done or guarded is outermost:
+            return
+        if outermost is not None:
+            # a parent's lazy_init reached through super()
+            lazy_init(self)
+            return
+        self._lazy_init_outermost = guarded
+        try:
+            lazy_init(self)
+        finally:
+            self._lazy_init_outermost = None
+        self._lazy_init_done = True
 
     def setup_logging(self) -> None:
         bake_settings.setup_bake_logging(
@@ -707,7 +767,7 @@ class Bakebook(BaseSettings):
         if cls is None:
             cls = BakeCommand
 
-        return self._app.command(
+        register = self._app.command(
             name=name,
             cls=cls,
             context_settings=context_settings,
@@ -721,3 +781,12 @@ class Bakebook(BaseSettings):
             deprecated=deprecated,
             rich_help_panel=rich_help_panel,
         )
+
+        def decorator(f: CommandFunctionType) -> CommandFunctionType:
+            register(self._lazy_init_first(f))
+            return f
+
+        return decorator
+
+
+Bakebook._guard_lazy_init()

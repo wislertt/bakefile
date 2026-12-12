@@ -20,8 +20,15 @@ from bake.utils.constants import DEFAULT_BAKEBOOK_NAME, DEFAULT_FILE_NAME
 from bake.utils.settings import BakeSettings
 
 
+def _set_up(obj: BakefileObject) -> None:
+    # the CLI's order: bootstrap before load, then the bakebook's set-up at its first command
+    obj.bootstrap_logging()
+    if obj.bakebook is not None:
+        obj.bakebook.setup_logging()
+
+
 def _make_obj(
-    bake_log: str = "debug",
+    bake_log: str | None = None,
     bake_log_verbosity: int = 0,
     bakebook: Bakebook | None = None,
 ) -> BakefileObject:
@@ -66,7 +73,7 @@ class TestVerbosityFloorBehavior:
         hidden_levels: list[int],
     ) -> None:
         obj = _make_obj(bake_log="debug", bake_log_verbosity=verbosity)
-        obj.setup_logging()
+        _set_up(obj)
 
         logger = logging.getLogger(f"test_verbosity_floor_{verbosity}")
         messages = {
@@ -97,7 +104,7 @@ class TestPerModuleWithVerbosityFloor:
     def test_per_module_debug_blocked_by_floor(self, capsys: pytest.CaptureFixture[str]) -> None:
         """myapp=debug is blocked when verbosity floor is WARNING."""
         obj = _make_obj(bake_log="warning,myapp=debug", bake_log_verbosity=1)
-        obj.setup_logging()
+        _set_up(obj)
 
         logging.getLogger("myapp.blocked").debug("myapp debug blocked")
         logging.getLogger("other").warning("other warning passes")
@@ -109,7 +116,7 @@ class TestPerModuleWithVerbosityFloor:
     def test_per_module_debug_allowed_at_vvv(self, capsys: pytest.CaptureFixture[str]) -> None:
         """myapp=debug passes when verbosity floor is DEBUG (-vvv)."""
         obj = _make_obj(bake_log="warning,myapp=debug", bake_log_verbosity=3)
-        obj.setup_logging()
+        _set_up(obj)
 
         logging.getLogger("myapp.allowed").debug("myapp debug allowed")
         logging.getLogger("other").debug("other debug blocked by filter")
@@ -130,7 +137,7 @@ class TestBakebookConfigIntegration:
         """BakefileObject.setup_logging() uses bakebook's bake_log when bakebook exists."""
         bb = Bakebook(bake_log="warning,bake=debug", bake_log_verbosity=0)
         obj = _make_obj(bake_log_verbosity=3, bakebook=bb)
-        obj.setup_logging()
+        _set_up(obj)
 
         logging.getLogger("bake.integration").debug("bake debug from bakebook")
         logging.getLogger("other").debug("other debug blocked")
@@ -147,7 +154,7 @@ class TestBakebookConfigIntegration:
         """BakefileObject verbosity (from CLI) takes precedence over bakebook's."""
         bb = Bakebook(bake_log="debug", bake_log_verbosity=3)
         obj = _make_obj(bake_log_verbosity=1, bakebook=bb)
-        obj.setup_logging()
+        _set_up(obj)
 
         logging.getLogger("test").debug("debug suppressed by CLI verbosity")
         logging.getLogger("test").warning("warning passes")
@@ -172,39 +179,6 @@ class TestBakebookConfigIntegration:
         assert "custom debug appears" in captured.err
         assert "other debug hidden" not in captured.err
         assert "other info appears" in captured.err
-
-    def test_cli_setup_logging_passes_bakebook_thread_local_context(self) -> None:
-        """BakefileObject.setup_logging() forwards bakebook's thread_local_context (CLI path)."""
-        from contextvars import ContextVar
-
-        user_var: ContextVar[str | None] = ContextVar("user_var", default=None)
-
-        class MyBakebook(Bakebook):
-            def get_bake_log_thread_local_context(self) -> dict[str, ContextVar]:
-                return {"user_var": user_var}
-
-        bb = MyBakebook()
-        obj = _make_obj(bake_log_verbosity=3, bakebook=bb)
-        with (
-            patch("bake.cli.common.obj.bake_settings", BakeSettings()),
-            patch.object(BakeSettings, "setup_bake_logging") as mock_setup,
-        ):
-            obj.setup_logging()
-
-        mock_setup.assert_called_once()
-        assert mock_setup.call_args.kwargs["thread_local_context"] == {"user_var": user_var}
-
-    def test_cli_setup_logging_thread_local_context_empty_without_bakebook(self) -> None:
-        """BakefileObject.setup_logging() uses {} thread_local_context when no bakebook."""
-        obj = _make_obj(bake_log_verbosity=3, bakebook=None)
-        with (
-            patch("bake.cli.common.obj.bake_settings", BakeSettings()),
-            patch.object(BakeSettings, "setup_bake_logging") as mock_setup,
-        ):
-            obj.setup_logging()
-
-        mock_setup.assert_called_once()
-        assert mock_setup.call_args.kwargs["thread_local_context"] == {}
 
 
 class TestThreadLocalContextEndToEnd:

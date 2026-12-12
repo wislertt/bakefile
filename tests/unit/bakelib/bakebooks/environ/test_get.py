@@ -1,4 +1,4 @@
-from typing import ClassVar
+from pathlib import Path
 
 import pytest
 
@@ -6,6 +6,28 @@ from bakelib.bakebooks.environ import EnvBakebook
 from bakelib.bakebooks.environ.base import BaseEnv
 from bakelib.bakebooks.environ.get import get_bakebook
 from tests.utils.bakebook import DevEnvBB, ProdEnvBB, StagingEnvBB
+from tests.utils.cli import CMD_BAKE, RunCli
+
+ENV_BAKEFILE = """\
+from bake import InitStep, Steps, command
+from bakelib.bakebooks.environ import BaseEnv, EnvBakebook, get_bakebook
+
+
+class Book(EnvBakebook[BaseEnv]):
+    def get_init_steps(self) -> Steps[InitStep]:
+        step = InitStep(lambda: print(f"init steps ran for {self.env}"), at="set")
+        return super().get_init_steps().add({"record": step})
+
+    def lazy_init(self) -> None:
+        print(f"lazy_init ran for {self.env}")
+
+    @command()
+    def hello(self) -> None:
+        print(f"hello ran for {self.env}")
+
+
+bakebook = get_bakebook([Book(env=BaseEnv("dev")), Book(env=BaseEnv("prod"))])
+"""
 
 
 class TestGetBakebook:
@@ -93,95 +115,40 @@ class TestGetBakebook:
 
 
 class TestGetBakebookLazyInit:
-    def test_lazy_init_called_by_default(self):
-        """lazy_init is called by default when selecting bakebook."""
-
-        class CustomBakebook(DevEnvBB):
-            lazy_init_called: ClassVar[bool] = False
-
-            def lazy_init(self) -> None:
-                CustomBakebook.lazy_init_called = True
-
-        bb = CustomBakebook()
-        result = get_bakebook([bb])
-
-        assert result.lazy_init_called is True
-
-    def test_lazy_init_false_skips_call(self):
-        """lazy_init=False skips the lazy_init call."""
-
-        class CustomBakebook(DevEnvBB):
-            lazy_init_called: ClassVar[bool] = False
-
-            def lazy_init(self) -> None:
-                CustomBakebook.lazy_init_called = True
-
-        bb = CustomBakebook()
-        result = get_bakebook([bb], lazy_init=False)
-
-        assert result.lazy_init_called is False
-
-    def test_lazy_init_called_with_exact_env_match(self, monkeypatch: pytest.MonkeyPatch):
-        """lazy_init is called when exact env match is found."""
-
-        class CustomBakebook(ProdEnvBB):
-            lazy_init_called: ClassVar[bool] = False
-
-            def lazy_init(self) -> None:
-                CustomBakebook.lazy_init_called = True
-
-        bb_dev = DevEnvBB()
-        bb_prod = CustomBakebook()
-        monkeypatch.setenv("ENV", "prod")
-
-        result = get_bakebook([bb_dev, bb_prod])
-
-        assert result is bb_prod
-        assert result.lazy_init_called is True
-
-    def test_lazy_init_called_with_fallback_to_lowest_priority(self):
-        """lazy_init is called when falling back to lowest priority."""
-
-        class CustomBakebook(DevEnvBB):
-            lazy_init_called: ClassVar[bool] = False
-
-            def lazy_init(self) -> None:
-                CustomBakebook.lazy_init_called = True
-
-        bb_dev = CustomBakebook()
-        bb_prod = ProdEnvBB()
-
-        result = get_bakebook([bb_dev, bb_prod])
-
-        assert result is bb_dev
-        assert result.lazy_init_called is True
-
-    def test_multiple_bakebooks_lazy_init_only_called_on_selected(
-        self, monkeypatch: pytest.MonkeyPatch
-    ):
-        """Only the selected bakebook has lazy_init called."""
+    def test_selecting_does_not_run_lazy_init(self, monkeypatch: pytest.MonkeyPatch):
+        calls: list[str] = []
 
         class CustomDev(DevEnvBB):
-            lazy_init_called: ClassVar[bool] = False
-
             def lazy_init(self) -> None:
-                CustomDev.lazy_init_called = True
+                calls.append("dev")
 
         class CustomProd(ProdEnvBB):
-            lazy_init_called: ClassVar[bool] = False
-
             def lazy_init(self) -> None:
-                CustomProd.lazy_init_called = True
+                calls.append("prod")
 
-        bb_dev = CustomDev()
-        bb_prod = CustomProd()
         monkeypatch.setenv("ENV", "prod")
+        bb_prod = CustomProd()
 
-        result = get_bakebook([bb_dev, bb_prod])
+        result = get_bakebook([CustomDev(), bb_prod])
 
         assert result is bb_prod
-        assert bb_prod.lazy_init_called is True
-        assert bb_dev.lazy_init_called is False
+        assert calls == []
+
+    def test_init_steps_run_for_every_env_and_lazy_init_for_the_selected_one(
+        self, tmp_path: Path, run_cli: RunCli, monkeypatch: pytest.MonkeyPatch
+    ):
+        (tmp_path / "bakefile.py").write_text(ENV_BAKEFILE)
+        monkeypatch.setenv("ENV", "prod")
+
+        captured = run_cli(command=CMD_BAKE, dir_path=tmp_path, args=["hello"])
+
+        assert captured.exit_code == 0
+        assert captured.out.splitlines() == [
+            "init steps ran for dev",
+            "init steps ran for prod",
+            "lazy_init ran for prod",
+            "hello ran for prod",
+        ]
 
 
 class TestGetBakebookFallbackEnv:

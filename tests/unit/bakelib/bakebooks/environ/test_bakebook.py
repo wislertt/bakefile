@@ -96,7 +96,7 @@ class TestEnvBakebook:
         assert dump["env"] == BaseEnv("dev")
         assert str(dump["env"]) == "dev"
 
-    def test_env_bakebook_skips_auto_lazy_init_on_construction(self) -> None:
+    def test_env_bakebook_construction_does_not_run_lazy_init(self) -> None:
         class CustomDev(DevEnvBB):
             lazy_init_called: ClassVar[bool] = False
 

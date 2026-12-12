@@ -114,4 +114,15 @@ bb.setup_logging()  # Uses own bake_log and bake_log_verbosity
 - Default output is JSON format (`is_pretty_log=False`) for machine parsing
 - Use `is_pretty_log=True` for human-readable output in development
 
+### Logging lifecycle
+
+Logging set-up has two entry points in `deferred.py`, each guarded in code. Both defer Loguru as above.
+
+1. **`bootstrap_logging`**: the CLI's set-up before any bakefile loads, from CLI args and env vars (`BakeSettings.bootstrap_bake_logging`), so errors while loading are logged. Armed once per process; a second call, or one after `lazy_setup_logging`, does nothing. Where no bakebook command runs (a `bakefile` CLI command, a missing bakefile), it stays in force.
+2. **`lazy_setup_logging`**: the bakebook's set-up. `lazy_init()` runs its `lazy_setup_logging` lazy-init step, which calls the bakebook's `setup_logging()`, which calls `BakeSettings.setup_bake_logging`, which calls `lazy_setup_logging`. It replaces the bootstrap and runs once per process: a second call with the same settings does nothing, one with different settings raises `LoggingSetupError` naming both. An override of `setup_logging()` (a custom JSON sink) applies under `bake` too. The CLI runs no set-up of its own after the bakefile loads.
+
+Under `bake`, the CLI's `-v` always wins over the bakebook's `bake_log_verbosity`, and an explicit `--bake-log` (or env `BAKE_LOG`) wins over its `bake_log`: `bootstrap_bake_logging` records them and `setup_bake_logging` applies them. Before, an explicit `--bake-log` never reached a loaded bakebook: the CLI's second set-up read the bakebook's `bake_log` field, so the field won. bake holds the CLI's values on the process-wide `bake_settings`, so they override every later `setup_bake_logging` call in the process too, a `setup_logging()` override's included.
+
+Tests reset both guards with the private `bake_settings._reset_logging()` (the autouse `reset_all_logger_state` fixture does it); it is not public API.
+
 ---

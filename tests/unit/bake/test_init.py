@@ -5,9 +5,11 @@ import pytest
 
 import bake
 from bake.bakebook.stepped import SteppedOptions, stepped_command, stepped_options
+from bake.steps.init import InitStep
 from bake.steps.steps import Skip, Step, StepOutcome, Steps, StepsError, Warn
 
 STEPPED_EXPORTS = {
+    "InitStep": InitStep,
     "Skip": Skip,
     "Step": Step,
     "StepOutcome": StepOutcome,

@@ -47,7 +47,9 @@ def mock_ctx(tmp_path: Path):
 
 @pytest.fixture(scope="function", autouse=True)
 def reset_all_logger_state():
+    bake_settings._reset_logging()
     yield
+    bake_settings._reset_logging()
     loguru.logger.remove()
     reset_all_logging_states()
 
