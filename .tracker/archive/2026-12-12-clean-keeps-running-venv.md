@@ -1,0 +1,3 @@
+- **Automated checks**: `bake -n clean` lists nothing, because under a dry run `ctx.run` fakes `git clean -fdX -n` with empty stdout, so `remove_git_clean_candidates` in `src/bakelib/bakebooks/misc/clean.py` gets no paths and the dry run cannot show what clean would remove.
+- **Navigation**: setup-dev's `clean` step calls `BaseSpace.clean` from `src/bakelib/spaces/base/_tools.py`, whose code is in `src/bakelib/bakebooks/misc/clean.py`; no doc points from the step to the module.
+- **Read**: `docs/agents/debrief.md`

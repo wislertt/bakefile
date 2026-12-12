@@ -107,6 +107,31 @@ class TestRemoveGitCleanCandidates:
         assert "git repository" in captured.out
         assert git_dir.exists()
 
+    def test_skips_running_environment(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
+    ) -> None:
+        monkeypatch.chdir(tmp_path)
+        venv = tmp_path / ".venv"
+        (venv / "bin").mkdir(parents=True)
+        monkeypatch.setattr("sys.prefix", str(venv))
+
+        remove_git_clean_candidates("Would remove .venv/", set(), dry_run=False)
+
+        captured = capsys.readouterr()
+        assert "running environment" in captured.out
+        assert venv.exists()
+
+    def test_removes_environment_bake_is_not_running_from(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.chdir(tmp_path)
+        (tmp_path / ".venv").mkdir()
+        monkeypatch.setattr("sys.prefix", str(tmp_path / "elsewhere"))
+
+        remove_git_clean_candidates("Would remove .venv/", set(), dry_run=False)
+
+        assert not (tmp_path / ".venv").exists()
+
     def test_skips_excluded_patterns(self, tmp_path: Path, capsys: pytest.CaptureFixture) -> None:
         import os
 

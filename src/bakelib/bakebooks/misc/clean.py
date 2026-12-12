@@ -1,4 +1,5 @@
 import shutil
+import sys
 from pathlib import Path
 from typing import Annotated
 
@@ -56,6 +57,11 @@ def remove_git_clean_candidates(
 
         if path.is_dir() and (path / ".git").exists():
             _skip_msg(path, "git repository ", dry_run)
+            continue
+
+        # removing the venv bake runs from breaks every later step's imports
+        if Path(sys.prefix).resolve().is_relative_to(path.resolve()):
+            _skip_msg(path, "running environment ", dry_run)
             continue
 
         _should_remove_path(path, dry_run)
