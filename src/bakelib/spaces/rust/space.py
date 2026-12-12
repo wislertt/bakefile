@@ -9,7 +9,7 @@ from typing import TYPE_CHECKING, Any, ClassVar
 
 import typer
 
-from bake import Context, StrOrNoneCompletedProcess, console, style
+from bake import Context, Step, Steps, StrOrNoneCompletedProcess, console, style
 from bakelib.spaces.base import (
     BaseSpace,
     LintSteps,
@@ -267,6 +267,26 @@ class RustSpace(BaseSpace):
                 }
             )
         )
+
+    # relays any arguments, as RustSpace joins a versioned or an unversioned Deployable's build
+    def _get_build_steps(
+        self, *args: object, target: object = None, **options: object
+    ) -> Steps[Step]:
+        steps: Steps[Step] = super()._get_build_steps(*args, **options)  # ty: ignore[missing-attribute]
+        if not target:
+            return steps
+        others = list(steps)
+        steps.add(
+            {
+                "rust-target": Step(
+                    lambda: self._rust_run(f"rustup target add {target}"),
+                    help="Add the Rust target to the toolchain",
+                )
+            }
+        )
+        for name in others:
+            steps.extend(name, after="rust-target")
+        return steps
 
     def _get_update_steps(self, **options: object) -> UpdateSteps:
         project = partial(UpdateStep, at="project", parallel=True)

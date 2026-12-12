@@ -26,6 +26,9 @@ RegistryDryRunOption = Annotated[
 BuildVersionOption = Annotated[
     str | None, typer.Option(help="Version to build (zerv flow when not given)")
 ]
+BuildTargetOption = Annotated[
+    str | None, typer.Option(help="Rust target triple to build for (e.g. aarch64-apple-darwin)")
+]
 DeployVersionOption = Annotated[str | None, typer.Option(help="Version to deploy")]
 BdVersionOption = Annotated[
     str | None, typer.Option(help="Version to build and deploy (zerv flow when not given)")
@@ -43,6 +46,7 @@ DurationsOption = Annotated[
 __all__ = [
     "BakeLogVerbosityField",
     "BdVersionOption",
+    "BuildTargetOption",
     "BuildVersionOption",
     "CheckDeployVersionOption",
     "DeployVersionOption",
