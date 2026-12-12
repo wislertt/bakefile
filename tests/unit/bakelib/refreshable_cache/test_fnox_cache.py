@@ -293,7 +293,7 @@ class TestFnoxCheckFailure:
             _cache()._fnox(["get", "ns__MY_KEY"], check=True)
         err = strip_ansi(capsys.readouterr().err)
         assert "fnox get failed" in err
-        assert "bootstrap credential is missing" in err
+        assert "seed secret is missing" in err
 
 
 class TestAgePubkey:

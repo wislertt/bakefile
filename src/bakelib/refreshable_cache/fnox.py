@@ -64,11 +64,11 @@ def run_fnox(cmd: list[str] | tuple[str, ...]) -> subprocess.CompletedProcess[st
 
 
 @dataclass(frozen=True)
-class BootstrapFetchFn(UserInputFetchFn):
+class SeedSecretFetchFn(UserInputFetchFn):
     """Chicken-and-egg provider credential: the provider needs this very
     credential, so the user is the ONLY source."""
 
-    label: str | None = "bootstrap secret"
+    label: str | None = "seed secret"
 
     def _no_terminal_hint(self) -> str:
         return "run `bake setup-fnox` interactively to set it"
@@ -78,7 +78,7 @@ def _auth_failed_hint(stderr: str) -> str | None:
     if "auth_failed" not in stderr:
         return None
     return (
-        "Provider auth failed — its bootstrap credential is missing or rejected. "
+        "Provider auth failed — its seed secret is missing or rejected. "
         "Rerun setup-dev's fnox step (`bake setup-fnox`) to re-store it; if the "
         "provider's env var (e.g. BWS_ACCESS_TOKEN / FNOX_BWS_ACCESS_TOKEN) is "
         "exported in your shell, it may be stale — env wins over the store."

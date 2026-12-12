@@ -9,7 +9,7 @@ import typer
 
 from bake.ui.logger import strip_ansi
 from bakelib.refreshable_cache import FetchDeclinedError, FnoxFetchFn
-from bakelib.refreshable_cache.fnox import BootstrapFetchFn
+from bakelib.refreshable_cache.fnox import SeedSecretFetchFn
 from bakelib.refreshable_cache.registry import RefreshableCacheRegistry
 from bakelib.refreshable_cache.utils import UserInputFetchFn, can_prompt
 
@@ -129,7 +129,7 @@ def test_real_missing_key_raises(
         FnoxFetchFn(key="MY_KEY")()
     err = strip_ansi(capsys.readouterr().err)
     assert "fnox get MY_KEY failed" in err
-    assert "bootstrap credential is missing" not in err  # plain miss is not an auth failure
+    assert "seed secret is missing" not in err  # plain miss is not an auth failure
 
 
 def test_missing_binary_raises_clear_error(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -138,13 +138,13 @@ def test_missing_binary_raises_clear_error(monkeypatch: pytest.MonkeyPatch) -> N
         FnoxFetchFn(key="MY_KEY")()
 
 
-class TestBootstrapFetchFn:
+class TestSeedSecretFetchFn:
     def test_declines_with_hint_without_terminal(
         self, capsys: pytest.CaptureFixture, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         monkeypatch.setattr("bakelib.refreshable_cache.utils.can_prompt", lambda: False)
         with pytest.raises(FetchDeclinedError):
-            BootstrapFetchFn(key="FNOX_X_TOKEN", label="Tok")()
+            SeedSecretFetchFn(key="FNOX_X_TOKEN", label="Tok")()
         err = strip_ansi(capsys.readouterr().err)
         assert "FNOX_X_TOKEN needs a terminal" in err
         assert "bake setup-fnox" in err
@@ -154,10 +154,10 @@ class TestBootstrapFetchFn:
     ) -> None:
         monkeypatch.setattr("bakelib.refreshable_cache.utils.can_prompt", lambda: False)
         registry = RefreshableCacheRegistry[str](
-            namespace="test-bootstrap-refresh", cached_type=str
+            namespace="test-seed-secret-refresh", cached_type=str
         )
         registry.insert_cache(
-            "FNOX_X_TOKEN", fetch_fn=BootstrapFetchFn(key="FNOX_X_TOKEN", label="Tok")
+            "FNOX_X_TOKEN", fetch_fn=SeedSecretFetchFn(key="FNOX_X_TOKEN", label="Tok")
         )
         registry.insert_cache("OTHER", fetch_fn=lambda: "fresh")
         registry.set("FNOX_X_TOKEN", "stored")
@@ -174,13 +174,13 @@ class TestBootstrapFetchFn:
         monkeypatch.setattr(
             "bakelib.refreshable_cache.utils.typer.prompt", lambda *_a, **_k: "pasted"
         )
-        assert BootstrapFetchFn(key="FNOX_X_TOKEN", label="Tok")() == "pasted"
+        assert SeedSecretFetchFn(key="FNOX_X_TOKEN", label="Tok")() == "pasted"
 
     def test_empty_input_declines(self, monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.setattr("bakelib.refreshable_cache.utils.can_prompt", lambda: True)
         monkeypatch.setattr("bakelib.refreshable_cache.utils.typer.prompt", lambda *_a, **_k: "")
         with pytest.raises(FetchDeclinedError):
-            BootstrapFetchFn(key="FNOX_X_TOKEN", label="Tok")()
+            SeedSecretFetchFn(key="FNOX_X_TOKEN", label="Tok")()
 
 
 class TestUserInputFetchFn:
@@ -216,9 +216,9 @@ class TestUserInputFetchFn:
         with pytest.raises(FetchDeclinedError):
             UserInputFetchFn(key="DB_PASSWORD")()
 
-    def test_bootstrap_is_a_user_input_fetch_fn(self) -> None:
-        assert issubclass(BootstrapFetchFn, UserInputFetchFn)
-        assert BootstrapFetchFn(key="K").label == "bootstrap secret"
+    def test_seed_secret_is_a_user_input_fetch_fn(self) -> None:
+        assert issubclass(SeedSecretFetchFn, UserInputFetchFn)
+        assert SeedSecretFetchFn(key="K").label == "seed secret"
 
 
 @pytest.mark.parametrize("is_tty", [True, False])
@@ -255,7 +255,7 @@ class TestFetchFailureOutput:
         with pytest.raises(typer.Exit):
             FnoxFetchFn(key="MY_KEY")()
 
-    def test_auth_failure_prints_bootstrap_hint(
+    def test_auth_failure_prints_seed_secret_hint(
         self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
     ) -> None:
         def fake_run(argv: list[str], **_kwargs: object) -> subprocess.CompletedProcess[str]:
@@ -268,5 +268,5 @@ class TestFetchFailureOutput:
             FnoxFetchFn(key="MY_KEY")()
         err = strip_ansi(capsys.readouterr().err)
         assert "fnox get MY_KEY failed" in err
-        assert "bootstrap credential is missing" in err
+        assert "seed secret is missing" in err
         assert "env wins over the store" in err
