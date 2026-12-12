@@ -33,7 +33,7 @@ How these helpers earn their keep across real repos: [bakefile in practice: the 
 - `BaseVersionedServiceSpace` - service commands with one version for `build` and `deploy` ([Services](#services))
 - `SubmodulesSpace` - sync git submodules; works in a non-root bakebook too
 - `TrivySpace` - local trivy scan with `bake scan`, kept out of `lint` ([TrivySpace](#trivyspace))
-- `FnoxSpace` - age key setup for dev, fnox-backed secret cache ([Secrets](/bakelib/secrets))
+- `FnoxSpace` - installs `age`, `fnox` and `bws`, makes the age key, swaps in the fnox-backed secret cache and reads seed secrets from `fnox_seed_secrets` ([Secrets](/bakelib/secrets))
 - `BaseFactory` with `LocalMarkdownTrackerFactory` - the agent steering files (`AGENTS.md` with its Agent skills section, `docs/agents/*.md`, the `.claude/CLAUDE.md` link) of a Factory; files-only, root bakebook only ([Factories](/bakelib/factories))
 
 ### Root and non-root bakebooks

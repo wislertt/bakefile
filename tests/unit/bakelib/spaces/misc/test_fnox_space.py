@@ -40,16 +40,18 @@ def test_fnox_space_is_base_space() -> None:
     assert issubclass(FnoxSpace, BaseSpace)
 
 
-def test_mise_tools_include_age_and_fnox() -> None:
+def test_mise_tools_include_age_fnox_and_bws() -> None:
     tools = FnoxSpace()._get_mise_tools()
     assert "age" in tools
     assert "fnox" in tools
+    assert "bitwarden-secrets-manager" in tools
 
 
-def test_required_cli_tools_include_age_and_fnox() -> None:
+def test_required_cli_tools_include_age_fnox_and_bws() -> None:
     tools = FnoxSpace()._get_required_cli_tools()
     assert tools["age"] is None
     assert tools["fnox"] is None
+    assert tools["bws"] is None
 
 
 def test_fnox_age_key_file_field_overrides_everything(tmp_path: Path) -> None:

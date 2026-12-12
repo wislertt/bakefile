@@ -61,12 +61,14 @@ class FnoxSpace(SecretUtils[T], BaseSpace):
             os.environ[name] = value
 
     def _get_mise_tools(self) -> set[str]:
-        return {*super()._get_mise_tools(), "age", "fnox"}
+        # mise's registry name for bws, the CLI fnox's bitwarden-sm provider runs
+        return {*super()._get_mise_tools(), "age", "fnox", "bitwarden-secrets-manager"}
 
     def _get_required_cli_tools(self) -> dict[str, set[Path] | None]:
         tools = super()._get_required_cli_tools()
         tools["age"] = None
         tools["fnox"] = None
+        tools["bws"] = None
         return tools
 
     def _get_setup_dev_steps(self, **options: object) -> SetupDevSteps:
