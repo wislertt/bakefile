@@ -85,10 +85,23 @@ def _auth_failed_hint(stderr: str) -> str | None:
     )
 
 
+def _missing_seed_secrets_hint(names: list[str]) -> str:
+    one = len(names) == 1
+    noun, verb, it = ("Seed secret", "is", "it") if one else ("Seed secrets", "are", "them")
+    return (
+        f"{noun} {', '.join(names)} {verb} not set, so fnox's provider cannot authenticate. "
+        f"Run `bake setup-fnox` to store {it}, or export {it} in your shell."
+    )
+
+
 @dataclass(frozen=True)
 class FnoxFetchFn(FetchFn[str]):
     """FetchFn that shells out to ``fnox get`` (see ``run_fnox`` for the
     leak-safety constraints)."""
+
+    #: Seed secrets fnox's providers read from env; FnoxSpace sets these when it
+    #: builds its vault, so any failed read can name the ones still unset.
+    seed_secrets: ClassVar[tuple[str, ...]] = ()
 
     profile: str | None = None
 
@@ -104,7 +117,9 @@ class FnoxFetchFn(FetchFn[str]):
             # first stderr line only: fnox's own summary, not a stack dump
             summary = stderr.splitlines()[0] if stderr else "unknown error"
             console.error(f"fnox get {self.key} failed: {summary}")
-            if hint := _auth_failed_hint(stderr):
+            if missing := [name for name in self.seed_secrets if not os.environ.get(name)]:
+                console.error(_missing_seed_secrets_hint(missing))
+            elif hint := _auth_failed_hint(stderr):
                 console.error(hint)
             raise typer.Exit(1)
         return (result.stdout or "").strip()

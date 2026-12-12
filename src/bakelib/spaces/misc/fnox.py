@@ -7,7 +7,11 @@ from bake import command
 from bake._params import fast_option
 from bake.ui import console
 from bakelib.bakebooks.secret import SecretUtils
-from bakelib.refreshable_cache.fnox import DEFAULT_AGE_KEY_FILE, SeedSecretFetchFn
+from bakelib.refreshable_cache.fnox import (
+    DEFAULT_AGE_KEY_FILE,
+    FnoxFetchFn,
+    SeedSecretFetchFn,
+)
 from bakelib.refreshable_cache.registry import (
     RefreshableCacheRegistry,
     SecretUtilsFnoxCacheRegistry,
@@ -46,6 +50,7 @@ class FnoxSpace(SecretUtils[T], BaseSpace):
         )
 
     def _setup_vault(self, vault: RefreshableCacheRegistry[T]) -> None:
+        FnoxFetchFn.seed_secrets = tuple(self.fnox_seed_secrets)
         for name in self.fnox_seed_secrets:
             if vault.has_value(name):
                 self._export_seed_secret(name, cast("str", vault.get(name)))

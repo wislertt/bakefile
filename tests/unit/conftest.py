@@ -11,6 +11,7 @@ from bake import Context, console
 from bake.cli.common.context import context
 from bake.utils.settings import bake_settings
 from bakelib.managed_content.testing import STAND_IN_GITIGNORE
+from bakelib.refreshable_cache import FnoxFetchFn
 from bakelib.spaces.base import BaseSpace
 from bakelib.spaces.base import _tools as tools_module
 
@@ -38,6 +39,12 @@ def isolate_keyring_backend():
     keyring.set_keyring(_InMemoryKeyring())
     yield
     keyring.set_keyring(original)
+
+
+@pytest.fixture(autouse=True)
+def no_declared_seed_secrets(monkeypatch: pytest.MonkeyPatch) -> None:
+    # building any FnoxSpace vault sets this class-wide; reset it so tests stay independent
+    monkeypatch.setattr(FnoxFetchFn, "seed_secrets", ())
 
 
 @pytest.fixture(autouse=True)

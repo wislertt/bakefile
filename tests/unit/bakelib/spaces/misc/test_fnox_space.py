@@ -6,13 +6,16 @@ from pathlib import Path
 from typing import ClassVar, get_origin
 
 import pytest
+import typer
 
 from bake import Context
 from bake.cli.common.context import context
 from bake.ui.logger import strip_ansi
 from bakelib.bakebooks.secret.secret import SecretUtils
 from bakelib.refreshable_cache import (
+    FetchFn,
     FnoxCache,
+    FnoxFetchFn,
     MemoryCache,
     SecretUtilsFnoxCacheRegistry,
     SecretUtilsKeyringCacheRegistry,
@@ -431,3 +434,57 @@ class TestSeedSecrets:
         with context(chdir=tmp_path, dry_run=False):
             _demo_space()._ensure_seed_secrets()
         assert os.environ["FNOX_X_TOKEN"] == "from-env"
+
+
+def _reader_space() -> FnoxSpace[str]:
+    class Reader(FnoxSpace[str]):
+        fnox_seed_secrets: ClassVar[Mapping[str, str]] = {"FNOX_X_TOKEN": "Tok"}
+
+        def get_secret_fetch_fns(self) -> tuple[FetchFn[str], ...]:
+            return (*super().get_secret_fetch_fns(), FnoxFetchFn(key="REMOTE_KEY"))
+
+    return Reader()
+
+
+class TestReadWithoutSeedSecret:
+    @pytest.fixture(autouse=True)
+    def _fresh_reader_store(self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+        _require_real_bins()
+        _patch_fnox_store(monkeypatch, tmp_path)
+        # MemoryCache is process-wide; earlier tests may have stored the seed secret
+        monkeypatch.setattr(MemoryCache, "_storage", {})
+        (tmp_path / "fnox.toml").write_text("")
+
+    def test_failed_read_names_missing_seed_secret_and_setup_fnox(
+        self, capsys: pytest.CaptureFixture, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.delenv("FNOX_X_TOKEN", raising=False)
+        with pytest.raises(typer.Exit):
+            _reader_space().get_secret("REMOTE_KEY")
+        err = strip_ansi(capsys.readouterr().err)
+        assert "fnox get REMOTE_KEY failed" in err
+        assert "Seed secret FNOX_X_TOKEN is not set" in err
+        assert "bake setup-fnox" in err
+
+    def test_cached_seed_secret_is_not_reported_missing(
+        self, capsys: pytest.CaptureFixture, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        _seed_store()
+        monkeypatch.delenv("FNOX_X_TOKEN", raising=False)
+        try:
+            with pytest.raises(typer.Exit):
+                _reader_space().get_secret("REMOTE_KEY")
+        finally:
+            os.environ.pop("FNOX_X_TOKEN", None)
+        err = strip_ansi(capsys.readouterr().err)
+        assert "fnox get REMOTE_KEY failed" in err
+        assert "Seed secret" not in err
+
+    def test_env_seed_secret_is_not_reported_missing(
+        self, capsys: pytest.CaptureFixture, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setenv("FNOX_X_TOKEN", "from-env")
+        with pytest.raises(typer.Exit):
+            _reader_space().get_secret("REMOTE_KEY")
+        err = strip_ansi(capsys.readouterr().err)
+        assert "Seed secret" not in err

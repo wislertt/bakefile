@@ -270,3 +270,40 @@ class TestFetchFailureOutput:
         assert "fnox get MY_KEY failed" in err
         assert "seed secret is missing" in err
         assert "env wins over the store" in err
+
+
+class TestMissingSeedSecretOutput:
+    @staticmethod
+    def _fail_auth(monkeypatch: pytest.MonkeyPatch) -> None:
+        def fake_run(argv: list[str], **_kwargs: object) -> subprocess.CompletedProcess[str]:
+            return subprocess.CompletedProcess(
+                argv, 1, stdout="", stderr="Error: auth_failed: provider rejected the token"
+            )
+
+        monkeypatch.setattr("bakelib.refreshable_cache.fnox.run", fake_run)
+
+    def test_names_each_unset_seed_secret_and_setup_fnox(
+        self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
+    ) -> None:
+        self._fail_auth(monkeypatch)
+        monkeypatch.setattr(FnoxFetchFn, "seed_secrets", ("FNOX_A_TOKEN", "FNOX_B_TOKEN"))
+        monkeypatch.delenv("FNOX_A_TOKEN", raising=False)
+        monkeypatch.delenv("FNOX_B_TOKEN", raising=False)
+        with pytest.raises(typer.Exit):
+            FnoxFetchFn(key="MY_KEY")()
+        err = strip_ansi(capsys.readouterr().err)
+        assert "Seed secrets FNOX_A_TOKEN, FNOX_B_TOKEN are not set" in err
+        assert "bake setup-fnox" in err
+        assert "env wins over the store" not in err
+
+    def test_env_value_counts_as_set(
+        self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
+    ) -> None:
+        self._fail_auth(monkeypatch)
+        monkeypatch.setattr(FnoxFetchFn, "seed_secrets", ("FNOX_A_TOKEN",))
+        monkeypatch.setenv("FNOX_A_TOKEN", "from-env")
+        with pytest.raises(typer.Exit):
+            FnoxFetchFn(key="MY_KEY")()
+        err = strip_ansi(capsys.readouterr().err)
+        assert "Seed secret" not in err
+        assert "env wins over the store" in err
