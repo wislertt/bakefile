@@ -53,11 +53,13 @@ jobs:
     # Checks
     # ====================================================
     test:
+        permissions:
+            contents: read
+            id-token: write # upload coverage to Codecov by OIDC
         uses: $/.github/workflows/test.yml
         # repository secrets; to use an environment, take this job over in the section's block and drop the ignore
         # jactionlint ignore=secrets-outside-env
         secrets:
-            CODECOV_TOKEN: ${{ secrets.CODECOV_TOKEN }}
             SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
 
     lint:

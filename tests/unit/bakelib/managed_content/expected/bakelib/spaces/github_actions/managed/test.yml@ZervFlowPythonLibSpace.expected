@@ -17,8 +17,6 @@ on:
                 default: true
                 description: "Whether to upload coverage reports"
         secrets:
-            CODECOV_TOKEN:
-                required: false
             SONAR_TOKEN:
                 required: false
 
@@ -32,6 +30,9 @@ defaults:
 jobs:
     test:
         name: test
+        permissions:
+            contents: read
+            id-token: write # upload coverage to Codecov by OIDC
         strategy:
             fail-fast: false
             matrix:
@@ -90,7 +91,7 @@ jobs:
               uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
               with:
                   fail_ci_if_error: true
-                  token: ${{ secrets.CODECOV_TOKEN }}
+                  use_oidc: true
                   verbose: true
 
             - name: sonarqube-scan
