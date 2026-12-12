@@ -27,6 +27,7 @@ EXPORTS = {
     "BaseServiceUtils",
     "BaseSpace",
     "BaseVersionedDeployableSpace",
+    "BuildTarget",
     "BunSpace",
     "CiStep",
     "CiVars",

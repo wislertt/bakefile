@@ -16,7 +16,7 @@ from bake.cli.common.context import context
 from bake.ui.logger import strip_ansi
 from bakelib.managed_content import ManagedContentError, ManagedFile
 from bakelib.spaces import github_actions
-from bakelib.spaces.base import BaseSpace, CiStep
+from bakelib.spaces.base import BaseSpace, BuildTarget, CiStep
 from bakelib.spaces.base.steps import CiHook
 from bakelib.spaces.github_actions import (
     ZERV_CD_VERSIONING,
@@ -50,6 +50,7 @@ CD = ".github/workflows/cd.yml"
 TEST_WORKFLOW = ".github/workflows/test.yml"
 LINT_WORKFLOW = ".github/workflows/lint.yml"
 PUBLISH_WORKFLOW = ".github/workflows/publish.yml"
+BUILD_WORKFLOW = ".github/workflows/build.yml"
 OLD_PRE_COMMIT_WORKFLOW = ".github/workflows/pre-commit.yml"
 OLD_PRE_COMMIT_TEXT = "name: pre-commit\non:\n    workflow_call:\n"
 SEMANTIC_PR_WORKFLOW = ".github/workflows/semantic-pull-request.yml"
@@ -1680,6 +1681,7 @@ class TestShippedPythonKinds:
             TEST_WORKFLOW,
             LINT_WORKFLOW,
             PUBLISH_WORKFLOW,
+            BUILD_WORKFLOW,
         }
         assert f"name: publish-python-package\n{CALLED}" in files[PUBLISH_WORKFLOW]
 
@@ -1728,7 +1730,7 @@ class TestShippedPythonKinds:
             f"\n{MORE_JOBS}"
         )
         assert files[CD].endswith(company_test + SHIPPED_DEPLOY)
-        assert _workflows(files) == FLOW_WORKFLOWS | {PUBLISH_WORKFLOW}
+        assert _workflows(files) == FLOW_WORKFLOWS | {PUBLISH_WORKFLOW, BUILD_WORKFLOW}
 
     def test_a_change_on_top_leaves_the_shipped_kinds_as_they_were(self, tmp_path: Path) -> None:
         before = _sync(PicksShippedPythonLib, tmp_path / "before")
@@ -1759,6 +1761,7 @@ class TestShippedPythonKinds:
             TEST_WORKFLOW,
             LINT_WORKFLOW,
             PUBLISH_WORKFLOW,
+            BUILD_WORKFLOW,
         }
 
     def test_a_space_that_picks_nothing_gets_no_python_job_and_no_reusable_workflow(
@@ -1801,6 +1804,28 @@ class PythonAndBunOnFlow(ManagedFlow, PythonSpace, BunSpace):
 class LibWithOwnInstall(PicksShippedPythonLib):
     def _get_install_commands(self) -> list[str]:
         return ["uv sync --frozen"]
+
+
+class LibWithTwoDefaultLegs(PicksShippedPythonLib):
+    def _get_build_targets(self) -> list[BuildTarget]:
+        return [BuildTarget("ubuntu-latest"), BuildTarget("windows-latest")]
+
+
+class LibWithNoLeg(PicksShippedPythonLib):
+    def _get_build_targets(self) -> list[BuildTarget]:
+        return []
+
+
+class LibWithBuildStepAfterInstall(PicksShippedPythonLib):
+    def _get_ci_steps(self) -> dict[str, CiStep]:
+        step = CiStep("after_install", "- name: warm\n  run: echo\n", frozenset({"build"}))
+        return {**super()._get_ci_steps(), "warm": step}
+
+
+class LibWithInstallStep(PicksShippedPythonLib):
+    def _get_ci_steps(self) -> dict[str, CiStep]:
+        step = CiStep("install", "- name: warm\n  run: echo\n", frozenset({"test", "build"}))
+        return {**super()._get_ci_steps(), "warm": step}
 
 
 class PreCommitStepWithSecret(BunOnFlow):
@@ -1936,9 +1961,40 @@ class TestSharedWorkflows:
     ) -> None:
         files = _sync(LibWithOwnInstall, tmp_path)
 
-        for path in (TEST_WORKFLOW, LINT_WORKFLOW, PUBLISH_WORKFLOW):
+        for path in (TEST_WORKFLOW, LINT_WORKFLOW, PUBLISH_WORKFLOW, BUILD_WORKFLOW):
             assert "run: uv sync --frozen\n" in files[path]
             assert "--all-extras" not in files[path]
+
+    def test_two_legs_with_no_target_fail_naming_the_artifact_clash(
+        self, tmp_path: Path, capsys: pytest.CaptureFixture
+    ) -> None:
+        err = _sync_error(LibWithTwoDefaultLegs, tmp_path, capsys)
+
+        assert "_get_build_targets() lists target 'none' twice" in err
+
+    def test_no_build_leg_fails(self, tmp_path: Path, capsys: pytest.CaptureFixture) -> None:
+        err = _sync_error(LibWithNoLeg, tmp_path, capsys)
+
+        assert "_get_build_targets() returns no build leg" in err
+
+    def test_a_build_step_at_another_hook_fails_naming_the_step(
+        self, tmp_path: Path, capsys: pytest.CaptureFixture
+    ) -> None:
+        err = _sync_error(LibWithBuildStepAfterInstall, tmp_path, capsys)
+
+        assert "CI step 'warm': build.yml takes a step only at the install hook" in err
+
+    @pytest.mark.parametrize("path", [TEST_WORKFLOW, BUILD_WORKFLOW])
+    def test_a_step_at_the_install_hook_runs_before_the_install(
+        self, tmp_path: Path, path: str
+    ) -> None:
+        files = _sync(LibWithInstallStep, tmp_path)
+
+        assert (
+            "            - name: warm\n"
+            "              run: echo\n\n"
+            "            - name: install-dependencies\n"
+        ) in files[path]
 
     def test_a_step_pinned_and_with_a_secret_reaches_only_its_workflow(
         self, tmp_path: Path

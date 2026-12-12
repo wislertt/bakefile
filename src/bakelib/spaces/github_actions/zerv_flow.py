@@ -1,4 +1,5 @@
 import copy
+import json
 import re
 from collections.abc import Iterable, Iterator, Mapping
 from contextvars import ContextVar
@@ -15,11 +16,12 @@ from bakelib.managed_content import (
     ManagedFile,
     exit_on_error,
 )
-from bakelib.spaces.base.steps import CiWorkflow
+from bakelib.spaces.base.steps import BuildTarget, CiWorkflow
 from bakelib.utils import Fetch
 
 from ._job_text import JOB_BODY_INDENT, as_lines, indent, pin_blocks
 from .shared_ci import (
+    BUILD,
     PUBLISH,
     SHARED_WORKFLOWS,
     CallerNeeds,
@@ -196,7 +198,11 @@ SHARED_CI_CALLERS: dict[CiWorkflow, ZervFlowJob] = {
     "lint": ZERV_LINT,
 }
 ZERV_WORKFLOWS = {shared.path: shared.template for shared in SHARED_WORKFLOWS.values()}
-ZERV_PYTHON_LIB_WORKFLOWS = {**ZERV_WORKFLOWS, PUBLISH.path: PUBLISH.template}
+ZERV_PYTHON_LIB_WORKFLOWS = {
+    **ZERV_WORKFLOWS,
+    PUBLISH.path: PUBLISH.template,
+    BUILD.path: BUILD.template,
+}
 ZERV_FLOW = ZervFlowJobs(
     ci=ZervFlowWorkflow(versioning=ZERV_CI_VERSIONING, checks=_CHECK_JOBS),
     cd=ZervFlowWorkflow(versioning=ZERV_CD_VERSIONING, checks=_CHECK_JOBS),
@@ -215,6 +221,24 @@ TAKE_OVER_SECRETS = (
     "# repository secrets; to use an environment, take this job over in the section's block "
     "and drop the ignore\n# jactionlint ignore=secrets-outside-env\n"
 )
+
+
+def build_targets_json(targets: list[BuildTarget]) -> str:
+    if not targets:
+        raise ManagedContentError("_get_build_targets() returns no build leg; give at least one")
+    artifacts: set[str | None] = set()
+    for leg in targets:
+        if leg.target in artifacts:
+            raise ManagedContentError(
+                f"_get_build_targets() lists target {leg.target or 'none'!r} twice; each leg "
+                f"uploads dist-<target> (dist-default with no target), so give each a target"
+            )
+        artifacts.add(leg.target)
+    legs = [
+        json.dumps({"os": leg.os} | ({"target": leg.target} if leg.target else {}))
+        for leg in targets
+    ]
+    return "[\n" + ",\n".join(f"    {leg}" for leg in legs) + "\n]"
 
 
 def _with_pin_blocks(workflow_name: str, job: ZervFlowJob, block_jobs: dict[str, str]) -> str:
@@ -366,6 +390,7 @@ class ZervFlowGitHubActionsSpace(GitHubActionsSpace):
             "ci_test_matrix_key": "".join(
                 f"-${{{{ matrix.{axis} }}}}" for axis in self._get_ci_test_matrix()
             ),
+            "build_targets": build_targets_json(self._get_build_targets()),
         }
 
     def _flow(self) -> _Flow:

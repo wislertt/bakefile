@@ -5,6 +5,10 @@ revision = 1
 template = "bakelib.spaces.misc:renovate.json5"
 hash = "sha256:86d5f5f8e403cc7876f5d1f2229bdeb07d4db25bc549cb28badb776e1b17edf8"
 
+[managed-content.".github/workflows/build.yml"]
+template = "bakelib.spaces.github_actions:build.yml"
+hash = "sha256:76017d5280d16ca6d41245ae94a7401fafe29f0fd6f93e4b42ca356e0122492a"
+
 [managed-content.".github/workflows/cd.yml"]
 template = "bakelib.spaces.github_actions:cd.yml"
 hash = "sha256:b3a0984d5ff9122a6b04a60a2b04621cd269044d11fa36accbd600d306fbcd0e"

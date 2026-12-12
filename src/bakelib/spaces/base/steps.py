@@ -1,13 +1,13 @@
 from collections.abc import Callable, Mapping
 from dataclasses import KW_ONLY, dataclass, field
-from typing import Literal, get_args
+from typing import Literal, NamedTuple, get_args
 
 from bake.steps.steps import Step, Steps
 from bake.ui import console
 from bake.ui.run.step import mark_step
 
-CiHook = Literal["before_tools", "after_install", "after_test"]
-CiWorkflow = Literal["test", "lint"]
+CiHook = Literal["before_tools", "install", "after_install", "after_test"]
+CiWorkflow = Literal["test", "lint", "build"]
 TokenAccess = Literal["read", "write"]
 LintTier = Literal["fast", "slow"]
 SetupDevTier = Literal["project", "tools", "platform"]
@@ -27,6 +27,11 @@ FNOX_MACHINE_LOCK = "fnox"
 class TokenPermission:
     access: TokenAccess
     why: str
+
+
+class BuildTarget(NamedTuple):
+    os: str
+    target: str | None = None
 
 
 @dataclass(frozen=True)
