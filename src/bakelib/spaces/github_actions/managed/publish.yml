@@ -62,7 +62,7 @@ jobs:
                   BAKE_PUBLISH_TOKEN: ${{ secrets.PYPI_API_TOKEN }}
                   REGISTRY: ${{ inputs.registry }}
                   VERSION: ${{ inputs.version }}
-              run: bake publish --registry "$REGISTRY" --version "$VERSION"
+              run: bake bd --registry "$REGISTRY" --version "$VERSION"
 {% editable publish_steps %}
 {% endeditable %}
 

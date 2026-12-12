@@ -3073,7 +3073,7 @@ class TestWorkflows:
         assert written.index("~/.cache/pre-commit") < hook_run
         assert "hashFiles('.pre-commit-config.yaml')" in written
 
-    def test_publish_workflow_runs_bake_publish_with_the_called_version(
+    def test_publish_workflow_runs_bake_bd_with_the_called_version(
         self, ctx: Context, project: Path
     ) -> None:
         with ctx:
@@ -3092,7 +3092,7 @@ class TestWorkflows:
         ) in written
         assert "                  VERSION: ${{ inputs.version }}\n" in written
         assert written.endswith(
-            '              run: bake publish --registry "$REGISTRY" --version "$VERSION"\n'
+            '              run: bake bd --registry "$REGISTRY" --version "$VERSION"\n'
             f"\n{ADDITIONAL_JOBS}"
         )
         assert not [line for line in written.splitlines() if "run:" in line and "inputs." in line]

@@ -1,9 +1,7 @@
-import shutil
 import subprocess
 from typing import TYPE_CHECKING, Literal, get_args
 
 from bakelib.spaces.lib.publisher import Publisher
-from bakelib.utils.dry_run import echo_would_remove
 
 if TYPE_CHECKING:
     from bake.cli.common.context import Context
@@ -19,9 +17,6 @@ class PyPIPublisher(Publisher):
 
     def _get_publish_token_from_remote(self) -> str | None:
         return None
-
-    def _build_for_publish(self, ctx: "Context"):
-        ctx.run("uv build")
 
     def _setup_token_env(self, env: dict[str, str], token: str) -> None:
         env["UV_PUBLISH_TOKEN"] = token
@@ -55,10 +50,3 @@ class PyPIPublisher(Publisher):
     def _is_auth_failure(self, result: subprocess.CompletedProcess[str]) -> bool:
         auth_error_message = "403 Invalid or non-existent authentication information"
         return result.returncode != 0 and auth_error_message in result.stderr
-
-    @classmethod
-    def _pre_publish_setup(cls, ctx: "Context") -> None:
-        if ctx.dry_run:
-            echo_would_remove(DIST)
-            return
-        shutil.rmtree(DIST, ignore_errors=True)

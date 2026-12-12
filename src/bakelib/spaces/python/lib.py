@@ -1,29 +1,103 @@
-from typing import Annotated
+import shutil
+from pathlib import Path
+from typing import Annotated, Unpack
 
 import typer
 
-from bakelib._params import PublishTokenOption, PublishVersionOption
-from bakelib.spaces.lib import BaseLibSpace
+from bake import Step, SteppedOptions, Steps, console
+from bakelib._params import BdVersionOption, PublishTokenOption
+from bakelib.spaces.lib import BaseLibSpace, Publisher
+from bakelib.utils.dry_run import echo_would_remove
 
-from .pypi import PyPIPublisher
+from .pypi import DIST, PyPIPublisher
 from .space import PythonSpace
+
+NO_WHEEL = f"{DIST}/ has no wheel. Run 'bake build' first."
+
+PyPIRegistryOption = Annotated[str, typer.Option(help="Registry to upload to (test-pypi or pypi)")]
 
 
 class PythonLibSpace(PythonSpace, BaseLibSpace):
     def get_publish_registries(self) -> set[str]:
-        return set(PyPIPublisher.valid_registries)
+        return super().get_publish_registries() | set(PyPIPublisher.valid_registries)
 
-    def get_publisher(self, registry: str) -> PyPIPublisher:
-        """Return the PyPI publisher instance for the given registry."""
-        return PyPIPublisher(registry)
+    def get_publisher(self, registry: str) -> Publisher:
+        if registry in PyPIPublisher.valid_registries:
+            return PyPIPublisher(registry)
+        return super().get_publisher(registry)
+
+    def deploy(
+        self,
+        *,
+        registry: PyPIRegistryOption = "test-pypi",
+        token: PublishTokenOption = None,
+        **options: Unpack[SteppedOptions],
+    ) -> Steps[Step]:
+        return super().deploy(registry=registry, token=token, **options)
+
+    def bd(
+        self,
+        *,
+        registry: PyPIRegistryOption = "test-pypi",
+        token: PublishTokenOption = None,
+        version: BdVersionOption = None,
+        **options: Unpack[SteppedOptions],
+    ) -> Steps[Step]:
+        return super().bd(registry=registry, token=token, version=version, **options)
 
     def publish(
         self,
         *,
-        registry: Annotated[
-            str, typer.Option(help="Publish registry (test-pypi or pypi)")
-        ] = "test-pypi",
+        registry: PyPIRegistryOption = "test-pypi",
         token: PublishTokenOption = None,
-        version: PublishVersionOption = None,
-    ):
-        return super().publish(registry=registry, token=token, version=version)
+        version: BdVersionOption = None,
+        **options: Unpack[SteppedOptions],
+    ) -> Steps[Step]:
+        return super().publish(registry=registry, token=token, version=version, **options)
+
+    def _get_build_steps(self, version: str, **options: object) -> Steps[Step]:
+        steps = (
+            super()
+            ._get_build_steps(version, **options)
+            .add(
+                {
+                    "clean-dist": Step(
+                        self._clean_dist, help=f"Remove {DIST}/ from an earlier build"
+                    ),
+                    "uv-build": Step(lambda: self.ctx.run("uv build"), help=f"Build into {DIST}/"),
+                }
+            )
+        )
+        return steps.add_context(
+            "build-version",
+            lambda: self._version_bump_context(version),
+            help="Sets the project's version for the build",
+        )
+
+    def _get_deploy_steps(
+        self, version: str | None, *, registry: str, token: str | None = None, **options: object
+    ) -> Steps[Step]:
+        steps = super()._get_deploy_steps(version, registry=registry, token=token, **options)
+        if registry not in PyPIPublisher.valid_registries:
+            return steps
+        return steps.add(
+            {
+                "uv-publish": Step(
+                    lambda: self._upload_dist(registry, token),
+                    help=f"Upload {DIST}/ to the Registry",
+                )
+            }
+        )
+
+    def _clean_dist(self) -> None:
+        if self.ctx.dry_run:
+            echo_would_remove(DIST)
+            return
+        shutil.rmtree(DIST, ignore_errors=True)
+
+    def _upload_dist(self, registry: str, token: str | None) -> None:
+        # a dry run's build only printed, so dist/ may hold nothing yet
+        if not self.ctx.dry_run and not any(Path(DIST).glob("*.whl")):
+            console.error(NO_WHEEL, markup=False)
+            raise typer.Exit(1)
+        self._upload(registry, token)

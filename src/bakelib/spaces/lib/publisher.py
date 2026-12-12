@@ -59,11 +59,6 @@ class Publisher(ABC):
 
         return CallableFetchFn(key=key, fetch=fetch)
 
-    @abstractmethod
-    def _build_for_publish(self, ctx: "Context"):
-        """Build the package for publishing."""
-        ...
-
     def _publish_with_token(self, ctx: "Context", token: str | None) -> PublishResult:
         """Publish with the given token."""
         env: dict[str, str] = {}
@@ -99,14 +94,6 @@ class Publisher(ABC):
     def _is_auth_failure(self, result: subprocess.CompletedProcess[str]) -> bool:
         """Check if the result indicates an authentication failure."""
         ...
-
-    @classmethod
-    def _pre_publish_setup(cls, ctx: "Context") -> None:
-        """Perform setup before publishing.
-
-        Subclasses must override this to provide platform-specific setup.
-        """
-        raise NotImplementedError(f"{cls.__name__}._pre_publish_setup() must be overridden")
 
     def _is_dry_run(self, token: str | None, result: subprocess.CompletedProcess[str]) -> bool:
         _ = result

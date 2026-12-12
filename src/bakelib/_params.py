@@ -15,6 +15,7 @@ from bake._params import (
 
 PublishTokenOption = Annotated[str | None, typer.Option(help="Publish token")]
 PublishVersionOption = Annotated[str | None, typer.Option(help="Version to publish")]
+RegistryOption = Annotated[str, typer.Option(help="Registry to upload to")]
 
 BuildVersionOption = Annotated[
     str | None, typer.Option(help="Version to build (zerv flow when not given)")
@@ -44,6 +45,7 @@ __all__ = [
     "FastOption",
     "PublishTokenOption",
     "PublishVersionOption",
+    "RegistryOption",
     "SlowOption",
     "VerboseBoolOption",
     "fast_bool_option",

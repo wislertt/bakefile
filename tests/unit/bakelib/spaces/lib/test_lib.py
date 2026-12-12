@@ -7,7 +7,6 @@ import typer
 
 from bake import Context
 from bake.ui.logger import strip_ansi
-from bake.ui.look import MARKS
 from bakelib.refreshable_cache import (
     ChainedCache,
     FetchFn,
@@ -33,9 +32,6 @@ class MinimalTestPublisher(Publisher):
     def _get_publish_token_from_remote(self) -> str | None:
         return None
 
-    def _build_for_publish(self, ctx: Context) -> None:
-        _ = ctx
-
     def _setup_token_env(self, env: dict[str, str], token: str) -> None:
         _ = env, token  # Token not needed for minimal test
 
@@ -52,10 +48,6 @@ class MinimalTestPublisher(Publisher):
     def _is_already_exists_error(self, result: subprocess.CompletedProcess[str]) -> bool:
         _ = result
         return False
-
-    @classmethod
-    def _pre_publish_setup(cls, ctx: Context) -> None:
-        pass
 
 
 class MinimalTestLibSpace(BaseLibSpace):
@@ -266,76 +258,6 @@ class TestBaseLibSpace:
         assert result.result is not None
         assert result.result.returncode == 0
 
-    def test_publish_calls_all_methods_in_correct_order(
-        self, mock_ctx: Context, capsys: pytest.CaptureFixture
-    ) -> None:
-        # Track method calls
-        call_order = []
-
-        # Create a test publisher class that tracks calls
-        class TrackingTestPublisher(MinimalTestPublisher):
-            @classmethod
-            def _pre_publish_setup(cls, ctx: Context) -> None:
-                call_order.append("_pre_publish_setup")
-                return super()._pre_publish_setup(ctx)
-
-            def _build_for_publish(self, ctx: Context) -> None:
-                call_order.append("_build_for_publish")
-                return super()._build_for_publish(ctx)
-
-        # Create a test space with tracking
-        class TrackingTestLibSpace(MinimalTestLibSpace):
-            def get_publisher(self, registry: str) -> TrackingTestPublisher:
-                return TrackingTestPublisher(registry)
-
-            def _get_cached_publish_token(self, *args, **kwargs):
-                call_order.append("_get_cached_publish_token")
-                return super()._get_cached_publish_token(*args, **kwargs)
-
-            def _version_bump_context(
-                self,
-                version: str | None,
-                version_format="semver",
-                schema="standard-base-prerelease-post-dev",
-            ):
-                _ = version, version_format, schema
-                call_order.append("_version_bump_context")
-
-                @contextmanager
-                def context():
-                    call_order.append("_version_bump_context_enter")
-                    yield
-
-                return context()
-
-            def _execute_publish(self, cached_publish_token) -> PublishResult:
-                _ = cached_publish_token
-                call_order.append("_execute_publish")
-                success_result = subprocess.CompletedProcess(
-                    args=["publish"], returncode=0, stdout="Success", stderr=""
-                )
-                return PublishResult(result=success_result, status=PublishStatus.SUCCESS)
-
-            def _handle_publish_result(self, *args, **kwargs):
-                call_order.append("_handle_publish_result")
-                return super()._handle_publish_result(*args, **kwargs)
-
-        with mock_ctx:
-            space = TrackingTestLibSpace()
-            mock_ctx.dry_run = False
-
-            _ = capsys
-
-            space.publish(registry="test-pypi", token="test-token", version="1.0.0")
-
-        # Verify methods were called in correct order
-        assert "_get_cached_publish_token" in call_order
-        assert "_pre_publish_setup" in call_order
-        assert "_version_bump_context" in call_order
-        assert "_build_for_publish" in call_order
-        assert "_execute_publish" in call_order
-        assert "_handle_publish_result" in call_order
-
     def test_handle_publish_result_exits_on_unexpected_state(self, mock_ctx: Context) -> None:
         space = MinimalTestLibSpace()
         mock_ctx.dry_run = False
@@ -455,11 +377,6 @@ class TestBaseLibSpaceSecretIntegration:
         vault = space.vault()
         assert "publish-token-pypi" in vault
         assert "publish-token-test-pypi" in vault
-
-    def test_pre_publish_setup_raises_when_publisher_not_set(self, mock_ctx: Context) -> None:
-        space = MinimalTestLibSpace()
-        with mock_ctx, pytest.raises(ValueError, match=r"called `unwrap"):
-            space._pre_publish_setup()
 
     def test_execute_publish_raises_when_publisher_not_set(self, mock_ctx: Context) -> None:
         space = MinimalTestLibSpace()
@@ -663,7 +580,6 @@ class TestRemotePublishToken:
         self,
         mock_ctx: Context,
         monkeypatch: pytest.MonkeyPatch,
-        capsys: pytest.CaptureFixture,
     ) -> None:
         received: list[str | None] = []
         success = self._success()
@@ -679,10 +595,8 @@ class TestRemotePublishToken:
         with mock_ctx:
             space = RemoteTokenLibSpace()
             mock_ctx.dry_run = False
-            space.publish(registry="test-pypi", token=None, version=None)
+            space._upload(registry="test-pypi", token=None)
 
-        captured = capsys.readouterr()
-        assert f"{MARKS.ok} Publishing to test-pypi" in strip_ansi(captured.err)
         assert received == ["remote-token-1"]
         assert isinstance(space._publisher, RemoteTokenPublisher)
         assert space._publisher.remote_call_count == 1

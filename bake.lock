@@ -23,7 +23,7 @@ hash = "sha256:601d46c657a81fd58e52c2cdc3d397b5cfa9f78ffc38240c9427adcb3a341650"
 
 [managed-content.".github/workflows/publish.yml"]
 template = "bakelib.spaces.github_actions:publish.yml"
-hash = "sha256:86040a71c9c90594d026de0898ed3f463a6b700292ec47422a4372dfc2bb2619"
+hash = "sha256:eb5674fbfd69c852db07f0f50a880f94134b6dd5f2c03a400ad7f92493ee191f"
 
 [managed-content.".github/workflows/security.yml"]
 template = "bakelib.spaces.github_actions:security.yml"

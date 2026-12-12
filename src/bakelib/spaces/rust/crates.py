@@ -1,9 +1,7 @@
-import shutil
 import subprocess
 from typing import TYPE_CHECKING, Literal, get_args
 
 from bakelib.spaces.lib.publisher import Publisher
-from bakelib.utils.dry_run import echo_would_remove
 
 if TYPE_CHECKING:
     from bake.cli.common.context import Context
@@ -19,10 +17,6 @@ class CratesPublisher(Publisher):
 
     def _get_publish_token_from_remote(self) -> str | None:
         return None
-
-    def _build_for_publish(self, ctx: "Context"):
-        # cargo publish handles compilation automatically
-        _ = ctx
 
     def _setup_token_env(self, env: dict[str, str], token: str) -> None:
         env["CARGO_REGISTRY_TOKEN"] = token
@@ -44,10 +38,3 @@ class CratesPublisher(Publisher):
     def _is_auth_failure(self, result: subprocess.CompletedProcess[str]) -> bool:
         auth_error_messages = ["status 403 Forbidden", "status 401 Unauthorized"]
         return result.returncode != 0 and any(msg in result.stderr for msg in auth_error_messages)
-
-    @classmethod
-    def _pre_publish_setup(cls, ctx: "Context") -> None:
-        if ctx.dry_run:
-            echo_would_remove(TARGET_PACKAGE)
-            return
-        shutil.rmtree(TARGET_PACKAGE, ignore_errors=True)

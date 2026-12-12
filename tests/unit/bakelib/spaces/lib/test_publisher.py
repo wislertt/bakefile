@@ -2,8 +2,6 @@
 
 import subprocess
 
-import pytest
-
 from bake import Context
 from bakelib.spaces.lib.publisher import Publisher, PublishStatus
 
@@ -15,9 +13,6 @@ class MinimalTestPublisher(Publisher):
 
     def _get_publish_token_from_remote(self) -> str | None:
         return None
-
-    def _build_for_publish(self, ctx: Context) -> None:
-        _ = ctx
 
     def _setup_token_env(self, env: dict[str, str], token: str) -> None:
         _ = env, token  # Token not needed for minimal test
@@ -35,59 +30,6 @@ class MinimalTestPublisher(Publisher):
     def _is_already_exists_error(self, result: subprocess.CompletedProcess[str]) -> bool:
         _ = result
         return False
-
-    @classmethod
-    def _pre_publish_setup(cls, ctx: Context) -> None:
-        pass
-
-
-class TestPublisherPrePublishSetup:
-    """Tests for Publisher._pre_publish_setup method."""
-
-    def test_pre_publish_setup_does_nothing_by_default(self, mock_ctx: Context) -> None:
-        """Test that _pre_publish_setup can be overridden to do nothing."""
-        with mock_ctx:
-            publisher = MinimalTestPublisher("test-pypi")
-            publisher._pre_publish_setup(mock_ctx)
-
-    def test_pre_publish_setup_raises_not_implemented_on_base_class(
-        self, mock_ctx: Context
-    ) -> None:
-        """Test that calling _pre_publish_setup on base Publisher raises NotImplementedError."""
-        with mock_ctx:
-            # Create a minimal publisher that does NOT override _pre_publish_setup
-            class IncompletePublisher(Publisher):
-                valid_registries = ("test-registry",)
-
-                def _get_publish_token_from_remote(self) -> str | None:
-                    return None
-
-                def _build_for_publish(self, ctx: Context) -> None:
-                    _ = ctx
-
-                def _setup_token_env(self, env: dict[str, str], token: str) -> None:
-                    pass
-
-                def _execute_publish_command(
-                    self, ctx: Context, env: dict[str, str], token: str | None
-                ) -> subprocess.CompletedProcess[str]:
-                    _ = ctx, env, token
-                    return subprocess.CompletedProcess(args=[], returncode=0, stdout="", stderr="")
-
-                def _is_auth_failure(self, result: subprocess.CompletedProcess[str]) -> bool:
-                    _ = result
-                    return False
-
-                def _is_already_exists_error(
-                    self, result: subprocess.CompletedProcess[str]
-                ) -> bool:
-                    _ = result
-                    return False
-
-            publisher = IncompletePublisher("test-registry")
-
-            with pytest.raises(NotImplementedError, match="must be overridden"):
-                publisher._pre_publish_setup(mock_ctx)
 
 
 class TestDeterminePublishResult:

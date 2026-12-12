@@ -1,149 +1,254 @@
 import subprocess
+from collections.abc import Generator
+from pathlib import Path
+from typing import Annotated, Any, Unpack
+from unittest.mock import MagicMock, patch
 
 import pytest
 import typer
 
-from bake import Context
+from bake import Context, Step, SteppedOptions, Steps
 from bake.ui.logger import strip_ansi
-from bakelib.spaces.lib.publisher import PublishResult, PublishStatus
-from bakelib.spaces.python.lib import PythonLibSpace
+from bakelib import PythonLibSpace, params
+from tests.utils.stepped import invoke
+
+FLOW_VERSION = "1.3.0a2"
 
 
-class TestPythonLibSpaceGetPublishRegistries:
-    def test_get_publish_registries_returns_pypi_registries(self) -> None:
-        space = PythonLibSpace()
-        registries = space.get_publish_registries()
-        assert "pypi" in registries
-        assert "test-pypi" in registries
+class Uv:
+    def __init__(self) -> None:
+        self.ran: list[str] = []
+        self.publish_returncode = 0
+        self.publish_stderr = ""
 
-
-class TestPyPIPublisher:
-    def test_validate_registry_returns_valid_indices(self, mock_ctx: Context):
-        with mock_ctx:
-            space = PythonLibSpace()
-            publisher = space.get_publisher("test-pypi")
-            assert publisher.registry == "test-pypi"
-            publisher = space.get_publisher("pypi")
-            assert publisher.registry == "pypi"
-
-    def test_validate_registry_raises_error_for_invalid_registry(self, mock_ctx: Context):
-        with mock_ctx:
-            space = PythonLibSpace()
-            with pytest.raises(typer.Exit):
-                space.get_publisher("invalid")
-
-    def test_get_publish_token_from_remote_returns_none(self, mock_ctx: Context):
-        with mock_ctx:
-            space = PythonLibSpace()
-            publisher = space.get_publisher("test-pypi")
-            token = publisher._get_publish_token_from_remote()
-            assert token is None
-
-    def test_is_auth_failure_detects_403_error(self, mock_ctx: Context):
-        with mock_ctx:
-            space = PythonLibSpace()
-            publisher = space.get_publisher("test-pypi")
-            result = subprocess.CompletedProcess(
-                args=[],
-                returncode=1,
-                stderr="403 Invalid or non-existent authentication information",
+    def run(self, ctx: Context, cmd: Any, **kwargs: Any) -> subprocess.CompletedProcess[str]:
+        _ = ctx, kwargs
+        text = cmd if isinstance(cmd, str) else " ".join(map(str, cmd))
+        if text == "uv version":
+            return subprocess.CompletedProcess(cmd, 0, stdout="demo 0.1.0", stderr="")
+        self.ran.append(text.strip())
+        if text == "uv build":
+            Path("dist").mkdir(exist_ok=True)
+            Path("dist/demo-0.1.0-py3-none-any.whl").write_text("wheel")
+        if text.startswith("uv publish"):
+            return subprocess.CompletedProcess(
+                cmd, self.publish_returncode, stdout="", stderr=self.publish_stderr
             )
-            assert publisher._is_auth_failure(result) is True
-
-    def test_is_auth_failure_returns_false_for_non_403_errors(self, mock_ctx: Context):
-        with mock_ctx:
-            space = PythonLibSpace()
-            publisher = space.get_publisher("test-pypi")
-            result = subprocess.CompletedProcess(
-                args=[],
-                returncode=1,
-                stderr="Some other error",
-            )
-            assert publisher._is_auth_failure(result) is False
-
-    def test_is_auth_failure_returns_false_for_success(self, mock_ctx: Context):
-        with mock_ctx:
-            space = PythonLibSpace()
-            publisher = space.get_publisher("test-pypi")
-            result = subprocess.CompletedProcess(args=[], returncode=0, stderr="")
-            assert publisher._is_auth_failure(result) is False
-
-    def test_is_already_exists_error_detects_already_exists_skipping(self, mock_ctx: Context):
-        """Case 1: returncode=0 with 'already exists, skipping' message."""
-        with mock_ctx:
-            space = PythonLibSpace()
-            publisher = space.get_publisher("test-pypi")
-            result = subprocess.CompletedProcess(
-                args=[],
-                returncode=0,
-                stderr="File already exists, skipping upload",
-            )
-            assert publisher._is_already_exists_error(result) is True
-
-    def test_is_already_exists_error_detects_different_hash_error(self, mock_ctx: Context):
-        """Case 2: returncode!=0 with 'Local file and index file do not match' message."""
-        with mock_ctx:
-            space = PythonLibSpace()
-            publisher = space.get_publisher("test-pypi")
-            result = subprocess.CompletedProcess(
-                args=[],
-                returncode=1,
-                stderr="Local file and index file do not match",
-            )
-            assert publisher._is_already_exists_error(result) is True
-
-    def test_is_already_exists_error_returns_false_for_other_errors(self, mock_ctx: Context):
-        with mock_ctx:
-            space = PythonLibSpace()
-            publisher = space.get_publisher("test-pypi")
-            result = subprocess.CompletedProcess(
-                args=[],
-                returncode=1,
-                stderr="Some other error",
-            )
-            assert publisher._is_already_exists_error(result) is False
-
-    def test_publish_runs_build_and_publish(
-        self, mock_ctx: Context, capsys: pytest.CaptureFixture
-    ) -> None:
-        space = PythonLibSpace()
-        with mock_ctx:
-            space.publish(registry="test-pypi", token=None, version="1.0.0")
-        captured = capsys.readouterr()
-        capture_err = strip_ansi(captured.err)
-        assert "uv build" in capture_err
-        assert "uv publish" in capture_err
-
-    def test_publish_with_pypi_index(
-        self, mock_ctx: Context, capsys: pytest.CaptureFixture
-    ) -> None:
-        space = PythonLibSpace()
-        with mock_ctx:
-            space.publish(registry="pypi", token=None, version="1.0.0")
-        captured = capsys.readouterr()
-        capture_err = strip_ansi(captured.err)
-        assert "uv build" in capture_err
-        assert "uv publish" in capture_err
-        assert "--index test-pypi" not in capture_err
-
-    def test_publish_with_test_pypi_index(
-        self, mock_ctx: Context, capsys: pytest.CaptureFixture
-    ) -> None:
-        space = PythonLibSpace()
-        with mock_ctx:
-            space.publish(registry="test-pypi", token=None, version="1.0.0")
-        captured = capsys.readouterr()
-        capture_err = strip_ansi(captured.err)
-        assert "uv build" in capture_err
-        assert "uv publish" in capture_err
-        assert "--index test-pypi" in capture_err
+        return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
 
 
-class TestPublishResult:
-    def test_publish_result_fields(self):
-        result = PublishResult(
-            result=None,
-            status=PublishStatus.SUCCESS,
-        )
-        assert result.result is None
-        assert result.status == PublishStatus.SUCCESS
+@pytest.fixture
+def uv(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Uv:
+    fake = Uv()
+    monkeypatch.setattr(Context, "run", lambda self, cmd, **kwargs: fake.run(self, cmd, **kwargs))
+    monkeypatch.chdir(tmp_path)
+    return fake
+
+
+@pytest.fixture
+def zerv_flow() -> Generator[MagicMock]:
+    with patch("zerv.flow", return_value=FLOW_VERSION) as flow:
+        yield flow
+
+
+def built() -> None:
+    Path("dist").mkdir()
+    Path("dist/demo-1.2.3-py3-none-any.whl").write_text("wheel")
+
+
+def test_build_cleans_dist_and_builds_at_the_version(real_ctx: Context, uv: Uv) -> None:
+    Path("dist").mkdir()
+    (Path("dist") / "old-0.0.1-py3-none-any.whl").write_text("stale")
+
+    result = invoke(PythonLibSpace(), ["build", "--version", "1.2.3"], real_ctx)
+
+    assert result.exit_code == 0, result.output
+    assert sorted(path.name for path in Path("dist").iterdir()) == ["demo-0.1.0-py3-none-any.whl"]
+    assert uv.ran == ["uv version 1.2.3", "uv build", "uv version 0.1.0"]
+
+
+@pytest.mark.parametrize(
+    ("registry", "expected"),
+    [("pypi", "uv publish"), ("test-pypi", "uv publish --index test-pypi")],
+)
+def test_deploy_uploads_dist_without_building(
+    real_ctx: Context, uv: Uv, registry: str, expected: str
+) -> None:
+    built()
+
+    result = invoke(PythonLibSpace(), ["deploy", "--registry", registry, "--token", "t"], real_ctx)
+
+    assert result.exit_code == 0, result.output
+    assert uv.ran == [expected]
+
+
+def test_deploy_takes_no_version(real_ctx: Context, uv: Uv) -> None:
+    result = invoke(PythonLibSpace(), ["deploy", "--version", "1.2.3"], real_ctx)
+
+    assert result.exit_code == 2
+    assert uv.ran == []
+
+
+def test_deploy_on_an_empty_dist_says_to_build_first(real_ctx: Context, uv: Uv) -> None:
+    Path("dist").mkdir()
+
+    result = invoke(PythonLibSpace(), ["deploy", "--registry", "pypi", "--token", "t"], real_ctx)
+
+    assert result.exit_code == 1
+    assert "dist/ has no wheel. Run 'bake build' first." in strip_ansi(result.output)
+    assert uv.ran == []
+
+
+def test_a_dry_run_deploy_needs_no_wheel_since_its_build_only_printed(
+    mock_ctx: Context, uv: Uv, log_console: None
+) -> None:
+    _ = uv, log_console
+    result = invoke(PythonLibSpace(), ["deploy", "--registry", "pypi"], mock_ctx)
+
+    assert result.exit_code == 0, result.output
+    assert "Run 'bake build' first" not in strip_ansi(result.output)
+
+
+def test_deploy_counts_a_file_that_already_exists_as_success(real_ctx: Context, uv: Uv) -> None:
+    built()
+    uv.publish_returncode = 2
+    uv.publish_stderr = "error: Failed to publish\n  Server says: 400 File already exists\n"
+
+    result = invoke(PythonLibSpace(), ["deploy", "--registry", "pypi", "--token", "t"], real_ctx)
+
+    assert result.exit_code == 0, result.output
+    assert "Version already exists" in strip_ansi(result.output)
+
+
+def test_deploy_fails_on_another_upload_error(real_ctx: Context, uv: Uv) -> None:
+    built()
+    uv.publish_returncode = 2
+    uv.publish_stderr = "error: Failed to publish\n  Server says: 500\n"
+
+    result = invoke(PythonLibSpace(), ["deploy", "--registry", "pypi", "--token", "t"], real_ctx)
+
+    assert result.exit_code == 1
+
+
+def test_deploy_rejects_a_registry_no_space_owns(real_ctx: Context, uv: Uv) -> None:
+    result = invoke(PythonLibSpace(), ["deploy", "--registry", "crates"], real_ctx)
+
+    assert result.exit_code == 1
+    assert "Invalid registry: 'crates'. Expected one of ('pypi', 'test-pypi')." in " ".join(
+        strip_ansi(result.output).split()
+    )
+    assert uv.ran == []
+
+
+@pytest.mark.usefixtures("zerv_flow")
+def test_bd_builds_then_uploads_at_the_version_it_resolves_once(real_ctx: Context, uv: Uv) -> None:
+    result = invoke(PythonLibSpace(), ["bd", "--registry", "pypi", "--token", "t"], real_ctx)
+
+    assert result.exit_code == 0, result.output
+    assert uv.ran == ["uv version 1.3.0a2", "uv build", "uv version 0.1.0", "uv publish"]
+
+
+def test_bd_plan_shows_build_then_deploy(real_ctx: Context, uv: Uv) -> None:
+    result = invoke(PythonLibSpace(), ["bd", "--version", "1.2.3", "--plan"], real_ctx)
+
+    assert result.exit_code == 0, result.output
+    assert [line.split()[:2] for line in strip_ansi(result.output).splitlines()[1:]] == [
+        ["build", "open"],
+        ["clean-dist", "-"],
+        ["uv-build", "-"],
+        ["close", "build-version"],
+        ["deploy", "uv-publish"],
+    ]
+    assert uv.ran == []
+
+
+def test_publish_is_a_deprecated_alias_of_bd(real_ctx: Context, uv: Uv) -> None:
+    result = invoke(
+        PythonLibSpace(),
+        ["publish", "--registry", "pypi", "--token", "t", "--version", "1.2.3"],
+        real_ctx,
+    )
+
+    assert result.exit_code == 0, result.output
+    assert "'bake publish' is deprecated: run 'bake bd', which takes the same options." in (
+        " ".join(strip_ansi(result.output).split())
+    )
+    assert uv.ran == ["uv version 1.2.3", "uv build", "uv version 0.1.0", "uv publish"]
+
+
+MUSL = "x86_64-unknown-linux-musl"
+TargetOption = Annotated[str | None, typer.Option(help="Rust target to build for")]
+
+
+class ZervShaped(PythonLibSpace):
+    def build(  # ty: ignore[incompatible-method-override]
+        self,
+        version: params.BuildVersionOption = None,
+        target: TargetOption = None,
+        **_: Unpack[SteppedOptions],
+    ) -> Steps[Step]:
+        return self._get_build_steps(self._determine_new_version(version), target=target)
+
+    def _get_build_steps(  # ty: ignore[incompatible-method-override]
+        self, version: str, target: str | None = None, **options: object
+    ) -> Steps[Step]:
+        flag = f" --target {target}" if target else ""
+        steps = super()._get_build_steps(version, **options).remove("uv-build")
+        steps.add({"maturin-build": Step(lambda: self.ctx.run(f"maturin build{flag}"))})
+        if target == MUSL:
+            steps.add({"libc-check": Step(lambda: self.ctx.run("auditwheel show"))})
+        return steps
+
+
+@pytest.mark.parametrize(
+    ("target", "expected"),
+    [
+        (MUSL, [f"maturin build --target {MUSL}", "auditwheel show"]),
+        ("aarch64-apple-darwin", ["maturin build --target aarch64-apple-darwin"]),
+    ],
+)
+def test_a_zerv_shaped_child_swaps_the_build_step_and_adds_one_for_its_target(
+    real_ctx: Context, uv: Uv, target: str, expected: list[str]
+) -> None:
+    result = invoke(ZervShaped(), ["build", "--version", "1.2.3", "--target", target], real_ctx)
+
+    assert result.exit_code == 0, result.output
+    assert uv.ran == ["uv version 1.2.3", *expected, "uv version 0.1.0"]
+
+
+WORKFLOW = """\
+jobs:
+    publish:
+        steps:
+            - run: bake publish --registry "$REGISTRY" --version "$VERSION"
+"""
+
+
+@pytest.fixture
+def publish_workflow(uv: Uv) -> Path:
+    _ = uv
+    path = Path(".github/workflows/publish.yml")
+    path.parent.mkdir(parents=True)
+    path.write_text(WORKFLOW)
+    return path
+
+
+@pytest.mark.usefixtures("publish_workflow")
+def test_lint_fails_while_a_workflow_runs_bake_publish(real_ctx: Context) -> None:
+    result = invoke(
+        PythonLibSpace(), ["lint", "--no-tiers", "--include", "pending-migrations"], real_ctx
+    )
+
+    assert result.exit_code != 0
+    assert "Migration replace-bake-publish applies" in strip_ansi(result.output)
+
+
+def test_setup_dev_replaces_bake_publish_with_bake_bd(
+    real_ctx: Context, publish_workflow: Path
+) -> None:
+    result = invoke(
+        PythonLibSpace(), ["setup-dev", "--no-tiers", "--include", "apply-migrations"], real_ctx
+    )
+
+    assert result.exit_code == 0, result.output
+    assert publish_workflow.read_text() == WORKFLOW.replace("bake publish", "bake bd")

@@ -1,16 +1,19 @@
+import re
 import subprocess
-from abc import abstractmethod
-from typing import TYPE_CHECKING, Annotated
+from datetime import date
+from pathlib import Path
+from typing import TYPE_CHECKING, Unpack
 
 import typer
 from pydantic import SecretStr
 
-from bake import command, console, unwrap
+from bake import Context, Step, SteppedOptions, Steps, console, stepped_command, unwrap
 from bake.ui.logger.capsys import strip_ansi
-from bakelib._params import PublishTokenOption, PublishVersionOption
+from bakelib._params import BdVersionOption, PublishTokenOption, RegistryOption
 from bakelib.bakebooks.secret import SecretUtils
 from bakelib.refreshable_cache import FetchFn, RefreshableCache
-from bakelib.spaces.base import BaseSpace
+from bakelib.spaces.base import Migration
+from bakelib.spaces.misc.deployable import BaseVersionedDeployableSpace
 
 from .publisher import PublishResult, PublishStatus
 
@@ -18,6 +21,36 @@ if TYPE_CHECKING:
     from .publisher import Publisher
 
 PUBLISH_TOKEN_KEY_PREFIX = "publish-token-"
+PUBLISH_DEPRECATED = "'bake publish' is deprecated: run 'bake bd', which takes the same options."
+WORKFLOWS = Path(".github/workflows")
+_BAKE_PUBLISH = re.compile(r"\bbake publish\b")
+
+
+def _workflows_running_publish() -> list[Path]:
+    if not WORKFLOWS.is_dir():
+        return []
+    return [
+        path
+        for path in sorted(WORKFLOWS.iterdir())
+        if path.suffix in (".yml", ".yaml")
+        and _BAKE_PUBLISH.search(path.read_text(encoding="utf-8"))
+    ]
+
+
+class ReplaceBakePublish(Migration):
+    expires = date(2027, 3, 12)
+    description = "Replace 'bake publish', a deprecated alias, with 'bake bd' in GitHub workflows"
+
+    def check(self, ctx: Context) -> bool:
+        _ = ctx
+        return bool(_workflows_running_publish())
+
+    def apply(self, ctx: Context) -> None:
+        for path in _workflows_running_publish():
+            console.info(f"Replacing 'bake publish' with 'bake bd' in {path}", markup=False)
+            if not ctx.dry_run:
+                text = path.read_text(encoding="utf-8")
+                path.write_text(_BAKE_PUBLISH.sub("bake bd", text), encoding="utf-8")
 
 
 def print_subprocess_output(result: subprocess.CompletedProcess[str] | None) -> None:
@@ -31,7 +64,7 @@ def print_subprocess_output(result: subprocess.CompletedProcess[str] | None) -> 
         console.err.print(f"[dim]stderr:[/dim] {strip_ansi(result.stderr)}")
 
 
-class BaseLibSpace(SecretUtils[str | None], BaseSpace):
+class BaseLibSpace(SecretUtils[str | None], BaseVersionedDeployableSpace):
     bake_publish_token: SecretStr | None = None
     _publisher: "Publisher | None" = None
 
@@ -41,7 +74,7 @@ class BaseLibSpace(SecretUtils[str | None], BaseSpace):
             self.get_publisher(r).create_publish_token_fetch_fn(
                 f"{PUBLISH_TOKEN_KEY_PREFIX}{r}", local_token=local_token
             )
-            for r in self.get_publish_registries()
+            for r in sorted(self.get_publish_registries())
         )
         return (*super().get_secret_fetch_fns(), *publish_fns)
 
@@ -51,15 +84,13 @@ class BaseLibSpace(SecretUtils[str | None], BaseSpace):
     def get_secret_namespace(self) -> str:
         return self._package_name
 
-    @abstractmethod
     def get_publish_registries(self) -> set[str]:
-        """Return the set of valid publish registries for this library."""
-        ...
+        return set()
 
-    @abstractmethod
     def get_publisher(self, registry: str) -> "Publisher":
-        """Return the Publisher instance for the given registry after validation."""
-        ...
+        registries = tuple(sorted(self.get_publish_registries()))
+        console.error(f"Invalid registry: {registry!r}. Expected one of {registries}.")
+        raise typer.Exit(1)
 
     def _get_cached_publish_token(
         self, token: str | None, registry: str
@@ -84,31 +115,54 @@ class BaseLibSpace(SecretUtils[str | None], BaseSpace):
 
         return vault.get_cache(key)
 
-    @command(help="Build and publish the package")
+    def deploy(  # ty: ignore[incompatible-method-override]
+        self,
+        *,
+        registry: RegistryOption,
+        token: PublishTokenOption = None,
+        **_: Unpack[SteppedOptions],
+    ) -> Steps[Step]:
+        self.get_publisher(registry)
+        return self._get_deploy_steps(None, registry=registry, token=token)
+
+    def bd(  # ty: ignore[incompatible-method-override]
+        self,
+        *,
+        registry: RegistryOption,
+        token: PublishTokenOption = None,
+        version: BdVersionOption = None,
+        **_: Unpack[SteppedOptions],
+    ) -> Steps[Step]:
+        self.get_publisher(registry)
+        resolved = self._determine_new_version(version)
+        return Steps.join(self.build(resolved), self.deploy(registry=registry, token=token))
+
+    @stepped_command(help="Deprecated: run bd, which takes the same options", fail_fast=True)
     def publish(
         self,
         *,
-        registry: Annotated[str, typer.Option(help="Publish registry")] = "default",
+        registry: RegistryOption,
         token: PublishTokenOption = None,
-        version: PublishVersionOption = None,
-    ):
+        version: BdVersionOption = None,
+        **_: Unpack[SteppedOptions],
+    ) -> Steps[Step]:
+        console.warning(PUBLISH_DEPRECATED)
+        return self.bd(registry=registry, token=token, version=version)
+
+    def _get_migrations(self) -> dict[str, Migration]:
+        return {**super()._get_migrations(), "replace-bake-publish": ReplaceBakePublish()}
+
+    def _get_deploy_steps(  # ty: ignore[incompatible-method-override]
+        self, version: str | None, *, registry: str, token: str | None = None, **options: object
+    ) -> Steps[Step]:
+        _ = registry, token
+        return super()._get_deploy_steps(version, **options)
+
+    def _upload(self, registry: str, token: str | None) -> None:
         self._publisher = self.get_publisher(registry)
         cached_publish_token = self._get_cached_publish_token(token=token, registry=registry)
-
-        with self.ctx.step(f"Publishing to {registry}"):
-            self._pre_publish_setup()
-            with self._version_bump_context(version):
-                self._publisher._build_for_publish(self.ctx)
-                publish_result = self._execute_publish(cached_publish_token=cached_publish_token)
-            self._handle_publish_result(publish_result=publish_result)
-
-    def _pre_publish_setup(self) -> None:
-        """Default pre-publish setup - delegates to publisher class method.
-
-        Subclasses can override this to add custom setup before/after
-        calling the publisher's setup.
-        """
-        unwrap(self._publisher)._pre_publish_setup(self.ctx)
+        publish_result = self._execute_publish(cached_publish_token=cached_publish_token)
+        self._handle_publish_result(publish_result=publish_result)
 
     def _execute_publish(
         self,
