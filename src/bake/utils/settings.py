@@ -73,8 +73,8 @@ class BakeSettings(BaseSettings):
     # up to ~0.15 GB per env with bakefile[lib], so this warns at roughly 5 GB
     bake_script_env_warn_limit: Annotated[int, Field(ge=0)] = DEFAULT_SCRIPT_ENV_WARN_LIMIT
     # held process-wide so every later setup_bake_logging, a bakebook's override too, gets them
-    _cli_log_verbosity: int | None = PrivateAttr(default=None)
-    _cli_bake_log: str | None = PrivateAttr(default=None)
+    _cli_log_verbosity: int | None = PrivateAttr(default=None)  # NOSONAR
+    _cli_bake_log: str | None = PrivateAttr(default=None)  # NOSONAR
 
     @property
     def global_bake_dir(self) -> Path:

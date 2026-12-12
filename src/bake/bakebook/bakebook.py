@@ -465,7 +465,7 @@ class Bakebook(BaseSettings):
         []
     )
 
-    _lazy_init_done: bool = PrivateAttr(default=False)
+    _lazy_init_done: bool = PrivateAttr(default=False)  # NOSONAR
     _lazy_init_outermost: Callable[..., None] | None = PrivateAttr(default=None)
 
     def __init_subclass__(cls, **kwargs: Any) -> None:
