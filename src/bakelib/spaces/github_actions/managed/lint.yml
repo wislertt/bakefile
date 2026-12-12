@@ -16,6 +16,7 @@ defaults:
 jobs:
     lint:
         name: lint
+        {% hook job_permissions %}
         runs-on: {% editable lint_runs_on %}ubuntu-latest{% endeditable %}
         timeout-minutes: {% editable lint_timeout %}30{% endeditable %}
         steps:

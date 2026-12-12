@@ -16,11 +16,6 @@ on:
                 type: boolean
                 default: true
                 description: "Whether to upload coverage reports"
-        secrets:
-            CODECOV_TOKEN:
-                required: false
-            SONAR_TOKEN:
-                required: false
 
 permissions:
     contents: read
@@ -32,6 +27,9 @@ defaults:
 jobs:
     test:
         name: test
+        permissions:
+            contents: read
+            id-token: write # upload coverage to Codecov by OIDC; SonarQube Cloud secretless analysis
         strategy:
             fail-fast: false
             matrix:
@@ -90,13 +88,20 @@ jobs:
               uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
               with:
                   fail_ci_if_error: true
-                  token: ${{ secrets.CODECOV_TOKEN }}
+                  use_oidc: true
                   verbose: true
+
+            - name: sonarqube-auth
+              id: sonarqube-auth
+              if: ${{ runner.os == 'Linux' && matrix.python-version == inputs.target_python_version && (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository) }}
+              uses: SonarSource/sonarqube-auth-action@b372e2c2930aadfcc4f4399446da1e12772709ad # v1.2.0
 
             - name: sonarqube-scan
               if: ${{ runner.os == 'Linux' && matrix.python-version == inputs.target_python_version && (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository) }}
               uses: SonarSource/sonarqube-scan-action@70bad232163b09d998ea0707ee80c0ec80798c16 # v8.5.1
-              env:
-                  SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+              with:
+                  args: >-
+                      -Dsonar.organization=${{ steps.sonarqube-auth.outputs.organization }}
+                      -Dsonar.projectKey=${{ steps.sonarqube-auth.outputs.project-key }}
 
     # additional jobs

@@ -1,5 +1,6 @@
 import os
 from collections.abc import Mapping
+from dataclasses import replace
 from pathlib import Path
 from typing import Annotated, Any, ClassVar, TypeVar, cast
 
@@ -7,16 +8,23 @@ from bake import command
 from bake._params import fast_option
 from bake.ui import console
 from bakelib.bakebooks.secret import SecretUtils
-from bakelib.refreshable_cache.fnox import DEFAULT_AGE_KEY_FILE, BootstrapFetchFn
+from bakelib.refreshable_cache import utils as cache_utils
+from bakelib.refreshable_cache.fnox import (
+    DEFAULT_AGE_KEY_FILE,
+    FnoxFetchFn,
+    SeedSecretFetchFn,
+    seed_secret_in_env,
+)
 from bakelib.refreshable_cache.registry import (
     RefreshableCacheRegistry,
     SecretUtilsFnoxCacheRegistry,
 )
-from bakelib.refreshable_cache.utils import FetchDeclinedError, FetchFn, can_prompt
-from bakelib.spaces.base import BaseSpace, SetupDevStep, SetupDevSteps
+from bakelib.refreshable_cache.utils import FetchDeclinedError, FetchFn
+from bakelib.spaces.base import BaseSpace, OptIn, SetupDevStep, SetupDevSteps
 from bakelib.spaces.base.steps import FNOX_MACHINE_LOCK
 
 T = TypeVar("T")
+SEED_SECRETS_STEP = "fnox-seed-secrets"
 
 
 class FnoxSpace(SecretUtils[T], BaseSpace):
@@ -27,7 +35,7 @@ class FnoxSpace(SecretUtils[T], BaseSpace):
     #: are stored in the local vault (paste via ``bake setup-fnox``) and exported
     #: to env when the vault is built (env wins). ``FNOX_<PROVIDER>_*`` names;
     #: base is empty (having fnox says nothing about which provider).
-    fnox_bootstrap_secrets: ClassVar[Mapping[str, str]] = {}
+    fnox_seed_secrets: ClassVar[Mapping[str, str]] = {}
 
     _cache_registry_cls: ClassVar[type[RefreshableCacheRegistry[Any]]] = (
         SecretUtilsFnoxCacheRegistry[T]
@@ -40,28 +48,36 @@ class FnoxSpace(SecretUtils[T], BaseSpace):
         return (
             *super().get_secret_fetch_fns(),
             *(
-                cast("FetchFn[T]", BootstrapFetchFn(key=name, label=label))
-                for name, label in self.fnox_bootstrap_secrets.items()
+                cast("FetchFn[T]", SeedSecretFetchFn(key=name, label=label))
+                for name, label in self.fnox_seed_secrets.items()
             ),
         )
 
-    def _setup_vault(self, vault: RefreshableCacheRegistry[T]) -> None:
-        for name in self.fnox_bootstrap_secrets:
-            if vault.has_value(name):
-                self._export_bootstrap_secret(name, cast("str", vault.get(name)))
+    def _vault_fetch_fn(self, fetch_fn: FetchFn[T]) -> FetchFn[T]:
+        if isinstance(fetch_fn, FnoxFetchFn) and not fetch_fn.seed_secrets:
+            seeded = replace(fetch_fn, seed_secrets=tuple(self.fnox_seed_secrets))
+            return cast("FetchFn[T]", seeded)
+        return fetch_fn
 
-    def _export_bootstrap_secret(self, name: str, value: str) -> None:
+    def _setup_vault(self, vault: RefreshableCacheRegistry[T]) -> None:
+        for name in self.fnox_seed_secrets:
+            if vault.has_value(name):
+                self._export_seed_secret(name, cast("str", vault.get(name)))
+
+    def _export_seed_secret(self, name: str, value: str) -> None:
         # fnox reads provider credentials from env only; env (CI/user shell) wins
-        if not os.environ.get(name):
+        if not seed_secret_in_env(name):
             os.environ[name] = value
 
     def _get_mise_tools(self) -> set[str]:
-        return {*super()._get_mise_tools(), "age", "fnox"}
+        # mise's registry name for bws, the CLI fnox's bitwarden-sm provider runs
+        return {*super()._get_mise_tools(), "age", "fnox", "bitwarden-secrets-manager"}
 
     def _get_required_cli_tools(self) -> dict[str, set[Path] | None]:
         tools = super()._get_required_cli_tools()
         tools["age"] = None
         tools["fnox"] = None
+        tools["bws"] = None
         return tools
 
     def _get_setup_dev_steps(self, **options: object) -> SetupDevSteps:
@@ -77,11 +93,14 @@ class FnoxSpace(SecretUtils[T], BaseSpace):
                         machine_lock=FNOX_MACHINE_LOCK,
                         help="Create the age key fnox decrypts with",
                     ),
-                    "fnox-bootstrap-secrets": SetupDevStep(
-                        self._ensure_bootstrap_secrets,
+                    SEED_SECRETS_STEP: SetupDevStep(
+                        OptIn(
+                            check=self._has_seed_secrets,
+                            action=self._ensure_seed_secrets,
+                            command="setup-fnox",
+                        ),
                         at="project",
-                        interactive=True,
-                        help="Prompt for each bootstrap secret not yet cached",
+                        help="Check each seed secret is in env or cached",
                     ),
                 }
             )
@@ -96,12 +115,14 @@ class FnoxSpace(SecretUtils[T], BaseSpace):
     ) -> None:
         super().check_setup_dev(fast)
         self._assert_age_key()
-        self._assert_bootstrap_secrets()
 
-    @command(help="Run only the fnox part of setup-dev")
+    @command(help="Create the age key and ask for each seed secret not yet cached")
     def setup_fnox(self) -> None:
         self._ensure_age_key()
-        self._ensure_bootstrap_secrets()
+        steps = self._get_setup_dev_steps()
+        if SEED_SECRETS_STEP in steps:
+            run = steps[SEED_SECRETS_STEP].run
+            (run.action if isinstance(run, OptIn) else run)()
 
     def _ensure_age_key(self) -> None:
         key_file = self._age_key_file()
@@ -124,45 +145,41 @@ class FnoxSpace(SecretUtils[T], BaseSpace):
         else:
             console.error(f"age key not found: {key_file} — run `bake setup-fnox`")
 
-    def _ensure_bootstrap_secrets(self) -> None:
+    def _ensure_seed_secrets(self) -> None:
         # callers run _ensure_age_key() first — the store's provider needs it
-        if not self.fnox_bootstrap_secrets:
+        if not self.fnox_seed_secrets:
             return
         vault = self.vault()
-        for name, label in self.fnox_bootstrap_secrets.items():
+        for name, label in self.fnox_seed_secrets.items():
             if vault.has_value(name):
                 console.success(f"{name}: cached")
                 continue
+            from_env = bool(os.environ.get(name))
             if self.ctx.dry_run:
-                console.info(f"Would prompt for {name} (dry run)")
+                source = "store {} from env" if from_env else "prompt for {}"
+                console.info(f"Would {source.format(name)} (dry run)")
                 continue
-            if not can_prompt():
-                self._report_skipped_bootstrap_secret(name)
-                continue
-            console.info(f"{label} will be stored age-encrypted as {name}")
+            if not from_env and cache_utils.can_prompt():
+                console.info(f"{label} will be stored age-encrypted as {name}")
             try:
                 token = cast("str", vault.get(name))
             except FetchDeclinedError:
-                self._report_skipped_bootstrap_secret(name)
+                self._report_skipped_seed_secret(name)
                 continue
             # the vault exported only what was stored when it was built
-            self._export_bootstrap_secret(name, token)
+            self._export_seed_secret(name, token)
             console.success(f"{name}: cached")
 
-    def _report_skipped_bootstrap_secret(self, name: str) -> None:
+    def _has_seed_secrets(self) -> bool:
+        if not self.fnox_seed_secrets:
+            return True
+        vault = self.vault()
+        return all(
+            seed_secret_in_env(name) or vault.has_value(name) for name in self.fnox_seed_secrets
+        )
+
+    def _report_skipped_seed_secret(self, name: str) -> None:
         console.info(
             f"Skipped {name} — provider-backed fetches will fail auth until it is set "
             "(rerun `bake setup-fnox`)"
         )
-
-    def _assert_bootstrap_secrets(self) -> None:
-        # read-only check, safe under dry-run
-        if not self.fnox_bootstrap_secrets:
-            return
-        vault = self.vault()
-        for name in self.fnox_bootstrap_secrets:
-            console.cmd(f"fnox get {name}")
-            if vault.has_value(name):
-                console.success(f"{name}: cached")
-            else:
-                console.error(f"{name} not stored — run `bake setup-fnox`")

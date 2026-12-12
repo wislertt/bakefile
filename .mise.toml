@@ -3,6 +3,7 @@ pipx.uvx = true
 
 [tools]
 age = "latest"
+bitwarden-secrets-manager = "latest"
 bun = "latest"
 fnox = "latest"
 jactionlint = "latest"

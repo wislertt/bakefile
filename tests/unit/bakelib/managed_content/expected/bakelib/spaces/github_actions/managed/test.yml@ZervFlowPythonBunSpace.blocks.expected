@@ -8,6 +8,7 @@ pin_test_actions_checkout
 pin_test_jdx_mise_action
 pin_test_actions_cache
 pin_test_codecov_codecov_action
+pin_test_sonarsource_sonarqube_auth_action
 pin_test_sonarsource_sonarqube_scan_action
 test_steps
 jobs

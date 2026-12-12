@@ -1,10 +1,14 @@
-from dataclasses import KW_ONLY, dataclass
+from collections.abc import Callable, Mapping
+from dataclasses import KW_ONLY, dataclass, field
 from typing import Literal, get_args
 
 from bake.steps.steps import Step, Steps
+from bake.ui import console
+from bake.ui.run.step import mark_step
 
 CiHook = Literal["before_tools", "after_install", "after_test"]
 CiWorkflow = Literal["test", "lint"]
+TokenAccess = Literal["read", "write"]
 LintTier = Literal["fast", "slow"]
 SetupDevTier = Literal["project", "tools", "platform"]
 UpdateTier = SetupDevTier
@@ -20,11 +24,18 @@ FNOX_MACHINE_LOCK = "fnox"
 
 
 @dataclass(frozen=True)
+class TokenPermission:
+    access: TokenAccess
+    why: str
+
+
+@dataclass(frozen=True)
 class CiStep:
     hook: CiHook
     text: str
     workflows: frozenset[CiWorkflow] = frozenset({"test", "lint"})
     secrets: frozenset[str] = frozenset()
+    permissions: Mapping[str, TokenPermission] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -37,6 +48,21 @@ class LintStep(Step):
 class SetupDevStep(Step):
     _: KW_ONLY
     tier: str = "project"
+
+
+@dataclass(frozen=True)
+class OptIn:
+    check: Callable[[], bool]
+    action: Callable[[], object]
+    command: str
+
+    def __call__(self) -> None:
+        status = self.status()
+        console.info(status, markup=False)
+        mark_step("passed", status)
+
+    def status(self) -> str:
+        return "ready" if self.check() else f"not set up, run `bake {self.command}`"
 
 
 PLATFORM_PHASE = "platform"

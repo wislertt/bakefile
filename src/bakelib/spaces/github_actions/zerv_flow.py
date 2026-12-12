@@ -19,7 +19,15 @@ from bakelib.spaces.base.steps import CiWorkflow
 from bakelib.utils import Fetch
 
 from ._job_text import JOB_BODY_INDENT, as_lines, indent, pin_blocks
-from .shared_ci import PUBLISH, SHARED_WORKFLOWS, HookToolRun, StackCi, fill_shared_workflows
+from .shared_ci import (
+    PUBLISH,
+    SHARED_WORKFLOWS,
+    CallerNeeds,
+    HookToolRun,
+    StackCi,
+    fill_shared_workflows,
+    permissions_key,
+)
 from .space import GitHubActionsSpace
 
 CI = ".github/workflows/ci.yml"
@@ -223,11 +231,14 @@ def _with_pin_blocks(workflow_name: str, job: ZervFlowJob, block_jobs: dict[str,
     return "".join(out)
 
 
-def _caller_job(job: ZervFlowJob, secrets: set[str]) -> ZervFlowJob:
-    if not secrets:
-        return job
-    passed = as_lines(f"    {name}: ${{{{ secrets.{name} }}}}" for name in sorted(secrets))
-    return ZervFlowJob(job.name, f"{job.text}{TAKE_OVER_SECRETS}secrets:\n{passed}")
+def _caller_job(job: ZervFlowJob, needs: CallerNeeds) -> ZervFlowJob:
+    text = permissions_key(needs.permissions) + job.text
+    if needs.secrets:
+        passed = as_lines(
+            f"    {name}: ${{{{ secrets.{name} }}}}" for name in sorted(needs.secrets)
+        )
+        text += f"{TAKE_OVER_SECRETS}secrets:\n{passed}"
+    return ZervFlowJob(job.name, text)
 
 
 def _declared_jobs(workflow_name: str, workflow: ZervFlowWorkflow) -> dict[str, str]:
@@ -338,9 +349,9 @@ class ZervFlowGitHubActionsSpace(GitHubActionsSpace):
             if self.hook_tool is not None and command is not None
             else None,
         )
-        for workflow, secrets in fill_shared_workflows(jobs.workflows, stack).items():
+        for workflow, needs in fill_shared_workflows(jobs.workflows, stack).items():
             caller = SHARED_CI_CALLERS[workflow]
-            built = _caller_job(caller, secrets)
+            built = _caller_job(caller, needs)
             for section in (*_sections_of(jobs.ci), *_sections_of(jobs.cd)):
                 section.jobs = [built if job == caller else job for job in section.jobs]
 

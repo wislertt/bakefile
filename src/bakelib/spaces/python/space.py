@@ -20,6 +20,7 @@ from bakelib.spaces.base import (
     LintSteps,
     SetupDevStep,
     SetupDevSteps,
+    TokenPermission,
     UpdateStep,
     UpdateSteps,
 )
@@ -35,12 +36,13 @@ UV_SYNC = "uv sync --all-extras --all-groups"
 VENV = ".venv"
 WORKSPACE = "${{ github.workspace }}"
 TEST_ONLY: frozenset[CiWorkflow] = frozenset({"test"})
-# a fork's pull request gets no secrets, so the uploads skip it
+# a fork's pull request gets no secrets or OIDC token, so the uploads skip it
 OWN_REPO = (
     "(github.event_name == 'push' "
     "|| github.event.pull_request.head.repo.full_name == github.repository)"
 )
 ON_TARGET = "runner.os == 'Linux' && matrix.python-version == inputs.target_python_version"
+ID_TOKEN_FOR_CODECOV = TokenPermission("write", "upload coverage to Codecov by OIDC")
 SET_PYTHON_VERSION = """\
 - name: set-python-version
   env:
@@ -62,15 +64,22 @@ CODECOV = f"""\
   uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
   with:
       fail_ci_if_error: true
-      token: ${{{{ secrets.CODECOV_TOKEN }}}}
+      use_oidc: true
       verbose: true
 """
 SONARQUBE_SCAN = f"""\
+- name: sonarqube-auth
+  id: sonarqube-auth
+  if: ${{{{ {ON_TARGET} && {OWN_REPO} }}}}
+  uses: SonarSource/sonarqube-auth-action@b372e2c2930aadfcc4f4399446da1e12772709ad # v1.2.0
+
 - name: sonarqube-scan
   if: ${{{{ {ON_TARGET} && {OWN_REPO} }}}}
   uses: SonarSource/sonarqube-scan-action@70bad232163b09d998ea0707ee80c0ec80798c16 # v8.5.1
-  env:
-      SONAR_TOKEN: ${{{{ secrets.SONAR_TOKEN }}}}
+  with:
+      args: >-
+          -Dsonar.organization=${{{{ steps.sonarqube-auth.outputs.organization }}}}
+          -Dsonar.projectKey=${{{{ steps.sonarqube-auth.outputs.project-key }}}}
 """
 PYTHON_TEST_INPUTS = {
     "python_versions": (
@@ -291,10 +300,18 @@ class PythonSpace(BaseSpace):
             "set-python-version": CiStep("before_tools", SET_PYTHON_VERSION, TEST_ONLY),
             "setup-path": CiStep("after_install", SETUP_PATH),
             "upload-coverage-reports-to-codecov": CiStep(
-                "after_test", CODECOV, TEST_ONLY, frozenset({"CODECOV_TOKEN"})
+                "after_test",
+                CODECOV,
+                TEST_ONLY,
+                permissions={"id-token": ID_TOKEN_FOR_CODECOV},
             ),
             "sonarqube-scan": CiStep(
-                "after_test", SONARQUBE_SCAN, TEST_ONLY, frozenset({"SONAR_TOKEN"})
+                "after_test",
+                SONARQUBE_SCAN,
+                TEST_ONLY,
+                permissions={
+                    "id-token": TokenPermission("write", "SonarQube Cloud secretless analysis")
+                },
             ),
         }
 

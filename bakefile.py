@@ -88,7 +88,7 @@ class MyBakebook(
     zerv_flow = ZERV_FLOW_PYTHON_LIB
 
     #: Chicken-and-egg credentials for fnox's own providers (see FnoxSpace).
-    fnox_bootstrap_secrets: ClassVar[Mapping[str, str]] = {
+    fnox_seed_secrets: ClassVar[Mapping[str, str]] = {
         "FNOX_BWS_ACCESS_TOKEN": "Bitwarden access token",
     }
 

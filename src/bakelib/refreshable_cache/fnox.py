@@ -32,6 +32,8 @@ FNOX_GITIGNORE_LINE = "*.local.toml"
 FNOX_CACHE_PROVIDER = "bake-cache-age"
 #: Env override for the cache store; read at call time, not import.
 FNOX_CACHE_FILE_ENV = "BAKE_FNOX_CACHE_FILE"
+# fnox's bitwarden-sm provider reads FNOX_BWS_ACCESS_TOKEN, then BWS_ACCESS_TOKEN
+FNOX_ENV_FALLBACKS: dict[str, tuple[str, ...]] = {"FNOX_BWS_ACCESS_TOKEN": ("BWS_ACCESS_TOKEN",)}
 
 
 def run_fnox(cmd: list[str] | tuple[str, ...]) -> subprocess.CompletedProcess[str]:
@@ -64,11 +66,11 @@ def run_fnox(cmd: list[str] | tuple[str, ...]) -> subprocess.CompletedProcess[st
 
 
 @dataclass(frozen=True)
-class BootstrapFetchFn(UserInputFetchFn):
+class SeedSecretFetchFn(UserInputFetchFn):
     """Chicken-and-egg provider credential: the provider needs this very
     credential, so the user is the ONLY source."""
 
-    label: str | None = "bootstrap secret"
+    label: str | None = "seed secret"
 
     def _no_terminal_hint(self) -> str:
         return "run `bake setup-fnox` interactively to set it"
@@ -78,10 +80,23 @@ def _auth_failed_hint(stderr: str) -> str | None:
     if "auth_failed" not in stderr:
         return None
     return (
-        "Provider auth failed — its bootstrap credential is missing or rejected. "
-        "Rerun setup-dev's fnox step (`bake setup-fnox`) to re-store it; if the "
-        "provider's env var (e.g. BWS_ACCESS_TOKEN / FNOX_BWS_ACCESS_TOKEN) is "
-        "exported in your shell, it may be stale — env wins over the store."
+        "Provider auth failed: its seed secret is missing or rejected. "
+        "Run `bake setup-fnox` to store it again. If the provider's env var "
+        "(such as FNOX_BWS_ACCESS_TOKEN or BWS_ACCESS_TOKEN) is exported in your shell, "
+        "it may be stale: env wins over the store."
+    )
+
+
+def seed_secret_in_env(name: str) -> bool:
+    return any(os.environ.get(each) for each in (name, *FNOX_ENV_FALLBACKS.get(name, ())))
+
+
+def _missing_seed_secrets_hint(names: list[str]) -> str:
+    one = len(names) == 1
+    noun, verb, it = ("Seed secret", "is", "it") if one else ("Seed secrets", "are", "them")
+    return (
+        f"{noun} {', '.join(names)} {verb} not set, so fnox's provider cannot authenticate. "
+        f"Run `bake setup-fnox` to store {it}, or export {it} in your shell."
     )
 
 
@@ -91,6 +106,7 @@ class FnoxFetchFn(FetchFn[str]):
     leak-safety constraints)."""
 
     profile: str | None = None
+    seed_secrets: tuple[str, ...] = ()
 
     def __call__(self) -> str:
         # bypass a user-enabled fnox daemon so our TTL stays the only invalidation layer
@@ -105,7 +121,8 @@ class FnoxFetchFn(FetchFn[str]):
             summary = stderr.splitlines()[0] if stderr else "unknown error"
             console.error(f"fnox get {self.key} failed: {summary}")
             if hint := _auth_failed_hint(stderr):
-                console.error(hint)
+                missing = [name for name in self.seed_secrets if not seed_secret_in_env(name)]
+                console.error(_missing_seed_secrets_hint(missing) if missing else hint)
             raise typer.Exit(1)
         return (result.stdout or "").strip()
 

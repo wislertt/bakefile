@@ -101,6 +101,10 @@ _Avoid_: lazy hook, startup step
 **Stepped command**:
 A command built from named steps that a project can add to, replace or drop by name, such as lint, setup-dev and update.
 
+**Opt-in step**:
+A setup-dev step that only checks and reports, because its action needs access only some developers have; its own command performs the action.
+_Avoid_: maintainer step
+
 **Join**:
 To make one stepped command from the steps of others, in the order given, as one collection with one plan, one tally and one tier list.
 _Avoid_: compose, chain, nest, merge
@@ -174,6 +178,10 @@ A manifest from which a stack Space reads and into which it writes the project's
 _Avoid_: version file
 
 ## Secrets
+
+**Seed secret**:
+The credential a secret backend needs before it can return any other secret, such as a Bitwarden access token.
+_Avoid_: bootstrap secret, master token
 
 **Fetch function**:
 A callable that obtains one secret's value from its origin, such as a remote vault.

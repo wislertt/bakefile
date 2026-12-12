@@ -16,8 +16,10 @@ from .steps import (
     CiStep,
     LintStep,
     LintSteps,
+    OptIn,
     SetupDevStep,
     SetupDevSteps,
+    TokenPermission,
     UpdateStep,
     UpdateSteps,
 )
@@ -42,8 +44,10 @@ __all__ = [
     "LintSteps",
     "ManagedSyncStep",
     "Migration",
+    "OptIn",
     "SetupDevStep",
     "SetupDevSteps",
+    "TokenPermission",
     "UpdateStep",
     "UpdateSteps",
 ]

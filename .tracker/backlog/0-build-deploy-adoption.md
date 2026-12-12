@@ -27,6 +27,7 @@ This file is self-contained. The map, its tickets, its research notes and the pr
 - `build`, `deploy`, `bd` and `check-deploy` become stepped commands. `publish` is replaced by them and stays as a deprecated alias of `bd` until a Migration's expiry.
 - `destroy`, `clean` and the single-step commands stay plain.
 - `test` becomes a stepped command in the same spec. Nothing about its shape is decided; the questions are under Open.
+- Upload by OIDC (trusted publishing) wherever the registry supports it: PyPI, TestPyPI, crates.io, npm. The upload job sits in the top-level workflow (`ci.yml`/`cd.yml`), not in a reusable one, because PyPI does not support trusted publishing from a reusable workflow ([pypi/warehouse#11096](https://github.com/pypi/warehouse/issues/11096)). `PYPI_API_TOKEN` and `TEST_PYPI_API_TOKEN` are deleted from GitHub when this lands. Decided in the `secrets-from-bitwarden.md` grilling on 2026-12-12.
 - `--registry` and `--token` stay command-line options, one registry per run. A value the project fixes (the mixed project's one registry, `deploy_account`) stays a field of the bakebook (`Bakebook` is a pydantic `BaseSettings`, so fields already read env vars): the user picks an option per run, a project fixes a field.
 
 ### The commands

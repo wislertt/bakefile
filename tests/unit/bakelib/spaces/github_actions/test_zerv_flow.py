@@ -1595,13 +1595,14 @@ TAKE_OVER = (
     "block and drop the ignore\n"
     "        # jactionlint ignore=secrets-outside-env\n"
 )
+SONAR_OIDC = "SonarQube Cloud secretless analysis"
 SHIPPED_TEST = (
     "    test:\n"
+    "        permissions:\n"
+    "            contents: read\n"
+    "            id-token: write # upload coverage to Codecov by OIDC; "
+    f"{SONAR_OIDC}\n"
     "        uses: $/.github/workflows/test.yml\n"
-    f"{TAKE_OVER}"
-    "        secrets:\n"
-    "            CODECOV_TOKEN: ${{ secrets.CODECOV_TOKEN }}\n"
-    "            SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}\n"
 )
 SHIPPED_LINT = "    lint:\n        uses: $/.github/workflows/lint.yml\n"
 SHIPPED_TEST_AND_LINT = f"\n{CHECKS_BANNER}{SHIPPED_TEST}\n{SHIPPED_LINT}\n{MORE_JOBS}"
@@ -1832,9 +1833,10 @@ class TestSharedWorkflows:
 
         assert "              run: bake test\n\n            - name: upload-coverage-" in text
         assert (
-            "                  SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}\n\n    # additional jobs\n"
-            in text
-        )
+            "                      -Dsonar.projectKey="
+            "${{ steps.sonarqube-auth.outputs.project-key }}\n"
+            "\n    # additional jobs\n"
+        ) in text
 
     def test_an_after_test_step_that_ends_on_its_pin_is_refused_naming_the_steps_block(
         self, tmp_path: Path, capsys: pytest.CaptureFixture
@@ -1871,18 +1873,46 @@ class TestSharedWorkflows:
         files = _sync(PythonOnFlow, tmp_path)
 
         assert files[CI].endswith(SHIPPED_TEST_AND_LINT)
-        assert "    secrets:\n            CODECOV_TOKEN:\n" in files[TEST_WORKFLOW]
-        assert "            SONAR_TOKEN:\n                required: false\n" in files[TEST_WORKFLOW]
+        assert "secrets" not in files[TEST_WORKFLOW]
 
-    def test_dropping_sonarqube_scan_by_name_drops_its_step_and_secret_everywhere(
+    def test_a_python_project_scans_with_sonar_by_oidc_with_no_stored_token(
+        self, tmp_path: Path
+    ) -> None:
+        files = _sync(PythonOnFlow, tmp_path)
+
+        assert "SONAR_TOKEN" not in files[CI] + files[CD] + files[TEST_WORKFLOW]
+        assert (
+            "              uses: SonarSource/sonarqube-auth-action@"
+            "b372e2c2930aadfcc4f4399446da1e12772709ad # v1.2.0\n"
+            "\n"
+            "            - name: sonarqube-scan\n"
+        ) in files[TEST_WORKFLOW]
+        for path in (TEST_WORKFLOW, CI, CD):
+            grants = [line for line in files[path].splitlines() if "id-token: write #" in line]
+            assert len(grants) == 1
+            assert SONAR_OIDC in grants[0]
+
+    def test_dropping_sonarqube_scan_by_name_drops_its_step_and_permission_everywhere(
         self, tmp_path: Path
     ) -> None:
         files = _sync(PythonWithoutSonar, tmp_path)
 
-        assert "SONAR_TOKEN" not in files[CI] + files[CD] + files[TEST_WORKFLOW]
+        assert SONAR_OIDC not in files[CI] + files[CD] + files[TEST_WORKFLOW]
         assert "sonarqube" not in files[TEST_WORKFLOW]
         assert "target_python_version" not in files[TEST_WORKFLOW]
-        assert "CODECOV_TOKEN: ${{ secrets.CODECOV_TOKEN }}" in files[CI]
+        assert "upload-coverage-reports-to-codecov" in files[TEST_WORKFLOW]
+
+    def test_codecov_uploads_by_oidc_with_id_token_granted_to_the_test_job_and_its_callers(
+        self, tmp_path: Path
+    ) -> None:
+        files = _sync(PythonWithoutSonar, tmp_path)
+        grant = "            id-token: write # upload coverage to Codecov by OIDC\n"
+
+        assert "use_oidc: true\n" in files[TEST_WORKFLOW]
+        assert "CODECOV_TOKEN" not in files[CI] + files[CD] + files[TEST_WORKFLOW]
+        assert grant in files[TEST_WORKFLOW]
+        assert f"    test:\n        permissions:\n            contents: read\n{grant}" in files[CI]
+        assert f"    test:\n        permissions:\n            contents: read\n{grant}" in files[CD]
 
     def test_the_test_cache_key_has_the_matrix_axes_of_the_stack(self, tmp_path: Path) -> None:
         python = _sync(PythonOnFlow, tmp_path / "python")[TEST_WORKFLOW]

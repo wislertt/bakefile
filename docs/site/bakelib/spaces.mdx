@@ -33,7 +33,7 @@ How these helpers earn their keep across real repos: [bakefile in practice: the 
 - `BaseVersionedServiceSpace` - service commands with one version for `build` and `deploy` ([Services](#services))
 - `SubmodulesSpace` - sync git submodules; works in a non-root bakebook too
 - `TrivySpace` - local trivy scan with `bake scan`, kept out of `lint` ([TrivySpace](#trivyspace))
-- `FnoxSpace` - age key setup for dev, fnox-backed secret cache ([Secrets](/bakelib/secrets))
+- `FnoxSpace` - installs `age`, `fnox` and `bws`, makes the age key, swaps in the fnox-backed secret cache and reads seed secrets from `fnox_seed_secrets` ([Secrets](/bakelib/secrets))
 - `BaseFactory` with `LocalMarkdownTrackerFactory` - the agent steering files (`AGENTS.md` with its Agent skills section, `docs/agents/*.md`, the `.claude/CLAUDE.md` link) of a Factory; files-only, root bakebook only ([Factories](/bakelib/factories))
 
 ### Root and non-root bakebooks
@@ -381,29 +381,29 @@ A step is in one of three tiers, which say whether it runs: `project` (the defau
 
 A step's phase says when it runs: `pre`, `platform`, `tools`, `project` or `post`. `pre` means with the code and files as they are, before anything changes. `post` is empty in bakelib and free for a project. A step names its phase with `at=`; its tier does not set it, so a project step may run at `pre`.
 
-| Step                     | Space                           | Phase      | Tier     | Runs                                                                                    |
-| ------------------------ | ------------------------------- | ---------- | -------- | --------------------------------------------------------------------------------------- |
-| `apply-migrations`       | `BaseSpace`                     | `pre`      | project  | the [Migrations](#migrations) that apply                                                |
-| `managed-content-sync`   | `BaseSpace`, managed content on | `pre`      | project  | writes the managed files                                                                |
-| `brew-update`            | `BaseSpace`                     | `platform` | platform | `brew update`                                                                           |
-| `brew-upgrade`           | `BaseSpace`                     | `platform` | platform | `brew upgrade --yes`                                                                    |
-| `brew-cleanup`           | `BaseSpace`                     | `platform` | platform | `brew cleanup`                                                                          |
-| `mise`                   | `BaseSpace`                     | `platform` | platform | `brew install mise`                                                                     |
-| `mise-tools`             | `BaseSpace`                     | `tools`    | tools    | `mise use` for each missing tool, then `mise install` and `upgrade`                     |
-| `uv-python-upgrade`      | `PythonSpace`                   | `tools`    | tools    | `uv python upgrade`                                                                     |
-| `rustup`                 | `RustSpace`                     | `tools`    | tools    | `rustup update`, `rustup install stable`                                                |
-| `submodules-sync`        | `SubmodulesSpace`               | `tools`    | tools    | `git submodule update --init --recursive`                                               |
-| `clean`                  | `BaseSpace`                     | `project`  | project  | the clean                                                                               |
-| `pre-commit-install`     | `PreCommitSpace`                | `project`  | project  | `pre-commit install` with a `--hook-type` for each git stage the declared git hooks use |
-| `pep723-bakefile-sync`   | `BaseSpace`                     | `project`  | project  | `bakefile sync --frozen`; planned only for a `bakefile.py` with PEP 723 metadata        |
-| `install-dependencies`   | `BaseSpace`                     | `project`  | project  | the commands of `_get_install_commands()`                                               |
-| `fnox-age-key`           | `FnoxSpace`                     | `project`  | project  | makes the age key when it is missing                                                    |
-| `fnox-bootstrap-secrets` | `FnoxSpace`                     | `project`  | project  | asks for each bootstrap secret not yet stored                                           |
-| `dvc-remote`             | `DvcSpace`                      | `project`  | project  | sets the DVC remote, then probes it                                                     |
+| Step                   | Space                           | Phase      | Tier     | Runs                                                                                                                                   |
+| ---------------------- | ------------------------------- | ---------- | -------- | -------------------------------------------------------------------------------------------------------------------------------------- |
+| `apply-migrations`     | `BaseSpace`                     | `pre`      | project  | the [Migrations](#migrations) that apply                                                                                               |
+| `managed-content-sync` | `BaseSpace`, managed content on | `pre`      | project  | writes the managed files                                                                                                               |
+| `brew-update`          | `BaseSpace`                     | `platform` | platform | `brew update`                                                                                                                          |
+| `brew-upgrade`         | `BaseSpace`                     | `platform` | platform | `brew upgrade --yes`                                                                                                                   |
+| `brew-cleanup`         | `BaseSpace`                     | `platform` | platform | `brew cleanup`                                                                                                                         |
+| `mise`                 | `BaseSpace`                     | `platform` | platform | `brew install mise`                                                                                                                    |
+| `mise-tools`           | `BaseSpace`                     | `tools`    | tools    | `mise use` for each missing tool, then `mise install` and `upgrade`                                                                    |
+| `uv-python-upgrade`    | `PythonSpace`                   | `tools`    | tools    | `uv python upgrade`                                                                                                                    |
+| `rustup`               | `RustSpace`                     | `tools`    | tools    | `rustup update`, `rustup install stable`                                                                                               |
+| `submodules-sync`      | `SubmodulesSpace`               | `tools`    | tools    | `git submodule update --init --recursive`                                                                                              |
+| `clean`                | `BaseSpace`                     | `project`  | project  | the clean                                                                                                                              |
+| `pre-commit-install`   | `PreCommitSpace`                | `project`  | project  | `pre-commit install` with a `--hook-type` for each git stage the declared git hooks use                                                |
+| `pep723-bakefile-sync` | `BaseSpace`                     | `project`  | project  | `bakefile sync --frozen`; planned only for a `bakefile.py` with PEP 723 metadata                                                       |
+| `install-dependencies` | `BaseSpace`                     | `project`  | project  | the commands of `_get_install_commands()`                                                                                              |
+| `fnox-age-key`         | `FnoxSpace`                     | `project`  | project  | makes the age key when it is missing                                                                                                   |
+| `fnox-seed-secrets`    | `FnoxSpace`                     | `project`  | project  | an [Opt-in step](#opt-in-steps): reports whether each seed secret is in env or cached, and names `bake setup-fnox` when one is missing |
+| `dvc-remote`           | `DvcSpace`                      | `project`  | project  | sets the DVC remote, then probes it                                                                                                    |
 
 - `mise-tools` and `clean` are first in their phase and run alone: `mise-tools` provides `uv` and `rustup` for the tools steps after it, and `clean` may remove the environment the project steps fill. A step added at `tools` or `project` runs after them without naming them.
 - The parallel steps are the three tools steps after `mise-tools` and `pre-commit-install`, `pep723-bakefile-sync` and `install-dependencies`. Every other step runs alone, so a step added after the project batch (as `FnoxSpace` and `DvcSpace` do) starts once the install has ended.
-- The three brew steps and `mise` hold the machine lock `brew`, `rustup` holds `rustup` and `fnox-age-key` holds `fnox`. `brew-upgrade` (a cask upgrade may ask for the sudo password) and `fnox-bootstrap-secrets` are interactive steps.
+- The three brew steps and `mise` hold the machine lock `brew`, `rustup` holds `rustup` and `fnox-age-key` holds `fnox`. `brew-upgrade` is an interactive step: a cask upgrade may ask for the sudo password.
 
 ```python
 from bakelib import PythonSpace, SetupDevStep, SetupDevSteps
@@ -431,6 +431,45 @@ class MySpace(PythonSpace):
 ```
 
 `replace("brew-upgrade", run=...)` keeps the step's tier, phase, machine lock and interactive flag. A step takes no arguments: it reads what it needs from `self` and `self.ctx`, and the platform from `self.ctx.platform`. Change the steps in `_get_setup_dev_steps()`. `setup_dev()` is a [decorated stepped command](/concepts/stepped-commands#your-own-stepped-command), so override it only to add a parameter, and build on `super().setup_dev()` there. The base builder adds the [platform context](#running-setup-dev), so a Space that builds on `super()._get_setup_dev_steps(**options)` keeps it. Change what installs the project's dependencies in `_get_install_commands()`, which CI reads too.
+
+### Opt-in steps
+
+An Opt-in step is a setup-dev step whose action needs access only some developers have, such as a token. Its `run` is an `OptIn`, which takes a `check` that returns whether the access is present, the `action` that needs it, and the name of the `command` that runs the action. setup-dev and `check-setup-dev` run only the check; the action runs only from that command, which looks the step up by name and runs its `action`.
+
+```python
+from bakelib import OptIn, PythonSpace, SetupDevStep, SetupDevSteps
+
+
+class MySpace(PythonSpace):
+    def _get_setup_dev_steps(self, **options: object) -> SetupDevSteps:
+        return (
+            super()
+            ._get_setup_dev_steps(**options)
+            .add(
+                {
+                    "deploy-key": SetupDevStep(
+                        OptIn(
+                            check=self._has_deploy_key,
+                            action=self._store_deploy_key,
+                            command="setup-deploy-key",
+                        ),
+                        at="project",
+                    )
+                }
+            )
+        )
+```
+
+```
+✓ deploy-key  ready  0.0s
+✓ deploy-key  not set up, run `bake setup-deploy-key`  0.0s
+```
+
+- The row reads `ready` with the access present, and names the command with it missing. Both count as passed in the tally.
+- A dry run runs the check and prints the same report, so the check must only read: a dry run asks nothing and changes nothing.
+- `check-setup-dev` prints one line per Opt-in step, such as `deploy-key: ready`, and never fails on it.
+- An Opt-in step has a name, phase and tier like any setup-dev step, so `remove("deploy-key")` drops it and `replace("deploy-key", run=OptIn(...))` changes its check and action. `replace("deploy-key", run=fn)` makes it a normal step that runs `fn`.
+- `FnoxSpace`'s `setup-fnox` runs the action of its `fnox-seed-secrets` step, so replacing that step changes what `setup-fnox` does, and dropping it leaves `setup-fnox` making only the age key.
 
 ### Step size and names
 
