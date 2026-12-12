@@ -452,6 +452,17 @@ def test_setup_dev_runs_the_built_in_project_steps_in_order(
     assert err.index("git clean") < err.index("bakefile sync --frozen") < err.index(UV_SYNC)
 
 
+def test_setup_dev_clean_keeps_the_running_environment(mock_ctx: Context) -> None:
+    with (
+        mock_ctx,
+        standalone_bakefile(mock_ctx, False),
+        patch("bakelib.bakebooks.misc.clean.remove_git_clean_candidates") as remove,
+    ):
+        PythonSpace().setup_dev(fast=2)
+
+    assert remove.call_args.kwargs["keep_running_env"] is True
+
+
 @pytest.mark.parametrize("standalone", [True, False])
 def test_the_pep723_bakefile_step_is_planned_only_for_a_bakefile_with_pep723_metadata(
     standalone: bool, mock_ctx: Context, capsys: pytest.CaptureFixture

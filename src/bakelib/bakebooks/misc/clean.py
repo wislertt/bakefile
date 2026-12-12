@@ -32,7 +32,10 @@ def _should_remove_path(path: Path, dry_run: bool) -> None:
 
 
 def remove_git_clean_candidates(
-    git_clean_dry_run_output: str, exclude_patterns: set[str], dry_run: bool
+    git_clean_dry_run_output: str,
+    exclude_patterns: set[str],
+    dry_run: bool,
+    keep_running_env: bool = False,
 ) -> None:
     # pre-3.15-lazy
     import pathspec
@@ -60,7 +63,7 @@ def remove_git_clean_candidates(
             continue
 
         # removing the venv bake runs from breaks every later step's imports
-        if Path(sys.prefix).resolve().is_relative_to(path.resolve()):
+        if keep_running_env and Path(sys.prefix).resolve().is_relative_to(path.resolve()):
             _skip_msg(path, "running environment ", dry_run)
             continue
 
@@ -75,6 +78,7 @@ class CleanUtils(Bakebook):
         self,
         exclude_patterns: list[str] | None,
         default_excludes: bool,
+        keep_running_env: bool,
     ):
         results = self.ctx.run(
             "git clean -fdX -n",
@@ -95,6 +99,7 @@ class CleanUtils(Bakebook):
             git_clean_dry_run_output=results.stdout,
             exclude_patterns=exclude_patterns,
             dry_run=self.ctx.dry_run,
+            keep_running_env=keep_running_env,
         )
 
     @command(help="Clean gitignored files with optional exclusions")
@@ -115,10 +120,15 @@ class CleanUtils(Bakebook):
                 "(.env, .cache, .scratch, .local, *.local, *.local.*)"
             ),
         ] = True,
+        keep_running_env: Annotated[
+            bool,
+            typer.Option(help="Keep the virtualenv bake runs from"),
+        ] = False,
     ) -> None:
         self._clean(
             exclude_patterns=exclude_patterns,
             default_excludes=default_excludes,
+            keep_running_env=keep_running_env,
         )
 
     @command(help="Clean all gitignored files")

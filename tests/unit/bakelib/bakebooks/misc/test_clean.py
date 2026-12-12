@@ -1,4 +1,5 @@
 from pathlib import Path
+from unittest.mock import patch
 
 import pytest
 
@@ -9,6 +10,8 @@ from bakelib.bakebooks.misc.clean import (
     _should_remove_path,
     remove_git_clean_candidates,
 )
+
+CLEAN_MODULE = "bakelib.bakebooks.misc.clean"
 
 
 class TestShouldRemovePath:
@@ -115,11 +118,25 @@ class TestRemoveGitCleanCandidates:
         (venv / "bin").mkdir(parents=True)
         monkeypatch.setattr("sys.prefix", str(venv))
 
-        remove_git_clean_candidates("Would remove .venv/", set(), dry_run=False)
+        remove_git_clean_candidates(
+            "Would remove .venv/", set(), dry_run=False, keep_running_env=True
+        )
 
         captured = capsys.readouterr()
         assert "running environment" in captured.out
         assert venv.exists()
+
+    def test_removes_running_environment_by_default(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.chdir(tmp_path)
+        venv = tmp_path / ".venv"
+        (venv / "bin").mkdir(parents=True)
+        monkeypatch.setattr("sys.prefix", str(venv))
+
+        remove_git_clean_candidates("Would remove .venv/", set(), dry_run=False)
+
+        assert not venv.exists()
 
     def test_removes_environment_bake_is_not_running_from(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -128,7 +145,9 @@ class TestRemoveGitCleanCandidates:
         (tmp_path / ".venv").mkdir()
         monkeypatch.setattr("sys.prefix", str(tmp_path / "elsewhere"))
 
-        remove_git_clean_candidates("Would remove .venv/", set(), dry_run=False)
+        remove_git_clean_candidates(
+            "Would remove .venv/", set(), dry_run=False, keep_running_env=True
+        )
 
         assert not (tmp_path / ".venv").exists()
 
@@ -313,3 +332,13 @@ class TestCleanUtils:
         assert "*.log" in err
         assert "*.tmp" in err
         assert ".env" in err  # default excludes still applied
+
+    def test_clean_passes_keep_running_env(self, mock_ctx: Context) -> None:
+        with mock_ctx, patch(f"{CLEAN_MODULE}.remove_git_clean_candidates") as remove:
+            CleanUtils().clean(keep_running_env=True)
+        assert remove.call_args.kwargs["keep_running_env"] is True
+
+    def test_clean_removes_running_environment_by_default(self, mock_ctx: Context) -> None:
+        with mock_ctx, patch(f"{CLEAN_MODULE}.remove_git_clean_candidates") as remove:
+            CleanUtils().clean()
+        assert remove.call_args.kwargs["keep_running_env"] is False
