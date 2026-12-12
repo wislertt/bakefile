@@ -1,7 +1,7 @@
 import os
 import shutil
 import subprocess
-from collections.abc import Mapping
+from collections.abc import Iterator, Mapping
 from pathlib import Path
 from typing import Any, ClassVar, get_origin
 
@@ -24,6 +24,14 @@ from bakelib.refreshable_cache import fnox as fnox_module
 from bakelib.spaces.base import BaseSpace, OptIn, SetupDevSteps
 from bakelib.spaces.misc.fnox import FnoxSpace
 from tests.utils.stepped import plain_text, step_rows
+
+
+@pytest.fixture(autouse=True)
+def _unset_seed_secret() -> Iterator[None]:
+    # setup_fnox exports FNOX_X_TOKEN into os.environ; a leak would skip later prompts
+    os.environ.pop("FNOX_X_TOKEN", None)
+    yield
+    os.environ.pop("FNOX_X_TOKEN", None)
 
 
 def test_vault_uses_fnox_backends() -> None:
@@ -426,10 +434,27 @@ class TestSetupFnoxSeedSecrets:
     ) -> None:
         _require_real_bins()
         _patch_fnox_store(monkeypatch, tmp_path)
+        monkeypatch.delenv("FNOX_X_TOKEN", raising=False)
         with mock_ctx:
             _demo_space(tmp_path / "age.txt").setup_fnox()
         err = strip_ansi(capsys.readouterr().err)
         assert "Would prompt for FNOX_X_TOKEN" in err
+
+    def test_dry_run_reports_env_value_without_asking(
+        self,
+        capsys: pytest.CaptureFixture,
+        mock_ctx: Context,
+        monkeypatch: pytest.MonkeyPatch,
+        tmp_path: Path,
+    ) -> None:
+        _require_real_bins()
+        _patch_fnox_store(monkeypatch, tmp_path)
+        monkeypatch.setenv("FNOX_X_TOKEN", "from-env")
+        with mock_ctx:
+            _demo_space(tmp_path / "age.txt").setup_fnox()
+        err = strip_ansi(capsys.readouterr().err)
+        assert "Would store FNOX_X_TOKEN from env (dry run)" in err
+        assert "Would prompt" not in err
 
     def test_no_terminal_skips_secret(
         self,
@@ -447,6 +472,7 @@ class TestSetupFnoxSeedSecrets:
         err = strip_ansi(capsys.readouterr().err)
         assert "Skipped FNOX_X_TOKEN" in err
         assert "will fail auth until it is set" in err
+        assert "will be stored" not in err
 
     def test_empty_paste_skips_secret(
         self,
@@ -575,6 +601,7 @@ class TestSeedSecrets:
         err = strip_ansi(capsys.readouterr().err)
         assert "FNOX_X_TOKEN: cached" in err
         assert "Skipped" not in err
+        assert "will be stored" not in err
 
 
 def _reader_space() -> FnoxSpace[str]:

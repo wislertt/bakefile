@@ -78,11 +78,11 @@ def can_prompt() -> bool:
 
 @dataclass(frozen=True)
 class UserInputFetchFn(FetchFn[str]):
-    """FetchFn whose source is the user typing the value (hidden input), or
-    the env var named ``key`` when it is set.
+    """FetchFn whose source is the env var named ``key`` when it is set,
+    otherwise the user typing the value (hidden input).
 
-    Empty input or no terminal declines, so refresh keeps the stored value.
-    ``label`` defaults to the ``key``.
+    With no env value, empty input or no terminal declines, so refresh keeps
+    the stored value. ``label`` defaults to the ``key``.
     """
 
     label: str | None = None

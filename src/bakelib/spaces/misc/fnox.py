@@ -8,6 +8,7 @@ from bake import command
 from bake._params import fast_option
 from bake.ui import console
 from bakelib.bakebooks.secret import SecretUtils
+from bakelib.refreshable_cache import utils as cache_utils
 from bakelib.refreshable_cache.fnox import (
     DEFAULT_AGE_KEY_FILE,
     FnoxFetchFn,
@@ -153,10 +154,13 @@ class FnoxSpace(SecretUtils[T], BaseSpace):
             if vault.has_value(name):
                 console.success(f"{name}: cached")
                 continue
+            from_env = bool(os.environ.get(name))
             if self.ctx.dry_run:
-                console.info(f"Would prompt for {name} (dry run)")
+                source = "store {} from env" if from_env else "prompt for {}"
+                console.info(f"Would {source.format(name)} (dry run)")
                 continue
-            console.info(f"{label} will be stored age-encrypted as {name}")
+            if not from_env and cache_utils.can_prompt():
+                console.info(f"{label} will be stored age-encrypted as {name}")
             try:
                 token = cast("str", vault.get(name))
             except FetchDeclinedError:
