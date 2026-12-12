@@ -18,6 +18,6 @@ jobs:
     # ====================================================
     zerv-versioning:
         name: zerv-versioning
-        uses: wislertt/zerv/.github/workflows/shared-zerv-versioning.yml@9ed6f1ceac790ad4eb3c5712a37b683f99f030b2 # v0.8.50
+        uses: wislertt/zerv/.github/workflows/shared-zerv-versioning.yml@29e461ac442f88b80796177bb743b63fcf9ea30c # v0.8.51
 
     # additional jobs
