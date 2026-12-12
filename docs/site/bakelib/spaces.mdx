@@ -381,29 +381,29 @@ A step is in one of three tiers, which say whether it runs: `project` (the defau
 
 A step's phase says when it runs: `pre`, `platform`, `tools`, `project` or `post`. `pre` means with the code and files as they are, before anything changes. `post` is empty in bakelib and free for a project. A step names its phase with `at=`; its tier does not set it, so a project step may run at `pre`.
 
-| Step                   | Space                           | Phase      | Tier     | Runs                                                                                    |
-| ---------------------- | ------------------------------- | ---------- | -------- | --------------------------------------------------------------------------------------- |
-| `apply-migrations`     | `BaseSpace`                     | `pre`      | project  | the [Migrations](#migrations) that apply                                                |
-| `managed-content-sync` | `BaseSpace`, managed content on | `pre`      | project  | writes the managed files                                                                |
-| `brew-update`          | `BaseSpace`                     | `platform` | platform | `brew update`                                                                           |
-| `brew-upgrade`         | `BaseSpace`                     | `platform` | platform | `brew upgrade --yes`                                                                    |
-| `brew-cleanup`         | `BaseSpace`                     | `platform` | platform | `brew cleanup`                                                                          |
-| `mise`                 | `BaseSpace`                     | `platform` | platform | `brew install mise`                                                                     |
-| `mise-tools`           | `BaseSpace`                     | `tools`    | tools    | `mise use` for each missing tool, then `mise install` and `upgrade`                     |
-| `uv-python-upgrade`    | `PythonSpace`                   | `tools`    | tools    | `uv python upgrade`                                                                     |
-| `rustup`               | `RustSpace`                     | `tools`    | tools    | `rustup update`, `rustup install stable`                                                |
-| `submodules-sync`      | `SubmodulesSpace`               | `tools`    | tools    | `git submodule update --init --recursive`                                               |
-| `clean`                | `BaseSpace`                     | `project`  | project  | the clean                                                                               |
-| `pre-commit-install`   | `PreCommitSpace`                | `project`  | project  | `pre-commit install` with a `--hook-type` for each git stage the declared git hooks use |
-| `pep723-bakefile-sync` | `BaseSpace`                     | `project`  | project  | `bakefile sync --frozen`; planned only for a `bakefile.py` with PEP 723 metadata        |
-| `install-dependencies` | `BaseSpace`                     | `project`  | project  | the commands of `_get_install_commands()`                                               |
-| `fnox-age-key`         | `FnoxSpace`                     | `project`  | project  | makes the age key when it is missing                                                    |
-| `fnox-seed-secrets`    | `FnoxSpace`                     | `project`  | project  | asks for each seed secret not yet stored                                                |
-| `dvc-remote`           | `DvcSpace`                      | `project`  | project  | sets the DVC remote, then probes it                                                     |
+| Step                   | Space                           | Phase      | Tier     | Runs                                                                                                                                   |
+| ---------------------- | ------------------------------- | ---------- | -------- | -------------------------------------------------------------------------------------------------------------------------------------- |
+| `apply-migrations`     | `BaseSpace`                     | `pre`      | project  | the [Migrations](#migrations) that apply                                                                                               |
+| `managed-content-sync` | `BaseSpace`, managed content on | `pre`      | project  | writes the managed files                                                                                                               |
+| `brew-update`          | `BaseSpace`                     | `platform` | platform | `brew update`                                                                                                                          |
+| `brew-upgrade`         | `BaseSpace`                     | `platform` | platform | `brew upgrade --yes`                                                                                                                   |
+| `brew-cleanup`         | `BaseSpace`                     | `platform` | platform | `brew cleanup`                                                                                                                         |
+| `mise`                 | `BaseSpace`                     | `platform` | platform | `brew install mise`                                                                                                                    |
+| `mise-tools`           | `BaseSpace`                     | `tools`    | tools    | `mise use` for each missing tool, then `mise install` and `upgrade`                                                                    |
+| `uv-python-upgrade`    | `PythonSpace`                   | `tools`    | tools    | `uv python upgrade`                                                                                                                    |
+| `rustup`               | `RustSpace`                     | `tools`    | tools    | `rustup update`, `rustup install stable`                                                                                               |
+| `submodules-sync`      | `SubmodulesSpace`               | `tools`    | tools    | `git submodule update --init --recursive`                                                                                              |
+| `clean`                | `BaseSpace`                     | `project`  | project  | the clean                                                                                                                              |
+| `pre-commit-install`   | `PreCommitSpace`                | `project`  | project  | `pre-commit install` with a `--hook-type` for each git stage the declared git hooks use                                                |
+| `pep723-bakefile-sync` | `BaseSpace`                     | `project`  | project  | `bakefile sync --frozen`; planned only for a `bakefile.py` with PEP 723 metadata                                                       |
+| `install-dependencies` | `BaseSpace`                     | `project`  | project  | the commands of `_get_install_commands()`                                                                                              |
+| `fnox-age-key`         | `FnoxSpace`                     | `project`  | project  | makes the age key when it is missing                                                                                                   |
+| `fnox-seed-secrets`    | `FnoxSpace`                     | `project`  | project  | an [Opt-in step](#opt-in-steps): reports whether each seed secret is in env or cached, and names `bake setup-fnox` when one is missing |
+| `dvc-remote`           | `DvcSpace`                      | `project`  | project  | sets the DVC remote, then probes it                                                                                                    |
 
 - `mise-tools` and `clean` are first in their phase and run alone: `mise-tools` provides `uv` and `rustup` for the tools steps after it, and `clean` may remove the environment the project steps fill. A step added at `tools` or `project` runs after them without naming them.
 - The parallel steps are the three tools steps after `mise-tools` and `pre-commit-install`, `pep723-bakefile-sync` and `install-dependencies`. Every other step runs alone, so a step added after the project batch (as `FnoxSpace` and `DvcSpace` do) starts once the install has ended.
-- The three brew steps and `mise` hold the machine lock `brew`, `rustup` holds `rustup` and `fnox-age-key` holds `fnox`. `brew-upgrade` (a cask upgrade may ask for the sudo password) and `fnox-seed-secrets` are interactive steps.
+- The three brew steps and `mise` hold the machine lock `brew`, `rustup` holds `rustup` and `fnox-age-key` holds `fnox`. `brew-upgrade` is an interactive step: a cask upgrade may ask for the sudo password.
 
 ```python
 from bakelib import PythonSpace, SetupDevStep, SetupDevSteps

@@ -737,7 +737,7 @@ MANAGED_STEPS = {**BASE_STEPS, "managed-content-sync": ("project", "pre", *ALONE
             {
                 **BASE_STEPS,
                 "fnox-age-key": ("project", "project", False, False, "fnox"),
-                "fnox-seed-secrets": ("project", "project", False, True, None),
+                "fnox-seed-secrets": ("project", "project", False, False, None),
             },
         ),
         (
@@ -783,7 +783,7 @@ SETUP_DEV_PLAN = [
     "┌ install-dependencies project - - yes Install the project's dependencies",
     "└ pre-commit-install project - - yes",
     "fnox-age-key project - fnox yes Create the age key fnox decrypts with",
-    "fnox-seed-secrets project - - yes Prompt for each seed secret not yet cached",
+    "fnox-seed-secrets project - - yes Check each seed secret is in env or cached",
     "dvc-remote project - - yes Configure and probe the dvc remote",
 ]
 

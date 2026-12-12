@@ -17,7 +17,7 @@ from bakelib.refreshable_cache.registry import (
     SecretUtilsFnoxCacheRegistry,
 )
 from bakelib.refreshable_cache.utils import FetchDeclinedError, FetchFn, can_prompt
-from bakelib.spaces.base import BaseSpace, SetupDevStep, SetupDevSteps
+from bakelib.spaces.base import BaseSpace, OptInStep, SetupDevStep, SetupDevSteps
 from bakelib.spaces.base.steps import FNOX_MACHINE_LOCK
 
 T = TypeVar("T")
@@ -82,11 +82,12 @@ class FnoxSpace(SecretUtils[T], BaseSpace):
                         machine_lock=FNOX_MACHINE_LOCK,
                         help="Create the age key fnox decrypts with",
                     ),
-                    "fnox-seed-secrets": SetupDevStep(
-                        self._ensure_seed_secrets,
+                    "fnox-seed-secrets": OptInStep(
+                        check=self._has_seed_secrets,
+                        action=self._ensure_seed_secrets,
+                        command="setup-fnox",
                         at="project",
-                        interactive=True,
-                        help="Prompt for each seed secret not yet cached",
+                        help="Check each seed secret is in env or cached",
                     ),
                 }
             )
@@ -101,9 +102,8 @@ class FnoxSpace(SecretUtils[T], BaseSpace):
     ) -> None:
         super().check_setup_dev(fast)
         self._assert_age_key()
-        self._assert_seed_secrets()
 
-    @command(help="Run only the fnox part of setup-dev")
+    @command(help="Create the age key and ask for each seed secret not yet cached")
     def setup_fnox(self) -> None:
         self._ensure_age_key()
         self._ensure_seed_secrets()
@@ -154,20 +154,14 @@ class FnoxSpace(SecretUtils[T], BaseSpace):
             self._export_seed_secret(name, token)
             console.success(f"{name}: cached")
 
+    def _has_seed_secrets(self) -> bool:
+        if not self.fnox_seed_secrets:
+            return True
+        vault = self.vault()
+        return all(os.environ.get(name) or vault.has_value(name) for name in self.fnox_seed_secrets)
+
     def _report_skipped_seed_secret(self, name: str) -> None:
         console.info(
             f"Skipped {name} — provider-backed fetches will fail auth until it is set "
             "(rerun `bake setup-fnox`)"
         )
-
-    def _assert_seed_secrets(self) -> None:
-        # read-only check, safe under dry-run
-        if not self.fnox_seed_secrets:
-            return
-        vault = self.vault()
-        for name in self.fnox_seed_secrets:
-            console.cmd(f"fnox get {name}")
-            if vault.has_value(name):
-                console.success(f"{name}: cached")
-            else:
-                console.error(f"{name} not stored — run `bake setup-fnox`")
