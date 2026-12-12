@@ -6,6 +6,8 @@ import typer
 from bake import Step, SteppedOptions, Steps
 from bakelib._params import (
     BdVersionOption,
+    BuildTargetOption,
+    BuildVersionOption,
     CheckDeployVersionOption,
     PublishTokenOption,
     RegistryDryRunOption,
@@ -18,6 +20,9 @@ from .crates import TARGET_PACKAGE, CratesPublisher
 from .space import RustSpace
 
 CratesRegistryOption = Annotated[str, typer.Option(help="Registry to upload to (crates)")]
+CrateVersionOption = Annotated[
+    str | None, typer.Option(help="Version to upload the crate at (zerv flow when not given)")
+]
 
 
 class RustLibSpace(RustSpace, BaseLibSpace):
@@ -29,15 +34,27 @@ class RustLibSpace(RustSpace, BaseLibSpace):
             return CratesPublisher(registry)
         return super().get_publisher(registry)
 
-    def deploy(
+    def build(  # ty: ignore[incompatible-method-override]
+        self,
+        version: BuildVersionOption = None,
+        target: BuildTargetOption = None,
+        **_: Unpack[SteppedOptions],
+    ) -> Steps[Step]:
+        return self._get_build_steps(self._determine_new_version(version), target=target)
+
+    def deploy(  # ty: ignore[incompatible-method-override]
         self,
         *,
         registry: CratesRegistryOption = "crates",
         token: PublishTokenOption = None,
+        version: CrateVersionOption = None,
         dry_run: RegistryDryRunOption = False,
-        **options: Unpack[SteppedOptions],
+        **_: Unpack[SteppedOptions],
     ) -> Steps[Step]:
-        return super().deploy(registry=registry, token=token, dry_run=dry_run, **options)
+        self.get_publisher(registry)
+        return self._get_deploy_steps(
+            self._determine_new_version(version), registry=registry, token=token, dry_run=dry_run
+        )
 
     def bd(
         self,
@@ -46,10 +63,13 @@ class RustLibSpace(RustSpace, BaseLibSpace):
         token: PublishTokenOption = None,
         version: BdVersionOption = None,
         dry_run: RegistryDryRunOption = False,
-        **options: Unpack[SteppedOptions],
+        **_: Unpack[SteppedOptions],
     ) -> Steps[Step]:
-        return super().bd(
-            registry=registry, token=token, version=version, dry_run=dry_run, **options
+        self.get_publisher(registry)
+        resolved = self._determine_new_version(version)
+        return Steps.join(
+            self.build(resolved),
+            self.deploy(registry=registry, token=token, version=resolved, dry_run=dry_run),
         )
 
     def publish(
@@ -105,7 +125,7 @@ class RustLibSpace(RustSpace, BaseLibSpace):
         )
         if registry not in CratesPublisher.valid_registries:
             return steps
-        return steps.add(
+        steps.add(
             {
                 "clean-package": Step(
                     self._clean_package, help=f"Remove {TARGET_PACKAGE}/ from an earlier upload"
@@ -115,6 +135,12 @@ class RustLibSpace(RustSpace, BaseLibSpace):
                     help="Package and upload the crate",
                 ),
             }
+        )
+        # cargo packs from source at upload time, so the version files hold V while it runs
+        return steps.add_context(
+            "deploy-version",
+            lambda: self._version_bump_context(version),
+            help="Sets the crate's version for the upload",
         )
 
     def _clean_package(self) -> None:

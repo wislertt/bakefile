@@ -130,7 +130,7 @@ BaseDeployableSpace              build, deploy, bd, check-deploy (no --version)
 └── BaseVersionedDeployableSpace build --version, bd --version (resolved once), check-deploy --version
     └── BaseLibSpace             deploy --registry --token --dry-run (no --version), check-deploy --registry
         ├── PythonLibSpace       registries test-pypi, pypi
-        └── RustLibSpace         registry crates
+        └── RustLibSpace         registry crates; build --target, deploy --version
 ```
 
 A Service project subclasses one of the first two directly; a Library uses `PythonLibSpace` or `RustLibSpace` ([Libraries](#libraries)). All four commands are [stepped commands](/concepts/stepped-commands): each starts with no steps, and you add yours by name in its builder (`_get_build_steps`, `_get_deploy_steps`, `_get_check_deploy_steps`), so `--plan`, `--include` and `--exclude` work on each.
@@ -182,7 +182,7 @@ bakebook = Api()
 
 A builder ends in `**options` and passes them to `super()`; the base builders take only what they know, so an option no builder takes fails with Python's `unexpected keyword argument` error. A Space that adds an option writes the command that takes it and relays it through the builders, and overrides `bd` too when the join should take it ([An option one Space owns](/concepts/stepped-commands#an-option-one-space-owns)).
 
-`bake bd` writes no version into `pyproject.toml` or `Cargo.toml`. If the artifact reads it (a wheel built into the image), add a context around your build steps that enters `self._version_bump_context(version)`.
+`bake bd` on a Service writes no version into `pyproject.toml` or `Cargo.toml`. If the artifact reads it (a wheel built into the image), add a context around your build steps that enters `self._version_bump_context(version)`.
 
 ### Libraries
 
@@ -203,7 +203,9 @@ bake check-deploy --registry pypi --version 1.2.0   # check that the release lan
 - `bake -n deploy` is a Dry run: it prints the upload command and reads no token, uploads nothing and writes nothing, with or without `--token`.
 - `bake deploy --dry-run` runs the Registry tool's own check without a token and uploads nothing: `uv publish --dry-run` or `cargo publish --dry-run`. It has no short form, since `-n` after the command is `--no-tiers`. `bd --dry-run` builds, then runs the same check. With `bake -n` as well, `-n` wins and bake only prints.
 - Each Library Space checks the `--registry` values it owns and adds its upload step only for those: `PythonLibSpace` takes `test-pypi` (the default) and `pypi`, `RustLibSpace` takes `crates`. A value no Space owns fails with "Invalid registry".
-- `RustLibSpace`'s `deploy` cleans `target/package`, then runs `cargo publish`, which packs from source.
+- `RustLibSpace`'s `deploy` takes `--version`, since `cargo publish` packs from source at upload time: inside the `deploy-version` context, which writes the version into `Cargo.toml` and restores it after, it cleans `target/package`, then runs `cargo publish`. Without `--version`, the version comes from git through zerv. `bd --version` gives both members the same version.
+- In CI, crates.io takes a token from `rust-lang/crates-io-auth-action`: pass its output as `BAKE_PUBLISH_TOKEN` (or `--token`), and bake hands it to cargo as `CARGO_REGISTRY_TOKEN`.
+- `bake build --target T` on a Space with `RustSpace` (`RustLibSpace`, or a wheel Space that writes its own `build` with `params.BuildTargetOption`) adds a `rust-target` step that runs `rustup target add T` before the other build steps. Without `--target` the step is left out. List `RustSpace` before the Library Space in the class's bases, as `RustLibSpace` does, so its builder comes before the Deployable's in the MRO.
 - `check-deploy` takes `--registry` and has one step, `registry-has-version`. It asks the Registry for the version's files and their sha256 (PyPI and TestPyPI through the JSON API, crates.io through its API). The check fails when the Registry does not have the version. When `dist/` holds files, the check fails naming a `dist/` file the Registry does not have or whose sha256 differs, and warns about a Registry file that is not in `dist/` (an sdist from an earlier run, say). Without `dist/` it checks the version only and prints a line saying so. On crates.io it always checks the version only, since cargo packs the crate at upload time. Without `--version`, the version comes from git through zerv.
 
 To change how a Library builds, override `_get_build_steps(version, **options)` and swap steps by name. A Rust-backed Python package that builds with maturin and checks one target's wheel:
