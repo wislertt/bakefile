@@ -9,7 +9,12 @@ from pydantic import SecretStr
 
 from bake import Context, Step, SteppedOptions, Steps, console, stepped_command, unwrap
 from bake.ui.logger.capsys import strip_ansi
-from bakelib._params import BdVersionOption, PublishTokenOption, RegistryOption
+from bakelib._params import (
+    BdVersionOption,
+    CheckDeployVersionOption,
+    PublishTokenOption,
+    RegistryOption,
+)
 from bakelib.bakebooks.secret import SecretUtils
 from bakelib.refreshable_cache import FetchFn, RefreshableCache
 from bakelib.spaces.base import Migration
@@ -148,6 +153,24 @@ class BaseLibSpace(SecretUtils[str | None], BaseVersionedDeployableSpace):
     ) -> Steps[Step]:
         console.warning(PUBLISH_DEPRECATED)
         return self.bd(registry=registry, token=token, version=version)
+
+    def check_deploy(  # ty: ignore[incompatible-method-override]
+        self,
+        *,
+        registry: RegistryOption,
+        version: CheckDeployVersionOption = None,
+        **_: Unpack[SteppedOptions],
+    ) -> Steps[Step]:
+        self.get_publisher(registry)
+        return self._or_no_checks(
+            self._get_check_deploy_steps(self._determine_new_version(version), registry=registry)
+        )
+
+    def _get_check_deploy_steps(  # ty: ignore[incompatible-method-override]
+        self, version: str, *, registry: str, **options: object
+    ) -> Steps[Step]:
+        _ = registry
+        return super()._get_check_deploy_steps(version, **options)
 
     def _get_migrations(self) -> dict[str, Migration]:
         return {**super()._get_migrations(), "replace-bake-publish": ReplaceBakePublish()}
