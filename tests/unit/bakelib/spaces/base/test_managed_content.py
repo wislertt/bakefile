@@ -2812,6 +2812,7 @@ class RustAfterManagedSpace(RustSpace):
 SECURITY_PATH = ".github/workflows/security.yml"
 LINT_PATH = ".github/workflows/lint.yml"
 PUBLISH_PATH = ".github/workflows/publish.yml"
+BUILD_PATH = ".github/workflows/build.yml"
 TEST_PATH = ".github/workflows/test.yml"
 
 
@@ -2824,7 +2825,7 @@ class RepoWorkflowsSpace(ZervFlowGitHubActionsSpace, PythonLibSpace):
 class HookToolWorkflowsSpace(RepoWorkflowsSpace, PreCommitSpace): ...
 
 
-FLOW_WORKFLOW_PATHS = {TEST_PATH, LINT_PATH, PUBLISH_PATH}
+FLOW_WORKFLOW_PATHS = {TEST_PATH, LINT_PATH, PUBLISH_PATH, BUILD_PATH}
 
 
 PINNED_SHA = re.compile(r"@[0-9a-f]{40}\b")
@@ -2833,6 +2834,7 @@ WORKFLOWS = [
     pytest.param(RepoWorkflowsSpace, LINT_PATH, id="lint"),
     pytest.param(HookToolWorkflowsSpace, LINT_PATH, id="lint-with-hook-tool"),
     pytest.param(RepoWorkflowsSpace, PUBLISH_PATH, id="publish"),
+    pytest.param(RepoWorkflowsSpace, BUILD_PATH, id="build"),
     pytest.param(RepoWorkflowsSpace, TEST_PATH, id="test"),
 ]
 PINNED_WORKFLOWS = [
@@ -2844,6 +2846,7 @@ TRIVY_STEP_END = "              name: run-trivy-scan\n"
 STEPS_WORKFLOWS = [
     pytest.param(RepoWorkflowsSpace, LINT_PATH, "lint_steps", None, id="lint"),
     pytest.param(RepoWorkflowsSpace, PUBLISH_PATH, "publish_steps", None, id="publish"),
+    pytest.param(RepoWorkflowsSpace, BUILD_PATH, "build_steps", None, id="build"),
     pytest.param(RepoWorkflowsSpace, TEST_PATH, "test_steps", None, id="test"),
     pytest.param(
         ManagedSecuritySpace,
@@ -3095,6 +3098,25 @@ class TestWorkflows:
             '              run: bake bd --registry "$REGISTRY" --version "$VERSION"\n'
             f"\n{ADDITIONAL_JOBS}"
         )
+        assert not [line for line in written.splitlines() if "run:" in line and "inputs." in line]
+
+    def test_build_workflow_builds_each_leg_and_uploads_its_dist(
+        self, ctx: Context, project: Path
+    ) -> None:
+        with ctx:
+            RepoWorkflowsSpace().managed_content_sync()
+
+        written = (project / BUILD_PATH).read_text()
+        assert (
+            "                default: |\n"
+            "                    [\n"
+            '                        {"os": "ubuntu-latest"}\n'
+            "                    ]\n"
+        ) in written
+        assert "                include: ${{ fromJSON(inputs.targets) }}\n" in written
+        assert "        runs-on: ${{ matrix.os }}\n" in written
+        assert 'bake build --version "$VERSION" --target "$TARGET"\n' in written
+        assert "name: dist-${{ matrix.target || 'default' }}\n" in written
         assert not [line for line in written.splitlines() if "run:" in line and "inputs." in line]
 
     @pytest.mark.parametrize("space", [ManagedPythonSpace, ManagedPythonLibSpace])

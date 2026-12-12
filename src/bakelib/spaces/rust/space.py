@@ -12,13 +12,14 @@ import typer
 from bake import Context, Step, Steps, StrOrNoneCompletedProcess, console, style
 from bakelib.spaces.base import (
     BaseSpace,
+    CiStep,
     LintSteps,
     SetupDevStep,
     SetupDevSteps,
     UpdateStep,
     UpdateSteps,
 )
-from bakelib.spaces.base.steps import RUSTUP_MACHINE_LOCK
+from bakelib.spaces.base.steps import RUSTUP_MACHINE_LOCK, CiWorkflow
 from bakelib.utils.dry_run import echo_would_remove, echo_would_set_version
 from bakelib.utils.project_dir import find_up, folder_and_parents, in_project_dir, project_cwd
 
@@ -29,6 +30,18 @@ _RUSTUP_ERROR_66 = "os error 66"
 CARGO_TOML = "Cargo.toml"
 CARGO_LOCK = "Cargo.lock"
 TARGET = "target"
+BUILD_ONLY: frozenset[CiWorkflow] = frozenset({"build"})
+VERIFY_RUST_TOOLCHAIN = """\
+- name: verify-rust-toolchain
+  # rustup on Windows may leave a toolchain with no cargo (rust-lang/rustup#3104)
+  run: |
+      if ! cargo --version &>/dev/null; then
+          TOOLCHAIN=$(rustup show active-toolchain | head -1 | cut -d' ' -f1)
+          rustup toolchain uninstall "$TOOLCHAIN" || true
+          rustup toolchain install "$TOOLCHAIN" --no-self-update
+      fi
+      cargo --version
+"""
 
 
 def check_rust_version_matches_stable(ctx: Context, *, cwd: str | None = None):
@@ -234,13 +247,43 @@ class RustSpace(BaseSpace):
         self.ctx.run("rustup install stable")
 
     def _get_ci_cache_paths(self) -> set[str]:
+        return super()._get_ci_cache_paths() | self._cargo_cache_paths()
+
+    def _cargo_cache_paths(self) -> set[str]:
         # cargo builds a workspace into target/ beside its Cargo.lock
         lock_dir = Path(find_up(self.rust_project_dir, CARGO_LOCK)).parent.as_posix()
-        return super()._get_ci_cache_paths() | {
+        return {
             "~/.cargo/registry/index",
             "~/.cargo/registry/cache",
             "~/.cargo/git/db",
             in_project_dir(lock_dir, TARGET),
+        }
+
+    def _get_ci_steps(self) -> dict[str, CiStep]:
+        paths = "".join(f"          {path}\n" for path in sorted(self._cargo_cache_paths()))
+        lock = find_up(self.rust_project_dir, CARGO_LOCK)
+        cache = (
+            "- name: cache-cargo\n"
+            "  env:\n"
+            "      CACHE_KEY_PREFIX: cargo-${{ github.workflow }}-${{ github.job }}-"
+            "${{ runner.os }}-${{ matrix.target }}\n"
+            f"      CACHE_KEY_DEPS: ${{{{ hashFiles('{lock}') }}}}\n"
+            "  uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0\n"
+            "  with:\n"
+            "      path: |\n"
+            f"{paths}"
+            "      key: ${{ env.CACHE_KEY_PREFIX }}-${{ env.CACHE_KEY_DEPS }}-"
+            "${{ github.run_id }}-${{ github.run_attempt }}\n"
+            "      restore-keys: |\n"
+            "          ${{ env.CACHE_KEY_PREFIX }}-${{ env.CACHE_KEY_DEPS }}-"
+            "${{ github.run_id }}-\n"
+            "          ${{ env.CACHE_KEY_PREFIX }}-${{ env.CACHE_KEY_DEPS }}-\n"
+            "          ${{ env.CACHE_KEY_PREFIX }}-\n"
+        )
+        return {
+            **super()._get_ci_steps(),
+            "verify-rust-toolchain": CiStep("install", VERIFY_RUST_TOOLCHAIN, BUILD_ONLY),
+            "cache-cargo": CiStep("install", cache, BUILD_ONLY),
         }
 
     def _get_ci_cache_key_files(self) -> set[str]:
