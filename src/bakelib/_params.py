@@ -16,6 +16,12 @@ from bake._params import (
 PublishTokenOption = Annotated[str | None, typer.Option(help="Publish token")]
 PublishVersionOption = Annotated[str | None, typer.Option(help="Version to publish")]
 RegistryOption = Annotated[str, typer.Option(help="Registry to upload to")]
+RegistryDryRunOption = Annotated[
+    bool,
+    typer.Option(
+        "--dry-run", help="Run the Registry tool's own check without uploading or a token"
+    ),
+]
 
 BuildVersionOption = Annotated[
     str | None, typer.Option(help="Version to build (zerv flow when not given)")
@@ -45,6 +51,7 @@ __all__ = [
     "FastOption",
     "PublishTokenOption",
     "PublishVersionOption",
+    "RegistryDryRunOption",
     "RegistryOption",
     "SlowOption",
     "VerboseBoolOption",

@@ -7,11 +7,16 @@ from typing import TYPE_CHECKING, Unpack
 import typer
 from pydantic import SecretStr
 
-from bake import Context, Step, SteppedOptions, Steps, console, stepped_command, unwrap
+from bake import Context, Step, SteppedOptions, Steps, console, stepped_command
 from bake.ui.logger.capsys import strip_ansi
-from bakelib._params import BdVersionOption, PublishTokenOption, RegistryOption
-from bakelib.bakebooks.secret import SecretUtils
-from bakelib.refreshable_cache import FetchFn, RefreshableCache
+from bake.utils.settings import bake_settings
+from bakelib._params import (
+    BdVersionOption,
+    CheckDeployVersionOption,
+    PublishTokenOption,
+    RegistryDryRunOption,
+    RegistryOption,
+)
 from bakelib.spaces.base import Migration
 from bakelib.spaces.misc.deployable import BaseVersionedDeployableSpace
 
@@ -20,7 +25,7 @@ from .publisher import PublishResult, PublishStatus
 if TYPE_CHECKING:
     from .publisher import Publisher
 
-PUBLISH_TOKEN_KEY_PREFIX = "publish-token-"
+NO_TOKEN = "No token: deploy runs from CI by trusted publishing, or pass --token."
 PUBLISH_DEPRECATED = "'bake publish' is deprecated: run 'bake bd', which takes the same options."
 WORKFLOWS = Path(".github/workflows")
 _BAKE_PUBLISH = re.compile(r"\bbake publish\b")
@@ -53,10 +58,7 @@ class ReplaceBakePublish(Migration):
                 path.write_text(_BAKE_PUBLISH.sub("bake bd", text), encoding="utf-8")
 
 
-def print_subprocess_output(result: subprocess.CompletedProcess[str] | None) -> None:
-    if not result:
-        return
-
+def print_subprocess_output(result: subprocess.CompletedProcess[str]) -> None:
     if result.stdout:
         console.err.print(f"[dim]stdout:[/dim] {strip_ansi(result.stdout)}")
 
@@ -64,25 +66,8 @@ def print_subprocess_output(result: subprocess.CompletedProcess[str] | None) -> 
         console.err.print(f"[dim]stderr:[/dim] {strip_ansi(result.stderr)}")
 
 
-class BaseLibSpace(SecretUtils[str | None], BaseVersionedDeployableSpace):
+class BaseLibSpace(BaseVersionedDeployableSpace):
     bake_publish_token: SecretStr | None = None
-    _publisher: "Publisher | None" = None
-
-    def get_secret_fetch_fns(self) -> tuple[FetchFn[str | None], ...]:
-        local_token = self._local_publish_token()
-        publish_fns = tuple(
-            self.get_publisher(r).create_publish_token_fetch_fn(
-                f"{PUBLISH_TOKEN_KEY_PREFIX}{r}", local_token=local_token
-            )
-            for r in sorted(self.get_publish_registries())
-        )
-        return (*super().get_secret_fetch_fns(), *publish_fns)
-
-    def _local_publish_token(self) -> str | None:
-        return self.bake_publish_token.get_secret_value() if self.bake_publish_token else None
-
-    def get_secret_namespace(self) -> str:
-        return self._package_name
 
     def get_publish_registries(self) -> set[str]:
         return set()
@@ -92,38 +77,16 @@ class BaseLibSpace(SecretUtils[str | None], BaseVersionedDeployableSpace):
         console.error(f"Invalid registry: {registry!r}. Expected one of {registries}.")
         raise typer.Exit(1)
 
-    def _get_cached_publish_token(
-        self, token: str | None, registry: str
-    ) -> RefreshableCache[str | None]:
-        if token:
-            self.bake_publish_token = SecretStr(token)
-        publisher = unwrap(self._publisher)
-
-        key = f"{PUBLISH_TOKEN_KEY_PREFIX}{registry}"
-        local_token = self._local_publish_token()
-        # pre-3.15-lazy
-        from tenacity import stop_after_attempt
-
-        stop = stop_after_attempt(1) if local_token else None
-
-        vault = self.vault()
-        vault.upsert_cache(
-            key,
-            fetch_fn=publisher.create_publish_token_fetch_fn(key, local_token=local_token),
-            stop=stop,
-        )
-
-        return vault.get_cache(key)
-
     def deploy(  # ty: ignore[incompatible-method-override]
         self,
         *,
         registry: RegistryOption,
         token: PublishTokenOption = None,
+        dry_run: RegistryDryRunOption = False,
         **_: Unpack[SteppedOptions],
     ) -> Steps[Step]:
         self.get_publisher(registry)
-        return self._get_deploy_steps(None, registry=registry, token=token)
+        return self._get_deploy_steps(None, registry=registry, token=token, dry_run=dry_run)
 
     def bd(  # ty: ignore[incompatible-method-override]
         self,
@@ -131,11 +94,14 @@ class BaseLibSpace(SecretUtils[str | None], BaseVersionedDeployableSpace):
         registry: RegistryOption,
         token: PublishTokenOption = None,
         version: BdVersionOption = None,
+        dry_run: RegistryDryRunOption = False,
         **_: Unpack[SteppedOptions],
     ) -> Steps[Step]:
         self.get_publisher(registry)
         resolved = self._determine_new_version(version)
-        return Steps.join(self.build(resolved), self.deploy(registry=registry, token=token))
+        return Steps.join(
+            self.build(resolved), self.deploy(registry=registry, token=token, dry_run=dry_run)
+        )
 
     @stepped_command(help="Deprecated: run bd, which takes the same options", fail_fast=True)
     def publish(
@@ -144,78 +110,80 @@ class BaseLibSpace(SecretUtils[str | None], BaseVersionedDeployableSpace):
         registry: RegistryOption,
         token: PublishTokenOption = None,
         version: BdVersionOption = None,
+        dry_run: RegistryDryRunOption = False,
         **_: Unpack[SteppedOptions],
     ) -> Steps[Step]:
         console.warning(PUBLISH_DEPRECATED)
-        return self.bd(registry=registry, token=token, version=version)
+        return self.bd(registry=registry, token=token, version=version, dry_run=dry_run)
+
+    def check_deploy(  # ty: ignore[incompatible-method-override]
+        self,
+        *,
+        registry: RegistryOption,
+        version: CheckDeployVersionOption = None,
+        **_: Unpack[SteppedOptions],
+    ) -> Steps[Step]:
+        self.get_publisher(registry)
+        return self._or_no_checks(
+            self._get_check_deploy_steps(self._determine_new_version(version), registry=registry)
+        )
+
+    def _get_check_deploy_steps(  # ty: ignore[incompatible-method-override]
+        self, version: str, *, registry: str, **options: object
+    ) -> Steps[Step]:
+        _ = registry
+        return super()._get_check_deploy_steps(version, **options)
 
     def _get_migrations(self) -> dict[str, Migration]:
         return {**super()._get_migrations(), "replace-bake-publish": ReplaceBakePublish()}
 
     def _get_deploy_steps(  # ty: ignore[incompatible-method-override]
-        self, version: str | None, *, registry: str, token: str | None = None, **options: object
+        self,
+        version: str | None,
+        *,
+        registry: str,
+        token: str | None = None,
+        dry_run: bool = False,
+        **options: object,
     ) -> Steps[Step]:
-        _ = registry, token
+        _ = registry, token, dry_run
         return super()._get_deploy_steps(version, **options)
 
-    def _upload(self, registry: str, token: str | None) -> None:
-        self._publisher = self.get_publisher(registry)
-        cached_publish_token = self._get_cached_publish_token(token=token, registry=registry)
-        publish_result = self._execute_publish(cached_publish_token=cached_publish_token)
-        self._handle_publish_result(publish_result=publish_result)
+    def _publish_token(self, token: str | None) -> str | None:
+        if token:
+            return token
+        if self.bake_publish_token:
+            return self.bake_publish_token.get_secret_value() or None
+        return None
 
-    def _execute_publish(
-        self,
-        cached_publish_token: RefreshableCache[str | None],
-    ) -> PublishResult:
-
-        @cached_publish_token.catch_refresh
-        def _publish() -> PublishResult:
-            publisher = unwrap(self._publisher)
-            token_value = cached_publish_token.get()
-            publish_result = publisher._publish_with_token(self.ctx, token=token_value)
-
-            if publish_result.status == PublishStatus.AUTH_FAILED:
-                raise cached_publish_token.RefreshNeededError
-
-            return publish_result
-
-        try:
-            return _publish()
-        except cached_publish_token.RefreshNeededError:
-            return PublishResult(result=None, status=PublishStatus.AUTH_FAILED)
+    def _upload(self, registry: str, token: str | None, *, check: bool = False) -> None:
+        publisher = self.get_publisher(registry)
+        resolved = None if check else self._publish_token(token)
+        # trusted publishing needs the OIDC token only GitHub Actions gives a job
+        if not (check or resolved or self.ctx.dry_run or bake_settings.github_actions):
+            console.error(NO_TOKEN, markup=False)
+            raise typer.Exit(1)
+        publish_result = publisher.upload(self.ctx, resolved, check=check)
+        if not self.ctx.dry_run:
+            self._handle_publish_result(publish_result)
 
     def _handle_publish_result(self, publish_result: PublishResult) -> None:
-        if self.ctx.dry_run:
-            return
-
-        returncode_display = (
-            publish_result.result.returncode if publish_result.result else "unknown"
-        )
-
         match publish_result.status:
             case PublishStatus.SUCCESS:
                 pass  # the step's result line reports it
             case PublishStatus.ALREADY_EXISTS:
                 console.warning("Version already exists, skipping publish.")
-            case PublishStatus.DRY_RUN:
-                console.warning(
-                    "This was a dry-run. To actually publish, "
-                    "set the `BAKE_PUBLISH_TOKEN` environment variable"
-                )
             case PublishStatus.AUTH_FAILED:
-                console.error("Authentication failed. Please check your publish token.")
-                raise typer.Exit(1)
-            case PublishStatus.ERROR:
                 console.error(
-                    f"Publish failed with unexpected error. Return code: {returncode_display}"
+                    "Authentication failed. Check the token, "
+                    "or the Registry's trusted publisher for this workflow."
                 )
                 print_subprocess_output(publish_result.result)
                 raise typer.Exit(1)
-            case _:
+            case PublishStatus.ERROR:
                 console.error(
-                    f"Unexpected publish status: {publish_result.status}. "
-                    f"Return code: {returncode_display}"
+                    "Publish failed with unexpected error. "
+                    f"Return code: {publish_result.result.returncode}"
                 )
                 print_subprocess_output(publish_result.result)
                 raise typer.Exit(1)

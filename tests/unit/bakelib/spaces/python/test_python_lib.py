@@ -9,6 +9,7 @@ import typer
 
 from bake import Context, Step, SteppedOptions, Steps
 from bake.ui.logger import strip_ansi
+from bake.utils.settings import bake_settings
 from bakelib import PythonLibSpace, params
 from tests.utils.stepped import invoke
 
@@ -18,19 +19,25 @@ FLOW_VERSION = "1.3.0a2"
 class Uv:
     def __init__(self) -> None:
         self.ran: list[str] = []
+        self.printed: list[str] = []
+        self.publish_envs: list[dict[str, str]] = []
         self.publish_returncode = 0
         self.publish_stderr = ""
 
     def run(self, ctx: Context, cmd: Any, **kwargs: Any) -> subprocess.CompletedProcess[str]:
-        _ = ctx, kwargs
         text = cmd if isinstance(cmd, str) else " ".join(map(str, cmd))
         if text == "uv version":
             return subprocess.CompletedProcess(cmd, 0, stdout="demo 0.1.0", stderr="")
+        dry_run = kwargs.get("dry_run")
+        if dry_run or (dry_run is None and ctx.obj.dry_run):
+            self.printed.append(text.strip())
+            return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
         self.ran.append(text.strip())
         if text == "uv build":
             Path("dist").mkdir(exist_ok=True)
             Path("dist/demo-0.1.0-py3-none-any.whl").write_text("wheel")
         if text.startswith("uv publish"):
+            self.publish_envs.append(dict(kwargs.get("env") or {}))
             return subprocess.CompletedProcess(
                 cmd, self.publish_returncode, stdout="", stderr=self.publish_stderr
             )
@@ -107,6 +114,144 @@ def test_a_dry_run_deploy_needs_no_wheel_since_its_build_only_printed(
 
     assert result.exit_code == 0, result.output
     assert "Run 'bake build' first" not in strip_ansi(result.output)
+
+
+@pytest.fixture
+def in_ci(monkeypatch: pytest.MonkeyPatch, log_console: None) -> None:
+    _ = log_console
+    monkeypatch.setattr(bake_settings, "github_actions", True)
+
+
+@pytest.mark.usefixtures("in_ci")
+@pytest.mark.parametrize(
+    ("registry", "expected"),
+    [
+        ("pypi", "uv publish --trusted-publishing always"),
+        ("test-pypi", "uv publish --trusted-publishing always --index test-pypi"),
+    ],
+)
+def test_deploy_without_a_token_in_ci_uploads_by_trusted_publishing(
+    real_ctx: Context, uv: Uv, registry: str, expected: str
+) -> None:
+    built()
+
+    result = invoke(PythonLibSpace(), ["deploy", "--registry", registry], real_ctx)
+
+    assert result.exit_code == 0, result.output
+    assert uv.ran == [expected]
+    assert uv.publish_envs == [{}]
+
+
+def test_deploy_without_a_token_outside_ci_fails_before_the_upload(
+    real_ctx: Context, uv: Uv
+) -> None:
+    built()
+
+    result = invoke(PythonLibSpace(), ["deploy", "--registry", "pypi"], real_ctx)
+
+    assert result.exit_code == 1
+    assert "No token: deploy runs from CI by trusted publishing, or pass --token." in " ".join(
+        strip_ansi(result.output).split()
+    )
+    assert uv.ran == []
+
+
+def test_deploy_uploads_with_the_token_option(real_ctx: Context, uv: Uv) -> None:
+    built()
+
+    result = invoke(PythonLibSpace(), ["deploy", "--registry", "pypi", "--token", "t"], real_ctx)
+
+    assert result.exit_code == 0, result.output
+    assert uv.publish_envs == [{"UV_PUBLISH_TOKEN": "t"}]
+
+
+def test_deploy_uploads_with_bake_publish_token(
+    real_ctx: Context, uv: Uv, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    built()
+    monkeypatch.setenv("BAKE_PUBLISH_TOKEN", "from-env")
+
+    result = invoke(PythonLibSpace(), ["deploy", "--registry", "pypi"], real_ctx)
+
+    assert result.exit_code == 0, result.output
+    assert uv.ran == ["uv publish"]
+    assert uv.publish_envs == [{"UV_PUBLISH_TOKEN": "from-env"}]
+
+
+@pytest.mark.parametrize(
+    ("args", "expected"),
+    [
+        ([], "uv publish --trusted-publishing always"),
+        (["--token", "t"], "uv publish"),
+        (["--dry-run"], "uv publish --dry-run"),
+    ],
+)
+def test_a_dry_run_deploy_only_prints_with_or_without_a_token(
+    mock_ctx: Context, uv: Uv, log_console: None, args: list[str], expected: str
+) -> None:
+    _ = log_console
+    built()
+
+    result = invoke(PythonLibSpace(), ["deploy", "--registry", "pypi", *args], mock_ctx)
+
+    assert result.exit_code == 0, result.output
+    assert uv.printed == [expected]
+    assert uv.ran == []
+
+
+def test_a_library_keeps_no_publish_token_vault(real_ctx: Context, uv: Uv) -> None:
+    _ = uv
+    result = invoke(PythonLibSpace(), ["secret", "list"], real_ctx)
+
+    assert result.exit_code == 2
+    assert "No such command 'secret'" in strip_ansi(result.output)
+
+
+def test_deploy_reports_an_auth_failure(real_ctx: Context, uv: Uv) -> None:
+    built()
+    uv.publish_returncode = 1
+    uv.publish_stderr = "error: 403 Invalid or non-existent authentication information"
+
+    result = invoke(PythonLibSpace(), ["deploy", "--registry", "pypi", "--token", "t"], real_ctx)
+
+    assert result.exit_code == 1
+    assert "Authentication failed" in strip_ansi(result.output)
+    assert "403 Invalid" in strip_ansi(result.output)
+
+
+@pytest.mark.parametrize("registry", ["pypi", "test-pypi"])
+def test_deploy_dry_run_runs_the_registry_check_without_a_token(
+    real_ctx: Context, uv: Uv, registry: str
+) -> None:
+    built()
+
+    result = invoke(PythonLibSpace(), ["deploy", "--registry", registry, "--dry-run"], real_ctx)
+
+    assert result.exit_code == 0, result.output
+    index = " --index test-pypi" if registry == "test-pypi" else ""
+    assert uv.ran == [f"uv publish --dry-run{index}"]
+    assert uv.publish_envs == [{}]
+
+
+def test_deploy_dry_run_has_no_short_form(real_ctx: Context, uv: Uv) -> None:
+    built()
+
+    result = invoke(
+        PythonLibSpace(), ["deploy", "--registry", "pypi", "--token", "t", "-n"], real_ctx
+    )
+
+    assert result.exit_code == 2
+    assert "for a dry run put -n before the command" in strip_ansi(result.output)
+    assert uv.ran == []
+
+
+def test_bd_dry_run_builds_then_runs_the_registry_check(real_ctx: Context, uv: Uv) -> None:
+    result = invoke(
+        PythonLibSpace(), ["bd", "--registry", "pypi", "--version", "1.2.3", "--dry-run"], real_ctx
+    )
+
+    assert result.exit_code == 0, result.output
+    assert uv.ran == ["uv version 1.2.3", "uv build", "uv version 0.1.0", "uv publish --dry-run"]
 
 
 def test_deploy_counts_a_file_that_already_exists_as_success(real_ctx: Context, uv: Uv) -> None:

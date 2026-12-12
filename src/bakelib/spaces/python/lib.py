@@ -5,8 +5,14 @@ from typing import Annotated, Unpack
 import typer
 
 from bake import Step, SteppedOptions, Steps, console
-from bakelib._params import BdVersionOption, PublishTokenOption
+from bakelib._params import (
+    BdVersionOption,
+    CheckDeployVersionOption,
+    PublishTokenOption,
+    RegistryDryRunOption,
+)
 from bakelib.spaces.lib import BaseLibSpace, Publisher
+from bakelib.spaces.lib.registry import check_registry_has_version
 from bakelib.utils.dry_run import echo_would_remove
 
 from .pypi import DIST, PyPIPublisher
@@ -31,9 +37,10 @@ class PythonLibSpace(PythonSpace, BaseLibSpace):
         *,
         registry: PyPIRegistryOption = "test-pypi",
         token: PublishTokenOption = None,
+        dry_run: RegistryDryRunOption = False,
         **options: Unpack[SteppedOptions],
     ) -> Steps[Step]:
-        return super().deploy(registry=registry, token=token, **options)
+        return super().deploy(registry=registry, token=token, dry_run=dry_run, **options)
 
     def bd(
         self,
@@ -41,9 +48,12 @@ class PythonLibSpace(PythonSpace, BaseLibSpace):
         registry: PyPIRegistryOption = "test-pypi",
         token: PublishTokenOption = None,
         version: BdVersionOption = None,
+        dry_run: RegistryDryRunOption = False,
         **options: Unpack[SteppedOptions],
     ) -> Steps[Step]:
-        return super().bd(registry=registry, token=token, version=version, **options)
+        return super().bd(
+            registry=registry, token=token, version=version, dry_run=dry_run, **options
+        )
 
     def publish(
         self,
@@ -51,9 +61,38 @@ class PythonLibSpace(PythonSpace, BaseLibSpace):
         registry: PyPIRegistryOption = "test-pypi",
         token: PublishTokenOption = None,
         version: BdVersionOption = None,
+        dry_run: RegistryDryRunOption = False,
         **options: Unpack[SteppedOptions],
     ) -> Steps[Step]:
-        return super().publish(registry=registry, token=token, version=version, **options)
+        return super().publish(
+            registry=registry, token=token, version=version, dry_run=dry_run, **options
+        )
+
+    def check_deploy(
+        self,
+        *,
+        registry: PyPIRegistryOption = "test-pypi",
+        version: CheckDeployVersionOption = None,
+        **options: Unpack[SteppedOptions],
+    ) -> Steps[Step]:
+        return super().check_deploy(registry=registry, version=version, **options)
+
+    def _get_check_deploy_steps(
+        self, version: str, *, registry: str, **options: object
+    ) -> Steps[Step]:
+        steps = super()._get_check_deploy_steps(version, registry=registry, **options)
+        if registry not in PyPIPublisher.valid_registries:
+            return steps
+        return steps.add(
+            {
+                "registry-has-version": Step(
+                    lambda: check_registry_has_version(
+                        self.ctx, registry, self._package_name, version, Path(DIST)
+                    ),
+                    help=f"Check that the Registry has the version and every file in {DIST}/",
+                )
+            }
+        )
 
     def _get_build_steps(self, version: str, **options: object) -> Steps[Step]:
         steps = (
@@ -75,15 +114,23 @@ class PythonLibSpace(PythonSpace, BaseLibSpace):
         )
 
     def _get_deploy_steps(
-        self, version: str | None, *, registry: str, token: str | None = None, **options: object
+        self,
+        version: str | None,
+        *,
+        registry: str,
+        token: str | None = None,
+        dry_run: bool = False,
+        **options: object,
     ) -> Steps[Step]:
-        steps = super()._get_deploy_steps(version, registry=registry, token=token, **options)
+        steps = super()._get_deploy_steps(
+            version, registry=registry, token=token, dry_run=dry_run, **options
+        )
         if registry not in PyPIPublisher.valid_registries:
             return steps
         return steps.add(
             {
                 "uv-publish": Step(
-                    lambda: self._upload_dist(registry, token),
+                    lambda: self._upload_dist(registry, token, check=dry_run),
                     help=f"Upload {DIST}/ to the Registry",
                 )
             }
@@ -95,9 +142,9 @@ class PythonLibSpace(PythonSpace, BaseLibSpace):
             return
         shutil.rmtree(DIST, ignore_errors=True)
 
-    def _upload_dist(self, registry: str, token: str | None) -> None:
+    def _upload_dist(self, registry: str, token: str | None, *, check: bool) -> None:
         # a dry run's build only printed, so dist/ may hold nothing yet
         if not self.ctx.dry_run and not any(Path(DIST).glob("*.whl")):
             console.error(NO_WHEEL, markup=False)
             raise typer.Exit(1)
-        self._upload(registry, token)
+        self._upload(registry, token, check=check)
