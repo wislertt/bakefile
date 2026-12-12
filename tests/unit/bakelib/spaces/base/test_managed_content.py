@@ -2811,7 +2811,6 @@ class RustAfterManagedSpace(RustSpace):
 
 SECURITY_PATH = ".github/workflows/security.yml"
 LINT_PATH = ".github/workflows/lint.yml"
-PUBLISH_PATH = ".github/workflows/publish.yml"
 BUILD_PATH = ".github/workflows/build.yml"
 TEST_PATH = ".github/workflows/test.yml"
 
@@ -2825,7 +2824,7 @@ class RepoWorkflowsSpace(ZervFlowGitHubActionsSpace, PythonLibSpace):
 class HookToolWorkflowsSpace(RepoWorkflowsSpace, PreCommitSpace): ...
 
 
-FLOW_WORKFLOW_PATHS = {TEST_PATH, LINT_PATH, PUBLISH_PATH, BUILD_PATH}
+FLOW_WORKFLOW_PATHS = {TEST_PATH, LINT_PATH, BUILD_PATH}
 
 
 PINNED_SHA = re.compile(r"@[0-9a-f]{40}\b")
@@ -2833,7 +2832,6 @@ WORKFLOWS = [
     pytest.param(ManagedSecuritySpace, SECURITY_PATH, id="security"),
     pytest.param(RepoWorkflowsSpace, LINT_PATH, id="lint"),
     pytest.param(HookToolWorkflowsSpace, LINT_PATH, id="lint-with-hook-tool"),
-    pytest.param(RepoWorkflowsSpace, PUBLISH_PATH, id="publish"),
     pytest.param(RepoWorkflowsSpace, BUILD_PATH, id="build"),
     pytest.param(RepoWorkflowsSpace, TEST_PATH, id="test"),
 ]
@@ -2845,7 +2843,6 @@ PINNED_WORKFLOWS = [
 TRIVY_STEP_END = "              name: run-trivy-scan\n"
 STEPS_WORKFLOWS = [
     pytest.param(RepoWorkflowsSpace, LINT_PATH, "lint_steps", None, id="lint"),
-    pytest.param(RepoWorkflowsSpace, PUBLISH_PATH, "publish_steps", None, id="publish"),
     pytest.param(RepoWorkflowsSpace, BUILD_PATH, "build_steps", None, id="build"),
     pytest.param(RepoWorkflowsSpace, TEST_PATH, "test_steps", None, id="test"),
     pytest.param(
@@ -3075,30 +3072,6 @@ class TestWorkflows:
         assert hook_run < written.index("              run: bake lint --all-tiers\n")
         assert written.index("~/.cache/pre-commit") < hook_run
         assert "hashFiles('.pre-commit-config.yaml')" in written
-
-    def test_publish_workflow_runs_bake_bd_with_the_called_version(
-        self, ctx: Context, project: Path
-    ) -> None:
-        with ctx:
-            RepoWorkflowsSpace().managed_content_sync()
-
-        written = (project / PUBLISH_PATH).read_text()
-        assert written.startswith(
-            f"# {HEADER}\nname: publish-python-package\n\non:\n    workflow_call:\n"
-        )
-        assert (
-            "    publish:\n"
-            "        name: publish\n"
-            "        runs-on: ubuntu-latest\n"
-            "        timeout-minutes: 15\n"
-            "        steps:\n"
-        ) in written
-        assert "                  VERSION: ${{ inputs.version }}\n" in written
-        assert written.endswith(
-            '              run: bake bd --registry "$REGISTRY" --version "$VERSION"\n'
-            f"\n{ADDITIONAL_JOBS}"
-        )
-        assert not [line for line in written.splitlines() if "run:" in line and "inputs." in line]
 
     def test_build_workflow_builds_each_leg_and_uploads_its_dist(
         self, ctx: Context, project: Path

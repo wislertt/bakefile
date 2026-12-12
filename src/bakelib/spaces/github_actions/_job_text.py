@@ -11,7 +11,8 @@ PINNED_USES = re.compile(
     r"""(?P<ref>[^\s"']+(?P=quote)(?:\s+#.*)?)"""
 )
 KEY_LINE = re.compile(r"(?P<indent> *)(?P<dash>- +)?(?=[^\s#-])")
-STEPS_KEY = re.compile(r"steps:\s*(?:#.*)?")
+# an anchor lets later jobs alias the steps, so their pins are written once
+STEPS_KEY = re.compile(r"steps:(?:\s+&[\w-]+)?\s*(?:#.*)?")
 TEMPLATE_TAG = re.compile(r"\{%|\{\{-?\s*bakefile\b")
 
 

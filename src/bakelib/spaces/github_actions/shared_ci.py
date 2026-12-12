@@ -26,7 +26,6 @@ SHARED_WORKFLOWS: dict[CiWorkflow, SharedWorkflow] = {
         ".github/workflows/lint.yml", ManagedFile(__package__, "lint.yml"), runs_hook_tool=True
     ),
 }
-PUBLISH = SharedWorkflow(".github/workflows/publish.yml", ManagedFile(__package__, "publish.yml"))
 BUILD = SharedWorkflow(".github/workflows/build.yml", ManagedFile(__package__, "build.yml"))
 
 
@@ -165,9 +164,6 @@ def fill_shared_workflows(
     workflows: dict[str, ManagedFile], stack: StackCi
 ) -> dict[CiWorkflow, CallerNeeds]:
     # only bakelib's own templates have the hooks; a replaced one is the replacer's to fill
-    install = install_step(stack.install_commands)
-    if workflows.get(PUBLISH.path) == PUBLISH.template and install:
-        workflows[PUBLISH.path] = PUBLISH.template.insert("install", install)
     if workflows.get(BUILD.path) == BUILD.template:
         workflows[BUILD.path] = _fill_build(stack)
     needs: dict[CiWorkflow, CallerNeeds] = {}

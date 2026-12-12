@@ -19,10 +19,10 @@ from bakelib.managed_content import (
 from bakelib.spaces.base.steps import BuildTarget, CiWorkflow
 from bakelib.utils import Fetch
 
+from ._deploy_jobs import by_workflow, deploy_jobs
 from ._job_text import JOB_BODY_INDENT, as_lines, indent, pin_blocks
 from .shared_ci import (
     BUILD,
-    PUBLISH,
     SHARED_WORKFLOWS,
     CallerNeeds,
     HookToolRun,
@@ -191,7 +191,6 @@ ZERV_FLOW_BASE = ZervFlowJobs(
 _CHECKS = {job.name: job for job in read_zerv_flow_jobs(JOBS_DIR / "checks.yml")}
 ZERV_TEST = _CHECKS["test"]
 ZERV_LINT = _CHECKS["lint"]
-(ZERV_PUBLISH_PYPI,) = read_zerv_flow_jobs(JOBS_DIR / "python-lib.yml")
 _CHECK_JOBS = (ZERV_TEST, ZERV_LINT)
 SHARED_CI_CALLERS: dict[CiWorkflow, ZervFlowJob] = {
     "test": ZERV_TEST,
@@ -200,7 +199,6 @@ SHARED_CI_CALLERS: dict[CiWorkflow, ZervFlowJob] = {
 ZERV_WORKFLOWS = {shared.path: shared.template for shared in SHARED_WORKFLOWS.values()}
 ZERV_PYTHON_LIB_WORKFLOWS = {
     **ZERV_WORKFLOWS,
-    PUBLISH.path: PUBLISH.template,
     BUILD.path: BUILD.template,
 }
 ZERV_FLOW = ZervFlowJobs(
@@ -210,11 +208,7 @@ ZERV_FLOW = ZervFlowJobs(
 )
 ZERV_FLOW_PYTHON_LIB = ZervFlowJobs(
     ci=ZervFlowWorkflow(versioning=ZERV_CI_VERSIONING, checks=_CHECK_JOBS),
-    cd=ZervFlowWorkflow(
-        versioning=ZERV_CD_VERSIONING,
-        checks=_CHECK_JOBS,
-        deploy_without_env=[ZERV_PUBLISH_PYPI],
-    ),
+    cd=ZervFlowWorkflow(versioning=ZERV_CD_VERSIONING, checks=_CHECK_JOBS),
     workflows=ZERV_PYTHON_LIB_WORKFLOWS,
 )
 TAKE_OVER_SECRETS = (
@@ -358,7 +352,20 @@ class ZervFlowGitHubActionsSpace(GitHubActionsSpace):
         # a copy, so no Space or bakebook changes the value another one picked
         jobs = copy.deepcopy(self.zerv_flow)
         self._fill_shared_workflows(jobs)
+        # a kind that ships build.yml deploys what it builds
+        if BUILD.path in jobs.workflows:
+            self._add_deploy_jobs(jobs)
         return jobs
+
+    def _add_deploy_jobs(self, jobs: ZervFlowJobs) -> None:
+        install_commands = self._get_ci_install_commands()
+        for name, deploys in by_workflow(self._get_deploy_jobs()).items():
+            workflow: ZervFlowWorkflow = getattr(jobs, name)
+            declared = {job.name for section in _sections_of(workflow) for job in section.jobs}
+            workflow.deploy_without_env.jobs += [
+                ZervFlowJob(job_name, text)
+                for job_name, text in deploy_jobs(name, deploys, declared, install_commands)
+            ]
 
     def _fill_shared_workflows(self, jobs: ZervFlowJobs) -> None:
         command = self._get_hook_tool_ci_command()

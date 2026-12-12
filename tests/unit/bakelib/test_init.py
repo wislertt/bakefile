@@ -30,6 +30,7 @@ EXPORTS = {
     "BuildTarget",
     "BunSpace",
     "CiStep",
+    "DeployJob",
     "CiVars",
     "CleanUtils",
     "DevEnvBakebook",

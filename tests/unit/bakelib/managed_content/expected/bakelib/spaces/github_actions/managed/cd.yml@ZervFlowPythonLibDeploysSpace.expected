@@ -1,0 +1,131 @@
+# managed by bakefile; run `bake mc view <path>` to see what you may edit
+name: cd
+
+on:
+    push:
+        branches:
+            - main
+    workflow_dispatch:
+
+permissions:
+    contents: read
+
+concurrency:
+    group: cd-caller-${{ github.ref }}
+    cancel-in-progress: false
+
+jobs:
+    # ====================================================
+    # Versioning
+    # ====================================================
+    semantic-release:
+        name: semantic-release
+        permissions:
+            contents: write # push the release tag and the GitHub release
+            issues: write # comment on the issues a release resolves
+            pull-requests: write # comment on the pull requests a release includes
+        uses: wislertt/zerv/.github/workflows/shared-semantic-release.yml@29e461ac442f88b80796177bb743b63fcf9ea30c # v0.8.51
+        with:
+            allowed_workflow_dispatch_branches: '["main"]'
+            fail_on_invalid_workflow_dispatch_ref: true
+
+    zerv-versioning:
+        name: zerv-versioning
+        needs: semantic-release
+        if: ${{ needs.semantic-release.outputs.is_valid_semantic_release == 'true' }}
+        uses: wislertt/zerv/.github/workflows/shared-zerv-versioning.yml@29e461ac442f88b80796177bb743b63fcf9ea30c # v0.8.51
+
+    create-version-prefix-tags:
+        name: create-version-prefix-tags
+        needs: [semantic-release, zerv-versioning]
+        if: ${{ needs.semantic-release.outputs.new_release_published == 'true' }}
+        permissions:
+            contents: write # push the version prefix tags
+        uses: wislertt/zerv/.github/workflows/shared-create-tags.yml@29e461ac442f88b80796177bb743b63fcf9ea30c # v0.8.51
+        with:
+            tags: >-
+                [
+                  "${{ fromJson(needs.zerv-versioning.outputs.versions).v_major }}",
+                  "${{ fromJson(needs.zerv-versioning.outputs.versions).v_major_minor }}"
+                ]
+
+    # additional jobs
+
+    # ====================================================
+    # Checks
+    # ====================================================
+    test:
+        permissions:
+            contents: read
+            id-token: write # upload coverage to Codecov by OIDC; SonarQube Cloud secretless analysis
+        uses: $/.github/workflows/test.yml
+
+    lint:
+        uses: $/.github/workflows/lint.yml
+
+    # additional jobs
+
+    # ====================================================
+    # Deployment without environment
+    # ====================================================
+    build:
+        needs: zerv-versioning
+        uses: $/.github/workflows/build.yml
+        with:
+            version: ${{ fromJson(needs.zerv-versioning.outputs.versions).pep440 }}
+
+    deploy-pypi:
+        name: deploy-pypi
+        needs: build
+        runs-on: ubuntu-latest
+        timeout-minutes: 15
+        permissions:
+            contents: read
+            id-token: write # upload by trusted publishing
+        env:
+            REGISTRY: pypi
+        defaults:
+            run:
+                shell: bash
+        steps: &deploy-steps
+            - name: checkout
+              uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+            - name: setup-mise
+              uses: jdx/mise-action@138657d3802327733c2c415677eb495ff96a46ca # v5.6.0
+
+            - name: install-dependencies
+              run: uv sync --all-extras --all-groups --frozen
+
+            - name: setup-path
+              run: echo "$GITHUB_WORKSPACE/.venv/bin" >> "$GITHUB_PATH"
+
+            - name: download-dist
+              uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+              with:
+                  pattern: dist-*
+                  path: dist/
+                  merge-multiple: true
+
+            - name: deploy
+              run: bake deploy --registry "$REGISTRY"
+
+    deploy-test-pypi:
+        name: deploy-test-pypi
+        needs: build
+        # allow_fail: a failed upload shows red without failing the workflow
+        # jactionlint ignore=continue-on-error
+        continue-on-error: true
+        runs-on: ubuntu-latest
+        timeout-minutes: 15
+        permissions:
+            contents: read
+            id-token: write # upload by trusted publishing
+        env:
+            REGISTRY: test-pypi
+        defaults:
+            run:
+                shell: bash
+        steps: *deploy-steps
+
+    # additional jobs

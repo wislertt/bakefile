@@ -17,6 +17,7 @@ from bake import (
 )
 from bakelib import (
     BaseFactory,
+    DeployJob,
     ForeachCommand,
     LintStep,
     LintSteps,
@@ -39,10 +40,7 @@ from bakelib.factories import (
     FACTORY_TERMS,
     GlossaryTopic,
 )
-from bakelib.spaces.github_actions import (
-    ZERV_FLOW_PYTHON_LIB,
-    ZervFlowJobs,
-)
+from bakelib.spaces.github_actions import ZERV_FLOW_PYTHON_LIB
 from scripts.bench_startup.scenarios import scenario_help
 from scripts.demo import DemoBakebook
 from scripts.locked_pins import (
@@ -119,11 +117,13 @@ class MyBakebook(
         # bakefile is the product here, so its own words are shared domain terms
         return [BAKEFILE_TOPIC.with_terms(FACTORY, FACTORY_SLOT, *FACTORY_TERMS)]
 
-    def _get_zerv_flow_jobs(self) -> ZervFlowJobs:
-        jobs = super()._get_zerv_flow_jobs()
-        # ci declares no job here; the section holds the hand-written test-PyPI job
-        jobs.ci.deploy_without_env.shown = True
-        return jobs
+    def _get_deploy_jobs(self) -> list[DeployJob]:
+        return [
+            DeployJob("cd", "pypi"),
+            DeployJob("cd", "test-pypi", allow_fail=True),
+            DeployJob("ci", "test-pypi", allow_fail=True, when="pre-release-label"),
+            DeployJob("ci", "pypi", when="release-candidate"),
+        ]
 
     def _get_update_steps(self, **options: object) -> UpdateSteps:
         # alone, so after the project batch: locked-pins re-locks what uv-upgrade wrote

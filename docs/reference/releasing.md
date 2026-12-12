@@ -1,6 +1,6 @@
 # Betas and release candidates
 
-A [beta](./GLOSSARY.md) lets a downstream repo try breaking changes before they reach `main`; a [release candidate](./GLOSSARY.md) is optional, for when a beta needed large fixes. The `publish-pypi` job in `.github/workflows/ci.yml` publishes one to PyPI on every push to a pull request from `develop` or a `release/N` branch that carries the `pre-release` label, under the same condition that creates the pre-release tag. PyPI versions are permanent, and the job does not wait for the test or lint jobs, so the order below matters.
+A [beta](./GLOSSARY.md) lets a downstream repo try breaking changes before they reach `main`; a [release candidate](./GLOSSARY.md) is optional, for when a beta needed large fixes. The `deploy-pypi` job in `.github/workflows/ci.yml` uploads one to PyPI on every push to a pull request from `develop` or a `release/N` branch that carries the `pre-release` label, under the same condition that creates the pre-release tag. PyPI versions are permanent, and the job does not wait for the test or lint jobs, so the order below matters.
 
 **The branches:**
 

@@ -68,15 +68,46 @@ jobs:
     # ====================================================
     # Deployment without environment
     # ====================================================
-    publish-pypi:
+    build:
         needs: zerv-versioning
-        uses: $/.github/workflows/publish.yml
+        uses: $/.github/workflows/build.yml
         with:
             version: ${{ fromJson(needs.zerv-versioning.outputs.versions).pep440 }}
-            registry: pypi
-        # repository secrets; to use an environment, take this job over in the section's block and drop the ignore
-        # jactionlint ignore=secrets-outside-env
-        secrets:
-            PYPI_API_TOKEN: ${{ secrets.PYPI_API_TOKEN }}
+
+    deploy-pypi:
+        name: deploy-pypi
+        needs: build
+        runs-on: ubuntu-latest
+        timeout-minutes: 15
+        permissions:
+            contents: read
+            id-token: write # upload by trusted publishing
+        env:
+            REGISTRY: pypi
+        defaults:
+            run:
+                shell: bash
+        steps:
+            - name: checkout
+              uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+            - name: setup-mise
+              uses: jdx/mise-action@138657d3802327733c2c415677eb495ff96a46ca # v5.6.0
+
+            - name: install-dependencies
+              run: uv sync --all-extras --all-groups --frozen
+
+            - name: setup-path
+              run: echo "$GITHUB_WORKSPACE/.venv/bin" >> "$GITHUB_PATH"
+
+            - name: download-dist
+              uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+              with:
+                  pattern: dist-*
+                  path: dist/
+                  merge-multiple: true
+
+            - name: deploy
+              run: bake deploy --registry "$REGISTRY"
 
     # additional jobs

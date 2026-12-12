@@ -1,0 +1,10 @@
+workflow_keys
+pin_check_pre_release_wislertt_zerv
+pin_zerv_versioning_wislertt_zerv
+pin_tag_pre_release_wislertt_zerv
+versioning
+checks
+pin_deploy_actions_checkout
+pin_deploy_jdx_mise_action
+pin_deploy_actions_download_artifact
+deploy_without_env

@@ -16,7 +16,7 @@ from bake.cli.common.context import context
 from bake.ui.logger import strip_ansi
 from bakelib.managed_content import ManagedContentError, ManagedFile
 from bakelib.spaces import github_actions
-from bakelib.spaces.base import BaseSpace, BuildTarget, CiStep
+from bakelib.spaces.base import BaseSpace, BuildTarget, CiStep, DeployJob
 from bakelib.spaces.base.steps import CiHook
 from bakelib.spaces.github_actions import (
     ZERV_CD_VERSIONING,
@@ -28,7 +28,6 @@ from bakelib.spaces.github_actions import (
     ZERV_FLOW_BASE,
     ZERV_FLOW_PYTHON_LIB,
     ZERV_LINT,
-    ZERV_PUBLISH_PYPI,
     ZERV_PYTHON_LIB_WORKFLOWS,
     ZERV_TEST,
     ZERV_WORKFLOWS,
@@ -49,6 +48,7 @@ CI = ".github/workflows/ci.yml"
 CD = ".github/workflows/cd.yml"
 TEST_WORKFLOW = ".github/workflows/test.yml"
 LINT_WORKFLOW = ".github/workflows/lint.yml"
+DOCS_WORKFLOW = ".github/workflows/docs.yml"
 PUBLISH_WORKFLOW = ".github/workflows/publish.yml"
 BUILD_WORKFLOW = ".github/workflows/build.yml"
 OLD_PRE_COMMIT_WORKFLOW = ".github/workflows/pre-commit.yml"
@@ -80,11 +80,11 @@ TEST_AND_LINT = (
 )
 DEPLOY_BANNER = f"{RULE}    # Deployment without environment\n{RULE}"
 DEPLOY_ENV_BANNER = f"{RULE}    # Deployment with environment\n{RULE}"
-DEPLOY_PUBLISH_PYPI = (
+DEPLOY_DOCS = (
     f"\n{DEPLOY_BANNER}"
-    "    publish-pypi:\n"
+    "    deploy-docs:\n"
     "        needs: zerv-versioning\n"
-    "        uses: ./.github/workflows/publish.yml\n"
+    "        uses: ./.github/workflows/docs.yml\n"
     f"\n{MORE_JOBS}"
 )
 EMPTY_EXTRA = f"\n{RULE}    # Extra\n{RULE}{MORE_JOBS}"
@@ -99,7 +99,28 @@ AFFECTED_PROJECTS = ZervFlowJob("affected-projects", "uses: company/affected.yml
 COMPANY_LINT = "uses: company/workflows/.github/workflows/lint.yml@v1\n"
 TEST_JOB = "uses: ./.github/workflows/test.yml\n"
 LINT_JOB = "uses: ./.github/workflows/lint.yml\n"
-PUBLISH_PYPI_JOB = "needs: zerv-versioning\nuses: ./.github/workflows/publish.yml\n"
+DEPLOY_DOCS_JOB = "needs: zerv-versioning\nuses: ./.github/workflows/docs.yml\n"
+DOCS_TEMPLATE = ManagedFile.from_text(
+    """\
+name: docs
+
+on:
+    workflow_call:
+
+{% editable workflow_keys %}
+permissions:
+    contents: read
+{% endeditable %}
+
+jobs:
+    docs:
+        runs-on: ubuntu-latest
+        steps:
+            - run: echo docs
+""",
+    package=__name__,
+    name="docs.yml",
+)
 
 
 class ManagedFlow(ZervFlowGitHubActionsSpace):
@@ -120,11 +141,11 @@ class PythonJobs(ManagedFlow):
         return jobs
 
 
-class PublishJobs(PythonJobs):
+class DocsJobs(PythonJobs):
     def _get_zerv_flow_jobs(self) -> ZervFlowJobs:
         jobs = super()._get_zerv_flow_jobs()
-        jobs.cd.deploy_without_env.jobs.append(ZervFlowJob("publish-pypi", PUBLISH_PYPI_JOB))
-        jobs.workflows[PUBLISH_WORKFLOW] = ManagedFile(github_actions.__name__, "publish.yml")
+        jobs.cd.deploy_without_env.jobs.append(ZervFlowJob("deploy-docs", DEPLOY_DOCS_JOB))
+        jobs.workflows[DOCS_WORKFLOW] = DOCS_TEMPLATE
         return jobs
 
 
@@ -134,10 +155,10 @@ class FlowFirst(PythonJobs, PythonSpace): ...
 class FlowLast(PythonSpace, PythonJobs): ...
 
 
-class FlowLib(PublishJobs, PythonLibSpace): ...
+class FlowLib(DocsJobs, PythonLibSpace): ...
 
 
-class LibFlowLast(PythonLibSpace, PublishJobs): ...
+class LibFlowLast(PythonLibSpace, DocsJobs): ...
 
 
 class FlowWithPythonLib(ManagedFlow, PythonLibSpace): ...
@@ -437,16 +458,16 @@ class TestSections:
         files = _sync(FlowFirst, tmp_path)
 
         assert {TEST_WORKFLOW, LINT_WORKFLOW} <= _workflows(files)
-        assert PUBLISH_WORKFLOW not in files
+        assert DOCS_WORKFLOW not in files
 
     def test_a_cd_deployment_job_renders_in_deployment_without_environment(
         self, tmp_path: Path
     ) -> None:
         files = _sync(FlowLib, tmp_path)
 
-        assert files[CD].endswith(TEST_AND_LINT + DEPLOY_PUBLISH_PYPI)
+        assert files[CD].endswith(TEST_AND_LINT + DEPLOY_DOCS)
         assert files[CI].endswith(TEST_AND_LINT)
-        assert PUBLISH_WORKFLOW in files
+        assert DOCS_WORKFLOW in files
 
     def test_python_spaces_declare_no_zerv_flow_jobs(self, tmp_path: Path) -> None:
         files = _sync(FlowWithPythonLib, tmp_path)
@@ -1413,9 +1434,9 @@ PYTHON_LIB = ZervFlowJobs(
     cd=ZervFlowWorkflow(
         versioning=ZERV_CD_VERSIONING,
         checks=PYTHON_CHECKS,
-        deploy_without_env=[ZervFlowJob("publish-pypi", PUBLISH_PYPI_JOB)],
+        deploy_without_env=[ZervFlowJob("deploy-docs", DEPLOY_DOCS_JOB)],
     ),
-    workflows=_reusable(TEST_WORKFLOW, LINT_WORKFLOW, PUBLISH_WORKFLOW),
+    workflows={**_reusable(TEST_WORKFLOW, LINT_WORKFLOW), DOCS_WORKFLOW: DOCS_TEMPLATE},
 )
 COMPANY_SERVICE = ZervFlowJobs(
     ci=ZervFlowWorkflow(
@@ -1444,8 +1465,8 @@ class AddsOnTopOfPythonLib(ManagedFlow):
     def _get_zerv_flow_jobs(self) -> ZervFlowJobs:
         jobs = super()._get_zerv_flow_jobs()
         jobs.ci.checks.jobs.append(ZervFlowJob("lint-docs", "uses: company/docs.yml@v1\n"))
-        del jobs.cd.deploy_without_env.jobs[jobs.cd.deploy_without_env.index("publish-pypi")]
-        del jobs.workflows[PUBLISH_WORKFLOW]
+        del jobs.cd.deploy_without_env.jobs[jobs.cd.deploy_without_env.index("deploy-docs")]
+        del jobs.workflows[DOCS_WORKFLOW]
         return jobs
 
 
@@ -1485,10 +1506,10 @@ class TestKinds:
         files = _sync(PicksPythonLib, tmp_path)
 
         assert files[CI].endswith(TEST_AND_LINT)
-        assert files[CD].endswith(TEST_AND_LINT + DEPLOY_PUBLISH_PYPI)
+        assert files[CD].endswith(TEST_AND_LINT + DEPLOY_DOCS)
         assert _versioning_jobs(files[CI]).startswith("    check-pre-release:\n")
         assert _versioning_jobs(files[CD]).startswith("    semantic-release:\n")
-        assert {TEST_WORKFLOW, LINT_WORKFLOW, PUBLISH_WORKFLOW} <= _workflows(files)
+        assert {TEST_WORKFLOW, LINT_WORKFLOW, DOCS_WORKFLOW} <= _workflows(files)
 
     def test_the_base_value_is_what_a_space_that_sets_nothing_gets(self, tmp_path: Path) -> None:
         assert _sync(PicksBase, tmp_path / "base") == _sync(FlowOnly, tmp_path / "default")
@@ -1501,7 +1522,7 @@ class TestKinds:
             + f"    lint-docs:\n        uses: company/docs.yml@v1\n\n{MORE_JOBS}"
         )
         assert files[CD].endswith(TEST_AND_LINT)
-        assert PUBLISH_WORKFLOW not in files
+        assert DOCS_WORKFLOW not in files
 
     def test_a_change_on_top_leaves_the_shared_kind_as_it_was(self, tmp_path: Path) -> None:
         before = _sync(PicksPythonLib, tmp_path / "before")
@@ -1607,18 +1628,67 @@ SHIPPED_TEST = (
 )
 SHIPPED_LINT = "    lint:\n        uses: $/.github/workflows/lint.yml\n"
 SHIPPED_TEST_AND_LINT = f"\n{CHECKS_BANNER}{SHIPPED_TEST}\n{SHIPPED_LINT}\n{MORE_JOBS}"
-SHIPPED_PUBLISH_PYPI = (
-    "    publish-pypi:\n"
+SHIPPED_BUILD = (
+    "    build:\n"
     "        needs: zerv-versioning\n"
-    "        uses: $/.github/workflows/publish.yml\n"
+    "        uses: $/.github/workflows/build.yml\n"
     "        with:\n"
     "            version: ${{ fromJson(needs.zerv-versioning.outputs.versions).pep440 }}\n"
-    "            registry: pypi\n"
-    f"{TAKE_OVER}"
-    "        secrets:\n"
-    "            PYPI_API_TOKEN: ${{ secrets.PYPI_API_TOKEN }}\n"
 )
-SHIPPED_DEPLOY = f"\n{DEPLOY_BANNER}{SHIPPED_PUBLISH_PYPI}\n{MORE_JOBS}"
+CHECKOUT_PIN = "3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1"
+MISE_PIN = "138657d3802327733c2c415677eb495ff96a46ca # v5.6.0"
+DOWNLOAD_PIN = "9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2"
+DEPLOY_STEPS = f"""\
+            - name: checkout
+              uses: actions/checkout@{CHECKOUT_PIN}
+
+            - name: setup-mise
+              uses: jdx/mise-action@{MISE_PIN}
+
+            - name: install-dependencies
+              run: uv sync --all-extras --all-groups --frozen
+
+            - name: setup-path
+              run: echo "$GITHUB_WORKSPACE/.venv/bin" >> "$GITHUB_PATH"
+
+            - name: download-dist
+              uses: actions/download-artifact@{DOWNLOAD_PIN}
+              with:
+                  pattern: dist-*
+                  path: dist/
+                  merge-multiple: true
+
+            - name: deploy
+              run: bake deploy --registry "$REGISTRY"
+"""
+
+
+ANCHORED = "steps: &deploy-steps"
+ALIASED = "steps: *deploy-steps"
+
+
+def _rendered_deploy(registry: str, head: str = "        needs: build\n", *, steps_key: str) -> str:
+    steps = f"        {steps_key}\n" + ("" if steps_key == ALIASED else DEPLOY_STEPS)
+    return (
+        f"    deploy-{registry}:\n"
+        f"        name: deploy-{registry}\n"
+        f"{head}"
+        "        runs-on: ubuntu-latest\n"
+        "        timeout-minutes: 15\n"
+        "        permissions:\n"
+        "            contents: read\n"
+        "            id-token: write # upload by trusted publishing\n"
+        "        env:\n"
+        f"            REGISTRY: {registry}\n"
+        "        defaults:\n"
+        "            run:\n"
+        "                shell: bash\n"
+        f"{steps}"
+    )
+
+
+SHIPPED_BUILD_AND_DEPLOY = f"{SHIPPED_BUILD}\n{_rendered_deploy('pypi', steps_key='steps:')}"
+SHIPPED_DEPLOY = f"\n{DEPLOY_BANNER}{SHIPPED_BUILD_AND_DEPLOY}\n{MORE_JOBS}"
 FLOW_WORKFLOWS = {CI, CD, SEMANTIC_PR_WORKFLOW}
 CALLED = "\non:\n    workflow_call:\n"
 COMPANY_TEST = ZervFlowJob("test", "uses: company/workflows/.github/workflows/test.yml@v1\n")
@@ -1627,7 +1697,6 @@ COMPANY_LIB = ZervFlowJobs(
     cd=ZervFlowWorkflow(
         versioning=ZERV_CD_VERSIONING,
         checks=[ZERV_LINT, ZERV_TEST],
-        deploy_without_env=[ZERV_PUBLISH_PYPI],
     ),
     workflows=ZERV_PYTHON_LIB_WORKFLOWS,
 )
@@ -1672,18 +1741,14 @@ class TestShippedPythonKinds:
         assert f"name: test\n{CALLED}" in files[TEST_WORKFLOW]
         assert f"name: lint\n{CALLED}" in files[LINT_WORKFLOW]
 
-    def test_the_python_library_kind_also_publishes_to_pypi_from_cd(self, tmp_path: Path) -> None:
+    def test_the_python_library_kind_builds_once_and_deploys_to_pypi_from_cd(
+        self, tmp_path: Path
+    ) -> None:
         files = _sync(PicksShippedPythonLib, tmp_path)
 
         assert files[CI].endswith(SHIPPED_TEST_AND_LINT)
         assert files[CD].endswith(SHIPPED_TEST_AND_LINT + SHIPPED_DEPLOY)
-        assert _workflows(files) == FLOW_WORKFLOWS | {
-            TEST_WORKFLOW,
-            LINT_WORKFLOW,
-            PUBLISH_WORKFLOW,
-            BUILD_WORKFLOW,
-        }
-        assert f"name: publish-python-package\n{CALLED}" in files[PUBLISH_WORKFLOW]
+        assert _workflows(files) == FLOW_WORKFLOWS | {TEST_WORKFLOW, LINT_WORKFLOW, BUILD_WORKFLOW}
 
     @pytest.mark.parametrize("space_cls", [PicksShippedPython, PicksShippedPythonLib])
     def test_a_second_sync_of_a_picked_kind_writes_nothing(
@@ -1730,7 +1795,7 @@ class TestShippedPythonKinds:
             f"\n{MORE_JOBS}"
         )
         assert files[CD].endswith(company_test + SHIPPED_DEPLOY)
-        assert _workflows(files) == FLOW_WORKFLOWS | {PUBLISH_WORKFLOW, BUILD_WORKFLOW}
+        assert _workflows(files) == FLOW_WORKFLOWS | {BUILD_WORKFLOW}
 
     def test_a_change_on_top_leaves_the_shipped_kinds_as_they_were(self, tmp_path: Path) -> None:
         before = _sync(PicksShippedPythonLib, tmp_path / "before")
@@ -1744,7 +1809,7 @@ class TestShippedPythonKinds:
     def test_a_kind_built_from_the_shipped_workflows_changes_its_own_copy(self) -> None:
         kind = ZervFlowJobs(workflows=ZERV_WORKFLOWS)
 
-        kind.workflows[PUBLISH_WORKFLOW] = ZERV_PYTHON_LIB_WORKFLOWS[PUBLISH_WORKFLOW]
+        kind.workflows[BUILD_WORKFLOW] = ZERV_PYTHON_LIB_WORKFLOWS[BUILD_WORKFLOW]
 
         assert set(ZERV_WORKFLOWS) == {TEST_WORKFLOW, LINT_WORKFLOW}
 
@@ -1760,7 +1825,6 @@ class TestShippedPythonKinds:
         assert _workflows(files) == FLOW_WORKFLOWS | {
             TEST_WORKFLOW,
             LINT_WORKFLOW,
-            PUBLISH_WORKFLOW,
             BUILD_WORKFLOW,
         }
 
@@ -1771,6 +1835,176 @@ class TestShippedPythonKinds:
 
         assert _workflows(files) == FLOW_WORKFLOWS
         assert "Checks" not in files[CI] + files[CD]
+
+
+PRE_RELEASE_LABEL = "${{ needs.check-pre-release.outputs.has_label == 'true' }}"
+RELEASE_CANDIDATE = "${{ needs.check-pre-release.outputs.is_valid == 'true' }}"
+ALLOW_FAIL = (
+    "        # allow_fail: a failed upload shows red without failing the workflow\n"
+    "        # jactionlint ignore=continue-on-error\n"
+    "        continue-on-error: true\n"
+)
+CD_TEST_PYPI_HEAD = f"        needs: build\n{ALLOW_FAIL}"
+WHEN_NEEDS = "        needs: [build, check-pre-release]\n"
+OLD_PUBLISH_TEXT = "name: publish-python-package\non:\n    workflow_call:\n"
+
+
+class BakefileDeploys(PicksShippedPythonLib):
+    def _get_deploy_jobs(self) -> list[DeployJob]:
+        return [
+            DeployJob("cd", "pypi"),
+            DeployJob("cd", "test-pypi", allow_fail=True),
+            DeployJob("ci", "test-pypi", allow_fail=True, when="pre-release-label"),
+            DeployJob("ci", "pypi", when="release-candidate"),
+        ]
+
+
+class CiDeployOnEveryPr(PicksShippedPythonLib):
+    def _get_deploy_jobs(self) -> list[DeployJob]:
+        return [DeployJob("ci", "test-pypi"), DeployJob("ci", "pypi", when="release-candidate")]
+
+
+class NoDeploys(PicksShippedPythonLib):
+    def _get_deploy_jobs(self) -> list[DeployJob]:
+        return []
+
+
+class WhenInCd(PicksShippedPythonLib):
+    def _get_deploy_jobs(self) -> list[DeployJob]:
+        return [DeployJob("cd", "pypi", when="release-candidate")]
+
+
+class WhenWithoutPreReleaseCheck(PicksCompanyLib):
+    def _get_deploy_jobs(self) -> list[DeployJob]:
+        return [DeployJob("ci", "pypi", when="pre-release-label")]
+
+
+class UnknownWhen(PicksShippedPythonLib):
+    def _get_deploy_jobs(self) -> list[DeployJob]:
+        return [DeployJob("ci", "pypi", when="nightly")]  # ty: ignore[invalid-argument-type]
+
+
+class UnknownWorkflow(PicksShippedPythonLib):
+    def _get_deploy_jobs(self) -> list[DeployJob]:
+        return [DeployJob("release", "pypi")]  # ty: ignore[invalid-argument-type]
+
+
+class TestDeployJobs:
+    def test_bakefile_s_list_builds_once_per_workflow_and_deploys_in_parallel(
+        self, tmp_path: Path
+    ) -> None:
+        files = _sync(BakefileDeploys, tmp_path)
+
+        assert files[CD].endswith(
+            f"\n{DEPLOY_BANNER}{SHIPPED_BUILD}\n"
+            f"{_rendered_deploy('pypi', steps_key=ANCHORED)}\n"
+            f"{_rendered_deploy('test-pypi', CD_TEST_PYPI_HEAD, steps_key=ALIASED)}"
+            f"\n{MORE_JOBS}"
+        )
+        ci_build = (
+            "    build:\n"
+            "        needs: [zerv-versioning, check-pre-release]\n"
+            "        if: ${{ needs.check-pre-release.outputs.has_label == 'true' || "
+            "needs.check-pre-release.outputs.is_valid == 'true' }}\n"
+            "        uses: $/.github/workflows/build.yml\n"
+        )
+        test_pypi_head = f"{WHEN_NEEDS}        if: {PRE_RELEASE_LABEL}\n{ALLOW_FAIL}"
+        pypi_head = f"{WHEN_NEEDS}        if: {RELEASE_CANDIDATE}\n"
+        assert ci_build in files[CI]
+        assert files[CI].endswith(
+            f"{_rendered_deploy('test-pypi', test_pypi_head, steps_key=ANCHORED)}\n"
+            f"{_rendered_deploy('pypi', pypi_head, steps_key=ALIASED)}"
+            f"\n{MORE_JOBS}"
+        )
+
+    def test_a_ci_deploy_job_with_no_when_builds_on_every_pull_request(
+        self, tmp_path: Path
+    ) -> None:
+        text = _sync(CiDeployOnEveryPr, tmp_path)[CI]
+
+        assert f"\n{DEPLOY_BANNER}{SHIPPED_BUILD}\n" in text
+
+    def test_no_deploy_job_means_no_build_job(self, tmp_path: Path) -> None:
+        files = _sync(NoDeploys, tmp_path)
+
+        assert files[CD].endswith(SHIPPED_TEST_AND_LINT)
+        assert BUILD_WORKFLOW in files
+
+    def test_the_deploy_jobs_of_a_workflow_share_one_pin_block_per_action(
+        self, tmp_path: Path
+    ) -> None:
+        _sync(BakefileDeploys, tmp_path)
+        workflow = tmp_path / CD
+        bumped = "0123456789abcdef0123456789abcdef01234567 # v7.0.2"
+        workflow.write_text(workflow.read_text().replace(CHECKOUT_PIN, bumped))
+
+        text = _sync(BakefileDeploys, tmp_path)[CD]
+
+        assert text.count("uses: actions/checkout@") == 1
+        assert f"uses: actions/checkout@{bumped}\n" in text
+        assert _lock(tmp_path, CD)["editable"] == {"pin_deploy_actions_checkout": bumped}
+
+    def test_when_in_cd_fails_naming_check_pre_release(
+        self, tmp_path: Path, capsys: pytest.CaptureFixture
+    ) -> None:
+        err = _sync_error(WhenInCd, tmp_path, capsys)
+
+        assert "reads the outputs of job 'check-pre-release'" in err
+
+    def test_when_without_a_pre_release_check_in_ci_fails(
+        self, tmp_path: Path, capsys: pytest.CaptureFixture
+    ) -> None:
+        err = _sync_error(WhenWithoutPreReleaseCheck, tmp_path, capsys)
+
+        assert "reads the outputs of job 'check-pre-release'" in err
+
+    def test_an_unknown_when_fails_listing_the_conditions(
+        self, tmp_path: Path, capsys: pytest.CaptureFixture
+    ) -> None:
+        err = _sync_error(UnknownWhen, tmp_path, capsys)
+
+        assert "when is 'nightly'; give one of ['pre-release-label', 'release-candidate']" in err
+
+    def test_an_unknown_workflow_fails(self, tmp_path: Path, capsys: pytest.CaptureFixture) -> None:
+        err = _sync_error(UnknownWorkflow, tmp_path, capsys)
+
+        assert "workflow 'release' is not ci or cd" in err
+
+    @staticmethod
+    def _with_old_publish_workflow(project: Path, text: str) -> None:
+        # what a sync before the deploy jobs left: the file and its bake.lock entry
+        _sync(PicksShippedPythonLib, project)
+        (project / PUBLISH_WORKFLOW).write_text(text)
+        digest = hashlib.sha256(OLD_PUBLISH_TEXT.encode()).hexdigest()
+        with (project / "bake.lock").open("a") as lock:
+            lock.write(
+                f'\n[managed-content."{PUBLISH_WORKFLOW}"]\n'
+                'template = "bakelib.spaces.github_actions:publish.yml"\n'
+                f'hash = "sha256:{digest}"\n'
+            )
+
+    def test_sync_deletes_the_old_publish_workflow(self, tmp_path: Path) -> None:
+        self._with_old_publish_workflow(tmp_path, OLD_PUBLISH_TEXT)
+
+        files = _sync(PicksShippedPythonLib, tmp_path)
+
+        assert PUBLISH_WORKFLOW not in files
+        assert PUBLISH_WORKFLOW not in files["bake.lock"]
+
+    def test_sync_keeps_an_edited_old_publish_workflow_with_a_note(
+        self, tmp_path: Path, capsys: pytest.CaptureFixture
+    ) -> None:
+        edited = OLD_PUBLISH_TEXT + "# my own step\n"
+        self._with_old_publish_workflow(tmp_path, edited)
+        capsys.readouterr()
+
+        files = _sync(PicksShippedPythonLib, tmp_path)
+
+        assert files[PUBLISH_WORKFLOW] == edited
+        assert PUBLISH_WORKFLOW not in files["bake.lock"]
+        assert f"{PUBLISH_WORKFLOW}: kept, changed since bake wrote it" in strip_ansi(
+            capsys.readouterr().err
+        )
 
 
 BARE_TEST = f"\n{CHECKS_BANNER}    test:\n        uses: $/.github/workflows/test.yml\n\n"
@@ -1956,12 +2190,12 @@ class TestSharedWorkflows:
                 "                  uv sync --all-extras --all-groups --frozen\n"
             ) in files[path]
 
-    def test_publish_and_the_checks_install_through_the_install_commands(
+    def test_the_deploy_job_build_and_the_checks_install_through_the_install_commands(
         self, tmp_path: Path
     ) -> None:
         files = _sync(LibWithOwnInstall, tmp_path)
 
-        for path in (TEST_WORKFLOW, LINT_WORKFLOW, PUBLISH_WORKFLOW, BUILD_WORKFLOW):
+        for path in (TEST_WORKFLOW, LINT_WORKFLOW, BUILD_WORKFLOW, CD):
             assert "run: uv sync --frozen\n" in files[path]
             assert "--all-extras" not in files[path]
 
@@ -2080,11 +2314,6 @@ concurrency:
 """
 SECURITY_WORKFLOW = ".github/workflows/security.yml"
 CALLED_TRIGGER = "on:\n    workflow_call:\n"
-PUBLISH_TRIGGER = """\
-        secrets:
-            PYPI_API_TOKEN:
-                required: true
-"""
 REPO_KEY = "env:\n    FORCE_COLOR: 1\n"
 EVERY_PREVIOUS_BLOCK = ["events", "permissions", "concurrency"]
 
@@ -2105,7 +2334,7 @@ class CompanyTriggers(PythonJobs):
         return files
 
 
-class EveryWorkflow(PublishJobs, SecurityGitHubActionsSpace): ...
+class EveryWorkflow(DocsJobs, SecurityGitHubActionsSpace): ...
 
 
 # the text right above the block, the block's default, and the text right below it
@@ -2126,13 +2355,6 @@ WORKFLOW_KEYS = [
     pytest.param(
         TEST_WORKFLOW, f"{CALLED_TRIGGER}\n", DEFAULT_PERMISSIONS, "\ndefaults:\n", id="test"
     ),
-    pytest.param(
-        PUBLISH_WORKFLOW,
-        f"{PUBLISH_TRIGGER}\n",
-        DEFAULT_PERMISSIONS,
-        "\ndefaults:\n",
-        id="publish",
-    ),
 ]
 PREVIOUS_BLOCKS = [
     pytest.param(CI, EVERY_PREVIOUS_BLOCK, id="ci"),
@@ -2141,7 +2363,6 @@ PREVIOUS_BLOCKS = [
     pytest.param(SEMANTIC_PR_WORKFLOW, EVERY_PREVIOUS_BLOCK, id="semantic-pull-request"),
     pytest.param(LINT_WORKFLOW, ["permissions", "concurrency"], id="lint"),
     pytest.param(TEST_WORKFLOW, ["permissions", "concurrency"], id="test"),
-    pytest.param(PUBLISH_WORKFLOW, ["permissions", "concurrency"], id="publish"),
 ]
 ONE_KEY_EDITS = [
     pytest.param(CI, CI_KEYS, CI_EVENTS, REPO_EVENTS, id="ci-triggers"),

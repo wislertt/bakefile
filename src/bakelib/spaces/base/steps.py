@@ -8,6 +8,8 @@ from bake.ui.run.step import mark_step
 
 CiHook = Literal["before_tools", "install", "after_install", "after_test"]
 CiWorkflow = Literal["test", "lint", "build"]
+DeployWorkflow = Literal["ci", "cd"]
+DeployWhen = Literal["pre-release-label", "release-candidate"]
 TokenAccess = Literal["read", "write"]
 LintTier = Literal["fast", "slow"]
 SetupDevTier = Literal["project", "tools", "platform"]
@@ -32,6 +34,13 @@ class TokenPermission:
 class BuildTarget(NamedTuple):
     os: str
     target: str | None = None
+
+
+class DeployJob(NamedTuple):
+    workflow: DeployWorkflow
+    registry: str
+    allow_fail: bool = False
+    when: DeployWhen | None = None
 
 
 @dataclass(frozen=True)

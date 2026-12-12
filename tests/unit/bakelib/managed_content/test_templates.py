@@ -19,7 +19,7 @@ from bakelib.managed_content.testing import (
     TemplateSuite,
     _mise_executable,
 )
-from bakelib.spaces.base import BaseSpace, BuildTarget, CiStep, TokenPermission
+from bakelib.spaces.base import BaseSpace, BuildTarget, CiStep, DeployJob, TokenPermission
 from bakelib.spaces.dvc import DvcSpace
 from bakelib.spaces.git_hooks import PreCommitSpace
 from bakelib.spaces.github_actions import (
@@ -71,6 +71,16 @@ class ZervFlowPythonSpace(ManagedFlow, PythonSpace):
 
 class ZervFlowPythonLibSpace(ManagedFlow, PythonLibSpace):
     zerv_flow = ZERV_FLOW_PYTHON_LIB
+
+
+class ZervFlowPythonLibDeploysSpace(ZervFlowPythonLibSpace):
+    def _get_deploy_jobs(self) -> list[DeployJob]:
+        return [
+            DeployJob("cd", "pypi"),
+            DeployJob("cd", "test-pypi", allow_fail=True),
+            DeployJob("ci", "test-pypi", allow_fail=True, when="pre-release-label"),
+            DeployJob("ci", "pypi", when="release-candidate"),
+        ]
 
 
 class ZervFlowBunSpace(ManagedFlow, BunSpace):
@@ -266,6 +276,7 @@ SUITE = TemplateSuite(
     spaces=[
         ZervFlowPythonSpace,
         ZervFlowPythonLibSpace,
+        ZervFlowPythonLibDeploysSpace,
         ZervFlowBunSpace,
         ZervFlowNpmSpace,
         ZervFlowRustSpace,
@@ -330,7 +341,6 @@ def test_every_workflow_template_has_a_pedantic_case() -> None:
         "ci.yml",
         "build.yml",
         "lint.yml",
-        "publish.yml",
         "security.yml",
         "semantic-pull-request.yml",
         "test.yml",
