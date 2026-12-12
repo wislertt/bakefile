@@ -432,6 +432,42 @@ class MySpace(PythonSpace):
 
 `replace("brew-upgrade", run=...)` keeps the step's tier, phase, machine lock and interactive flag. A step takes no arguments: it reads what it needs from `self` and `self.ctx`, and the platform from `self.ctx.platform`. Change the steps in `_get_setup_dev_steps()`. `setup_dev()` is a [decorated stepped command](/concepts/stepped-commands#your-own-stepped-command), so override it only to add a parameter, and build on `super().setup_dev()` there. The base builder adds the [platform context](#running-setup-dev), so a Space that builds on `super()._get_setup_dev_steps(**options)` keeps it. Change what installs the project's dependencies in `_get_install_commands()`, which CI reads too.
 
+### Opt-in steps
+
+An `OptInStep` is a setup-dev step whose action needs access only some developers have, such as a token. It takes a `check` that returns whether the access is present, the `action` that needs it, and the name of the `command` that runs the action. setup-dev and `check-setup-dev` run only the check; the action runs only from that command.
+
+```python
+from bakelib import OptInStep, PythonSpace, SetupDevSteps
+
+
+class MySpace(PythonSpace):
+    def _get_setup_dev_steps(self, **options: object) -> SetupDevSteps:
+        return (
+            super()
+            ._get_setup_dev_steps(**options)
+            .add(
+                {
+                    "deploy-key": OptInStep(
+                        check=self._has_deploy_key,
+                        action=self._store_deploy_key,
+                        command="setup-deploy-key",
+                        at="project",
+                    )
+                }
+            )
+        )
+```
+
+```
+✓ deploy-key  ready  0.0s
+✓ deploy-key  not set up, run `bake setup-deploy-key`  0.0s
+```
+
+- The row reads `ready` with the access present, and names the command with it missing. Both count as passed in the tally.
+- A dry run runs the check and prints the same report, so the check must only read: a dry run asks nothing and changes nothing.
+- `check-setup-dev` prints one line per Opt-in step, such as `deploy-key: ready`, and never fails on it.
+- An Opt-in step has a name, phase and tier like any setup-dev step, so `remove("deploy-key")` drops it and `replace("deploy-key", check=...)` changes its check.
+
 ### Step size and names
 
 - A step is the smallest unit a project would want to replace, drop, or see pass or fail on its own row.

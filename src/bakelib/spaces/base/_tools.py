@@ -51,6 +51,7 @@ from .steps import (
     UPDATE_POST_PHASE,
     UPDATE_TIERS,
     CiStep,
+    OptInStep,
     SetupDevStep,
     SetupDevSteps,
     UpdateStep,
@@ -415,6 +416,7 @@ class _ToolsSpace(_LintSpace):
         ] = 0,
     ) -> None:
         self._assert_tools()
+        self._report_opt_in_steps()
 
         if fast < 2:
             with self.ctx.step("Linting"):
@@ -425,6 +427,11 @@ class _ToolsSpace(_LintSpace):
             else:
                 with self.ctx.step("Testing"):
                     self.test()
+
+    def _report_opt_in_steps(self) -> None:
+        for name, step in self._get_setup_dev_steps().items():
+            if isinstance(step, OptInStep):
+                console.info(f"{name}: {step.status()}", markup=False)
 
     @command(help="Upgrade all dependencies")
     @stepped_options(fail_fast=True)

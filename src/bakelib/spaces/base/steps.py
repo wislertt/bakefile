@@ -1,7 +1,10 @@
-from dataclasses import KW_ONLY, dataclass
+from collections.abc import Callable
+from dataclasses import KW_ONLY, dataclass, field
 from typing import Literal, get_args
 
-from bake.steps.steps import Step, Steps
+from bake.steps.steps import Step, StepFunction, Steps
+from bake.ui import console
+from bake.ui.run.step import mark_step
 
 CiHook = Literal["before_tools", "after_install", "after_test"]
 CiWorkflow = Literal["test", "lint"]
@@ -37,6 +40,27 @@ class LintStep(Step):
 class SetupDevStep(Step):
     _: KW_ONLY
     tier: str = "project"
+
+
+@dataclass(frozen=True)
+class OptInStep(SetupDevStep):
+    run: StepFunction = field(init=False)
+    _: KW_ONLY
+    check: Callable[[], bool]
+    action: Callable[[], object]
+    command: str
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "run", self.report)
+        super().__post_init__()
+
+    def report(self) -> None:
+        status = self.status()
+        console.info(status, markup=False)
+        mark_step("passed", status)
+
+    def status(self) -> str:
+        return "ready" if self.check() else f"not set up, run `bake {self.command}`"
 
 
 PLATFORM_PHASE = "platform"
