@@ -7,13 +7,13 @@ hash = "sha256:86d5f5f8e403cc7876f5d1f2229bdeb07d4db25bc549cb28badb776e1b17edf8"
 
 [managed-content.".github/workflows/cd.yml"]
 template = "bakelib.spaces.github_actions:cd.yml"
-hash = "sha256:f1018a6697529df1476e5af6e4c90a9aaf1b9a3f2b5c9fd6131f096b8f589330"
+hash = "sha256:b3a0984d5ff9122a6b04a60a2b04621cd269044d11fa36accbd600d306fbcd0e"
 editable.checks = "    demo:\n        uses: $/.github/workflows/demo.yml\n"
 editable.deploy_without_env = "    publish-test-pypi:\n        needs: zerv-versioning\n        uses: $/.github/workflows/publish.yml\n        with:\n            version: ${{ fromJson(needs.zerv-versioning.outputs.versions).pep440 }}\n            registry: test-pypi\n            allow_fail: true # test-pypi is unreliable\n        # repository secrets; to use an environment, edit this job and drop the ignore\n        # jactionlint ignore=secrets-outside-env\n        secrets:\n            PYPI_API_TOKEN: ${{ secrets.TEST_PYPI_API_TOKEN }}\n"
 
 [managed-content.".github/workflows/ci.yml"]
 template = "bakelib.spaces.github_actions:ci.yml"
-hash = "sha256:36dc5c62ef1f3c388f0596eb607ac48c7e1324010e92ec15e6f20c22841cbad3"
+hash = "sha256:061e1deee8244443593cec7e7a43de545c9f3d4b4147ce3d0a0f2e8009a8a3ff"
 editable.checks = "    demo:\n        uses: $/.github/workflows/demo.yml\n"
 editable.deploy_without_env = "    publish-test-pypi:\n        if: ${{ needs.check-pre-release.outputs.has_label == 'true' }}\n        needs: [zerv-versioning, check-pre-release]\n        uses: $/.github/workflows/publish.yml\n        with:\n            version: ${{ fromJson(needs.zerv-versioning.outputs.versions).pep440 }}\n            registry: test-pypi\n            allow_fail: true # test-pypi is unreliable\n        # repository secrets; to use an environment, edit this job and drop the ignore\n        # jactionlint ignore=secrets-outside-env\n        secrets:\n            PYPI_API_TOKEN: ${{ secrets.TEST_PYPI_API_TOKEN }}\n\n    # a release candidate: published with the pre-release tag, without waiting for the checks\n    publish-pypi:\n        if: ${{ needs.check-pre-release.outputs.is_valid == 'true' }}\n        needs: [zerv-versioning, check-pre-release]\n        uses: $/.github/workflows/publish.yml\n        with:\n            version: ${{ fromJson(needs.zerv-versioning.outputs.versions).pep440 }}\n            registry: pypi\n        # repository secrets; to use an environment, edit this job and drop the ignore\n        # jactionlint ignore=secrets-outside-env\n        secrets:\n            PYPI_API_TOKEN: ${{ secrets.PYPI_API_TOKEN }}\n"
 
@@ -40,7 +40,7 @@ editable.jobs = "    test-integration:\n        name: test-integration\n        
 
 [managed-content.".gitignore"]
 template = "bakelib.spaces.base:gitignore"
-hash = "sha256:a792853b13d42e9dc6c9ed9fbe741234e3704eaecc1a78ad41c2b2fa8a2f2147"
+hash = "sha256:650561023d9077d75650e0c28647ca5c3e15ca0bb0ffd94181c5f2c3ec9e5455"
 editable.repo = "### Claude Code ###\n# Internal tracking cache\n.claude/tsc-cache/\n\n.playwright-mcp\n*.local.toml\n.scratch\n\n# bakelib's lib package, not a build folder\n!src/bakelib/spaces/lib/\n!tests/unit/bakelib/spaces/lib/\n"
 
 [managed-content.".pre-commit-config.yaml"]

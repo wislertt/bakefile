@@ -132,7 +132,7 @@ Surveyed on 2026-12-08. The service repos are private: their names stay out of t
 ## Open for this spec
 
 - What `bake deploy` does without `--version`, given that `bake build` computes one. The service shape reads it off the image label; the general answer (a library whose version comes from a tag) is not settled.
-- How the managed `publish.yml` offers build once, upload once: the matrix legs then one download-and-upload job. Or whether it stays single-job and leaves the split to repos like zerv.
+- How the managed `publish.yml` offers build once, upload once: the matrix legs then one download-and-upload job. Or whether it stays single-job and leaves the split to repos like zerv. The direction from 2026-12-12 is under "CI workflow shape" below.
 - How an npm publisher fits the `deploy` steps: platform packages before the main one, and a rehearsal registry. Does it plug into the same `build`/`deploy` steps as the PyPI one, or need its own step set?
 - Whether `check-deploy` takes `--version`, and what the base's `check-deploy` returns when no Space fills it.
 - How zerv's custom `PyPIPublisher` (maturin build per target, sdist on one leg) maps onto the build step without overriding private methods (`_pre_publish_setup`, `_build_for_publish`).
@@ -143,6 +143,84 @@ Surveyed on 2026-12-08. The service repos are private: their names stay out of t
     - Does a Space add steps through `_get_test_steps` the way `lint` and `setup-dev` do? zerv's per-language `test` is the real case.
     - What happens to `test-integration` and `test-all`?
     - Does `bd`'s rule say anything about it (a `bdt` join, or nothing)?
+
+### CI workflow shape (discussed on 2026-12-12)
+
+From a chat after the `secrets-from-bitwarden` spec landed. [pypi/warehouse#11096](https://github.com/pypi/warehouse/issues/11096) has been open for years, so OIDC from a reusable workflow is not expected soon. The deploy job sits in `cd.yml` (and `ci.yml`) itself instead, which works today. OIDC waits on this spec, not on PyPI.
+
+The developer's calls:
+
+- **`build` and the deploy jobs sit together in the "Deployment without environment" section** of `cd.yml`, not in a section of their own.
+- **The deploy job runs plain `bake deploy`**, after a `setup-path` step that puts `.venv/bin` on `$GITHUB_PATH`, as the managed `publish.yml` does today.
+- **bakelib generates the deploy jobs from one template in Python**, one job per registry, so no repo hand-writes them. The rendered `cd.yml` still holds each job in full, since GitHub needs it there for OIDC.
+
+Sketch of the deployment section (`bake build`, `bake deploy` and `build.yml` are not written yet):
+
+```yaml
+# ====================================================
+# Deployment without environment
+# ====================================================
+build:
+    needs: zerv-versioning
+    uses: $/.github/workflows/build.yml # runs `bake build --version ...`, uploads dist/ as an artifact
+    with:
+        version: ${{ fromJson(needs.zerv-versioning.outputs.versions).pep440 }}
+
+deploy-pypi:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+        contents: read
+        id-token: write # trusted publishing; no PYPI_API_TOKEN
+    steps:
+        - name: checkout
+          uses: actions/checkout@<pin>
+        - name: setup-mise
+          uses: jdx/mise-action@<pin>
+        - name: install-dependencies
+          run: uv sync --all-extras --all-groups --frozen
+        - name: setup-path
+          run: echo "$GITHUB_WORKSPACE/.venv/bin" >> "$GITHUB_PATH"
+        - name: download-dist
+          uses: actions/download-artifact@<pin>
+          with:
+              pattern: dist-*
+              path: dist
+              merge-multiple: true
+        - name: deploy
+          run: bake deploy --registry pypi # uv publish finds the OIDC token itself
+
+deploy-test-pypi:
+    needs: build
+    # same steps, --registry test-pypi, continue-on-error: true
+```
+
+- `build` stays a reusable workflow: it needs no OIDC and no secret. For zerv it is the 8-leg matrix, each leg uploading `dist-<target>`; deploy runs once after every leg, which fixes the partial release.
+- **Build once per run, every registry shares it.** `deploy-pypi` and `deploy-test-pypi` download the same `dist-*` artifacts, at the same version (`zerv-versioning`'s `pep440`), so TestPyPI gets the exact bytes PyPI gets. Today each `publish-*` job rebuilds; in zerv that is all 8 wheels twice. `ci.yml`'s TestPyPI upload is its own run with its own single build.
+- The deploy job runs `bake deploy`, not `uv publish` alone, so "File already exists" still counts as success.
+- **Generated from one template.** Today `zerv_flow_jobs/python-lib.yml` holds the `publish-pypi` job text, and `zerv_flow.py:192` reads it into the `deploy_without_env` section. bakefile's `publish-test-pypi` is hand-written under `# additional jobs` (hence `jobs.ci.deploy_without_env.shown = True` in `bakefile.py:124`). The idea: one `deploy-{{ registry }}` template, rendered per registry the project lists, for example:
+
+```python
+def _get_deploy_registries(self) -> dict[str, DeployOptions]:
+    return {"pypi": DeployOptions(), "test-pypi": DeployOptions(allow_fail=True)}
+```
+
+That removes bakefile's hand-written test-PyPI job and the `shown = True` workaround.
+
+Open, for the grilling:
+
+- **Action pins across rendered jobs.** `_job_text.pin_blocks` names each `uses:` pin block after its job, so `deploy-pypi` and `deploy-test-pypi` get separate blocks (`pin_deploy_pypi_*`, `pin_deploy_test_pypi_*`). Do the rendered jobs share one pin?
+- **TestPyPI in `ci.yml`.** The same template rendered into `ci.yml`. A trusted publisher names the exact workflow file, so TestPyPI needs a registration for `ci.yml` and one for `cd.yml`; PyPI one for `cd.yml`. One-time manual setup per package.
+- **Rehearsal order.** Should `deploy-pypi` wait for `deploy-test-pypi` (`needs: [build, deploy-test-pypi]`), so the rehearsal runs first? TestPyPI is unreliable (`allow_fail: true` today), so PyPI would need `if: always() && needs.build.result == 'success'` to run when the rehearsal fails. The cost is a minute or two of release time.
+- **crates.io.** Can zerv's crates job use the same template with `registry: crates`? crates.io trusted publishing is not checked yet.
+- **The template's names and API**: `_get_deploy_registries`, `DeployOptions`, the template file name, and whether `allow_fail` becomes `continue-on-error` on the job or on the step.
+- **Publish tokens until this lands.** The developer first wanted the PyPI tokens in Bitwarden, read through fnox with the seed secret, locally and in CI. `secrets-from-bitwarden`'s spec (Out of Scope, l.171) says they never move to Bitwarden and wait for OIDC; its Further Notes (l.184) leave the local tokens open. Options raised:
+    - A. Bitwarden now for local and CI; CI's copy is dropped when this lands.
+    - B. CI keeps the GitHub secrets until this lands; local tokens go to Bitwarden.
+    - C. Same as B, done as the smallest step (local only), with nothing thrown away. The agent's pick.
+
+    Either way local `bake deploy` still needs a token (OIDC does not reach a Mac), so `sc-p-pypi-{project}-token` and `sc-p-testpypi-{project}-token` in Bitwarden stay worth doing. Also open: `personal` and `ci`, or a third Bitwarden project for publish tokens (the free tier allows 3), and whether zerv and leetcode-py move in the same pass.
 
 ## Use case: zerv on npm (blocked on this)
 

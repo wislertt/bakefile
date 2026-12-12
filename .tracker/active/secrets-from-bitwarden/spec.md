@@ -182,10 +182,10 @@ ADR-0003 keeps its wording, since an ADR records history.
     - After part 1 merges and the repos sync, delete `SONAR_TOKEN` and `CODECOV_TOKEN` from bakefile, zerv and leetcode-py.
     - Create the Bitwarden projects, machine accounts and expiries whenever convenient. Nothing in parts 1 to 4 depends on them.
 - **Open: publish tokens on the Macs.** Local `bake publish` reads `publish-token-*` from each repo's cache, outside Bitwarden. Whether they move to `personal` as `sc-p-pypi-{project}-token` now, or with the build-deploy spec, is undecided.
-- **To verify before renaming secrets.**
-    - fnox's `bitwarden-sm` provider resolves kebab-case names.
-    - Bitwarden needs a name to be unique only within a project.
-    - An fnox profile can override a secret's name, not only a provider's project.
+- **Checked before renaming secrets, on 2026-12-12.**
+    - fnox's `bitwarden-sm` provider resolves kebab-case names. It lists the project and matches the key exactly. A read of `sc-p-bws-ci-access-token` through fnox 1.52.0 returned the stored value.
+    - Bitwarden doesn't need names to be unique, not even within a project. Names repeat across projects today (`DOTFILES_GLM_CODING_API_KEY` is in `personal` and `ci`). The fnox docs say that when a project holds the same name twice, fnox uses the first one `bws` returns. So check that a name is free before creating it.
+    - An fnox profile can override a secret's name as well as a provider's project. Under `--profile ci`, an entry in `[profiles.ci.secrets]` read a different name from `ci`'s project. The profile's entry replaces the whole top-level entry, so it must name `provider` again. With `value` alone, the secret doesn't resolve.
 - **Facts checked on 2026-12-12.**
     - Bitwarden's free tier allows 2 users, 3 projects and 3 machine accounts, with unlimited secrets.
     - Access tokens can only be created in the web app. Their expiry defaults to never. A revoked token's open session keeps working for up to an hour.
