@@ -4,7 +4,7 @@ import sys
 from collections.abc import Mapping
 from pathlib import Path
 from textwrap import dedent
-from typing import Annotated, ClassVar
+from typing import Annotated
 
 import typer
 import zerv
@@ -17,7 +17,6 @@ from bake import (
 )
 from bakelib import (
     BaseFactory,
-    FnoxSpace,
     ForeachCommand,
     LintStep,
     LintSteps,
@@ -73,7 +72,6 @@ class MyBakebook(
     SecurityGitHubActionsSpace,
     RenovateSpace,
     PythonLibSpace,
-    FnoxSpace,
     MintlifySpace,
     DemoBakebook,
     MetaBakebook,
@@ -86,11 +84,6 @@ class MyBakebook(
     bake_log_verbosity: params.BakeLogVerbosityField = 3
     bake_log_pretty: bool = DEFAULT_BAKE_LOG_PRETTY
     zerv_flow = ZERV_FLOW_PYTHON_LIB
-
-    #: Chicken-and-egg credentials for fnox's own providers (see FnoxSpace).
-    fnox_seed_secrets: ClassVar[Mapping[str, str]] = {
-        "FNOX_BWS_ACCESS_TOKEN": "Bitwarden access token",
-    }
 
     foreach_commands: Mapping[str, ForeachCommand] = {
         "update": ForeachCommand(args=["-ff"], verbose=True),
