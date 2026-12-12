@@ -269,7 +269,7 @@ class _ToolsSpace(_LintSpace):
         return self._add_platform_context(steps)
 
     def _clean_for_setup_dev(self) -> None:
-        self.clean(exclude_patterns=None, default_excludes=True, keep_running_env=True)
+        self.clean(exclude_patterns=None, default_excludes=True, keep_running_venv=True)
 
     def _sync_bakefile_level(self) -> None:
         self.ctx.run("bakefile sync --frozen")

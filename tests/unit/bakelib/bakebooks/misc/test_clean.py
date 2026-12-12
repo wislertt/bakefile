@@ -5,13 +5,12 @@ import pytest
 
 from bake import Context
 from bake.ui.logger import strip_ansi
+from bakelib.bakebooks.misc import clean
 from bakelib.bakebooks.misc.clean import (
     CleanUtils,
     _should_remove_path,
     remove_git_clean_candidates,
 )
-
-CLEAN_MODULE = "bakelib.bakebooks.misc.clean"
 
 
 class TestShouldRemovePath:
@@ -110,7 +109,7 @@ class TestRemoveGitCleanCandidates:
         assert "git repository" in captured.out
         assert git_dir.exists()
 
-    def test_skips_running_environment(
+    def test_skips_running_venv(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
     ) -> None:
         monkeypatch.chdir(tmp_path)
@@ -119,14 +118,14 @@ class TestRemoveGitCleanCandidates:
         monkeypatch.setattr("sys.prefix", str(venv))
 
         remove_git_clean_candidates(
-            "Would remove .venv/", set(), dry_run=False, keep_running_env=True
+            "Would remove .venv/", set(), dry_run=False, keep_running_venv=True
         )
 
         captured = capsys.readouterr()
-        assert "running environment" in captured.out
+        assert "running venv" in captured.out
         assert venv.exists()
 
-    def test_removes_running_environment_by_default(
+    def test_removes_running_venv_by_default(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         monkeypatch.chdir(tmp_path)
@@ -138,7 +137,7 @@ class TestRemoveGitCleanCandidates:
 
         assert not venv.exists()
 
-    def test_removes_environment_bake_is_not_running_from(
+    def test_removes_venv_bake_is_not_running_from(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         monkeypatch.chdir(tmp_path)
@@ -146,7 +145,7 @@ class TestRemoveGitCleanCandidates:
         monkeypatch.setattr("sys.prefix", str(tmp_path / "elsewhere"))
 
         remove_git_clean_candidates(
-            "Would remove .venv/", set(), dry_run=False, keep_running_env=True
+            "Would remove .venv/", set(), dry_run=False, keep_running_venv=True
         )
 
         assert not (tmp_path / ".venv").exists()
@@ -333,12 +332,12 @@ class TestCleanUtils:
         assert "*.tmp" in err
         assert ".env" in err  # default excludes still applied
 
-    def test_clean_passes_keep_running_env(self, mock_ctx: Context) -> None:
-        with mock_ctx, patch(f"{CLEAN_MODULE}.remove_git_clean_candidates") as remove:
-            CleanUtils().clean(keep_running_env=True)
-        assert remove.call_args.kwargs["keep_running_env"] is True
+    def test_clean_passes_keep_running_venv(self, mock_ctx: Context) -> None:
+        with mock_ctx, patch.object(clean, "remove_git_clean_candidates") as remove:
+            CleanUtils().clean(keep_running_venv=True)
+        assert remove.call_args.kwargs["keep_running_venv"] is True
 
-    def test_clean_removes_running_environment_by_default(self, mock_ctx: Context) -> None:
-        with mock_ctx, patch(f"{CLEAN_MODULE}.remove_git_clean_candidates") as remove:
+    def test_clean_removes_running_venv_by_default(self, mock_ctx: Context) -> None:
+        with mock_ctx, patch.object(clean, "remove_git_clean_candidates") as remove:
             CleanUtils().clean()
-        assert remove.call_args.kwargs["keep_running_env"] is False
+        assert remove.call_args.kwargs["keep_running_venv"] is False

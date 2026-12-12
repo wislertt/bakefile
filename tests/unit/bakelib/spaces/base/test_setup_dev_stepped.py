@@ -30,6 +30,7 @@ from bakelib import (
     SubmodulesSpace,
     UpdateSteps,
 )
+from bakelib.bakebooks.misc import clean
 from bakelib.spaces.base.steps import PLATFORM_PHASE, SetupDevTier
 from tests.utils.stepped import (
     ConfiguredDvcSpace,
@@ -452,15 +453,15 @@ def test_setup_dev_runs_the_built_in_project_steps_in_order(
     assert err.index("git clean") < err.index("bakefile sync --frozen") < err.index(UV_SYNC)
 
 
-def test_setup_dev_clean_keeps_the_running_environment(mock_ctx: Context) -> None:
+def test_setup_dev_clean_keeps_the_running_venv(mock_ctx: Context) -> None:
     with (
         mock_ctx,
         standalone_bakefile(mock_ctx, False),
-        patch("bakelib.bakebooks.misc.clean.remove_git_clean_candidates") as remove,
+        patch.object(clean, "remove_git_clean_candidates") as remove,
     ):
         PythonSpace().setup_dev(fast=2)
 
-    assert remove.call_args.kwargs["keep_running_env"] is True
+    assert remove.call_args.kwargs["keep_running_venv"] is True
 
 
 @pytest.mark.parametrize("standalone", [True, False])
