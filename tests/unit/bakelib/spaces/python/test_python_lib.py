@@ -463,11 +463,11 @@ class ZervShaped(PythonLibSpace):
     ) -> Steps[Step]:
         return self._get_build_steps(self._determine_new_version(version), target=target)
 
-    def _get_build_steps(  # ty: ignore[incompatible-method-override]
+    def _get_build_steps(
         self, version: str, target: str | None = None, **options: object
     ) -> Steps[Step]:
         flag = f" --target {target}" if target else ""
-        steps = super()._get_build_steps(version, **options).remove("uv-build")
+        steps = super()._get_build_steps(version, target=target, **options).remove("uv-build")
         steps.add({"maturin-build": Step(lambda: self.ctx.run(f"maturin build{flag}"))})
         if target == MUSL:
             steps.add({"libc-check": Step(lambda: self.ctx.run("auditwheel show"))})

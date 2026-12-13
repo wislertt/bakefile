@@ -2,7 +2,7 @@ import re
 import subprocess
 from datetime import date
 from pathlib import Path
-from typing import TYPE_CHECKING, Unpack
+from typing import Unpack
 
 import typer
 from pydantic import SecretStr
@@ -21,10 +21,7 @@ from bakelib._params import (
 from bakelib.spaces.base import Migration
 from bakelib.spaces.base.deployable import BaseVersionedDeployableSpace
 
-from .publisher import PublishResult, PublishStatus
-
-if TYPE_CHECKING:
-    from .publisher import Publisher
+from .publisher import Publisher, PublishResult, PublishStatus
 
 NO_TOKEN = "No token: deploy runs from CI by trusted publishing, or pass --token."
 PUBLISH_DEPRECATED = "'bake publish' is deprecated: run 'bake bd', which takes the same options."
@@ -73,20 +70,28 @@ class BaseLibSpace(BaseVersionedDeployableSpace):
     def get_publish_registries(self) -> set[str]:
         return set()
 
-    def get_publisher(self, registry: str) -> "Publisher":
+    def get_publisher(self, registry: str) -> Publisher:
         registries = tuple(sorted(self.get_publish_registries()))
         console.error(f"Invalid registry: {registry!r}. Expected one of {registries}.")
         raise typer.Exit(1)
 
-    def _default_registry(self) -> str:
-        registries = tuple(sorted(self.get_publish_registries()))
-        console.error(f"No default registry: pass --registry, one of {registries}.")
-        raise typer.Exit(1)
+    def _default_registry(self) -> str | None:
+        return None
 
     def _resolve_registry(self, registry: str | None) -> str:
         resolved = registry or self._default_registry()
+        if resolved is None:
+            registries = tuple(sorted(self.get_publish_registries()))
+            console.error(f"No default registry: pass --registry, one of {registries}.")
+            raise typer.Exit(1)
         self.get_publisher(resolved)
         return resolved
+
+    def _deploy_version(self, registry: str, version: str | None) -> str | None:
+        publisher = self.get_publisher(registry)
+        if version is None and not publisher.needs_version:
+            return None
+        return self._determine_new_version(version, version_format=publisher.version_format)
 
     def deploy(
         self,
@@ -99,7 +104,10 @@ class BaseLibSpace(BaseVersionedDeployableSpace):
     ) -> Steps[Step]:
         registry = self._resolve_registry(registry)
         return self._get_deploy_steps(
-            version=version, registry=registry, token=token, dry_run=dry_run
+            version=self._deploy_version(registry, version),
+            registry=registry,
+            token=token,
+            dry_run=dry_run,
         )
 
     def bd(
@@ -149,9 +157,15 @@ class BaseLibSpace(BaseVersionedDeployableSpace):
         **_: Unpack[SteppedOptions],
     ) -> Steps[Step]:
         registry = self._resolve_registry(registry)
-        return self._or_no_checks(
-            self._get_check_deploy_steps(self._determine_new_version(version), registry=registry)
-        )
+        version_format = self.get_publisher(registry).version_format
+        resolved = self._determine_new_version(version, version_format=version_format)
+        return self._or_no_checks(self._get_check_deploy_steps(resolved, registry=registry))
+
+    def _get_build_steps(
+        self, version: str, *, target: str | None = None, **options: object
+    ) -> Steps[Step]:
+        _ = target
+        return super()._get_build_steps(version, **options)
 
     def _get_check_deploy_steps(
         self, version: str, *, registry: str | None = None, **options: object

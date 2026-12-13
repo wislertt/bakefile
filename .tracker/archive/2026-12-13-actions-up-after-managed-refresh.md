@@ -1,0 +1,4 @@
+- **Navigation**: unit tests of `update()` with `PostUpdateProcess` never run the `post` steps, so a step moved to `post` (`actions-up` in `src/bakelib/spaces/github_actions/space.py`) needs a separate `post_update()` call in its tests; `tests/_docs/stepped-commands.md` does not say so.
+- **Automated checks**: no test covered an update step that edits a managed file between `managed-content-lock` and `managed-content-refresh` while the template changes; `test_update_bumps_pins_in_a_managed_workflow_whose_template_changed` in `tests/unit/bakelib/spaces/github_actions/test_github.py` now does.
+- **Repeated work**: confirming the fix on a downstream clone meant an editable install of the worktree into its `.venv` and `bake update -ff --exclude uv-upgrade`, since `uv-upgrade` reinstalls the locked bakefile over the editable one.
+- **Read**: `CODING_STANDARDS.md`, `tests/README.md`, `tests/_docs/stepped-commands.md`, `docs/agents/debrief.md`

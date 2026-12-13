@@ -1,15 +1,8 @@
 from pathlib import Path
-from typing import Annotated, Unpack
 
 import typer
 
-from bake import Step, SteppedOptions, Steps, console
-from bakelib._params import (
-    BdVersionOption,
-    CheckDeployVersionOption,
-    PublishTokenOption,
-    RegistryDryRunOption,
-)
+from bake import Step, Steps, console
 from bakelib.spaces.base import DeployJob
 from bakelib.spaces.lib import BaseLibSpace, Publisher
 from bakelib.spaces.lib.registry import check_registry_has_version
@@ -20,14 +13,6 @@ from .space import PythonSpace
 
 NO_WHEEL = f"{DIST}/ has no wheel. Run 'bake build' first."
 DISTRIBUTIONS = (".whl", ".tar.gz")
-
-PyPIRegistryOption = Annotated[
-    str | None, typer.Option(help="Registry to upload to: test-pypi (default) or pypi")
-]
-DistVersionOption = Annotated[
-    str | None,
-    typer.Option(help=f"Version every file in {DIST}/ must have (not checked when not given)"),
-]
 
 
 class PythonLibSpace(PythonSpace, BaseLibSpace):
@@ -45,52 +30,6 @@ class PythonLibSpace(PythonSpace, BaseLibSpace):
     def _get_deploy_jobs(self) -> list[DeployJob]:
         return [*super()._get_deploy_jobs(), DeployJob("cd", "pypi")]
 
-    def deploy(
-        self,
-        version: DistVersionOption = None,
-        *,
-        registry: PyPIRegistryOption = None,
-        token: PublishTokenOption = None,
-        dry_run: RegistryDryRunOption = False,
-        **options: Unpack[SteppedOptions],
-    ) -> Steps[Step]:
-        return super().deploy(version, registry=registry, token=token, dry_run=dry_run, **options)
-
-    def bd(
-        self,
-        version: BdVersionOption = None,
-        *,
-        registry: PyPIRegistryOption = None,
-        token: PublishTokenOption = None,
-        dry_run: RegistryDryRunOption = False,
-        **options: Unpack[SteppedOptions],
-    ) -> Steps[Step]:
-        return super().bd(
-            registry=registry, token=token, version=version, dry_run=dry_run, **options
-        )
-
-    def publish(
-        self,
-        version: BdVersionOption = None,
-        *,
-        registry: PyPIRegistryOption = None,
-        token: PublishTokenOption = None,
-        dry_run: RegistryDryRunOption = False,
-        **options: Unpack[SteppedOptions],
-    ) -> Steps[Step]:
-        return super().publish(
-            registry=registry, token=token, version=version, dry_run=dry_run, **options
-        )
-
-    def check_deploy(
-        self,
-        version: CheckDeployVersionOption = None,
-        *,
-        registry: PyPIRegistryOption = None,
-        **options: Unpack[SteppedOptions],
-    ) -> Steps[Step]:
-        return super().check_deploy(registry=registry, version=version, **options)
-
     def _get_check_deploy_steps(
         self, version: str, *, registry: str | None = None, **options: object
     ) -> Steps[Step]:
@@ -101,17 +40,23 @@ class PythonLibSpace(PythonSpace, BaseLibSpace):
             {
                 "registry-has-version": Step(
                     lambda: check_registry_has_version(
-                        self.ctx, registry, self._package_name, version, Path(DIST)
+                        self.ctx,
+                        registry,
+                        self._get_package_name_from_pyproject_toml(),
+                        version,
+                        Path(DIST),
                     ),
                     help=f"Check that the Registry has the version and every file in {DIST}/",
                 )
             }
         )
 
-    def _get_build_steps(self, version: str, **options: object) -> Steps[Step]:
+    def _get_build_steps(
+        self, version: str, *, target: str | None = None, **options: object
+    ) -> Steps[Step]:
         steps = (
             super()
-            ._get_build_steps(version, **options)
+            ._get_build_steps(version, target=target, **options)
             .add(
                 {
                     "clean-dist": Step(

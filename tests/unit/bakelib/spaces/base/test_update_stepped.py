@@ -1079,7 +1079,7 @@ MANAGED_STEPS = {
             {
                 **BASE_STEPS,
                 "action-pin-sources": ("project", "project", *ALONE),
-                "actions-up": ("project", "project", *PARALLEL),
+                "actions-up": ("project", "post", *ALONE),
             },
         ),
         (FnoxSpace, BASE_STEPS),
@@ -1127,9 +1127,9 @@ UPDATE_PLAN = [
     "cargo-update",
     "rust-version-check",
     "submodules-update",
-    "actions-up",
     "apply-migrations",
     "managed-content-refresh",
+    "actions-up",
 ]
 
 # on any other platform the platform phase runs inside the unsupported-platform context

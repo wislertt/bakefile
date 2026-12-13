@@ -379,11 +379,11 @@ class MySpace(GitHubActionsSpace):
     def _get_update_steps(self, **options: object) -> UpdateSteps:
         steps = super()._get_update_steps(**options)
         steps.add({"render-workflows": UpdateStep(self._render_workflows, at="project")})
-        steps.extend("actions-up", after="render-workflows")
+        steps.extend("action-pin-sources", after="render-workflows")
         return steps
 ```
 
-A written wait beats declared order: `render-workflows` was added last, and it moves up to run just before `actions-up`. `extend` checks each name when you call it, and may be called again on the same step to add more.
+A written wait beats declared order: `render-workflows` was added last, and it moves up to run just before `action-pin-sources`. `extend` checks each name when you call it, and may be called again on the same step to add more.
 
 Waits that form a loop fail with the loop spelled out, and so does a removed step that another step still waits for. Every placement error is raised before any step runs:
 

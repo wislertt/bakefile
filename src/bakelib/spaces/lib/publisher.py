@@ -2,11 +2,13 @@ import subprocess
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
 from enum import Enum
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, ClassVar
 
 import typer
 
 if TYPE_CHECKING:
+    import zerv
+
     from bake.cli.common.context import Context
 
 
@@ -27,6 +29,8 @@ class Publisher(ABC):
     """Abstract base class for platform-specific publishing logic."""
 
     valid_registries: tuple[str, ...]
+    version_format: ClassVar["zerv.OutputFormat"] = "semver"
+    needs_version: ClassVar[bool] = False
 
     def __init__(self, registry: str) -> None:
         from bake import console

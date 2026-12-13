@@ -3,6 +3,7 @@ from pathlib import Path
 from typing import Annotated, Any, ClassVar, NamedTuple, Protocol
 
 import typer
+from pydantic import PrivateAttr
 
 from bake import command, console
 from bake.bakebook.bakebook import GroupKwargs
@@ -54,6 +55,7 @@ class _PlacedFiles(NamedTuple):
 class _ManagedContentSpace(_ToolsSpace):
     # a ClassVar, not a field, so no environment variable or settings source can set it
     bake_manage_content: ClassVar[bool] = False
+    _managed_content_refreshed: bool = PrivateAttr(default=False)
 
     @classmethod
     def __pydantic_init_subclass__(cls, **kwargs: Any) -> None:
@@ -144,6 +146,10 @@ class _ManagedContentSpace(_ToolsSpace):
         for step in self._get_managed_sync_steps().values():
             step(dry_run=dry_run, force=force)
 
+    def _run_managed_refresh(self) -> None:
+        self._run_managed_sync(dry_run=self.ctx.dry_run, force=False, refresh=True)
+        self._managed_content_refreshed = True
+
     def _get_managed_sync_steps(self) -> dict[str, ManagedSyncStep]:
         return {}
 
@@ -181,7 +187,7 @@ class _ManagedContentSpace(_ToolsSpace):
             self._run_managed_lock, at="pre", help="Lock the managed files to the current templates"
         )
         refresh = UpdateStep(
-            lambda: self._run_managed_sync(dry_run=self.ctx.dry_run, force=False, refresh=True),
+            self._run_managed_refresh,
             at="post",
             help="Fetch new templates and rewrite the managed files",
         )

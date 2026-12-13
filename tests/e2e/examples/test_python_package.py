@@ -17,6 +17,9 @@ BAKE = "bake"
 @flaky_on_macos_ci(max_retries=3)
 def test_python_package(python_package_copy: Path) -> None:
     env = get_project_env(python_package_copy)
+    # setup-dev's `uv python upgrade` must not replace the interpreter the parallel tests run on
+    env["UV_PYTHON_INSTALL_DIR"] = str(python_package_copy.parent / "uv-python")
+    env["UV_PYTHON_BIN_DIR"] = str(python_package_copy.parent / "uv-python-bin")
     # -v: a passing step's output is shown only on request, and the asserts below read it
 
     result = run(

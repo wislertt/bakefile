@@ -2,7 +2,6 @@ import email.message
 import hashlib
 import io
 import json
-import subprocess
 import urllib.error
 import urllib.request
 from pathlib import Path
@@ -16,6 +15,7 @@ from bakelib import PythonLibSpace
 from bakelib.spaces.lib import registry
 from bakelib.spaces.lib.registry import RegistryRelease
 from bakelib.spaces.rust.lib import RustLibSpace
+from tests.unit.bakelib.spaces.lib.conftest import FakeRegistry
 from tests.utils.stepped import invoke
 
 WHEEL = "demo-1.2.3-py3-none-any.whl"
@@ -24,30 +24,6 @@ SDIST = "demo-1.2.3.tar.gz"
 
 def sha256(text: str) -> str:
     return hashlib.sha256(text.encode()).hexdigest()
-
-
-class FakeRegistry:
-    def __init__(self) -> None:
-        self.releases: dict[tuple[str, str, str], RegistryRelease] = {}
-        self.asked: list[tuple[str, str, str]] = []
-
-    def lookup(self, name: str, package: str, version: str) -> RegistryRelease | None:
-        self.asked.append((name, package, version))
-        return self.releases.get((name, package, version))
-
-
-@pytest.fixture
-def fake_registry(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> FakeRegistry:
-    fake = FakeRegistry()
-    monkeypatch.setattr(registry, "lookup_release", fake.lookup)
-
-    def run(self: Context, cmd: Any, **kwargs: Any) -> subprocess.CompletedProcess[str]:
-        _ = self, kwargs
-        return subprocess.CompletedProcess(cmd, 0, stdout="demo 0.1.0", stderr="")
-
-    monkeypatch.setattr(Context, "run", run)
-    monkeypatch.chdir(tmp_path)
-    return fake
 
 
 def dist(**files: str) -> None:
@@ -272,3 +248,16 @@ def test_a_lookup_answered_with_another_http_error_raises_it(
 def test_a_lookup_on_a_registry_with_no_api_raises() -> None:
     with pytest.raises(ValueError, match="No lookup for registry 'internal'"):
         registry.lookup_release("internal", "demo", "1.2.3")
+
+
+def test_pypi_checks_a_pre_release_version_in_pep440(
+    real_ctx: Context, fake_registry: FakeRegistry
+) -> None:
+    result = invoke(
+        PythonLibSpace(),
+        ["check-deploy", "--registry", "pypi", "--version", "0.0.111-beta.1.post.2"],
+        real_ctx,
+    )
+
+    assert result.exit_code == 1
+    assert fake_registry.asked == [("pypi", "demo", "0.0.111b1.post2")]

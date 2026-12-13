@@ -6,9 +6,8 @@ from typing import Any, ClassVar
 
 import typer
 
-from bake import CmdType, StrOrNoneCompletedProcess, command, console, style
+from bake import CmdType, Step, Steps, StrOrNoneCompletedProcess, console, style
 from bakelib.spaces.base import (
-    BaseSpace,
     LintStep,
     LintSteps,
     TestStep,
@@ -16,6 +15,7 @@ from bakelib.spaces.base import (
     UpdateStep,
     UpdateSteps,
 )
+from bakelib.spaces.base._build import _BuildSpace
 from bakelib.utils.dry_run import echo_would_set_version
 from bakelib.utils.project_dir import find_up, folder_and_parents, in_project_dir, project_cwd
 
@@ -72,7 +72,7 @@ def _with_version(content: str, version: str) -> str | None:
     return None
 
 
-class BaseNodeSpace(BaseSpace):
+class BaseNodeSpace(_BuildSpace):
     lint_script: ClassVar[str | None] = "lint"
     typecheck_script: ClassVar[str | None] = "typecheck"
     node_project_dir: ClassVar[str] = "."
@@ -143,11 +143,6 @@ class BaseNodeSpace(BaseSpace):
     def _run_script(self, name: str) -> None:
         self._node_run(f"{self._package_manager()} run {name}")
 
-    def _run_script_or_not_available(self, name: str) -> None:
-        if name not in self._scripts():
-            self._command_not_available(name)
-        self._run_script(name)
-
     def _get_test_steps(self, **options: object) -> TestSteps:
         steps = super()._get_test_steps(**options)
         if "test" not in self._scripts():
@@ -163,9 +158,17 @@ class BaseNodeSpace(BaseSpace):
             }
         )
 
-    @command(help="Build through the package.json build script")
-    def build(self) -> None:
-        self._run_script_or_not_available("build")
+    def _get_stack_build_steps(self) -> Steps[Step]:
+        steps = super()._get_stack_build_steps()
+        if "build" not in self._scripts():
+            return steps
+        return steps.add(
+            {
+                "build-script": Step(
+                    lambda: self._run_script("build"), help="Run the package.json build script"
+                )
+            }
+        )
 
     def _fail_on_stray_lockfiles(self) -> None:
         package_manager = self._package_manager()
