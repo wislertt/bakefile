@@ -133,6 +133,7 @@ class TestRemoveGitCleanCandidates:
         (venv / "bin").mkdir(parents=True)
         (tmp_path / "build").mkdir()
         monkeypatch.setattr("sys.prefix", str(venv))
+        monkeypatch.setattr(clean, "RUNNING_FILES_ARE_LOCKED", False)
         exits: list[int] = []
         monkeypatch.setattr(clean.os, "_exit", exits.append)
 
