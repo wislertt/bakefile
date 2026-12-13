@@ -1,29 +1,13 @@
-from typing import Annotated, Unpack
-
-import typer
+from typing import Unpack
 
 from bake import Step, SteppedOptions, Steps
-from bakelib._params import (
-    BdVersionOption,
-    BuildTargetOption,
-    BuildVersionOption,
-    CheckDeployVersionOption,
-    PublishTokenOption,
-    RegistryDryRunOption,
-)
+from bakelib._params import BuildTargetOption, BuildVersionOption
 from bakelib.spaces.lib import BaseLibSpace, Publisher
 from bakelib.spaces.lib.registry import check_registry_has_version
 from bakelib.utils.dry_run import remove_tree
 
 from .crates import TARGET_PACKAGE, CratesPublisher
 from .space import RustSpace
-
-CratesRegistryOption = Annotated[
-    str | None, typer.Option(help="Registry to upload to: crates (default)")
-]
-CrateVersionOption = Annotated[
-    str | None, typer.Option(help="Version to upload the crate at (zerv flow when not given)")
-]
 
 
 class RustLibSpace(RustSpace, BaseLibSpace):
@@ -46,60 +30,11 @@ class RustLibSpace(RustSpace, BaseLibSpace):
     ) -> Steps[Step]:
         return self._get_build_steps(self._determine_new_version(version), target=target)
 
-    def deploy(
-        self,
-        version: CrateVersionOption = None,
-        *,
-        registry: CratesRegistryOption = None,
-        token: PublishTokenOption = None,
-        dry_run: RegistryDryRunOption = False,
-        **options: Unpack[SteppedOptions],
-    ) -> Steps[Step]:
-        return super().deploy(
-            self._determine_new_version(version),
-            registry=registry,
-            token=token,
-            dry_run=dry_run,
-            **options,
-        )
-
-    def bd(
-        self,
-        version: BdVersionOption = None,
-        *,
-        registry: CratesRegistryOption = None,
-        token: PublishTokenOption = None,
-        dry_run: RegistryDryRunOption = False,
-        **options: Unpack[SteppedOptions],
-    ) -> Steps[Step]:
-        return super().bd(version, registry=registry, token=token, dry_run=dry_run, **options)
-
-    def publish(
-        self,
-        version: BdVersionOption = None,
-        *,
-        registry: CratesRegistryOption = None,
-        token: PublishTokenOption = None,
-        dry_run: RegistryDryRunOption = False,
-        **options: Unpack[SteppedOptions],
-    ) -> Steps[Step]:
-        return super().publish(
-            registry=registry, token=token, version=version, dry_run=dry_run, **options
-        )
-
-    def check_deploy(
-        self,
-        version: CheckDeployVersionOption = None,
-        *,
-        registry: CratesRegistryOption = None,
-        **options: Unpack[SteppedOptions],
-    ) -> Steps[Step]:
-        return super().check_deploy(registry=registry, version=version, **options)
-
     def _get_build_steps(
         self, version: str, *, target: str | None = None, **options: object
     ) -> Steps[Step]:
-        return self._with_rust_target(super()._get_build_steps(version, **options), target)
+        steps = super()._get_build_steps(version, target=target, **options)
+        return self._with_rust_target(steps, target)
 
     def _get_check_deploy_steps(
         self, version: str, *, registry: str | None = None, **options: object
@@ -111,7 +46,7 @@ class RustLibSpace(RustSpace, BaseLibSpace):
             {
                 "registry-has-version": Step(
                     lambda: check_registry_has_version(
-                        self.ctx, registry, self._package_name, version
+                        self.ctx, registry, self._get_package_name_from_cargo_toml(), version
                     ),
                     help="Check that the Registry has the version",
                 )

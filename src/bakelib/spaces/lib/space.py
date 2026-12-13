@@ -1,8 +1,10 @@
+import functools
+import inspect
 import re
 import subprocess
 from datetime import date
 from pathlib import Path
-from typing import TYPE_CHECKING, Unpack
+from typing import TYPE_CHECKING, Annotated, Any, Unpack
 
 import typer
 from pydantic import SecretStr
@@ -21,15 +23,20 @@ from bakelib._params import (
 from bakelib.spaces.base import Migration
 from bakelib.spaces.base.deployable import BaseVersionedDeployableSpace
 
-from .publisher import PublishResult, PublishStatus
+from .publisher import Publisher, PublishResult, PublishStatus
 
 if TYPE_CHECKING:
-    from .publisher import Publisher
+    from bake.bakebook.bakebook import CommandFunction, CommandKwargs
 
 NO_TOKEN = "No token: deploy runs from CI by trusted publishing, or pass --token."
 PUBLISH_DEPRECATED = "'bake publish' is deprecated: run 'bake bd', which takes the same options."
 WORKFLOWS = Path(".github/workflows")
 _BAKE_PUBLISH = re.compile(r"\bbake publish\b")
+REGISTRY_COMMANDS = ("deploy", "bd", "publish", "check_deploy")
+
+
+def _or_list(names: list[str]) -> str:
+    return names[0] if len(names) == 1 else f"{', '.join(names[:-1])} or {names[-1]}"
 
 
 def _workflows_running_publish() -> list[Path]:
@@ -73,20 +80,80 @@ class BaseLibSpace(BaseVersionedDeployableSpace):
     def get_publish_registries(self) -> set[str]:
         return set()
 
-    def get_publisher(self, registry: str) -> "Publisher":
+    def get_publisher(self, registry: str) -> Publisher:
         registries = tuple(sorted(self.get_publish_registries()))
         console.error(f"Invalid registry: {registry!r}. Expected one of {registries}.")
         raise typer.Exit(1)
 
-    def _default_registry(self) -> str:
-        registries = tuple(sorted(self.get_publish_registries()))
-        console.error(f"No default registry: pass --registry, one of {registries}.")
-        raise typer.Exit(1)
+    def _default_registry(self) -> str | None:
+        return None
 
     def _resolve_registry(self, registry: str | None) -> str:
         resolved = registry or self._default_registry()
+        if resolved is None:
+            registries = tuple(sorted(self.get_publish_registries()))
+            console.error(f"No default registry: pass --registry, one of {registries}.")
+            raise typer.Exit(1)
         self.get_publisher(resolved)
         return resolved
+
+    def _registries_default_first(self) -> list[str]:
+        default = self._default_registry()
+        others = sorted(self.get_publish_registries() - {default})
+        return [default, *others] if default else others
+
+    def _registry_help(self) -> str:
+        default = self._default_registry()
+        names = [
+            f"{name} (default)" if name == default else name
+            for name in self._registries_default_first()
+        ]
+        return f"Registry to upload to: {_or_list(names)}"
+
+    def _deploy_version_help(self) -> str:
+        by_help: dict[str, list[str]] = {}
+        for name in self._registries_default_first():
+            by_help.setdefault(self.get_publisher(name).deploy_version_help, []).append(name)
+        if len(by_help) == 1:
+            return next(iter(by_help))
+        return "; ".join(f"{_or_list(names)}: {text}" for text, names in by_help.items())
+
+    def _register_command(self, method: "CommandFunction", cmd_kwargs: "CommandKwargs") -> None:
+        if method.__name__ in REGISTRY_COMMANDS and self.get_publish_registries():
+            method = self._with_registry_help(method)
+        super()._register_command(method, cmd_kwargs)
+
+    def _with_registry_help(self, method: "CommandFunction") -> "CommandFunction":
+        # typer reads option help from the signature, and the Registries are known per instance
+        helps = (
+            (RegistryOption, self._registry_help()),
+            (DeployVersionOption, self._deploy_version_help()),
+        )
+
+        def with_help(parameter: inspect.Parameter) -> inspect.Parameter:
+            for option, text in helps:
+                if parameter.annotation is option:
+                    return parameter.replace(
+                        annotation=Annotated[str | None, typer.Option(help=text)]
+                    )
+            return parameter
+
+        signature = inspect.signature(method)
+        parameters = [with_help(parameter) for parameter in signature.parameters.values()]
+
+        def run(*args: Any, **kwargs: Any) -> Any:
+            return method(*args, **kwargs)
+
+        functools.update_wrapper(run, method)
+        run.__dict__["__signature__"] = signature.replace(parameters=parameters)
+        run.__annotations__ = {parameter.name: parameter.annotation for parameter in parameters}
+        return run
+
+    def _deploy_version(self, registry: str, version: str | None) -> str | None:
+        publisher = self.get_publisher(registry)
+        if version is None and not publisher.needs_version:
+            return None
+        return self._determine_new_version(version, version_format=publisher.version_format)
 
     def deploy(
         self,
@@ -99,7 +166,10 @@ class BaseLibSpace(BaseVersionedDeployableSpace):
     ) -> Steps[Step]:
         registry = self._resolve_registry(registry)
         return self._get_deploy_steps(
-            version=version, registry=registry, token=token, dry_run=dry_run
+            version=self._deploy_version(registry, version),
+            registry=registry,
+            token=token,
+            dry_run=dry_run,
         )
 
     def bd(
@@ -149,9 +219,15 @@ class BaseLibSpace(BaseVersionedDeployableSpace):
         **_: Unpack[SteppedOptions],
     ) -> Steps[Step]:
         registry = self._resolve_registry(registry)
-        return self._or_no_checks(
-            self._get_check_deploy_steps(self._determine_new_version(version), registry=registry)
-        )
+        version_format = self.get_publisher(registry).version_format
+        resolved = self._determine_new_version(version, version_format=version_format)
+        return self._or_no_checks(self._get_check_deploy_steps(resolved, registry=registry))
+
+    def _get_build_steps(
+        self, version: str, *, target: str | None = None, **options: object
+    ) -> Steps[Step]:
+        _ = target
+        return super()._get_build_steps(version, **options)
 
     def _get_check_deploy_steps(
         self, version: str, *, registry: str | None = None, **options: object
