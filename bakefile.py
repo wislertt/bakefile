@@ -94,6 +94,15 @@ class MyBakebook(
     def test(self, durations: params.DurationsOption = None) -> None:
         self._test(tests_paths="tests/unit/", parallel=True, durations=durations)
 
+    def test_integration(
+        self,
+        verbose: params.VerboseBoolOption = False,
+        durations: params.DurationsOption = None,
+    ) -> None:
+        self._test(
+            tests_paths="tests/integration/", verbose=verbose, parallel=True, durations=durations
+        )
+
     @command(help="Refresh the templates' expected files, then sync this repo's managed files")
     def update_expected(self) -> None:
         self.ctx.run(
@@ -105,7 +114,10 @@ class MyBakebook(
     @command(help="Run end-to-end tests (slow)")
     def test_e2e(self, durations: params.DurationsOption = None) -> None:
         self._test(
-            tests_paths="tests/e2e/", coverage_report=False, parallel=True, durations=durations
+            tests_paths="tests/e2e/",
+            coverage_report=False,
+            parallel=True,
+            durations=durations,
         )
 
     def _get_mise_tools(self) -> set[str]:

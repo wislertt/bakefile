@@ -453,7 +453,7 @@ See `docs/site/bakelib/managed-content.mdx` for the `.pre-commit-config.yaml` `P
 
 ### Deployable commands (bakelib)
 
-A Bakebook that builds and deploys something (a Deployable) takes its commands from bakelib's tree, picking the class by whether a version flows through `bd` (`src/bakelib/spaces/misc/deployable.py`):
+A Bakebook that builds and deploys something (a Deployable) takes its commands from bakelib's tree, picking the class by whether a version flows through `bd` (`src/bakelib/spaces/base/deployable.py`):
 
 - `_DeployableSpace`, on `BaseSpace`, is the private base of both: `service_name`, `build`, `deploy`, `bd` and `check-deploy` declared as stepped commands with no steps, and `destroy` as a plain stub. The two below are siblings on it, not parent and child, because their builders take different required arguments: a subclass that required one its parent's builder does not take would break substitution.
 - `BaseDeployableSpace`: the commands with no `--version`, grown through `_get_build_steps`, `_get_deploy_steps` and `_get_check_deploy_steps`, which take nothing.

@@ -19,12 +19,13 @@ tests/
 │       ├── managed_content/
 │       ├── spaces/
 │       └── utils/
-├── integration/      # Slow integration tests
-│   ├── examples/     # Tests against @examples/
+├── integration/      # One feature through real processes, seconds per test
 │   ├── fixtures/     # Tests using temp fixture folders
 │   └── startup/      # Startup trace and import budget tests (installed wrappers, fresh interpreters)
-├── e2e/              # Slow end-to-end tests (real wrappers, real environments)
+├── e2e/              # Whole workflows in environments built from scratch
 │   ├── bakelib/      # bakelib commands that change their own environment
+│   ├── examples/     # setup-dev, update and check-setup-dev on @examples/
+│   ├── registry/     # Uploads to real registries with a rejected token
 │   └── startup/
 ├── _docs/            # Guides this README points to
 ├── utils/            # Shared test utilities
@@ -32,6 +33,21 @@ tests/
 ```
 
 ## Test Types
+
+### Which suite a test belongs in
+
+Pick the suite by what the test runs for real, not by the area it covers:
+
+| Suite                | Runs for real                                                                                                                                                                                                       | Time per test       | Where it runs                                  |
+| -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------- | ---------------------------------------------- |
+| `tests/unit/`        | Nothing outside the test process: subprocess and tools mocked                                                                                                                                                       | Well under a second | `bake test`, every PR, full matrix             |
+| `tests/integration/` | Real `bake`, `bakefile` or Python processes, and local tools (uv, git) on a temp fixture or the repo's own environment                                                                                              | Under 10 seconds    | `bake test-integration`, every PR, full matrix |
+| `tests/e2e/`         | A whole user workflow, or an environment built from an empty uv cache: an example project through `setup-dev` and `update` (brew, mise, uv Python installs), the installed wrappers, a release downloaded from PyPI | Minutes are fine    | `bake test-e2e`, every PR, full matrix         |
+
+- A test that needs more than about 10 seconds, or that changes machine-wide tools (brew, mise, rustup), belongs in e2e. Split it if only part of it is slow.
+- A test that talks to a service we do not run (a package registry's upload endpoint) is e2e, and its assertions must show the service refused the request, so a test can never change anything there.
+- All three suites run under pytest-xdist (`-n auto`), so each test works in its own `tmp_path` or sandbox and never in shared state.
+- Moving a test to another suite never drops an assertion: the suites differ in what they run, not in how much they check.
 
 ### Unit Tests (`tests/unit/`)
 
@@ -63,24 +79,18 @@ def test_reinvoke_with_detected_python(subprocess_mock, monkeypatch):
 
 **Characteristics:**
 
-- Slow (15-30+ seconds per test)
 - Run real subprocess commands
-- Test end-to-end behavior
-- Use actual example projects or temporary fixtures
+- Check one feature at a time: how bake starts, finds and reloads a `bakefile.py`, or one bakelib command on a temp project
+- Under 10 seconds per test; the whole suite runs in parallel
 
-**Three categories:**
+**Two categories:**
 
-1. **`tests/integration/examples/`** - Tests against real examples
-    - Test actual example projects in `@examples/`
-    - Verify bake commands work against real code
-    - Example: Testing `bake hello` against `examples/simple/`
-
-2. **`tests/integration/fixtures/`** - Tests with temporary fixtures
+1. **`tests/integration/fixtures/`** - Tests with temporary fixtures
     - Create fresh project folders per test via fixtures
     - Test CLI behavior in isolated environments
     - Example: Testing Python reinvocation with UV project
 
-3. **`tests/integration/startup/`** - Startup trace and import budget tests
+2. **`tests/integration/startup/`** - Startup trace and import budget tests
     - Run the installed `bake` and `bakefile` wrappers, or a fresh interpreter, with the startup trace on, against the repo's own environment
     - Check which process ran what, the launcher's fast path, and the modules each command loads
     - Example: `bake --help` in the repo runs in one process and never loads `loguru`
@@ -91,8 +101,7 @@ If a re-invoked script environment runs old code, uv reused a stale build of the
 **When to write integration tests:**
 
 - Testing real subprocess behavior
-- Testing end-to-end flows that can't be mocked
-- Testing against actual example projects
+- Testing a flow that can't be mocked, when it runs in seconds
 - Verifying CLI commands work as expected
 
 **Examples:**
@@ -107,9 +116,18 @@ def test_reinvocation_actually_switches_python(
     assert result.returncode == 0
 ```
 
-### End-to-end startup tests (`tests/e2e/`)
+### End-to-end tests (`tests/e2e/`)
 
-They run the installed `bake`, `bakefile` and `bf` wrappers (the ones `[project.scripts]` generates, not `python -m bake.cli.bake`) against real environments with the startup trace on, and assert on exit code, output and the trace: which `bakefile.py` resolved, which interpreter ran the command, and how many subprocesses started before it. They never assert wall time; the run prints it per cell in the "startup wall time" summary instead. CI runs them in their own `test-e2e` job: every supported Python on Ubuntu, macOS and Windows. `test-integration` uses the same matrix.
+Four areas:
+
+- **`tests/e2e/startup/`** - The startup matrix, below
+- **`tests/e2e/bakelib/`** - bakelib commands that need a real environment, below
+- **`tests/e2e/examples/`** - `bake setup-dev`, `update` and `check-setup-dev` on a copy of `examples/python-package/`. They change machine-wide tools for real (brew, mise, uv Python), so on macOS CI the conftest pins the runner's brew formulas first
+- **`tests/e2e/registry/`** - `bake deploy` to test-pypi and crates.io with a rejected token, in a new project named `bake-auth-probe-<random>`. The registry refuses the upload, so nothing is published; the tests assert the registry's own auth error and bake's "Authentication failed", which shows the token reached the tool. Without a token, bake stops before the upload with "No token", so a dropped token fails them. They need the network and `cargo` (the crates test skips without it), and run with `bake test-e2e` on every OS, since bake runs the tools through a PTY on POSIX and without one on Windows
+
+#### Startup matrix
+
+The startup tests run the installed `bake`, `bakefile` and `bf` wrappers (the ones `[project.scripts]` generates, not `python -m bake.cli.bake`) against real environments with the startup trace on, and assert on exit code, output and the trace: which `bakefile.py` resolved, which interpreter ran the command, and how many subprocesses started before it. They never assert wall time; the run prints it per cell in the "startup wall time" summary instead. CI runs e2e in its own `test-e2e` job: every supported Python on Ubuntu, macOS and Windows. `test-integration` uses the same matrix.
 
 The harness is `tests/utils/startup_e2e.py`, wired in by `tests/e2e/conftest.py`:
 
@@ -186,7 +204,7 @@ Available in `tests/conftest.py`:
 ### Writing New Tests
 
 1. **Default to unit tests** - They're fast and reliable
-2. **Use integration tests sparingly** - Only when real subprocess behavior is essential
+2. **Use integration tests sparingly** - Only when real subprocess behavior is essential; see "Which suite a test belongs in"
 3. **Mock subprocess calls** - In unit tests, use `unittest.mock.patch` or fixture-based mocks
 4. **Use descriptive test names** - `test_<what>_<expected_outcome>` format
 5. **Keep tests focused** - One assertion per test when possible
@@ -194,7 +212,7 @@ Available in `tests/conftest.py`:
 ### Test Organization
 
 - Place tests in `tests/unit/` mirroring the `src/` structure
-- Place integration tests in `tests/integration/examples/` or `tests/integration/fixtures/`
+- Place integration tests in `tests/integration/fixtures/` or `tests/integration/startup/`, and workflows on `@examples/` in `tests/e2e/examples/`
 - Use shared fixtures from `tests/conftest.py` when available
 - Add new utilities to `tests/utils/` when they're needed by both unit and integration tests
 
@@ -233,6 +251,6 @@ def test_real_command(uv_project_folder: Path):
 ## Coverage Goals
 
 - Unit tests should cover core logic paths
-- Integration tests cover critical user workflows
+- Integration and e2e tests cover critical user workflows
 - Coverage reports are generated in `htmlcov/` after running `bake test` or `bake test-all`
 - Target: Maintain >90% coverage for core modules

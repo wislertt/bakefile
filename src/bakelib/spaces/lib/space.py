@@ -19,7 +19,7 @@ from bakelib._params import (
     RegistryOption,
 )
 from bakelib.spaces.base import Migration
-from bakelib.spaces.misc.deployable import BaseVersionedDeployableSpace
+from bakelib.spaces.base.deployable import BaseVersionedDeployableSpace
 
 from .publisher import PublishResult, PublishStatus
 

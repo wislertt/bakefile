@@ -1,4 +1,5 @@
-from .deployable import BaseDeployableSpace, BaseVersionedDeployableSpace
+from bakelib.spaces.base.deployable import BaseDeployableSpace, BaseVersionedDeployableSpace
+
 from .fnox import FnoxSpace
 from .mintlify import MintlifySpace
 from .renovate import RenovateSpace
