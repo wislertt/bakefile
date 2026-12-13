@@ -166,7 +166,11 @@ def _plan_by_phase(
         for name in batch:
             step = steps[name]
             # the tiers pick a base, --include adds to it whatever the tier, --exclude wins
-            kept = tiers is None or step.tier in tiers or _matches(name, include)
+            kept = (
+                tiers is None
+                or any(tier in tiers for tier in step.tiers)
+                or _matches(name, include)
+            )
             planned.append(
                 PlannedStep(
                     name,
@@ -235,7 +239,7 @@ def _plan_row(
     return [
         *([phase] if phases else []),
         f"{bracket} {item.name}",
-        *([item.step.tier or "-"] if tiers else []),
+        *([", ".join(item.step.tiers) or "-"] if tiers else []),
         ", ".join(item.waits_for) or "-",
         *([item.step.machine_lock or "-"] if locked else []),
         "yes" if item.selected else "no",
@@ -523,7 +527,7 @@ def _run_step_showing_its_traceback(
 
 def _run_alone(ctx: Context, name: str, step: Step, *, width: RowWidth) -> tuple[int, RowStatus]:
     # a folded row would hide the prompt of a step that may ask
-    collapse = not ctx.show_output and not step.interactive
+    collapse = not ctx.show_output and not step.interactive and step.fold
     row = None
     try:
         with ctx.step(name, collapse=collapse, name_width=width.value):
@@ -582,7 +586,7 @@ class _Together:
 
     def run_in_row(self, display: StepBatch, item: PlannedStep) -> int:
         try:
-            with display.step(item.name):
+            with display.step(item.name, fold=item.step.fold):
                 try:
                     _run_step_showing_its_traceback(self.ctx, item.step, self.stop)
                     self.statuses[item.name] = _row_status()
@@ -946,6 +950,9 @@ def run_stepped(
     stepped = plan_stepped_or_exit(command, get_steps, **selection)
     if plan:
         stepped.show()
+        return
+    if not any(item.selected for item in stepped.planned):
+        console.info(f"Nothing to run: no step of {command} is selected.", **console.VERBATIM)
         return
     options = StepRunOptions(fail_fast=fail_fast, concurrency=concurrency)
     run_stepped_command(

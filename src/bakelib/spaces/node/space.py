@@ -11,6 +11,8 @@ from bakelib.spaces.base import (
     BaseSpace,
     LintStep,
     LintSteps,
+    TestStep,
+    TestSteps,
     UpdateStep,
     UpdateSteps,
 )
@@ -146,8 +148,20 @@ class BaseNodeSpace(BaseSpace):
             self._command_not_available(name)
         self._run_script(name)
 
-    def test(self) -> None:
-        self._run_script_or_not_available("test")
+    def _get_test_steps(self, **options: object) -> TestSteps:
+        steps = super()._get_test_steps(**options)
+        if "test" not in self._scripts():
+            return steps
+        return steps.add(
+            {
+                "test-script": TestStep(
+                    lambda: self._run_script("test"),
+                    at="test",
+                    fold=False,
+                    help="Run the package.json test script",
+                )
+            }
+        )
 
     @command(help="Build through the package.json build script")
     def build(self) -> None:

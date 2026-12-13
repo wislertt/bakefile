@@ -104,7 +104,7 @@ class CloudRunUtils(ArtifactRegistryUtils):
 - Init steps run one at a time when the bakebook is constructed, after its fields load and its commands register: every layer's `set` before any `resolve`, every `resolve` before any `validate`, declared order inside a phase unless `after=` says otherwise (ADR 0024).
 - They run for every env an EnvBakebook group builds, so a bad config in any env fails at load. Keep them cheap; heavy work goes in `lazy_init()`.
 - A step passes or raises, and its exception comes out of construction unchanged. Returning `Skip` or `Warn` raises `StepsError` naming the step.
-- `InitStep` declares both init steps and lazy-init steps. It holds a function, `at=` and `after=`. Setting `tier`, `parallel`, `machine_lock`, `interactive` or `nested_rows` raises at declaration; a plain `Step` with one of them raises when the bakebook is constructed.
+- `InitStep` declares both init steps and lazy-init steps. It holds a function, `at=` and `after=`. Setting `tier`, `parallel`, `machine_lock`, `interactive`, `fold` or `nested_rows` raises at declaration; a plain `Step` with one of them raises when the bakebook is constructed.
 - Init steps print nothing. A class that does not override `get_init_steps()` never loads the step engine (`bake.steps`).
 
 ### Lazy-init steps
@@ -201,7 +201,12 @@ from bakelib import BaseSpace
 
 class MySpace(BaseSpace):
     # No tests in this repo: the test commands disappear and check-setup-dev skips its test step
-    __exclude_command_methods__: ClassVar[list[str]] = ["test", "test_all", "test_integration"]
+    __exclude_command_methods__: ClassVar[list[str]] = [
+        "test",
+        "test_all",
+        "test_integration",
+        "test_e2e",
+    ]
 ```
 
 **Hybrid API:**

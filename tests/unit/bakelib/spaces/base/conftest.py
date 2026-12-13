@@ -1,31 +1,8 @@
-import importlib
-import io
 from pathlib import Path
 
 import pytest
 
-from bake import console
-from tests.utils.stepped import NoLive, PlatformSpace
-
-step_module = importlib.import_module("bake.ui.run.step")
-step_batch_module = importlib.import_module("bake.ui.run.step_batch")
-
-
-@pytest.fixture
-def terminal(
-    log_console: None, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
-) -> io.StringIO:
-    # an interactive terminal, where steps fold to rows; capfd swallows the commands' own output
-    _ = log_console, capfd
-    buf = io.StringIO()
-    tty = console.Console(
-        file=buf, force_terminal=True, color_system="standard", width=100, legacy_windows=False
-    )
-    monkeypatch.setattr(console, "err", tty)
-    monkeypatch.setattr(console.err, "is_interactive", True)
-    monkeypatch.setattr(step_module, "_make_live", NoLive)
-    monkeypatch.setattr(step_batch_module, "_make_live", NoLive)
-    return buf
+from tests.utils.stepped import PlatformSpace
 
 
 @pytest.fixture

@@ -106,6 +106,7 @@ RUN_ONLY_FIELDS = {
     "parallel": True,
     "machine_lock": "uv",
     "interactive": True,
+    "fold": False,
     "nested_rows": ("row",),
 }
 

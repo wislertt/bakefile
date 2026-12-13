@@ -1,5 +1,7 @@
+from typing import Any
+
 from bake import Step, Steps, command, console, stepped_command
-from bakelib import PythonSpace, params
+from bakelib import PythonSpace, TestStep, TestTier
 
 
 class MyBakebook(PythonSpace):
@@ -8,9 +10,13 @@ class MyBakebook(PythonSpace):
         mise_tools.remove("pipx:bakefile[extras=locked]")
         return mise_tools
 
-    # Override an inherited task: same tests, but stop at the first failure
-    def test(self, durations: params.DurationsOption = None) -> None:
-        self._test(tests_paths="tests/", extra_args="-x", durations=durations)
+    # Change an inherited step: same tests, but stop at the first failure
+    def _pytest_step(
+        self, tests_paths: str, *, tier: TestTier, **test_options: Any
+    ) -> TestStep:
+        return super()._pytest_step(
+            tests_paths, tier=tier, extra_args="-x", **test_options
+        )
 
     # A project-specific task on top of the space
     @command(help="Build the package into dist/")

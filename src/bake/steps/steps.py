@@ -46,13 +46,14 @@ def _one_line_help(kind: str, help: str | None) -> str | None:
 class Step:
     run: StepFunction
     _: KW_ONLY
-    tier: str | None = None
+    tier: str | tuple[str, ...] | None = None
     at: str | None = None
     after: str | tuple[str, ...] = ()
     # alone unless it says otherwise: a forgotten flag costs speed, not a race
     parallel: bool = False
     machine_lock: str | None = None
     interactive: bool = False
+    fold: bool = True
     # the rows it prints under its own, e.g. a foreach's: the plan pads every row to fit them
     nested_rows: tuple[str, ...] = ()
     help: str | None = None
@@ -61,6 +62,10 @@ class Step:
         if self.interactive and self.parallel:
             raise ValueError("An interactive step cannot be parallel: it needs the terminal alone")
         object.__setattr__(self, "help", _one_line_help("step", self.help))
+
+    @property
+    def tiers(self) -> tuple[str, ...]:
+        return () if self.tier is None else _names(self.tier)
 
 
 class _Keep(Enum):
@@ -139,7 +144,7 @@ def _placed_next_to(
 def _check_setting(
     kind: Literal["tier", "phase"],
     step: str,
-    value: str | None,
+    values: tuple[str, ...],
     names: Sequence[str],
     *,
     option: str,
@@ -147,14 +152,16 @@ def _check_setting(
 ) -> None:
     label = f"{kind.capitalize()}s"
     if not names:
-        if value is not None:
+        if values:
             raise StepsError(f"This command has no {kind}s, so {step!r} cannot use {option}=.")
-    elif value is None:
+    elif not values:
         raise StepsError(f"Step {step!r} has no {kind}: give it {option}=. {listing(label, names)}")
-    elif value not in names:
-        raise StepsError(
-            f"Step {step!r} {phrase} {value!r}, which is no {kind}.{name_hint(value, names, label)}"
-        )
+    for value in values:
+        if value not in names:
+            raise StepsError(
+                f"Step {step!r} {phrase} {value!r}, which is no {kind}."
+                f"{name_hint(value, names, label)}"
+            )
 
 
 def _check_not_waiting_for_itself(name: str, waits: Sequence[str]) -> None:
@@ -536,9 +543,10 @@ class Steps(Mapping[str, StepT]):
         return listing("Tiers", self._tiers)
 
     def _check_place(self, name: str, step: Step) -> None:
-        _check_setting("tier", name, step.tier, self._tiers, option="tier", phrase="has tier")
+        _check_setting("tier", name, step.tiers, self._tiers, option="tier", phrase="has tier")
         _check_not_waiting_for_itself(name, _names(step.after))
-        _check_setting("phase", name, step.at, self._phases, option="at", phrase="is in")
+        at = () if step.at is None else (step.at,)
+        _check_setting("phase", name, at, self._phases, option="at", phrase="is in")
 
     def _listed_contexts(self) -> str:
         return listing("Contexts", self._contexts)

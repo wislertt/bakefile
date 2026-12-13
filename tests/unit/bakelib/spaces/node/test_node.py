@@ -1,3 +1,4 @@
+import io
 import json
 from pathlib import Path
 
@@ -7,6 +8,8 @@ from bake import Context
 from bake.ui.logger import strip_ansi
 from bakelib.spaces.node import BaseNodeSpace, BunSpace, NpmSpace
 from tests.utils.cli import exit_code
+from tests.utils.runs import Run
+from tests.utils.stepped import invoke
 
 
 def _package_json(tmp_path: Path, scripts: dict[str, str]) -> None:
@@ -53,14 +56,37 @@ def test_command_forwards_to_its_package_json_script(
     assert f"{runner} {command}" in _err(capsys)
 
 
-@pytest.mark.parametrize("command", ["test", "build"])
-def test_command_without_its_script_is_not_available(
-    command: str, project: Path, mock_ctx: Context, capsys: pytest.CaptureFixture
+def test_build_without_its_script_is_not_available(
+    project: Path, mock_ctx: Context, capsys: pytest.CaptureFixture
 ) -> None:
     _package_json(project, {"lint": "eslint ."})
     with mock_ctx:
-        assert exit_code(getattr(BunSpace(), command)) == 1
-    assert f"Command '{command}' is not available" in _err(capsys)
+        assert exit_code(BunSpace().build) == 1
+    assert "Command 'build' is not available" in _err(capsys)
+
+
+def test_test_script_is_a_unit_step_that_keeps_its_output(
+    project: Path, real_ctx: Context, terminal: io.StringIO, runs: list[Run]
+) -> None:
+    _package_json(project, {"test": "vitest"})
+
+    result = invoke(BunSpace(), ["test"], real_ctx)
+
+    assert result.exit_code == 0, result.output
+    assert runs == [Run("bun run test", None)]
+    assert strip_ansi(terminal.getvalue()).splitlines()[:2] == ["test", "● test-script"]
+
+
+def test_test_without_its_script_has_nothing_to_run(
+    project: Path, mock_ctx: Context, runs: list[Run]
+) -> None:
+    _package_json(project, {"lint": "eslint ."})
+
+    result = invoke(BunSpace(), ["test"], mock_ctx)
+
+    assert result.exit_code == 0, result.output
+    assert "Nothing to run: no step of test is selected." in strip_ansi(result.output)
+    assert runs == []
 
 
 @pytest.mark.parametrize(("space_cls", "runner"), [(BunSpace, "bun run"), (NpmSpace, "npm run")])

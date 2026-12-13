@@ -65,7 +65,7 @@ bakebook = MyBakebook()
 
 What follows the Project folder:
 
-- `PythonSpace`: the lint steps, `test`, `test-all`, `test-integration`, `uv version`, and the `.venv` that `bake tools` checks `python` against.
+- `PythonSpace`: the lint steps, the test steps, `uv version`, and the `.venv` that `bake tools` checks `python` against.
 - `PythonSpace` in a uv workspace: the uv root is the nearest folder at or above the Project folder whose `pyproject.toml` has `[tool.uv.workspace]`, else the Project folder itself. Install and update run `uv sync --directory <uv root>`, and `uv lock --upgrade` runs at the uv root. From a workspace member, `uv sync` adds `--all-packages` and `uv version <value>` adds `--no-sync`, so the root package and the other members stay in the shared `.venv`. `.venv` and `uv.lock` are the uv root's.
 - `RustSpace`: the lint steps, `cargo update`, the Rust version check, and the `Cargo.toml` it reads and writes the version in.
 - `BunSpace` and `NpmSpace`: the `package.json` scripts, `bun update` or `npm update`, the install command (`bun install --cwd <folder>`, `npm ci --prefix <folder>`), and the stray lockfile check, which also looks in every folder above the Project folder up to the bakebook.
@@ -86,9 +86,8 @@ bakebook = PythonSpace()
 Available commands:
 
 - `bake lint` - Run oxfmt, toml-sort, ruff format, ruff check, ty, deptry
-- `bake test` - Run pytest with coverage on `tests/unit/`
-- `bake test-integration` - Run integration tests from `tests/integration/`
-- `bake test-all` - Run all tests
+- `bake test` - Run pytest with coverage on `tests/unit/`; `-s` adds `tests/integration/`, `-a` adds `tests/e2e/` ([Test steps](#test-steps))
+- `bake test-integration`, `bake test-e2e`, `bake test-all` - Shortcuts for `bake test --tier integration`, `--tier e2e` and `-a` ([Test steps](#test-steps))
 - `bake clean` - Clean gitignored files, keeping git repositories and the default excludes (`.env`, `.scratch`, `.local`, `*.local`, `*.local.*`). `bake clean -a` removes the default excludes too. Bake removes the venv it runs from last and exits right after, so on macOS and Linux a task that calls `clean()` stops there. Windows locks a running Python, so there a helper removes that venv once bake has exited and the task carries on.
 - `bake setup-dev` - Setup Python development environment
 - `bake tools` - List development tools
@@ -278,12 +277,14 @@ When `.trivyignore.yaml` exists, `bake scan` passes it as `--ignorefile`, so tri
 Create custom spaces by inheriting from `BaseSpace`:
 
 ```python
-from bakelib import BaseSpace
+from bakelib import BaseSpace, TestStep, TestSteps
 
 
 class MySpace(BaseSpace):
-    def test(self) -> None:
-        self.ctx.run("npm test")
+    def _get_test_steps(self, **options: object) -> TestSteps:
+        return super()._get_test_steps(**options).add(
+            {"npm-test": TestStep(lambda: self.ctx.run("npm test"), at="test", fold=False)}
+        )
 
 
 bakebook = MySpace()
@@ -292,6 +293,8 @@ bakebook = MySpace()
 `BaseSpace` provides these tasks (override as needed):
 
 - `lint()` - Run the fast [lint steps](#lint-steps), one row per step and a tally at the end; `bake lint -a` runs every step
+- `test()` - Run the unit [test steps](#test-steps); with none, it says there is nothing to run and exits 0
+- `test_integration()`, `test_e2e()`, `test_all()` - Shortcuts over `test()` for one suite or every suite ([Test steps](#test-steps))
 - `clean()` - Clean gitignored files; `bake clean -a` removes the default excludes too
 - `setup_dev()` - Setup development environment from its [setup-dev steps](#setup-dev-steps), one row per step and a tally at the end
 - `tools()` - List development tools
@@ -310,7 +313,7 @@ from bakelib import BaseSpace
 
 
 class MySpace(BaseSpace):
-    __exclude_command_methods__: ClassVar[list[str]] = ["test", "test_all", "test_integration"]
+    __exclude_command_methods__: ClassVar[list[str]] = ["test", "test_all", "test_integration", "test_e2e"]
 ```
 
 Entries are method names (`test_all`), not command names (`test-all`); an entry that matches no command fails when the bakefile loads.
@@ -319,15 +322,16 @@ A custom Space is a Bakebook like any other - publish it as a package to share i
 
 ## Lint steps
 
-`bake lint`, `bake setup-dev` and `bake update` are stepped commands: [Stepped commands](/concepts/stepped-commands) describes the model the three share, and this section and the next two list each command's steps and what is particular to it.
+`bake lint`, `bake test`, `bake setup-dev` and `bake update` are stepped commands: [Stepped commands](/concepts/stepped-commands) describes the model the four share, and this section and the next three list each command's steps and what is particular to it.
 
 | Command          | Hook                     | Returns         | Step type      | Phases                                        | Tiers (default in bold)            |
 | ---------------- | ------------------------ | --------------- | -------------- | --------------------------------------------- | ---------------------------------- |
 | `bake lint`      | `_get_lint_steps()`      | `LintSteps`     | `LintStep`     | `pre-format`, `format`, `check`               | **`fast`**, `slow`                 |
+| `bake test`      | `_get_test_steps()`      | `TestSteps`     | `TestStep`     | `prepare`, `test`                             | **`unit`**, `integration`, `e2e`   |
 | `bake setup-dev` | `_get_setup_dev_steps()` | `SetupDevSteps` | `SetupDevStep` | `pre`, `platform`, `tools`, `project`, `post` | `project`, `tools`, **`platform`** |
 | `bake update`    | `_get_update_steps()`    | `UpdateSteps`   | `UpdateStep`   | `pre`, `platform`, `tools`, `project`, `post` | `project`, `tools`, **`platform`** |
 
-These names import from `bakelib`; `Step`, `Steps` and `@stepped_command` import from `bake`. Each Space extends its parent's collection with `super()`, and the hook is the way a project changes the steps. `lint()` and `setup_dev()` are [decorated stepped commands](/concepts/stepped-commands#your-own-stepped-command), so a child overrides one only to add a parameter. `update()` and its hidden `post-update` stay hand-written on the runner's lower pieces, which stay internal: update plans before it runs and runs its `post` phase in a second bake process. A child never overrides `update()`; it changes `_get_update_steps()`.
+These names import from `bakelib`; `Step`, `Steps` and `@stepped_command` import from `bake`. Each Space extends its parent's collection with `super()`, and the hook is the way a project changes the steps. `lint()`, `test()` and `setup_dev()` are [decorated stepped commands](/concepts/stepped-commands#your-own-stepped-command), so a child overrides one only to add a parameter. `update()` and its hidden `post-update` stay hand-written on the runner's lower pieces, which stay internal: update plans before it runs and runs its `post` phase in a second bake process. A child never overrides `update()`; it changes `_get_update_steps()`.
 
 `bake lint` runs named **lint steps**, each in the fast or the slow tier. Plain `bake lint` (and the `lint` git hook) runs the fast steps; `bake lint --slow` adds the slow ones, and `bake lint --all-tiers` runs every tier, a tier a project [adds](/concepts/stepped-commands#adding-a-tier) included, as CI does. A step is slow unless its Space marks it fast, which a Space does only for a quick check that needs no network.
 
@@ -463,6 +467,60 @@ waiting for machine lock "brew": held by pid 4312 (bake update in ~/repos/zerv),
 - OS file locks are unreliable on a network home directory (NFS); that case is untested.
 
 A step that may prompt (a sudo password, a login) sets `interactive=True`. It is shown as an open block, never folded to a row, so the prompt stays visible, and it cannot also be `parallel`. Run the prompting command with `self.ctx.run(cmd, interactive=True)`, which puts it on bake's own terminal. With no terminal (CI, a child of `foreach`) the step still runs and the tool decides what to do without one.
+
+## Test steps
+
+`bake test` is a stepped command like `bake lint`: it runs the named steps of `_get_test_steps(**options)`, which returns a `TestSteps` collection of name to `TestStep`. Everything [lint steps](#lint-steps) says about the four verbs, placing a step and parallel steps holds here too. What differs is the tiers, the phases, the folding and two defaults.
+
+The three tiers are `unit` (the default), `integration` and `e2e`. Plain `bake test` runs the unit steps, `bake test -s` adds the integration steps, `bake test -a` runs every tier and `bake test --tier integration` runs one suite. A step names its phase with `at=`: `prepare` for work the tests need first, such as a build, then `test`. `BaseSpace` adds no step.
+
+A `TestStep` without `tier=` is a `unit` step, so `bake test --tier integration` skips it. Tag a `prepare` step with every tier that needs it, such as `tier=("integration", "e2e")`, and it runs whenever any of them is selected.
+
+| Step                 | Space           | Tier          | Runs                                                                                                                             |
+| -------------------- | --------------- | ------------- | -------------------------------------------------------------------------------------------------------------------------------- |
+| `pytest-unit`        | `PythonSpace`   | `unit`        | pytest on `tests/unit/`, only if it exists; on `tests/` when none of `tests/unit/`, `tests/integration/` and `tests/e2e/` exists |
+| `pytest-integration` | `PythonSpace`   | `integration` | pytest on `tests/integration/`, only if it exists                                                                                |
+| `pytest-e2e`         | `PythonSpace`   | `e2e`         | pytest on `tests/e2e/`, only if it exists                                                                                        |
+| `test-script`        | `BaseNodeSpace` | `unit`        | the `package.json` `test` script, only if there is one                                                                           |
+
+- Every shipped test step sets `fold=False`: on a pass it keeps pytest's own output (dots, pass count, coverage table), where a lint step folds to one row. A project's build step at `prepare` folds as usual, and `-v` unfolds every step.
+- `bake test --durations N` (`-d N`) reaches the builder as the `durations` option, and the pytest steps pass it on as `--durations=N` to show the N slowest tests. A step that has no use for it ignores it.
+- Test stops at the first failed step, so a test step never runs after the build it needs failed; `--no-fail-fast` keeps going.
+- Each pytest step writes its own coverage report to `htmlcov/`, `coverage.xml` and the terminal. Under `-s`, `-a` or `test-all`, the last suite's report replaces the earlier ones, so the files cover that suite only.
+- With no selected step, `bake test` prints `Nothing to run: no step of test is selected.` and exits 0: a project with no tests, or `--tier integration` with no `tests/integration/`.
+- A pytest step runs what `PythonSpace._test()` builds: coverage on `src`, plus `-x`, markers or xdist (`parallel=True`, only when pytest-xdist is installed) when asked for. `_pytest_step(tests_paths, tier=..., **test_options)` builds each step, so a project changes every suite's pytest options in one override:
+
+```python
+from typing import Any
+
+from bakelib import PythonSpace, TestStep, TestTier
+
+
+class MySpace(PythonSpace):
+    def _pytest_step(self, tests_paths: str, *, tier: TestTier, **test_options: Any) -> TestStep:
+        return super()._pytest_step(tests_paths, tier=tier, parallel=True, **test_options)
+```
+
+`_get_test_folders()` maps each tier to its pytest folder, and a missing folder adds no step. A project with another layout overrides just the map:
+
+```python
+from bakelib import PythonSpace, TestTier
+
+
+class MySpace(PythonSpace):
+    def _get_test_folders(self) -> dict[TestTier, str]:
+        return {"unit": "test/fast/", "e2e": "test/slow/"}
+```
+
+Override `_get_test_steps()`, not `test()` itself.
+
+Three shortcuts run `test` with a tier picked for you. Each takes only `--plan` and `--durations`, and its plan, rows and tally say `test`; for `--include`, `--exclude`, `-v` or any other flag, use `bake test`.
+
+| Shortcut                | Equals                         |
+| ----------------------- | ------------------------------ |
+| `bake test-integration` | `bake test --tier integration` |
+| `bake test-e2e`         | `bake test --tier e2e`         |
+| `bake test-all`         | `bake test -a`                 |
 
 ## Setup-dev steps
 
