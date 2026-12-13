@@ -19,9 +19,14 @@ from .pypi import DIST, PyPIPublisher
 from .space import PythonSpace
 
 NO_WHEEL = f"{DIST}/ has no wheel. Run 'bake build' first."
+DISTRIBUTIONS = (".whl", ".tar.gz")
 
 PyPIRegistryOption = Annotated[
     str | None, typer.Option(help="Registry to upload to: test-pypi (default) or pypi")
+]
+DistVersionOption = Annotated[
+    str | None,
+    typer.Option(help=f"Version every file in {DIST}/ must have (not checked when not given)"),
 ]
 
 
@@ -42,13 +47,14 @@ class PythonLibSpace(PythonSpace, BaseLibSpace):
 
     def deploy(
         self,
+        version: DistVersionOption = None,
         *,
         registry: PyPIRegistryOption = None,
         token: PublishTokenOption = None,
         dry_run: RegistryDryRunOption = False,
         **options: Unpack[SteppedOptions],
     ) -> Steps[Step]:
-        return super().deploy(registry=registry, token=token, dry_run=dry_run, **options)
+        return super().deploy(version, registry=registry, token=token, dry_run=dry_run, **options)
 
     def bd(
         self,
@@ -140,7 +146,17 @@ class PythonLibSpace(PythonSpace, BaseLibSpace):
             steps.add(
                 {
                     "build-if-needed": Step(
-                        self._build_if_no_wheel, help=f"Build when {DIST}/ has no wheel"
+                        lambda: self._build_if_no_wheel(version),
+                        help=f"Build when {DIST}/ has no wheel",
+                    )
+                }
+            )
+        if version is not None:
+            steps.add(
+                {
+                    "dist-has-version": Step(
+                        lambda: self._check_dist_version(version),
+                        help=f"Check that every file in {DIST}/ has the version",
                     )
                 }
             )
@@ -153,11 +169,30 @@ class PythonLibSpace(PythonSpace, BaseLibSpace):
             }
         )
 
-    def _build_if_no_wheel(self) -> None:
+    def _build_if_no_wheel(self, version: str | None) -> None:
         if any(Path(DIST).glob("*.whl")):
             console.echo(f"{DIST}/ has a wheel: no build needed", highlight=False)
             return
-        self.build()
+        self.build(version)
+
+    def _check_dist_version(self, version: str) -> None:
+        # a dry run's build only printed, so dist/ may hold nothing yet
+        if self.ctx.dry_run or not Path(DIST).is_dir():
+            return
+        # wheel and sdist names are {name}-{version}..., with '-' escaped in both parts
+        others = sorted(
+            path.name
+            for path in Path(DIST).iterdir()
+            if path.name.endswith(DISTRIBUTIONS)
+            and path.name.removesuffix(".tar.gz").split("-")[1] != version
+        )
+        if others:
+            console.error(
+                f"{DIST}/ has files at another version than {version}: {', '.join(others)}. "
+                f"Run 'bake build --version {version}' first.",
+                markup=False,
+            )
+            raise typer.Exit(1)
 
     def _upload_dist(self, registry: str, token: str | None, *, check: bool) -> None:
         # a dry run's build only printed, so dist/ may hold nothing yet

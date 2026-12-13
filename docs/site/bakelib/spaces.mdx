@@ -128,7 +128,7 @@ A Deployable is something a project builds and then deploys: a Library or a Serv
 ```text
 BaseDeployableSpace              build, deploy, bd, check-deploy (no --version)
 └── BaseVersionedDeployableSpace build --version, bd --version (resolved once), check-deploy --version
-    └── BaseLibSpace             deploy --registry --token --dry-run (no --version), check-deploy --registry
+    └── BaseLibSpace             deploy --version --registry --token --dry-run, check-deploy --registry
         ├── PythonLibSpace       registries test-pypi, pypi
         └── RustLibSpace         registry crates; build --target, deploy --version
 ```
@@ -196,12 +196,12 @@ bake check-deploy --registry pypi --version 1.2.0   # check that the release lan
 ```
 
 - `build` on `PythonLibSpace` has two steps, `clean-dist` and `uv-build`, inside the `build-version` context, which sets the project's version for the build and restores it after. Without `--version`, the version comes from git through zerv.
-- `deploy` takes `--registry` and `--token`, and no `--version`: the files in `dist/` carry it. On a `dist/` with no wheel it fails with "dist/ has no wheel. Run 'bake build' first."
+- `deploy` takes `--registry` and `--token`. It uploads `dist/` as it is, since the files carry the version `build` gave them. With `--version`, its `dist-has-version` step first checks that every wheel and sdist in `dist/` has that version, and fails before the upload on a stale one: "dist/ has files at another version than V: ... Run 'bake build --version V' first." `bd` passes its version, so it always checks. On a `dist/` with no wheel it fails with "dist/ has no wheel. Run 'bake build' first."
 - An upload the Registry already has ("File already exists") counts as success, so a re-run of a half-failed release is safe.
 - Without a token, `deploy` uploads by trusted publishing: `uv publish --trusted-publishing always` for PyPI and TestPyPI. Trusted publishing needs the OIDC token GitHub Actions gives a job, so outside GitHub Actions `deploy` with no token fails before the upload with "No token: deploy runs from CI by trusted publishing, or pass --token."
 - For a one-off, such as a new crate's first upload, pass `--token` or set `BAKE_PUBLISH_TOKEN`. bake keeps no publish token anywhere: no vault, no keyring.
 - `bake -n deploy` is a Dry run: it prints the upload command and reads no token, uploads nothing and writes nothing, with or without `--token`.
-- `bake deploy --dry-run` runs the Registry tool's own check without a token and uploads nothing: `uv publish --dry-run` or `cargo publish --dry-run`. It has no short form, since `-n` after the command is `--no-tiers`. On a Python Library with no wheel in `dist/`, its `build-if-needed` step runs `bake build` first, at the version zerv resolves; `bd --dry-run` builds at its own version, so that step finds the wheel and skips. Without `--dry-run`, an empty `dist/` still fails with "Run 'bake build' first". With `bake -n` as well, `-n` wins and bake only prints.
+- `bake deploy --dry-run` runs the Registry tool's own check without a token and uploads nothing: `uv publish --dry-run` or `cargo publish --dry-run`. It has no short form, since `-n` after the command is `--no-tiers`. On a Python Library with no wheel in `dist/`, its `build-if-needed` step runs `bake build` first, at `--version` when given, else at the version zerv resolves; `bd --dry-run` builds at its own version, so that step finds the wheel and skips. Without `--dry-run`, an empty `dist/` still fails with "Run 'bake build' first". With `bake -n` as well, `-n` wins and bake only prints.
 - Each Library Space checks the `--registry` values it owns and adds its upload step only for those: `PythonLibSpace` takes `test-pypi` (the default) and `pypi`, `RustLibSpace` takes `crates` (the default). Without `--registry`, a Space that combines both uses the default of whichever comes first in its bases. A value no Space owns fails with "Invalid registry".
 - `RustLibSpace`'s `deploy` takes `--version`, since `cargo publish` packs from source at upload time: inside the `deploy-version` context, which writes the version into `Cargo.toml` and restores it after, it cleans `target/package`, then runs `cargo publish`. Without `--version`, the version comes from git through zerv. `bd --version` gives both members the same version.
 - In CI, crates.io takes a token from `rust-lang/crates-io-auth-action`: pass its output as `BAKE_PUBLISH_TOKEN` (or `--token`), and bake hands it to cargo as `CARGO_REGISTRY_TOKEN`.

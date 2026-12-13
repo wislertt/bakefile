@@ -48,19 +48,19 @@ class RustLibSpace(RustSpace, BaseLibSpace):
 
     def deploy(
         self,
+        version: CrateVersionOption = None,
         *,
         registry: CratesRegistryOption = None,
         token: PublishTokenOption = None,
-        version: CrateVersionOption = None,
         dry_run: RegistryDryRunOption = False,
-        **_: Unpack[SteppedOptions],
+        **options: Unpack[SteppedOptions],
     ) -> Steps[Step]:
-        registry = self._resolve_registry(registry)
-        return self._get_deploy_steps(
-            version=self._determine_new_version(version),
+        return super().deploy(
+            self._determine_new_version(version),
             registry=registry,
             token=token,
             dry_run=dry_run,
+            **options,
         )
 
     def bd(
@@ -70,14 +70,9 @@ class RustLibSpace(RustSpace, BaseLibSpace):
         registry: CratesRegistryOption = None,
         token: PublishTokenOption = None,
         dry_run: RegistryDryRunOption = False,
-        **_: Unpack[SteppedOptions],
+        **options: Unpack[SteppedOptions],
     ) -> Steps[Step]:
-        registry = self._resolve_registry(registry)
-        resolved = self._determine_new_version(version)
-        return Steps.join(
-            self.build(resolved),
-            self.deploy(registry=registry, token=token, version=resolved, dry_run=dry_run),
-        )
+        return super().bd(version, registry=registry, token=token, dry_run=dry_run, **options)
 
     def publish(
         self,

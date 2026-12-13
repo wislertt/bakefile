@@ -13,6 +13,7 @@ from bake.utils.settings import bake_settings
 from bakelib._params import (
     BdVersionOption,
     CheckDeployVersionOption,
+    DeployVersionOption,
     PublishTokenOption,
     RegistryDryRunOption,
     RegistryOption,
@@ -87,8 +88,9 @@ class BaseLibSpace(BaseVersionedDeployableSpace):
         self.get_publisher(resolved)
         return resolved
 
-    def deploy(  # ty: ignore[incompatible-method-override]
+    def deploy(
         self,
+        version: DeployVersionOption = None,
         *,
         registry: RegistryOption = None,
         token: PublishTokenOption = None,
@@ -96,7 +98,9 @@ class BaseLibSpace(BaseVersionedDeployableSpace):
         **_: Unpack[SteppedOptions],
     ) -> Steps[Step]:
         registry = self._resolve_registry(registry)
-        return self._get_deploy_steps(registry=registry, token=token, dry_run=dry_run)
+        return self._get_deploy_steps(
+            version=version, registry=registry, token=token, dry_run=dry_run
+        )
 
     def bd(
         self,
@@ -110,7 +114,8 @@ class BaseLibSpace(BaseVersionedDeployableSpace):
         registry = self._resolve_registry(registry)
         resolved = self._determine_new_version(version)
         return Steps.join(
-            self.build(resolved), self.deploy(registry=registry, token=token, dry_run=dry_run)
+            self.build(resolved),
+            self.deploy(resolved, registry=registry, token=token, dry_run=dry_run),
         )
 
     @stepped_command(help="Deprecated: run bd, which takes the same options", fail_fast=True)

@@ -24,6 +24,7 @@ class Uv:
         self.publish_envs: list[dict[str, str]] = []
         self.publish_returncode = 0
         self.publish_stderr = ""
+        self.version = "0.1.0"
 
     def run(self, ctx: Context, cmd: Any, **kwargs: Any) -> subprocess.CompletedProcess[str]:
         text = cmd if isinstance(cmd, str) else " ".join(map(str, cmd))
@@ -35,9 +36,11 @@ class Uv:
             self.printed_envs.append(dict(kwargs.get("env") or {}))
             return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
         self.ran.append(text.strip())
+        if text.startswith("uv version "):
+            self.version = text.removeprefix("uv version ")
         if text == "uv build":
             Path("dist").mkdir(exist_ok=True)
-            Path("dist/demo-0.1.0-py3-none-any.whl").write_text("wheel")
+            Path(f"dist/demo-{self.version}-py3-none-any.whl").write_text("wheel")
         if text.startswith("uv publish"):
             self.publish_envs.append(dict(kwargs.get("env") or {}))
             return subprocess.CompletedProcess(
@@ -72,7 +75,7 @@ def test_build_cleans_dist_and_builds_at_the_version(real_ctx: Context, uv: Uv) 
     result = invoke(PythonLibSpace(), ["build", "--version", "1.2.3"], real_ctx)
 
     assert result.exit_code == 0, result.output
-    assert sorted(path.name for path in Path("dist").iterdir()) == ["demo-0.1.0-py3-none-any.whl"]
+    assert sorted(path.name for path in Path("dist").iterdir()) == ["demo-1.2.3-py3-none-any.whl"]
     assert uv.ran == ["uv version 1.2.3", "uv build", "uv version 0.1.0"]
 
 
@@ -91,11 +94,49 @@ def test_deploy_uploads_dist_without_building(
     assert uv.ran == [expected]
 
 
-def test_deploy_takes_no_version(real_ctx: Context, uv: Uv) -> None:
-    result = invoke(PythonLibSpace(), ["deploy", "--version", "1.2.3"], real_ctx)
+def test_deploy_with_a_version_uploads_a_dist_at_that_version(real_ctx: Context, uv: Uv) -> None:
+    built()
+    Path("dist/demo-1.2.3.tar.gz").write_text("sdist")
 
-    assert result.exit_code == 2
+    result = invoke(
+        PythonLibSpace(),
+        ["deploy", "--version", "1.2.3", "--registry", "pypi", "--token", "t"],
+        real_ctx,
+    )
+
+    assert result.exit_code == 0, result.output
+    assert uv.ran == ["uv publish"]
+
+
+def test_deploy_with_a_version_fails_on_a_dist_at_another_version(
+    real_ctx: Context, uv: Uv
+) -> None:
+    built()
+    Path("dist/demo-1.2.2.tar.gz").write_text("sdist")
+
+    result = invoke(
+        PythonLibSpace(),
+        ["deploy", "--version", "1.2.3", "--registry", "pypi", "--token", "t"],
+        real_ctx,
+    )
+
+    assert result.exit_code == 1
+    assert (
+        "dist/ has files at another version than 1.2.3: demo-1.2.2.tar.gz. "
+        "Run 'bake build --version 1.2.3' first."
+    ) in " ".join(strip_ansi(result.output).split())
     assert uv.ran == []
+
+
+def test_a_dry_run_deploy_with_a_version_builds_at_that_version(real_ctx: Context, uv: Uv) -> None:
+    result = invoke(
+        PythonLibSpace(),
+        ["deploy", "--version", "1.2.3", "--registry", "pypi", "--dry-run"],
+        real_ctx,
+    )
+
+    assert result.exit_code == 0, result.output
+    assert uv.ran == ["uv version 1.2.3", "uv build", "uv version 0.1.0", "uv publish --dry-run"]
 
 
 def test_deploy_on_an_empty_dist_says_to_build_first(real_ctx: Context, uv: Uv) -> None:
@@ -337,7 +378,8 @@ def test_bd_plan_shows_build_then_deploy(real_ctx: Context, uv: Uv) -> None:
         ["clean-dist", "-"],
         ["uv-build", "-"],
         ["close", "build-version"],
-        ["deploy", "uv-publish"],
+        ["deploy", "dist-has-version"],
+        ["uv-publish", "-"],
     ]
     assert uv.ran == []
 
