@@ -2131,6 +2131,11 @@ class LibWithTwoDefaultLegs(PicksShippedPythonLib):
         return [BuildTarget("ubuntu-latest"), BuildTarget("windows-latest")]
 
 
+class LibWithAndWithoutTarget(PicksShippedPythonLib):
+    def _get_build_targets(self) -> list[BuildTarget]:
+        return [BuildTarget("ubuntu-latest"), BuildTarget("macos-latest", "aarch64-apple-darwin")]
+
+
 class LibWithNoLeg(PicksShippedPythonLib):
     def _get_build_targets(self) -> list[BuildTarget]:
         return []
@@ -2291,6 +2296,13 @@ class TestSharedWorkflows:
         err = _sync_error(LibWithTwoDefaultLegs, tmp_path, capsys)
 
         assert "_get_build_targets() lists target 'none' twice" in err
+
+    def test_legs_with_and_without_a_target_fail_since_every_leg_passes_target(
+        self, tmp_path: Path, capsys: pytest.CaptureFixture
+    ) -> None:
+        err = _sync_error(LibWithAndWithoutTarget, tmp_path, capsys)
+
+        assert "_get_build_targets() mixes legs with and without a target" in err
 
     def test_no_build_leg_fails(self, tmp_path: Path, capsys: pytest.CaptureFixture) -> None:
         err = _sync_error(LibWithNoLeg, tmp_path, capsys)

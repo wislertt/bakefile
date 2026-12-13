@@ -228,6 +228,11 @@ def build_targets_json(targets: list[BuildTarget]) -> str:
                 f"uploads dist-<target> (dist-default with no target), so give each a target"
             )
         artifacts.add(leg.target)
+    if None in artifacts and len(artifacts) > 1:
+        raise ManagedContentError(
+            "_get_build_targets() mixes legs with and without a target; build.yml passes "
+            "--target on every leg once one has a target, so give each leg a target"
+        )
     legs = [
         json.dumps({"os": leg.os} | ({"target": leg.target} if leg.target else {}))
         for leg in targets
@@ -388,6 +393,8 @@ class ZervFlowGitHubActionsSpace(GitHubActionsSpace):
 
     def _get_managed_values(self, fetch: Fetch) -> dict[str, str]:
         key_files = sorted(self._get_ci_cache_key_files())
+        targets = self._get_build_targets()
+        has_target = any(leg.target for leg in targets)
         return {
             **super()._get_managed_values(fetch),
             "release_branch": self.release_branch,
@@ -397,7 +404,9 @@ class ZervFlowGitHubActionsSpace(GitHubActionsSpace):
             "ci_test_matrix_key": "".join(
                 f"-${{{{ matrix.{axis} }}}}" for axis in self._get_ci_test_matrix()
             ),
-            "build_targets": build_targets_json(self._get_build_targets()),
+            "build_targets": build_targets_json(targets),
+            "build_target_env": "TARGET: ${{ matrix.target }}" if has_target else "",
+            "build_target_option": ' --target "$TARGET"' if has_target else "",
         }
 
     def _flow(self) -> _Flow:

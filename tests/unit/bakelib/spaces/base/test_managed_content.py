@@ -3088,7 +3088,8 @@ class TestWorkflows:
         ) in written
         assert "                include: ${{ fromJSON(inputs.targets) }}\n" in written
         assert "        runs-on: ${{ matrix.os }}\n" in written
-        assert 'bake build --version "$VERSION" --target "$TARGET"\n' in written
+        assert '              run: bake build --version "$VERSION"\n' in written
+        assert "TARGET" not in written
         assert "name: dist-${{ matrix.target || 'default' }}\n" in written
         assert not [line for line in written.splitlines() if "run:" in line and "inputs." in line]
 
