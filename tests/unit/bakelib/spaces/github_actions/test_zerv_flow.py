@@ -166,18 +166,13 @@ class FlowFirst(PythonJobs, PythonSpace): ...
 class FlowLast(PythonSpace, PythonJobs): ...
 
 
-class DeploysNothing(BaseSpace):
-    def _get_deploy_jobs(self) -> list[DeployJob]:
-        return []
+class FlowLib(DocsJobs, PythonLibSpace): ...
 
 
-class FlowLib(DeploysNothing, DocsJobs, PythonLibSpace): ...
+class LibFlowLast(PythonLibSpace, DocsJobs): ...
 
 
-class LibFlowLast(DeploysNothing, PythonLibSpace, DocsJobs): ...
-
-
-class FlowWithPythonLib(DeploysNothing, ManagedFlow, PythonLibSpace): ...
+class FlowWithPythonLib(ManagedFlow, PythonLibSpace): ...
 
 
 class PythonNoFlow(PythonLibSpace):
@@ -2014,8 +2009,11 @@ class DeploysToCrates(PicksRustLib):
         return [DeployJob("cd", "crates")]
 
 
-class DeploysPypiWithoutBuildWorkflow(PythonLibSpace, ManagedFlow):
+class DeploysPypiAndCratesWithoutBuildWorkflow(PythonLibSpace, RustLibSpace, ManagedFlow):
     zerv_flow = ZERV_FLOW
+
+    def _get_deploy_jobs(self) -> list[DeployJob]:
+        return [DeployJob("cd", "pypi"), DeployJob("cd", "crates")]
 
 
 class BuildsOnEveryCiRunWithoutBuildWorkflow(PicksRustLib):
@@ -2240,13 +2238,14 @@ class TestDeployJobs:
         assert "ci_build: 'always' renders the build job" in error
         assert "the picked zerv_flow has no .github/workflows/build.yml" in error
 
-    def test_a_deploy_that_downloads_dist_in_a_kind_without_build_yml_fails(
-        self, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    def test_a_kind_without_build_yml_skips_the_deploys_that_download_dist(
+        self, tmp_path: Path
     ) -> None:
-        error = _sync_error(DeploysPypiWithoutBuildWorkflow, tmp_path, capsys)
+        text = _sync(DeploysPypiAndCratesWithoutBuildWorkflow, tmp_path)[CD]
 
-        assert "_get_deploy_jobs(): DeployJob(workflow='cd', registry='pypi'" in error
-        assert "the picked zerv_flow has no .github/workflows/build.yml" in error
+        assert "deploy-pypi" not in text
+        assert "\n    build:\n" not in text
+        assert "    deploy-crates:\n" in text
 
     def test_only_a_library_deploys_by_default(self, tmp_path: Path) -> None:
         files = _sync(PicksPythonLibKindWithoutALibrary, tmp_path)

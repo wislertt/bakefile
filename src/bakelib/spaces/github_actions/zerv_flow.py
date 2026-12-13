@@ -373,7 +373,15 @@ class ZervFlowGitHubActionsSpace(GitHubActionsSpace):
                 f"picked zerv_flow has no {BUILD.path}; pick a kind with it, such as "
                 f"ZERV_FLOW_PYTHON_LIB, or drop ci_build"
             )
-        for name, workflow_deploys in by_workflow(self._get_deploy_jobs()).items():
+        deploys = self._get_deploy_jobs()
+        if not has_build_workflow:
+            # a kind without build.yml skips the deploys that download what it builds
+            deploys = [
+                deploy
+                for deploy in deploys
+                if deploy.registry not in registry_jobs or not registry_jobs[deploy.registry].dist
+            ]
+        for name, workflow_deploys in by_workflow(deploys).items():
             workflow: ZervFlowWorkflow = getattr(jobs, name)
             declared = {job.name for section in _sections_of(workflow) for job in section.jobs}
             workflow.deploy_without_env.jobs += [
@@ -384,7 +392,6 @@ class ZervFlowGitHubActionsSpace(GitHubActionsSpace):
                     declared,
                     install_commands,
                     registry_jobs,
-                    has_build_workflow=has_build_workflow,
                     build_always=name == "ci" and self.ci_build == "always",
                 )
             ]

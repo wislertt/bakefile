@@ -141,8 +141,6 @@ def _reject_invalid_deploy_jobs(
     deploys: list[DeployJob],
     declared: Collection[str],
     registry_jobs: Mapping[str, RegistryJob],
-    *,
-    has_build_workflow: bool,
 ) -> None:
     registries: set[str] = set()
     for deploy in deploys:
@@ -169,12 +167,6 @@ def _reject_invalid_deploy_jobs(
                     f"it; list the deploy to {earlier!r} earlier in {workflow}, or drop it"
                 )
         registries.add(deploy.registry)
-        if registry_jobs[deploy.registry].dist and not has_build_workflow:
-            raise ManagedContentError(
-                f"{where}: the job downloads dist/, which {BUILD.path} builds, and the picked "
-                f"zerv_flow has no {BUILD.path}; pick a kind with it, such as "
-                f"ZERV_FLOW_PYTHON_LIB, or drop the DeployJob"
-            )
         if deploy.allow_fail and registry_jobs[deploy.registry].reusable:
             raise ManagedContentError(
                 f"{where}: a job that calls a reusable workflow takes no continue-on-error; drop "
@@ -369,12 +361,9 @@ def deploy_jobs(
     install_commands: list[str],
     registry_jobs: Mapping[str, RegistryJob],
     *,
-    has_build_workflow: bool,
     build_always: bool = False,
 ) -> list[tuple[str, str]]:
-    _reject_invalid_deploy_jobs(
-        workflow, deploys, declared, registry_jobs, has_build_workflow=has_build_workflow
-    )
+    _reject_invalid_deploy_jobs(workflow, deploys, declared, registry_jobs)
     downloading = [deploy for deploy in deploys if registry_jobs[deploy.registry].dist]
     if VERSIONING_JOB not in declared:
         culprits = [
