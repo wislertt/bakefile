@@ -2030,6 +2030,16 @@ class BuildsOnEveryCiRunAndDeploysToCrates(PicksRustPythonLib):
         return [DeployJob("ci", "crates")]
 
 
+class DryRunsPypiOnLabel(PicksShippedPythonLib):
+    def _get_deploy_jobs(self) -> list[DeployJob]:
+        return [DeployJob("ci", "pypi", when="pre-release-label", dry_run=True)]
+
+
+class DryRunsCratesOnLabel(PicksRustLib):
+    def _get_deploy_jobs(self) -> list[DeployJob]:
+        return [DeployJob("ci", "crates", when="pre-release-label", dry_run=True)]
+
+
 class AllowsCratesToFail(PicksRustLib):
     def _get_deploy_jobs(self) -> list[DeployJob]:
         return [DeployJob("cd", "crates", allow_fail=True)]
@@ -2435,6 +2445,43 @@ class TestDeployJobs:
             "pin_deploy_actions_checkout_2": bumped,
             "deploy_steps_2": own_step,
         }
+
+    def test_an_inline_dry_run_checks_the_deploy_with_no_write_grant(self, tmp_path: Path) -> None:
+        text = _sync(DryRunsPypiOnLabel, tmp_path)[CI]
+
+        assert (
+            "    deploy-pypi:\n"
+            "        name: deploy-pypi\n"
+            f"{WHEN_NEEDS}"
+            f"        if: {PRE_RELEASE_LABEL}\n"
+            "        runs-on: ubuntu-latest\n"
+            "        timeout-minutes: 15\n"
+            "        permissions:\n"
+            "            contents: read\n"
+            "        env:\n"
+            "            REGISTRY: pypi\n"
+        ) in text
+        assert '              run: bake deploy --registry "$REGISTRY" --dry-run\n' in text
+        assert "id-token" not in text.split("    deploy-pypi:\n")[1]
+
+    def test_a_reusable_dry_run_caller_passes_dry_run_with_no_write_grant(
+        self, tmp_path: Path
+    ) -> None:
+        files = _sync(DryRunsCratesOnLabel, tmp_path)
+
+        assert (
+            "    deploy-crates:\n"
+            "        name: deploy-crates\n"
+            "        needs: [zerv-versioning, check-pre-release]\n"
+            f"        if: {PRE_RELEASE_LABEL}\n"
+            "        permissions:\n"
+            "            contents: read\n"
+            "        uses: $/.github/workflows/deploy-crates.yml\n"
+            "        with:\n"
+            "            version: ${{ fromJson(needs.zerv-versioning.outputs.versions).semver }}\n"
+            "            dry_run: true\n"
+        ) in files[CI]
+        assert files[DEPLOY_CRATES_WORKFLOW] == DEPLOY_CRATES
 
     def test_allow_fail_on_a_reusable_deploy_fails(
         self, tmp_path: Path, capsys: pytest.CaptureFixture

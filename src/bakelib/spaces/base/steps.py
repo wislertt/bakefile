@@ -47,6 +47,7 @@ class DeployJob(NamedTuple):
     allow_fail: bool = False
     when: DeployWhen | None = None
     after: tuple[str, ...] = ()
+    dry_run: bool = False
 
 
 class DeployVersion(Protocol):

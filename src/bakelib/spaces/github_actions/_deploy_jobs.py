@@ -246,10 +246,11 @@ def _gates(deploy: DeployJob, registry_job: RegistryJob) -> str:
     return gates + (ALLOW_FAIL if deploy.allow_fail else "")
 
 
-def _permissions(registry_job: RegistryJob) -> str:
+def _permissions(deploy: DeployJob, registry_job: RegistryJob) -> str:
     grants = {
         scope: Grant(permission.access, (permission.why,))
         for scope, permission in registry_job.permissions.items()
+        if not (deploy.dry_run and permission.access == "write")
     }
     return permissions_key(grants) or "permissions:\n    contents: read\n"
 
@@ -261,7 +262,7 @@ def _head(deploy: DeployJob, registry_job: RegistryJob, job: str) -> str:
         registry=deploy.registry,
         gates=_gates(deploy, registry_job),
         block=job.replace("-", "_"),
-        permissions=_permissions(registry_job),
+        permissions=_permissions(deploy, registry_job),
         env=as_lines(f"    {key}: {value}" for key, value in env.items()),
     )
 
@@ -269,9 +270,11 @@ def _head(deploy: DeployJob, registry_job: RegistryJob, job: str) -> str:
 def _caller(deploy: DeployJob, registry_job: RegistryJob, job: str) -> str:
     version = _version(registry_job)
     return (
-        f"name: {job}\n{_gates(deploy, registry_job)}{_permissions(registry_job)}"
+        f"name: {job}\n{_gates(deploy, registry_job)}{_permissions(deploy, registry_job)}"
         f"uses: $/{workflow_path(deploy.registry)}\n"
-        + (f"with:\n    version: {version}\n" if version else "")
+        + ("with:\n" if version or deploy.dry_run else "")
+        + (f"    version: {version}\n" if version else "")
+        + ("    dry_run: true\n" if deploy.dry_run else "")
     )
 
 
@@ -319,7 +322,8 @@ def _with_steps(
 ) -> dict[str, str]:
     # per inline Registry, its `steps:` key and text; a later job with the same list aliases it
     def steps_of(deploy: DeployJob, block: str) -> str:
-        return deploy_steps(registry_jobs[deploy.registry], install, StepsInput(block))
+        how = StepsInput(block, " --dry-run", auth=False) if deploy.dry_run else StepsInput(block)
+        return deploy_steps(registry_jobs[deploy.registry], install, how)
 
     lists: dict[str, list[DeployJob]] = {}
     for deploy in deploys:
