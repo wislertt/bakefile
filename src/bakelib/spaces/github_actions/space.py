@@ -123,6 +123,12 @@ class GitHubActionsSpace(BaseSpace, CiVars):
     def _run_action_pin_sources_step(self) -> None:
         self._bump_action_pin_sources()
 
+    def _run_actions_up_step(self) -> None:
+        self._actions_up()
+        if self._runs_managed_content_steps():
+            # the refresh locked the pins it wrote, so record the bumped ones
+            self._run_managed_lock()
+
     def _get_update_steps(self, **options: object) -> UpdateSteps:
         steps = super()._get_update_steps(**options)
         project = [name for name, step in steps.items() if step.at == PROJECT_PHASE]
@@ -133,7 +139,8 @@ class GitHubActionsSpace(BaseSpace, CiVars):
                     at="project",
                     help="Bump the action pins in the listed source files",
                 ),
-                "actions-up": UpdateStep(self._actions_up, at="project", parallel=True),
+                # after managed-content-refresh, which cannot read a file edited since the lock
+                "actions-up": UpdateStep(self._run_actions_up_step, at="post"),
             }
         )
         # sources first, so the rendered pins land on the new defaults

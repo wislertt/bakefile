@@ -687,13 +687,14 @@ A run that chains both (`bake -c setup-dev check-setup-dev`) ends with one tally
 | `rust-version-check`        | `RustSpace`                     | `project`  | project  | warns when the project's Rust differs from stable                                                     |
 | `bun-update` / `npm-update` | `BunSpace` / `NpmSpace`         | `project`  | project  | `bun update` / `npm update`                                                                           |
 | `submodules-update`         | `SubmodulesSpace`               | `project`  | project  | `git submodule update --init --recursive --remote`                                                    |
-| `actions-up`                | `GitHubActionsSpace`            | `project`  | project  | `actions-up --yes --min-age 3`                                                                        |
 | `apply-migrations`          | `BaseSpace`                     | `post`     | project  | applies each pending [Migration](#migrations) of the upgraded code                                    |
 | `managed-content-refresh`   | `BaseSpace`, managed content on | `post`     | project  | writes the managed files from the upgraded templates, fetching again                                  |
+| `actions-up`                | `GitHubActionsSpace`            | `post`     | project  | `actions-up --yes --min-age 3`                                                                        |
 
 - `mise-upgrade` is first at `tools` and runs alone: it can replace `uv` itself, so the uv steps start after it.
 - `RustSpace` makes `uv-python-upgrade` and `uv-tool-upgrade` wait for `rustup` with `extend`, so `rustup` runs right after `mise-upgrade`. `rust-version-check` reads the toolchain `rustup` installs, and `project` comes after `tools`.
 - `GitHubActionsSpace` makes the project steps of its bases wait for `action-pin-sources` with `extend`, so the action pins are bumped in their sources before any project upgrade, and before `actions-up` rewrites the workflows.
+- `actions-up` runs in `post`, after `managed-content-refresh`, and then relocks the managed files when managed content is on. A managed workflow it changed before the refresh would no longer match `bake.lock`, so the refresh would have to read it with the upgraded template, and fail wherever that template changed a fixed line.
 - The parallel steps are the two uv steps of the tools tier and every project step except `action-pin-sources`. Every other step runs alone, so a step a project adds at `project` without `parallel=True` starts once the batch before it has ended.
 - The three brew steps hold the machine lock `brew`, and `brew-upgrade` is an interactive step; `rustup` holds `rustup`.
 - `rustup` is a tools step, so `bake update -ff` leaves the Rust toolchain alone and makes no machine-wide change.

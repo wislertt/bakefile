@@ -1,4 +1,5 @@
 import shlex
+import tomllib
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
@@ -9,6 +10,7 @@ from bake import Context
 from bake.cli.common.context import context
 from bake.ui.logger import strip_ansi
 from bake.ui.look import MARKS
+from bakelib.managed_content import ManagedFile
 from bakelib.spaces.base import BaseSpace
 from bakelib.spaces.github_actions.space import GitHubActionsSpace
 from bakelib.utils._mise import local_mise_tools
@@ -29,6 +31,28 @@ class CompanyPinSources(GitHubActionsSpace):
 class RepoPinSources(CompanyPinSources):
     def _get_action_pin_sources(self) -> list[Path]:
         return [*super()._get_action_pin_sources(), Path("bakefile.py")]
+
+
+OUTGOING_CI = f"name: ci\njobs:\n    lint:\n        steps:\n            - uses: {OLD_PIN}\n"
+NEW_JOB_IN_CI = f"    lint:\n        steps:\n            - uses: {NEW_PIN}\n"
+# the upgraded template adds a fixed line and makes the pin an editable block
+UPGRADED_CI = (
+    "name: ci\npermissions: {}\njobs:\n    lint:\n        steps:\n"
+    f"            - uses: actions/checkout@{{% editable pin %}}{OLD_PIN.split('@')[1]}"
+    "{% endeditable %}\n"
+)
+
+
+class OutgoingCi(GitHubActionsSpace):
+    bake_manage_content = True
+
+    def _get_managed_files(self) -> dict[str, ManagedFile]:
+        return {"ci.yml": ManagedFile.from_text(OUTGOING_CI)}
+
+
+class UpgradedCi(OutgoingCi):
+    def _get_managed_files(self) -> dict[str, ManagedFile]:
+        return {"ci.yml": ManagedFile.from_text(UPGRADED_CI)}
 
 
 def test_github_actions_space_is_base_space() -> None:
@@ -93,10 +117,11 @@ class TestGitHubActionsSpace:
         assert "jactionlint\n" in captured.err
         assert "--profile" not in captured.err
 
-    def test_update_runs_actions_up(self, mock_ctx: Context, capsys: pytest.CaptureFixture) -> None:
-        github_actions_space = GitHubActionsSpace()
+    def test_post_update_runs_actions_up(
+        self, mock_ctx: Context, capsys: pytest.CaptureFixture
+    ) -> None:
         with mock_ctx:
-            github_actions_space.update()
+            GitHubActionsSpace().post_update()
         captured = capsys.readouterr()
         assert "actions-up --yes" in captured.err
 
@@ -105,12 +130,18 @@ class TestGitHubActionsSpace:
     ) -> None:
         with mock_ctx:
             GitHubActionsSpace().update(fast=2)
-        err = strip_ansi(capsys.readouterr().err)
-        commands = [
-            line.split(" ", 1)[1] for line in err.splitlines() if line.startswith(MARKS.cmd)
-        ]
-        assert commands[:-1] == ["actions-up --yes --min-age 3"]
-        assert commands[-1].endswith(" post-update -ff")
+            update_err = strip_ansi(capsys.readouterr().err)
+            GitHubActionsSpace().post_update(fast=2)
+        post_update_err = strip_ansi(capsys.readouterr().err)
+
+        def commands(err: str) -> list[str]:
+            return [
+                line.split(" ", 1)[1] for line in err.splitlines() if line.startswith(MARKS.cmd)
+            ]
+
+        assert len(commands(update_err)) == 1
+        assert commands(update_err)[0].endswith(" post-update -ff")
+        assert commands(post_update_err) == ["actions-up --yes --min-age 3"]
 
     def test_pin_sources_are_listed_through_super(self) -> None:
         assert GitHubActionsSpace()._get_action_pin_sources() == []
@@ -137,8 +168,7 @@ class TestGitHubActionsSpace:
             RepoPinSources().update(fast=2)
 
         err = strip_ansi(capsys.readouterr().err)
-        would_bump = "Would bump action pins in jobs, bakefile.py (dry run)"
-        assert err.index(would_bump) < err.index("actions-up --yes --min-age 3")
+        assert "Would bump action pins in jobs, bakefile.py (dry run)" in err
         assert Path("bakefile.py").read_text() == OLD_JOB
 
     def test_update_bumps_pin_sources_before_the_workflows(
@@ -170,14 +200,12 @@ class TestGitHubActionsSpace:
                 side_effect=PostUpdateProcess(also=record).run,
             ),
         ):
-            # one at a time, so the parallel project steps record in plan order
-            RepoPinSources().update(fast=2, concurrency=1)
+            RepoPinSources().update(fast=2)
+            RepoPinSources().post_update(fast=2)
 
-        assert steps[:-1] == [
-            "actions-up --min-age 3",
-            "actions-up --yes --min-age 3",
-        ]
-        assert steps[-1].endswith(" post-update -ff --concurrency 1")
+        assert steps[0] == "actions-up --min-age 3"
+        assert steps[1].endswith(" post-update -ff")
+        assert steps[2:] == ["actions-up --yes --min-age 3"]
         assert Path("jobs/lint.yml").read_text() == NEW_JOB
         assert Path("bakefile.py").read_text() == f'JOB = """{NEW_JOB}"""\n'
         err = strip_ansi(capsys.readouterr().err)
@@ -328,3 +356,27 @@ class TestRemoveActionlintMigration:
 
         cmds = [cmd for cmd, _ in calls]
         assert cmds.index("mise unuse actionlint") < cmds.index("mise use 'jactionlint'")
+
+
+def test_update_bumps_pins_in_a_managed_workflow_whose_template_changed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ci = tmp_path / "ci.yml"
+
+    def actions_up(cmd: str, **_kwargs: object) -> None:
+        if cmd.startswith("actions-up "):
+            ci.write_text(ci.read_text().replace(OLD_PIN, NEW_PIN))
+
+    monkeypatch.chdir(tmp_path)
+    with (
+        context(chdir=tmp_path, dry_run=False) as ctx,
+        patch.object(ctx, "run", side_effect=PostUpdateProcess(also=actions_up).run),
+    ):
+        OutgoingCi().managed_content_sync()
+        OutgoingCi().update(fast=2)
+        code = exit_code(lambda: UpgradedCi().post_update(fast=2))
+
+    assert code == 0
+    assert ci.read_text().endswith(f"permissions: {{}}\njobs:\n{NEW_JOB_IN_CI}")
+    lock = tomllib.loads((tmp_path / "bake.lock").read_text())["managed-content"]["ci.yml"]
+    assert lock["editable"] == {"pin": NEW_PIN.split("@")[1]}

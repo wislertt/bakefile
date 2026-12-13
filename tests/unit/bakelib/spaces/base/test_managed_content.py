@@ -176,7 +176,7 @@ class TestSwitchOff:
                 space().setup_dev(fast=2)
             with patch.object(ctx, "run", side_effect=PostUpdateProcess().run):
                 space().update(fast=2)
-            space().post_update()
+                space().post_update()
 
         assert _snapshot(project) == before
 
