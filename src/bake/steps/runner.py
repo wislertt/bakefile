@@ -166,7 +166,11 @@ def _plan_by_phase(
         for name in batch:
             step = steps[name]
             # the tiers pick a base, --include adds to it whatever the tier, --exclude wins
-            kept = tiers is None or step.tier in tiers or _matches(name, include)
+            kept = (
+                tiers is None
+                or any(tier in tiers for tier in step.tiers)
+                or _matches(name, include)
+            )
             planned.append(
                 PlannedStep(
                     name,
@@ -235,7 +239,7 @@ def _plan_row(
     return [
         *([phase] if phases else []),
         f"{bracket} {item.name}",
-        *([item.step.tier or "-"] if tiers else []),
+        *([", ".join(item.step.tiers) or "-"] if tiers else []),
         ", ".join(item.waits_for) or "-",
         *([item.step.machine_lock or "-"] if locked else []),
         "yes" if item.selected else "no",

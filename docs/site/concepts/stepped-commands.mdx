@@ -28,7 +28,7 @@ LintStep(
 | Field          | Default                                    | Meaning                                                                                                                                                                  |
 | -------------- | ------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | `run`          | required                                   | What the step does. It reads what it needs from `self` and `self.ctx`, and the platform from `self.ctx.platform`, and may return [what it reports](#what-a-step-reports) |
-| `tier`         | `slow` in lint, `project` in the other two | Whether the step runs: the flags of a run select tiers                                                                                                                   |
+| `tier`         | `slow` in lint, `project` in the other two | One name or several: whether the step runs. The flags of a run select tiers, and the step runs when any of its tiers is selected ([Tiers](#tiers))                       |
 | `at`           | required when the command has phases       | The phase the step runs in                                                                                                                                               |
 | `after`        | `()`                                       | One name or several: steps the step waits for ([Placing a step](#placing-a-step))                                                                                        |
 | `parallel`     | `False`                                    | Whether the step may run at the same time as the parallel steps next to it                                                                                               |
@@ -105,6 +105,8 @@ So `bake lint --tier slow` runs only the slow steps, `bake update --tier tools -
 
 A step's tier must be one of its command's tiers. A command without tiers takes steps without one.
 
+A step may name several tiers, `tier=("unit", "integration", "e2e")`, and runs when any of them is selected. Tag a step that several suites need, such as a build their tests import, with each of those tiers, so `--tier integration` still runs it. Each name must be one of the command's tiers, and a misspelt one fails with the same hint. `--plan` shows such a step's tiers joined with `, `, and a [join](#joining-stepped-commands) keeps them as they are.
+
 ### Adding a tier
 
 `add_tier(name, after=existing)` or `add_tier(name, before=existing)` adds a tier next to one the command has, so a project can split its checks by cost without restating the parent's tiers. Here a `medium` lint tier sits between `fast` and `slow`:
@@ -132,7 +134,7 @@ TIERS  ● fast  ● medium  ○ slow
 - `before=` places a tier ahead of any, the first included: `add_tier("cheap", before="project")` on setup-dev's steps gives a tier below `project`, which `-fff` selects alone.
 - Pass exactly one of `before=` and `after=`. Both, neither, a neighbour that does not exist or a name that already exists fails where you wrote it, with the closest name and the existing tiers.
 - A tier the parent adds in a later release stays, since the child names only its own.
-- A step's `tier` is a plain string, so a step on a tier you added type checks. The collection checks the name when the step is added, so add the tier first.
+- A step's `tier` is a plain string or a tuple of them, so a step on a tier you added type checks. The collection checks the name when the step is added, so add the tier first.
 - `set_default_tier("medium")` makes a plain run select it too ([Changing the steps](#changing-the-steps)).
 
 ### Phases
