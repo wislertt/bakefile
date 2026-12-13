@@ -166,13 +166,18 @@ class FlowFirst(PythonJobs, PythonSpace): ...
 class FlowLast(PythonSpace, PythonJobs): ...
 
 
-class FlowLib(DocsJobs, PythonLibSpace): ...
+class DeploysNothing(BaseSpace):
+    def _get_deploy_jobs(self) -> list[DeployJob]:
+        return []
 
 
-class LibFlowLast(PythonLibSpace, DocsJobs): ...
+class FlowLib(DeploysNothing, DocsJobs, PythonLibSpace): ...
 
 
-class FlowWithPythonLib(ManagedFlow, PythonLibSpace): ...
+class LibFlowLast(DeploysNothing, PythonLibSpace, DocsJobs): ...
+
+
+class FlowWithPythonLib(DeploysNothing, ManagedFlow, PythonLibSpace): ...
 
 
 class PythonNoFlow(PythonLibSpace):
@@ -2009,6 +2014,14 @@ class DeploysToCrates(PicksRustLib):
         return [DeployJob("cd", "crates")]
 
 
+class DeploysPypiWithoutBuildWorkflow(PythonLibSpace, ManagedFlow):
+    zerv_flow = ZERV_FLOW
+
+
+class BuildsOnEveryCiRunWithoutBuildWorkflow(PicksRustLib):
+    ci_build = "always"
+
+
 class PicksRustPythonLib(PythonLibSpace, RustLibSpace, ManagedFlow):
     zerv_flow = ZERV_FLOW_PYTHON_LIB
 
@@ -2059,6 +2072,23 @@ def _without_cd_versioning() -> ZervFlowJobs:
 
 class DeploysWithoutVersioning(PicksShippedPythonLib):
     zerv_flow = _without_cd_versioning()
+
+
+class BringsPlainRegistry(BaseSpace):
+    def _get_registry_jobs(self) -> dict[str, RegistryJob]:
+        return {**super()._get_registry_jobs(), "plain": RegistryJob({}, dist=None)}
+
+
+class DeploysPlainWithoutVersioning(BringsPlainRegistry, DeploysWithoutVersioning):
+    def _get_deploy_jobs(self) -> list[DeployJob]:
+        return [DeployJob("cd", "plain")]
+
+
+class DeploysCratesWithoutVersioning(BringsPlainRegistry, PicksRustPythonLib):
+    zerv_flow = _without_cd_versioning()
+
+    def _get_deploy_jobs(self) -> list[DeployJob]:
+        return [DeployJob("cd", "plain"), DeployJob("cd", "crates")]
 
 
 class NpmVersion:
@@ -2198,7 +2228,25 @@ class TestDeployJobs:
     ) -> None:
         error = _sync_error(BuildsOnEveryCiRunWithoutVersioning, tmp_path, capsys)
 
-        assert "ci builds but declares no job 'zerv-versioning'" in error
+        assert (
+            "ci_build: ci builds or passes a version but declares no job 'zerv-versioning'" in error
+        )
+
+    def test_an_always_on_ci_build_in_a_kind_without_build_yml_fails(
+        self, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        error = _sync_error(BuildsOnEveryCiRunWithoutBuildWorkflow, tmp_path, capsys)
+
+        assert "ci_build: 'always' renders the build job" in error
+        assert "the picked zerv_flow has no .github/workflows/build.yml" in error
+
+    def test_a_deploy_that_downloads_dist_in_a_kind_without_build_yml_fails(
+        self, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        error = _sync_error(DeploysPypiWithoutBuildWorkflow, tmp_path, capsys)
+
+        assert "_get_deploy_jobs(): DeployJob(workflow='cd', registry='pypi'" in error
+        assert "the picked zerv_flow has no .github/workflows/build.yml" in error
 
     def test_only_a_library_deploys_by_default(self, tmp_path: Path) -> None:
         files = _sync(PicksPythonLibKindWithoutALibrary, tmp_path)
@@ -2503,7 +2551,24 @@ class TestDeployJobs:
     ) -> None:
         err = _sync_error(DeploysWithoutVersioning, tmp_path, capsys)
 
-        assert "cd has deploy jobs but declares no job 'zerv-versioning'" in err
+        assert "DeployJob(workflow='cd', registry='pypi'" in err
+        assert "cd builds or passes a version but declares no job 'zerv-versioning'" in err
+
+    def test_a_deploy_that_passes_a_version_names_itself_when_versioning_is_missing(
+        self, tmp_path: Path, capsys: pytest.CaptureFixture
+    ) -> None:
+        err = _sync_error(DeploysCratesWithoutVersioning, tmp_path, capsys)
+
+        assert "DeployJob(workflow='cd', registry='crates'" in err
+        assert "cd builds or passes a version but declares no job 'zerv-versioning'" in err
+
+    def test_a_deploy_that_neither_builds_nor_passes_a_version_needs_no_versioning_job(
+        self, tmp_path: Path
+    ) -> None:
+        text = _sync(DeploysPlainWithoutVersioning, tmp_path)[CD]
+
+        assert "    deploy-plain:\n" in text
+        assert "zerv-versioning" not in text
 
     def test_an_unknown_workflow_fails(self, tmp_path: Path, capsys: pytest.CaptureFixture) -> None:
         err = _sync_error(UnknownWorkflow, tmp_path, capsys)

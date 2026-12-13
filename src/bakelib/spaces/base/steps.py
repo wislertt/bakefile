@@ -62,13 +62,11 @@ class DeployVersion(Protocol):
 class RegistryJob:
     permissions: Mapping[str, TokenPermission]
     _: KW_ONLY
-    # a Publisher class; a Registry without one gives any class with the two ClassVars, or None
     publisher: DeployVersion | None = None
     dist: DistDownload | None = "merged"
     auth: str = ""
     token: str | None = None
     env: Mapping[str, str] = field(default_factory=dict)
-    # in its own workflow file, called from ci and cd, so both run one copy of the steps
     reusable: bool = False
 
 

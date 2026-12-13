@@ -453,6 +453,8 @@ class TypecheckSpace(BaseSpace):
 
 A non-root bakebook (a `bakefile.py` below the git root) leaves out every `REPO_ROOT` file: sync, drift, lock and refresh see only its `BAKEBOOK_DIR` files, it adds no managed-content step and writes no `bake.lock` when it has none, and `setup-dev` and `update` print `repo-level managed content is left to the root bakebook at <git root>` (`mc sync`, `mc lock` and `lint` print no such line). A Space made only for the repo root sets `repo_root_only = True` and fails at load in a non-root bakebook.
 
+`_get_deploy_jobs()` lists the `DeployJob`s `ZervFlowGitHubActionsSpace` renders; besides the workflow and Registry, a `DeployJob` takes `after` (Registries the job waits for in the same workflow) and `dry_run` (check the upload, upload nothing), and the `ci_build` ClassVar (`"with-deploys"` or `"always"`) says whether ci renders the `build` job on every run. "Deploy jobs" in `docs/site/bakelib/managed-content.mdx` holds the rendered jobs and the sync errors.
+
 See `docs/site/bakelib/managed-content.mdx` for the `.pre-commit-config.yaml` `PreCommitSpace` manages. See its "Root and non-root bakebooks" section for the full rule.
 
 ---

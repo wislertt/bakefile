@@ -8,7 +8,7 @@ from functools import partial
 from importlib.resources import files
 from importlib.resources.abc import Traversable
 from pathlib import Path
-from typing import ClassVar
+from typing import ClassVar, Literal
 
 from bakelib.managed_content import (
     ManagedContent,
@@ -19,7 +19,7 @@ from bakelib.managed_content import (
 from bakelib.spaces.base.steps import BuildTarget, CiWorkflow
 from bakelib.utils import Fetch
 
-from ._deploy_jobs import CiBuild, by_workflow, deploy_jobs, deploy_workflow, workflow_path
+from ._deploy_jobs import by_workflow, deploy_jobs, deploy_workflow, workflow_path
 from ._job_text import JOB_BODY_INDENT, as_lines, indent, pin_blocks
 from .shared_ci import (
     BUILD,
@@ -346,6 +346,8 @@ _FLOW_OF_SYNC: ContextVar[tuple[object, _Flow] | None] = ContextVar(
     "zerv_flow_of_sync", default=None
 )
 
+CiBuild = Literal["with-deploys", "always"]
+
 
 class ZervFlowGitHubActionsSpace(GitHubActionsSpace):
     files_only: ClassVar[bool] = True
@@ -364,16 +366,14 @@ class ZervFlowGitHubActionsSpace(GitHubActionsSpace):
     def _add_deploy_jobs(self, jobs: ZervFlowJobs) -> None:
         install_commands = self._get_ci_install_commands()
         registry_jobs = self._get_registry_jobs()
-        deploys = self._get_deploy_jobs()
-        builds = BUILD.path in jobs.workflows
-        if not builds:
-            # only a kind that ships build.yml deploys what it builds
-            deploys = [
-                deploy
-                for deploy in deploys
-                if deploy.registry not in registry_jobs or not registry_jobs[deploy.registry].dist
-            ]
-        for name, workflow_deploys in by_workflow(deploys).items():
+        has_build_workflow = BUILD.path in jobs.workflows
+        if self.ci_build == "always" and not has_build_workflow:
+            raise ManagedContentError(
+                f"ci_build: 'always' renders the build job, which calls {BUILD.path}, and the "
+                f"picked zerv_flow has no {BUILD.path}; pick a kind with it, such as "
+                f"ZERV_FLOW_PYTHON_LIB, or drop ci_build"
+            )
+        for name, workflow_deploys in by_workflow(self._get_deploy_jobs()).items():
             workflow: ZervFlowWorkflow = getattr(jobs, name)
             declared = {job.name for section in _sections_of(workflow) for job in section.jobs}
             workflow.deploy_without_env.jobs += [
@@ -384,7 +384,8 @@ class ZervFlowGitHubActionsSpace(GitHubActionsSpace):
                     declared,
                     install_commands,
                     registry_jobs,
-                    build_always=builds and name == "ci" and self.ci_build == "always",
+                    has_build_workflow=has_build_workflow,
+                    build_always=name == "ci" and self.ci_build == "always",
                 )
             ]
             for deploy in workflow_deploys:
