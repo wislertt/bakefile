@@ -1,4 +1,5 @@
 import contextlib
+import copy
 import hashlib
 import json
 import re
@@ -1903,6 +1904,22 @@ class DeploysToCrates(PicksShippedPythonLib):
         return [DeployJob("cd", "crates")]
 
 
+class DeploysToAnUppercaseRegistry(PicksShippedPythonLib):
+    def _get_deploy_jobs(self) -> list[DeployJob]:
+        return [DeployJob("cd", "PyPI")]
+
+
+def _without_cd_versioning() -> ZervFlowJobs:
+    # deploy jobs are added inside _get_zerv_flow_jobs, so the picked flow must lack the job
+    jobs = copy.deepcopy(ZERV_FLOW_PYTHON_LIB)
+    jobs.cd.versioning = ()  # ty: ignore[invalid-assignment]
+    return jobs
+
+
+class DeploysWithoutVersioning(PicksShippedPythonLib):
+    zerv_flow = _without_cd_versioning()
+
+
 class TestDeployJobs:
     def test_bakefile_s_list_builds_once_per_workflow_and_deploys_in_parallel(
         self, tmp_path: Path
@@ -2019,6 +2036,20 @@ class TestDeployJobs:
         err = _sync_error(DeploysToCrates, tmp_path, capsys)
 
         assert "registry 'crates' has no generated deploy job" in err
+
+    def test_a_registry_that_is_not_a_lowercase_name_fails(
+        self, tmp_path: Path, capsys: pytest.CaptureFixture
+    ) -> None:
+        err = _sync_error(DeploysToAnUppercaseRegistry, tmp_path, capsys)
+
+        assert "registry 'PyPI' is not a lowercase name with dashes" in err
+
+    def test_deploy_jobs_in_a_workflow_with_no_versioning_job_fail(
+        self, tmp_path: Path, capsys: pytest.CaptureFixture
+    ) -> None:
+        err = _sync_error(DeploysWithoutVersioning, tmp_path, capsys)
+
+        assert "cd has deploy jobs but declares no job 'zerv-versioning'" in err
 
     def test_an_unknown_workflow_fails(self, tmp_path: Path, capsys: pytest.CaptureFixture) -> None:
         err = _sync_error(UnknownWorkflow, tmp_path, capsys)

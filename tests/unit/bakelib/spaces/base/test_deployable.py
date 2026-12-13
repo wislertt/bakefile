@@ -9,6 +9,7 @@ import typer
 from bake import Context, Step, SteppedOptions, Steps
 from bake.ui.logger import strip_ansi
 from bakelib import BaseDeployableSpace, BaseVersionedDeployableSpace
+from bakelib.spaces.base.deployable import _DeployableSpace
 from tests.utils.stepped import commands_ran, echo, invoke, plan_every_stepped_command
 
 
@@ -256,6 +257,30 @@ class TestOptions:
 
         assert isinstance(result.exception, TypeError)
         assert "unexpected keyword argument 'envv'" in str(result.exception)
+
+
+class Bare(_DeployableSpace): ...
+
+
+class TestBare:
+    @pytest.mark.parametrize("name", ["build", "deploy", "bd"])
+    def test_a_command_with_no_steps_passes(self, real_ctx: Context, name: str) -> None:
+        result = invoke(Bare(), [name], real_ctx)
+
+        assert result.exit_code == 0, result.output
+        assert commands_ran(result.output) == []
+
+    def test_check_deploy_with_no_checks_passes_and_says_so(self, real_ctx: Context) -> None:
+        result = invoke(Bare(), ["check-deploy"], real_ctx)
+
+        assert result.exit_code == 0, result.output
+        assert "No checks for this project." in strip_ansi(result.output)
+
+    def test_destroy_is_not_available(self, real_ctx: Context) -> None:
+        result = invoke(Bare(), ["destroy"], real_ctx)
+
+        assert result.exit_code != 0
+        assert "Command 'destroy' is not available" in strip_ansi(result.output)
 
 
 @pytest.mark.usefixtures("zerv_flow")

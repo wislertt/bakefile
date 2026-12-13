@@ -250,3 +250,25 @@ def test_the_crates_lookup_asks_the_crates_api_and_checks_the_version_only(
     monkeypatch.setattr(urllib.request, "urlopen", fake)
 
     assert registry.lookup_release("crates", "demo", "1.2.3") == RegistryRelease(files=None)
+
+
+def test_a_lookup_answered_with_another_http_error_raises_it(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def server_error(request: urllib.request.Request, timeout: float) -> io.BytesIO:
+        _ = timeout
+        raise urllib.error.HTTPError(
+            request.full_url, 503, "Unavailable", email.message.Message(), None
+        )
+
+    monkeypatch.setattr(urllib.request, "urlopen", server_error)
+
+    with pytest.raises(urllib.error.HTTPError) as error:
+        registry.lookup_release("pypi", "demo", "1.2.3")
+
+    assert error.value.code == 503
+
+
+def test_a_lookup_on_a_registry_with_no_api_raises() -> None:
+    with pytest.raises(ValueError, match="No lookup for registry 'internal'"):
+        registry.lookup_release("internal", "demo", "1.2.3")

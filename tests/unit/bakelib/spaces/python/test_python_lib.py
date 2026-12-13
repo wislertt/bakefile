@@ -24,6 +24,7 @@ class Uv:
         self.publish_envs: list[dict[str, str]] = []
         self.publish_returncode = 0
         self.publish_stderr = ""
+        self.publish_stdout = ""
         self.version = "0.1.0"
 
     def run(self, ctx: Context, cmd: Any, **kwargs: Any) -> subprocess.CompletedProcess[str]:
@@ -44,7 +45,7 @@ class Uv:
         if text.startswith("uv publish"):
             self.publish_envs.append(dict(kwargs.get("env") or {}))
             return subprocess.CompletedProcess(
-                cmd, self.publish_returncode, stdout="", stderr=self.publish_stderr
+                cmd, self.publish_returncode, stdout=self.publish_stdout, stderr=self.publish_stderr
             )
         return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
 
@@ -125,6 +126,34 @@ def test_deploy_with_a_version_fails_on_a_dist_at_another_version(
         "dist/ has files at another version than 1.2.3: demo-1.2.2.tar.gz. "
         "Run 'bake build --version 1.2.3' first."
     ) in " ".join(strip_ansi(result.output).split())
+    assert uv.ran == []
+
+
+def test_a_dry_run_deploy_with_a_version_checks_no_dist_since_its_build_only_printed(
+    mock_ctx: Context, uv: Uv, log_console: None
+) -> None:
+    _ = log_console
+    built()
+    Path("dist/demo-1.2.2.tar.gz").write_text("sdist")
+
+    result = invoke(
+        PythonLibSpace(), ["deploy", "--version", "1.2.3", "--registry", "pypi"], mock_ctx
+    )
+
+    assert result.exit_code == 0, result.output
+    assert "another version" not in strip_ansi(result.output)
+    assert uv.ran == []
+
+
+def test_deploy_with_a_version_and_no_dist_says_to_build_first(real_ctx: Context, uv: Uv) -> None:
+    result = invoke(
+        PythonLibSpace(),
+        ["deploy", "--version", "1.2.3", "--registry", "pypi", "--token", "t"],
+        real_ctx,
+    )
+
+    assert result.exit_code == 1
+    assert "Run 'bake build' first." in strip_ansi(result.output)
     assert uv.ran == []
 
 
@@ -276,6 +305,20 @@ def test_deploy_reports_an_auth_failure(real_ctx: Context, uv: Uv) -> None:
     assert result.exit_code == 1
     assert "Authentication failed" in strip_ansi(result.output)
     assert "403 Invalid" in strip_ansi(result.output)
+
+
+def test_an_auth_failure_also_prints_what_the_upload_wrote_to_stdout(
+    real_ctx: Context, uv: Uv
+) -> None:
+    built()
+    uv.publish_returncode = 1
+    uv.publish_stdout = "Uploading demo-1.2.3-py3-none-any.whl"
+    uv.publish_stderr = "error: 403 Invalid or non-existent authentication information"
+
+    result = invoke(PythonLibSpace(), ["deploy", "--registry", "pypi", "--token", "t"], real_ctx)
+
+    assert result.exit_code == 1
+    assert "stdout: Uploading demo-1.2.3-py3-none-any.whl" in strip_ansi(result.output)
 
 
 @pytest.mark.parametrize("registry", ["pypi", "test-pypi"])
