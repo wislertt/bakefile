@@ -153,8 +153,8 @@ class BaseLibSpace(BaseVersionedDeployableSpace):
             self._get_check_deploy_steps(self._determine_new_version(version), registry=registry)
         )
 
-    def _get_check_deploy_steps(  # ty: ignore[incompatible-method-override]
-        self, version: str, *, registry: str, **options: object
+    def _get_check_deploy_steps(
+        self, version: str, *, registry: str | None = None, **options: object
     ) -> Steps[Step]:
         _ = registry
         return super()._get_check_deploy_steps(version, **options)
@@ -162,11 +162,11 @@ class BaseLibSpace(BaseVersionedDeployableSpace):
     def _get_migrations(self) -> dict[str, Migration]:
         return {**super()._get_migrations(), "replace-bake-publish": ReplaceBakePublish()}
 
-    def _get_deploy_steps(  # ty: ignore[incompatible-method-override]
+    def _get_deploy_steps(
         self,
         *,
         version: str | None = None,
-        registry: str,
+        registry: str | None = None,
         token: str | None = None,
         dry_run: bool = False,
         **options: object,

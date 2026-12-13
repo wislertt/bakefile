@@ -88,12 +88,14 @@ A missing token silently turns the upload into a registry dry run, and `bake -n`
 ### Classes
 
 ```text
-BaseDeployableSpace              build, deploy, bd, check-deploy (no --version)
-└── BaseVersionedDeployableSpace build --version, bd --version (resolved once), check-deploy --version, the version bump
-    └── BaseLibSpace             deploy --registry --token, check-deploy --registry
-        ├── PythonLibSpace       registries test-pypi, pypi
-        └── RustLibSpace         registry crates; deploy also takes --version
+BaseDeployableSpace          build, deploy, bd, check-deploy (no --version)
+BaseVersionedDeployableSpace build --version, bd --version (resolved once), check-deploy --version, the version bump
+└── BaseLibSpace             deploy --registry --token, check-deploy --registry
+    ├── PythonLibSpace       registries test-pypi, pypi
+    └── RustLibSpace         registry crates; deploy also takes --version
 ```
+
+- The first two are siblings on a private base that declares the commands, so neither's builders have to take the other's arguments.
 
 - No class has "Service" in its name. A Service project uses one of the first two directly.
 - `BaseServiceUtils` becomes a deprecated alias of `BaseDeployableSpace` until a Migration's expiry. `BaseVersionedServiceSpace` is renamed outright (no repo uses it).
@@ -115,7 +117,7 @@ BaseDeployableSpace              build, deploy, bd, check-deploy (no --version)
 - Options travel through the builders: a Space's builder ends in `**options` and passes them to `super()`; the base's builders take only what they know, so a typo fails with `unexpected keyword argument`.
 - Signatures are never merged: the Space that owns an option writes the command when it is the only one, otherwise the combining class does. A Space that adds an option to `build` or `deploy` also overrides `bd` when the join should take it.
 - `--registry` is one option name shared by the Library Spaces; each validates its own values and leaves its steps out for values it does not own.
-- ty: `SteppedOptions` is closed (PEP 728), so a command taking a new option by name needs no ignore. A builder taking a new option by name over a relaying base, or a command that drops a base parameter, carries `# ty: ignore[incompatible-method-override]`.
+- ty: `SteppedOptions` is closed (PEP 728), so a command taking a new option by name needs no ignore. The bakelib builders add only optional parameters over their parent's, so none carries an ignore. A builder that takes a new option by name over one that relays `**options: object`, as a project's maturin build does over `PythonLibSpace`, still carries `# ty: ignore[incompatible-method-override]`.
 - A step or context name in two member commands is an error, even with the same function: name each after what it serves.
 - Work that costs something twice guards itself on `self` and prints "already built in this run" the second time.
 - One context over a whole join is written by hand in the joined command's body.

@@ -122,14 +122,14 @@ It installs the CLI through mise as the `mint` npm package. The site lives in `d
 
 ## Deployables
 
-A Deployable is something a project builds and then deploys: a Library or a Service. Its Spaces form one tree:
+A Deployable is something a project builds and then deploys: a Library or a Service. Its Spaces share the same commands. The first two are siblings, not parent and child, since their builders take different arguments:
 
 ```text
-BaseDeployableSpace              build, deploy, bd, check-deploy (no --version)
-└── BaseVersionedDeployableSpace build --version, bd --version (resolved once), check-deploy --version
-    └── BaseLibSpace             deploy --version --registry --token --dry-run, check-deploy --registry
-        ├── PythonLibSpace       registries test-pypi, pypi
-        └── RustLibSpace         registry crates; build --target, deploy --version
+BaseDeployableSpace          build, deploy, bd, check-deploy (no --version)
+BaseVersionedDeployableSpace build --version, bd --version (resolved once), check-deploy --version
+└── BaseLibSpace             deploy --version --registry --token --dry-run, check-deploy --registry
+    ├── PythonLibSpace       registries test-pypi, pypi
+    └── RustLibSpace         registry crates; build --target
 ```
 
 A Service project subclasses one of the first two directly; a Library uses `PythonLibSpace` or `RustLibSpace` ([Libraries](#libraries)). All four commands are [stepped commands](/concepts/stepped-commands): each starts with no steps, and you add yours by name in its builder (`_get_build_steps`, `_get_deploy_steps`, `_get_check_deploy_steps`), so `--plan`, `--include` and `--exclude` work on each.

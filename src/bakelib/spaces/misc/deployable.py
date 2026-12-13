@@ -63,16 +63,17 @@ class RenameBaseServiceUtils(Migration):
                 path.write_text(_ALIAS.sub("BaseDeployableSpace", text), encoding="utf-8")
 
 
-class BaseDeployableSpace(BaseSpace):
+# the two kinds share commands but not builder signatures, so neither subclasses the other
+class _DeployableSpace(BaseSpace):
     service_name: str | None = None
 
     @stepped_command(help="Build the project", fail_fast=True)
     def build(self, **_: Unpack[SteppedOptions]) -> Steps[Step]:
-        return self._get_build_steps()
+        return Steps()
 
     @stepped_command(help="Deploy the project", fail_fast=True)
     def deploy(self, **_: Unpack[SteppedOptions]) -> Steps[Step]:
-        return self._get_deploy_steps()
+        return Steps()
 
     @stepped_command(help="Build, then deploy the project", fail_fast=True)
     def bd(self, **_: Unpack[SteppedOptions]) -> Steps[Step]:
@@ -80,7 +81,7 @@ class BaseDeployableSpace(BaseSpace):
 
     @stepped_command(help="Check that the deployment succeeded and is healthy")
     def check_deploy(self, **_: Unpack[SteppedOptions]) -> Steps[Step]:
-        return self._or_no_checks(self._get_check_deploy_steps())
+        return self._or_no_checks(Steps())
 
     @command(help="Destroy the project")
     def destroy(self) -> None:
@@ -106,6 +107,20 @@ class BaseDeployableSpace(BaseSpace):
             }
         )
 
+
+class BaseDeployableSpace(_DeployableSpace):
+    def build(self, **_: Unpack[SteppedOptions]) -> Steps[Step]:
+        return self._get_build_steps()
+
+    def deploy(self, **_: Unpack[SteppedOptions]) -> Steps[Step]:
+        return self._get_deploy_steps()
+
+    def bd(self, **_: Unpack[SteppedOptions]) -> Steps[Step]:
+        return Steps.join(self.build(), self.deploy())
+
+    def check_deploy(self, **_: Unpack[SteppedOptions]) -> Steps[Step]:
+        return self._or_no_checks(self._get_check_deploy_steps())
+
     def _get_build_steps(self) -> Steps[Step]:
         return Steps()
 
@@ -116,7 +131,7 @@ class BaseDeployableSpace(BaseSpace):
         return Steps()
 
 
-class BaseVersionedDeployableSpace(BaseDeployableSpace):
+class BaseVersionedDeployableSpace(_DeployableSpace):
     def build(self, version: BuildVersionOption = None, **_: Unpack[SteppedOptions]) -> Steps[Step]:
         return self._get_build_steps(self._determine_new_version(version))
 
@@ -136,21 +151,17 @@ class BaseVersionedDeployableSpace(BaseDeployableSpace):
             self._get_check_deploy_steps(self._determine_new_version(version))
         )
 
-    def _get_build_steps(  # ty: ignore[incompatible-method-override]
-        self, version: str, **options: object
-    ) -> Steps[Step]:
+    def _get_build_steps(self, version: str) -> Steps[Step]:
         _ = version
-        return super()._get_build_steps(**options)
+        return Steps()
 
-    def _get_deploy_steps(self, *, version: str | None = None, **options: object) -> Steps[Step]:
+    def _get_deploy_steps(self, *, version: str | None = None) -> Steps[Step]:
         _ = version
-        return super()._get_deploy_steps(**options)
+        return Steps()
 
-    def _get_check_deploy_steps(  # ty: ignore[incompatible-method-override]
-        self, version: str, **options: object
-    ) -> Steps[Step]:
+    def _get_check_deploy_steps(self, version: str) -> Steps[Step]:
         _ = version
-        return super()._get_check_deploy_steps(**options)
+        return Steps()
 
 
 # deprecated: RenameBaseServiceUtils moves projects off it, and it goes when that expires

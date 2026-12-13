@@ -92,7 +92,7 @@ class PythonLibSpace(PythonSpace, BaseLibSpace):
         return super().check_deploy(registry=registry, version=version, **options)
 
     def _get_check_deploy_steps(
-        self, version: str, *, registry: str, **options: object
+        self, version: str, *, registry: str | None = None, **options: object
     ) -> Steps[Step]:
         steps = super()._get_check_deploy_steps(version, registry=registry, **options)
         if registry not in PyPIPublisher.valid_registries:
@@ -132,7 +132,7 @@ class PythonLibSpace(PythonSpace, BaseLibSpace):
         self,
         *,
         version: str | None = None,
-        registry: str,
+        registry: str | None = None,
         token: str | None = None,
         dry_run: bool = False,
         **options: object,

@@ -265,7 +265,9 @@ class TestOptions:
 @pytest.mark.parametrize(
     "space", [BaseDeployableSpace, Infra, BaseVersionedDeployableSpace, Docker]
 )
-def test_every_stepped_command_plans(real_ctx: Context, space: type[BaseDeployableSpace]) -> None:
+def test_every_stepped_command_plans(
+    real_ctx: Context, space: type[BaseDeployableSpace | BaseVersionedDeployableSpace]
+) -> None:
     planned = plan_every_stepped_command(space(), real_ctx)
 
     assert {name: planned[name] for name in ("build", "deploy", "bd", "check-deploy")} == {
