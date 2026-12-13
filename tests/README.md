@@ -23,7 +23,8 @@ tests/
 │   ├── examples/     # Tests against @examples/
 │   ├── fixtures/     # Tests using temp fixture folders
 │   └── startup/      # Startup trace and import budget tests (installed wrappers, fresh interpreters)
-├── e2e/              # Slow end-to-end startup tests (real wrappers, real environments)
+├── e2e/              # Slow end-to-end tests (real wrappers, real environments)
+│   ├── bakelib/      # bakelib commands that change their own environment
 │   └── startup/
 ├── _docs/            # Guides this README points to
 ├── utils/            # Shared test utilities
@@ -121,6 +122,8 @@ The harness is `tests/utils/startup_e2e.py`, wired in by `tests/e2e/conftest.py`
 - Version pairs (`test_version_pairs.py`) run the checkout against the last release both ways round. The last release is the newest `vX.Y.Z` tag reachable from `HEAD` that is on PyPI, so a release moves it with no edit; it needs tags fetched. A tag pushed before its publish finishes (PyPI answers 404) falls back to the next older one. The `last_release_wheel` fixture downloads that wheel from PyPI once per run, shared by every xdist worker, and `wheel_version()` reads its version back; `build_project_level(..., requirement=wheel)` puts it in a script environment and `build_release_wrappers` installs its `bake` and `bakefile` as the first process.
 
 The matrix, one module per area: `test_inline.py` and `test_project_states.py` (fresh, healthy, gutted, missing a dependency, stale lock), `test_bakefile_selection.py` (`-C`, `--chdir=`, `-C=`, `--file-name`, `-g`, the global fallback), `test_no_bakefile.py`, `test_exit_codes.py` (a failing task, Ctrl+C), `test_output.py` (a crashing task's rich traceback, log output silent and with `-vv`), `test_nested.py` (a nested `bake` from a task) and `test_version_pairs.py`.
+
+`tests/e2e/bakelib/` uses the same harness for bakelib commands that need a real environment: `test_clean.py` runs `bake clean` and `bake clean --all` in a Project-level `.venv`, which they remove while bake runs from it.
 
 ```bash
 bake test-e2e
