@@ -144,14 +144,15 @@ class StepBatch:
                 self._print_ended(skip_gaps=True)
 
     @contextmanager
-    def step(self, name: str, *, index: int | None = None) -> Generator[None]:
+    def step(self, name: str, *, index: int | None = None, fold: bool = True) -> Generator[None]:
         # index tells apart rows sharing a name
         index = self._names.index(name) if index is None else index
         row = _Row(
             self._drawn,
             index,
             self._lock,
-            trim=self._drawn is not None,
+            # a row that keeps its output on a pass keeps every command's lines
+            trim=self._drawn is not None and fold,
             on_process_started=self._process_started,
         )
         started = self._now()
@@ -160,7 +161,7 @@ class StepBatch:
 
         # a worker thread starts with no current step, so the row is set here, in the worker
         def ended(exit_code: int, entered: _Step) -> None:
-            self._step_ended(index, row, exit_code, started, entered)
+            self._step_ended(index, row, exit_code, started, entered, fold=fold)
 
         entered = _Step(
             row, name, self._outer, self._name_width, quiet_commands=self._quiet_commands
@@ -169,7 +170,7 @@ class StepBatch:
             yield
 
     def _step_ended(
-        self, index: int, row: _Row, exit_code: int, started: float, ended: _Step
+        self, index: int, row: _Row, exit_code: int, started: float, ended: _Step, *, fold: bool
     ) -> None:
         now = self._now()
         with self._print_lock:
@@ -182,7 +183,7 @@ class StepBatch:
                 self._ended[index] = (row.record, exit_code, now - started, ended)
                 self._print_ended(skip_gaps=False)
                 return
-            if exit_code and self._show_fail_output:
+            if (exit_code and self._show_fail_output) or not (exit_code or fold):
                 lines += gutter_block(row.record)
             if self._host is not None:
                 self._host.keep(lines)
