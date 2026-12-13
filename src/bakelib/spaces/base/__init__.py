@@ -3,6 +3,7 @@ from ._managed_content import ManagedSyncStep
 from .migration import Migration
 from .space import BaseSpace
 from .steps import (
+    DIST_DOWNLOAD_DIRS,
     LINT_DEFAULT_TIER,
     LINT_PHASES,
     LINT_TIERS,
@@ -19,6 +20,7 @@ from .steps import (
     BuildTarget,
     CiStep,
     DeployJob,
+    DistDownload,
     LintStep,
     LintSteps,
     OptIn,
@@ -34,6 +36,7 @@ from .steps import (
 )
 
 __all__ = [
+    "DIST_DOWNLOAD_DIRS",
     "LINT_DEFAULT_TIER",
     "LINT_GIT_HOOK",
     "LINT_PHASES",
@@ -52,6 +55,7 @@ __all__ = [
     "BuildTarget",
     "CiStep",
     "DeployJob",
+    "DistDownload",
     "GitHook",
     "GitStage",
     "LintStep",

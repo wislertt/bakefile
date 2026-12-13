@@ -28,6 +28,7 @@ TOOLS_TIER: SetupDevTier = "tools"
 BREW_MACHINE_LOCK = "brew"
 RUSTUP_MACHINE_LOCK = "rustup"
 FNOX_MACHINE_LOCK = "fnox"
+DIST_DOWNLOAD_DIRS: dict[DistDownload, str] = {"merged": "dist", "by-target": "artifacts"}
 
 
 @dataclass(frozen=True)

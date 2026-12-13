@@ -1,12 +1,13 @@
 import subprocess
 from typing import TYPE_CHECKING, ClassVar, Literal, get_args
 
+from bakelib.spaces.base.steps import DIST_DOWNLOAD_DIRS
 from bakelib.spaces.lib.publisher import Publisher
 
 if TYPE_CHECKING:
     import zerv
 
-DIST = "dist"
+DIST = DIST_DOWNLOAD_DIRS["merged"]
 PyPIRegistry = Literal["test-pypi", "pypi"]
 
 

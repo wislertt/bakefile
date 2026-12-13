@@ -134,7 +134,7 @@ class MyBakebook(ZervFlowGitHubActionsSpace, PythonLibSpace):
 
 - `permissions`: the GitHub token permissions, a scope mapped to a `TokenPermission` whose reason becomes the line's comment. The job grants `contents: read` too, unless `permissions` names `contents`.
 - `publisher`: the Registry's `Publisher` class. When its `needs_version` is true, the job needs `zerv-versioning`, sets `VERSION` from zerv's `version_format` output and runs `bake deploy --version "$VERSION"`, as `bake deploy` itself reads the same two ClassVars. A Registry with no Publisher gives any class with those two ClassVars, or `None` for no version.
-- `dist`: what the job downloads after `build`: `"merged"` (every `dist-*` artifact into `dist/`, the default), `"by-target"` (one folder per target under `artifacts/`) or `None` (nothing, and no `build` need).
+- `dist`: what the job downloads after `build`: `"merged"` (every `dist-*` artifact into `dist/`, the default), `"by-target"` (one folder per target under `artifacts/`) or `None` (nothing, and no `build` need). A deploy step reads those files from `DIST_DOWNLOAD_DIRS[dist]`, which `bakelib` exports.
 - `reusable`: `True` to upload from a generated `deploy-<registry>.yml` that ci and cd call, as crates.io accepts and PyPI does not. Defaults to `False`, an inline job.
 - `auth`: a step's YAML text at column 0, ending in a blank line, run before `bake deploy`.
 - `token`: an expression the deploy step passes as `BAKE_PUBLISH_TOKEN`, such as the auth step's output.
