@@ -264,11 +264,14 @@ class Bare(_DeployableSpace): ...
 
 class TestBare:
     @pytest.mark.parametrize("name", ["build", "deploy", "bd"])
-    def test_a_command_with_no_steps_passes(self, real_ctx: Context, name: str) -> None:
+    def test_a_command_with_no_steps_passes_and_says_nothing_to_run(
+        self, real_ctx: Context, name: str
+    ) -> None:
         result = invoke(Bare(), [name], real_ctx)
 
         assert result.exit_code == 0, result.output
         assert commands_ran(result.output) == []
+        assert f"Nothing to run: no step of {name} is selected." in strip_ansi(result.output)
 
     def test_check_deploy_with_no_checks_passes_and_says_so(self, real_ctx: Context) -> None:
         result = invoke(Bare(), ["check-deploy"], real_ctx)

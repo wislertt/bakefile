@@ -313,13 +313,6 @@ class TestOptionalVersionContext:
 
 
 class TestCommandsNotAvailable:
-    def test_command_not_available(self, mock_ctx: Context) -> None:
-        base_space = MinimalTestSpace()
-        with mock_ctx:
-            with pytest.raises(typer.Exit) as exc_info:
-                base_space.test()
-            assert exc_info.value.exit_code == 1
-
     def test_test_integration_command_not_available(self, mock_ctx: Context) -> None:
         base_space = MinimalTestSpace()
         with mock_ctx:

@@ -1,0 +1,109 @@
+import io
+from pathlib import Path
+
+import pytest
+
+from bake import Context, context
+from bake.ui.logger import strip_ansi
+from bakelib import PythonSpace
+from tests.utils.runs import Run
+from tests.utils.stepped import invoke
+
+COVERAGE = "--cov=src --cov-report=html --cov-report=term-missing --cov-report=xml"
+
+
+@pytest.fixture
+def project(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    monkeypatch.chdir(tmp_path)
+    return tmp_path
+
+
+@pytest.fixture
+def ctx(project: Path) -> Context:
+    return context(chdir=project, dry_run=True)
+
+
+def _folders(project: Path, *names: str) -> None:
+    for name in names:
+        (project / "tests" / name).mkdir(parents=True)
+
+
+def _pytest_ran(runs: list[Run]) -> list[str]:
+    return [run.cmd for run in runs if run.cmd.startswith("uv run pytest")]
+
+
+@pytest.mark.parametrize(
+    ("args", "expected"),
+    [
+        ([], ["tests/unit/"]),
+        (["-s"], ["tests/unit/", "tests/integration/"]),
+        (["-a"], ["tests/unit/", "tests/integration/", "tests/e2e/"]),
+        (["--tier", "integration"], ["tests/integration/"]),
+        (["--tier", "e2e"], ["tests/e2e/"]),
+    ],
+)
+def test_test_runs_pytest_on_the_folders_of_the_selected_tiers(
+    args: list[str], expected: list[str], project: Path, ctx: Context, runs: list[Run]
+) -> None:
+    _folders(project, "unit", "integration", "e2e")
+
+    result = invoke(PythonSpace(), ["test", *args], ctx)
+
+    assert result.exit_code == 0, result.output
+    assert _pytest_ran(runs) == [f"uv run pytest {path} {COVERAGE}" for path in expected]
+
+
+def test_test_passes_durations_to_pytest(project: Path, ctx: Context, runs: list[Run]) -> None:
+    _folders(project, "unit")
+
+    result = invoke(PythonSpace(), ["test", "--durations", "5"], ctx)
+
+    assert result.exit_code == 0, result.output
+    assert _pytest_ran(runs) == [f"uv run pytest tests/unit/ {COVERAGE} --durations=5"]
+
+
+def test_a_missing_test_folder_adds_no_step(project: Path, ctx: Context) -> None:
+    _folders(project, "unit", "e2e")
+
+    result = invoke(PythonSpace(), ["test", "--plan"], ctx)
+
+    assert result.exit_code == 0, result.output
+    assert "pytest-unit" in result.output
+    assert "pytest-e2e" in result.output
+    assert "pytest-integration" not in result.output
+
+
+def test_test_runs_tests_folder_when_there_is_no_unit_folder(
+    project: Path, ctx: Context, runs: list[Run]
+) -> None:
+    (project / "tests").mkdir()
+
+    result = invoke(PythonSpace(), ["test"], ctx)
+
+    assert result.exit_code == 0, result.output
+    assert _pytest_ran(runs) == [f"uv run pytest tests/ {COVERAGE}"]
+
+
+@pytest.mark.parametrize(("folders", "args"), [((), []), (("unit",), ["--tier", "integration"])])
+def test_test_with_no_suite_to_run_says_nothing_to_run_and_exits_0(
+    folders: tuple[str, ...], args: list[str], project: Path, ctx: Context, runs: list[Run]
+) -> None:
+    _folders(project, *folders)
+
+    result = invoke(PythonSpace(), ["test", *args], ctx)
+
+    assert result.exit_code == 0, result.output
+    assert "Nothing to run: no step of test is selected." in strip_ansi(result.output)
+    assert runs == []
+
+
+@pytest.mark.usefixtures("runs")
+def test_a_passing_pytest_step_keeps_its_output(
+    project: Path, real_ctx: Context, terminal: io.StringIO
+) -> None:
+    _folders(project, "unit")
+
+    result = invoke(PythonSpace(), ["test"], real_ctx)
+
+    assert result.exit_code == 0, result.output
+    assert strip_ansi(terminal.getvalue()).splitlines()[:2] == ["test", "● pytest-unit"]

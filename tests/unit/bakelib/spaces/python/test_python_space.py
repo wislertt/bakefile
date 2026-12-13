@@ -105,18 +105,6 @@ class TestPythonSpace:
 
         assert command in strip_ansi(capsys.readouterr().err)
 
-    def test_runs_pytest_with_coverage(
-        self, mock_ctx: Context, capsys: pytest.CaptureFixture
-    ) -> None:
-        python_space = PythonSpace()
-        with mock_ctx:
-            python_space.test()
-        captured = capsys.readouterr()
-        capture_err = strip_ansi(captured.err)
-        assert "pytest" in capture_err
-        assert "--cov=src" in capture_err
-        assert "--cov-report=html" in capture_err
-
     def test_setup_dev_runs_uv_sync(self, mock_ctx: Context, capsys: pytest.CaptureFixture) -> None:
         python_space = PythonSpace()
         with mock_ctx:
@@ -340,25 +328,3 @@ class TestPythonSpace:
         assert "--cov=abcs_dk" in capture_err
         assert '-m "not slow"' in capture_err
         assert "--cov-report=term --cov-report=xml" in capture_err
-
-    def test_test_command_forwards_durations(
-        self, mock_ctx: Context, capsys: pytest.CaptureFixture
-    ) -> None:
-        python_space = PythonSpace()
-        with mock_ctx:
-            python_space.test(durations=5)
-        captured = capsys.readouterr()
-        capture_err = strip_ansi(captured.err)
-        assert "tests/unit/" in capture_err
-        assert "--durations=5" in capture_err
-
-    def test_test_command_omits_durations_by_default(
-        self, mock_ctx: Context, capsys: pytest.CaptureFixture
-    ) -> None:
-        python_space = PythonSpace()
-        with mock_ctx:
-            python_space.test()
-        captured = capsys.readouterr()
-        capture_err = strip_ansi(captured.err)
-        assert "--durations" not in capture_err
-        assert "-n auto" not in capture_err

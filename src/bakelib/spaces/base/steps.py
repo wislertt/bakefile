@@ -14,6 +14,7 @@ TokenAccess = Literal["read", "write"]
 LintTier = Literal["fast", "slow"]
 SetupDevTier = Literal["project", "tools", "platform"]
 UpdateTier = SetupDevTier
+TestTier = Literal["unit", "integration", "e2e"]
 LINT_PHASES = ("pre-format", "format", "check")
 LINT_TIERS: tuple[LintTier, ...] = get_args(LintTier)
 LINT_DEFAULT_TIER: LintTier = "fast"
@@ -100,6 +101,18 @@ UPDATE_DEFAULT_TIER = SETUP_DEV_DEFAULT_TIER
 UPDATE_POST_PHASE = "post"
 
 
+@dataclass(frozen=True)
+class TestStep(Step):
+    _: KW_ONLY
+    tier: str = "unit"
+
+
+TEST_PHASES = ("prepare", "test")
+TEST_TIERS: tuple[TestTier, ...] = get_args(TestTier)
+TEST_DEFAULT_TIER: TestTier = "unit"
+
+
 LintSteps = Steps[LintStep]
 SetupDevSteps = Steps[SetupDevStep]
 UpdateSteps = Steps[UpdateStep]
+TestSteps = Steps[TestStep]

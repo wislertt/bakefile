@@ -416,7 +416,8 @@ Every stepped command takes these flags, and each is also a Python argument (`se
 
 All three commands take `-s` and `-f`. The default of `bake setup-dev` and `bake update` is already their top tier, so there `-s` changes the selection only after `-f` (`-ff -s` runs the same steps as `-f`), or when a Space declares a lower default tier.
 
-- Lint keeps going after a failure, so one run shows everything to fix. Setup-dev and update stop at the first failure, so a later step never runs on a broken state. `--fail-fast` and `--no-fail-fast` flip either default.
+- Lint keeps going after a failure, so one run shows everything to fix. Test, setup-dev, update, build, deploy and bd stop at the first failure, so a later step never runs on a broken state: a test step never runs after its `prepare` step failed. `--fail-fast` and `--no-fail-fast` flip either default.
+- A run whose selection holds no step prints `Nothing to run: no step of <command> is selected.` and exits 0, with no tally: `bake test --tier e2e` in a project with no end-to-end tests, or `bake build` in one with no build steps.
 - Under fail fast, a failure among steps running at the same time lets the running ones finish and starts no new step.
 - `--help` describes `-s`, `-f` and `--tier` without naming a tier, so it stays right for a bakebook that added one. `--plan` shows the tiers.
 - CI runs `bake lint --all-tiers` ([lint.yml](/bakelib/managed-content#the-zerv-flow)), so a tier a project adds is checked in CI with no change to the workflow.

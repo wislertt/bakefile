@@ -4,7 +4,7 @@ import sys
 from collections.abc import Mapping
 from pathlib import Path
 from textwrap import dedent
-from typing import Annotated
+from typing import Annotated, Any
 
 import typer
 import zerv
@@ -28,6 +28,7 @@ from bakelib import (
     PythonLibSpace,
     RenovateSpace,
     SecurityGitHubActionsSpace,
+    TestStep,
     UpdateStep,
     UpdateSteps,
     ZervFlowFactory,
@@ -91,8 +92,10 @@ class MyBakebook(
         "check": ForeachCommand(),
     }
 
-    def test(self, durations: params.DurationsOption = None) -> None:
-        self._test(tests_paths="tests/unit/", parallel=True, durations=durations)
+    def _pytest_step(self, tests_paths: str, *, tier: str, **test_options: Any) -> TestStep:
+        return super()._pytest_step(
+            tests_paths, tier=tier, parallel=True, coverage_report=tier != "e2e", **test_options
+        )
 
     def test_integration(
         self,

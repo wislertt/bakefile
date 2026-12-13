@@ -1,15 +1,18 @@
 import shlex
-from typing import NoReturn
+from typing import NoReturn, Unpack
 
 import typer
 
-from bake import Bakebook, command, console
+from bake import Bakebook, SteppedOptions, command, console, stepped_command
 from bake.utils.constants import (
     DEFAULT_BAKE_LOG_PRETTY,
     DEFAULT_BAKEBOOK_NAME,
     DEFAULT_FILE_NAME,
 )
+from bakelib._params import DurationsOption
 from bakelib.bakebooks.misc import CleanUtils
+
+from .steps import TEST_DEFAULT_TIER, TEST_PHASES, TEST_TIERS, TestSteps
 
 
 def command_not_available(command_name: str) -> None:
@@ -24,9 +27,14 @@ class _CoreSpace(CleanUtils, Bakebook):
     def _method_not_available(self, method_name: str) -> NoReturn:
         raise NotImplementedError(f"{self.__class__.__name__} must implement {method_name}()")
 
-    @command(help="Run unit tests")
-    def test(self) -> None:
-        self._command_not_available("test")
+    @stepped_command(
+        help="Run tests (unit by default; -s adds integration, -a runs all)", fail_fast=True
+    )
+    def test(self, durations: DurationsOption = None, **_: Unpack[SteppedOptions]) -> TestSteps:
+        return self._get_test_steps(durations=durations)
+
+    def _get_test_steps(self, **_: object) -> TestSteps:
+        return TestSteps(phases=TEST_PHASES, tiers=TEST_TIERS, default_tier=TEST_DEFAULT_TIER)
 
     @command(help="Run integration tests")
     def test_integration(self) -> None:

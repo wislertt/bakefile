@@ -947,6 +947,9 @@ def run_stepped(
     if plan:
         stepped.show()
         return
+    if not any(item.selected for item in stepped.planned):
+        console.info(f"Nothing to run: no step of {command} is selected.", **console.VERBATIM)
+        return
     options = StepRunOptions(fail_fast=fail_fast, concurrency=concurrency)
     run_stepped_command(
         ctx, command, stepped.planned, options, verbose=verbose, contexts=stepped.contexts
