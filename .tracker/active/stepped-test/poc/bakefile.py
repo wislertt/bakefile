@@ -72,7 +72,7 @@ class Poc(Bakebook):
                         "sleep 0.5 && echo 'Compiling zerv v0.1.0 ... (200 lines of cargo log)'"
                     ),
                     at="prepare",
-                    tier=("unit", "integration", "e2e"),  # ty: ignore[invalid-argument-type]  # PoC: the monkeypatch above accepts a tuple
+                    tier=("unit", "integration", "e2e"),
                     help="Build the python extension the python tests import",
                 ),
                 "rust-unit": Step(
