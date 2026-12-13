@@ -52,7 +52,10 @@ class RustLibSpace(RustSpace, BaseLibSpace):
     ) -> Steps[Step]:
         self.get_publisher(registry)
         return self._get_deploy_steps(
-            self._determine_new_version(version), registry=registry, token=token, dry_run=dry_run
+            version=self._determine_new_version(version),
+            registry=registry,
+            token=token,
+            dry_run=dry_run,
         )
 
     def bd(
@@ -112,15 +115,15 @@ class RustLibSpace(RustSpace, BaseLibSpace):
 
     def _get_deploy_steps(
         self,
-        version: str | None,
         *,
+        version: str | None = None,
         registry: str,
         token: str | None = None,
         dry_run: bool = False,
         **options: object,
     ) -> Steps[Step]:
         steps = super()._get_deploy_steps(
-            version, registry=registry, token=token, dry_run=dry_run, **options
+            version=version, registry=registry, token=token, dry_run=dry_run, **options
         )
         if registry not in CratesPublisher.valid_registries:
             return steps

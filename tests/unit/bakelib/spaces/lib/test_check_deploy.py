@@ -1,3 +1,4 @@
+import email.message
 import hashlib
 import io
 import json
@@ -9,7 +10,7 @@ from typing import Any
 
 import pytest
 
-from bake import Context
+from bake import Bakebook, Context
 from bake.ui.logger import strip_ansi
 from bakelib import PythonLibSpace
 from bakelib.spaces.lib import registry
@@ -60,9 +61,9 @@ def output(result: Any) -> str:
     return " ".join(strip_ansi(result.output).split())
 
 
-def check(space: object, registry_name: str, ctx: Context) -> Any:
+def check(space: Bakebook, registry_name: str, ctx: Context) -> Any:
     return invoke(
-        space,  # ty: ignore[invalid-argument-type]
+        space,
         ["check-deploy", "--registry", registry_name, "--version", "1.2.3"],
         ctx,
     )
@@ -213,7 +214,7 @@ class FakeUrlopen:
         url = request.full_url
         self.urls.append(url)
         if url not in self.answers:
-            raise urllib.error.HTTPError(url, 404, "Not Found", {}, None)  # ty: ignore[invalid-argument-type]
+            raise urllib.error.HTTPError(url, 404, "Not Found", email.message.Message(), None)
         return io.BytesIO(json.dumps(self.answers[url]).encode())
 
 

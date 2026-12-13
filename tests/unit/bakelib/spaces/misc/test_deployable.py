@@ -3,13 +3,13 @@ import re
 import sys
 from collections.abc import Generator
 from pathlib import Path
-from typing import Annotated
+from typing import Annotated, Unpack
 from unittest.mock import MagicMock, patch
 
 import pytest
 import typer
 
-from bake import Context, Step, Steps
+from bake import Context, Step, SteppedOptions, Steps
 from bake.ui.logger import strip_ansi
 from bakelib import BaseDeployableSpace, BaseServiceUtils, BaseVersionedDeployableSpace
 from tests.utils.stepped import commands_ran, echo, invoke, plan_every_stepped_command
@@ -60,8 +60,8 @@ class Docker(BaseVersionedDeployableSpace):
         steps = super()._get_build_steps(version, **options)
         return steps.add({"image-build": Step(echo(self, f"build-{version}"))})
 
-    def _get_deploy_steps(self, version: str | None, **options: object) -> Steps[Step]:
-        steps = super()._get_deploy_steps(version, **options)
+    def _get_deploy_steps(self, *, version: str | None = None, **options: object) -> Steps[Step]:
+        steps = super()._get_deploy_steps(version=version, **options)
         return steps.add({"image-deploy": Step(echo(self, f"deploy-{version}"))})
 
     def _get_check_deploy_steps(self, version: str, **options: object) -> Steps[Step]:
@@ -226,23 +226,23 @@ EnvOption = Annotated[str, typer.Option(help="Env to deploy to")]
 
 
 class EnvService(Docker):
-    def deploy(  # ty: ignore[incompatible-method-override]
-        self, version: str | None = None, env: EnvOption = "dev"
+    def deploy(
+        self, version: str | None = None, env: EnvOption = "dev", **_: Unpack[SteppedOptions]
     ) -> Steps[Step]:
-        return self._get_deploy_steps(version, env=env)
+        return self._get_deploy_steps(version=version, env=env)
 
     def _get_deploy_steps(  # ty: ignore[incompatible-method-override]
-        self, version: str | None, *, env: str = "dev", **options: object
+        self, *, version: str | None = None, env: str = "dev", **options: object
     ) -> Steps[Step]:
-        steps = super()._get_deploy_steps(version, **options)
+        steps = super()._get_deploy_steps(version=version, **options)
         return steps.add({"env-rollout": Step(echo(self, f"rollout-{env}"))})
 
 
 class TypoEnvService(Docker):
     def _get_deploy_steps(  # ty: ignore[incompatible-method-override]
-        self, version: str | None, *, env: str = "dev", **options: object
+        self, *, version: str | None = None, env: str = "dev", **options: object
     ) -> Steps[Step]:
-        return super()._get_deploy_steps(version, envv=env, **options)
+        return super()._get_deploy_steps(version=version, envv=env, **options)
 
 
 class TestOptions:

@@ -86,7 +86,7 @@ class BaseLibSpace(BaseVersionedDeployableSpace):
         **_: Unpack[SteppedOptions],
     ) -> Steps[Step]:
         self.get_publisher(registry)
-        return self._get_deploy_steps(None, registry=registry, token=token, dry_run=dry_run)
+        return self._get_deploy_steps(registry=registry, token=token, dry_run=dry_run)
 
     def bd(  # ty: ignore[incompatible-method-override]
         self,
@@ -149,15 +149,15 @@ class BaseLibSpace(BaseVersionedDeployableSpace):
 
     def _get_deploy_steps(  # ty: ignore[incompatible-method-override]
         self,
-        version: str | None,
         *,
+        version: str | None = None,
         registry: str,
         token: str | None = None,
         dry_run: bool = False,
         **options: object,
     ) -> Steps[Step]:
         _ = registry, token, dry_run
-        return super()._get_deploy_steps(version, **options)
+        return super()._get_deploy_steps(version=version, **options)
 
     def _publish_token(self, token: str | None) -> str | None:
         if token:

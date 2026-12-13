@@ -158,7 +158,7 @@ class Infra(BaseDeployableSpace):
 bakebook = Infra()
 ```
 
-`BaseVersionedDeployableSpace` fits a Service that ships an artifact, such as a Docker image. `build`, `bd` and `check-deploy` resolve the version from git through zerv when `--version` is not given; `bd` resolves it once and passes the same value to both members, so the image you build is the one you deploy. `deploy` takes `--version` too but leaves it as given, so a Space can read it off the built image instead. Each builder takes the version first:
+`BaseVersionedDeployableSpace` fits a Service that ships an artifact, such as a Docker image. `build`, `bd` and `check-deploy` resolve the version from git through zerv when `--version` is not given; `bd` resolves it once and passes the same value to both members, so the image you build is the one you deploy. `deploy` takes `--version` too but leaves it as given, so a Space can read it off the built image instead. The build and check-deploy builders take the version first; the deploy builder takes it by keyword, as `version=`, since it may be `None`:
 
 ```python
 from bake import Step, Steps
@@ -172,8 +172,8 @@ class Api(BaseVersionedDeployableSpace):
         steps = super()._get_build_steps(version, **options)
         return steps.add({"image-build": Step(lambda: self.ctx.run(f"docker build -t api:{version} ."))})
 
-    def _get_deploy_steps(self, version: str | None, **options: object) -> Steps[Step]:
-        steps = super()._get_deploy_steps(version, **options)
+    def _get_deploy_steps(self, *, version: str | None = None, **options: object) -> Steps[Step]:
+        steps = super()._get_deploy_steps(version=version, **options)
         return steps.add({"image-push": Step(lambda: self.ctx.run(f"docker push api:{version}"))})
 
 
@@ -222,7 +222,7 @@ TargetOption = Annotated[str | None, typer.Option(help="Rust target to build for
 
 
 class MyBakebook(PythonLibSpace):
-    def build(  # ty: ignore[incompatible-method-override]
+    def build(
         self,
         version: params.BuildVersionOption = None,
         target: TargetOption = None,

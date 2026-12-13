@@ -123,7 +123,7 @@ class BaseVersionedDeployableSpace(BaseDeployableSpace):
     def deploy(
         self, version: DeployVersionOption = None, **_: Unpack[SteppedOptions]
     ) -> Steps[Step]:
-        return self._get_deploy_steps(version)
+        return self._get_deploy_steps(version=version)
 
     def bd(self, version: BdVersionOption = None, **_: Unpack[SteppedOptions]) -> Steps[Step]:
         resolved = self._determine_new_version(version)
@@ -142,9 +142,7 @@ class BaseVersionedDeployableSpace(BaseDeployableSpace):
         _ = version
         return super()._get_build_steps(**options)
 
-    def _get_deploy_steps(  # ty: ignore[incompatible-method-override]
-        self, version: str | None, **options: object
-    ) -> Steps[Step]:
+    def _get_deploy_steps(self, *, version: str | None = None, **options: object) -> Steps[Step]:
         _ = version
         return super()._get_deploy_steps(**options)
 
