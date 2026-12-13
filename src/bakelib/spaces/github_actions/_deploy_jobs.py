@@ -105,6 +105,12 @@ def _reject_invalid_deploy_jobs(
                 f"{where}: {workflow} deploys to {deploy.registry!r} twice; list each Registry "
                 f"once per workflow"
             )
+        for earlier in deploy.after:
+            if earlier not in registries:
+                raise ManagedContentError(
+                    f"{where}: after names {earlier!r}, which {workflow} does not deploy before "
+                    f"it; list the deploy to {earlier!r} earlier in {workflow}, or drop it"
+                )
         registries.add(deploy.registry)
         if deploy.when is None:
             continue
@@ -174,11 +180,16 @@ def _steps(registry_job: RegistryJob, install: str) -> str:
     )
 
 
+def _job_needs(deploy: DeployJob, registry_job: RegistryJob) -> list[str]:
+    needs = [BUILD_JOB] if registry_job.dist else []
+    needs += [VERSIONING_JOB] if _version(registry_job) else []
+    needs += [PRE_RELEASE_JOB] if deploy.when else []
+    return needs + [f"deploy-{registry}" for registry in deploy.after]
+
+
 def _head(deploy: DeployJob, registry_job: RegistryJob, job: str) -> str:
     version = _version(registry_job)
-    needs = [BUILD_JOB] if registry_job.dist else []
-    needs += [VERSIONING_JOB] if version else []
-    needs += [PRE_RELEASE_JOB] if deploy.when else []
+    needs = _job_needs(deploy, registry_job)
     gates = _needs(needs) if needs else ""
     gates += _if([deploy.when]) if deploy.when else ""
     gates += ALLOW_FAIL if deploy.allow_fail else ""

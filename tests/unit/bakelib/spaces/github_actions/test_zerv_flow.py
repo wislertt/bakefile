@@ -2004,6 +2004,19 @@ class BringsOwnPypi(BaseSpace):
 class OverridesPypi(BringsOwnPypi, PicksShippedPythonLib): ...
 
 
+class DeploysTestPypiAfterPypi(PicksShippedPythonLib):
+    def _get_deploy_jobs(self) -> list[DeployJob]:
+        return [
+            DeployJob("cd", "pypi"),
+            DeployJob("cd", "test-pypi", allow_fail=True, after=("pypi",)),
+        ]
+
+
+class DeploysAfterALaterRegistry(PicksShippedPythonLib):
+    def _get_deploy_jobs(self) -> list[DeployJob]:
+        return [DeployJob("cd", "test-pypi", after=("pypi",)), DeployJob("cd", "pypi")]
+
+
 class DeploysToAnUnknownRegistry(PicksShippedPythonLib):
     def _get_deploy_jobs(self) -> list[DeployJob]:
         return [DeployJob("cd", "npm")]
@@ -2170,6 +2183,24 @@ class TestDeployJobs:
             "                  UV_PUBLISH_URL: https://pypi.example.com\n"
             '              run: bake deploy --registry "$REGISTRY"\n'
         ) in text
+
+    def test_a_deploy_job_runs_after_the_registries_it_names(self, tmp_path: Path) -> None:
+        text = _sync(DeploysTestPypiAfterPypi, tmp_path)[CD]
+
+        assert "    deploy-pypi:\n        name: deploy-pypi\n        needs: build\n" in text
+        assert (
+            "    deploy-test-pypi:\n"
+            "        name: deploy-test-pypi\n"
+            "        needs: [build, deploy-pypi]\n"
+        ) in text
+
+    def test_after_naming_a_registry_not_deployed_earlier_fails(
+        self, tmp_path: Path, capsys: pytest.CaptureFixture
+    ) -> None:
+        err = _sync_error(DeploysAfterALaterRegistry, tmp_path, capsys)
+
+        assert "registry='test-pypi'" in err
+        assert "after names 'pypi', which cd does not deploy before it" in err
 
     def test_a_registry_no_space_brings_fails_listing_the_known_ones(
         self, tmp_path: Path, capsys: pytest.CaptureFixture

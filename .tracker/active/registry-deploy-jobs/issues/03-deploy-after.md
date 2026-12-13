@@ -6,8 +6,12 @@ Status: ready-for-agent
 
 **Blocked by:** 01
 
-- [ ] A job with `after` needs `deploy-<registry>` for each Registry it names, beside its other needs
-- [ ] `after` naming a Registry the workflow does not deploy to earlier fails sync, naming the job and the Registry
+- [x] A job with `after` needs `deploy-<registry>` for each Registry it names, beside its other needs
+- [x] `after` naming a Registry the workflow does not deploy to earlier fails sync, naming the job and the Registry
 - [ ] Works for inline and caller (reusable) jobs
-- [ ] Tests at the rendered-file seam for the needs and the error
-- [ ] Docs describe `after`
+- [x] Tests at the rendered-file seam for the needs and the error
+- [x] Docs describe `after`
+
+## Comments
+
+- 2026-12-13: implemented for inline jobs; `_job_needs()` in `src/bakelib/spaces/github_actions/_deploy_jobs.py` computes every deploy job's `needs`, `after` included, for any job kind. No caller (reusable) job exists before ticket 02, so the caller-job test for `after` lands once 02 merges; resolve this ticket then.
