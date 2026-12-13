@@ -54,6 +54,8 @@ class Step:
     parallel: bool = False
     machine_lock: str | None = None
     interactive: bool = False
+    # False keeps the output on a pass; unlike interactive, the step may be parallel
+    fold: bool = True
     # the rows it prints under its own, e.g. a foreach's: the plan pads every row to fit them
     nested_rows: tuple[str, ...] = ()
     help: str | None = None

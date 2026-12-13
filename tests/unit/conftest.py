@@ -1,3 +1,5 @@
+import importlib
+import io
 import re
 from collections.abc import Generator
 from pathlib import Path
@@ -13,6 +15,7 @@ from bake.utils.settings import bake_settings
 from bakelib.managed_content.testing import STAND_IN_GITIGNORE
 from bakelib.spaces.base import BaseSpace
 from bakelib.spaces.base import _tools as tools_module
+from tests.utils.stepped import NoLive
 
 
 class _InMemoryKeyring(keyring.backend.KeyringBackend):
@@ -69,6 +72,23 @@ def log_console(monkeypatch: pytest.MonkeyPatch) -> None:
     # under `bake test` on a terminal the console is interactive; most tests read the log shape
     monkeypatch.setattr(console.err, "is_interactive", False)
     monkeypatch.setattr(bake_settings, "github_actions", False)
+
+
+@pytest.fixture
+def terminal(
+    log_console: None, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
+) -> io.StringIO:
+    # an interactive terminal, where steps fold to rows; capfd swallows the commands' own output
+    _ = log_console, capfd
+    buf = io.StringIO()
+    tty = console.Console(
+        file=buf, force_terminal=True, color_system="standard", width=100, legacy_windows=False
+    )
+    monkeypatch.setattr(console, "err", tty)
+    monkeypatch.setattr(console.err, "is_interactive", True)
+    monkeypatch.setattr(importlib.import_module("bake.ui.run.step"), "_make_live", NoLive)
+    monkeypatch.setattr(importlib.import_module("bake.ui.run.step_batch"), "_make_live", NoLive)
+    return buf
 
 
 @pytest.fixture

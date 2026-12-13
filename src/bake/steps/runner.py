@@ -527,7 +527,7 @@ def _run_step_showing_its_traceback(
 
 def _run_alone(ctx: Context, name: str, step: Step, *, width: RowWidth) -> tuple[int, RowStatus]:
     # a folded row would hide the prompt of a step that may ask
-    collapse = not ctx.show_output and not step.interactive
+    collapse = not ctx.show_output and not step.interactive and step.fold
     row = None
     try:
         with ctx.step(name, collapse=collapse, name_width=width.value):
@@ -586,7 +586,7 @@ class _Together:
 
     def run_in_row(self, display: StepBatch, item: PlannedStep) -> int:
         try:
-            with display.step(item.name):
+            with display.step(item.name, fold=item.step.fold):
                 try:
                     _run_step_showing_its_traceback(self.ctx, item.step, self.stop)
                     self.statuses[item.name] = _row_status()
