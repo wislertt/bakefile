@@ -46,6 +46,7 @@ class DeployJob(NamedTuple):
     registry: str
     allow_fail: bool = False
     when: DeployWhen | None = None
+    after: tuple[str, ...] = ()
 
 
 class DeployVersion(Protocol):
