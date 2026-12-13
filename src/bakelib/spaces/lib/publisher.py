@@ -31,7 +31,6 @@ class Publisher(ABC):
     valid_registries: tuple[str, ...]
     version_format: ClassVar["zerv.OutputFormat"] = "semver"
     needs_version: ClassVar[bool] = False
-    deploy_version_help: ClassVar[str] = "Version to deploy"
 
     def __init__(self, registry: str) -> None:
         from bake import console

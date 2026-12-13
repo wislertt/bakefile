@@ -35,7 +35,6 @@ class RepoPinSources(CompanyPinSources):
 
 OUTGOING_CI = f"name: ci\njobs:\n    lint:\n        steps:\n            - uses: {OLD_PIN}\n"
 NEW_JOB_IN_CI = f"    lint:\n        steps:\n            - uses: {NEW_PIN}\n"
-# the upgraded template adds a fixed line and makes the pin an editable block
 UPGRADED_CI = (
     "name: ci\npermissions: {}\njobs:\n    lint:\n        steps:\n"
     f"            - uses: actions/checkout@{{% editable pin %}}{OLD_PIN.split('@')[1]}"
@@ -380,3 +379,29 @@ def test_update_bumps_pins_in_a_managed_workflow_whose_template_changed(
     assert ci.read_text().endswith(f"permissions: {{}}\njobs:\n{NEW_JOB_IN_CI}")
     lock = tomllib.loads((tmp_path / "bake.lock").read_text())["managed-content"]["ci.yml"]
     assert lock["editable"] == {"pin": NEW_PIN.split("@")[1]}
+
+
+def test_actions_up_leaves_the_lock_alone_when_the_refresh_is_excluded(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ci = tmp_path / "ci.yml"
+
+    def actions_up(cmd: str, **_kwargs: object) -> None:
+        if cmd.startswith("actions-up "):
+            ci.write_text(ci.read_text().replace(OLD_PIN, NEW_PIN))
+
+    monkeypatch.chdir(tmp_path)
+    with (
+        context(chdir=tmp_path, dry_run=False) as ctx,
+        patch.object(ctx, "run", side_effect=PostUpdateProcess(also=actions_up).run),
+    ):
+        UpgradedCi().managed_content_sync()
+        UpgradedCi().update(fast=2)
+        lock = (tmp_path / "bake.lock").read_text()
+        code = exit_code(
+            lambda: UpgradedCi().post_update(fast=2, exclude=["managed-content-refresh"])
+        )
+
+    assert code == 0
+    assert NEW_PIN in ci.read_text()
+    assert (tmp_path / "bake.lock").read_text() == lock

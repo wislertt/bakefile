@@ -2,9 +2,9 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-import typer.main
+from pydantic import PrivateAttr
 
-from bake import Context
+from bake import Context, Step, Steps
 from bake.ui.logger import strip_ansi
 from bakelib import PythonLibSpace
 from bakelib.spaces.lib.registry import RegistryRelease
@@ -23,6 +23,35 @@ class RustFirst(RustLibSpace, PythonLibSpace): ...
 class PythonFirst(PythonLibSpace, RustLibSpace): ...
 
 
+class Wheel(RustLibSpace, PythonLibSpace):
+    _built: list[tuple[str, str | None]] = PrivateAttr(default_factory=list)
+    _deployed: list[tuple[str | None, str | None]] = PrivateAttr(default_factory=list)
+
+    def _default_registry(self) -> str:
+        return "test-pypi"
+
+    def _get_build_steps(
+        self, version: str, *, target: str | None = None, **options: object
+    ) -> Steps[Step]:
+        self._built.append((version, target))
+        steps = super()._get_build_steps(version, target=target, **options)
+        return steps.add({"maturin-build": Step(lambda: None, help="Build the wheel")})
+
+    def _get_deploy_steps(
+        self,
+        *,
+        version: str | None = None,
+        registry: str | None = None,
+        token: str | None = None,
+        dry_run: bool = False,
+        **options: object,
+    ) -> Steps[Step]:
+        self._deployed.append((version, registry))
+        return super()._get_deploy_steps(
+            version=version, registry=registry, token=token, dry_run=dry_run, **options
+        )
+
+
 BOTH_ORDERS = pytest.mark.parametrize("space_class", [RustFirst, PythonFirst])
 
 
@@ -34,13 +63,6 @@ def output(result: Any) -> str:
 def cargo_toml(fake_registry: FakeRegistry) -> FakeRegistry:
     Path("Cargo.toml").write_text('[package]\nname = "demo-crate"\nversion = "0.1.0"\n')
     return fake_registry
-
-
-def option_help(space: BaseLibSpace, command: str, option: str) -> str:
-    group = typer.main.get_command(space._app)
-    assert isinstance(group, typer.main.TyperGroup)
-    params = {param.name: param for param in group.commands[command].params}
-    return getattr(params[option], "help", "")
 
 
 @BOTH_ORDERS
@@ -109,42 +131,76 @@ def test_deploy_to_pypi_checks_dist_against_the_version_in_pep440(
     assert result.exit_code == 0, result.output
 
 
-@pytest.mark.parametrize(
-    ("space_class", "registries"),
-    [
-        (RustFirst, "crates (default), pypi or test-pypi"),
-        (PythonFirst, "test-pypi (default), crates or pypi"),
-    ],
-)
-@pytest.mark.parametrize("command", ["deploy", "bd", "publish", "check-deploy"])
-def test_the_registry_help_lists_every_registry_default_first(
-    space_class: type[BaseLibSpace], registries: str, command: str
+def test_a_wheel_space_overriding_only_the_default_and_build_steps_deploys_to_its_default(
+    real_ctx: Context, cargo_toml: FakeRegistry
 ) -> None:
-    help_text = option_help(space_class(), command, "registry")
+    _ = cargo_toml
+    space = Wheel()
 
-    assert help_text == f"Registry to upload to: {registries}"
+    result = invoke(space, ["deploy", "--plan"], real_ctx)
+
+    assert result.exit_code == 0, result.output
+    assert space._deployed == [(None, "test-pypi")]
 
 
-def test_the_deploy_version_help_names_each_registrys_meaning() -> None:
-    help_text = option_help(PythonFirst(), "deploy", "version")
+def test_a_wheel_space_builds_with_its_own_steps_for_a_target(
+    real_ctx: Context, cargo_toml: FakeRegistry
+) -> None:
+    _ = cargo_toml
+    space = Wheel()
 
-    assert help_text == (
-        "test-pypi or pypi: Version every file in dist/ must have (not checked when not given); "
-        "crates: Version to upload the crate at (zerv flow when not given)"
+    result = invoke(
+        space,
+        ["build", "--version", PRE_RELEASE, "--target", "x86_64-apple-darwin", "--plan"],
+        real_ctx,
     )
 
+    assert result.exit_code == 0, result.output
+    assert "maturin-build" in output(result)
+    assert space._built == [(PEP440, "x86_64-apple-darwin")]
 
-@pytest.mark.parametrize(
-    ("space_class", "registry", "version"),
-    [
-        (PythonLibSpace, "Registry to upload to: test-pypi (default) or pypi", "dist/"),
-        (RustLibSpace, "Registry to upload to: crates (default)", "the crate"),
-    ],
-)
-def test_a_single_library_space_keeps_its_own_help(
-    space_class: type[BaseLibSpace], registry: str, version: str
+
+@pytest.mark.parametrize(("registry", "deployed"), [("pypi", PEP440), ("crates", PRE_RELEASE)])
+def test_bd_builds_in_pep440_and_deploys_in_the_registrys_format(
+    registry: str, deployed: str, real_ctx: Context, cargo_toml: FakeRegistry
 ) -> None:
-    space = space_class()
+    _ = cargo_toml
+    space = Wheel()
 
-    assert option_help(space, "deploy", "registry") == registry
-    assert version in option_help(space, "deploy", "version")
+    result = invoke(
+        space, ["bd", "--registry", registry, "--version", PRE_RELEASE, "--plan"], real_ctx
+    )
+
+    assert result.exit_code == 0, result.output
+    assert space._built == [(PEP440, None)]
+    assert space._deployed == [(deployed, registry)]
+
+
+def test_publish_resolves_the_version_as_bd_does(
+    real_ctx: Context, cargo_toml: FakeRegistry
+) -> None:
+    _ = cargo_toml
+    space = Wheel()
+
+    result = invoke(
+        space, ["publish", "--registry", "crates", "--version", PEP440, "--plan"], real_ctx
+    )
+
+    assert result.exit_code == 0, result.output
+    assert space._deployed == [(PRE_RELEASE, "crates")]
+
+
+def test_a_python_library_deploys_a_version_given_as_build_was_given_it(
+    real_ctx: Context, cargo_toml: FakeRegistry
+) -> None:
+    _ = cargo_toml
+    Path("dist").mkdir()
+    Path("dist", "demo-1.0.0-py3-none-any.whl").write_text("wheel")
+
+    result = invoke(
+        PythonLibSpace(),
+        ["deploy", "--registry", "pypi", "--version", "v1.0.0", "--token", "t"],
+        real_ctx,
+    )
+
+    assert result.exit_code == 0, result.output

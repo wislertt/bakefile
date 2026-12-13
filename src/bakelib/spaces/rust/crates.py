@@ -13,7 +13,6 @@ class CratesPublisher(Publisher):
     valid_registries: tuple[str, ...] = get_args(CratesRegistry)
     # cargo packs from source at upload time, so the version files must hold the version
     needs_version: ClassVar[bool] = True
-    deploy_version_help: ClassVar[str] = "Version to upload the crate at (zerv flow when not given)"
 
     def _upload_command(self, *, token: bool, check: bool) -> str:
         _ = token

@@ -15,9 +15,6 @@ class PyPIPublisher(Publisher):
 
     valid_registries: tuple[str, ...] = get_args(PyPIRegistry)
     version_format: ClassVar["zerv.OutputFormat"] = "pep440"
-    deploy_version_help: ClassVar[str] = (
-        f"Version every file in {DIST}/ must have (not checked when not given)"
-    )
 
     def _upload_command(self, *, token: bool, check: bool) -> str:
         if check:
