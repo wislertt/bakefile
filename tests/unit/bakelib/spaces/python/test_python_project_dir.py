@@ -2,7 +2,6 @@ import sys
 from pathlib import Path
 
 import pytest
-import typer
 
 from bake import Context, context
 from bake.manage.tool_pins import TOOL_PINS
@@ -86,7 +85,8 @@ class TestSubfolderProject:
             space.test_integration()
 
         assert [(run.cmd.split()[3], run.cwd) for run in _pytest_runs(runs)] == [
-            ("tests/", "python"),
+            ("tests/unit/", "python"),
+            ("tests/integration/", "python"),
             ("tests/integration/", "python"),
         ]
 
@@ -95,7 +95,7 @@ class TestSubfolderProject:
     ) -> None:
         (project / "tests" / "unit").mkdir(parents=True)
 
-        with dry, pytest.raises(typer.Exit):
+        with dry:
             SubfolderSpace().test_all()
 
         assert _pytest_runs(runs) == []

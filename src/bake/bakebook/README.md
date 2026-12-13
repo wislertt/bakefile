@@ -201,7 +201,12 @@ from bakelib import BaseSpace
 
 class MySpace(BaseSpace):
     # No tests in this repo: the test commands disappear and check-setup-dev skips its test step
-    __exclude_command_methods__: ClassVar[list[str]] = ["test", "test_all", "test_integration"]
+    __exclude_command_methods__: ClassVar[list[str]] = [
+        "test",
+        "test_all",
+        "test_integration",
+        "test_e2e",
+    ]
 ```
 
 **Hybrid API:**

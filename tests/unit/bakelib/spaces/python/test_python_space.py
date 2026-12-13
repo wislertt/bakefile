@@ -199,57 +199,6 @@ class TestPythonSpace:
         assert "--all-extras" in capture_err
         assert "--all-groups" in capture_err
 
-    def test_test_integration_with_verbose_adds_s_v_flags(
-        self, mock_ctx: Context, capsys: pytest.CaptureFixture
-    ) -> None:
-        python_space = PythonSpace()
-        with mock_ctx:
-            python_space.test_integration(verbose=True)
-        captured = capsys.readouterr()
-        assert "-s -v" in captured.err
-
-    def test_test_integration_without_verbose_no_extra_flags(
-        self, mock_ctx: Context, capsys: pytest.CaptureFixture
-    ) -> None:
-        python_space = PythonSpace()
-        with mock_ctx:
-            python_space.test_integration(verbose=False)
-        captured = capsys.readouterr()
-        assert "-s -v" not in captured.err
-
-    def test_test_integration_when_dir_doesnt_exist_calls_command_not_available(
-        self, mock_ctx: Context, capsys: pytest.CaptureFixture
-    ) -> None:
-        python_space = PythonSpace()
-        with patch("bakelib.spaces.python.space.Path") as mock_path:
-            mock_path.return_value.exists.return_value = False
-            with mock_ctx, pytest.raises(typer.Exit):
-                python_space.test_integration(verbose=False)
-        captured = capsys.readouterr()
-        assert "not available" in captured.err
-
-    def test_test_all_runs_all_tests_when_unit_tests_exist(
-        self, mock_ctx: Context, capsys: pytest.CaptureFixture
-    ) -> None:
-        python_space = PythonSpace()
-        with patch("bakelib.spaces.python.space.Path") as mock_path:
-            mock_path.return_value.exists.return_value = True
-            with mock_ctx:
-                python_space.test_all()
-        captured = capsys.readouterr()
-        assert "tests/" in captured.err
-
-    def test_test_all_calls_command_not_available_when_unit_tests_dont_exist(
-        self, mock_ctx: Context, capsys: pytest.CaptureFixture
-    ) -> None:
-        python_space = PythonSpace()
-        with patch("bakelib.spaces.python.space.Path") as mock_path:
-            mock_path.return_value.exists.return_value = False
-            with mock_ctx, pytest.raises(typer.Exit):
-                python_space.test_all()
-        captured = capsys.readouterr()
-        assert "not available" in captured.err
-
     def test_version_property_returns_version_from_pyproject(self, mock_ctx: Context) -> None:
         python_space = PythonSpace()
         with mock_ctx:

@@ -107,3 +107,47 @@ def test_a_passing_pytest_step_keeps_its_output(
 
     assert result.exit_code == 0, result.output
     assert strip_ansi(terminal.getvalue()).splitlines()[:2] == ["test", "● pytest-unit"]
+
+
+@pytest.mark.parametrize(
+    ("shortcut", "expected"),
+    [
+        ("test-integration", ["tests/integration/"]),
+        ("test-e2e", ["tests/e2e/"]),
+        ("test-all", ["tests/unit/", "tests/integration/", "tests/e2e/"]),
+    ],
+)
+def test_a_shortcut_runs_pytest_on_the_folders_of_its_tiers(
+    shortcut: str, expected: list[str], project: Path, ctx: Context, runs: list[Run]
+) -> None:
+    _folders(project, "unit", "integration", "e2e")
+
+    result = invoke(PythonSpace(), [shortcut], ctx)
+
+    assert result.exit_code == 0, result.output
+    assert _pytest_ran(runs) == [f"uv run pytest {path} {COVERAGE}" for path in expected]
+
+
+def test_a_shortcut_passes_durations_to_pytest(
+    project: Path, ctx: Context, runs: list[Run]
+) -> None:
+    _folders(project, "unit", "integration")
+
+    result = invoke(PythonSpace(), ["test-integration", "-d", "5"], ctx)
+
+    assert result.exit_code == 0, result.output
+    assert _pytest_ran(runs) == [f"uv run pytest tests/integration/ {COVERAGE} --durations=5"]
+
+
+def test_a_shortcut_plan_shows_its_tier_selected_and_runs_nothing(
+    project: Path, ctx: Context, runs: list[Run]
+) -> None:
+    _folders(project, "unit", "integration")
+
+    result = invoke(PythonSpace(), ["test-integration", "--plan"], ctx)
+
+    assert result.exit_code == 0, result.output
+    lines = strip_ansi(result.output).splitlines()
+    assert lines[0].split() == ["TIERS", "○", "unit", "●", "integration", "○", "e2e"]
+    assert "pytest-integration" in result.output
+    assert runs == []

@@ -4,6 +4,7 @@ from typing import NoReturn, Unpack
 import typer
 
 from bake import Bakebook, SteppedOptions, command, console, stepped_command
+from bake._params import PlanOption
 from bake.utils.constants import (
     DEFAULT_BAKE_LOG_PRETTY,
     DEFAULT_BAKEBOOK_NAME,
@@ -36,13 +37,25 @@ class _CoreSpace(CleanUtils, Bakebook):
     def _get_test_steps(self, **_: object) -> TestSteps:
         return TestSteps(phases=TEST_PHASES, tiers=TEST_TIERS, default_tier=TEST_DEFAULT_TIER)
 
-    @command(help="Run integration tests")
-    def test_integration(self) -> None:
-        self._command_not_available("test_integration")
+    @command(
+        help=(
+            "Run integration tests (= bake test --tier integration; use bake test for other flags)"
+        ),
+    )
+    def test_integration(self, plan: PlanOption = False, durations: DurationsOption = None) -> None:
+        self.test(tier=["integration"], plan=plan, durations=durations)
 
-    @command(help="Run all tests")
-    def test_all(self) -> None:
-        self._command_not_available("test_all")
+    @command(
+        help="Run end-to-end tests (= bake test --tier e2e; use bake test for other flags)",
+    )
+    def test_e2e(self, plan: PlanOption = False, durations: DurationsOption = None) -> None:
+        self.test(tier=["e2e"], plan=plan, durations=durations)
+
+    @command(
+        help="Run every test tier (= bake test -a; use bake test for other flags)",
+    )
+    def test_all(self, plan: PlanOption = False, durations: DurationsOption = None) -> None:
+        self.test(all_tiers=True, plan=plan, durations=durations)
 
     def _bake_command(self, args: str) -> str:
         obj = self.ctx.obj

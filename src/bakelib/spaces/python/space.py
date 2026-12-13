@@ -9,7 +9,6 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, ClassVar
 
 from bake import StrOrNoneCompletedProcess, console
-from bake._params import VerboseBoolOption
 from bake.manage.tool_pins import tool_run_args
 from bake.ui.logger import strip_ansi
 from bakelib.spaces.base import (
@@ -251,17 +250,6 @@ class PythonSpace(BaseSpace):
 
         self._python_run(cmd)
 
-    def test_integration(
-        self,
-        verbose: VerboseBoolOption = False,
-    ) -> None:
-        integration_tests_path = "tests/integration/"
-        if self._python_path(integration_tests_path).exists():
-            tests_path = integration_tests_path
-            self._test(tests_paths=tests_path, verbose=verbose)
-        else:
-            self._command_not_available("test_integration")
-
     def _get_test_steps(self, **options: object) -> TestSteps:
         durations = options.get("durations")
         unit = "tests/unit/" if self._python_path("tests/unit/").exists() else "tests/"
@@ -286,14 +274,6 @@ class PythonSpace(BaseSpace):
             fold=False,
             help=f"Run the {tier} tests in {tests_paths}",
         )
-
-    def test_all(self) -> None:
-        unit_tests_path = "tests/unit/"
-        if self._python_path(unit_tests_path).exists():
-            tests_path = "tests/"
-            self._test(tests_paths=tests_path)
-        else:
-            self._command_not_available("test_all")
 
     def _get_setup_dev_steps(self, **options: object) -> SetupDevSteps:
         upgrade = SetupDevStep(
