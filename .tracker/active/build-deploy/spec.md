@@ -115,7 +115,7 @@ BaseDeployableSpace              build, deploy, bd, check-deploy (no --version)
 - Options travel through the builders: a Space's builder ends in `**options` and passes them to `super()`; the base's builders take only what they know, so a typo fails with `unexpected keyword argument`.
 - Signatures are never merged: the Space that owns an option writes the command when it is the only one, otherwise the combining class does. A Space that adds an option to `build` or `deploy` also overrides `bd` when the join should take it.
 - `--registry` is one option name shared by the Library Spaces; each validates its own values and leaves its steps out for values it does not own.
-- ty: a builder taking a new option by name over a relaying base carries `# ty: ignore[incompatible-method-override]`.
+- ty: `SteppedOptions` is closed (PEP 728), so a command taking a new option by name needs no ignore. A builder taking a new option by name over a relaying base, or a command that drops a base parameter, carries `# ty: ignore[incompatible-method-override]`.
 - A step or context name in two member commands is an error, even with the same function: name each after what it serves.
 - Work that costs something twice guards itself on `self` and prints "already built in this run" the second time.
 - One context over a whole join is written by hand in the joined command's body.

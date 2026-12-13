@@ -33,7 +33,7 @@ class RustLibSpace(RustSpace, BaseLibSpace):
             return CratesPublisher(registry)
         return super().get_publisher(registry)
 
-    def build(  # ty: ignore[incompatible-method-override]
+    def build(
         self,
         version: BuildVersionOption = None,
         target: BuildTargetOption = None,
@@ -41,7 +41,7 @@ class RustLibSpace(RustSpace, BaseLibSpace):
     ) -> Steps[Step]:
         return self._get_build_steps(self._determine_new_version(version), target=target)
 
-    def deploy(  # ty: ignore[incompatible-method-override]
+    def deploy(
         self,
         *,
         registry: CratesRegistryOption = "crates",

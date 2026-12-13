@@ -117,23 +117,19 @@ class BaseDeployableSpace(BaseSpace):
 
 
 class BaseVersionedDeployableSpace(BaseDeployableSpace):
-    def build(  # ty: ignore[incompatible-method-override]
-        self, version: BuildVersionOption = None, **_: Unpack[SteppedOptions]
-    ) -> Steps[Step]:
+    def build(self, version: BuildVersionOption = None, **_: Unpack[SteppedOptions]) -> Steps[Step]:
         return self._get_build_steps(self._determine_new_version(version))
 
-    def deploy(  # ty: ignore[incompatible-method-override]
+    def deploy(
         self, version: DeployVersionOption = None, **_: Unpack[SteppedOptions]
     ) -> Steps[Step]:
         return self._get_deploy_steps(version)
 
-    def bd(  # ty: ignore[incompatible-method-override]
-        self, version: BdVersionOption = None, **_: Unpack[SteppedOptions]
-    ) -> Steps[Step]:
+    def bd(self, version: BdVersionOption = None, **_: Unpack[SteppedOptions]) -> Steps[Step]:
         resolved = self._determine_new_version(version)
         return Steps.join(self.build(resolved), self.deploy(resolved))
 
-    def check_deploy(  # ty: ignore[incompatible-method-override]
+    def check_deploy(
         self, version: CheckDeployVersionOption = None, **_: Unpack[SteppedOptions]
     ) -> Steps[Step]:
         return self._or_no_checks(

@@ -324,7 +324,7 @@ def test_build_adds_the_rust_target_only_when_given(
 
 
 class RustWheelSpace(RustSpace, PythonLibSpace):
-    def build(  # ty: ignore[incompatible-method-override]
+    def build(
         self,
         version: params.BuildVersionOption = None,
         target: params.BuildTargetOption = None,

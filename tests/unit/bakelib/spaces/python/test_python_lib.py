@@ -370,7 +370,7 @@ TargetOption = Annotated[str | None, typer.Option(help="Rust target to build for
 
 
 class ZervShaped(PythonLibSpace):
-    def build(  # ty: ignore[incompatible-method-override]
+    def build(
         self,
         version: params.BuildVersionOption = None,
         target: TargetOption = None,
