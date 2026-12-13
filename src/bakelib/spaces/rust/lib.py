@@ -2,12 +2,29 @@ from typing import Unpack
 
 from bake import Step, SteppedOptions, Steps
 from bakelib._params import BuildTargetOption, BuildVersionOption
+from bakelib.spaces.base import RegistryJob, TokenPermission
 from bakelib.spaces.lib import BaseLibSpace, Publisher
 from bakelib.spaces.lib.registry import check_registry_has_version
 from bakelib.utils.dry_run import remove_tree
 
 from .crates import TARGET_PACKAGE, CratesPublisher
 from .space import RustSpace
+
+CRATES_AUTH = """\
+- name: crates-io-auth
+  id: crates-io-auth
+  uses: rust-lang/crates-io-auth-action@3268eb413133e2960fa4ae0e963ca76380c54cd9 # v1.0.6
+
+"""
+# crates.io checks only the calling workflow, so ci and cd can share one reusable upload
+CRATES_JOB = RegistryJob(
+    {"id-token": TokenPermission("write", "upload by trusted publishing")},
+    publisher=CratesPublisher,
+    dist=None,
+    auth=CRATES_AUTH,
+    token="${{ steps.crates-io-auth.outputs.token }}",
+    reusable=True,
+)
 
 
 class RustLibSpace(RustSpace, BaseLibSpace):
@@ -21,6 +38,10 @@ class RustLibSpace(RustSpace, BaseLibSpace):
 
     def _default_registry(self) -> str:
         return "crates"
+
+    def _get_registry_jobs(self) -> dict[str, RegistryJob]:
+        registries = dict.fromkeys(CratesPublisher.valid_registries, CRATES_JOB)
+        return {**super()._get_registry_jobs(), **registries}
 
     def build(
         self,

@@ -1,18 +1,27 @@
 import re
-from collections.abc import Collection
+from collections.abc import Collection, Mapping
+from typing import TYPE_CHECKING, NamedTuple
 
-from bakelib.managed_content import ManagedContentError
-from bakelib.spaces.base.steps import DeployJob, DeployWhen, DeployWorkflow
+from bakelib.managed_content import ManagedContentError, ManagedFile
+from bakelib.spaces.base.steps import (
+    DeployJob,
+    DeployWhen,
+    DeployWorkflow,
+    DistDownload,
+    RegistryJob,
+)
 
-from ._job_text import indent, pin_blocks
-from .shared_ci import BUILD, install_step
+from ._job_text import as_lines, indent, pin_blocks
+from .shared_ci import BUILD, Grant, install_step, permissions_key
+
+if TYPE_CHECKING:
+    import zerv
 
 BUILD_JOB = "build"
 VERSIONING_JOB = "zerv-versioning"
 PRE_RELEASE_JOB = "check-pre-release"
 STEPS_ANCHOR = "deploy-steps"
-# crates.io accepts trusted publishing from a reusable workflow, so its upload needs no job here
-UNGENERATED_REGISTRIES = ("crates",)
+STEPS_BLOCK = "deploy_steps"
 REGISTRY = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*")
 WHEN_CONDITIONS: dict[DeployWhen, str] = {
     "pre-release-label": f"needs.{PRE_RELEASE_JOB}.outputs.has_label == 'true'",
@@ -20,38 +29,76 @@ WHEN_CONDITIONS: dict[DeployWhen, str] = {
 }
 DEPLOY_HEAD = """\
 name: deploy-{registry}
-{needs}runs-on: {{% editable {block}_runs_on %}}ubuntu-latest{{% endeditable %}}
+{gates}runs-on: {{% editable {block}_runs_on %}}ubuntu-latest{{% endeditable %}}
 timeout-minutes: {{% editable {block}_timeout %}}15{{% endeditable %}}
-permissions:
-    contents: read
-    id-token: write # upload by trusted publishing
-env:
-    REGISTRY: {registry}
-defaults:
+{permissions}env:
+{env}defaults:
     run:
         shell: bash
 """
-DEPLOY_STEPS = """\
+SETUP_STEPS = """\
 - name: checkout
   uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
 - name: setup-mise
   uses: jdx/mise-action@138657d3802327733c2c415677eb495ff96a46ca # v5.6.0
+  with:
+      cache: false # a publishing job restores no cache
 
 {install}- name: setup-path
   run: echo "$GITHUB_WORKSPACE/.venv/bin" >> "$GITHUB_PATH"
 
+"""
+DOWNLOAD_DIST = """\
 - name: download-dist
   uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
   with:
       pattern: dist-*
-      path: dist/
-      merge-multiple: true
+      path: {path}/
+{merge}
+"""
+DOWNLOADS: dict[DistDownload, str] = {
+    "merged": DOWNLOAD_DIST.format(path="dist", merge="      merge-multiple: true\n"),
+    "by-target": DOWNLOAD_DIST.format(path="artifacts", merge=""),
+}
+WORKFLOW_HEAD = """\
+# the caller grants the permissions: asking for more here fails a dry-run caller that grants less
+# jactionlint ignore=excessive-permissions
+name: {job}
 
-- name: deploy
-  run: bake deploy --registry "$REGISTRY"
-{{% editable deploy_steps %}}
-{{% endeditable %}}
+on:
+    workflow_call:
+        inputs:
+{inputs}
+defaults:
+    run:
+        shell: bash
+
+jobs:
+    {job}:
+        name: {job}
+        runs-on: {{% editable {block}_runs_on %}}ubuntu-latest{{% endeditable %}}
+        timeout-minutes: {{% editable {block}_timeout %}}15{{% endeditable %}}
+        env:
+{env}        steps:
+"""
+WORKFLOW_TAIL = """
+    # additional jobs
+{% editable jobs %}
+{% endeditable %}
+"""
+VERSION_INPUT = """\
+version:
+    required: true
+    type: string
+    description: "{format} version to deploy"
+"""
+DRY_RUN_INPUT = """\
+dry_run:
+    required: false
+    type: boolean
+    default: false
+    description: "Check the deploy and upload nothing"
 """
 ALLOW_FAIL = """\
 # allow_fail: a failed upload shows red without failing the workflow
@@ -68,40 +115,91 @@ def _if(whens: Collection[DeployWhen]) -> str:
     return f"if: ${{{{ {' || '.join(WHEN_CONDITIONS[when] for when in whens)} }}}}\n"
 
 
+def _job_names(registry: str) -> tuple[str, str]:
+    job = f"deploy-{registry}"
+    return job, job.replace("-", "_")
+
+
+def _env_lines(env: Mapping[str, str], prefix: str = "") -> str:
+    return as_lines(f"{prefix}{key}: {value}" for key, value in env.items())
+
+
+def _version_format(registry_job: RegistryJob) -> "zerv.OutputFormat | None":
+    publisher = registry_job.publisher
+    return publisher.version_format if publisher is not None and publisher.needs_version else None
+
+
+def _version(registry_job: RegistryJob) -> str | None:
+    version_format = _version_format(registry_job)
+    if version_format is None:
+        return None
+    return f"${{{{ fromJson(needs.{VERSIONING_JOB}.outputs.versions).{version_format} }}}}"
+
+
+def _reject_invalid_registry(
+    where: str,
+    deploy: DeployJob,
+    workflow: DeployWorkflow,
+    earlier_registries: Collection[str],
+    registry_jobs: Mapping[str, RegistryJob],
+) -> None:
+    if not REGISTRY.fullmatch(deploy.registry):
+        raise ManagedContentError(
+            f"{where}: registry {deploy.registry!r} is not a lowercase name with dashes, as "
+            f"`--registry` takes"
+        )
+    if deploy.registry not in registry_jobs:
+        raise ManagedContentError(
+            f"{where}: no Space brings registry {deploy.registry!r}; give one of "
+            f"{sorted(registry_jobs)}, or add it in `_get_registry_jobs()`"
+        )
+    if deploy.registry in earlier_registries:
+        raise ManagedContentError(
+            f"{where}: {workflow} deploys to {deploy.registry!r} twice; list each Registry "
+            f"once per workflow"
+        )
+    for earlier in deploy.after:
+        if earlier not in earlier_registries:
+            raise ManagedContentError(
+                f"{where}: after names {earlier!r}, which {workflow} does not deploy before "
+                f"it; list the deploy to {earlier!r} earlier in {workflow}, or drop it"
+            )
+    if deploy.allow_fail and registry_jobs[deploy.registry].reusable:
+        raise ManagedContentError(
+            f"{where}: a job that calls a reusable workflow takes no continue-on-error; drop "
+            f"allow_fail, or bring the Registry with a RegistryJob that is not reusable"
+        )
+
+
+def _reject_invalid_when(
+    where: str, deploy: DeployJob, workflow: DeployWorkflow, declared: Collection[str]
+) -> None:
+    if deploy.when is None:
+        return
+    if deploy.when not in WHEN_CONDITIONS:
+        raise ManagedContentError(
+            f"{where}: when is {deploy.when!r}; give one of {list(WHEN_CONDITIONS)} or None"
+        )
+    if workflow != "ci" or PRE_RELEASE_JOB not in declared:
+        raise ManagedContentError(
+            f"{where}: a deploy job with a `when` reads the outputs of job "
+            f"{PRE_RELEASE_JOB!r}, which ci declares with ZERV_CI_VERSIONING; drop `when` or "
+            f"move the job to ci"
+        )
+
+
 def _reject_invalid_deploy_jobs(
-    workflow: DeployWorkflow, deploys: list[DeployJob], declared: Collection[str]
+    workflow: DeployWorkflow,
+    deploys: list[DeployJob],
+    declared: Collection[str],
+    registry_jobs: Mapping[str, RegistryJob],
 ) -> None:
     registries: set[str] = set()
     for deploy in deploys:
         where = f"_get_deploy_jobs(): {deploy}"
-        if not REGISTRY.fullmatch(deploy.registry):
-            raise ManagedContentError(
-                f"{where}: registry {deploy.registry!r} is not a lowercase name with dashes, as "
-                f"`--registry` takes"
-            )
-        if deploy.registry in UNGENERATED_REGISTRIES:
-            raise ManagedContentError(
-                f"{where}: registry {deploy.registry!r} has no generated deploy job; write the "
-                f"job in the section's block"
-            )
-        if deploy.registry in registries:
-            raise ManagedContentError(
-                f"{where}: {workflow} deploys to {deploy.registry!r} twice; list each Registry "
-                f"once per workflow"
-            )
+        _reject_invalid_registry(where, deploy, workflow, registries, registry_jobs)
         registries.add(deploy.registry)
-        if deploy.when is None:
-            continue
-        if deploy.when not in WHEN_CONDITIONS:
-            raise ManagedContentError(
-                f"{where}: when is {deploy.when!r}; give one of {list(WHEN_CONDITIONS)} or None"
-            )
-        if workflow != "ci" or PRE_RELEASE_JOB not in declared:
-            raise ManagedContentError(
-                f"{where}: a deploy job with a `when` reads the outputs of job "
-                f"{PRE_RELEASE_JOB!r}, which ci declares with ZERV_CI_VERSIONING; drop `when` or "
-                f"move the job to ci"
-            )
+        _reject_invalid_when(where, deploy, workflow, declared)
 
 
 def by_workflow(deploys: list[DeployJob]) -> dict[DeployWorkflow, list[DeployJob]]:
@@ -115,11 +213,11 @@ def by_workflow(deploys: list[DeployJob]) -> dict[DeployWorkflow, list[DeployJob
     return grouped
 
 
-def _build_job(deploys: list[DeployJob]) -> str:
-    whens = [deploy.when for deploy in deploys]
+def _build_job(gating: list[DeployJob]) -> str:
+    whens = [deploy.when for deploy in gating]
     build_needs, build_if = [VERSIONING_JOB], ""
     # a build no deploy job of the run uses is skipped with them
-    if all(whens):
+    if whens and all(whens):
         build_needs.append(PRE_RELEASE_JOB)
         build_if = _if(dict.fromkeys(when for when in whens if when))
     return (
@@ -128,34 +226,182 @@ def _build_job(deploys: list[DeployJob]) -> str:
     )
 
 
+class DeployStepsConfig(NamedTuple):
+    steps_block: str
+    dry_run_option: str = ""
+    auth_step_if: str = ""
+    with_auth: bool = True
+
+
+def deploy_steps(registry_job: RegistryJob, install: str, config: DeployStepsConfig) -> str:
+    env = dict(registry_job.env)
+    if registry_job.token and config.with_auth:
+        env["BAKE_PUBLISH_TOKEN"] = registry_job.token
+    auth = registry_job.auth if config.with_auth else ""
+    if auth and config.auth_step_if:
+        first, rest = auth.split("\n", 1)
+        auth = f"{first}\n  if: {config.auth_step_if}\n{rest}"
+    run = 'bake deploy --registry "$REGISTRY"'
+    run += ' --version "$VERSION"' if _version(registry_job) else ""
+    run += config.dry_run_option
+    return (
+        SETUP_STEPS.format(install=install)
+        + (DOWNLOADS[registry_job.dist] if registry_job.dist else "")
+        + auth
+        + "- name: deploy\n"
+        + ("  env:\n" + _env_lines(env, "      ") if env else "")
+        + f"  run: {run}\n"
+        + f"{{% editable {config.steps_block} %}}\n{{% endeditable %}}\n"
+    )
+
+
+def _job_needs(deploy: DeployJob, registry_job: RegistryJob) -> list[str]:
+    needs = [BUILD_JOB] if registry_job.dist else []
+    needs += [VERSIONING_JOB] if _version(registry_job) else []
+    needs += [PRE_RELEASE_JOB] if deploy.when else []
+    return needs + [_job_names(registry)[0] for registry in deploy.after]
+
+
+def _gates(deploy: DeployJob, registry_job: RegistryJob) -> str:
+    needs = _job_needs(deploy, registry_job)
+    gates = _needs(needs) if needs else ""
+    gates += _if([deploy.when]) if deploy.when else ""
+    return gates + (ALLOW_FAIL if deploy.allow_fail else "")
+
+
+def _permissions(deploy: DeployJob, registry_job: RegistryJob) -> str:
+    grants = {
+        scope: Grant(permission.access, (permission.why,))
+        for scope, permission in registry_job.permissions.items()
+        if not (deploy.dry_run and permission.access == "write")
+    }
+    return permissions_key(grants) or "permissions:\n    contents: read\n"
+
+
+def _head(deploy: DeployJob, registry_job: RegistryJob) -> str:
+    version = _version(registry_job)
+    env = {"REGISTRY": deploy.registry} | ({"VERSION": version} if version else {})
+    return DEPLOY_HEAD.format(
+        registry=deploy.registry,
+        gates=_gates(deploy, registry_job),
+        block=_job_names(deploy.registry)[1],
+        permissions=_permissions(deploy, registry_job),
+        env=_env_lines(env, "    "),
+    )
+
+
+def _caller(deploy: DeployJob, registry_job: RegistryJob) -> str:
+    version = _version(registry_job)
+    return (
+        f"name: {_job_names(deploy.registry)[0]}\n"
+        f"{_gates(deploy, registry_job)}{_permissions(deploy, registry_job)}"
+        f"uses: $/{workflow_path(deploy.registry)}\n"
+        + ("with:\n" if version or deploy.dry_run else "")
+        + (f"    version: {version}\n" if version else "")
+        + ("    dry_run: true\n" if deploy.dry_run else "")
+    )
+
+
+def workflow_path(registry: str) -> str:
+    return f".github/workflows/{_job_names(registry)[0]}.yml"
+
+
+def deploy_workflow(
+    registry: str, registry_job: RegistryJob, install_commands: list[str]
+) -> ManagedFile:
+    job, block = _job_names(registry)
+    version_format = _version_format(registry_job)
+    inputs = DRY_RUN_INPUT
+    if version_format:
+        inputs = VERSION_INPUT.format(format=version_format) + inputs
+    env = {
+        "REGISTRY": registry,
+        **({"VERSION": "${{ inputs.version }}"} if version_format else {}),
+        "DRY_RUN": "${{ inputs.dry_run && '--dry-run' || '' }}",
+    }
+    config = DeployStepsConfig(
+        f"{block}_steps",
+        dry_run_option=' ${DRY_RUN:+"$DRY_RUN"}',
+        auth_step_if="${{ !inputs.dry_run }}",
+    )
+    steps = deploy_steps(registry_job, install_step(install_commands), config)
+    pinned = "".join(line for line, _ in pin_blocks(job, f"steps:\n{steps}", set()))
+    text = (
+        WORKFLOW_HEAD.format(
+            job=job,
+            block=block,
+            inputs=indent(indent(indent(inputs))),
+            env=indent(indent(indent(_env_lines(env)))),
+        )
+        + indent(indent(indent(pinned.split("\n", 1)[1])))
+        + WORKFLOW_TAIL
+    )
+    return ManagedFile.from_text(text, package=__package__, name=f"{job}.yml")
+
+
+def _with_steps(
+    registry_jobs: Mapping[str, RegistryJob], deploys: list[DeployJob], install: str
+) -> dict[str, str]:
+    # per inline Registry, its `steps:` key and text; a later job with the same list aliases it
+    def steps_of(deploy: DeployJob, block: str) -> str:
+        config = (
+            DeployStepsConfig(block, " --dry-run", with_auth=False)
+            if deploy.dry_run
+            else DeployStepsConfig(block)
+        )
+        return deploy_steps(registry_jobs[deploy.registry], install, config)
+
+    lists: dict[str, list[DeployJob]] = {}
+    for deploy in deploys:
+        if not registry_jobs[deploy.registry].reusable:
+            lists.setdefault(steps_of(deploy, STEPS_BLOCK), []).append(deploy)
+    taken: set[str] = set()
+    steps: dict[str, str] = {}
+    for number, sharing in enumerate(lists.values(), 1):
+        suffix = "" if number == 1 else f"-{number}"
+        anchor = f"{STEPS_ANCHOR}{suffix}" if len(sharing) > 1 else ""
+        text = steps_of(sharing[0], STEPS_BLOCK + suffix.replace("-", "_"))
+        # later jobs alias these steps for one pin block each; an unaliased anchor fails lint
+        key = f"steps: &{anchor}" if anchor else "steps:"
+        pinned = "".join(line for line, _ in pin_blocks("deploy", f"{key}\n{indent(text)}", taken))
+        steps[sharing[0].registry] = pinned
+        for later in sharing[1:]:
+            steps[later.registry] = f"steps: *{anchor}\n"
+    return steps
+
+
 def deploy_jobs(
     workflow: DeployWorkflow,
     deploys: list[DeployJob],
     declared: Collection[str],
     install_commands: list[str],
+    registry_jobs: Mapping[str, RegistryJob],
+    *,
+    build_always: bool = False,
 ) -> list[tuple[str, str]]:
-    if not deploys:
-        return []
-    _reject_invalid_deploy_jobs(workflow, deploys, declared)
+    _reject_invalid_deploy_jobs(workflow, deploys, declared, registry_jobs)
+    downloading = [deploy for deploy in deploys if registry_jobs[deploy.registry].dist]
     if VERSIONING_JOB not in declared:
-        raise ManagedContentError(
-            f"_get_deploy_jobs(): {workflow} has deploy jobs but declares no job "
-            f"{VERSIONING_JOB!r}, whose version the {BUILD_JOB!r} job builds"
+        culprits = [
+            f"_get_deploy_jobs(): {deploy}"
+            for deploy in deploys
+            if registry_jobs[deploy.registry].dist or _version(registry_jobs[deploy.registry])
+        ]
+        if build_always or culprits:
+            raise ManagedContentError(
+                f"{'ci_build' if build_always else culprits[0]}: {workflow} builds or passes a "
+                f"version but declares no job {VERSIONING_JOB!r}, which computes it"
+            )
+    # an always-on build runs whether or not a deploy job does; else only for a job that needs it
+    gating = [] if build_always else downloading
+    jobs = [(BUILD_JOB, _build_job(gating))] if build_always or downloading else []
+    steps = _with_steps(registry_jobs, deploys, install_step(install_commands))
+    for deploy in deploys:
+        registry_job = registry_jobs[deploy.registry]
+        text = (
+            _caller(deploy, registry_job)
+            if registry_job.reusable
+            else _head(deploy, registry_job) + steps[deploy.registry]
         )
-    jobs = [(BUILD_JOB, _build_job(deploys))]
-    steps = DEPLOY_STEPS.format(install=install_step(install_commands))
-    for position, deploy in enumerate(deploys):
-        needs = [BUILD_JOB] + ([PRE_RELEASE_JOB] if deploy.when else [])
-        head = _needs(needs) + (_if([deploy.when]) if deploy.when else "")
-        head += ALLOW_FAIL if deploy.allow_fail else ""
-        job = f"deploy-{deploy.registry}"
-        text = DEPLOY_HEAD.format(registry=deploy.registry, needs=head, block=job.replace("-", "_"))
-        if position == 0:
-            # later jobs alias these steps for one pin block each; an unaliased anchor fails lint
-            anchor = f" &{STEPS_ANCHOR}" if len(deploys) > 1 else ""
-            text += f"steps:{anchor}\n{indent(steps)}"
-            text = "".join(line for line, _ in pin_blocks("deploy", text, set()))
-        else:
-            text += f"steps: *{STEPS_ANCHOR}\n"
-        jobs.append((job, text))
+        jobs.append((_job_names(deploy.registry)[0], text))
     return jobs

@@ -1,0 +1,7 @@
+deploy_crates_runs_on
+deploy_crates_timeout
+pin_deploy_crates_actions_checkout
+pin_deploy_crates_jdx_mise_action
+pin_deploy_crates_rust_lang_crates_io_auth_action
+deploy_crates_steps
+jobs

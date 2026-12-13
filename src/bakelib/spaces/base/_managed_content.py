@@ -55,7 +55,7 @@ class _PlacedFiles(NamedTuple):
 class _ManagedContentSpace(_ToolsSpace):
     # a ClassVar, not a field, so no environment variable or settings source can set it
     bake_manage_content: ClassVar[bool] = False
-    _managed_content_refreshed: bool = PrivateAttr(default=False)
+    _managed_content_refreshed: bool = PrivateAttr(default=False)  # NOSONAR
 
     @classmethod
     def __pydantic_init_subclass__(cls, **kwargs: Any) -> None:

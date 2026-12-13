@@ -1,16 +1,20 @@
 from collections.abc import Callable, Mapping
 from dataclasses import KW_ONLY, dataclass, field
-from typing import Literal, NamedTuple, get_args
+from typing import TYPE_CHECKING, Literal, NamedTuple, Protocol, get_args
 
 from bake.steps.steps import Step, Steps
 from bake.ui import console
 from bake.ui.run.step import mark_step
+
+if TYPE_CHECKING:
+    import zerv
 
 CiHook = Literal["before_tools", "install", "after_install", "after_test"]
 CiWorkflow = Literal["test", "lint", "build"]
 DeployWorkflow = Literal["ci", "cd"]
 DeployWhen = Literal["pre-release-label", "release-candidate"]
 TokenAccess = Literal["read", "write"]
+DistDownload = Literal["merged", "by-target"]
 LintTier = Literal["fast", "slow"]
 SetupDevTier = Literal["project", "tools", "platform"]
 UpdateTier = SetupDevTier
@@ -42,6 +46,28 @@ class DeployJob(NamedTuple):
     registry: str
     allow_fail: bool = False
     when: DeployWhen | None = None
+    after: tuple[str, ...] = ()
+    dry_run: bool = False
+
+
+class DeployVersion(Protocol):
+    @property
+    def needs_version(self) -> bool: ...
+
+    @property
+    def version_format(self) -> "zerv.OutputFormat": ...
+
+
+@dataclass(frozen=True)
+class RegistryJob:
+    permissions: Mapping[str, TokenPermission]
+    _: KW_ONLY
+    publisher: DeployVersion | None = None
+    dist: DistDownload | None = "merged"
+    auth: str = ""
+    token: str | None = None
+    env: Mapping[str, str] = field(default_factory=dict)
+    reusable: bool = False
 
 
 @dataclass(frozen=True)
