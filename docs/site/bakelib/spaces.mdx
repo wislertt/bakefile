@@ -131,10 +131,11 @@ BaseVersionedDeployableSpace build --version, bd --version (resolved once), chec
     └── RustLibSpace         registry crates; build --target
 ```
 
-A Service project subclasses one of the first two directly; a Library uses `PythonLibSpace` or `RustLibSpace` ([Libraries](#libraries)). All four commands are [stepped commands](/concepts/stepped-commands): each starts with no steps, and you add yours by name in its builder (`_get_build_steps`, `_get_deploy_steps`, `_get_check_deploy_steps`), so `--plan`, `--include` and `--exclude` work on each.
+A Service project subclasses one of the first two directly; a Library uses `PythonLibSpace` or `RustLibSpace` ([Libraries](#libraries)). All four commands are [stepped commands](/concepts/stepped-commands): each starts with no steps (`build` with its stack Spaces' steps, below), and you add yours by name in its builder (`_get_build_steps`, `_get_deploy_steps`, `_get_check_deploy_steps`), so `--plan`, `--include` and `--exclude` work on each.
 
 - `bd` is a join of `build` and `deploy`: `bake bd` runs the steps `bake build` then `bake deploy` would, in one plan. It does not run `check-deploy`.
 - `check-deploy` checks that the deployment succeeded and is healthy, and runs after `deploy`. With no steps it prints "No checks for this project." and passes, so CI can call it unconditionally.
+- `build` starts with the build steps of the stack Spaces the class combines, such as the Node Spaces' `build-script` ([Node Spaces](/bakelib/node)), whatever the base order. A stack Space adds one in `_get_stack_build_steps()`, which takes no version.
 - `build`, `deploy` and `bd` stop at the first failed step; `check-deploy` runs every check. None of them has tiers.
 - `destroy` stays a plain command, which reports that it is not available until you override it.
 

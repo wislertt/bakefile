@@ -7,18 +7,14 @@ from bakelib._params import (
     CheckDeployVersionOption,
     DeployVersionOption,
 )
-from bakelib.spaces.base import BaseSpace
+from bakelib.spaces.base._build import _BuildSpace
 
 NO_CHECKS = "No checks for this project."
 
 
 # the two kinds share commands but not builder signatures, so neither subclasses the other
-class _DeployableSpace(BaseSpace):
+class _DeployableSpace(_BuildSpace):
     service_name: str | None = None
-
-    @stepped_command(help="Build the project", fail_fast=True)
-    def build(self, **_: Unpack[SteppedOptions]) -> Steps[Step]:
-        return Steps()
 
     @stepped_command(help="Deploy the project", fail_fast=True)
     def deploy(self, **_: Unpack[SteppedOptions]) -> Steps[Step]:
@@ -63,7 +59,7 @@ class BaseDeployableSpace(_DeployableSpace):
         return self._or_no_checks(self._get_check_deploy_steps())
 
     def _get_build_steps(self) -> Steps[Step]:
-        return Steps()
+        return self._get_stack_build_steps()
 
     def _get_deploy_steps(self) -> Steps[Step]:
         return Steps()
@@ -98,7 +94,8 @@ class BaseVersionedDeployableSpace(_DeployableSpace):
         )
 
     def _get_build_steps(self, version: str) -> Steps[Step]:
-        return _no_steps(version)
+        _ = version
+        return self._get_stack_build_steps()
 
     def _get_deploy_steps(self, *, version: str | None = None) -> Steps[Step]:
         return _no_steps(version)

@@ -6,6 +6,7 @@ import pytest
 
 from bake import Context
 from bake.ui.logger import strip_ansi
+from bakelib import PythonLibSpace
 from bakelib.spaces.node import BaseNodeSpace, BunSpace, NpmSpace
 from tests.utils.cli import exit_code
 from tests.utils.runs import Run
@@ -56,13 +57,60 @@ def test_command_forwards_to_its_package_json_script(
     assert f"{runner} {command}" in _err(capsys)
 
 
-def test_build_without_its_script_is_not_available(
-    project: Path, mock_ctx: Context, capsys: pytest.CaptureFixture
+def _planned_steps(output: str) -> list[str]:
+    return [line.split()[0] for line in strip_ansi(output).splitlines() if " yes " in line]
+
+
+def test_build_plan_shows_the_build_script_step(project: Path, real_ctx: Context) -> None:
+    _package_json(project, {"build": "vite build"})
+
+    result = invoke(BunSpace(), ["build", "--plan"], real_ctx)
+
+    assert result.exit_code == 0, result.output
+    assert _planned_steps(result.output) == ["build-script"]
+
+
+def test_build_runs_the_build_script_step(
+    project: Path, real_ctx: Context, runs: list[Run]
+) -> None:
+    _package_json(project, {"build": "vite build"})
+
+    result = invoke(BunSpace(), ["build"], real_ctx)
+
+    assert result.exit_code == 0, result.output
+    assert runs == [Run("bun run build", None)]
+
+
+def test_build_without_its_script_has_nothing_to_run(
+    project: Path, mock_ctx: Context, runs: list[Run]
 ) -> None:
     _package_json(project, {"lint": "eslint ."})
-    with mock_ctx:
-        assert exit_code(BunSpace().build) == 1
-    assert "Command 'build' is not available" in _err(capsys)
+
+    result = invoke(BunSpace(), ["build"], mock_ctx)
+
+    assert result.exit_code == 0, result.output
+    assert "Nothing to run: no step of build is selected." in strip_ansi(result.output)
+    assert runs == []
+
+
+class BunFirst(BunSpace, PythonLibSpace):
+    pass
+
+
+class LibraryFirst(PythonLibSpace, BunSpace):
+    pass
+
+
+@pytest.mark.parametrize("space_cls", [BunFirst, LibraryFirst])
+def test_build_with_a_library_space_has_the_build_script_and_library_steps(
+    space_cls: type[BunSpace], project: Path, real_ctx: Context
+) -> None:
+    _package_json(project, {"build": "vite build"})
+
+    result = invoke(space_cls(), ["build", "--version", "1.2.3", "--plan"], real_ctx)
+
+    assert result.exit_code == 0, result.output
+    assert _planned_steps(result.output) == ["build-script", "clean-dist", "uv-build"]
 
 
 def test_test_script_is_a_unit_step_that_keeps_its_output(
