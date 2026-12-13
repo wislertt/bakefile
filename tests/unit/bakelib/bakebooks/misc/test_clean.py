@@ -125,17 +125,73 @@ class TestRemoveGitCleanCandidates:
         assert "running venv" in captured.out
         assert venv.exists()
 
-    def test_removes_running_venv_by_default(
+    def test_removes_running_venv_last_then_exits(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
+    ) -> None:
+        monkeypatch.chdir(tmp_path)
+        venv = tmp_path / ".venv"
+        (venv / "bin").mkdir(parents=True)
+        (tmp_path / "build").mkdir()
+        monkeypatch.setattr("sys.prefix", str(venv))
+        exits: list[int] = []
+        monkeypatch.setattr(clean.os, "_exit", exits.append)
+
+        remove_git_clean_candidates(
+            "Would remove .venv/\nWould remove build/", set(), dry_run=False
+        )
+
+        out = capsys.readouterr().out
+        assert out.index("build") < out.index(".venv")
+        assert not venv.exists()
+        assert not (tmp_path / "build").exists()
+        assert exits == [0]
+
+    def test_hands_running_venv_to_a_helper_where_running_files_are_locked(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         monkeypatch.chdir(tmp_path)
         venv = tmp_path / ".venv"
         (venv / "bin").mkdir(parents=True)
         monkeypatch.setattr("sys.prefix", str(venv))
+        monkeypatch.setattr(clean, "RUNNING_FILES_ARE_LOCKED", True)
+        exits: list[int] = []
+        monkeypatch.setattr(clean.os, "_exit", exits.append)
 
-        remove_git_clean_candidates("Would remove .venv/", set(), dry_run=False)
+        with patch.object(clean.subprocess, "Popen") as popen:
+            remove_git_clean_candidates("Would remove .venv/", set(), dry_run=False)
 
-        assert not venv.exists()
+        assert venv.exists()
+        assert str(venv.resolve()) in popen.call_args.args[0]
+        assert exits == []
+
+    def test_windows_helper_runs_detached_from_bake(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr("sys.platform", "win32")
+        monkeypatch.setattr(clean.subprocess, "DETACHED_PROCESS", 0x8, raising=False)
+        monkeypatch.setattr(clean.subprocess, "CREATE_NEW_PROCESS_GROUP", 0x200, raising=False)
+
+        with patch.object(clean.subprocess, "Popen") as popen:
+            clean._remove_after_exit(tmp_path / ".venv")
+
+        assert popen.call_args.kwargs["creationflags"] == 0x8 | 0x200
+        assert popen.call_args.kwargs["start_new_session"] is False
+
+    def test_dry_run_lists_running_venv_without_exiting(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
+    ) -> None:
+        monkeypatch.chdir(tmp_path)
+        venv = tmp_path / ".venv"
+        (venv / "bin").mkdir(parents=True)
+        monkeypatch.setattr("sys.prefix", str(venv))
+        exits: list[int] = []
+        monkeypatch.setattr(clean.os, "_exit", exits.append)
+
+        remove_git_clean_candidates("Would remove .venv/", set(), dry_run=True)
+
+        assert "Would remove .venv" in capsys.readouterr().out
+        assert venv.exists()
+        assert exits == []
 
     def test_removes_venv_bake_is_not_running_from(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -278,15 +334,16 @@ class TestRemoveGitCleanCandidates:
 
 
 class TestCleanUtils:
-    def test_clean_all_runs_git_clean(
-        self, mock_ctx: Context, capsys: pytest.CaptureFixture
-    ) -> None:
-        clean_utils = CleanUtils()
-        with mock_ctx:
-            clean_utils.clean_all()
-        captured = capsys.readouterr()
-        err = strip_ansi(captured.err)
-        assert "git clean -fdX" in err
+    def test_clean_all_removes_every_candidate(self, mock_ctx: Context) -> None:
+        with mock_ctx, patch.object(clean, "remove_git_clean_candidates") as remove:
+            CleanUtils().clean(remove_all=True)
+        assert remove.call_args.kwargs["exclude_patterns"] == set()
+        assert remove.call_args.kwargs["keep_running_venv"] is False
+
+    def test_clean_all_keeps_given_exclude_patterns(self, mock_ctx: Context) -> None:
+        with mock_ctx, patch.object(clean, "remove_git_clean_candidates") as remove:
+            CleanUtils().clean(exclude_patterns=["data/"], remove_all=True)
+        assert remove.call_args.kwargs["exclude_patterns"] == {"data/"}
 
     def test_clean_with_default_excludes(
         self, mock_ctx: Context, capsys: pytest.CaptureFixture
@@ -305,19 +362,6 @@ class TestCleanUtils:
         assert "*.local" in err
         assert "*.local.*" in err
 
-    def test_clean_without_default_excludes(
-        self, mock_ctx: Context, capsys: pytest.CaptureFixture
-    ) -> None:
-        clean_utils = CleanUtils()
-
-        with mock_ctx:
-            clean_utils.clean(default_excludes=False)
-
-        captured = capsys.readouterr()
-        err = strip_ansi(captured.err)
-        assert "git clean -fdX -n" in err
-        assert ".env" not in err
-
     def test_clean_with_custom_exclude_patterns(
         self, mock_ctx: Context, capsys: pytest.CaptureFixture
     ) -> None:
@@ -331,11 +375,6 @@ class TestCleanUtils:
         assert "*.log" in err
         assert "*.tmp" in err
         assert ".env" in err  # default excludes still applied
-
-    def test_clean_passes_keep_running_venv(self, mock_ctx: Context) -> None:
-        with mock_ctx, patch.object(clean, "remove_git_clean_candidates") as remove:
-            CleanUtils().clean(keep_running_venv=True)
-        assert remove.call_args.kwargs["keep_running_venv"] is True
 
     def test_clean_removes_running_venv_by_default(self, mock_ctx: Context) -> None:
         with mock_ctx, patch.object(clean, "remove_git_clean_candidates") as remove:
