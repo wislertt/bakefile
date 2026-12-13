@@ -136,6 +136,58 @@ def _version(registry_job: RegistryJob) -> str | None:
     return f"${{{{ fromJson(needs.{VERSIONING_JOB}.outputs.versions).{version_format} }}}}"
 
 
+def _reject_invalid_registry(
+    where: str,
+    deploy: DeployJob,
+    workflow: DeployWorkflow,
+    earlier_registries: Collection[str],
+    registry_jobs: Mapping[str, RegistryJob],
+) -> None:
+    if not REGISTRY.fullmatch(deploy.registry):
+        raise ManagedContentError(
+            f"{where}: registry {deploy.registry!r} is not a lowercase name with dashes, as "
+            f"`--registry` takes"
+        )
+    if deploy.registry not in registry_jobs:
+        raise ManagedContentError(
+            f"{where}: no Space brings registry {deploy.registry!r}; give one of "
+            f"{sorted(registry_jobs)}, or add it in `_get_registry_jobs()`"
+        )
+    if deploy.registry in earlier_registries:
+        raise ManagedContentError(
+            f"{where}: {workflow} deploys to {deploy.registry!r} twice; list each Registry "
+            f"once per workflow"
+        )
+    for earlier in deploy.after:
+        if earlier not in earlier_registries:
+            raise ManagedContentError(
+                f"{where}: after names {earlier!r}, which {workflow} does not deploy before "
+                f"it; list the deploy to {earlier!r} earlier in {workflow}, or drop it"
+            )
+    if deploy.allow_fail and registry_jobs[deploy.registry].reusable:
+        raise ManagedContentError(
+            f"{where}: a job that calls a reusable workflow takes no continue-on-error; drop "
+            f"allow_fail, or bring the Registry with a RegistryJob that is not reusable"
+        )
+
+
+def _reject_invalid_when(
+    where: str, deploy: DeployJob, workflow: DeployWorkflow, declared: Collection[str]
+) -> None:
+    if deploy.when is None:
+        return
+    if deploy.when not in WHEN_CONDITIONS:
+        raise ManagedContentError(
+            f"{where}: when is {deploy.when!r}; give one of {list(WHEN_CONDITIONS)} or None"
+        )
+    if workflow != "ci" or PRE_RELEASE_JOB not in declared:
+        raise ManagedContentError(
+            f"{where}: a deploy job with a `when` reads the outputs of job "
+            f"{PRE_RELEASE_JOB!r}, which ci declares with ZERV_CI_VERSIONING; drop `when` or "
+            f"move the job to ci"
+        )
+
+
 def _reject_invalid_deploy_jobs(
     workflow: DeployWorkflow,
     deploys: list[DeployJob],
@@ -145,45 +197,9 @@ def _reject_invalid_deploy_jobs(
     registries: set[str] = set()
     for deploy in deploys:
         where = f"_get_deploy_jobs(): {deploy}"
-        if not REGISTRY.fullmatch(deploy.registry):
-            raise ManagedContentError(
-                f"{where}: registry {deploy.registry!r} is not a lowercase name with dashes, as "
-                f"`--registry` takes"
-            )
-        if deploy.registry not in registry_jobs:
-            raise ManagedContentError(
-                f"{where}: no Space brings registry {deploy.registry!r}; give one of "
-                f"{sorted(registry_jobs)}, or add it in `_get_registry_jobs()`"
-            )
-        if deploy.registry in registries:
-            raise ManagedContentError(
-                f"{where}: {workflow} deploys to {deploy.registry!r} twice; list each Registry "
-                f"once per workflow"
-            )
-        for earlier in deploy.after:
-            if earlier not in registries:
-                raise ManagedContentError(
-                    f"{where}: after names {earlier!r}, which {workflow} does not deploy before "
-                    f"it; list the deploy to {earlier!r} earlier in {workflow}, or drop it"
-                )
+        _reject_invalid_registry(where, deploy, workflow, registries, registry_jobs)
         registries.add(deploy.registry)
-        if deploy.allow_fail and registry_jobs[deploy.registry].reusable:
-            raise ManagedContentError(
-                f"{where}: a job that calls a reusable workflow takes no continue-on-error; drop "
-                f"allow_fail, or bring the Registry with a RegistryJob that is not reusable"
-            )
-        if deploy.when is None:
-            continue
-        if deploy.when not in WHEN_CONDITIONS:
-            raise ManagedContentError(
-                f"{where}: when is {deploy.when!r}; give one of {list(WHEN_CONDITIONS)} or None"
-            )
-        if workflow != "ci" or PRE_RELEASE_JOB not in declared:
-            raise ManagedContentError(
-                f"{where}: a deploy job with a `when` reads the outputs of job "
-                f"{PRE_RELEASE_JOB!r}, which ci declares with ZERV_CI_VERSIONING; drop `when` or "
-                f"move the job to ci"
-            )
+        _reject_invalid_when(where, deploy, workflow, declared)
 
 
 def by_workflow(deploys: list[DeployJob]) -> dict[DeployWorkflow, list[DeployJob]]:
@@ -377,8 +393,8 @@ def deploy_jobs(
                 f"version but declares no job {VERSIONING_JOB!r}, which computes it"
             )
     # an always-on build runs whether or not a deploy job does; else only for a job that needs it
-    build = build_always or downloading
-    jobs = [(BUILD_JOB, _build_job([] if build_always else downloading))] if build else []
+    gating = [] if build_always else downloading
+    jobs = [(BUILD_JOB, _build_job(gating))] if build_always or downloading else []
     steps = _with_steps(registry_jobs, deploys, install_step(install_commands))
     for deploy in deploys:
         registry_job = registry_jobs[deploy.registry]
