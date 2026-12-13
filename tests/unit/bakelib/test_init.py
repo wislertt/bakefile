@@ -67,6 +67,7 @@ EXPORTS = {
     "PreCommitSpace",
     "PythonLibSpace",
     "PythonSpace",
+    "RegistryJob",
     "RenovateSpace",
     "RustLibSpace",
     "RustSpace",

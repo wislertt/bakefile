@@ -364,12 +364,15 @@ class ZervFlowGitHubActionsSpace(GitHubActionsSpace):
 
     def _add_deploy_jobs(self, jobs: ZervFlowJobs) -> None:
         install_commands = self._get_ci_install_commands()
+        registry_jobs = self._get_registry_jobs()
         for name, deploys in by_workflow(self._get_deploy_jobs()).items():
             workflow: ZervFlowWorkflow = getattr(jobs, name)
             declared = {job.name for section in _sections_of(workflow) for job in section.jobs}
             workflow.deploy_without_env.jobs += [
                 ZervFlowJob(job_name, text)
-                for job_name, text in deploy_jobs(name, deploys, declared, install_commands)
+                for job_name, text in deploy_jobs(
+                    name, deploys, declared, install_commands, registry_jobs
+                )
             ]
 
     def _fill_shared_workflows(self, jobs: ZervFlowJobs) -> None:

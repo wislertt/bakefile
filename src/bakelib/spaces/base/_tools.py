@@ -54,6 +54,7 @@ from .steps import (
     CiStep,
     DeployJob,
     OptIn,
+    RegistryJob,
     SetupDevStep,
     SetupDevSteps,
     UpdateStep,
@@ -229,6 +230,9 @@ class _ToolsSpace(_LintSpace):
 
     def _get_deploy_jobs(self) -> list[DeployJob]:
         return []
+
+    def _get_registry_jobs(self) -> dict[str, RegistryJob]:
+        return {}
 
     def _brew_steps(self, step: Callable[..., StepT]) -> dict[str, StepT]:
         return {

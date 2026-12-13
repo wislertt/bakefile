@@ -8,7 +8,7 @@ import tomllib
 from collections.abc import Generator
 from importlib import resources
 from pathlib import Path
-from typing import ClassVar
+from typing import ClassVar, Literal
 from unittest.mock import patch
 
 import pytest
@@ -17,7 +17,14 @@ from bake.cli.common.context import context
 from bake.ui.logger import strip_ansi
 from bakelib.managed_content import ManagedContentError, ManagedFile
 from bakelib.spaces import github_actions
-from bakelib.spaces.base import BaseSpace, BuildTarget, CiStep, DeployJob
+from bakelib.spaces.base import (
+    BaseSpace,
+    BuildTarget,
+    CiStep,
+    DeployJob,
+    RegistryJob,
+    TokenPermission,
+)
 from bakelib.spaces.base.steps import CiHook
 from bakelib.spaces.github_actions import (
     ZERV_CD_VERSIONING,
@@ -42,6 +49,7 @@ from bakelib.spaces.github_actions import (
 )
 from bakelib.spaces.node import BunSpace
 from bakelib.spaces.python import PythonLibSpace, PythonSpace
+from bakelib.spaces.rust.crates import CratesPublisher
 from tests.utils.cli import exit_code
 from tests.utils.post_update import PostUpdateProcess
 
@@ -1645,6 +1653,8 @@ DEPLOY_STEPS = f"""\
 
             - name: setup-mise
               uses: jdx/mise-action@{MISE_PIN}
+              with:
+                  cache: false # a publishing job restores no cache
 
             - name: install-dependencies
               run: uv sync --all-extras --all-groups --frozen
@@ -1920,6 +1930,67 @@ class DeploysWithoutVersioning(PicksShippedPythonLib):
     zerv_flow = _without_cd_versioning()
 
 
+class NpmVersion:
+    needs_version: ClassVar[bool] = True
+    version_format: ClassVar[Literal["semver"]] = "semver"
+
+
+NPM_AUTH = """\
+- name: npm-auth
+  id: npm-auth
+  run: echo "token=x" >> "$GITHUB_OUTPUT"
+
+"""
+NPM_JOB = RegistryJob(
+    {"contents": TokenPermission("write", "upload the release assets")},
+    publisher=NpmVersion,
+    dist="by-target",
+    auth=NPM_AUTH,
+    token="${{ steps.npm-auth.outputs.token }}",
+    env={"NPM_CONFIG_PROVENANCE": '"true"'},
+)
+
+
+class BringsNpm(BaseSpace):
+    def _get_registry_jobs(self) -> dict[str, RegistryJob]:
+        return {**super()._get_registry_jobs(), "npm": NPM_JOB}
+
+
+class DeploysToNpm(BringsNpm, PicksShippedPythonLib):
+    def _get_deploy_jobs(self) -> list[DeployJob]:
+        return [DeployJob("cd", "npm")]
+
+
+class BringsCratesInline(BaseSpace):
+    def _get_registry_jobs(self) -> dict[str, RegistryJob]:
+        return {
+            **super()._get_registry_jobs(),
+            "my-crates": RegistryJob({}, publisher=CratesPublisher, dist=None),
+        }
+
+
+class DeploysToInlineCrates(BringsCratesInline, PicksShippedPythonLib):
+    def _get_deploy_jobs(self) -> list[DeployJob]:
+        return [DeployJob("cd", "my-crates")]
+
+
+class BringsOwnPypi(BaseSpace):
+    def _get_registry_jobs(self) -> dict[str, RegistryJob]:
+        own = RegistryJob(
+            {"id-token": TokenPermission("write", "upload by trusted publishing")},
+            env={"UV_PUBLISH_URL": "https://pypi.example.com"},
+        )
+        return {**super()._get_registry_jobs(), "pypi": own}
+
+
+class OverridesPypi(BringsOwnPypi, PicksShippedPythonLib): ...
+
+
+class DeploysToAnUnknownRegistry(PicksShippedPythonLib):
+    def _get_deploy_jobs(self) -> list[DeployJob]:
+        return [DeployJob("cd", "npm")]
+
+
 class TestDeployJobs:
     def test_bakefile_s_list_builds_once_per_workflow_and_deploys_in_parallel(
         self, tmp_path: Path
@@ -2003,6 +2074,74 @@ class TestDeployJobs:
             "deploy_pypi_timeout": "30",
             "deploy_steps": own_step,
         }
+
+    def test_a_space_brings_a_registry_s_deploy_job_through_the_hook(self, tmp_path: Path) -> None:
+        text = _sync(DeploysToNpm, tmp_path)[CD]
+
+        assert (
+            "    deploy-npm:\n"
+            "        name: deploy-npm\n"
+            "        needs: [build, zerv-versioning]\n"
+            "        runs-on: ubuntu-latest\n"
+            "        timeout-minutes: 15\n"
+            "        permissions:\n"
+            "            contents: write # upload the release assets\n"
+            "        env:\n"
+            "            REGISTRY: npm\n"
+            "            VERSION: ${{ fromJson(needs.zerv-versioning.outputs.versions).semver }}\n"
+        ) in text
+        assert (
+            "                  pattern: dist-*\n"
+            "                  path: artifacts/\n"
+            "\n"
+            "            - name: npm-auth\n"
+            "              id: npm-auth\n"
+            '              run: echo "token=x" >> "$GITHUB_OUTPUT"\n'
+            "\n"
+            "            - name: deploy\n"
+            "              env:\n"
+            '                  NPM_CONFIG_PROVENANCE: "true"\n'
+            "                  BAKE_PUBLISH_TOKEN: ${{ steps.npm-auth.outputs.token }}\n"
+            '              run: bake deploy --registry "$REGISTRY" --version "$VERSION"\n'
+        ) in text
+        assert "merge-multiple" not in text
+
+    def test_the_version_comes_from_the_registry_s_publisher(self, tmp_path: Path) -> None:
+        text = _sync(DeploysToInlineCrates, tmp_path)[CD]
+
+        assert (
+            "        needs: zerv-versioning\n"
+            "        runs-on: ubuntu-latest\n"
+            "        timeout-minutes: 15\n"
+            "        permissions:\n"
+            "            contents: read\n"
+            "        env:\n"
+            "            REGISTRY: my-crates\n"
+            "            VERSION: ${{ fromJson(needs.zerv-versioning.outputs.versions).semver }}\n"
+        ) in text
+        assert 'run: bake deploy --registry "$REGISTRY" --version "$VERSION"\n' in text
+        assert "download-dist" not in text
+
+    def test_a_space_earlier_in_the_mro_overrides_a_registry_another_brings(
+        self, tmp_path: Path
+    ) -> None:
+        text = _sync(OverridesPypi, tmp_path)[CD]
+
+        assert (
+            "            - name: deploy\n"
+            "              env:\n"
+            "                  UV_PUBLISH_URL: https://pypi.example.com\n"
+            '              run: bake deploy --registry "$REGISTRY"\n'
+        ) in text
+
+    def test_a_registry_no_space_brings_fails_listing_the_known_ones(
+        self, tmp_path: Path, capsys: pytest.CaptureFixture
+    ) -> None:
+        err = _sync_error(DeploysToAnUnknownRegistry, tmp_path, capsys)
+
+        assert "registry 'npm'" in err
+        assert "['pypi', 'test-pypi']" in err
+        assert "_get_registry_jobs()" in err
 
     def test_when_in_cd_fails_naming_check_pre_release(
         self, tmp_path: Path, capsys: pytest.CaptureFixture

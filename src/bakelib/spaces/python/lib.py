@@ -3,7 +3,7 @@ from pathlib import Path
 import typer
 
 from bake import Step, Steps, console
-from bakelib.spaces.base import DeployJob
+from bakelib.spaces.base import DeployJob, RegistryJob, TokenPermission
 from bakelib.spaces.lib import BaseLibSpace, Publisher
 from bakelib.spaces.lib.registry import check_registry_has_version
 from bakelib.utils.dry_run import remove_tree
@@ -11,6 +11,10 @@ from bakelib.utils.dry_run import remove_tree
 from .pypi import DIST, PyPIPublisher
 from .space import PythonSpace
 
+TRUSTED_PUBLISHING = RegistryJob(
+    {"id-token": TokenPermission("write", "upload by trusted publishing")},
+    publisher=PyPIPublisher,
+)
 NO_WHEEL = f"{DIST}/ has no wheel. Run 'bake build' first."
 DISTRIBUTIONS = (".whl", ".tar.gz")
 
@@ -29,6 +33,10 @@ class PythonLibSpace(PythonSpace, BaseLibSpace):
 
     def _get_deploy_jobs(self) -> list[DeployJob]:
         return [*super()._get_deploy_jobs(), DeployJob("cd", "pypi")]
+
+    def _get_registry_jobs(self) -> dict[str, RegistryJob]:
+        registries = dict.fromkeys(PyPIPublisher.valid_registries, TRUSTED_PUBLISHING)
+        return {**super()._get_registry_jobs(), **registries}
 
     def _get_check_deploy_steps(
         self, version: str, *, registry: str | None = None, **options: object

@@ -110,11 +110,47 @@ class MyBakebook(ZervFlowGitHubActionsSpace, PythonLibSpace):
 ```
 
 - A workflow with any deploy job gets one `build` job, which calls `build.yml` with zerv's pep440 version. In ci, when every deploy job has a `when`, `build` runs only under one of their conditions.
-- Each entry renders a job `deploy-<registry>` that needs `build`, so the deploy jobs of a workflow run in parallel. It grants `id-token: write`, checks out, sets up mise, installs dependencies, puts `.venv/bin` on the path, downloads every `dist-*` artifact into `dist/` and runs `bake deploy --registry <registry>`, which uploads by trusted publishing. Register each workflow that deploys as a trusted publisher on each Registry it deploys to.
+- Each entry renders a job `deploy-<registry>`, so the deploy jobs of a workflow run in parallel. It checks out, sets up mise with its cache off (a job that uploads to a Registry restores no cache an earlier run wrote), installs dependencies, puts `.venv/bin` on the path and runs `bake deploy --registry <registry>`. The rest comes from the Registry's `RegistryJob` (below). A pypi or test-pypi job needs `build`, grants `id-token: write`, downloads every `dist-*` artifact into `dist/` and uploads by trusted publishing. Register each workflow that deploys as a trusted publisher on each Registry it deploys to.
 - Each Registry appears once per workflow, since its job is named after it; sync fails on a repeat. `crates` has no generated job, since crates.io accepts trusted publishing from a reusable workflow: list it and sync fails.
+- A Registry no Space brings fails sync, naming the Registry and listing the ones the Spaces bring.
 - `allow_fail=True` writes job-level `continue-on-error: true`: a failed upload shows red but does not fail the workflow.
 - `when` is `pre-release-label` (the pull request carries the `pre-release` label) or `release-candidate` (a release candidate's branch with the label, the condition that tags a pre-release). Both read the outputs of ci's `check-pre-release` job, so `when` works only in ci with `ZERV_CI_VERSIONING`; sync fails otherwise.
 - The first deploy job of a workflow holds the steps under the YAML anchor `&deploy-steps`, and the later ones alias them (`steps: *deploy-steps`), so each action has one pin block per workflow: `pin_deploy_actions_checkout`, `pin_deploy_jdx_mise_action` and `pin_deploy_actions_download_artifact`. The steps end in the catch-all `deploy_steps`, which every deploy job of the workflow runs. Each job's runner and timeout are its own blocks, `deploy_<registry>_runs_on` and `deploy_<registry>_timeout` (`deploy_test_pypi_runs_on`). The rest of a deploy job is fixed text; to change it, drop the entry and write your own job in the section's block.
+
+**The Registry's deploy job.** `_get_registry_jobs()` maps each Registry name to a `RegistryJob` (exported from `bakelib`), which says how that Registry's deploy job differs from the others. `BaseSpace` brings none, and `PythonLibSpace` brings `pypi` and `test-pypi`. The Space that brings a Registry extends the hook through `super()`, so two Spaces that bring one Registry resolve by the MRO: the Space listed first wins. A `RegistryJob` holds:
+
+- `permissions`: the GitHub token permissions, a scope mapped to a `TokenPermission` whose reason becomes the line's comment. The job grants `contents: read` too, unless `permissions` names `contents`.
+- `publisher`: the Registry's `Publisher` class. When its `needs_version` is true, the job needs `zerv-versioning`, sets `VERSION` from zerv's `version_format` output and runs `bake deploy --version "$VERSION"`, as `bake deploy` itself reads the same two ClassVars. A Registry with no Publisher gives any class with those two ClassVars, or `None` for no version.
+- `dist`: what the job downloads after `build`: `"merged"` (every `dist-*` artifact into `dist/`, the default), `"by-target"` (one folder per target under `artifacts/`) or `None` (nothing, and no `build` need).
+- `auth`: a step's YAML text at column 0, ending in a blank line, run before `bake deploy`.
+- `token`: an expression the deploy step passes as `BAKE_PUBLISH_TOKEN`, such as the auth step's output.
+- `env`: more env on the deploy step.
+
+A custom Registry needs only the hook:
+
+```python
+from typing import ClassVar, Literal
+
+from bakelib import BaseSpace, RegistryJob, TokenPermission
+
+
+class GitHubReleaseVersion:
+    needs_version: ClassVar[bool] = True
+    version_format: ClassVar[Literal["semver"]] = "semver"
+
+
+class GitHubReleaseSpace(BaseSpace):
+    def _get_registry_jobs(self) -> dict[str, RegistryJob]:
+        release = RegistryJob(
+            {"contents": TokenPermission("write", "upload the release assets")},
+            publisher=GitHubReleaseVersion,
+            dist="by-target",
+            env={"GH_TOKEN": "${{ github.token }}"},
+        )
+        return {**super()._get_registry_jobs(), "github-release": release}
+```
+
+All deploy jobs of one workflow must have the same steps for now; sync fails on a workflow whose Registries' jobs differ, so list such a Registry in the other workflow.
 
 `RustSpace` adds no job to the security workflow, because a cargo audit job needs pinned actions and a pin bake renders would fight Renovate. Add it in the `jobs` block of `.github/workflows/security.yml`, under the `# additional jobs` line at the end of the file and indented as a job:
 
@@ -594,6 +630,8 @@ Lines another tool appends to a managed `.gitignore` later land in its trailing 
 A file bake wrote that no Space produces any more is deleted with its lock entry, as long as it still matches the hash in `bake.lock`. If you changed it since bake last wrote or locked it, sync keeps it as it is with a one-line note and drops its lock entry, so it becomes a hand file; `--force` does not change this, and `--dry-run` lists only the files it would delete. A file you later recreate at that path is not in the lock, so bake leaves it alone.
 
 ## Upgrade note
+
+**Deploy jobs set up mise with its cache off.** The `setup-mise` step of every generated deploy job gains `with: cache: false`, so a job that uploads to a Registry restores no cache an earlier run wrote. The next sync adds the two lines to `ci.yml` and `cd.yml`; nothing else in a pypi or test-pypi job changes, and no trusted publisher needs registering again.
 
 **Deploy jobs replace `publish.yml`.** `ZERV_FLOW_PYTHON_LIB` no longer writes the reusable workflow `publish.yml` or the `publish-pypi` job, and `ZERV_PUBLISH_PYPI` is gone. Its cd gets a `build` job and the [deploy jobs](#the-zerv-flow) from `_get_deploy_jobs()` instead, which upload by trusted publishing, so register `ci.yml` and `cd.yml` as trusted publishers on each Registry they deploy to before the first release. The next sync deletes an unchanged `publish.yml` and drops it from `bake.lock`; one you edited is kept as your own file, with a note. A job you wrote in a section's block that calls `publish.yml`, such as a TestPyPI upload, stops working with the file: delete it and list the upload in `_get_deploy_jobs()`, since a written job named like a rendered one (`build`, `deploy-<registry>`) fails sync. The `PYPI_API_TOKEN` and `TEST_PYPI_API_TOKEN` secrets are no longer read.
 
