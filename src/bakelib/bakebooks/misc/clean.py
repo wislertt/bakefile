@@ -92,14 +92,17 @@ def remove_git_clean_candidates(
 
         _should_remove_path(path, dry_run)
 
-    if removes_running_venv is None:
-        return
+    if removes_running_venv is not None:
+        _remove_running_venv(removes_running_venv, dry_run)
+
+
+def _remove_running_venv(path: Path, dry_run: bool) -> None:
     # a symlink is unlinked, never followed, so the helper only gets a real venv
-    if RUNNING_FILES_ARE_LOCKED and not dry_run and not removes_running_venv.is_symlink():
-        _remove_msg(removes_running_venv, dry_run)
-        _remove_after_exit(removes_running_venv)
+    if RUNNING_FILES_ARE_LOCKED and not dry_run and not path.is_symlink():
+        _remove_msg(path, dry_run)
+        _remove_after_exit(path)
         return
-    _should_remove_path(removes_running_venv, dry_run)
+    _should_remove_path(path, dry_run)
     if not dry_run:
         _exit_without_running_venv()
 
