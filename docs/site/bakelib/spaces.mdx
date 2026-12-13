@@ -249,7 +249,7 @@ bakebook = MyBakebook()
 
 ### Renamed from the Service classes
 
-- `BaseServiceUtils` is a deprecated alias of `BaseDeployableSpace`. It still imports from its old path, `bakelib.bakebooks.misc`. Its `rename-base-service-utils` Migration renames it in your project's files and moves that import to `bakelib`, so `bake setup-dev` or `bake update` moves you over; the alias goes when the Migration expires. It is now a Space, so a project on it also gets `BaseSpace`'s commands.
+- `BaseServiceUtils` is renamed to `BaseDeployableSpace`, with no alias: import it from `bakelib`, since `bakelib.bakebooks.misc` no longer has it. It is now a Space, so a project on it also gets `BaseSpace`'s commands.
 - `BaseVersionedServiceSpace` is renamed to `BaseVersionedDeployableSpace`, with no alias.
 - `assert-deploy` is renamed to `check-deploy`, with no alias: change any `bake assert-deploy` in CI, and move an `assert_deploy` override into `_get_check_deploy_steps`.
 - A `build`, `deploy` or `bd` override that ran the work in the method body becomes steps in the builder.

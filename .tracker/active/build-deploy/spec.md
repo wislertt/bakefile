@@ -63,7 +63,7 @@ A missing token silently turns the upload into a registry dry run, and `bake -n`
 39. As a Space author, I want each Space to validate its own `--registry` values and leave its steps out for values it does not own, so that the plan changes with the flag.
 40. As a Service maintainer, I want `BaseDeployableSpace` with `build`, `deploy`, `bd` and `check-deploy` that take no version, so that an unversioned Service fits.
 41. As a Service maintainer, I want `BaseVersionedDeployableSpace` with `build --version` and `bd --version` that resolves the version once, so that both members use the same version.
-42. As a Service maintainer subclassing `BaseServiceUtils`, I want it to stay as a deprecated alias of `BaseDeployableSpace` until a Migration's expiry, so that my private repos keep working.
+42. As a Service maintainer subclassing `BaseServiceUtils`, I want it renamed to `BaseDeployableSpace`, listed in the release note, so that bakelib carries no alias or Migration for it.
 43. As a Service maintainer, I want `assert-deploy` renamed to `check-deploy`, listed in the release note, so that the name follows the check-X rule.
 44. As a Deployable maintainer, I want `check-deploy` with no checks to print "No checks for this project." and pass, so that CI can call it unconditionally.
 45. As a versioned Deployable maintainer, I want `check-deploy --version V`, defaulting to the version `build` resolves from git, so that I check the release I just made.
@@ -98,7 +98,7 @@ BaseVersionedDeployableSpace build --version, bd --version (resolved once), chec
 - The first two are siblings on a private base that declares the commands, so neither's builders have to take the other's arguments.
 
 - No class has "Service" in its name. A Service project uses one of the first two directly.
-- `BaseServiceUtils` becomes a deprecated alias of `BaseDeployableSpace` until a Migration's expiry. `BaseVersionedServiceSpace` is renamed outright (no repo uses it).
+- `BaseServiceUtils` is renamed to `BaseDeployableSpace` and `BaseVersionedServiceSpace` to `BaseVersionedDeployableSpace` as hard migrations: no alias, no Migration, the release note lists them.
 - `publish` is a deprecated alias of `bd` with the same options, until a Migration's expiry.
 - `assert-deploy` is renamed to `check-deploy` as a hard migration: no alias, no Migration, the release note lists it. New help: "Check that the deployment succeeded and is healthy".
 - `destroy`, `clean` and single-step commands stay plain.

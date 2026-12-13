@@ -1,4 +1,4 @@
-from .deployable import BaseDeployableSpace, BaseServiceUtils, BaseVersionedDeployableSpace
+from .deployable import BaseDeployableSpace, BaseVersionedDeployableSpace
 from .fnox import FnoxSpace
 from .mintlify import MintlifySpace
 from .renovate import RenovateSpace
@@ -7,7 +7,6 @@ from .trivy import TrivySpace
 
 __all__ = [
     "BaseDeployableSpace",
-    "BaseServiceUtils",
     "BaseVersionedDeployableSpace",
     "FnoxSpace",
     "MintlifySpace",

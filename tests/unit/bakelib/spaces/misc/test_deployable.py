@@ -1,8 +1,5 @@
-import importlib.util
 import re
-import sys
 from collections.abc import Generator
-from pathlib import Path
 from typing import Annotated, Unpack
 from unittest.mock import MagicMock, patch
 
@@ -11,7 +8,7 @@ import typer
 
 from bake import Context, Step, SteppedOptions, Steps
 from bake.ui.logger import strip_ansi
-from bakelib import BaseDeployableSpace, BaseServiceUtils, BaseVersionedDeployableSpace
+from bakelib import BaseDeployableSpace, BaseVersionedDeployableSpace
 from tests.utils.stepped import commands_ran, echo, invoke, plan_every_stepped_command
 
 
@@ -276,94 +273,3 @@ def test_every_stepped_command_plans(
         "bd": 0,
         "check-deploy": 0,
     }
-
-
-PROJECT_BAKEFILE = """\
-from bakelib import BaseServiceUtils
-
-
-class Infra(BaseServiceUtils):
-    service_name: str | None = "infra"
-"""
-
-
-OLD_PATH_BAKEFILE = PROJECT_BAKEFILE.replace("from bakelib ", "from bakelib.bakebooks.misc ")
-
-
-def _load_project_space(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, text: str = PROJECT_BAKEFILE
-) -> BaseDeployableSpace:
-    path = tmp_path / "bakefile.py"
-    path.write_text(text)
-    spec = importlib.util.spec_from_file_location("deployable_project_bakefile", path)
-    assert spec is not None and spec.loader is not None
-    module = importlib.util.module_from_spec(spec)
-    # as bake loads a bakefile.py
-    monkeypatch.setitem(sys.modules, spec.name, module)
-    spec.loader.exec_module(module)
-    return module.Infra()
-
-
-class TestBaseServiceUtilsAlias:
-    @pytest.mark.parametrize("name", ["build", "deploy", "bd", "check-deploy"])
-    def test_has_the_deployable_commands(self, real_ctx: Context, name: str) -> None:
-        result = invoke(BaseServiceUtils(), [name], real_ctx)
-
-        assert result.exit_code == 0, result.output
-
-    def test_lint_fails_while_the_rename_migration_applies(
-        self, real_ctx: Context, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        monkeypatch.chdir(tmp_path)
-        space = _load_project_space(tmp_path, monkeypatch)
-
-        result = invoke(space, ["lint", "--no-tiers", "--include", "pending-migrations"], real_ctx)
-
-        assert result.exit_code != 0
-        assert "Migration rename-base-service-utils applies" in strip_ansi(result.output)
-
-    def test_setup_dev_renames_it_to_base_deployable_space(
-        self, real_ctx: Context, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        monkeypatch.chdir(tmp_path)
-        space = _load_project_space(tmp_path, monkeypatch)
-
-        result = invoke(
-            space, ["setup-dev", "--no-tiers", "--include", "apply-migrations"], real_ctx
-        )
-
-        assert result.exit_code == 0, result.output
-        assert (tmp_path / "bakefile.py").read_text() == PROJECT_BAKEFILE.replace(
-            "BaseServiceUtils", "BaseDeployableSpace"
-        )
-
-    def test_the_deprecated_import_path_still_imports_it(self) -> None:
-        from bakelib.bakebooks import misc
-
-        assert misc.BaseServiceUtils is BaseServiceUtils
-
-    def test_setup_dev_moves_the_deprecated_import_path_to_bakelib(
-        self, real_ctx: Context, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        monkeypatch.chdir(tmp_path)
-        space = _load_project_space(tmp_path, monkeypatch, OLD_PATH_BAKEFILE)
-
-        result = invoke(
-            space, ["setup-dev", "--no-tiers", "--include", "apply-migrations"], real_ctx
-        )
-
-        assert result.exit_code == 0, result.output
-        assert (tmp_path / "bakefile.py").read_text() == PROJECT_BAKEFILE.replace(
-            "BaseServiceUtils", "BaseDeployableSpace"
-        )
-
-    def test_a_project_on_base_deployable_space_has_nothing_to_migrate(
-        self, real_ctx: Context, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        monkeypatch.chdir(tmp_path)
-
-        result = invoke(
-            Infra(), ["lint", "--no-tiers", "--include", "pending-migrations"], real_ctx
-        )
-
-        assert result.exit_code == 0, result.output

@@ -466,7 +466,6 @@ Rules the tree keeps:
 - `fail_fast` is on for `build`, `deploy` and `bd`, off for `check-deploy`. No tiers.
 - `check-deploy` with no steps gets a `no-checks` step that prints "No checks for this project." and passes. It is a step, not a print in the body, because the body also runs at `--plan` and inside a join.
 - The base builders on each sibling take only what they know, with no `**options`; a Space's builder ends in `**options` and relays them to `super()`, so an unknown option fails with `unexpected keyword argument`. A builder adds only optional parameters over its parent's, so no override needs `# ty: ignore[incompatible-method-override]`: `SteppedOptions` is a closed TypedDict (PEP 728), the deploy builder's `version` and `BaseLibSpace`'s `registry` default to `None`, and `deploy`, `bd` and `check-deploy` take `version` first, as their base does.
-- `BaseServiceUtils` is a deprecated subclass alias of `BaseDeployableSpace`. Its `rename-base-service-utils` Migration (`RenameBaseServiceUtils`) finds the project's own classes that subclass it directly (not those in `site-packages`) and rewrites the name in their files, and the old import path `bakelib.bakebooks.misc` (a lazy `__getattr__`) to `bakelib`; remove the alias and the Migration when it expires.
 
 ```python
 from functools import partial

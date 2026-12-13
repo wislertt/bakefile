@@ -58,7 +58,6 @@ if TYPE_CHECKING:
     from bakelib.spaces.lib import BaseLibSpace
     from bakelib.spaces.misc import (
         BaseDeployableSpace,
-        BaseServiceUtils,
         BaseVersionedDeployableSpace,
         FnoxSpace,
         MintlifySpace,
@@ -89,7 +88,6 @@ __all__ = [
     "BaseFactory",
     "BaseLibSpace",
     "BaseNodeSpace",
-    "BaseServiceUtils",
     "BaseSpace",
     "BaseVersionedDeployableSpace",
     "BuildTarget",
@@ -207,7 +205,6 @@ _EXPORTS_BY_MODULE = {  # pre-3.15-lazy
     "bakelib.spaces.lib": ("BaseLibSpace",),
     "bakelib.spaces.misc": (
         "BaseDeployableSpace",
-        "BaseServiceUtils",
         "BaseVersionedDeployableSpace",
         "FnoxSpace",
         "MintlifySpace",

@@ -24,7 +24,6 @@ EXPORTS = {
     "BaseFactory",
     "BaseLibSpace",
     "BaseNodeSpace",
-    "BaseServiceUtils",
     "BaseSpace",
     "BaseVersionedDeployableSpace",
     "BuildTarget",
