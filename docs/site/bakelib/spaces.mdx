@@ -204,10 +204,10 @@ bake check-deploy --registry pypi --version 1.2.0   # check that the release lan
 - Each Library Space checks the `--registry` values it owns and adds its upload step only for those: `PythonLibSpace` takes `test-pypi` (the default) and `pypi`, `RustLibSpace` takes `crates` (the default). Without `--registry`, a Space that combines both uses the default of whichever comes first in its bases. A value no Space owns fails with "Invalid registry".
 - `RustLibSpace`'s `deploy` takes `--version`, since `cargo publish` packs from source at upload time: inside the `deploy-version` context, which writes the version into `Cargo.toml` and restores it after, it cleans `target/package`, then runs `cargo publish`. Without `--version`, the version comes from git through zerv. `bd --version` gives both members the same version.
 - In CI, crates.io takes a token from `rust-lang/crates-io-auth-action`: pass its output as `BAKE_PUBLISH_TOKEN` (or `--token`), and bake hands it to cargo as `CARGO_REGISTRY_TOKEN`.
-- `bake build --target T` on a Space with `RustSpace` (`RustLibSpace`, or a wheel Space that writes its own `build` with `params.BuildTargetOption`) adds a `rust-target` step that runs `rustup target add T` before the other build steps. Without `--target` the step is left out. List `RustSpace` before the Library Space in the class's bases, as `RustLibSpace` does, so its builder comes before the Deployable's in the MRO.
+- `bake build --target T` on `RustLibSpace` adds a `rust-target` step that runs `rustup target add T` before the other build steps. Without `--target` the step is left out. A wheel Space with `RustSpace` adds the same step by calling `self._with_rust_target(steps, target)` in its own builder, as the example below does.
 - `check-deploy` takes `--registry` and has one step, `registry-has-version`. It asks the Registry for the version's files and their sha256 (PyPI and TestPyPI through the JSON API, crates.io through its API). The check fails when the Registry does not have the version. When `dist/` holds files, the check fails naming a `dist/` file the Registry does not have or whose sha256 differs, and warns about a Registry file that is not in `dist/` (an sdist from an earlier run, say). Without `dist/` it checks the version only and prints a line saying so. On crates.io it always checks the version only, since cargo packs the crate at upload time. Without `--version`, the version comes from git through zerv.
 
-To change how a Library builds, override `_get_build_steps(version, **options)` and swap steps by name. A Rust-backed Python package that builds with maturin and checks one target's wheel:
+To change how a Library builds, override `_get_build_steps(version, **options)` and swap steps by name. A Rust-backed Python package that builds with maturin, adds the Rust target and checks one target's wheel:
 
 ```python
 from typing import Annotated, Unpack
@@ -215,12 +215,12 @@ from typing import Annotated, Unpack
 import typer
 
 from bake import Step, SteppedOptions, Steps
-from bakelib import PythonLibSpace, params
+from bakelib import PythonLibSpace, RustSpace, params
 
 TargetOption = Annotated[str | None, typer.Option(help="Rust target to build for")]
 
 
-class MyBakebook(PythonLibSpace):
+class MyBakebook(RustSpace, PythonLibSpace):
     def build(
         self,
         version: params.BuildVersionOption = None,
@@ -237,7 +237,7 @@ class MyBakebook(PythonLibSpace):
         steps.add({"maturin-build": Step(lambda: self.ctx.run(f"maturin build --out dist{flag}"))})
         if target == "x86_64-unknown-linux-musl":
             steps.add({"libc-check": Step(lambda: self.ctx.run("auditwheel show dist/*.whl"))})
-        return steps
+        return self._with_rust_target(steps, target)
 
 
 bakebook = MyBakebook()

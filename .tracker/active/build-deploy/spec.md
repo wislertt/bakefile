@@ -144,7 +144,7 @@ BaseVersionedDeployableSpace build --version, bd --version (resolved once), chec
 
 - The `Publisher` classes' build half (`_build_for_publish`, `_pre_publish_setup`) becomes named steps of `_get_build_steps`: clean `dist/`, the version bump context, `uv-build`. zerv overrides `_get_build_steps(version, target, **options)` to swap `uv-build` for `maturin-build` and add `sdist` and `libc-check` only for the matching target.
 - The upload half stays a small per-Registry class: the upload command, the "already exists" match, the auth failure match.
-- `RustSpace`'s `build --target T` has a step that adds the Rust target.
+- `RustLibSpace`'s `build --target T` has a step that adds the Rust target. `RustSpace` is not a Deployable, so it gives the step through a helper, `_with_rust_target(steps, target)`, that a wheel Space's builder also calls.
 - On an empty `dist/`, the upload step fails with "dist/ has no wheel. Run 'bake build' first." (from the prototype); every consumer of an earlier command's output fails naming that command.
 
 ### `check-deploy` for a Library

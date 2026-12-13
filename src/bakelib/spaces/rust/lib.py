@@ -96,6 +96,11 @@ class RustLibSpace(RustSpace, BaseLibSpace):
     ) -> Steps[Step]:
         return super().check_deploy(registry=registry, version=version, **options)
 
+    def _get_build_steps(
+        self, version: str, *, target: str | None = None, **options: object
+    ) -> Steps[Step]:
+        return self._with_rust_target(super()._get_build_steps(version, **options), target)
+
     def _get_check_deploy_steps(
         self, version: str, *, registry: str | None = None, **options: object
     ) -> Steps[Step]:

@@ -332,6 +332,11 @@ class RustWheelSpace(RustSpace, PythonLibSpace):
     ) -> Steps[Step]:
         return self._get_build_steps(self._determine_new_version(version), target=target)
 
+    def _get_build_steps(  # ty: ignore[incompatible-method-override]
+        self, version: str, target: str | None = None, **options: object
+    ) -> Steps[Step]:
+        return self._with_rust_target(super()._get_build_steps(version, **options), target)
+
 
 def test_a_rust_target_is_added_before_another_space_builds(
     real_ctx: Context, cargo: Cargo

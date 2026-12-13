@@ -311,10 +311,7 @@ class RustSpace(BaseSpace):
             )
         )
 
-    # Any keeps it compatible with any Deployable's builder, before or after it in the MRO
-    def _get_build_steps(self, *args: Any, **options: Any) -> Steps[Step]:
-        target = options.pop("target", None)
-        steps: Steps[Step] = super()._get_build_steps(*args, **options)  # ty: ignore[missing-attribute]
+    def _with_rust_target(self, steps: Steps[Step], target: str | None) -> Steps[Step]:
         if not target:
             return steps
         others = list(steps)
