@@ -94,7 +94,8 @@ def remove_git_clean_candidates(
 
     if removes_running_venv is None:
         return
-    if RUNNING_FILES_ARE_LOCKED and not dry_run:
+    # a symlink is unlinked, never followed, so the helper only gets a real venv
+    if RUNNING_FILES_ARE_LOCKED and not dry_run and not removes_running_venv.is_symlink():
         _remove_msg(removes_running_venv, dry_run)
         _remove_after_exit(removes_running_venv)
         return
@@ -182,8 +183,7 @@ class CleanUtils(Bakebook):
             typer.Option(
                 "--all",
                 "-a",
-                help="Also remove the default excludes "
-                "(.env, .scratch, .local, *.local, *.local.*)",
+                help="Also remove the default excludes (printed as Exclude patterns)",
             ),
         ] = False,
     ) -> None:

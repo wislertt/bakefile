@@ -89,7 +89,7 @@ Available commands:
 - `bake test` - Run pytest with coverage on `tests/unit/`
 - `bake test-integration` - Run integration tests from `tests/integration/`
 - `bake test-all` - Run all tests
-- `bake clean` - Clean gitignored files (with exclusions), keeping git repositories; `bake clean -a` also removes the default excludes (`.env`, `.scratch`, `.local`, `*.local`, `*.local.*`). It removes the venv bake runs from last, then exits; on Windows, which locks a running Python, a helper removes that venv once bake has exited
+- `bake clean` - Clean gitignored files, keeping git repositories and the default excludes (`.env`, `.scratch`, `.local`, `*.local`, `*.local.*`). `bake clean -a` removes the default excludes too. Bake removes the venv it runs from last and exits right after, so on macOS and Linux a task that calls `clean()` stops there. Windows locks a running Python, so there a helper removes that venv once bake has exited and the task carries on.
 - `bake setup-dev` - Setup Python development environment
 - `bake tools` - List development tools
 - `bake update` - Upgrade dependencies (includes uv lock --upgrade)

@@ -165,6 +165,26 @@ class TestRemoveGitCleanCandidates:
         assert str(venv.resolve()) in popen.call_args.args[0]
         assert exits == []
 
+    def test_unlinks_a_symlinked_running_venv_without_touching_its_target(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.chdir(tmp_path)
+        target = tmp_path / "shared-venv"
+        (target / "bin").mkdir(parents=True)
+        (tmp_path / ".venv").symlink_to(target, target_is_directory=True)
+        monkeypatch.setattr("sys.prefix", str(tmp_path / ".venv"))
+        monkeypatch.setattr(clean, "RUNNING_FILES_ARE_LOCKED", True)
+        exits: list[int] = []
+        monkeypatch.setattr(clean.os, "_exit", exits.append)
+
+        with patch.object(clean.subprocess, "Popen") as popen:
+            remove_git_clean_candidates("Would remove .venv", set(), dry_run=False)
+
+        assert not (tmp_path / ".venv").is_symlink()
+        assert (target / "bin").is_dir()
+        popen.assert_not_called()
+        assert exits == [0]
+
     def test_windows_helper_runs_detached_from_bake(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
