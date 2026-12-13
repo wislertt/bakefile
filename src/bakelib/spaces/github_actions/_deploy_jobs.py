@@ -4,6 +4,7 @@ from typing import TYPE_CHECKING, NamedTuple
 
 from bakelib.managed_content import ManagedContentError, ManagedFile
 from bakelib.spaces.base.steps import (
+    DIST_DOWNLOAD_DIRS,
     DeployJob,
     DeployWhen,
     DeployWorkflow,
@@ -58,8 +59,10 @@ DOWNLOAD_DIST = """\
 {merge}
 """
 DOWNLOADS: dict[DistDownload, str] = {
-    "merged": DOWNLOAD_DIST.format(path="dist", merge="      merge-multiple: true\n"),
-    "by-target": DOWNLOAD_DIST.format(path="artifacts", merge=""),
+    "merged": DOWNLOAD_DIST.format(
+        path=DIST_DOWNLOAD_DIRS["merged"], merge="      merge-multiple: true\n"
+    ),
+    "by-target": DOWNLOAD_DIST.format(path=DIST_DOWNLOAD_DIRS["by-target"], merge=""),
 }
 WORKFLOW_HEAD = """\
 # the caller grants the permissions: asking for more here fails a dry-run caller that grants less

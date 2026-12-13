@@ -9,6 +9,8 @@ import pytest
 import bakelib
 
 EXPORTS = {
+    "DIST_DOWNLOAD_DIRS",
+    "DistDownload",
     "LINT_PHASES",
     "LINT_DEFAULT_TIER",
     "LINT_TIERS",

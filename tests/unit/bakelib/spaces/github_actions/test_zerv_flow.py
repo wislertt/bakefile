@@ -18,10 +18,12 @@ from bake.ui.logger import strip_ansi
 from bakelib.managed_content import ManagedContentError, ManagedFile
 from bakelib.spaces import github_actions
 from bakelib.spaces.base import (
+    DIST_DOWNLOAD_DIRS,
     BaseSpace,
     BuildTarget,
     CiStep,
     DeployJob,
+    DistDownload,
     RegistryJob,
     TokenPermission,
 )
@@ -2289,6 +2291,16 @@ class TestDeployJobs:
             "deploy_pypi_timeout": "30",
             "deploy_steps": own_step,
         }
+
+    @pytest.mark.parametrize(
+        ("space", "dist"), [(BakefileDeploys, "merged"), (DeploysToNpm, "by-target")]
+    )
+    def test_a_deploy_job_downloads_dist_into_its_dist_download_dir(
+        self, space: type[BaseSpace], dist: DistDownload, tmp_path: Path
+    ) -> None:
+        text = _sync(space, tmp_path)[CD]
+
+        assert f"                  path: {DIST_DOWNLOAD_DIRS[dist]}/\n" in text
 
     def test_a_space_brings_a_registry_s_deploy_job_through_the_hook(self, tmp_path: Path) -> None:
         text = _sync(DeploysToNpm, tmp_path)[CD]

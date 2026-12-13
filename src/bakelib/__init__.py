@@ -23,6 +23,7 @@ if TYPE_CHECKING:
     )
     from bakelib.managed_content import ManagedFile
     from bakelib.spaces.base import (
+        DIST_DOWNLOAD_DIRS,
         LINT_DEFAULT_TIER,
         LINT_PHASES,
         LINT_TIERS,
@@ -40,6 +41,7 @@ if TYPE_CHECKING:
         BuildTarget,
         CiStep,
         DeployJob,
+        DistDownload,
         GitHook,
         LintStep,
         LintSteps,
@@ -79,6 +81,7 @@ if TYPE_CHECKING:
     __version__: str
 
 __all__ = [
+    "DIST_DOWNLOAD_DIRS",
     "LINT_DEFAULT_TIER",
     "LINT_PHASES",
     "LINT_TIERS",
@@ -106,6 +109,7 @@ __all__ = [
     "CleanUtils",
     "DeployJob",
     "DevEnvBakebook",
+    "DistDownload",
     "DvcSpace",
     "EnvBakebook",
     "EnvBakebooks",
@@ -183,6 +187,7 @@ _EXPORTS_BY_MODULE = {  # pre-3.15-lazy
     ),
     "bakelib.managed_content": ("ManagedFile",),
     "bakelib.spaces.base": (
+        "DIST_DOWNLOAD_DIRS",
         "LINT_PHASES",
         "LINT_DEFAULT_TIER",
         "LINT_TIERS",
@@ -200,6 +205,7 @@ _EXPORTS_BY_MODULE = {  # pre-3.15-lazy
         "BuildTarget",
         "CiStep",
         "DeployJob",
+        "DistDownload",
         "GitHook",
         "LintStep",
         "LintSteps",
