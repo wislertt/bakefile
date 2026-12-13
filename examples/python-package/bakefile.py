@@ -1,7 +1,7 @@
 from typing import Any
 
 from bake import Step, Steps, command, console, stepped_command
-from bakelib import PythonSpace, TestStep
+from bakelib import PythonSpace, TestStep, TestTier
 
 
 class MyBakebook(PythonSpace):
@@ -12,7 +12,7 @@ class MyBakebook(PythonSpace):
 
     # Change an inherited step: same tests, but stop at the first failure
     def _pytest_step(
-        self, tests_paths: str, *, tier: str, **test_options: Any
+        self, tests_paths: str, *, tier: TestTier, **test_options: Any
     ) -> TestStep:
         return super()._pytest_step(
             tests_paths, tier=tier, extra_args="-x", **test_options

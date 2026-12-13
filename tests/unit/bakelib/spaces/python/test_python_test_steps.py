@@ -5,7 +5,7 @@ import pytest
 
 from bake import Context, context
 from bake.ui.logger import strip_ansi
-from bakelib import PythonSpace
+from bakelib import PythonSpace, TestTier
 from tests.utils.runs import Run
 from tests.utils.stepped import invoke
 
@@ -82,6 +82,37 @@ def test_test_runs_tests_folder_when_there_is_no_unit_folder(
 
     assert result.exit_code == 0, result.output
     assert _pytest_ran(runs) == [f"uv run pytest tests/ {COVERAGE}"]
+
+
+def test_a_tier_folder_without_a_unit_folder_adds_no_unit_step(
+    project: Path, ctx: Context, runs: list[Run]
+) -> None:
+    _folders(project, "integration")
+
+    result = invoke(PythonSpace(), ["test", "-a"], ctx)
+
+    assert result.exit_code == 0, result.output
+    assert _pytest_ran(runs) == [f"uv run pytest tests/integration/ {COVERAGE}"]
+
+
+class OwnLayoutSpace(PythonSpace):
+    def _get_test_folders(self) -> dict[TestTier, str]:
+        return {"unit": "test/fast/", "e2e": "test/slow/"}
+
+
+def test_an_overridden_folder_map_runs_pytest_on_its_folders(
+    project: Path, ctx: Context, runs: list[Run]
+) -> None:
+    for name in ("fast", "slow"):
+        (project / "test" / name).mkdir(parents=True)
+
+    result = invoke(OwnLayoutSpace(), ["test", "-a"], ctx)
+
+    assert result.exit_code == 0, result.output
+    assert _pytest_ran(runs) == [
+        f"uv run pytest test/fast/ {COVERAGE}",
+        f"uv run pytest test/slow/ {COVERAGE}",
+    ]
 
 
 @pytest.mark.parametrize(("folders", "args"), [((), []), (("unit",), ["--tier", "integration"])])

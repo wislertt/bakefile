@@ -51,6 +51,7 @@ EXPORTS = {
     "SetupDevSteps",
     "TestStep",
     "TestSteps",
+    "TestTier",
     "UpdateStep",
     "UpdateSteps",
     "ManagedFile",

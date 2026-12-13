@@ -29,6 +29,7 @@ from bakelib import (
     RenovateSpace,
     SecurityGitHubActionsSpace,
     TestStep,
+    TestTier,
     UpdateStep,
     UpdateSteps,
     ZervFlowFactory,
@@ -92,7 +93,7 @@ class MyBakebook(
         "check": ForeachCommand(),
     }
 
-    def _pytest_step(self, tests_paths: str, *, tier: str, **test_options: Any) -> TestStep:
+    def _pytest_step(self, tests_paths: str, *, tier: TestTier, **test_options: Any) -> TestStep:
         return super()._pytest_step(
             tests_paths, tier=tier, parallel=True, coverage_report=tier != "e2e", **test_options
         )

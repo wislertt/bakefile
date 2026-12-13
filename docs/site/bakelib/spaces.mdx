@@ -472,30 +472,44 @@ A step that may prompt (a sudo password, a login) sets `interactive=True`. It is
 
 `bake test` is a stepped command like `bake lint`: it runs the named steps of `_get_test_steps(**options)`, which returns a `TestSteps` collection of name to `TestStep`. Everything [lint steps](#lint-steps) says about the four verbs, placing a step and parallel steps holds here too. What differs is the tiers, the phases, the folding and two defaults.
 
-A step is in one of three tiers: `unit` (the default), `integration` or `e2e`. Plain `bake test` runs the unit steps, `bake test -s` adds the integration steps, `bake test -a` runs every tier and `bake test --tier integration` runs one suite. A step names its phase with `at=`: `prepare` for work the tests need first, such as a build, then `test`. `BaseSpace` adds no step.
+The three tiers are `unit` (the default), `integration` and `e2e`. Plain `bake test` runs the unit steps, `bake test -s` adds the integration steps, `bake test -a` runs every tier and `bake test --tier integration` runs one suite. A step names its phase with `at=`: `prepare` for work the tests need first, such as a build, then `test`. `BaseSpace` adds no step.
 
-| Step                 | Space           | Tier          | Runs                                                                                      |
-| -------------------- | --------------- | ------------- | ----------------------------------------------------------------------------------------- |
-| `pytest-unit`        | `PythonSpace`   | `unit`        | pytest on `tests/unit/`, or on `tests/` when there is no `tests/unit/`; only if it exists |
-| `pytest-integration` | `PythonSpace`   | `integration` | pytest on `tests/integration/`, only if it exists                                         |
-| `pytest-e2e`         | `PythonSpace`   | `e2e`         | pytest on `tests/e2e/`, only if it exists                                                 |
-| `test-script`        | `BaseNodeSpace` | `unit`        | the `package.json` `test` script, only if there is one                                    |
+A `TestStep` without `tier=` is a `unit` step, so `bake test --tier integration` skips it. Tag a `prepare` step with every tier that needs it, such as `tier=("integration", "e2e")`, and it runs whenever any of them is selected.
+
+| Step                 | Space           | Tier          | Runs                                                                                                                             |
+| -------------------- | --------------- | ------------- | -------------------------------------------------------------------------------------------------------------------------------- |
+| `pytest-unit`        | `PythonSpace`   | `unit`        | pytest on `tests/unit/`, only if it exists; on `tests/` when none of `tests/unit/`, `tests/integration/` and `tests/e2e/` exists |
+| `pytest-integration` | `PythonSpace`   | `integration` | pytest on `tests/integration/`, only if it exists                                                                                |
+| `pytest-e2e`         | `PythonSpace`   | `e2e`         | pytest on `tests/e2e/`, only if it exists                                                                                        |
+| `test-script`        | `BaseNodeSpace` | `unit`        | the `package.json` `test` script, only if there is one                                                                           |
 
 - Every shipped test step sets `fold=False`: on a pass it keeps pytest's own output (dots, pass count, coverage table), where a lint step folds to one row. A project's build step at `prepare` folds as usual, and `-v` unfolds every step.
 - `bake test --durations N` (`-d N`) reaches the builder as the `durations` option, and the pytest steps pass it on as `--durations=N` to show the N slowest tests. A step that has no use for it ignores it.
 - Test stops at the first failed step, so a test step never runs after the build it needs failed; `--no-fail-fast` keeps going.
+- Each pytest step writes its own coverage report to `htmlcov/`, `coverage.xml` and the terminal. Under `-s`, `-a` or `test-all`, the last suite's report replaces the earlier ones, so the files cover that suite only.
 - With no selected step, `bake test` prints `Nothing to run: no step of test is selected.` and exits 0: a project with no tests, or `--tier integration` with no `tests/integration/`.
 - A pytest step runs what `PythonSpace._test()` builds: coverage on `src`, plus `-x`, markers or xdist (`parallel=True`, only when pytest-xdist is installed) when asked for. `_pytest_step(tests_paths, tier=..., **test_options)` builds each step, so a project changes every suite's pytest options in one override:
 
 ```python
 from typing import Any
 
-from bakelib import PythonSpace, TestStep
+from bakelib import PythonSpace, TestStep, TestTier
 
 
 class MySpace(PythonSpace):
-    def _pytest_step(self, tests_paths: str, *, tier: str, **test_options: Any) -> TestStep:
+    def _pytest_step(self, tests_paths: str, *, tier: TestTier, **test_options: Any) -> TestStep:
         return super()._pytest_step(tests_paths, tier=tier, parallel=True, **test_options)
+```
+
+`_get_test_folders()` maps each tier to its pytest folder, and a missing folder adds no step. A project with another layout overrides just the map:
+
+```python
+from bakelib import PythonSpace, TestTier
+
+
+class MySpace(PythonSpace):
+    def _get_test_folders(self) -> dict[TestTier, str]:
+        return {"unit": "test/fast/", "e2e": "test/slow/"}
 ```
 
 Override `_get_test_steps()`, not `test()` itself.

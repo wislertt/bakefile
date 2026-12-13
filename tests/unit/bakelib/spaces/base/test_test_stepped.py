@@ -4,11 +4,41 @@ import pytest
 
 from bake import Context
 from bake.ui.logger import strip_ansi
-from bakelib import BaseSpace
-from tests.utils.stepped import invoke
+from bakelib import BaseSpace, TestStep, TestSteps
+from tests.utils.stepped import commands_ran, echo, invoke
 
 
 class NoTestsSpace(BaseSpace): ...
+
+
+class BuildForSlowSuitesSpace(BaseSpace):
+    def _get_test_steps(self, **options: object) -> TestSteps:
+        return (
+            super()
+            ._get_test_steps(**options)
+            .add(
+                {
+                    "build": TestStep(
+                        echo(self, "build"), tier=("integration", "e2e"), at="prepare"
+                    ),
+                    "unit": TestStep(echo(self, "unit"), at="test"),
+                    "e2e": TestStep(echo(self, "e2e"), tier="e2e", at="test"),
+                }
+            )
+        )
+
+
+@pytest.mark.parametrize(
+    ("args", "expected"),
+    [([], ["unit"]), (["--tier", "e2e"], ["build", "e2e"]), (["-s"], ["build", "unit"])],
+)
+def test_a_prepare_step_tagged_with_several_tiers_runs_when_any_of_them_is_selected(
+    args: list[str], expected: list[str], real_ctx: Context
+) -> None:
+    result = invoke(BuildForSlowSuitesSpace(), ["test", *args], real_ctx)
+
+    assert result.exit_code == 0, result.output
+    assert commands_ran(result.output) == expected
 
 
 def test_test_with_no_steps_says_nothing_to_run_and_exits_0(real_ctx: Context) -> None:

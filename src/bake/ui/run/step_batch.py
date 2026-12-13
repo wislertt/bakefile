@@ -151,7 +151,6 @@ class StepBatch:
             self._drawn,
             index,
             self._lock,
-            # a row that keeps its output on a pass keeps every command's lines
             trim=self._drawn is not None and fold,
             on_process_started=self._process_started,
         )

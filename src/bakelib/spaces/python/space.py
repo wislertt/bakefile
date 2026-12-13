@@ -20,6 +20,7 @@ from bakelib.spaces.base import (
     SetupDevSteps,
     TestStep,
     TestSteps,
+    TestTier,
     TokenPermission,
     UpdateStep,
     UpdateSteps,
@@ -250,23 +251,31 @@ class PythonSpace(BaseSpace):
 
         self._python_run(cmd)
 
+    def _get_test_folders(self) -> dict[TestTier, str]:
+        folders: dict[TestTier, str] = {
+            "unit": "tests/unit/",
+            "integration": "tests/integration/",
+            "e2e": "tests/e2e/",
+        }
+        if not any(self._python_path(path).exists() for path in folders.values()):
+            return {"unit": "tests/"}
+        return folders
+
     def _get_test_steps(self, **options: object) -> TestSteps:
         durations = options.get("durations")
-        unit = "tests/unit/" if self._python_path("tests/unit/").exists() else "tests/"
-        folders = {"unit": unit, "integration": "tests/integration/", "e2e": "tests/e2e/"}
         return (
             super()
             ._get_test_steps(**options)
             .add(
                 {
                     f"pytest-{tier}": self._pytest_step(path, tier=tier, durations=durations)
-                    for tier, path in folders.items()
+                    for tier, path in self._get_test_folders().items()
                     if self._python_path(path).exists()
                 }
             )
         )
 
-    def _pytest_step(self, tests_paths: str, *, tier: str, **test_options: Any) -> TestStep:
+    def _pytest_step(self, tests_paths: str, *, tier: TestTier, **test_options: Any) -> TestStep:
         return TestStep(
             partial(self._test, tests_paths=tests_paths, **test_options),
             at="test",

@@ -103,8 +103,10 @@ UPDATE_POST_PHASE = "post"
 
 @dataclass(frozen=True)
 class TestStep(Step):
+    # pytest would collect it as a test class in any test module that imports it
+    __test__ = False
     _: KW_ONLY
-    tier: str = "unit"
+    tier: TestTier | tuple[TestTier, ...] = "unit"
 
 
 TEST_PHASES = ("prepare", "test")
