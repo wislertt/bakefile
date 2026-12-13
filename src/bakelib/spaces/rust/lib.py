@@ -18,7 +18,9 @@ from bakelib.utils.dry_run import remove_tree
 from .crates import TARGET_PACKAGE, CratesPublisher
 from .space import RustSpace
 
-CratesRegistryOption = Annotated[str, typer.Option(help="Registry to upload to (crates)")]
+CratesRegistryOption = Annotated[
+    str | None, typer.Option(help="Registry to upload to: crates (default)")
+]
 CrateVersionOption = Annotated[
     str | None, typer.Option(help="Version to upload the crate at (zerv flow when not given)")
 ]
@@ -33,6 +35,9 @@ class RustLibSpace(RustSpace, BaseLibSpace):
             return CratesPublisher(registry)
         return super().get_publisher(registry)
 
+    def _default_registry(self) -> str:
+        return "crates"
+
     def build(
         self,
         version: BuildVersionOption = None,
@@ -44,13 +49,13 @@ class RustLibSpace(RustSpace, BaseLibSpace):
     def deploy(
         self,
         *,
-        registry: CratesRegistryOption = "crates",
+        registry: CratesRegistryOption = None,
         token: PublishTokenOption = None,
         version: CrateVersionOption = None,
         dry_run: RegistryDryRunOption = False,
         **_: Unpack[SteppedOptions],
     ) -> Steps[Step]:
-        self.get_publisher(registry)
+        registry = self._resolve_registry(registry)
         return self._get_deploy_steps(
             version=self._determine_new_version(version),
             registry=registry,
@@ -60,14 +65,14 @@ class RustLibSpace(RustSpace, BaseLibSpace):
 
     def bd(
         self,
-        *,
-        registry: CratesRegistryOption = "crates",
-        token: PublishTokenOption = None,
         version: BdVersionOption = None,
+        *,
+        registry: CratesRegistryOption = None,
+        token: PublishTokenOption = None,
         dry_run: RegistryDryRunOption = False,
         **_: Unpack[SteppedOptions],
     ) -> Steps[Step]:
-        self.get_publisher(registry)
+        registry = self._resolve_registry(registry)
         resolved = self._determine_new_version(version)
         return Steps.join(
             self.build(resolved),
@@ -76,10 +81,10 @@ class RustLibSpace(RustSpace, BaseLibSpace):
 
     def publish(
         self,
-        *,
-        registry: CratesRegistryOption = "crates",
-        token: PublishTokenOption = None,
         version: BdVersionOption = None,
+        *,
+        registry: CratesRegistryOption = None,
+        token: PublishTokenOption = None,
         dry_run: RegistryDryRunOption = False,
         **options: Unpack[SteppedOptions],
     ) -> Steps[Step]:
@@ -89,9 +94,9 @@ class RustLibSpace(RustSpace, BaseLibSpace):
 
     def check_deploy(
         self,
-        *,
-        registry: CratesRegistryOption = "crates",
         version: CheckDeployVersionOption = None,
+        *,
+        registry: CratesRegistryOption = None,
         **options: Unpack[SteppedOptions],
     ) -> Steps[Step]:
         return super().check_deploy(registry=registry, version=version, **options)

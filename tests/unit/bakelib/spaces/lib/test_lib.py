@@ -4,9 +4,12 @@ import pytest
 
 from bake import Context
 from bake.ui.logger import strip_ansi
+from bakelib import PythonLibSpace
 from bakelib.spaces.base import BaseSpace
 from bakelib.spaces.lib.publisher import Publisher
 from bakelib.spaces.lib.space import BaseLibSpace
+from bakelib.spaces.rust.lib import RustLibSpace
+from tests.utils.stepped import invoke
 
 
 class MinimalTestPublisher(Publisher):
@@ -89,3 +92,26 @@ class TestBaseLibSpaceGetRequiredCliTools:
         tools = space._get_required_cli_tools()
         assert "zerv" in tools
         assert tools["zerv"] is None  # global tool
+
+
+class TestDefaultRegistry:
+    @pytest.mark.parametrize("command", ["deploy", "bd", "check-deploy"])
+    def test_a_space_with_no_default_registry_asks_for_one(
+        self, command: str, real_ctx: Context
+    ) -> None:
+        result = invoke(MinimalTestLibSpace(), [command, "--plan"], real_ctx)
+
+        assert result.exit_code == 1
+        assert "No default registry: pass --registry" in strip_ansi(result.output)
+
+    @pytest.mark.parametrize(
+        ("space", "registry"), [(PythonLibSpace(), "test-pypi"), (RustLibSpace(), "crates")]
+    )
+    def test_a_library_space_falls_back_to_its_own_registry(
+        self, space: BaseLibSpace, registry: str, real_ctx: Context
+    ) -> None:
+        result = invoke(space, ["check-deploy", "--version", "1.2.3", "--plan"], real_ctx)
+
+        assert result.exit_code == 0, result.output
+        assert "registry-has-version" in strip_ansi(result.output)
+        assert space._resolve_registry(None) == registry

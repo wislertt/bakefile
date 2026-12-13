@@ -20,7 +20,9 @@ from .space import PythonSpace
 
 NO_WHEEL = f"{DIST}/ has no wheel. Run 'bake build' first."
 
-PyPIRegistryOption = Annotated[str, typer.Option(help="Registry to upload to (test-pypi or pypi)")]
+PyPIRegistryOption = Annotated[
+    str | None, typer.Option(help="Registry to upload to: test-pypi (default) or pypi")
+]
 
 
 class PythonLibSpace(PythonSpace, BaseLibSpace):
@@ -32,13 +34,16 @@ class PythonLibSpace(PythonSpace, BaseLibSpace):
             return PyPIPublisher(registry)
         return super().get_publisher(registry)
 
+    def _default_registry(self) -> str:
+        return "test-pypi"
+
     def _get_deploy_jobs(self) -> list[DeployJob]:
         return [*super()._get_deploy_jobs(), DeployJob("cd", "pypi")]
 
     def deploy(
         self,
         *,
-        registry: PyPIRegistryOption = "test-pypi",
+        registry: PyPIRegistryOption = None,
         token: PublishTokenOption = None,
         dry_run: RegistryDryRunOption = False,
         **options: Unpack[SteppedOptions],
@@ -47,10 +52,10 @@ class PythonLibSpace(PythonSpace, BaseLibSpace):
 
     def bd(
         self,
-        *,
-        registry: PyPIRegistryOption = "test-pypi",
-        token: PublishTokenOption = None,
         version: BdVersionOption = None,
+        *,
+        registry: PyPIRegistryOption = None,
+        token: PublishTokenOption = None,
         dry_run: RegistryDryRunOption = False,
         **options: Unpack[SteppedOptions],
     ) -> Steps[Step]:
@@ -60,10 +65,10 @@ class PythonLibSpace(PythonSpace, BaseLibSpace):
 
     def publish(
         self,
-        *,
-        registry: PyPIRegistryOption = "test-pypi",
-        token: PublishTokenOption = None,
         version: BdVersionOption = None,
+        *,
+        registry: PyPIRegistryOption = None,
+        token: PublishTokenOption = None,
         dry_run: RegistryDryRunOption = False,
         **options: Unpack[SteppedOptions],
     ) -> Steps[Step]:
@@ -73,9 +78,9 @@ class PythonLibSpace(PythonSpace, BaseLibSpace):
 
     def check_deploy(
         self,
-        *,
-        registry: PyPIRegistryOption = "test-pypi",
         version: CheckDeployVersionOption = None,
+        *,
+        registry: PyPIRegistryOption = None,
         **options: Unpack[SteppedOptions],
     ) -> Steps[Step]:
         return super().check_deploy(registry=registry, version=version, **options)

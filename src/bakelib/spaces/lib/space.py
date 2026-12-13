@@ -77,27 +77,37 @@ class BaseLibSpace(BaseVersionedDeployableSpace):
         console.error(f"Invalid registry: {registry!r}. Expected one of {registries}.")
         raise typer.Exit(1)
 
+    def _default_registry(self) -> str:
+        registries = tuple(sorted(self.get_publish_registries()))
+        console.error(f"No default registry: pass --registry, one of {registries}.")
+        raise typer.Exit(1)
+
+    def _resolve_registry(self, registry: str | None) -> str:
+        resolved = registry or self._default_registry()
+        self.get_publisher(resolved)
+        return resolved
+
     def deploy(  # ty: ignore[incompatible-method-override]
         self,
         *,
-        registry: RegistryOption,
+        registry: RegistryOption = None,
         token: PublishTokenOption = None,
         dry_run: RegistryDryRunOption = False,
         **_: Unpack[SteppedOptions],
     ) -> Steps[Step]:
-        self.get_publisher(registry)
+        registry = self._resolve_registry(registry)
         return self._get_deploy_steps(registry=registry, token=token, dry_run=dry_run)
 
-    def bd(  # ty: ignore[incompatible-method-override]
+    def bd(
         self,
-        *,
-        registry: RegistryOption,
-        token: PublishTokenOption = None,
         version: BdVersionOption = None,
+        *,
+        registry: RegistryOption = None,
+        token: PublishTokenOption = None,
         dry_run: RegistryDryRunOption = False,
         **_: Unpack[SteppedOptions],
     ) -> Steps[Step]:
-        self.get_publisher(registry)
+        registry = self._resolve_registry(registry)
         resolved = self._determine_new_version(version)
         return Steps.join(
             self.build(resolved), self.deploy(registry=registry, token=token, dry_run=dry_run)
@@ -106,10 +116,10 @@ class BaseLibSpace(BaseVersionedDeployableSpace):
     @stepped_command(help="Deprecated: run bd, which takes the same options", fail_fast=True)
     def publish(
         self,
-        *,
-        registry: RegistryOption,
-        token: PublishTokenOption = None,
         version: BdVersionOption = None,
+        *,
+        registry: RegistryOption = None,
+        token: PublishTokenOption = None,
         dry_run: RegistryDryRunOption = False,
         **_: Unpack[SteppedOptions],
     ) -> Steps[Step]:
@@ -126,14 +136,14 @@ class BaseLibSpace(BaseVersionedDeployableSpace):
             }
         )
 
-    def check_deploy(  # ty: ignore[incompatible-method-override]
+    def check_deploy(
         self,
-        *,
-        registry: RegistryOption,
         version: CheckDeployVersionOption = None,
+        *,
+        registry: RegistryOption = None,
         **_: Unpack[SteppedOptions],
     ) -> Steps[Step]:
-        self.get_publisher(registry)
+        registry = self._resolve_registry(registry)
         return self._or_no_checks(
             self._get_check_deploy_steps(self._determine_new_version(version), registry=registry)
         )
