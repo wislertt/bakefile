@@ -1,4 +1,6 @@
+import os
 import shutil
+import subprocess
 import sys
 from pathlib import Path
 from typing import Annotated
@@ -6,6 +8,22 @@ from typing import Annotated
 import typer
 
 from bake import Bakebook, command, console
+
+RUNNING_FILES_ARE_LOCKED = sys.platform == "win32"
+_held_until_exit: list[int] = []
+
+# stdlib only, run by the base Python: the venv it deletes may hold the running bake
+_REMOVE_AFTER_EXIT = """\
+import shutil, sys, time
+from pathlib import Path
+sys.stdin.buffer.read()
+path = Path(sys.argv[1])
+for _ in range(300):
+    shutil.rmtree(path, ignore_errors=True)
+    if not path.exists():
+        break
+    time.sleep(0.1)
+"""
 
 
 def _skip_msg(path: Path, suffix: str, dry_run: bool) -> None:
@@ -46,7 +64,8 @@ def remove_git_clean_candidates(
         exclude_patterns,
     )
 
-    running_venv = Path(sys.prefix).resolve() if keep_running_venv else None
+    running_venv = Path(sys.prefix).resolve()
+    removes_running_venv: Path | None = None
 
     for line in git_clean_dry_run_output.splitlines():
         line = line.strip()
@@ -64,11 +83,59 @@ def remove_git_clean_candidates(
             _skip_msg(path, "git repository ", dry_run)
             continue
 
-        if running_venv and running_venv.is_relative_to(path.resolve()):
-            _skip_msg(path, "running venv ", dry_run)
+        if running_venv.is_relative_to(path.resolve()):
+            if keep_running_venv:
+                _skip_msg(path, "running venv ", dry_run)
+            else:
+                removes_running_venv = path
             continue
 
         _should_remove_path(path, dry_run)
+
+    if removes_running_venv is not None:
+        _remove_running_venv(removes_running_venv, dry_run)
+
+
+def _remove_running_venv(path: Path, dry_run: bool) -> None:
+    # a symlink is unlinked, never followed, so the helper only gets a real venv
+    if RUNNING_FILES_ARE_LOCKED and not dry_run and not path.is_symlink():
+        _remove_msg(path, dry_run)
+        _remove_after_exit(path)
+        return
+    _should_remove_path(path, dry_run)
+    if not dry_run:
+        _exit_without_running_venv()
+
+
+def _remove_after_exit(path: Path) -> None:
+    # the helper reads stdin to EOF, which comes once this process exits and closes the write end
+    read_end, write_end = os.pipe()
+    flags = 0
+    if sys.platform == "win32":
+        flags = subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP
+    subprocess.Popen(
+        [
+            getattr(sys, "_base_executable", sys.executable),
+            "-I",
+            "-c",
+            _REMOVE_AFTER_EXIT,
+            str(path.resolve()),
+        ],
+        stdin=read_end,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        creationflags=flags,
+        start_new_session=sys.platform != "win32",
+    )
+    os.close(read_end)
+    _held_until_exit.append(write_end)
+
+
+def _exit_without_running_venv() -> None:
+    sys.stdout.flush()
+    sys.stderr.flush()
+    # modules still unloaded (lazy imports on 3.15) are gone with the venv, so exit before any loads
+    os._exit(0)
 
 
 class CleanUtils(Bakebook):
@@ -114,24 +181,17 @@ class CleanUtils(Bakebook):
                 help="Patterns to exclude",
             ),
         ] = None,
-        default_excludes: Annotated[
+        remove_all: Annotated[
             bool,
             typer.Option(
-                help="Apply default exclude patterns "
-                "(.env, .cache, .scratch, .local, *.local, *.local.*)"
+                "--all",
+                "-a",
+                help="Also remove the default excludes (printed as Exclude patterns)",
             ),
-        ] = True,
-        keep_running_venv: Annotated[
-            bool,
-            typer.Option(help="Keep the venv bake runs from"),
         ] = False,
     ) -> None:
         self._clean(
             exclude_patterns=exclude_patterns,
-            default_excludes=default_excludes,
-            keep_running_venv=keep_running_venv,
+            default_excludes=not remove_all,
+            keep_running_venv=False,
         )
-
-    @command(help="Clean all gitignored files")
-    def clean_all(self) -> None:
-        self.ctx.run("git clean -fdX")

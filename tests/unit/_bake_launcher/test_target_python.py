@@ -6,7 +6,12 @@ from pathlib import Path
 
 import pytest
 
-from _bake_launcher.target_python import find_project_python, find_project_root, logger
+from _bake_launcher.target_python import (
+    can_import,
+    find_project_python,
+    find_project_root,
+    logger,
+)
 from bake.ui.logger import capsys_to_logs, setup_logging
 from bake.ui.logger.keys import LogKey
 
@@ -70,3 +75,7 @@ def test_project_python_keeps_a_virtual_env_inside_the_project(
 ) -> None:
     calls = _find_with_virtual_env(tmp_path, tmp_path / "venv-alt", monkeypatch)
     assert calls == [(tmp_path, None)]
+
+
+def test_can_import_is_false_when_the_python_is_gone(tmp_path: Path) -> None:
+    assert can_import(tmp_path / ".venv" / "bin" / "python", "bake") is False

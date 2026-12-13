@@ -60,7 +60,11 @@ def traced_uv(
 
 def _probe(argv: list[str]) -> subprocess.CompletedProcess[bytes]:
     trace.subprocess_started(argv, "probe")
-    return subprocess.run(argv, capture_output=True, check=False)
+    try:
+        return subprocess.run(argv, capture_output=True, check=False)
+    except FileNotFoundError:
+        # bake clean may have deleted the venv that holds this Python
+        return subprocess.CompletedProcess(argv, 127)
 
 
 def find_project_root(bakefile_path: Path) -> Path | None:

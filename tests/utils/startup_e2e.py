@@ -157,12 +157,14 @@ def build_project_level(
     *,
     bakefile: str = STARTUP_BAKEFILE,
     requirement: Path = REPO_ROOT,
+    extras: tuple[str, ...] = (),
 ) -> Path:
     project = sandbox.root / name
     project.mkdir()
     sandbox.run(["uv", "init", "--bare", "--no-workspace"], cwd=project)
     (project / "bakefile.py").write_text(bakefile, encoding="utf-8")
-    sandbox.run(["uv", "add", f"bakefile @ {requirement.as_posix()}"], cwd=project)
+    package = f"bakefile[{','.join(extras)}]" if extras else "bakefile"
+    sandbox.run(["uv", "add", f"{package} @ {requirement.as_posix()}"], cwd=project)
     return project
 
 
