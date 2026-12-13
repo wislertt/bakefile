@@ -1860,6 +1860,12 @@ WHEN_NEEDS = "        needs: [build, check-pre-release]\n"
 OLD_PUBLISH_TEXT = "name: publish-python-package\non:\n    workflow_call:\n"
 
 
+def _without_ci_versioning() -> ZervFlowJobs:
+    jobs = copy.deepcopy(ZERV_FLOW_PYTHON_LIB)
+    jobs.ci.versioning = ()  # ty: ignore[invalid-assignment]
+    return jobs
+
+
 class BakefileDeploys(PicksShippedPythonLib):
     def _get_deploy_jobs(self) -> list[DeployJob]:
         return [
@@ -1878,6 +1884,18 @@ class CiDeployOnEveryPr(PicksShippedPythonLib):
 class NoDeploys(PicksShippedPythonLib):
     def _get_deploy_jobs(self) -> list[DeployJob]:
         return []
+
+
+class BuildsOnEveryCiRun(NoDeploys):
+    ci_build = "always"
+
+
+class BuildsOnEveryCiRunWithDeploys(BakefileDeploys):
+    ci_build = "always"
+
+
+class BuildsOnEveryCiRunWithoutVersioning(BuildsOnEveryCiRun):
+    zerv_flow = _without_ci_versioning()
 
 
 class WhenInCd(PicksShippedPythonLib):
@@ -2031,6 +2049,25 @@ class TestDeployJobs:
 
         assert files[CD].endswith(SHIPPED_TEST_AND_LINT)
         assert BUILD_WORKFLOW in files
+
+    def test_an_always_on_ci_build_renders_with_no_deploy_job(self, tmp_path: Path) -> None:
+        files = _sync(BuildsOnEveryCiRun, tmp_path)
+
+        assert files[CI].endswith(f"\n{DEPLOY_BANNER}{SHIPPED_BUILD}\n{MORE_JOBS}")
+        assert files[CD].endswith(SHIPPED_TEST_AND_LINT)
+
+    def test_an_always_on_ci_build_is_not_gated_by_its_deploys_when(self, tmp_path: Path) -> None:
+        files = _sync(BuildsOnEveryCiRunWithDeploys, tmp_path / "always")
+
+        assert f"\n{DEPLOY_BANNER}{SHIPPED_BUILD}\n" in files[CI]
+        assert files[CD] == _sync(BakefileDeploys, tmp_path / "default")[CD]
+
+    def test_an_always_on_ci_build_with_no_versioning_job_fails(
+        self, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        error = _sync_error(BuildsOnEveryCiRunWithoutVersioning, tmp_path, capsys)
+
+        assert "ci builds but declares no job 'zerv-versioning'" in error
 
     def test_only_a_library_deploys_by_default(self, tmp_path: Path) -> None:
         files = _sync(PicksPythonLibKindWithoutALibrary, tmp_path)

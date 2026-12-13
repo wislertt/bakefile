@@ -1,5 +1,6 @@
 import re
 from collections.abc import Collection, Mapping
+from typing import Literal
 
 from bakelib.managed_content import ManagedContentError
 from bakelib.spaces.base.steps import (
@@ -13,6 +14,7 @@ from bakelib.spaces.base.steps import (
 from ._job_text import as_lines, indent, pin_blocks
 from .shared_ci import BUILD, Grant, install_step, permissions_key
 
+CiBuild = Literal["with-deploys", "always"]
 BUILD_JOB = "build"
 VERSIONING_JOB = "zerv-versioning"
 PRE_RELEASE_JOB = "check-pre-release"
@@ -129,11 +131,11 @@ def by_workflow(deploys: list[DeployJob]) -> dict[DeployWorkflow, list[DeployJob
     return grouped
 
 
-def _build_job(deploys: list[DeployJob]) -> str:
-    whens = [deploy.when for deploy in deploys]
+def _build_job(gating: list[DeployJob]) -> str:
+    whens = [deploy.when for deploy in gating]
     build_needs, build_if = [VERSIONING_JOB], ""
     # a build no deploy job of the run uses is skipped with them
-    if all(whens):
+    if whens and all(whens):
         build_needs.append(PRE_RELEASE_JOB)
         build_if = _if(dict.fromkeys(when for when in whens if when))
     return (
@@ -200,9 +202,16 @@ def deploy_jobs(
     declared: Collection[str],
     install_commands: list[str],
     registry_jobs: Mapping[str, RegistryJob],
+    *,
+    build_always: bool = False,
 ) -> list[tuple[str, str]]:
-    if not deploys:
+    if not deploys and not build_always:
         return []
+    if not deploys and VERSIONING_JOB not in declared:
+        raise ManagedContentError(
+            f"ci_build: {workflow} builds but declares no job {VERSIONING_JOB!r}, whose version "
+            f"the {BUILD_JOB!r} job builds"
+        )
     _reject_invalid_deploy_jobs(workflow, deploys, declared, registry_jobs)
     if VERSIONING_JOB not in declared:
         raise ManagedContentError(
@@ -217,7 +226,8 @@ def deploy_jobs(
             f"_get_deploy_jobs(): {workflow} deploys to {list(steps)}, whose jobs have different "
             f"steps; list them in different workflows"
         )
-    jobs = [(BUILD_JOB, _build_job(deploys))]
+    # an always-on build runs whether or not a deploy job does
+    jobs = [(BUILD_JOB, _build_job([] if build_always else deploys))]
     for position, deploy in enumerate(deploys):
         job = f"deploy-{deploy.registry}"
         text = _head(deploy, registry_jobs[deploy.registry], job)

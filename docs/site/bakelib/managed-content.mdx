@@ -117,6 +117,14 @@ class MyBakebook(ZervFlowGitHubActionsSpace, PythonLibSpace):
 - `when` is `pre-release-label` (the pull request carries the `pre-release` label) or `release-candidate` (a release candidate's branch with the label, the condition that tags a pre-release). Both read the outputs of ci's `check-pre-release` job, so `when` works only in ci with `ZERV_CI_VERSIONING`; sync fails otherwise.
 - The first deploy job of a workflow holds the steps under the YAML anchor `&deploy-steps`, and the later ones alias them (`steps: *deploy-steps`), so each action has one pin block per workflow: `pin_deploy_actions_checkout`, `pin_deploy_jdx_mise_action` and `pin_deploy_actions_download_artifact`. The steps end in the catch-all `deploy_steps`, which every deploy job of the workflow runs. Each job's runner and timeout are its own blocks, `deploy_<registry>_runs_on` and `deploy_<registry>_timeout` (`deploy_test_pypi_runs_on`). The rest of a deploy job is fixed text; to change it, drop the entry and write your own job in the section's block.
 
+**Always-on build.** `ci_build` on `ZervFlowGitHubActionsSpace` says when ci renders the `build` job: `"with-deploys"` (the default) renders it only with the deploy jobs, as above; `"always"` renders it on every ci run, with no deploy job, so every pull request proves each target builds. An always-on `build` needs only `zerv-versioning` and is never gated by a deploy job's `when`, and ci with no `zerv-versioning` job then fails sync. cd is unaffected.
+
+```python
+class MyBakebook(ZervFlowGitHubActionsSpace, PythonLibSpace):
+    zerv_flow = ZERV_FLOW_PYTHON_LIB
+    ci_build = "always"
+```
+
 **The Registry's deploy job.** `_get_registry_jobs()` maps each Registry name to a `RegistryJob` (exported from `bakelib`), which says how that Registry's deploy job differs from the others. `BaseSpace` brings none, and `PythonLibSpace` brings `pypi` and `test-pypi`. The Space that brings a Registry extends the hook through `super()`, so two Spaces that bring one Registry resolve by the MRO: the Space listed first wins. A `RegistryJob` holds:
 
 - `permissions`: the GitHub token permissions, a scope mapped to a `TokenPermission` whose reason becomes the line's comment. The job grants `contents: read` too, unless `permissions` names `contents`.

@@ -19,7 +19,7 @@ from bakelib.managed_content import (
 from bakelib.spaces.base.steps import BuildTarget, CiWorkflow
 from bakelib.utils import Fetch
 
-from ._deploy_jobs import by_workflow, deploy_jobs
+from ._deploy_jobs import CiBuild, by_workflow, deploy_jobs
 from ._job_text import JOB_BODY_INDENT, as_lines, indent, pin_blocks
 from .shared_ci import (
     BUILD,
@@ -352,6 +352,7 @@ class ZervFlowGitHubActionsSpace(GitHubActionsSpace):
     repo_root_only: ClassVar[bool] = True
     zerv_flow: ClassVar[ZervFlowJobs] = ZERV_FLOW_BASE
     release_branch: ClassVar[str] = "main"
+    ci_build: ClassVar[CiBuild] = "with-deploys"
 
     def _get_zerv_flow_jobs(self) -> ZervFlowJobs:
         # a copy, so no Space or bakebook changes the value another one picked
@@ -371,7 +372,12 @@ class ZervFlowGitHubActionsSpace(GitHubActionsSpace):
             workflow.deploy_without_env.jobs += [
                 ZervFlowJob(job_name, text)
                 for job_name, text in deploy_jobs(
-                    name, deploys, declared, install_commands, registry_jobs
+                    name,
+                    deploys,
+                    declared,
+                    install_commands,
+                    registry_jobs,
+                    build_always=name == "ci" and self.ci_build == "always",
                 )
             ]
 
