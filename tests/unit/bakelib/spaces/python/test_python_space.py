@@ -251,6 +251,14 @@ class TestPythonSpace:
         capture_err = strip_ansi(captured.err)
         assert "--durations=10" in capture_err
 
+    def test_test_with_verbose(self, mock_ctx: Context, capsys: pytest.CaptureFixture) -> None:
+        python_space = PythonSpace()
+        with mock_ctx:
+            python_space._test(tests_paths="tests/", verbose=True)
+        captured = capsys.readouterr()
+        capture_err = strip_ansi(captured.err)
+        assert "-s -v" in capture_err
+
     def test_test_with_extra_args(self, mock_ctx: Context, capsys: pytest.CaptureFixture) -> None:
         python_space = PythonSpace()
         with mock_ctx:
