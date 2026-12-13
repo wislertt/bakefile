@@ -67,6 +67,8 @@ class RegistryJob:
     auth: str = ""
     token: str | None = None
     env: Mapping[str, str] = field(default_factory=dict)
+    # in its own workflow file, called from ci and cd, so both run one copy of the steps
+    reusable: bool = False
 
 
 @dataclass(frozen=True)

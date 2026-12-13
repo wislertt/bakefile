@@ -19,7 +19,7 @@ from bakelib.managed_content import (
 from bakelib.spaces.base.steps import BuildTarget, CiWorkflow
 from bakelib.utils import Fetch
 
-from ._deploy_jobs import CiBuild, by_workflow, deploy_jobs
+from ._deploy_jobs import CiBuild, by_workflow, deploy_jobs, deploy_workflow, workflow_path
 from ._job_text import JOB_BODY_INDENT, as_lines, indent, pin_blocks
 from .shared_ci import (
     BUILD,
@@ -358,28 +358,41 @@ class ZervFlowGitHubActionsSpace(GitHubActionsSpace):
         # a copy, so no Space or bakebook changes the value another one picked
         jobs = copy.deepcopy(self.zerv_flow)
         self._fill_shared_workflows(jobs)
-        # a kind that ships build.yml deploys what it builds
-        if BUILD.path in jobs.workflows:
-            self._add_deploy_jobs(jobs)
+        self._add_deploy_jobs(jobs)
         return jobs
 
     def _add_deploy_jobs(self, jobs: ZervFlowJobs) -> None:
         install_commands = self._get_ci_install_commands()
         registry_jobs = self._get_registry_jobs()
-        for name, deploys in by_workflow(self._get_deploy_jobs()).items():
+        deploys = self._get_deploy_jobs()
+        builds = BUILD.path in jobs.workflows
+        if not builds:
+            # only a kind that ships build.yml deploys what it builds
+            deploys = [
+                deploy
+                for deploy in deploys
+                if deploy.registry not in registry_jobs or not registry_jobs[deploy.registry].dist
+            ]
+        for name, workflow_deploys in by_workflow(deploys).items():
             workflow: ZervFlowWorkflow = getattr(jobs, name)
             declared = {job.name for section in _sections_of(workflow) for job in section.jobs}
             workflow.deploy_without_env.jobs += [
                 ZervFlowJob(job_name, text)
                 for job_name, text in deploy_jobs(
                     name,
-                    deploys,
+                    workflow_deploys,
                     declared,
                     install_commands,
                     registry_jobs,
-                    build_always=name == "ci" and self.ci_build == "always",
+                    build_always=builds and name == "ci" and self.ci_build == "always",
                 )
             ]
+            for deploy in workflow_deploys:
+                registry_job = registry_jobs[deploy.registry]
+                if registry_job.reusable:
+                    jobs.workflows[workflow_path(deploy.registry)] = deploy_workflow(
+                        deploy.registry, registry_job, install_commands
+                    )
 
     def _fill_shared_workflows(self, jobs: ZervFlowJobs) -> None:
         command = self._get_hook_tool_ci_command()

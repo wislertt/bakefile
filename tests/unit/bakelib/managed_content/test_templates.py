@@ -39,7 +39,7 @@ from bakelib.spaces.github_actions import (
 )
 from bakelib.spaces.node import BunSpace, NpmSpace
 from bakelib.spaces.python import PythonLibSpace, PythonSpace
-from bakelib.spaces.rust import RustSpace
+from bakelib.spaces.rust import RustLibSpace, RustSpace
 from bakelib.utils.gitignore import Upstream
 
 SECURITY_PATH = ".github/workflows/security.yml"
@@ -93,6 +93,13 @@ class ZervFlowNpmSpace(ManagedFlow, NpmSpace):
 
 class ZervFlowRustSpace(ManagedFlow, RustSpace):
     zerv_flow = ZERV_FLOW
+
+
+class ZervFlowRustLibDeploysSpace(ManagedFlow, RustLibSpace):
+    zerv_flow = ZERV_FLOW
+
+    def _get_deploy_jobs(self) -> list[DeployJob]:
+        return [DeployJob("cd", "crates")]
 
 
 ZERV_BUILD_TARGETS = [
@@ -280,6 +287,7 @@ SUITE = TemplateSuite(
         ZervFlowBunSpace,
         ZervFlowNpmSpace,
         ZervFlowRustSpace,
+        ZervFlowRustLibDeploysSpace,
         ZervFlowRustPythonLibSpace,
         ZervFlowPythonBunSpace,
         ZervFlowPythonPreCommitSpace,
@@ -340,6 +348,7 @@ def test_every_workflow_template_has_a_pedantic_case() -> None:
         "cd.yml",
         "ci.yml",
         "build.yml",
+        "deploy-crates.yml",
         "lint.yml",
         "security.yml",
         "semantic-pull-request.yml",
