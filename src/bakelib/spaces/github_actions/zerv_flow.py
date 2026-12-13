@@ -1,4 +1,5 @@
 import copy
+import json
 import re
 from collections.abc import Iterable, Iterator, Mapping
 from contextvars import ContextVar
@@ -15,12 +16,13 @@ from bakelib.managed_content import (
     ManagedFile,
     exit_on_error,
 )
-from bakelib.spaces.base.steps import CiWorkflow
+from bakelib.spaces.base.steps import BuildTarget, CiWorkflow
 from bakelib.utils import Fetch
 
+from ._deploy_jobs import by_workflow, deploy_jobs
 from ._job_text import JOB_BODY_INDENT, as_lines, indent, pin_blocks
 from .shared_ci import (
-    PUBLISH,
+    BUILD,
     SHARED_WORKFLOWS,
     CallerNeeds,
     HookToolRun,
@@ -189,14 +191,16 @@ ZERV_FLOW_BASE = ZervFlowJobs(
 _CHECKS = {job.name: job for job in read_zerv_flow_jobs(JOBS_DIR / "checks.yml")}
 ZERV_TEST = _CHECKS["test"]
 ZERV_LINT = _CHECKS["lint"]
-(ZERV_PUBLISH_PYPI,) = read_zerv_flow_jobs(JOBS_DIR / "python-lib.yml")
 _CHECK_JOBS = (ZERV_TEST, ZERV_LINT)
 SHARED_CI_CALLERS: dict[CiWorkflow, ZervFlowJob] = {
     "test": ZERV_TEST,
     "lint": ZERV_LINT,
 }
 ZERV_WORKFLOWS = {shared.path: shared.template for shared in SHARED_WORKFLOWS.values()}
-ZERV_PYTHON_LIB_WORKFLOWS = {**ZERV_WORKFLOWS, PUBLISH.path: PUBLISH.template}
+ZERV_PYTHON_LIB_WORKFLOWS = {
+    **ZERV_WORKFLOWS,
+    BUILD.path: BUILD.template,
+}
 ZERV_FLOW = ZervFlowJobs(
     ci=ZervFlowWorkflow(versioning=ZERV_CI_VERSIONING, checks=_CHECK_JOBS),
     cd=ZervFlowWorkflow(versioning=ZERV_CD_VERSIONING, checks=_CHECK_JOBS),
@@ -204,17 +208,36 @@ ZERV_FLOW = ZervFlowJobs(
 )
 ZERV_FLOW_PYTHON_LIB = ZervFlowJobs(
     ci=ZervFlowWorkflow(versioning=ZERV_CI_VERSIONING, checks=_CHECK_JOBS),
-    cd=ZervFlowWorkflow(
-        versioning=ZERV_CD_VERSIONING,
-        checks=_CHECK_JOBS,
-        deploy_without_env=[ZERV_PUBLISH_PYPI],
-    ),
+    cd=ZervFlowWorkflow(versioning=ZERV_CD_VERSIONING, checks=_CHECK_JOBS),
     workflows=ZERV_PYTHON_LIB_WORKFLOWS,
 )
 TAKE_OVER_SECRETS = (
     "# repository secrets; to use an environment, take this job over in the section's block "
     "and drop the ignore\n# jactionlint ignore=secrets-outside-env\n"
 )
+
+
+def build_targets_json(targets: list[BuildTarget]) -> str:
+    if not targets:
+        raise ManagedContentError("_get_build_targets() returns no build leg; give at least one")
+    artifacts: set[str | None] = set()
+    for leg in targets:
+        if leg.target in artifacts:
+            raise ManagedContentError(
+                f"_get_build_targets() lists target {leg.target or 'none'!r} twice; each leg "
+                f"uploads dist-<target> (dist-default with no target), so give each a target"
+            )
+        artifacts.add(leg.target)
+    if None in artifacts and len(artifacts) > 1:
+        raise ManagedContentError(
+            "_get_build_targets() mixes legs with and without a target; build.yml passes "
+            "--target on every leg once one has a target, so give each leg a target"
+        )
+    legs = [
+        json.dumps({"os": leg.os} | ({"target": leg.target} if leg.target else {}))
+        for leg in targets
+    ]
+    return "[\n" + ",\n".join(f"    {leg}" for leg in legs) + "\n]"
 
 
 def _with_pin_blocks(workflow_name: str, job: ZervFlowJob, block_jobs: dict[str, str]) -> str:
@@ -334,7 +357,20 @@ class ZervFlowGitHubActionsSpace(GitHubActionsSpace):
         # a copy, so no Space or bakebook changes the value another one picked
         jobs = copy.deepcopy(self.zerv_flow)
         self._fill_shared_workflows(jobs)
+        # a kind that ships build.yml deploys what it builds
+        if BUILD.path in jobs.workflows:
+            self._add_deploy_jobs(jobs)
         return jobs
+
+    def _add_deploy_jobs(self, jobs: ZervFlowJobs) -> None:
+        install_commands = self._get_ci_install_commands()
+        for name, deploys in by_workflow(self._get_deploy_jobs()).items():
+            workflow: ZervFlowWorkflow = getattr(jobs, name)
+            declared = {job.name for section in _sections_of(workflow) for job in section.jobs}
+            workflow.deploy_without_env.jobs += [
+                ZervFlowJob(job_name, text)
+                for job_name, text in deploy_jobs(name, deploys, declared, install_commands)
+            ]
 
     def _fill_shared_workflows(self, jobs: ZervFlowJobs) -> None:
         command = self._get_hook_tool_ci_command()
@@ -357,6 +393,8 @@ class ZervFlowGitHubActionsSpace(GitHubActionsSpace):
 
     def _get_managed_values(self, fetch: Fetch) -> dict[str, str]:
         key_files = sorted(self._get_ci_cache_key_files())
+        targets = self._get_build_targets()
+        has_target = any(leg.target for leg in targets)
         return {
             **super()._get_managed_values(fetch),
             "release_branch": self.release_branch,
@@ -366,6 +404,9 @@ class ZervFlowGitHubActionsSpace(GitHubActionsSpace):
             "ci_test_matrix_key": "".join(
                 f"-${{{{ matrix.{axis} }}}}" for axis in self._get_ci_test_matrix()
             ),
+            "build_targets": build_targets_json(targets),
+            "build_target_env": "TARGET: ${{ matrix.target }}" if has_target else "",
+            "build_target_option": ' --target "$TARGET"' if has_target else "",
         }
 
     def _flow(self) -> _Flow:

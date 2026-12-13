@@ -31,7 +31,7 @@ A repo whose `bakefile.py` uses bakelib.
 _Avoid_: child repo, consumer repo
 
 **Dry run**:
-A run under `bake -n` that prints each command and each change on disk it would make, and makes none of them.
+A run under `bake -n` that prints each command and each change on disk it would make, and makes none of them. Not `deploy --dry-run`, which runs the Registry tool's own check.
 _Avoid_: preview, simulation, plan (a stepped command's `--plan`)
 
 **Project folder**:
@@ -80,9 +80,25 @@ _Avoid_: child bakefile, child, member, workspace, subproject
 A command a MetaBakebook declares for `bake foreach` to run in its SubBakebooks.
 _Avoid_: allowed command
 
+**Deployable**:
+Something a project builds and then deploys; a Library and a Service are its two kinds.
+_Avoid_: artifact (a GitHub workflow artifact), package, app, release
+
+**Library**:
+A Deployable deployed to a Registry for others to install, such as a wheel or a crate.
+_Avoid_: package (a Python package)
+
 **Service**:
-Something a project builds and deploys instead of publishing, such as infra or a container image.
+A Deployable that runs in an Env, such as infra or a container image.
 _Avoid_: app
+
+**Registry**:
+Where a Library is deployed for others to install, such as PyPI, TestPyPI, crates.io or npm.
+_Avoid_: index, a service's image registry
+
+**Test registry**:
+A Registry that takes a Library's upload to try it, such as TestPyPI or a local Verdaccio.
+_Avoid_: rehearsal, staging registry
 
 ## Steps
 

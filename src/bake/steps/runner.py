@@ -8,11 +8,12 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import AbstractContextManager, contextmanager
 from dataclasses import dataclass
 from fnmatch import fnmatchcase
-from typing import Any, Generic, TypedDict, Unpack
+from typing import Any, Generic, Unpack
 
 import typer
 from rich.markup import escape
 from rich.text import Text
+from typing_extensions import TypedDict
 
 from bake.cli.common.context import Context
 from bake.steps.machine_lock import machine_lock

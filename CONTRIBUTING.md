@@ -32,7 +32,7 @@ Work is tracked as markdown files under `.tracker/`, committed to git. Read `doc
 ## More to read
 
 - Architecture and load flow: [docs/reference/architecture.md](./docs/reference/architecture.md).
-- `bake lint --all-tiers` (`-a`) adds the locked-pins guard. `bake test-integration` runs the slow tests, and `bake test-e2e` the end-to-end tests (see [tests/README.md](./tests/README.md)). Targeted runs: `uv run pytest <path>::<test> -v`.
+- `bake lint --all-tiers` (`-a`) adds the locked-pins guard. `bake test-integration` runs the integration tests (run it before a pull request too), and `bake test-e2e` the end-to-end tests; [tests/README.md](./tests/README.md) says which suite a test belongs in. Targeted runs: `uv run pytest <path>::<test> -v`.
 - Before writing tests, read [tests/README.md](./tests/README.md).
 - `bake lint` exits 1 on the run in which a formatter (ruff format, oxfmt) rewrites a file; run it again.
 - Dependency bumps, with any small code changes they need, can go in any PR. Give a bump its own PR only when it needs large code changes.

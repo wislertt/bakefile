@@ -12,7 +12,7 @@ DEBRIEFS = "debriefs"
 _SLUG = r"[a-z0-9]+(?:-[a-z0-9]+)*"
 TICKET_NAME = re.compile(rf"\d{{2,}}-{_SLUG}\.md")
 SINGLE_DEBRIEF_NAME = re.compile(rf"\d{{4}}-\d{{2}}-\d{{2}}-{_SLUG}\.md")
-DEBRIEF_TASKS = ("implement", "review", "review-fix")
+DEBRIEF_TASKS = ("implement", "review", "review-fix", "follow-up")
 DEBRIEF_NAME = re.compile(
     rf"\d{{4}}-\d{{2}}-\d{{2}}-(?:\d{{2,}}-)?(?:{'|'.join(DEBRIEF_TASKS)})\.md"
 )

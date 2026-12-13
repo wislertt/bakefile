@@ -69,7 +69,8 @@ BASE_SKILLS = (
     "Read `docs/agents/domain.md` before naming a new class, command, option or step, "
     "or exploring code.\n"
     "- **Debrief**: write one after every Implement, Automated review and "
-    "review-fix run, before opening a PR or resolving a ticket. "
+    "review-fix run, and every follow-up session that changes code on a spec's branch, "
+    "before opening a PR or resolving a ticket. "
     "Read `docs/agents/debrief.md` before writing it.\n"
     '- **Retro**: read "Running a retro" in `docs/agents/steering.md` before a retro; '
     "it replaces a skill's own retro steps.\n"
@@ -2508,7 +2509,7 @@ class TestLintSteering:
                 NOTE,
                 ".tracker/active/feat/debriefs/notes.md: a debrief must be named "
                 "<YYYY-MM-DD>-<NN>-<task>.md or <YYYY-MM-DD>-<task>.md, <task> one of "
-                "implement, review, review-fix; rename it",
+                "implement, review, review-fix, follow-up; rename it",
             ),
             (
                 ".tracker/archive/old/debriefs/2026-12-07-01-implement.md",

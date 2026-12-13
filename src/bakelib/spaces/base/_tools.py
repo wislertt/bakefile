@@ -50,7 +50,9 @@ from .steps import (
     UPDATE_PHASES,
     UPDATE_POST_PHASE,
     UPDATE_TIERS,
+    BuildTarget,
     CiStep,
+    DeployJob,
     OptIn,
     SetupDevStep,
     SetupDevSteps,
@@ -221,6 +223,12 @@ class _ToolsSpace(_LintSpace):
 
     def _get_ci_test_inputs(self) -> dict[str, str]:
         return {}
+
+    def _get_build_targets(self) -> list[BuildTarget]:
+        return [BuildTarget("ubuntu-latest")]
+
+    def _get_deploy_jobs(self) -> list[DeployJob]:
+        return []
 
     def _brew_steps(self, step: Callable[..., StepT]) -> dict[str, StepT]:
         return {

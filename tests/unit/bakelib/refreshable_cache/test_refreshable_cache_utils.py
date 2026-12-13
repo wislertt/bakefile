@@ -3,6 +3,7 @@ from dataclasses import dataclass
 import pytest
 
 from bakelib.refreshable_cache import (
+    CallableFetchFn,
     FetchFn,
     MemoryCache,
     RefreshableCacheRegistry,
@@ -111,3 +112,17 @@ class TestFetchSpecAsRegistryOverride:
         registry.insert_cache("k", fetch_fn=CountingFetch(key="k", name="k"))
         assert registry.get("k") == "v1-k"
         assert registry.refresh("k") == "v2-k"
+
+
+class TestCallableFetchFn:
+    def test_call_returns_what_the_callable_returns_on_every_call(self):
+        calls: list[int] = []
+
+        def fetch() -> str:
+            calls.append(1)
+            return "value"
+
+        fn = CallableFetchFn[str](key="k", fetch=fetch)
+
+        assert (fn(), fn()) == ("value", "value")
+        assert len(calls) == 2

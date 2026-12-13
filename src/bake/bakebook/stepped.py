@@ -37,7 +37,7 @@ T = TypeVar("T")
 _BUILDING: ContextVar[bool] = ContextVar("_BUILDING", default=False)
 
 
-class SteppedOptions(StepSelectionKwargs, total=False):
+class SteppedOptions(StepSelectionKwargs, total=False, closed=True):
     plan: bool
     fail_fast: bool
     concurrency: int

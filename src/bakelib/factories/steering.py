@@ -30,7 +30,9 @@ DEBRIEF_LABELS = {
     "No-ops": "delete the line",
     "Information access": "access to logs or a service",
     _STALE_STEERING: "fix the wrong or outdated line",
-    "Human correction": "the label it reveals, from a maintainer's review comment",
+    "Human correction": (
+        "the label it reveals, from a maintainer's review comment or correction in chat"
+    ),
     "Repeated work": (
         "a bake command, else a skill, else a doc behind a pointer. Report the steps the run "
         "did by hand; the retro spots the repeats across debriefs"

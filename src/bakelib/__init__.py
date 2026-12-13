@@ -14,7 +14,7 @@ if TYPE_CHECKING:
         get_bakebook,
     )
     from bakelib.bakebooks.meta import ForeachCommand, MetaBakebook, SubBakebook
-    from bakelib.bakebooks.misc import BaseServiceUtils, CiVars, CleanUtils
+    from bakelib.bakebooks.misc import CiVars, CleanUtils
     from bakelib.bakebooks.secret import SecretUtils
     from bakelib.factories import (
         BaseFactory,
@@ -34,7 +34,9 @@ if TYPE_CHECKING:
         UPDATE_PHASES,
         UPDATE_TIERS,
         BaseSpace,
+        BuildTarget,
         CiStep,
+        DeployJob,
         GitHook,
         LintStep,
         LintSteps,
@@ -46,6 +48,7 @@ if TYPE_CHECKING:
         UpdateStep,
         UpdateSteps,
     )
+    from bakelib.spaces.base.deployable import BaseDeployableSpace, BaseVersionedDeployableSpace
     from bakelib.spaces.dvc import DvcSpace, MediaDvcSpace
     from bakelib.spaces.git_hooks import PreCommitSpace
     from bakelib.spaces.github_actions import (
@@ -55,7 +58,6 @@ if TYPE_CHECKING:
     )
     from bakelib.spaces.lib import BaseLibSpace
     from bakelib.spaces.misc import (
-        BaseVersionedServiceSpace,
         FnoxSpace,
         MintlifySpace,
         RenovateSpace,
@@ -80,17 +82,19 @@ __all__ = [
     "UPDATE_DEFAULT_TIER",
     "UPDATE_PHASES",
     "UPDATE_TIERS",
+    "BaseDeployableSpace",
     "BaseEnv",
     "BaseFactory",
     "BaseLibSpace",
     "BaseNodeSpace",
-    "BaseServiceUtils",
     "BaseSpace",
-    "BaseVersionedServiceSpace",
+    "BaseVersionedDeployableSpace",
+    "BuildTarget",
     "BunSpace",
     "CiStep",
     "CiVars",
     "CleanUtils",
+    "DeployJob",
     "DevEnvBakebook",
     "DvcSpace",
     "EnvBakebook",
@@ -156,7 +160,7 @@ _EXPORTS_BY_MODULE = {  # pre-3.15-lazy
         "get_bakebook",
     ),
     "bakelib.bakebooks.meta": ("ForeachCommand", "MetaBakebook", "SubBakebook"),
-    "bakelib.bakebooks.misc": ("BaseServiceUtils", "CiVars", "CleanUtils"),
+    "bakelib.bakebooks.misc": ("CiVars", "CleanUtils"),
     "bakelib.bakebooks.secret": ("SecretUtils",),
     "bakelib.factories": (
         "BaseFactory",
@@ -176,7 +180,9 @@ _EXPORTS_BY_MODULE = {  # pre-3.15-lazy
         "UPDATE_DEFAULT_TIER",
         "UPDATE_TIERS",
         "BaseSpace",
+        "BuildTarget",
         "CiStep",
+        "DeployJob",
         "GitHook",
         "LintStep",
         "LintSteps",
@@ -196,8 +202,8 @@ _EXPORTS_BY_MODULE = {  # pre-3.15-lazy
         "ZervFlowGitHubActionsSpace",
     ),
     "bakelib.spaces.lib": ("BaseLibSpace",),
+    "bakelib.spaces.base.deployable": ("BaseDeployableSpace", "BaseVersionedDeployableSpace"),
     "bakelib.spaces.misc": (
-        "BaseVersionedServiceSpace",
         "FnoxSpace",
         "MintlifySpace",
         "RenovateSpace",

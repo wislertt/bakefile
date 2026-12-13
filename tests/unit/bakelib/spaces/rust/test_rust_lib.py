@@ -1,15 +1,22 @@
 import subprocess
+import tomllib
+from collections.abc import Generator
 from pathlib import Path
-from typing import get_args
+from typing import Any, Unpack, get_args
+from unittest.mock import MagicMock, patch
 
 import pytest
 import typer
 
-from bake import Context
+from bake import Context, Step, SteppedOptions, Steps
 from bake.ui.logger import strip_ansi
-from bakelib.spaces.lib.publisher import PublishResult, PublishStatus
+from bake.utils.settings import bake_settings
+from bakelib import PythonLibSpace, RustSpace, params
 from bakelib.spaces.rust.crates import CratesRegistry
 from bakelib.spaces.rust.lib import RustLibSpace
+from tests.utils.stepped import invoke
+
+FLOW_VERSION = "1.3.0-alpha.2"
 
 _CARGO_TOML_CONTENT = """\
 [package]
@@ -37,13 +44,6 @@ class TestCratesPublisher:
             space = RustLibSpace()
             with pytest.raises(typer.Exit):
                 space.get_publisher("invalid")
-
-    def test_get_publish_token_from_remote_returns_none(self, mock_ctx: Context):
-        with mock_ctx:
-            space = RustLibSpace()
-            publisher = space.get_publisher("crates")
-            token = publisher._get_publish_token_from_remote()
-            assert token is None
 
     def test_is_auth_failure_detects_403_error(self, mock_ctx: Context):
         with mock_ctx:
@@ -121,44 +121,6 @@ class TestCratesPublisher:
         capture_err = strip_ansi(captured.err)
         assert "cargo publish" in capture_err
 
-    def test_publish_handles_version_already_exists(
-        self,
-        mock_ctx: Context,
-        tmp_path: Path,
-        monkeypatch: pytest.MonkeyPatch,
-    ) -> None:
-        """Test that publish handles idempotent case when version already exists."""
-        cargo_toml = tmp_path / "Cargo.toml"
-        cargo_toml.write_text(_CARGO_TOML_CONTENT)
-        monkeypatch.chdir(tmp_path)
-
-        with mock_ctx:
-            space = RustLibSpace()
-            publisher = space.get_publisher("crates")
-
-            # Mock ctx.run to simulate cargo publish failing due to version already existing
-            failed_result = subprocess.CompletedProcess(
-                args=["cargo", "publish", "--allow-dirty"],
-                returncode=1,
-                stdout="",
-                stderr=(
-                    "error: failed to publish to registry `crates-io`\n\n"
-                    "Caused by:\n  the crate `test-package` v1.0.0 "
-                    "already exists on crates.io"
-                ),
-            )
-
-            # Create a properly typed mock function
-            def mock_run(*_, **__) -> subprocess.CompletedProcess[str]:
-                return failed_result
-
-            monkeypatch.setattr(mock_ctx, "run", mock_run)
-            result = publisher._publish_with_token(mock_ctx, token="test-token")
-
-        # Verify the result indicates already exists (idempotent publish)
-        assert result.result is not None
-        assert result.status == PublishStatus.ALREADY_EXISTS
-
 
 class TestCratesRegistry:
     def test_crates_registry_literal_contains_crates(self):
@@ -166,11 +128,225 @@ class TestCratesRegistry:
         assert "crates" in valid_registries
 
 
-class TestPublishResult:
-    def test_publish_result_fields(self):
-        result = PublishResult(
-            result=None,
-            status=PublishStatus.SUCCESS,
-        )
-        assert result.result is None
-        assert result.status == PublishStatus.SUCCESS
+class Cargo:
+    def __init__(self) -> None:
+        self.ran: list[str] = []
+        self.printed: list[str] = []
+        self.envs: list[dict[str, str]] = []
+        self.versions_at_publish: list[str] = []
+        self.stderr = ""
+        self.returncode = 0
+
+    def run(self, ctx: Context, cmd: Any, **kwargs: Any) -> subprocess.CompletedProcess[str]:
+        if ctx.obj.dry_run:
+            self.printed.append(str(cmd))
+            return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+        if str(cmd).startswith("cargo publish"):
+            self.versions_at_publish.append(cargo_version())
+        if str(cmd) == "uv version":
+            return subprocess.CompletedProcess(cmd, 0, stdout="test-package 1.0.0", stderr="")
+        self.ran.append(str(cmd))
+        self.envs.append(dict(kwargs.get("env") or {}))
+        return subprocess.CompletedProcess(cmd, self.returncode, stdout="", stderr=self.stderr)
+
+
+def cargo_version() -> str:
+    return tomllib.loads(Path("Cargo.toml").read_text())["package"]["version"]
+
+
+@pytest.fixture
+def cargo(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Cargo:
+    fake = Cargo()
+    monkeypatch.setattr(Context, "run", lambda self, cmd, **kwargs: fake.run(self, cmd, **kwargs))
+    monkeypatch.chdir(tmp_path)
+    Path("Cargo.toml").write_text(_CARGO_TOML_CONTENT)
+    return fake
+
+
+@pytest.fixture
+def in_ci(monkeypatch: pytest.MonkeyPatch, log_console: None) -> None:
+    _ = log_console
+    monkeypatch.setattr(bake_settings, "github_actions", True)
+
+
+@pytest.fixture
+def zerv_flow() -> Generator[MagicMock]:
+    with patch("zerv.flow", return_value=FLOW_VERSION) as flow:
+        yield flow
+
+
+def test_deploy_uploads_the_crate_at_the_version_and_restores_cargo_toml(
+    real_ctx: Context, cargo: Cargo
+) -> None:
+    result = invoke(RustLibSpace(), ["deploy", "--version", "1.2.3", "--token", "t"], real_ctx)
+
+    assert result.exit_code == 0, result.output
+    assert cargo.ran == ["cargo publish --allow-dirty"]
+    assert cargo.versions_at_publish == ["1.2.3"]
+    assert cargo_version() == "1.0.0"
+
+
+def test_deploy_without_a_version_uploads_at_the_zerv_flow_version(
+    real_ctx: Context, cargo: Cargo, zerv_flow: MagicMock
+) -> None:
+    _ = zerv_flow
+    result = invoke(RustLibSpace(), ["deploy", "--token", "t"], real_ctx)
+
+    assert result.exit_code == 0, result.output
+    assert cargo.versions_at_publish == [FLOW_VERSION]
+
+
+@pytest.mark.parametrize("args", [["--version", "1.2.3"], []], ids=["version", "zerv-flow"])
+def test_bd_uploads_at_the_version_it_resolves_once(
+    real_ctx: Context, cargo: Cargo, zerv_flow: MagicMock, args: list[str]
+) -> None:
+    result = invoke(RustLibSpace(), ["bd", "--token", "t", *args], real_ctx)
+
+    assert result.exit_code == 0, result.output
+    assert cargo.versions_at_publish == ["1.2.3" if args else FLOW_VERSION]
+    assert zerv_flow.call_count == (0 if args else 1)
+    assert cargo_version() == "1.0.0"
+
+
+@pytest.mark.usefixtures("in_ci")
+def test_deploy_without_a_token_in_ci_runs_cargo_publish_with_no_token(
+    real_ctx: Context, cargo: Cargo
+) -> None:
+    result = invoke(RustLibSpace(), ["deploy", "--version", "1.2.3"], real_ctx)
+
+    assert result.exit_code == 0, result.output
+    assert cargo.ran == ["cargo publish --allow-dirty"]
+    assert cargo.envs == [{}]
+
+
+@pytest.mark.usefixtures("in_ci")
+def test_deploy_in_ci_uploads_with_the_auth_actions_token_in_bake_publish_token(
+    real_ctx: Context, cargo: Cargo, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("BAKE_PUBLISH_TOKEN", "from-auth-action")
+
+    result = invoke(RustLibSpace(), ["deploy", "--version", "1.2.3"], real_ctx)
+
+    assert result.exit_code == 0, result.output
+    assert cargo.envs == [{"CARGO_REGISTRY_TOKEN": "from-auth-action"}]
+
+
+def test_deploy_without_a_token_outside_ci_fails_before_the_upload(
+    real_ctx: Context, cargo: Cargo
+) -> None:
+    result = invoke(RustLibSpace(), ["deploy", "--version", "1.2.3"], real_ctx)
+
+    assert result.exit_code == 1
+    assert "No token: deploy runs from CI by trusted publishing, or pass --token." in " ".join(
+        strip_ansi(result.output).split()
+    )
+    assert cargo.ran == []
+    assert cargo_version() == "1.0.0"
+
+
+def test_deploy_uploads_with_the_token_option(real_ctx: Context, cargo: Cargo) -> None:
+    result = invoke(RustLibSpace(), ["deploy", "--version", "1.2.3", "--token", "t"], real_ctx)
+
+    assert result.exit_code == 0, result.output
+    assert cargo.envs == [{"CARGO_REGISTRY_TOKEN": "t"}]
+
+
+def test_deploy_dry_run_runs_cargo_publish_dry_run_without_a_token(
+    real_ctx: Context, cargo: Cargo
+) -> None:
+    result = invoke(RustLibSpace(), ["deploy", "--version", "1.2.3", "--dry-run"], real_ctx)
+
+    assert result.exit_code == 0, result.output
+    assert cargo.ran == ["cargo publish --allow-dirty --dry-run"]
+    assert cargo.envs == [{}]
+    assert cargo.versions_at_publish == ["1.2.3"]
+
+
+@pytest.mark.parametrize(
+    ("args", "expected"),
+    [
+        ([], "cargo publish --allow-dirty"),
+        (["--token", "t"], "cargo publish --allow-dirty"),
+        (["--dry-run"], "cargo publish --allow-dirty --dry-run"),
+    ],
+)
+def test_a_dry_run_deploy_only_prints_with_or_without_a_token(
+    mock_ctx: Context, cargo: Cargo, log_console: None, args: list[str], expected: str
+) -> None:
+    _ = log_console
+    result = invoke(RustLibSpace(), ["deploy", "--version", "1.2.3", *args], mock_ctx)
+
+    assert result.exit_code == 0, result.output
+    assert cargo.printed == [expected]
+    assert cargo.ran == []
+    assert cargo_version() == "1.0.0"
+
+
+def test_deploy_counts_a_crate_that_already_exists_as_success(
+    real_ctx: Context, cargo: Cargo
+) -> None:
+    cargo.returncode = 101
+    cargo.stderr = "error: crate version `test-package@1.0.0` already exists on crates.io index"
+
+    result = invoke(RustLibSpace(), ["deploy", "--version", "1.2.3", "--token", "t"], real_ctx)
+
+    assert result.exit_code == 0, result.output
+    assert "Version already exists" in strip_ansi(result.output)
+    assert cargo_version() == "1.0.0"
+
+
+def test_deploy_reports_an_auth_failure(real_ctx: Context, cargo: Cargo) -> None:
+    cargo.returncode = 101
+    cargo.stderr = "error: failed to publish: status 403 Forbidden"
+
+    result = invoke(RustLibSpace(), ["deploy", "--version", "1.2.3", "--token", "t"], real_ctx)
+
+    assert result.exit_code == 1
+    assert "Authentication failed" in strip_ansi(result.output)
+    assert cargo_version() == "1.0.0"
+
+
+MUSL = "x86_64-unknown-linux-musl"
+
+
+@pytest.mark.parametrize(
+    ("args", "expected"),
+    [(["--target", MUSL], [f"rustup target add {MUSL}"]), ([], [])],
+    ids=["target", "no-target"],
+)
+def test_build_adds_the_rust_target_only_when_given(
+    real_ctx: Context, cargo: Cargo, args: list[str], expected: list[str]
+) -> None:
+    result = invoke(RustLibSpace(), ["build", "--version", "1.2.3", *args], real_ctx)
+
+    assert result.exit_code == 0, result.output
+    assert cargo.ran == expected
+
+
+class RustWheelSpace(RustSpace, PythonLibSpace):
+    def build(
+        self,
+        version: params.BuildVersionOption = None,
+        target: params.BuildTargetOption = None,
+        **_: Unpack[SteppedOptions],
+    ) -> Steps[Step]:
+        return self._get_build_steps(self._determine_new_version(version), target=target)
+
+    def _get_build_steps(  # ty: ignore[incompatible-method-override]
+        self, version: str, target: str | None = None, **options: object
+    ) -> Steps[Step]:
+        return self._with_rust_target(super()._get_build_steps(version, **options), target)
+
+
+def test_a_rust_target_is_added_before_another_space_builds(
+    real_ctx: Context, cargo: Cargo
+) -> None:
+    result = invoke(RustWheelSpace(), ["build", "--version", "1.2.3", "--target", MUSL], real_ctx)
+
+    assert result.exit_code == 0, result.output
+    assert cargo.ran == [
+        "uv version 1.2.3",
+        f"rustup target add {MUSL}",
+        "uv build",
+        "uv version 1.0.0",
+    ]
