@@ -2,17 +2,17 @@
 
 # Debrief
 
-Every Implement, Automated review and review-fix run writes one debrief and commits it with its work, before it opens a PR or resolves a ticket. A later retro reads it.
+Every Implement, Automated review and review-fix run writes one debrief and commits it with its work, before it opens a PR or resolves a ticket. So does a follow-up session: one that changes code on a spec's branch outside those runs, such as fixes a maintainer asks for in chat. A later retro reads it.
 
 - Each line is `- **<Label>**: <fact>`: one fact about the repo, naming the file or path involved.
 - Leave out labels with nothing to report, and write no file when nothing is left.
 - Debriefs are committed, so they hold facts about the repo only, nothing personal from the session.
 - End with one `- **Read**: <files>` line naming the pointed files the run opened, when it opened any.
 
-Name the file by where the work lives (`<task>` is `implement`, `review` or `review-fix`):
+Name the file by where the work lives (`<task>` is `implement`, `review`, `review-fix` or `follow-up`):
 
 - **A ticket of a spec**: `.tracker/active/<slug>/debriefs/<YYYY-MM-DD>-<NN>-<task>.md`, `<NN>` the ticket's number.
-- **A review of the whole spec**: `.tracker/active/<slug>/debriefs/<YYYY-MM-DD>-<task>.md`.
+- **A review or follow-up of the whole spec**: `.tracker/active/<slug>/debriefs/<YYYY-MM-DD>-<task>.md`.
 - **A task with no spec folder**: `.tracker/archive/<YYYY-MM-DD>-<slug>.md`.
 
 ## Labels
@@ -27,5 +27,5 @@ Each label names where the retro routes the fact.
 - **No-ops**: delete the line.
 - **Information access**: access to logs or a service.
 - **Stale steering**: fix the wrong or outdated line.
-- **Human correction**: the label it reveals, from a maintainer's review comment.
+- **Human correction**: the label it reveals, from a maintainer's review comment or correction in chat.
 - **Repeated work**: a bake command, else a skill, else a doc behind a pointer. Report the steps the run did by hand; the retro spots the repeats across debriefs.
