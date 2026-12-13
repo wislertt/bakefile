@@ -115,6 +115,19 @@ def by_workflow(deploys: list[DeployJob]) -> dict[DeployWorkflow, list[DeployJob
     return grouped
 
 
+def _build_job(deploys: list[DeployJob]) -> str:
+    whens = [deploy.when for deploy in deploys]
+    build_needs, build_if = [VERSIONING_JOB], ""
+    # a build no deploy job of the run uses is skipped with them
+    if all(whens):
+        build_needs.append(PRE_RELEASE_JOB)
+        build_if = _if(dict.fromkeys(when for when in whens if when))
+    return (
+        f"{_needs(build_needs)}{build_if}uses: $/{BUILD.path}\nwith:\n"
+        f"    version: ${{{{ fromJson(needs.{VERSIONING_JOB}.outputs.versions).pep440 }}}}\n"
+    )
+
+
 def deploy_jobs(
     workflow: DeployWorkflow,
     deploys: list[DeployJob],
@@ -129,17 +142,7 @@ def deploy_jobs(
             f"_get_deploy_jobs(): {workflow} has deploy jobs but declares no job "
             f"{VERSIONING_JOB!r}, whose version the {BUILD_JOB!r} job builds"
         )
-    whens = [deploy.when for deploy in deploys]
-    build_needs, build_if = [VERSIONING_JOB], ""
-    # a build no deploy job of the run uses is skipped with them
-    if all(whens):
-        build_needs.append(PRE_RELEASE_JOB)
-        build_if = _if(dict.fromkeys(when for when in whens if when))
-    build = (
-        f"{_needs(build_needs)}{build_if}uses: $/{BUILD.path}\nwith:\n"
-        f"    version: ${{{{ fromJson(needs.{VERSIONING_JOB}.outputs.versions).pep440 }}}}\n"
-    )
-    jobs = [(BUILD_JOB, build)]
+    jobs = [(BUILD_JOB, _build_job(deploys))]
     steps = DEPLOY_STEPS.format(install=install_step(install_commands))
     for position, deploy in enumerate(deploys):
         needs = [BUILD_JOB] + ([PRE_RELEASE_JOB] if deploy.when else [])

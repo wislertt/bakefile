@@ -72,6 +72,11 @@ class BaseDeployableSpace(_DeployableSpace):
         return Steps()
 
 
+def _no_steps(version: str | None) -> Steps[Step]:
+    _ = version
+    return Steps()
+
+
 class BaseVersionedDeployableSpace(_DeployableSpace):
     def build(self, version: BuildVersionOption = None, **_: Unpack[SteppedOptions]) -> Steps[Step]:
         return self._get_build_steps(self._determine_new_version(version))
@@ -93,13 +98,10 @@ class BaseVersionedDeployableSpace(_DeployableSpace):
         )
 
     def _get_build_steps(self, version: str) -> Steps[Step]:
-        _ = version
-        return Steps()
+        return _no_steps(version)
 
     def _get_deploy_steps(self, *, version: str | None = None) -> Steps[Step]:
-        _ = version
-        return Steps()
+        return _no_steps(version)
 
     def _get_check_deploy_steps(self, version: str) -> Steps[Step]:
-        _ = version
-        return Steps()
+        return _no_steps(version)
