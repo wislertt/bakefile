@@ -95,7 +95,6 @@ class BaseFactory(FactoryPart):
     repo_root_only: ClassVar[bool] = True
     pushed_char_limit: ClassVar[int] = 6000
     standards_char_limit: ClassVar[int] = 12000
-    pr_checks: ClassVar[tuple[str, ...]] = ("bake lint --all-tiers", "bake test")
 
     def _check_bakebook(self) -> None:
         super()._check_bakebook()
@@ -159,7 +158,6 @@ class BaseFactory(FactoryPart):
             # a hand file keeps everything above the skills, its own `## Rules` heading included
             .take_over_hand_file(into=AGENTS_POINTERS, until=SKILLS_HEADING)
             .move_block(MOVED_BODY, into=AGENTS_POINTERS)
-            .insert("pr_checks", self._pr_checks_line())
         )
         for hook, lines in (
             ("shared_pointers", self._get_agents_pointers()),
@@ -170,16 +168,8 @@ class BaseFactory(FactoryPart):
                 agents = agents.insert(hook, _lines(lines))
         return agents
 
-    def _pr_checks_line(self) -> str:
-        commands = ", then ".join(f"`{command}`" for command in self.pr_checks)
-        return f"- Automated checks (before you open a pull request): {commands}.\n"
-
     def _contributing_md(self) -> ManagedFile:
-        contributing = (
-            ManagedFile(__package__, "contributing.md")
-            .take_over_hand_file(into="repo")
-            .insert("pr_checks", self._pr_checks_line())
-        )
+        contributing = ManagedFile(__package__, "contributing.md").take_over_hand_file(into="repo")
         return _insert_filled(
             contributing,
             [

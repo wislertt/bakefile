@@ -7,7 +7,7 @@ Say what this repo is in one to three sentences, with the fact a newcomer gets w
 ## Commands
 
 - Quick automated checks (before you commit): `bake lint`.
-{% hook pr_checks %}
+- Automated checks (before you open a pull request): `bake lint --all-tiers`, then `bake test`.
 - Read `CONTRIBUTING.md` before running any other command.
 
 ## Read before
