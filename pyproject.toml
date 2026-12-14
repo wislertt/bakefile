@@ -78,6 +78,7 @@ Repository = "https://github.com/wislertt/bakefile"
 
 [dependency-groups]
 dev = [
+  "complexipy>=9.0.0",
   "coverage-conditional-plugin>=0.9.0",
   "deptry>=0.24.0",
   "packaging>=26.3",
@@ -97,6 +98,9 @@ dev = [
 [build-system]
 requires = ["uv_build>=0.13.0,<0.14.0"]
 build-backend = "uv_build"
+
+[tool.complexipy]
+max-complexity-allowed = 15
 
 [tool.coverage.coverage_conditional_plugin.rules]
 py-gte-315 = "sys_version_info >= (3, 15)"

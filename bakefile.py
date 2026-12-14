@@ -44,6 +44,7 @@ from bakelib.factories import (
 )
 from bakelib.spaces.github_actions import ZERV_FLOW_PYTHON_LIB
 from scripts.bench_startup.scenarios import scenario_help
+from scripts.cli_diff import cli_diff as run_cli_diff
 from scripts.demo import DemoBakebook
 from scripts.locked_pins import (
     PYPROJECT_PATH,
@@ -105,6 +106,19 @@ class MyBakebook(
             env={"BAKE_UPDATE_EXPECTED": "1"},
         )
         self.ctx.run("uv run bake mc sync")
+
+    @command(help="Diff a bake command's output at a git ref against the working tree")
+    def cli_diff(
+        self,
+        ref: Annotated[str, typer.Argument(help="Git ref to compare against")],
+        args: Annotated[list[str], typer.Argument(help="The bake arguments, after --")],
+    ) -> None:
+        lines = run_cli_diff(Path.cwd(), ref, args)
+        if not lines:
+            console.success(f"same output at {ref} and in the working tree", markup=False)
+            return
+        console.echo("".join(lines), end="", soft_wrap=True, **console.VERBATIM)
+        raise typer.Exit(1)
 
     def _get_mise_tools(self) -> set[str]:
         mise_tools = super()._get_mise_tools()
@@ -192,7 +206,15 @@ class MyBakebook(
         return (
             super()
             ._get_lint_steps(**options)
-            .add({"locked-pins": LintStep(self._guard_locked_pins, at="check", parallel=True)})
+            .add(
+                {
+                    "locked-pins": LintStep(self._guard_locked_pins, at="check", parallel=True),
+                    # SonarCloud's cognitive complexity limit (python:S3776), caught before the PR
+                    "complexipy": self._command_lint_step(
+                        "uv run complexipy src --failed", at="check", tier="fast", parallel=True
+                    ),
+                }
+            )
         )
 
     def _guard_locked_pins(self) -> None:

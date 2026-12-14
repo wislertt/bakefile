@@ -1,2 +1,0 @@
-- **Navigation**: `src/bake/bakebook/README.md` and `docs/site/bakelib/spaces.mdx` said `BaseVersionedDeployableSpace.deploy` passes `--version` on as given, while `build` rendered it, so the two disagreed on a pep440 local segment with uppercase letters. Both docs now describe `_resolve_deploy_version`.
-- **Read**: `src/bakelib/spaces/base/deployable.py`, `src/bakelib/spaces/lib/space.py`, `tests/unit/bakelib/spaces/base/test_deployable.py`, `docs/agents/debrief.md`
