@@ -129,7 +129,12 @@ def _env_lines(env: Mapping[str, str], prefix: str = "") -> str:
 
 def _version_format(registry_job: RegistryJob) -> "zerv.OutputFormat | None":
     publisher = registry_job.publisher
-    return publisher.version_format if publisher is not None and publisher.needs_version else None
+    return publisher.version_format if publisher is not None else None
+
+
+def _deploy_passes_version(registry_job: RegistryJob) -> bool:
+    publisher = registry_job.publisher
+    return publisher is not None and publisher.needs_version
 
 
 def _version(registry_job: RegistryJob) -> str | None:
@@ -232,28 +237,40 @@ def _build_job(gating: list[DeployJob]) -> str:
 class DeployStepsConfig(NamedTuple):
     steps_block: str
     dry_run_option: str = ""
-    auth_step_if: str = ""
-    with_auth: bool = True
+    # the `if:` of the steps a dry run skips (auth, check-deploy); None renders none of them
+    real_deploy_if: str | None = ""
+
+
+def _real_deploy_step(step: str, config: DeployStepsConfig) -> str:
+    if not step or config.real_deploy_if is None:
+        return ""
+    if not config.real_deploy_if:
+        return step
+    first, rest = step.split("\n", 1)
+    return f"{first}\n  if: {config.real_deploy_if}\n{rest}"
+
+
+def _run_step(name: str, env: Mapping[str, str], run: str) -> str:
+    env_key = "  env:\n" + _env_lines(env, "      ") if env else ""
+    return f"- name: {name}\n{env_key}  run: {run}\n"
 
 
 def deploy_steps(registry_job: RegistryJob, install: str, config: DeployStepsConfig) -> str:
-    env = dict(registry_job.env)
-    if registry_job.token and config.with_auth:
-        env["BAKE_PUBLISH_TOKEN"] = registry_job.token
-    auth = registry_job.auth if config.with_auth else ""
-    if auth and config.auth_step_if:
-        first, rest = auth.split("\n", 1)
-        auth = f"{first}\n  if: {config.auth_step_if}\n{rest}"
-    run = 'bake deploy --registry "$REGISTRY"'
-    run += ' --version "$VERSION"' if _version(registry_job) else ""
-    run += config.dry_run_option
+    version_option = ' --version "$VERSION"'
+    deploy_env = dict(registry_job.env)
+    if registry_job.token and config.real_deploy_if is not None:
+        deploy_env["BAKE_PUBLISH_TOKEN"] = registry_job.token
+    deploy_run = 'bake deploy --registry "$REGISTRY"'
+    deploy_run += version_option if _deploy_passes_version(registry_job) else ""
+    check_run = 'bake check-deploy --registry "$REGISTRY"'
+    check_run += version_option if _version(registry_job) else ""
+    check = _real_deploy_step(_run_step("check-deploy", registry_job.env, check_run), config)
     return (
         SETUP_STEPS.format(install=install)
         + (DOWNLOADS[registry_job.dist] if registry_job.dist else "")
-        + auth
-        + "- name: deploy\n"
-        + ("  env:\n" + _env_lines(env, "      ") if env else "")
-        + f"  run: {run}\n"
+        + _real_deploy_step(registry_job.auth, config)
+        + _run_step("deploy", deploy_env, deploy_run + config.dry_run_option)
+        + (f"\n{check}" if check else "")
         + f"{{% editable {config.steps_block} %}}\n{{% endeditable %}}\n"
     )
 
@@ -325,7 +342,7 @@ def deploy_workflow(
     config = DeployStepsConfig(
         f"{block}_steps",
         dry_run_option=' ${DRY_RUN:+"$DRY_RUN"}',
-        auth_step_if="${{ !inputs.dry_run }}",
+        real_deploy_if="${{ !inputs.dry_run }}",
     )
     steps = deploy_steps(registry_job, install_step(install_commands), config)
     pinned = "".join(line for line, _ in pin_blocks(job, f"steps:\n{steps}", set()))
@@ -348,7 +365,7 @@ def _with_steps(
     # per inline Registry, its `steps:` key and text; a later job with the same list aliases it
     def steps_of(deploy: DeployJob, block: str) -> str:
         config = (
-            DeployStepsConfig(block, " --dry-run", with_auth=False)
+            DeployStepsConfig(block, " --dry-run", real_deploy_if=None)
             if deploy.dry_run
             else DeployStepsConfig(block)
         )

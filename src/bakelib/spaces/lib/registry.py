@@ -1,4 +1,5 @@
 import hashlib
+import time
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -12,6 +13,10 @@ PYPI_JSON = {
     "test-pypi": "https://test.pypi.org/pypi/{package}/{version}/json",
 }
 CRATES_VERSION = "https://crates.io/api/v1/crates/{package}/{version}"
+# a Registry's API can serve a stale copy for a while after an upload
+RETRY_SECONDS = 15
+RETRY_LIMIT_SECONDS = 180
+_sleep = time.sleep
 
 
 @dataclass(frozen=True)
@@ -67,6 +72,15 @@ def check_registry_has_version(
         console.echo(f"Would check {registry} for {package} {version}", highlight=False)
         return
     release = lookup_release(registry, package, version)
+    waited = 0
+    while release is None and waited < RETRY_LIMIT_SECONDS:
+        console.info(
+            f"{package} {version} is not on {registry} yet; retrying in {RETRY_SECONDS}s.",
+            markup=False,
+        )
+        _sleep(RETRY_SECONDS)
+        waited += RETRY_SECONDS
+        release = lookup_release(registry, package, version)
     if release is None:
         console.error(f"{package} {version} is not on {registry}.", markup=False)
         raise typer.Exit(1)

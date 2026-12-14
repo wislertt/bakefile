@@ -78,7 +78,7 @@ jobs:
 
     deploy-pypi:
         name: deploy-pypi
-        needs: build
+        needs: [build, zerv-versioning]
         runs-on: ubuntu-latest
         timeout-minutes: 15
         permissions:
@@ -86,6 +86,7 @@ jobs:
             id-token: write # upload by trusted publishing
         env:
             REGISTRY: pypi
+            VERSION: ${{ fromJson(needs.zerv-versioning.outputs.versions).pep440 }}
         defaults:
             run:
                 shell: bash
@@ -114,9 +115,12 @@ jobs:
             - name: deploy
               run: bake deploy --registry "$REGISTRY"
 
+            - name: check-deploy
+              run: bake check-deploy --registry "$REGISTRY" --version "$VERSION"
+
     deploy-test-pypi:
         name: deploy-test-pypi
-        needs: build
+        needs: [build, zerv-versioning]
         # allow_fail: a failed upload shows red without failing the workflow
         # jactionlint ignore=continue-on-error
         continue-on-error: true
@@ -127,6 +131,7 @@ jobs:
             id-token: write # upload by trusted publishing
         env:
             REGISTRY: test-pypi
+            VERSION: ${{ fromJson(needs.zerv-versioning.outputs.versions).pep440 }}
         defaults:
             run:
                 shell: bash

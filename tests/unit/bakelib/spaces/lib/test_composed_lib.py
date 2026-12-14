@@ -69,11 +69,13 @@ def cargo_toml(fake_registry: FakeRegistry) -> FakeRegistry:
 def test_check_deploy_on_pypi_asks_for_the_pyproject_name_in_pep440(
     space_class: type[BaseLibSpace], real_ctx: Context, cargo_toml: FakeRegistry
 ) -> None:
+    cargo_toml.releases[("pypi", "demo", PEP440)] = RegistryRelease(files=None)
+
     result = invoke(
         space_class(), ["check-deploy", "--registry", "pypi", "--version", PRE_RELEASE], real_ctx
     )
 
-    assert result.exit_code == 1
+    assert result.exit_code == 0, result.output
     assert cargo_toml.asked == [("pypi", "demo", PEP440)]
 
 

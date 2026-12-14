@@ -1675,6 +1675,9 @@ DEPLOY_STEPS = f"""\
 
             - name: deploy
               run: bake deploy --registry "$REGISTRY"
+
+            - name: check-deploy
+              run: bake check-deploy --registry "$REGISTRY" --version "$VERSION"
 """
 
 
@@ -1682,7 +1685,11 @@ ANCHORED = "steps: &deploy-steps"
 ALIASED = "steps: *deploy-steps"
 
 
-def _rendered_deploy(registry: str, head: str = "        needs: build\n", *, steps_key: str) -> str:
+DEPLOY_NEEDS = "        needs: [build, zerv-versioning]\n"
+PEP440_VERSION = "${{ fromJson(needs.zerv-versioning.outputs.versions).pep440 }}"
+
+
+def _rendered_deploy(registry: str, head: str = DEPLOY_NEEDS, *, steps_key: str) -> str:
     steps = f"        {steps_key}\n" + ("" if steps_key == ALIASED else DEPLOY_STEPS)
     return (
         f"    deploy-{registry}:\n"
@@ -1695,6 +1702,7 @@ def _rendered_deploy(registry: str, head: str = "        needs: build\n", *, ste
         "            id-token: write # upload by trusted publishing\n"
         "        env:\n"
         f"            REGISTRY: {registry}\n"
+        f"            VERSION: {PEP440_VERSION}\n"
         "        defaults:\n"
         "            run:\n"
         "                shell: bash\n"
@@ -1859,8 +1867,8 @@ ALLOW_FAIL = (
     "        # jactionlint ignore=continue-on-error\n"
     "        continue-on-error: true\n"
 )
-CD_TEST_PYPI_HEAD = f"        needs: build\n{ALLOW_FAIL}"
-WHEN_NEEDS = "        needs: [build, check-pre-release]\n"
+CD_TEST_PYPI_HEAD = f"{DEPLOY_NEEDS}{ALLOW_FAIL}"
+WHEN_NEEDS = "        needs: [build, zerv-versioning, check-pre-release]\n"
 OLD_PUBLISH_TEXT = "name: publish-python-package\non:\n    workflow_call:\n"
 CRATES_CALLER = """\
     deploy-crates:
@@ -1877,6 +1885,9 @@ CRATES_ACTION_PIN = "3268eb413133e2960fa4ae0e963ca76380c54cd9 # v1.0.6"
 CRATES_DEPLOY_RUN = (
     '              run: bake deploy --registry "$REGISTRY" --version "$VERSION" '
     '${DRY_RUN:+"$DRY_RUN"}\n'
+)
+CRATES_CHECK_RUN = (
+    '              run: bake check-deploy --registry "$REGISTRY" --version "$VERSION"\n'
 )
 DEPLOY_CRATES = f"""\
 # managed by bakefile; run `bake mc view <path>` to see what you may edit
@@ -1931,6 +1942,9 @@ jobs:
               env:
                   BAKE_PUBLISH_TOKEN: ${{{{ steps.crates-io-auth.outputs.token }}}}
 {CRATES_DEPLOY_RUN}
+            - name: check-deploy
+              if: ${{{{ !inputs.dry_run }}}}
+{CRATES_CHECK_RUN}
     # additional jobs
 """
 
@@ -2089,6 +2103,27 @@ class DeploysCratesWithoutVersioning(BringsPlainRegistry, PicksRustPythonLib):
 
     def _get_deploy_jobs(self) -> list[DeployJob]:
         return [DeployJob("cd", "plain"), DeployJob("cd", "crates")]
+
+
+class CheckedVersion:
+    needs_version: ClassVar[bool] = False
+    version_format: ClassVar[Literal["pep440"]] = "pep440"
+
+
+class BringsChecked(BaseSpace):
+    def _get_registry_jobs(self) -> dict[str, RegistryJob]:
+        checked = RegistryJob({}, publisher=CheckedVersion, dist=None)
+        return {**super()._get_registry_jobs(), "checked": checked}
+
+
+class DeploysToChecked(BringsChecked, PicksShippedPythonLib):
+    def _get_deploy_jobs(self) -> list[DeployJob]:
+        return [DeployJob("cd", "checked")]
+
+
+class DeploysCheckedWithoutVersioning(BringsChecked, BringsPlainRegistry, DeploysWithoutVersioning):
+    def _get_deploy_jobs(self) -> list[DeployJob]:
+        return [DeployJob("cd", "plain"), DeployJob("cd", "checked")]
 
 
 class NpmVersion:
@@ -2275,10 +2310,10 @@ class TestDeployJobs:
         text = workflow.read_text()
         text = text.replace("runs-on: ubuntu-latest\n", "runs-on: macos-latest\n", 1)
         text = text.replace("timeout-minutes: 15\n", "timeout-minutes: 30\n", 1)
-        text = text.replace(
-            '              run: bake deploy --registry "$REGISTRY"\n',
-            f'              run: bake deploy --registry "$REGISTRY"\n{own_step}',
+        check_run = (
+            '              run: bake check-deploy --registry "$REGISTRY" --version "$VERSION"\n'
         )
+        text = text.replace(check_run, f"{check_run}{own_step}")
         workflow.write_text(text)
 
         text = _sync(BakefileDeploys, tmp_path)[CD]
@@ -2330,7 +2365,13 @@ class TestDeployJobs:
             '                  NPM_CONFIG_PROVENANCE: "true"\n'
             "                  BAKE_PUBLISH_TOKEN: ${{ steps.npm-auth.outputs.token }}\n"
             '              run: bake deploy --registry "$REGISTRY" --version "$VERSION"\n'
+            "\n"
+            "            - name: check-deploy\n"
+            "              env:\n"
+            '                  NPM_CONFIG_PROVENANCE: "true"\n'
+            '              run: bake check-deploy --registry "$REGISTRY" --version "$VERSION"\n'
         ) in text
+        assert text.count("BAKE_PUBLISH_TOKEN") == 1
         assert "merge-multiple" not in text
 
     def test_the_version_comes_from_the_registry_s_publisher(self, tmp_path: Path) -> None:
@@ -2347,6 +2388,7 @@ class TestDeployJobs:
             "            VERSION: ${{ fromJson(needs.zerv-versioning.outputs.versions).semver }}\n"
         ) in text
         assert 'run: bake deploy --registry "$REGISTRY" --version "$VERSION"\n' in text
+        assert 'run: bake check-deploy --registry "$REGISTRY" --version "$VERSION"\n' in text
         assert "download-dist" not in text
 
     def test_a_space_earlier_in_the_mro_overrides_a_registry_another_brings(
@@ -2359,16 +2401,22 @@ class TestDeployJobs:
             "              env:\n"
             "                  UV_PUBLISH_URL: https://pypi.example.com\n"
             '              run: bake deploy --registry "$REGISTRY"\n'
+            "\n"
+            "            - name: check-deploy\n"
+            "              env:\n"
+            "                  UV_PUBLISH_URL: https://pypi.example.com\n"
+            '              run: bake check-deploy --registry "$REGISTRY"\n'
         ) in text
+        assert "zerv-versioning).pep440" not in text.split("    deploy-pypi:\n")[1]
 
     def test_a_deploy_job_runs_after_the_registries_it_names(self, tmp_path: Path) -> None:
         text = _sync(DeploysTestPypiAfterPypi, tmp_path)[CD]
 
-        assert "    deploy-pypi:\n        name: deploy-pypi\n        needs: build\n" in text
+        assert f"    deploy-pypi:\n        name: deploy-pypi\n{DEPLOY_NEEDS}" in text
         assert (
             "    deploy-test-pypi:\n"
             "        name: deploy-test-pypi\n"
-            "        needs: [build, deploy-pypi]\n"
+            "        needs: [build, zerv-versioning, deploy-pypi]\n"
         ) in text
 
     def test_after_naming_a_registry_not_deployed_earlier_fails(
@@ -2436,12 +2484,12 @@ class TestDeployJobs:
         text = text.replace("runs-on: ubuntu-latest\n", "runs-on: macos-latest\n")
         text = text.replace("timeout-minutes: 15\n", "timeout-minutes: 20\n")
         text = text.replace(CHECKOUT_PIN, bumped)
-        text = text.replace(CRATES_DEPLOY_RUN, f"{CRATES_DEPLOY_RUN}{own_step}")
+        text = text.replace(CRATES_CHECK_RUN, f"{CRATES_CHECK_RUN}{own_step}")
         workflow.write_text(text)
 
         text = _sync(DeploysToCrates, tmp_path)[DEPLOY_CRATES_WORKFLOW]
 
-        assert f"{CRATES_DEPLOY_RUN}{own_step}" in text
+        assert f"{CRATES_CHECK_RUN}{own_step}" in text
         assert _lock(tmp_path, DEPLOY_CRATES_WORKFLOW) == {
             "template": "bakelib.spaces.github_actions:deploy-crates.yml",
             "hash": _lock(tmp_path, DEPLOY_CRATES_WORKFLOW)["hash"],
@@ -2489,7 +2537,9 @@ class TestDeployJobs:
         workflow = tmp_path / CD
         bumped = "0123456789abcdef0123456789abcdef01234567 # v7.0.2"
         own_step = "            - name: notify\n              run: echo done\n"
-        npm_run = '              run: bake deploy --registry "$REGISTRY" --version "$VERSION"\n'
+        npm_run = (
+            '              run: bake check-deploy --registry "$REGISTRY" --version "$VERSION"\n'
+        )
         text = workflow.read_text()
         first, npm = text.split("    deploy-npm:\n")
         npm = npm.replace(CHECKOUT_PIN, bumped).replace(npm_run, f"{npm_run}{own_step}")
@@ -2522,6 +2572,7 @@ class TestDeployJobs:
         ) in text
         assert '              run: bake deploy --registry "$REGISTRY" --dry-run\n' in text
         assert "id-token" not in text.split("    deploy-pypi:\n")[1]
+        assert "check-deploy" not in text
 
     def test_a_reusable_dry_run_caller_passes_dry_run_with_no_write_grant(
         self, tmp_path: Path
@@ -2579,7 +2630,32 @@ class TestDeployJobs:
         text = _sync(DeploysPlainWithoutVersioning, tmp_path)[CD]
 
         assert "    deploy-plain:\n" in text
+        assert '              run: bake check-deploy --registry "$REGISTRY"\n' in text
         assert "zerv-versioning" not in text
+
+    def test_a_publisher_without_needs_version_still_checks_its_version(
+        self, tmp_path: Path
+    ) -> None:
+        text = _sync(DeploysToChecked, tmp_path)[CD]
+
+        assert (
+            "    deploy-checked:\n        name: deploy-checked\n        needs: zerv-versioning\n"
+        ) in text
+        assert f"            VERSION: {PEP440_VERSION}\n" in text
+        assert (
+            '              run: bake deploy --registry "$REGISTRY"\n'
+            "\n"
+            "            - name: check-deploy\n"
+            '              run: bake check-deploy --registry "$REGISTRY" --version "$VERSION"\n'
+        ) in text
+
+    def test_a_deploy_with_a_publisher_names_itself_when_versioning_is_missing(
+        self, tmp_path: Path, capsys: pytest.CaptureFixture
+    ) -> None:
+        err = _sync_error(DeploysCheckedWithoutVersioning, tmp_path, capsys)
+
+        assert "DeployJob(workflow='cd', registry='checked'" in err
+        assert "cd builds or passes a version but declares no job 'zerv-versioning'" in err
 
     def test_an_unknown_workflow_fails(self, tmp_path: Path, capsys: pytest.CaptureFixture) -> None:
         err = _sync_error(UnknownWorkflow, tmp_path, capsys)
