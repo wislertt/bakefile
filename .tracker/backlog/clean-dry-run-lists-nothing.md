@@ -2,7 +2,7 @@
 
 Status: needs-triage
 
-Raised by the 2026-12-14 retro: two runs on `bake clean` hit it.
+Raised by the 2026-12-14 retro. Two runs on `bake clean` hit it.
 
 ## Problem
 

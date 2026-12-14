@@ -44,7 +44,7 @@ from bakelib.factories import (
 )
 from bakelib.spaces.github_actions import ZERV_FLOW_PYTHON_LIB
 from scripts.bench_startup.scenarios import scenario_help
-from scripts.cli_diff import cli_diff
+from scripts.cli_diff import cli_diff as run_cli_diff
 from scripts.demo import DemoBakebook
 from scripts.locked_pins import (
     PYPROJECT_PATH,
@@ -113,11 +113,11 @@ class MyBakebook(
         ref: Annotated[str, typer.Argument(help="Git ref to compare against")],
         args: Annotated[list[str], typer.Argument(help="The bake arguments, after --")],
     ) -> None:
-        lines = cli_diff(Path.cwd(), ref, args)
+        lines = run_cli_diff(Path.cwd(), ref, args)
         if not lines:
             console.success(f"same output at {ref} and in the working tree", markup=False)
             return
-        console.echo("".join(lines), end="", markup=False, highlight=False, soft_wrap=True)
+        console.echo("".join(lines), end="", soft_wrap=True, **console.VERBATIM)
         raise typer.Exit(1)
 
     def _get_mise_tools(self) -> set[str]:
