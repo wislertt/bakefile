@@ -80,7 +80,7 @@ class BaseVersionedDeployableSpace(_DeployableSpace):
     def deploy(
         self, version: DeployVersionOption = None, **_: Unpack[SteppedOptions]
     ) -> Steps[Step]:
-        return self._get_deploy_steps(version=version)
+        return self._get_deploy_steps(version=self._resolve_deploy_version(version))
 
     def bd(self, version: BdVersionOption = None, **_: Unpack[SteppedOptions]) -> Steps[Step]:
         resolved = self._determine_new_version(version)
@@ -92,6 +92,9 @@ class BaseVersionedDeployableSpace(_DeployableSpace):
         return self._or_no_checks(
             self._get_check_deploy_steps(self._determine_new_version(version))
         )
+
+    def _resolve_deploy_version(self, version: str | None) -> str | None:
+        return None if version is None else self._determine_new_version(version)
 
     def _get_build_steps(self, version: str) -> Steps[Step]:
         _ = version

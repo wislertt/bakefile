@@ -125,7 +125,7 @@ A Deployable is something a project builds and then deploys: a Library or a Serv
 
 ```text
 BaseDeployableSpace          build, deploy, bd, check-deploy (no --version)
-BaseVersionedDeployableSpace build --version, bd --version (resolved once), check-deploy --version
+BaseVersionedDeployableSpace build --version, deploy --version, bd --version (resolved once), check-deploy --version
 └── BaseLibSpace             deploy --version --registry --token --dry-run, check-deploy --registry
     ├── PythonLibSpace       registries test-pypi, pypi
     └── RustLibSpace         registry crates; build --target
@@ -157,7 +157,7 @@ class Infra(BaseDeployableSpace):
 bakebook = Infra()
 ```
 
-`BaseVersionedDeployableSpace` fits a Service that ships an artifact, such as a Docker image. `build`, `bd` and `check-deploy` resolve the version from git through zerv when `--version` is not given; `bd` resolves it once and passes the same value to both members, so the image you build is the one you deploy. `deploy` takes `--version` too but leaves it as given, so a Space can read it off the built image instead. The build and check-deploy builders take the version first; the deploy builder takes it by keyword, as `version=`, since it may be `None`:
+`BaseVersionedDeployableSpace` fits a Service that ships an artifact, such as a Docker image. `build`, `bd` and `check-deploy` resolve the version from git through zerv when `--version` is not given; `bd` resolves it once and passes the same value to both members, so the image you build is the one you deploy. `deploy` takes `--version` too and renders it as `build` does, so separate `build` and `deploy` runs with one `--version` tag the same image. Without `--version`, `deploy` passes `None`, so a Space can read the version off the built image instead. A Space that overrides `deploy` passes its version through `_resolve_deploy_version` to keep this. The build and check-deploy builders take the version first; the deploy builder takes it by keyword, as `version=`, since it may be `None`:
 
 ```python
 from bake import Step, Steps
