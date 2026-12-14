@@ -15,12 +15,16 @@ class FakeRegistry:
         self.asked: list[tuple[str, str, str]] = []
         self.stale_lookups = 0
         self.slept: list[float] = []
+        self.complete_after_lookups = 0
+        self.complete_release: RegistryRelease | None = None
 
     def lookup(self, name: str, package: str, version: str) -> RegistryRelease | None:
         self.asked.append((name, package, version))
         if self.stale_lookups:
             self.stale_lookups -= 1
             return None
+        if self.complete_release is not None and len(self.asked) > self.complete_after_lookups:
+            return self.complete_release
         return self.releases.get((name, package, version))
 
 

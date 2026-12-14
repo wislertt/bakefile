@@ -2558,10 +2558,11 @@ class TestDeployJobs:
     def test_an_inline_dry_run_checks_the_deploy_with_no_write_grant(self, tmp_path: Path) -> None:
         text = _sync(DryRunsPypiOnLabel, tmp_path)[CI]
 
+        # the dry run reads no version: no zerv-versioning need, no VERSION env
         assert (
             "    deploy-pypi:\n"
             "        name: deploy-pypi\n"
-            f"{WHEN_NEEDS}"
+            "        needs: [build, check-pre-release]\n"
             f"        if: {PRE_RELEASE_LABEL}\n"
             "        runs-on: ubuntu-latest\n"
             "        timeout-minutes: 15\n"
