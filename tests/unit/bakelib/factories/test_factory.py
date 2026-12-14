@@ -1490,6 +1490,20 @@ class TestContributing:
         assert path.read_text(encoding="utf-8").endswith(f"{CONTRIBUTING_MORE}{edited}")
         assert _editable(project, CONTRIBUTING) == {"repo": edited}
 
+    def test_pr_checks_set_the_pull_request_line_of_both_files(self, project: Path) -> None:
+        class IntegrationBakebook(MyBakebook):
+            pr_checks = ("bake lint --all-tiers", "bake test", "bake test-integration")
+
+        result = _bake(project, "mc", "sync", bakebook=IntegrationBakebook)
+
+        assert result.exit_code == 0, result.output
+        line = (
+            "- Automated checks (before you open a pull request): `bake lint --all-tiers`, "
+            "then `bake test`, then `bake test-integration`.\n"
+        )
+        assert line in (project / CONTRIBUTING).read_text(encoding="utf-8")
+        assert line in (project / "AGENTS.md").read_text(encoding="utf-8")
+
     def test_a_tracker_variant_that_fills_no_seam_gets_no_tickets_part(self, project: Path) -> None:
         result = _bake(project, "mc", "sync", bakebook=SilentTrackerBakebook)
 

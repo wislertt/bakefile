@@ -19,6 +19,7 @@ The parts, in file order. Fixed parts come in the same place in every repo.
 | Title                                      | `BaseFactory`             | fixed     | template                                              |
 | What the repo is in one to three sentences | repo                      | editable  | block `intro`                                         |
 | Commands: the checks every run needs       | `BaseFactory`             | fixed     | template                                              |
+| Commands: the pull request checks          | `BaseFactory`, any class  | patterned | hook `pr_checks`, from the `pr_checks` setting        |
 | Read before: bake's pointers               | `BaseFactory`             | fixed     | template                                              |
 | Agent skills: lines from classes           | ticket tracker, any class | patterned | hook `skills`, from `_get_agents_skills()`            |
 | Agent skills: Domain docs, Debrief, Retro  | `BaseFactory`             | fixed     | template                                              |
@@ -35,13 +36,13 @@ The parts, in file order. Fixed parts come in the same place in every repo.
 - **Section seams.** Read before, Rules and Agent skills each have one seam on `FactoryPart`: `_get_agents_pointers()`, `_get_agents_rules()` and `_get_agents_skills()`.
     - Each returns a dict from an id to one line, composed with `super()`. A class adds a line under a new id and drops an inherited one by removing its id, as with `_get_git_hooks()`.
     - Order in a section: under Read before and Rules, bake's fixed lines, then the seam's lines (parent first), then the repo's Editable block. In Agent skills the seam's lines sit above bake's fixed lines, where the ticket tracker wrote them before the seam.
-    - Bake's fixed lines are not in a seam, so no class can drop them: the two pointers and the Domain docs, Debrief and Retro lines are the same in every Factory repo. Commands has no seam.
+    - Bake's fixed lines are not in a seam, so no class can drop them: the two pointers and the Domain docs, Debrief and Retro lines are the same in every Factory repo. Commands has no seam; its pull request line takes its commands from the `pr_checks` setting.
     - A seam line is checked like a line of the repo's blocks: a dead path in it fails `bake lint`, and it counts toward the budget. The dead-path check reads the pointers and rules seams; the skills lines sit beside the tracker's, whose `.scratch/` names a folder only the repo can gitignore, so no skills line is read.
     - `BaseFactory` ships no rule. The seams are for a slot variant, which adds the pointer to each doc it manages, and for a base class an organisation shares between its repos.
 - **No `(editable)` comments.** The template leaves them out. A fixed heading follows every block, so bake reads the blocks without them, and where to edit is needed only by the task that edits the file, which reads `docs/agents/steering.md` first (principle 6). That file says to edit only the Editable blocks. The first line is the one every managed file gets, which points to `bake mc view <path>`.
-- **Commands.** Three commands, the same in every repo because the base Space defines them:
+- **Commands.** Three commands, which the base Space defines:
     - Quick automated checks (before you commit): `bake lint`.
-    - Automated checks (before you open a pull request): `bake lint --all-tiers`, then `bake test`.
+    - Automated checks (before you open a pull request): `bake lint --all-tiers`, then `bake test`. A repo whose pull request needs more sets `pr_checks`, which `CONTRIBUTING.md`'s copy of the line follows too.
     - One line pointing to `CONTRIBUTING.md` for the rest (`bake setup-dev`, `bake update`, `bake --help`).
     - The file never tells an agent to read `bake --help` for the daily commands: its output is longer than the whole budget.
     - A command only this repo has, such as how to run one test, is a line in the repo's Rules.
@@ -115,6 +116,7 @@ The parts, in file order. Fixed parts come in the same place in every repo.
 | ------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------- | --------- | ---------------------------------------------------------------------------------- |
 | Read first: pointers to `CODING_STANDARDS.md`, `docs/agents/steering.md`, `GLOSSARY-MAP.md` and `docs/adr/`                                       | `BaseFactory`               | fixed     | template                                                                           |
 | Setup and checks: the three check commands of `AGENTS.md`, plus the global `bake` install line, `bake setup-dev`, `bake update` and `bake --help` | `BaseFactory`               | fixed     | template                                                                           |
+| Setup and checks: the pull request checks of `AGENTS.md`                                                                                          | `BaseFactory`, any class    | patterned | hook `pr_checks`, from the `pr_checks` setting                                     |
 | Workflow: the branch, check and release flow                                                                                                      | a class that knows the flow | patterned | hook `workflow`, from `_get_contributing_workflow()`, empty by default (see below) |
 | Tickets: where work is tracked                                                                                                                    | ticket tracker              | patterned | hook `tickets`, from `_get_contributing_tickets()`                                 |
 | More to read: architecture, tests, the maintainer procedures in `docs/reference/`                                                                 | repo                        | editable  | block `repo`                                                                       |

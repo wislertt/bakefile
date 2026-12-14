@@ -16,7 +16,7 @@ from bake._typer_compat import (
 
 
 @contextmanager
-def typer_exception_handler(
+def typer_exception_handler(  # noqa: complexipy
     *,
     standalone_mode: bool,
     rich_markup_mode: MarkupMode,

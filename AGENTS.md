@@ -29,7 +29,6 @@
 - During work, run only the targeted tests for what you changed: `uv run pytest <path>::<test> -v`.
 - Write no docstrings, not even placeholders; the developer adds them where needed.
 - Do not commit automatically.
-- Before opening a pull request, also run `bake test-integration`: it catches import-budget and startup regressions that `bake test` does not.
 - When working from a task list, do exactly the task named (e.g. "1.1") and stop for review.
 
 ## Agent skills

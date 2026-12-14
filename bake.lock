@@ -68,10 +68,10 @@ hash = "sha256:7f3c74ca250ec46efbe027be47329fbe020db13957b4553ae29e7ef090598b46"
 
 [managed-content."AGENTS.md"]
 template = "bakelib.factories:agents.md"
-hash = "sha256:dc6ddce6b7508c54394cec88021c0a5b8a244686bb40fee45281c204f62942ed"
+hash = "sha256:580a26dbe8436a6b1367f24eea2cc3be1b989b1f733317d3f803df25734a73c7"
 editable.intro = "**bakefile** is a Python task runner (Make/Justfile alternative) that uses OOP for task reuse, and manages tasks for any project type. Two CLIs: `bake` runs tasks from `bakefile.py`; `bakefile` manages bakefile.py files and their environments.\n"
 editable.pointers = "- Read `docs/reference/architecture.md` before changing how bake finds, loads or runs a `bakefile.py`.\n- Read `docs/reference/ci-caching.md` before writing a GitHub Actions cache step.\n- Read \"Rules for templates\" in `docs/site/bakelib/managed-content.mdx` before writing or changing a managed-content template.\n- Read `src/bake/bakebook/README.md` before changing the Bakebook class, commands, env vars or context.\n- Read `src/bake/ui/README.md` before printing with the `console` helpers.\n- Read `src/bake/ui/logger/README.md` before changing logging config.\n- Read `src/bakelib/factories/README.md` before changing a Factory or a file it manages.\n- Read `tests/README.md` before writing tests or trying a Space with a real `bake` run.\n"
-editable.rules = "- During work, run only the targeted tests for what you changed: `uv run pytest <path>::<test> -v`.\n- Write no docstrings, not even placeholders; the developer adds them where needed.\n- Do not commit automatically.\n- Before opening a pull request, also run `bake test-integration`: it catches import-budget and startup regressions that `bake test` does not.\n- When working from a task list, do exactly the task named (e.g. \"1.1\") and stop for review.\n"
+editable.rules = "- During work, run only the targeted tests for what you changed: `uv run pytest <path>::<test> -v`.\n- Write no docstrings, not even placeholders; the developer adds them where needed.\n- Do not commit automatically.\n- When working from a task list, do exactly the task named (e.g. \"1.1\") and stop for review.\n"
 
 [managed-content."CODING_STANDARDS.md"]
 template = "bakelib.factories:coding-standards.md"
@@ -80,8 +80,8 @@ editable.body = "## Docstrings\n\n- Multi-line docstrings use NumPy format.\n\n#
 
 [managed-content."CONTRIBUTING.md"]
 template = "bakelib.factories:contributing.md"
-hash = "sha256:a88f44f13012924c0182622e3b1d8d809ce3638349279e9ba9682e01a39f624f"
-editable.repo = "- Architecture and load flow: [docs/reference/architecture.md](./docs/reference/architecture.md).\n- `bake lint --all-tiers` (`-a`) adds the locked-pins guard. `bake test-integration` runs the integration tests (run it before a pull request too), and `bake test-e2e` the end-to-end tests; [tests/README.md](./tests/README.md) says which suite a test belongs in. Targeted runs: `uv run pytest <path>::<test> -v`.\n- Before writing tests, read [tests/README.md](./tests/README.md).\n- `bake lint` exits 1 on the run in which a formatter (ruff format, oxfmt) rewrites a file; run it again.\n- Dependency bumps, with any small code changes they need, can go in any PR. Give a bump its own PR only when it needs large code changes.\n- How a beta or a release candidate is published (maintainers): [docs/reference/releasing.md](./docs/reference/releasing.md).\n- How to write a GitHub Actions cache step (maintainers): [docs/reference/ci-caching.md](./docs/reference/ci-caching.md).\n"
+hash = "sha256:23431c914dc1c41fccd738125862b0dccb51794d544098f80cccfea698cc9554"
+editable.repo = "- Architecture and load flow: [docs/reference/architecture.md](./docs/reference/architecture.md).\n- `bake lint --all-tiers` (`-a`) adds the locked-pins guard. `bake test-integration` runs the integration tests, and `bake test-e2e` the end-to-end tests; [tests/README.md](./tests/README.md) says which suite a test belongs in. Targeted runs: `uv run pytest <path>::<test> -v`.\n- Before writing tests, read [tests/README.md](./tests/README.md).\n- To show what a change does to a command's output (`--help`, `--plan`, `-n`), run `bake cli-diff <ref> -- <args>`.\n- `bake lint` exits 1 on the run in which a formatter (ruff format, oxfmt) rewrites a file; run it again.\n- Dependency bumps, with any small code changes they need, can go in any PR. Give a bump its own PR only when it needs large code changes.\n- How a beta or a release candidate is published (maintainers): [docs/reference/releasing.md](./docs/reference/releasing.md).\n- Read one CI job's log with `gh run view <run> --log --job <job-id>`; the whole run's `--log` gave no lines to grep, and `gh api .../logs` refuses the output.\n- How to write a GitHub Actions cache step (maintainers): [docs/reference/ci-caching.md](./docs/reference/ci-caching.md).\n"
 
 [managed-content."GLOSSARY-MAP.md"]
 template = "bakelib.factories:glossary-map.md"
@@ -94,7 +94,7 @@ hash = "sha256:7f3c74ca250ec46efbe027be47329fbe020db13957b4553ae29e7ef090598b46"
 
 [managed-content."docs/agents/debrief.md"]
 template = "bakelib.factories:debrief.md"
-hash = "sha256:65f2b3da1ec29038b673902b34ee13d132e33376cea161547f63ab04bca1dfe4"
+hash = "sha256:71f6a8ffaf6ab1651e80365553f1fb1e3de0135300bdddabdc66a1f6d9bd835a"
 
 [managed-content."docs/agents/domain.md"]
 template = "bakelib.factories:domain.md"
