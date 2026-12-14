@@ -45,14 +45,64 @@ def check(space: Bakebook, registry_name: str, ctx: Context) -> Any:
     )
 
 
-def test_a_version_missing_on_the_registry_fails(
+def test_a_version_missing_on_the_registry_fails_after_three_minutes_of_retries(
     real_ctx: Context, fake_registry: FakeRegistry
 ) -> None:
     result = check(PythonLibSpace(), "pypi", real_ctx)
 
     assert result.exit_code == 1
     assert "demo 1.2.3 is not on pypi." in output(result)
-    assert fake_registry.asked == [("pypi", "demo", "1.2.3")]
+    assert fake_registry.slept == [15] * 12
+    assert fake_registry.asked == [("pypi", "demo", "1.2.3")] * 13
+
+
+def test_a_version_the_registry_serves_late_passes_after_retries(
+    real_ctx: Context, fake_registry: FakeRegistry
+) -> None:
+    fake_registry.stale_lookups = 2
+    fake_registry.releases[("pypi", "demo", "1.2.3")] = RegistryRelease(
+        files={WHEEL: sha256("wheel")}
+    )
+
+    result = check(PythonLibSpace(), "pypi", real_ctx)
+
+    assert result.exit_code == 0, result.output
+    assert output(result).count("Not on pypi yet: demo 1.2.3. Retrying in 15s.") == 2
+    assert fake_registry.slept == [15, 15]
+
+
+def test_a_dist_file_the_registry_lists_late_passes_after_retries(
+    real_ctx: Context, fake_registry: FakeRegistry
+) -> None:
+    dist(**{WHEEL: "wheel", SDIST: "sdist"})
+    fake_registry.releases[("pypi", "demo", "1.2.3")] = RegistryRelease(
+        files={WHEEL: sha256("wheel")}
+    )
+    fake_registry.complete_after_lookups = 2
+    fake_registry.complete_release = RegistryRelease(
+        files={WHEEL: sha256("wheel"), SDIST: sha256("sdist")}
+    )
+
+    result = check(PythonLibSpace(), "pypi", real_ctx)
+
+    assert result.exit_code == 0, result.output
+    assert output(result).count(f"Not on pypi yet: {SDIST}. Retrying in 15s.") == 2
+    assert fake_registry.slept == [15, 15]
+
+
+def test_a_dist_file_never_on_the_registry_fails_after_three_minutes_of_retries(
+    real_ctx: Context, fake_registry: FakeRegistry
+) -> None:
+    dist(**{WHEEL: "wheel", SDIST: "sdist"})
+    fake_registry.releases[("pypi", "demo", "1.2.3")] = RegistryRelease(
+        files={WHEEL: sha256("wheel")}
+    )
+
+    result = check(PythonLibSpace(), "pypi", real_ctx)
+
+    assert result.exit_code == 1
+    assert f"{SDIST} is in dist/ but not on pypi." in output(result)
+    assert fake_registry.slept == [15] * 12
 
 
 def test_dist_matching_the_registry_passes(real_ctx: Context, fake_registry: FakeRegistry) -> None:
@@ -93,6 +143,7 @@ def test_a_differing_sha256_fails_naming_the_file(
 
     assert result.exit_code == 1
     assert f"{WHEEL} on pypi differs from dist/ (sha256)." in output(result)
+    assert fake_registry.slept == []
 
 
 def test_a_registry_file_not_in_dist_only_warns(
@@ -142,7 +193,7 @@ def test_a_crate_version_missing_on_crates_fails(
 
     assert result.exit_code == 1
     assert "demo-crate 1.2.3 is not on crates." in output(result)
-    assert fake_registry.asked == [("crates", "demo-crate", "1.2.3")]
+    assert fake_registry.asked[0] == ("crates", "demo-crate", "1.2.3")
 
 
 def test_check_deploy_rejects_a_registry_no_space_owns(
@@ -260,4 +311,4 @@ def test_pypi_checks_a_pre_release_version_in_pep440(
     )
 
     assert result.exit_code == 1
-    assert fake_registry.asked == [("pypi", "demo", "0.0.111b1.post2")]
+    assert fake_registry.asked[0] == ("pypi", "demo", "0.0.111b1.post2")

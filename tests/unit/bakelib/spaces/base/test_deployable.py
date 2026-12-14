@@ -8,7 +8,7 @@ import typer
 
 from bake import Context, Step, SteppedOptions, Steps
 from bake.ui.logger import strip_ansi
-from bakelib import BaseDeployableSpace, BaseVersionedDeployableSpace
+from bakelib import BaseDeployableSpace, BaseVersionedDeployableSpace, PythonSpace
 from bakelib.spaces.base.deployable import _DeployableSpace
 from tests.utils.stepped import commands_ran, echo, invoke, plan_every_stepped_command
 
@@ -65,6 +65,10 @@ class Docker(BaseVersionedDeployableSpace):
     def _get_check_deploy_steps(self, version: str, **options: object) -> Steps[Step]:
         steps = super()._get_check_deploy_steps(version, **options)
         return steps.add({"image-running": Step(echo(self, f"running-{version}"))})
+
+
+class PythonDocker(PythonSpace, Docker):
+    pass
 
 
 class ManifestDocker(Docker):
@@ -189,6 +193,17 @@ class TestVersioned:
         assert result.exit_code == 0, result.output
         assert commands_ran(result.output) == ["deploy-None"]
 
+    def test_build_and_deploy_render_a_given_version_alike(self, real_ctx: Context) -> None:
+        uppercase_local = ["--version", "1.0.0-alpha.1+DE.0.branch"]
+
+        built = invoke(PythonDocker(), ["build", *uppercase_local], real_ctx)
+        deployed = invoke(PythonDocker(), ["deploy", *uppercase_local], real_ctx)
+
+        assert built.exit_code == 0, built.output
+        assert deployed.exit_code == 0, deployed.output
+        assert commands_ran(built.output) == ["build-1.0.0a1+de.0.branch"]
+        assert commands_ran(deployed.output) == ["deploy-1.0.0a1+de.0.branch"]
+
     @pytest.mark.parametrize(
         ("args", "expected"),
         [([], FLOW_VERSION), (["--version", "2.0.0"], "2.0.0")],
@@ -227,7 +242,7 @@ class EnvService(Docker):
     def deploy(
         self, version: str | None = None, env: EnvOption = "dev", **_: Unpack[SteppedOptions]
     ) -> Steps[Step]:
-        return self._get_deploy_steps(version=version, env=env)
+        return self._get_deploy_steps(version=self._resolve_deploy_version(version), env=env)
 
     def _get_deploy_steps(  # ty: ignore[incompatible-method-override]
         self, *, version: str | None = None, env: str = "dev", **options: object

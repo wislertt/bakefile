@@ -13,9 +13,18 @@ class FakeRegistry:
     def __init__(self) -> None:
         self.releases: dict[tuple[str, str, str], RegistryRelease] = {}
         self.asked: list[tuple[str, str, str]] = []
+        self.stale_lookups = 0
+        self.slept: list[float] = []
+        self.complete_after_lookups = 0
+        self.complete_release: RegistryRelease | None = None
 
     def lookup(self, name: str, package: str, version: str) -> RegistryRelease | None:
         self.asked.append((name, package, version))
+        if self.stale_lookups:
+            self.stale_lookups -= 1
+            return None
+        if self.complete_release is not None and len(self.asked) > self.complete_after_lookups:
+            return self.complete_release
         return self.releases.get((name, package, version))
 
 
@@ -23,6 +32,7 @@ class FakeRegistry:
 def fake_registry(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> FakeRegistry:
     fake = FakeRegistry()
     monkeypatch.setattr(registry, "lookup_release", fake.lookup)
+    monkeypatch.setattr(registry, "_sleep", fake.slept.append)
 
     def run(self: Context, cmd: Any, **kwargs: Any) -> subprocess.CompletedProcess[str]:
         _ = self, kwargs

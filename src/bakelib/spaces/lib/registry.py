@@ -1,4 +1,5 @@
 import hashlib
+import time
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -12,6 +13,10 @@ PYPI_JSON = {
     "test-pypi": "https://test.pypi.org/pypi/{package}/{version}/json",
 }
 CRATES_VERSION = "https://crates.io/api/v1/crates/{package}/{version}"
+# a Registry's API can serve a stale copy for a while after an upload
+RETRY_SECONDS = 15
+RETRY_LIMIT_SECONDS = 180
+_sleep = time.sleep
 
 
 @dataclass(frozen=True)
@@ -60,13 +65,35 @@ def _dist_files(dist: Path | None) -> dict[str, str]:
     }
 
 
+def _missing_on_registry(
+    release: RegistryRelease | None, local: dict[str, str], package: str, version: str
+) -> list[str]:
+    if release is None:
+        return [f"{package} {version}"]
+    if release.files is None:
+        return []
+    return sorted(local.keys() - release.files.keys())
+
+
 def check_registry_has_version(
     ctx: Context, registry: str, package: str, version: str, dist: Path | None = None
 ) -> None:
     if ctx.dry_run:
         console.echo(f"Would check {registry} for {package} {version}", highlight=False)
         return
+    local = _dist_files(dist)
     release = lookup_release(registry, package, version)
+    waited = 0
+    while waited < RETRY_LIMIT_SECONDS and (
+        missing := _missing_on_registry(release, local, package, version)
+    ):
+        console.info(
+            f"Not on {registry} yet: {', '.join(missing)}. Retrying in {RETRY_SECONDS}s.",
+            markup=False,
+        )
+        _sleep(RETRY_SECONDS)
+        waited += RETRY_SECONDS
+        release = lookup_release(registry, package, version)
     if release is None:
         console.error(f"{package} {version} is not on {registry}.", markup=False)
         raise typer.Exit(1)
@@ -75,7 +102,6 @@ def check_registry_has_version(
             f"{registry} lists no files to compare: checked the version only.", highlight=False
         )
         return
-    local = _dist_files(dist)
     if not local:
         console.echo("No files in dist/: checked the version only.", highlight=False)
         return
