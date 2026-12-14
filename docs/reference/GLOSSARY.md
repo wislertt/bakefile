@@ -31,7 +31,7 @@ A repo whose `bakefile.py` uses bakelib.
 _Avoid_: child repo, consumer repo
 
 **Dry run**:
-A run under `bake -n` that prints each command and each change on disk it would make, and makes none of them.
+A run under `bake -n` that prints each command and each change on disk it would make, and makes none of them. Not `deploy --dry-run`, which runs the Registry tool's own check.
 _Avoid_: preview, simulation, plan (a stepped command's `--plan`)
 
 **Project folder**:
@@ -80,15 +80,35 @@ _Avoid_: child bakefile, child, member, workspace, subproject
 A command a MetaBakebook declares for `bake foreach` to run in its SubBakebooks.
 _Avoid_: allowed command
 
+**Deployable**:
+Something a project builds and then deploys; a Library and a Service are its two kinds.
+_Avoid_: artifact (a GitHub workflow artifact), package, app, release
+
+**Library**:
+A Deployable deployed to a Registry for others to install, such as a wheel or a crate.
+_Avoid_: package (a Python package)
+
 **Service**:
-Something a project builds and deploys instead of publishing, such as infra or a container image.
+A Deployable that runs in an Env, such as infra or a container image.
 _Avoid_: app
+
+**Registry**:
+Where a Library is deployed for others to install, such as PyPI, TestPyPI, crates.io or npm.
+_Avoid_: index, a service's image registry
+
+**Test registry**:
+A Registry that takes a Library's upload to try it, such as TestPyPI or a local Verdaccio.
+_Avoid_: rehearsal, staging registry
 
 ## Steps
 
 **Step**:
 A named, timed unit of a command's work with its own pass or fail line. An init step and a lazy-init step are kinds of step that print no pass or fail line.
 _Avoid_: group, section, task (a bake command)
+
+**Fold**:
+A passing step's row closing to one line, `✓ name  time`, and dropping the step's output. A step that keeps its output on a pass, such as a test run's, does not fold; under `-v` no step folds.
+_Avoid_: collapse (the run layer's internal word), hide, quiet
 
 **Init step**:
 A named step of a bakebook's own set-up that runs when the bakebook is constructed, for every env, in the phases set, resolve and validate. It passes or raises, and is untimed and unlisted.
@@ -110,7 +130,7 @@ To make one stepped command from the steps of others, in the order given, as one
 _Avoid_: compose, chain, nest, merge
 
 **Tier**:
-The level of a stepped command a step belongs to, which decides whether it runs (lint: fast, slow). A run selects every tier up to a point, the default tier unless told otherwise.
+A level of a stepped command, which decides whether a step runs (lint: fast, slow; test: unit, integration, e2e). A step belongs to one tier or several, and runs when any of them is selected. A run selects every tier up to a point, the default tier unless told otherwise.
 
 **Phase**:
 A named part of a stepped command's run that holds steps. Phases run in series: a step starts only after every step of the earlier phases has finished.

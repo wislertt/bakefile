@@ -1,0 +1,95 @@
+import os
+import secrets
+import shutil
+import subprocess
+from pathlib import Path
+
+import pytest
+
+from tests.utils.startup_e2e import REPO_ROOT, StartupSandbox, build_project_level, venv_command
+
+AUTH_FAILED = "Authentication failed"
+
+TEST_PYPI_INDEX = """
+[[tool.uv.index]]
+name = "test-pypi"
+url = "https://test.pypi.org/simple/"
+publish-url = "https://test.pypi.org/legacy/"
+explicit = true
+"""
+
+
+def _bakefile(space: str) -> str:
+    return f"from bakelib import {space}\n\nbakebook = {space}()\n"
+
+
+def _probe_name() -> str:
+    return f"bake-auth-probe-{secrets.token_hex(4)}"
+
+
+def _bake(sandbox: StartupSandbox, project: Path, *args: str) -> subprocess.CompletedProcess[str]:
+    # no credential but the rejected --token, so a real one on the machine can never publish
+    hidden = {"BAKE_PUBLISH_TOKEN", "CARGO_REGISTRY_TOKEN", "GITHUB_ACTIONS", "VIRTUAL_ENV"}
+    base = {
+        k: v
+        for k, v in os.environ.items()
+        if k not in hidden and not k.startswith(("_BAKE_", "UV_PUBLISH_"))
+    }
+    return subprocess.run(
+        [venv_command(project, "bake"), *args],
+        cwd=project,
+        env={**base, **sandbox.env},
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        check=False,
+    )
+
+
+def test_a_rejected_token_fails_a_test_pypi_deploy_as_an_auth_failure(
+    sandbox: StartupSandbox,
+) -> None:
+    name = _probe_name()
+    project = sandbox.root / name
+    project.mkdir()
+    sandbox.run(["uv", "init", "--lib", "--no-workspace", "--name", name], cwd=project)
+    with (project / "pyproject.toml").open("a", encoding="utf-8") as pyproject:
+        pyproject.write(TEST_PYPI_INDEX)
+    (project / "bakefile.py").write_text(_bakefile("PythonLibSpace"), encoding="utf-8")
+    sandbox.run(["uv", "add", "--dev", f"bakefile[lib] @ {REPO_ROOT.as_posix()}"], cwd=project)
+    token = f"pypi-AgEIcHlwaS5vcmc{secrets.token_urlsafe(48)}"
+
+    result = _bake(
+        sandbox, project, "bd", "--registry", "test-pypi", "--token", token, "--version", "0.0.1"
+    )
+
+    output = result.stdout + result.stderr
+    assert result.returncode == 1, output
+    assert "403 Invalid or non-existent authentication information" in output
+    assert AUTH_FAILED in output
+
+
+def test_a_rejected_token_fails_a_crates_deploy_as_an_auth_failure(
+    sandbox: StartupSandbox,
+) -> None:
+    if shutil.which("cargo") is None:
+        pytest.skip("cargo is not installed")
+    name = _probe_name()
+    project = build_project_level(
+        sandbox, name, bakefile=_bakefile("RustLibSpace"), extras=("lib",)
+    )
+    sandbox.run(["cargo", "init", "--lib", "--vcs", "git", "--name", name], cwd=project)
+    # cargo packages every file git does not ignore
+    with (project / ".gitignore").open("a", encoding="utf-8") as gitignore:
+        gitignore.write(".venv/\n")
+    # crates.io rejects a malformed token before checking it; this one has the real format
+    token = f"cio{secrets.token_hex(16)}"
+
+    result = _bake(
+        sandbox, project, "deploy", "--registry", "crates", "--token", token, "--version", "0.0.1"
+    )
+
+    output = result.stdout + result.stderr
+    assert result.returncode == 1, output
+    assert "status 403 Forbidden" in output
+    assert AUTH_FAILED in output

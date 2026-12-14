@@ -29,6 +29,7 @@
 - During work, run only the targeted tests for what you changed: `uv run pytest <path>::<test> -v`.
 - Write no docstrings, not even placeholders; the developer adds them where needed.
 - Do not commit automatically.
+- Before opening a pull request, also run `bake test-integration`: it catches import-budget and startup regressions that `bake test` does not.
 - When working from a task list, do exactly the task named (e.g. "1.1") and stop for review.
 
 ## Agent skills
@@ -36,5 +37,5 @@
 - **Issue tracker**: markdown files in `.tracker/` (committed), not `.scratch/`. Read `docs/agents/issue-tracker.md` before reading or writing a spec or ticket.
 - **Triage labels**: canonical names, unchanged. Read `docs/agents/triage-labels.md` before labelling a ticket.
 - **Domain docs**: multi-context. Read `docs/agents/domain.md` before naming a new class, command, option or step, or exploring code.
-- **Debrief**: write one after every Implement, Automated review and review-fix run, before opening a PR or resolving a ticket. Read `docs/agents/debrief.md` before writing it.
+- **Debrief**: write one after every Implement, Automated review and review-fix run, and every follow-up session that changes code on a spec's branch, before opening a PR or resolving a ticket. Read `docs/agents/debrief.md` before writing it.
 - **Retro**: read "Running a retro" in `docs/agents/steering.md` before a retro; it replaces a skill's own retro steps.

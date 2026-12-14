@@ -1,17 +1,24 @@
 from collections.abc import Callable, Mapping
 from dataclasses import KW_ONLY, dataclass, field
-from typing import Literal, get_args
+from typing import TYPE_CHECKING, Literal, NamedTuple, Protocol, get_args
 
 from bake.steps.steps import Step, Steps
 from bake.ui import console
 from bake.ui.run.step import mark_step
 
-CiHook = Literal["before_tools", "after_install", "after_test"]
-CiWorkflow = Literal["test", "lint"]
+if TYPE_CHECKING:
+    import zerv
+
+CiHook = Literal["before_tools", "install", "after_install", "after_test"]
+CiWorkflow = Literal["test", "lint", "build"]
+DeployWorkflow = Literal["ci", "cd"]
+DeployWhen = Literal["pre-release-label", "release-candidate"]
 TokenAccess = Literal["read", "write"]
+DistDownload = Literal["merged", "by-target"]
 LintTier = Literal["fast", "slow"]
 SetupDevTier = Literal["project", "tools", "platform"]
 UpdateTier = SetupDevTier
+TestTier = Literal["unit", "integration", "e2e"]
 LINT_PHASES = ("pre-format", "format", "check")
 LINT_TIERS: tuple[LintTier, ...] = get_args(LintTier)
 LINT_DEFAULT_TIER: LintTier = "fast"
@@ -21,12 +28,47 @@ TOOLS_TIER: SetupDevTier = "tools"
 BREW_MACHINE_LOCK = "brew"
 RUSTUP_MACHINE_LOCK = "rustup"
 FNOX_MACHINE_LOCK = "fnox"
+DIST_DOWNLOAD_DIRS: dict[DistDownload, str] = {"merged": "dist", "by-target": "artifacts"}
 
 
 @dataclass(frozen=True)
 class TokenPermission:
     access: TokenAccess
     why: str
+
+
+class BuildTarget(NamedTuple):
+    os: str
+    target: str | None = None
+
+
+class DeployJob(NamedTuple):
+    workflow: DeployWorkflow
+    registry: str
+    allow_fail: bool = False
+    when: DeployWhen | None = None
+    after: tuple[str, ...] = ()
+    dry_run: bool = False
+
+
+class DeployVersion(Protocol):
+    @property
+    def needs_version(self) -> bool: ...
+
+    @property
+    def version_format(self) -> "zerv.OutputFormat": ...
+
+
+@dataclass(frozen=True)
+class RegistryJob:
+    permissions: Mapping[str, TokenPermission]
+    _: KW_ONLY
+    publisher: DeployVersion | None = None
+    dist: DistDownload | None = "merged"
+    auth: str = ""
+    token: str | None = None
+    env: Mapping[str, str] = field(default_factory=dict)
+    reusable: bool = False
 
 
 @dataclass(frozen=True)
@@ -86,6 +128,20 @@ UPDATE_DEFAULT_TIER = SETUP_DEV_DEFAULT_TIER
 UPDATE_POST_PHASE = "post"
 
 
+@dataclass(frozen=True)
+class TestStep(Step):
+    # pytest would collect it as a test class in any test module that imports it
+    __test__ = False
+    _: KW_ONLY
+    tier: TestTier | tuple[TestTier, ...] = "unit"
+
+
+TEST_PHASES = ("prepare", "test")
+TEST_TIERS: tuple[TestTier, ...] = get_args(TestTier)
+TEST_DEFAULT_TIER: TestTier = "unit"
+
+
 LintSteps = Steps[LintStep]
 SetupDevSteps = Steps[SetupDevStep]
 UpdateSteps = Steps[UpdateStep]
+TestSteps = Steps[TestStep]

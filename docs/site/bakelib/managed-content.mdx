@@ -65,11 +65,104 @@ A company Space that mixes general Spaces with ones made only for the repo root 
 | `SecurityGitHubActionsSpace` | `.github/workflows/security.yml` (trivy and gitleaks)                                                                                                                                                                                                                                    |
 | `ZervFlowGitHubActionsSpace` | `.releaserc.mjs`, `.github/workflows/semantic-pull-request.yml`, `.github/workflows/ci.yml` and `.github/workflows/cd.yml` (zerv release), plus the reusable workflows your [zerv flow jobs](#the-zerv-flow) call; in ci and cd each section ends in an editable block for your own jobs |
 
-In a managed workflow the `name`, job headers and steps are fixed. Each workflow starts with one editable block named `workflow_keys`, with no comment above it. In ci, cd, security and semantic-pull-request it holds `on:` with its triggers (add `merge_group` there for a merge queue; the schedule of security is there too), `permissions:` and `concurrency:`. In the lint, publish and test workflows the triggers under `on:` are fixed, and the block holds `permissions:` only (add `concurrency:` there if you need it). Each `runs-on` and `timeout-minutes` is an inline editable block, and each pinned action is one too (everything after the `@` of its `uses:`), so a Renovate or `actions-up` pin bump and your own runner are kept. In the lint, publish, test, security and semantic-pull-request workflows each job's steps end in an editable block for steps only your repo needs; start what you write there with a blank line if you want one above your first step. Each of those workflows ends with an editable block for jobs only your repo needs, under the comment line `# additional jobs`; ci and cd end each of their sections in one instead, under the same line. The workflows grant only read access to their jobs and add write scopes per job where a job needs them. The workflow-level `permissions:` key with its scopes is in `workflow_keys` in every workflow (`contents: read` by default; add `id-token: write` in publish for trusted publishing, remove the key to use the repo's default token permissions, or write `permissions: read-all`), and so is `concurrency:` (cd queues its runs instead of cancelling one mid-release; lint, publish and test have none by default, so add the key there if you need it). The inputs of trivy-action, under its fixed `with:` line, are one editable block, `trivy_scan_inputs`, so you can change `exit-code` or `vuln-type` as well as add inputs; the step's `name:` is its last key, after the inputs. The gitleaks-action `env:` starts with the editable block `gitleaks_env`, above the fixed `GITHUB_TOKEN` line, for more variables, such as `GITLEAKS_LICENSE`, which gitleaks-action needs in a repo an organization owns. It also marks three [template hooks](#template-hooks) for company Spaces: `trivy_scan_with` (more trivy-action inputs, inside the `trivy_scan_inputs` block), `gitleaks_env` (more gitleaks-action env, inside the block) and `jobs` (jobs after the last job and above the `# additional jobs` line, so end the inserted text with a blank line). Block and hook names follow the [rules for templates](#rules-for-templates).
+In a managed workflow the `name`, job headers and steps are fixed. Each workflow starts with one editable block named `workflow_keys`, with no comment above it. In ci, cd, security and semantic-pull-request it holds `on:` with its triggers (add `merge_group` there for a merge queue; the schedule of security is there too), `permissions:` and `concurrency:`. In the lint, build and test workflows the triggers under `on:` are fixed, and the block holds `permissions:` only (add `concurrency:` there if you need it). Each `runs-on` and `timeout-minutes` is an inline editable block, and each pinned action is one too (everything after the `@` of its `uses:`), so a Renovate or `actions-up` pin bump and your own runner are kept. In the lint, build, test, security and semantic-pull-request workflows each job's steps end in an editable block for steps only your repo needs; start what you write there with a blank line if you want one above your first step. Each of those workflows ends with an editable block for jobs only your repo needs, under the comment line `# additional jobs`; ci and cd end each of their sections in one instead, under the same line. The workflows grant only read access to their jobs and add write scopes per job where a job needs them. The workflow-level `permissions:` key with its scopes is in `workflow_keys` in every workflow (`contents: read` by default; remove the key to use the repo's default token permissions, or write `permissions: read-all`), and so is `concurrency:` (cd queues its runs instead of cancelling one mid-release; lint, build and test have none by default, so add the key there if you need it). The inputs of trivy-action, under its fixed `with:` line, are one editable block, `trivy_scan_inputs`, so you can change `exit-code` or `vuln-type` as well as add inputs; the step's `name:` is its last key, after the inputs. The gitleaks-action `env:` starts with the editable block `gitleaks_env`, above the fixed `GITHUB_TOKEN` line, for more variables, such as `GITLEAKS_LICENSE`, which gitleaks-action needs in a repo an organization owns. It also marks three [template hooks](#template-hooks) for company Spaces: `trivy_scan_with` (more trivy-action inputs, inside the `trivy_scan_inputs` block), `gitleaks_env` (more gitleaks-action env, inside the block) and `jobs` (jobs after the last job and above the `# additional jobs` line, so end the inserted text with a blank line). Block and hook names follow the [rules for templates](#rules-for-templates).
 
-bakelib ships reusable workflow templates in `bakelib.spaces.github_actions`'s `managed/` folder: `test.yml` (runs `bake test` on an OS matrix, an inline editable block), `lint.yml` (runs `bake lint --all-tiers`, and first the [hook tool's](#git-hooks) checks when your bakebook lists one, with their cache), both shared by every stack and filled from the stack Spaces you list, and `publish.yml` (runs `bake publish` for a Python library with the called version, on the repository's `.python-version` unless the caller passes `python_version`). No Space writes them on its own: with the [zerv flow](#the-zerv-flow), a kind of flow lists them in `ZervFlowJobs.workflows`, next to the [zerv flow jobs](#the-zerv-flow) that call them. The two [shipped kinds](#the-zerv-flow) do, so a bakebook that picks one gets them.
+bakelib ships reusable workflow templates in `bakelib.spaces.github_actions`'s `managed/` folder: `test.yml` (runs `bake test` on an OS matrix, an inline editable block), `lint.yml` (runs `bake lint --all-tiers`, and first the [hook tool's](#git-hooks) checks when your bakebook lists one, with their cache), both shared by every stack and filled from the stack Spaces you list, and `build.yml` (see "The build workflow" below). A Library's deploy jobs sit in full in ci and cd, apart from a Registry that uploads from a reusable workflow, such as crates, whose `deploy-<registry>.yml` bakelib writes (see "Deploy jobs" below). No Space writes them on its own: with the [zerv flow](#the-zerv-flow), a kind of flow lists them in `ZervFlowJobs.workflows`, next to the [zerv flow jobs](#the-zerv-flow) that call them. The two [shipped kinds](#the-zerv-flow) do, so a bakebook that picks one gets them.
 
 They are then managed like any other file: locked in `bake.lock`, with the same editable blocks. An integration test job, if your repo has one, goes in the test workflow's `jobs` block.
+
+**The build workflow.** `build.yml` builds a Library once per leg and uploads what it built, so later jobs upload the same files. It takes the inputs `version` (required), `targets` and `python_version`. `targets` is a JSON list of legs, each with an `os` and an optional `target`, and the job's matrix comes from it; its default is your bakebook's `_get_build_targets()`, so a caller passes only `version`. Each leg runs `bake build --version V`, with `--target T` when your legs have targets (sync renders only the form your legs need), and uploads `dist/` as the artifact `dist-<target>`, or `dist-default` with no target. Its setup-path step adds `.venv/Scripts` to the path on Windows and `.venv/bin` elsewhere. `_get_build_targets()` returns a list of `BuildTarget(os, target=None)` (exported from `bakelib`); the default is one leg on `ubuntu-latest` with no target. A project that builds per platform lists its legs:
+
+```python
+from bakelib import BuildTarget, PythonLibSpace, RustSpace, ZervFlowGitHubActionsSpace
+from bakelib.spaces.github_actions import ZERV_FLOW_PYTHON_LIB
+
+
+class MyBakebook(ZervFlowGitHubActionsSpace, PythonLibSpace, RustSpace):
+    zerv_flow = ZERV_FLOW_PYTHON_LIB
+
+    def _get_build_targets(self) -> list[BuildTarget]:
+        return [
+            BuildTarget("ubuntu-24.04", "x86_64-unknown-linux-gnu"),
+            BuildTarget("macos-latest", "aarch64-apple-darwin"),
+            BuildTarget("windows-latest", "x86_64-pc-windows-msvc"),
+        ]
+```
+
+Each leg's target names its artifact, so sync fails when two legs share a target (or two have none), when some legs have a target and others have none, or when the list is empty. The `targets` default is a bakefile value: sync rewrites it from `_get_build_targets()`, so change the legs there, not in the file. The runner (`build_runs_on`, `${{ matrix.os }}` by default), the timeout, the pins and the `build_steps` and `jobs` blocks are editable as in the other workflows. The `install` [template hook](#template-hooks) takes the `install-dependencies` step and, before it, the `CiStep`s at the `install` hook that name the `build` workflow; `RustSpace` adds two there, `verify-rust-toolchain` (reinstalls a toolchain that rustup on Windows left without cargo) and `cache-cargo` (caches cargo's registry and `target/`, keyed per OS and target). A step for `build.yml` goes only at the `install` hook and takes no secrets or permissions; sync fails naming the step otherwise.
+
+**Deploy jobs.** The zerv flow renders a Library's deploy jobs into the Deployment without environment section of ci and cd. A deploy job that downloads `dist/` renders only in a kind whose `workflows` holds `build.yml` (`ZERV_FLOW_PYTHON_LIB` does); in any other kind it is skipped, with no message. One that downloads nothing, such as crates, renders in any kind. PyPI does not accept trusted publishing from a reusable workflow, so each deploy job sits in full in the top-level workflow (ADR 0026 in `docs/adr/`). `_get_deploy_jobs()` lists them as `DeployJob(workflow, registry, allow_fail=False, when=None, after=(), dry_run=False)` (exported from `bakelib`). `BaseSpace` lists none, and `PythonLibSpace` adds `DeployJob("cd", "pypi")`:
+
+```python
+from bakelib import DeployJob
+
+
+class MyBakebook(ZervFlowGitHubActionsSpace, PythonLibSpace):
+    zerv_flow = ZERV_FLOW_PYTHON_LIB
+
+    def _get_deploy_jobs(self) -> list[DeployJob]:
+        return [
+            DeployJob("cd", "pypi"),
+            DeployJob("cd", "test-pypi", allow_fail=True),
+            DeployJob("ci", "test-pypi", allow_fail=True, when="pre-release-label"),
+            DeployJob("ci", "pypi", when="release-candidate"),
+        ]
+```
+
+- A workflow with a deploy job that downloads `dist/` gets one `build` job, which calls `build.yml` with zerv's pep440 version; a workflow whose deploy jobs all download nothing gets none. In ci, when every deploy job that downloads `dist/` has a `when`, `build` runs only under one of their conditions.
+- A workflow that builds, or has a deploy job that passes a version, reads zerv's versions from its `zerv-versioning` job, so sync fails without one, naming the first such `DeployJob` (or `ci_build`). A workflow whose deploy jobs download nothing and pass no version needs no `zerv-versioning`.
+- Each entry renders a job `deploy-<registry>`, so the deploy jobs of a workflow run in parallel. It checks out, sets up mise with its cache off (a job that uploads to a Registry restores no cache an earlier run wrote), installs dependencies, puts `.venv/bin` on the path and runs `bake deploy --registry <registry>`. The rest comes from the Registry's `RegistryJob` (below). A pypi or test-pypi job needs `build`, grants `id-token: write`, downloads every `dist-*` artifact into `dist/` and uploads by trusted publishing. Register each workflow that deploys as a trusted publisher on each Registry it deploys to.
+- Each Registry appears once per workflow, since its job is named after it; sync fails on a repeat.
+- A Registry whose `RegistryJob` is `reusable` uploads from its own workflow, `.github/workflows/deploy-<registry>.yml`, which bakelib writes and locks in `bake.lock` like every managed file. Its job in ci and cd only calls it: `deploy-<registry>` needs what the Registry needs, grants the Registry's permissions (a called workflow gets no more than its caller grants, so the file asks for none, as its header says) and passes the version. The file takes a `version` input when the Publisher needs one and a `dry_run` input, which skips the auth step and runs `bake deploy --dry-run`. Its blocks follow the naming rule: `deploy_<registry>_runs_on`, `deploy_<registry>_timeout`, a `pin_deploy_<registry>_<owner>_<repo>` per action, the catch-all `deploy_<registry>_steps` after the deploy step, and `jobs`. `allow_fail=True` on such a Registry fails sync, since GitHub rejects `continue-on-error` on a job that calls a workflow.
+- `RustLibSpace` brings `crates` as reusable: no `dist/` download (cargo packs from source), the crates.io auth step (`rust-lang/crates-io-auth-action`), whose token goes to `bake deploy` as `BAKE_PUBLISH_TOKEN`, and zerv's semver version as `--version`. List `DeployJob("cd", "crates")` to get it; `RustLibSpace` adds no deploy job of its own. crates.io checks only the calling workflow, so on crates.io register `ci.yml` or `cd.yml` (whichever calls `deploy-crates.yml`) as the trusted publisher, not `deploy-crates.yml`.
+- A Registry no Space brings fails sync, naming the Registry and listing the ones the Spaces bring.
+- `allow_fail=True` writes job-level `continue-on-error: true`: a failed upload shows red but does not fail the workflow.
+- `after` names Registries the same workflow deploys to earlier in the list: `DeployJob("cd", "test-pypi", after=("pypi",))` adds `deploy-pypi` to the job's `needs`, so it uploads only once that deploy succeeded. A name the workflow does not deploy to before the job fails sync, naming the job and the Registry.
+- `dry_run=True` checks the upload and uploads nothing: `DeployJob("ci", "crates", when="pre-release-label", dry_run=True)` checks the crates upload on a pull request with the pre-release label. An inline job runs `bake deploy --dry-run` with no auth step and no `BAKE_PUBLISH_TOKEN`; a job that calls a reusable workflow passes `dry_run: true`. Either way every `write` grant of the Registry is dropped: the job keeps `contents: read` and the Registry's `read` grants.
+- `when` is `pre-release-label` (the pull request carries the `pre-release` label) or `release-candidate` (a release candidate's branch with the label, the condition that tags a pre-release). Both read the outputs of ci's `check-pre-release` job, so `when` works only in ci with `ZERV_CI_VERSIONING`; sync fails otherwise.
+- Deploy jobs of a workflow whose steps are identical share them: the first holds them under the YAML anchor `&deploy-steps`, and the later ones alias them (`steps: *deploy-steps`), so each action has one pin block per workflow: `pin_deploy_actions_checkout`, `pin_deploy_jdx_mise_action` and `pin_deploy_actions_download_artifact`. The steps end in the catch-all `deploy_steps`, which every job sharing them runs. A job with other steps (another Registry's download, auth step or env) gets its own list with the next number: anchor `&deploy-steps-2` when another job shares it, plain `steps:` when none does, catch-all `deploy_steps_2` and pin blocks `pin_deploy_actions_checkout_2` and so on. So a pypi plus test-pypi project keeps `deploy-steps` and `deploy_steps`. Each job's runner and timeout are its own blocks, `deploy_<registry>_runs_on` and `deploy_<registry>_timeout` (`deploy_test_pypi_runs_on`). The rest of a deploy job is fixed text; to change it, drop the entry and write your own job in the section's block.
+
+**Always-on build.** `ci_build` on `ZervFlowGitHubActionsSpace` says when ci renders the `build` job: `"with-deploys"` (the default) renders it only with the deploy jobs, as above; `"always"` renders it on every ci run, with no deploy job, so every pull request proves each target builds. An always-on `build` needs only `zerv-versioning` and is never gated by a deploy job's `when`, and ci with no `zerv-versioning` job then fails sync. `"always"` on a kind without `build.yml` fails sync too. cd is unaffected.
+
+```python
+class MyBakebook(ZervFlowGitHubActionsSpace, PythonLibSpace):
+    zerv_flow = ZERV_FLOW_PYTHON_LIB
+    ci_build = "always"
+```
+
+**The Registry's deploy job.** `_get_registry_jobs()` maps each Registry name to a `RegistryJob` (exported from `bakelib`), which says how that Registry's deploy job differs from the others. `BaseSpace` brings none, `PythonLibSpace` brings `pypi` and `test-pypi`, and `RustLibSpace` brings `crates`. The Space that brings a Registry extends the hook through `super()`, so two Spaces that bring one Registry resolve by the MRO: the Space listed first wins. A `RegistryJob` holds:
+
+- `permissions`: the GitHub token permissions, a scope mapped to a `TokenPermission` whose reason becomes the line's comment. The job grants `contents: read` too, unless `permissions` names `contents`.
+- `publisher`: the Registry's `Publisher` class. When its `needs_version` is true, the job needs `zerv-versioning`, sets `VERSION` from zerv's `version_format` output and runs `bake deploy --version "$VERSION"`, as `bake deploy` itself reads the same two ClassVars. A Registry with no Publisher gives any class with those two ClassVars, or `None` for no version.
+- `dist`: what the job downloads after `build`: `"merged"` (every `dist-*` artifact into `dist/`, the default), `"by-target"` (one folder per target under `artifacts/`) or `None` (nothing, and no `build` need). A deploy step reads those files from `DIST_DOWNLOAD_DIRS[dist]`, which `bakelib` exports.
+- `reusable`: `True` to upload from a generated `deploy-<registry>.yml` that ci and cd call, as crates.io accepts and PyPI does not. Defaults to `False`, an inline job.
+- `auth`: a step's YAML text at column 0, ending in a blank line, run before `bake deploy`.
+- `token`: an expression the deploy step passes as `BAKE_PUBLISH_TOKEN`, such as the auth step's output.
+- `env`: more env on the deploy step.
+
+A custom Registry needs only the hook:
+
+```python
+from typing import ClassVar, Literal
+
+from bakelib import BaseSpace, RegistryJob, TokenPermission
+
+
+class GitHubReleaseVersion:
+    needs_version: ClassVar[bool] = True
+    version_format: ClassVar[Literal["semver"]] = "semver"
+
+
+class GitHubReleaseSpace(BaseSpace):
+    def _get_registry_jobs(self) -> dict[str, RegistryJob]:
+        release = RegistryJob(
+            {"contents": TokenPermission("write", "upload the release assets")},
+            publisher=GitHubReleaseVersion,
+            dist="by-target",
+            env={"GH_TOKEN": "${{ github.token }}"},
+        )
+        return {**super()._get_registry_jobs(), "github-release": release}
+```
 
 `RustSpace` adds no job to the security workflow, because a cargo audit job needs pinned actions and a pin bake renders would fight Renovate. Add it in the `jobs` block of `.github/workflows/security.yml`, under the `# additional jobs` line at the end of the file and indented as a job:
 
@@ -191,35 +284,35 @@ class MyBakebook(ZervFlowGitHubActionsSpace, PythonLibSpace):
 
 **Shipped kinds and jobs.** A repo picks one of two kinds bakelib ships and writes no job text. Both are exported from `bakelib.spaces.github_actions`, with the jobs they are built from and the reusable workflow files those jobs call:
 
-| Kind                   | On top of `ZERV_FLOW_BASE`                                                 | `workflows`                 |
-| ---------------------- | -------------------------------------------------------------------------- | --------------------------- |
-| `ZERV_FLOW`            | `ZERV_TEST` and `ZERV_LINT` in Checks of ci and cd, for any stack          | `ZERV_WORKFLOWS`            |
-| `ZERV_FLOW_PYTHON_LIB` | the same, plus `ZERV_PUBLISH_PYPI` in Deployment without environment of cd | `ZERV_PYTHON_LIB_WORKFLOWS` |
+| Kind                   | On top of `ZERV_FLOW_BASE`                                                         | `workflows`                 |
+| ---------------------- | ---------------------------------------------------------------------------------- | --------------------------- |
+| `ZERV_FLOW`            | `ZERV_TEST` and `ZERV_LINT` in Checks of ci and cd, for any stack                  | `ZERV_WORKFLOWS`            |
+| `ZERV_FLOW_PYTHON_LIB` | the same, plus a `build` job and the deploy jobs in Deployment without environment | `ZERV_PYTHON_LIB_WORKFLOWS` |
 
-| Job                 | Name           | Calls                                                                                   |
-| ------------------- | -------------- | --------------------------------------------------------------------------------------- |
-| `ZERV_TEST`         | `test`         | `test.yml`, passing the secrets of its CI steps (see "Shared CI workflows" below)       |
-| `ZERV_LINT`         | `lint`         | `lint.yml`, passing the secrets of its CI steps                                         |
-| `ZERV_PUBLISH_PYPI` | `publish-pypi` | `publish.yml` with zerv's pep440 version and `registry: pypi`, passing `PYPI_API_TOKEN` |
+| Job         | Name   | Calls                                                                             |
+| ----------- | ------ | --------------------------------------------------------------------------------- |
+| `ZERV_TEST` | `test` | `test.yml`, passing the secrets of its CI steps (see "Shared CI workflows" below) |
+| `ZERV_LINT` | `lint` | `lint.yml`, passing the secrets of its CI steps                                   |
 
-- `ZERV_WORKFLOWS` holds `test.yml` and `lint.yml`, and `ZERV_PYTHON_LIB_WORKFLOWS` adds `publish.yml`. Each is a dict of project path to `ManagedFile`, ready for `ZervFlowJobs(workflows=...)`.
+- `ZERV_WORKFLOWS` holds `test.yml` and `lint.yml`, and `ZERV_PYTHON_LIB_WORKFLOWS` adds `build.yml`. Each is a dict of project path to `ManagedFile`, ready for `ZervFlowJobs(workflows=...)`.
 - Stack Spaces such as `PythonSpace` know nothing about GitHub or the flow: your bakebook composes the flow Space and its stack Spaces and picks the kind, and the stack Spaces fill the shared workflows.
 - The jobs call their reusable workflows by local path, so they have no pin and no pin block. They read repository secrets; to read them from an environment instead, take the job over in the section's block ("Taking a job over" below).
-- Neither kind has a deployment gate or a test-PyPI job. Add the gate in the hook, as "Changes on top" below does, and write your job in the section's block.
+- Neither kind has a deployment gate. Add the gate in the hook, as "Changes on top" below does, and write your job in the section's block. A TestPyPI or release-candidate deploy job is one more entry in `_get_deploy_jobs()`.
 
 **Shared CI workflows.** `test.yml` and `lint.yml` are one template each for every stack, filled from the stack Spaces your bakebook lists (`PythonSpace`, `BunSpace`, `NpmSpace`, `RustSpace`, or several), so a Node or Rust repo needs no hand-written workflow. `_get_zerv_flow_jobs()` reads these `BaseSpace` methods, which each stack Space extends through `super()`:
 
-| Method                       | Returns                                                                                                    | Goes into                                                                           |
-| ---------------------------- | ---------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------- |
-| `_get_install_commands()`    | the install commands, in order                                                                             | `bake setup-dev`, and CI through `_get_ci_install_commands()`                       |
-| `_get_ci_install_commands()` | the install commands for CI; by default `_get_install_commands()`, with `--ignore-scripts` for Bun and npm | the `install-dependencies` step of both, and of `publish.yml`, instead of the above |
-| `_get_ci_cache_paths()`      | the paths to cache                                                                                         | the `cache-deps` step of both                                                       |
-| `_get_ci_cache_key_files()`  | the files the cache key hashes                                                                             | the cache key of both                                                               |
-| `_get_ci_steps()`            | named `CiStep` values                                                                                      | the workflows each step names, at its hook                                          |
-| `_get_ci_test_matrix()`      | matrix axis to value                                                                                       | the test matrix, and the test cache key, one part per axis                          |
-| `_get_ci_test_inputs()`      | `workflow_call` input name to its YAML body                                                                | the inputs of `test.yml`; an input no step or axis reads is left out                |
+| Method                       | Returns                                                                                                    | Goes into                                                                                            |
+| ---------------------------- | ---------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------- |
+| `_get_install_commands()`    | the install commands, in order                                                                             | `bake setup-dev`, and CI through `_get_ci_install_commands()`                                        |
+| `_get_ci_install_commands()` | the install commands for CI; by default `_get_install_commands()`, with `--ignore-scripts` for Bun and npm | the `install-dependencies` step of both, of `build.yml` and of the deploy jobs, instead of the above |
+| `_get_ci_cache_paths()`      | the paths to cache                                                                                         | the `cache-deps` step of both                                                                        |
+| `_get_ci_cache_key_files()`  | the files the cache key hashes                                                                             | the cache key of both                                                                                |
+| `_get_ci_steps()`            | named `CiStep` values                                                                                      | the workflows each step names, at its hook                                                           |
+| `_get_ci_test_matrix()`      | matrix axis to value                                                                                       | the test matrix, and the test cache key, one part per axis                                           |
+| `_get_ci_test_inputs()`      | `workflow_call` input name to its YAML body                                                                | the inputs of `test.yml`; an input no step or axis reads is left out                                 |
+| `_get_build_targets()`       | the `BuildTarget` legs of `build.yml`                                                                      | the default of `build.yml`'s `targets` input                                                         |
 
-A `CiStep` (exported from `bakelib`) is a step's YAML text at column 0, its hook (`before_tools`, before mise; `after_install`; `after_test`, after the workflow's checks), the workflows it goes in (`test`, `lint` or both) and the secrets it needs. Each workflow declares the secrets of its selected steps as `workflow_call` secrets, and the caller `test` and `lint` jobs in ci and cd pass exactly those, so a Bun repo's `test` job passes none. A step also declares the GitHub token permissions it needs, as a scope mapped to a `TokenPermission` (exported from `bakelib`) with its access (`read` or `write`) and the reason, which becomes the line's comment: `permissions={"id-token": TokenPermission("write", "upload coverage by OIDC")}`. The `test` or `lint` job grants `contents: read` plus the permissions of its selected steps, the higher access winning when two steps name one scope, and the caller job in ci and cd grants the same, since a called workflow gets no more than its caller. A workflow with no such step gets no job-level `permissions:` key, and dropping a step drops its permissions as it drops its secrets. A pinned `uses:` in a step becomes a pin block named after the workflow's job, as in a declared job. The last `after_test` step is followed directly by the job's steps block, so its text must not end on its pinned `uses:` line: put a key such as `with:` or `env:` after it, or the template fails to load. `PythonSpace` adds the `python-version` axis and its inputs, `set-python-version` (before tools, test only), `setup-path` (after install), and `upload-coverage-reports-to-codecov` (after test, test only, uploading by OIDC with `id-token: write`) and `sonarqube-scan` (after test, test only, with `id-token: write`: SonarQube Cloud's auth action exchanges the job's OIDC token for a short-lived Sonar token right before the scan, so no `SONAR_TOKEN` is stored). `PreCommitSpace` adds `cache-pre-commit` (after install, lint only), which caches pre-commit's environments. Change a stack part through these methods, not by editing the inserted text. To drop SonarQube, drop its step by name; its permission goes from `test.yml` and from the callers in ci and cd:
+A `CiStep` (exported from `bakelib`) is a step's YAML text at column 0, its hook (`before_tools`, before mise; `install`, before the `install-dependencies` step; `after_install`; `after_test`, after the workflow's checks), the workflows it goes in (`test`, `lint`, `build` or several) and the secrets it needs. Each workflow declares the secrets of its selected steps as `workflow_call` secrets, and the caller `test` and `lint` jobs in ci and cd pass exactly those, so a Bun repo's `test` job passes none. A step also declares the GitHub token permissions it needs, as a scope mapped to a `TokenPermission` (exported from `bakelib`) with its access (`read` or `write`) and the reason, which becomes the line's comment: `permissions={"id-token": TokenPermission("write", "upload coverage by OIDC")}`. The `test` or `lint` job grants `contents: read` plus the permissions of its selected steps, the higher access winning when two steps name one scope, and the caller job in ci and cd grants the same, since a called workflow gets no more than its caller. A workflow with no such step gets no job-level `permissions:` key, and dropping a step drops its permissions as it drops its secrets. A pinned `uses:` in a step becomes a pin block named after the workflow's job, as in a declared job. The last `after_test` step is followed directly by the job's steps block, so its text must not end on its pinned `uses:` line: put a key such as `with:` or `env:` after it, or the template fails to load. `PythonSpace` adds the `python-version` axis and its inputs, `set-python-version` (before tools, test only), `setup-path` (after install), and `upload-coverage-reports-to-codecov` (after test, test only, uploading by OIDC with `id-token: write`) and `sonarqube-scan` (after test, test only, with `id-token: write`: SonarQube Cloud's auth action exchanges the job's OIDC token for a short-lived Sonar token right before the scan, so no `SONAR_TOKEN` is stored). `PreCommitSpace` adds `cache-pre-commit` (after install, lint only), which caches pre-commit's environments. Change a stack part through these methods, not by editing the inserted text. To drop SonarQube, drop its step by name; its permission goes from `test.yml` and from the callers in ci and cd:
 
 ```python
 from bakelib import CiStep, PythonSpace, ZervFlowGitHubActionsSpace
@@ -235,7 +328,7 @@ class MyBakebook(ZervFlowGitHubActionsSpace, PythonSpace):
         return steps
 ```
 
-Only bakelib's own `test.yml`, `lint.yml` and `publish.yml` are filled; a kind whose `workflows` holds another file at those paths fills its own. To replace one of them, put your file at its path in `ZervFlowJobs.workflows`, in your kind or in `_get_zerv_flow_jobs()` (`jobs.workflows[".github/workflows/test.yml"] = ManagedFile.from_text(...)`), not in `_get_managed_files()`: the flow writes every file in `workflows`, so a `_get_managed_files()` entry at the same path fails `bake mc sync` as already managed. Each of these workflows has the `workflow_keys` block for `permissions:` and `concurrency:`; it has no `concurrency:` by default, since ci and cd hold it for the run.
+Only bakelib's own `test.yml`, `lint.yml` and `build.yml` are filled; a kind whose `workflows` holds another file at those paths fills its own. To replace one of them, put your file at its path in `ZervFlowJobs.workflows`, in your kind or in `_get_zerv_flow_jobs()` (`jobs.workflows[".github/workflows/test.yml"] = ManagedFile.from_text(...)`), not in `_get_managed_files()`: the flow writes every file in `workflows`, so a `_get_managed_files()` entry at the same path fails `bake mc sync` as already managed. Each of these workflows has the `workflow_keys` block for `permissions:` and `concurrency:`; it has no `concurrency:` by default, since ci and cd hold it for the run.
 
 `lint.yml` always runs `bake lint --all-tiers`, so it runs every lint tier, a tier your bakebook adds included. When your bakebook lists a hook tool, a `run-<hook tool>` step before it runs the command the hook tool gives (`SKIP=lint pre-commit run --all-files` for `PreCommitSpace`, which leaves `lint` to the step after it), and the hook tool may add its own cache step; without a hook tool, `lint.yml` has neither. The flow reads the command from `_get_hook_tool_ci_command()`, which returns `None` on `BaseSpace`, so it never names pre-commit itself.
 
@@ -352,15 +445,15 @@ The flow adds no gate on its own, in ci or in cd: whoever declares a ci deploy j
 ```python
 ci = ZervFlowWorkflow(
     versioning=ZERV_CI_VERSIONING,
-    deploy_without_env=[ZERV_CHECK_DEPLOY_LABEL, ZervFlowJob("publish-test-pypi", PUBLISH_TEST_PYPI_JOB)],
+    deploy_without_env=[ZERV_CHECK_DEPLOY_LABEL, ZervFlowJob("deploy-docs", DEPLOY_DOCS_JOB)],
 )
 ```
 
 ```yaml
-publish-test-pypi:
+deploy-docs:
     if: ${{ needs.check-deploy-label.outputs.has_label == 'true' }}
     needs: [zerv-versioning, check-deploy-label]
-    uses: $/.github/workflows/publish.yml
+    uses: $/.github/workflows/docs.yml
 ```
 
 **Job text in YAML files.** Job text can live in a plain YAML file instead of a Python string, so it gets YAML highlighting and formatting. Write each job's key at column 0, alone on its line, with the body indented four spaces below it. `read_zerv_flow_jobs(path)`, exported from `bakelib.spaces.github_actions`, splits the file at those keys into a tuple of `ZervFlowJob` in file order; a file it cannot split (no job, a job with no body, or a line that is neither a job key nor an indented body line) fails with a message naming the file. Keep such a file next to your Space and outside any `managed/` folder, since it is not a template. bakelib's own sets and gates are read this way.
@@ -404,7 +497,7 @@ class MyBakebook(ZervFlowGitHubActionsSpace):
         return [*super()._get_action_pin_sources(), Path("jobs"), Path("bakefile.py")]
 ```
 
-`bake update` bumps the listed sources first, with the same minimum age it gives `actions-up` (3 days), and names each file it changed. It then runs `actions-up` on the workflows as before, and the sync at the end of the update renders the new defaults. Sources and workflows get the same bump in one run, so the rendered pin equals the new default and `bake.lock` stores no pin edit for the job. With nothing listed, `bake update` runs the same commands as before, and in a dry run it only names the sources it would bump. Only a pin written as `owner/repo[/path]@<40 character SHA> # <tag>` is bumped, with or without an inline editable block after the `@`, and with or without quotes around the call (`"owner/repo@<SHA>" # <tag>`). A bare tag (`@v4`), a branch and a local path are left as they are.
+`bake update` bumps the listed sources first, with the same minimum age it gives `actions-up` (3 days), and names each file it changed. The sync at the end of the update renders the new defaults, and `actions-up` then runs on the workflows. Sources and workflows get the same bump in one run, so the rendered pin equals the new default and `bake.lock` stores no pin edit for the job. With nothing listed, `bake update` runs the same commands as before, and in a dry run it only names the sources it would bump. Only a pin written as `owner/repo[/path]@<40 character SHA> # <tag>` is bumped, with or without an inline editable block after the `@`, and with or without quotes around the call (`"owner/repo@<SHA>" # <tag>`). A bare tag (`@v4`), a branch and a local path are left as they are.
 
 The bumper is exported as `bump_action_pins(paths, min_age_days)` from `bakelib.spaces.github_actions`, for a command of your own. It takes the same files and folders, needs `actions-up` on the `PATH`, and returns the files it changed.
 
@@ -550,6 +643,16 @@ A file bake wrote that no Space produces any more is deleted with its lock entry
 
 ## Upgrade note
 
+**crates deploys from a generated reusable workflow.** `DeployJob("cd", "crates")` on a `RustLibSpace` renders a `deploy-crates` caller job in cd and writes the reusable workflow `deploy-crates.yml`, so delete a crates job you wrote in a section's block, since a written job named like a rendered one fails sync. Register the calling workflow (`cd.yml`, and `ci.yml` if it deploys too) as the crates.io trusted publisher. zerv's own `deploy-crates.yml` (from `bakelib_next`) differs in its blocks: `runs_on`, `timeout` and `deploy_steps` become `deploy_crates_runs_on`, `deploy_crates_timeout` and `deploy_crates_steps`, its pins become `pin_deploy_crates_*` blocks, and a `jobs` catch-all is added; its template key becomes `bakelib.spaces.github_actions:deploy-crates.yml`. A stored edit under an old name (zerv's `editable.timeout = "20"`) is dropped with a note on sync, so set it again in the new block. A workflow whose deploy jobs all download nothing no longer gets a `build` job, and a kind without `build.yml` now renders the deploy jobs that download nothing.
+
+**`ci_build = "always"` on a kind without `build.yml` fails sync.** It used to render nothing. A deploy job that passes no version and downloads nothing no longer needs a `zerv-versioning` job.
+
+**Deploy jobs with different steps get their own anchor.** A workflow whose deploy jobs have different steps no longer fails sync: each distinct step list gets its own anchor, `deploy_steps_<n>` block and numbered pin blocks. A project whose deploy jobs all share their steps, such as pypi plus test-pypi, sees no change.
+
+**Deploy jobs set up mise with its cache off.** The `setup-mise` step of every generated deploy job gains `with: cache: false`, so a job that uploads to a Registry restores no cache an earlier run wrote. The next sync adds the two lines to `ci.yml` and `cd.yml`; nothing else in a pypi or test-pypi job changes, and no trusted publisher needs registering again.
+
+**Deploy jobs replace `publish.yml`.** `ZERV_FLOW_PYTHON_LIB` no longer writes the reusable workflow `publish.yml` or the `publish-pypi` job, and `ZERV_PUBLISH_PYPI` is gone. Its cd gets a `build` job and the [deploy jobs](#the-zerv-flow) from `_get_deploy_jobs()` instead, which upload by trusted publishing, so register `ci.yml` and `cd.yml` as trusted publishers on each Registry they deploy to before the first release. The next sync deletes an unchanged `publish.yml` and drops it from `bake.lock`; one you edited is kept as your own file, with a note. A job you wrote in a section's block that calls `publish.yml`, such as a TestPyPI upload, stops working with the file: delete it and list the upload in `_get_deploy_jobs()`, since a written job named like a rendered one (`build`, `deploy-<registry>`) fails sync. The `PYPI_API_TOKEN` and `TEST_PYPI_API_TOKEN` secrets are no longer read.
+
 **From bakefile 0.0.100.** `bake mc blocks` is now `bake mc view`, with no alias, and the first line of every managed file changed with it, from `managed by bakefile; run "bake mc blocks" to see what you may edit`. Bake does not read a file that starts with the previous first line, so its blocks come from `bake.lock`, which must be current: run `bake mc lock` with 0.0.100, upgrade, then run `bake mc sync`, which rewrites only the first line of each file. `bake update` does all three. A bakebook that lists `managed_content_blocks` in `__exclude_command_methods__` lists `managed_content_view` instead.
 
 **From bakefile 0.0.99 or earlier.** This part is for a repo that upgrades from bakefile 0.0.99 or earlier. Its managed files start with the previous first line, `managed by bakefile; edit only the parts marked "editable"`. The release that replaces that line also takes every `(editable)` comment out of the files bake writes, and merges, renames or moves some of the editable blocks, as the table below lists. It has no [Migration](/bakelib/spaces#migrations), and bake no longer reads a file that starts with the previous first line. The first sync after the upgrade therefore takes the content of every block from `bake.lock`, so the lock must be current before you upgrade.
@@ -561,7 +664,7 @@ A file bake wrote that no Space produces any more is deleted with its lock entry
 3. Run `bake mc sync`. It needs network access: bake finds the stack section of `.gitignore` by the comment line above the file's `repo` block, and that line changed, so it fetches the section again from the latest github/gitignore, and the section may change with it.
 4. Sync prints one note for each stored edit it dropped. Copy each one from `git diff` into its new block, then run `bake mc sync` again, which stores them in `bake.lock`.
 
-`bake update` does steps 1 to 3 in one run: its first step, `managed-content-lock`, locks with the version still installed, and its last step, `managed-content-refresh`, syncs with the upgraded one.
+`bake update` does steps 1 to 3 in one run: its first step, `managed-content-lock`, locks with the version still installed, and `managed-content-refresh`, in its `post` phase, syncs with the upgraded one.
 
 Step 3 rewrites every managed file. For a repo with an edit in each block that no longer exists, it prints:
 
@@ -800,7 +903,7 @@ Copy the shipped template (with its `{% editable %}` tags and template hooks, no
 
 The zerv flow inserts its sections after `_get_managed_files()`, so a replaced `ci.yml` or `cd.yml` still gets them, and its pin blocks keep their bumps. Keep the `{% hook zerv_flow_sections %}` line under `jobs:` in the copy; without it, sync exits 2 and names the file.
 
-The shared workflows `test.yml`, `lint.yml` and `publish.yml` are the exception: the flow writes them from `ZervFlowJobs.workflows`, so a `_get_managed_files()` entry at their path fails sync as already managed. Replace one in `workflows` instead, as "Shared CI workflows" in [the zerv flow](#the-zerv-flow) shows. A replaced one is not filled from your stack Spaces, so the copy holds its install, cache and step text itself.
+The shared workflows `test.yml`, `lint.yml` and `build.yml` are the exception: the flow writes them from `ZervFlowJobs.workflows`, so a `_get_managed_files()` entry at their path fails sync as already managed. Replace one in `workflows` instead, as "Shared CI workflows" in [the zerv flow](#the-zerv-flow) shows. A replaced one is not filled from your stack Spaces, so the copy holds its install, cache and step text itself.
 
 Once the release ships the fix, delete the replacement and run `bake mc sync`: the file goes back to the shipped template, with your edits to its editable blocks kept.
 

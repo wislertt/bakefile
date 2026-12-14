@@ -1,0 +1,76 @@
+# managed by bakefile; run `bake mc view <path>` to see what you may edit
+name: build
+
+on:
+    workflow_call:
+        inputs:
+            version:
+                required: true
+                type: string
+                description: "PEP440 version string"
+            targets:
+                required: false
+                type: string
+                description: "JSON list of build legs, each with an os and an optional target"
+                default: |
+                    [
+                        {"os": "ubuntu-latest"}
+                    ]
+            python_version:
+                required: false
+                type: string
+                description: "Python version; the repository's .python-version when empty"
+
+permissions:
+    contents: read
+
+defaults:
+    run:
+        shell: bash
+
+jobs:
+    build:
+        name: build
+        strategy:
+            fail-fast: false
+            matrix:
+                include: ${{ fromJSON(inputs.targets) }}
+        runs-on: ${{ matrix.os }}
+        timeout-minutes: 30
+        steps:
+            - name: checkout
+              uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+            - name: set-python-version
+              if: ${{ inputs.python_version != '' }}
+              env:
+                  PYTHON_VERSION: ${{ inputs.python_version }}
+              run: echo "$PYTHON_VERSION" > .python-version
+
+            - name: setup-mise
+              uses: jdx/mise-action@138657d3802327733c2c415677eb495ff96a46ca # v5.6.0
+
+            - name: install-dependencies
+              run: uv sync --all-extras --all-groups --frozen
+
+            - name: setup-path
+              run: |
+                  if [ "$RUNNER_OS" == "Windows" ]; then
+                      echo "$GITHUB_WORKSPACE/.venv/Scripts" >> "$GITHUB_PATH"
+                  else
+                      echo "$GITHUB_WORKSPACE/.venv/bin" >> "$GITHUB_PATH"
+                  fi
+
+            - name: build
+              env:
+                  VERSION: ${{ inputs.version }}
+              run: bake build --version "$VERSION"
+
+            - name: upload-dist
+              uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+              with:
+                  name: dist-${{ matrix.target || 'default' }}
+                  path: dist/
+                  if-no-files-found: error
+
+    # additional jobs

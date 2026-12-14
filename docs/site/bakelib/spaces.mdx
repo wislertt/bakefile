@@ -11,7 +11,7 @@ pip install "bakefile[lib]"
 
 bakelib is optional. bakefile works without it, and you can write your own Bakebook classes if you prefer different conventions.
 
-A **Space** is a Bakebook preconfigured for a project type. Spaces share a common base and compose through inheritance: `BaseSpace` holds the shared tasks (lint, clean, setup-dev, tools, update, version), then `PythonSpace` and `RustSpace` add language-specific lint, test, and tool setup, and `PythonLibSpace` and `RustLibSpace` add publishing on top. `BaseNodeSpace` does the same for Node, and `BunSpace` and `NpmSpace` name its package manager. `PreCommitSpace`, `GitHubActionsSpace`, `RenovateSpace`, `DvcSpace`, `MintlifySpace`, `BaseVersionedServiceSpace`, `SubmodulesSpace`, and `TrivySpace` extend `BaseSpace` directly; `SecurityGitHubActionsSpace` and `ZervFlowGitHubActionsSpace` build on `GitHubActionsSpace`. A repo lists the ones it wants.
+A **Space** is a Bakebook preconfigured for a project type. Spaces share a common base and compose through inheritance: `BaseSpace` holds the shared tasks (lint, clean, setup-dev, tools, update, version), then `PythonSpace` and `RustSpace` add language-specific lint, test, and tool setup, and `PythonLibSpace` and `RustLibSpace` add building and uploading to a Registry on top. `BaseNodeSpace` does the same for Node, and `BunSpace` and `NpmSpace` name its package manager. `PreCommitSpace`, `GitHubActionsSpace`, `RenovateSpace`, `DvcSpace`, `MintlifySpace`, `BaseDeployableSpace`, `SubmodulesSpace`, and `TrivySpace` extend `BaseSpace` directly; `SecurityGitHubActionsSpace` and `ZervFlowGitHubActionsSpace` build on `GitHubActionsSpace`. A repo lists the ones it wants.
 
 How these helpers earn their keep across real repos: [bakefile in practice: the supporting cast](https://wisl.dev/blog/bakefile-supporting-cast/).
 
@@ -21,8 +21,8 @@ How these helpers earn their keep across real repos: [bakefile in practice: the 
 - `PreCommitSpace` - the pre-commit hook tool: installs pre-commit, installs a hook script for every git stage the declared git hooks use, runs `pre-commit autoupdate` in update, and with managed content on manages `.pre-commit-config.yaml`. List it to get git hooks ([Git hooks](/bakelib/managed-content#git-hooks)); root bakebook only
 - `PythonSpace` - Python lint, test, and dev setup (ruff, ty, deptry, pytest)
 - `RustSpace` - Rust lint, tool setup, and update (cargo sort and fmt; clippy with `bake lint -s`; rustup, cargo)
-- `PythonLibSpace` - `PythonSpace` plus `publish` (PyPI / TestPyPI)
-- `RustLibSpace` - `RustSpace` plus `publish` (crates.io)
+- `PythonLibSpace` - `PythonSpace` plus `build`, `deploy` and `bd` (PyPI / TestPyPI) ([Libraries](#libraries))
+- `RustLibSpace` - `RustSpace` plus `deploy` and `bd` (crates.io) ([Libraries](#libraries))
 - `BunSpace`, `NpmSpace` - Node repos on `BaseNodeSpace`: setup, lint, test and build through the repo's `package.json` scripts with an explicit package manager ([Node Spaces](/bakelib/node))
 - `GitHubActionsSpace` - GitHub Actions linting and updates; it manages no files of its own, so it works with managed content off. Lint runs jactionlint with shellcheck, and `bake lint -s` adds its online checks. `jactionlint_profile` defaults to `pedantic`, the strictest profile, which every workflow bakelib writes passes; set it to `default` (actionlint and zizmor's regular audits), `correctness` (actionlint's checks only), or `None` to use the `profile` of `.github/jactionlint.yaml`. The one exception is its `mutable-runner-label` warning: runner labels in those workflows are the `-latest` ones inside editable `runs-on` blocks, so either set `mutable-runner-label: off` under `rules` in `.github/jactionlint.yaml` or edit a block to a fixed label. Its `remove-actionlint` Migration replaces `actionlint` with `jactionlint` and `shellcheck` in the project's mise config, so `bake update` alone moves a repo over. It also includes `CiVars`, so `self.ci` and `self.github_actions` read the `CI` and `GITHUB_ACTIONS` environment variables (both `False` locally); a Bakebook without it can list `CiVars` as a base
 - `SecurityGitHubActionsSpace` - `GitHubActionsSpace` plus the security workflow (trivy and gitleaks); a files-only Space, so it needs managed content on ([Managed content](/bakelib/managed-content)); root bakebook only
@@ -30,7 +30,7 @@ How these helpers earn their keep across real repos: [bakefile in practice: the 
 - `RenovateSpace` - manages `.github/renovate.json5`; a files-only Space, so it needs managed content on; root bakebook only
 - `DvcSpace` - DVC data commands, lint and setup; declares the `dvc-push` git hook at pre-push, which keeps `bake dvc gc --cloud` safe, so a bakebook that lists it also lists `PreCommitSpace` and sets `bake_manage_content = True`; root bakebook only
 - `MintlifySpace` - Mintlify docs commands: `docs` and `docs-check`, which `bake lint --slow` runs ([MintlifySpace](#mintlifyspace))
-- `BaseVersionedServiceSpace` - service commands with one version for `build` and `deploy` ([Services](#services))
+- `BaseDeployableSpace`, `BaseVersionedDeployableSpace` - `build`, `deploy`, `bd` and `check-deploy` as stepped commands, without or with one version ([Deployables](#deployables))
 - `SubmodulesSpace` - sync git submodules; works in a non-root bakebook too
 - `TrivySpace` - local trivy scan with `bake scan`, kept out of `lint` ([TrivySpace](#trivyspace))
 - `FnoxSpace` - installs `age`, `fnox` and `bws`, makes the age key, swaps in the fnox-backed secret cache and reads seed secrets from `fnox_seed_secrets` ([Secrets](/bakelib/secrets))
@@ -65,13 +65,13 @@ bakebook = MyBakebook()
 
 What follows the Project folder:
 
-- `PythonSpace`: the lint steps, `test`, `test-all`, `test-integration`, `uv version`, and the `.venv` that `bake tools` checks `python` against.
+- `PythonSpace`: the lint steps, the test steps, `uv version`, and the `.venv` that `bake tools` checks `python` against.
 - `PythonSpace` in a uv workspace: the uv root is the nearest folder at or above the Project folder whose `pyproject.toml` has `[tool.uv.workspace]`, else the Project folder itself. Install and update run `uv sync --directory <uv root>`, and `uv lock --upgrade` runs at the uv root. From a workspace member, `uv sync` adds `--all-packages` and `uv version <value>` adds `--no-sync`, so the root package and the other members stay in the shared `.venv`. `.venv` and `uv.lock` are the uv root's.
 - `RustSpace`: the lint steps, `cargo update`, the Rust version check, and the `Cargo.toml` it reads and writes the version in.
 - `BunSpace` and `NpmSpace`: the `package.json` scripts, `bun update` or `npm update`, the install command (`bun install --cwd <folder>`, `npm ci --prefix <folder>`), and the stray lockfile check, which also looks in every folder above the Project folder up to the bakebook.
 - The CI cache of every stack Space: the paths and key files for `.venv`, `uv.lock`, `target`, `Cargo.lock`, `node_modules`, `bun.lock`, `package-lock.json` and `package.json`. `Cargo.lock`, `bun.lock` and `package-lock.json` are the nearest one at or above the Project folder, so a workspace lockfile at the repo root is the one hashed, and `target` and `node_modules` sit beside it.
 
-Repo-level work stays with the bakebook: managed files, git hooks, workflows, oxfmt and the publish commands.
+Repo-level work stays with the bakebook: managed files, git hooks, workflows, oxfmt and the `build`, `deploy` and `bd` commands.
 
 ## PythonSpace
 
@@ -86,9 +86,8 @@ bakebook = PythonSpace()
 Available commands:
 
 - `bake lint` - Run oxfmt, toml-sort, ruff format, ruff check, ty, deptry
-- `bake test` - Run pytest with coverage on `tests/unit/`
-- `bake test-integration` - Run integration tests from `tests/integration/`
-- `bake test-all` - Run all tests
+- `bake test` - Run pytest with coverage on `tests/unit/`; `-s` adds `tests/integration/`, `-a` adds `tests/e2e/` ([Test steps](#test-steps))
+- `bake test-integration`, `bake test-e2e`, `bake test-all` - Shortcuts for `bake test --tier integration`, `--tier e2e` and `-a` ([Test steps](#test-steps))
 - `bake clean` - Clean gitignored files, keeping git repositories and the default excludes (`.env`, `.scratch`, `.local`, `*.local`, `*.local.*`). `bake clean -a` removes the default excludes too. Bake removes the venv it runs from last and exits right after, so on macOS and Linux a task that calls `clean()` stops there. Windows locks a running Python, so there a helper removes that venv once bake has exited and the task carries on.
 - `bake setup-dev` - Setup Python development environment
 - `bake tools` - List development tools
@@ -120,47 +119,141 @@ Available commands:
 
 It installs the CLI through mise as the `mint` npm package. The site lives in `docs/site` by default; set `mintlify_docs_dir` to move it. The Space manages no site content: `docs.json`, the pages and `.mintignore` stay yours.
 
-## Services
+## Deployables
 
-bakelib has two bases for something you build and deploy, split by whether a version flows through `bd`. Override the commands you need; the rest report that they are not available.
+A Deployable is something a project builds and then deploys: a Library or a Service. Its Spaces share the same commands. The first two are siblings, not parent and child, since their builders take different arguments:
 
-`BaseServiceUtils` is a Utils, not a Space: it adds `build`, `deploy`, `assert-deploy`, `destroy` and `bd` (build, then deploy) to any Bakebook, with a `service_name` field. Use it for infra with no artifact, such as Terraform, where a version means nothing:
+```text
+BaseDeployableSpace          build, deploy, bd, check-deploy (no --version)
+BaseVersionedDeployableSpace build --version, bd --version (resolved once), check-deploy --version
+└── BaseLibSpace             deploy --version --registry --token --dry-run, check-deploy --registry
+    ├── PythonLibSpace       registries test-pypi, pypi
+    └── RustLibSpace         registry crates; build --target
+```
+
+A Service project subclasses one of the first two directly; a Library uses `PythonLibSpace` or `RustLibSpace` ([Libraries](#libraries)). All four commands are [stepped commands](/concepts/stepped-commands): each starts with no steps (`build` with its stack Spaces' steps, below), and you add yours by name in its builder (`_get_build_steps`, `_get_deploy_steps`, `_get_check_deploy_steps`), so `--plan`, `--include` and `--exclude` work on each.
+
+- `bd` is a join of `build` and `deploy`: `bake bd` runs the steps `bake build` then `bake deploy` would, in one plan. It does not run `check-deploy`.
+- `check-deploy` checks that the deployment succeeded and is healthy, and runs after `deploy`. With no steps it prints "No checks for this project." and passes, so CI can call it unconditionally.
+- `build` starts with the build steps of the stack Spaces the class combines, such as the Node Spaces' `build-script` ([Node Spaces](/bakelib/node)), whatever the base order. A stack Space adds one in `_get_stack_build_steps()`, which takes no version.
+- `build`, `deploy` and `bd` stop at the first failed step; `check-deploy` runs every check. None of them has tiers.
+- `destroy` stays a plain command, which reports that it is not available until you override it.
+
+`BaseDeployableSpace` fits infra with no artifact, such as Terraform, where a version means nothing:
 
 ```python
-from bake import Bakebook
-from bakelib import BaseServiceUtils
+from bake import Step, Steps
+from bakelib import BaseDeployableSpace
 
 
-class Infra(BaseServiceUtils, Bakebook):
+class Infra(BaseDeployableSpace):
     service_name: str | None = "network"
 
-    def deploy(self) -> None:
-        self.ctx.run("terraform apply")
+    def _get_deploy_steps(self, **options: object) -> Steps[Step]:
+        steps = super()._get_deploy_steps(**options)
+        return steps.add({"terraform-apply": Step(lambda: self.ctx.run("terraform apply"))})
 
 
 bakebook = Infra()
 ```
 
-`BaseVersionedServiceSpace` is a Space for a service that ships an artifact, such as a Docker image. `build`, `deploy` and `bd` take `--version`; `bd` resolves the version once (the zerv flow version when not given) and passes the same value to both steps, so the image you build is the one you deploy:
+`BaseVersionedDeployableSpace` fits a Service that ships an artifact, such as a Docker image. `build`, `bd` and `check-deploy` resolve the version from git through zerv when `--version` is not given; `bd` resolves it once and passes the same value to both members, so the image you build is the one you deploy. `deploy` takes `--version` too but leaves it as given, so a Space can read it off the built image instead. The build and check-deploy builders take the version first; the deploy builder takes it by keyword, as `version=`, since it may be `None`:
 
 ```python
-from bakelib import BaseVersionedServiceSpace, params
+from bake import Step, Steps
+from bakelib import BaseVersionedDeployableSpace
 
 
-class Api(BaseVersionedServiceSpace):
+class Api(BaseVersionedDeployableSpace):
     service_name: str | None = "api"
 
-    def build(self, version: params.BuildVersionOption = None) -> None:
-        self.ctx.run(f"docker build -t api:{version} .")
+    def _get_build_steps(self, version: str, **options: object) -> Steps[Step]:
+        steps = super()._get_build_steps(version, **options)
+        return steps.add({"image-build": Step(lambda: self.ctx.run(f"docker build -t api:{version} ."))})
 
-    def deploy(self, version: params.DeployVersionOption = None) -> None:
-        self.ctx.run(f"docker push api:{version}")
+    def _get_deploy_steps(self, *, version: str | None = None, **options: object) -> Steps[Step]:
+        steps = super()._get_deploy_steps(version=version, **options)
+        return steps.add({"image-push": Step(lambda: self.ctx.run(f"docker push api:{version}"))})
 
 
 bakebook = Api()
 ```
 
-`bake bd` writes no version into `pyproject.toml` or `Cargo.toml`. If the artifact reads it (a wheel built into the image), wrap your own `build` in `self._version_bump_context(version)`.
+A builder ends in `**options` and passes them to `super()`; the base builders take only what they know, so an option no builder takes fails with Python's `unexpected keyword argument` error. A Space that adds an option writes the command that takes it and relays it through the builders, and overrides `bd` too when the join should take it ([An option one Space owns](/concepts/stepped-commands#an-option-one-space-owns)).
+
+`bake bd` on a Service writes no version into `pyproject.toml` or `Cargo.toml`. If the artifact reads it (a wheel built into the image), add a context around your build steps that enters `self._version_bump_context(version)`.
+
+### Libraries
+
+A Library builds its files once, then uploads them to a Registry:
+
+```bash
+bake build --version 1.2.0           # clean dist/, then uv build at 1.2.0
+bake deploy --registry pypi          # upload what dist/ holds, without building
+bake bd --registry pypi --version 1.2.0   # both, in one plan
+bake check-deploy --registry pypi --version 1.2.0   # check that the release landed
+```
+
+- `build` on `PythonLibSpace` has two steps, `clean-dist` and `uv-build`, inside the `build-version` context, which sets the project's version for the build and restores it after. Without `--version`, the version comes from git through zerv.
+- `deploy` takes `--registry` and `--token`. It uploads `dist/` as it is, since the files carry the version `build` gave them. With `--version`, its `dist-has-version` step first checks that every wheel and sdist in `dist/` has that version, and fails before the upload on a stale one: "dist/ has files at another version than V: ... Run 'bake build --version V' first." `bd` passes its version, so it always checks. On a `dist/` with no wheel it fails with "dist/ has no wheel. Run 'bake build' first."
+- An upload the Registry already has ("File already exists") counts as success, so a re-run of a half-failed release is safe.
+- Without a token, `deploy` uploads by trusted publishing: `uv publish --trusted-publishing always` for PyPI and TestPyPI. Trusted publishing needs the OIDC token GitHub Actions gives a job, so outside GitHub Actions `deploy` with no token fails before the upload with "No token: deploy runs from CI by trusted publishing, or pass --token."
+- For a one-off, such as a new crate's first upload, pass `--token` or set `BAKE_PUBLISH_TOKEN`. bake keeps no publish token anywhere: no vault, no keyring.
+- `bake -n deploy` is a Dry run: it prints the upload command and reads no token, uploads nothing and writes nothing, with or without `--token`.
+- `bake deploy --dry-run` runs the Registry tool's own check without a token and uploads nothing: `uv publish --dry-run` or `cargo publish --dry-run`. It has no short form, since `-n` after the command is `--no-tiers`. On a Python Library with no wheel in `dist/`, its `build-if-needed` step runs `bake build` first, at `--version` when given, else at the version zerv resolves; `bd --dry-run` builds at its own version, so that step finds the wheel and skips. Without `--dry-run`, an empty `dist/` still fails with "Run 'bake build' first". With `bake -n` as well, `-n` wins and bake only prints.
+- Each Library Space checks the `--registry` values it owns and adds its upload step only for those: `PythonLibSpace` takes `test-pypi` (the default) and `pypi`, `RustLibSpace` takes `crates` (the default). Without `--registry`, a Space that combines both, such as `class MySpace(RustLibSpace, PythonLibSpace)`, uses the default of whichever comes first in its bases. A value no Space owns fails with "Invalid registry".
+- Each Registry has its own version format: `deploy --version` and `check-deploy` give PyPI and TestPyPI the PEP 440 form and crates.io the SemVer form, so `--version 0.0.111-beta.1.post.2` is `0.0.111b1.post2` on PyPI. `check-deploy` looks up the name in `pyproject.toml` on PyPI and TestPyPI and the name in `Cargo.toml` on crates.io, so a Space that combines both needs no override when the wheel and the crate have different names.
+- `RustLibSpace`'s `deploy` takes `--version`, since `cargo publish` packs from source at upload time: inside the `deploy-version` context, which writes the version into `Cargo.toml` and restores it after, it cleans `target/package`, then runs `cargo publish`. Without `--version`, the version comes from git through zerv. A PyPI upload resolves no version, even in a Space that combines both, since `dist/` already carries it. `bd --version` gives both members the same version.
+- In CI, crates.io takes a token from `rust-lang/crates-io-auth-action`: pass its output as `BAKE_PUBLISH_TOKEN` (or `--token`), and bake hands it to cargo as `CARGO_REGISTRY_TOKEN`.
+- `bake build --target T` on `RustLibSpace` adds a `rust-target` step that runs `rustup target add T` before the other build steps. Without `--target` the step is left out. A wheel Space with `RustSpace` adds the same step by calling `self._with_rust_target(steps, target)` in its own builder, as the example below does.
+- `check-deploy` takes `--registry` and has one step, `registry-has-version`. It asks the Registry for the version's files and their sha256 (PyPI and TestPyPI through the JSON API, crates.io through its API). The check fails when the Registry does not have the version. When `dist/` holds files, the check fails naming a `dist/` file the Registry does not have or whose sha256 differs, and warns about a Registry file that is not in `dist/` (an sdist from an earlier run, say). Without `dist/` it checks the version only and prints a line saying so. On crates.io it always checks the version only, since cargo packs the crate at upload time. Without `--version`, the version comes from git through zerv.
+
+To change how a Library builds, override `_get_build_steps(version, **options)` and swap steps by name. A Rust-backed Python package that builds with maturin, adds the Rust target and checks one target's wheel:
+
+```python
+from typing import Annotated, Unpack
+
+import typer
+
+from bake import Step, SteppedOptions, Steps
+from bakelib import PythonLibSpace, RustSpace, params
+
+TargetOption = Annotated[str | None, typer.Option(help="Rust target to build for")]
+
+
+class MyBakebook(RustSpace, PythonLibSpace):
+    def build(
+        self,
+        version: params.BuildVersionOption = None,
+        target: TargetOption = None,
+        **_: Unpack[SteppedOptions],
+    ) -> Steps[Step]:
+        return self._get_build_steps(self._determine_new_version(version), target=target)
+
+    def _get_build_steps(
+        self, version: str, target: str | None = None, **options: object
+    ) -> Steps[Step]:
+        flag = f" --target {target}" if target else ""
+        steps = super()._get_build_steps(version, target=target, **options).remove("uv-build")
+        steps.add({"maturin-build": Step(lambda: self.ctx.run(f"maturin build --out dist{flag}"))})
+        if target == "x86_64-unknown-linux-musl":
+            steps.add({"libc-check": Step(lambda: self.ctx.run("auditwheel show dist/*.whl"))})
+        return self._with_rust_target(steps, target)
+
+
+bakebook = MyBakebook()
+```
+
+#### `publish` is deprecated
+
+`bake publish` is a deprecated alias of `bake bd`, with the same options, and prints a warning from its first step, `publish-deprecated`. The `replace-bake-publish` Migration rewrites `bake publish` to `bake bd` in `.github/workflows/`, so `bake setup-dev` or `bake update` moves you over; the alias goes when the Migration expires. A `publish` call elsewhere, such as in a script, you change yourself.
+
+### Renamed from the Service classes
+
+- `BaseServiceUtils` is renamed to `BaseDeployableSpace`, with no alias: import it from `bakelib`, since `bakelib.bakebooks.misc` no longer has it. It is now a Space, so a project on it also gets `BaseSpace`'s commands.
+- `BaseVersionedServiceSpace` is renamed to `BaseVersionedDeployableSpace`, with no alias.
+- `assert-deploy` is renamed to `check-deploy`, with no alias: change any `bake assert-deploy` in CI, and move an `assert_deploy` override into `_get_check_deploy_steps`.
+- A `build`, `deploy` or `bd` override that ran the work in the method body becomes steps in the builder.
 
 ## TrivySpace
 
@@ -186,12 +279,14 @@ When `.trivyignore.yaml` exists, `bake scan` passes it as `--ignorefile`, so tri
 Create custom spaces by inheriting from `BaseSpace`:
 
 ```python
-from bakelib import BaseSpace
+from bakelib import BaseSpace, TestStep, TestSteps
 
 
 class MySpace(BaseSpace):
-    def test(self) -> None:
-        self.ctx.run("npm test")
+    def _get_test_steps(self, **options: object) -> TestSteps:
+        return super()._get_test_steps(**options).add(
+            {"npm-test": TestStep(lambda: self.ctx.run("npm test"), at="test", fold=False)}
+        )
 
 
 bakebook = MySpace()
@@ -200,6 +295,8 @@ bakebook = MySpace()
 `BaseSpace` provides these tasks (override as needed):
 
 - `lint()` - Run the fast [lint steps](#lint-steps), one row per step and a tally at the end; `bake lint -a` runs every step
+- `test()` - Run the unit [test steps](#test-steps); with none, it says there is nothing to run and exits 0
+- `test_integration()`, `test_e2e()`, `test_all()` - Shortcuts over `test()` for one suite or every suite ([Test steps](#test-steps))
 - `clean()` - Clean gitignored files; `bake clean -a` removes the default excludes too
 - `setup_dev()` - Setup development environment from its [setup-dev steps](#setup-dev-steps), one row per step and a tally at the end
 - `tools()` - List development tools
@@ -218,7 +315,7 @@ from bakelib import BaseSpace
 
 
 class MySpace(BaseSpace):
-    __exclude_command_methods__: ClassVar[list[str]] = ["test", "test_all", "test_integration"]
+    __exclude_command_methods__: ClassVar[list[str]] = ["test", "test_all", "test_integration", "test_e2e"]
 ```
 
 Entries are method names (`test_all`), not command names (`test-all`); an entry that matches no command fails when the bakefile loads.
@@ -227,15 +324,16 @@ A custom Space is a Bakebook like any other - publish it as a package to share i
 
 ## Lint steps
 
-`bake lint`, `bake setup-dev` and `bake update` are stepped commands: [Stepped commands](/concepts/stepped-commands) describes the model the three share, and this section and the next two list each command's steps and what is particular to it.
+`bake lint`, `bake test`, `bake setup-dev` and `bake update` are stepped commands: [Stepped commands](/concepts/stepped-commands) describes the model the four share, and this section and the next three list each command's steps and what is particular to it.
 
 | Command          | Hook                     | Returns         | Step type      | Phases                                        | Tiers (default in bold)            |
 | ---------------- | ------------------------ | --------------- | -------------- | --------------------------------------------- | ---------------------------------- |
 | `bake lint`      | `_get_lint_steps()`      | `LintSteps`     | `LintStep`     | `pre-format`, `format`, `check`               | **`fast`**, `slow`                 |
+| `bake test`      | `_get_test_steps()`      | `TestSteps`     | `TestStep`     | `prepare`, `test`                             | **`unit`**, `integration`, `e2e`   |
 | `bake setup-dev` | `_get_setup_dev_steps()` | `SetupDevSteps` | `SetupDevStep` | `pre`, `platform`, `tools`, `project`, `post` | `project`, `tools`, **`platform`** |
 | `bake update`    | `_get_update_steps()`    | `UpdateSteps`   | `UpdateStep`   | `pre`, `platform`, `tools`, `project`, `post` | `project`, `tools`, **`platform`** |
 
-These names import from `bakelib`; `Step`, `Steps` and `@stepped_command` import from `bake`. Each Space extends its parent's collection with `super()`, and the hook is the way a project changes the steps. `lint()` and `setup_dev()` are [decorated stepped commands](/concepts/stepped-commands#your-own-stepped-command), so a child overrides one only to add a parameter. `update()` and its hidden `post-update` stay hand-written on the runner's lower pieces, which stay internal: update plans before it runs and runs its `post` phase in a second bake process. A child never overrides `update()`; it changes `_get_update_steps()`.
+These names import from `bakelib`; `Step`, `Steps` and `@stepped_command` import from `bake`. Each Space extends its parent's collection with `super()`, and the hook is the way a project changes the steps. `lint()`, `test()` and `setup_dev()` are [decorated stepped commands](/concepts/stepped-commands#your-own-stepped-command), so a child overrides one only to add a parameter. `update()` and its hidden `post-update` stay hand-written on the runner's lower pieces, which stay internal: update plans before it runs and runs its `post` phase in a second bake process. A child never overrides `update()`; it changes `_get_update_steps()`.
 
 `bake lint` runs named **lint steps**, each in the fast or the slow tier. Plain `bake lint` (and the `lint` git hook) runs the fast steps; `bake lint --slow` adds the slow ones, and `bake lint --all-tiers` runs every tier, a tier a project [adds](/concepts/stepped-commands#adding-a-tier) included, as CI does. A step is slow unless its Space marks it fast, which a Space does only for a quick check that needs no network.
 
@@ -371,6 +469,60 @@ waiting for machine lock "brew": held by pid 4312 (bake update in ~/repos/zerv),
 - OS file locks are unreliable on a network home directory (NFS); that case is untested.
 
 A step that may prompt (a sudo password, a login) sets `interactive=True`. It is shown as an open block, never folded to a row, so the prompt stays visible, and it cannot also be `parallel`. Run the prompting command with `self.ctx.run(cmd, interactive=True)`, which puts it on bake's own terminal. With no terminal (CI, a child of `foreach`) the step still runs and the tool decides what to do without one.
+
+## Test steps
+
+`bake test` is a stepped command like `bake lint`: it runs the named steps of `_get_test_steps(**options)`, which returns a `TestSteps` collection of name to `TestStep`. Everything [lint steps](#lint-steps) says about the four verbs, placing a step and parallel steps holds here too. What differs is the tiers, the phases, the folding and two defaults.
+
+The three tiers are `unit` (the default), `integration` and `e2e`. Plain `bake test` runs the unit steps, `bake test -s` adds the integration steps, `bake test -a` runs every tier and `bake test --tier integration` runs one suite. A step names its phase with `at=`: `prepare` for work the tests need first, such as a build, then `test`. `BaseSpace` adds no step.
+
+A `TestStep` without `tier=` is a `unit` step, so `bake test --tier integration` skips it. Tag a `prepare` step with every tier that needs it, such as `tier=("integration", "e2e")`, and it runs whenever any of them is selected.
+
+| Step                 | Space           | Tier          | Runs                                                                                                                             |
+| -------------------- | --------------- | ------------- | -------------------------------------------------------------------------------------------------------------------------------- |
+| `pytest-unit`        | `PythonSpace`   | `unit`        | pytest on `tests/unit/`, only if it exists; on `tests/` when none of `tests/unit/`, `tests/integration/` and `tests/e2e/` exists |
+| `pytest-integration` | `PythonSpace`   | `integration` | pytest on `tests/integration/`, only if it exists                                                                                |
+| `pytest-e2e`         | `PythonSpace`   | `e2e`         | pytest on `tests/e2e/`, only if it exists                                                                                        |
+| `test-script`        | `BaseNodeSpace` | `unit`        | the `package.json` `test` script, only if there is one                                                                           |
+
+- Every shipped test step sets `fold=False`: on a pass it keeps pytest's own output (dots, pass count, coverage table), where a lint step folds to one row. A project's build step at `prepare` folds as usual, and `-v` unfolds every step.
+- `bake test --durations N` (`-d N`) reaches the builder as the `durations` option, and the pytest steps pass it on as `--durations=N` to show the N slowest tests. A step that has no use for it ignores it.
+- Test stops at the first failed step, so a test step never runs after the build it needs failed; `--no-fail-fast` keeps going.
+- Each pytest step writes its own coverage report to `htmlcov/`, `coverage.xml` and the terminal. Under `-s`, `-a` or `test-all`, the last suite's report replaces the earlier ones, so the files cover that suite only.
+- With no selected step, `bake test` prints `Nothing to run: no step of test is selected.` and exits 0: a project with no tests, or `--tier integration` with no `tests/integration/`.
+- A pytest step runs what `PythonSpace._test()` builds: coverage on `src`, plus `-x`, markers or xdist (`parallel=True`, only when pytest-xdist is installed) when asked for. `_pytest_step(tests_paths, tier=..., **test_options)` builds each step, so a project changes every suite's pytest options in one override:
+
+```python
+from typing import Any
+
+from bakelib import PythonSpace, TestStep, TestTier
+
+
+class MySpace(PythonSpace):
+    def _pytest_step(self, tests_paths: str, *, tier: TestTier, **test_options: Any) -> TestStep:
+        return super()._pytest_step(tests_paths, tier=tier, parallel=True, **test_options)
+```
+
+`_get_test_folders()` maps each tier to its pytest folder, and a missing folder adds no step. A project with another layout overrides just the map:
+
+```python
+from bakelib import PythonSpace, TestTier
+
+
+class MySpace(PythonSpace):
+    def _get_test_folders(self) -> dict[TestTier, str]:
+        return {"unit": "test/fast/", "e2e": "test/slow/"}
+```
+
+Override `_get_test_steps()`, not `test()` itself.
+
+Three shortcuts run `test` with a tier picked for you. Each takes only `--plan` and `--durations`, and its plan, rows and tally say `test`; for `--include`, `--exclude`, `-v` or any other flag, use `bake test`.
+
+| Shortcut                | Equals                         |
+| ----------------------- | ------------------------------ |
+| `bake test-integration` | `bake test --tier integration` |
+| `bake test-e2e`         | `bake test --tier e2e`         |
+| `bake test-all`         | `bake test -a`                 |
 
 ## Setup-dev steps
 
@@ -536,13 +688,14 @@ A run that chains both (`bake -c setup-dev check-setup-dev`) ends with one tally
 | `rust-version-check`        | `RustSpace`                     | `project`  | project  | warns when the project's Rust differs from stable                                                     |
 | `bun-update` / `npm-update` | `BunSpace` / `NpmSpace`         | `project`  | project  | `bun update` / `npm update`                                                                           |
 | `submodules-update`         | `SubmodulesSpace`               | `project`  | project  | `git submodule update --init --recursive --remote`                                                    |
-| `actions-up`                | `GitHubActionsSpace`            | `project`  | project  | `actions-up --yes --min-age 3`                                                                        |
 | `apply-migrations`          | `BaseSpace`                     | `post`     | project  | applies each pending [Migration](#migrations) of the upgraded code                                    |
 | `managed-content-refresh`   | `BaseSpace`, managed content on | `post`     | project  | writes the managed files from the upgraded templates, fetching again                                  |
+| `actions-up`                | `GitHubActionsSpace`            | `post`     | project  | `actions-up --yes --min-age 3`                                                                        |
 
 - `mise-upgrade` is first at `tools` and runs alone: it can replace `uv` itself, so the uv steps start after it.
 - `RustSpace` makes `uv-python-upgrade` and `uv-tool-upgrade` wait for `rustup` with `extend`, so `rustup` runs right after `mise-upgrade`. `rust-version-check` reads the toolchain `rustup` installs, and `project` comes after `tools`.
 - `GitHubActionsSpace` makes the project steps of its bases wait for `action-pin-sources` with `extend`, so the action pins are bumped in their sources before any project upgrade, and before `actions-up` rewrites the workflows.
+- `actions-up` runs in `post`, after `managed-content-refresh`, and then relocks the managed files when managed content is on. A managed workflow it changed before the refresh would no longer match `bake.lock`, so the refresh would have to read it with the upgraded template, and fail wherever that template changed a fixed line.
 - The parallel steps are the two uv steps of the tools tier and every project step except `action-pin-sources`. Every other step runs alone, so a step a project adds at `project` without `parallel=True` starts once the batch before it has ended.
 - The three brew steps hold the machine lock `brew`, and `brew-upgrade` is an interactive step; `rustup` holds `rustup`.
 - `rustup` is a tools step, so `bake update -ff` leaves the Rust toolchain alone and makes no machine-wide change.

@@ -9,10 +9,8 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, ClassVar
 
 from bake import StrOrNoneCompletedProcess, console
-from bake._params import VerboseBoolOption
 from bake.manage.tool_pins import tool_run_args
 from bake.ui.logger import strip_ansi
-from bakelib._params import DurationsOption
 from bakelib.spaces.base import (
     BaseSpace,
     CiStep,
@@ -20,6 +18,9 @@ from bakelib.spaces.base import (
     LintSteps,
     SetupDevStep,
     SetupDevSteps,
+    TestStep,
+    TestSteps,
+    TestTier,
     TokenPermission,
     UpdateStep,
     UpdateSteps,
@@ -250,29 +251,38 @@ class PythonSpace(BaseSpace):
 
         self._python_run(cmd)
 
-    def test_integration(
-        self,
-        verbose: VerboseBoolOption = False,
-    ) -> None:
-        integration_tests_path = "tests/integration/"
-        if self._python_path(integration_tests_path).exists():
-            tests_path = integration_tests_path
-            self._test(tests_paths=tests_path, verbose=verbose)
-        else:
-            self._command_not_available("test_integration")
+    def _get_test_folders(self) -> dict[TestTier, str]:
+        folders: dict[TestTier, str] = {
+            "unit": "tests/unit/",
+            "integration": "tests/integration/",
+            "e2e": "tests/e2e/",
+        }
+        if not any(self._python_path(path).exists() for path in folders.values()):
+            return {"unit": "tests/"}
+        return folders
 
-    def test(self, durations: DurationsOption = None) -> None:
-        unit_tests_path = "tests/unit/"
-        tests_path = unit_tests_path if self._python_path(unit_tests_path).exists() else "tests/"
-        self._test(tests_paths=tests_path, durations=durations)
+    def _get_test_steps(self, **options: object) -> TestSteps:
+        durations = options.get("durations")
+        return (
+            super()
+            ._get_test_steps(**options)
+            .add(
+                {
+                    f"pytest-{tier}": self._pytest_step(path, tier=tier, durations=durations)
+                    for tier, path in self._get_test_folders().items()
+                    if self._python_path(path).exists()
+                }
+            )
+        )
 
-    def test_all(self) -> None:
-        unit_tests_path = "tests/unit/"
-        if self._python_path(unit_tests_path).exists():
-            tests_path = "tests/"
-            self._test(tests_paths=tests_path)
-        else:
-            self._command_not_available("test_all")
+    def _pytest_step(self, tests_paths: str, *, tier: TestTier, **test_options: Any) -> TestStep:
+        return TestStep(
+            partial(self._test, tests_paths=tests_paths, **test_options),
+            at="test",
+            tier=tier,
+            fold=False,
+            help=f"Run the {tier} tests in {tests_paths}",
+        )
 
     def _get_setup_dev_steps(self, **options: object) -> SetupDevSteps:
         upgrade = SetupDevStep(

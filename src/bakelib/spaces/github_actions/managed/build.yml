@@ -1,0 +1,78 @@
+name: build
+
+on:
+    workflow_call:
+        inputs:
+            version:
+                required: true
+                type: string
+                description: "PEP440 version string"
+            targets:
+                required: false
+                type: string
+                description: "JSON list of build legs, each with an os and an optional target"
+                default: |
+                    {{ bakefile.build_targets }}
+            python_version:
+                required: false
+                type: string
+                description: "Python version; the repository's .python-version when empty"
+
+{% editable workflow_keys %}
+permissions:
+    contents: read
+{% endeditable %}
+
+defaults:
+    run:
+        shell: bash
+
+jobs:
+    build:
+        name: build
+        strategy:
+            fail-fast: false
+            matrix:
+                include: ${{ fromJSON(inputs.targets) }}
+        runs-on: {% editable build_runs_on %}${{ matrix.os }}{% endeditable %}
+        timeout-minutes: {% editable build_timeout %}30{% endeditable %}
+        steps:
+            - name: checkout
+              uses: actions/checkout@{% editable pin_build_actions_checkout %}3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1{% endeditable %}
+
+            - name: set-python-version
+              if: ${{ inputs.python_version != '' }}
+              env:
+                  PYTHON_VERSION: ${{ inputs.python_version }}
+              run: echo "$PYTHON_VERSION" > .python-version
+
+            - name: setup-mise
+              uses: jdx/mise-action@{% editable pin_build_jdx_mise_action %}138657d3802327733c2c415677eb495ff96a46ca # v5.6.0{% endeditable %}
+
+            {% hook install %}
+            - name: setup-path
+              run: |
+                  if [ "$RUNNER_OS" == "Windows" ]; then
+                      echo "$GITHUB_WORKSPACE/.venv/Scripts" >> "$GITHUB_PATH"
+                  else
+                      echo "$GITHUB_WORKSPACE/.venv/bin" >> "$GITHUB_PATH"
+                  fi
+
+            - name: build
+              env:
+                  {{ bakefile.build_target_env }}
+                  VERSION: ${{ inputs.version }}
+              run: bake build --version "$VERSION"{{ bakefile.build_target_option }}
+
+            - name: upload-dist
+              uses: actions/upload-artifact@{% editable pin_build_actions_upload_artifact %}cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2{% endeditable %}
+              with:
+                  name: dist-${{ matrix.target || 'default' }}
+                  path: dist/
+                  if-no-files-found: error
+{% editable build_steps %}
+{% endeditable %}
+
+    # additional jobs
+{% editable jobs %}
+{% endeditable %}

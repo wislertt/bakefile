@@ -1,0 +1,4 @@
+- **Automated checks**: a test module that imported `TestStep` from `bakelib` got a `PytestCollectionWarning` (pytest treats any `Test*` class as a test class), and `bake test` does not fail on it; `TestStep` in `src/bakelib/spaces/base/steps.py` now sets `__test__ = False`.
+- **Automated checks**: `TestStep(tier=(...))` already ran at runtime before the type change; only `ty` in `bake lint` showed the red, so the several-tiers test in `tests/unit/bakelib/spaces/base/test_test_stepped.py` guards behaviour and `ty` guards the type.
+- **Navigation**: `TestTier` was not exported from `bakelib` while `_pytest_step` and `_get_test_folders` take it; it is now exported, and `tests/unit/bakelib/test_init.py` lists it.
+- **Read**: .claude/CLAUDE.md, CODING_STANDARDS.md, tests/README.md, docs/agents/domain.md, docs/agents/debrief.md, GLOSSARY-MAP.md

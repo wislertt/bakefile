@@ -3,7 +3,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field
 from typing import NamedTuple
 
-from bakelib.managed_content import ManagedFile
+from bakelib.managed_content import ManagedContentError, ManagedFile
 from bakelib.spaces.base.steps import CiStep, CiWorkflow, TokenAccess
 
 from ._job_text import as_lines, indent, with_step_pins
@@ -26,7 +26,7 @@ SHARED_WORKFLOWS: dict[CiWorkflow, SharedWorkflow] = {
         ".github/workflows/lint.yml", ManagedFile(__package__, "lint.yml"), runs_hook_tool=True
     ),
 }
-PUBLISH = SharedWorkflow(".github/workflows/publish.yml", ManagedFile(__package__, "publish.yml"))
+BUILD = SharedWorkflow(".github/workflows/build.yml", ManagedFile(__package__, "build.yml"))
 
 
 @dataclass(frozen=True)
@@ -103,8 +103,7 @@ def workflow_call(inputs: Mapping[str, str], secrets: set[str]) -> str:
 def _fill(
     workflow: CiWorkflow, shared: SharedWorkflow, stack: StackCi
 ) -> tuple[ManagedFile, CallerNeeds]:
-    install = install_step(stack.install_commands)
-    managed_file = shared.template.insert("install", install) if install else shared.template
+    managed_file = shared.template
     if stack.cache_paths:
         managed_file = managed_file.insert("cache_paths", as_lines(sorted(stack.cache_paths)))
     taken = set(EDITABLE_OPEN.findall(managed_file.read_template()))
@@ -117,6 +116,9 @@ def _fill(
             spaced = f"\n{text}" if step.hook == "after_test" else f"{text}\n"
             managed_file = managed_file.insert(step.hook, spaced)
             needs.add(step)
+    # after the steps, so a step at the install hook runs before the install
+    if install := install_step(stack.install_commands):
+        managed_file = managed_file.insert("install", install)
     if permissions := permissions_key(needs.permissions):
         managed_file = managed_file.insert("job_permissions", permissions)
     if shared.runs_hook_tool and stack.hook_tool_run is not None:
@@ -140,13 +142,30 @@ def _fill(
     return managed_file, needs
 
 
+def _fill_build(stack: StackCi) -> ManagedFile:
+    managed_file = BUILD.template
+    taken = set(EDITABLE_OPEN.findall(managed_file.read_template()))
+    for name, step in stack.steps.items():
+        if "build" not in step.workflows:
+            continue
+        if step.hook != "install" or step.secrets or step.permissions:
+            raise ManagedContentError(
+                f"CI step {name!r}: build.yml takes a step only at the install hook, with no "
+                f"secrets or permissions"
+            )
+        text = with_step_pins("build", step.text.rstrip() + "\n", taken)
+        managed_file = managed_file.insert("install", f"{text}\n")
+    if install := install_step(stack.install_commands):
+        managed_file = managed_file.insert("install", install)
+    return managed_file
+
+
 def fill_shared_workflows(
     workflows: dict[str, ManagedFile], stack: StackCi
 ) -> dict[CiWorkflow, CallerNeeds]:
     # only bakelib's own templates have the hooks; a replaced one is the replacer's to fill
-    install = install_step(stack.install_commands)
-    if workflows.get(PUBLISH.path) == PUBLISH.template and install:
-        workflows[PUBLISH.path] = PUBLISH.template.insert("install", install)
+    if workflows.get(BUILD.path) == BUILD.template:
+        workflows[BUILD.path] = _fill_build(stack)
     needs: dict[CiWorkflow, CallerNeeds] = {}
     for workflow, shared in SHARED_WORKFLOWS.items():
         if workflows.get(shared.path) == shared.template:

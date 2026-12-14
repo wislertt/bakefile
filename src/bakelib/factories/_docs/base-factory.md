@@ -224,7 +224,7 @@ A repo adds no term here. A child class may add a topic through the seam.
 
 - **Why managed:** the debrief format and its labels are the same in every Factory repo, and the `steering` lint step checks each debrief against them.
 - **Audience:** agents.
-- **Load:** pointed, before an Implement, Automated review or review-fix run writes its debrief, and in the Read step of a retro.
+- **Load:** pointed, before an Implement, Automated review or review-fix run, or a follow-up session, writes its debrief, and in the Read step of a retro.
 - **Guarded by:** the `steering` lint step (the format of each debrief).
 
 | Part              | Owner          | Kind      | Filled by                                               |

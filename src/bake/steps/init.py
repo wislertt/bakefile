@@ -4,7 +4,7 @@ from dataclasses import dataclass, fields
 from bake.steps.steps import Skip, Step, Steps, StepsError, Warn
 
 INIT_PHASES = ("set", "resolve", "validate")
-RUN_ONLY_FIELDS = ("tier", "parallel", "machine_lock", "interactive", "nested_rows")
+RUN_ONLY_FIELDS = ("tier", "parallel", "machine_lock", "interactive", "fold", "nested_rows")
 
 
 def _check_run_only_fields(subject: str, step: Step) -> None:

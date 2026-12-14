@@ -312,29 +312,6 @@ class TestOptionalVersionContext:
         assert base_space._version == "3.0.0"
 
 
-class TestCommandsNotAvailable:
-    def test_command_not_available(self, mock_ctx: Context) -> None:
-        base_space = MinimalTestSpace()
-        with mock_ctx:
-            with pytest.raises(typer.Exit) as exc_info:
-                base_space.test()
-            assert exc_info.value.exit_code == 1
-
-    def test_test_integration_command_not_available(self, mock_ctx: Context) -> None:
-        base_space = MinimalTestSpace()
-        with mock_ctx:
-            with pytest.raises(typer.Exit) as exc_info:
-                base_space.test_integration()
-            assert exc_info.value.exit_code == 1
-
-    def test_test_all_command_not_available(self, mock_ctx: Context) -> None:
-        base_space = MinimalTestSpace()
-        with mock_ctx:
-            with pytest.raises(typer.Exit) as exc_info:
-                base_space.test_all()
-            assert exc_info.value.exit_code == 1
-
-
 class TestToolsCommand:
     def test_tools_command_outputs_names_by_default(
         self, mock_ctx: Context, capsys: pytest.CaptureFixture
@@ -442,7 +419,12 @@ class TestAssertSetupDev:
 
 
 class NoTestsSpace(MinimalTestSpace):
-    __exclude_command_methods__: ClassVar[list[str]] = ["test", "test_all", "test_integration"]
+    __exclude_command_methods__: ClassVar[list[str]] = [
+        "test",
+        "test_all",
+        "test_integration",
+        "test_e2e",
+    ]
 
 
 class TestNoTestsByExclusion:
@@ -453,6 +435,7 @@ class TestNoTestsByExclusion:
         assert "check-setup-dev" in result.output
         assert "test-all" not in result.output
         assert "test-integration" not in result.output
+        assert "test-e2e" not in result.output
         assert " test " not in result.output
 
     def test_check_setup_dev_skips_tests_without_a_stub(

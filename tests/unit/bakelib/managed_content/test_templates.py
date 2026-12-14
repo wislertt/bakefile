@@ -19,7 +19,7 @@ from bakelib.managed_content.testing import (
     TemplateSuite,
     _mise_executable,
 )
-from bakelib.spaces.base import BaseSpace, CiStep, TokenPermission
+from bakelib.spaces.base import BaseSpace, BuildTarget, CiStep, DeployJob, TokenPermission
 from bakelib.spaces.dvc import DvcSpace
 from bakelib.spaces.git_hooks import PreCommitSpace
 from bakelib.spaces.github_actions import (
@@ -39,7 +39,7 @@ from bakelib.spaces.github_actions import (
 )
 from bakelib.spaces.node import BunSpace, NpmSpace
 from bakelib.spaces.python import PythonLibSpace, PythonSpace
-from bakelib.spaces.rust import RustSpace
+from bakelib.spaces.rust import RustLibSpace, RustSpace
 from bakelib.utils.gitignore import Upstream
 
 SECURITY_PATH = ".github/workflows/security.yml"
@@ -73,6 +73,16 @@ class ZervFlowPythonLibSpace(ManagedFlow, PythonLibSpace):
     zerv_flow = ZERV_FLOW_PYTHON_LIB
 
 
+class ZervFlowPythonLibDeploysSpace(ZervFlowPythonLibSpace):
+    def _get_deploy_jobs(self) -> list[DeployJob]:
+        return [
+            DeployJob("cd", "pypi"),
+            DeployJob("cd", "test-pypi", allow_fail=True),
+            DeployJob("ci", "test-pypi", allow_fail=True, when="pre-release-label"),
+            DeployJob("ci", "pypi", when="release-candidate"),
+        ]
+
+
 class ZervFlowBunSpace(ManagedFlow, BunSpace):
     zerv_flow = ZERV_FLOW
 
@@ -83,6 +93,32 @@ class ZervFlowNpmSpace(ManagedFlow, NpmSpace):
 
 class ZervFlowRustSpace(ManagedFlow, RustSpace):
     zerv_flow = ZERV_FLOW
+
+
+class ZervFlowRustLibDeploysSpace(ManagedFlow, RustLibSpace):
+    zerv_flow = ZERV_FLOW
+
+    def _get_deploy_jobs(self) -> list[DeployJob]:
+        return [DeployJob("cd", "crates")]
+
+
+ZERV_BUILD_TARGETS = [
+    BuildTarget("ubuntu-24.04", "x86_64-unknown-linux-gnu"),
+    BuildTarget("ubuntu-24.04", "aarch64-unknown-linux-gnu"),
+    BuildTarget("ubuntu-24.04", "x86_64-unknown-linux-musl"),
+    BuildTarget("ubuntu-24.04", "aarch64-unknown-linux-musl"),
+    BuildTarget("macos-latest", "aarch64-apple-darwin"),
+    BuildTarget("macos-latest", "x86_64-apple-darwin"),
+    BuildTarget("windows-latest", "x86_64-pc-windows-msvc"),
+    BuildTarget("windows-latest", "aarch64-pc-windows-msvc"),
+]
+
+
+class ZervFlowRustPythonLibSpace(ManagedFlow, PythonLibSpace, RustSpace):
+    zerv_flow = ZERV_FLOW_PYTHON_LIB
+
+    def _get_build_targets(self) -> list[BuildTarget]:
+        return ZERV_BUILD_TARGETS
 
 
 class ZervFlowPythonBunSpace(ManagedFlow, PythonSpace, BunSpace):
@@ -247,9 +283,12 @@ SUITE = TemplateSuite(
     spaces=[
         ZervFlowPythonSpace,
         ZervFlowPythonLibSpace,
+        ZervFlowPythonLibDeploysSpace,
         ZervFlowBunSpace,
         ZervFlowNpmSpace,
         ZervFlowRustSpace,
+        ZervFlowRustLibDeploysSpace,
+        ZervFlowRustPythonLibSpace,
         ZervFlowPythonBunSpace,
         ZervFlowPythonPreCommitSpace,
         ZervFlowPythonNoSonarSpace,
@@ -308,8 +347,9 @@ def test_every_workflow_template_has_a_pedantic_case() -> None:
     assert templates == {
         "cd.yml",
         "ci.yml",
+        "build.yml",
+        "deploy-crates.yml",
         "lint.yml",
-        "publish.yml",
         "security.yml",
         "semantic-pull-request.yml",
         "test.yml",

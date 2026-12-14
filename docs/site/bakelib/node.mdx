@@ -16,7 +16,8 @@ bakebook = BunSpace()
 - `node` in mise, and `node` among the required CLI tools (`bake tools`)
 - the `Node` template from github/gitignore in the managed `.gitignore` ([Managed content](/bakelib/managed-content))
 - `bake lint` runs the `lint` and `typecheck` scripts after the `BaseSpace` checks, each skipped when `package.json` has none (see [Script names](#script-names))
-- `bake test` runs the `test` script and `bake build` runs the `build` script; either one reports the command as not available when its script is missing
+- `bake test` runs the `test` script as its `test-script` step, a unit step that keeps its output on a pass ([Test steps](/bakelib/spaces#test-steps)); with no `test` script there is no step, and `bake test` says there is nothing to run
+- `bake build` runs the `build` script as its `build-script` step; with no `build` script there is no step. Combined with a Deployable Space (`PythonLibSpace`, `RustLibSpace`, `BaseDeployableSpace`, `BaseVersionedDeployableSpace`), in either base order, `bake build` is that Space's stepped `build`, with `build-script` as its first step ([Deployables](/bakelib/spaces#deployables))
 - `package.json` as a Version source when it has a top-level `version`: `bake version` reads it, and `bake version <value>` rewrites only that value ([Version](/bakelib/spaces#version))
 - the Project folder `node_project_dir` (default `"."`), where the scripts, install and update run ([Project folder](/bakelib/spaces#project-folder))
 

@@ -104,7 +104,7 @@ class CloudRunUtils(ArtifactRegistryUtils):
 - Init steps run one at a time when the bakebook is constructed, after its fields load and its commands register: every layer's `set` before any `resolve`, every `resolve` before any `validate`, declared order inside a phase unless `after=` says otherwise (ADR 0024).
 - They run for every env an EnvBakebook group builds, so a bad config in any env fails at load. Keep them cheap; heavy work goes in `lazy_init()`.
 - A step passes or raises, and its exception comes out of construction unchanged. Returning `Skip` or `Warn` raises `StepsError` naming the step.
-- `InitStep` declares both init steps and lazy-init steps. It holds a function, `at=` and `after=`. Setting `tier`, `parallel`, `machine_lock`, `interactive` or `nested_rows` raises at declaration; a plain `Step` with one of them raises when the bakebook is constructed.
+- `InitStep` declares both init steps and lazy-init steps. It holds a function, `at=` and `after=`. Setting `tier`, `parallel`, `machine_lock`, `interactive`, `fold` or `nested_rows` raises at declaration; a plain `Step` with one of them raises when the bakebook is constructed.
 - Init steps print nothing. A class that does not override `get_init_steps()` never loads the step engine (`bake.steps`).
 
 ### Lazy-init steps
@@ -201,7 +201,12 @@ from bakelib import BaseSpace
 
 class MySpace(BaseSpace):
     # No tests in this repo: the test commands disappear and check-setup-dev skips its test step
-    __exclude_command_methods__: ClassVar[list[str]] = ["test", "test_all", "test_integration"]
+    __exclude_command_methods__: ClassVar[list[str]] = [
+        "test",
+        "test_all",
+        "test_integration",
+        "test_e2e",
+    ]
 ```
 
 **Hybrid API:**
@@ -434,6 +439,7 @@ bakelib's `BaseSpace` gathers what a project needs through methods each Space ex
 | `_get_git_hooks()`           | hook id to a `GitHook` (command and git stages, run once on the whole repo)                    | `BaseSpace` declares `lint` at pre-commit; the hook tool renders each into its config and installs its stages                                                                                                                                                                                                                 |
 | `_get_managed_files()`       | project path to `ManagedFile`, each with a `location`: `REPO_ROOT` (default) or `BAKEBOOK_DIR` | `RenovateSpace` adds `.github/renovate.json5` (repo root); a service Space passes `location=BAKEBOOK_DIR` (also to `ManagedFile.from_text()`) for a file a non-root bakebook writes too                                                                                                                                       |
 | `_get_action_pin_sources()`  | files and folders whose action pins `bake update` bumps                                        | on `GitHubActionsSpace`: empty by default, and a bakebook adds the folder that holds its job text                                                                                                                                                                                                                             |
+| `_get_registry_jobs()`       | Registry name to a `RegistryJob`: how that Registry's generated deploy job looks               | `PythonLibSpace` adds `pypi` and `test-pypi`, `RustLibSpace` adds `crates` (reusable); `ZervFlowGitHubActionsSpace` reads it for each `DeployJob`, writes `deploy-<registry>.yml` for a reusable one, and a Registry no Space brings fails sync                                                                               |
 | `_get_zerv_flow_jobs()`      | a `ZervFlowJobs` that is the caller's to change                                                | on `ZervFlowGitHubActionsSpace` only: the default returns a deep copy of the `zerv_flow` class attribute (`ZERV_FLOW_BASE` unless a kind is picked, such as the shipped `ZERV_FLOW` or `ZERV_FLOW_PYTHON_LIB`) with the shared `test.yml` and `lint.yml` filled from the stack methods, and a company Space adds a job on top |
 
 ```python
@@ -447,37 +453,40 @@ class TypecheckSpace(BaseSpace):
 
 A non-root bakebook (a `bakefile.py` below the git root) leaves out every `REPO_ROOT` file: sync, drift, lock and refresh see only its `BAKEBOOK_DIR` files, it adds no managed-content step and writes no `bake.lock` when it has none, and `setup-dev` and `update` print `repo-level managed content is left to the root bakebook at <git root>` (`mc sync`, `mc lock` and `lint` print no such line). A Space made only for the repo root sets `repo_root_only = True` and fails at load in a non-root bakebook.
 
+`_get_deploy_jobs()` lists the `DeployJob`s `ZervFlowGitHubActionsSpace` renders; besides the workflow and Registry, a `DeployJob` takes `after` (Registries the job waits for in the same workflow) and `dry_run` (check the upload, upload nothing), and the `ci_build` ClassVar (`"with-deploys"` or `"always"`) says whether ci renders the `build` job on every run. "Deploy jobs" in `docs/site/bakelib/managed-content.mdx` holds the rendered jobs and the sync errors.
+
 See `docs/site/bakelib/managed-content.mdx` for the `.pre-commit-config.yaml` `PreCommitSpace` manages. See its "Root and non-root bakebooks" section for the full rule.
 
 ---
 
-### Service commands (bakelib)
+### Deployable commands (bakelib)
 
-A Bakebook that builds and deploys something takes its service commands from bakelib, picking the class by whether a version flows through `bd`:
+A Bakebook that builds and deploys something (a Deployable) takes its commands from bakelib's tree, picking the class by whether a version flows through `bd` (`src/bakelib/spaces/base/deployable.py`):
 
-- `BaseServiceUtils`, on bare `Bakebook`, for infra with no artifact (Terraform): `service_name`, `build`, `deploy`, `assert-deploy` and `destroy` stubs to override, and `bd`, which runs `build` then `deploy`.
-- `BaseVersionedServiceSpace`, on `BaseServiceUtils` and `BaseSpace`, for a service that ships an artifact (a Docker image): `build`, `deploy` and `bd` take `--version`. `bd` resolves the version once (the zerv flow version when not given) and passes the same value to `build` and `deploy`.
+- `_DeployableSpace`, on `BaseSpace`, is the private base of both: `service_name`, `build`, `deploy`, `bd` and `check-deploy` declared as stepped commands with no steps, and `destroy` as a plain stub. The two below are siblings on it, not parent and child, because their builders take different required arguments: a subclass that required one its parent's builder does not take would break substitution.
+- `BaseDeployableSpace`: the commands with no `--version`, grown through `_get_build_steps`, `_get_deploy_steps` and `_get_check_deploy_steps`, which take nothing.
+- `BaseVersionedDeployableSpace`: `build`, `deploy`, `bd` and `check-deploy` take `--version`. The build and check-deploy builders take the version as their first argument, and the deploy builder by keyword (it may be `None`). `build` and `check-deploy` resolve a missing version through zerv (`_determine_new_version`); `bd` resolves it once in its body and passes it to both members; `deploy` passes it on as given, `None` included.
+- `BaseLibSpace` (`src/bakelib/spaces/lib/space.py`), on `BaseVersionedDeployableSpace`: `deploy` takes `--version` first, as the base does, then `--registry`, `--token` and `--dry-run`, and passes them all to the deploy builder; `bd` passes the version it resolves to both `build` and `deploy`. `publish` is a deprecated alias of `bd` with the same options, until its `replace-bake-publish` Migration (`ReplaceBakePublish`, which rewrites `bake publish` in `.github/workflows/`) expires. `--registry` defaults to `None`, which `_resolve_registry` turns into the Space's `_default_registry()` (`test-pypi` on `PythonLibSpace`, `crates` on `RustLibSpace`; the base returns `None`, and `_resolve_registry` fails with "No default registry"), then checks through `get_publisher`. The Library Spaces override none of the four commands, so a Space that combines several needs no override either. What differs by Registry sits on its `Publisher` class: `version_format` (`pep440` on `PyPIPublisher`, `semver` by default) and `needs_version` (`True` on `CratesPublisher`: `deploy` resolves a missing version only for such a Registry); a generated deploy job reads the same two ClassVars from its `RegistryJob.publisher`). `deploy` renders a given version in the Registry's `version_format`, as `build` does, so `--version v1.0.0` matches the `1.0.0` wheel `build --version v1.0.0` wrote. `check-deploy` resolves its version in the Registry's `version_format`. The options' help is static and names no Space's Registries. `get_publish_registries()` and `get_publisher(registry)` compose through `super()`: each Library Space adds its own values and returns its own upload class, and the base fails with "Invalid registry". A Library Space's deploy builder adds its upload step only for a registry it owns. `PythonLibSpace`'s build is `clean-dist` and `uv-build` inside the `build-version` context; its `uv-publish` step fails on a `dist/` with no wheel, except under `--dry-run`, where a `build-if-needed` step first runs `build` (at `--version`, else resolved from git) when `dist/` has no wheel. With a version, its `dist-has-version` step fails before the upload when a wheel or sdist in `dist/` has another version; without one, `deploy` uploads `dist/` unchecked. The upload (`_upload`) takes `--token`, else `BAKE_PUBLISH_TOKEN`, else uses trusted publishing, which it allows only in GitHub Actions (`bake_settings.github_actions`); `--dry-run` runs the upload class's check command with no token. Under `bake -n` it only prints, and reads neither `--token` nor `BAKE_PUBLISH_TOKEN`. `publish` warns from its first step, `publish-deprecated`, so `--plan` prints no warning. No token is cached: `BaseLibSpace` is not a `SecretUtils`. `check-deploy` takes `--registry`; a Library Space adds its `registry-has-version` step only for a registry it owns. The commands pass the builders a resolved registry; the builders take `registry` as optional, and with `None` no Library Space adds its upload or check step. The step reads the package name from the Space's own manifest (`pyproject.toml` or `Cargo.toml`), not `_package_name`, which a combined Space has only one of; override `_get_package_name_from_pyproject_toml` or `_get_package_name_from_cargo_toml` to change it. It gets the version's files through `lookup_release(registry, package, version)` in `src/bakelib/spaces/lib/registry.py`, the one network call, which tests replace with a fake.
+- `RustLibSpace` (`src/bakelib/spaces/rust/lib.py`): its build builder takes `target` and adds the `rust-target` step through `RustSpace._with_rust_target(steps, target)`. `RustSpace` is not a Deployable, so it has no builder of its own; a wheel Space on `RustSpace` and `PythonLibSpace` calls the same helper in its builder.
 
-```python
-from bake import console
-from bakelib import BaseVersionedServiceSpace, params
+Rules the tree keeps:
 
-
-class ApiSpace(BaseVersionedServiceSpace):
-    service_name: str | None = "api"
-
-    def build(self, version: params.BuildVersionOption = None) -> None:
-        self.ctx.run(f"docker build -t api:{version} .")
-
-    def deploy(self, version: params.DeployVersionOption = None) -> None:
-        console.echo(f"Deploying api:{version}")
-```
-
-`bd` only computes and passes the version; it never writes it into manifests (`pyproject.toml`, `Cargo.toml`). A Space whose artifact reads them, such as a wheel built into an image, wraps its own `build` in the version bump context:
+- `bd` is `Steps.join(self.build(...), self.deploy(...))`, never `check-deploy`.
+- `fail_fast` is on for `build`, `deploy` and `bd`, off for `check-deploy`. No tiers.
+- `check-deploy` with no steps gets a `no-checks` step that prints "No checks for this project." and passes. It is a step, not a print in the body, because the body also runs at `--plan` and inside a join.
+- The base builders on each sibling take only what they know, with no `**options`; a Space's builder ends in `**options` and relays them to `super()`, so an unknown option fails with `unexpected keyword argument`. A builder adds only optional parameters over its parent's, so no override needs `# ty: ignore[incompatible-method-override]`: `SteppedOptions` is a closed TypedDict (PEP 728), the deploy builder's `version`, `BaseLibSpace`'s `registry` and its build builder's `target` default to `None` (`PythonLibSpace` and `RustLibSpace` both declare `target`, so either can come first in a combined Space), and `deploy`, `bd` and `check-deploy` take `version` first, as their base does.
 
 ```python
-class WheelApiSpace(PythonSpace, BaseVersionedServiceSpace):
-    def build(self, version: params.BuildVersionOption = None) -> None:
-        with self._version_bump_context(version):
-            self.ctx.run(f"docker build -t api:{version} .")
+from functools import partial
+
+from bake import Step, Steps
+from bakelib import BaseVersionedDeployableSpace, PythonSpace
+
+
+class WheelApiSpace(PythonSpace, BaseVersionedDeployableSpace):
+    def _get_build_steps(self, version: str, **options: object) -> Steps[Step]:
+        steps = super()._get_build_steps(version, **options)
+        steps.add({"image-build": Step(lambda: self.ctx.run(f"docker build -t api:{version} ."))})
+        # bd writes no manifest; a Space whose artifact reads one wraps its steps in the bump
+        return steps.add_context("build-version", partial(self._version_bump_context, version))
 ```

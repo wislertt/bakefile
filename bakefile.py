@@ -4,7 +4,7 @@ import sys
 from collections.abc import Mapping
 from pathlib import Path
 from textwrap import dedent
-from typing import Annotated
+from typing import Annotated, Any
 
 import typer
 import zerv
@@ -17,6 +17,7 @@ from bake import (
 )
 from bakelib import (
     BaseFactory,
+    DeployJob,
     ForeachCommand,
     LintStep,
     LintSteps,
@@ -27,6 +28,8 @@ from bakelib import (
     PythonLibSpace,
     RenovateSpace,
     SecurityGitHubActionsSpace,
+    TestStep,
+    TestTier,
     UpdateStep,
     UpdateSteps,
     ZervFlowFactory,
@@ -39,10 +42,7 @@ from bakelib.factories import (
     FACTORY_TERMS,
     GlossaryTopic,
 )
-from bakelib.spaces.github_actions import (
-    ZERV_FLOW_PYTHON_LIB,
-    ZervFlowJobs,
-)
+from bakelib.spaces.github_actions import ZERV_FLOW_PYTHON_LIB
 from scripts.bench_startup.scenarios import scenario_help
 from scripts.demo import DemoBakebook
 from scripts.locked_pins import (
@@ -93,8 +93,10 @@ class MyBakebook(
         "check": ForeachCommand(),
     }
 
-    def test(self, durations: params.DurationsOption = None) -> None:
-        self._test(tests_paths="tests/unit/", parallel=True, durations=durations)
+    def _pytest_step(self, tests_paths: str, *, tier: TestTier, **test_options: Any) -> TestStep:
+        return super()._pytest_step(
+            tests_paths, tier=tier, parallel=True, coverage_report=tier != "e2e", **test_options
+        )
 
     @command(help="Refresh the templates' expected files, then sync this repo's managed files")
     def update_expected(self) -> None:
@@ -103,12 +105,6 @@ class MyBakebook(
             env={"BAKE_UPDATE_EXPECTED": "1"},
         )
         self.ctx.run("uv run bake mc sync")
-
-    @command(help="Run end-to-end tests (slow)")
-    def test_e2e(self, durations: params.DurationsOption = None) -> None:
-        self._test(
-            tests_paths="tests/e2e/", coverage_report=False, parallel=True, durations=durations
-        )
 
     def _get_mise_tools(self) -> set[str]:
         mise_tools = super()._get_mise_tools()
@@ -119,11 +115,13 @@ class MyBakebook(
         # bakefile is the product here, so its own words are shared domain terms
         return [BAKEFILE_TOPIC.with_terms(FACTORY, FACTORY_SLOT, *FACTORY_TERMS)]
 
-    def _get_zerv_flow_jobs(self) -> ZervFlowJobs:
-        jobs = super()._get_zerv_flow_jobs()
-        # ci declares no job here; the section holds the hand-written test-PyPI job
-        jobs.ci.deploy_without_env.shown = True
-        return jobs
+    def _get_deploy_jobs(self) -> list[DeployJob]:
+        return [
+            DeployJob("cd", "pypi"),
+            DeployJob("cd", "test-pypi", allow_fail=True),
+            DeployJob("ci", "test-pypi", allow_fail=True, when="pre-release-label"),
+            DeployJob("ci", "pypi", when="release-candidate"),
+        ]
 
     def _get_update_steps(self, **options: object) -> UpdateSteps:
         # alone, so after the project batch: locked-pins re-locks what uv-upgrade wrote

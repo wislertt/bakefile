@@ -4,4 +4,10 @@ pin_zerv_versioning_wislertt_zerv
 pin_create_version_prefix_tags_wislertt_zerv
 versioning
 checks
+deploy_pypi_runs_on
+deploy_pypi_timeout
+pin_deploy_actions_checkout
+pin_deploy_jdx_mise_action
+pin_deploy_actions_download_artifact
+deploy_steps
 deploy_without_env
