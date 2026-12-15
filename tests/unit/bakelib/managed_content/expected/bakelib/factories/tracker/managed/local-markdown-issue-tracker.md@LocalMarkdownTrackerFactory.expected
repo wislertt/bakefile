@@ -23,7 +23,7 @@ Wherever a skill says `.scratch/`, it means `.tracker/active/`: a skill's `.scra
 - Comments and history append under a `## Comments` heading
 - Commit spec and ticket files on the branch implementation starts from, so workers see them. For multi-ticket features, use an integration branch: workers branch from it and merge back, status changes ride along with each merge, and the integration branch lands on `main` as one squash merge.
 - A spec that must reach `main` before it finishes stays in `active/` on `main`
-- A spec is completed when every ticket in its `issues/` is `resolved` (every child ticket, for a `/wayfinder` map); a folder with no tickets yet stays active. Only a retro archives: a retro moves every completed spec from `active/` to `archive/`, then deletes it once read.
+- A spec is completed when every ticket in its `issues/` is `resolved` (every child ticket, for a `/wayfinder` map); a folder with no tickets yet stays active. Move a completed spec from `active/` to `archive/` once it completes; a retro moves any completed spec still in `active/`, then deletes what it read from `archive/`.
 - Research for a spec goes in `.tracker/active/<slug>/research/`
 
 ### Promoting a backlog item

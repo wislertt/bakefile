@@ -103,7 +103,7 @@ hash = "sha256:1744129badaab7f2373e7c33fa7da2689dfbad57b74c27dbe4e545e96908b3f2"
 
 [managed-content."docs/agents/issue-tracker.md"]
 template = "bakelib.factories.tracker:local-markdown-issue-tracker.md"
-hash = "sha256:620380f1a7e585fe88c1a945a333eeecab58616c319225bbececa3e18372b28e"
+hash = "sha256:8728256d0b2a9f52ccdb08d099de83458836be3388de05882e2525491db01bc0"
 
 [managed-content."docs/agents/pstack/LICENSE.md"]
 template = "bakelib.factories:pstack-license.md"
