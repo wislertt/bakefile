@@ -242,7 +242,7 @@ class GitHubSettingsSpace(BaseSpace):
             # logged out, offline or no GitHub remote: a check that cannot run never nags
             lines = (result.stderr or "").strip().splitlines()
             return Skip(lines[0] if lines else "gh label list failed")
-        on_github = {label["name"] for label in json.loads(result.stdout)}
+        on_github = {label["name"] for label in json.loads(result.stdout or "[]")}
         # exact names, as the app compares them
         findings = []
         if missing := sorted(listed - on_github):

@@ -44,7 +44,6 @@ def no_gh(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
 
 @pytest.fixture
 def gh_on_path(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    # never run: the stub answers every gh call
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()
     for name in ("gh", "gh.exe"):
@@ -67,7 +66,8 @@ def _stub_gh(
         calls.append(text)
         if fail:
             return subprocess.CompletedProcess(cmd, 1, stdout="", stderr=fail)
-        stdout = json.dumps([{"name": name} for name in labels])
+        # gh prints nothing, not [], for a repo with no labels
+        stdout = json.dumps([{"name": name} for name in labels]) if labels else ""
         return subprocess.CompletedProcess(cmd, 0, stdout=stdout, stderr="")
 
     monkeypatch.setattr(Context, "run", run)
@@ -169,6 +169,20 @@ class TestComparison:
         assert "missing on GitHub: pre-release" in warning
         assert "default branch" in warning
         assert "https://github.com/apps/settings" in warning
+
+    def test_warns_about_every_listed_label_when_the_repo_has_none(
+        self,
+        project: Path,
+        mock_ctx: Context,
+        capsys: pytest.CaptureFixture,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        _stub_gh(monkeypatch)
+
+        _setup_dev(LabelledSpace, project, mock_ctx, capsys)
+
+        [warning] = _warnings(mock_ctx)
+        assert "missing on GitHub: deploy, pre-release." in warning
 
     def test_no_warning_when_github_holds_exactly_the_listed_labels(
         self,
