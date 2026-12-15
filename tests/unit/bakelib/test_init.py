@@ -63,6 +63,7 @@ EXPORTS = {
     "SubBakebook",
     "Migration",
     "MintlifySpace",
+    "NodeLibSpace",
     "NpmSpace",
     "OptIn",
     "ProdEnvBakebook",

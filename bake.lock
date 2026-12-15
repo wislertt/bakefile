@@ -3,7 +3,8 @@ revision = 1
 
 [managed-content.".github/renovate.json5"]
 template = "bakelib.spaces.misc:renovate.json5"
-hash = "sha256:86d5f5f8e403cc7876f5d1f2229bdeb07d4db25bc549cb28badb776e1b17edf8"
+hash = "sha256:91e9336e7ae1eb6ff05d5face446c7eec9812580da774f74059fda011d07c891"
+editable.repo = "    customManagers: [\n        {\n            customType: \"regex\",\n            managerFilePatterns: [\"/^src/bakelib/spaces/node/verdaccio\\\\.py$/\"],\n            matchStrings: [\n                '\"(?<depName>verdaccio/verdaccio):(?<currentValue>[^@\"]+)@(?<currentDigest>sha256:[a-f0-9]+)\"',\n            ],\n            datasourceTemplate: \"docker\",\n        },\n    ],\n"
 
 [managed-content.".github/workflows/build.yml"]
 template = "bakelib.spaces.github_actions:build.yml"
@@ -11,12 +12,12 @@ hash = "sha256:0a46364bf94c3bb013f5cbca3243d321aa8fe37ddbe6932724fd2acd922f3229"
 
 [managed-content.".github/workflows/cd.yml"]
 template = "bakelib.spaces.github_actions:cd.yml"
-hash = "sha256:19fda927bef46f7f7dc9859438765bc08a9cbb422a2b2e8e56a728257abe8167"
+hash = "sha256:71a9b4f67e0ef5e679292b326702f0b980de4ca3d92cfe7765892f14fb1de6f5"
 editable.checks = "    demo:\n        uses: $/.github/workflows/demo.yml\n"
 
 [managed-content.".github/workflows/ci.yml"]
 template = "bakelib.spaces.github_actions:ci.yml"
-hash = "sha256:ee810775c2b09d0ea947e3a2149baae23146c3ed0dadd28d3cc7121f216ed146"
+hash = "sha256:70f667bb6c459b7fea59944f52ec3ad6f7a4141940bab114794ef15a0aaad3c2"
 editable.checks = "    demo:\n        uses: $/.github/workflows/demo.yml\n"
 
 [managed-content.".github/workflows/lint.yml"]

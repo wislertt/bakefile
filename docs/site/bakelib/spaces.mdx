@@ -11,7 +11,7 @@ pip install "bakefile[lib]"
 
 bakelib is optional. bakefile works without it, and you can write your own Bakebook classes if you prefer different conventions.
 
-A **Space** is a Bakebook preconfigured for a project type. Spaces share a common base and compose through inheritance: `BaseSpace` holds the shared tasks (lint, clean, setup-dev, tools, update, version), then `PythonSpace` and `RustSpace` add language-specific lint, test, and tool setup, and `PythonLibSpace` and `RustLibSpace` add building and uploading to a Registry on top. `BaseNodeSpace` does the same for Node, and `BunSpace` and `NpmSpace` name its package manager. `PreCommitSpace`, `GitHubActionsSpace`, `RenovateSpace`, `DvcSpace`, `MintlifySpace`, `BaseDeployableSpace`, `SubmodulesSpace`, and `TrivySpace` extend `BaseSpace` directly; `SecurityGitHubActionsSpace` and `ZervFlowGitHubActionsSpace` build on `GitHubActionsSpace`. A repo lists the ones it wants.
+A **Space** is a Bakebook preconfigured for a project type. Spaces share a common base and compose through inheritance: `BaseSpace` holds the shared tasks (lint, clean, setup-dev, tools, update, version), then `PythonSpace` and `RustSpace` add language-specific lint, test, and tool setup, and `PythonLibSpace` and `RustLibSpace` add building and uploading to a Registry on top. `BaseNodeSpace` does the same for Node, and `BunSpace` and `NpmSpace` name its package manager; `NodeLibSpace` adds uploading to npm, combined with one of them. `PreCommitSpace`, `GitHubActionsSpace`, `RenovateSpace`, `DvcSpace`, `MintlifySpace`, `BaseDeployableSpace`, `SubmodulesSpace`, and `TrivySpace` extend `BaseSpace` directly; `SecurityGitHubActionsSpace` and `ZervFlowGitHubActionsSpace` build on `GitHubActionsSpace`. A repo lists the ones it wants.
 
 How these helpers earn their keep across real repos: [bakefile in practice: the supporting cast](https://wisl.dev/blog/bakefile-supporting-cast/).
 
@@ -23,6 +23,7 @@ How these helpers earn their keep across real repos: [bakefile in practice: the 
 - `RustSpace` - Rust lint, tool setup, and update (cargo sort and fmt; clippy with `bake lint -s`; rustup, cargo)
 - `PythonLibSpace` - `PythonSpace` plus `build`, `deploy` and `bd` (PyPI / TestPyPI) ([Libraries](#libraries))
 - `RustLibSpace` - `RustSpace` plus `deploy` and `bd` (crates.io) ([Libraries](#libraries))
+- `NodeLibSpace` - `deploy` and `check-deploy` to npm, with a Rehearsal on a throwaway Verdaccio; combine it with `BunSpace` or `NpmSpace` ([npm Libraries](#npm-libraries))
 - `BunSpace`, `NpmSpace` - Node repos on `BaseNodeSpace`: setup, lint, test and build through the repo's `package.json` scripts with an explicit package manager ([Node Spaces](/bakelib/node))
 - `GitHubActionsSpace` - GitHub Actions linting and updates; it manages no files of its own, so it works with managed content off. Lint runs jactionlint with shellcheck, and `bake lint -s` adds its online checks. `jactionlint_profile` defaults to `pedantic`, the strictest profile, which every workflow bakelib writes passes; set it to `default` (actionlint and zizmor's regular audits), `correctness` (actionlint's checks only), or `None` to use the `profile` of `.github/jactionlint.yaml`. The one exception is its `mutable-runner-label` warning: runner labels in those workflows are the `-latest` ones inside editable `runs-on` blocks, so either set `mutable-runner-label: off` under `rules` in `.github/jactionlint.yaml` or edit a block to a fixed label. Its `remove-actionlint` Migration replaces `actionlint` with `jactionlint` and `shellcheck` in the project's mise config, so `bake update` alone moves a repo over. It also includes `CiVars`, so `self.ci` and `self.github_actions` read the `CI` and `GITHUB_ACTIONS` environment variables (both `False` locally); a Bakebook without it can list `CiVars` as a base
 - `SecurityGitHubActionsSpace` - `GitHubActionsSpace` plus the security workflow (trivy and gitleaks); a files-only Space, so it needs managed content on ([Managed content](/bakelib/managed-content)); root bakebook only
@@ -128,10 +129,11 @@ BaseDeployableSpace          build, deploy, bd, check-deploy (no --version)
 BaseVersionedDeployableSpace build --version, deploy --version, bd --version (resolved once), check-deploy --version
 └── BaseLibSpace             deploy --version --registry --token --dry-run, check-deploy --registry
     ├── PythonLibSpace       registries test-pypi, pypi
-    └── RustLibSpace         registry crates; build --target
+    ├── RustLibSpace         registry crates; build --target
+    └── NodeLibSpace         registries npm, local-npm
 ```
 
-A Service project subclasses one of the first two directly; a Library uses `PythonLibSpace` or `RustLibSpace` ([Libraries](#libraries)). All four commands are [stepped commands](/concepts/stepped-commands): each starts with no steps (`build` with its stack Spaces' steps, below), and you add yours by name in its builder (`_get_build_steps`, `_get_deploy_steps`, `_get_check_deploy_steps`), so `--plan`, `--include` and `--exclude` work on each.
+A Service project subclasses one of the first two directly; a Library uses `PythonLibSpace`, `RustLibSpace` or `NodeLibSpace` ([Libraries](#libraries)). All four commands are [stepped commands](/concepts/stepped-commands): each starts with no steps (`build` with its stack Spaces' steps, below), and you add yours by name in its builder (`_get_build_steps`, `_get_deploy_steps`, `_get_check_deploy_steps`), so `--plan`, `--include` and `--exclude` work on each.
 
 - `bd` is a join of `build` and `deploy`: `bake bd` runs the steps `bake build` then `bake deploy` would, in one plan. It does not run `check-deploy`.
 - `check-deploy` checks that the deployment succeeded and is healthy, and runs after `deploy`. With no steps it prints "No checks for this project." and passes, so CI can call it unconditionally.
@@ -201,7 +203,7 @@ bake check-deploy --registry pypi --version 1.2.0   # check that the release lan
 - For a one-off, such as a new crate's first upload, pass `--token` or set `BAKE_PUBLISH_TOKEN`. bake keeps no publish token anywhere: no vault, no keyring.
 - `bake -n deploy` is a Dry run: it prints the upload command and reads no token, uploads nothing and writes nothing, with or without `--token`.
 - `bake deploy --dry-run` runs the Registry tool's own check without a token and uploads nothing: `uv publish --dry-run` or `cargo publish --dry-run`. It has no short form, since `-n` after the command is `--no-tiers`. On a Python Library with no wheel in `dist/`, its `build-if-needed` step runs `bake build` first, at `--version` when given, else at the version zerv resolves; `bd --dry-run` builds at its own version, so that step finds the wheel and skips. Without `--dry-run`, an empty `dist/` still fails with "Run 'bake build' first". With `bake -n` as well, `-n` wins and bake only prints.
-- Each Library Space checks the `--registry` values it owns and adds its upload step only for those: `PythonLibSpace` takes `test-pypi` (the default) and `pypi`, `RustLibSpace` takes `crates` (the default). Without `--registry`, a Space that combines both, such as `class MySpace(RustLibSpace, PythonLibSpace)`, uses the default of whichever comes first in its bases. A value no Space owns fails with "Invalid registry".
+- Each Library Space checks the `--registry` values it owns and adds its upload step only for those: `PythonLibSpace` takes `test-pypi` (the default) and `pypi`, `RustLibSpace` takes `crates` (the default), `NodeLibSpace` takes `npm` and `local-npm` (no default). Without `--registry`, a Space that combines both, such as `class MySpace(RustLibSpace, PythonLibSpace)`, uses the default of whichever comes first in its bases. A value no Space owns fails with "Invalid registry".
 - Each Registry has its own version format: `deploy --version` and `check-deploy` give PyPI and TestPyPI the PEP 440 form and crates.io the SemVer form, so `--version 0.0.111-beta.1.post.2` is `0.0.111b1.post2` on PyPI. `check-deploy` looks up the name in `pyproject.toml` on PyPI and TestPyPI and the name in `Cargo.toml` on crates.io, so a Space that combines both needs no override when the wheel and the crate have different names.
 - `RustLibSpace`'s `deploy` takes `--version`, since `cargo publish` packs from source at upload time: inside the `deploy-version` context, which writes the version into `Cargo.toml` and restores it after, it cleans `target/package`, then runs `cargo publish`. Without `--version`, the version comes from git through zerv. A PyPI upload resolves no version, even in a Space that combines both, since `dist/` already carries it. `bd --version` gives both members the same version.
 - In CI, crates.io takes a token from `rust-lang/crates-io-auth-action`: pass its output as `BAKE_PUBLISH_TOKEN` (or `--token`), and bake hands it to cargo as `CARGO_REGISTRY_TOKEN`.
@@ -243,6 +245,109 @@ class MyBakebook(RustSpace, PythonLibSpace):
 
 bakebook = MyBakebook()
 ```
+
+#### npm Libraries
+
+`NodeLibSpace` publishes a Library to npm as one or more packages, in Publish phases: every package of a phase is on npm before the next phase starts, such as per-platform binary packages before the package that depends on them. It brings no package manager of its own, so combine it with a Node Space: `class MyBakebook(BunSpace, NodeLibSpace)`. It takes no `--registry` default, so pass one of its two registries:
+
+```bash
+bake deploy --registry npm --version 1.2.0-rc.1 --dry-run   # print every publish, upload nothing
+bake deploy --registry local-npm --version 1.2.0            # Rehearsal on a throwaway Verdaccio
+bake deploy --registry npm --version 1.2.0                  # upload, from GitHub Actions only
+bake check-deploy --registry npm --version 1.2.0            # check every package landed
+```
+
+Your Space implements three hooks; each one it leaves out fails with "`<Space>` must implement `<hook>`()" when a command needs it:
+
+- `_npm_packages()` returns the package names of each Publish phase, as `list[list[str]]`, without packing anything. Only `check-deploy` calls it, so it runs without the build artifacts.
+- `_npm_publish_phases(version)` packs the tarballs at `version` and returns them per Publish phase, as `list[list[Path]]`. Write them under a folder of your own, such as `target/npm/`. A generated deploy job downloads each build leg's `dist-<target>` artifact into `artifacts/` first, so the hook can read a platform's binaries there.
+- `_npm_rehearse(registry_url, version)` installs the package at `version` from the Verdaccio at `registry_url` into a temp project and runs it, failing when the installed package does not work.
+
+```python
+import json
+from pathlib import Path
+
+from bakelib import BunSpace, NodeLibSpace
+
+OUT = Path("target/npm")
+
+
+class MyBakebook(BunSpace, NodeLibSpace):
+    def _npm_packages(self) -> list[list[str]]:
+        return [["my-lib"]]
+
+    def _npm_publish_phases(self, version: str) -> list[list[Path]]:
+        self._run_script("build")
+        OUT.mkdir(parents=True, exist_ok=True)
+        self.ctx.run(f"npm version {version} --no-git-tag-version --allow-same-version")
+        result = self.ctx.run(
+            f"npm pack --json --pack-destination {OUT}", capture_output=True, stream=False
+        )
+        return [[OUT / packed["filename"] for packed in json.loads(result.stdout)]]
+
+    def _npm_rehearse(self, registry_url: str, version: str) -> None:
+        self.ctx.run(f"npx --yes --registry {registry_url} my-lib@{version} --version")
+
+
+bakebook = MyBakebook()
+```
+
+`deploy --registry npm` has four steps:
+
+- `npm-version-check` refuses a version with `+` build metadata, which npm drops, so two builds would collide on one npm version. On a GitHub Actions `pull_request` run it also refuses a version npm would publish under `latest` (see the dist-tag rule below), so a pull request never moves what users install by default.
+- `npm-cli-check` refuses an npm CLI older than 11.5.1, which trusted publishing needs, also in a dry run, before anything is packed. Install node from mise so npm comes with it.
+- `npm-pack` calls `_npm_publish_phases(version)`. Each tarball must hold the package at `version`, or the upload fails naming it.
+- `npm-publish` uploads every Publish phase in order. Before each upload it asks npm (`npm view <name>@<version> version --prefer-online`) and skips a package npm already has, so a re-run after a partial failure finishes the release. A publish npm refuses for a version it then serves counts as a skip too, since a re-run inside npm's publish lag sees the version missing first. A lookup that fails (not a 404) fails the upload instead of reading as absent, so a network error never triggers a duplicate publish. After each phase but the last, the step asks npm every 10 seconds until it serves every package of the phase, and fails after 600 seconds, before the next phase: npm accepts a publish at once and serves it minutes later. It ends with a summary such as `npm-publish: 6 uploaded, 3 skipped`.
+
+The **dist-tag rule**: a version with a prerelease part (`1.2.0-rc.1`) is published under the `pre-release` dist-tag, any other under `latest`, so `npm install my-lib` never gets a prerelease. The tag is not configurable.
+
+`npm` uploads by trusted publishing only, with no token: outside GitHub Actions `deploy --registry npm` fails before the upload with "npm uploads by trusted publishing, which needs the OIDC token only GitHub Actions gives a job. Pass --dry-run to see the publishes." `deploy --registry npm --dry-run` runs the checks and the pack, then prints each publish in phase order, `Would publish my-lib@1.2.0-rc.1 under pre-release` and its `npm publish` command, and uploads nothing.
+
+**Trusted publisher setup.** The generated `deploy-npm` job in ci and cd calls one reusable workflow, `.github/workflows/deploy-npm.yml`, and grants it `id-token: write` ([Deploy jobs](/bakelib/managed-content)). npm checks only the calling workflow, so ci and cd share the one upload file, and the trusted publisher names the caller, not `deploy-npm.yml`: add one for `cd.yml` to every package of every Publish phase, and one for `ci.yml` too when ci deploys to npm. npm sets up a trusted publisher only on a package that already exists, so publish each new package once by hand first (`npm publish --access public`, since a scoped package is private on its first publish otherwise). bake keeps no npm token.
+
+**The Rehearsal.** `deploy --registry local-npm` is a Rehearsal: a full release to a throwaway Verdaccio, a local Test registry, then an install from it, to catch packaging breaks in CI. It does not gate the `npm` upload. Its steps are `npm-version-check`, `npm-cli-check` and `npm-pack` as above, then:
+
+- `verdaccio-start` runs Verdaccio in Docker (`verdaccio/verdaccio:6`, pinned by digest, which Renovate keeps current) on a free localhost port, with no uplinks, so every package comes from this run, and anonymous publish. It needs Docker on the runner or your machine.
+- `npm-publish` uploads every Publish phase to it, as the `npm` step does.
+- `npm-rehearse` calls `_npm_rehearse(registry_url, version)`.
+
+The steps run inside the `verdaccio` context, which removes the container and its temp files even after a failed step. A pull request may rehearse a `latest` version: Verdaccio is a Test registry, so the pull request refusal applies only to `npm`. `deploy --registry local-npm --dry-run` starts no container and prints the publishes as the `npm` dry run does; `bake -n deploy --registry local-npm` lists the Rehearsal steps in order, inside the `verdaccio` context, and runs nothing.
+
+To add steps around the Rehearsal publish, override `_add_rehearsal_steps(steps, rehearsal)`. Call `super()`, add your steps, then move bakelib's steps behind them with `steps.extend(name, after=...)`, which adds a wait without replacing the step. `rehearsal.publish(step, phases=None)` uploads to the Rehearsal's Verdaccio (the packed phases by default, or the ones you pass) and returns a report with `uploaded` and `skipped`; `rehearsal.phases` holds what `npm-pack` packed, which is empty under `bake -n` when your pack hook packs nothing in a Dry run. This publishes a partial first phase before `npm-publish` and checks that a second full publish skips everything:
+
+```python
+import typer
+
+from bake import Step, Steps
+from bakelib import BunSpace, NodeLibSpace
+from bakelib.spaces.node import Rehearsal
+
+
+class MyBakebook(BunSpace, NodeLibSpace):
+    def _add_rehearsal_steps(self, steps: Steps[Step], rehearsal: Rehearsal) -> Steps[Step]:
+        steps = super()._add_rehearsal_steps(steps, rehearsal)
+
+        def publish_partial() -> None:
+            rehearsal.publish("npm-publish-partial", [p[:3] for p in rehearsal.phases[:1]])
+
+        def publish_again() -> None:
+            if rehearsal.publish("npm-publish-again").uploaded:
+                raise typer.Exit(1)
+
+        steps.add(
+            {
+                "npm-publish-partial": Step(publish_partial, after="verdaccio-start"),
+                "npm-publish-again": Step(publish_again, after="npm-publish"),
+            }
+        )
+        return steps.extend("npm-publish", after="npm-publish-partial").extend(
+            "npm-rehearse", after="npm-publish-again"
+        )
+```
+
+`check-deploy --registry npm` has one step, `registry-has-version`. It calls `_npm_packages()` and looks each package up at the version on registry.npmjs.org, so it packs nothing. It prints `Present`, `Missing` or `Lookup failed` per package; while any is missing or failed it asks again, for those only, every 10 seconds for up to 600 seconds, since npm serves a new version minutes after the upload, then fails naming them. `deploy` and `check-deploy` both give npm the SemVer form of the version, never the PEP 440 one. `check-deploy --registry local-npm` has no checks, since the Rehearsal's Verdaccio is gone by then.
+
+For the generated CI and CD deploy jobs, list `DeployJob("cd", "npm")` and, say, `DeployJob("ci", "local-npm")` ([Deploy jobs](/bakelib/managed-content)). Both download each build leg's artifact into `artifacts/`, so they render only when your `zerv_flow` kind has `build.yml`, such as `ZERV_FLOW_PYTHON_LIB`; in a kind without it both are skipped, with no message.
 
 #### `publish` is deprecated
 

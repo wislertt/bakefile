@@ -64,6 +64,7 @@ class BakeSettings(BaseSettings):
 
     ci: bool = False
     github_actions: bool = False
+    github_event_name: str | None = None
     no_color: bool = False
     platform: PlatformType = Field(default_factory=_detect_platform)
     bake_reinvoked: bool = Field(default=False, alias=ENV__BAKE_REINVOKED)

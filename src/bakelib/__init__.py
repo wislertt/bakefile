@@ -73,7 +73,7 @@ if TYPE_CHECKING:
         SubmodulesSpace,
         TrivySpace,
     )
-    from bakelib.spaces.node import BaseNodeSpace, BunSpace, NpmSpace
+    from bakelib.spaces.node import BaseNodeSpace, BunSpace, NodeLibSpace, NpmSpace
     from bakelib.spaces.python import PythonLibSpace, PythonSpace
     from bakelib.spaces.rust import RustLibSpace, RustSpace
     from bakelib.utils import suppress
@@ -127,6 +127,7 @@ __all__ = [
     "MetaBakebook",
     "Migration",
     "MintlifySpace",
+    "NodeLibSpace",
     "NpmSpace",
     "OptIn",
     "PreCommitSpace",
@@ -237,7 +238,7 @@ _EXPORTS_BY_MODULE = {  # pre-3.15-lazy
         "SubmodulesSpace",
         "TrivySpace",
     ),
-    "bakelib.spaces.node": ("BaseNodeSpace", "BunSpace", "NpmSpace"),
+    "bakelib.spaces.node": ("BaseNodeSpace", "BunSpace", "NodeLibSpace", "NpmSpace"),
     "bakelib.spaces.python": ("PythonLibSpace", "PythonSpace"),
     "bakelib.spaces.rust": ("RustLibSpace", "RustSpace"),
 }
