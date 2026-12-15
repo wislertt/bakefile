@@ -260,12 +260,12 @@ bake -b my_tasks build
 
 ### Running Commands Across bakefile.py Files
 
-One run of `bake` loads one `bakefile.py` (ADR 0005). To run a command in several, a root `bakefile.py` uses bakelib's `MetaBakebook`, which declares its SubBakebooks and starts one `bake -C <dir>` process per SubBakebook through `ParallelCliTaskRunner` or `SequentialCliTaskRunner` (both take `fail_fast=True` to start no task after a failure). The `foreach` command group (one subcommand per entry of the `foreach_commands` table, built when the bakebook registers its commands) only forwards its flags to the protected `_foreach` step, which other commands of a subclass call directly. `_foreach` applies the `foreach_commands` table (a command's default arguments and concurrency) and gives each process its share of the concurrency budget in `_BAKE_CONCURRENCY_BUDGET`. User docs: `docs/site/bakelib/meta-bakebook.mdx`.
+One run of `bake` loads one `bakefile.py` (ADR 0005). To run a command in several, a root `bakefile.py` uses bakelib's `MetaBakebook`, which declares its SubBakebooks and starts one `bake -C <dir>` process per SubBakebook through `ParallelCliTaskRunner` or `SequentialCliTaskRunner` (both take `fail_fast=True` to start no task after a failure). The `foreach` command group (one subcommand per entry of the `foreach_commands` table, built when the bakebook registers its commands) only forwards its flags to the protected `_foreach` step, which other commands of a subclass call directly. `_foreach` applies the `foreach_commands` table (a command's default arguments and concurrency) and gives each process its share of the concurrency budget in `_BAKE_CONCURRENCY_BUDGET`. When the MetaBakebook's `env_var_name` variable (default `ENV`) is set, an entry whose `envs` lacks its value gives each of its tasks a `skip` reason (`no Env <env>`), so the runner never starts them; the run fails before any task when every selected task has one. The filter runs after `--include`, `--exclude` and a Foreach command's own `sub_bakebooks`. User docs: `docs/site/bakelib/meta-bakebook.mdx`.
 
 ```python
 from bakelib import MetaBakebook, SubBakebook
 
-bakebook = MetaBakebook(sub_bakebooks=["services/*", SubBakebook("infra", env={"ENV": "dev"})])
+bakebook = MetaBakebook(sub_bakebooks=["services/*", SubBakebook("infra", env_vars={"ENV": "dev"})])
 ```
 
 ```bash
@@ -425,7 +425,7 @@ A warning added while a step runs also marks that step's row, and the rows of th
 
 The run summary lives on the `BakefileObject` of one bake invocation (`ctx.obj.summary`, a `RunSummary` from `bake/ui/summary.py`), so nested and chained commands share it and a mock context starts empty. `bake`'s `main()` prints it in a `finally`, to stderr, after one blank line; it prints the traceback of an unhandled exception itself first, so the summary stays last. Read `ctx.summary.entries` in a test.
 
-A bake process that finds the internal variable `_BAKE_RUN_SUMMARY_FILE` set prints no summary: it writes its entries (with their `under` and output) and the step results of its tallies to that file as JSON at exit (`RunSummary.write`), and the bake that started it takes them into its own summary (`RunSummary.absorb`). `bake update` does this with `post-update`. A stepped command adds its tally with `summary.tally(message, steps)`, which keeps the `StepsResult` on the entry for that handover.
+A bake process that finds the internal variable `_BAKE_RUN_SUMMARY_FILE` set prints no summary: it writes its entries (with their `under` and output) and the step results of its tallies to that file as JSON at exit (`RunSummary.write`), and the bake that started it takes them into its own summary (`RunSummary.absorb`). `bake update` does this with `post-update`, and `bake foreach` with each SubBakebook, naming each absorbed entry after its path (`absorb(path, source=...)`). An absorbed warning marks the running step warned, as `warning()` does; inside a step, `_foreach` also marks it warned when a SubBakebook reports a warned step, since it adds no tally there. A stepped command adds its tally with `summary.tally(message, steps)`, which keeps the `StepsResult` on the entry for that handover.
 
 ### Hooks bakelib Spaces extend
 

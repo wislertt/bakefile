@@ -109,7 +109,7 @@ mise all tools are installed
 ✓ Setting up tools  1.8s                   ← bold name
 ```
 
-A step that exits 0 can end two more ways, set with `mark_step(status, note)` from `bake/ui/run/step.py` while it runs: `warned` (`! name  time`, yellow) and `skipped` (`- name  note  time`, dim). A `RunSummary.warning` added inside a step marks it, and every step around it, as warned. A non-zero exit always shows `✗`.
+A step that exits 0 can end two more ways, set with `mark_step(status, note)` from `bake/ui/run/step.py` while it runs: `warned` (`! name  time`, yellow) and `skipped` (`- name  note  time`, dim). A `RunSummary.warning` added inside a step, or a warning `RunSummary.absorb` takes in there, marks it, and every step around it, as warned. A non-zero exit always shows `✗`.
 
 `ctx.step` always passes `quiet_commands`, whatever the log verbosity (`bake -v` sets the log level only, ADR 0014): in a step shown as an open block (not collapsed, not folded into another, not a GitHub Actions group), a command that passes prints no result line, as the step's own line reports it. A failing command keeps its line. A plain command that wants to show every result line declares its own output flag and opens a `console.step(name)` without `quiet_commands`.
 
@@ -205,7 +205,8 @@ What is printed, the same on a terminal and piped:
 
 - No start lines. One result line per entry when it ends, names padded to the longest one.
 - A parallel entry's output is read line by line while it runs, stderr merged into stdout (`run_lines` in `bake/ui/run/main.py`), and kept. A failed entry's output follows its result line at once under a `│` gutter, in written order. On an interactive terminal a long line wraps with the gutter repeated; piped or in CI (GitHub Actions forces a terminal but is not interactive) it goes out whole.
-- The summary counts passed, failed and skipped (never started after a fail-fast stop), then lists the failed names only. A stepped command's tally also counts warned steps, and its skipped count includes the steps that returned `Skip`.
+- A `CliTask` with a `skip` reason never starts: its row reads `- name  skipped (<reason>)`, also under `--dry-run`. A sequential batch and a dry run print it in its declared place; a parallel batch prints it before every other row, since the other rows print as their entries end. MetaBakebook uses it for a SubBakebook without the Env.
+- The summary counts passed, failed and skipped (never started after a fail-fast stop, or a `skip` reason), then lists the failed names only. A stepped command's tally also counts warned steps, and its skipped count includes the steps that returned `Skip`.
 - `--dry-run` prints `● name  $ command` per entry and no summary.
 - A sequential batch prints `● name  $ command` before each entry and its result line after; the entry's raw output goes straight to the terminal in between (not captured, not changed, so prompts, colours and progress bars still work, and a failure is not printed twice). Then the same summary.
 - On an interactive POSIX terminal, a sequential entry shows the parallel live line (spinner, name, command, elapsed time) until it writes its first byte. The line is then erased, `● name` is printed, and the raw output follows. An entry that never writes ends as one result line. The child gets a pty for its output, so it still sees a terminal; stdin stays the real one, so prompts work. Elsewhere (CI, piped, a redirected stdout, Windows) the entry runs as above, with no spinner.
