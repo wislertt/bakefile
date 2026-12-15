@@ -181,3 +181,15 @@ class GitHubSettingsSpace(BaseSpace):
         # the repo block is the app's catch-all, so it is not read
         check = partial(_check_blocks, labels, settings)
         return replace(content, checks={**content.checks, _SETTINGS: check})
+
+
+class SquashMergeGitHubSettingsSpace(GitHubSettingsSpace):
+    def _get_github_repository_settings(self) -> list[GitHubRepositorySetting]:
+        return [
+            *super()._get_github_repository_settings(),
+            GitHubRepositorySetting("allow_squash_merge", True),
+            GitHubRepositorySetting("allow_merge_commit", False),
+            GitHubRepositorySetting("allow_rebase_merge", False),
+            GitHubRepositorySetting("squash_merge_commit_title", "PR_TITLE"),
+            GitHubRepositorySetting("squash_merge_commit_message", "COMMIT_MESSAGES"),
+        ]
