@@ -1,7 +1,8 @@
 import functools
 import glob
+import os
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass, field, replace
+from dataclasses import InitVar, dataclass, field, replace
 from fnmatch import fnmatchcase
 from pathlib import Path
 from typing import Annotated, ClassVar
@@ -34,11 +35,34 @@ from bake.utils._concurrency import auto_concurrency
 from bake.utils.constants import DEFAULT_FILE_NAME
 from bake.utils.settings import ENV__BAKE_CONCURRENCY_BUDGET
 
+ENV_DEPRECATED = (
+    "'SubBakebook(env=...)' is deprecated: pass env_vars, which takes the same mapping."
+)
+
+
+@functools.cache
+def _warn_env_deprecated() -> None:
+    console.warning(ENV_DEPRECATED)
+
 
 @dataclass(frozen=True)
 class SubBakebook:
     path: str
-    env: dict[str, str] = field(default_factory=dict)
+    env_vars: Mapping[str, str] = field(default_factory=dict)
+    # None offers every Env
+    envs: Sequence[str] | None = None
+    env: InitVar[Mapping[str, str] | None] = None
+
+    def __post_init__(self, env: Mapping[str, str] | None) -> None:
+        if self.envs is not None:
+            # a tuple, so a list and a tuple of the same Envs compare equal
+            object.__setattr__(self, "envs", tuple(self.envs))
+        if env is None:
+            return
+        if self.env_vars:
+            raise TypeError("SubBakebook takes env_vars or its deprecated alias env, not both")
+        _warn_env_deprecated()
+        object.__setattr__(self, "env_vars", dict(env))
 
 
 @dataclass(frozen=True)
@@ -129,7 +153,7 @@ def _check_same_settings(name: str, first: SubBakebook, second: SubBakebook) -> 
     if replace(first, path="") != replace(second, path=""):
         raise _fail(
             f"SubBakebook {name!r} is reached by entries {first.path!r} and {second.path!r} "
-            "with different env"
+            "with different env_vars or envs"
         )
 
 
@@ -209,6 +233,18 @@ class MetaBakebook(Bakebook):
     sub_bakebooks: Annotated[list[str | SubBakebook], Field(default_factory=list)]
     foreach_concurrency: int = 0
     foreach_commands: Annotated[Mapping[str, ForeachCommand], Field(default_factory=dict)]
+    env_var_name: str = "ENV"
+
+    @model_validator(mode="after")
+    def _check_envs_and_env_vars(self) -> "MetaBakebook":
+        for entry in self.sub_bakebooks:
+            sub = _as_sub_bakebook(entry)
+            if sub.envs is not None and self.env_var_name in sub.env_vars:
+                raise ValueError(
+                    f"SubBakebook {sub.path!r} declares envs and also sets "
+                    f"{self.env_var_name!r} in env_vars: drop one"
+                )
+        return self
 
     @model_validator(mode="after")
     def _check_foreach_sub_bakebooks(self) -> "MetaBakebook":
@@ -347,9 +383,30 @@ class MetaBakebook(Bakebook):
                 tasks[name] = CliTask(
                     name=name,
                     command=[*_bake_args(bakefile), *args],
-                    env={**spawn_env(bakefile.parent, prepend_venv=True), **sub.env},
+                    env={**spawn_env(bakefile.parent, prepend_venv=True), **sub.env_vars},
+                    skip=self._env_skip(sub),
                 )
         return list(tasks.values())
+
+    def _env(self) -> str:
+        return os.environ.get(self.env_var_name, "")
+
+    def _env_skip(self, sub: SubBakebook) -> str:
+        env = self._env()
+        if not env or sub.envs is None or env in sub.envs:
+            return ""
+        return f"no Env {env}"
+
+    def _check_some_offer_the_env(self, tasks: list[CliTask]) -> None:
+        if not tasks or not all(task.skip for task in tasks):
+            return
+        declared: dict[str, None] = {}
+        for entry in self.sub_bakebooks:
+            declared.update(dict.fromkeys(_as_sub_bakebook(entry).envs or ()))
+        raise _fail(
+            f"No SubBakebook to run offers Env {self._env()!r}. "
+            f"Declared Envs: {', '.join(declared)}"
+        )
 
     def _sub_bakebook_names(self) -> tuple[str, ...]:
         return tuple(task.name for task in self._get_tasks([]))
@@ -395,8 +452,9 @@ class MetaBakebook(Bakebook):
             options.include,
             options.exclude,
         )
+        self._check_some_offer_the_env(tasks)
         budget = self._concurrency(name, options.concurrency) or auto_concurrency()
-        at_once = max(1, min(budget, len(tasks)))
+        at_once = max(1, min(budget, sum(1 for task in tasks if not task.skip)))
         # an auto run in a SubBakebook reads its share as its cap, so the runs share one budget
         share = {ENV__BAKE_CONCURRENCY_BUDGET: str(max(1, budget // at_once))}
         tasks = [replace(task, env={**(task.env or {}), **share}) for task in tasks]

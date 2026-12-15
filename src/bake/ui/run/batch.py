@@ -15,7 +15,7 @@ from rich.live import Live
 from rich.text import Text
 
 from bake.ui import console
-from bake.ui.look import print_lines, to_ansi
+from bake.ui.look import print_lines, result_line, to_ansi
 from bake.ui.run.display import (
     BatchDisplay,
     Entry,
@@ -51,6 +51,8 @@ class CliTask:
     command: CmdType
     cwd: Path | str | None = None
     env: SubprocessEnv | None = None
+    # a reason here means the task never starts: its row says skipped and why
+    skip: str = ""
 
 
 @dataclass(frozen=True, slots=True)
@@ -100,7 +102,8 @@ class CliTaskRunner:
         show_summary: bool = True,
         fail_fast: bool = False,
     ) -> None:
-        self.tasks = tasks
+        self.tasks = [task for task in tasks if not task.skip]
+        self.skipped = [task for task in tasks if task.skip]
         self.dry_run = dry_run
         self.fail_fast = fail_fast
         self.show_summary = show_summary
@@ -109,6 +112,7 @@ class CliTaskRunner:
         # inside a step the rows sit under it, and line up with its row where they can
         self._indent = ROW_INDENT * step_depth()
         self._name_width = max(0, outer.name_width - self._indent) if outer is not None else 0
+        self._name_width = max([self._name_width, *(len(task.name) for task in self.skipped)])
         # a step's live row holds the rows, so the step's row stays above them
         window = outer.window if outer is not None else None
         self._window = window if isinstance(window, StepWindow) else None
@@ -123,19 +127,35 @@ class CliTaskRunner:
         self.completed = []
         self._display = self._make_display()
         if current_step() is not None:
-            widen_step(self._indent + max((len(task.name) for task in self.tasks), default=0))
+            names = [task.name for task in [*self.tasks, *self.skipped]]
+            widen_step(self._indent + max(map(len, names), default=0))
+        self._print(self._skipped_lines())
         if self.dry_run:
             self._print(self._display.dry_run())
             return
         self._t0 = time.monotonic()
         self._run_tasks()
         if self.show_summary:
-            self._print(self._display.summary(self._now()))
+            self._print(self._display.summary(self._now(), skipped=len(self.skipped)))
         if any(item.result.returncode for item in self.completed):
             raise typer.Exit(1)
 
     def _run_tasks(self) -> None:
         raise NotImplementedError
+
+    def _skipped_lines(self) -> list[Text]:
+        return [
+            result_line(
+                task.name,
+                0,
+                0.0,
+                name_width=self._name_width,
+                status="skipped",
+                note=f"skipped ({task.skip})",
+                indent=self._indent,
+            )
+            for task in self.skipped
+        ]
 
     def _print(self, lines: list[Text]) -> None:
         if self._window is not None:

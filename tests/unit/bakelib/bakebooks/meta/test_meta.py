@@ -15,6 +15,7 @@ from bake.ui.logger import strip_ansi
 from bake.utils.settings import ENV__BAKE_CONCURRENCY_BUDGET
 from bakelib import BaseSpace, LintStep, LintSteps, MetaBakebook
 from bakelib.bakebooks.meta import ForeachCommand, SubBakebook
+from bakelib.bakebooks.meta import bakebook as meta_module
 from tests.utils.stepped import lint_steps
 
 
@@ -187,7 +188,7 @@ class TestForeachForwarding:
     ) -> None:
         bakebook = MetaBakebook(
             foreach_commands=DECLARED,
-            sub_bakebooks=[SubBakebook("infra", env={"ENV": "dev"}), "apps/web"],
+            sub_bakebooks=[SubBakebook("infra", env_vars={"ENV": "dev"}), "apps/web"],
         )
 
         invoke(bakebook, ["foreach", "deploy"])
@@ -232,7 +233,7 @@ class TestSubBakebooks:
     ) -> None:
         bakebook = MetaBakebook(
             foreach_commands=DECLARED,
-            sub_bakebooks=["apps/*", SubBakebook("infra", env={"ENV": "dev"})],
+            sub_bakebooks=["apps/*", SubBakebook("infra", env_vars={"ENV": "dev"})],
         )
 
         invoke(bakebook, ["foreach", "lint"])
@@ -249,7 +250,8 @@ class TestSubBakebooks:
         self, runners: dict[str, list[FakeRunner]]
     ) -> None:
         bakebook = MetaBakebook(
-            foreach_commands=DECLARED, sub_bakebooks=[SubBakebook("apps/*", env={"ENV": "dev"})]
+            foreach_commands=DECLARED,
+            sub_bakebooks=[SubBakebook("apps/*", env_vars={"ENV": "dev"})],
         )
 
         invoke(bakebook, ["foreach", "lint"])
@@ -266,8 +268,8 @@ class TestSubBakebooks:
         bakebook = MetaBakebook(
             foreach_commands=DECLARED,
             sub_bakebooks=[
-                SubBakebook("apps/*", env={"ENV": "dev"}),
-                SubBakebook("apps/web", env={"ENV": "dev"}),
+                SubBakebook("apps/*", env_vars={"ENV": "dev"}),
+                SubBakebook("apps/web", env_vars={"ENV": "dev"}),
             ],
         )
 
@@ -281,7 +283,7 @@ class TestSubBakebooks:
     ) -> None:
         bakebook = MetaBakebook(
             foreach_commands=DECLARED,
-            sub_bakebooks=["apps/*", SubBakebook("apps/web", env={"ENV": "dev"})],
+            sub_bakebooks=["apps/*", SubBakebook("apps/web", env_vars={"ENV": "dev"})],
         )
 
         result = invoke(bakebook, ["foreach", "lint"])
@@ -289,7 +291,7 @@ class TestSubBakebooks:
         assert result.exit_code == 1
         assert strip_ansi(" ".join(result.output.split())) == (
             "✗ SubBakebook 'apps/web' is reached by entries 'apps/*' and 'apps/web' "
-            "with different env"
+            "with different env_vars or envs"
         )
         assert runners["parallel"] == []
 
@@ -331,6 +333,212 @@ class TestFilters:
         assert result.exit_code == 1
         assert "infra" in result.output
         assert runners["parallel"] == []
+
+
+def started(runner: FakeRunner) -> list[str]:
+    return [task.name for task in runner.tasks if not task.skip]
+
+
+def skipped(runner: FakeRunner) -> dict[str, str]:
+    return {task.name: task.skip for task in runner.tasks if task.skip}
+
+
+ENVS = [SubBakebook("apps/*", envs=["d", "d1"]), SubBakebook("infra", envs=["d", "n", "p"])]
+
+
+@pytest.mark.usefixtures("project")
+class TestEnvFilter:
+    @pytest.fixture(autouse=True)
+    def no_env(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.delenv("ENV", raising=False)
+        monkeypatch.delenv("STAGE", raising=False)
+
+    def test_sub_bakebook_without_the_env_is_skipped_and_the_rest_start(
+        self, runners: dict[str, list[FakeRunner]], monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setenv("ENV", "d1")
+        bakebook = MetaBakebook(foreach_commands=DECLARED, sub_bakebooks=ENVS)
+
+        result = invoke(bakebook, ["foreach", "deploy"])
+
+        assert result.exit_code == 0, result.output
+        (runner,) = runners["parallel"]
+        assert started(runner) == ["apps/api", "apps/web"]
+        assert skipped(runner) == {"infra": "no Env d1"}
+
+    def test_entry_without_envs_runs_for_every_env(
+        self, runners: dict[str, list[FakeRunner]], monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setenv("ENV", "p")
+        bakebook = MetaBakebook(
+            foreach_commands=DECLARED, sub_bakebooks=["apps/*", SubBakebook("infra", envs=["d"])]
+        )
+
+        invoke(bakebook, ["foreach", "deploy"])
+
+        (runner,) = runners["parallel"]
+        assert started(runner) == ["apps/api", "apps/web"]
+        assert skipped(runner) == {"infra": "no Env p"}
+
+    @pytest.mark.parametrize("value", [None, ""])
+    def test_unset_or_empty_env_skips_nothing(
+        self,
+        runners: dict[str, list[FakeRunner]],
+        monkeypatch: pytest.MonkeyPatch,
+        value: str | None,
+    ) -> None:
+        if value is not None:
+            monkeypatch.setenv("ENV", value)
+        bakebook = MetaBakebook(foreach_commands=DECLARED, sub_bakebooks=ENVS)
+
+        invoke(bakebook, ["foreach", "deploy"])
+
+        (runner,) = runners["parallel"]
+        assert started(runner) == ["apps/api", "apps/web", "infra"]
+
+    def test_env_var_name_names_the_variable_the_filter_reads(
+        self, runners: dict[str, list[FakeRunner]], monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setenv("ENV", "d1")
+        monkeypatch.setenv("STAGE", "p")
+        bakebook = MetaBakebook(foreach_commands=DECLARED, sub_bakebooks=ENVS, env_var_name="STAGE")
+
+        invoke(bakebook, ["foreach", "deploy"])
+
+        (runner,) = runners["parallel"]
+        assert started(runner) == ["infra"]
+        assert skipped(runner) == {"apps/api": "no Env p", "apps/web": "no Env p"}
+
+    def test_every_selected_sub_bakebook_skipped_fails_before_any_runner(
+        self, runners: dict[str, list[FakeRunner]], monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setenv("ENV", "dl")
+        bakebook = MetaBakebook(foreach_commands=DECLARED, sub_bakebooks=ENVS)
+
+        result = invoke(bakebook, ["foreach", "deploy"])
+
+        assert result.exit_code == 1
+        assert strip_ansi(" ".join(result.output.split())) == (
+            "✗ No SubBakebook to run offers Env 'dl'. Declared Envs: d, d1, n, p"
+        )
+        assert runners["parallel"] == []
+
+    def test_filter_counts_only_sub_bakebooks_the_include_selected(
+        self, runners: dict[str, list[FakeRunner]], monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setenv("ENV", "d1")
+        bakebook = MetaBakebook(foreach_commands=DECLARED, sub_bakebooks=ENVS)
+
+        excluded = invoke(bakebook, ["foreach", "--exclude", "apps/*", "deploy"])
+        included = invoke(bakebook, ["foreach", "--include", "apps/web", "deploy"])
+
+        assert included.exit_code == 0, included.output
+        assert excluded.exit_code == 1
+        assert "Env 'd1'" in excluded.output
+        (runner,) = runners["parallel"]
+        assert [task.name for task in runner.tasks] == ["apps/web"]
+        assert skipped(runner) == {}
+
+    def test_filter_counts_only_a_foreach_commands_own_sub_bakebooks(
+        self, runners: dict[str, list[FakeRunner]], monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setenv("ENV", "d1")
+        bakebook = MetaBakebook(
+            foreach_commands={"deploy": ForeachCommand(sub_bakebooks=["infra"])},
+            sub_bakebooks=ENVS,
+        )
+
+        result = invoke(bakebook, ["foreach", "deploy"])
+
+        assert result.exit_code == 1
+        assert "Env 'd1'" in result.output
+        assert runners["parallel"] == []
+
+    def test_dry_run_still_skips_sub_bakebooks_without_the_env(
+        self, runners: dict[str, list[FakeRunner]], monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setenv("ENV", "d1")
+        bakebook = MetaBakebook(foreach_commands=DECLARED, sub_bakebooks=ENVS)
+
+        invoke(bakebook, ["foreach", "deploy"], ctx=context(dry_run=True))
+
+        (runner,) = runners["parallel"]
+        assert started(runner) == ["apps/api", "apps/web"]
+        assert skipped(runner) == {"infra": "no Env d1"}
+
+    def test_budget_is_shared_only_among_sub_bakebooks_that_start(
+        self, runners: dict[str, list[FakeRunner]], monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setenv("ENV", "d1")
+        bakebook = MetaBakebook(foreach_commands=DECLARED, sub_bakebooks=ENVS)
+
+        invoke(bakebook, ["foreach", "deploy"])
+
+        (runner,) = runners["parallel"]
+        assert runner.kwargs["max_workers"] == 2
+
+    def test_entry_declaring_envs_and_setting_the_env_variable_fails_at_load(self) -> None:
+        with pytest.raises(ValidationError, match=r"'infra'.*'ENV'"):
+            MetaBakebook(sub_bakebooks=[SubBakebook("infra", env_vars={"ENV": "d"}, envs=["d"])])
+
+    def test_entry_setting_another_env_variable_name_loads(self) -> None:
+        MetaBakebook(
+            sub_bakebooks=[SubBakebook("infra", env_vars={"ENV": "d"}, envs=["d"])],
+            env_var_name="STAGE",
+        )
+
+    def test_entries_reaching_one_sub_bakebook_with_different_envs_fail_before_any_runner(
+        self, runners: dict[str, list[FakeRunner]]
+    ) -> None:
+        bakebook = MetaBakebook(
+            foreach_commands=DECLARED,
+            sub_bakebooks=[SubBakebook("apps/*", envs=["d"]), SubBakebook("apps/web", envs=["p"])],
+        )
+
+        result = invoke(bakebook, ["foreach", "lint"])
+
+        assert result.exit_code == 1
+        assert strip_ansi(" ".join(result.output.split())) == (
+            "✗ SubBakebook 'apps/web' is reached by entries 'apps/*' and 'apps/web' "
+            "with different env_vars or envs"
+        )
+        assert runners["parallel"] == []
+
+    @pytest.mark.usefixtures("runners")
+    def test_same_envs_as_a_list_or_a_tuple_reach_one_sub_bakebook(self) -> None:
+        bakebook = MetaBakebook(
+            foreach_commands=DECLARED,
+            sub_bakebooks=[
+                SubBakebook("apps/*", envs=["d", "p"]),
+                SubBakebook("apps/web", envs=("d", "p")),
+            ],
+        )
+
+        result = invoke(bakebook, ["foreach", "lint"])
+
+        assert result.exit_code == 0, result.output
+
+
+@pytest.mark.usefixtures("project")
+class TestEnvAlias:
+    def test_env_still_sets_the_env_vars_and_warns_that_it_is_deprecated(
+        self, runners: dict[str, list[FakeRunner]], capsys: pytest.CaptureFixture
+    ) -> None:
+        # it warns once per process, so an earlier test may have used it up
+        meta_module._warn_env_deprecated.cache_clear()
+        sub = SubBakebook("infra", env={"ENV": "dev"})
+
+        assert sub == SubBakebook("infra", env_vars={"ENV": "dev"})
+        assert "'SubBakebook(env=...)' is deprecated: pass env_vars" in strip_ansi(
+            capsys.readouterr().err
+        )
+        invoke(MetaBakebook(foreach_commands=DECLARED, sub_bakebooks=[sub]), ["foreach", "lint"])
+        (runner,) = runners["parallel"]
+        assert envs_without_path(runner)[0]["ENV"] == "dev"
+
+    def test_env_and_env_vars_together_fail(self) -> None:
+        with pytest.raises(TypeError, match="env_vars"):
+            SubBakebook("infra", env_vars={"A": "1"}, env={"B": "2"})
 
 
 @pytest.mark.usefixtures("project")
@@ -992,7 +1200,7 @@ class TestConcurrencyBudget:
     ) -> None:
         bakebook = MetaBakebook(
             foreach_commands=DECLARED,
-            sub_bakebooks=[SubBakebook("infra", env={ENV__BAKE_CONCURRENCY_BUDGET: "99"})],
+            sub_bakebooks=[SubBakebook("infra", env_vars={ENV__BAKE_CONCURRENCY_BUDGET: "99"})],
         )
 
         invoke(bakebook, ["foreach", "lint"])
