@@ -1,18 +1,21 @@
 import os
 import re
 import sys
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Annotated, Any
 
 import pytest
 import typer
 from pydantic import ValidationError
+from rich.text import Text
 from typer.testing import CliRunner, Result
 
 from bake import CliTask, Context, command, context
 from bake.ui.logger import strip_ansi
-from bake.utils.settings import ENV__BAKE_CONCURRENCY_BUDGET
+from bake.ui.look import MARKS
+from bake.ui.summary import RunSummary, StepsResult
+from bake.utils.settings import ENV__BAKE_CONCURRENCY_BUDGET, ENV__BAKE_RUN_SUMMARY_FILE
 from bakelib import BaseSpace, LintStep, LintSteps, MetaBakebook
 from bakelib.bakebooks.meta import ForeachCommand, SubBakebook
 from bakelib.bakebooks.meta import bakebook as meta_module
@@ -76,7 +79,11 @@ def commands(runner: FakeRunner) -> list[list[str]]:
 
 
 def envs_without_path(runner: FakeRunner) -> list[dict[str, str | None]]:
-    return [{k: v for k, v in (task.env or {}).items() if k != "PATH"} for task in runner.tasks]
+    # the summary file is a temporary path of each run's own
+    left_out = {"PATH", ENV__BAKE_RUN_SUMMARY_FILE}
+    return [
+        {k: v for k, v in (task.env or {}).items() if k not in left_out} for task in runner.tasks
+    ]
 
 
 def budgets(runner: FakeRunner) -> list[str | None]:
@@ -1318,3 +1325,118 @@ class TestForeachCommandOptions:
         text = help_text(bakebook, ["foreach", "--help"])
 
         assert "│ lint lint [OPTIONS]; in apps/web │" in text
+
+
+def _report_lint(summary: RunSummary) -> None:
+    summary.warning("lock is stale")
+    summary.warning("2 issues", under="ty")
+    summary.tally("lint", StepsResult(passed=["ruff"], warned=["ty"], failed=[("mypy", 2)]))
+
+
+def _report_passed(summary: RunSummary) -> None:
+    summary.tally("lint", StepsResult(passed=["ruff", "ty"]))
+
+
+class HandingRunner(FakeRunner):
+    # each SubBakebook named here hands over what it reported, as a real bake does
+    reports: Mapping[str, Callable[[RunSummary], None]] = {}
+    raises: BaseException | None = None
+
+    def run(self) -> None:
+        for task in self.tasks:
+            if task.name in self.reports:
+                summary = RunSummary()
+                self.reports[task.name](summary)
+                summary.write(Path(str((task.env or {})[ENV__BAKE_RUN_SUMMARY_FILE])))
+        if self.raises is not None:
+            raise self.raises
+
+
+@pytest.fixture
+def handing(monkeypatch: pytest.MonkeyPatch) -> type[HandingRunner]:
+    fake = type("ParallelCliTaskRunner", (HandingRunner,), {"calls": []})
+    monkeypatch.setattr("bakelib.bakebooks.meta.bakebook.ParallelCliTaskRunner", fake)
+    return fake
+
+
+def summary_lines(ctx: Context) -> list[str]:
+    return [Text.from_markup(entry.message).plain for entry in ctx.summary.entries]
+
+
+@pytest.mark.usefixtures("project")
+class TestRollUp:
+    def test_each_sub_bakebook_gets_its_own_summary_file(
+        self, runners: dict[str, list[FakeRunner]]
+    ) -> None:
+        invoke(
+            MetaBakebook(foreach_commands=DECLARED, sub_bakebooks=["apps/*", "infra"]),
+            [
+                "foreach",
+                "lint",
+            ],
+        )
+
+        (runner,) = runners["parallel"]
+        files = [(task.env or {}).get(ENV__BAKE_RUN_SUMMARY_FILE) for task in runner.tasks]
+        assert all(files)
+        assert len(set(files)) == 3
+
+    def test_the_root_gathers_each_sub_bakebook_summary_under_its_path_in_order(
+        self, handing: type[HandingRunner]
+    ) -> None:
+        handing.reports = {
+            "infra": _report_lint,
+            "apps/web": _report_passed,
+            "apps/api": _report_lint,
+        }
+        ctx = context()
+
+        result = invoke(
+            MetaBakebook(foreach_commands=DECLARED, sub_bakebooks=["infra", "apps/*"]),
+            ["foreach", "lint"],
+            ctx=ctx,
+        )
+
+        assert result.exit_code == 0, result.output
+        lines = summary_lines(ctx)
+        assert [line.split("\n")[0].split("  ")[0] for line in lines] == [
+            "infra: lock is stale",
+            "2 issues",
+            "infra: lint",
+            "apps/api: lock is stale",
+            "2 issues",
+            "apps/api: lint",
+        ]
+        tally = lines[2].split("\n")
+        assert "1 passed, 1 warned, 1 failed" in tally[0]
+        assert [line.strip() for line in tally[1:]] == [
+            f"{MARKS.fail} mypy (exit 2)",
+            f"{MARKS.warn} ty",
+        ]
+        assert [entry.under for entry in ctx.summary.entries] == [
+            None,
+            "infra: ty",
+            None,
+            None,
+            "apps/api: ty",
+            None,
+        ]
+
+    @pytest.mark.parametrize(
+        "raises", [typer.Exit(1), KeyboardInterrupt()], ids=["failed", "ctrl-c"]
+    )
+    def test_the_root_gathers_the_summaries_when_the_run_fails(
+        self, handing: type[HandingRunner], raises: BaseException
+    ) -> None:
+        handing.reports = {"infra": _report_lint}
+        handing.raises = raises
+        ctx = context()
+
+        result = invoke(
+            MetaBakebook(foreach_commands=DECLARED, sub_bakebooks=["infra"]),
+            ["foreach", "lint"],
+            ctx=ctx,
+        )
+
+        assert result.exit_code != 0
+        assert summary_lines(ctx)[0] == "infra: lock is stale"

@@ -52,7 +52,20 @@ A SubBakebook that lacks the command fails like any other failure. The run ends 
 
 Under a dry run (`bake -n foreach update`), foreach still starts every SubBakebook, each as its own dry run: `bake -C <dir> -n <command> [args]`. Each SubBakebook prints what it would do, not only the command line foreach would start. A SubBakebook's dry-run output is shown like any other output (streamed with `-c 1`, under its row when it fails).
 
-Each SubBakebook is its own bake run, so its [run summary](/concepts/context#run-summary) (the tally of a stepped command, for example) is the last part of its entry's output: shown with the rest of that output, under the entry's row when it failed and in the stream with `-c 1`. The root does not gather them into its own run summary.
+Each SubBakebook is its own bake run, and it hands its [run summary](/concepts/context#run-summary) to the root instead of printing it. The root prints every SubBakebook's summary once, after the one-line count, in declared order, each part named by the SubBakebook's path. A stepped command's tally becomes a tally named by the path, with its failed and warned steps listed below it; a SubBakebook whose steps all passed and that reported nothing adds nothing. The roll-up changes no result: the result rows, the count and the exit code stay as they were. It runs when a SubBakebook fails and when Ctrl-C stops the run, with `-c 1`, `-v`, `--include` and `--exclude`, and under a dry run.
+
+```
+1 passed, 1 failed in 2.4s
+  ✗ services/billing (exit 1)
+
+✗ services/billing: lint  1 passed, 1 warned, 1 failed in 2.1s
+    ✗ mypy (exit 2)
+    ! ty
+  ! services/billing: ty: 2 issues
+! services/api: lock is stale
+```
+
+In GitHub Actions, each gathered warning and error is its own annotation, starting with the SubBakebook's path.
 
 On a terminal, each running SubBakebook owns one line, redrawn in place: a spinner, its name, the last line of its output (its command until it writes any) and its elapsed time. A line that ends turns into its result:
 

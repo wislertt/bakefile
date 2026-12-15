@@ -3,6 +3,7 @@ from pathlib import Path
 
 import pytest
 from rich.console import Console
+from rich.markup import escape
 
 from bake.ui import console
 from bake.ui.logger import strip_ansi
@@ -264,3 +265,61 @@ def test_a_written_summary_keeps_the_step_and_output_of_its_entries(tmp_path: Pa
 
     [_, warning] = parent.entries
     assert (warning.under, warning.output) == ("mise-upgrade", ("error: why",))
+
+
+def _absorbed_from(tmp_path: Path, source: str) -> RunSummary:
+    child = RunSummary()
+    child.warning("lock is [bold]stale[/bold]")
+    child.warning("2 issues\nrun bake lint", markup=False, under="ty")
+    child.tally("lint  1 warned", StepsResult(passed=["ruff"], warned=["ty"]))
+    child.write(tmp_path / "run-summary.json")
+    parent = RunSummary()
+    [steps] = parent.absorb(tmp_path / "run-summary.json", source=source) or []
+    parent.tally(f"{escape(source)}: lint  1 warned", steps.qualified(source))
+    return parent
+
+
+def test_entries_absorbed_from_a_source_print_named_after_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    parent = _absorbed_from(tmp_path, "svc/a")
+    buf = _console(monkeypatch, interactive=False, no_color=True)
+
+    parent.print()
+
+    assert strip_ansi(buf.getvalue()).splitlines() == [
+        "",
+        f"{MARKS.warn} svc/a: lock is stale",
+        f"{MARKS.warn} svc/a: lint  1 warned",
+        f"  {MARKS.warn} svc/a: ty: 2 issues",
+        "    run bake lint",
+    ]
+
+
+def test_entries_absorbed_from_a_source_are_annotations_that_name_it_in_github_actions(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    parent = _absorbed_from(tmp_path, "svc/[a]")
+    buf = _console(monkeypatch, interactive=False, no_color=True)
+    monkeypatch.setattr(bake_settings, "github_actions", True)
+
+    parent.print()
+
+    lines = strip_ansi(buf.getvalue()).splitlines()
+    assert "::warning::svc/[a]: lock is stale" in lines
+    assert "::warning::svc/[a]: ty: 2 issues" in lines
+
+
+def test_step_results_qualified_by_a_source_name_each_step_after_it() -> None:
+    steps = StepsResult(
+        passed=["a"], warned=["b"], failed=[("c", 2)], skipped=["d"], seconds=1.5, not_run=["e"]
+    )
+
+    assert steps.qualified("x") == StepsResult(
+        passed=["x: a"],
+        warned=["x: b"],
+        failed=[("x: c", 2)],
+        skipped=["x: d"],
+        seconds=1.5,
+        not_run=["x: e"],
+    )

@@ -1,6 +1,7 @@
 import functools
 import glob
 import os
+import tempfile
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import InitVar, dataclass, field, replace
 from fnmatch import fnmatchcase
@@ -30,10 +31,13 @@ from bake._typer_compat import (
     uses_rich_help,
 )
 from bake.bakebook.bakebook import CommandFunction, CommandKwargs, GroupKwargs
+from bake.steps.runner import tally_message
+from bake.ui.run.batch import CliTaskRunner
 from bake.ui.run.step import current_step
+from bake.ui.summary import StepsResult
 from bake.utils._concurrency import auto_concurrency
 from bake.utils.constants import DEFAULT_FILE_NAME
-from bake.utils.settings import ENV__BAKE_CONCURRENCY_BUDGET
+from bake.utils.settings import ENV__BAKE_CONCURRENCY_BUDGET, ENV__BAKE_RUN_SUMMARY_FILE
 
 ENV_DEPRECATED = (
     "'SubBakebook(env=...)' is deprecated: pass env_vars, which takes the same mapping."
@@ -460,27 +464,56 @@ class MetaBakebook(Bakebook):
         tasks = [replace(task, env={**(task.env or {}), **share}) for task in tasks]
         # inside a step, that step's row is the result: a second tally reads as a second run
         in_step = current_step() is not None
+        with tempfile.TemporaryDirectory(prefix="bake-run-summary-") as folder:
+            files = [Path(folder) / f"{index}.json" for index in range(len(tasks))]
+            # passed by hand: bake strips internal variables from every command it runs
+            tasks = [
+                replace(task, env={**(task.env or {}), ENV__BAKE_RUN_SUMMARY_FILE: str(file)})
+                for task, file in zip(tasks, files, strict=True)
+            ]
+            runner = self._runner(tasks, budget, at_once, options.fail_fast, in_step=in_step)
+            try:
+                runner.run()
+            finally:
+                self._roll_up(name, tasks, files, in_step=in_step)
+
+    def _roll_up(
+        self, name: str, tasks: list[CliTask], files: list[Path], *, in_step: bool
+    ) -> None:
+        summary = self.ctx.summary
+        for task, file in zip(tasks, files, strict=True):
+            reported = summary.absorb(file, source=task.name)
+            if not reported or in_step:
+                continue
+            steps = StepsResult(seconds=sum(result.seconds for result in reported))
+            for result in reported:
+                steps.merge(result)
+            if steps.failed or steps.warned or steps.interrupted:
+                message = tally_message(f"{task.name}: {name}", steps, name_warned=True)
+                summary.tally(message, steps.qualified(task.name))
+
+    def _runner(
+        self, tasks: list[CliTask], budget: int, at_once: int, fail_fast: bool, *, in_step: bool
+    ) -> CliTaskRunner:
         show_summary = not in_step
         show_output = self.ctx.show_output
         if budget == 1:
             # outside a step output streams whole; inside, a streamed batch folds passing runs
             keep_output = show_output and in_step
-            runner = SequentialCliTaskRunner(
+            return SequentialCliTaskRunner(
                 tasks,
-                fail_fast=options.fail_fast,
+                fail_fast=fail_fast,
                 show_summary=show_summary,
                 stream=not keep_output,
                 show_success_output=True if keep_output else None,
             )
-        else:
-            runner = ParallelCliTaskRunner(
-                tasks,
-                max_workers=at_once,
-                fail_fast=options.fail_fast,
-                show_summary=show_summary,
-                show_success_output=show_output,
-            )
-        runner.run()
+        return ParallelCliTaskRunner(
+            tasks,
+            max_workers=at_once,
+            fail_fast=fail_fast,
+            show_summary=show_summary,
+            show_success_output=show_output,
+        )
 
     def _foreach_options(
         self,
