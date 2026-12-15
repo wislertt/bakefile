@@ -70,3 +70,15 @@ class GitHubSettingsSpace(BaseSpace):
         for label in _unique_labels(self._get_github_labels()):
             settings = settings.insert("github_labels", _label_text(label))
         return settings
+
+
+class SquashMergeGitHubSettingsSpace(GitHubSettingsSpace):
+    def _get_github_repository_settings(self) -> list[GitHubRepositorySetting]:
+        return [
+            *super()._get_github_repository_settings(),
+            GitHubRepositorySetting("allow_squash_merge", True),
+            GitHubRepositorySetting("allow_merge_commit", False),
+            GitHubRepositorySetting("allow_rebase_merge", False),
+            GitHubRepositorySetting("squash_merge_commit_title", "PR_TITLE"),
+            GitHubRepositorySetting("squash_merge_commit_message", "COMMIT_MESSAGES"),
+        ]

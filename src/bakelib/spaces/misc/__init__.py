@@ -1,7 +1,7 @@
 from bakelib.spaces.base.deployable import BaseDeployableSpace, BaseVersionedDeployableSpace
 
 from .fnox import FnoxSpace
-from .github_settings import GitHubSettingsSpace
+from .github_settings import GitHubSettingsSpace, SquashMergeGitHubSettingsSpace
 from .mintlify import MintlifySpace
 from .renovate import RenovateSpace
 from .submodules import SubmodulesSpace
@@ -14,6 +14,7 @@ __all__ = [
     "GitHubSettingsSpace",
     "MintlifySpace",
     "RenovateSpace",
+    "SquashMergeGitHubSettingsSpace",
     "SubmodulesSpace",
     "TrivySpace",
 ]
