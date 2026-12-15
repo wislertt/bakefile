@@ -1,0 +1,214 @@
+import json
+import os
+import stat
+import subprocess
+from pathlib import Path
+from typing import Any
+
+import pytest
+import yaml
+
+from bake import Context
+from bake.cli.common.context import context
+from bake.ui.logger import strip_ansi
+from bake.utils.settings import bake_settings
+from bakelib import GitHubLabel, GitHubSettingsSpace
+from tests.utils.stepped import plain_text
+
+
+class ManagedSpace(GitHubSettingsSpace):
+    bake_manage_content = True
+
+
+class LabelledSpace(ManagedSpace):
+    def _get_github_labels(self) -> list[GitHubLabel]:
+        return [
+            *super()._get_github_labels(),
+            GitHubLabel("deploy", "0e8a16", "Run the deploy jobs gated on this label"),
+            GitHubLabel("pre-release", "fbca04", "Version this pull request as a pre-release"),
+        ]
+
+
+@pytest.fixture(autouse=True)
+def project(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    monkeypatch.chdir(tmp_path)
+    return tmp_path
+
+
+@pytest.fixture
+def no_gh(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    empty = tmp_path / "empty-bin"
+    empty.mkdir()
+    monkeypatch.setenv("PATH", str(empty))
+
+
+@pytest.fixture
+def gh_on_path(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    # never run: the stub answers every gh call
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    for name in ("gh", "gh.exe"):
+        gh = bin_dir / name
+        gh.write_text("")
+        gh.chmod(gh.stat().st_mode | stat.S_IEXEC)
+    monkeypatch.setenv("PATH", f"{bin_dir}{os.pathsep}{os.environ['PATH']}")
+
+
+def _stub_gh(
+    monkeypatch: pytest.MonkeyPatch, *, labels: tuple[str, ...] = (), fail: str = ""
+) -> list[str]:
+    calls: list[str] = []
+    real_run = Context.run
+
+    def run(self: Context, cmd: Any, **kwargs: Any) -> Any:
+        text = cmd if isinstance(cmd, str) else " ".join(map(str, cmd))
+        if not text.startswith("gh "):
+            return real_run(self, cmd, **kwargs)
+        calls.append(text)
+        if fail:
+            return subprocess.CompletedProcess(cmd, 1, stdout="", stderr=fail)
+        stdout = json.dumps([{"name": name} for name in labels])
+        return subprocess.CompletedProcess(cmd, 0, stdout=stdout, stderr="")
+
+    monkeypatch.setattr(Context, "run", run)
+    return calls
+
+
+def _setup_dev(
+    space: type[ManagedSpace], project: Path, ctx: Context, capsys: pytest.CaptureFixture
+) -> str:
+    with context(chdir=project, dry_run=False):
+        space().managed_content_sync()
+    capsys.readouterr()
+    with ctx:
+        space().setup_dev(fast=2)
+    return strip_ansi(capsys.readouterr().err)
+
+
+def _warnings(ctx: Context) -> list[str]:
+    return [plain_text(entry) for entry in ctx.summary.entries if entry.severity == "warning"]
+
+
+class TestSkips:
+    @pytest.mark.usefixtures("no_gh")
+    def test_skips_without_gh_on_the_path(
+        self, project: Path, mock_ctx: Context, capsys: pytest.CaptureFixture
+    ) -> None:
+        err = _setup_dev(LabelledSpace, project, mock_ctx, capsys)
+
+        assert "gh is not on the path" in err
+        assert _warnings(mock_ctx) == []
+
+    @pytest.mark.usefixtures("gh_on_path")
+    def test_skips_under_github_actions_without_calling_gh(
+        self,
+        project: Path,
+        mock_ctx: Context,
+        capsys: pytest.CaptureFixture,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        calls = _stub_gh(monkeypatch, labels=("bug",))
+        monkeypatch.setattr(bake_settings, "github_actions", True)
+
+        _setup_dev(LabelledSpace, project, mock_ctx, capsys)
+
+        assert calls == []
+        assert _warnings(mock_ctx) == []
+
+    @pytest.mark.usefixtures("gh_on_path")
+    def test_skips_with_gh_first_error_line_when_the_call_fails(
+        self,
+        project: Path,
+        mock_ctx: Context,
+        capsys: pytest.CaptureFixture,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        _stub_gh(
+            monkeypatch,
+            fail="To get started with GitHub CLI, please run:  gh auth login\nsecond line\n",
+        )
+
+        err = _setup_dev(LabelledSpace, project, mock_ctx, capsys)
+
+        assert "To get started with GitHub CLI, please run:  gh auth login" in err
+        assert "second line" not in err
+        assert _warnings(mock_ctx) == []
+
+
+@pytest.mark.usefixtures("gh_on_path")
+class TestComparison:
+    def test_warns_about_labels_on_github_the_file_would_delete(
+        self,
+        project: Path,
+        mock_ctx: Context,
+        capsys: pytest.CaptureFixture,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        calls = _stub_gh(monkeypatch, labels=("deploy", "pre-release", "bug", "wontfix"))
+
+        _setup_dev(LabelledSpace, project, mock_ctx, capsys)
+
+        assert calls == ["gh label list --json name --limit 1000"]
+        [warning] = _warnings(mock_ctx)
+        assert "bug, wontfix" in warning
+        assert "deletes on the next push" in warning
+        assert "`labels` block" in warning
+
+    def test_warns_about_listed_labels_missing_on_github_with_the_install_link(
+        self,
+        project: Path,
+        mock_ctx: Context,
+        capsys: pytest.CaptureFixture,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        _stub_gh(monkeypatch, labels=("deploy",))
+
+        _setup_dev(LabelledSpace, project, mock_ctx, capsys)
+
+        [warning] = _warnings(mock_ctx)
+        assert "missing on GitHub: pre-release" in warning
+        assert "default branch" in warning
+        assert "https://github.com/apps/settings" in warning
+
+    def test_no_warning_when_github_holds_exactly_the_listed_labels(
+        self,
+        project: Path,
+        mock_ctx: Context,
+        capsys: pytest.CaptureFixture,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        calls = _stub_gh(monkeypatch, labels=("pre-release", "deploy"))
+
+        _setup_dev(LabelledSpace, project, mock_ctx, capsys)
+
+        assert len(calls) == 1
+        assert _warnings(mock_ctx) == []
+
+    def test_names_compare_exactly_as_the_app_does(
+        self,
+        project: Path,
+        mock_ctx: Context,
+        capsys: pytest.CaptureFixture,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        _stub_gh(monkeypatch, labels=("Deploy", "pre-release"))
+
+        _setup_dev(LabelledSpace, project, mock_ctx, capsys)
+
+        [warning] = _warnings(mock_ctx)
+        assert "missing on GitHub: deploy." in warning
+        assert "default branch: Deploy." in warning
+
+    def test_null_labels_make_no_comparison(
+        self,
+        project: Path,
+        mock_ctx: Context,
+        capsys: pytest.CaptureFixture,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        _stub_gh(monkeypatch, labels=("bug", "wontfix"))
+
+        _setup_dev(ManagedSpace, project, mock_ctx, capsys)
+
+        assert yaml.safe_load((project / ".github" / "settings.yml").read_text())["labels"] is None
+        assert _warnings(mock_ctx) == []
