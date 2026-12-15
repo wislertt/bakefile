@@ -30,6 +30,11 @@ def _tarball(out: Path, name: str, version: str) -> Path:
     return path
 
 
+@pytest.fixture(autouse=True)
+def _in_tmp_path(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    monkeypatch.chdir(tmp_path)
+
+
 class DemoNodeLibSpace(NodeLibSpace):
     def _npm_packages(self) -> list[list[str]]:
         return PHASES
