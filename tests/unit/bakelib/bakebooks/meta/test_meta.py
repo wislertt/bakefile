@@ -1066,6 +1066,16 @@ class TestForeachGroupHelp:
         assert "Foreach commands: none declared" in text
         assert "─ Commands ─" not in text
 
+    def test_says_how_to_run_every_sub_bakebook_in_one_env(self) -> None:
+        text = help_text(MetaBakebook(sub_bakebooks=["apps/*"]), ["foreach", "--help"])
+
+        assert "Run every SubBakebook in one Env: ENV=p bake foreach deploy" in text
+
+    def test_one_env_line_names_the_env_var_name(self) -> None:
+        bakebook = MetaBakebook(sub_bakebooks=["apps/*"], env_var_name="STAGE")
+
+        assert "STAGE=p bake foreach deploy" in help_text(bakebook, ["foreach", "--help"])
+
     def test_without_rich_lists_the_commands_and_paths_as_plain_text(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:

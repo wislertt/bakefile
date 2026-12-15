@@ -263,7 +263,10 @@ class MetaBakebook(Bakebook):
         return self
 
     def get_group_kwargs(self) -> dict[str, GroupKwargs]:
-        help_text = "Run a foreach command in each SubBakebook, each in its own bake process"
+        help_text = (
+            "Run a foreach command in each SubBakebook, each in its own bake process"
+            f"\n\nRun every SubBakebook in one Env: {self.env_var_name}=p bake foreach deploy"
+        )
         if not self.foreach_commands:
             help_text += "\n\nForeach commands: none declared"
         group = type(
