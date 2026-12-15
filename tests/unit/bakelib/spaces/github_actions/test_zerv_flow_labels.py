@@ -247,6 +247,36 @@ class TestLabelClash:
         assert "'Deploy'" in err
 
 
+class ShipLabelSpace(BaseSpace):
+    def _get_github_labels(self) -> list[GitHubLabel]:
+        return [*super()._get_github_labels(), GitHubLabel("Deploy", "ffffff", "Ship it")]
+
+
+class SpaceAndFlowClash(CompanyService, ShipLabelSpace): ...
+
+
+class SpaceAndTwoJobsClash(TwoJobsOneLabel, ShipLabelSpace): ...
+
+
+class TestSpaceAndFlowClash:
+    def test_a_space_and_a_flow_job_declaring_one_label_differently_fail_naming_both_spaces(
+        self, tmp_path: Path, capsys: pytest.CaptureFixture
+    ) -> None:
+        err = " ".join(_sync_error(SpaceAndFlowClash, tmp_path, capsys).split())
+
+        assert "declared by both ZervFlowGitHubActionsSpace as 'deploy'" in err
+        assert "ShipLabelSpace as 'Deploy'" in err
+        assert "_get_github_labels()" in err
+
+    def test_two_clashing_jobs_are_named_before_a_clashing_space(
+        self, tmp_path: Path, capsys: pytest.CaptureFixture
+    ) -> None:
+        err = _sync_error(SpaceAndTwoJobsClash, tmp_path, capsys)
+
+        assert "'deploy-staging' and 'smoke-staging'" in err
+        assert "ShipLabelSpace" not in err
+
+
 class TestExportedLabels:
     def test_a_repo_job_declares_the_exported_label_as_one_entry(self, tmp_path: Path) -> None:
         class ReadsPreRelease(FlowWithSettings):
