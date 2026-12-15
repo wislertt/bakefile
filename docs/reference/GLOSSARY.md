@@ -98,7 +98,15 @@ _Avoid_: index, a service's image registry
 
 **Test registry**:
 A Registry that takes a Library's upload to try it, such as TestPyPI or a local Verdaccio.
-_Avoid_: rehearsal, staging registry
+_Avoid_: staging registry
+
+**Rehearsal**:
+A full release to a Test registry, then an install from it, to catch packaging breaks in CI. It does not gate the real upload.
+_Avoid_: dry run (no upload at all), smoke test
+
+**Publish phase**:
+A group of a Library's packages that must all be on the Registry before the next group starts, such as per-platform binaries before the package that depends on them.
+_Avoid_: batch, stage
 
 ## Steps
 
