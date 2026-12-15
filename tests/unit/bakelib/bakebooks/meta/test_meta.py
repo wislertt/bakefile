@@ -1,5 +1,6 @@
 import os
 import re
+import subprocess
 import sys
 from collections.abc import Callable, Mapping
 from pathlib import Path
@@ -14,6 +15,7 @@ from typer.testing import CliRunner, Result
 from bake import CliTask, Context, command, context
 from bake.ui.logger import strip_ansi
 from bake.ui.look import MARKS
+from bake.ui.run.batch import CompletedCliTask
 from bake.ui.summary import RunSummary, StepsResult
 from bake.utils.settings import ENV__BAKE_CONCURRENCY_BUDGET, ENV__BAKE_RUN_SUMMARY_FILE
 from bakelib import BaseSpace, LintStep, LintSteps, MetaBakebook
@@ -28,6 +30,7 @@ class FakeRunner:
     def __init__(self, tasks: list[CliTask], **kwargs: Any) -> None:
         self.tasks = tasks
         self.kwargs = kwargs
+        self.completed: list[CompletedCliTask] = []
         self.calls.append(self)
 
     def run(self) -> None:
@@ -1347,9 +1350,14 @@ def _report_passed(summary: RunSummary) -> None:
     summary.tally("lint", StepsResult(passed=["ruff", "ty"]))
 
 
+def _report_nothing(summary: RunSummary) -> None:
+    pass
+
+
 class HandingRunner(FakeRunner):
     # each SubBakebook named here hands over what it reported, as a real bake does
     reports: Mapping[str, Callable[[RunSummary], None]] = {}
+    exit_codes: Mapping[str, int] = {}
     raises: BaseException | None = None
 
     def run(self) -> None:
@@ -1358,6 +1366,10 @@ class HandingRunner(FakeRunner):
                 summary = RunSummary()
                 self.reports[task.name](summary)
                 summary.write(Path(str((task.env or {})[ENV__BAKE_RUN_SUMMARY_FILE])))
+            code = self.exit_codes.get(task.name, 0)
+            self.completed.append(
+                CompletedCliTask(task, subprocess.CompletedProcess(task.command, code))
+            )
         if self.raises is not None:
             raise self.raises
 
@@ -1450,3 +1462,106 @@ class TestRollUp:
 
         assert result.exit_code != 0
         assert summary_lines(ctx)[0] == "infra: lock is stale"
+
+    def test_a_sub_bakebook_that_failed_outside_a_step_gets_an_error_naming_its_path(
+        self, handing: type[HandingRunner]
+    ) -> None:
+        handing.reports = {"infra": _report_passed, "apps/web": _report_nothing}
+        handing.exit_codes = {"infra": 3, "apps/web": 1}
+        handing.raises = typer.Exit(1)
+        ctx = context()
+
+        invoke(
+            MetaBakebook(foreach_commands=DECLARED, sub_bakebooks=["infra", "apps/web"]),
+            ["foreach", "lint"],
+            ctx=ctx,
+        )
+
+        assert [(e.severity, e.message) for e in ctx.summary.entries] == [
+            ("error", "infra: lint failed (exit 3)"),
+            ("error", "apps/web: lint failed (exit 1)"),
+        ]
+
+    def test_a_sub_bakebook_with_a_failed_step_gets_no_extra_error(
+        self, handing: type[HandingRunner]
+    ) -> None:
+        handing.reports = {"infra": _report_lint}
+        handing.exit_codes = {"infra": 1}
+        handing.raises = typer.Exit(1)
+        ctx = context()
+
+        invoke(
+            MetaBakebook(foreach_commands=DECLARED, sub_bakebooks=["infra"]),
+            ["foreach", "lint"],
+            ctx=ctx,
+        )
+
+        assert not any("failed (exit" in line for line in summary_lines(ctx))
+
+    def test_a_sub_bakebook_without_a_summary_file_adds_nothing(
+        self, handing: type[HandingRunner]
+    ) -> None:
+        handing.exit_codes = {"infra": 1}
+        handing.raises = typer.Exit(1)
+        ctx = context()
+
+        invoke(
+            MetaBakebook(foreach_commands=DECLARED, sub_bakebooks=["infra"]),
+            ["foreach", "lint"],
+            ctx=ctx,
+        )
+
+        assert ctx.summary.entries == ()
+
+    def test_inside_a_step_entries_and_errors_reach_the_summary_without_a_tally(
+        self, handing: type[HandingRunner]
+    ) -> None:
+        handing.reports = {"infra": _report_lint, "apps/web": _report_nothing}
+        handing.exit_codes = {"infra": 1, "apps/web": 2}
+        handing.raises = typer.Exit(1)
+
+        class RootBakebook(MetaBakebook):
+            @command()
+            def lint_all(self) -> None:
+                with self.ctx.step("sub-lint", collapse=True):
+                    self._foreach(["lint"])
+
+        ctx = context()
+
+        invoke(
+            RootBakebook(foreach_commands=DECLARED, sub_bakebooks=["infra", "apps/web"]),
+            ["lint-all"],
+            ctx=ctx,
+        )
+
+        assert all(entry.steps is None for entry in ctx.summary.entries)
+        assert [(e.severity, Text.from_markup(e.message).plain) for e in ctx.summary.entries] == [
+            ("warning", "infra: lock is stale"),
+            ("warning", "infra: ty: 2 issues"),
+            ("error", "apps/web: lint failed (exit 2)"),
+        ]
+
+    def test_a_root_handing_over_its_summary_passes_the_gathered_entries_on(
+        self, handing: type[HandingRunner], tmp_path: Path
+    ) -> None:
+        handing.reports = {"infra": _report_lint}
+        handing.exit_codes = {"infra": 1}
+        handing.raises = typer.Exit(1)
+        ctx = context()
+        invoke(
+            MetaBakebook(foreach_commands=DECLARED, sub_bakebooks=["infra"]),
+            ["foreach", "lint"],
+            ctx=ctx,
+        )
+
+        # as bake does at exit when its parent set the summary file
+        ctx.summary.write(tmp_path / "root.json")
+        parent = RunSummary()
+        [steps] = parent.absorb(tmp_path / "root.json") or []
+
+        assert [Text.from_markup(entry.message).plain for entry in parent.entries] == [
+            "infra: lock is stale",
+            "2 issues",
+        ]
+        assert parent.entries[1].under == "infra: ty"
+        assert steps.failed == [("infra: mypy", 2)]

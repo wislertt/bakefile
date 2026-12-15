@@ -310,6 +310,28 @@ def test_entries_absorbed_from_a_source_are_annotations_that_name_it_in_github_a
     assert "::warning::svc/[a]: ty: 2 issues" in lines
 
 
+@pytest.mark.parametrize("github_actions", [False, True], ids=["log", "github-actions"])
+def test_entries_absorbed_without_their_tallies_name_the_source_and_step(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, github_actions: bool
+) -> None:
+    child = RunSummary()
+    child.warning("2 issues\nrun bake lint", markup=False, under="ty")
+    child.tally("lint  1 warned", StepsResult(warned=["ty"]))
+    child.write(tmp_path / "run-summary.json")
+    parent = RunSummary()
+    parent.absorb(tmp_path / "run-summary.json", source="svc/[a]", keep_under=False)
+    buf = _console(monkeypatch, interactive=False, no_color=True)
+    monkeypatch.setattr(bake_settings, "github_actions", github_actions)
+
+    parent.print()
+
+    first = "::warning::" if github_actions else f"{MARKS.warn} "
+    assert strip_ansi(buf.getvalue()).splitlines()[1:3] == [
+        f"{first}svc/[a]: ty: 2 issues",
+        "  run bake lint",
+    ]
+
+
 def test_step_results_qualified_by_a_source_name_each_step_after_it() -> None:
     steps = StepsResult(
         passed=["a"], warned=["b"], failed=[("c", 2)], skipped=["d"], seconds=1.5, not_run=["e"]

@@ -33,7 +33,7 @@ from bake._typer_compat import (
 from bake.bakebook.bakebook import CommandFunction, CommandKwargs, GroupKwargs
 from bake.steps.runner import tally_message
 from bake.ui.run.batch import CliTaskRunner
-from bake.ui.run.step import current_step
+from bake.ui.run.step import INTERRUPTED_EXIT_CODE, current_step
 from bake.ui.summary import StepsResult
 from bake.utils._concurrency import auto_concurrency
 from bake.utils.constants import DEFAULT_FILE_NAME
@@ -145,6 +145,12 @@ def _bake_args(bakefile: Path) -> list[str]:
     if bakefile.name != DEFAULT_FILE_NAME:
         args += ["-f", bakefile.name]
     return args
+
+
+def _failed_outside_a_step(code: int, reported: list[StepsResult]) -> bool:
+    if not code or code == INTERRUPTED_EXIT_CODE:
+        return False
+    return not any(result.failed or result.interrupted for result in reported)
 
 
 def _fail(message: str) -> typer.Exit:
@@ -478,14 +484,29 @@ class MetaBakebook(Bakebook):
             try:
                 runner.run()
             finally:
-                self._roll_up(name, tasks, files, in_step=in_step)
+                exit_codes = {done.task.name: done.result.returncode for done in runner.completed}
+                self._roll_up(name, tasks, files, exit_codes, in_step=in_step)
 
     def _roll_up(
-        self, name: str, tasks: list[CliTask], files: list[Path], *, in_step: bool
+        self,
+        name: str,
+        tasks: list[CliTask],
+        files: list[Path],
+        exit_codes: Mapping[str, int],
+        *,
+        in_step: bool,
     ) -> None:
         summary = self.ctx.summary
         for task, file in zip(tasks, files, strict=True):
-            reported = summary.absorb(file, source=task.name)
+            # inside a step no tally is added, so an entry names its step in its message
+            reported = summary.absorb(file, source=task.name, keep_under=not in_step)
+            if reported is None:
+                # it printed its own summary, or died first: its row and output show which
+                continue
+            code = exit_codes.get(task.name, 0)
+            if _failed_outside_a_step(code, reported):
+                # the tally alone would read as a pass
+                summary.error(f"{task.name}: {name} failed (exit {code})", markup=False)
             if not reported or in_step:
                 continue
             steps = StepsResult(seconds=sum(result.seconds for result in reported))

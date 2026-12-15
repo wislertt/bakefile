@@ -153,6 +153,8 @@ def test_foreach_runs_each_sub_bakebook_in_its_own_bake_process(monorepo: Path) 
     lines = [_unprefixed(line.strip(), gutters) for line in output.splitlines()]
     last = len(lines) - 1 - lines[::-1].index("first out")
     assert lines[last : last + 3] == ["first out", "then err", "last out"]
+    # it failed outside any step, so the root names it rather than read as a pass
+    assert "a: boom failed (exit 3)" in output
 
     # the root gathers each SubBakebook's summary after every result row, in declared order
     lines = bake_output(monorepo, "foreach", "-c", "1", "remark").splitlines()

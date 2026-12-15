@@ -159,7 +159,9 @@ class RunSummary:
         }
         path.write_text(json.dumps(content), encoding="utf-8")
 
-    def absorb(self, path: Path, *, source: str | None = None) -> list[StepsResult] | None:
+    def absorb(
+        self, path: Path, *, source: str | None = None, keep_under: bool = True
+    ) -> list[StepsResult] | None:
         try:
             content = json.loads(path.read_text(encoding="utf-8"))
             entries = [
@@ -178,7 +180,7 @@ class RunSummary:
             # the process that was to write it died first, or is a bake that does not know how
             return None
         if source is not None:
-            entries = [_from_source(entry, source) for entry in entries]
+            entries = [_from_source(entry, source, keep_under=keep_under) for entry in entries]
         self._entries += entries
         return results
 
@@ -209,12 +211,13 @@ class RunSummary:
         return under
 
 
-def _from_source(entry: SummaryEntry, source: str) -> SummaryEntry:
+def _from_source(entry: SummaryEntry, source: str, *, keep_under: bool) -> SummaryEntry:
     # an entry under a step names the source with the step, so it still finds its tally
-    if entry.under is not None:
+    if entry.under is not None and keep_under:
         return replace(entry, under=_qualify(source, entry.under))
-    prefix = escape(source) if entry.markup else source
-    return replace(entry, message=_qualify(prefix, entry.message))
+    named = source if entry.under is None else _qualify(source, entry.under)
+    prefix = escape(named) if entry.markup else named
+    return replace(entry, message=_qualify(prefix, entry.message), under=None)
 
 
 def _print_entry(entry: SummaryEntry, *, nested: bool = False) -> None:
