@@ -11,12 +11,12 @@ hash = "sha256:0a46364bf94c3bb013f5cbca3243d321aa8fe37ddbe6932724fd2acd922f3229"
 
 [managed-content.".github/workflows/cd.yml"]
 template = "bakelib.spaces.github_actions:cd.yml"
-hash = "sha256:19fda927bef46f7f7dc9859438765bc08a9cbb422a2b2e8e56a728257abe8167"
+hash = "sha256:71a9b4f67e0ef5e679292b326702f0b980de4ca3d92cfe7765892f14fb1de6f5"
 editable.checks = "    demo:\n        uses: $/.github/workflows/demo.yml\n"
 
 [managed-content.".github/workflows/ci.yml"]
 template = "bakelib.spaces.github_actions:ci.yml"
-hash = "sha256:ee810775c2b09d0ea947e3a2149baae23146c3ed0dadd28d3cc7121f216ed146"
+hash = "sha256:d389ee2015ab8e19407269de3a9b8757fce26ff0e24f145a45c762ba0134a0e4"
 editable.checks = "    demo:\n        uses: $/.github/workflows/demo.yml\n"
 
 [managed-content.".github/workflows/lint.yml"]
@@ -68,7 +68,7 @@ hash = "sha256:7f3c74ca250ec46efbe027be47329fbe020db13957b4553ae29e7ef090598b46"
 
 [managed-content."AGENTS.md"]
 template = "bakelib.factories:agents.md"
-hash = "sha256:580a26dbe8436a6b1367f24eea2cc3be1b989b1f733317d3f803df25734a73c7"
+hash = "sha256:6bd48f3cf4eede8ab4b66f703822ccc03a0f36845f18d7159abd287291fd5db8"
 editable.intro = "**bakefile** is a Python task runner (Make/Justfile alternative) that uses OOP for task reuse, and manages tasks for any project type. Two CLIs: `bake` runs tasks from `bakefile.py`; `bakefile` manages bakefile.py files and their environments.\n"
 editable.pointers = "- Read `docs/reference/architecture.md` before changing how bake finds, loads or runs a `bakefile.py`.\n- Read `docs/reference/ci-caching.md` before writing a GitHub Actions cache step.\n- Read \"Rules for templates\" in `docs/site/bakelib/managed-content.mdx` before writing or changing a managed-content template.\n- Read `src/bake/bakebook/README.md` before changing the Bakebook class, commands, env vars or context.\n- Read `src/bake/ui/README.md` before printing with the `console` helpers.\n- Read `src/bake/ui/logger/README.md` before changing logging config.\n- Read `src/bakelib/factories/README.md` before changing a Factory or a file it manages.\n- Read `tests/README.md` before writing tests or trying a Space with a real `bake` run.\n"
 editable.rules = "- During work, run only the targeted tests for what you changed: `uv run pytest <path>::<test> -v`.\n- Write no docstrings, not even placeholders; the developer adds them where needed.\n- Do not commit automatically.\n- When working from a task list, do exactly the task named (e.g. \"1.1\") and stop for review.\n"
@@ -94,7 +94,7 @@ hash = "sha256:7f3c74ca250ec46efbe027be47329fbe020db13957b4553ae29e7ef090598b46"
 
 [managed-content."docs/agents/debrief.md"]
 template = "bakelib.factories:debrief.md"
-hash = "sha256:83624ca755e107337fdbf7ba1ba2d3802656247c42cbc232bc50c7cba856555c"
+hash = "sha256:953883f958a462eb33f6be8f4bce82780b223767aaea0c6047a3f2c4b0af466e"
 
 [managed-content."docs/agents/domain.md"]
 template = "bakelib.factories:domain.md"

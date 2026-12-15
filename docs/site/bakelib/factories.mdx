@@ -205,7 +205,7 @@ The path rules check only text you write: files bake does not manage, editable b
 
 ### Debriefs
 
-Every Implement, Automated review and review-fix run writes a debrief, as does a follow-up session that changes code on a spec's branch (fixes a maintainer asks for in chat, say): what in the repo slowed it down, one fact per line. A retro later routes each line to an edit through the Steering map. `docs/agents/debrief.md` in your repo gives the labels and the file names, and `docs/agents/steering.md` gives the retro steps.
+Every session that changes the repo writes a debrief before it reports its work done, unless it has no fact to report: an Implement, Automated review or review-fix run, a follow-up on a spec's branch, or a fix asked for in chat with no spec. A debrief says what in the repo slowed the session down, one fact per line. A retro later routes each line to an edit through the Steering map. `docs/agents/debrief.md` in your repo gives the labels and the file names, and `docs/agents/steering.md` gives the retro steps.
 
 The `steering` step fails on a debrief with a line not shaped `- **<Label>**: <fact>`, or a label not in the Labels list of `docs/agents/debrief.md`. A debrief has one `Read` line, which lists the pointed files the run opened; a second `Read` line fails.
 
