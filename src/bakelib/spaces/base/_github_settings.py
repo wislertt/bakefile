@@ -37,6 +37,16 @@ class GitHubRepositorySetting:
     key: str
     value: bool | str | int
 
+    def __eq__(self, other: object) -> bool:
+        if not isinstance(other, GitHubRepositorySetting):
+            return NotImplemented
+        # Python has True == 1, but YAML and GitHub tell them apart
+        return (self.key, type(self.value), self.value) == (
+            other.key,
+            type(other.value),
+            other.value,
+        )
+
 
 class _GitHubSettingsSpace(_ManagedContentSpace):
     def _get_github_labels(self) -> list[GitHubLabel]:

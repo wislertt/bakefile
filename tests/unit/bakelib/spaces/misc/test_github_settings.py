@@ -315,6 +315,16 @@ class TestDeclarationClash:
         assert "'COMMIT_OR_PR_TITLE'" in err
         assert "_get_github_repository_settings()" in err
 
+    def test_true_and_1_are_different_values(
+        self, ctx: Context, project: Path, capsys: pytest.CaptureFixture
+    ) -> None:
+        with ctx:
+            err = _sync_error(BoolAndIntClash(), project, capsys)
+
+        assert "'allow_squash_merge'" in err
+        assert "BugSpace as True" in err
+        assert "IntSquashSpace as 1" in err
+
     def test_setting_keys_compare_exactly(self, ctx: Context, project: Path) -> None:
         with ctx:
             UpperTitle().managed_content_sync()
@@ -334,6 +344,15 @@ class CommitTitleSpace(ManagedSpace):
 
 
 class TitleClash(DeploySpace, CommitTitleSpace): ...
+
+
+class IntSquashSpace(ManagedSpace):
+    def _get_github_repository_settings(self) -> list[GitHubRepositorySetting]:
+        setting = GitHubRepositorySetting(SQUASH.key, 1)
+        return [*super()._get_github_repository_settings(), setting]
+
+
+class BoolAndIntClash(BugSpace, IntSquashSpace): ...
 
 
 class UpperTitle(DeploySpace, CommitTitleSpace):
