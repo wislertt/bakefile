@@ -244,6 +244,8 @@ The auto-grill of 2026-12-15 settled these without the maintainer; each names it
 
 From ticket 01 (2026-12-15): the steering check of `bake lint` fails `docs/site/bakelib/managed-content.mdx` on any code span `.github/settings.yml`, since this repo has `.github/` and no such file. The docs there write "`settings.yml` in `.github/`" instead; later tickets' docs in that file need the same. Declared names and descriptions are written plain when YAML reads them back unchanged, else as a double-quoted string, so a label named `on` or a description holding `: ` keeps its text.
 
+From ticket 03 (2026-12-15): the flow's label clash check covers ci and cd together, not only one workflow: two jobs in one workflow fail naming that workflow and both jobs, and a ci job and a cd job that declare one label differently fail naming each job with its workflow. The check runs only when `_get_github_labels()` is called, so a flow without `GitHubSettingsSpace` never fails on it. The docs' `deploy()` example takes `ci=True` to add the `deploy-<target>` label to the ci job only.
+
 Facts about the Settings app, read in its docs and source on 2026-12-15 (`lib/settings.js`, `lib/plugins/diffable.js`, `lib/plugins/labels.js`, `lib/plugins/repository.js`, `docs/plugins/*.md`):
 
 - Labels are a diffable plugin matched by exact name (`existing.name === attrs.name`): every label missing from a non-null `labels:` list is deleted on sync, GitHub's defaults and hand-made labels included. A null `labels:` makes the plugin do nothing.
