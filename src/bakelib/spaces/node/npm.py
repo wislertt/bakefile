@@ -2,6 +2,7 @@ import json
 import shlex
 import subprocess
 import tarfile
+import time
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -12,6 +13,7 @@ import typer
 from bake import console
 from bake.utils.settings import bake_settings
 from bakelib.spaces.lib.publisher import Publisher
+from bakelib.spaces.lib.registry import NPM_RETRY_LIMIT_SECONDS, NPM_RETRY_SECONDS
 
 if TYPE_CHECKING:
     import zerv
@@ -26,6 +28,9 @@ RELEASE_TAG = "latest"
 MIN_NPM_CLI = (11, 5, 1)
 MIN_NPM_CLI_TEXT = ".".join(map(str, MIN_NPM_CLI))
 PULL_REQUEST_EVENT = "pull_request"
+# the npm error code of a package that has no such name: an answer, not a failed lookup
+NOT_FOUND = "E404"
+_sleep = time.sleep
 
 
 def dist_tag(version: str) -> str:
@@ -83,12 +88,13 @@ def tarball_spec(tarball: Path) -> tuple[str, str]:
 @dataclass
 class PhaseReport:
     uploaded: list[str] = field(default_factory=list)
+    skipped: list[str] = field(default_factory=list)
     planned: list[str] = field(default_factory=list)
 
     def summary(self) -> str:
         if self.planned:
             return f"{len(self.planned)} to publish, dry run"
-        return f"{len(self.uploaded)} uploaded"
+        return f"{len(self.uploaded)} uploaded, {len(self.skipped)} skipped"
 
 
 class NpmPublisher(Publisher):
@@ -113,6 +119,28 @@ class NpmPublisher(Publisher):
             code in result.stderr for code in ("E401", "E403", "ENEEDAUTH")
         )
 
+    def has_version(self, ctx: "Context", name: str, version: str, npm_args: Sequence[str]) -> bool:
+        result = ctx.run(
+            ["npm", "view", f"{name}@{version}", "version", "--prefer-online", *npm_args],
+            check=False,
+            capture_output=True,
+            stream=False,
+            # a missing version exits 1 with E404, an answer and not a failure to show
+            echo=False,
+        )
+        if result.returncode == 0:
+            # an unknown version of a known package answers nothing, exit 0
+            return (result.stdout or "").strip() == version
+        stderr = (result.stderr or "").strip()
+        if NOT_FOUND in stderr:
+            return False
+        console.error(
+            f"Looking up {name}@{version} on {self.registry} failed, so whether to upload it is "
+            f"unknown:\n{stderr or f'npm view exited {result.returncode}'}",
+            markup=False,
+        )
+        raise typer.Exit(1)
+
     def publish_phases(
         self,
         ctx: "Context",
@@ -124,7 +152,8 @@ class NpmPublisher(Publisher):
     ) -> PhaseReport:
         report = PhaseReport()
         tag = dist_tag(version)
-        for phase in phases:
+        for index, phase in enumerate(phases):
+            names: list[str] = []
             for tarball in phase:
                 name, packed = tarball_spec(tarball)
                 spec = f"{name}@{packed}"
@@ -133,14 +162,21 @@ class NpmPublisher(Publisher):
                         f"{tarball.name} holds {spec}, not version {version}.", markup=False
                     )
                     raise typer.Exit(1)
-                self._publish_tarball(ctx, tarball, spec, tag, npm_args, report, dry_run=dry_run)
+                names.append(name)
+                self._publish_tarball(
+                    ctx, tarball, name, spec, version, tag, npm_args, report, dry_run=dry_run
+                )
+            if not dry_run and index < len(phases) - 1:
+                self.wait_until_served(ctx, names, version, npm_args)
         return report
 
     def _publish_tarball(
         self,
         ctx: "Context",
         tarball: Path,
+        name: str,
         spec: str,
+        version: str,
         tag: str,
         npm_args: Sequence[str],
         report: PhaseReport,
@@ -154,9 +190,45 @@ class NpmPublisher(Publisher):
             console.echo(f"  {shlex.join(command)}", highlight=False)
             report.planned.append(spec)
             return
-        ctx.run(command)
-        console.echo(f"Uploaded {spec} under {tag}", highlight=False)
-        report.uploaded.append(spec)
+        if not self.has_version(ctx, name, version, npm_args):
+            result = ctx.run(command, check=False, capture_output=True)
+            if result.returncode == 0:
+                console.echo(f"Uploaded {spec} under {tag}", highlight=False)
+                report.uploaded.append(spec)
+                return
+            # a re-run inside npm's publish lag sees the version missing, then npm refuses it
+            if not self.has_version(ctx, name, version, npm_args):
+                console.error(f"Publishing {spec} to {self.registry} failed.", markup=False)
+                raise typer.Exit(1)
+        console.echo(f"Skipped {spec}: already on {self.registry}", highlight=False)
+        report.skipped.append(spec)
+
+    # npm accepts a publish with 202 and serves it minutes later; a phase waits for the one before
+    def wait_until_served(
+        self, ctx: "Context", names: Sequence[str], version: str, npm_args: Sequence[str]
+    ) -> None:
+        console.echo(
+            f"Waiting for {len(names)} packages at {version} to show on {self.registry}",
+            highlight=False,
+        )
+        missing = list(names)
+        waited = 0
+        while missing := [
+            name for name in missing if not self.has_version(ctx, name, version, npm_args)
+        ]:
+            if waited >= NPM_RETRY_LIMIT_SECONDS:
+                console.error(
+                    f"{', '.join(missing)} at {version} not served after {waited}s, so the next "
+                    "phase is not published. Re-run the job once npm serves them.",
+                    markup=False,
+                )
+                raise typer.Exit(1)
+            console.echo(
+                f"{len(missing)} not served yet, checking again in {NPM_RETRY_SECONDS}s",
+                highlight=False,
+            )
+            _sleep(NPM_RETRY_SECONDS)
+            waited += NPM_RETRY_SECONDS
 
 
 __all__ = [

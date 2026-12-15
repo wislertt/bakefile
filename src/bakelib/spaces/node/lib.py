@@ -2,8 +2,11 @@ from collections.abc import Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 
+import typer
+
 from bake import Step, Steps, console
 from bake.ui.run.step import mark_step
+from bake.utils.settings import bake_settings
 from bakelib.spaces.base import RegistryJob, TokenPermission
 from bakelib.spaces.lib import BaseLibSpace, Publisher
 from bakelib.spaces.lib.registry import (
@@ -34,6 +37,10 @@ NPM_JOB = RegistryJob(
 )
 # a scoped package is private on its first publish unless told otherwise
 NPM_ARGS = ("--registry", NPM_REGISTRY, "--access", "public")
+NO_OIDC = (
+    "npm uploads by trusted publishing, which needs the OIDC token only GitHub Actions gives "
+    "a job. Pass --dry-run to see the publishes."
+)
 # where a real run's Verdaccio would listen, for the commands a dry run prints
 VERDACCIO_DRY_RUN_URL = "http://127.0.0.1:<port>/"
 
@@ -84,14 +91,21 @@ class NodeLibSpace(BaseLibSpace):
         steps.add(self._npm_pack_steps(registry, version, packed))
         npm_args = NPM_ARGS if registry == NPM else ("--registry", VERDACCIO_DRY_RUN_URL)
         publisher = NpmPublisher(registry)
+
+        def publish() -> None:
+            if registry == NPM and not (
+                dry_run or self.ctx.dry_run or bake_settings.github_actions
+            ):
+                console.error(NO_OIDC, markup=False)
+                raise typer.Exit(1)
+            self._npm_publish(publisher, "npm-publish", packed, version, npm_args, dry_run=dry_run)
+
         return steps.add(
             {
                 "npm-publish": Step(
-                    lambda: self._npm_publish(
-                        publisher, "npm-publish", packed, version, npm_args, dry_run=dry_run
-                    ),
+                    publish,
                     after="npm-pack",
-                    help=f"Upload every Publish phase in order to {registry}",
+                    help=f"Upload every Publish phase in order to {registry}, skipping what it has",
                 )
             }
         )

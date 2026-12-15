@@ -12,6 +12,7 @@ from bake.ui.logger import strip_ansi
 from bake.utils.settings import bake_settings
 from bakelib import NodeLibSpace
 from bakelib.spaces.node import NpmPublisher
+from bakelib.spaces.node import npm as npm_module
 from tests.utils.stepped import invoke
 
 PLATFORMS = ["@demo/cli-linux-x64", "@demo/cli-darwin-arm64"]
@@ -50,24 +51,86 @@ class FakeNpm:
     def __init__(self) -> None:
         self.commands: list[list[str]] = []
         self.cli_version = "11.21.3"
+        # spec to version npm serves for it
+        self.registry: dict[str, str] = {}
+        self.attempts: list[str] = []
+        self.uploads: list[tuple[str, str]] = []
+        self.sleeps: list[float] = []
+        # stderr of every `npm view`, which then exits 1: the registry did not answer
+        self.view_failure: str | None = None
+        # how many more `npm view` lookups miss each new upload before npm serves it
+        self.publish_lag = 0
+        self.hidden: dict[str, int] = {}
+        self.hidden_at_main_publish: list[str] = []
 
     def run(self, ctx: Context, cmd: Any, **kwargs: Any) -> subprocess.CompletedProcess[str]:
         args = cmd.split() if isinstance(cmd, str) else [str(part) for part in cmd]
         # dry_run=False runs a read-only command even under bake -n
         if ctx.obj.dry_run and kwargs.get("dry_run") is not False:
-            return subprocess.CompletedProcess(args=args, returncode=0, stdout="", stderr="")
+            return _done(args)
         self.commands.append(args)
-        stdout = f"{self.cli_version}\n" if args == ["npm", "--version"] else ""
-        return subprocess.CompletedProcess(args=args, returncode=0, stdout=stdout, stderr="")
+        match args:
+            case ["npm", "--version"]:
+                return _done(args, f"{self.cli_version}\n")
+            case ["npm", "view", spec, "version", *_]:
+                return self._view(args, spec)
+            case ["npm", "publish", tarball, "--tag", tag, *_]:
+                return self._publish(args, Path(tarball), tag)
+        return _done(args)
 
     def ran(self, *prefix: str) -> list[list[str]]:
         return [cmd for cmd in self.commands if cmd[: len(prefix)] == list(prefix)]
+
+    @property
+    def uploaded(self) -> list[str]:
+        return [spec for spec, _ in self.uploads]
+
+    def _view(self, args: list[str], spec: str) -> subprocess.CompletedProcess[str]:
+        if self.view_failure is not None:
+            return _done(args, code=1, stderr=self.view_failure)
+        if self.hidden.get(spec, 0) > 0:
+            self.hidden[spec] -= 1
+        elif spec in self.registry:
+            return _done(args, f"{self.registry[spec]}\n")
+        name = spec.rsplit("@", 1)[0]
+        if any(known.rsplit("@", 1)[0] == name for known in self.registry):
+            # npm answers an unknown version of a known package with nothing, exit 0
+            return _done(args)
+        return _done(args, code=1, stderr=f"npm error code E404\nnpm error 404 '{spec}'\n")
+
+    def _publish(
+        self, args: list[str], tarball: Path, tag: str
+    ) -> subprocess.CompletedProcess[str]:
+        with tarfile.open(tarball) as tar:
+            member = tar.extractfile("package/package.json")
+            assert member is not None
+            manifest = json.loads(member.read())
+        spec = f"{manifest['name']}@{manifest['version']}"
+        self.attempts.append(spec)
+        if spec in self.registry:
+            return _done(args, code=1, stderr="npm error code E403\n")
+        if manifest["name"] == MAIN:
+            self.hidden_at_main_publish = [
+                known for known, misses in self.hidden.items() if misses > 0 and known != spec
+            ]
+        self.registry[spec] = manifest["version"]
+        if self.publish_lag:
+            self.hidden[spec] = self.publish_lag
+        self.uploads.append((spec, tag))
+        return _done(args)
+
+
+def _done(
+    args: list[str], stdout: str = "", code: int = 0, stderr: str = ""
+) -> subprocess.CompletedProcess[str]:
+    return subprocess.CompletedProcess(args=args, returncode=code, stdout=stdout, stderr=stderr)
 
 
 @pytest.fixture
 def npm(monkeypatch: pytest.MonkeyPatch) -> FakeNpm:
     fake = FakeNpm()
     monkeypatch.setattr(Context, "run", lambda ctx, cmd, **kwargs: fake.run(ctx, cmd, **kwargs))
+    monkeypatch.setattr(npm_module, "_sleep", fake.sleeps.append)
     return fake
 
 
@@ -215,6 +278,7 @@ def test_npm_uploads_by_trusted_publishing_in_a_reusable_job() -> None:
     assert jobs["local-npm"].dist == "by-target"
 
 
+@pytest.mark.usefixtures("in_github_actions")
 def test_a_real_upload_publishes_each_tarball_in_phase_order_under_its_dist_tag(
     npm: FakeNpm, real_ctx: Context
 ) -> None:
@@ -228,3 +292,147 @@ def test_a_real_upload_publishes_each_tarball_in_phase_order_under_its_dist_tag(
         "demo-cli-1.2.3-rc.1.tgz",
     ]
     assert all(cmd[3:5] == ["--tag", "pre-release"] for cmd in publishes)
+
+
+@pytest.fixture
+def in_github_actions(monkeypatch: pytest.MonkeyPatch, log_console: None) -> None:
+    # after log_console, which sets it off for plain output
+    _ = log_console
+    monkeypatch.setattr(bake_settings, "github_actions", True)
+
+
+def test_a_real_upload_outside_github_actions_is_refused_with_a_dry_run_hint(
+    npm: FakeNpm, real_ctx: Context
+) -> None:
+    code, output = _deploy(real_ctx, "1.2.3", "npm")
+
+    assert code == 1
+    assert "--dry-run" in output
+    assert npm.attempts == []
+
+
+@pytest.mark.usefixtures("in_github_actions")
+def test_skips_the_packages_npm_already_has_looking_them_up_past_its_cache(
+    npm: FakeNpm, real_ctx: Context
+) -> None:
+    npm.registry[f"{PLATFORMS[0]}@1.2.3"] = "1.2.3"
+
+    code, output = _deploy(real_ctx, "1.2.3", "npm")
+
+    assert code == 0, output
+    assert npm.uploaded == [f"{PLATFORMS[1]}@1.2.3", f"{MAIN}@1.2.3"]
+    assert f"{PLATFORMS[0]}@1.2.3" not in npm.attempts
+    assert f"Skipped {PLATFORMS[0]}@1.2.3: already on npm" in output
+    assert "npm-publish: 2 uploaded, 1 skipped" in output
+    views = npm.ran("npm", "view")
+    assert len(views) >= 3
+    assert all("--prefer-online" in cmd for cmd in views)
+
+
+@pytest.mark.usefixtures("in_github_actions")
+def test_a_failed_lookup_fails_the_upload_instead_of_reading_as_absent(
+    npm: FakeNpm, real_ctx: Context
+) -> None:
+    npm.view_failure = "npm error code E503\nnpm error 503 Service Unavailable\n"
+
+    code, output = _deploy(real_ctx, "1.2.3", "npm")
+
+    assert code == 1
+    assert npm.attempts == []
+    assert "E503" in output
+
+
+@pytest.mark.usefixtures("in_github_actions")
+def test_a_rerun_racing_npm_lag_skips_a_package_npm_refuses_as_already_published(
+    npm: FakeNpm, real_ctx: Context
+) -> None:
+    spec = f"{PLATFORMS[0]}@1.2.3-rc.1"
+    npm.registry[spec] = "1.2.3-rc.1"
+    npm.hidden[spec] = 1
+
+    code, output = _deploy(real_ctx, "1.2.3-rc.1", "npm")
+
+    assert code == 0, output
+    assert spec in npm.attempts
+    assert spec not in npm.uploaded
+    assert len(npm.uploads) == 2
+    assert f"Skipped {spec}: already on npm" in output
+
+
+@pytest.mark.usefixtures("in_github_actions")
+def test_a_publish_npm_refuses_for_a_version_it_does_not_serve_fails(
+    npm: FakeNpm, real_ctx: Context
+) -> None:
+    spec = f"{PLATFORMS[0]}@1.2.3-rc.1"
+    npm.registry[spec] = "1.2.3-rc.1"
+    npm.hidden[spec] = 2
+
+    code, output = _deploy(real_ctx, "1.2.3-rc.1", "npm")
+
+    assert code == 1
+    assert f"Publishing {spec} to npm failed." in " ".join(output.split())
+    assert f"{MAIN}@1.2.3-rc.1" not in npm.attempts
+
+
+@pytest.mark.usefixtures("in_github_actions")
+def test_waits_until_npm_serves_every_package_of_a_phase_before_the_next(
+    npm: FakeNpm, real_ctx: Context
+) -> None:
+    npm.publish_lag = 2
+
+    code, output = _deploy(real_ctx, "1.2.3-rc.1", "npm")
+
+    assert code == 0, output
+    assert npm.hidden_at_main_publish == []
+    assert npm.uploaded[-1] == f"{MAIN}@1.2.3-rc.1"
+    assert npm.sleeps == [10, 10]
+    assert "Waiting for 2 packages at 1.2.3-rc.1 to show on npm" in output
+
+
+@pytest.mark.usefixtures("in_github_actions")
+def test_a_package_npm_never_serves_fails_before_the_next_phase(
+    npm: FakeNpm, real_ctx: Context
+) -> None:
+    npm.publish_lag = 10_000
+
+    code, output = _deploy(real_ctx, "1.2.3-rc.1", "npm")
+
+    assert code == 1
+    assert f"{MAIN}@1.2.3-rc.1" not in npm.attempts
+    assert set(npm.sleeps) == {10}
+    assert sum(npm.sleeps) == 600
+    assert "not served after 600s" in " ".join(output.split())
+
+
+@pytest.mark.usefixtures("in_github_actions")
+def test_a_second_full_publish_skips_every_package(npm: FakeNpm, real_ctx: Context) -> None:
+    first, _ = _deploy(real_ctx, "1.2.3", "npm")
+    npm.attempts.clear()
+
+    code, output = _deploy(real_ctx, "1.2.3", "npm")
+
+    assert (first, code) == (0, 0), output
+    assert npm.attempts == []
+    assert len(npm.uploads) == 3
+    assert "npm-publish: 0 uploaded, 3 skipped" in output
+
+
+@pytest.mark.usefixtures("in_github_actions", "on_a_pull_request")
+def test_a_pull_request_uploads_a_prerelease_under_pre_release(
+    npm: FakeNpm, real_ctx: Context
+) -> None:
+    code, output = _deploy(real_ctx, "1.2.3-rc.1", "npm")
+
+    assert code == 0, output
+    assert npm.uploads == [(f"{name}@1.2.3-rc.1", "pre-release") for name in [*PLATFORMS, MAIN]]
+
+
+@pytest.mark.usefixtures("in_github_actions")
+def test_every_publish_is_public_on_the_npm_registry(npm: FakeNpm, real_ctx: Context) -> None:
+    code, output = _deploy(real_ctx, "1.2.3", "npm")
+
+    assert code == 0, output
+    publishes = npm.ran("npm", "publish")
+    assert len(publishes) == 3
+    for cmd in publishes:
+        assert cmd[5:] == ["--registry", "https://registry.npmjs.org/", "--access", "public"]
