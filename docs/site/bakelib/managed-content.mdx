@@ -34,7 +34,7 @@ To keep managed content but own one of its files, [detach](#detaching-a-file) th
 
 A bakebook is a **root bakebook** when its `bakefile.py` directory holds a `.git` entry (a directory in a normal checkout, a file at the root of a worktree or submodule) or is in no git repo at all. A `bakefile.py` below the git root, such as one per service directory, is a **non-root bakebook**. Bake tells them apart by itself; you mark nothing.
 
-Each managed file belongs either at the repo root or in the bakebook's own directory. Every file bakelib ships belongs at the repo root: `.gitignore`, `oxfmt.config.ts`, `.pre-commit-config.yaml`, `.releaserc.mjs`, `.github/renovate.json5` and every `.github/workflows/` file. A non-root bakebook with the switch on leaves all of them to the root bakebook:
+Each managed file belongs either at the repo root or in the bakebook's own directory. Every file bakelib ships belongs at the repo root: `.gitignore`, `oxfmt.config.ts`, `.pre-commit-config.yaml`, `.releaserc.mjs`, `.github/renovate.json5`, `settings.yml` in `.github/` and every `.github/workflows/` file. A non-root bakebook with the switch on leaves all of them to the root bakebook:
 
 - It writes no `.gitignore` or `oxfmt.config.ts`. The root `.gitignore` holds the ignore rules for the whole repo, so a root bakebook lists the gitignore templates of each stack its non-root bakebooks use in `_get_gitignore_templates()`. `bake lint` still runs oxfmt, which picks up the root `oxfmt.config.ts`.
 - `bake mc sync`, `bake mc lock` and the drift check in `bake lint` cover only the files that belong in its directory, and never report or touch repo-level files.
@@ -43,7 +43,7 @@ Each managed file belongs either at the repo root or in the bakebook's own direc
 
 The switch keeps its meaning: a company Space can set `bake_manage_content = True` once, and its non-root bakebooks still load and run.
 
-**Spaces made only for the repo root fail in a non-root bakebook.** `PreCommitSpace`, `ZervFlowGitHubActionsSpace`, `SecurityGitHubActionsSpace`, `RenovateSpace`, `DvcSpace` and `BaseFactory` install repo hook scripts or write files git, GitHub and agents read only at the repo root, so a non-root bakebook that lists one (or a subclass of one) fails when bake loads `bakefile.py` and creates the bakebook, before the files-only and git-hook checks. The error names every such Space and the git root bake found:
+**Spaces made only for the repo root fail in a non-root bakebook.** `PreCommitSpace`, `ZervFlowGitHubActionsSpace`, `SecurityGitHubActionsSpace`, `RenovateSpace`, `GitHubSettingsSpace`, `DvcSpace` and `BaseFactory` install repo hook scripts or write files git, GitHub and agents read only at the repo root, so a non-root bakebook that lists one (or a subclass of one) fails when bake loads `bakefile.py` and creates the bakebook, before the files-only and git-hook checks. The error names every such Space and the git root bake found:
 
 ```text
 MyBakebook: `PreCommitSpace` only works at the repo root, so it belongs in the root bakebook at /path/to/repo, not in this non-root bakebook at /path/to/repo/services/api: list it in the bakefile.py at the git root and remove it here
@@ -62,6 +62,7 @@ A company Space that mixes general Spaces with ones made only for the repo root 
 | `DvcSpace`                   | declares the `dvc-push` git hook, which `PreCommitSpace` writes into `.pre-commit-config.yaml`                                                                                                                                                                                           |
 | `GitHubActionsSpace`         | nothing of its own (workflow linting only)                                                                                                                                                                                                                                               |
 | `RenovateSpace`              | `.github/renovate.json5`                                                                                                                                                                                                                                                                 |
+| `GitHubSettingsSpace`        | `settings.yml` in `.github/`, with every declared [GitHub label and repository setting](#github-settings)                                                                                                                                                                                |
 | `SecurityGitHubActionsSpace` | `.github/workflows/security.yml` (trivy and gitleaks)                                                                                                                                                                                                                                    |
 | `ZervFlowGitHubActionsSpace` | `.releaserc.mjs`, `.github/workflows/semantic-pull-request.yml`, `.github/workflows/ci.yml` and `.github/workflows/cd.yml` (zerv release), plus the reusable workflows your [zerv flow jobs](#the-zerv-flow) call; in ci and cd each section ends in an editable block for your own jobs |
 
@@ -797,6 +798,72 @@ With managed content on, `PreCommitSpace` manages `.pre-commit-config.yaml`. It 
 With managed content off, `PreCommitSpace` still installs the hook scripts and updates the pins, and you own `.pre-commit-config.yaml`.
 
 To replace a parent's file whole, map its path to your own `ManagedFile`. You then stop getting the parent's upgrades for that file.
+
+### GitHub settings
+
+A Space declares the **GitHub labels** and **repository settings** it depends on as data, as it declares git hooks. `GitHubSettingsSpace` writes them into `settings.yml` in `.github/`, the file the [Settings GitHub App](https://github.com/repository-settings/app) applies to the repo. List it in the root bakebook with managed content on. Without it, declared labels and settings change nothing.
+
+The file has three parts. Under `repository:` come the declared repository settings, sorted by key, then an editable block for your own (`description:`, `topics:`, `has_wiki:`, `delete_branch_on_merge:`), under the line `# your own repository settings go below`. Under `labels:` come the declared labels, sorted by name, each as `- name:`, a quoted six-digit `color:` and `description:`, then an editable block for your own labels, under the line `# your own labels go below`. The file ends in the catch-all `repo` block, under the line `# your own settings go below, such as branches:`. Declared entries are fixed text that sync rewrites, so a label or setting a Space adds or changes reaches your repo on the next `bake update`. With nothing declared and an empty block, `repository:` and `labels:` are YAML null, and the app changes nothing on GitHub; the file never holds `labels: []`, which would delete every label.
+
+1. **Install the app once.** Install the [Settings app](https://github.com/apps/settings) on the repo before you merge the file. It needs repo admin, and no bake command does it for you.
+2. **First adoption deletes labels.** Once `labels:` is a list, the app deletes every label not in it, GitHub's default labels and hand-made ones included, on the first push to the default branch after the install. Before you merge, copy each label you keep into the `labels` block. This prints your current labels as entries for the block:
+
+    ```bash
+    gh label list --limit 1000 --json name,color,description \
+        --jq '.[] | "    - name: \(.name | @json)\n      color: \(.color | @json)\n      description: \(.description | @json)"'
+    ```
+
+3. **The file applies only on a push to the default branch.** A change made in the GitHub UI stays until the next such push, and the app reports no drift.
+4. **Security.** Anyone who can merge a change to this file is effectively a repo admin. The app advises a CODEOWNERS line for the file plus required code owner review on the default branch. Bake does not manage CODEOWNERS.
+5. **Declaring, dropping and replacing.** `_get_github_labels()` returns a list of `GitHubLabel(name, color, description)`, and `_get_github_repository_settings()` a list of `GitHubRepositorySetting(key, value)`, the value a `bool`, `str` or `int`. Both are on `BaseSpace` and return an empty list, and a Space extends them with `super()`:
+
+    ```python
+    from bakelib import BaseSpace, GitHubLabel
+
+
+    class TriageSpace(BaseSpace):
+        def _get_github_labels(self) -> list[GitHubLabel]:
+            blocked = GitHubLabel("blocked", "b60205", "Waiting on another change")
+            return [*super()._get_github_labels(), blocked]
+    ```
+
+    `color` is six hex digits without `#`. A label with an empty name, a colour that is not six hex digits or a description over GitHub's limit of 100 characters raises where it is declared. Two Spaces that declare the same label (names compared regardless of case) or the same setting with the same value give one entry. A bakebook drops a declaration by filtering the list `super()` returns, and replaces one by dropping it and adding its own:
+
+    ```python
+    class MyBakebook(TriageSpace, GitHubSettingsSpace):
+        bake_manage_content = True
+
+        def _get_github_labels(self) -> list[GitHubLabel]:
+            labels = [label for label in super()._get_github_labels() if label.name != "blocked"]
+            return [*labels, GitHubLabel("blocked", "000000", "Blocked")]
+    ```
+
+6. **Repository settings.** bakelib declares no repository setting by default: merge methods and branch deletion are each repo's choice. To set them:
+    - in one repo, write the keys in the `repository` block:
+
+        ```yaml
+        repository:
+            # your own repository settings go below
+            delete_branch_on_merge: true
+        ```
+
+    - in every repo built on a company Space, declare them in that Space's `_get_github_repository_settings()`:
+
+        ```python
+        from bakelib import BaseSpace, GitHubRepositorySetting
+
+
+        class CompanySpace(BaseSpace):
+            def _get_github_repository_settings(self) -> list[GitHubRepositorySetting]:
+                return [
+                    *super()._get_github_repository_settings(),
+                    GitHubRepositorySetting("allow_squash_merge", True),
+                    GitHubRepositorySetting("allow_merge_commit", False),
+                    GitHubRepositorySetting("allow_rebase_merge", False),
+                ]
+        ```
+
+7. **Branch protection.** `branches:` goes in the `repo` block, with any other key the app supports; the app fails on a key it does not know. Rulesets are not covered, since the app's ruleset support is experimental.
 
 ### Your own files
 

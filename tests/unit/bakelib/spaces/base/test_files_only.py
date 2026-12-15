@@ -7,10 +7,15 @@ from bakelib.spaces.github_actions import (
     SecurityGitHubActionsSpace,
     ZervFlowGitHubActionsSpace,
 )
-from bakelib.spaces.misc import RenovateSpace
+from bakelib.spaces.misc import GitHubSettingsSpace, RenovateSpace
 from bakelib.spaces.python.space import PythonSpace
 
-FILES_ONLY_SPACES = [ZervFlowGitHubActionsSpace, SecurityGitHubActionsSpace, RenovateSpace]
+FILES_ONLY_SPACES = [
+    ZervFlowGitHubActionsSpace,
+    SecurityGitHubActionsSpace,
+    RenovateSpace,
+    GitHubSettingsSpace,
+]
 
 
 class TestSwitchOff:

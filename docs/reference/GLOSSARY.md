@@ -188,6 +188,16 @@ _Avoid_: hook (bare), pre-commit hook
 The one Space a bakebook lists to install and run its git hooks, such as `PreCommitSpace`.
 _Avoid_: hook manager, hook runner
 
+## GitHub settings
+
+**Declared label**:
+A GitHub label a Space or a zerv flow job declares because a file bake writes reads it.
+_Avoid_: managed label, required label, bake label
+
+**Declared repository setting**:
+A GitHub repository setting, such as a merge method, that a Space declares for every repo listing it.
+_Avoid_: managed setting, repo option, default setting
+
 ## Environments and releases
 
 **Bakefile-level**:

@@ -43,6 +43,8 @@ if TYPE_CHECKING:
         DeployJob,
         DistDownload,
         GitHook,
+        GitHubLabel,
+        GitHubRepositorySetting,
         LintStep,
         LintSteps,
         Migration,
@@ -68,6 +70,7 @@ if TYPE_CHECKING:
     from bakelib.spaces.lib import BaseLibSpace
     from bakelib.spaces.misc import (
         FnoxSpace,
+        GitHubSettingsSpace,
         MintlifySpace,
         RenovateSpace,
         SubmodulesSpace,
@@ -119,6 +122,9 @@ __all__ = [
     "GcpLandingZoneSubEnv",
     "GitHook",
     "GitHubActionsSpace",
+    "GitHubLabel",
+    "GitHubRepositorySetting",
+    "GitHubSettingsSpace",
     "LintStep",
     "LintSteps",
     "LocalMarkdownTrackerFactory",
@@ -208,6 +214,8 @@ _EXPORTS_BY_MODULE = {  # pre-3.15-lazy
         "DeployJob",
         "DistDownload",
         "GitHook",
+        "GitHubLabel",
+        "GitHubRepositorySetting",
         "LintStep",
         "LintSteps",
         "Migration",
@@ -233,6 +241,7 @@ _EXPORTS_BY_MODULE = {  # pre-3.15-lazy
     "bakelib.spaces.base.deployable": ("BaseDeployableSpace", "BaseVersionedDeployableSpace"),
     "bakelib.spaces.misc": (
         "FnoxSpace",
+        "GitHubSettingsSpace",
         "MintlifySpace",
         "RenovateSpace",
         "SubmodulesSpace",

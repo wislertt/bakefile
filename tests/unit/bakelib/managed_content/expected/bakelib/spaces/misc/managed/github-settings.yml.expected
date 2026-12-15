@@ -1,0 +1,8 @@
+# managed by bakefile; run `bake mc view <path>` to see what you may edit
+repository:
+    # your own repository settings go below
+
+labels:
+    # your own labels go below
+
+# your own settings go below, such as branches:

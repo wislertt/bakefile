@@ -10,7 +10,7 @@ from bakelib.spaces.github_actions import (
     SecurityGitHubActionsSpace,
     ZervFlowGitHubActionsSpace,
 )
-from bakelib.spaces.misc import RenovateSpace, SubmodulesSpace
+from bakelib.spaces.misc import GitHubSettingsSpace, RenovateSpace, SubmodulesSpace
 
 REPO_ROOT_ONLY_SPACES = [
     PreCommitSpace,
@@ -18,6 +18,7 @@ REPO_ROOT_ONLY_SPACES = [
     SecurityGitHubActionsSpace,
     RenovateSpace,
     DvcSpace,
+    GitHubSettingsSpace,
 ]
 REMOTE = {"dvc_remote_name": "origin", "dvc_remote_url": "s3://test-bucket/path"}
 
