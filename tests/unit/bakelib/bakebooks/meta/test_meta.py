@@ -1,18 +1,24 @@
 import os
 import re
+import subprocess
 import sys
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Annotated, Any
 
 import pytest
 import typer
 from pydantic import ValidationError
+from rich.text import Text
 from typer.testing import CliRunner, Result
 
 from bake import CliTask, Context, command, context
 from bake.ui.logger import strip_ansi
-from bake.utils.settings import ENV__BAKE_CONCURRENCY_BUDGET
+from bake.ui.look import MARKS
+from bake.ui.run.batch import CompletedCliTask
+from bake.ui.run.step import current_step
+from bake.ui.summary import RunSummary, StepsResult
+from bake.utils.settings import ENV__BAKE_CONCURRENCY_BUDGET, ENV__BAKE_RUN_SUMMARY_FILE
 from bakelib import BaseSpace, LintStep, LintSteps, MetaBakebook
 from bakelib.bakebooks.meta import ForeachCommand, SubBakebook
 from tests.utils.stepped import lint_steps
@@ -24,6 +30,7 @@ class FakeRunner:
     def __init__(self, tasks: list[CliTask], **kwargs: Any) -> None:
         self.tasks = tasks
         self.kwargs = kwargs
+        self.completed: list[CompletedCliTask] = []
         self.calls.append(self)
 
     def run(self) -> None:
@@ -75,7 +82,11 @@ def commands(runner: FakeRunner) -> list[list[str]]:
 
 
 def envs_without_path(runner: FakeRunner) -> list[dict[str, str | None]]:
-    return [{k: v for k, v in (task.env or {}).items() if k != "PATH"} for task in runner.tasks]
+    # the summary file is a temporary path of each run's own
+    left_out = {"PATH", ENV__BAKE_RUN_SUMMARY_FILE}
+    return [
+        {k: v for k, v in (task.env or {}).items() if k not in left_out} for task in runner.tasks
+    ]
 
 
 def budgets(runner: FakeRunner) -> list[str | None]:
@@ -187,7 +198,7 @@ class TestForeachForwarding:
     ) -> None:
         bakebook = MetaBakebook(
             foreach_commands=DECLARED,
-            sub_bakebooks=[SubBakebook("infra", env={"ENV": "dev"}), "apps/web"],
+            sub_bakebooks=[SubBakebook("infra", env_vars={"ENV": "dev"}), "apps/web"],
         )
 
         invoke(bakebook, ["foreach", "deploy"])
@@ -232,7 +243,7 @@ class TestSubBakebooks:
     ) -> None:
         bakebook = MetaBakebook(
             foreach_commands=DECLARED,
-            sub_bakebooks=["apps/*", SubBakebook("infra", env={"ENV": "dev"})],
+            sub_bakebooks=["apps/*", SubBakebook("infra", env_vars={"ENV": "dev"})],
         )
 
         invoke(bakebook, ["foreach", "lint"])
@@ -249,7 +260,8 @@ class TestSubBakebooks:
         self, runners: dict[str, list[FakeRunner]]
     ) -> None:
         bakebook = MetaBakebook(
-            foreach_commands=DECLARED, sub_bakebooks=[SubBakebook("apps/*", env={"ENV": "dev"})]
+            foreach_commands=DECLARED,
+            sub_bakebooks=[SubBakebook("apps/*", env_vars={"ENV": "dev"})],
         )
 
         invoke(bakebook, ["foreach", "lint"])
@@ -260,15 +272,38 @@ class TestSubBakebooks:
             == [{"VIRTUAL_ENV": None, "ENV": "dev", ENV__BAKE_CONCURRENCY_BUDGET: "4"}] * 2
         )
 
-    def test_sub_bakebook_declared_twice_runs_once(
+    def test_overlapping_entries_with_the_same_env_run_the_sub_bakebook_once(
         self, runners: dict[str, list[FakeRunner]]
     ) -> None:
-        bakebook = MetaBakebook(foreach_commands=DECLARED, sub_bakebooks=["apps/*", "apps/web"])
+        bakebook = MetaBakebook(
+            foreach_commands=DECLARED,
+            sub_bakebooks=[
+                SubBakebook("apps/*", env_vars={"ENV": "dev"}),
+                SubBakebook("apps/web", env_vars={"ENV": "dev"}),
+            ],
+        )
 
         invoke(bakebook, ["foreach", "lint"])
 
         (runner,) = runners["parallel"]
         assert [task.name for task in runner.tasks] == ["apps/api", "apps/web"]
+
+    def test_entries_reaching_one_sub_bakebook_with_different_env_fail_before_any_runner(
+        self, runners: dict[str, list[FakeRunner]]
+    ) -> None:
+        bakebook = MetaBakebook(
+            foreach_commands=DECLARED,
+            sub_bakebooks=["apps/*", SubBakebook("apps/web", env_vars={"ENV": "dev"})],
+        )
+
+        result = invoke(bakebook, ["foreach", "lint"])
+
+        assert result.exit_code == 1
+        assert strip_ansi(" ".join(result.output.split())) == (
+            "✗ SubBakebook 'apps/web' is reached by entries 'apps/*' and 'apps/web' "
+            "with different env_vars or envs"
+        )
+        assert runners["parallel"] == []
 
     @pytest.mark.parametrize("entry", ["missing", "apps", "nothing/*"])
     def test_entry_matching_no_bakefile_fails(
@@ -308,6 +343,209 @@ class TestFilters:
         assert result.exit_code == 1
         assert "infra" in result.output
         assert runners["parallel"] == []
+
+
+def started(runner: FakeRunner) -> list[str]:
+    return [task.name for task in runner.tasks if not task.skip]
+
+
+def skipped(runner: FakeRunner) -> dict[str, str]:
+    return {task.name: task.skip for task in runner.tasks if task.skip}
+
+
+ENVS = [SubBakebook("apps/*", envs=["d", "d1"]), SubBakebook("infra", envs=["d", "n", "p"])]
+
+
+@pytest.mark.usefixtures("project")
+class TestEnvFilter:
+    @pytest.fixture(autouse=True)
+    def no_env(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.delenv("ENV", raising=False)
+        monkeypatch.delenv("STAGE", raising=False)
+
+    def test_sub_bakebook_without_the_env_is_skipped_and_the_rest_start(
+        self, runners: dict[str, list[FakeRunner]], monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setenv("ENV", "d1")
+        bakebook = MetaBakebook(foreach_commands=DECLARED, sub_bakebooks=ENVS)
+
+        result = invoke(bakebook, ["foreach", "deploy"])
+
+        assert result.exit_code == 0, result.output
+        (runner,) = runners["parallel"]
+        assert started(runner) == ["apps/api", "apps/web"]
+        assert skipped(runner) == {"infra": "no Env d1"}
+
+    def test_entry_without_envs_runs_for_every_env(
+        self, runners: dict[str, list[FakeRunner]], monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setenv("ENV", "p")
+        bakebook = MetaBakebook(
+            foreach_commands=DECLARED, sub_bakebooks=["apps/*", SubBakebook("infra", envs=["d"])]
+        )
+
+        invoke(bakebook, ["foreach", "deploy"])
+
+        (runner,) = runners["parallel"]
+        assert started(runner) == ["apps/api", "apps/web"]
+        assert skipped(runner) == {"infra": "no Env p"}
+
+    @pytest.mark.parametrize("value", [None, ""])
+    def test_unset_or_empty_env_skips_nothing(
+        self,
+        runners: dict[str, list[FakeRunner]],
+        monkeypatch: pytest.MonkeyPatch,
+        value: str | None,
+    ) -> None:
+        if value is not None:
+            monkeypatch.setenv("ENV", value)
+        bakebook = MetaBakebook(foreach_commands=DECLARED, sub_bakebooks=ENVS)
+
+        invoke(bakebook, ["foreach", "deploy"])
+
+        (runner,) = runners["parallel"]
+        assert started(runner) == ["apps/api", "apps/web", "infra"]
+
+    def test_env_var_name_names_the_variable_the_filter_reads(
+        self, runners: dict[str, list[FakeRunner]], monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setenv("ENV", "d1")
+        monkeypatch.setenv("STAGE", "p")
+        bakebook = MetaBakebook(foreach_commands=DECLARED, sub_bakebooks=ENVS, env_var_name="STAGE")
+
+        invoke(bakebook, ["foreach", "deploy"])
+
+        (runner,) = runners["parallel"]
+        assert started(runner) == ["infra"]
+        assert skipped(runner) == {"apps/api": "no Env p", "apps/web": "no Env p"}
+
+    def test_every_selected_sub_bakebook_skipped_fails_before_any_runner(
+        self, runners: dict[str, list[FakeRunner]], monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setenv("ENV", "dl")
+        bakebook = MetaBakebook(foreach_commands=DECLARED, sub_bakebooks=ENVS)
+
+        result = invoke(bakebook, ["foreach", "deploy"])
+
+        assert result.exit_code == 1
+        assert strip_ansi(" ".join(result.output.split())) == (
+            "✗ No SubBakebook to run offers Env 'dl'. Declared Envs: d, d1, n, p"
+        )
+        assert runners["parallel"] == []
+
+    def test_every_selected_sub_bakebook_skipped_lists_only_their_declared_envs(
+        self, runners: dict[str, list[FakeRunner]], monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setenv("ENV", "x")
+        bakebook = MetaBakebook(foreach_commands=DECLARED, sub_bakebooks=ENVS)
+
+        result = invoke(bakebook, ["foreach", "--include", "infra", "deploy"])
+
+        assert result.exit_code == 1
+        assert strip_ansi(" ".join(result.output.split())) == (
+            "✗ No SubBakebook to run offers Env 'x'. Declared Envs: d, n, p"
+        )
+        assert runners["parallel"] == []
+
+    def test_filter_counts_only_sub_bakebooks_the_include_selected(
+        self, runners: dict[str, list[FakeRunner]], monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setenv("ENV", "d1")
+        bakebook = MetaBakebook(foreach_commands=DECLARED, sub_bakebooks=ENVS)
+
+        excluded = invoke(bakebook, ["foreach", "--exclude", "apps/*", "deploy"])
+        included = invoke(bakebook, ["foreach", "--include", "apps/web", "deploy"])
+
+        assert included.exit_code == 0, included.output
+        assert excluded.exit_code == 1
+        assert "Env 'd1'" in excluded.output
+        (runner,) = runners["parallel"]
+        assert [task.name for task in runner.tasks] == ["apps/web"]
+        assert skipped(runner) == {}
+
+    def test_filter_counts_only_a_foreach_commands_own_sub_bakebooks(
+        self, runners: dict[str, list[FakeRunner]], monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setenv("ENV", "d1")
+        bakebook = MetaBakebook(
+            foreach_commands={"deploy": ForeachCommand(sub_bakebooks=["infra"])},
+            sub_bakebooks=ENVS,
+        )
+
+        result = invoke(bakebook, ["foreach", "deploy"])
+
+        assert result.exit_code == 1
+        assert "Env 'd1'" in result.output
+        assert runners["parallel"] == []
+
+    def test_dry_run_still_skips_sub_bakebooks_without_the_env(
+        self, runners: dict[str, list[FakeRunner]], monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setenv("ENV", "d1")
+        bakebook = MetaBakebook(foreach_commands=DECLARED, sub_bakebooks=ENVS)
+
+        invoke(bakebook, ["foreach", "deploy"], ctx=context(dry_run=True))
+
+        (runner,) = runners["parallel"]
+        assert started(runner) == ["apps/api", "apps/web"]
+        assert skipped(runner) == {"infra": "no Env d1"}
+
+    def test_budget_is_shared_only_among_sub_bakebooks_that_start(
+        self, runners: dict[str, list[FakeRunner]], monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setenv("ENV", "d1")
+        bakebook = MetaBakebook(foreach_commands=DECLARED, sub_bakebooks=ENVS)
+
+        invoke(bakebook, ["foreach", "deploy"])
+
+        (runner,) = runners["parallel"]
+        assert runner.kwargs["max_workers"] == 2
+
+    def test_entry_declaring_envs_and_setting_the_env_variable_fails_at_load(self) -> None:
+        with pytest.raises(ValidationError, match=r"'infra'.*'ENV'"):
+            MetaBakebook(sub_bakebooks=[SubBakebook("infra", env_vars={"ENV": "d"}, envs=["d"])])
+
+    def test_entry_setting_another_env_variable_name_loads(self) -> None:
+        MetaBakebook(
+            sub_bakebooks=[SubBakebook("infra", env_vars={"ENV": "d"}, envs=["d"])],
+            env_var_name="STAGE",
+        )
+
+    def test_entries_reaching_one_sub_bakebook_with_different_envs_fail_before_any_runner(
+        self, runners: dict[str, list[FakeRunner]]
+    ) -> None:
+        bakebook = MetaBakebook(
+            foreach_commands=DECLARED,
+            sub_bakebooks=[SubBakebook("apps/*", envs=["d"]), SubBakebook("apps/web", envs=["p"])],
+        )
+
+        result = invoke(bakebook, ["foreach", "lint"])
+
+        assert result.exit_code == 1
+        assert strip_ansi(" ".join(result.output.split())) == (
+            "✗ SubBakebook 'apps/web' is reached by entries 'apps/*' and 'apps/web' "
+            "with different env_vars or envs"
+        )
+        assert runners["parallel"] == []
+
+    @pytest.mark.usefixtures("runners")
+    def test_same_envs_as_a_list_or_a_tuple_reach_one_sub_bakebook(self) -> None:
+        bakebook = MetaBakebook(
+            foreach_commands=DECLARED,
+            sub_bakebooks=[
+                SubBakebook("apps/*", envs=["d", "p"]),
+                SubBakebook("apps/web", envs=("d", "p")),
+            ],
+        )
+
+        result = invoke(bakebook, ["foreach", "lint"])
+
+        assert result.exit_code == 0, result.output
+
+
+def test_sub_bakebook_takes_no_env_alias_of_env_vars() -> None:
+    with pytest.raises(TypeError, match="env"):
+        SubBakebook("infra", env={"ENV": "dev"})  # ty: ignore[unknown-argument]
 
 
 @pytest.mark.usefixtures("project")
@@ -828,6 +1066,16 @@ class TestForeachGroupHelp:
         assert "Foreach commands: none declared" in text
         assert "─ Commands ─" not in text
 
+    def test_says_how_to_run_every_sub_bakebook_in_one_env(self) -> None:
+        text = help_text(MetaBakebook(sub_bakebooks=["apps/*"]), ["foreach", "--help"])
+
+        assert "Run every SubBakebook in one Env: ENV=p bake foreach deploy" in text
+
+    def test_one_env_line_names_the_env_var_name(self) -> None:
+        bakebook = MetaBakebook(sub_bakebooks=["apps/*"], env_var_name="STAGE")
+
+        assert "STAGE=p bake foreach deploy" in help_text(bakebook, ["foreach", "--help"])
+
     def test_without_rich_lists_the_commands_and_paths_as_plain_text(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
@@ -969,7 +1217,7 @@ class TestConcurrencyBudget:
     ) -> None:
         bakebook = MetaBakebook(
             foreach_commands=DECLARED,
-            sub_bakebooks=[SubBakebook("infra", env={ENV__BAKE_CONCURRENCY_BUDGET: "99"})],
+            sub_bakebooks=[SubBakebook("infra", env_vars={ENV__BAKE_CONCURRENCY_BUDGET: "99"})],
         )
 
         invoke(bakebook, ["foreach", "lint"])
@@ -1087,3 +1335,269 @@ class TestForeachCommandOptions:
         text = help_text(bakebook, ["foreach", "--help"])
 
         assert "│ lint lint [OPTIONS]; in apps/web │" in text
+
+
+def _report_lint(summary: RunSummary) -> None:
+    summary.warning("lock is stale")
+    summary.warning("2 issues", under="ty")
+    summary.tally("lint", StepsResult(passed=["ruff"], warned=["ty"], failed=[("mypy", 2)]))
+
+
+def _report_passed(summary: RunSummary) -> None:
+    summary.tally("lint", StepsResult(passed=["ruff", "ty"]))
+
+
+def _report_nothing(summary: RunSummary) -> None:
+    pass
+
+
+def _report_warned_step(summary: RunSummary) -> None:
+    summary.tally("lint", StepsResult(passed=["ruff"], warned=["ty"]))
+
+
+def _report_warning(summary: RunSummary) -> None:
+    summary.warning("lock is stale")
+
+
+class HandingRunner(FakeRunner):
+    # each SubBakebook named here hands over what it reported, as a real bake does
+    reports: Mapping[str, Callable[[RunSummary], None]] = {}
+    exit_codes: Mapping[str, int] = {}
+    raises: BaseException | None = None
+
+    def run(self) -> None:
+        for task in self.tasks:
+            if task.name in self.reports:
+                summary = RunSummary()
+                self.reports[task.name](summary)
+                summary.write(Path(str((task.env or {})[ENV__BAKE_RUN_SUMMARY_FILE])))
+            code = self.exit_codes.get(task.name, 0)
+            self.completed.append(
+                CompletedCliTask(task, subprocess.CompletedProcess(task.command, code))
+            )
+        if self.raises is not None:
+            raise self.raises
+
+
+@pytest.fixture
+def handing(monkeypatch: pytest.MonkeyPatch) -> type[HandingRunner]:
+    fake = type("ParallelCliTaskRunner", (HandingRunner,), {"calls": []})
+    monkeypatch.setattr("bakelib.bakebooks.meta.bakebook.ParallelCliTaskRunner", fake)
+    return fake
+
+
+def summary_lines(ctx: Context) -> list[str]:
+    return [Text.from_markup(entry.message).plain for entry in ctx.summary.entries]
+
+
+@pytest.mark.usefixtures("project")
+class TestRollUp:
+    def test_each_sub_bakebook_gets_its_own_summary_file(
+        self, runners: dict[str, list[FakeRunner]]
+    ) -> None:
+        invoke(
+            MetaBakebook(foreach_commands=DECLARED, sub_bakebooks=["apps/*", "infra"]),
+            [
+                "foreach",
+                "lint",
+            ],
+        )
+
+        (runner,) = runners["parallel"]
+        files = [(task.env or {}).get(ENV__BAKE_RUN_SUMMARY_FILE) for task in runner.tasks]
+        assert all(files)
+        assert len(set(files)) == 3
+
+    def test_the_root_gathers_each_sub_bakebook_summary_under_its_path_in_order(
+        self, handing: type[HandingRunner]
+    ) -> None:
+        handing.reports = {
+            "infra": _report_lint,
+            "apps/web": _report_passed,
+            "apps/api": _report_lint,
+        }
+        ctx = context()
+
+        result = invoke(
+            MetaBakebook(foreach_commands=DECLARED, sub_bakebooks=["infra", "apps/*"]),
+            ["foreach", "lint"],
+            ctx=ctx,
+        )
+
+        assert result.exit_code == 0, result.output
+        lines = summary_lines(ctx)
+        assert [line.split("\n")[0].split("  ")[0] for line in lines] == [
+            "infra: lock is stale",
+            "2 issues",
+            "infra: lint",
+            "apps/api: lock is stale",
+            "2 issues",
+            "apps/api: lint",
+        ]
+        tally = lines[2].split("\n")
+        assert "1 passed, 1 warned, 1 failed" in tally[0]
+        assert [line.strip() for line in tally[1:]] == [
+            f"{MARKS.fail} mypy (exit 2)",
+            f"{MARKS.warn} ty",
+        ]
+        assert [entry.under for entry in ctx.summary.entries] == [
+            None,
+            "infra: ty",
+            None,
+            None,
+            "apps/api: ty",
+            None,
+        ]
+
+    @pytest.mark.parametrize(
+        "raises", [typer.Exit(1), KeyboardInterrupt()], ids=["failed", "ctrl-c"]
+    )
+    def test_the_root_gathers_the_summaries_when_the_run_fails(
+        self, handing: type[HandingRunner], raises: BaseException
+    ) -> None:
+        handing.reports = {"infra": _report_lint}
+        handing.raises = raises
+        ctx = context()
+
+        result = invoke(
+            MetaBakebook(foreach_commands=DECLARED, sub_bakebooks=["infra"]),
+            ["foreach", "lint"],
+            ctx=ctx,
+        )
+
+        assert result.exit_code != 0
+        assert summary_lines(ctx)[0] == "infra: lock is stale"
+
+    def test_a_sub_bakebook_that_failed_outside_a_step_gets_an_error_naming_its_path(
+        self, handing: type[HandingRunner]
+    ) -> None:
+        handing.reports = {"infra": _report_passed, "apps/web": _report_nothing}
+        handing.exit_codes = {"infra": 3, "apps/web": 1}
+        handing.raises = typer.Exit(1)
+        ctx = context()
+
+        invoke(
+            MetaBakebook(foreach_commands=DECLARED, sub_bakebooks=["infra", "apps/web"]),
+            ["foreach", "lint"],
+            ctx=ctx,
+        )
+
+        assert [(e.severity, e.message) for e in ctx.summary.entries] == [
+            ("error", "infra: lint failed (exit 3)"),
+            ("error", "apps/web: lint failed (exit 1)"),
+        ]
+
+    def test_a_sub_bakebook_with_a_failed_step_gets_no_extra_error(
+        self, handing: type[HandingRunner]
+    ) -> None:
+        handing.reports = {"infra": _report_lint}
+        handing.exit_codes = {"infra": 1}
+        handing.raises = typer.Exit(1)
+        ctx = context()
+
+        invoke(
+            MetaBakebook(foreach_commands=DECLARED, sub_bakebooks=["infra"]),
+            ["foreach", "lint"],
+            ctx=ctx,
+        )
+
+        assert not any("failed (exit" in line for line in summary_lines(ctx))
+
+    def test_a_sub_bakebook_without_a_summary_file_adds_nothing(
+        self, handing: type[HandingRunner]
+    ) -> None:
+        handing.exit_codes = {"infra": 1}
+        handing.raises = typer.Exit(1)
+        ctx = context()
+
+        invoke(
+            MetaBakebook(foreach_commands=DECLARED, sub_bakebooks=["infra"]),
+            ["foreach", "lint"],
+            ctx=ctx,
+        )
+
+        assert ctx.summary.entries == ()
+
+    def test_inside_a_step_entries_and_errors_reach_the_summary_without_a_tally(
+        self, handing: type[HandingRunner]
+    ) -> None:
+        handing.reports = {"infra": _report_lint, "apps/web": _report_nothing}
+        handing.exit_codes = {"infra": 1, "apps/web": 2}
+        handing.raises = typer.Exit(1)
+
+        class RootBakebook(MetaBakebook):
+            @command()
+            def lint_all(self) -> None:
+                with self.ctx.step("sub-lint", collapse=True):
+                    self._foreach(["lint"])
+
+        ctx = context()
+
+        invoke(
+            RootBakebook(foreach_commands=DECLARED, sub_bakebooks=["infra", "apps/web"]),
+            ["lint-all"],
+            ctx=ctx,
+        )
+
+        assert all(entry.steps is None for entry in ctx.summary.entries)
+        assert [(e.severity, Text.from_markup(e.message).plain) for e in ctx.summary.entries] == [
+            ("warning", "infra: lock is stale"),
+            ("warning", "infra: ty: 2 issues"),
+            ("error", "apps/web: lint failed (exit 2)"),
+        ]
+
+    @pytest.mark.parametrize(
+        ("report", "status"),
+        [
+            (_report_passed, "passed"),
+            (_report_warned_step, "warned"),
+            (_report_warning, "warned"),
+        ],
+        ids=["clean", "warned step", "warning"],
+    )
+    def test_inside_a_step_a_sub_bakebook_that_warned_marks_that_step_warned(
+        self, handing: type[HandingRunner], report: Callable[[RunSummary], None], status: str
+    ) -> None:
+        handing.reports = {"infra": report}
+        statuses: list[str] = []
+
+        class RootBakebook(MetaBakebook):
+            @command()
+            def lint_all(self) -> None:
+                with self.ctx.step("sub-lint", collapse=True):
+                    self._foreach(["lint"])
+                    row = current_step()
+                    assert row is not None
+                    statuses.append(row.status)
+
+        result = invoke(
+            RootBakebook(foreach_commands=DECLARED, sub_bakebooks=["infra"]), ["lint-all"]
+        )
+
+        assert result.exit_code == 0, result.output
+        assert statuses == [status]
+
+    def test_a_root_handing_over_its_summary_passes_the_gathered_entries_on(
+        self, handing: type[HandingRunner], tmp_path: Path
+    ) -> None:
+        handing.reports = {"infra": _report_lint}
+        handing.exit_codes = {"infra": 1}
+        handing.raises = typer.Exit(1)
+        ctx = context()
+        invoke(
+            MetaBakebook(foreach_commands=DECLARED, sub_bakebooks=["infra"]),
+            ["foreach", "lint"],
+            ctx=ctx,
+        )
+
+        # as bake does at exit when its parent set the summary file
+        ctx.summary.write(tmp_path / "root.json")
+        parent = RunSummary()
+        [steps] = parent.absorb(tmp_path / "root.json") or []
+
+        assert [Text.from_markup(entry.message).plain for entry in parent.entries] == [
+            "infra: lock is stale",
+            "2 issues",
+        ]
+        assert parent.entries[1].under == "infra: ty"
+        assert steps.failed == [("infra: mypy", 2)]

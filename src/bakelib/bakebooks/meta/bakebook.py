@@ -1,5 +1,7 @@
 import functools
 import glob
+import os
+import tempfile
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from fnmatch import fnmatchcase
@@ -29,16 +31,25 @@ from bake._typer_compat import (
     uses_rich_help,
 )
 from bake.bakebook.bakebook import CommandFunction, CommandKwargs, GroupKwargs
-from bake.ui.run.step import current_step
+from bake.steps.runner import tally_message
+from bake.ui.run.batch import CliTaskRunner
+from bake.ui.run.step import INTERRUPTED_EXIT_CODE, current_step, mark_step
+from bake.ui.summary import StepsResult
 from bake.utils._concurrency import auto_concurrency
 from bake.utils.constants import DEFAULT_FILE_NAME
-from bake.utils.settings import ENV__BAKE_CONCURRENCY_BUDGET
+from bake.utils.settings import ENV__BAKE_CONCURRENCY_BUDGET, ENV__BAKE_RUN_SUMMARY_FILE
 
 
 @dataclass(frozen=True)
 class SubBakebook:
     path: str
-    env: dict[str, str] = field(default_factory=dict)
+    env_vars: Mapping[str, str] = field(default_factory=dict)
+    envs: Sequence[str] | None = None
+
+    def __post_init__(self) -> None:
+        if self.envs is not None:
+            # a tuple, so a list and a tuple of the same Envs compare equal
+            object.__setattr__(self, "envs", tuple(self.envs))
 
 
 @dataclass(frozen=True)
@@ -119,9 +130,23 @@ def _bake_args(bakefile: Path) -> list[str]:
     return args
 
 
+def _failed_outside_a_step(code: int, reported: list[StepsResult]) -> bool:
+    if not code or code == INTERRUPTED_EXIT_CODE:
+        return False
+    return not any(result.failed or result.interrupted for result in reported)
+
+
 def _fail(message: str) -> typer.Exit:
     console.error(message)
     return typer.Exit(1)
+
+
+def _check_same_env_vars_and_envs(name: str, first: SubBakebook, second: SubBakebook) -> None:
+    if (first.env_vars, first.envs) != (second.env_vars, second.envs):
+        raise _fail(
+            f"SubBakebook {name!r} is reached by entries {first.path!r} and {second.path!r} "
+            "with different env_vars or envs"
+        )
 
 
 def _undeclared(name: str, declared: Sequence[str]) -> str:
@@ -200,6 +225,18 @@ class MetaBakebook(Bakebook):
     sub_bakebooks: Annotated[list[str | SubBakebook], Field(default_factory=list)]
     foreach_concurrency: int = 0
     foreach_commands: Annotated[Mapping[str, ForeachCommand], Field(default_factory=dict)]
+    env_var_name: str = "ENV"
+
+    @model_validator(mode="after")
+    def _check_envs_and_env_vars(self) -> "MetaBakebook":
+        for entry in self.sub_bakebooks:
+            sub = _as_sub_bakebook(entry)
+            if sub.envs is not None and self.env_var_name in sub.env_vars:
+                raise ValueError(
+                    f"SubBakebook {sub.path!r} declares envs and also sets "
+                    f"{self.env_var_name!r} in env_vars: drop one"
+                )
+        return self
 
     @model_validator(mode="after")
     def _check_foreach_sub_bakebooks(self) -> "MetaBakebook":
@@ -214,7 +251,10 @@ class MetaBakebook(Bakebook):
         return self
 
     def get_group_kwargs(self) -> dict[str, GroupKwargs]:
-        help_text = "Run a foreach command in each SubBakebook, each in its own bake process"
+        help_text = (
+            "Run a foreach command in each SubBakebook, each in its own bake process"
+            f"\n\nRun every SubBakebook in one Env: {self.env_var_name}=p bake foreach deploy"
+        )
         if not self.foreach_commands:
             help_text += "\n\nForeach commands: none declared"
         group = type(
@@ -321,8 +361,8 @@ class MetaBakebook(Bakebook):
         default = self.foreach_commands[name].concurrency
         return self.foreach_concurrency if default is None else default
 
-    def _get_tasks(self, args: list[str]) -> list[CliTask]:
-        tasks: dict[str, CliTask] = {}
+    def _reached_by(self) -> dict[str, tuple[Path, SubBakebook]]:
+        reached_by: dict[str, tuple[Path, SubBakebook]] = {}
         for entry in self.sub_bakebooks:
             sub = _as_sub_bakebook(entry)
             bakefiles = _find_bakefiles(sub.path)
@@ -330,15 +370,41 @@ class MetaBakebook(Bakebook):
                 raise _fail(f"SubBakebook {sub.path!r} matches no bakefile.py")
             for bakefile in bakefiles:
                 name = _sub_bakebook_name(bakefile)
-                tasks.setdefault(
-                    name,
-                    CliTask(
-                        name=name,
-                        command=[*_bake_args(bakefile), *args],
-                        env={**spawn_env(bakefile.parent, prepend_venv=True), **sub.env},
-                    ),
-                )
-        return list(tasks.values())
+                _, first = reached_by.setdefault(name, (bakefile, sub))
+                if first is not sub:
+                    _check_same_env_vars_and_envs(name, first, sub)
+        return reached_by
+
+    def _get_tasks(self, args: list[str]) -> list[CliTask]:
+        return [
+            CliTask(
+                name=name,
+                command=[*_bake_args(bakefile), *args],
+                env={**spawn_env(bakefile.parent, prepend_venv=True), **sub.env_vars},
+                skip=self._env_skip(sub),
+            )
+            for name, (bakefile, sub) in self._reached_by().items()
+        ]
+
+    def _selected_env(self) -> str:
+        return os.environ.get(self.env_var_name, "")
+
+    def _env_skip(self, sub: SubBakebook) -> str:
+        env = self._selected_env()
+        if not env or sub.envs is None or env in sub.envs:
+            return ""
+        return f"no Env {env}"
+
+    def _no_sub_bakebook_offers_the_env(self, tasks: list[CliTask]) -> typer.Exit:
+        reached_by = self._reached_by()
+        declared: dict[str, None] = {}
+        for task in tasks:
+            _, sub = reached_by[task.name]
+            declared.update(dict.fromkeys(sub.envs or ()))
+        return _fail(
+            f"No SubBakebook to run offers Env {self._selected_env()!r}. "
+            f"Declared Envs: {', '.join(declared)}"
+        )
 
     def _sub_bakebook_names(self) -> tuple[str, ...]:
         return tuple(task.name for task in self._get_tasks([]))
@@ -384,34 +450,90 @@ class MetaBakebook(Bakebook):
             options.include,
             options.exclude,
         )
+        starting = sum(1 for task in tasks if not task.skip)
+        if tasks and not starting:
+            raise self._no_sub_bakebook_offers_the_env(tasks)
         budget = self._concurrency(name, options.concurrency) or auto_concurrency()
-        at_once = max(1, min(budget, len(tasks)))
+        at_once = max(1, min(budget, starting))
         # an auto run in a SubBakebook reads its share as its cap, so the runs share one budget
         share = {ENV__BAKE_CONCURRENCY_BUDGET: str(max(1, budget // at_once))}
-        tasks = [replace(task, env={**(task.env or {}), **share}) for task in tasks]
         # inside a step, that step's row is the result: a second tally reads as a second run
         in_step = current_step() is not None
+        with tempfile.TemporaryDirectory(prefix="bake-run-summary-") as folder:
+            runs: list[tuple[CliTask, Path]] = []
+            for index, task in enumerate(tasks):
+                file = Path(folder) / f"{index}.json"
+                # the file is passed by hand: bake strips internal variables from every command
+                env = {**(task.env or {}), **share, ENV__BAKE_RUN_SUMMARY_FILE: str(file)}
+                runs.append((replace(task, env=env), file))
+            runner = self._runner(
+                [task for task, _ in runs], budget, at_once, options.fail_fast, in_step=in_step
+            )
+            try:
+                runner.run()
+            finally:
+                exit_codes = {done.task.name: done.result.returncode for done in runner.completed}
+                self._roll_up(name, runs, exit_codes, in_step=in_step)
+
+    def _roll_up(
+        self,
+        name: str,
+        runs: list[tuple[CliTask, Path]],
+        exit_codes: Mapping[str, int],
+        *,
+        in_step: bool,
+    ) -> None:
+        summary = self.ctx.summary
+        for task, file in runs:
+            # inside a step no tally is added, so an entry names its step in its message
+            reported = summary.absorb(file, source=task.name, keep_under=not in_step)
+            if reported is None:
+                # it printed its own summary, or died first: its row and output show which
+                continue
+            code = exit_codes.get(task.name, 0)
+            if _failed_outside_a_step(code, reported):
+                # the tally alone would read as a pass
+                summary.error(f"{task.name}: {name} failed (exit {code})", markup=False)
+            if reported:
+                self._add_steps(name, task.name, reported, in_step=in_step)
+
+    def _add_steps(
+        self, name: str, source: str, reported: list[StepsResult], *, in_step: bool
+    ) -> None:
+        steps = StepsResult(seconds=sum(result.seconds for result in reported))
+        for result in reported:
+            steps.merge(result)
+        if in_step:
+            # no tally is added inside a step, so the step's row carries the warning
+            if steps.warned:
+                mark_step("warned")
+            return
+        if steps.failed or steps.warned or steps.interrupted:
+            message = tally_message(f"{source}: {name}", steps, name_warned=True)
+            self.ctx.summary.tally(message, steps.qualified(source))
+
+    def _runner(
+        self, tasks: list[CliTask], budget: int, at_once: int, fail_fast: bool, *, in_step: bool
+    ) -> CliTaskRunner:
         show_summary = not in_step
         show_output = self.ctx.show_output
         if budget == 1:
             # outside a step output streams whole; inside, a streamed batch folds passing runs
             keep_output = show_output and in_step
-            runner = SequentialCliTaskRunner(
+            return SequentialCliTaskRunner(
                 tasks,
-                fail_fast=options.fail_fast,
+                fail_fast=fail_fast,
                 show_summary=show_summary,
                 stream=not keep_output,
                 show_success_output=True if keep_output else None,
             )
-        else:
-            runner = ParallelCliTaskRunner(
-                tasks,
-                max_workers=at_once,
-                fail_fast=options.fail_fast,
-                show_summary=show_summary,
-                show_success_output=show_output,
-            )
-        runner.run()
+        return ParallelCliTaskRunner(
+            tasks,
+            max_workers=at_once,
+            fail_fast=fail_fast,
+            show_summary=show_summary,
+            show_success_output=show_output,
+        )
 
     def _foreach_options(
         self,

@@ -1,6 +1,6 @@
 import json
 from collections.abc import Callable
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
 from typing import Any, Literal, Self
 
@@ -71,6 +71,20 @@ class StepsResult:
     def step_names(self) -> set[str]:
         return {*self.passed, *self.warned, *self.skipped, *(name for name, _ in self.failed)}
 
+    def qualified(self, source: str) -> "StepsResult":
+        return replace(
+            self,
+            passed=[_qualify(source, name) for name in self.passed],
+            warned=[_qualify(source, name) for name in self.warned],
+            failed=[(_qualify(source, name), code) for name, code in self.failed],
+            skipped=[_qualify(source, name) for name in self.skipped],
+            not_run=[_qualify(source, name) for name in self.not_run],
+        )
+
+
+def _qualify(source: str, name: str) -> str:
+    return f"{source}: {name}"
+
 
 @dataclass(frozen=True, slots=True)
 class SummaryEntry:
@@ -107,12 +121,8 @@ class RunSummary:
         output: tuple[str, ...] = (),
         under: str | None = None,
     ) -> None:
-        # lazy: bake.ui.run imports console, which this module imports
-        from bake.ui.run.step import mark_step
-
         self._entries.append(SummaryEntry("warning", message, markup, under=under, output=output))
-        # the row of the step that raised it must not read as a clean pass
-        mark_step("warned")
+        _mark_step_warned()
 
     def error(self, message: str, *, markup: bool = True) -> None:
         self._entries.append(SummaryEntry("error", message, markup))
@@ -145,7 +155,9 @@ class RunSummary:
         }
         path.write_text(json.dumps(content), encoding="utf-8")
 
-    def absorb(self, path: Path) -> list[StepsResult] | None:
+    def absorb(
+        self, path: Path, *, source: str | None = None, keep_under: bool = True
+    ) -> list[StepsResult] | None:
         try:
             content = json.loads(path.read_text(encoding="utf-8"))
             entries = [
@@ -163,7 +175,11 @@ class RunSummary:
         except (OSError, ValueError, KeyError, TypeError):
             # the process that was to write it died first, or is a bake that does not know how
             return None
+        if source is not None:
+            entries = [_from_source(entry, source, keep_under=keep_under) for entry in entries]
         self._entries += entries
+        if any(entry.severity == "warning" for entry in entries):
+            _mark_step_warned()
         return results
 
     def print(self) -> None:
@@ -191,6 +207,23 @@ class RunSummary:
                     under.setdefault(later, []).append(entry)
                     break
         return under
+
+
+def _mark_step_warned() -> None:
+    # lazy: bake.ui.run imports console, which this module imports
+    from bake.ui.run.step import mark_step
+
+    # the row of the step that raised it must not read as a clean pass
+    mark_step("warned")
+
+
+def _from_source(entry: SummaryEntry, source: str, *, keep_under: bool) -> SummaryEntry:
+    # an entry under a step names the source with the step, so it still finds its tally
+    if entry.under is not None and keep_under:
+        return replace(entry, under=_qualify(source, entry.under))  # NOSONAR
+    named = source if entry.under is None else _qualify(source, entry.under)
+    prefix = escape(named) if entry.markup else named
+    return replace(entry, message=_qualify(prefix, entry.message), under=None)  # NOSONAR
 
 
 def _print_entry(entry: SummaryEntry, *, nested: bool = False) -> None:
