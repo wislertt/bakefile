@@ -2,18 +2,22 @@ import io
 import json
 import subprocess
 import tarfile
+import tempfile
 from pathlib import Path
 from typing import Any
 
 import pytest
+import typer
 
-from bake import Context, context
+from bake import Context, Step, Steps, context
 from bake.ui.logger import strip_ansi
+from bake.ui.look import MARKS
 from bake.utils.settings import bake_settings
 from bakelib import NodeLibSpace
-from bakelib.spaces.node import NpmPublisher
+from bakelib.spaces.node import NpmPublisher, Rehearsal
 from bakelib.spaces.node import npm as npm_module
-from tests.utils.stepped import invoke
+from bakelib.spaces.node import verdaccio as verdaccio_module
+from tests.utils.stepped import invoke, step_rows
 
 PLATFORMS = ["@demo/cli-linux-x64", "@demo/cli-darwin-arm64"]
 MAIN = "demo-cli"
@@ -44,7 +48,16 @@ class DemoNodeLibSpace(NodeLibSpace):
         return [[_tarball(Path("packed"), name, version) for name in phase] for phase in PHASES]
 
     def _npm_rehearse(self, registry_url: str, version: str) -> None:
-        _ = registry_url, version
+        result = self.ctx.run(
+            ["npm", "exec", "--registry", registry_url, "--yes", f"{MAIN}@{version}", "--", "-V"],
+            check=False,
+        )
+        if result.returncode != 0:
+            raise typer.Exit(1)
+
+
+VERDACCIO_PORT = 48730
+VERDACCIO_URL = f"http://127.0.0.1:{VERDACCIO_PORT}/"
 
 
 class FakeNpm:
@@ -62,6 +75,12 @@ class FakeNpm:
         self.publish_lag = 0
         self.hidden: dict[str, int] = {}
         self.hidden_at_main_publish: list[str] = []
+        self.containers: set[str] = set()
+        # the Verdaccio config.yaml as each `docker run` mounted it
+        self.verdaccio_configs: list[str] = []
+        self.npmrc_paths: set[str] = set()
+        self.ping_failures = 0
+        self.rehearse_code = 0
 
     def run(self, ctx: Context, cmd: Any, **kwargs: Any) -> subprocess.CompletedProcess[str]:
         args = cmd.split() if isinstance(cmd, str) else [str(part) for part in cmd]
@@ -75,8 +94,27 @@ class FakeNpm:
             case ["npm", "view", spec, "version", *_]:
                 return self._view(args, spec)
             case ["npm", "publish", tarball, "--tag", tag, *_]:
+                self._userconfig(args)
                 return self._publish(args, Path(tarball), tag)
+            case ["npm", "ping", *_]:
+                self._userconfig(args)
+                self.ping_failures -= 1
+                return _done(args, code=1 if self.ping_failures >= 0 else 0)
+            case ["npm", "exec", *_]:
+                return _done(args, code=self.rehearse_code)
+            case ["docker", "run", *rest]:
+                self.containers.add(rest[rest.index("--name") + 1])
+                mount = rest[rest.index("--volume") + 1].split(":")[0]
+                self.verdaccio_configs.append(Path(mount).read_text())
+            case ["docker", "rm", "--force", name]:
+                self.containers.discard(name)
         return _done(args)
+
+    def _userconfig(self, args: list[str]) -> None:
+        if "--userconfig" in args:
+            npmrc = Path(args[args.index("--userconfig") + 1])
+            assert f"registry={VERDACCIO_URL}" in npmrc.read_text()
+            self.npmrc_paths.add(npmrc.as_posix())
 
     def ran(self, *prefix: str) -> list[list[str]]:
         return [cmd for cmd in self.commands if cmd[: len(prefix)] == list(prefix)]
@@ -127,10 +165,14 @@ def _done(
 
 
 @pytest.fixture
-def npm(monkeypatch: pytest.MonkeyPatch) -> FakeNpm:
+def npm(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> FakeNpm:
     fake = FakeNpm()
     monkeypatch.setattr(Context, "run", lambda ctx, cmd, **kwargs: fake.run(ctx, cmd, **kwargs))
     monkeypatch.setattr(npm_module, "_sleep", fake.sleeps.append)
+    monkeypatch.setattr(verdaccio_module, "_sleep", fake.sleeps.append)
+    monkeypatch.setattr(verdaccio_module, "_free_port", lambda: VERDACCIO_PORT)
+    monkeypatch.setattr(tempfile, "tempdir", str(tmp_path / "temp"))
+    (tmp_path / "temp").mkdir()
     return fake
 
 
@@ -436,3 +478,195 @@ def test_every_publish_is_public_on_the_npm_registry(npm: FakeNpm, real_ctx: Con
     assert len(publishes) == 3
     for cmd in publishes:
         assert cmd[5:] == ["--registry", "https://registry.npmjs.org/", "--access", "public"]
+
+
+def _ran_in_order(npm: FakeNpm) -> list[str]:
+    return [" ".join(cmd[:2]) for cmd in npm.commands if cmd[0] == "docker" or cmd[1] != "view"]
+
+
+def test_local_npm_rehearses_every_publish_phase_on_a_throwaway_verdaccio(
+    npm: FakeNpm, real_ctx: Context, tmp_path: Path
+) -> None:
+    code, output = _deploy(real_ctx, "1.2.3-rc.1", "local-npm")
+
+    assert code == 0, output
+    assert _ran_in_order(npm) == [
+        "npm --version",
+        "docker run",
+        "npm ping",
+        "npm publish",
+        "npm publish",
+        "npm publish",
+        "npm exec",
+        "docker rm",
+    ]
+    assert npm.uploads == [(f"{name}@1.2.3-rc.1", "pre-release") for name in [*PLATFORMS, MAIN]]
+    assert npm.ran("npm", "exec")[0][2:4] == ["--registry", VERDACCIO_URL]
+    assert all(cmd[5:7] == ["--registry", VERDACCIO_URL] for cmd in npm.ran("npm", "publish"))
+    assert npm.sleeps == []
+    assert npm.containers == set()
+    assert "npm-publish: 3 uploaded, 0 skipped" in output
+    assert not list((tmp_path / "temp").iterdir())
+
+
+def test_verdaccio_runs_from_a_digest_pin_with_no_uplinks_and_anonymous_publish(
+    npm: FakeNpm, real_ctx: Context
+) -> None:
+    code, output = _deploy(real_ctx, "1.2.3", "local-npm")
+
+    assert code == 0, output
+    (run,) = npm.ran("docker", "run")
+    assert any(part.startswith("verdaccio/verdaccio:6@sha256:") for part in run)
+    assert run[run.index("--publish") + 1] == f"127.0.0.1:{VERDACCIO_PORT}:4873"
+    (config,) = npm.verdaccio_configs
+    assert "uplinks" not in config
+    assert "proxy" not in config
+    assert config.count("publish: $anonymous") == 2
+    assert len(npm.npmrc_paths) == 1
+    assert all("--userconfig" in cmd for cmd in npm.ran("npm", "publish"))
+
+
+def test_verdaccio_is_pinged_until_it_answers(npm: FakeNpm, real_ctx: Context) -> None:
+    npm.ping_failures = 2
+
+    code, output = _deploy(real_ctx, "1.2.3", "local-npm")
+
+    assert code == 0, output
+    assert len(npm.ran("npm", "ping")) == 3
+    assert npm.sleeps == [1, 1]
+    assert f"Verdaccio is up at {VERDACCIO_URL}" in output
+
+
+def test_a_verdaccio_that_never_answers_fails_and_is_removed(
+    npm: FakeNpm, real_ctx: Context
+) -> None:
+    npm.ping_failures = 10_000
+
+    code, output = _deploy(real_ctx, "1.2.3", "local-npm")
+
+    assert code == 1
+    assert len(npm.ran("npm", "ping")) == 60
+    assert "did not answer" in output
+    assert npm.ran("npm", "publish") == []
+    assert npm.ran("docker", "run") and npm.containers == set()
+
+
+def test_the_container_is_removed_after_a_failed_publish(npm: FakeNpm, real_ctx: Context) -> None:
+    npm.view_failure = "npm error code E500\n"
+
+    code, _ = _deploy(real_ctx, "1.2.3", "local-npm")
+
+    assert code == 1
+    assert npm.ran("docker", "run") and npm.containers == set()
+    assert npm.ran("npm", "exec") == []
+
+
+def test_a_failing_rehearse_fails_the_deploy_and_removes_the_container(
+    npm: FakeNpm, real_ctx: Context
+) -> None:
+    npm.rehearse_code = 1
+
+    code, _ = _deploy(real_ctx, "1.2.3", "local-npm")
+
+    assert code == 1
+    assert len(npm.uploads) == 3
+    assert npm.containers == set()
+
+
+@pytest.mark.usefixtures("on_a_pull_request")
+def test_a_pull_request_rehearses_a_latest_publish_on_local_npm(
+    npm: FakeNpm, real_ctx: Context
+) -> None:
+    code, output = _deploy(real_ctx, "1.2.3", "local-npm")
+
+    assert code == 0, output
+    assert {tag for _, tag in npm.uploads} == {"latest"}
+
+
+def test_a_local_npm_dry_run_starts_no_container(npm: FakeNpm, real_ctx: Context) -> None:
+    code, output = _deploy(real_ctx, "1.2.3", "local-npm", "--dry-run")
+
+    assert code == 0, output
+    assert len(_publishes(output)) == 3
+    assert [cmd for cmd in npm.commands if cmd[0] == "docker"] == []
+    assert npm.ran("npm", "ping") == []
+
+
+REHEARSAL_STEPS = [
+    "npm-version-check",
+    "npm-cli-check",
+    "npm-pack",
+    "verdaccio-start",
+    "npm-publish",
+    "npm-rehearse",
+]
+
+
+def _row_names(output: str) -> list[str]:
+    # a bake -n row starts with the start mark, a run's with its outcome
+    rows = [line for line in output.splitlines() if line.startswith(f"{MARKS.start} ")]
+    return [" ".join(row.split()[1:3]) for row in rows or step_rows(output)]
+
+
+def test_bake_n_lists_the_rehearsal_steps_in_order_and_runs_nothing(
+    npm: FakeNpm, tmp_path: Path, log_console: None
+) -> None:
+    _ = log_console
+    code, output = _deploy(context(chdir=tmp_path, dry_run=True), "1.2.3", "local-npm")
+
+    assert code == 0, output
+    assert _row_names(output) == ["open verdaccio", *REHEARSAL_STEPS, "close verdaccio"]
+    assert npm.commands == [["npm", "--version"]]
+    assert npm.containers == set()
+
+
+class SelfTestNodeLibSpace(DemoNodeLibSpace):
+    def _add_rehearsal_steps(self, steps: Steps[Step], rehearsal: Rehearsal) -> Steps[Step]:
+        steps = super()._add_rehearsal_steps(steps, rehearsal)
+
+        def publish_partial() -> None:
+            rehearsal.publish("npm-publish-partial", [rehearsal.phases[0][:1]])
+
+        def publish_again() -> None:
+            if rehearsal.publish("npm-publish-again").uploaded:
+                raise typer.Exit(1)
+
+        steps.add(
+            {
+                "npm-publish-partial": Step(publish_partial, after="verdaccio-start"),
+                "npm-publish-again": Step(publish_again, after="npm-publish"),
+            }
+        )
+        return steps.extend("npm-publish", after="npm-publish-partial").extend(
+            "npm-rehearse", after="npm-publish-again"
+        )
+
+
+def test_a_subclass_adds_a_step_before_and_after_the_rehearsal_publish(
+    npm: FakeNpm, real_ctx: Context, log_console: None
+) -> None:
+    _ = log_console
+    args = ["deploy", "--registry", "local-npm", "--version", "1.2.3"]
+    result = invoke(SelfTestNodeLibSpace(), args, real_ctx)
+    output = strip_ansi(result.output)
+
+    assert result.exit_code == 0, output
+    assert _row_names(output) == [
+        "open verdaccio",
+        "npm-version-check",
+        "npm-cli-check",
+        "npm-pack",
+        "verdaccio-start",
+        "npm-publish-partial",
+        "npm-publish",
+        "npm-publish-again",
+        "npm-rehearse",
+        "close verdaccio",
+    ]
+    reports = [
+        line.split(": ", 1)[1]
+        for line in output.splitlines()
+        if line.startswith(("npm-publish-partial: ", "npm-publish: ", "npm-publish-again: "))
+    ]
+    assert reports == ["1 uploaded, 0 skipped", "2 uploaded, 1 skipped", "0 uploaded, 3 skipped"]
+    assert npm.containers == set()

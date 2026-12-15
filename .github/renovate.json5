@@ -2,4 +2,15 @@
 {
     extends: ["config:recommended"],
     $schema: "https://docs.renovatebot.com/renovate-schema.json",
+    customManagers: [
+        {
+            // the Verdaccio image a local-npm Rehearsal starts, pinned by digest
+            customType: "regex",
+            managerFilePatterns: ["/^src/bakelib/spaces/node/verdaccio\\.py$/"],
+            matchStrings: [
+                '"(?<depName>verdaccio/verdaccio):(?<currentValue>[^@"]+)@(?<currentDigest>sha256:[a-f0-9]+)"',
+            ],
+            datasourceTemplate: "docker",
+        },
+    ],
 }

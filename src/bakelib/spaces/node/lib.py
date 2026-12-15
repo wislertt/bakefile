@@ -1,6 +1,7 @@
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import typer
 
@@ -21,10 +22,15 @@ from .npm import (
     MIN_NPM_CLI_TEXT,
     NPM,
     NpmPublisher,
+    PhaseReport,
     refuse_build_metadata,
     refuse_release_on_pull_request,
     require_npm_cli,
 )
+from .verdaccio import VERDACCIO_IMAGE, Verdaccio
+
+if TYPE_CHECKING:
+    from bake.cli.common.context import Context
 
 # the release binaries come from each build leg's artifact
 LOCAL_NPM_JOB = RegistryJob({}, publisher=NpmPublisher, dist="by-target")
@@ -48,6 +54,46 @@ VERDACCIO_DRY_RUN_URL = "http://127.0.0.1:<port>/"
 @dataclass
 class _Packed:
     phases: list[list[Path]] = field(default_factory=list)
+
+
+def _publish(
+    ctx: "Context",
+    publisher: NpmPublisher,
+    step: str,
+    phases: Sequence[Sequence[Path]],
+    version: str,
+    npm_args: Sequence[str],
+    *,
+    dry_run: bool = False,
+) -> PhaseReport:
+    report = publisher.publish_phases(
+        ctx, phases, version, npm_args, dry_run=dry_run or ctx.dry_run
+    )
+    console.info(f"{step}: {report.summary()}", markup=False)
+    mark_step("passed", report.summary())
+    return report
+
+
+@dataclass
+class Rehearsal:
+    ctx: "Context"
+    version: str
+    verdaccio: Verdaccio
+    _packed: _Packed
+
+    @property
+    def phases(self) -> list[list[Path]]:
+        return self._packed.phases
+
+    def publish(self, step: str, phases: Sequence[Sequence[Path]] | None = None) -> PhaseReport:
+        return _publish(
+            self.ctx,
+            NpmPublisher(LOCAL_NPM),
+            step,
+            self.phases if phases is None else phases,
+            self.version,
+            self.verdaccio.npm_args,
+        )
 
 
 class NodeLibSpace(BaseLibSpace):
@@ -89,6 +135,14 @@ class NodeLibSpace(BaseLibSpace):
             return steps
         packed = _Packed()
         steps.add(self._npm_pack_steps(registry, version, packed))
+        if registry == LOCAL_NPM and not dry_run:
+            rehearsal = Rehearsal(self.ctx, version, Verdaccio(self.ctx), packed)
+            return self._add_rehearsal_steps(steps, rehearsal).add_context(
+                "verdaccio",
+                rehearsal.verdaccio.removed_at_exit,
+                help="Removes the Verdaccio container, even after a failed step",
+            )
+        # a local-npm dry run starts no container, so like npm's it only prints the publishes
         npm_args = NPM_ARGS if registry == NPM else ("--registry", VERDACCIO_DRY_RUN_URL)
         publisher = NpmPublisher(registry)
 
@@ -98,7 +152,15 @@ class NodeLibSpace(BaseLibSpace):
             ):
                 console.error(NO_OIDC, markup=False)
                 raise typer.Exit(1)
-            self._npm_publish(publisher, "npm-publish", packed, version, npm_args, dry_run=dry_run)
+            _publish(
+                self.ctx,
+                publisher,
+                "npm-publish",
+                packed.phases,
+                version,
+                npm_args,
+                dry_run=dry_run,
+            )
 
         return steps.add(
             {
@@ -107,6 +169,31 @@ class NodeLibSpace(BaseLibSpace):
                     after="npm-pack",
                     help=f"Upload every Publish phase in order to {registry}, skipping what it has",
                 )
+            }
+        )
+
+    # a subclass adds steps around the Rehearsal publish here, then extends their waiters
+    def _add_rehearsal_steps(self, steps: Steps[Step], rehearsal: Rehearsal) -> Steps[Step]:
+        def publish() -> None:
+            rehearsal.publish("npm-publish")
+
+        return steps.add(
+            {
+                "verdaccio-start": Step(
+                    rehearsal.verdaccio.start,
+                    after="npm-pack",
+                    help=f"Start Verdaccio from {VERDACCIO_IMAGE.split('@')[0]} at its digest",
+                ),
+                "npm-publish": Step(
+                    publish,
+                    after="verdaccio-start",
+                    help="Upload every Publish phase in order to Verdaccio, skipping what it has",
+                ),
+                "npm-rehearse": Step(
+                    lambda: self._npm_rehearse(rehearsal.verdaccio.url, rehearsal.version),
+                    after="npm-publish",
+                    help="Install from Verdaccio and run the package",
+                ),
             }
         )
 
@@ -157,21 +244,5 @@ class NodeLibSpace(BaseLibSpace):
             ),
         }
 
-    def _npm_publish(
-        self,
-        publisher: NpmPublisher,
-        step: str,
-        packed: _Packed,
-        version: str,
-        npm_args: Sequence[str],
-        *,
-        dry_run: bool = False,
-    ) -> None:
-        report = publisher.publish_phases(
-            self.ctx, packed.phases, version, npm_args, dry_run=dry_run or self.ctx.dry_run
-        )
-        console.info(f"{step}: {report.summary()}", markup=False)
-        mark_step("passed", report.summary())
 
-
-__all__ = ["NodeLibSpace"]
+__all__ = ["NodeLibSpace", "Rehearsal"]
