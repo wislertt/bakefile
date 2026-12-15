@@ -15,7 +15,7 @@ bakelib gains `NodeLibSpace`, a `BaseLibSpace` for npm. A downstream Space names
 - `bake deploy --registry npm` uploads every Publish phase in order by trusted publishing, skipping what npm already has, and waits until npm serves a phase before the next.
 - `bake deploy --registry local-npm` runs a Rehearsal on a throwaway Verdaccio container: start it, publish, then install from it and run the package; the container is removed even after a failed step.
 - `bake check-deploy --registry npm` confirms every package is on npm at the version, polling through npm's publish lag.
-- Generated CI and CD deploy jobs work for both registries; the npm upload is a reusable workflow because npm trusted publishing checks only the calling workflow.
+- Generated CI and CD deploy jobs work for both registries; the npm upload is a reusable workflow so CI and CD share one upload job; npm trusted publishing checks the calling workflow, so each caller needs its own trusted-publisher entry.
 
 Zerv then bumps bakefile, imports `NodeLibSpace` from bakelib and deletes `bakelib_next`.
 
@@ -44,7 +44,7 @@ Zerv then bumps bakefile, imports `NodeLibSpace` from bakelib and deletes `bakel
 21. As a Library maintainer, I want check-deploy to name packages without packing anything, so that it runs without the build artifacts.
 22. As a Library maintainer, I want check-deploy to look up the semver version npm publishes, so that it never checks a PEP 440 version.
 23. As a Library maintainer, I want generated CI and CD deploy jobs for `npm` and `local-npm`, so that I declare them like any other Registry.
-24. As a Library maintainer, I want the npm upload generated as a reusable workflow with `id-token: write`, so that one npm trusted-publisher entry covers both CI and CD.
+24. As a Library maintainer, I want the npm upload generated as a reusable workflow with `id-token: write`, so that CI and CD share one upload job, with one trusted-publisher entry per calling workflow.
 25. As a Library maintainer, I want the deploy jobs to download the per-target build artifacts, so that platform packages get their binaries.
 26. As a Library maintainer, I want `bake -n deploy --registry local-npm` to list the Rehearsal steps in order and run nothing, so that I can see the plan.
 27. As zerv's maintainer, I want to keep zerv's publisher self-test (a partial upload, then a full one, then a second full one that must skip everything) by extending bakelib's local-npm steps, so that zerv still proves idempotency without every downstream repo paying for it.
@@ -101,4 +101,4 @@ Zerv then bumps bakefile, imports `NodeLibSpace` from bakelib and deletes `bakel
     - `tests/unit/scripts/mixins/test_npm_publish.py`: import `NPM_REGISTRY` and `PULL_REQUEST_EVENT` from bakelib; set `bake_settings.github_event_name` instead of the `GITHUB_EVENT_NAME` env var; patch `_sleep` in `bakelib.spaces.lib.registry` (every registry and npm retry waits through it) and `bakelib.spaces.node.verdaccio` instead of `time.sleep`, since bakelib binds `time.sleep` at import; check-deploy's retry line now starts `Not on npm yet: `, not `Retrying `.
     - `pyproject.toml`: drop `bakelib_next` from deptry's `known_first_party` and `extend_exclude`; `.gitignore`'s `repo` block drops `!bakelib_next/spaces/lib/`.
     - With this branch, `bake mc sync` also adds `beta/` to `branch_prefixes` of ci's `check-pre-release`, from the beta pre-release branches spec.
-- **Trusted publisher entries.** User story 24 says one npm trusted-publisher entry covers CI and CD, but npm checks the calling workflow, so each package needs an entry per caller (`cd.yml`, and `ci.yml` when ci deploys to npm), as zerv's own setup has. The reusable workflow shares the upload, not the entry; the site docs say so.
+- **Trusted publisher entries.** Settled 2026-12-15 (user story 24 corrected): npm checks the calling workflow, so each package needs an entry per caller (`cd.yml`, and `ci.yml` when ci deploys to npm), as zerv's own setup has. The reusable workflow shares the upload, not the entry; the site docs say so.
