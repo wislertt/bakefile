@@ -77,7 +77,10 @@ def require_npm_cli(ctx: "Context") -> None:
 
 def tarball_spec(tarball: Path) -> tuple[str, str]:
     with tarfile.open(tarball) as tar:
-        member = tar.extractfile("package/package.json")
+        try:
+            member = tar.extractfile("package/package.json")
+        except KeyError:
+            member = None
         if member is None:
             console.error(f"{tarball} has no package/package.json.", markup=False)
             raise typer.Exit(1)
@@ -106,18 +109,23 @@ class NpmPublisher(Publisher):
     version_format: ClassVar["zerv.OutputFormat"] = "semver"
     needs_version: ClassVar[bool] = True
 
-    def _upload_command(self, *, token: bool, check: bool) -> str:
+    # required by Publisher, never called: NodeLibSpace uploads through publish_phases
+    def _upload_command(self, *, token: bool, check: bool) -> str:  # pragma: no cover
         _ = token
         return "npm publish --dry-run" if check else "npm publish"
 
-    def _token_env(self, token: str) -> dict[str, str]:
+    def _token_env(self, token: str) -> dict[str, str]:  # pragma: no cover
         return {"NODE_AUTH_TOKEN": token}
 
-    def _is_already_exists_error(self, result: subprocess.CompletedProcess[str]) -> bool:
+    def _is_already_exists_error(
+        self, result: subprocess.CompletedProcess[str]
+    ) -> bool:  # pragma: no cover
         _ = result
         return False
 
-    def _is_auth_failure(self, result: subprocess.CompletedProcess[str]) -> bool:
+    def _is_auth_failure(
+        self, result: subprocess.CompletedProcess[str]
+    ) -> bool:  # pragma: no cover
         return result.returncode != 0 and any(
             code in result.stderr for code in ("E401", "E403", "ENEEDAUTH")
         )

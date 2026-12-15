@@ -172,3 +172,13 @@ def test_an_npm_lookup_answered_404_means_the_version_is_missing(
     monkeypatch.setattr(urllib.request, "urlopen", FakeUrlopen({}))
 
     assert registry.lookup_release("npm", MAIN, "1.2.3") is None
+
+
+def test_check_deploy_on_local_npm_has_nothing_to_check(
+    real_ctx: Context, npm: FakeRegistry
+) -> None:
+    args = ["check-deploy", "--registry", "local-npm", "--version", "1.2.3"]
+    result: Any = invoke(DemoNodeLibSpace(), args, real_ctx)
+
+    assert result.exit_code == 0, result.output
+    assert npm.asked == []

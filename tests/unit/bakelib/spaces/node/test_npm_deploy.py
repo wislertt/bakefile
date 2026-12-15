@@ -99,7 +99,7 @@ class FakeNpm:
                 return _done(args, code=self.rehearse_code)
             case ["docker", "run", *rest]:
                 self.containers.add(rest[rest.index("--name") + 1])
-                mount = rest[rest.index("--volume") + 1].split(":")[0]
+                mount = rest[rest.index("--volume") + 1].rsplit(":", 2)[0]
                 self.verdaccio_configs.append(Path(mount).read_text())
             case ["docker", "rm", "--force", name]:
                 self.containers.discard(name)
@@ -302,6 +302,60 @@ def test_npm_and_local_npm_are_publish_registries() -> None:
     assert isinstance(space.get_publisher("npm"), NpmPublisher)
     assert space.get_publisher("local-npm").needs_version is True
     assert space.get_publisher("npm").version_format == "semver"
+
+
+def test_deploy_refuses_a_registry_that_is_not_npm(npm: FakeNpm, real_ctx: Context) -> None:
+    code, output = _deploy(real_ctx, "1.2.3", "pypi", "--dry-run")
+
+    assert code == 1
+    assert "Invalid registry: 'pypi'" in output
+    assert npm.commands == []
+
+
+def test_deploy_steps_without_a_version_add_no_npm_steps() -> None:
+    steps = DemoNodeLibSpace()._get_deploy_steps(registry="npm")
+
+    assert not {"npm-version-check", "npm-cli-check", "npm-pack", "npm-publish"} & set(steps)
+
+
+def _deploy_tarball(ctx: Context, tarball: Path) -> tuple[int, str]:
+    class TarballNodeLibSpace(DemoNodeLibSpace):
+        def _npm_publish_phases(self, version: str) -> list[list[Path]]:
+            _ = version
+            return [[tarball]]
+
+    args = ["deploy", "--registry", "npm", "--version", "1.2.3", "--dry-run"]
+    result = invoke(TarballNodeLibSpace(), args, ctx)
+    return result.exit_code, strip_ansi(result.output)
+
+
+def test_a_tarball_without_a_package_json_fails_naming_the_tarball(
+    npm: FakeNpm, real_ctx: Context, tmp_path: Path
+) -> None:
+    _ = npm
+    tarball = tmp_path / "bare.tgz"
+    with tarfile.open(tarball, "w:gz") as tar:
+        tar.addfile(tarfile.TarInfo("package/index.js"), io.BytesIO())
+
+    code, output = _deploy_tarball(real_ctx, tarball)
+
+    assert code == 1
+    assert "has no package/package.json" in output
+    assert "Traceback" not in output
+
+
+def test_a_tarball_holding_another_version_fails_before_publishing(
+    npm: FakeNpm, real_ctx: Context, tmp_path: Path
+) -> None:
+    code, output = _deploy_tarball(real_ctx, _tarball(tmp_path, MAIN, "1.2.2"))
+
+    assert code == 1
+    assert f"holds {MAIN}@1.2.2, not version 1.2.3" in " ".join(output.split())
+    assert npm.ran("npm", "publish") == []
+
+
+def test_a_free_port_is_one_the_os_hands_out() -> None:
+    assert 0 < verdaccio_module._free_port() < 65536
 
 
 def test_npm_uploads_by_trusted_publishing_in_a_reusable_job() -> None:
