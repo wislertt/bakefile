@@ -1,0 +1,210 @@
+import contextlib
+from collections.abc import Generator
+from pathlib import Path
+from typing import Any
+
+import pytest
+import yaml
+
+from bake.cli.common.context import context
+from bake.ui.logger import strip_ansi
+from bakelib import GitHubLabel, GitHubSettingsSpace
+from bakelib.spaces.base import BaseSpace
+from bakelib.spaces.github_actions import (
+    PRE_RELEASE_LABEL,
+    ZERV_CD_VERSIONING,
+    ZERV_CHECK_DEPLOY_ENV_LABELS,
+    ZERV_CHECK_DEPLOY_LABEL,
+    ZERV_CI_VERSIONING,
+    ZERV_CI_VERSIONING_MINIMAL,
+    ZervFlowGitHubActionsSpace,
+    ZervFlowJob,
+    ZervFlowJobs,
+    ZervFlowWorkflow,
+)
+from tests.utils.cli import exit_code
+
+SETTINGS = ".github/settings.yml"
+
+
+class FlowWithSettings(GitHubSettingsSpace, ZervFlowGitHubActionsSpace):
+    bake_manage_content = True
+
+
+@contextlib.contextmanager
+def _in_project(project: Path) -> Generator[None]:
+    with context(chdir=project, dry_run=False), pytest.MonkeyPatch.context() as mp:
+        mp.chdir(project)
+        yield
+
+
+def _settings(space_cls: type[BaseSpace], project: Path) -> Any:
+    with _in_project(project):
+        space_cls().managed_content_sync()
+    return yaml.safe_load((project / SETTINGS).read_text())
+
+
+def _sync_error(space_cls: type[BaseSpace], project: Path, capsys: pytest.CaptureFixture) -> str:
+    with _in_project(project):
+        code = exit_code(space_cls().managed_content_sync)
+    assert code == 2
+    assert not (project / SETTINGS).exists()
+    return strip_ansi(capsys.readouterr().err)
+
+
+DEPLOY_JOB = """\
+needs: [zerv-versioning, check-deploy-env-labels]
+if: ${{ contains(fromJson(needs.check-deploy-env-labels.outputs.labels), 'deploy-TARGET') }}
+runs-on: ubuntu-latest
+steps:
+    - run: echo TARGET
+"""
+
+
+def deploy(target: str, *, labelled: bool) -> ZervFlowJob:
+    label = GitHubLabel(f"deploy-{target}", "1d76db", f"Deploy this pull request to {target}")
+    return ZervFlowJob(
+        f"deploy-{target}", DEPLOY_JOB.replace("TARGET", target), (label,) if labelled else ()
+    )
+
+
+DOCS_JOB = """\
+needs: [zerv-versioning, check-deploy-label]
+if: ${{ needs.check-deploy-label.outputs.has_label == 'true' }}
+runs-on: ubuntu-latest
+steps:
+    - run: echo docs
+"""
+
+COMPANY_SERVICE = ZervFlowJobs(
+    ci=ZervFlowWorkflow(
+        versioning=ZERV_CI_VERSIONING,
+        deploy_with_env=[ZERV_CHECK_DEPLOY_ENV_LABELS, deploy("staging", labelled=True)],
+        deploy_without_env=[ZERV_CHECK_DEPLOY_LABEL, ZervFlowJob("deploy-docs", DOCS_JOB)],
+    ),
+    cd=ZervFlowWorkflow(
+        versioning=ZERV_CD_VERSIONING,
+        deploy_with_env=[deploy("production", labelled=False)],
+    ),
+)
+
+
+class CompanyService(FlowWithSettings):
+    zerv_flow = COMPANY_SERVICE
+
+
+class MinimalVersioning(CompanyService):
+    def _get_zerv_flow_jobs(self) -> ZervFlowJobs:
+        jobs = super()._get_zerv_flow_jobs()
+        jobs.ci.versioning.jobs = list(ZERV_CI_VERSIONING_MINIMAL)
+        return jobs
+
+
+RELEASE_LABEL = GitHubLabel("release", "5319e7", "Run the deploy jobs gated on this label")
+
+
+class ReplacesTheGate(CompanyService):
+    def _get_zerv_flow_jobs(self) -> ZervFlowJobs:
+        jobs = super()._get_zerv_flow_jobs()
+        section = jobs.ci.deploy_without_env
+        gate = section.jobs[section.index("check-deploy-label")]
+        section.jobs[section.index("check-deploy-label")] = ZervFlowJob(
+            gate.name, gate.text.replace('"deploy"', '"release"'), (RELEASE_LABEL,)
+        )
+        return jobs
+
+
+class TwoJobsOneLabel(CompanyService):
+    def _get_zerv_flow_jobs(self) -> ZervFlowJobs:
+        jobs = super()._get_zerv_flow_jobs()
+        other = GitHubLabel("deploy-staging", "000000", "Deploy to staging")
+        jobs.ci.extra.jobs.append(
+            ZervFlowJob("smoke-staging", "uses: company/smoke.yml@v1\n", (other,))
+        )
+        return jobs
+
+
+class CdJobOtherLabel(CompanyService):
+    def _get_zerv_flow_jobs(self) -> ZervFlowJobs:
+        jobs = super()._get_zerv_flow_jobs()
+        other = GitHubLabel("Deploy", "0e8a16", "Deploy it")
+        jobs.cd.extra.jobs.append(ZervFlowJob("notify", "uses: company/notify.yml@v1\n", (other,)))
+        return jobs
+
+
+PRE_RELEASE = {
+    "name": "pre-release",
+    "color": "fbca04",
+    "description": "Version this pull request as a pre-release and run its pre-release deploy jobs",
+}
+
+
+class TestFlowLabels:
+    def test_the_default_flow_writes_pre_release_and_no_repository_setting(
+        self, tmp_path: Path
+    ) -> None:
+        assert _settings(FlowWithSettings, tmp_path) == {
+            "repository": None,
+            "labels": [PRE_RELEASE],
+        }
+
+    def test_the_gate_and_a_ci_deploy_job_write_their_labels(self, tmp_path: Path) -> None:
+        assert _settings(CompanyService, tmp_path) == {
+            "repository": None,
+            "labels": [
+                {
+                    "name": "deploy",
+                    "color": "0e8a16",
+                    "description": "Run the deploy jobs gated on this label",
+                },
+                {
+                    "name": "deploy-staging",
+                    "color": "1d76db",
+                    "description": "Deploy this pull request to staging",
+                },
+                PRE_RELEASE,
+            ],
+        }
+
+    def test_minimal_versioning_drops_pre_release(self, tmp_path: Path) -> None:
+        names = [label["name"] for label in _settings(MinimalVersioning, tmp_path)["labels"]]
+
+        assert names == ["deploy", "deploy-staging"]
+
+    def test_replacing_a_gate_at_its_index_replaces_its_label(self, tmp_path: Path) -> None:
+        names = [label["name"] for label in _settings(ReplacesTheGate, tmp_path)["labels"]]
+
+        assert names == ["deploy-staging", "pre-release", "release"]
+
+
+class TestLabelClash:
+    def test_two_jobs_declaring_one_label_differently_fail_naming_both(
+        self, tmp_path: Path, capsys: pytest.CaptureFixture
+    ) -> None:
+        err = _sync_error(TwoJobsOneLabel, tmp_path, capsys)
+
+        assert "zerv flow ci" in err
+        assert "'deploy-staging'" in err
+        assert "'smoke-staging'" in err
+        assert "000000" in err
+        assert "1d76db" in err
+
+    def test_a_clash_across_workflows_names_both_workflows(
+        self, tmp_path: Path, capsys: pytest.CaptureFixture
+    ) -> None:
+        err = _sync_error(CdJobOtherLabel, tmp_path, capsys)
+
+        assert "ci job 'check-deploy-label' and cd job 'notify'" in err
+        assert "'Deploy'" in err
+
+
+class TestExportedLabels:
+    def test_a_repo_job_declares_the_exported_label_as_one_entry(self, tmp_path: Path) -> None:
+        class ReadsPreRelease(FlowWithSettings):
+            def _get_zerv_flow_jobs(self) -> ZervFlowJobs:
+                jobs = super()._get_zerv_flow_jobs()
+                job = ZervFlowJob("mine", "uses: company/mine.yml@v1\n", (PRE_RELEASE_LABEL,))
+                jobs.cd.extra.jobs.append(job)
+                return jobs
+
+        assert _settings(ReadsPreRelease, tmp_path)["labels"] == [PRE_RELEASE]

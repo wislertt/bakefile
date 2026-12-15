@@ -218,6 +218,8 @@ Each section is a ruler banner with its title, its declared jobs as fixed text i
 
 **Triggers.** `on:` with its triggers sits in the `workflow_keys` block of ci and of cd, so you change when a workflow runs without detaching the file. ci defaults to `pull_request` with the types `opened`, `synchronize` and `reopened`, and cd to `push` on the release branch plus `workflow_dispatch`. Edit the block in the file and sync keeps your triggers. `permissions:` (`contents: read`) and `concurrency:` are in the same block; a job that needs more declares its own `permissions:`, and a repo whose runs must not be cancelled mid-flight sets `cancel-in-progress: false` under ci's `concurrency:`.
 
+**Squash merge.** The flow expects pull requests merged by squash, with the pull request title as the commit title, for correct versioning: `semantic-pull-request.yml` checks only the pull request title, and semantic-release reads the commit header on the release branch, so only that merge makes the checked title the released one. bakelib sets no merge method for you; see item 6 of [GitHub settings](#github-settings) for how to set it.
+
 **Release branch.** `release_branch` (default `"main"`) on `ZervFlowGitHubActionsSpace` names the branch releases are cut from. It is a [bakefile value](#bakefile-values) in the `branches` of `.releaserc.mjs`, the default `push` branch in cd's `workflow_keys` block and semantic-release's `allowed_workflow_dispatch_branches` in cd's versioning jobs, so one setting keeps all three in agreement:
 
 ```python
@@ -337,7 +339,7 @@ Only bakelib's own `test.yml`, `lint.yml` and `build.yml` are filled; a kind who
 **Your own kind.** Write a kind when no shipped one fits, in your bakebook or in a company library, from the exported jobs and your own:
 
 ```python
-from bakelib import ZervFlowGitHubActionsSpace
+from bakelib import GitHubLabel, ZervFlowGitHubActionsSpace
 from bakelib.spaces.github_actions import (
     ZERV_CD_VERSIONING,
     ZERV_CHECK_DEPLOY_ENV_LABELS,
@@ -353,15 +355,17 @@ from bakelib.spaces.github_actions import (
 COMPANY_CHECKS = [ZERV_TEST, ZERV_LINT, ZervFlowJob("docs", DOCS_JOB)]
 
 
-def deploy(target: str) -> ZervFlowJob:
-    return ZervFlowJob(f"deploy-{target}", DEPLOY_JOB.replace("TARGET", target))
+def deploy(target: str, *, ci: bool = False) -> ZervFlowJob:
+    # a ci deploy job reads its deploy-<target> label through check-deploy-env-labels
+    labels = (GitHubLabel(f"deploy-{target}", "1d76db", f"Deploy to {target}"),) if ci else ()
+    return ZervFlowJob(f"deploy-{target}", DEPLOY_JOB.replace("TARGET", target), labels=labels)
 
 
 COMPANY_SERVICE = ZervFlowJobs(
     ci=ZervFlowWorkflow(
         versioning=ZERV_CI_VERSIONING,
         checks=COMPANY_CHECKS,
-        deploy_with_env=[ZERV_CHECK_DEPLOY_ENV_LABELS, deploy("staging")],
+        deploy_with_env=[ZERV_CHECK_DEPLOY_ENV_LABELS, deploy("staging", ci=True)],
     ),
     cd=ZervFlowWorkflow(
         versioning=ZERV_CD_VERSIONING,
@@ -442,7 +446,7 @@ The section is shown by default, also when a kind gives it a list or tuple, so `
 - `ZERV_CHECK_DEPLOY_ENV_LABELS` is `check-deploy-env-labels`, zerv's labels-with-prefix workflow on prefix `deploy-`. Its `labels` output holds the pull request's `deploy-*` labels, one per environment to deploy.
 - `ZERV_CHECK_DEPLOY_LABEL` is `check-deploy-label`, zerv's label-and-branch workflow on the `deploy` label. A job runs on it with `if: ${{ needs.check-deploy-label.outputs.has_label == 'true' }}`. This label is separate from `pre-release`, so it works with `ZERV_CI_VERSIONING_MINIMAL` too.
 
-The flow adds no gate on its own, in ci or in cd: whoever declares a ci deploy job puts the gate first in that section. A gate is an ordinary job, so you replace it at its `index()` to change its label, and its name counts like any other.
+The flow adds no gate on its own, in ci or in cd: whoever declares a ci deploy job puts the gate first in that section. A gate is an ordinary job, so you replace it at its `index()` to change its label, and its name counts like any other. `ZERV_CHECK_DEPLOY_LABEL` carries the `deploy` label for [GitHub settings](#github-settings); `ZERV_CHECK_DEPLOY_ENV_LABELS` carries none, since each ci deploy job declares its own `deploy-<env>` label, as `deploy()` does above.
 
 ```python
 ci = ZervFlowWorkflow(
@@ -837,6 +841,17 @@ The file has three parts. Under `repository:` come the declared repository setti
             labels = [label for label in super()._get_github_labels() if label.name != "blocked"]
             return [*labels, GitHubLabel("blocked", "000000", "Blocked")]
     ```
+
+    **Labels a flow job reads.** A `ZervFlowJob` carries the pull request labels it reads in `labels`, a tuple of `GitHubLabel`, empty by default, and `ZervFlowGitHubActionsSpace` declares the labels of every job in its ci and cd. `ZERV_CI_VERSIONING`'s `check-pre-release` job carries `pre-release` and the `ZERV_CHECK_DEPLOY_LABEL` gate carries `deploy`. Both labels are exported from `bakelib.spaces.github_actions` as `PRE_RELEASE_LABEL` and `DEPLOY_LABEL`, so your own job that reads one declares the same value:
+
+    ```python
+    def _get_zerv_flow_jobs(self) -> ZervFlowJobs:
+        jobs = super()._get_zerv_flow_jobs()
+        jobs.ci.extra.jobs.append(ZervFlowJob("notify", NOTIFY_JOB, labels=(PRE_RELEASE_LABEL,)))
+        return jobs
+    ```
+
+    A label leaves the file when its job leaves the flow, so `ZERV_CI_VERSIONING_MINIMAL` drops `pre-release`, and replacing a job at its `index()` replaces its labels too. Two jobs that declare one label (names compared regardless of case) with a different colour or description fail sync, naming the workflow and both jobs.
 
 6. **Repository settings.** bakelib declares no repository setting by default: merge methods and branch deletion are each repo's choice. To set them:
     - in one repo, write the keys in the `repository` block:

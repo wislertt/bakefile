@@ -16,6 +16,7 @@ from bakelib.managed_content import (
     ManagedFile,
     exit_on_error,
 )
+from bakelib.spaces.base import GitHubLabel
 from bakelib.spaces.base.steps import BuildTarget, CiWorkflow
 from bakelib.utils import Fetch
 
@@ -61,6 +62,7 @@ SECTION_TITLES = {
 class ZervFlowJob:
     name: str
     text: str
+    labels: tuple[GitHubLabel, ...] = ()
 
 
 @dataclass
@@ -178,12 +180,21 @@ def read_zerv_flow_jobs(path: Path | Traversable) -> tuple[ZervFlowJob, ...]:
     return tuple(jobs)
 
 
-ZERV_CI_VERSIONING = read_zerv_flow_jobs(JOBS_DIR / "ci-versioning.yml")
+PRE_RELEASE_LABEL = GitHubLabel(
+    "pre-release",
+    "fbca04",
+    "Version this pull request as a pre-release and run its pre-release deploy jobs",
+)
+DEPLOY_LABEL = GitHubLabel("deploy", "0e8a16", "Run the deploy jobs gated on this label")
+ZERV_CI_VERSIONING = tuple(
+    replace(job, labels=(PRE_RELEASE_LABEL,)) if job.name == "check-pre-release" else job
+    for job in read_zerv_flow_jobs(JOBS_DIR / "ci-versioning.yml")
+)
 ZERV_CI_VERSIONING_MINIMAL = read_zerv_flow_jobs(JOBS_DIR / "ci-versioning-minimal.yml")
 ZERV_CD_VERSIONING = read_zerv_flow_jobs(JOBS_DIR / "cd-versioning.yml")
 _GATES = {job.name: job for job in read_zerv_flow_jobs(JOBS_DIR / "ci-gates.yml")}
 ZERV_CHECK_DEPLOY_ENV_LABELS = _GATES["check-deploy-env-labels"]
-ZERV_CHECK_DEPLOY_LABEL = _GATES["check-deploy-label"]
+ZERV_CHECK_DEPLOY_LABEL = replace(_GATES["check-deploy-label"], labels=(DEPLOY_LABEL,))
 ZERV_FLOW_BASE = ZervFlowJobs(
     ci=ZervFlowWorkflow(versioning=ZERV_CI_VERSIONING),
     cd=ZervFlowWorkflow(versioning=ZERV_CD_VERSIONING),
@@ -261,7 +272,7 @@ def _caller_job(job: ZervFlowJob, needs: CallerNeeds) -> ZervFlowJob:
             f"    {name}: ${{{{ secrets.{name} }}}}" for name in sorted(needs.secrets)
         )
         text += f"{TAKE_OVER_SECRETS}secrets:\n{passed}"
-    return ZervFlowJob(job.name, text)
+    return ZervFlowJob(job.name, text, job.labels)
 
 
 def _declared_jobs(workflow_name: str, workflow: ZervFlowWorkflow) -> dict[str, str]:
@@ -280,6 +291,45 @@ def _declared_jobs(workflow_name: str, workflow: ZervFlowWorkflow) -> dict[str, 
                 )
             declared[job.name] = section.name
     return declared
+
+
+def _label_value(label: GitHubLabel) -> str:
+    return f"colour {label.color!r}, description {label.description!r}"
+
+
+def _label_clash(
+    first: tuple[str, str, GitHubLabel], workflow_name: str, job_name: str, label: GitHubLabel
+) -> ManagedContentError:
+    first_workflow, first_job, first_label = first
+    where = (
+        f"zerv flow {workflow_name}: jobs {first_job!r} and {job_name!r}"
+        if first_workflow == workflow_name
+        else f"zerv flow: {first_workflow} job {first_job!r} and {workflow_name} job {job_name!r}"
+    )
+    return ManagedContentError(
+        f"{where} declare label {label.name!r} differently ({_label_value(first_label)}; "
+        f"{_label_value(label)}); give both jobs one value, or drop the label from one in "
+        f"`_get_zerv_flow_jobs()`"
+    )
+
+
+def _job_labels(jobs: ZervFlowJobs) -> list[GitHubLabel]:
+    declarations = (
+        (workflow_name, job.name, label)
+        for workflow_name in WORKFLOW_PATHS
+        for section in _sections_of(getattr(jobs, workflow_name))
+        for job in section.jobs
+        for label in job.labels
+    )
+    # keyed regardless of case, as GitHub keeps one label per name
+    first: dict[str, tuple[str, str, GitHubLabel]] = {}
+    labels: list[GitHubLabel] = []
+    for workflow_name, job_name, label in declarations:
+        seen = first.setdefault(label.name.casefold(), (workflow_name, job_name, label))[2]
+        if (seen.color, seen.description) != (label.color, label.description):
+            raise _label_clash(first[label.name.casefold()], workflow_name, job_name, label)
+        labels.append(label)
+    return labels
 
 
 def _render_sections(workflow_name: str, workflow: ZervFlowWorkflow) -> str:
@@ -420,6 +470,9 @@ class ZervFlowGitHubActionsSpace(GitHubActionsSpace):
             built = _caller_job(caller, needs)
             for section in (*_sections_of(jobs.ci), *_sections_of(jobs.cd)):
                 section.jobs = [built if job == caller else job for job in section.jobs]
+
+    def _get_github_labels(self) -> list[GitHubLabel]:
+        return [*super()._get_github_labels(), *_job_labels(self._flow().jobs)]
 
     def _get_managed_values(self, fetch: Fetch) -> dict[str, str]:
         key_files = sorted(self._get_ci_cache_key_files())
