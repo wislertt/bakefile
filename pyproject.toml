@@ -51,7 +51,7 @@ locked = [
   "pydantic-settings==2.16.4",
   "pydantic==2.14.4",
   "python-dotenv==1.2.4",
-  "pyyaml==6.0.4",
+  "pyyaml==6.0.5",
   "rich==15.0.0",
   "typer==0.29.3",
   "typing-extensions==4.16.0",
