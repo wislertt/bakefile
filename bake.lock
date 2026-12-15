@@ -16,7 +16,7 @@ editable.checks = "    demo:\n        uses: $/.github/workflows/demo.yml\n"
 
 [managed-content.".github/workflows/ci.yml"]
 template = "bakelib.spaces.github_actions:ci.yml"
-hash = "sha256:ee810775c2b09d0ea947e3a2149baae23146c3ed0dadd28d3cc7121f216ed146"
+hash = "sha256:2382c74cd8aa13214c776b9676519fc223f40f346772213d46bf37a1e802d62f"
 editable.checks = "    demo:\n        uses: $/.github/workflows/demo.yml\n"
 
 [managed-content.".github/workflows/lint.yml"]

@@ -6,7 +6,7 @@ check-pre-release:
     uses: wislertt/zerv/.github/workflows/shared-check-pr-label-and-branch.yml@5fb404060d15d07c1b8fcfe0522af66a843d00c7 # v0.8.53
     with:
         target_label: "pre-release"
-        branch_prefixes: '["release/"]'
+        branch_prefixes: '["release/", "beta/"]'
         branch_names: '["develop"]'
 
 zerv-versioning:
