@@ -1,0 +1,174 @@
+import json
+import shlex
+import subprocess
+import tarfile
+from collections.abc import Sequence
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import TYPE_CHECKING, ClassVar, Literal, get_args
+
+import typer
+
+from bake import console
+from bake.utils.settings import bake_settings
+from bakelib.spaces.lib.publisher import Publisher
+
+if TYPE_CHECKING:
+    import zerv
+
+    from bake.cli.common.context import Context
+
+NpmRegistry = Literal["local-npm", "npm"]
+LOCAL_NPM, NPM = get_args(NpmRegistry)
+PRERELEASE_TAG = "pre-release"
+RELEASE_TAG = "latest"
+# trusted publishing needs this npm CLI or later
+MIN_NPM_CLI = (11, 5, 1)
+MIN_NPM_CLI_TEXT = ".".join(map(str, MIN_NPM_CLI))
+PULL_REQUEST_EVENT = "pull_request"
+
+
+def dist_tag(version: str) -> str:
+    return PRERELEASE_TAG if "-" in version.split("+")[0] else RELEASE_TAG
+
+
+def refuse_build_metadata(version: str) -> None:
+    if "+" in version:
+        console.error(
+            f"{version} has + build metadata, which npm drops: two builds would collide on one "
+            "npm version. Pass a version without it.",
+            markup=False,
+        )
+        raise typer.Exit(1)
+
+
+def refuse_release_on_pull_request(version: str) -> None:
+    if dist_tag(version) == RELEASE_TAG and bake_settings.github_event_name == PULL_REQUEST_EVENT:
+        console.error(
+            f"{version} would publish under {RELEASE_TAG} from a {PULL_REQUEST_EVENT} run, which "
+            "would move what users install by default. Publish a prerelease version instead.",
+            markup=False,
+        )
+        raise typer.Exit(1)
+
+
+def require_npm_cli(ctx: "Context") -> None:
+    # read-only, so a dry run checks the npm a real run would use
+    result = ctx.run(["npm", "--version"], capture_output=True, stream=False, dry_run=False)
+    found = (result.stdout or "").strip()
+    try:
+        parsed = tuple(int(part) for part in found.split("-")[0].split("."))
+    except ValueError:
+        parsed = ()
+    if parsed < MIN_NPM_CLI:
+        console.error(
+            f"npm {found or '(no version)'} is older than {MIN_NPM_CLI_TEXT}, which trusted "
+            "publishing needs. Install node from mise (`mise install`) so npm comes with it.",
+            markup=False,
+        )
+        raise typer.Exit(1)
+    console.echo(f"npm {found} (>= {MIN_NPM_CLI_TEXT})", highlight=False)
+
+
+def tarball_spec(tarball: Path) -> tuple[str, str]:
+    with tarfile.open(tarball) as tar:
+        member = tar.extractfile("package/package.json")
+        if member is None:
+            console.error(f"{tarball} has no package/package.json.", markup=False)
+            raise typer.Exit(1)
+        manifest = json.loads(member.read())
+    return manifest["name"], manifest["version"]
+
+
+@dataclass
+class PhaseReport:
+    uploaded: list[str] = field(default_factory=list)
+    planned: list[str] = field(default_factory=list)
+
+    def summary(self) -> str:
+        if self.planned:
+            return f"{len(self.planned)} to publish, dry run"
+        return f"{len(self.uploaded)} uploaded"
+
+
+class NpmPublisher(Publisher):
+    valid_registries: tuple[str, ...] = get_args(NpmRegistry)
+    version_format: ClassVar["zerv.OutputFormat"] = "semver"
+    needs_version: ClassVar[bool] = True
+
+    def _upload_command(self, *, token: bool, check: bool) -> str:
+        _ = token
+        return "npm publish --dry-run" if check else "npm publish"
+
+    def _token_env(self, token: str) -> dict[str, str]:
+        return {"NODE_AUTH_TOKEN": token}
+
+    def _is_already_exists_error(self, result: subprocess.CompletedProcess[str]) -> bool:
+        # never read from error text: the registries word it differently, so ask before uploading
+        _ = result
+        return False
+
+    def _is_auth_failure(self, result: subprocess.CompletedProcess[str]) -> bool:
+        return result.returncode != 0 and any(
+            code in result.stderr for code in ("E401", "E403", "ENEEDAUTH")
+        )
+
+    def publish_phases(
+        self,
+        ctx: "Context",
+        phases: Sequence[Sequence[Path]],
+        version: str,
+        npm_args: Sequence[str],
+        *,
+        dry_run: bool = False,
+    ) -> PhaseReport:
+        report = PhaseReport()
+        tag = dist_tag(version)
+        for phase in phases:
+            for tarball in phase:
+                name, packed = tarball_spec(tarball)
+                spec = f"{name}@{packed}"
+                if packed != version:
+                    console.error(
+                        f"{tarball.name} holds {spec}, not version {version}.", markup=False
+                    )
+                    raise typer.Exit(1)
+                self._publish_tarball(ctx, tarball, spec, tag, npm_args, report, dry_run=dry_run)
+        return report
+
+    def _publish_tarball(
+        self,
+        ctx: "Context",
+        tarball: Path,
+        spec: str,
+        tag: str,
+        npm_args: Sequence[str],
+        report: PhaseReport,
+        *,
+        dry_run: bool,
+    ) -> None:
+        # without ./ or an absolute path npm reads a tarball path as a GitHub shorthand
+        command = ["npm", "publish", tarball.resolve().as_posix(), "--tag", tag, *npm_args]
+        if dry_run:
+            console.echo(f"Would publish {spec} under {tag}", highlight=False)
+            console.echo(f"  {shlex.join(command)}", highlight=False)
+            report.planned.append(spec)
+            return
+        ctx.run(command)
+        console.echo(f"Uploaded {spec} under {tag}", highlight=False)
+        report.uploaded.append(spec)
+
+
+__all__ = [
+    "LOCAL_NPM",
+    "MIN_NPM_CLI_TEXT",
+    "NPM",
+    "PULL_REQUEST_EVENT",
+    "NpmPublisher",
+    "NpmRegistry",
+    "PhaseReport",
+    "dist_tag",
+    "refuse_build_metadata",
+    "refuse_release_on_pull_request",
+    "require_npm_cli",
+]

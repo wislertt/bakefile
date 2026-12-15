@@ -13,6 +13,7 @@ PYPI_JSON = {
     "test-pypi": "https://test.pypi.org/pypi/{package}/{version}/json",
 }
 CRATES_VERSION = "https://crates.io/api/v1/crates/{package}/{version}"
+NPM_REGISTRY = "https://registry.npmjs.org/"
 # a Registry's API can serve a stale copy for a while after an upload
 RETRY_SECONDS = 15
 RETRY_LIMIT_SECONDS = 180
