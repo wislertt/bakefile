@@ -418,7 +418,7 @@ A job name appears once per workflow. A name twice in one section's list fails, 
 | `ZERV_CI_VERSIONING_MINIMAL` | `zerv-versioning`                                                   | your choice  |
 | `ZERV_CD_VERSIONING`         | `semantic-release`, `zerv-versioning`, `create-version-prefix-tags` | cd's default |
 
-A kind names its set per workflow (`ZervFlowWorkflow(versioning=ZERV_CI_VERSIONING_MINIMAL)` for a repo without pre-releases). The ci default checks the `pre-release` label, versions with zerv on a schema that switches on that label, and tags the pre-release. The cd default has semantic-release cut the release, versions with zerv and pushes the version prefix tags. A set is a tuple, so it cannot be changed in place; in the hook, assign a copy or change the section's own list:
+A kind names its set per workflow (`ZervFlowWorkflow(versioning=ZERV_CI_VERSIONING_MINIMAL)` for a repo without pre-releases). The ci default checks the `pre-release` label, versions with zerv on a schema that switches on that label, and tags the pre-release. Its pre-release branches (`develop`, `beta/*`, `release/*`) are fixed to zerv's default branch rules, so a repo that sets its own `[flow].branch_rules` in `zerv.toml` needs its own versioning set. The cd default has semantic-release cut the release, versions with zerv and pushes the version prefix tags. A set is a tuple, so it cannot be changed in place; in the hook, assign a copy or change the section's own list:
 
 ```python
 def _get_zerv_flow_jobs(self) -> ZervFlowJobs:
