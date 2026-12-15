@@ -260,12 +260,12 @@ bake -b my_tasks build
 
 ### Running Commands Across bakefile.py Files
 
-One run of `bake` loads one `bakefile.py` (ADR 0005). To run a command in several, a root `bakefile.py` uses bakelib's `MetaBakebook`, which declares its SubBakebooks and starts one `bake -C <dir>` process per SubBakebook through `ParallelCliTaskRunner` or `SequentialCliTaskRunner` (both take `fail_fast=True` to start no task after a failure). The `foreach` command group (one subcommand per entry of the `foreach_commands` table, built when the bakebook registers its commands) only forwards its flags to the protected `_foreach` step, which other commands of a subclass call directly. `_foreach` applies the `foreach_commands` table (a command's default arguments and concurrency) and gives each process its share of the concurrency budget in `_BAKE_CONCURRENCY_BUDGET`. User docs: `docs/site/bakelib/meta-bakebook.mdx`.
+One run of `bake` loads one `bakefile.py` (ADR 0005). To run a command in several, a root `bakefile.py` uses bakelib's `MetaBakebook`, which declares its SubBakebooks and starts one `bake -C <dir>` process per SubBakebook through `ParallelCliTaskRunner` or `SequentialCliTaskRunner` (both take `fail_fast=True` to start no task after a failure). The `foreach` command group (one subcommand per entry of the `foreach_commands` table, built when the bakebook registers its commands) only forwards its flags to the protected `_foreach` step, which other commands of a subclass call directly. `_foreach` applies the `foreach_commands` table (a command's default arguments and concurrency) and gives each process its share of the concurrency budget in `_BAKE_CONCURRENCY_BUDGET`. When the MetaBakebook's `env_var_name` variable (default `ENV`) is set, an entry whose `envs` lacks its value gives each of its tasks a `skip` reason (`no Env <env>`), so the runner never starts them; the run fails before any task when every selected task has one. The filter runs after `--include`, `--exclude` and a Foreach command's own `sub_bakebooks`. User docs: `docs/site/bakelib/meta-bakebook.mdx`.
 
 ```python
 from bakelib import MetaBakebook, SubBakebook
 
-bakebook = MetaBakebook(sub_bakebooks=["services/*", SubBakebook("infra", env={"ENV": "dev"})])
+bakebook = MetaBakebook(sub_bakebooks=["services/*", SubBakebook("infra", env_vars={"ENV": "dev"})])
 ```
 
 ```bash

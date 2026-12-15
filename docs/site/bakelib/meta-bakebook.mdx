@@ -11,7 +11,7 @@ from bakelib import ForeachCommand, MetaBakebook, SubBakebook
 bakebook = MetaBakebook(
     sub_bakebooks=[
         "services/*",
-        SubBakebook("infra", env={"ENV": "dev"}),
+        SubBakebook("infra", env_vars={"ENV": "dev"}),
     ],
     foreach_commands={
         name: ForeachCommand() for name in ["lint", "test", "setup-dev", "update"]
@@ -33,9 +33,9 @@ bake foreach --no-fail-fast lint        # start the remaining SubBakebooks after
 
 - A folder is a SubBakebook when it holds a `bakefile.py`; a glob skips matched folders without one.
 - A path to a `.py` file runs that file (`bake -C <folder> -f <file>`).
-- `SubBakebook(path, env={...})` sets environment variables for that SubBakebook's process (every match, for a glob). The SubBakebook's own [Env Bakebooks](/bakelib/environments) resolve them, so `SubBakebook("infra", env={"ENV": "dev"})` runs the dev Bakebook of `infra/bakefile.py`.
+- `SubBakebook(path, env_vars={...})` sets environment variables for that SubBakebook's process (every match, for a glob). The SubBakebook's own [Env Bakebooks](/bakelib/environments) resolve them, so `SubBakebook("infra", env_vars={"ENV": "dev"})` runs the dev Bakebook of `infra/bakefile.py`.
 - An entry that matches no `bakefile.py` fails the run.
-- Two entries that reach the same SubBakebook (overlapping globs such as `services/*` and `services/billing`) run it once when their `env` is the same. When their `env` differs, the run fails before any SubBakebook starts, naming the SubBakebook and both entries.
+- Two entries that reach the same SubBakebook (overlapping globs such as `services/*` and `services/billing`) run it once when their `env_vars` and `envs` are the same. When either differs, the run fails before any SubBakebook starts, naming the SubBakebook and both entries.
 
 A SubBakebook can be a `MetaBakebook` itself, so `bake foreach` nests.
 

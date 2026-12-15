@@ -372,6 +372,44 @@ class TestParallelFailFast:
         assert sorted(c["cmd"][0] for c in calls) == ["a", "b"]
 
 
+class TestSkippedTask:
+    @pytest.mark.parametrize(
+        "make",
+        [
+            lambda tasks: ParallelCliTaskRunner(tasks, max_workers=1),
+            lambda tasks: SequentialCliTaskRunner(tasks, stream=False),
+            lambda tasks: SequentialCliTaskRunner(tasks),
+        ],
+        ids=["parallel", "sequential-captured", "sequential-streamed"],
+    )
+    def test_never_starts_and_shows_its_reason_on_its_row_and_counts_as_skipped(
+        self, make, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
+    ) -> None:
+        captured = fake_commands(monkeypatch)
+        streamed = fake_sequential_run(monkeypatch)
+        tasks = [task("a"), CliTask("bb", ["bb"], skip="no Env d1"), task("c")]
+
+        make(tasks).run()
+
+        assert sorted(c["cmd"][0] for c in [*captured, *streamed]) == ["a", "c"]
+        lines = printed(capsys)
+        assert re.fullmatch(rf"- bb  skipped \(no Env d1\)  {TIME}", lines[0])
+        assert re.fullmatch(rf"2 passed, 1 skipped in {TIME}", lines[-1])
+
+    def test_dry_run_shows_it_as_skipped_not_as_a_start_line(
+        self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
+    ) -> None:
+        fake_commands(monkeypatch)
+        tasks = [CliTask("a", ["bake", "lint"]), CliTask("bb", ["bb"], skip="no Env d1")]
+
+        ParallelCliTaskRunner(tasks, dry_run=True).run()
+
+        lines = printed(capsys)
+        assert re.fullmatch(rf"- bb  skipped \(no Env d1\)  {TIME}", lines[0])
+        assert lines[1] == "● a   $ bake lint"
+        assert len(lines) == 2
+
+
 class TestParallelRun:
     def test_forwards_cwd_and_env(self, monkeypatch: pytest.MonkeyPatch) -> None:
         calls = fake_commands(monkeypatch)
