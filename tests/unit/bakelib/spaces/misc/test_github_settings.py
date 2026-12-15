@@ -1,13 +1,15 @@
 import contextlib
 from pathlib import Path
-from typing import Any
+from typing import Any, ClassVar
 
 import pytest
 import yaml
 
 from bake import Context
 from bake.cli.common.context import context
+from bake.ui.logger import strip_ansi
 from bakelib import BaseSpace, GitHubLabel, GitHubRepositorySetting, GitHubSettingsSpace
+from tests.utils.cli import exit_code
 
 SETTINGS = ".github/settings.yml"
 
@@ -233,3 +235,136 @@ class TestWithoutTheSpace:
             bake_manage_content = False
 
         assert MyBakebook().bake_manage_content is False
+
+
+def _sync_error(space: BaseSpace, project: Path, capsys: pytest.CaptureFixture) -> str:
+    before = (project / SETTINGS).read_text() if (project / SETTINGS).exists() else None
+    capsys.readouterr()
+    code = exit_code(space.managed_content_sync)
+    assert code == 2
+    after = (project / SETTINGS).read_text() if (project / SETTINGS).exists() else None
+    assert after == before
+    return " ".join(strip_ansi(capsys.readouterr().err).split())
+
+
+class OtherDeploySpace(ManagedSpace):
+    def _get_github_labels(self) -> list[GitHubLabel]:
+        return [*super()._get_github_labels(), GitHubLabel("Deploy", "ffffff", "Ship it")]
+
+
+class DeployClash(DeploySpace, OtherDeploySpace): ...
+
+
+class TestDeclarationClash:
+    def test_one_label_declared_two_ways_fails_naming_both_spaces_and_values(
+        self, ctx: Context, project: Path, capsys: pytest.CaptureFixture
+    ) -> None:
+        with ctx:
+            err = _sync_error(DeployClash(), project, capsys)
+
+        assert "'deploy'" in err
+        assert "DeploySpace" in err
+        assert "OtherDeploySpace" in err
+        assert "0e8a16" in err
+        assert "ffffff" in err
+        assert DEPLOY.description in err
+        assert "Ship it" in err
+        assert "_get_github_labels()" in err
+
+    def test_one_setting_declared_two_ways_fails_naming_both_spaces_and_values(
+        self, ctx: Context, project: Path, capsys: pytest.CaptureFixture
+    ) -> None:
+        with ctx:
+            err = _sync_error(TitleClash(), project, capsys)
+
+        assert "'squash_merge_commit_title'" in err
+        assert "DeploySpace" in err
+        assert "CommitTitleSpace" in err
+        assert "'PR_TITLE'" in err
+        assert "'COMMIT_OR_PR_TITLE'" in err
+        assert "_get_github_repository_settings()" in err
+
+    def test_setting_keys_compare_exactly(self, ctx: Context, project: Path) -> None:
+        with ctx:
+            UpperTitle().managed_content_sync()
+
+        assert _settings(project)["repository"] == {
+            "SQUASH_MERGE_COMMIT_TITLE": "COMMIT_OR_PR_TITLE",
+            "squash_merge_commit_title": "PR_TITLE",
+        }
+
+
+class CommitTitleSpace(ManagedSpace):
+    title: ClassVar[str] = "squash_merge_commit_title"
+
+    def _get_github_repository_settings(self) -> list[GitHubRepositorySetting]:
+        setting = GitHubRepositorySetting(self.title, "COMMIT_OR_PR_TITLE")
+        return [*super()._get_github_repository_settings(), setting]
+
+
+class TitleClash(DeploySpace, CommitTitleSpace): ...
+
+
+class UpperTitle(DeploySpace, CommitTitleSpace):
+    title: ClassVar[str] = "SQUASH_MERGE_COMMIT_TITLE"
+
+
+def _write_in_block(project: Path, marker: str, lines: str) -> None:
+    path = project / SETTINGS
+    path.write_text(path.read_text().replace(marker, marker + lines))
+
+
+class TestBlockClash:
+    def test_a_declared_label_written_in_the_labels_block_fails(
+        self, ctx: Context, project: Path, capsys: pytest.CaptureFixture
+    ) -> None:
+        with ctx:
+            DeploySpace().managed_content_sync()
+            _write_in_block(
+                project,
+                "    # your own labels go below\n",
+                '    - name: Deploy\n      color: "ffffff"\n      description: Mine\n',
+            )
+            err = _sync_error(DeploySpace(), project, capsys)
+
+        assert "'Deploy'" in err
+        assert "'labels'" in err
+        assert "DeploySpace" in err
+        assert "_get_github_labels()" in err
+
+    def test_a_declared_setting_written_in_the_repository_block_fails(
+        self, ctx: Context, project: Path, capsys: pytest.CaptureFixture
+    ) -> None:
+        with ctx:
+            DeploySpace().managed_content_sync()
+            _write_in_block(
+                project,
+                "    # your own repository settings go below\n",
+                "    squash_merge_commit_title: PR_TITLE\n",
+            )
+            err = _sync_error(DeploySpace(), project, capsys)
+
+        assert "'squash_merge_commit_title'" in err
+        assert "'repository'" in err
+        assert "DeploySpace" in err
+        assert "_get_github_repository_settings()" in err
+
+    def test_the_repo_block_is_not_read(self, ctx: Context, project: Path) -> None:
+        path = project / SETTINGS
+        with ctx:
+            DeploySpace().managed_content_sync()
+            text = path.read_text() + "labels:\n    - name: deploy\n"
+            path.write_text(text)
+            DeploySpace().managed_content_sync()
+
+        assert path.read_text() == text
+
+    def test_a_block_yaml_cannot_read_is_kept_as_written(self, ctx: Context, project: Path) -> None:
+        path = project / SETTINGS
+        with ctx:
+            DeploySpace().managed_content_sync()
+            _write_in_block(project, "    # your own labels go below\n", "    - name: [deploy\n")
+            text = path.read_text()
+            DeploySpace().managed_content_sync()
+
+        assert path.read_text() == text
