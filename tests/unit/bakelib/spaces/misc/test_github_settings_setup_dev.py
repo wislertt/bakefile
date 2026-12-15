@@ -13,7 +13,10 @@ from bake.cli.common.context import context
 from bake.ui.logger import strip_ansi
 from bake.utils.settings import bake_settings
 from bakelib import GitHubLabel, GitHubSettingsSpace
+from bakelib.managed_content import ManagedFile
 from tests.utils.stepped import plain_text
+
+SETTINGS = ".github/settings.yml"
 
 
 class ManagedSpace(GitHubSettingsSpace):
@@ -27,6 +30,12 @@ class LabelledSpace(ManagedSpace):
             GitHubLabel("deploy", "0e8a16", "Run the deploy jobs gated on this label"),
             GitHubLabel("pre-release", "fbca04", "Version this pull request as a pre-release"),
         ]
+
+
+class DetachedSpace(ManagedSpace):
+    def _get_managed_files(self) -> dict[str, ManagedFile]:
+        files = super()._get_managed_files()
+        return {**files, SETTINGS: files[SETTINGS].detach()}
 
 
 @pytest.fixture(autouse=True)
@@ -134,6 +143,36 @@ class TestSkips:
         assert "second line" not in err
         assert _warnings(mock_ctx) == []
 
+    @pytest.mark.usefixtures("gh_on_path")
+    @pytest.mark.parametrize(
+        ("content", "reason"),
+        [
+            pytest.param(None, "does not exist", id="absent"),
+            pytest.param(b"labels:\n    - name: caf\xe9\n", "cannot be read", id="not-utf-8"),
+            pytest.param(b"labels: [deploy\n", "is not valid YAML", id="invalid-yaml"),
+            pytest.param(b"labels: deploy\n", "holds no list of labels", id="not-a-list"),
+        ],
+    )
+    def test_skips_with_a_reason_when_the_file_gives_no_labels_to_compare(
+        self,
+        project: Path,
+        mock_ctx: Context,
+        capsys: pytest.CaptureFixture,
+        monkeypatch: pytest.MonkeyPatch,
+        content: bytes | None,
+        reason: str,
+    ) -> None:
+        calls = _stub_gh(monkeypatch, labels=("bug",))
+        if content is not None:
+            (project / SETTINGS).parent.mkdir()
+            (project / SETTINGS).write_bytes(content)
+
+        err = _setup_dev(DetachedSpace, project, mock_ctx, capsys)
+
+        assert f"{SETTINGS} {reason}" in err
+        assert calls == []
+        assert _warnings(mock_ctx) == []
+
 
 @pytest.mark.usefixtures("gh_on_path")
 class TestComparison:
@@ -224,5 +263,5 @@ class TestComparison:
 
         _setup_dev(ManagedSpace, project, mock_ctx, capsys)
 
-        assert yaml.safe_load((project / ".github" / "settings.yml").read_text())["labels"] is None
+        assert yaml.safe_load((project / SETTINGS).read_text())["labels"] is None
         assert _warnings(mock_ctx) == []

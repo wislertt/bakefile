@@ -57,18 +57,24 @@ def _setting_text(setting: GitHubRepositorySetting) -> str:
     return f"{setting.key}: {_value(setting.value)}\n"
 
 
-def _listed_label_names() -> set[str] | None:
+def _listed_label_names() -> set[str] | Skip | None:
     # pre-3.15-lazy
     import yaml
 
     try:
         settings = yaml.safe_load(Path(_SETTINGS).read_text(encoding="utf-8"))
-    except (OSError, UnicodeDecodeError, yaml.YAMLError):
-        return None
-    labels = settings.get("labels") if isinstance(settings, dict) else None
+    except FileNotFoundError:
+        return Skip(f"{_SETTINGS} does not exist")
+    except (OSError, UnicodeDecodeError):
+        return Skip(f"{_SETTINGS} cannot be read")
+    except yaml.YAMLError:
+        return Skip(f"{_SETTINGS} is not valid YAML")
+    labels = settings.get("labels") if isinstance(settings, dict) else settings
     # a null list makes the app change no label
-    if not isinstance(labels, list):
+    if labels is None:
         return None
+    if not isinstance(labels, list):
+        return Skip(f"{_SETTINGS} holds no list of labels")
     return {
         label["name"]
         for label in labels
@@ -228,8 +234,8 @@ class GitHubSettingsSpace(BaseSpace):
         if shutil.which("gh") is None:
             return Skip("gh is not on the path")
         listed = _listed_label_names()
-        if listed is None:
-            return None
+        if not isinstance(listed, set):
+            return listed
         result = self.ctx.run(
             ["gh", "label", "list", "--json", "name", "--limit", "1000"],
             capture_output=True,
