@@ -7,7 +7,13 @@ import yaml
 
 from bake import Context
 from bake.cli.common.context import context
-from bakelib import BaseSpace, GitHubLabel, GitHubRepositorySetting, GitHubSettingsSpace
+from bakelib import (
+    BaseSpace,
+    GitHubLabel,
+    GitHubRepositorySetting,
+    GitHubSettingsSpace,
+    SquashMergeGitHubSettingsSpace,
+)
 
 SETTINGS = ".github/settings.yml"
 
@@ -37,6 +43,31 @@ class TestBareSpace:
             ManagedSpace().managed_content_sync()
 
         assert _settings(project) == {"repository": None, "labels": None}
+
+
+class ManagedSquashMergeSpace(SquashMergeGitHubSettingsSpace):
+    bake_manage_content = True
+
+
+class TestSquashMergeSpace:
+    def test_writes_the_five_squash_merge_settings_sorted(
+        self, ctx: Context, project: Path
+    ) -> None:
+        with ctx:
+            ManagedSquashMergeSpace().managed_content_sync()
+
+        settings = _settings(project)
+        assert settings == {
+            "repository": {
+                "allow_merge_commit": False,
+                "allow_rebase_merge": False,
+                "allow_squash_merge": True,
+                "squash_merge_commit_message": "COMMIT_MESSAGES",
+                "squash_merge_commit_title": "PR_TITLE",
+            },
+            "labels": None,
+        }
+        assert list(settings["repository"]) == sorted(settings["repository"])
 
 
 DEPLOY = GitHubLabel("deploy", "0e8a16", "Run the deploy jobs gated on this label")

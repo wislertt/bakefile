@@ -73,6 +73,7 @@ if TYPE_CHECKING:
         GitHubSettingsSpace,
         MintlifySpace,
         RenovateSpace,
+        SquashMergeGitHubSettingsSpace,
         SubmodulesSpace,
         TrivySpace,
     )
@@ -148,6 +149,7 @@ __all__ = [
     "SecurityGitHubActionsSpace",
     "SetupDevStep",
     "SetupDevSteps",
+    "SquashMergeGitHubSettingsSpace",
     "StagingEnvBakebook",
     "SubBakebook",
     "SubmodulesSpace",
@@ -244,6 +246,7 @@ _EXPORTS_BY_MODULE = {  # pre-3.15-lazy
         "GitHubSettingsSpace",
         "MintlifySpace",
         "RenovateSpace",
+        "SquashMergeGitHubSettingsSpace",
         "SubmodulesSpace",
         "TrivySpace",
     ),
