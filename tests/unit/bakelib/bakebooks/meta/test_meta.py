@@ -260,15 +260,38 @@ class TestSubBakebooks:
             == [{"VIRTUAL_ENV": None, "ENV": "dev", ENV__BAKE_CONCURRENCY_BUDGET: "4"}] * 2
         )
 
-    def test_sub_bakebook_declared_twice_runs_once(
+    def test_overlapping_entries_with_the_same_env_run_the_sub_bakebook_once(
         self, runners: dict[str, list[FakeRunner]]
     ) -> None:
-        bakebook = MetaBakebook(foreach_commands=DECLARED, sub_bakebooks=["apps/*", "apps/web"])
+        bakebook = MetaBakebook(
+            foreach_commands=DECLARED,
+            sub_bakebooks=[
+                SubBakebook("apps/*", env={"ENV": "dev"}),
+                SubBakebook("apps/web", env={"ENV": "dev"}),
+            ],
+        )
 
         invoke(bakebook, ["foreach", "lint"])
 
         (runner,) = runners["parallel"]
         assert [task.name for task in runner.tasks] == ["apps/api", "apps/web"]
+
+    def test_entries_reaching_one_sub_bakebook_with_different_env_fail_before_any_runner(
+        self, runners: dict[str, list[FakeRunner]]
+    ) -> None:
+        bakebook = MetaBakebook(
+            foreach_commands=DECLARED,
+            sub_bakebooks=["apps/*", SubBakebook("apps/web", env={"ENV": "dev"})],
+        )
+
+        result = invoke(bakebook, ["foreach", "lint"])
+
+        assert result.exit_code == 1
+        assert strip_ansi(" ".join(result.output.split())) == (
+            "✗ SubBakebook 'apps/web' is reached by entries 'apps/*' and 'apps/web' "
+            "with different env"
+        )
+        assert runners["parallel"] == []
 
     @pytest.mark.parametrize("entry", ["missing", "apps", "nothing/*"])
     def test_entry_matching_no_bakefile_fails(

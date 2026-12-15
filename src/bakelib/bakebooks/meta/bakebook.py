@@ -124,6 +124,15 @@ def _fail(message: str) -> typer.Exit:
     return typer.Exit(1)
 
 
+def _check_same_settings(name: str, first: SubBakebook, second: SubBakebook) -> None:
+    # every field but the path is a setting, so a field added to SubBakebook is compared too
+    if replace(first, path="") != replace(second, path=""):
+        raise _fail(
+            f"SubBakebook {name!r} is reached by entries {first.path!r} and {second.path!r} "
+            "with different env"
+        )
+
+
 def _undeclared(name: str, declared: Sequence[str]) -> str:
     names = ", ".join(declared) or "none declared"
     return f"{name!r} is not a foreach command. Foreach commands: {names}"
@@ -323,6 +332,7 @@ class MetaBakebook(Bakebook):
 
     def _get_tasks(self, args: list[str]) -> list[CliTask]:
         tasks: dict[str, CliTask] = {}
+        reached_by: dict[str, SubBakebook] = {}
         for entry in self.sub_bakebooks:
             sub = _as_sub_bakebook(entry)
             bakefiles = _find_bakefiles(sub.path)
@@ -330,13 +340,14 @@ class MetaBakebook(Bakebook):
                 raise _fail(f"SubBakebook {sub.path!r} matches no bakefile.py")
             for bakefile in bakefiles:
                 name = _sub_bakebook_name(bakefile)
-                tasks.setdefault(
-                    name,
-                    CliTask(
-                        name=name,
-                        command=[*_bake_args(bakefile), *args],
-                        env={**spawn_env(bakefile.parent, prepend_venv=True), **sub.env},
-                    ),
+                first = reached_by.setdefault(name, sub)
+                if first is not sub:
+                    _check_same_settings(name, first, sub)
+                    continue
+                tasks[name] = CliTask(
+                    name=name,
+                    command=[*_bake_args(bakefile), *args],
+                    env={**spawn_env(bakefile.parent, prepend_venv=True), **sub.env},
                 )
         return list(tasks.values())
 
