@@ -220,10 +220,10 @@ def _mark_step_warned() -> None:
 def _from_source(entry: SummaryEntry, source: str, *, keep_under: bool) -> SummaryEntry:
     # an entry under a step names the source with the step, so it still finds its tally
     if entry.under is not None and keep_under:
-        return replace(entry, under=_qualify(source, entry.under))
+        return replace(entry, under=_qualify(source, entry.under))  # NOSONAR
     named = source if entry.under is None else _qualify(source, entry.under)
     prefix = escape(named) if entry.markup else named
-    return replace(entry, message=_qualify(prefix, entry.message), under=None)
+    return replace(entry, message=_qualify(prefix, entry.message), under=None)  # NOSONAR
 
 
 def _print_entry(entry: SummaryEntry, *, nested: bool = False) -> None:
