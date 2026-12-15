@@ -58,8 +58,8 @@ Load: pushed (in every context), pointed (reached through a pointer), skill (loa
 | --------------------------------------------- | ------- | ------------------------------------------- | ------------------------------------------------------------------ |
 | `AGENTS.md`                                   | pushed  | Explore, Implement, Automated review, Retro | Navigation, Global AGENTS.md, Tool economy, No-ops, Stale steering |
 | `CODING_STANDARDS.md`                         | pointed | Implement, Automated review                 | Coding standards, Stale steering                                   |
-| `docs/agents/pstack/comment-sicko.md`         | pointed | Implement, Automated review                 | Coding standards, Stale steering                                   |
-| `docs/agents/pstack/unslop.md`                | pointed | Implement, Automated review                 | Coding standards, Stale steering                                   |
+| `docs/agents/pstack/comment-sicko.md`         | pointed | Automated review                            | Coding standards, Stale steering                                   |
+| `docs/agents/pstack/unslop.md`                | pointed | Automated review                            | Coding standards, Stale steering                                   |
 | `CONTRIBUTING.md`                             | pointed | Explore, Implement                          | Navigation, Stale steering                                         |
 | `docs/agents/steering.md`                     | pointed | Retro                                       | Stale steering                                                     |
 | `docs/agents/debrief.md`                      | pointed | Implement, Automated review, Retro          | Stale steering                                                     |

@@ -99,13 +99,13 @@ BAKE_ROWS = [
     SteeringRow(
         f"`{COMMENTS_MD}`",
         Load.POINTED,
-        _IMPLEMENT_AND_REVIEW_TASKS,
+        "Automated review",
         _CODING_STANDARDS_FINDINGS,
     ),
     SteeringRow(
         f"`{PROSE_MD}`",
         Load.POINTED,
-        _IMPLEMENT_AND_REVIEW_TASKS,
+        "Automated review",
         _CODING_STANDARDS_FINDINGS,
     ),
     SteeringRow(

@@ -21,6 +21,7 @@ Wherever a skill says `.scratch/`, it means `.tracker/active/`: a skill's `.scra
 - A spec that must reach `main` before it finishes stays in `active/` on `main`
 - A spec is completed when every ticket in its `issues/` is `resolved` (every child ticket, for a `/wayfinder` map); a folder with no tickets yet stays active. The session that resolves a spec's last ticket moves its folder from `active/` to `archive/`, on the branch that resolves the ticket. A retro moves any completed spec still in `active/`.
 - Research for a spec goes in `.tracker/active/<slug>/research/`
+- When a ticket or the code departs from the spec, update the spec's Further Notes in the same run
 
 ### Promoting a backlog item
 
