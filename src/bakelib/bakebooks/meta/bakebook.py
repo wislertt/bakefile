@@ -3,7 +3,7 @@ import glob
 import os
 import tempfile
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import InitVar, dataclass, field, replace
+from dataclasses import dataclass, field, replace
 from fnmatch import fnmatchcase
 from pathlib import Path
 from typing import Annotated, ClassVar
@@ -33,40 +33,23 @@ from bake._typer_compat import (
 from bake.bakebook.bakebook import CommandFunction, CommandKwargs, GroupKwargs
 from bake.steps.runner import tally_message
 from bake.ui.run.batch import CliTaskRunner
-from bake.ui.run.step import INTERRUPTED_EXIT_CODE, current_step
+from bake.ui.run.step import INTERRUPTED_EXIT_CODE, current_step, mark_step
 from bake.ui.summary import StepsResult
 from bake.utils._concurrency import auto_concurrency
 from bake.utils.constants import DEFAULT_FILE_NAME
 from bake.utils.settings import ENV__BAKE_CONCURRENCY_BUDGET, ENV__BAKE_RUN_SUMMARY_FILE
-
-ENV_DEPRECATED = (
-    "'SubBakebook(env=...)' is deprecated: pass env_vars, which takes the same mapping."
-)
-
-
-@functools.cache
-def _warn_env_deprecated() -> None:
-    console.warning(ENV_DEPRECATED)
 
 
 @dataclass(frozen=True)
 class SubBakebook:
     path: str
     env_vars: Mapping[str, str] = field(default_factory=dict)
-    # None offers every Env
     envs: Sequence[str] | None = None
-    env: InitVar[Mapping[str, str] | None] = None
 
-    def __post_init__(self, env: Mapping[str, str] | None) -> None:
+    def __post_init__(self) -> None:
         if self.envs is not None:
             # a tuple, so a list and a tuple of the same Envs compare equal
             object.__setattr__(self, "envs", tuple(self.envs))
-        if env is None:
-            return
-        if self.env_vars:
-            raise TypeError("SubBakebook takes env_vars or its deprecated alias env, not both")
-        _warn_env_deprecated()
-        object.__setattr__(self, "env_vars", dict(env))
 
 
 @dataclass(frozen=True)
@@ -158,9 +141,8 @@ def _fail(message: str) -> typer.Exit:
     return typer.Exit(1)
 
 
-def _check_same_settings(name: str, first: SubBakebook, second: SubBakebook) -> None:
-    # every field but the path is a setting, so a field added to SubBakebook is compared too
-    if replace(first, path="") != replace(second, path=""):
+def _check_same_env_vars_and_envs(name: str, first: SubBakebook, second: SubBakebook) -> None:
+    if (first.env_vars, first.envs) != (second.env_vars, second.envs):
         raise _fail(
             f"SubBakebook {name!r} is reached by entries {first.path!r} and {second.path!r} "
             "with different env_vars or envs"
@@ -379,9 +361,8 @@ class MetaBakebook(Bakebook):
         default = self.foreach_commands[name].concurrency
         return self.foreach_concurrency if default is None else default
 
-    def _get_tasks(self, args: list[str]) -> list[CliTask]:
-        tasks: dict[str, CliTask] = {}
-        reached_by: dict[str, SubBakebook] = {}
+    def _reached_by(self) -> dict[str, tuple[Path, SubBakebook]]:
+        reached_by: dict[str, tuple[Path, SubBakebook]] = {}
         for entry in self.sub_bakebooks:
             sub = _as_sub_bakebook(entry)
             bakefiles = _find_bakefiles(sub.path)
@@ -389,35 +370,39 @@ class MetaBakebook(Bakebook):
                 raise _fail(f"SubBakebook {sub.path!r} matches no bakefile.py")
             for bakefile in bakefiles:
                 name = _sub_bakebook_name(bakefile)
-                first = reached_by.setdefault(name, sub)
+                _, first = reached_by.setdefault(name, (bakefile, sub))
                 if first is not sub:
-                    _check_same_settings(name, first, sub)
-                    continue
-                tasks[name] = CliTask(
-                    name=name,
-                    command=[*_bake_args(bakefile), *args],
-                    env={**spawn_env(bakefile.parent, prepend_venv=True), **sub.env_vars},
-                    skip=self._env_skip(sub),
-                )
-        return list(tasks.values())
+                    _check_same_env_vars_and_envs(name, first, sub)
+        return reached_by
 
-    def _env(self) -> str:
+    def _get_tasks(self, args: list[str]) -> list[CliTask]:
+        return [
+            CliTask(
+                name=name,
+                command=[*_bake_args(bakefile), *args],
+                env={**spawn_env(bakefile.parent, prepend_venv=True), **sub.env_vars},
+                skip=self._env_skip(sub),
+            )
+            for name, (bakefile, sub) in self._reached_by().items()
+        ]
+
+    def _selected_env(self) -> str:
         return os.environ.get(self.env_var_name, "")
 
     def _env_skip(self, sub: SubBakebook) -> str:
-        env = self._env()
+        env = self._selected_env()
         if not env or sub.envs is None or env in sub.envs:
             return ""
         return f"no Env {env}"
 
-    def _check_some_offer_the_env(self, tasks: list[CliTask]) -> None:
-        if not tasks or not all(task.skip for task in tasks):
-            return
+    def _no_sub_bakebook_offers_the_env(self, tasks: list[CliTask]) -> typer.Exit:
+        reached_by = self._reached_by()
         declared: dict[str, None] = {}
-        for entry in self.sub_bakebooks:
-            declared.update(dict.fromkeys(_as_sub_bakebook(entry).envs or ()))
-        raise _fail(
-            f"No SubBakebook to run offers Env {self._env()!r}. "
+        for task in tasks:
+            _, sub = reached_by[task.name]
+            declared.update(dict.fromkeys(sub.envs or ()))
+        return _fail(
+            f"No SubBakebook to run offers Env {self._selected_env()!r}. "
             f"Declared Envs: {', '.join(declared)}"
         )
 
@@ -465,39 +450,41 @@ class MetaBakebook(Bakebook):
             options.include,
             options.exclude,
         )
-        self._check_some_offer_the_env(tasks)
+        starting = sum(1 for task in tasks if not task.skip)
+        if tasks and not starting:
+            raise self._no_sub_bakebook_offers_the_env(tasks)
         budget = self._concurrency(name, options.concurrency) or auto_concurrency()
-        at_once = max(1, min(budget, sum(1 for task in tasks if not task.skip)))
+        at_once = max(1, min(budget, starting))
         # an auto run in a SubBakebook reads its share as its cap, so the runs share one budget
         share = {ENV__BAKE_CONCURRENCY_BUDGET: str(max(1, budget // at_once))}
-        tasks = [replace(task, env={**(task.env or {}), **share}) for task in tasks]
         # inside a step, that step's row is the result: a second tally reads as a second run
         in_step = current_step() is not None
         with tempfile.TemporaryDirectory(prefix="bake-run-summary-") as folder:
-            files = [Path(folder) / f"{index}.json" for index in range(len(tasks))]
-            # passed by hand: bake strips internal variables from every command it runs
-            tasks = [
-                replace(task, env={**(task.env or {}), ENV__BAKE_RUN_SUMMARY_FILE: str(file)})
-                for task, file in zip(tasks, files, strict=True)
-            ]
-            runner = self._runner(tasks, budget, at_once, options.fail_fast, in_step=in_step)
+            runs: list[tuple[CliTask, Path]] = []
+            for index, task in enumerate(tasks):
+                file = Path(folder) / f"{index}.json"
+                # the file is passed by hand: bake strips internal variables from every command
+                env = {**(task.env or {}), **share, ENV__BAKE_RUN_SUMMARY_FILE: str(file)}
+                runs.append((replace(task, env=env), file))
+            runner = self._runner(
+                [task for task, _ in runs], budget, at_once, options.fail_fast, in_step=in_step
+            )
             try:
                 runner.run()
             finally:
                 exit_codes = {done.task.name: done.result.returncode for done in runner.completed}
-                self._roll_up(name, tasks, files, exit_codes, in_step=in_step)
+                self._roll_up(name, runs, exit_codes, in_step=in_step)
 
     def _roll_up(
         self,
         name: str,
-        tasks: list[CliTask],
-        files: list[Path],
+        runs: list[tuple[CliTask, Path]],
         exit_codes: Mapping[str, int],
         *,
         in_step: bool,
     ) -> None:
         summary = self.ctx.summary
-        for task, file in zip(tasks, files, strict=True):
+        for task, file in runs:
             # inside a step no tally is added, so an entry names its step in its message
             reported = summary.absorb(file, source=task.name, keep_under=not in_step)
             if reported is None:
@@ -507,14 +494,23 @@ class MetaBakebook(Bakebook):
             if _failed_outside_a_step(code, reported):
                 # the tally alone would read as a pass
                 summary.error(f"{task.name}: {name} failed (exit {code})", markup=False)
-            if not reported or in_step:
-                continue
-            steps = StepsResult(seconds=sum(result.seconds for result in reported))
-            for result in reported:
-                steps.merge(result)
-            if steps.failed or steps.warned or steps.interrupted:
-                message = tally_message(f"{task.name}: {name}", steps, name_warned=True)
-                summary.tally(message, steps.qualified(task.name))
+            if reported:
+                self._add_steps(name, task.name, reported, in_step=in_step)
+
+    def _add_steps(
+        self, name: str, source: str, reported: list[StepsResult], *, in_step: bool
+    ) -> None:
+        steps = StepsResult(seconds=sum(result.seconds for result in reported))
+        for result in reported:
+            steps.merge(result)
+        if in_step:
+            # no tally is added inside a step, so the step's row carries the warning
+            if steps.warned:
+                mark_step("warned")
+            return
+        if steps.failed or steps.warned or steps.interrupted:
+            message = tally_message(f"{source}: {name}", steps, name_warned=True)
+            self.ctx.summary.tally(message, steps.qualified(source))
 
     def _runner(
         self, tasks: list[CliTask], budget: int, at_once: int, fail_fast: bool, *, in_step: bool

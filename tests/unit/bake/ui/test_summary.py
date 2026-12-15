@@ -106,6 +106,27 @@ def test_a_warning_added_inside_a_step_marks_that_step_warned() -> None:
     assert row.status == "warned"
 
 
+@pytest.mark.parametrize(
+    ("absorbed", "status"),
+    [("warning", "warned"), ("error", "passed"), ("info", "passed")],
+)
+def test_an_entry_absorbed_inside_a_step_marks_that_step_as_adding_it_would(
+    absorbed: str, status: str, tmp_path: Path
+) -> None:
+    child = RunSummary()
+    getattr(child, absorbed)("from svc/a")
+    path = tmp_path / "run-summary.json"
+    child.write(path)
+    summary = RunSummary()
+
+    with step("Build"):
+        summary.absorb(path, source="svc/a")
+        row = current_step()
+
+    assert row is not None
+    assert row.status == status
+
+
 def test_a_long_detail_line_wraps_under_the_indent_on_a_terminal(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

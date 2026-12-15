@@ -51,7 +51,6 @@ class CliTask:
     command: CmdType
     cwd: Path | str | None = None
     env: SubprocessEnv | None = None
-    # a reason here means the task never starts: its row says skipped and why
     skip: str = ""
 
 
@@ -104,6 +103,8 @@ class CliTaskRunner:
     ) -> None:
         self.tasks = [task for task in tasks if not task.skip]
         self.skipped = [task for task in tasks if task.skip]
+        self._skip_places = _skips_with_started_count(tasks)
+        self._unprinted_skips: list[tuple[int, CliTask]] = []
         self.dry_run = dry_run
         self.fail_fast = fail_fast
         self.show_summary = show_summary
@@ -111,8 +112,8 @@ class CliTaskRunner:
         outer = current_step()
         # inside a step the rows sit under it, and line up with its row where they can
         self._indent = ROW_INDENT * step_depth()
-        self._name_width = max(0, outer.name_width - self._indent) if outer is not None else 0
-        self._name_width = max([self._name_width, *(len(task.name) for task in self.skipped)])
+        step_width = max(0, outer.name_width - self._indent) if outer is not None else 0
+        self._name_width = max([step_width, *(len(task.name) for task in self.skipped)])
         # a step's live row holds the rows, so the step's row stays above them
         window = outer.window if outer is not None else None
         self._window = window if isinstance(window, StepWindow) else None
@@ -129,12 +130,16 @@ class CliTaskRunner:
         if current_step() is not None:
             names = [task.name for task in [*self.tasks, *self.skipped]]
             widen_step(self._indent + max(map(len, names), default=0))
-        self._print(self._skipped_lines())
+        self._unprinted_skips = list(self._skip_places)
         if self.dry_run:
-            self._print(self._display.dry_run())
+            lines: list[Text] = []
+            for index, line in enumerate(self._display.dry_run()):
+                lines += [*self._skip_rows_before(index), line]
+            self._print([*lines, *self._skip_rows_before(len(self.tasks))])
             return
         self._t0 = time.monotonic()
         self._run_tasks()
+        self._print(self._skip_rows_before(len(self.tasks)))
         if self.show_summary:
             self._print(self._display.summary(self._now(), skipped=len(self.skipped)))
         if any(item.result.returncode for item in self.completed):
@@ -143,7 +148,11 @@ class CliTaskRunner:
     def _run_tasks(self) -> None:
         raise NotImplementedError
 
-    def _skipped_lines(self) -> list[Text]:
+    def _skip_rows_before(self, started_index: int) -> list[Text]:
+        due = [task for at, task in self._unprinted_skips if at <= started_index]
+        self._unprinted_skips = [
+            (at, task) for at, task in self._unprinted_skips if at > started_index
+        ]
         return [
             result_line(
                 task.name,
@@ -154,7 +163,7 @@ class CliTaskRunner:
                 note=f"skipped ({task.skip})",
                 indent=self._indent,
             )
-            for task in self.skipped
+            for task in due
         ]
 
     def _print(self, lines: list[Text]) -> None:
@@ -211,6 +220,7 @@ class CliTaskRunner:
         def _run(index: int, task: CliTask) -> None:
             if stop.is_set():
                 return
+            self._print_skip_rows(index, print_lock, interrupted)
             emit(EntryStarted(index, self._now()))
             lines: list[str] = []
 
@@ -253,6 +263,13 @@ class CliTaskRunner:
             self.completed = [item for _, item in sorted(done, key=lambda d: d[0])]
         executor.shutdown()
 
+    def _print_skip_rows(
+        self, started_index: int, print_lock: threading.Lock, interrupted: threading.Event
+    ) -> None:
+        with print_lock:
+            if not interrupted.is_set():
+                self._print(self._skip_rows_before(started_index))
+
     def _live(self, lock: threading.Lock) -> AbstractContextManager[object]:
         if self._window is not None:
             return self._window.nest(self._display, lock, self._now)
@@ -288,6 +305,8 @@ class ParallelCliTaskRunner(CliTaskRunner):
         super().__init__(tasks, dry_run=dry_run, show_summary=show_summary, fail_fast=fail_fast)
 
     def _run_tasks(self) -> None:
+        # a skipped task ends before any task starts, so its row prints first
+        self._print(self._skip_rows_before(len(self.tasks)))
         if not self.tasks:
             return
         workers = min(self.max_workers or (os.cpu_count() or 4), len(self.tasks))
@@ -393,6 +412,7 @@ class SequentialCliTaskRunner(CliTaskRunner):
             return
         spin = _can_spin()
         for index, task in enumerate(self.tasks):
+            self._print(self._skip_rows_before(index))
             print_lines(console.err, self._display.apply(EntryStarted(index, self._now())))
             code = self._run_spinning(index, task) if spin else self._run_inherited(task)
             result = subprocess.CompletedProcess(task.command, code, None, None)
@@ -431,3 +451,14 @@ class SequentialCliTaskRunner(CliTaskRunner):
             return run_relayed(
                 task.command, on_first_output=output_began, cwd=task.cwd, env=task.env
             )
+
+
+def _skips_with_started_count(tasks: list[CliTask]) -> list[tuple[int, CliTask]]:
+    started = 0
+    skips: list[tuple[int, CliTask]] = []
+    for task in tasks:
+        if task.skip:
+            skips.append((started, task))
+        else:
+            started += 1
+    return skips

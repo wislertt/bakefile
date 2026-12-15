@@ -147,7 +147,6 @@ class BatchDisplay:
         return lines
 
     def summary(self, now: float, *, skipped: int = 0) -> list[Text]:
-        # skipped counts entries the runner never gave the display, on top of the unstarted ones
         states = self._states
         failed = [s for s in states if s.exit_code not in (None, 0)]
         passed = sum(1 for s in states if s.exit_code == 0)

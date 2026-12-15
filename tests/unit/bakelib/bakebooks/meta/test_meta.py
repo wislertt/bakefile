@@ -16,11 +16,11 @@ from bake import CliTask, Context, command, context
 from bake.ui.logger import strip_ansi
 from bake.ui.look import MARKS
 from bake.ui.run.batch import CompletedCliTask
+from bake.ui.run.step import current_step
 from bake.ui.summary import RunSummary, StepsResult
 from bake.utils.settings import ENV__BAKE_CONCURRENCY_BUDGET, ENV__BAKE_RUN_SUMMARY_FILE
 from bakelib import BaseSpace, LintStep, LintSteps, MetaBakebook
 from bakelib.bakebooks.meta import ForeachCommand, SubBakebook
-from bakelib.bakebooks.meta import bakebook as meta_module
 from tests.utils.stepped import lint_steps
 
 
@@ -433,6 +433,20 @@ class TestEnvFilter:
         )
         assert runners["parallel"] == []
 
+    def test_every_selected_sub_bakebook_skipped_lists_only_their_declared_envs(
+        self, runners: dict[str, list[FakeRunner]], monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setenv("ENV", "x")
+        bakebook = MetaBakebook(foreach_commands=DECLARED, sub_bakebooks=ENVS)
+
+        result = invoke(bakebook, ["foreach", "--include", "infra", "deploy"])
+
+        assert result.exit_code == 1
+        assert strip_ansi(" ".join(result.output.split())) == (
+            "✗ No SubBakebook to run offers Env 'x'. Declared Envs: d, n, p"
+        )
+        assert runners["parallel"] == []
+
     def test_filter_counts_only_sub_bakebooks_the_include_selected(
         self, runners: dict[str, list[FakeRunner]], monkeypatch: pytest.MonkeyPatch
     ) -> None:
@@ -529,26 +543,9 @@ class TestEnvFilter:
         assert result.exit_code == 0, result.output
 
 
-@pytest.mark.usefixtures("project")
-class TestEnvAlias:
-    def test_env_still_sets_the_env_vars_and_warns_that_it_is_deprecated(
-        self, runners: dict[str, list[FakeRunner]], capsys: pytest.CaptureFixture
-    ) -> None:
-        # it warns once per process, so an earlier test may have used it up
-        meta_module._warn_env_deprecated.cache_clear()
-        sub = SubBakebook("infra", env={"ENV": "dev"})
-
-        assert sub == SubBakebook("infra", env_vars={"ENV": "dev"})
-        assert "'SubBakebook(env=...)' is deprecated: pass env_vars" in strip_ansi(
-            capsys.readouterr().err
-        )
-        invoke(MetaBakebook(foreach_commands=DECLARED, sub_bakebooks=[sub]), ["foreach", "lint"])
-        (runner,) = runners["parallel"]
-        assert envs_without_path(runner)[0]["ENV"] == "dev"
-
-    def test_env_and_env_vars_together_fail(self) -> None:
-        with pytest.raises(TypeError, match="env_vars"):
-            SubBakebook("infra", env_vars={"A": "1"}, env={"B": "2"})
+def test_sub_bakebook_takes_no_env_alias_of_env_vars() -> None:
+    with pytest.raises(TypeError, match="env"):
+        SubBakebook("infra", env={"ENV": "dev"})  # ty: ignore[unknown-argument]
 
 
 @pytest.mark.usefixtures("project")
@@ -1354,6 +1351,14 @@ def _report_nothing(summary: RunSummary) -> None:
     pass
 
 
+def _report_warned_step(summary: RunSummary) -> None:
+    summary.tally("lint", StepsResult(passed=["ruff"], warned=["ty"]))
+
+
+def _report_warning(summary: RunSummary) -> None:
+    summary.warning("lock is stale")
+
+
 class HandingRunner(FakeRunner):
     # each SubBakebook named here hands over what it reported, as a real bake does
     reports: Mapping[str, Callable[[RunSummary], None]] = {}
@@ -1540,6 +1545,37 @@ class TestRollUp:
             ("warning", "infra: ty: 2 issues"),
             ("error", "apps/web: lint failed (exit 2)"),
         ]
+
+    @pytest.mark.parametrize(
+        ("report", "status"),
+        [
+            (_report_passed, "passed"),
+            (_report_warned_step, "warned"),
+            (_report_warning, "warned"),
+        ],
+        ids=["clean", "warned step", "warning"],
+    )
+    def test_inside_a_step_a_sub_bakebook_that_warned_marks_that_step_warned(
+        self, handing: type[HandingRunner], report: Callable[[RunSummary], None], status: str
+    ) -> None:
+        handing.reports = {"infra": report}
+        statuses: list[str] = []
+
+        class RootBakebook(MetaBakebook):
+            @command()
+            def lint_all(self) -> None:
+                with self.ctx.step("sub-lint", collapse=True):
+                    self._foreach(["lint"])
+                    row = current_step()
+                    assert row is not None
+                    statuses.append(row.status)
+
+        result = invoke(
+            RootBakebook(foreach_commands=DECLARED, sub_bakebooks=["infra"]), ["lint-all"]
+        )
+
+        assert result.exit_code == 0, result.output
+        assert statuses == [status]
 
     def test_a_root_handing_over_its_summary_passes_the_gathered_entries_on(
         self, handing: type[HandingRunner], tmp_path: Path

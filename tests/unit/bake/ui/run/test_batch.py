@@ -393,21 +393,65 @@ class TestSkippedTask:
 
         assert sorted(c["cmd"][0] for c in [*captured, *streamed]) == ["a", "c"]
         lines = printed(capsys)
-        assert re.fullmatch(rf"- bb  skipped \(no Env d1\)  {TIME}", lines[0])
+        assert any(re.fullmatch(rf"- bb  skipped \(no Env d1\)  {TIME}", line) for line in lines)
         assert re.fullmatch(rf"2 passed, 1 skipped in {TIME}", lines[-1])
 
-    def test_dry_run_shows_it_as_skipped_not_as_a_start_line(
+    @pytest.mark.parametrize(
+        "make",
+        [
+            lambda tasks: SequentialCliTaskRunner(tasks, stream=False),
+            lambda tasks: SequentialCliTaskRunner(tasks),
+        ],
+        ids=["sequential-captured", "sequential-streamed"],
+    )
+    def test_one_at_a_time_its_row_keeps_its_declared_place(
+        self, make, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
+    ) -> None:
+        fake_commands(monkeypatch)
+        fake_sequential_run(monkeypatch)
+        tasks = [
+            CliTask("s1", ["s1"], skip="no Env d1"),
+            task("a"),
+            CliTask("s2", ["s2"], skip="no Env d1"),
+            task("c"),
+            CliTask("s3", ["s3"], skip="no Env d1"),
+        ]
+
+        make(tasks).run()
+
+        rows = [line.split()[1] for line in printed(capsys) if line[:1] in ("-", "✓")]
+        assert rows == ["s1", "a", "s2", "c", "s3"]
+
+    def test_one_at_a_time_after_a_fail_fast_stop_it_still_shows_its_reason(
+        self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
+    ) -> None:
+        fake_commands(monkeypatch, {"a": ([], 1)})
+        tasks = [task("a"), task("b"), CliTask("cc", ["cc"], skip="no Env d1")]
+
+        with pytest.raises(typer.Exit):
+            SequentialCliTaskRunner(tasks, stream=False, fail_fast=True).run()
+
+        lines = printed(capsys)
+        assert re.fullmatch(rf"- cc  skipped \(no Env d1\)  {TIME}", lines[1])
+        assert re.fullmatch(rf"0 passed, 1 failed, 2 skipped in {TIME}", lines[-2])
+
+    def test_dry_run_shows_it_as_skipped_in_its_declared_place(
         self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
     ) -> None:
         fake_commands(monkeypatch)
-        tasks = [CliTask("a", ["bake", "lint"]), CliTask("bb", ["bb"], skip="no Env d1")]
+        tasks = [
+            CliTask("a", ["bake", "lint"]),
+            CliTask("bb", ["bb"], skip="no Env d1"),
+            CliTask("c", ["bake", "lint"]),
+        ]
 
         ParallelCliTaskRunner(tasks, dry_run=True).run()
 
         lines = printed(capsys)
-        assert re.fullmatch(rf"- bb  skipped \(no Env d1\)  {TIME}", lines[0])
-        assert lines[1] == "● a   $ bake lint"
-        assert len(lines) == 2
+        assert lines[0] == "● a   $ bake lint"
+        assert re.fullmatch(rf"- bb  skipped \(no Env d1\)  {TIME}", lines[1])
+        assert lines[2] == "● c   $ bake lint"
+        assert len(lines) == 3
 
 
 class TestParallelRun:

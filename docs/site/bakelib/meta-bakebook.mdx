@@ -33,7 +33,7 @@ bake foreach --no-fail-fast lint        # start the remaining SubBakebooks after
 
 - A folder is a SubBakebook when it holds a `bakefile.py`; a glob skips matched folders without one.
 - A path to a `.py` file runs that file (`bake -C <folder> -f <file>`).
-- `SubBakebook(path, env_vars={...})` sets environment variables for that SubBakebook's process (every match, for a glob). The SubBakebook's own [Env Bakebooks](/bakelib/environments) resolve them, so `SubBakebook("infra", env_vars={"ENV": "dev"})` runs the dev Bakebook of `infra/bakefile.py`. `env` is a deprecated alias of `env_vars`: it still works, with a warning.
+- `SubBakebook(path, env_vars={...})` sets environment variables for that SubBakebook's process (every match, for a glob). The SubBakebook's own [Env Bakebooks](/bakelib/environments) resolve them, so `SubBakebook("infra", env_vars={"ENV": "dev"})` runs the dev Bakebook of `infra/bakefile.py`.
 - `SubBakebook(path, envs=[...])` declares the Envs that SubBakebook offers, so a run for another Env skips it (see [One Env for every SubBakebook](#one-env-for-every-subbakebook)). An entry without `envs` runs for every Env.
 - An entry that matches no `bakefile.py` fails the run.
 - Two entries that reach the same SubBakebook (overlapping globs such as `services/*` and `services/billing`) run it once when their `env_vars` and `envs` are the same. When either differs, the run fails before any SubBakebook starts, naming the SubBakebook and both entries.
@@ -127,8 +127,8 @@ $ ENV=d1 bake foreach deploy
 ```
 
 - An entry without `envs` (`libs/*` here) runs for every Env.
-- A skipped SubBakebook does not fail the run. Its row comes first, before the rows of the SubBakebooks that started.
-- When no selected SubBakebook offers the Env (a typo such as `ENV=dl`), the run fails before any starts, naming the Env and listing the declared Envs.
+- A skipped SubBakebook does not fail the run. With `-c 1` its row keeps its declared place; in a parallel run it comes first, since the other rows print as their SubBakebooks end.
+- When no selected SubBakebook offers the Env (a typo such as `ENV=dl`), the run fails before any starts, naming the Env and listing the Envs the selected SubBakebooks declare.
 - `--include`, `--exclude` and a foreach command's own `sub_bakebooks` select first; the Env filter then applies to what they selected.
 - An unset or empty Env variable skips nothing, and each SubBakebook picks its own default Env.
 - An entry that declares `envs` and also sets the Env variable in `env_vars` fails when the bakefile loads.

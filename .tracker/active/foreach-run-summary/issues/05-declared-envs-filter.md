@@ -17,3 +17,7 @@ Status: resolved
 - [x] Ticket 04's duplicate rule compares `envs` as well as `env_vars`.
 - [x] Works under a dry run: skipped SubBakebooks are shown as skipped, not dry-run.
 - [x] Unit tests with `FakeRunner` cover each case above; one integration test on a real `bake foreach` run with `EnvBakebooks` SubBakebooks, one lacking the Env, shows it skipped and the others run.
+
+## Comments
+
+- 2026-12-15, review fix: by maintainer decision, `SubBakebook.env` is a hard cut-over to `env_vars` with no deprecated alias. The alias, its warning and its tests are gone; `SubBakebook(path, env=...)` now raises a `TypeError`.

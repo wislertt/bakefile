@@ -121,12 +121,8 @@ class RunSummary:
         output: tuple[str, ...] = (),
         under: str | None = None,
     ) -> None:
-        # lazy: bake.ui.run imports console, which this module imports
-        from bake.ui.run.step import mark_step
-
         self._entries.append(SummaryEntry("warning", message, markup, under=under, output=output))
-        # the row of the step that raised it must not read as a clean pass
-        mark_step("warned")
+        _mark_step_warned()
 
     def error(self, message: str, *, markup: bool = True) -> None:
         self._entries.append(SummaryEntry("error", message, markup))
@@ -182,6 +178,8 @@ class RunSummary:
         if source is not None:
             entries = [_from_source(entry, source, keep_under=keep_under) for entry in entries]
         self._entries += entries
+        if any(entry.severity == "warning" for entry in entries):
+            _mark_step_warned()
         return results
 
     def print(self) -> None:
@@ -209,6 +207,14 @@ class RunSummary:
                     under.setdefault(later, []).append(entry)
                     break
         return under
+
+
+def _mark_step_warned() -> None:
+    # lazy: bake.ui.run imports console, which this module imports
+    from bake.ui.run.step import mark_step
+
+    # the row of the step that raised it must not read as a clean pass
+    mark_step("warned")
 
 
 def _from_source(entry: SummaryEntry, source: str, *, keep_under: bool) -> SummaryEntry:
