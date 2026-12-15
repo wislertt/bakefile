@@ -11,7 +11,7 @@ from bakelib import ForeachCommand, MetaBakebook, SubBakebook
 bakebook = MetaBakebook(
     sub_bakebooks=[
         "services/*",
-        SubBakebook("infra", env={"ENV": "dev"}),
+        SubBakebook("infra", env_vars={"ENV": "dev"}),
     ],
     foreach_commands={
         name: ForeachCommand() for name in ["lint", "test", "setup-dev", "update"]
@@ -33,8 +33,10 @@ bake foreach --no-fail-fast lint        # start the remaining SubBakebooks after
 
 - A folder is a SubBakebook when it holds a `bakefile.py`; a glob skips matched folders without one.
 - A path to a `.py` file runs that file (`bake -C <folder> -f <file>`).
-- `SubBakebook(path, env={...})` sets environment variables for that SubBakebook's process (every match, for a glob). The SubBakebook's own [Env Bakebooks](/bakelib/environments) resolve them, so `SubBakebook("infra", env={"ENV": "dev"})` runs the dev Bakebook of `infra/bakefile.py`.
-- An entry that matches no `bakefile.py` fails the run, and a SubBakebook declared twice runs once.
+- `SubBakebook(path, env_vars={...})` sets environment variables for that SubBakebook's process (every match, for a glob). The SubBakebook's own [Env Bakebooks](/bakelib/environments) resolve them, so `SubBakebook("infra", env_vars={"ENV": "dev"})` runs the dev Bakebook of `infra/bakefile.py`.
+- `SubBakebook(path, envs=[...])` declares the Envs that SubBakebook offers, so a run for another Env skips it (see [One Env for every SubBakebook](#one-env-for-every-subbakebook)). An entry without `envs` runs for every Env.
+- An entry that matches no `bakefile.py` fails the run.
+- Two entries that reach the same SubBakebook (overlapping globs such as `services/*` and `services/billing`) run it once when their `env_vars` and `envs` are the same. When either differs, the run fails before any SubBakebook starts, naming the SubBakebook and both entries.
 
 A SubBakebook can be a `MetaBakebook` itself, so `bake foreach` nests.
 
@@ -51,7 +53,20 @@ A SubBakebook that lacks the command fails like any other failure. The run ends 
 
 Under a dry run (`bake -n foreach update`), foreach still starts every SubBakebook, each as its own dry run: `bake -C <dir> -n <command> [args]`. Each SubBakebook prints what it would do, not only the command line foreach would start. A SubBakebook's dry-run output is shown like any other output (streamed with `-c 1`, under its row when it fails).
 
-Each SubBakebook is its own bake run, so its [run summary](/concepts/context#run-summary) (the tally of a stepped command, for example) is the last part of its entry's output: shown with the rest of that output, under the entry's row when it failed and in the stream with `-c 1`. The root does not gather them into its own run summary.
+Each SubBakebook is its own bake run, and it hands its [run summary](/concepts/context#run-summary) to the root instead of printing it. The root prints every SubBakebook's summary once, after the one-line count, in declared order, each part named by the SubBakebook's path. A stepped command's tally becomes a tally named by the path, with its failed and warned steps listed below it; a SubBakebook whose steps all passed and that reported nothing adds nothing. The roll-up changes no result: the result rows, the count and the exit code stay as they were. It runs when a SubBakebook fails and when Ctrl-C stops the run, with `-c 1`, `-v`, `--include` and `--exclude`, and under a dry run. A SubBakebook that exits non-zero with no failed step adds an error naming its path and exit code, so it never reads as a pass. A SubBakebook that hands nothing over (an older bake pinned in its inline metadata, or a process that died first) prints its own summary in its output, and adds nothing at the root. Inside a step (`self._foreach(...)` from a stepped command), the entries and errors still reach the summary, each named by its path and step, but no tally is added: the step's row is the result.
+
+```
+1 passed, 1 failed in 2.4s
+  ✗ services/billing (exit 1)
+
+✗ services/billing: lint  1 passed, 1 warned, 1 failed in 2.1s
+    ✗ mypy (exit 2)
+    ! ty
+  ! services/billing: ty: 2 issues
+! services/api: lock is stale
+```
+
+In GitHub Actions, each gathered warning and error is its own annotation, starting with the SubBakebook's path.
 
 On a terminal, each running SubBakebook owns one line, redrawn in place: a spinner, its name, the last line of its output (its command until it writes any) and its elapsed time. A line that ends turns into its result:
 
@@ -75,6 +90,51 @@ A failed SubBakebook prints its output at once, stdout and stderr merged in the 
 ```
 
 Piped or in CI, nothing is redrawn: each SubBakebook prints whole, its output then its result line, in declared order, then the summary. In GitHub Actions, a SubBakebook's shown output is a folded `::group::` named by its path, with its result line after the group, and each SubBakebook prints as a local run inside it. With `-c 1`, each SubBakebook's output streams raw between its start and result lines. Ctrl-C stops every running SubBakebook and leaves the terminal clean.
+
+## One Env for every SubBakebook
+
+Each SubBakebook inherits the environment of `bake foreach`, so setting the Env variable once picks the same [Env Bakebook](/bakelib/environments) in every SubBakebook. There is no `--env` option:
+
+```bash
+ENV=p bake foreach deploy                                  # deploy every SubBakebook to p
+for env in d n p; do ENV=$env bake foreach deploy; done    # several Envs: one run each
+```
+
+- A SubBakebook entry's `env_vars` wins over the inherited value: `SubBakebook("infra", env_vars={"ENV": "dev"})` runs `infra` in dev even under `ENV=p`.
+- A SubBakebook's `.env` file does not override it: a variable set in the environment beats the same variable in `.env`.
+- foreach reads the Env variable from its own process environment only, not from the root's `.env` file. `env_var_name` on the MetaBakebook names the variable, `ENV` by default; set it when your SubBakebooks read another one, such as `env_var_name="STAGE"`.
+
+When only some SubBakebooks offer an Env, declare the Envs each entry offers with `envs`. When the Env variable is set, `bake foreach` never starts a SubBakebook whose entry does not list its value, and shows it as skipped instead:
+
+```python
+bakebook = MetaBakebook(
+    sub_bakebooks=[
+        SubBakebook("services/billing", envs=["d", "d1", "n", "p"]),
+        SubBakebook("services/auth", envs=["d", "n", "p"]),
+        "libs/*",
+    ],
+    foreach_commands={"deploy": ForeachCommand()},
+)
+```
+
+```
+$ ENV=d1 bake foreach deploy
+- services/auth     skipped (no Env d1)  0.0s
+✓ services/billing  3.2s
+✓ libs/money        0.9s
+
+2 passed, 1 skipped in 3.2s
+```
+
+- An entry without `envs` (`libs/*` here) runs for every Env.
+- A skipped SubBakebook does not fail the run. With `-c 1` its row keeps its declared place; in a parallel run it comes first, since the other rows print as their SubBakebooks end.
+- When no selected SubBakebook offers the Env (a typo such as `ENV=dl`), the run fails before any starts, naming the Env and listing the Envs the selected SubBakebooks declare.
+- `--include`, `--exclude` and a foreach command's own `sub_bakebooks` select first; the Env filter then applies to what they selected.
+- An unset or empty Env variable skips nothing, and each SubBakebook picks its own default Env.
+- An entry that declares `envs` and also sets the Env variable in `env_vars` fails when the bakefile loads.
+- The root's list is trusted: a SubBakebook listed for an Env it lacks fails while loading, and one that offers an Env its entry does not list is skipped.
+
+A MetaBakebook runs one foreach command once per SubBakebook: it has no per-Env fan-out of a SubBakebook and no graph between SubBakebooks. [ADR 0027](https://github.com/wislertt/bakefile/blob/main/docs/adr/0027-metabakebook-runs-one-declared-command-once-per-sub-bakebook.md) explains why; run several Envs as a shell loop or a CI matrix.
 
 ## Foreach commands
 
@@ -185,6 +245,8 @@ bakebook = LayersBakebook(sub_bakebooks=["network", "cluster", "apps"])
  Usage: bake foreach [OPTIONS] COMMAND [ARGS]...
 
  Run a foreach command in each SubBakebook, each in its own bake process
+
+ Run every SubBakebook in one Env: ENV=p bake foreach deploy
 
 ╭─ Options ──────────────────────────────────────────────────────────╮
 │ ...                                                                │

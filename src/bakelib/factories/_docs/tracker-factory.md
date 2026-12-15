@@ -83,7 +83,7 @@ bake writes no file here but the `.gitkeep`. The layout is fixed by `docs/agents
 | ----------------------- | ---------------------------------------------------------------------- |
 | `.tracker/backlog/`     | Work that is not a spec yet                                            |
 | `.tracker/active/`      | One folder per spec in progress: the spec, tickets, research, debriefs |
-| `.tracker/archive/`     | Completed specs, moved there by a retro and deleted when it closes     |
+| `.tracker/archive/`     | Completed specs, waiting for the retro that reads and deletes them     |
 | `.tracker/state/retro/` | Watches: findings a retro saw once, kept by its Watch step             |
 
 Nothing here is lasting knowledge. A retro moves what should last to its home in "Which home for which content" (`src/bakelib/factories/_docs/base-factory.md`).

@@ -1,6 +1,8 @@
 import hashlib
 import time
-from dataclasses import dataclass
+from collections.abc import Callable, Iterable, Sequence
+from dataclasses import dataclass, field
+from enum import Enum
 from pathlib import Path
 
 import typer
@@ -13,10 +15,32 @@ PYPI_JSON = {
     "test-pypi": "https://test.pypi.org/pypi/{package}/{version}/json",
 }
 CRATES_VERSION = "https://crates.io/api/v1/crates/{package}/{version}"
+NPM_REGISTRY = "https://registry.npmjs.org/"
+NPM_VERSION = NPM_REGISTRY + "{package}/{version}"
 # a Registry's API can serve a stale copy for a while after an upload
 RETRY_SECONDS = 15
 RETRY_LIMIT_SECONDS = 180
 _sleep = time.sleep
+
+
+def _info(notice: str) -> None:
+    console.info(notice, markup=False)
+
+
+@dataclass
+class Retry:
+    seconds: int
+    limit_seconds: int
+    say: Callable[[str], None] = _info
+    waited: int = field(default=0, init=False)
+
+    def again(self, notice: str) -> bool:
+        if self.waited >= self.limit_seconds:
+            return False
+        self.say(notice)
+        _sleep(self.seconds)
+        self.waited += self.seconds
+        return True
 
 
 @dataclass(frozen=True)
@@ -52,6 +76,14 @@ def lookup_release(registry: str, package: str, version: str) -> RegistryRelease
     if registry == "crates":
         data = _get_json(CRATES_VERSION.format(package=package, version=version))
         return None if data is None else RegistryRelease(files=None)
+    if registry == "npm":
+        # pre-3.15-lazy
+        import urllib.parse
+
+        # a scoped name keeps its @ and sends its / encoded, as the npm CLI does
+        package = urllib.parse.quote(package, safe="@")
+        data = _get_json(NPM_VERSION.format(package=package, version=version))
+        return None if data is None else RegistryRelease(files=None)
     raise ValueError(f"No lookup for registry {registry!r}")
 
 
@@ -82,17 +114,11 @@ def check_registry_has_version(
         console.echo(f"Would check {registry} for {package} {version}", highlight=False)
         return
     local = _dist_files(dist)
+    retry = Retry(RETRY_SECONDS, RETRY_LIMIT_SECONDS)
     release = lookup_release(registry, package, version)
-    waited = 0
-    while waited < RETRY_LIMIT_SECONDS and (
-        missing := _missing_on_registry(release, local, package, version)
+    while (missing := _missing_on_registry(release, local, package, version)) and retry.again(
+        f"Not on {registry} yet: {', '.join(missing)}. Retrying in {retry.seconds}s."
     ):
-        console.info(
-            f"Not on {registry} yet: {', '.join(missing)}. Retrying in {RETRY_SECONDS}s.",
-            markup=False,
-        )
-        _sleep(RETRY_SECONDS)
-        waited += RETRY_SECONDS
         release = lookup_release(registry, package, version)
     if release is None:
         console.error(f"{package} {version} is not on {registry}.", markup=False)
@@ -117,4 +143,65 @@ def check_registry_has_version(
     for name in sorted(release.files.keys() - local.keys()):
         console.warning(f"{name} is on {registry} but not in dist/.", markup=False)
     if failed:
+        raise typer.Exit(1)
+
+
+class _State(Enum):
+    PRESENT = "Present"
+    MISSING = "Missing"
+    LOOKUP_FAILED = "Lookup failed"
+
+
+@dataclass(frozen=True)
+class _Lookup:
+    state: _State
+    error: str = ""
+
+    def line(self, package: str, version: str) -> str:
+        detail = f": {self.error}" if self.error else ""
+        return f"{self.state.value} {package}@{version}{detail}"
+
+
+_PRESENT = _Lookup(_State.PRESENT)
+
+
+def _unconfirmed(registry: str, packages: Iterable[str], version: str) -> dict[str, _Lookup]:
+    lookups = {package: _lookup(registry, package, version) for package in packages}
+    return {package: lookup for package, lookup in lookups.items() if lookup != _PRESENT}
+
+
+def _lookup(registry: str, package: str, version: str) -> _Lookup:
+    try:
+        release = lookup_release(registry, package, version)
+    except OSError as error:
+        return _Lookup(_State.LOOKUP_FAILED, str(error))
+    return _Lookup(_State.MISSING) if release is None else _PRESENT
+
+
+def check_registry_has_packages(
+    ctx: Context,
+    registry: str,
+    packages: Sequence[str],
+    version: str,
+    *,
+    retry: Retry,
+) -> None:
+    if ctx.dry_run:
+        for package in packages:
+            console.echo(f"Would check {registry} for {package} {version}", highlight=False)
+        return
+    unconfirmed = _unconfirmed(registry, packages, version)
+    while unconfirmed and retry.again(
+        f"Not on {registry} yet: {len(unconfirmed)} of {len(packages)} packages. "
+        f"Retrying in {retry.seconds}s."
+    ):
+        unconfirmed = _unconfirmed(registry, unconfirmed, version)
+    for package in packages:
+        console.echo(unconfirmed.get(package, _PRESENT).line(package, version), highlight=False)
+    if unconfirmed:
+        console.error(
+            f"{len(unconfirmed)} of {len(packages)} packages are unconfirmed on {registry} "
+            f"at {version}.",
+            markup=False,
+        )
         raise typer.Exit(1)

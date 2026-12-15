@@ -37,3 +37,7 @@ Raised on 2026-12-06 after zerv 0.8.48 went out as a partial release (see "Adopt
 ## Related
 
 bakefile's own tests set `UV_EXCLUDE_NEWER="1 hour"` (in `pytest_configure`). That is right for throwaway test environments, where nothing persists for a lock to disagree with, and it is separate from this project-wide policy.
+
+## Comments
+
+- 2026-12-15 retro: in agent-home, `bake update` locked bakefile 0.0.114 in `bakefile.py.lock` while mise skipped 0.0.114 under its 24h `minimum_release_age` and installed 0.0.112, so the lock and the CLI disagree on the release-age rule. One shared delay would cover the lock as well as mise.

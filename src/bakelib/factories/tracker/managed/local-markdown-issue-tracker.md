@@ -19,8 +19,9 @@ Wherever a skill says `.scratch/`, it means `.tracker/active/`: a skill's `.scra
 - Comments and history append under a `## Comments` heading
 - Commit spec and ticket files on the branch implementation starts from, so workers see them. For multi-ticket features, use an integration branch: workers branch from it and merge back, status changes ride along with each merge, and the integration branch lands on `main` as one squash merge.
 - A spec that must reach `main` before it finishes stays in `active/` on `main`
-- A spec is completed when every ticket in its `issues/` is `resolved` (every child ticket, for a `/wayfinder` map); a folder with no tickets yet stays active. Only a retro archives: a retro moves every completed spec from `active/` to `archive/`, then deletes it once read.
+- A spec is completed when every ticket in its `issues/` is `resolved` (every child ticket, for a `/wayfinder` map); a folder with no tickets yet stays active. The session that resolves a spec's last ticket moves its folder from `active/` to `archive/`, on the branch that resolves the ticket. A retro moves any completed spec still in `active/`.
 - Research for a spec goes in `.tracker/active/<slug>/research/`
+- When a ticket or the code departs from the spec, update the spec's Further Notes in the same run
 
 ### Promoting a backlog item
 
@@ -44,4 +45,4 @@ Used by `/wayfinder`. The **map** is a file with one **child** file per ticket.
 - **Blocking**: a `Blocked by: NN, NN` line near the top. A ticket is unblocked when every file it lists is `resolved`.
 - **Frontier**: scan `.tracker/active/<effort>/issues/` for files that are open, unblocked, and unclaimed; first by number wins.
 - **Claim**: set `Status: claimed` and save before any work.
-- **Resolve**: append the answer under an `## Answer` heading, set `Status: resolved`, then append a context pointer (gist + link) to the map's Decisions-so-far in `map.md`.
+- **Resolve**: append the answer under an `## Answer` heading, set `Status: resolved`, then append a context pointer (gist + link) to the map's Decisions-so-far in `map.md`. When every child is resolved, move the effort's folder to `.tracker/archive/`.

@@ -46,6 +46,7 @@ __all__ = [
     "run_stepped",
     "run_stepped_command",
     "run_steps",
+    "tally_message",
 ]
 
 WARNING_OUTPUT_LINES = 10
@@ -830,7 +831,7 @@ def run_steps(
     return result
 
 
-def _tally_message(command: str, result: StepsResult) -> str:
+def tally_message(command: str, result: StepsResult, *, name_warned: bool = False) -> str:
     counts = [f"[green]{len(result.passed)} passed[/green]"]
     if result.warned:
         counts.append(f"[yellow]{len(result.warned)} warned[/yellow]")
@@ -850,11 +851,15 @@ def _tally_message(command: str, result: StepsResult) -> str:
         f"  [red]{MARKS.fail}[/red] [bold]{escape(name)}[/bold][dim] (exit {code})[/dim]"
         for name, code in result.failed
     ]
+    if name_warned:
+        lines += [
+            f"  [yellow]{MARKS.warn}[/yellow] [bold]{escape(name)}[/bold]" for name in result.warned
+        ]
     return "\n".join(lines)
 
 
 def add_tally(summary: RunSummary, command: str, result: StepsResult) -> None:
-    summary.tally(_tally_message(command, result), result)
+    summary.tally(tally_message(command, result), result)
 
 
 def run_stepped_command(

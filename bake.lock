@@ -3,7 +3,8 @@ revision = 1
 
 [managed-content.".github/renovate.json5"]
 template = "bakelib.spaces.misc:renovate.json5"
-hash = "sha256:86d5f5f8e403cc7876f5d1f2229bdeb07d4db25bc549cb28badb776e1b17edf8"
+hash = "sha256:91e9336e7ae1eb6ff05d5face446c7eec9812580da774f74059fda011d07c891"
+editable.repo = "    customManagers: [\n        {\n            customType: \"regex\",\n            managerFilePatterns: [\"/^src/bakelib/spaces/node/verdaccio\\\\.py$/\"],\n            matchStrings: [\n                '\"(?<depName>verdaccio/verdaccio):(?<currentValue>[^@\"]+)@(?<currentDigest>sha256:[a-f0-9]+)\"',\n            ],\n            datasourceTemplate: \"docker\",\n        },\n    ],\n"
 
 [managed-content.".github/workflows/build.yml"]
 template = "bakelib.spaces.github_actions:build.yml"
@@ -16,7 +17,7 @@ editable.checks = "    demo:\n        uses: $/.github/workflows/demo.yml\n"
 
 [managed-content.".github/workflows/ci.yml"]
 template = "bakelib.spaces.github_actions:ci.yml"
-hash = "sha256:d389ee2015ab8e19407269de3a9b8757fce26ff0e24f145a45c762ba0134a0e4"
+hash = "sha256:70f667bb6c459b7fea59944f52ec3ad6f7a4141940bab114794ef15a0aaad3c2"
 editable.checks = "    demo:\n        uses: $/.github/workflows/demo.yml\n"
 
 [managed-content.".github/workflows/lint.yml"]
@@ -102,7 +103,7 @@ hash = "sha256:1744129badaab7f2373e7c33fa7da2689dfbad57b74c27dbe4e545e96908b3f2"
 
 [managed-content."docs/agents/issue-tracker.md"]
 template = "bakelib.factories.tracker:local-markdown-issue-tracker.md"
-hash = "sha256:620380f1a7e585fe88c1a945a333eeecab58616c319225bbececa3e18372b28e"
+hash = "sha256:2ccbd4fda2042ed7d64f7ad127b49d2ed02c96e568a5e0753827be57cc26d0b9"
 
 [managed-content."docs/agents/pstack/LICENSE.md"]
 template = "bakelib.factories:pstack-license.md"
@@ -118,7 +119,7 @@ hash = "sha256:1d7cb7ab244a1f73bd4d8a1478e85658d87ae7d6ea8bb2517994c17711684b1f"
 
 [managed-content."docs/agents/steering.md"]
 template = "bakelib.factories:steering.md"
-hash = "sha256:c2a71ae10c4ba80493167e7b2d8df19fbf22e1995793e9c3c796625f1b6dd12a"
+hash = "sha256:099599a3a0e950c51396eb6eeae4f18f32e2b424c3438735b00860cbaff9eab8"
 editable.repo = "| File                                             | Load    | Read by                     | Edit when                                      |\n| ------------------------------------------------ | ------- | --------------------------- | ---------------------------------------------- |\n| `docs/reference/architecture.md`                 | pointed | Explore, Implement          | Navigation, Stale steering                     |\n| `docs/reference/ci-caching.md`                   | pointed | Implement, Automated review | Navigation, Stale steering                     |\n| `src/bake/bakebook/README.md`                    | pointed | Implement                   | Navigation, Stale steering                     |\n| `src/bake/ui/README.md`                          | pointed | Implement                   | Navigation, Stale steering                     |\n| `src/bake/ui/logger/README.md`                   | pointed | Implement                   | Navigation, Stale steering                     |\n| `src/bakelib/factories/README.md`                | pointed | Implement, Automated review | Navigation, Stale steering                     |\n| `src/bakelib/factories/_docs/base-factory.md`    | pointed | Implement, Automated review | Navigation, Stale steering                     |\n| `src/bakelib/factories/_docs/tracker-factory.md` | pointed | Implement, Automated review | Navigation, Stale steering                     |\n| `src/bakelib/factories/_docs/retro.md`           | pointed | Implement                   | Navigation, Stale steering                     |\n| `tests/README.md`                                | pointed | Implement, Automated review | Coding standards, Tool economy, Stale steering |\n| `tests/_docs/managed-content.md`                 | pointed | Implement, Automated review | Coding standards, Stale steering               |\n| `tests/_docs/stepped-commands.md`                | pointed | Implement, Automated review | Coding standards, Stale steering               |\n| `tests/_docs/try-a-space.md`                     | pointed | Implement                   | Navigation, Stale steering                     |\n| `docs/site/bakelib/managed-content.mdx`          | pointed | Implement, Automated review | Coding standards, Stale steering               |\n| `.claude/skills/software-factory/`               | skill   | Explore                     | Stale steering                                 |\n"
 
 [managed-content."docs/agents/triage-labels.md"]
