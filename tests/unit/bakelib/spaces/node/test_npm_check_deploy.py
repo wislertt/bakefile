@@ -1,0 +1,175 @@
+import email.message
+import urllib.error
+import urllib.request
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from bake import Context
+from bake.ui.logger import strip_ansi
+from bakelib import NodeLibSpace
+from bakelib.spaces.lib import registry
+from bakelib.spaces.lib.registry import RegistryRelease
+from tests.unit.bakelib.spaces.lib.conftest import FakeRegistry
+from tests.unit.bakelib.spaces.lib.test_check_deploy import FakeUrlopen
+from tests.utils.stepped import invoke
+
+PLATFORMS = ["@demo/cli-linux-x64", "@demo/cli-darwin-arm64"]
+MAIN = "demo-cli"
+PACKAGES = [*PLATFORMS, MAIN]
+
+
+class DemoNodeLibSpace(NodeLibSpace):
+    def _npm_packages(self) -> list[list[str]]:
+        return [PLATFORMS, [MAIN]]
+
+    def _npm_publish_phases(self, version: str) -> list[list[Path]]:
+        raise AssertionError(f"check-deploy packed {version}")
+
+
+@pytest.fixture
+def npm(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> FakeRegistry:
+    fake = FakeRegistry()
+    monkeypatch.setattr(registry, "lookup_release", fake.lookup)
+    monkeypatch.setattr(registry, "_sleep", fake.slept.append)
+    monkeypatch.chdir(tmp_path)
+    return fake
+
+
+def publish(fake: FakeRegistry, version: str, packages: list[str] = PACKAGES) -> None:
+    for package in packages:
+        fake.releases[("npm", package, version)] = RegistryRelease(files=None)
+
+
+def check(ctx: Context, version: str) -> tuple[int, list[str]]:
+    args = ["check-deploy", "--registry", "npm", "--version", version]
+    result: Any = invoke(DemoNodeLibSpace(), args, ctx)
+    return result.exit_code, [line.strip() for line in strip_ansi(result.output).splitlines()]
+
+
+def starting(lines: list[str], prefix: str) -> list[str]:
+    return [line for line in lines if line.startswith(prefix)]
+
+
+def test_every_package_present_passes_without_packing_or_waiting(
+    real_ctx: Context, npm: FakeRegistry
+) -> None:
+    publish(npm, "1.2.3")
+
+    code, lines = check(real_ctx, "1.2.3")
+
+    assert code == 0, lines
+    assert starting(lines, "Present ") == [f"Present {name}@1.2.3" for name in PACKAGES]
+    assert npm.slept == []
+
+
+def test_missing_packages_are_reported_and_fail_after_ten_minutes_of_retries(
+    real_ctx: Context, npm: FakeRegistry
+) -> None:
+    publish(npm, "1.2.3", [MAIN])
+
+    code, lines = check(real_ctx, "1.2.3")
+
+    assert code == 1
+    assert starting(lines, "Present ") == [f"Present {MAIN}@1.2.3"]
+    assert starting(lines, "Missing ") == [f"Missing {name}@1.2.3" for name in PLATFORMS]
+    assert npm.slept == [10] * 60
+    # a retry asks again only for what is unconfirmed
+    assert npm.asked.count(("npm", MAIN, "1.2.3")) == 1
+
+
+def test_a_package_npm_serves_minutes_after_the_upload_passes(
+    real_ctx: Context, npm: FakeRegistry
+) -> None:
+    publish(npm, "1.2.3")
+    npm.stale[MAIN] = 24
+
+    code, lines = check(real_ctx, "1.2.3")
+
+    assert code == 0, lines
+    assert len(starting(lines, "Present ")) == 3
+    assert npm.slept == [10] * 24
+
+
+@pytest.mark.parametrize(
+    "failure",
+    [
+        urllib.error.HTTPError("url", 503, "Unavailable", email.message.Message(), None),
+        urllib.error.URLError("network unreachable"),
+    ],
+)
+def test_a_failed_lookup_is_retried_like_a_missing_package(
+    real_ctx: Context, npm: FakeRegistry, failure: OSError
+) -> None:
+    publish(npm, "1.2.3")
+    npm.failures[MAIN] = 1
+    npm.failure = failure
+
+    code, lines = check(real_ctx, "1.2.3")
+
+    assert code == 0, lines
+    assert len(starting(lines, "Present ")) == 3
+    assert npm.slept == [10]
+
+
+def test_a_lookup_that_keeps_failing_is_reported_with_its_error_and_fails(
+    real_ctx: Context, npm: FakeRegistry
+) -> None:
+    publish(npm, "1.2.3")
+    npm.failures[MAIN] = 99
+
+    code, lines = check(real_ctx, "1.2.3")
+
+    assert code == 1
+    assert len(starting(lines, "Present ")) == 2
+    assert starting(lines, "Lookup failed ") == [f"Lookup failed {MAIN}@1.2.3: connection reset"]
+    assert sum(npm.slept) == 600
+
+
+def test_checks_the_semver_version_npm_publishes(real_ctx: Context, npm: FakeRegistry) -> None:
+    publish(npm, "1.2.3-rc.1")
+
+    code, lines = check(real_ctx, "1.2.3rc1")
+
+    assert code == 0, lines
+    assert {version for _, _, version in npm.asked} == {"1.2.3-rc.1"}
+
+
+def test_a_dry_run_prints_each_package_it_would_check_and_asks_nothing(
+    mock_ctx: Context, npm: FakeRegistry, log_console: None
+) -> None:
+    _ = log_console
+
+    code, lines = check(mock_ctx, "1.2.3")
+
+    assert code == 0, lines
+    assert starting(lines, "Would check ") == [
+        f"Would check npm for {name} 1.2.3" for name in PACKAGES
+    ]
+    assert npm.asked == []
+
+
+@pytest.mark.parametrize(
+    ("package", "url"),
+    [
+        ("demo-cli", "https://registry.npmjs.org/demo-cli/1.2.3"),
+        ("@demo/cli-linux-x64", "https://registry.npmjs.org/@demo%2Fcli-linux-x64/1.2.3"),
+    ],
+)
+def test_the_npm_lookup_keeps_a_scope_and_encodes_its_slash(
+    monkeypatch: pytest.MonkeyPatch, package: str, url: str
+) -> None:
+    fake = FakeUrlopen({url: {"name": package, "version": "1.2.3"}})
+    monkeypatch.setattr(urllib.request, "urlopen", fake)
+
+    assert registry.lookup_release("npm", package, "1.2.3") == RegistryRelease(files=None)
+    assert fake.urls == [url]
+
+
+def test_an_npm_lookup_answered_404_means_the_version_is_missing(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(urllib.request, "urlopen", FakeUrlopen({}))
+
+    assert registry.lookup_release("npm", MAIN, "1.2.3") is None

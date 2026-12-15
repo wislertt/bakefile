@@ -6,7 +6,12 @@ from bake import Step, Steps, console
 from bake.ui.run.step import mark_step
 from bakelib.spaces.base import RegistryJob, TokenPermission
 from bakelib.spaces.lib import BaseLibSpace, Publisher
-from bakelib.spaces.lib.registry import NPM_REGISTRY
+from bakelib.spaces.lib.registry import (
+    NPM_REGISTRY,
+    NPM_RETRY_LIMIT_SECONDS,
+    NPM_RETRY_SECONDS,
+    check_registry_has_packages,
+)
 
 from .npm import (
     LOCAL_NPM,
@@ -87,6 +92,28 @@ class NodeLibSpace(BaseLibSpace):
                     ),
                     after="npm-pack",
                     help=f"Upload every Publish phase in order to {registry}",
+                )
+            }
+        )
+
+    def _get_check_deploy_steps(
+        self, version: str, *, registry: str | None = None, **options: object
+    ) -> Steps[Step]:
+        steps = super()._get_check_deploy_steps(version, registry=registry, **options)
+        if registry != NPM:
+            return steps
+        return steps.add(
+            {
+                "registry-has-version": Step(
+                    lambda: check_registry_has_packages(
+                        self.ctx,
+                        NPM,
+                        [name for phase in self._npm_packages() for name in phase],
+                        version,
+                        retry_seconds=NPM_RETRY_SECONDS,
+                        retry_limit_seconds=NPM_RETRY_LIMIT_SECONDS,
+                    ),
+                    help="Check that npm has every package of every Publish phase at the version",
                 )
             }
         )

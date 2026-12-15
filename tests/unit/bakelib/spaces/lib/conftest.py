@@ -17,9 +17,18 @@ class FakeRegistry:
         self.slept: list[float] = []
         self.complete_after_lookups = 0
         self.complete_release: RegistryRelease | None = None
+        self.stale: dict[str, int] = {}
+        self.failures: dict[str, int] = {}
+        self.failure: OSError = ConnectionResetError("connection reset")
 
     def lookup(self, name: str, package: str, version: str) -> RegistryRelease | None:
         self.asked.append((name, package, version))
+        if self.failures.get(package):
+            self.failures[package] -= 1
+            raise self.failure
+        if self.stale.get(package):
+            self.stale[package] -= 1
+            return None
         if self.stale_lookups:
             self.stale_lookups -= 1
             return None
