@@ -49,7 +49,7 @@ from bakelib.spaces.github_actions import (
     ZervFlowWorkflow,
     read_zerv_flow_jobs,
 )
-from bakelib.spaces.node import BunSpace
+from bakelib.spaces.node import BunSpace, NodeLibSpace
 from bakelib.spaces.python import PythonLibSpace, PythonSpace
 from bakelib.spaces.rust import RustLibSpace
 from bakelib.spaces.rust.crates import CratesPublisher
@@ -64,6 +64,7 @@ DOCS_WORKFLOW = ".github/workflows/docs.yml"
 PUBLISH_WORKFLOW = ".github/workflows/publish.yml"
 BUILD_WORKFLOW = ".github/workflows/build.yml"
 DEPLOY_CRATES_WORKFLOW = ".github/workflows/deploy-crates.yml"
+DEPLOY_NPM_WORKFLOW = ".github/workflows/deploy-npm.yml"
 OLD_PRE_COMMIT_WORKFLOW = ".github/workflows/pre-commit.yml"
 OLD_PRE_COMMIT_TEXT = "name: pre-commit\non:\n    workflow_call:\n"
 SEMANTIC_PR_WORKFLOW = ".github/workflows/semantic-pull-request.yml"
@@ -2205,7 +2206,160 @@ class DeploysToAnUnknownRegistry(PicksShippedPythonLib):
         return [DeployJob("cd", "npm")]
 
 
+class DeploysToNpmRegistries(NodeLibSpace, PicksShippedPythonLib):
+    def _get_deploy_jobs(self) -> list[DeployJob]:
+        return [
+            DeployJob("cd", "local-npm"),
+            DeployJob("cd", "npm"),
+            DeployJob("ci", "local-npm"),
+            DeployJob("ci", "npm", when="release-candidate"),
+        ]
+
+
+SEMVER_VERSION = "${{ fromJson(needs.zerv-versioning.outputs.versions).semver }}"
+
+
+def _local_npm_deploy(head: str) -> str:
+    return f"""\
+    deploy-local-npm:
+        name: deploy-local-npm
+{head}        runs-on: ubuntu-latest
+        timeout-minutes: 15
+        permissions:
+            contents: read
+        env:
+            REGISTRY: local-npm
+            VERSION: {SEMVER_VERSION}
+        defaults:
+            run:
+                shell: bash
+        steps:
+            - name: checkout
+              uses: actions/checkout@{CHECKOUT_PIN}
+
+            - name: setup-mise
+              uses: jdx/mise-action@{MISE_PIN}
+              with:
+                  cache: false # a publishing job restores no cache
+
+            - name: install-dependencies
+              run: uv sync --all-extras --all-groups --frozen
+
+            - name: setup-path
+              run: echo "$GITHUB_WORKSPACE/.venv/bin" >> "$GITHUB_PATH"
+
+            - name: download-dist
+              uses: actions/download-artifact@{DOWNLOAD_PIN}
+              with:
+                  pattern: dist-*
+                  path: artifacts/
+
+            - name: deploy
+              run: bake deploy --registry "$REGISTRY" --version "$VERSION"
+
+            - name: check-deploy
+              run: bake check-deploy --registry "$REGISTRY" --version "$VERSION"
+"""
+
+
+def _npm_caller(head: str) -> str:
+    return f"""\
+    deploy-npm:
+        name: deploy-npm
+{head}        permissions:
+            contents: read
+            id-token: write # upload by trusted publishing
+        uses: $/.github/workflows/deploy-npm.yml
+        with:
+            version: {SEMVER_VERSION}
+"""
+
+
+DEPLOY_NPM = f"""\
+# managed by bakefile; run `bake mc view <path>` to see what you may edit
+# the caller grants the permissions: asking for more here fails a dry-run caller that grants less
+# jactionlint ignore=excessive-permissions
+name: deploy-npm
+
+on:
+    workflow_call:
+        inputs:
+            version:
+                required: true
+                type: string
+                description: "semver version to deploy"
+            dry_run:
+                required: false
+                type: boolean
+                default: false
+                description: "Check the deploy and upload nothing"
+
+defaults:
+    run:
+        shell: bash
+
+jobs:
+    deploy-npm:
+        name: deploy-npm
+        runs-on: ubuntu-latest
+        timeout-minutes: 15
+        env:
+            REGISTRY: npm
+            VERSION: ${{{{ inputs.version }}}}
+            DRY_RUN: ${{{{ inputs.dry_run && '--dry-run' || '' }}}}
+        steps:
+            - name: checkout
+              uses: actions/checkout@{CHECKOUT_PIN}
+
+            - name: setup-mise
+              uses: jdx/mise-action@{MISE_PIN}
+              with:
+                  cache: false # a publishing job restores no cache
+
+            - name: install-dependencies
+              run: uv sync --all-extras --all-groups --frozen
+
+            - name: setup-path
+              run: echo "$GITHUB_WORKSPACE/.venv/bin" >> "$GITHUB_PATH"
+
+            - name: download-dist
+              uses: actions/download-artifact@{DOWNLOAD_PIN}
+              with:
+                  pattern: dist-*
+                  path: artifacts/
+
+            - name: deploy
+              run: bake deploy --registry "$REGISTRY" --version "$VERSION" ${{DRY_RUN:+"$DRY_RUN"}}
+
+            - name: check-deploy
+              if: ${{{{ !inputs.dry_run }}}}
+              run: bake check-deploy --registry "$REGISTRY" --version "$VERSION"
+
+    # additional jobs
+"""
+
+
 class TestDeployJobs:
+    def test_npm_and_local_npm_deploy_from_cd_after_one_build(self, tmp_path: Path) -> None:
+        files = _sync(DeploysToNpmRegistries, tmp_path)
+
+        assert files[CD].endswith(
+            f"\n{DEPLOY_BANNER}{SHIPPED_BUILD}\n"
+            f"{_local_npm_deploy(DEPLOY_NEEDS)}\n"
+            f"{_npm_caller(DEPLOY_NEEDS)}\n{MORE_JOBS}"
+        )
+        assert files[DEPLOY_NPM_WORKFLOW] == DEPLOY_NPM
+
+    def test_ci_rehearses_on_local_npm_and_uploads_a_release_candidate_to_npm(
+        self, tmp_path: Path
+    ) -> None:
+        files = _sync(DeploysToNpmRegistries, tmp_path)
+        npm_head = f"{WHEN_NEEDS}        if: {RELEASE_CANDIDATE}\n"
+
+        assert files[CI].endswith(
+            f"{_local_npm_deploy(DEPLOY_NEEDS)}\n{_npm_caller(npm_head)}\n{MORE_JOBS}"
+        )
+
     def test_bakefile_s_list_builds_once_per_workflow_and_deploys_in_parallel(
         self, tmp_path: Path
     ) -> None:
