@@ -854,6 +854,8 @@ The file has three parts. Under `repository:` come the declared repository setti
 
     A label leaves the file when its job leaves the flow, so `ZERV_CI_VERSIONING_MINIMAL` drops `pre-release`, and replacing a job at its `index()` replaces its labels too. Two jobs that declare one label (names compared regardless of case) with a different colour or description fail sync, naming the workflow and both jobs.
 
+    Two more errors stop `bake mc sync`, and every command that syncs, before anything is written. When two Spaces declare one label (names compared regardless of case) with a different colour or description, or one setting key with different values, the error names both Spaces and both values: drop one of the two in the declaring method, in the Space or in your bakebook. When a label (names compared regardless of case) or setting key you wrote in the `labels` or `repository` block is also declared, the error names it and the Space that declares it: drop the declared one in your bakebook to keep the one you wrote, or delete yours. The `repo` block is not read.
+
 6. **Repository settings.** bakelib declares no repository setting by default: merge methods and branch deletion are each repo's choice. To set them:
     - in one repo, write the keys in the `repository` block:
 
