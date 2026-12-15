@@ -79,6 +79,7 @@ EXPORTS = {
     "RustSpace",
     "SecretUtils",
     "SecurityGitHubActionsSpace",
+    "SquashMergeGitHubSettingsSpace",
     "StagingEnvBakebook",
     "SubmodulesSpace",
     "TokenPermission",
