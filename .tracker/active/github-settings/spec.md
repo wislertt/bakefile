@@ -112,7 +112,7 @@ Values (approved 2026-12-15): `pre-release`, colour `fbca04`, "Version this pull
 
 A base Space ships no taste default (design principles, 2026-12-15). No shipped Space declares a repository setting by default: not `GitHubSettingsSpace`, not `ZervFlowGitHubActionsSpace`. The seam `_get_github_repository_settings()` stays, so a repo's bakebook, a company Space or an opt-in Space declares them. A setting a single repo wants can also go in the `repository` block as plain YAML.
 
-The squash-merge set the zerv flow's versioning relies on, for the docs and for the opt-in Space if Q1 approves it:
+The squash-merge set the zerv flow's versioning relies on, for the docs and for the opt-in Space:
 
 | Setting                                        | Why                                                                                                                                                                           |
 | ---------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -195,7 +195,7 @@ A new "GitHub settings" part of `docs/site/bakelib/managed-content.mdx`, with a 
 6. Repository settings: bakelib declares none by default. How a repo opts in, with one example each:
     - one repo: write the keys in the `repository` block (`delete_branch_on_merge: true`, or the squash-merge set);
     - every repo built on a company Space: declare them in that Space's `_get_github_repository_settings()`;
-    - the squash-merge set: list the opt-in Space (if Q1 approves it).
+    - the squash-merge set: list the opt-in Space.
 7. `branches:` goes in the `repo` block; rulesets are not covered (the app's ruleset support is experimental).
 
 In "The zerv flow" section of `managed-content.mdx`, one paragraph: the flow expects squash merging with the pull request title as the commit title for correct versioning, since `semantic-pull-request.yml` checks only the pull request title and semantic-release reads the commit header on the release branch. It links to item 6 for how to set it, and the `deploy(target)` example gains `labels=(GitHubLabel(f"deploy-{target}", ...),)` (ci only).
@@ -207,7 +207,7 @@ In "The zerv flow" section of `managed-content.mdx`, one paragraph: the flow exp
 - **Seam 2, `TemplateSuite`.** Add the template to `tests/unit/bakelib/managed_content/test_templates.py` with expected files for the bare Space and for a test Space that composes it with a flow kind, the gates and a declared setting, plus the block-name snapshot. It checks oxfmt, defaults read-back and a stable second sync.
 - **Seam 3, construction of `GitHubLabel`.** Invalid names, colours and descriptions raise. Prior art: `GitHook` stage validation tests.
 - **Seam 4, the setup-dev step.** Through `bake setup-dev` on a mock context with `gh` output stubbed: the skip cases (GitHub Actions, no `gh`, a failed `gh` call), no comparison with null `labels:`, the missing-label warning, the would-delete warning, no warning when they match. Prior art: `tests/unit/bakelib/spaces/git_hooks/test_pre_commit_space.py` (mock context, asserting commands run) and `tests/unit/bakelib/spaces/base/test_opt_in_step.py` (report-only steps).
-- The opt-in Space, if Q1 approves it, gets a seam 1 case (its five settings written) and a seam 2 expected file.
+- The opt-in Space gets a seam 1 case (its five settings written) and a seam 2 expected file.
 - No test calls GitHub or the app; the app's behaviour is recorded under Further Notes.
 
 ## Out of Scope
@@ -245,6 +245,8 @@ The auto-grill of 2026-12-15 settled these without the maintainer; each names it
 From ticket 01 (2026-12-15): the steering check of `bake lint` fails `docs/site/bakelib/managed-content.mdx` on any code span `.github/settings.yml`, since this repo has `.github/` and no such file. The docs there write "`settings.yml` in `.github/`" instead; later tickets' docs in that file need the same. Declared names and descriptions are written plain when YAML reads them back unchanged, else as a double-quoted string, so a label named `on` or a description holding `: ` keeps its text.
 
 From ticket 03 (2026-12-15): the flow's label clash check covers ci and cd together, not only one workflow: two jobs in one workflow fail naming that workflow and both jobs, and a ci job and a cd job that declare one label differently fail naming each job with its workflow. The check runs only when `_get_github_labels()` is called, so a flow without `GitHubSettingsSpace` never fails on it. The docs' `deploy()` example takes `ci=True` to add the `deploy-<target>` label to the ci job only.
+
+From the review fixes (2026-12-15): `gh label list --json` exits 0 and prints nothing for a repo with no labels, which the setup-dev step reads as an empty list. The step also returns `Skip` with a reason when `.github/settings.yml` does not exist, cannot be read, is not valid YAML or holds a `labels:` that is not a list. Only a null or missing `labels:` passes with no comparison. A setting declared as `True` and as `1` is a clash. The rules for equal names, equal values and a clash live in `src/bakelib/spaces/base/_github_settings.py`, for Spaces and flow jobs alike.
 
 Facts about the Settings app, read in its docs and source on 2026-12-15 (`lib/settings.js`, `lib/plugins/diffable.js`, `lib/plugins/labels.js`, `lib/plugins/repository.js`, `docs/plugins/*.md`):
 
