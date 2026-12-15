@@ -59,7 +59,6 @@ def refuse_release_on_pull_request(version: str) -> None:
 
 
 def require_npm_cli(ctx: "Context") -> None:
-    # read-only, so a dry run checks the npm a real run would use
     result = ctx.run(["npm", "--version"], capture_output=True, stream=False, dry_run=False)
     found = (result.stdout or "").strip()
     try:
@@ -129,7 +128,6 @@ class NpmPublisher(Publisher):
             check=False,
             capture_output=True,
             stream=False,
-            # a missing version exits 1 with E404, an answer and not a failure to show
             echo=False,
         )
         if result.returncode == 0:
@@ -201,7 +199,6 @@ class NpmPublisher(Publisher):
         report.skipped.append(spec)
         return name
 
-    # npm accepts a publish with 202 and serves it minutes later; a phase waits for the one before
     def wait_until_served(
         self, ctx: "Context", names: Sequence[str], version: str, npm_args: Sequence[str]
     ) -> None:

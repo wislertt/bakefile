@@ -201,6 +201,14 @@ A `bakefile.py` with no inline metadata, using the surrounding project's environ
 The versioning and release flow where zerv versions every pull request and semantic-release cuts releases on the main branch from conventional commits.
 _Avoid_: release flow, CI/CD (bare)
 
+**Beta**:
+A pre-release of the next version, published from a pull request from `develop` or a `beta/N` branch into `main`, for downstream repos to try breaking changes before they reach `main`. zerv numbers it `b1` on `develop` and `b` plus `N` on `beta/N`, as in `0.0.95b2.post3`.
+_Avoid_: preview, alpha, dev release
+
+**Release candidate**:
+An optional pre-release after a beta, published from a pull request from a `release/N` branch into `main`, for when the beta needed large fixes. zerv numbers it `rc` plus `N`, as in `0.0.95rc1.post3`.
+_Avoid_: RC (in prose), release branch
+
 **Version source**:
 A manifest from which a stack Space reads and into which it writes the project's version, such as `Cargo.toml`, `pyproject.toml` or `package.json`.
 _Avoid_: version file

@@ -9,7 +9,7 @@ feature PRs ──squash──▶ develop
 develop ──PR, pre-release label──▶ main        beta:              0.0.95b1.post3, then the final release
 ```
 
-`develop` lives for one feature effort: create it from `main`, and delete it once it reaches `main`. To add a release candidate, open `release/N` from `develop` and its pull request into `main` instead: it publishes `0.0.95rc1.post3`. To number a beta series past `b1`, or run a second beta line beside `develop`, open `beta/N` the same way: it publishes `0.0.95b2.post3` for `beta/2`. Put the number in the name: zerv gives `beta/<name>` a 5-digit hash as its beta number, such as `b48213`, which sorts above every numbered beta and stays on PyPI.
+`develop` lives for one feature effort: create it from `main`, and delete it once it reaches `main`. To add a release candidate, open `release/N` from `develop` and its pull request into `main` instead: it publishes `0.0.95rc1.post3`. To number a beta series past `b1`, or run a second beta line beside `develop`, open `beta/N` the same way: it publishes `0.0.95b2.post3` for `beta/2`. Put the number in the name: zerv gives `beta/<name>` a 5-digit hash as its beta number, such as `b48213`, which sorts above every numbered beta and stays on PyPI. Do not open `beta/1`: it publishes the same versions as `develop`, and a published version cannot be reused.
 
 **Publishing:**
 

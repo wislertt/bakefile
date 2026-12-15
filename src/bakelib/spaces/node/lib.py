@@ -10,7 +10,7 @@ from bake.ui.run.step import mark_step
 from bake.utils.settings import bake_settings
 from bakelib.spaces.base import RegistryJob, TokenPermission
 from bakelib.spaces.lib import BaseLibSpace, Publisher
-from bakelib.spaces.lib.registry import NPM_REGISTRY, check_registry_has_packages
+from bakelib.spaces.lib.registry import NPM_REGISTRY, Retry, check_registry_has_packages
 
 from .npm import (
     LOCAL_NPM,
@@ -43,9 +43,8 @@ NO_OIDC = (
     "npm uploads by trusted publishing, which needs the OIDC token only GitHub Actions gives "
     "a job. Pass --dry-run to see the publishes."
 )
-# where a real run's Verdaccio would listen, for the commands a dry run prints
-VERDACCIO_DRY_RUN_URL = "http://127.0.0.1:<port>/"
-UPLOAD_NPM_ARGS = {NPM: NPM_ARGS, LOCAL_NPM: ("--registry", VERDACCIO_DRY_RUN_URL)}
+DRY_RUN_VERDACCIO_PLACEHOLDER_URL = "http://127.0.0.1:<port>/"
+UPLOAD_NPM_ARGS = {NPM: NPM_ARGS, LOCAL_NPM: ("--registry", DRY_RUN_VERDACCIO_PLACEHOLDER_URL)}
 
 
 @dataclass
@@ -181,8 +180,7 @@ class NodeLibSpace(BaseLibSpace):
                         NPM,
                         [name for phase in self._npm_packages() for name in phase],
                         version,
-                        retry_seconds=NPM_RETRY_SECONDS,
-                        retry_limit_seconds=NPM_RETRY_LIMIT_SECONDS,
+                        retry=Retry(NPM_RETRY_SECONDS, NPM_RETRY_LIMIT_SECONDS),
                     ),
                     help="Check that npm has every package of every Publish phase at the version",
                 )

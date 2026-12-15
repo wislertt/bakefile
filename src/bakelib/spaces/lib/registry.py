@@ -184,14 +184,12 @@ def check_registry_has_packages(
     packages: Sequence[str],
     version: str,
     *,
-    retry_seconds: int = RETRY_SECONDS,
-    retry_limit_seconds: int = RETRY_LIMIT_SECONDS,
+    retry: Retry,
 ) -> None:
     if ctx.dry_run:
         for package in packages:
             console.echo(f"Would check {registry} for {package} {version}", highlight=False)
         return
-    retry = Retry(retry_seconds, retry_limit_seconds)
     unconfirmed = _unconfirmed(registry, packages, version)
     while unconfirmed and retry.again(
         f"Not on {registry} yet: {len(unconfirmed)} of {len(packages)} packages. "
