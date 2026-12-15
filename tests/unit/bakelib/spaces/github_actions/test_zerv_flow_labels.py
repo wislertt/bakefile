@@ -1,5 +1,6 @@
 import contextlib
 from collections.abc import Generator
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -9,7 +10,7 @@ import yaml
 from bake.cli.common.context import context
 from bake.ui.logger import strip_ansi
 from bakelib import GitHubLabel, GitHubSettingsSpace
-from bakelib.spaces.base import BaseSpace
+from bakelib.spaces.base import BaseSpace, CiStep, TokenPermission
 from bakelib.spaces.github_actions import (
     PRE_RELEASE_LABEL,
     ZERV_CD_VERSIONING,
@@ -17,6 +18,9 @@ from bakelib.spaces.github_actions import (
     ZERV_CHECK_DEPLOY_LABEL,
     ZERV_CI_VERSIONING,
     ZERV_CI_VERSIONING_MINIMAL,
+    ZERV_FLOW,
+    ZERV_LINT,
+    ZERV_TEST,
     ZervFlowGitHubActionsSpace,
     ZervFlowJob,
     ZervFlowJobs,
@@ -25,6 +29,7 @@ from bakelib.spaces.github_actions import (
 from tests.utils.cli import exit_code
 
 SETTINGS = ".github/settings.yml"
+CI = ".github/workflows/ci.yml"
 
 
 class FlowWithSettings(GitHubSettingsSpace, ZervFlowGitHubActionsSpace):
@@ -175,6 +180,50 @@ class TestFlowLabels:
         names = [label["name"] for label in _settings(ReplacesTheGate, tmp_path)["labels"]]
 
         assert names == ["deploy-staging", "pre-release", "release"]
+
+
+NIGHTLY = GitHubLabel("nightly", "5319e7", "Run the slow tests too")
+
+
+class ShippedChecks(FlowWithSettings):
+    zerv_flow = ZERV_FLOW
+
+    def _get_ci_steps(self) -> dict[str, CiStep]:
+        step = CiStep(
+            "after_install",
+            "- name: report\n  run: echo\n",
+            secrets=frozenset({"REPORT_TOKEN"}),
+            permissions={"id-token": TokenPermission("write", "upload by OIDC")},
+        )
+        return {**super()._get_ci_steps(), "report": step}
+
+
+class LabelledChecks(ShippedChecks):
+    zerv_flow = ZervFlowJobs(
+        ci=ZervFlowWorkflow(
+            versioning=ZERV_CI_VERSIONING,
+            checks=[replace(job, labels=(NIGHTLY,)) for job in (ZERV_TEST, ZERV_LINT)],
+        ),
+        cd=ZERV_FLOW.cd,
+        workflows=ZERV_FLOW.workflows,
+    )
+
+
+class TestLabelledCallers:
+    def test_the_test_and_lint_jobs_render_the_same_with_labels_added(
+        self, tmp_path_factory: pytest.TempPathFactory
+    ) -> None:
+        shipped, labelled = tmp_path_factory.mktemp("shipped"), tmp_path_factory.mktemp("labelled")
+        _settings(ShippedChecks, shipped)
+        names = [label["name"] for label in _settings(LabelledChecks, labelled)["labels"]]
+
+        ci = (labelled / CI).read_text()
+        assert names == ["nightly", "pre-release"]
+        assert ci == (shipped / CI).read_text()
+        for job in ("test", "lint"):
+            rendered = yaml.safe_load(ci)["jobs"][job]
+            assert rendered["permissions"] == {"contents": "read", "id-token": "write"}
+            assert rendered["secrets"] == {"REPORT_TOKEN": "${{ secrets.REPORT_TOKEN }}"}
 
 
 class TestLabelClash:

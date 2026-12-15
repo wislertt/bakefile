@@ -467,9 +467,13 @@ class ZervFlowGitHubActionsSpace(GitHubActionsSpace):
         )
         for workflow, needs in fill_shared_workflows(jobs.workflows, stack).items():
             caller = SHARED_CI_CALLERS[workflow]
-            built = _caller_job(caller, needs)
             for section in (*_sections_of(jobs.ci), *_sections_of(jobs.cd)):
-                section.jobs = [built if job == caller else job for job in section.jobs]
+                section.jobs = [
+                    _caller_job(job, needs)
+                    if (job.name, job.text) == (caller.name, caller.text)
+                    else job
+                    for job in section.jobs
+                ]
 
     def _get_github_labels(self) -> list[GitHubLabel]:
         return [*super()._get_github_labels(), *_job_labels(self._flow().jobs)]
