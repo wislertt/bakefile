@@ -2,6 +2,8 @@ from .action_pins import bump_action_pins
 from .security import SecurityGitHubActionsSpace
 from .space import GitHubActionsSpace
 from .zerv_flow import (
+    DEPLOY_LABEL,
+    PRE_RELEASE_LABEL,
     ZERV_CD_VERSIONING,
     ZERV_CHECK_DEPLOY_ENV_LABELS,
     ZERV_CHECK_DEPLOY_LABEL,
@@ -23,6 +25,8 @@ from .zerv_flow import (
 )
 
 __all__ = [
+    "DEPLOY_LABEL",
+    "PRE_RELEASE_LABEL",
     "ZERV_CD_VERSIONING",
     "ZERV_CHECK_DEPLOY_ENV_LABELS",
     "ZERV_CHECK_DEPLOY_LABEL",
