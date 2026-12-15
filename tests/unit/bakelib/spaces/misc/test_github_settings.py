@@ -7,7 +7,6 @@ import yaml
 
 from bake import Context
 from bake.cli.common.context import context
-from bake.ui.logger import strip_ansi
 from bakelib import (
     BaseSpace,
     GitHubLabel,
@@ -15,7 +14,7 @@ from bakelib import (
     GitHubSettingsSpace,
     SquashMergeGitHubSettingsSpace,
 )
-from tests.utils.cli import exit_code
+from tests.utils.sync import sync_error
 
 SETTINGS = ".github/settings.yml"
 
@@ -268,16 +267,6 @@ class TestWithoutTheSpace:
         assert MyBakebook().bake_manage_content is False
 
 
-def _sync_error(space: BaseSpace, project: Path, capsys: pytest.CaptureFixture) -> str:
-    before = (project / SETTINGS).read_text() if (project / SETTINGS).exists() else None
-    capsys.readouterr()
-    code = exit_code(space.managed_content_sync)
-    assert code == 2
-    after = (project / SETTINGS).read_text() if (project / SETTINGS).exists() else None
-    assert after == before
-    return " ".join(strip_ansi(capsys.readouterr().err).split())
-
-
 class OtherDeploySpace(ManagedSpace):
     def _get_github_labels(self) -> list[GitHubLabel]:
         return [*super()._get_github_labels(), GitHubLabel("Deploy", "ffffff", "Ship it")]
@@ -288,10 +277,9 @@ class DeployClash(DeploySpace, OtherDeploySpace): ...
 
 class TestDeclarationClash:
     def test_one_label_declared_two_ways_fails_naming_both_spaces_and_values(
-        self, ctx: Context, project: Path, capsys: pytest.CaptureFixture
+        self, project: Path, capsys: pytest.CaptureFixture
     ) -> None:
-        with ctx:
-            err = _sync_error(DeployClash(), project, capsys)
+        err = sync_error(DeployClash, project, capsys)
 
         assert "'deploy'" in err
         assert "DeploySpace" in err
@@ -303,10 +291,9 @@ class TestDeclarationClash:
         assert "_get_github_labels()" in err
 
     def test_one_setting_declared_two_ways_fails_naming_both_spaces_and_values(
-        self, ctx: Context, project: Path, capsys: pytest.CaptureFixture
+        self, project: Path, capsys: pytest.CaptureFixture
     ) -> None:
-        with ctx:
-            err = _sync_error(TitleClash(), project, capsys)
+        err = sync_error(TitleClash, project, capsys)
 
         assert "'squash_merge_commit_title'" in err
         assert "DeploySpace" in err
@@ -316,10 +303,9 @@ class TestDeclarationClash:
         assert "_get_github_repository_settings()" in err
 
     def test_true_and_1_are_different_values(
-        self, ctx: Context, project: Path, capsys: pytest.CaptureFixture
+        self, project: Path, capsys: pytest.CaptureFixture
     ) -> None:
-        with ctx:
-            err = _sync_error(BoolAndIntClash(), project, capsys)
+        err = sync_error(BoolAndIntClash, project, capsys)
 
         assert "'allow_squash_merge'" in err
         assert "BugSpace as True" in err
@@ -375,7 +361,7 @@ class TestBlockClash:
                 "    # your own labels go below\n",
                 '    - name: Deploy\n      color: "ffffff"\n      description: Mine\n',
             )
-            err = _sync_error(DeploySpace(), project, capsys)
+        err = sync_error(DeploySpace, project, capsys)
 
         assert "'Deploy'" in err
         assert "'labels'" in err
@@ -392,7 +378,7 @@ class TestBlockClash:
                 "    # your own repository settings go below\n",
                 "    squash_merge_commit_title: PR_TITLE\n",
             )
-            err = _sync_error(DeploySpace(), project, capsys)
+        err = sync_error(DeploySpace, project, capsys)
 
         assert "'squash_merge_commit_title'" in err
         assert "'repository'" in err

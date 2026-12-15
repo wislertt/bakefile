@@ -1,5 +1,3 @@
-import contextlib
-from collections.abc import Generator
 from dataclasses import replace
 from pathlib import Path
 from typing import Any
@@ -7,8 +5,6 @@ from typing import Any
 import pytest
 import yaml
 
-from bake.cli.common.context import context
-from bake.ui.logger import strip_ansi
 from bakelib import GitHubLabel, GitHubSettingsSpace
 from bakelib.spaces.base import BaseSpace, CiStep, TokenPermission
 from bakelib.spaces.github_actions import (
@@ -26,7 +22,7 @@ from bakelib.spaces.github_actions import (
     ZervFlowJobs,
     ZervFlowWorkflow,
 )
-from tests.utils.cli import exit_code
+from tests.utils.sync import in_project, sync_error
 
 SETTINGS = ".github/settings.yml"
 CI = ".github/workflows/ci.yml"
@@ -36,25 +32,10 @@ class FlowWithSettings(GitHubSettingsSpace, ZervFlowGitHubActionsSpace):
     bake_manage_content = True
 
 
-@contextlib.contextmanager
-def _in_project(project: Path) -> Generator[None]:
-    with context(chdir=project, dry_run=False), pytest.MonkeyPatch.context() as mp:
-        mp.chdir(project)
-        yield
-
-
 def _settings(space_cls: type[BaseSpace], project: Path) -> Any:
-    with _in_project(project):
+    with in_project(project):
         space_cls().managed_content_sync()
     return yaml.safe_load((project / SETTINGS).read_text())
-
-
-def _sync_error(space_cls: type[BaseSpace], project: Path, capsys: pytest.CaptureFixture) -> str:
-    with _in_project(project):
-        code = exit_code(space_cls().managed_content_sync)
-    assert code == 2
-    assert not (project / SETTINGS).exists()
-    return strip_ansi(capsys.readouterr().err)
 
 
 DEPLOY_JOB = """\
@@ -230,7 +211,7 @@ class TestLabelClash:
     def test_two_jobs_declaring_one_label_differently_fail_naming_both(
         self, tmp_path: Path, capsys: pytest.CaptureFixture
     ) -> None:
-        err = _sync_error(TwoJobsOneLabel, tmp_path, capsys)
+        err = sync_error(TwoJobsOneLabel, tmp_path, capsys)
 
         assert "zerv flow ci" in err
         assert "'deploy-staging'" in err
@@ -241,7 +222,7 @@ class TestLabelClash:
     def test_a_clash_across_workflows_names_both_workflows(
         self, tmp_path: Path, capsys: pytest.CaptureFixture
     ) -> None:
-        err = _sync_error(CdJobOtherLabel, tmp_path, capsys)
+        err = sync_error(CdJobOtherLabel, tmp_path, capsys)
 
         assert "ci job 'check-deploy-label' and cd job 'notify'" in err
         assert "'Deploy'" in err
@@ -262,7 +243,7 @@ class TestSpaceAndFlowClash:
     def test_a_space_and_a_flow_job_declaring_one_label_differently_fail_naming_both_spaces(
         self, tmp_path: Path, capsys: pytest.CaptureFixture
     ) -> None:
-        err = " ".join(_sync_error(SpaceAndFlowClash, tmp_path, capsys).split())
+        err = sync_error(SpaceAndFlowClash, tmp_path, capsys)
 
         assert "declared by both ZervFlowGitHubActionsSpace as 'deploy'" in err
         assert "ShipLabelSpace as 'Deploy'" in err
@@ -271,7 +252,7 @@ class TestSpaceAndFlowClash:
     def test_two_clashing_jobs_are_named_before_a_clashing_space(
         self, tmp_path: Path, capsys: pytest.CaptureFixture
     ) -> None:
-        err = _sync_error(SpaceAndTwoJobsClash, tmp_path, capsys)
+        err = sync_error(SpaceAndTwoJobsClash, tmp_path, capsys)
 
         assert "'deploy-staging' and 'smoke-staging'" in err
         assert "ShipLabelSpace" not in err

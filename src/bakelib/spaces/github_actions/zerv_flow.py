@@ -17,6 +17,7 @@ from bakelib.managed_content import (
     exit_on_error,
 )
 from bakelib.spaces.base import GitHubLabel
+from bakelib.spaces.base._github_settings import describe_entry, find_clash
 from bakelib.spaces.base.steps import BuildTarget, CiWorkflow
 from bakelib.utils import Fetch
 
@@ -293,43 +294,34 @@ def _declared_jobs(workflow_name: str, workflow: ZervFlowWorkflow) -> dict[str, 
     return declared
 
 
-def _label_value(label: GitHubLabel) -> str:
-    return f"colour {label.color!r}, description {label.description!r}"
-
-
 def _label_clash(
-    first: tuple[str, str, GitHubLabel], workflow_name: str, job_name: str, label: GitHubLabel
+    first: tuple[tuple[str, str], GitHubLabel], second: tuple[tuple[str, str], GitHubLabel]
 ) -> ManagedContentError:
-    first_workflow, first_job, first_label = first
+    (first_workflow, first_job), first_label = first
+    (workflow, job), label = second
     where = (
-        f"zerv flow {workflow_name}: jobs {first_job!r} and {job_name!r}"
-        if first_workflow == workflow_name
-        else f"zerv flow: {first_workflow} job {first_job!r} and {workflow_name} job {job_name!r}"
+        f"zerv flow {workflow}: jobs {first_job!r} and {job!r}"
+        if first_workflow == workflow
+        else f"zerv flow: {first_workflow} job {first_job!r} and {workflow} job {job!r}"
     )
     return ManagedContentError(
-        f"{where} declare label {label.name!r} differently ({_label_value(first_label)}; "
-        f"{_label_value(label)}); give both jobs one value, or drop the label from one in "
+        f"{where} declare one label differently, as {describe_entry(first_label)} and as "
+        f"{describe_entry(label)}; give both jobs one value, or drop the label from one in "
         f"`_get_zerv_flow_jobs()`"
     )
 
 
 def _job_labels(jobs: ZervFlowJobs) -> list[GitHubLabel]:
-    declarations = (
-        (workflow_name, job.name, label)
+    declared = [
+        ((workflow_name, job.name), label)
         for workflow_name in WORKFLOW_PATHS
         for section in _sections_of(getattr(jobs, workflow_name))
         for job in section.jobs
         for label in job.labels
-    )
-    # keyed regardless of case, as GitHub keeps one label per name
-    first: dict[str, tuple[str, str, GitHubLabel]] = {}
-    labels: list[GitHubLabel] = []
-    for workflow_name, job_name, label in declarations:
-        seen = first.setdefault(label.name.casefold(), (workflow_name, job_name, label))[2]
-        if (seen.color, seen.description) != (label.color, label.description):
-            raise _label_clash(first[label.name.casefold()], workflow_name, job_name, label)
-        labels.append(label)
-    return labels
+    ]
+    if clash := find_clash(declared):
+        raise _label_clash(*clash)
+    return [label for _, label in declared]
 
 
 def _render_sections(workflow_name: str, workflow: ZervFlowWorkflow) -> str:

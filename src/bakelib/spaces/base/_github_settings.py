@@ -1,5 +1,7 @@
 import re
+from collections.abc import Iterable
 from dataclasses import dataclass
+from typing import TypeVar
 
 from ._managed_content import _ManagedContentSpace
 
@@ -46,6 +48,38 @@ class GitHubRepositorySetting:
             type(other.value),
             other.value,
         )
+
+
+_Declarer = TypeVar("_Declarer")
+_Entry = TypeVar("_Entry", GitHubLabel, GitHubRepositorySetting)
+
+
+def entry_key(entry: GitHubLabel | GitHubRepositorySetting) -> str:
+    # GitHub keeps one label per name regardless of case
+    return entry.name.casefold() if isinstance(entry, GitHubLabel) else entry.key
+
+
+def describe_entry(entry: GitHubLabel | GitHubRepositorySetting) -> str:
+    if isinstance(entry, GitHubLabel):
+        return f"{entry.name!r} (colour {entry.color!r}, description {entry.description!r})"
+    return repr(entry.value)
+
+
+def _differ(entry: GitHubLabel | GitHubRepositorySetting, other: object) -> bool:
+    if isinstance(entry, GitHubLabel) and isinstance(other, GitHubLabel):
+        return (entry.color, entry.description) != (other.color, other.description)
+    return entry != other
+
+
+def find_clash(
+    declared: Iterable[tuple[_Declarer, _Entry]],
+) -> tuple[tuple[_Declarer, _Entry], tuple[_Declarer, _Entry]] | None:
+    first: dict[str, tuple[_Declarer, _Entry]] = {}
+    for declarer, entry in declared:
+        seen = first.setdefault(entry_key(entry), (declarer, entry))
+        if _differ(entry, seen[1]):
+            return seen, (declarer, entry)
+    return None
 
 
 class _GitHubSettingsSpace(_ManagedContentSpace):

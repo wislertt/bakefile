@@ -1,7 +1,7 @@
 import json
 import shutil
 import textwrap
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Iterable, Mapping
 from dataclasses import replace
 from functools import partial
 from pathlib import Path
@@ -17,6 +17,7 @@ from bakelib.spaces.base import (
     SetupDevStep,
     SetupDevSteps,
 )
+from bakelib.spaces.base._github_settings import describe_entry, entry_key, find_clash
 from bakelib.utils import Fetch
 
 _SETTINGS = ".github/settings.yml"
@@ -29,7 +30,6 @@ def _scalar(text: str) -> str:
     # pre-3.15-lazy
     import yaml
 
-    # plain where YAML reads the text back unchanged, else a double-quoted string
     try:
         plain = "\n" not in text and yaml.safe_load(text) == text
     except yaml.YAMLError:
@@ -82,42 +82,28 @@ def _listed_label_names() -> set[str] | Skip | None:
     }
 
 
-def _declarers(space: object, method: str) -> list[tuple[type, _Entry]]:
-    # a class owns what its override returns minus what the next override returns
+def _declared_by_class(space: object, method: str) -> list[tuple[type, _Entry]]:
     overriders = [cls for cls in type(space).__mro__ if method in vars(cls)]
     returned: list[list[_Entry]] = [getattr(cls, method)(space) for cls in overriders]
-    owned: list[tuple[type, _Entry]] = []
+    added: list[tuple[type, _Entry]] = []
     for index, cls in enumerate(overriders):
-        below = returned[index + 1] if index + 1 < len(returned) else []
-        owned += [(cls, entry) for entry in returned[index] if entry not in below]
-    return [pair for pair in owned if pair[1] in returned[0]] if returned else []
+        inherited = returned[index + 1] if index + 1 < len(returned) else []
+        added += [(cls, entry) for entry in returned[index] if entry not in inherited]
+    return [pair for pair in added if pair[1] in returned[0]] if returned else []
 
 
-def _check_clashes(
-    declared: Sequence[tuple[type, _Entry]],
-    key: Callable[[_Entry], str],
-    value: Callable[[_Entry], object],
-    describe: Callable[[_Entry], str],
-    kind: str,
-    method: str,
-) -> None:
-    first: dict[str, tuple[type, _Entry]] = {}
-    for cls, entry in declared:
-        seen_cls, seen = first.setdefault(key(entry), (cls, entry))
-        if value(seen) != value(entry):
-            raise ManagedContentError(
-                f"GitHub settings: {kind} {key(seen)!r} is declared by both "
-                f"{seen_cls.__name__} as {describe(seen)} and {cls.__name__} as "
-                f"{describe(entry)}; drop one of the two in `{method}`"
-            )
+def _class_by_key(space: object, method: str) -> dict[str, type]:
+    return {entry_key(entry): cls for cls, entry in reversed(_declared_by_class(space, method))}
 
 
-def _describe_label(label: GitHubLabel) -> str:
-    return f"{label.name!r} (color {label.color!r}, description {label.description!r})"
-
-
-def _describe_setting(setting: GitHubRepositorySetting) -> str:
-    return repr(setting.value)
+def _check_clashes(space: object, kind: str, method: str) -> None:
+    if clash := find_clash(_declared_by_class(space, method)):
+        (first_cls, first), (cls, entry) = clash
+        raise ManagedContentError(
+            f"GitHub settings: {kind} {entry_key(first)!r} is declared by both "
+            f"{first_cls.__name__} as {describe_entry(first)} and {cls.__name__} as "
+            f"{describe_entry(entry)}; drop one of the two in `{method}()`"
+        )
 
 
 def _block_yaml(blocks: Mapping[str, str], block: str) -> Any:
@@ -155,19 +141,10 @@ def _check_blocks(
             )
 
 
-def _unique_labels(labels: list[GitHubLabel]) -> list[GitHubLabel]:
-    unique: dict[tuple[str, str, str], GitHubLabel] = {}
-    for label in sorted(labels, key=lambda label: (label.name.casefold(), label.name)):
-        # GitHub keeps one label per name regardless of case
-        unique.setdefault((label.name.casefold(), label.color, label.description), label)
-    return list(unique.values())
-
-
-def _unique_settings(settings: list[GitHubRepositorySetting]) -> list[GitHubRepositorySetting]:
-    unique: dict[tuple[str, type, bool | str | int], GitHubRepositorySetting] = {}
-    for setting in sorted(settings, key=lambda setting: setting.key):
-        # keyed by type too, since True == 1
-        unique.setdefault((setting.key, type(setting.value), setting.value), setting)
+def _unique(entries: Iterable[_Entry]) -> list[_Entry]:
+    unique: dict[str, _Entry] = {}
+    for entry in entries:
+        unique.setdefault(entry_key(entry), entry)
     return list(unique.values())
 
 
@@ -179,47 +156,29 @@ class GitHubSettingsSpace(BaseSpace):
         return {**super()._get_managed_files(), _SETTINGS: self._github_settings()}
 
     def _github_settings(self) -> ManagedFile:
-        _check_clashes(
-            _declarers(self, "_get_github_labels"),
-            lambda label: label.name.casefold(),
-            lambda label: (label.color, label.description),
-            _describe_label,
-            "label",
-            "_get_github_labels()",
-        )
-        _check_clashes(
-            _declarers(self, "_get_github_repository_settings"),
-            lambda setting: setting.key,
-            # typed, since True == 1
-            lambda setting: (type(setting.value), setting.value),
-            _describe_setting,
-            "repository setting",
-            "_get_github_repository_settings()",
+        _check_clashes(self, "label", "_get_github_labels")
+        _check_clashes(self, "repository setting", "_get_github_repository_settings")
+        declared_settings = sorted(self._get_github_repository_settings(), key=entry_key)
+        declared_labels = sorted(
+            self._get_github_labels(), key=lambda label: (entry_key(label), label.name)
         )
         settings = ManagedFile(__package__, "github-settings.yml")
-        # sorted, so the file does not depend on base order
-        for setting in _unique_settings(self._get_github_repository_settings()):
+        for setting in _unique(declared_settings):
             settings = settings.insert("github_repository_settings", _setting_text(setting))
-        for label in _unique_labels(self._get_github_labels()):
+        for label in _unique(declared_labels):
             settings = settings.insert("github_labels", _label_text(label))
         return settings
 
     def _managed_content(self, fetch: Fetch) -> ManagedContent:
         content = super()._managed_content(fetch)
-        labels = {
-            label.name.casefold(): cls
-            for cls, label in reversed(_declarers(self, "_get_github_labels"))
-        }
-        settings = {
-            setting.key: cls
-            for cls, setting in reversed(_declarers(self, "_get_github_repository_settings"))
-        }
-        # the repo block is the app's catch-all, so it is not read
-        check = partial(_check_blocks, labels, settings)
+        check = partial(
+            _check_blocks,
+            _class_by_key(self, "_get_github_labels"),
+            _class_by_key(self, "_get_github_repository_settings"),
+        )
         return replace(content, checks={**content.checks, _SETTINGS: check})
 
     def _get_setup_dev_steps(self, **options: object) -> SetupDevSteps:
-        # alone, after the install batch
         check = SetupDevStep(
             self._compare_github_labels,
             at="project",
@@ -228,7 +187,6 @@ class GitHubSettingsSpace(BaseSpace):
         return super()._get_setup_dev_steps(**options).add({"github-settings": check})
 
     def _compare_github_labels(self) -> Skip | Warn | None:
-        # CI makes no label API calls, so its token needs no extra permission
         if bake_settings.github_actions:
             return Skip("in GitHub Actions")
         if shutil.which("gh") is None:
@@ -245,7 +203,6 @@ class GitHubSettingsSpace(BaseSpace):
             dry_run=False,
         )
         if result.returncode != 0:
-            # logged out, offline or no GitHub remote: a check that cannot run never nags
             lines = (result.stderr or "").strip().splitlines()
             return Skip(lines[0] if lines else "gh label list failed")
         on_github = {label["name"] for label in json.loads(result.stdout or "[]")}
