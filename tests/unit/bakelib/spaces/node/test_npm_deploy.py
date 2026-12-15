@@ -14,8 +14,8 @@ from bake.ui.logger import strip_ansi
 from bake.ui.look import MARKS
 from bake.utils.settings import bake_settings
 from bakelib import NodeLibSpace
+from bakelib.spaces.lib import registry
 from bakelib.spaces.node import NpmPublisher, Rehearsal
-from bakelib.spaces.node import npm as npm_module
 from bakelib.spaces.node import verdaccio as verdaccio_module
 from tests.utils.stepped import invoke, step_rows
 
@@ -64,19 +64,15 @@ class FakeNpm:
     def __init__(self) -> None:
         self.commands: list[list[str]] = []
         self.cli_version = "11.21.3"
-        # spec to version npm serves for it
-        self.registry: dict[str, str] = {}
+        self.served: dict[str, str] = {}
         self.attempts: list[str] = []
         self.uploads: list[tuple[str, str]] = []
         self.sleeps: list[float] = []
-        # stderr of every `npm view`, which then exits 1: the registry did not answer
         self.view_failure: str | None = None
-        # how many more `npm view` lookups miss each new upload before npm serves it
         self.publish_lag = 0
         self.hidden: dict[str, int] = {}
         self.hidden_at_main_publish: list[str] = []
         self.containers: set[str] = set()
-        # the Verdaccio config.yaml as each `docker run` mounted it
         self.verdaccio_configs: list[str] = []
         self.npmrc_paths: set[str] = set()
         self.ping_failures = 0
@@ -84,7 +80,6 @@ class FakeNpm:
 
     def run(self, ctx: Context, cmd: Any, **kwargs: Any) -> subprocess.CompletedProcess[str]:
         args = cmd.split() if isinstance(cmd, str) else [str(part) for part in cmd]
-        # dry_run=False runs a read-only command even under bake -n
         if ctx.obj.dry_run and kwargs.get("dry_run") is not False:
             return _done(args)
         self.commands.append(args)
@@ -128,10 +123,10 @@ class FakeNpm:
             return _done(args, code=1, stderr=self.view_failure)
         if self.hidden.get(spec, 0) > 0:
             self.hidden[spec] -= 1
-        elif spec in self.registry:
-            return _done(args, f"{self.registry[spec]}\n")
+        elif spec in self.served:
+            return _done(args, f"{self.served[spec]}\n")
         name = spec.rsplit("@", 1)[0]
-        if any(known.rsplit("@", 1)[0] == name for known in self.registry):
+        if any(known.rsplit("@", 1)[0] == name for known in self.served):
             # npm answers an unknown version of a known package with nothing, exit 0
             return _done(args)
         return _done(args, code=1, stderr=f"npm error code E404\nnpm error 404 '{spec}'\n")
@@ -145,13 +140,13 @@ class FakeNpm:
             manifest = json.loads(member.read())
         spec = f"{manifest['name']}@{manifest['version']}"
         self.attempts.append(spec)
-        if spec in self.registry:
+        if spec in self.served:
             return _done(args, code=1, stderr="npm error code E403\n")
         if manifest["name"] == MAIN:
             self.hidden_at_main_publish = [
                 known for known, misses in self.hidden.items() if misses > 0 and known != spec
             ]
-        self.registry[spec] = manifest["version"]
+        self.served[spec] = manifest["version"]
         if self.publish_lag:
             self.hidden[spec] = self.publish_lag
         self.uploads.append((spec, tag))
@@ -168,7 +163,7 @@ def _done(
 def npm(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> FakeNpm:
     fake = FakeNpm()
     monkeypatch.setattr(Context, "run", lambda ctx, cmd, **kwargs: fake.run(ctx, cmd, **kwargs))
-    monkeypatch.setattr(npm_module, "_sleep", fake.sleeps.append)
+    monkeypatch.setattr(registry, "_sleep", fake.sleeps.append)
     monkeypatch.setattr(verdaccio_module, "_sleep", fake.sleeps.append)
     monkeypatch.setattr(verdaccio_module, "_free_port", lambda: VERDACCIO_PORT)
     monkeypatch.setattr(tempfile, "tempdir", str(tmp_path / "temp"))
@@ -338,7 +333,6 @@ def test_a_real_upload_publishes_each_tarball_in_phase_order_under_its_dist_tag(
 
 @pytest.fixture
 def in_github_actions(monkeypatch: pytest.MonkeyPatch, log_console: None) -> None:
-    # after log_console, which sets it off for plain output
     _ = log_console
     monkeypatch.setattr(bake_settings, "github_actions", True)
 
@@ -357,7 +351,7 @@ def test_a_real_upload_outside_github_actions_is_refused_with_a_dry_run_hint(
 def test_skips_the_packages_npm_already_has_looking_them_up_past_its_cache(
     npm: FakeNpm, real_ctx: Context
 ) -> None:
-    npm.registry[f"{PLATFORMS[0]}@1.2.3"] = "1.2.3"
+    npm.served[f"{PLATFORMS[0]}@1.2.3"] = "1.2.3"
 
     code, output = _deploy(real_ctx, "1.2.3", "npm")
 
@@ -389,7 +383,7 @@ def test_a_rerun_racing_npm_lag_skips_a_package_npm_refuses_as_already_published
     npm: FakeNpm, real_ctx: Context
 ) -> None:
     spec = f"{PLATFORMS[0]}@1.2.3-rc.1"
-    npm.registry[spec] = "1.2.3-rc.1"
+    npm.served[spec] = "1.2.3-rc.1"
     npm.hidden[spec] = 1
 
     code, output = _deploy(real_ctx, "1.2.3-rc.1", "npm")
@@ -406,7 +400,7 @@ def test_a_publish_npm_refuses_for_a_version_it_does_not_serve_fails(
     npm: FakeNpm, real_ctx: Context
 ) -> None:
     spec = f"{PLATFORMS[0]}@1.2.3-rc.1"
-    npm.registry[spec] = "1.2.3-rc.1"
+    npm.served[spec] = "1.2.3-rc.1"
     npm.hidden[spec] = 2
 
     code, output = _deploy(real_ctx, "1.2.3-rc.1", "npm")
@@ -603,7 +597,6 @@ REHEARSAL_STEPS = [
 
 
 def _row_names(output: str) -> list[str]:
-    # a bake -n row starts with the start mark, a run's with its outcome
     rows = [line for line in output.splitlines() if line.startswith(f"{MARKS.start} ")]
     return [" ".join(row.split()[1:3]) for row in rows or step_rows(output)]
 

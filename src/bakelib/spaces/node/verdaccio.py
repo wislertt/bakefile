@@ -15,7 +15,6 @@ from bake import console
 if TYPE_CHECKING:
     from bake.cli.common.context import Context
 
-# Renovate bumps the digest through a custom manager in .github/renovate.json5
 VERDACCIO_IMAGE = (
     "verdaccio/verdaccio:6@sha256:12aa308710fae79576f9901bdcf5caf06dcb2abee52f6d6a25c2ee98fff32614"
 )

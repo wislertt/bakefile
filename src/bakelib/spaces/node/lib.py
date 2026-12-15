@@ -10,17 +10,14 @@ from bake.ui.run.step import mark_step
 from bake.utils.settings import bake_settings
 from bakelib.spaces.base import RegistryJob, TokenPermission
 from bakelib.spaces.lib import BaseLibSpace, Publisher
-from bakelib.spaces.lib.registry import (
-    NPM_REGISTRY,
-    NPM_RETRY_LIMIT_SECONDS,
-    NPM_RETRY_SECONDS,
-    check_registry_has_packages,
-)
+from bakelib.spaces.lib.registry import NPM_REGISTRY, check_registry_has_packages
 
 from .npm import (
     LOCAL_NPM,
     MIN_NPM_CLI_TEXT,
     NPM,
+    NPM_RETRY_LIMIT_SECONDS,
+    NPM_RETRY_SECONDS,
     NpmPublisher,
     PhaseReport,
     refuse_build_metadata,
@@ -32,7 +29,6 @@ from .verdaccio import VERDACCIO_IMAGE, Verdaccio
 if TYPE_CHECKING:
     from bake.cli.common.context import Context
 
-# the release binaries come from each build leg's artifact
 LOCAL_NPM_JOB = RegistryJob({}, publisher=NpmPublisher, dist="by-target")
 NPM_JOB = RegistryJob(
     {"id-token": TokenPermission("write", "upload by trusted publishing")},
@@ -49,51 +45,56 @@ NO_OIDC = (
 )
 # where a real run's Verdaccio would listen, for the commands a dry run prints
 VERDACCIO_DRY_RUN_URL = "http://127.0.0.1:<port>/"
+UPLOAD_NPM_ARGS = {NPM: NPM_ARGS, LOCAL_NPM: ("--registry", VERDACCIO_DRY_RUN_URL)}
 
 
 @dataclass
-class _Packed:
+class _Upload:
+    ctx: "Context"
+    registry: str
+    version: str
+    dry_run: bool = False
     phases: list[list[Path]] = field(default_factory=list)
 
+    @property
+    def npm_args(self) -> Sequence[str]:
+        return UPLOAD_NPM_ARGS[self.registry]
 
-def _publish(
-    ctx: "Context",
-    publisher: NpmPublisher,
-    step: str,
-    phases: Sequence[Sequence[Path]],
-    version: str,
-    npm_args: Sequence[str],
-    *,
-    dry_run: bool = False,
-) -> PhaseReport:
-    report = publisher.publish_phases(
-        ctx, phases, version, npm_args, dry_run=dry_run or ctx.dry_run
-    )
-    console.info(f"{step}: {report.summary()}", markup=False)
-    mark_step("passed", report.summary())
-    return report
+    def publish(self, step: str, phases: Sequence[Sequence[Path]] | None = None) -> PhaseReport:
+        dry_run = self.dry_run or self.ctx.dry_run
+        if self.registry == NPM and not (dry_run or bake_settings.github_actions):
+            console.error(NO_OIDC, markup=False)
+            raise typer.Exit(1)
+        report = NpmPublisher(self.registry).publish_phases(
+            self.ctx,
+            self.phases if phases is None else phases,
+            self.version,
+            self.npm_args,
+            dry_run=dry_run,
+        )
+        console.info(f"{step}: {report.summary()}", markup=False)
+        mark_step("passed", report.summary())
+        return report
 
 
 @dataclass
-class Rehearsal:
-    ctx: "Context"
-    version: str
-    verdaccio: Verdaccio
-    _packed: _Packed
+class Rehearsal(_Upload):
+    verdaccio: Verdaccio = field(kw_only=True)
 
     @property
-    def phases(self) -> list[list[Path]]:
-        return self._packed.phases
+    def npm_args(self) -> Sequence[str]:
+        return self.verdaccio.npm_args
 
-    def publish(self, step: str, phases: Sequence[Sequence[Path]] | None = None) -> PhaseReport:
-        return _publish(
-            self.ctx,
-            NpmPublisher(LOCAL_NPM),
-            step,
-            self.phases if phases is None else phases,
-            self.version,
-            self.verdaccio.npm_args,
-        )
+
+def _npm_publish_step(upload: _Upload, *, after: str, target: str) -> Step:
+    def publish() -> None:
+        upload.publish("npm-publish")
+
+    return Step(
+        publish,
+        after=after,
+        help=f"Upload every Publish phase in order to {target}, skipping what it has",
+    )
 
 
 class NodeLibSpace(BaseLibSpace):
@@ -133,50 +134,21 @@ class NodeLibSpace(BaseLibSpace):
         )
         if version is None or registry not in NpmPublisher.valid_registries:
             return steps
-        packed = _Packed()
-        steps.add(self._npm_pack_steps(registry, version, packed))
         if registry == LOCAL_NPM and not dry_run:
-            rehearsal = Rehearsal(self.ctx, version, Verdaccio(self.ctx), packed)
+            rehearsal = Rehearsal(self.ctx, LOCAL_NPM, version, verdaccio=Verdaccio(self.ctx))
+            steps.add(self._npm_pack_steps(rehearsal))
             return self._add_rehearsal_steps(steps, rehearsal).add_context(
                 "verdaccio",
                 rehearsal.verdaccio.removed_at_exit,
                 help="Removes the Verdaccio container, even after a failed step",
             )
-        # a local-npm dry run starts no container, so like npm's it only prints the publishes
-        npm_args = NPM_ARGS if registry == NPM else ("--registry", VERDACCIO_DRY_RUN_URL)
-        publisher = NpmPublisher(registry)
-
-        def publish() -> None:
-            if registry == NPM and not (
-                dry_run or self.ctx.dry_run or bake_settings.github_actions
-            ):
-                console.error(NO_OIDC, markup=False)
-                raise typer.Exit(1)
-            _publish(
-                self.ctx,
-                publisher,
-                "npm-publish",
-                packed.phases,
-                version,
-                npm_args,
-                dry_run=dry_run,
-            )
-
+        upload = _Upload(self.ctx, registry, version, dry_run)
+        steps.add(self._npm_pack_steps(upload))
         return steps.add(
-            {
-                "npm-publish": Step(
-                    publish,
-                    after="npm-pack",
-                    help=f"Upload every Publish phase in order to {registry}, skipping what it has",
-                )
-            }
+            {"npm-publish": _npm_publish_step(upload, after="npm-pack", target=registry)}
         )
 
-    # a subclass adds steps around the Rehearsal publish here, then extends their waiters
     def _add_rehearsal_steps(self, steps: Steps[Step], rehearsal: Rehearsal) -> Steps[Step]:
-        def publish() -> None:
-            rehearsal.publish("npm-publish")
-
         return steps.add(
             {
                 "verdaccio-start": Step(
@@ -184,10 +156,8 @@ class NodeLibSpace(BaseLibSpace):
                     after="npm-pack",
                     help=f"Start Verdaccio from {VERDACCIO_IMAGE.split('@')[0]} at its digest",
                 ),
-                "npm-publish": Step(
-                    publish,
-                    after="verdaccio-start",
-                    help="Upload every Publish phase in order to Verdaccio, skipping what it has",
+                "npm-publish": _npm_publish_step(
+                    rehearsal, after="verdaccio-start", target="Verdaccio"
                 ),
                 "npm-rehearse": Step(
                     lambda: self._npm_rehearse(rehearsal.verdaccio.url, rehearsal.version),
@@ -219,15 +189,14 @@ class NodeLibSpace(BaseLibSpace):
             }
         )
 
-    def _npm_pack_steps(self, registry: str, version: str, packed: _Packed) -> dict[str, Step]:
+    def _npm_pack_steps(self, upload: _Upload) -> dict[str, Step]:
         def check_version() -> None:
-            refuse_build_metadata(version)
-            # Verdaccio is a Test registry: a pull request rehearses `latest` there
-            if registry == NPM:
-                refuse_release_on_pull_request(version)
+            refuse_build_metadata(upload.version)
+            if upload.registry == NPM:
+                refuse_release_on_pull_request(upload.version)
 
         def pack() -> None:
-            packed.phases = self._npm_publish_phases(version)
+            upload.phases = self._npm_publish_phases(upload.version)
 
         return {
             "npm-version-check": Step(

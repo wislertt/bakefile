@@ -2,7 +2,6 @@ import json
 import shlex
 import subprocess
 import tarfile
-import time
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -13,7 +12,7 @@ import typer
 from bake import console
 from bake.utils.settings import bake_settings
 from bakelib.spaces.lib.publisher import Publisher
-from bakelib.spaces.lib.registry import NPM_RETRY_LIMIT_SECONDS, NPM_RETRY_SECONDS
+from bakelib.spaces.lib.registry import Retry
 
 if TYPE_CHECKING:
     import zerv
@@ -30,7 +29,9 @@ MIN_NPM_CLI_TEXT = ".".join(map(str, MIN_NPM_CLI))
 PULL_REQUEST_EVENT = "pull_request"
 # the npm error code of a package that has no such name: an answer, not a failed lookup
 NOT_FOUND = "E404"
-_sleep = time.sleep
+# npm serves a new version minutes after it accepts the upload
+NPM_RETRY_SECONDS = 10
+NPM_RETRY_LIMIT_SECONDS = 600
 
 
 def dist_tag(version: str) -> str:
@@ -85,6 +86,10 @@ def tarball_spec(tarball: Path) -> tuple[str, str]:
     return manifest["name"], manifest["version"]
 
 
+def _echo(notice: str) -> None:
+    console.echo(notice, highlight=False)
+
+
 @dataclass
 class PhaseReport:
     uploaded: list[str] = field(default_factory=list)
@@ -110,7 +115,6 @@ class NpmPublisher(Publisher):
         return {"NODE_AUTH_TOKEN": token}
 
     def _is_already_exists_error(self, result: subprocess.CompletedProcess[str]) -> bool:
-        # never read from error text: the registries word it differently, so ask before uploading
         _ = result
         return False
 
@@ -151,21 +155,11 @@ class NpmPublisher(Publisher):
         dry_run: bool = False,
     ) -> PhaseReport:
         report = PhaseReport()
-        tag = dist_tag(version)
         for index, phase in enumerate(phases):
-            names: list[str] = []
-            for tarball in phase:
-                name, packed = tarball_spec(tarball)
-                spec = f"{name}@{packed}"
-                if packed != version:
-                    console.error(
-                        f"{tarball.name} holds {spec}, not version {version}.", markup=False
-                    )
-                    raise typer.Exit(1)
-                names.append(name)
-                self._publish_tarball(
-                    ctx, tarball, name, spec, version, tag, npm_args, report, dry_run=dry_run
-                )
+            names = [
+                self._publish_tarball(ctx, tarball, version, npm_args, report, dry_run=dry_run)
+                for tarball in phase
+            ]
             if not dry_run and index < len(phases) - 1:
                 self.wait_until_served(ctx, names, version, npm_args)
         return report
@@ -174,34 +168,38 @@ class NpmPublisher(Publisher):
         self,
         ctx: "Context",
         tarball: Path,
-        name: str,
-        spec: str,
         version: str,
-        tag: str,
         npm_args: Sequence[str],
         report: PhaseReport,
         *,
         dry_run: bool,
-    ) -> None:
+    ) -> str:
+        name, packed = tarball_spec(tarball)
+        spec = f"{name}@{packed}"
+        if packed != version:
+            console.error(f"{tarball.name} holds {spec}, not version {version}.", markup=False)
+            raise typer.Exit(1)
+        tag = dist_tag(version)
         # without ./ or an absolute path npm reads a tarball path as a GitHub shorthand
         command = ["npm", "publish", tarball.resolve().as_posix(), "--tag", tag, *npm_args]
         if dry_run:
             console.echo(f"Would publish {spec} under {tag}", highlight=False)
             console.echo(f"  {shlex.join(command)}", highlight=False)
             report.planned.append(spec)
-            return
+            return name
         if not self.has_version(ctx, name, version, npm_args):
             result = ctx.run(command, check=False, capture_output=True)
             if result.returncode == 0:
                 console.echo(f"Uploaded {spec} under {tag}", highlight=False)
                 report.uploaded.append(spec)
-                return
+                return name
             # a re-run inside npm's publish lag sees the version missing, then npm refuses it
             if not self.has_version(ctx, name, version, npm_args):
                 console.error(f"Publishing {spec} to {self.registry} failed.", markup=False)
                 raise typer.Exit(1)
         console.echo(f"Skipped {spec}: already on {self.registry}", highlight=False)
         report.skipped.append(spec)
+        return name
 
     # npm accepts a publish with 202 and serves it minutes later; a phase waits for the one before
     def wait_until_served(
@@ -211,30 +209,32 @@ class NpmPublisher(Publisher):
             f"Waiting for {len(names)} packages at {version} to show on {self.registry}",
             highlight=False,
         )
-        missing = list(names)
-        waited = 0
-        while missing := [
-            name for name in missing if not self.has_version(ctx, name, version, npm_args)
-        ]:
-            if waited >= NPM_RETRY_LIMIT_SECONDS:
-                console.error(
-                    f"{', '.join(missing)} at {version} not served after {waited}s, so the next "
-                    "phase is not published. Re-run the job once npm serves them.",
-                    markup=False,
-                )
-                raise typer.Exit(1)
-            console.echo(
-                f"{len(missing)} not served yet, checking again in {NPM_RETRY_SECONDS}s",
-                highlight=False,
+        retry = Retry(NPM_RETRY_SECONDS, NPM_RETRY_LIMIT_SECONDS, say=_echo)
+        missing = self._unserved(ctx, names, version, npm_args)
+        while missing and retry.again(
+            f"{len(missing)} not served yet, checking again in {retry.seconds}s"
+        ):
+            missing = self._unserved(ctx, missing, version, npm_args)
+        if missing:
+            console.error(
+                f"{', '.join(missing)} at {version} not served after {retry.waited}s, so the next "
+                "phase is not published. Re-run the job once npm serves them.",
+                markup=False,
             )
-            _sleep(NPM_RETRY_SECONDS)
-            waited += NPM_RETRY_SECONDS
+            raise typer.Exit(1)
+
+    def _unserved(
+        self, ctx: "Context", names: Sequence[str], version: str, npm_args: Sequence[str]
+    ) -> list[str]:
+        return [name for name in names if not self.has_version(ctx, name, version, npm_args)]
 
 
 __all__ = [
     "LOCAL_NPM",
     "MIN_NPM_CLI_TEXT",
     "NPM",
+    "NPM_RETRY_LIMIT_SECONDS",
+    "NPM_RETRY_SECONDS",
     "PULL_REQUEST_EVENT",
     "NpmPublisher",
     "NpmRegistry",

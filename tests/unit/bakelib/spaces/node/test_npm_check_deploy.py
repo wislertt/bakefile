@@ -75,7 +75,6 @@ def test_missing_packages_are_reported_and_fail_after_ten_minutes_of_retries(
     assert starting(lines, "Present ") == [f"Present {MAIN}@1.2.3"]
     assert starting(lines, "Missing ") == [f"Missing {name}@1.2.3" for name in PLATFORMS]
     assert npm.slept == [10] * 60
-    # a retry asks again only for what is unconfirmed
     assert npm.asked.count(("npm", MAIN, "1.2.3")) == 1
 
 
