@@ -1,4 +1,5 @@
 import json
+import re
 import textwrap
 from pathlib import Path
 
@@ -14,7 +15,7 @@ from bakelib import ForeachCommand, MetaBakebook, SubBakebook
 bakebook = MetaBakebook(
     sub_bakebooks=[SubBakebook("a", env={"GREETING": "from-root"}), "b"],
     foreach_commands={
-        name: ForeachCommand() for name in ["stamp", "remark", "boom", "only-a"]
+        name: ForeachCommand() for name in ["stamp", "remark", "boom", "only-a", "check"]
     },
 )
 """
@@ -26,10 +27,25 @@ import sys
 import time
 from pathlib import Path
 
-from bake import Bakebook, command
+from bake import Bakebook, Step, Steps, Warn, command
+from bake.steps.runner import run_stepped
+
+
+def fail_if_marked() -> None:
+    if Path("check-fails").exists():
+        raise SystemExit(2)
 
 
 class LeafBakebook(Bakebook):
+    @command()
+    def check(self) -> None:
+        steps = {
+            "ruff": Step(lambda: None),
+            "ty": Step(lambda: Warn("2 issues")),
+            "mypy": Step(fail_if_marked),
+        }
+        run_stepped(self.ctx, "check", lambda: Steps(steps), fail_fast=False)
+
     @command()
     def stamp(self, note: str = "") -> None:
         start = time.time()
@@ -138,13 +154,14 @@ def test_foreach_runs_each_sub_bakebook_in_its_own_bake_process(monorepo: Path) 
     last = len(lines) - 1 - lines[::-1].index("first out")
     assert lines[last : last + 3] == ["first out", "then err", "last out"]
 
-    # each SubBakebook prints its own run summary inside its entry's output
+    # the root gathers each SubBakebook's summary after every result row, in declared order
     lines = bake_output(monorepo, "foreach", "-c", "1", "remark").splitlines()
     remarks = [i for i, line in enumerate(lines) if "remark from" in line]
     oks = (UNICODE_MARKS.ok, ASCII_MARKS.ok)
     results = [i for i, line in enumerate(lines) if line.startswith(oks)]
-    assert [lines[i].split("remark from ")[1] for i in remarks] == ["a", "b"]
-    assert remarks[0] < results[0] < remarks[1] < results[1]
+    assert [lines[i].split(": ", 1)[1] for i in remarks] == ["remark from a", "remark from b"]
+    assert [lines[i].split(": ", 1)[0] for i in remarks] == ["a", "b"]
+    assert results[-1] < remarks[0]
 
 
 LOCK_ROOT_BAKEFILE = """
@@ -197,3 +214,44 @@ def test_foreach_shows_one_sub_bakebook_waiting_for_the_others_machine_lock(
     assert output.count('waiting for machine lock "it-cache"') == 1
     fills = [json.loads((tmp_path / name / "fill.json").read_text()) for name in ["a", "b"]]
     assert not overlaps(*fills)
+
+
+def _root_summary(output: str) -> list[str]:
+    # the root's run summary follows the batch's count line and one blank line
+    lines = [line.rstrip() for line in output.splitlines()]
+    count = next(i for i, line in enumerate(lines) if re.match(r"\d+ passed", line))
+    start = lines.index("", count)
+    return [re.sub(r" in \d+\.\d+s$", " in 0.0s", line) for line in lines[start + 1 :]]
+
+
+def test_foreach_gathers_each_sub_bakebook_summary_at_the_root(
+    monorepo: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # captured output runs on a pty: without this every redraw of the live rows is counted
+    monkeypatch.setenv("TTY_INTERACTIVE", "0")
+    (monorepo / "a" / "check-fails").touch()
+    marks = UNICODE_MARKS if "\u2713" in bake_output(monorepo, "foreach", "stamp") else ASCII_MARKS
+    expected = [
+        f"{marks.fail} a: check  1 passed, 1 warned, 1 failed in 0.0s",
+        f"    {marks.fail} mypy (exit 2)",
+        f"    {marks.warn} ty",
+        f"  {marks.warn} a: ty: 2 issues",
+        f"{marks.warn} b: check  2 passed, 1 warned in 0.0s",
+        f"    {marks.warn} ty",
+        f"  {marks.warn} b: ty: 2 issues",
+    ]
+
+    for args in [["--no-fail-fast", "check"], ["--no-fail-fast", "-c", "1", "check"]]:
+        result = run(["bake", "foreach", *args], cwd=monorepo, check=False, capture_output=True)
+        output = (result.stdout or "") + (result.stderr or "")
+
+        # the exit code and the count are the batch's own, as before the roll-up
+        assert result.returncode == 1
+        assert re.search(r"^1 passed, 1 failed in ", output, re.MULTILINE)
+        assert _root_summary(output) == expected
+        # each SubBakebook's own summary is gone from its output: the root prints it once
+        assert output.count("2 issues") == 2
+
+    output = bake_output(monorepo, "foreach", "--include", "b", "check")
+    assert "a: " not in output
+    assert f"{marks.warn} b: ty: 2 issues" in output

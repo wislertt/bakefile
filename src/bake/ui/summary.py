@@ -1,6 +1,6 @@
 import json
 from collections.abc import Callable
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
 from typing import Any, Literal, Self
 
@@ -70,6 +70,20 @@ class StepsResult:
 
     def step_names(self) -> set[str]:
         return {*self.passed, *self.warned, *self.skipped, *(name for name, _ in self.failed)}
+
+    def qualified(self, source: str) -> "StepsResult":
+        return replace(
+            self,
+            passed=[_qualify(source, name) for name in self.passed],
+            warned=[_qualify(source, name) for name in self.warned],
+            failed=[(_qualify(source, name), code) for name, code in self.failed],
+            skipped=[_qualify(source, name) for name in self.skipped],
+            not_run=[_qualify(source, name) for name in self.not_run],
+        )
+
+
+def _qualify(source: str, name: str) -> str:
+    return f"{source}: {name}"
 
 
 @dataclass(frozen=True, slots=True)
@@ -145,7 +159,7 @@ class RunSummary:
         }
         path.write_text(json.dumps(content), encoding="utf-8")
 
-    def absorb(self, path: Path) -> list[StepsResult] | None:
+    def absorb(self, path: Path, *, source: str | None = None) -> list[StepsResult] | None:
         try:
             content = json.loads(path.read_text(encoding="utf-8"))
             entries = [
@@ -163,6 +177,8 @@ class RunSummary:
         except (OSError, ValueError, KeyError, TypeError):
             # the process that was to write it died first, or is a bake that does not know how
             return None
+        if source is not None:
+            entries = [_from_source(entry, source) for entry in entries]
         self._entries += entries
         return results
 
@@ -191,6 +207,14 @@ class RunSummary:
                     under.setdefault(later, []).append(entry)
                     break
         return under
+
+
+def _from_source(entry: SummaryEntry, source: str) -> SummaryEntry:
+    # an entry under a step names the source with the step, so it still finds its tally
+    if entry.under is not None:
+        return replace(entry, under=_qualify(source, entry.under))
+    prefix = escape(source) if entry.markup else source
+    return replace(entry, message=_qualify(prefix, entry.message))
 
 
 def _print_entry(entry: SummaryEntry, *, nested: bool = False) -> None:
