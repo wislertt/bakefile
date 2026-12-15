@@ -68,9 +68,8 @@ BASE_SKILLS = (
     "- **Domain docs**: multi-context. "
     "Read `docs/agents/domain.md` before naming a new class, command, option or step, "
     "or exploring code.\n"
-    "- **Debrief**: write one after every Implement, Automated review and "
-    "review-fix run, and every follow-up session that changes code on a spec's branch, "
-    "before opening a PR or resolving a ticket. "
+    "- **Debrief**: every session that changes the repo writes one before it reports "
+    "its work done, unless it has no fact to report. "
     "Read `docs/agents/debrief.md` before writing it.\n"
     '- **Retro**: read "Running a retro" in `docs/agents/steering.md` before a retro; '
     "it replaces a skill's own retro steps.\n"
@@ -134,7 +133,7 @@ def _agents_md(
 ) -> str:
     return (
         f"{HEADER}{TITLE}{intro}\n{COMMANDS}{POINTERS_BODY}"
-        f"{seam_pointers}\n{pointers}\n{RULES_HEADING}{seam_rules}{rules}\n"
+        f"{seam_pointers}{pointers}\n{RULES_HEADING}{seam_rules}{rules}\n"
         f"{SKILLS_HEAD}{skills}{BASE_SKILLS}"
     )
 
@@ -211,7 +210,7 @@ def _comments_layout_md(intro: str, pointers: str, rules: str) -> str:
     return (
         _agents_md(intro, pointers, rules)
         .replace(f"{TITLE}", f"{TITLE}{INTRO_MARKER}", 1)
-        .replace(f"{POINTERS_BODY}\n", f"{POINTERS_BODY}\n{POINTERS_MARKER}", 1)
+        .replace(POINTERS_BODY, f"{POINTERS_BODY}\n{POINTERS_MARKER}", 1)
     )
 
 
