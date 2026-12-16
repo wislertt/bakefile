@@ -14,6 +14,17 @@ A file that reads under the current template is the source. One that does not is
 
 The lock cleans up only files bake wrote: a file no Space produces is deleted while it matches its locked hash, and kept as a hand file once changed. Migrations (ADR 0008) clean up everything else, such as a prettier config (`remove-replaced-formatter-config`).
 
+## Built for agents, not for every case
+
+Managed content is designed to be run by an AI agent, which reads the diff after a sync and repairs what looks wrong. Every managed file is in git, so sync does not have to be right in every rare case. This decides which bugs get fixed:
+
+- **Fix** a bug that leaves no way forward, or that loses text git cannot bring back.
+- **Do not fix** a rare bug that an agent can see in the diff and repair with `bake mc sync --force`, a small edit or a few more commands. Record it below instead of in the backlog.
+
+Known limits, accepted on these grounds:
+
+- **An edit can be stored under the wrong block.** It needs an edit that is not synced yet, and an upgrade that swaps, renames or removes a block while the new template can still read the file. Such a file counts as the source, so sync does not look for a proof, with or without `--force`. The text stays in the file. To repair it, move the text to the right block and run `bake mc sync`. To avoid it, run `bake mc sync` and commit before upgrading bakefile.
+
 ## Headerless files
 
 The header is fixed text naming `bake mc view <path>`, with no template key or version; bake matches a file to its template by path. Takeover of a headerless file happens only when it reads under the template outside its editable blocks, `bakefile.*` values included, since nothing is lost. Any other headerless file exits 2 for every file type: `--force` writes the template with default blocks (the old text stays in git), or `.detach()` keeps it.

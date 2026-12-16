@@ -8,8 +8,7 @@ editable.repo = "    customManagers: [\n        {\n            customType: \"reg
 
 [managed-content.".github/settings.yml"]
 template = "bakelib.spaces.github_settings:github-settings.yml"
-hash = "sha256:2cda09db19553e8ec3963576ea77210eb41fa81d16aa311ad28b947e00b32690"
-editable.repo = "# TODO: delete this line; it only makes the Settings app apply this file after it was installed\n"
+hash = "sha256:a77e71845088975d222419413941acdeee10dbba2e5ab0af77795dd0165a1b03"
 
 [managed-content.".github/workflows/build.yml"]
 template = "bakelib.spaces.github_actions:build.yml"
