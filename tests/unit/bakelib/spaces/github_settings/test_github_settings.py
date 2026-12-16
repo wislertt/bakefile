@@ -160,6 +160,31 @@ class TestValuesYamlWouldMisread:
             ],
         }
 
+    def test_text_is_always_quoted_and_other_values_never(
+        self, ctx: Context, project: Path
+    ) -> None:
+        with ctx:
+            NumberLookalikesSpace().managed_content_sync()
+
+        lines = (project / SETTINGS).read_text().splitlines()
+        assert '    - name: "1e3"' in lines
+        assert '      description: "Größe \\"XL\\""' in lines
+        assert '    homepage: "0o17"' in lines
+        assert "    allow_merge_commit: false" in lines
+        assert "    number_setting: 3" in lines
+
+
+class NumberLookalikesSpace(YamlLookalikesSpace):
+    def _get_github_labels(self) -> list[GitHubLabel]:
+        # js-yaml reads 1e3 and 0o17 as numbers, PyYAML as text
+        return [GitHubLabel("1e3", "000000", 'Größe "XL"')]
+
+    def _get_github_repository_settings(self) -> list[GitHubRepositorySetting]:
+        return [
+            *super()._get_github_repository_settings(),
+            GitHubRepositorySetting("homepage", "0o17"),
+        ]
+
 
 class SameDeclarationsTwiceSpace(DeployThenBug):
     def _get_github_labels(self) -> list[GitHubLabel]:

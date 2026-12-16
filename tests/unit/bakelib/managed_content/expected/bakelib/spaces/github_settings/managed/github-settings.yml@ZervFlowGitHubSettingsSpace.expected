@@ -4,12 +4,12 @@ repository:
     # your own repository settings go below
 
 labels:
-    - name: deploy
+    - name: "deploy"
       color: "0e8a16"
-      description: Run the deploy jobs gated on this label
-    - name: pre-release
+      description: "Run the deploy jobs gated on this label"
+    - name: "pre-release"
       color: "fbca04"
-      description: Version this pull request as a pre-release and run its pre-release deploy jobs
+      description: "Version this pull request as a pre-release and run its pre-release deploy jobs"
     # your own labels go below
 
 # your own settings go below, such as branches:

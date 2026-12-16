@@ -34,14 +34,8 @@ _Entry = TypeVar("_Entry", GitHubLabel, GitHubRepositorySetting)
 
 
 def _scalar(text: str) -> str:
-    # pre-3.15-lazy
-    import yaml
-
-    try:
-        plain = "\n" not in text and yaml.safe_load(text) == text
-    except yaml.YAMLError:
-        plain = False
-    return text if plain else json.dumps(text, ensure_ascii=False)
+    # always quoted: YAML readers disagree on text such as 1e3
+    return json.dumps(text, ensure_ascii=False)
 
 
 def _value(value: bool | str | int) -> str:
