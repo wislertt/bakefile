@@ -535,18 +535,18 @@ Every managed file starts with a header in its own comment syntax:
 
 ## Commands and exit codes
 
-| Command                  | What it does with managed content                                                                  |
-| ------------------------ | -------------------------------------------------------------------------------------------------- |
-| `bake setup-dev`         | Locks, then writes managed files in its first phase, before any platform, tools or project step    |
-| `bake update`            | Locks before any upgrade, then syncs with `--refresh` once tools and dependencies upgrade          |
-| `bake lint`              | Relocks, then fails on drift, before oxfmt or any other formatter runs                             |
-| `bake mc sync`           | Locks, then writes managed files                                                                   |
-| `bake mc sync --dry-run` | Shows what would be written or deleted, writes nothing                                             |
-| `bake mc sync --force`   | Overwrites files that no longer match their template (git diff shows what is dropped)              |
-| `bake mc sync --refresh` | Also fetches [values from the network](#values-from-the-network) again, from their latest upstream |
-| `bake mc lock`           | Rebuilds `bake.lock` from the files                                                                |
-| `bake mc view <path>`    | Prints one managed file with its [editable blocks](#editable-blocks) marked                        |
-| `bake mc view`           | Lists every managed file, the ones with editable blocks first with their number of blocks          |
+| Command                  | What it does with managed content                                                                                                                          |
+| ------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `bake setup-dev`         | Locks, then writes managed files in its first phase, before any platform, tools or project step                                                            |
+| `bake update`            | Locks before any upgrade, then syncs with `--refresh` once tools and dependencies upgrade                                                                  |
+| `bake lint`              | Relocks, then fails on drift, before oxfmt or any other formatter runs                                                                                     |
+| `bake mc sync`           | Locks, then writes managed files                                                                                                                           |
+| `bake mc sync --dry-run` | Shows what would be written or deleted, writes nothing                                                                                                     |
+| `bake mc sync --force`   | Overwrites files that no longer match their template, [block edits included](#block-edits-after-a-template-change) unless `bake.lock` holds or proves them |
+| `bake mc sync --refresh` | Also fetches [values from the network](#values-from-the-network) again, from their latest upstream                                                         |
+| `bake mc lock`           | Rebuilds `bake.lock` from the files                                                                                                                        |
+| `bake mc view <path>`    | Prints one managed file with its [editable blocks](#editable-blocks) marked                                                                                |
+| `bake mc view`           | Lists every managed file, the ones with editable blocks first with their number of blocks                                                                  |
 
 `mc` is a short alias for the `managed-content` command group (`bake managed-content sync` works too).
 
@@ -626,15 +626,25 @@ To change another line, override it in bakefile.py; or run `bake mc sync --force
 ✗ nothing written
 ```
 
-A file with such an edit cannot be read, so its blocks come from `bake.lock`: the lines in the error are those of the file as bake last wrote it, and lines you added above a block shift it down. `bake mc view <path>` draws that same file, the template with the block contents in `bake.lock`, under a warning that names the first line out of place:
+The error and `bake mc view` take the blocks of such a file from `bake.lock`. The lines in the error are those of the file as bake last wrote it, and lines you added above a block shift it down. `bake mc view <path>` draws that same file, the template with the block contents in `bake.lock`, under a warning that names the first line out of place:
 
 ```text
 ! oxfmt.config.ts: has changes outside its editable blocks: expected '    semi: false,', but line 3 is '    semi: true,'. This is the file as bake last wrote it.
 ```
 
-A file `bake.lock` does not hold yet, or whose template changed since, is listed and drawn as bake would write it.
+A file `bake.lock` does not hold yet, or whose template changed since, is listed and drawn as bake would write it. If sync would keep your block edits, the drawing includes them, and a notice says that the template changed.
 
-When a template changes and the file has edits the lock does not know about yet, `sync` exits 2 instead of guessing, and the message ends with one more line: ``If bakefile was upgraded since, reinstall the previous bakefile and run `bake mc lock` first.`` It names the package the template comes from, and prints only when the content in `bake.lock` no longer gives the locked file. So a hand edit in a file the installed version wrote never prints it, and a hand edit in a file an earlier version wrote from another template does. Reinstall that version and run `bake mc lock`, or run `bake mc sync --force` and review the diff. An upgrade always works when the lock was current, so you do not need `bake update` for it.
+#### Block edits after a template change
+
+A file that still matches the new template outside its blocks is read as it is. Otherwise, when you edited a block since `bake.lock` was written, `sync` keeps the edit only when the lock proves which block it belongs to:
+
+- With the locked content of the edited blocks put back, the file has the hash in `bake.lock`. So nothing outside those blocks changed.
+- `bake.lock` already held your own content for each edited block, and that content appears only once in the locked file.
+- The new content has no line that starts like the fixed line below the block.
+
+Deleting or changing a label you wrote meets all three. The first edit of a block still at its default does not, since the lock holds nothing for it.
+
+Any other edit makes `sync` exit 2 instead of guessing, and the message ends with one more line: ``If bakefile was upgraded since, reinstall the previous bakefile and run `bake mc lock` first.`` It names the package the template comes from, and prints only when the content in `bake.lock` no longer gives the locked file. So a hand edit in a file the installed version wrote never prints it, and a hand edit in a file an earlier version wrote from another template does. Reinstall that version and run `bake mc lock`, or run `bake mc sync --force` and review the diff. `--force` keeps a proven edit too. Without a proof it writes every block from `bake.lock`, and only `git diff` shows the edits it dropped. An upgrade always works when the lock was current, so you do not need `bake update` for it.
 
 ## Files without the header
 
@@ -719,7 +729,7 @@ Every other block keeps its name and its place and loses only its comment: the s
 ✗ nothing written
 ```
 
-`bake mc lock` of the new version does not read such a file, so it does not help. Reinstall the version you had, run `bake mc lock`, then repeat steps 2 and 3. `bake mc sync --force` instead writes every file from the lock as it is: the edits the lock never held are gone with no note, and only `git diff` shows them.
+`bake mc lock` of the new version does not read such a file, so it does not help. Reinstall the version you had, run `bake mc lock`, then repeat steps 2 and 3. `bake mc sync --force` instead writes every file from the lock as it is. The edits the lock never held are gone with no note, and only `git diff` shows them.
 
 ## Changing what a Space manages
 
@@ -854,17 +864,12 @@ The file has three parts. Under `repository:` come the declared repository setti
 
     A label leaves the file when its job leaves the flow, so `ZERV_CI_VERSIONING_MINIMAL` drops `pre-release`, a cd without the `semantic-release` job drops `released`, and replacing a job at its `index()` replaces its labels too. Two jobs that declare one label (names compared regardless of case) with a different colour or description fail sync, naming the workflow and both jobs.
 
-    **A label you wrote that an upgrade declares.** If you wrote `released` in your `labels` block before the flow declared it, sync fails after the upgrade until only one of the two is left. To keep the written label, drop the declared label in your bakebook and sync. To keep the declared label, delete the written label and run `bake mc sync` before you upgrade bakefile. After the upgrade, deleting the written label is not enough, because `bake.lock` still holds it. Take these steps instead:
-
-    1. Drop the declared label in your bakebook, and delete the written label from the `labels` block.
-    2. Run `bake mc sync`.
-    3. Restore the declared label in your bakebook.
-    4. Run `bake mc sync` again.
+    **A label you wrote that an upgrade declares.** If you wrote `released` in your `labels` block before the flow declared it, sync fails after the upgrade until only one of the two is left. To keep the written label, drop the declared label in your bakebook and sync. To keep the declared label, delete the written one from the `labels` block and sync, with or without `--force`. If sync still fails, undo every other edit made since the last sync, then sync again. Do not delete the whole file. Sync would write it again from `bake.lock`, which still holds the written label.
 
     Two more errors stop `bake mc sync`, and every command that syncs, before any managed file is written:
 
     - **Two Spaces disagree.** They declare one label (names compared regardless of case) with a different colour or description, or one setting key with different values. The error names both Spaces and both values. Drop one of the two in the declaring method, in the Space or in your bakebook.
-    - **A block repeats a declaration.** You wrote a declared label (names compared regardless of case) or setting key in the `labels` or `repository` block. The error names it and the Space that declares it. Drop the declared one in your bakebook and sync again to keep yours, or delete yours. If a bakefile upgrade added the declaration, deleting yours is not enough: follow the steps above for a label you wrote that an upgrade declares. The `repo` block is not read.
+    - **A block repeats a declaration.** You wrote a declared label (names compared regardless of case) or setting key in the `labels` or `repository` block. The error names it and the Space that declares it. Drop the declared one in your bakebook and sync again to keep yours, or delete yours and sync. The `repo` block is not read.
 
 6. **Repository settings.** bakelib declares no repository setting by default. Each repo chooses its merge methods and branch deletion. To set them:
     - in one repo, write the keys in the `repository` block:

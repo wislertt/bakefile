@@ -284,7 +284,12 @@ class _ManagedContentSpace(_ToolsSpace):
             bool, typer.Option("--dry-run", help="Show what would change, write nothing")
         ] = False,
         force: Annotated[
-            bool, typer.Option("--force", help="Overwrite files that do not match their template")
+            bool,
+            typer.Option(
+                "--force",
+                help="Overwrite files that do not match their template, "
+                "keeping only block edits that bake.lock holds or proves",
+            ),
         ] = False,
         refresh: Annotated[
             bool,

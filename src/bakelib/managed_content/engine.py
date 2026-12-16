@@ -3,12 +3,13 @@ import json
 import re
 import textwrap
 import tomllib
-from collections.abc import Callable, Iterator, Mapping
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from dataclasses import dataclass, field, replace
 from functools import cache, cached_property
 from importlib import import_module
 from importlib.metadata import distributions, packages_distributions
 from importlib.resources import files
+from itertools import pairwise
 from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import Literal, NamedTuple, Self, cast
 from urllib.parse import urlparse
@@ -310,6 +311,11 @@ class Mismatch(NamedTuple):
     text: str
 
 
+class Extent(NamedTuple):
+    start: int
+    end: int
+
+
 @dataclass(frozen=True)
 class BlockSpan:
     name: str
@@ -334,6 +340,9 @@ class BlockSpan:
     @property
     def empty(self) -> bool:
         return self.start == self.end
+
+    def content(self, text: str) -> str:
+        return text[self.start : self.end]
 
     def describe(self) -> str:
         if self.inline_after is not None:
@@ -414,15 +423,21 @@ class Template:
         pieces: list[str] = []
         for index, p in enumerate(self.parts):
             if isinstance(p, str):
-                previous = self.parts[index - 1] if index else None
-                starts_line = isinstance(previous, str | None) or not previous.inline
-                fixed = _fixed_text(p, starts_line=starts_line, markers_optional=markers_optional)
+                fixed = _fixed_text(
+                    p, starts_line=self._starts_line(index), markers_optional=markers_optional
+                )
                 pieces.append(fixed)
                 continue
             group = f"e_{p.name}" if isinstance(p, EditableBlock) else f"v{index}"
             body = r"[^\n]*" if p.inline else r"(?:[^\n]*\n)*"
             pieces.append(f"(?P<{group}>{body}{'' if greedy else '?'})")
         return re.compile("".join(pieces))
+
+    def _starts_line(self, index: int) -> bool:
+        if index == 0:
+            return True
+        previous = self.parts[index - 1]
+        return isinstance(previous, str) or not previous.inline
 
     def read(self, text: str) -> Reading | None:
         return self._reading(self._pattern.fullmatch(text), text)
@@ -449,6 +464,46 @@ class Template:
                 for name, block in self.blocks.items()
             ),
         )
+
+    def find_blocks(self, text: str) -> tuple[BlockSpan, ...]:
+        spans: list[BlockSpan] = []
+        for index, part in enumerate(self.parts):
+            if not isinstance(part, EditableBlock):
+                continue
+            start = self._block_start(index, text)
+            if start is None:
+                continue
+            if part.inline:
+                end = self._inline_block_end(index, start, text)
+            else:
+                end = self._multi_line_block_end(index, text)
+            if end is not None and end >= start:
+                spans.append(BlockSpan.at(text, part, start, end))
+        overlap = any(after.start < before.end for before, after in pairwise(spans))
+        return () if overlap else tuple(spans)
+
+    def _block_start(self, index: int, text: str) -> int | None:
+        lines = cast("str", self.parts[index - 1]).splitlines(keepends=True)
+        whole_lines = lines if self._starts_line(index - 1) else lines[1:]
+        endings = ("".join(whole_lines[n:]) for n in reversed(range(len(whole_lines))))
+        above = _first_found_once(text, endings)
+        return above.end if above else None
+
+    def _inline_block_end(self, index: int, start: int, text: str) -> int | None:
+        rest, newline, _ = cast("str", self.parts[index + 1]).partition("\n")
+        line_end = text.index("\n", start)
+        if not newline or not text[start:line_end].endswith(rest):
+            return None
+        return line_end - len(rest)
+
+    def _multi_line_block_end(self, index: int, text: str) -> int | None:
+        fixed = cast("str", self.parts[index + 1])
+        lines = fixed.splitlines(keepends=True)
+        below = _first_found_once(text, ("".join(lines[: n + 1]) for n in range(len(lines))))
+        if below is not None:
+            return below.start
+        ends_file = index + 2 == len(self.parts) and text.endswith(fixed)
+        return len(text) - len(fixed) if ends_file else None
 
     def render(self, contents: Mapping[str, str]) -> str:
         return "".join(text for _, text in self._rendered(contents))
@@ -575,6 +630,14 @@ class Template:
         return Mismatch(
             at + 1, f"expected the end of the file, but line {at + 1} is '{actual_lines[at]}'"
         )
+
+
+def _first_found_once(text: str, candidates: Iterable[str]) -> Extent | None:
+    for fixed in candidates:
+        found = list(re.finditer(f"^(?={re.escape(fixed)})", text, re.MULTILINE))
+        if fixed.strip() and len(found) == 1:
+            return Extent(found[0].start(), found[0].start() + len(fixed))
+    return None
 
 
 def _text_lines(fixed: str) -> Iterator[str]:
@@ -1053,14 +1116,53 @@ def _block_contents(
     locked = dict(entry.editable) if entry else {}
     if current is None:
         return locked, []
-    if entry is not None and entry.matches(current):
-        # unchanged since locked, so the lock holds every changed block: also the upgrade path
-        return locked, []
+    if entry is not None and (proven := proven_blocks(template, current, entry)) is not None:
+        return proven, []
     if not current.startswith(template.header + "\n"):
         return _take_over(template, current, entry, force=force)
     if force:
         return locked, []
     raise ManagedContentError(_outside_a_block(path, template, current, entry))
+
+
+def proven_blocks(template: Template, current: str, entry: LockEntry) -> dict[str, str] | None:
+    if entry.matches(current):
+        # unchanged since locked, so the lock holds every changed block: also the upgrade path
+        return dict(entry.editable)
+    if not current.startswith(template.header + "\n"):
+        return None
+    edited = [
+        span
+        for span in template.find_blocks(current)
+        if span.name in entry.editable and span.content(current) != entry.editable[span.name]
+    ]
+    as_locked = current
+    for span in reversed(edited):
+        as_locked = as_locked[: span.start] + entry.editable[span.name] + as_locked[span.end :]
+    if not entry.matches(as_locked):
+        return None
+    if not all(
+        _is_surely_the_locked_block(span, current, entry.editable[span.name], as_locked)
+        for span in edited
+    ):
+        return None
+    return {**entry.editable, **{span.name: span.content(current) for span in edited}}
+
+
+def _is_surely_the_locked_block(span: BlockSpan, current: str, locked: str, as_locked: str) -> bool:
+    content = span.content(current)
+    only_place = as_locked.find(locked) == as_locked.rfind(locked)
+    same_kind = not content or content.endswith("\n") == locked.endswith("\n")
+    return only_place and same_kind and not _may_end_sooner(content, current[span.end :])
+
+
+def _may_end_sooner(content: str, below: str) -> bool:
+    least_fixed_text = below[: len(below) - len(below.lstrip()) + 1]
+    if not least_fixed_text.strip():
+        return False
+    if content.endswith("\n"):
+        return f"\n{least_fixed_text}" in f"\n{content}"
+    return least_fixed_text in content
 
 
 def _outside_a_block(path: str, template: Template, current: str, entry: LockEntry | None) -> str:
