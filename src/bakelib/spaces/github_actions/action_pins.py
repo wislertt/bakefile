@@ -50,7 +50,7 @@ def bump_action_pins(
     min_age_days: int,
     run: Callable[[list[str]], object] = _run_actions_up,
 ) -> list[Path]:
-    texts = {path: path.read_text() for path in _source_files(paths)}
+    texts = {path: path.read_text(encoding="utf-8") for path in _source_files(paths)}
     pins = list(
         dict.fromkeys(_unquoted_pin(m) for text in texts.values() for m in _PIN.finditer(text))
     )
@@ -58,9 +58,9 @@ def bump_action_pins(
         return []
     with tempfile.TemporaryDirectory() as tmp:
         workflow = Path(tmp) / "pins.yml"
-        workflow.write_text(_scratch_workflow(pins))
+        workflow.write_text(_scratch_workflow(pins), encoding="utf-8")
         run(["actions-up", "--dir", tmp, "-r", "--yes", "--min-age", str(min_age_days)])
-        bumped = [_unquoted_pin(m) for m in _PIN.finditer(workflow.read_text())]
+        bumped = [_unquoted_pin(m) for m in _PIN.finditer(workflow.read_text(encoding="utf-8"))]
     if len(bumped) != len(pins):
         raise RuntimeError(
             f"actions-up left {len(bumped)} pins in the workflow, expected {len(pins)}"
@@ -70,6 +70,6 @@ def bump_action_pins(
     for path, text in texts.items():
         new_text = _PIN.sub(lambda m: _bumped_as_written(m, new_pins), text)
         if new_text != text:
-            path.write_text(new_text)
+            path.write_text(new_text, encoding="utf-8")
             changed.append(path)
     return changed

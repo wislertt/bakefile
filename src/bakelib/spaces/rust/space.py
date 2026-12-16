@@ -357,7 +357,7 @@ class RustSpace(BaseSpace):
         return steps
 
     def _get_cargo(self) -> dict[str, Any]:
-        return tomllib.loads(self._cargo_toml().read_text())
+        return tomllib.loads(self._cargo_toml().read_text(encoding="utf-8"))
 
     def _get_cargo_package(self) -> dict[str, Any]:
         package = self._get_cargo().get("package")
@@ -373,7 +373,9 @@ class RustSpace(BaseSpace):
         crate_dir = self._cargo_toml().resolve().parent
         for directory in folder_and_parents(crate_dir):
             manifest = directory / CARGO_TOML
-            if manifest.exists() and "workspace" in tomllib.loads(manifest.read_text()):
+            if manifest.exists() and "workspace" in tomllib.loads(
+                manifest.read_text(encoding="utf-8")
+            ):
                 return _relative_to_cwd(manifest)
         raise ValueError(
             f"{self._cargo_toml().as_posix()} inherits its version, but no Cargo.toml at or "
@@ -388,7 +390,7 @@ class RustSpace(BaseSpace):
 
     def _get_version_from_cargo_toml(self) -> str:
         manifest, section = self._version_cargo_toml()
-        table: Any = tomllib.loads(manifest.read_text())
+        table: Any = tomllib.loads(manifest.read_text(encoding="utf-8"))
         for key in section.split("."):
             table = table.get(key, {})
         version = table.get("version")
@@ -424,7 +426,7 @@ class RustSpace(BaseSpace):
         if self.ctx.dry_run:
             echo_would_set_version(version, cargo_toml)
             return
-        cargo_toml.write_text(content)
+        cargo_toml.write_text(content, encoding="utf-8")
         console.echo(
             f"{cargo_toml.as_posix()}: update [bold cyan]{self._package_name}[/bold cyan] "
             f"version {original_version} => {version}",
@@ -433,7 +435,7 @@ class RustSpace(BaseSpace):
 
 
 def _set_version_in_section(manifest: Path, section: str, version: str) -> str:
-    content = manifest.read_text()
+    content = manifest.read_text(encoding="utf-8")
     header = re.search(rf"^\[{re.escape(section)}\][ \t]*$", content, flags=re.MULTILINE)
     start = header.end() if header else len(content)
     next_header = re.search(r"^[ \t]*\[", content[start:], flags=re.MULTILINE)

@@ -10,6 +10,7 @@ from typing import ClassVar, Literal
 from unittest.mock import patch
 
 import pytest
+import yaml
 
 from bake.cli.common.context import context
 from bake.ui.logger import strip_ansi
@@ -838,6 +839,12 @@ class SameNameAsGateInCd(GatedCiDeploys):
         return jobs
 
 
+NO_LABELS_BY_HAND = (
+    "            # a run without a pull request, such as a manual one, has no labels\n"
+    "            labels: ${{ !github.event.pull_request && '[]' || '' }}\n"
+)
+
+
 class TestGates:
     def test_a_gate_put_first_renders_before_the_deployment_with_environment_jobs(
         self, tmp_path: Path
@@ -854,6 +861,7 @@ class TestGates:
             f"{ZERV_PIN}\n"
             "        with:\n"
             '            prefix: "deploy-"\n'
+            f"{NO_LABELS_BY_HAND}"
             "\n"
             "    deploy-app:\n"
         ) in text
@@ -873,6 +881,7 @@ class TestGates:
             f"{ZERV_PIN}\n"
             "        with:\n"
             '            target_label: "deploy"\n'
+            f"{NO_LABELS_BY_HAND}"
             "\n"
             "    deploy-docs:\n"
         ) in text
@@ -887,7 +896,9 @@ class TestGates:
     def test_a_declared_gate_renders_its_section(self, tmp_path: Path) -> None:
         files = _sync(DeclaresCiDeployGate, tmp_path)
 
-        assert files[CI].endswith(f'            target_label: "deploy"\n\n{MORE_JOBS}')
+        assert files[CI].endswith(
+            f'            target_label: "deploy"\n{NO_LABELS_BY_HAND}\n{MORE_JOBS}'
+        )
         assert "check-deploy-env-labels" not in files[CI]
         assert "Deployment" not in files[CD]
 
@@ -1620,6 +1631,7 @@ class TestKinds:
             f"{ZERV_PIN}\n"
             "        with:\n"
             '            prefix: "deploy-"\n'
+            f"{NO_LABELS_BY_HAND}"
             "\n"
             "    deploy-staging:\n"
             "        uses: company/deploy.yml@v1\n"
@@ -1867,6 +1879,7 @@ class TestShippedPythonKinds:
             f"{ZERV_PIN}\n"
             "        with:\n"
             '            target_label: "deploy"\n'
+            f"{NO_LABELS_BY_HAND}"
             f"\n{MORE_JOBS}"
         )
         assert files[CD].endswith(company_test + SHIPPED_DEPLOY)
@@ -1912,8 +1925,14 @@ class TestShippedPythonKinds:
         assert "Checks" not in files[CI] + files[CD]
 
 
-PRE_RELEASE_LABEL = "${{ needs.check-pre-release.outputs.has_label == 'true' }}"
-RELEASE_CANDIDATE = "${{ needs.check-pre-release.outputs.is_valid == 'true' }}"
+NOT_BY_HAND = "github.event_name != 'workflow_dispatch'"
+DRY_RUN_LABEL = "${{ needs.check-pre-release.outputs.has_label == 'true' }}"
+PRE_RELEASE_LABEL = (
+    f"${{{{ {NOT_BY_HAND} && needs.check-pre-release.outputs.has_label == 'true' }}}}"
+)
+RELEASE_CANDIDATE = (
+    f"${{{{ {NOT_BY_HAND} && needs.check-pre-release.outputs.is_valid == 'true' }}}}"
+)
 ALLOW_FAIL = (
     "        # allow_fail: a failed upload shows red without failing the workflow\n"
     "        # jactionlint ignore=continue-on-error\n"
@@ -2405,10 +2424,11 @@ class TestDeployJobs:
         self, tmp_path: Path
     ) -> None:
         files = _sync(DeploysToNpmRegistries, tmp_path)
+        local_npm_head = f"{DEPLOY_NEEDS}        if: ${{{{ {NOT_BY_HAND} }}}}\n"
         npm_head = f"{WHEN_NEEDS}        if: {RELEASE_CANDIDATE}\n"
 
         assert files[CI].endswith(
-            f"{_local_npm_deploy(DEPLOY_NEEDS)}\n{_npm_caller(npm_head)}\n{MORE_JOBS}"
+            f"{_local_npm_deploy(local_npm_head)}\n{_npm_caller(npm_head)}\n{MORE_JOBS}"
         )
 
     def test_bakefile_s_list_builds_once_per_workflow_and_deploys_in_parallel(
@@ -2437,6 +2457,38 @@ class TestDeployJobs:
             f"{_rendered_deploy('pypi', pypi_head, steps_key=ALIASED)}"
             f"\n{MORE_JOBS}"
         )
+
+    @pytest.mark.parametrize(
+        "bakebook",
+        [BakefileDeploys, CiDeployOnEveryPr, DeploysToNpmRegistries, DryRunsCratesOnLabel],
+    )
+    def test_no_ci_job_tags_or_uploads_on_a_manual_run(
+        self, bakebook: type[BaseSpace], tmp_path: Path
+    ) -> None:
+        ci = yaml.safe_load(_sync(bakebook, tmp_path)[CI])
+
+        assert "workflow_dispatch" in ci[True]
+        writes = {
+            name: job
+            for name, job in ci["jobs"].items()
+            if name.startswith("tag-")
+            or "write" in job.get("permissions", {}).values()
+            or (name.startswith("deploy-") and not job.get("with", {}).get("dry_run"))
+        }
+        # test writes only its token for Codecov, whose upload step reads the event itself
+        writes.pop("test", None)
+        assert "tag-pre-release" in writes
+        assert all(NOT_BY_HAND in job.get("if", "") for job in writes.values()), writes
+
+    def test_every_label_check_reads_no_labels_without_a_pull_request(self, tmp_path: Path) -> None:
+        ci = yaml.safe_load(_sync(GatedCiDeploys, tmp_path)[CI])
+
+        checks = [
+            job for job in ci["jobs"].values() if "shared-check-pr-label" in job.get("uses", "")
+        ]
+        assert len(checks) == 3
+        for job in checks:
+            assert job["with"]["labels"] == "${{ !github.event.pull_request && '[]' || '' }}"
 
     def test_a_ci_deploy_job_with_no_when_builds_on_every_pull_request(
         self, tmp_path: Path
@@ -2733,7 +2785,9 @@ class TestDeployJobs:
     ) -> None:
         text = _sync(BuildsOnEveryCiRunAndDeploysToCrates, tmp_path)[CI]
 
-        assert f"\n{DEPLOY_BANNER}{SHIPPED_BUILD}\n{CRATES_CALLER}" in text
+        needs = "        needs: zerv-versioning\n"
+        caller = CRATES_CALLER.replace(needs, f"{needs}        if: ${{{{ {NOT_BY_HAND} }}}}\n")
+        assert f"\n{DEPLOY_BANNER}{SHIPPED_BUILD}\n{caller}" in text
 
     def test_each_distinct_step_list_gets_its_own_anchor_steps_block_and_pins(
         self, tmp_path: Path
@@ -2768,7 +2822,7 @@ class TestDeployJobs:
             "    deploy-pypi:\n"
             "        name: deploy-pypi\n"
             "        needs: [build, check-pre-release]\n"
-            f"        if: {PRE_RELEASE_LABEL}\n"
+            f"        if: {DRY_RUN_LABEL}\n"
             "        runs-on: ubuntu-latest\n"
             "        timeout-minutes: 15\n"
             "        permissions:\n"
@@ -2789,7 +2843,7 @@ class TestDeployJobs:
             "    deploy-crates:\n"
             "        name: deploy-crates\n"
             "        needs: [zerv-versioning, check-pre-release]\n"
-            f"        if: {PRE_RELEASE_LABEL}\n"
+            f"        if: {DRY_RUN_LABEL}\n"
             "        permissions:\n"
             "            contents: read\n"
             "        uses: $/.github/workflows/deploy-crates.yml\n"
@@ -3164,7 +3218,9 @@ class TestSharedWorkflows:
         assert list(editable) == ["pin_lint_company_docs_action"]
 
 
-CI_EVENTS = "    pull_request:\n        types: [opened, synchronize, reopened]\n"
+CI_EVENTS = (
+    "    pull_request:\n        types: [opened, synchronize, reopened]\n    workflow_dispatch:\n"
+)
 CD_EVENTS = "    push:\n        branches:\n            - main\n    workflow_dispatch:\n"
 CD_EVENTS_WITH_INPUTS = """\
     push:

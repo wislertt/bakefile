@@ -27,7 +27,7 @@ LOCAL_INTRO = """\
 Specs and tickets live as markdown files in `.tracker/`, committed to git.
 """
 ISSUE_TRACKER_SKILL = (
-    "- **Issue tracker**: markdown files in `.tracker/` (committed), not `.scratch/`. "
+    "- **Issue tracker**: local markdown in `.tracker/`, committed. "
     f"Read `{ISSUE_TRACKER_MD}` before reading or writing a spec or ticket."
 )
 TRIAGE_LABELS_SKILL = (

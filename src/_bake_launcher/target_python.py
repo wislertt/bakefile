@@ -99,7 +99,7 @@ def is_bakefile_script_env(python_path: Path, bakefile_name: str) -> bool:
     if not pyvenv_cfg.exists():
         return False
 
-    for line in pyvenv_cfg.read_text().splitlines():
+    for line in pyvenv_cfg.read_text(encoding="utf-8").splitlines():
         key, _, value = line.partition("=")
         if key.strip().lower() == "prompt":
             return value.strip() == bakefile_name

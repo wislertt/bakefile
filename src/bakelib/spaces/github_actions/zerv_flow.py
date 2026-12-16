@@ -146,7 +146,7 @@ class ZervFlowJobs:
 def _job_file_bodies(path: Path | Traversable) -> dict[str, list[str]]:
     bodies: dict[str, list[str]] = {}
     body: list[str] | None = None
-    for number, line in enumerate(path.read_text().splitlines(keepends=True), 1):
+    for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(keepends=True), 1):
         if not line.strip():
             if body is not None:
                 body.append("\n")

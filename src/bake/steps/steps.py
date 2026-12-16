@@ -268,6 +268,7 @@ class Steps(Mapping[str, StepT]):
         self.command: str | None = None
         self._steps: dict[str, StepT] = {}
         self._phases: list[str] = list(phases)
+        self._rerun_phases: tuple[str, ...] = ()
         self._contexts: dict[str, PhaseContext] = {}
         if steps:
             self.add(steps)
@@ -275,10 +276,24 @@ class Steps(Mapping[str, StepT]):
         for name, context in (steps.contexts if isinstance(steps, Steps) else {}).items():
             self._check_context(name, context)
             self._contexts[name] = context
+        if isinstance(steps, Steps):
+            self._rerun_phases = tuple(p for p in steps.rerun_phases if p in self._phases)
 
     @property
     def phases(self) -> tuple[str, ...]:
         return tuple(self._phases)
+
+    @property
+    def rerun_phases(self) -> tuple[str, ...]:
+        return self._rerun_phases
+
+    def rerun_failed(self, *phases: str) -> Self:
+        for phase in phases:
+            if phase not in self._phases:
+                hint = name_hint(phase, self._phases, "Phases")
+                raise StepsError(f"No phase named {phase!r}.{hint}")
+        self._rerun_phases = phases
+        return self
 
     @property
     def contexts(self) -> Mapping[str, PhaseContext]:
@@ -337,6 +352,7 @@ class Steps(Mapping[str, StepT]):
         for name, member in zip(names, members, strict=True):
             phase_of = _phases_at_join(name, member)
             joined._phases += phase_of.values()
+            joined._rerun_phases += tuple(phase_of[phase] for phase in member.rerun_phases)
             joined.add(
                 {
                     step_name: dataclasses.replace(

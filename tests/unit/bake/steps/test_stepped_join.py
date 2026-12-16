@@ -219,3 +219,31 @@ def test_planning_every_stepped_command_of_a_bakebook_catches_a_clash(
 
     assert "bd" in results
     assert {name: code for name, code in results.items() if code} == failed
+
+
+class FormatsThenDeploys(Library):
+    def __init__(self) -> None:
+        super().__init__()
+        self._ran: list[str] = []
+
+    @stepped_command()
+    def tidy(self) -> Steps[Step]:
+        def fix() -> None:
+            self._ran.append("fix")
+            if len(self._ran) == 1:
+                raise typer.Exit(1)
+
+        return Steps({"fix": Step(fix, at="format")}, phases=["format"]).rerun_failed("format")
+
+    @stepped_command()
+    def tidy_twice(self) -> Steps[Step]:
+        return Steps.join(self.tidy())
+
+
+def test_a_member_phase_still_runs_again_after_a_failure_when_joined(real_ctx: Context) -> None:
+    bakebook = FormatsThenDeploys()
+
+    result = invoke(bakebook, ["tidy-twice"], real_ctx)
+
+    assert result.exit_code == 0, result.output
+    assert bakebook._ran == ["fix", "fix"]

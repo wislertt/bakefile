@@ -11,7 +11,7 @@ class InvalidInlineMetadataError(ValueError):
 
 
 def read_inline(bakefile_path: Path) -> dict[str, Any] | None:
-    script = bakefile_path.read_text()
+    script = bakefile_path.read_text(encoding="utf-8")
     name = "script"
     matches = [m for m in re.finditer(_INLINE_REGEX, script) if m.group("type") == name]
 

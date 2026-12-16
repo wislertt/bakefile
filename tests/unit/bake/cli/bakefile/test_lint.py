@@ -6,6 +6,7 @@ import typer
 
 from bake.manage.tool_pins import TOOL_PINS
 from bake.utils.constants import CMD_BAKEFILE, CMD_LINT, DEFAULT_FILE_NAME
+from bake.utils.settings import bake_settings
 from tests.conftest import RunCli
 
 RUFF_FORMAT = f"ruff@{TOOL_PINS['ruff']} format"
@@ -128,3 +129,50 @@ def test_lint_ty_resolves_sibling_package(
     result = run_cli(command=CMD_BAKEFILE, dir_path=empty_project_folder, args=args)
 
     assert result.exit_code == 0, result.err
+
+
+FORMATTERS_ONLY = [CMD_LINT, "-b", "--no-ty"]
+
+
+def _append(folder: Path, text: str) -> Path:
+    bakefile_path = folder / DEFAULT_FILE_NAME
+    content = bakefile_path.read_text(encoding="utf-8") + text
+    bakefile_path.write_text(content, encoding="utf-8")
+    return bakefile_path
+
+
+def test_lint_passes_on_one_run_when_ruff_fixes_the_file(
+    empty_project_folder: Path, run_cli: RunCli
+) -> None:
+    bakefile_path = _append(empty_project_folder, "\nX = [ 1,2 ]\n")
+
+    result = run_cli(command=CMD_BAKEFILE, dir_path=empty_project_folder, args=FORMATTERS_ONLY)
+
+    assert result.exit_code == 0, result.err
+    assert "X = [1, 2]" in bakefile_path.read_text(encoding="utf-8")
+    assert result.err.count(RUFF_FORMAT) >= 2
+    assert "once more" in result.err
+
+
+def test_lint_fails_when_the_second_ruff_run_fails_too(
+    empty_project_folder: Path, run_cli: RunCli
+) -> None:
+    _append(empty_project_folder, "\nX = undefined_name\n")
+
+    result = run_cli(command=CMD_BAKEFILE, dir_path=empty_project_folder, args=FORMATTERS_ONLY)
+
+    assert result.exit_code == 1
+    assert "Linting failed" in result.err
+
+
+@pytest.mark.parametrize("setting", ["pre_commit", "ci", "github_actions"])
+def test_lint_fails_on_a_fix_under_pre_commit_and_in_ci(
+    setting: str, empty_project_folder: Path, run_cli: RunCli, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(bake_settings, setting, True)
+    _append(empty_project_folder, "\nX = [ 1,2 ]\n")
+
+    result = run_cli(command=CMD_BAKEFILE, dir_path=empty_project_folder, args=FORMATTERS_ONLY)
+
+    assert result.exit_code == 1
+    assert "once more" not in result.err

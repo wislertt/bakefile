@@ -4,6 +4,7 @@
 
 - Read `CODING_STANDARDS.md` before writing code or reviewing a diff.
 - Read `docs/agents/steering.md` before editing a Steering file or reviewing a diff to one.
+- Read `docs/agents/pstack/comment-sicko.md` and `docs/agents/pstack/unslop.md` before reviewing a diff.
 - Read `GLOSSARY-MAP.md` and the glossaries it lists before naming something new.
 - Read `docs/adr/` before changing a decision already made.
 
@@ -13,6 +14,7 @@
 - Set up the repo: `bake setup-dev`.
 - Quick automated checks (before you commit): `bake lint`.
 - Automated checks (before you open a pull request): `bake lint --all-tiers`, then `bake test`.
+{% hook pre_pr_commands %}
 - Update tools and dependencies: `bake update`.
 - Every other command: `bake --help`.
 

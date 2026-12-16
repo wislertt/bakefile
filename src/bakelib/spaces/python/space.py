@@ -105,7 +105,9 @@ description: "Whether to upload coverage reports"
 def _declares_uv_workspace(pyproject: Path) -> bool:
     if not pyproject.exists():
         return False
-    return "workspace" in tomllib.loads(pyproject.read_text()).get("tool", {}).get("uv", {})
+    return "workspace" in tomllib.loads(pyproject.read_text(encoding="utf-8")).get("tool", {}).get(
+        "uv", {}
+    )
 
 
 class PythonSpace(BaseSpace):
@@ -123,7 +125,7 @@ class PythonSpace(BaseSpace):
         path = Path(".python-version")
         if not path.exists():
             return None
-        return path.read_text().strip()
+        return path.read_text(encoding="utf-8").strip()
 
     def _uv_root(self) -> str:
         # uv's own lookup: the nearest pyproject.toml at or above the project with a workspace

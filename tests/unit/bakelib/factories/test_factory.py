@@ -59,7 +59,7 @@ RULES_STUB = (
     "where one exists.\n"
 )
 TRACKER_SKILLS = (
-    "- **Issue tracker**: markdown files in `.tracker/` (committed), not `.scratch/`. "
+    "- **Issue tracker**: local markdown in `.tracker/`, committed. "
     "Read `docs/agents/issue-tracker.md` before reading or writing a spec or ticket.\n"
     "- **Triage labels**: canonical names, unchanged. "
     "Read `docs/agents/triage-labels.md` before labelling a ticket.\n"
@@ -1005,6 +1005,7 @@ class TestSteering:
         retro = _section(project, "Running a retro")
         assert "from `.tracker/active/` to `.tracker/archive/`" in retro
         assert "`chore(retro): …`" in retro
+        assert "`command find ~/.claude/projects -maxdepth 2 -name '<session>*.jsonl'`" in retro
         assert "no `<YYYY-MM-DD>-review.md` missed its Automated review debrief" in retro
 
     def test_the_retro_steps_come_in_the_design_doc_order(self, project: Path) -> None:
@@ -1432,6 +1433,8 @@ CONTRIBUTING_FIXED = (
     "- Read `CODING_STANDARDS.md` before writing code or reviewing a diff.\n"
     "- Read `docs/agents/steering.md` before editing a Steering file or reviewing a diff "
     "to one.\n"
+    "- Read `docs/agents/pstack/comment-sicko.md` and `docs/agents/pstack/unslop.md` before "
+    "reviewing a diff.\n"
     "- Read `GLOSSARY-MAP.md` and the glossaries it lists before naming something new.\n"
     "- Read `docs/adr/` before changing a decision already made.\n\n"
     "## Setup and checks\n\n"
@@ -1466,7 +1469,33 @@ class SilentTrackerBakebook(SilentTracker, BaseFactory):
     bake_manage_content = True
 
 
+class LeafChecks(BaseFactory):
+    def _get_pre_pr_commands(self) -> dict[str, str]:
+        line = "- Checks of every leaf (before you open a pull request): `bake foreach test`."
+        return {**super()._get_pre_pr_commands(), "foreach": line}
+
+
+class PrePrBakebook(LeafChecks, LocalMarkdownTrackerFactory):
+    bake_manage_content = True
+
+    def _get_pre_pr_commands(self) -> dict[str, str]:
+        return {**super()._get_pre_pr_commands(), "e2e": "- End-to-end tests: `bake e2e`."}
+
+
 class TestContributing:
+    def test_each_class_adds_its_pre_pr_commands_below_the_pre_pr_checks(
+        self, project: Path
+    ) -> None:
+        result = _bake(project, "mc", "sync", bakebook=PrePrBakebook)
+
+        assert result.exit_code == 0, result.output
+        assert (
+            "`bake lint --all-tiers`, then `bake test`.\n"
+            "- Checks of every leaf (before you open a pull request): `bake foreach test`.\n"
+            "- End-to-end tests: `bake e2e`.\n"
+            "- Update tools and dependencies: `bake update`.\n"
+        ) in (project / CONTRIBUTING).read_text(encoding="utf-8")
+
     def test_sync_writes_the_parts_in_order(self, project: Path) -> None:
         result = _bake(project, "mc", "sync")
 

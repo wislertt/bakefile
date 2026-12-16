@@ -6,8 +6,9 @@ import traceback
 from collections.abc import Callable, Collection, Generator, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import AbstractContextManager, contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from fnmatch import fnmatchcase
+from itertools import groupby
 from typing import Any, Generic, Unpack
 
 import typer
@@ -792,6 +793,39 @@ class _Contexts:
             self.result.failed.append((label, code))
 
 
+def _run_phase_again_on_failure(
+    ctx: Context,
+    batches: Sequence[Sequence[PlannedStep]],
+    result: StepsResult,
+    options: StepRunOptions,
+    width: RowWidth,
+    phase_line: _PhaseLine,
+) -> None:
+    if not (options.fail_fast and result.failed):
+        first = StepsResult()
+        reported = len(ctx.summary.entries)
+        # every step runs, so one rerun covers what each of them fixed
+        every_step = replace(options, fail_fast=False)
+        try:
+            for batch in batches:
+                _run_batch(ctx, batch, first, every_step, width, phase_line)
+        except KeyboardInterrupt:
+            result.merge(first)
+            raise
+        if not first.failed:
+            result.merge(first)
+            return
+        # the rerun reports its own
+        ctx.summary.drop_after(reported)
+        failed = ", ".join(name for name, _ in first.failed)
+        _say_outside_the_row(
+            f"{failed} failed, maybe only because files were fixed: "
+            f"the {phase_line.phase} phase runs once more"
+        )
+    for batch in batches:
+        _run_batch(ctx, batch, result, options, width, phase_line)
+
+
 def _count_interrupted(result: StepsResult, selected: Sequence[PlannedStep]) -> None:
     seen = result.step_names()
     result.skipped += [item.name for item in selected if item.name not in seen]
@@ -806,6 +840,7 @@ def run_steps(
     name_width: RowWidth | None = None,
     result: StepsResult | None = None,
     contexts: Sequence[ContextSpan] = (),
+    rerun_phases: Collection[str] = (),
 ) -> StepsResult:
     selected = [item for item in plan if item.selected]
     width = name_width if name_width is not None else RowWidth(row_name_width(plan))
@@ -816,11 +851,22 @@ def run_steps(
     opened = _Contexts(ctx, contexts, selected, result, width, phase_line)
     t0 = time.monotonic()
     try:
-        for batch in _batches(selected):
-            phase_line.phase = batch[0].step.at
-            if runnable := opened.open_before(batch, options.fail_fast):
-                _run_batch(ctx, runnable, result, options, width, phase_line)
-            opened.close_after(batch, options.fail_fast)
+        for phase, phase_batches in groupby(_batches(selected), key=lambda batch: batch[0].step.at):
+            phase_line.phase = phase
+            batches = list(phase_batches)
+            if phase in rerun_phases and not ctx.dry_run:
+                # a context spans whole phases, so it opens and closes around both runs
+                runnable = [opened.open_before(batch, options.fail_fast) for batch in batches]
+                _run_phase_again_on_failure(
+                    ctx, [batch for batch in runnable if batch], result, options, width, phase_line
+                )
+                for batch in batches:
+                    opened.close_after(batch, options.fail_fast)
+                continue
+            for batch in batches:
+                if batch_to_run := opened.open_before(batch, options.fail_fast):
+                    _run_batch(ctx, batch_to_run, result, options, width, phase_line)
+                opened.close_after(batch, options.fail_fast)
     except KeyboardInterrupt as exc:
         opened.close_all(exc)
         _count_interrupted(result, selected)
@@ -872,6 +918,7 @@ def run_stepped_command(
     name_width: RowWidth | None = None,
     verbose: bool = False,
     contexts: Sequence[ContextSpan] = (),
+    rerun_phases: Collection[str] = (),
 ) -> None:
     result = StepsResult()
     # left False when the runner itself fails: then there is nothing to count
@@ -881,7 +928,13 @@ def run_stepped_command(
         try:
             try:
                 run_steps(
-                    ctx, plan, options, name_width=name_width, result=result, contexts=contexts
+                    ctx,
+                    plan,
+                    options,
+                    name_width=name_width,
+                    result=result,
+                    contexts=contexts,
+                    rerun_phases=rerun_phases,
                 )
                 counted = True
             except KeyboardInterrupt:
@@ -961,5 +1014,11 @@ def run_stepped(
         return
     options = StepRunOptions(fail_fast=fail_fast, concurrency=concurrency)
     run_stepped_command(
-        ctx, command, stepped.planned, options, verbose=verbose, contexts=stepped.contexts
+        ctx,
+        command,
+        stepped.planned,
+        options,
+        verbose=verbose,
+        contexts=stepped.contexts,
+        rerun_phases=stepped.steps.rerun_phases,
     )

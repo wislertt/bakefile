@@ -67,10 +67,10 @@ class Verdaccio:
     def start(self) -> None:
         self._work = Path(tempfile.mkdtemp(prefix="bake-verdaccio-"))
         config = self._work / "config.yaml"
-        config.write_text(CONFIG)
+        config.write_text(CONFIG, encoding="utf-8")
         # Verdaccio asks for auth even under `publish: $anonymous`; any token satisfies it
         token = f"//127.0.0.1:{self.port}/:_authToken=rehearsal\n"
-        (self._work / "npmrc").write_text(f"registry={self.url}\n{token}")
+        (self._work / "npmrc").write_text(f"registry={self.url}\n{token}", encoding="utf-8")
         self.ctx.run(
             [
                 "docker",

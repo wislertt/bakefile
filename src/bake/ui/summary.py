@@ -135,6 +135,9 @@ class RunSummary:
             severity = "warning"
         self._entries.append(SummaryEntry(severity, message, markup, steps))
 
+    def drop_after(self, count: int) -> None:
+        del self._entries[count:]
+
     def write(self, path: Path) -> None:
         # a tally goes as its step results: the reading process words the merged tally itself
         content = {

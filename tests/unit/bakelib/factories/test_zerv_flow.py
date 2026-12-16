@@ -15,6 +15,7 @@ from bakelib.spaces.github_actions import (
     ZERV_CD_VERSIONING,
     ZERV_CI_VERSIONING,
     ZERV_FLOW,
+    ZervFlowJob,
     ZervFlowJobs,
     ZervFlowWorkflow,
 )
@@ -38,6 +39,14 @@ class ZervFlowBakebook(ZervFlowFactory, LocalMarkdownTrackerFactory, BaseFactory
 
 class DevelopBakebook(ZervFlowBakebook):
     release_branch = "develop"
+
+
+class ForeachChecksBakebook(ZervFlowBakebook):
+    def _get_zerv_flow_jobs(self) -> ZervFlowJobs:
+        jobs = super()._get_zerv_flow_jobs()
+        foreach = ZervFlowJob("foreach", "uses: $/.github/workflows/foreach.yml\n")
+        jobs.ci.checks.jobs.append(foreach)
+        return jobs
 
 
 class NoChecksBakebook(ZervFlowFactory, LocalMarkdownTrackerFactory, BaseFactory):
@@ -106,6 +115,15 @@ class TestWorkflowPart:
         assert "- Releases are cut from the `develop` branch.\n" in workflow
         assert "- A push to `develop` runs CD: " in workflow
         assert "main" not in workflow
+
+    def test_a_check_job_declared_in_the_flow_hook_joins_the_checks_line(
+        self, project: Path
+    ) -> None:
+        _sync(project, ForeachChecksBakebook)
+
+        assert "- CI runs these checks on a pull request: `test`, `lint`, `foreach`.\n" in _section(
+            project, "Workflow"
+        )
 
     def test_a_flow_with_no_check_jobs_writes_no_checks_line(self, project: Path) -> None:
         _sync(project, NoChecksBakebook)

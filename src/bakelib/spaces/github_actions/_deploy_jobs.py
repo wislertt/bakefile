@@ -28,6 +28,8 @@ WHEN_CONDITIONS: dict[DeployWhen, str] = {
     "pre-release-label": f"needs.{PRE_RELEASE_JOB}.outputs.has_label == 'true'",
     "release-candidate": f"needs.{PRE_RELEASE_JOB}.outputs.is_valid == 'true'",
 }
+# a manual ci run checks a branch, so it uploads nothing
+NOT_A_MANUAL_RUN = "github.event_name != 'workflow_dispatch'"
 DEPLOY_HEAD = """\
 name: deploy-{registry}
 {gates}runs-on: {{% editable {block}_runs_on %}}ubuntu-latest{{% endeditable %}}
@@ -288,7 +290,9 @@ def _job_needs(deploy: DeployJob, registry_job: RegistryJob) -> list[str]:
 def _gates(deploy: DeployJob, registry_job: RegistryJob) -> str:
     needs = _job_needs(deploy, registry_job)
     gates = _needs(needs) if needs else ""
-    gates += _if([deploy.when]) if deploy.when else ""
+    conditions = [NOT_A_MANUAL_RUN] if deploy.workflow == "ci" and not deploy.dry_run else []
+    conditions += [WHEN_CONDITIONS[deploy.when]] if deploy.when else []
+    gates += f"if: ${{{{ {' && '.join(conditions)} }}}}\n" if conditions else ""
     return gates + (ALLOW_FAIL if deploy.allow_fail else "")
 
 

@@ -220,7 +220,8 @@ class FnoxCache(RefreshableCache[CachedT]):
         cache_file.write_text(
             f'[providers.{FNOX_CACHE_PROVIDER}]\ntype = "age"\n'
             # as_posix: backslashes would be invalid TOML basic-string escapes
-            f'key_file = "{key_file.as_posix()}"\nrecipients = ["{pubkey}"]\n'
+            f'key_file = "{key_file.as_posix()}"\nrecipients = ["{pubkey}"]\n',
+            encoding="utf-8",
         )
         cache_file.chmod(stat.S_IRUSR | stat.S_IWUSR)
 
@@ -236,13 +237,15 @@ def _project_root() -> Path:
 def _ensure_gitignored(cache_file: Path) -> Path:
     gitignore = cache_file.parent / ".gitignore"
     if not gitignore.exists():
-        gitignore.write_text(f"{FNOX_GITIGNORE_LINE}\n")
+        gitignore.write_text(f"{FNOX_GITIGNORE_LINE}\n", encoding="utf-8")
         return gitignore
-    lines = [line.strip() for line in gitignore.read_text().splitlines()]
+    lines = [line.strip() for line in gitignore.read_text(encoding="utf-8").splitlines()]
     covered = {FNOX_GITIGNORE_LINE, "fnox.local.toml"}
     if covered & set(lines):
         return gitignore
-    gitignore.write_text(gitignore.read_text() + f"{FNOX_GITIGNORE_LINE}\n")
+    gitignore.write_text(
+        gitignore.read_text(encoding="utf-8") + f"{FNOX_GITIGNORE_LINE}\n", encoding="utf-8"
+    )
     return gitignore
 
 

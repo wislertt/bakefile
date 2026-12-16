@@ -35,12 +35,13 @@ from tests.utils.misc import (
     mock_ctx,
     reset_all_logger_state,
 )
+from tests.utils.text_encoding import refuse_default_encoding_for_non_ascii
 
 REPO_UV_LOCK = Path(__file__).parent.parent / "uv.lock"
 _repo_uv_lock_at_start: bytes | None = None
 
 
-def pytest_configure() -> None:
+def pytest_configure(config: pytest.Config) -> None:
     global _repo_uv_lock_at_start
     suppress.all()
     # with UV_EXCLUDE_NEWER, a uv command run in the repo rewrites its uv.lock
@@ -49,6 +50,10 @@ def pytest_configure() -> None:
     os.environ["UV_EXCLUDE_NEWER"] = "1 hour"
     # the cutoff is per file, so an sdist can pass while its wheel does not; never build zerv
     os.environ["UV_NO_BUILD_PACKAGE"] = "zerv-version"
+    # here and not in a fixture, so a read at import is checked too
+    encoding_check = pytest.MonkeyPatch()
+    refuse_default_encoding_for_non_ascii(encoding_check)
+    config.add_cleanup(encoding_check.undo)
 
 
 def pytest_sessionfinish(session: pytest.Session) -> None:

@@ -5,6 +5,8 @@ check-deploy-env-labels:
     uses: wislertt/zerv/.github/workflows/shared-check-pr-labels-with-prefix.yml@f4464ed1aa7bdee91bf735deadae4f233a918e44 # v0.8.54
     with:
         prefix: "deploy-"
+        # a run without a pull request, such as a manual one, has no labels
+        labels: ${{ !github.event.pull_request && '[]' || '' }}
 
 check-deploy-label:
     name: check-deploy-label
@@ -13,3 +15,5 @@ check-deploy-label:
     uses: wislertt/zerv/.github/workflows/shared-check-pr-label-and-branch.yml@f4464ed1aa7bdee91bf735deadae4f233a918e44 # v0.8.54
     with:
         target_label: "deploy"
+        # a run without a pull request, such as a manual one, has no labels
+        labels: ${{ !github.event.pull_request && '[]' || '' }}

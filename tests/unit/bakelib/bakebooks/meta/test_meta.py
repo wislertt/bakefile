@@ -2,7 +2,7 @@ import os
 import re
 import subprocess
 import sys
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from typing import Annotated, Any
 
@@ -1601,3 +1601,72 @@ class TestRollUp:
         ]
         assert parent.entries[1].under == "infra: ty"
         assert steps.failed == [("infra: mypy", 2)]
+
+
+@pytest.mark.usefixtures("project", "runners")
+class TestBeforeForeach:
+    class Prepared(MetaBakebook):
+        def _before_foreach(self, name: str, tasks: Sequence[CliTask]) -> None:
+            for task in tasks:
+                self.ctx.run(["echo", name, task.name])
+
+    def _prepared(self) -> "TestBeforeForeach.Prepared":
+        return self.Prepared(
+            foreach_commands=DECLARED,
+            sub_bakebooks=["apps/web", SubBakebook("apps/api", envs=["p"]), "infra"],
+        )
+
+    def test_runs_once_before_the_runner_with_the_sub_bakebooks_that_start(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        events: list[str] = []
+
+        class Recording(MetaBakebook):
+            def _before_foreach(self, name: str, tasks: Sequence[CliTask]) -> None:
+                events.append(f"{name}: {', '.join(task.name for task in tasks)}")
+
+        monkeypatch.setattr(FakeRunner, "run", lambda _: events.append("runner"))
+        monkeypatch.setenv("ENV", "d")
+        bakebook = Recording(
+            foreach_commands=DECLARED,
+            sub_bakebooks=["apps/web", SubBakebook("apps/api", envs=["p"]), "infra"],
+        )
+
+        result = invoke(bakebook, ["foreach", "--exclude", "infra", "lint"])
+
+        assert result.exit_code == 0, result.output
+        assert events == ["lint: apps/web", "runner"]
+
+    def test_a_dry_run_calls_it_and_its_commands_only_print(
+        self, runners: dict[str, list[FakeRunner]]
+    ) -> None:
+        result = invoke(
+            self._prepared(), ["foreach", "--include", "infra", "lint"], context(dry_run=True)
+        )
+
+        assert result.exit_code == 0, result.output
+        assert strip_ansi(result.output).splitlines() == [f"{MARKS.cmd} echo lint infra"]
+        assert len(runners["parallel"]) == 1
+
+    def test_a_failure_in_it_starts_no_sub_bakebook(
+        self, runners: dict[str, list[FakeRunner]]
+    ) -> None:
+        class Failing(MetaBakebook):
+            def _before_foreach(self, name: str, tasks: Sequence[CliTask]) -> None:
+                self.ctx.run(f"exit {len(name) + len(tasks)}")
+
+        bakebook = Failing(foreach_commands=DECLARED, sub_bakebooks=["infra"])
+
+        assert invoke(bakebook, ["foreach", "lint"]).exit_code == len("lint") + 1
+        assert not runners["parallel"]
+
+    def test_is_not_called_when_no_sub_bakebook_offers_the_env(
+        self, runners: dict[str, list[FakeRunner]], monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setenv("ENV", "nope")
+
+        result = invoke(self._prepared(), ["foreach", "--include", "apps/api", "lint"])
+
+        assert result.exit_code == 1
+        assert "echo" not in result.output
+        assert not runners["parallel"]
