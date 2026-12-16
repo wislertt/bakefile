@@ -1408,6 +1408,28 @@ class TestViewCommand:
         ) in strip_ansi(captured.err)
         assert not (project / "bake.lock").exists()
 
+    def test_block_edit_sync_would_keep_is_drawn_in_the_new_template(
+        self, ctx: Context, project: Path, capsys: pytest.CaptureFixture, make_template
+    ) -> None:
+        source = "top: 1\n{% editable own %}\n{% endeditable %}\nend: true\n"
+        old = _template_space("ci.yml", make_template(source))
+        new = _template_space("ci.yml", make_template(f"added: 1\n{source}", "t2.yml"))
+        ci = project / "ci.yml"
+        with ctx:
+            old.managed_content_sync()
+            ci.write_text(ci.read_text().replace("top: 1\n", "top: 1\nmine: 1\n"))
+            old.managed_content_sync()
+            ci.write_text(ci.read_text().replace("mine: 1", "mine: 2"))
+            capsys.readouterr()
+            new.managed_content_view("ci.yml")
+
+        captured = capsys.readouterr()
+        assert "added: 1" in captured.out
+        assert "mine: 2" in captured.out
+        err = strip_ansi(captured.err)
+        assert "its template changed since bake.lock was written" in err
+        assert "outside its editable blocks" not in err
+
     def test_file_that_does_not_exist_yet_is_drawn_with_the_template_defaults(
         self, ctx: Context, project: Path, capsys: pytest.CaptureFixture
     ) -> None:

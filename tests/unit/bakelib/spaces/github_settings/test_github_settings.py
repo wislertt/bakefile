@@ -409,16 +409,17 @@ class TestBlockClash:
 
 OWN_DEPLOY = '    - name: Deploy\n      color: "ffffff"\n      description: Mine\n'
 OWN_TITLE = "    squash_merge_commit_title: PR_TITLE\n"
+WRITTEN_ENTRIES = pytest.mark.parametrize(
+    ("marker", "lines"),
+    [
+        pytest.param("    # your own labels go below\n", OWN_DEPLOY, id="label"),
+        pytest.param("    # your own repository settings go below\n", OWN_TITLE, id="setting"),
+    ],
+)
 
 
 class TestFollowingTheBlockClashError:
-    @pytest.mark.parametrize(
-        ("marker", "lines"),
-        [
-            pytest.param("    # your own labels go below\n", OWN_DEPLOY, id="label"),
-            pytest.param("    # your own repository settings go below\n", OWN_TITLE, id="setting"),
-        ],
-    )
+    @WRITTEN_ENTRIES
     def test_dropping_the_declared_entry_keeps_the_written_one(
         self,
         ctx: Context,
@@ -473,13 +474,7 @@ class TestFollowingTheBlockClashError:
 
 class TestUpgradeDeclaresAWrittenEntry:
     @pytest.mark.parametrize("force", [False, True])
-    @pytest.mark.parametrize(
-        ("marker", "lines"),
-        [
-            pytest.param("    # your own labels go below\n", OWN_DEPLOY, id="label"),
-            pytest.param("    # your own repository settings go below\n", OWN_TITLE, id="setting"),
-        ],
-    )
+    @WRITTEN_ENTRIES
     def test_deleting_the_written_entry_lets_sync_write_the_declared_one(
         self,
         ctx: Context,

@@ -1,6 +1,6 @@
 from collections.abc import Generator, Mapping
 from contextlib import contextmanager
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 import typer
@@ -19,6 +19,7 @@ from .engine import (
     drop_detached,
     load_templates,
     plan_sync,
+    proven_blocks,
     read_file,
     read_lock,
     relock,
@@ -130,7 +131,17 @@ class ManagedContent:
                 console.echo(line, **console.VERBATIM, soft_wrap=True)
 
     def _as_bake_writes_it(self, path: str, template: Template, current: str | None) -> WrittenFile:
-        written = written_from_lock(template, read_lock(self.root).get(path))
+        entry = read_lock(self.root).get(path)
+        if current is not None and entry is not None:
+            proven = proven_blocks(template, current, entry)
+            if proven is not None:
+                console.info(
+                    f"{path}: its template changed since {LOCK_FILE} was written. "
+                    f"This is the file as bake would write it, your block edits included.",
+                    markup=False,
+                )
+                return written_from_lock(template, replace(entry, editable=proven))
+        written = written_from_lock(template, entry)
         if current is None:
             console.info(
                 f"{path}: does not exist yet. This is the file as bake would write it.",

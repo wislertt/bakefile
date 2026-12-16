@@ -288,7 +288,7 @@ class _ManagedContentSpace(_ToolsSpace):
             typer.Option(
                 "--force",
                 help="Overwrite files that do not match their template, "
-                "keeping the editable blocks it can read",
+                "keeping only block edits that bake.lock holds or proves",
             ),
         ] = False,
         refresh: Annotated[
