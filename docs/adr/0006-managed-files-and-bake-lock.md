@@ -10,7 +10,7 @@ Every command that writes relocks first, and `bake lint` relocks too, so a stale
 
 ## Upgrades and cleanup
 
-A file that reads under the current template is the source. One that does not is checked against the locked hash: a match means the lock is current, so bake renders the new template from it (the upgrade); a mismatch exits 2 with nothing written, naming the package to reinstall before `bake mc lock`, or `bake mc sync --force`. Blocks carry over by name. A block the template dropped is dropped with a note, and a template that renames one keeps its edits with `.move_block(old, into=new)`.
+A file that reads under the current template is the source. One that does not is checked against the locked hash: a match means the lock is current, so bake renders the new template from it (the upgrade). On a mismatch bake puts the locked block contents back into the file: if that gives the locked hash, only blocks changed, and their content in the file is kept. Any other mismatch exits 2 with nothing written, naming the package to reinstall before `bake mc lock`, or `bake mc sync --force`. `--force` overwrites everything outside the blocks and takes each block from the file where the template that wrote it is the current one and the fixed lines around the block are intact, else from the lock with a note. Blocks carry over by name. A block the template dropped is dropped with a note, and a template that renames one keeps its edits with `.move_block(old, into=new)`.
 
 The lock cleans up only files bake wrote: a file no Space produces is deleted while it matches its locked hash, and kept as a hand file once changed. Migrations (ADR 0008) clean up everything else, such as a prettier config (`remove-replaced-formatter-config`).
 

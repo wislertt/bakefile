@@ -3,12 +3,13 @@ import json
 import re
 import textwrap
 import tomllib
-from collections.abc import Callable, Iterator, Mapping
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from dataclasses import dataclass, field, replace
 from functools import cache, cached_property
 from importlib import import_module
 from importlib.metadata import distributions, packages_distributions
 from importlib.resources import files
+from itertools import pairwise
 from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import Literal, NamedTuple, Self, cast
 from urllib.parse import urlparse
@@ -449,6 +450,50 @@ class Template:
                 for name, block in self.blocks.items()
             ),
         )
+
+    def find_blocks(self, text: str) -> tuple[BlockSpan, ...]:
+        spans: list[BlockSpan] = []
+        for index, part in enumerate(self.parts):
+            if isinstance(part, EditableBlock) and (edges := self._edges(index, part, text)):
+                spans.append(BlockSpan.at(text, part, *edges))
+        overlap = any(after.start < before.end for before, after in pairwise(spans))
+        return () if overlap else tuple(spans)
+
+    def _edges(self, index: int, block: EditableBlock, text: str) -> tuple[int, int] | None:
+        above, below = cast("str", self.parts[index - 1]), cast("str", self.parts[index + 1])
+        previous = self.parts[index - 2] if index > 1 else None
+        lines = above.splitlines(keepends=True)
+        if not isinstance(previous, str | None) and previous.inline:
+            # the end of the previous capture's line
+            lines = lines[1:]
+        edge = self._find_once(text, ("".join(lines[n:]) for n in reversed(range(len(lines)))))
+        if edge is None:
+            return None
+        start = edge[1]
+        if block.inline:
+            rest, newline, _ = below.partition("\n")
+            line = text[start : text.index("\n", start)]
+            if not (newline and line.endswith(rest)):
+                return None
+            return start, start + len(line) - len(rest)
+        lines = below.splitlines(keepends=True)
+        edge = self._find_once(text, ("".join(lines[: n + 1]) for n in range(len(lines))))
+        if edge is not None:
+            end = edge[0]
+        elif index + 2 == len(self.parts) and text.endswith(below):
+            end = len(text) - len(below)
+        else:
+            return None
+        return (start, end) if start <= end else None
+
+    def _find_once(self, text: str, candidates: Iterable[str]) -> tuple[int, int] | None:
+        # a line that repeats does not say which block it borders
+        for fixed in candidates:
+            pattern = re.compile(f"^(?={re.escape(fixed)})", re.MULTILINE)
+            found = [match.start() for match in pattern.finditer(text)]
+            if fixed.strip() and len(found) == 1 and len(pattern.findall(self.render({}))) == 1:
+                return found[0], found[0] + len(fixed)
+        return None
 
     def render(self, contents: Mapping[str, str]) -> str:
         return "".join(text for _, text in self._rendered(contents))
@@ -1001,7 +1046,7 @@ def plan_sync(
             try:
                 check({**template.defaults, **contents})
             except ManagedContentError as e:
-                plan.errors.append(f"{path}: {e}")
+                plan.errors.append("\n".join([f"{path}: {e}", *notes]))
                 plan.relocked = dict(lock)
                 continue
         text = template.render(contents)
@@ -1058,9 +1103,50 @@ def _block_contents(
         return locked, []
     if not current.startswith(template.header + "\n"):
         return _take_over(template, current, entry, force=force)
+    if entry is not None and (edited := _proven_blocks(template, current, entry)) is not None:
+        return edited, []
     if force:
-        return locked, []
+        return _blocks_by_force(template, current, entry) if entry is not None else ({}, [])
     raise ManagedContentError(_outside_a_block(path, template, current, entry))
+
+
+def _proven_blocks(template: Template, current: str, entry: LockEntry) -> dict[str, str] | None:
+    # the template may have changed since, so only the locked hash can prove nothing else did
+    old = {**template.defaults, **entry.editable}
+    edited = [
+        span for span in template.find_blocks(current) if _content(current, span) != old[span.name]
+    ]
+    # a block not in the lock may differ only because its default changed with the template
+    in_lock = [span for span in edited if span.name in entry.editable]
+    for spans in (edited, in_lock):
+        as_locked = current
+        for span in reversed(spans):
+            as_locked = as_locked[: span.start] + old[span.name] + as_locked[span.end :]
+        if entry.matches(as_locked):
+            return {**entry.editable, **{span.name: _content(current, span) for span in spans}}
+    return None
+
+
+def _blocks_by_force(
+    template: Template, current: str, entry: LockEntry
+) -> tuple[dict[str, str], list[str]]:
+    # a template that changed since the lock may border its blocks with other lines than the file
+    same_template = written_from_lock(template, entry).last_written
+    spans = template.find_blocks(current) if same_template else ()
+    found = {span.name: _content(current, span) for span in spans}
+    missing = [repr(name) for name in template.blocks if name not in found]
+    notes = []
+    if missing:
+        notes = [
+            f"editable block{'s' if len(missing) > 1 else ''} {', '.join(missing)} written from "
+            f"{LOCK_FILE}, since bake cannot tell where the file holds them; an edit the lock "
+            f"does not hold is dropped (git diff shows it)"
+        ]
+    return {**entry.editable, **found}, notes
+
+
+def _content(text: str, span: BlockSpan) -> str:
+    return text[span.start : span.end]
 
 
 def _outside_a_block(path: str, template: Template, current: str, entry: LockEntry | None) -> str:
@@ -1099,7 +1185,7 @@ def _take_over(
             # a hand file put where bake wrote one is kept like any other hand file
             return _taken_over_by_force(template, current)
         if force:
-            return dict(entry.editable), []
+            return _blocks_by_force(template, current, entry)
         raise ManagedContentError(
             f"managed header missing on a file {LOCK_FILE} manages; {FORCE_HINT}"
         )

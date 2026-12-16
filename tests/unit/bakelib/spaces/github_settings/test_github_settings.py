@@ -469,3 +469,41 @@ class TestFollowingTheBlockClashError:
         assert code == 2
         assert (project / "bake.lock").read_text() == lock
         assert "nothing written" in capsys.readouterr().err
+
+
+class TestUpgradeDeclaresAWrittenEntry:
+    @pytest.mark.parametrize("force", [False, True])
+    @pytest.mark.parametrize(
+        ("marker", "lines"),
+        [
+            pytest.param("    # your own labels go below\n", OWN_DEPLOY, id="label"),
+            pytest.param("    # your own repository settings go below\n", OWN_TITLE, id="setting"),
+        ],
+    )
+    def test_deleting_the_written_entry_lets_sync_write_the_declared_one(
+        self,
+        ctx: Context,
+        project: Path,
+        capsys: pytest.CaptureFixture,
+        marker: str,
+        lines: str,
+        force: bool,
+    ) -> None:
+        path = project / SETTINGS
+        own_label = "    - name: mine\n"
+        with ctx:
+            BugSpace().managed_content_sync()
+            _write_in_block(project, "    # your own labels go below\n", own_label)
+            _write_in_block(project, marker, lines)
+            BugSpace().managed_content_sync()
+        sync_error(DeployThenBug, project, capsys)
+
+        path.write_text(path.read_text().replace(lines, ""))
+        with context(chdir=project, dry_run=False):
+            DeployThenBug().managed_content_sync(force=force)
+
+        settings = _settings(project)
+        assert [label["name"] for label in settings["labels"]] == ["bug", "deploy", "mine"]
+        assert settings["repository"]["squash_merge_commit_title"] == "PR_TITLE"
+        assert lines not in path.read_text()
+        assert lines.strip() not in (project / "bake.lock").read_text()

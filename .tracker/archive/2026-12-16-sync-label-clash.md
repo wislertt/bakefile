@@ -1,0 +1,4 @@
+- **Information access**: after an upgrade the old template is gone, but the hash in `bake.lock` still proves a file changed only inside its blocks: `_proven_blocks` in `src/bakelib/managed_content/engine.py` puts the locked block contents back and compares the hash.
+- **Information access**: `bake mc sync --force` still takes every block from `bake.lock` when the template changed and the file also has an edit outside its blocks, so a label clash stays until that edit is undone.
+- **Stale steering**: the fix covers the watch `.tracker/state/retro/mc-sync-force-drops-editable-edits.md`: a block edit made before a setting changes a managed line now survives sync, with or without `--force`.
+- **Read**: `CONTRIBUTING.md`, `CODING_STANDARDS.md`, `docs/agents/debrief.md`, `docs/agents/issue-tracker.md`, `tests/README.md`, `tests/_docs/managed-content.md`, `docs/site/bakelib/managed-content.mdx`, `docs/adr/0006-managed-files-and-bake-lock.md`
