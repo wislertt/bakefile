@@ -13,6 +13,7 @@ from bakelib import (
     PythonLibSpace,
     SquashMergeGitHubSettingsSpace,
 )
+from bakelib.managed_content import ManagedContentError
 from bakelib.spaces.base import BaseSpace, CiStep, TokenPermission
 from bakelib.spaces.github_actions import (
     PRE_RELEASE_LABEL,
@@ -29,6 +30,7 @@ from bakelib.spaces.github_actions import (
     ZervFlowJobs,
     ZervFlowWorkflow,
 )
+from bakelib.spaces.github_actions.zerv_flow import _with_label
 from tests.utils.sync import in_project, sync_error
 
 SETTINGS = ".github/settings.yml"
@@ -93,10 +95,30 @@ class MinimalVersioning(CompanyService):
         return jobs
 
 
-class NoReleaseJob(CompanyService):
+class NoSemanticReleaseJob(CompanyService):
     def _get_zerv_flow_jobs(self) -> ZervFlowJobs:
         jobs = super()._get_zerv_flow_jobs()
-        jobs.cd.versioning.jobs = []
+        section = jobs.cd.versioning
+        section.jobs = [job for job in section.jobs if job.name != "semantic-release"]
+        return jobs
+
+
+class NewSemanticReleaseJob(FlowWithSettings):
+    def _get_zerv_flow_jobs(self) -> ZervFlowJobs:
+        jobs = super()._get_zerv_flow_jobs()
+        section = jobs.cd.versioning
+        section.jobs[section.index("semantic-release")] = ZervFlowJob(
+            "semantic-release", "uses: company/release.yml@v1\n"
+        )
+        return jobs
+
+
+class EditedSemanticReleaseJob(FlowWithSettings):
+    def _get_zerv_flow_jobs(self) -> ZervFlowJobs:
+        jobs = super()._get_zerv_flow_jobs()
+        section = jobs.cd.versioning
+        index = section.index("semantic-release")
+        section.jobs[index] = replace(section.jobs[index], text="uses: company/release.yml@v1\n")
         return jobs
 
 
@@ -149,6 +171,19 @@ RELEASED = {
 }
 
 
+def _write_own_released(project: Path) -> None:
+    marker = "    # your own labels go below\n"
+    ours = '    - name: "released"\n      color: "000000"\n      description: "Ours"\n'
+    path = project / SETTINGS
+    path.write_text(path.read_text().replace(marker, marker + ours))
+
+
+class TestWithLabel:
+    def test_a_job_name_not_in_the_set_fails_naming_the_job_and_the_set(self) -> None:
+        with pytest.raises(ManagedContentError, match=r"no job 'release'.*'semantic-release'"):
+            _with_label(ZERV_CD_VERSIONING, "release", NIGHTLY)
+
+
 class TestFlowLabels:
     def test_the_default_flow_writes_pre_release_and_released_and_no_repository_setting(
         self, tmp_path: Path
@@ -183,23 +218,36 @@ class TestFlowLabels:
         assert names == ["deploy", "deploy-staging", "released"]
 
     def test_a_flow_without_the_semantic_release_job_drops_released(self, tmp_path: Path) -> None:
-        names = [label["name"] for label in _settings(NoReleaseJob, tmp_path)["labels"]]
+        names = [label["name"] for label in _settings(NoSemanticReleaseJob, tmp_path)["labels"]]
 
         assert names == ["deploy", "deploy-staging", "pre-release"]
 
-    def test_released_written_by_hand_fails_until_the_declared_one_is_dropped(
+    def test_a_new_job_in_place_of_semantic_release_drops_released(self, tmp_path: Path) -> None:
+        assert _settings(NewSemanticReleaseJob, tmp_path)["labels"] == [PRE_RELEASE]
+
+    def test_an_edited_copy_of_the_semantic_release_job_keeps_released(
+        self, tmp_path: Path
+    ) -> None:
+        assert _settings(EditedSemanticReleaseJob, tmp_path)["labels"] == [PRE_RELEASE, RELEASED]
+
+    def test_released_written_by_hand_fails_naming_the_flow_space(
         self, tmp_path: Path, capsys: pytest.CaptureFixture
     ) -> None:
         _settings(FlowWithSettings, tmp_path)
-        marker = "    # your own labels go below\n"
-        path = tmp_path / SETTINGS
-        ours = '    - name: "released"\n      color: "000000"\n      description: "Ours"\n'
-        path.write_text(path.read_text().replace(marker, marker + ours))
+        _write_own_released(tmp_path)
 
         err = sync_error(FlowWithSettings, tmp_path, capsys, records_edits=True)
 
         assert "label 'released' is written in the editable block 'labels'" in err
         assert "declared by ZervFlowGitHubActionsSpace" in err
+
+    def test_dropping_the_declared_released_after_the_error_keeps_the_one_written_by_hand(
+        self, tmp_path: Path, capsys: pytest.CaptureFixture
+    ) -> None:
+        _settings(FlowWithSettings, tmp_path)
+        _write_own_released(tmp_path)
+        sync_error(FlowWithSettings, tmp_path, capsys, records_edits=True)
+
         assert _settings(KeepsItsOwnReleased, tmp_path)["labels"] == [
             PRE_RELEASE,
             {"name": "released", "color": "000000", "description": "Ours"},

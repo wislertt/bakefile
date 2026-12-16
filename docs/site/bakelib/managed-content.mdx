@@ -843,7 +843,7 @@ The file has three parts. Under `repository:` come the declared repository setti
             return [*labels, GitHubLabel("blocked", "000000", "Blocked")]
     ```
 
-    **Labels a flow job reads or adds.** A `ZervFlowJob` carries the pull request labels it reads or adds in `labels`, a tuple of `GitHubLabel`, empty by default, and `ZervFlowGitHubActionsSpace` declares the labels of every job in its ci and cd. `ZERV_CI_VERSIONING`'s `check-pre-release` job carries `pre-release` and the `ZERV_CHECK_DEPLOY_LABEL` gate carries `deploy`. `ZERV_CD_VERSIONING`'s `semantic-release` job carries `released`, which semantic-release adds to each issue and pull request in a release. The labels are exported from `bakelib.spaces.github_actions` as `PRE_RELEASE_LABEL`, `DEPLOY_LABEL` and `RELEASED_LABEL`, so your own job that reads one declares the same value:
+    **Labels a flow job reads or adds.** A `ZervFlowJob` carries the GitHub labels it reads or adds in `labels`, a tuple of `GitHubLabel`, empty by default, and `ZervFlowGitHubActionsSpace` declares the labels of every job in its ci and cd. `ZERV_CI_VERSIONING`'s `check-pre-release` job carries `pre-release` and the `ZERV_CHECK_DEPLOY_LABEL` gate carries `deploy`. `ZERV_CD_VERSIONING`'s `semantic-release` job carries `released`, which semantic-release adds to each issue and pull request in a release. The labels are exported from `bakelib.spaces.github_actions` as `PRE_RELEASE_LABEL`, `DEPLOY_LABEL` and `RELEASED_LABEL`, so your own job that reads or adds one declares the same value:
 
     ```python
     def _get_zerv_flow_jobs(self) -> ZervFlowJobs:
@@ -854,12 +854,17 @@ The file has three parts. Under `repository:` come the declared repository setti
 
     A label leaves the file when its job leaves the flow, so `ZERV_CI_VERSIONING_MINIMAL` drops `pre-release`, a cd without the `semantic-release` job drops `released`, and replacing a job at its `index()` replaces its labels too. Two jobs that declare one label (names compared regardless of case) with a different colour or description fail sync, naming the workflow and both jobs.
 
-    If you already wrote `released` in your `labels` block, sync fails once the flow declares it, until you drop one of the two. To keep yours, drop the declared one in your bakebook. To take the flow's, delete yours and run `bake mc sync` before you upgrade bakefile. After the upgrade, sync refuses the file if you only delete yours. Drop the declared one in your bakebook and sync, delete yours and sync, then stop dropping the declared one and sync again.
+    **A label you wrote that an upgrade declares.** If you wrote `released` in your `labels` block before the flow declared it, sync fails after the upgrade until only one of the two is left. To keep the written label, drop the declared label in your bakebook and sync. To keep the declared label, delete the written label and run `bake mc sync` before you upgrade bakefile. After the upgrade, deleting the written label is not enough, because `bake.lock` still holds it. Take these steps instead:
+
+    1. Drop the declared label in your bakebook, and delete the written label from the `labels` block.
+    2. Run `bake mc sync`.
+    3. Restore the declared label in your bakebook.
+    4. Run `bake mc sync` again.
 
     Two more errors stop `bake mc sync`, and every command that syncs, before any managed file is written:
 
     - **Two Spaces disagree.** They declare one label (names compared regardless of case) with a different colour or description, or one setting key with different values. The error names both Spaces and both values. Drop one of the two in the declaring method, in the Space or in your bakebook.
-    - **A block repeats a declaration.** You wrote a declared label (names compared regardless of case) or setting key in the `labels` or `repository` block. The error names it and the Space that declares it. Drop the declared one in your bakebook and sync again to keep yours, or delete yours. The `repo` block is not read.
+    - **A block repeats a declaration.** You wrote a declared label (names compared regardless of case) or setting key in the `labels` or `repository` block. The error names it and the Space that declares it. Drop the declared one in your bakebook and sync again to keep yours, or delete yours. If a bakefile upgrade added the declaration, deleting yours is not enough: follow the steps above for a label you wrote that an upgrade declares. The `repo` block is not read.
 
 6. **Repository settings.** bakelib declares no repository setting by default. Each repo chooses its merge methods and branch deletion. To set them:
     - in one repo, write the keys in the `repository` block:

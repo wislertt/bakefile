@@ -185,6 +185,17 @@ def read_zerv_flow_jobs(path: Path | Traversable) -> tuple[ZervFlowJob, ...]:
     return tuple(jobs)
 
 
+def _with_label(
+    jobs: tuple[ZervFlowJob, ...], job_name: str, label: GitHubLabel
+) -> tuple[ZervFlowJob, ...]:
+    names = [job.name for job in jobs]
+    if job_name not in names:
+        raise ManagedContentError(
+            f"zerv flow: no job {job_name!r} to carry label {label.name!r}; the set holds {names}"
+        )
+    return tuple(replace(job, labels=(label,)) if job.name == job_name else job for job in jobs)
+
+
 PRE_RELEASE_LABEL = GitHubLabel(
     "pre-release",
     "fbca04",
@@ -196,14 +207,12 @@ RELEASED_LABEL = GitHubLabel(
     "ededed",
     "Added by semantic-release to each issue and pull request in a release",
 )
-ZERV_CI_VERSIONING = tuple(
-    replace(job, labels=(PRE_RELEASE_LABEL,)) if job.name == "check-pre-release" else job
-    for job in read_zerv_flow_jobs(JOBS_DIR / "ci-versioning.yml")
+ZERV_CI_VERSIONING = _with_label(
+    read_zerv_flow_jobs(JOBS_DIR / "ci-versioning.yml"), "check-pre-release", PRE_RELEASE_LABEL
 )
 ZERV_CI_VERSIONING_MINIMAL = read_zerv_flow_jobs(JOBS_DIR / "ci-versioning-minimal.yml")
-ZERV_CD_VERSIONING = tuple(
-    replace(job, labels=(RELEASED_LABEL,)) if job.name == "semantic-release" else job
-    for job in read_zerv_flow_jobs(JOBS_DIR / "cd-versioning.yml")
+ZERV_CD_VERSIONING = _with_label(
+    read_zerv_flow_jobs(JOBS_DIR / "cd-versioning.yml"), "semantic-release", RELEASED_LABEL
 )
 _GATES = {job.name: job for job in read_zerv_flow_jobs(JOBS_DIR / "ci-gates.yml")}
 ZERV_CHECK_DEPLOY_ENV_LABELS = _GATES["check-deploy-env-labels"]
