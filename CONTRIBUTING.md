@@ -36,7 +36,7 @@ Work is tracked as markdown files under `.tracker/`, committed to git. Read `doc
 - Before writing tests, read [tests/README.md](./tests/README.md).
 - After changing a managed template, run `bake update-expected`. It rewrites the `.expected` snapshots and runs `bake mc sync`, in place of `BAKE_UPDATE_EXPECTED=1` by hand.
 - To show what a change does to a command's output (`--help`, `--plan`, `-n`), run `bake cli-diff <ref> -- <args>`.
-- `bake lint` exits 1 on the run in which a formatter (ruff format, oxfmt) rewrites a file; run it again.
+- `bake lint` exits 1 on the run in which a formatter or an auto-fix (ruff format, oxfmt, ruff check) rewrites a file; run it again.
 - Dependency bumps, with any small code changes they need, can go in any PR. Give a bump its own PR only when it needs large code changes.
 - How a beta or a release candidate is published (maintainers): [docs/reference/releasing.md](./docs/reference/releasing.md).
 - Read one CI job's log with `gh run view <run> --log --job <job-id>`; the whole run's `--log` gave no lines to grep, and `gh api .../logs` refuses the output.

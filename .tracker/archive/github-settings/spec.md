@@ -248,6 +248,17 @@ From ticket 03 (2026-12-15): the flow's label clash check covers ci and cd toget
 
 From the review fixes (2026-12-15): `gh label list --json` exits 0 and prints nothing for a repo with no labels, which the setup-dev step reads as an empty list. The step also returns `Skip` with a reason when `.github/settings.yml` does not exist, cannot be read, is not valid YAML or holds a `labels:` that is not a list. Only a null or missing `labels:` passes with no comparison. A setting declared as `True` and as `1` is a clash. The rules for equal names, equal values and a clash live in `src/bakelib/spaces/base/_github_settings.py`, for Spaces and flow jobs alike.
 
+From the follow-up after the maintainer tried it (2026-12-16). This supersedes the placement in "Where the code lives" and "Declaring", and the quoting note from ticket 01:
+
+- `BaseSpace` declares nothing for GitHub. `_get_github_labels()` and `_get_github_repository_settings()` are on the private `_GitHubDeclarationsSpace`, which only `ZervFlowGitHubActionsSpace` and `GitHubSettingsSpace` extend. A Space that declares a label or setting extends `GitHubSettingsSpace` or `SquashMergeGitHubSettingsSpace`. The flow does not, so a flow repo gets the file only by listing one of those two.
+- All of it, the template included, lives in `src/bakelib/spaces/github_settings/`, not in `base/` and `misc/`. `bakelib` exports the same names; `bakelib.spaces.base` and `bakelib.spaces.misc` no longer do.
+- Declared text is always written in double quotes, because js-yaml reads text such as `1e3` as a number where PyYAML reads text. Booleans and integers are not quoted.
+- `GitHubLabel` lower-cases its colour.
+- A sync stopped by a block that repeats a declaration still writes `bake.lock`, so dropping the declaration and syncing again keeps the written entry. The same holds for a zerv flow job; when the dropped job is the last in its section, the error also says to set `shown`.
+- Declaration clashes are checked in `_managed_content()`, not while the files are assembled, so `bake setup-dev` reports them on `managed-content-sync` and not on `apply-migrations`.
+- The setup-dev step says to rename a GitHub label that differs from one in the file only by case.
+- Kept as built: the clash check skips a block with invalid YAML, ci jobs are checked against cd jobs, and a dry run makes the read-only `gh label list` call.
+
 Facts about the Settings app, read in its docs and source on 2026-12-15 (`lib/settings.js`, `lib/plugins/diffable.js`, `lib/plugins/labels.js`, `lib/plugins/repository.js`, `docs/plugins/*.md`):
 
 - Labels are a diffable plugin matched by exact name (`existing.name === attrs.name`): every label missing from a non-null `labels:` list is deleted on sync, GitHub's defaults and hand-made labels included. A null `labels:` makes the plugin do nothing.
