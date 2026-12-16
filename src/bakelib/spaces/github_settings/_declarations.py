@@ -87,4 +87,5 @@ class _GitHubDeclarationsSpace(BaseSpace):
         return []
 
     def _check_github_declarations(self) -> None:
+        # a hook: ends the super() chain; the Spaces that extend this one add the checks
         pass
