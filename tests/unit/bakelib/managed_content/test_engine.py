@@ -371,7 +371,12 @@ def _source(names: list[str], fixed: list[str], defaults: dict[str, str]) -> str
     return source
 
 
-def _rearrange(rng: random.Random, names: list[str], fixed: list[str]) -> None:
+def _remove_block(names: list[str], fixed: list[str], at: int) -> str:
+    fixed[at] += fixed.pop(at + 1)
+    return names.pop(at)
+
+
+def _change_template(rng: random.Random, names: list[str], fixed: list[str]) -> None:
     at = rng.randrange(len(names))
     match rng.choice(["swap", "rename", "move", "remove", "fixed"]):
         case "swap":
@@ -380,12 +385,10 @@ def _rearrange(rng: random.Random, names: list[str], fixed: list[str]) -> None:
         case "rename":
             names[at] = rng.choice([name for name in BLOCK_NAMES if name not in names])
         case "move":
-            names.append(names.pop(at))
-            fixed[at] += fixed.pop(at + 1)
+            names.append(_remove_block(names, fixed, at))
             fixed.append(_random_fixed(rng))
         case "remove" if len(names) > 1:
-            del names[at]
-            fixed[at] += fixed.pop(at + 1)
+            _remove_block(names, fixed, at)
         case _:
             fixed[at] = _random_fixed(rng)
 
@@ -411,8 +414,9 @@ def _random_change(rng: random.Random) -> _Change:
         current = _edit_any_line(rng, current)
     if rng.random() < 0.8:
         for _ in range(rng.randint(1, 2)):
-            _rearrange(rng, names, fixed)
-        fixed[0] = "added: 1\n" + fixed[0]
+            _change_template(rng, names, fixed)
+        if rng.random() < 0.5:
+            fixed[0] = "added: 1\n" + fixed[0]
     return _Change(
         old=old,
         new=_source(names, fixed, defaults),
@@ -443,11 +447,12 @@ def test_sync_never_stores_an_edit_under_another_block_after_a_random_template_c
 ):
     rng = random.Random(seed)
     kept_edits = 0
-    for _ in range(800):
+    for _ in range(1500):
         change = _random_change(rng)
         new = _template(ManagedFile.from_text(change.new))
+        both_changed = change.new != change.old and change.current != change.locked
         # TODO: drop this skip once sync also proves blocks in a file the new template reads
-        if new.read(HEADER + change.current) is not None:
+        if both_changed and new.read(HEADER + change.current) is not None:
             continue
         plan = _sync_in_memory(files_in_memory, change, force=False)
         if plan.errors:
