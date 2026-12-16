@@ -166,7 +166,7 @@ class TestValuesYamlWouldMisread:
         with ctx:
             NumberLookalikesSpace().managed_content_sync()
 
-        lines = (project / SETTINGS).read_text().splitlines()
+        lines = (project / SETTINGS).read_text(encoding="utf-8").splitlines()
         assert '    - name: "1e3"' in lines
         assert '      description: "Größe \\"XL\\""' in lines
         assert '    homepage: "0o17"' in lines
