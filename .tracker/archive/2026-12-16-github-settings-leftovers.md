@@ -1,6 +1,5 @@
 - **Navigation**: `relock` in `src/bakelib/managed_content/engine.py` reads a changed file with the current template before `proven_blocks` runs.
-- **Navigation**: a template change that leaves the file readable skips the proof in `proven_blocks`. The bug is in `.tracker/backlog/sync-skips-the-proof-when-the-new-template-reads-the-file.md`.
-- **Navigation**: `docs/adr/0006-managed-files-and-bake-lock.md` states the rule "A file that reads under the current template is the source", but not that the rule skips the proof.
+- **Navigation**: a template change that leaves the file readable skips the proof in `proven_blocks`. `docs/adr/0006-managed-files-and-bake-lock.md` lists this as an accepted limit.
 - **Automated checks**: the first version of the random ownership test in `tests/unit/bakelib/managed_content/test_engine.py` added a fixed line to every changed template, so it never generated the bug its skip named. Deleting the skip changed nothing, which showed it.
 - **Automated checks**: the random ownership test seldom reaches the conditions of `_is_surely_the_locked_block` in `src/bakelib/managed_content/engine.py`. With all of them removed, 1 of 16,000 random cases failed.
 - **Automated checks**: the example tests in `tests/unit/bakelib/managed_content/test_engine.py` cover the conditions of `_is_surely_the_locked_block`.

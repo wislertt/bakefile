@@ -451,7 +451,7 @@ def test_sync_never_stores_an_edit_under_another_block_after_a_random_template_c
         change = _random_change(rng)
         new = _template(ManagedFile.from_text(change.new))
         both_changed = change.new != change.old and change.current != change.locked
-        # TODO: drop this skip once sync also proves blocks in a file the new template reads
+        # accepted limit in ADR 0006: sync does not prove blocks in a file the new template reads
         if both_changed and new.read(HEADER + change.current) is not None:
             continue
         plan = _sync_in_memory(files_in_memory, change, force=False)
