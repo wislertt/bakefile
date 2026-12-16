@@ -4,7 +4,6 @@ from typing import Any, ClassVar
 from bake.utils.exceptions import BakebookError
 
 from ._git_hooks import _GitHooksSpace, check_one_hook_tool
-from ._github_settings import _GitHubSettingsSpace
 from ._managed_content import TURN_ON_MANAGED_CONTENT
 from ._repo_root import find_git_root, is_non_root_bakebook_dir
 
@@ -13,7 +12,7 @@ REPO_ROOT_ONLY = "repo_root_only"
 HOOK_TOOL = "hook_tool"
 
 
-class BaseSpace(_GitHooksSpace, _GitHubSettingsSpace):
+class BaseSpace(_GitHooksSpace):
     # a Space whose only job is writing managed files; listing one with the switch off fails at load
     files_only: ClassVar[bool] = False
     # a Space made only for the repo root; a non-root bakebook listing one fails at load

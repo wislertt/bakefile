@@ -10,7 +10,8 @@ from bakelib.spaces.github_actions import (
     SecurityGitHubActionsSpace,
     ZervFlowGitHubActionsSpace,
 )
-from bakelib.spaces.misc import GitHubSettingsSpace, RenovateSpace, SubmodulesSpace
+from bakelib.spaces.github_settings import GitHubSettingsSpace
+from bakelib.spaces.misc import RenovateSpace, SubmodulesSpace
 
 REPO_ROOT_ONLY_SPACES = [
     PreCommitSpace,

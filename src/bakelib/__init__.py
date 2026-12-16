@@ -43,8 +43,6 @@ if TYPE_CHECKING:
         DeployJob,
         DistDownload,
         GitHook,
-        GitHubLabel,
-        GitHubRepositorySetting,
         LintStep,
         LintSteps,
         Migration,
@@ -67,13 +65,17 @@ if TYPE_CHECKING:
         SecurityGitHubActionsSpace,
         ZervFlowGitHubActionsSpace,
     )
+    from bakelib.spaces.github_settings import (
+        GitHubLabel,
+        GitHubRepositorySetting,
+        GitHubSettingsSpace,
+        SquashMergeGitHubSettingsSpace,
+    )
     from bakelib.spaces.lib import BaseLibSpace
     from bakelib.spaces.misc import (
         FnoxSpace,
-        GitHubSettingsSpace,
         MintlifySpace,
         RenovateSpace,
-        SquashMergeGitHubSettingsSpace,
         SubmodulesSpace,
         TrivySpace,
     )
@@ -216,8 +218,6 @@ _EXPORTS_BY_MODULE = {  # pre-3.15-lazy
         "DeployJob",
         "DistDownload",
         "GitHook",
-        "GitHubLabel",
-        "GitHubRepositorySetting",
         "LintStep",
         "LintSteps",
         "Migration",
@@ -239,14 +239,18 @@ _EXPORTS_BY_MODULE = {  # pre-3.15-lazy
         "SecurityGitHubActionsSpace",
         "ZervFlowGitHubActionsSpace",
     ),
+    "bakelib.spaces.github_settings": (
+        "GitHubLabel",
+        "GitHubRepositorySetting",
+        "GitHubSettingsSpace",
+        "SquashMergeGitHubSettingsSpace",
+    ),
     "bakelib.spaces.lib": ("BaseLibSpace",),
     "bakelib.spaces.base.deployable": ("BaseDeployableSpace", "BaseVersionedDeployableSpace"),
     "bakelib.spaces.misc": (
         "FnoxSpace",
-        "GitHubSettingsSpace",
         "MintlifySpace",
         "RenovateSpace",
-        "SquashMergeGitHubSettingsSpace",
         "SubmodulesSpace",
         "TrivySpace",
     ),

@@ -968,3 +968,8 @@ class TestAssertTools:
             space._assert_tools()
 
         assert capsys.readouterr().err == ""
+
+
+@pytest.mark.parametrize("method", ["_get_github_labels", "_get_github_repository_settings"])
+def test_a_plain_space_declares_nothing_for_github(method: str) -> None:
+    assert not hasattr(BaseSpace(), method)

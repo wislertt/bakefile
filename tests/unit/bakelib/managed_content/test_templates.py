@@ -24,7 +24,6 @@ from bakelib.spaces.base import (
     BuildTarget,
     CiStep,
     DeployJob,
-    GitHubRepositorySetting,
     TokenPermission,
 )
 from bakelib.spaces.dvc import DvcSpace
@@ -44,7 +43,7 @@ from bakelib.spaces.github_actions import (
     ZervFlowSection,
     ZervFlowWorkflow,
 )
-from bakelib.spaces.misc import GitHubSettingsSpace
+from bakelib.spaces.github_settings import GitHubRepositorySetting, GitHubSettingsSpace
 from bakelib.spaces.node import BunSpace, NpmSpace
 from bakelib.spaces.python import PythonLibSpace, PythonSpace
 from bakelib.spaces.rust import RustLibSpace, RustSpace

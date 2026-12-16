@@ -806,7 +806,7 @@ To replace a parent's file whole, map its path to your own `ManagedFile`. You th
 
 ### GitHub settings
 
-A Space declares the **GitHub labels** and **repository settings** it depends on as data, as it declares git hooks. `GitHubSettingsSpace` writes them into `settings.yml` in `.github/`, the file the [Settings GitHub App](https://github.com/repository-settings/app) applies to the repo. List it in the root bakebook with managed content on. Without it, declared labels and settings change nothing.
+`GitHubSettingsSpace` writes the **GitHub labels** and **repository settings** your Spaces declare into `settings.yml` in `.github/`, the file the [Settings GitHub App](https://github.com/repository-settings/app) applies to the repo. List it in the root bakebook with managed content on. A Space that declares a label or setting extends it, so a Space that does not use GitHub has nothing of it. The [zerv flow](#the-zerv-flow) declares the labels its jobs read without extending it: a flow repo gets the file only when its bakebook also lists `GitHubSettingsSpace` (or a Space built on it), and until then those labels change nothing.
 
 The file has three parts. Under `repository:` come the declared repository settings, sorted by key, then an editable block for your own (`description:`, `topics:`, `has_wiki:`, `delete_branch_on_merge:`), under the line `# your own repository settings go below`. Under `labels:` come the declared labels, sorted by name, each as `- name:`, a quoted six-digit `color:` and `description:`, then an editable block for your own labels, under the line `# your own labels go below`. The file ends in the catch-all `repo` block, under the line `# your own settings go below, such as branches:`. Declared entries are fixed text that sync rewrites, so a label or setting a Space adds or changes reaches your repo on the next `bake update`. With nothing declared and an empty block, `repository:` and `labels:` are YAML null, and the app changes nothing on GitHub; the file never holds `labels: []`, which would delete every label.
 
@@ -820,22 +820,22 @@ The file has three parts. Under `repository:` come the declared repository setti
 
 3. **The file applies only on a push to the default branch.** A change made in the GitHub UI stays until the next such push, and the app reports no drift.
 4. **Security.** Anyone who can merge a change to this file is effectively a repo admin. The app advises a CODEOWNERS line for the file plus required code owner review on the default branch. Bake does not manage CODEOWNERS.
-5. **Declaring, dropping and replacing.** `_get_github_labels()` returns a list of `GitHubLabel(name, color, description)`, and `_get_github_repository_settings()` a list of `GitHubRepositorySetting(key, value)`, the value a `bool`, `str` or `int`. Both are on `BaseSpace` and return an empty list, and a Space extends them with `super()`:
+5. **Declaring, dropping and replacing.** `_get_github_labels()` returns a list of `GitHubLabel(name, color, description)`, and `_get_github_repository_settings()` a list of `GitHubRepositorySetting(key, value)`, the value a `bool`, `str` or `int`. Both are on `GitHubSettingsSpace` and return an empty list. A Space that declares something extends `GitHubSettingsSpace`, or `SquashMergeGitHubSettingsSpace`, and adds to what `super()` returns:
 
     ```python
-    from bakelib import BaseSpace, GitHubLabel
+    from bakelib import GitHubLabel, GitHubSettingsSpace
 
 
-    class TriageSpace(BaseSpace):
+    class TriageSpace(GitHubSettingsSpace):
         def _get_github_labels(self) -> list[GitHubLabel]:
             blocked = GitHubLabel("blocked", "b60205", "Waiting on another change")
             return [*super()._get_github_labels(), blocked]
     ```
 
-    `color` is six hex digits without `#`. A label with an empty name, a colour that is not six hex digits or a description over GitHub's limit of 100 characters raises where it is declared. Two Spaces that declare the same label (names compared regardless of case) or the same setting with the same value give one entry. A bakebook drops a declaration by filtering the list `super()` returns, and replaces one by dropping it and adding its own:
+    `color` is six hex digits without `#`. A label with an empty name, a colour that is not six hex digits or a description over GitHub's limit of 100 characters raises where it is declared. Two Spaces that declare the same label (names compared regardless of case) or the same setting with the same value give one entry. The file does not depend on the order of the bases. A bakebook drops a declaration by filtering the list `super()` returns, and replaces one by dropping it and adding its own:
 
     ```python
-    class MyBakebook(TriageSpace, GitHubSettingsSpace):
+    class MyBakebook(TriageSpace):
         bake_manage_content = True
 
         def _get_github_labels(self) -> list[GitHubLabel]:
@@ -871,10 +871,10 @@ The file has three parts. Under `repository:` come the declared repository setti
     - in every repo built on a company Space, declare them in that Space's `_get_github_repository_settings()`:
 
         ```python
-        from bakelib import BaseSpace, GitHubRepositorySetting
+        from bakelib import GitHubRepositorySetting, GitHubSettingsSpace
 
 
-        class CompanySpace(BaseSpace):
+        class CompanySpace(GitHubSettingsSpace):
             def _get_github_repository_settings(self) -> list[GitHubRepositorySetting]:
                 return [
                     *super()._get_github_repository_settings(),

@@ -1,11 +1,18 @@
 from dataclasses import replace
+from itertools import permutations
 from pathlib import Path
 from typing import Any
 
 import pytest
 import yaml
 
-from bakelib import GitHubLabel, GitHubSettingsSpace
+from bakelib import (
+    GitHubLabel,
+    GitHubRepositorySetting,
+    GitHubSettingsSpace,
+    PythonLibSpace,
+    SquashMergeGitHubSettingsSpace,
+)
 from bakelib.spaces.base import BaseSpace, CiStep, TokenPermission
 from bakelib.spaces.github_actions import (
     PRE_RELEASE_LABEL,
@@ -228,7 +235,7 @@ class TestLabelClash:
         assert "'Deploy'" in err
 
 
-class ShipLabelSpace(BaseSpace):
+class ShipLabelSpace(GitHubSettingsSpace):
     def _get_github_labels(self) -> list[GitHubLabel]:
         return [*super()._get_github_labels(), GitHubLabel("Deploy", "ffffff", "Ship it")]
 
@@ -245,8 +252,8 @@ class TestSpaceAndFlowClash:
     ) -> None:
         err = sync_error(SpaceAndFlowClash, tmp_path, capsys)
 
-        assert "declared by both ZervFlowGitHubActionsSpace as 'deploy'" in err
-        assert "ShipLabelSpace as 'Deploy'" in err
+        assert "declared by both ShipLabelSpace as 'Deploy'" in err
+        assert "ZervFlowGitHubActionsSpace as 'deploy'" in err
         assert "_get_github_labels()" in err
 
     def test_two_clashing_jobs_are_named_before_a_clashing_space(
@@ -268,3 +275,70 @@ class TestExportedLabels:
                 return jobs
 
         assert _settings(ReadsPreRelease, tmp_path)["labels"] == [PRE_RELEASE]
+
+
+BLOCKED = GitHubLabel("blocked", "b60205", "Waiting on another change")
+
+
+class TriageSpace(GitHubSettingsSpace):
+    def _get_github_labels(self) -> list[GitHubLabel]:
+        return [*super()._get_github_labels(), BLOCKED]
+
+    def _get_github_repository_settings(self) -> list[GitHubRepositorySetting]:
+        return [
+            *super()._get_github_repository_settings(),
+            GitHubRepositorySetting("has_wiki", False),
+        ]
+
+
+SQUASH_SETTINGS = {
+    "allow_merge_commit": False,
+    "allow_rebase_merge": False,
+    "allow_squash_merge": True,
+    "squash_merge_commit_message": "COMMIT_MESSAGES",
+    "squash_merge_commit_title": "PR_TITLE",
+}
+BASE_ORDERS = [
+    *permutations((GitHubSettingsSpace, ZervFlowGitHubActionsSpace)),
+    *permutations((SquashMergeGitHubSettingsSpace, ZervFlowGitHubActionsSpace)),
+    *permutations((TriageSpace, ZervFlowGitHubActionsSpace, PythonLibSpace)),
+    *permutations(
+        (TriageSpace, SquashMergeGitHubSettingsSpace, ZervFlowGitHubActionsSpace, PythonLibSpace)
+    ),
+]
+
+
+class TestBaseOrder:
+    @pytest.mark.parametrize(
+        "bases", BASE_ORDERS, ids=lambda bases: "-".join(base.__name__ for base in bases)
+    )
+    def test_every_order_of_the_bases_collects_every_label_and_setting(
+        self, bases: tuple[type[BaseSpace], ...], tmp_path: Path
+    ) -> None:
+        bakebook = type("MyBakebook", bases, {"bake_manage_content": True})
+
+        settings = _settings(bakebook, tmp_path)
+
+        triage = TriageSpace in bases
+        squash = SquashMergeGitHubSettingsSpace in bases
+        assert [label["name"] for label in settings["labels"]] == (
+            ["blocked", "pre-release"] if triage else ["pre-release"]
+        )
+        assert (settings["repository"] or {}) == {
+            **(SQUASH_SETTINGS if squash else {}),
+            **({"has_wiki": False} if triage else {}),
+        }
+
+
+class FlowOnly(ZervFlowGitHubActionsSpace):
+    bake_manage_content = True
+    zerv_flow = COMPANY_SERVICE
+
+
+class TestWithoutTheSettingsSpace:
+    def test_a_flow_repo_writes_its_workflows_and_no_settings_file(self, tmp_path: Path) -> None:
+        with in_project(tmp_path):
+            FlowOnly().managed_content_sync()
+
+        assert (tmp_path / CI).exists()
+        assert not (tmp_path / SETTINGS).exists()

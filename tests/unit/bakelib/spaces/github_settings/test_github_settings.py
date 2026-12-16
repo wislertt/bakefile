@@ -8,7 +8,6 @@ import yaml
 from bake import Context
 from bake.cli.common.context import context
 from bakelib import (
-    BaseSpace,
     GitHubLabel,
     GitHubRepositorySetting,
     GitHubSettingsSpace,
@@ -241,30 +240,6 @@ class TestRepoEdits:
         assert settings["repository"]["delete_branch_on_merge"] is True
         assert [label["name"] for label in settings["labels"]] == ["deploy", "good first issue"]
         assert settings["branches"] == [{"name": "main", "protection": None}]
-
-
-class WithoutTheSpace(BaseSpace):
-    bake_manage_content = True
-
-    def _get_github_labels(self) -> list[GitHubLabel]:
-        return [*super()._get_github_labels(), DEPLOY]
-
-    def _get_github_repository_settings(self) -> list[GitHubRepositorySetting]:
-        return [*super()._get_github_repository_settings(), SQUASH]
-
-
-class TestWithoutTheSpace:
-    def test_declarations_change_nothing(self, ctx: Context, project: Path) -> None:
-        with ctx:
-            WithoutTheSpace().managed_content_sync()
-
-        assert not (project / SETTINGS).exists()
-
-    def test_declarations_load_with_managed_content_off(self) -> None:
-        class MyBakebook(WithoutTheSpace):
-            bake_manage_content = False
-
-        assert MyBakebook().bake_manage_content is False
 
 
 class OtherDeploySpace(ManagedSpace):

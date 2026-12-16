@@ -10,15 +10,17 @@ from typing import Any, ClassVar, TypeVar
 from bake import Skip, Warn
 from bake.utils.settings import bake_settings
 from bakelib.managed_content import ManagedContent, ManagedContentError, ManagedFile
-from bakelib.spaces.base import (
-    BaseSpace,
+from bakelib.spaces.base import SetupDevStep, SetupDevSteps
+from bakelib.utils import Fetch
+
+from ._declarations import (
     GitHubLabel,
     GitHubRepositorySetting,
-    SetupDevStep,
-    SetupDevSteps,
+    _GitHubSettingsSpace,
+    describe_entry,
+    entry_key,
+    find_clash,
 )
-from bakelib.spaces.base._github_settings import describe_entry, entry_key, find_clash
-from bakelib.utils import Fetch
 
 _SETTINGS = ".github/settings.yml"
 _APP_INSTALL = "https://github.com/apps/settings"
@@ -148,7 +150,7 @@ def _unique(entries: Iterable[_Entry]) -> list[_Entry]:
     return list(unique.values())
 
 
-class GitHubSettingsSpace(BaseSpace):
+class GitHubSettingsSpace(_GitHubSettingsSpace):
     files_only: ClassVar[bool] = True
     repo_root_only: ClassVar[bool] = True
 

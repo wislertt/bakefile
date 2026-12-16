@@ -3,7 +3,7 @@ from collections.abc import Iterable
 from dataclasses import dataclass
 from typing import TypeVar
 
-from ._managed_content import _ManagedContentSpace
+from bakelib.spaces.base import BaseSpace
 
 # GitHub's own limit on a label description
 _MAX_DESCRIPTION = 100
@@ -78,7 +78,7 @@ def find_clash(
     return None
 
 
-class _GitHubSettingsSpace(_ManagedContentSpace):
+class _GitHubSettingsSpace(BaseSpace):
     def _get_github_labels(self) -> list[GitHubLabel]:
         return []
 

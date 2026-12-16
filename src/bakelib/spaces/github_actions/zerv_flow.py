@@ -16,9 +16,13 @@ from bakelib.managed_content import (
     ManagedFile,
     exit_on_error,
 )
-from bakelib.spaces.base import GitHubLabel
-from bakelib.spaces.base._github_settings import describe_entry, find_clash
 from bakelib.spaces.base.steps import BuildTarget, CiWorkflow
+from bakelib.spaces.github_settings import GitHubLabel
+from bakelib.spaces.github_settings._declarations import (
+    _GitHubSettingsSpace,
+    describe_entry,
+    find_clash,
+)
 from bakelib.utils import Fetch
 
 from ._deploy_jobs import by_workflow, deploy_jobs, deploy_workflow, workflow_path
@@ -391,7 +395,7 @@ _FLOW_OF_SYNC: ContextVar[tuple[object, _Flow] | None] = ContextVar(
 CiBuild = Literal["with-deploys", "always"]
 
 
-class ZervFlowGitHubActionsSpace(GitHubActionsSpace):
+class ZervFlowGitHubActionsSpace(GitHubActionsSpace, _GitHubSettingsSpace):
     files_only: ClassVar[bool] = True
     repo_root_only: ClassVar[bool] = True
     zerv_flow: ClassVar[ZervFlowJobs] = ZERV_FLOW_BASE

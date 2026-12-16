@@ -1,5 +1,4 @@
 from ._git_hooks import LINT_GIT_HOOK, GitHook, GitStage
-from ._github_settings import GitHubLabel, GitHubRepositorySetting
 from ._managed_content import ManagedSyncStep
 from .migration import Migration
 from .space import BaseSpace
@@ -58,8 +57,6 @@ __all__ = [
     "DeployJob",
     "DistDownload",
     "GitHook",
-    "GitHubLabel",
-    "GitHubRepositorySetting",
     "GitStage",
     "LintStep",
     "LintSteps",
