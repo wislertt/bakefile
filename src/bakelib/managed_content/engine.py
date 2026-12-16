@@ -434,8 +434,10 @@ class Template:
         return re.compile("".join(pieces))
 
     def _starts_line(self, index: int) -> bool:
-        previous = self.parts[index - 1] if index else None
-        return isinstance(previous, str | None) or not previous.inline
+        if index == 0:
+            return True
+        previous = self.parts[index - 1]
+        return isinstance(previous, str) or not previous.inline
 
     def read(self, text: str) -> Reading | None:
         return self._reading(self._pattern.fullmatch(text), text)
