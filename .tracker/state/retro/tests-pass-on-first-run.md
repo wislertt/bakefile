@@ -4,4 +4,4 @@ Label: Coding standards
 Seen: 2026-12-15
 Missed: 0
 
-In ticket 01 of `github-settings`, the code for `GitHubLabel` and the later sync behaviours was written a step ahead of its tests, so those tests passed on their first run. The run then broke the deduping and sorting on purpose, and their tests failed. The source is the run's final report, since its debrief does not mention this. No known bug came from it.
+In ticket 01 of `github-settings`, some tests were written after the code they cover, so they passed on their first run. The source is line 433 of the implementer's transcript, `agent-a78dfb04b213b6e8c.jsonl` (session `40a4e681-f250-4a28-afb2-79dc4b4bc28f`, in its `subagents/` folder): "for `GitHubLabel` and the later sync behaviours I wrote the code a step ahead of the tests, so those tests passed on first run. To check they can fail, I broke the deduping and sorting on purpose, and those tests did fail." The ticket's debrief does not mention it.
