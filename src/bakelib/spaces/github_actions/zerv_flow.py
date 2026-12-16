@@ -191,12 +191,20 @@ PRE_RELEASE_LABEL = GitHubLabel(
     "Version this pull request as a pre-release and run its pre-release deploy jobs",
 )
 DEPLOY_LABEL = GitHubLabel("deploy", "0e8a16", "Run the deploy jobs gated on this label")
+RELEASED_LABEL = GitHubLabel(
+    "released",
+    "ededed",
+    "Added by semantic-release to each issue and pull request in a release",
+)
 ZERV_CI_VERSIONING = tuple(
     replace(job, labels=(PRE_RELEASE_LABEL,)) if job.name == "check-pre-release" else job
     for job in read_zerv_flow_jobs(JOBS_DIR / "ci-versioning.yml")
 )
 ZERV_CI_VERSIONING_MINIMAL = read_zerv_flow_jobs(JOBS_DIR / "ci-versioning-minimal.yml")
-ZERV_CD_VERSIONING = read_zerv_flow_jobs(JOBS_DIR / "cd-versioning.yml")
+ZERV_CD_VERSIONING = tuple(
+    replace(job, labels=(RELEASED_LABEL,)) if job.name == "semantic-release" else job
+    for job in read_zerv_flow_jobs(JOBS_DIR / "cd-versioning.yml")
+)
 _GATES = {job.name: job for job in read_zerv_flow_jobs(JOBS_DIR / "ci-gates.yml")}
 ZERV_CHECK_DEPLOY_ENV_LABELS = _GATES["check-deploy-env-labels"]
 ZERV_CHECK_DEPLOY_LABEL = replace(_GATES["check-deploy-label"], labels=(DEPLOY_LABEL,))

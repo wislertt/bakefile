@@ -3,4 +3,7 @@
 - **Coding standards**: `ctx.run` in `src/bake/ui/run/main.py` forces colour by default, so a captured output that is parsed needs `color=False`.
 - **Coding standards**: `_compare_github_labels` in `src/bakelib/spaces/github_settings/space.py` lacked `color=False` and crashed on coloured `gh` JSON.
 - **Coding standards**: the stand-in `gh` in `tests/unit/bakelib/spaces/github_settings/test_github_settings_setup_dev.py` returned plain JSON and hid that crash.
-- **Read**: `CONTRIBUTING.md`, `CODING_STANDARDS.md`, `tests/README.md`, `docs/agents/debrief.md`
+- **Navigation**: "Labels existing code requires" in `.tracker/archive/github-settings/spec.md` listed only labels that jobs read, and missed `released`, which the `@semantic-release/github` plugin in `src/bakelib/spaces/github_actions/managed/releaserc.mjs` adds. `ZERV_CD_VERSIONING`'s `semantic-release` job now declares it.
+- **Stale steering**: "A block repeats a declaration" in `docs/site/bakelib/managed-content.mdx` says to delete the written entry. When an upgrade adds the declaration, sync then fails with "the file changed since bake.lock was written", and `bake mc sync --force` fails with the clash error. The cause is in `src/bakelib/managed_content/engine.py` and is not fixed.
+- **Information access**: `lib/fail.js` in `@semantic-release/github` adds the label `semantic-release` to the issue it opens when a release fails. No Space declares it.
+- **Read**: `CONTRIBUTING.md`, `CODING_STANDARDS.md`, `tests/README.md`, `docs/agents/debrief.md`, "Rules for templates" in `docs/site/bakelib/managed-content.mdx`

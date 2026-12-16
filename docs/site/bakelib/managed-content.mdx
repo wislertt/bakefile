@@ -806,7 +806,7 @@ To replace a parent's file whole, map its path to your own `ManagedFile`. You th
 
 ### GitHub settings
 
-`GitHubSettingsSpace` writes the **GitHub labels** and **repository settings** your Spaces declare into `settings.yml` in `.github/`, the file the [Settings GitHub App](https://github.com/repository-settings/app) applies to the repo. List it in the root bakebook with managed content on. A Space that declares a label or setting extends it, so a Space that does not use GitHub has nothing of it. The [zerv flow](#the-zerv-flow) declares the labels its jobs read without extending it: a flow repo gets the file only when its bakebook also lists `GitHubSettingsSpace` (or a Space built on it), and until then those labels change nothing.
+`GitHubSettingsSpace` writes the **GitHub labels** and **repository settings** your Spaces declare into `settings.yml` in `.github/`, the file the [Settings GitHub App](https://github.com/repository-settings/app) applies to the repo. List it in the root bakebook with managed content on. A Space that declares a label or setting extends it, so a Space that does not use GitHub has nothing of it. The [zerv flow](#the-zerv-flow) declares the labels its jobs read or add without extending it: a flow repo gets the file only when its bakebook also lists `GitHubSettingsSpace` (or a Space built on it), and until then those labels change nothing.
 
 The file has three parts. Under `repository:` come the declared repository settings, sorted by key, then an editable block for your own (`description:`, `topics:`, `has_wiki:`, `delete_branch_on_merge:`), under the line `# your own repository settings go below`. Under `labels:` come the declared labels, sorted by name, each as `- name:`, a six-digit `color:` and `description:`, then an editable block for your own labels, under the line `# your own labels go below`. The file ends in the catch-all `repo` block, under the line `# your own settings go below, such as branches:`. Declared text is always in double quotes, since YAML readers disagree on text such as `1e3`; `true`, `false` and whole numbers are not quoted. Declared entries are fixed text that sync rewrites, so a label or setting a Space adds or changes reaches your repo on the next `bake update`. With nothing declared and an empty block, `repository:` and `labels:` are YAML null, and the app changes nothing on GitHub; the file never holds `labels: []`, which would delete every label.
 
@@ -843,7 +843,7 @@ The file has three parts. Under `repository:` come the declared repository setti
             return [*labels, GitHubLabel("blocked", "000000", "Blocked")]
     ```
 
-    **Labels a flow job reads.** A `ZervFlowJob` carries the pull request labels it reads in `labels`, a tuple of `GitHubLabel`, empty by default, and `ZervFlowGitHubActionsSpace` declares the labels of every job in its ci and cd. `ZERV_CI_VERSIONING`'s `check-pre-release` job carries `pre-release` and the `ZERV_CHECK_DEPLOY_LABEL` gate carries `deploy`. Both labels are exported from `bakelib.spaces.github_actions` as `PRE_RELEASE_LABEL` and `DEPLOY_LABEL`, so your own job that reads one declares the same value:
+    **Labels a flow job reads or adds.** A `ZervFlowJob` carries the pull request labels it reads or adds in `labels`, a tuple of `GitHubLabel`, empty by default, and `ZervFlowGitHubActionsSpace` declares the labels of every job in its ci and cd. `ZERV_CI_VERSIONING`'s `check-pre-release` job carries `pre-release` and the `ZERV_CHECK_DEPLOY_LABEL` gate carries `deploy`. `ZERV_CD_VERSIONING`'s `semantic-release` job carries `released`, which semantic-release adds to each issue and pull request in a release. The labels are exported from `bakelib.spaces.github_actions` as `PRE_RELEASE_LABEL`, `DEPLOY_LABEL` and `RELEASED_LABEL`, so your own job that reads one declares the same value:
 
     ```python
     def _get_zerv_flow_jobs(self) -> ZervFlowJobs:
@@ -852,7 +852,9 @@ The file has three parts. Under `repository:` come the declared repository setti
         return jobs
     ```
 
-    A label leaves the file when its job leaves the flow, so `ZERV_CI_VERSIONING_MINIMAL` drops `pre-release`, and replacing a job at its `index()` replaces its labels too. Two jobs that declare one label (names compared regardless of case) with a different colour or description fail sync, naming the workflow and both jobs.
+    A label leaves the file when its job leaves the flow, so `ZERV_CI_VERSIONING_MINIMAL` drops `pre-release`, a cd without the `semantic-release` job drops `released`, and replacing a job at its `index()` replaces its labels too. Two jobs that declare one label (names compared regardless of case) with a different colour or description fail sync, naming the workflow and both jobs.
+
+    If you already wrote `released` in your `labels` block, sync fails once the flow declares it, until you drop one of the two. To keep yours, drop the declared one in your bakebook. To take the flow's, delete yours and run `bake mc sync` before you upgrade bakefile. After the upgrade, sync refuses the file if you only delete yours. Drop the declared one in your bakebook and sync, delete yours and sync, then stop dropping the declared one and sync again.
 
     Two more errors stop `bake mc sync`, and every command that syncs, before any managed file is written:
 

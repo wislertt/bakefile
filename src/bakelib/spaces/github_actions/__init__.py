@@ -4,6 +4,7 @@ from .space import GitHubActionsSpace
 from .zerv_flow import (
     DEPLOY_LABEL,
     PRE_RELEASE_LABEL,
+    RELEASED_LABEL,
     ZERV_CD_VERSIONING,
     ZERV_CHECK_DEPLOY_ENV_LABELS,
     ZERV_CHECK_DEPLOY_LABEL,
@@ -27,6 +28,7 @@ from .zerv_flow import (
 __all__ = [
     "DEPLOY_LABEL",
     "PRE_RELEASE_LABEL",
+    "RELEASED_LABEL",
     "ZERV_CD_VERSIONING",
     "ZERV_CHECK_DEPLOY_ENV_LABELS",
     "ZERV_CHECK_DEPLOY_LABEL",

@@ -93,6 +93,18 @@ class MinimalVersioning(CompanyService):
         return jobs
 
 
+class NoReleaseJob(CompanyService):
+    def _get_zerv_flow_jobs(self) -> ZervFlowJobs:
+        jobs = super()._get_zerv_flow_jobs()
+        jobs.cd.versioning.jobs = []
+        return jobs
+
+
+class KeepsItsOwnReleased(FlowWithSettings):
+    def _get_github_labels(self) -> list[GitHubLabel]:
+        return [label for label in super()._get_github_labels() if label.name != "released"]
+
+
 RELEASE_LABEL = GitHubLabel("release", "5319e7", "Run the deploy jobs gated on this label")
 
 
@@ -130,15 +142,20 @@ PRE_RELEASE = {
     "color": "fbca04",
     "description": "Version this pull request as a pre-release and run its pre-release deploy jobs",
 }
+RELEASED = {
+    "name": "released",
+    "color": "ededed",
+    "description": "Added by semantic-release to each issue and pull request in a release",
+}
 
 
 class TestFlowLabels:
-    def test_the_default_flow_writes_pre_release_and_no_repository_setting(
+    def test_the_default_flow_writes_pre_release_and_released_and_no_repository_setting(
         self, tmp_path: Path
     ) -> None:
         assert _settings(FlowWithSettings, tmp_path) == {
             "repository": None,
-            "labels": [PRE_RELEASE],
+            "labels": [PRE_RELEASE, RELEASED],
         }
 
     def test_the_gate_and_a_ci_deploy_job_write_their_labels(self, tmp_path: Path) -> None:
@@ -156,18 +173,42 @@ class TestFlowLabels:
                     "description": "Deploy this pull request to staging",
                 },
                 PRE_RELEASE,
+                RELEASED,
             ],
         }
 
     def test_minimal_versioning_drops_pre_release(self, tmp_path: Path) -> None:
         names = [label["name"] for label in _settings(MinimalVersioning, tmp_path)["labels"]]
 
-        assert names == ["deploy", "deploy-staging"]
+        assert names == ["deploy", "deploy-staging", "released"]
+
+    def test_a_flow_without_the_semantic_release_job_drops_released(self, tmp_path: Path) -> None:
+        names = [label["name"] for label in _settings(NoReleaseJob, tmp_path)["labels"]]
+
+        assert names == ["deploy", "deploy-staging", "pre-release"]
+
+    def test_released_written_by_hand_fails_until_the_declared_one_is_dropped(
+        self, tmp_path: Path, capsys: pytest.CaptureFixture
+    ) -> None:
+        _settings(FlowWithSettings, tmp_path)
+        marker = "    # your own labels go below\n"
+        path = tmp_path / SETTINGS
+        ours = '    - name: "released"\n      color: "000000"\n      description: "Ours"\n'
+        path.write_text(path.read_text().replace(marker, marker + ours))
+
+        err = sync_error(FlowWithSettings, tmp_path, capsys, records_edits=True)
+
+        assert "label 'released' is written in the editable block 'labels'" in err
+        assert "declared by ZervFlowGitHubActionsSpace" in err
+        assert _settings(KeepsItsOwnReleased, tmp_path)["labels"] == [
+            PRE_RELEASE,
+            {"name": "released", "color": "000000", "description": "Ours"},
+        ]
 
     def test_replacing_a_gate_at_its_index_replaces_its_label(self, tmp_path: Path) -> None:
         names = [label["name"] for label in _settings(ReplacesTheGate, tmp_path)["labels"]]
 
-        assert names == ["deploy-staging", "pre-release", "release"]
+        assert names == ["deploy-staging", "pre-release", "release", "released"]
 
 
 NIGHTLY = GitHubLabel("nightly", "5319e7", "Run the slow tests too")
@@ -206,7 +247,7 @@ class TestLabelledCallers:
         names = [label["name"] for label in _settings(LabelledChecks, labelled)["labels"]]
 
         ci = (labelled / CI).read_text()
-        assert names == ["nightly", "pre-release"]
+        assert names == ["nightly", "pre-release", "released"]
         assert ci == (shipped / CI).read_text()
         for job in ("test", "lint"):
             rendered = yaml.safe_load(ci)["jobs"][job]
@@ -274,7 +315,7 @@ class TestExportedLabels:
                 jobs.cd.extra.jobs.append(job)
                 return jobs
 
-        assert _settings(ReadsPreRelease, tmp_path)["labels"] == [PRE_RELEASE]
+        assert _settings(ReadsPreRelease, tmp_path)["labels"] == [PRE_RELEASE, RELEASED]
 
 
 BLOCKED = GitHubLabel("blocked", "b60205", "Waiting on another change")
@@ -322,7 +363,7 @@ class TestBaseOrder:
         triage = TriageSpace in bases
         squash = SquashMergeGitHubSettingsSpace in bases
         assert [label["name"] for label in settings["labels"]] == (
-            ["blocked", "pre-release"] if triage else ["pre-release"]
+            ["blocked", "pre-release", "released"] if triage else ["pre-release", "released"]
         )
         assert (settings["repository"] or {}) == {
             **(SQUASH_SETTINGS if squash else {}),
