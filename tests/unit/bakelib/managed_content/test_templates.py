@@ -19,7 +19,13 @@ from bakelib.managed_content.testing import (
     TemplateSuite,
     _mise_executable,
 )
-from bakelib.spaces.base import BaseSpace, BuildTarget, CiStep, DeployJob, TokenPermission
+from bakelib.spaces.base import (
+    BaseSpace,
+    BuildTarget,
+    CiStep,
+    DeployJob,
+    TokenPermission,
+)
 from bakelib.spaces.dvc import DvcSpace
 from bakelib.spaces.git_hooks import PreCommitSpace
 from bakelib.spaces.github_actions import (
@@ -37,6 +43,7 @@ from bakelib.spaces.github_actions import (
     ZervFlowSection,
     ZervFlowWorkflow,
 )
+from bakelib.spaces.github_settings import GitHubRepositorySetting, GitHubSettingsSpace
 from bakelib.spaces.node import BunSpace, NpmSpace
 from bakelib.spaces.python import PythonLibSpace, PythonSpace
 from bakelib.spaces.rust import RustLibSpace, RustSpace
@@ -179,6 +186,14 @@ class ZervFlowGatesSpace(ManagedFlow):
     )
 
 
+class ZervFlowGitHubSettingsSpace(GitHubSettingsSpace, ZervFlowGatesSpace):
+    def _get_github_repository_settings(self) -> list[GitHubRepositorySetting]:
+        return [
+            *super()._get_github_repository_settings(),
+            GitHubRepositorySetting("allow_squash_merge", True),
+        ]
+
+
 class DvcPreCommitSpace(DvcSpace, PreCommitSpace):
     bake_manage_content = True
 
@@ -296,6 +311,7 @@ SUITE = TemplateSuite(
         ZervFlowOidcStepDroppedSpace,
         ZervFlowMinimalSpace,
         ZervFlowGatesSpace,
+        ZervFlowGitHubSettingsSpace,
         ZervFlowStepsSpace,
         ZervFlowPinLastJobSpace,
         CompanySecuritySpace,

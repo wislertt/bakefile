@@ -966,6 +966,8 @@ class Plan:
     lock: dict[str, LockEntry] = field(default_factory=dict)
     errors: list[str] = field(default_factory=list)
     notes: list[str] = field(default_factory=list)
+    # set when a block check fails: these edits may not read under the template that fixes it
+    relocked: dict[str, LockEntry] = field(default_factory=dict)
 
     @property
     def changes(self) -> list[str]:
@@ -1000,6 +1002,7 @@ def plan_sync(
                 check({**template.defaults, **contents})
             except ManagedContentError as e:
                 plan.errors.append(f"{path}: {e}")
+                plan.relocked = dict(lock)
                 continue
         text = template.render(contents)
         plan.lock[path] = _lock_entry(template, text, contents)

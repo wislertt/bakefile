@@ -1,0 +1,15 @@
+repository:
+    {% hook github_repository_settings %}
+    # your own repository settings go below
+{% editable repository %}
+{% endeditable %}
+
+labels:
+    {% hook github_labels %}
+    # your own labels go below
+{% editable labels %}
+{% endeditable %}
+
+# your own settings go below, such as branches:
+{% editable repo %}
+{% endeditable %}

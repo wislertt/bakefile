@@ -17,6 +17,12 @@ from bakelib.managed_content import (
     exit_on_error,
 )
 from bakelib.spaces.base.steps import BuildTarget, CiWorkflow
+from bakelib.spaces.github_settings import GitHubLabel
+from bakelib.spaces.github_settings._declarations import (
+    _GitHubDeclarationsSpace,
+    describe_entry,
+    find_clash,
+)
 from bakelib.utils import Fetch
 
 from ._deploy_jobs import by_workflow, deploy_jobs, deploy_workflow, workflow_path
@@ -61,6 +67,7 @@ SECTION_TITLES = {
 class ZervFlowJob:
     name: str
     text: str
+    labels: tuple[GitHubLabel, ...] = ()
 
 
 @dataclass
@@ -178,12 +185,21 @@ def read_zerv_flow_jobs(path: Path | Traversable) -> tuple[ZervFlowJob, ...]:
     return tuple(jobs)
 
 
-ZERV_CI_VERSIONING = read_zerv_flow_jobs(JOBS_DIR / "ci-versioning.yml")
+PRE_RELEASE_LABEL = GitHubLabel(
+    "pre-release",
+    "fbca04",
+    "Version this pull request as a pre-release and run its pre-release deploy jobs",
+)
+DEPLOY_LABEL = GitHubLabel("deploy", "0e8a16", "Run the deploy jobs gated on this label")
+ZERV_CI_VERSIONING = tuple(
+    replace(job, labels=(PRE_RELEASE_LABEL,)) if job.name == "check-pre-release" else job
+    for job in read_zerv_flow_jobs(JOBS_DIR / "ci-versioning.yml")
+)
 ZERV_CI_VERSIONING_MINIMAL = read_zerv_flow_jobs(JOBS_DIR / "ci-versioning-minimal.yml")
 ZERV_CD_VERSIONING = read_zerv_flow_jobs(JOBS_DIR / "cd-versioning.yml")
 _GATES = {job.name: job for job in read_zerv_flow_jobs(JOBS_DIR / "ci-gates.yml")}
 ZERV_CHECK_DEPLOY_ENV_LABELS = _GATES["check-deploy-env-labels"]
-ZERV_CHECK_DEPLOY_LABEL = _GATES["check-deploy-label"]
+ZERV_CHECK_DEPLOY_LABEL = replace(_GATES["check-deploy-label"], labels=(DEPLOY_LABEL,))
 ZERV_FLOW_BASE = ZervFlowJobs(
     ci=ZervFlowWorkflow(versioning=ZERV_CI_VERSIONING),
     cd=ZervFlowWorkflow(versioning=ZERV_CD_VERSIONING),
@@ -261,7 +277,7 @@ def _caller_job(job: ZervFlowJob, needs: CallerNeeds) -> ZervFlowJob:
             f"    {name}: ${{{{ secrets.{name} }}}}" for name in sorted(needs.secrets)
         )
         text += f"{TAKE_OVER_SECRETS}secrets:\n{passed}"
-    return ZervFlowJob(job.name, text)
+    return ZervFlowJob(job.name, text, job.labels)
 
 
 def _declared_jobs(workflow_name: str, workflow: ZervFlowWorkflow) -> dict[str, str]:
@@ -282,6 +298,33 @@ def _declared_jobs(workflow_name: str, workflow: ZervFlowWorkflow) -> dict[str, 
     return declared
 
 
+def _label_clash(
+    first: tuple[tuple[str, str], GitHubLabel], second: tuple[tuple[str, str], GitHubLabel]
+) -> ManagedContentError:
+    (first_workflow, first_job), first_label = first
+    (workflow, job), label = second
+    where = (
+        f"zerv flow {workflow}: jobs {first_job!r} and {job!r}"
+        if first_workflow == workflow
+        else f"zerv flow: {first_workflow} job {first_job!r} and {workflow} job {job!r}"
+    )
+    return ManagedContentError(
+        f"{where} declare one label differently, as {describe_entry(first_label)} and as "
+        f"{describe_entry(label)}; give both jobs one value, or drop the label from one in "
+        f"`_get_zerv_flow_jobs()`"
+    )
+
+
+def _job_labels(jobs: ZervFlowJobs) -> list[tuple[tuple[str, str], GitHubLabel]]:
+    return [
+        ((workflow_name, job.name), label)
+        for workflow_name in WORKFLOW_PATHS
+        for section in _sections_of(getattr(jobs, workflow_name))
+        for job in section.jobs
+        for label in job.labels
+    ]
+
+
 def _render_sections(workflow_name: str, workflow: ZervFlowWorkflow) -> str:
     out: list[str] = []
     block_jobs: dict[str, str] = {}
@@ -299,6 +342,12 @@ def _render_sections(workflow_name: str, workflow: ZervFlowWorkflow) -> str:
     return "\n".join(out)
 
 
+def _show(block: str, dropped: str, declared: Mapping[str, str]) -> str:
+    if any(section == block for job, section in declared.items() if job != dropped):
+        return ""
+    return f" and set `shown = True` on section {block!r}, which has no other job,"
+
+
 def _check_block_jobs(
     workflow_name: str, declared: Mapping[str, str], blocks: Mapping[str, str]
 ) -> None:
@@ -311,7 +360,8 @@ def _check_block_jobs(
                 raise ManagedContentError(
                     f"zerv flow {workflow_name}: job {job!r} is written in the editable block "
                     f"{block!r} and declared in section {declared[job]!r}; {ONCE_PER_WORKFLOW} "
-                    f"(drop the declared job in `_get_zerv_flow_jobs()` to keep the written one)"
+                    f"(drop the declared job in `_get_zerv_flow_jobs()`"
+                    f"{_show(block, job, declared)} to keep the written one)"
                 )
             if job in seen:
                 raise ManagedContentError(
@@ -349,7 +399,7 @@ _FLOW_OF_SYNC: ContextVar[tuple[object, _Flow] | None] = ContextVar(
 CiBuild = Literal["with-deploys", "always"]
 
 
-class ZervFlowGitHubActionsSpace(GitHubActionsSpace):
+class ZervFlowGitHubActionsSpace(GitHubActionsSpace, _GitHubDeclarationsSpace):
     files_only: ClassVar[bool] = True
     repo_root_only: ClassVar[bool] = True
     zerv_flow: ClassVar[ZervFlowJobs] = ZERV_FLOW_BASE
@@ -417,9 +467,22 @@ class ZervFlowGitHubActionsSpace(GitHubActionsSpace):
         )
         for workflow, needs in fill_shared_workflows(jobs.workflows, stack).items():
             caller = SHARED_CI_CALLERS[workflow]
-            built = _caller_job(caller, needs)
             for section in (*_sections_of(jobs.ci), *_sections_of(jobs.cd)):
-                section.jobs = [built if job == caller else job for job in section.jobs]
+                section.jobs = [
+                    _caller_job(job, needs)
+                    if (job.name, job.text) == (caller.name, caller.text)
+                    else job
+                    for job in section.jobs
+                ]
+
+    def _get_github_labels(self) -> list[GitHubLabel]:
+        declared = _job_labels(self._flow().jobs)
+        return [*super()._get_github_labels(), *(label for _, label in declared)]
+
+    def _check_github_declarations(self) -> None:
+        if clash := find_clash(_job_labels(self._flow().jobs)):
+            raise _label_clash(*clash)
+        super()._check_github_declarations()
 
     def _get_managed_values(self, fetch: Fetch) -> dict[str, str]:
         key_files = sorted(self._get_ci_cache_key_files())

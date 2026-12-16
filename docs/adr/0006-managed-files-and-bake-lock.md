@@ -6,7 +6,7 @@ Managed content takes one form: a managed file, rendered by a Space from a templ
 
 One TOML table per path holds the template key, a hash of the file as bake last locked or wrote it (after normalising line endings, BOM and final newline, so a CRLF checkout matches), and each editable block that differs from its default. The key is `<package>:<name>` as declared, or `repo:<path>` for a repo's own template. It never comes from install metadata, so the lock is the same on every machine; nothing compares keys. The lock holds no stored base, no versions and no `bakefile.*` values: settings and methods always win, so a copy would be a second source of truth. A block left at its default is not stored, so untouched defaults (a pinned tool version) follow template upgrades.
 
-Every command that writes relocks first, and `bake lint` relocks too, so a stale lock never overwrites a hand edit or a Renovate bump, and Renovate needs no config for the lock.
+Every command that writes relocks first, and `bake lint` relocks too, so a stale lock never overwrites a hand edit or a Renovate bump, and Renovate needs no config for the lock. A sync stopped by a block that repeats a declaration writes no managed file but keeps that relock. Dropping the declaration changes the template, and edits missing from the lock would not read under the new one.
 
 ## Upgrades and cleanup
 

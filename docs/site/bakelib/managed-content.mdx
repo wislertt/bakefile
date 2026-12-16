@@ -34,7 +34,7 @@ To keep managed content but own one of its files, [detach](#detaching-a-file) th
 
 A bakebook is a **root bakebook** when its `bakefile.py` directory holds a `.git` entry (a directory in a normal checkout, a file at the root of a worktree or submodule) or is in no git repo at all. A `bakefile.py` below the git root, such as one per service directory, is a **non-root bakebook**. Bake tells them apart by itself; you mark nothing.
 
-Each managed file belongs either at the repo root or in the bakebook's own directory. Every file bakelib ships belongs at the repo root: `.gitignore`, `oxfmt.config.ts`, `.pre-commit-config.yaml`, `.releaserc.mjs`, `.github/renovate.json5` and every `.github/workflows/` file. A non-root bakebook with the switch on leaves all of them to the root bakebook:
+Each managed file belongs either at the repo root or in the bakebook's own directory. Every file bakelib ships belongs at the repo root: `.gitignore`, `oxfmt.config.ts`, `.pre-commit-config.yaml`, `.releaserc.mjs`, `.github/renovate.json5`, `settings.yml` in `.github/` and every `.github/workflows/` file. A non-root bakebook with the switch on leaves all of them to the root bakebook:
 
 - It writes no `.gitignore` or `oxfmt.config.ts`. The root `.gitignore` holds the ignore rules for the whole repo, so a root bakebook lists the gitignore templates of each stack its non-root bakebooks use in `_get_gitignore_templates()`. `bake lint` still runs oxfmt, which picks up the root `oxfmt.config.ts`.
 - `bake mc sync`, `bake mc lock` and the drift check in `bake lint` cover only the files that belong in its directory, and never report or touch repo-level files.
@@ -43,7 +43,7 @@ Each managed file belongs either at the repo root or in the bakebook's own direc
 
 The switch keeps its meaning: a company Space can set `bake_manage_content = True` once, and its non-root bakebooks still load and run.
 
-**Spaces made only for the repo root fail in a non-root bakebook.** `PreCommitSpace`, `ZervFlowGitHubActionsSpace`, `SecurityGitHubActionsSpace`, `RenovateSpace`, `DvcSpace` and `BaseFactory` install repo hook scripts or write files git, GitHub and agents read only at the repo root, so a non-root bakebook that lists one (or a subclass of one) fails when bake loads `bakefile.py` and creates the bakebook, before the files-only and git-hook checks. The error names every such Space and the git root bake found:
+**Spaces made only for the repo root fail in a non-root bakebook.** `PreCommitSpace`, `ZervFlowGitHubActionsSpace`, `SecurityGitHubActionsSpace`, `RenovateSpace`, `GitHubSettingsSpace`, `SquashMergeGitHubSettingsSpace`, `DvcSpace` and `BaseFactory` install repo hook scripts or write files git, GitHub and agents read only at the repo root, so a non-root bakebook that lists one (or a subclass of one) fails when bake loads `bakefile.py` and creates the bakebook, before the files-only and git-hook checks. The error names every such Space and the git root bake found:
 
 ```text
 MyBakebook: `PreCommitSpace` only works at the repo root, so it belongs in the root bakebook at /path/to/repo, not in this non-root bakebook at /path/to/repo/services/api: list it in the bakefile.py at the git root and remove it here
@@ -55,15 +55,17 @@ A company Space that mixes general Spaces with ones made only for the repo root 
 
 ## What each Space manages
 
-| Space                        | Managed file                                                                                                                                                                                                                                                                             |
-| ---------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `BaseSpace`                  | `oxfmt.config.ts` (the shared formatter style, with `ignorePatterns` in its editable `repo` block), `.gitignore`                                                                                                                                                                         |
-| `PreCommitSpace`             | `.pre-commit-config.yaml`, with every declared [git hook](#git-hooks)                                                                                                                                                                                                                    |
-| `DvcSpace`                   | declares the `dvc-push` git hook, which `PreCommitSpace` writes into `.pre-commit-config.yaml`                                                                                                                                                                                           |
-| `GitHubActionsSpace`         | nothing of its own (workflow linting only)                                                                                                                                                                                                                                               |
-| `RenovateSpace`              | `.github/renovate.json5`                                                                                                                                                                                                                                                                 |
-| `SecurityGitHubActionsSpace` | `.github/workflows/security.yml` (trivy and gitleaks)                                                                                                                                                                                                                                    |
-| `ZervFlowGitHubActionsSpace` | `.releaserc.mjs`, `.github/workflows/semantic-pull-request.yml`, `.github/workflows/ci.yml` and `.github/workflows/cd.yml` (zerv release), plus the reusable workflows your [zerv flow jobs](#the-zerv-flow) call; in ci and cd each section ends in an editable block for your own jobs |
+| Space                            | Managed file                                                                                                                                                                                                                                                                             |
+| -------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `BaseSpace`                      | `oxfmt.config.ts` (the shared formatter style, with `ignorePatterns` in its editable `repo` block), `.gitignore`                                                                                                                                                                         |
+| `PreCommitSpace`                 | `.pre-commit-config.yaml`, with every declared [git hook](#git-hooks)                                                                                                                                                                                                                    |
+| `DvcSpace`                       | declares the `dvc-push` git hook, which `PreCommitSpace` writes into `.pre-commit-config.yaml`                                                                                                                                                                                           |
+| `GitHubActionsSpace`             | nothing of its own (workflow linting only)                                                                                                                                                                                                                                               |
+| `RenovateSpace`                  | `.github/renovate.json5`                                                                                                                                                                                                                                                                 |
+| `GitHubSettingsSpace`            | `settings.yml` in `.github/`, with every declared [GitHub label and repository setting](#github-settings)                                                                                                                                                                                |
+| `SquashMergeGitHubSettingsSpace` | what `GitHubSettingsSpace` writes, plus the [squash-merge set](#github-settings) of repository settings                                                                                                                                                                                  |
+| `SecurityGitHubActionsSpace`     | `.github/workflows/security.yml` (trivy and gitleaks)                                                                                                                                                                                                                                    |
+| `ZervFlowGitHubActionsSpace`     | `.releaserc.mjs`, `.github/workflows/semantic-pull-request.yml`, `.github/workflows/ci.yml` and `.github/workflows/cd.yml` (zerv release), plus the reusable workflows your [zerv flow jobs](#the-zerv-flow) call; in ci and cd each section ends in an editable block for your own jobs |
 
 In a managed workflow the `name`, job headers and steps are fixed. Each workflow starts with one editable block named `workflow_keys`, with no comment above it. In ci, cd, security and semantic-pull-request it holds `on:` with its triggers (add `merge_group` there for a merge queue; the schedule of security is there too), `permissions:` and `concurrency:`. In the lint, build and test workflows the triggers under `on:` are fixed, and the block holds `permissions:` only (add `concurrency:` there if you need it). Each `runs-on` and `timeout-minutes` is an inline editable block, and each pinned action is one too (everything after the `@` of its `uses:`), so a Renovate or `actions-up` pin bump and your own runner are kept. In the lint, build, test, security and semantic-pull-request workflows each job's steps end in an editable block for steps only your repo needs; start what you write there with a blank line if you want one above your first step. Each of those workflows ends with an editable block for jobs only your repo needs, under the comment line `# additional jobs`; ci and cd end each of their sections in one instead, under the same line. The workflows grant only read access to their jobs and add write scopes per job where a job needs them. The workflow-level `permissions:` key with its scopes is in `workflow_keys` in every workflow (`contents: read` by default; remove the key to use the repo's default token permissions, or write `permissions: read-all`), and so is `concurrency:` (cd queues its runs instead of cancelling one mid-release; lint, build and test have none by default, so add the key there if you need it). The inputs of trivy-action, under its fixed `with:` line, are one editable block, `trivy_scan_inputs`, so you can change `exit-code` or `vuln-type` as well as add inputs; the step's `name:` is its last key, after the inputs. The gitleaks-action `env:` starts with the editable block `gitleaks_env`, above the fixed `GITHUB_TOKEN` line, for more variables, such as `GITLEAKS_LICENSE`, which gitleaks-action needs in a repo an organization owns. It also marks three [template hooks](#template-hooks) for company Spaces: `trivy_scan_with` (more trivy-action inputs, inside the `trivy_scan_inputs` block), `gitleaks_env` (more gitleaks-action env, inside the block) and `jobs` (jobs after the last job and above the `# additional jobs` line, so end the inserted text with a blank line). Block and hook names follow the [rules for templates](#rules-for-templates).
 
@@ -217,6 +219,8 @@ Each section is a ruler banner with its title, its declared jobs as fixed text i
 
 **Triggers.** `on:` with its triggers sits in the `workflow_keys` block of ci and of cd, so you change when a workflow runs without detaching the file. ci defaults to `pull_request` with the types `opened`, `synchronize` and `reopened`, and cd to `push` on the release branch plus `workflow_dispatch`. Edit the block in the file and sync keeps your triggers. `permissions:` (`contents: read`) and `concurrency:` are in the same block; a job that needs more declares its own `permissions:`, and a repo whose runs must not be cancelled mid-flight sets `cancel-in-progress: false` under ci's `concurrency:`.
 
+**Squash merge.** The flow expects pull requests merged by squash, with the pull request title as the commit title, for correct versioning: `semantic-pull-request.yml` checks only the pull request title, and semantic-release reads the commit header on the release branch, so only that merge makes the checked title the released one. bakelib sets no merge method for you; see item 6 of [GitHub settings](#github-settings) for how to set it.
+
 **Release branch.** `release_branch` (default `"main"`) on `ZervFlowGitHubActionsSpace` names the branch releases are cut from. It is a [bakefile value](#bakefile-values) in the `branches` of `.releaserc.mjs`, the default `push` branch in cd's `workflow_keys` block and semantic-release's `allowed_workflow_dispatch_branches` in cd's versioning jobs, so one setting keeps all three in agreement:
 
 ```python
@@ -336,7 +340,7 @@ Only bakelib's own `test.yml`, `lint.yml` and `build.yml` are filled; a kind who
 **Your own kind.** Write a kind when no shipped one fits, in your bakebook or in a company library, from the exported jobs and your own:
 
 ```python
-from bakelib import ZervFlowGitHubActionsSpace
+from bakelib import GitHubLabel, ZervFlowGitHubActionsSpace
 from bakelib.spaces.github_actions import (
     ZERV_CD_VERSIONING,
     ZERV_CHECK_DEPLOY_ENV_LABELS,
@@ -352,15 +356,17 @@ from bakelib.spaces.github_actions import (
 COMPANY_CHECKS = [ZERV_TEST, ZERV_LINT, ZervFlowJob("docs", DOCS_JOB)]
 
 
-def deploy(target: str) -> ZervFlowJob:
-    return ZervFlowJob(f"deploy-{target}", DEPLOY_JOB.replace("TARGET", target))
+def deploy(target: str, *, ci: bool = False) -> ZervFlowJob:
+    # a ci deploy job reads its deploy-<target> label through check-deploy-env-labels
+    labels = (GitHubLabel(f"deploy-{target}", "1d76db", f"Deploy to {target}"),) if ci else ()
+    return ZervFlowJob(f"deploy-{target}", DEPLOY_JOB.replace("TARGET", target), labels=labels)
 
 
 COMPANY_SERVICE = ZervFlowJobs(
     ci=ZervFlowWorkflow(
         versioning=ZERV_CI_VERSIONING,
         checks=COMPANY_CHECKS,
-        deploy_with_env=[ZERV_CHECK_DEPLOY_ENV_LABELS, deploy("staging")],
+        deploy_with_env=[ZERV_CHECK_DEPLOY_ENV_LABELS, deploy("staging", ci=True)],
     ),
     cd=ZervFlowWorkflow(
         versioning=ZERV_CD_VERSIONING,
@@ -441,7 +447,7 @@ The section is shown by default, also when a kind gives it a list or tuple, so `
 - `ZERV_CHECK_DEPLOY_ENV_LABELS` is `check-deploy-env-labels`, zerv's labels-with-prefix workflow on prefix `deploy-`. Its `labels` output holds the pull request's `deploy-*` labels, one per environment to deploy.
 - `ZERV_CHECK_DEPLOY_LABEL` is `check-deploy-label`, zerv's label-and-branch workflow on the `deploy` label. A job runs on it with `if: ${{ needs.check-deploy-label.outputs.has_label == 'true' }}`. This label is separate from `pre-release`, so it works with `ZERV_CI_VERSIONING_MINIMAL` too.
 
-The flow adds no gate on its own, in ci or in cd: whoever declares a ci deploy job puts the gate first in that section. A gate is an ordinary job, so you replace it at its `index()` to change its label, and its name counts like any other.
+The flow adds no gate on its own, in ci or in cd: whoever declares a ci deploy job puts the gate first in that section. A gate is an ordinary job, so you replace it at its `index()` to change its label, and its name counts like any other. `ZERV_CHECK_DEPLOY_LABEL` carries the `deploy` label for [GitHub settings](#github-settings); `ZERV_CHECK_DEPLOY_ENV_LABELS` carries none, since each ci deploy job declares its own `deploy-<env>` label, as `deploy()` does above.
 
 ```python
 ci = ZervFlowWorkflow(
@@ -515,7 +521,7 @@ def _get_zerv_flow_jobs(self) -> ZervFlowJobs:
 
 Set `shown` when the dropped job was the section's last, so the section and its block stay. From then on the job is yours and no Space changes it.
 
-**Job names.** A job name appears once per workflow, and both ways to break that exit 2 with nothing written and name the two places. A name declared twice, in one section's list or in two sections of one workflow, fails when the Space builds its files, before anything is read or written. A job you wrote in a block that is named like a declared job, or like a job in another block of the same file, fails in the sync plan, and the message says to remove one of the two.
+**Job names.** A job name appears once per workflow, and both ways to break that exit 2 with no workflow written and name the two places. A name declared twice, in one section's list or in two sections of one workflow, fails when the Space builds its files, before anything is read or written. A job you wrote in a block that is named like a declared job, or like a job in another block of the same file, fails in the sync plan, and the message says to remove one of the two. When the declared job is the last one in that section, it also says to set `shown`, since a section with no job leaves the file and takes your job with it.
 
 **Dropped content.** If a section whose block you edited stops rendering, for example because you remove `shown`, its content is dropped with a note that prints it, so you can move it. A stored pin of a job that is no longer declared is dropped the same way. Upgrading from the layout with one `jobs` block drops your edits to the `space_jobs` and `jobs` blocks too; move those jobs into the sections.
 
@@ -544,7 +550,7 @@ Every managed file starts with a header in its own comment syntax:
 
 `mc` is a short alias for the `managed-content` command group (`bake managed-content sync` works too).
 
-Exit codes: `0` clean, `1` drift (from `lint`: run `bake mc sync`), `2` error. An error leaves every file untouched: bake prints `nothing written` and writes nothing.
+Exit codes: `0` clean, `1` drift (from `lint`: run `bake mc sync`), `2` error. An error leaves every managed file untouched, and bake prints `nothing written`. One kind of error still updates `bake.lock`: when an editable block repeats something a Space declares, sync records your block edits there, as `bake lint` does, and prints `only bake.lock written, to record your block edits`. You can then drop the declaration and sync again with your edits kept.
 
 `bake update` writes from a fresh `bake` process, after applying [Migrations](/bakelib/spaces#migrations), so the files use the templates the upgrade just installed. It keeps your `--chdir`, `--global`, `--file-name` and `--book-name` options.
 
@@ -797,6 +803,98 @@ With managed content on, `PreCommitSpace` manages `.pre-commit-config.yaml`. It 
 With managed content off, `PreCommitSpace` still installs the hook scripts and updates the pins, and you own `.pre-commit-config.yaml`.
 
 To replace a parent's file whole, map its path to your own `ManagedFile`. You then stop getting the parent's upgrades for that file.
+
+### GitHub settings
+
+`GitHubSettingsSpace` writes the **GitHub labels** and **repository settings** your Spaces declare into `settings.yml` in `.github/`, the file the [Settings GitHub App](https://github.com/repository-settings/app) applies to the repo. List it in the root bakebook with managed content on. A Space that declares a label or setting extends it, so a Space that does not use GitHub has nothing of it. The [zerv flow](#the-zerv-flow) declares the labels its jobs read without extending it: a flow repo gets the file only when its bakebook also lists `GitHubSettingsSpace` (or a Space built on it), and until then those labels change nothing.
+
+The file has three parts. Under `repository:` come the declared repository settings, sorted by key, then an editable block for your own (`description:`, `topics:`, `has_wiki:`, `delete_branch_on_merge:`), under the line `# your own repository settings go below`. Under `labels:` come the declared labels, sorted by name, each as `- name:`, a six-digit `color:` and `description:`, then an editable block for your own labels, under the line `# your own labels go below`. The file ends in the catch-all `repo` block, under the line `# your own settings go below, such as branches:`. Declared text is always in double quotes, since YAML readers disagree on text such as `1e3`; `true`, `false` and whole numbers are not quoted. Declared entries are fixed text that sync rewrites, so a label or setting a Space adds or changes reaches your repo on the next `bake update`. With nothing declared and an empty block, `repository:` and `labels:` are YAML null, and the app changes nothing on GitHub; the file never holds `labels: []`, which would delete every label.
+
+1. **Install the app once.** Install the [Settings app](https://github.com/apps/settings) on the repo before you merge the file. It needs repo admin, and no bake command does it for you.
+2. **First adoption deletes labels.** Once `labels:` is a list, the app deletes every label not in it, GitHub's default labels and hand-made ones included, on the first push to the default branch after the install. Before you merge, copy each label you keep into the `labels` block. `bake setup-dev` lists the labels on GitHub the file would delete. For one that differs from a label in the file only by case, it says to rename it on GitHub, since the same name in the block would fail sync. This prints your current labels as entries for the block:
+
+    ```bash
+    gh label list --limit 1000 --json name,color,description \
+        --jq '.[] | "    - name: \(.name | @json)\n      color: \(.color | @json)\n      description: \(.description | @json)"'
+    ```
+
+3. **The file applies only on a push to the default branch.** A change made in the GitHub UI stays until the next such push, and the app reports no drift.
+4. **Security.** Anyone who can merge a change to this file is effectively a repo admin. The app advises a CODEOWNERS line for the file plus required code owner review on the default branch. Bake does not manage CODEOWNERS.
+5. **Declaring, dropping and replacing.** `_get_github_labels()` returns a list of `GitHubLabel(name, color, description)`, and `_get_github_repository_settings()` a list of `GitHubRepositorySetting(key, value)`, the value a `bool`, `str` or `int`. Both are on `GitHubSettingsSpace` and return an empty list. A Space that declares something extends `GitHubSettingsSpace`, or `SquashMergeGitHubSettingsSpace`, and adds to what `super()` returns:
+
+    ```python
+    from bakelib import GitHubLabel, GitHubSettingsSpace
+
+
+    class TriageSpace(GitHubSettingsSpace):
+        def _get_github_labels(self) -> list[GitHubLabel]:
+            blocked = GitHubLabel("blocked", "b60205", "Waiting on another change")
+            return [*super()._get_github_labels(), blocked]
+    ```
+
+    `color` is six hex digits without `#`, and upper case becomes lower case. A label with an empty name, a colour that is not six hex digits or a description over GitHub's limit of 100 characters raises where it is declared. Two Spaces that declare the same label (names compared regardless of case) or the same setting with the same value give one entry. The file does not depend on the order of the bases. A bakebook drops a declaration by filtering the list `super()` returns, and replaces one by dropping it and adding its own:
+
+    ```python
+    class MyBakebook(TriageSpace):
+        bake_manage_content = True
+
+        def _get_github_labels(self) -> list[GitHubLabel]:
+            labels = [label for label in super()._get_github_labels() if label.name != "blocked"]
+            return [*labels, GitHubLabel("blocked", "000000", "Blocked")]
+    ```
+
+    **Labels a flow job reads.** A `ZervFlowJob` carries the pull request labels it reads in `labels`, a tuple of `GitHubLabel`, empty by default, and `ZervFlowGitHubActionsSpace` declares the labels of every job in its ci and cd. `ZERV_CI_VERSIONING`'s `check-pre-release` job carries `pre-release` and the `ZERV_CHECK_DEPLOY_LABEL` gate carries `deploy`. Both labels are exported from `bakelib.spaces.github_actions` as `PRE_RELEASE_LABEL` and `DEPLOY_LABEL`, so your own job that reads one declares the same value:
+
+    ```python
+    def _get_zerv_flow_jobs(self) -> ZervFlowJobs:
+        jobs = super()._get_zerv_flow_jobs()
+        jobs.ci.extra.jobs.append(ZervFlowJob("notify", NOTIFY_JOB, labels=(PRE_RELEASE_LABEL,)))
+        return jobs
+    ```
+
+    A label leaves the file when its job leaves the flow, so `ZERV_CI_VERSIONING_MINIMAL` drops `pre-release`, and replacing a job at its `index()` replaces its labels too. Two jobs that declare one label (names compared regardless of case) with a different colour or description fail sync, naming the workflow and both jobs.
+
+    Two more errors stop `bake mc sync`, and every command that syncs, before any managed file is written:
+
+    - **Two Spaces disagree.** They declare one label (names compared regardless of case) with a different colour or description, or one setting key with different values. The error names both Spaces and both values. Drop one of the two in the declaring method, in the Space or in your bakebook.
+    - **A block repeats a declaration.** You wrote a declared label (names compared regardless of case) or setting key in the `labels` or `repository` block. The error names it and the Space that declares it. Drop the declared one in your bakebook and sync again to keep yours, or delete yours. The `repo` block is not read.
+
+6. **Repository settings.** bakelib declares no repository setting by default. Each repo chooses its merge methods and branch deletion. To set them:
+    - in one repo, write the keys in the `repository` block:
+
+        ```yaml
+        repository:
+            # your own repository settings go below
+            delete_branch_on_merge: true
+        ```
+
+    - in every repo built on a company Space, declare them in that Space's `_get_github_repository_settings()`:
+
+        ```python
+        from bakelib import GitHubRepositorySetting, GitHubSettingsSpace
+
+
+        class CompanySpace(GitHubSettingsSpace):
+            def _get_github_repository_settings(self) -> list[GitHubRepositorySetting]:
+                return [
+                    *super()._get_github_repository_settings(),
+                    GitHubRepositorySetting("allow_squash_merge", True),
+                    GitHubRepositorySetting("allow_merge_commit", False),
+                    GitHubRepositorySetting("allow_rebase_merge", False),
+                ]
+        ```
+
+    - for the squash-merge set the [zerv flow](#the-zerv-flow) relies on, list `SquashMergeGitHubSettingsSpace` in place of `GitHubSettingsSpace`. It declares `allow_squash_merge: true`, `allow_merge_commit: false`, `allow_rebase_merge: false`, `squash_merge_commit_title: PR_TITLE` and `squash_merge_commit_message: COMMIT_MESSAGES`, and nothing else:
+
+        ```python
+        from bakelib import SquashMergeGitHubSettingsSpace
+
+
+        class MyBakebook(SquashMergeGitHubSettingsSpace):
+            bake_manage_content = True
+        ```
+
+7. **Branch protection.** `branches:` goes in the `repo` block, with any other key the app supports; the app fails on a key it does not know. Rulesets are not covered, since the app's ruleset support is experimental.
 
 ### Your own files
 

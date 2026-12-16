@@ -65,6 +65,12 @@ if TYPE_CHECKING:
         SecurityGitHubActionsSpace,
         ZervFlowGitHubActionsSpace,
     )
+    from bakelib.spaces.github_settings import (
+        GitHubLabel,
+        GitHubRepositorySetting,
+        GitHubSettingsSpace,
+        SquashMergeGitHubSettingsSpace,
+    )
     from bakelib.spaces.lib import BaseLibSpace
     from bakelib.spaces.misc import (
         FnoxSpace,
@@ -119,6 +125,9 @@ __all__ = [
     "GcpLandingZoneSubEnv",
     "GitHook",
     "GitHubActionsSpace",
+    "GitHubLabel",
+    "GitHubRepositorySetting",
+    "GitHubSettingsSpace",
     "LintStep",
     "LintSteps",
     "LocalMarkdownTrackerFactory",
@@ -142,6 +151,7 @@ __all__ = [
     "SecurityGitHubActionsSpace",
     "SetupDevStep",
     "SetupDevSteps",
+    "SquashMergeGitHubSettingsSpace",
     "StagingEnvBakebook",
     "SubBakebook",
     "SubmodulesSpace",
@@ -228,6 +238,12 @@ _EXPORTS_BY_MODULE = {  # pre-3.15-lazy
         "GitHubActionsSpace",
         "SecurityGitHubActionsSpace",
         "ZervFlowGitHubActionsSpace",
+    ),
+    "bakelib.spaces.github_settings": (
+        "GitHubLabel",
+        "GitHubRepositorySetting",
+        "GitHubSettingsSpace",
+        "SquashMergeGitHubSettingsSpace",
     ),
     "bakelib.spaces.lib": ("BaseLibSpace",),
     "bakelib.spaces.base.deployable": ("BaseDeployableSpace", "BaseVersionedDeployableSpace"),

@@ -1,11 +1,9 @@
-import contextlib
 import copy
 import hashlib
 import json
 import re
 import shlex
 import tomllib
-from collections.abc import Generator
 from importlib import resources
 from pathlib import Path
 from typing import ClassVar, Literal
@@ -53,8 +51,8 @@ from bakelib.spaces.node import BunSpace, NodeLibSpace
 from bakelib.spaces.python import PythonLibSpace, PythonSpace
 from bakelib.spaces.rust import RustLibSpace
 from bakelib.spaces.rust.crates import CratesPublisher
-from tests.utils.cli import exit_code
 from tests.utils.post_update import PostUpdateProcess
+from tests.utils.sync import files_of, in_project, sync_error
 
 CI = ".github/workflows/ci.yml"
 CD = ".github/workflows/cd.yml"
@@ -410,33 +408,10 @@ class ClashesWithCdVersioning(FlowOnly):
         return jobs
 
 
-@contextlib.contextmanager
-def _in_project(project: Path) -> Generator[None]:
-    project.mkdir(parents=True, exist_ok=True)
-    with context(chdir=project, dry_run=False), pytest.MonkeyPatch.context() as mp:
-        mp.chdir(project)
-        yield
-
-
-def _files(project: Path) -> dict[str, str]:
-    return {
-        p.relative_to(project).as_posix(): p.read_text() for p in project.rglob("*") if p.is_file()
-    }
-
-
 def _sync(space_cls: type[BaseSpace], project: Path) -> dict[str, str]:
-    with _in_project(project):
+    with in_project(project):
         space_cls().managed_content_sync()
-    return _files(project)
-
-
-def _sync_error(space_cls: type[BaseSpace], project: Path, capsys: pytest.CaptureFixture) -> str:
-    with _in_project(project):
-        before = _files(project)
-        code = exit_code(space_cls().managed_content_sync)
-    assert code == 2
-    assert _files(project) == before
-    return strip_ansi(capsys.readouterr().err)
+    return files_of(project)
 
 
 def _workflows(files: dict[str, str]) -> set[str]:
@@ -565,7 +540,7 @@ class TestDeclaringJobs:
     def test_index_of_a_missing_job_fails_naming_the_section_and_the_job(
         self, tmp_path: Path, capsys: pytest.CaptureFixture
     ) -> None:
-        err = _sync_error(AnchorsOnMissingJob, tmp_path, capsys)
+        err = sync_error(AnchorsOnMissingJob, tmp_path, capsys)
 
         assert "'renamed'" in err
         assert "'checks'" in err
@@ -574,7 +549,7 @@ class TestDeclaringJobs:
     def test_a_job_twice_in_one_section_fails_naming_the_section_and_the_job(
         self, tmp_path: Path, capsys: pytest.CaptureFixture
     ) -> None:
-        err = _sync_error(TwiceInOneSection, tmp_path, capsys)
+        err = sync_error(TwiceInOneSection, tmp_path, capsys)
 
         assert "'test'" in err
         assert "twice in section 'checks'" in err
@@ -590,7 +565,7 @@ class TestDeclaringJobs:
         space_cls: type[BaseSpace],
         path: str,
     ) -> None:
-        err = _sync_error(space_cls, tmp_path, capsys)
+        err = sync_error(space_cls, tmp_path, capsys)
 
         assert f"{path!r}" in err
         assert "workflows" in err
@@ -599,7 +574,7 @@ class TestDeclaringJobs:
     def test_a_reusable_workflow_another_space_manages_fails_in_either_base_order(
         self, tmp_path: Path, capsys: pytest.CaptureFixture, space_cls: type[BaseSpace]
     ) -> None:
-        err = _sync_error(space_cls, tmp_path, capsys)
+        err = sync_error(space_cls, tmp_path, capsys)
 
         assert (
             f"ZervFlowJobs.workflows declares {TEST_WORKFLOW!r}, which a Space already manages"
@@ -644,7 +619,7 @@ class TestDeclaringJobs:
     def test_a_missing_job_in_a_section_assigned_twice_names_the_section_asked(
         self, tmp_path: Path, capsys: pytest.CaptureFixture
     ) -> None:
-        err = _sync_error(AnchorsOnSectionAssignedTwice, tmp_path, capsys)
+        err = sync_error(AnchorsOnSectionAssignedTwice, tmp_path, capsys)
 
         assert "section 'extra' has no job 'absent'" in err
 
@@ -659,7 +634,7 @@ class TestDeclaringJobs:
     def test_a_job_in_two_sections_fails_naming_both_and_writes_nothing(
         self, tmp_path: Path, capsys: pytest.CaptureFixture
     ) -> None:
-        err = _sync_error(Clash, tmp_path, capsys)
+        err = sync_error(Clash, tmp_path, capsys)
 
         assert "'test'" in err
         assert "checks" in err
@@ -783,7 +758,7 @@ class TestVersioning:
         job: str,
         section: str,
     ) -> None:
-        err = _sync_error(space_cls, tmp_path, capsys)
+        err = sync_error(space_cls, tmp_path, capsys)
 
         assert f"{job!r}" in err
         assert "'versioning'" in err
@@ -942,7 +917,7 @@ class TestGates:
         job: str,
         places: tuple[str, ...],
     ) -> None:
-        err = _sync_error(space_cls, tmp_path, capsys)
+        err = sync_error(space_cls, tmp_path, capsys)
 
         assert f"{job!r}" in err
         assert all(place in err for place in places)
@@ -980,7 +955,7 @@ class TestEditedBlocks:
         _edit_last_block(tmp_path, ShowsCiDeploy, "lint")
         capsys.readouterr()
 
-        err = _sync_error(DeclaresLint, tmp_path, capsys)
+        err = sync_error(DeclaresLint, tmp_path, capsys)
 
         assert "'lint'" in err
         assert "'checks'" in err
@@ -992,11 +967,87 @@ class TestEditedBlocks:
         _edit_last_block(tmp_path, FlowOnly, "deploy-docs")
         capsys.readouterr()
 
-        err = _sync_error(DeploysEverywhere, tmp_path, capsys)
+        err = sync_error(DeploysEverywhere, tmp_path, capsys)
 
         assert "'deploy-docs'" in err
         assert "'versioning'" in err
         assert "'deploy_without_env'" in err
+
+
+class ShowsCdChecks(ShowsCiDeploy):
+    def _get_zerv_flow_jobs(self) -> ZervFlowJobs:
+        jobs = super()._get_zerv_flow_jobs()
+        jobs.cd.checks.shown = True
+        return jobs
+
+
+class DeclaresLintTwice(ShowsCdChecks, DeclaresLint):
+    def _get_zerv_flow_jobs(self) -> ZervFlowJobs:
+        jobs = super()._get_zerv_flow_jobs()
+        jobs.cd.checks.jobs.append(ZervFlowJob("lint", "uses: company/lint.yml@v1\n"))
+        return jobs
+
+
+WRITTEN_LINT = "    lint:\n        uses: a.yml\n"
+WRITTEN_NOTIFY = "    notify:\n        uses: b.yml\n"
+
+
+class TestFollowingTheBlockJobError:
+    def test_dropping_the_declared_job_keeps_the_edits_of_every_file_it_was_in(
+        self, tmp_path: Path, capsys: pytest.CaptureFixture
+    ) -> None:
+        _sync(DeclaresLintTwice, tmp_path)
+        for path, written in ((CI, WRITTEN_LINT), (CD, WRITTEN_NOTIFY)):
+            workflow = tmp_path / path
+            workflow.write_text(workflow.read_text() + written)
+        capsys.readouterr()
+        sync_error(DeclaresLintTwice, tmp_path, capsys, records_edits=True)
+
+        files = _sync(ShowsCdChecks, tmp_path)
+
+        assert files[CI].endswith(WRITTEN_LINT)
+        assert files[CD].endswith(WRITTEN_NOTIFY)
+
+    def test_the_error_says_to_show_a_section_that_dropping_the_job_would_empty(
+        self, tmp_path: Path, capsys: pytest.CaptureFixture
+    ) -> None:
+        _sync(DeclaresLintJob, tmp_path)
+        workflow = tmp_path / CI
+        workflow.write_text(workflow.read_text() + WRITTEN_LINT)
+        capsys.readouterr()
+
+        err = sync_error(DeclaresLintJob, tmp_path, capsys, records_edits=True)
+
+        assert "set `shown = True` on section 'checks', which has no other job" in err
+
+        class ShowsChecks(FlowOnly):
+            def _get_zerv_flow_jobs(self) -> ZervFlowJobs:
+                jobs = super()._get_zerv_flow_jobs()
+                jobs.ci.checks.shown = True
+                return jobs
+
+        assert _sync(ShowsChecks, tmp_path)[CI].endswith(WRITTEN_LINT)
+
+    def test_the_error_says_nothing_of_shown_when_the_section_keeps_a_job(
+        self, tmp_path: Path, capsys: pytest.CaptureFixture
+    ) -> None:
+        _sync(DeclaresTwoChecks, tmp_path)
+        workflow = tmp_path / CI
+        workflow.write_text(workflow.read_text() + WRITTEN_LINT)
+        capsys.readouterr()
+
+        err = sync_error(DeclaresTwoChecks, tmp_path, capsys, records_edits=True)
+
+        assert "to keep the written one" in err
+        assert "shown" not in err
+
+
+class DeclaresTwoChecks(FlowOnly):
+    def _get_zerv_flow_jobs(self) -> ZervFlowJobs:
+        jobs = super()._get_zerv_flow_jobs()
+        for name in ("lint", "test"):
+            jobs.ci.checks.jobs.append(ZervFlowJob(name, f"uses: company/{name}.yml@v1\n"))
+        return jobs
 
 
 class TestUpgrade:
@@ -1338,7 +1389,7 @@ class TestOneOwnerPerJob:
     def test_two_jobs_that_give_one_pin_block_fail_naming_both(
         self, tmp_path: Path, capsys: pytest.CaptureFixture
     ) -> None:
-        err = _sync_error(SamePinBlockFromTwoJobs, tmp_path, capsys)
+        err = sync_error(SamePinBlockFromTwoJobs, tmp_path, capsys)
 
         assert "'a-b'" in err
         assert "'a_b'" in err
@@ -1350,7 +1401,7 @@ class TestOneOwnerPerJob:
     ) -> None:
         (tmp_path / "bake.lock").write_text("not toml =\n")
 
-        err = _sync_error(Clash, tmp_path, capsys)
+        err = sync_error(Clash, tmp_path, capsys)
 
         assert "'checks'" in err
         assert "'extra'" in err
@@ -1364,7 +1415,7 @@ class TestOneOwnerPerJob:
         workflow.write_text(workflow.read_text() + "    lint:\n        uses: a.yml\n")
         capsys.readouterr()
 
-        err = _sync_error(DeclaresLintJob, tmp_path, capsys)
+        err = sync_error(DeclaresLintJob, tmp_path, capsys, records_edits=True)
 
         assert "'lint'" in err
         assert "block 'checks'" in err
@@ -1380,7 +1431,7 @@ class TestOneOwnerPerJob:
         DeclaresLintOnFirstCall.calls.clear()
         capsys.readouterr()
 
-        err = _sync_error(DeclaresLintOnFirstCall, tmp_path, capsys)
+        err = sync_error(DeclaresLintOnFirstCall, tmp_path, capsys, records_edits=True)
 
         assert "job 'lint' is written in the editable block 'checks'" in err
 
@@ -1393,7 +1444,7 @@ class TestOneOwnerPerJob:
         workflow.write_text(workflow.read_text() + f"    {key}:\n        uses: a.yml\n")
         capsys.readouterr()
 
-        err = _sync_error(DeclaresLintJob, tmp_path, capsys)
+        err = sync_error(DeclaresLintJob, tmp_path, capsys, records_edits=True)
 
         assert "job 'lint' is written in the editable block 'checks'" in err
 
@@ -1408,7 +1459,7 @@ class TestOneOwnerPerJob:
         workflow.write_text(text.replace(MORE_JOBS, MORE_JOBS + own))
         capsys.readouterr()
 
-        err = _sync_error(ShowsCiDeploy, tmp_path, capsys)
+        err = sync_error(ShowsCiDeploy, tmp_path, capsys, records_edits=True)
 
         assert "'docs'" in err
         assert "'versioning'" in err
@@ -2415,7 +2466,7 @@ class TestDeployJobs:
     def test_an_always_on_ci_build_with_no_versioning_job_fails(
         self, tmp_path: Path, capsys: pytest.CaptureFixture[str]
     ) -> None:
-        error = _sync_error(BuildsOnEveryCiRunWithoutVersioning, tmp_path, capsys)
+        error = sync_error(BuildsOnEveryCiRunWithoutVersioning, tmp_path, capsys)
 
         assert (
             "ci_build: ci builds or passes a version but declares no job 'zerv-versioning'" in error
@@ -2424,7 +2475,7 @@ class TestDeployJobs:
     def test_an_always_on_ci_build_in_a_kind_without_build_yml_fails(
         self, tmp_path: Path, capsys: pytest.CaptureFixture[str]
     ) -> None:
-        error = _sync_error(BuildsOnEveryCiRunWithoutBuildWorkflow, tmp_path, capsys)
+        error = sync_error(BuildsOnEveryCiRunWithoutBuildWorkflow, tmp_path, capsys)
 
         assert "ci_build: 'always' renders the build job" in error
         assert "the picked zerv_flow has no .github/workflows/build.yml" in error
@@ -2576,7 +2627,7 @@ class TestDeployJobs:
     def test_after_naming_a_registry_not_deployed_earlier_fails(
         self, tmp_path: Path, capsys: pytest.CaptureFixture
     ) -> None:
-        err = _sync_error(DeploysAfterALaterRegistry, tmp_path, capsys)
+        err = sync_error(DeploysAfterALaterRegistry, tmp_path, capsys)
 
         assert "registry='test-pypi'" in err
         assert "after names 'pypi', which cd does not deploy before it" in err
@@ -2584,7 +2635,7 @@ class TestDeployJobs:
     def test_a_registry_no_space_brings_fails_listing_the_known_ones(
         self, tmp_path: Path, capsys: pytest.CaptureFixture
     ) -> None:
-        err = _sync_error(DeploysToAnUnknownRegistry, tmp_path, capsys)
+        err = sync_error(DeploysToAnUnknownRegistry, tmp_path, capsys)
 
         assert "registry 'npm'" in err
         assert "['pypi', 'test-pypi']" in err
@@ -2593,28 +2644,28 @@ class TestDeployJobs:
     def test_when_in_cd_fails_naming_check_pre_release(
         self, tmp_path: Path, capsys: pytest.CaptureFixture
     ) -> None:
-        err = _sync_error(WhenInCd, tmp_path, capsys)
+        err = sync_error(WhenInCd, tmp_path, capsys)
 
         assert "reads the outputs of job 'check-pre-release'" in err
 
     def test_when_without_a_pre_release_check_in_ci_fails(
         self, tmp_path: Path, capsys: pytest.CaptureFixture
     ) -> None:
-        err = _sync_error(WhenWithoutPreReleaseCheck, tmp_path, capsys)
+        err = sync_error(WhenWithoutPreReleaseCheck, tmp_path, capsys)
 
         assert "reads the outputs of job 'check-pre-release'" in err
 
     def test_an_unknown_when_fails_listing_the_conditions(
         self, tmp_path: Path, capsys: pytest.CaptureFixture
     ) -> None:
-        err = _sync_error(UnknownWhen, tmp_path, capsys)
+        err = sync_error(UnknownWhen, tmp_path, capsys)
 
         assert "when is 'nightly'; give one of ['pre-release-label', 'release-candidate']" in err
 
     def test_two_deploy_jobs_to_one_registry_in_a_workflow_fail(
         self, tmp_path: Path, capsys: pytest.CaptureFixture
     ) -> None:
-        err = _sync_error(DeploysTwiceToOneRegistry, tmp_path, capsys)
+        err = sync_error(DeploysTwiceToOneRegistry, tmp_path, capsys)
 
         assert "cd deploys to 'pypi' twice" in err
 
@@ -2751,7 +2802,7 @@ class TestDeployJobs:
     def test_allow_fail_on_a_reusable_deploy_fails(
         self, tmp_path: Path, capsys: pytest.CaptureFixture
     ) -> None:
-        err = _sync_error(AllowsCratesToFail, tmp_path, capsys)
+        err = sync_error(AllowsCratesToFail, tmp_path, capsys)
 
         assert "_get_deploy_jobs(): DeployJob(workflow='cd', registry='crates'" in err
         assert "takes no continue-on-error" in err
@@ -2759,14 +2810,14 @@ class TestDeployJobs:
     def test_a_registry_that_is_not_a_lowercase_name_fails(
         self, tmp_path: Path, capsys: pytest.CaptureFixture
     ) -> None:
-        err = _sync_error(DeploysToAnUppercaseRegistry, tmp_path, capsys)
+        err = sync_error(DeploysToAnUppercaseRegistry, tmp_path, capsys)
 
         assert "registry 'PyPI' is not a lowercase name with dashes" in err
 
     def test_deploy_jobs_in_a_workflow_with_no_versioning_job_fail(
         self, tmp_path: Path, capsys: pytest.CaptureFixture
     ) -> None:
-        err = _sync_error(DeploysWithoutVersioning, tmp_path, capsys)
+        err = sync_error(DeploysWithoutVersioning, tmp_path, capsys)
 
         assert "DeployJob(workflow='cd', registry='pypi'" in err
         assert "cd builds or passes a version but declares no job 'zerv-versioning'" in err
@@ -2774,7 +2825,7 @@ class TestDeployJobs:
     def test_a_deploy_that_passes_a_version_names_itself_when_versioning_is_missing(
         self, tmp_path: Path, capsys: pytest.CaptureFixture
     ) -> None:
-        err = _sync_error(DeploysCratesWithoutVersioning, tmp_path, capsys)
+        err = sync_error(DeploysCratesWithoutVersioning, tmp_path, capsys)
 
         assert "DeployJob(workflow='cd', registry='crates'" in err
         assert "cd builds or passes a version but declares no job 'zerv-versioning'" in err
@@ -2807,13 +2858,13 @@ class TestDeployJobs:
     def test_a_deploy_with_a_publisher_names_itself_when_versioning_is_missing(
         self, tmp_path: Path, capsys: pytest.CaptureFixture
     ) -> None:
-        err = _sync_error(DeploysCheckedWithoutVersioning, tmp_path, capsys)
+        err = sync_error(DeploysCheckedWithoutVersioning, tmp_path, capsys)
 
         assert "DeployJob(workflow='cd', registry='checked'" in err
         assert "cd builds or passes a version but declares no job 'zerv-versioning'" in err
 
     def test_an_unknown_workflow_fails(self, tmp_path: Path, capsys: pytest.CaptureFixture) -> None:
-        err = _sync_error(UnknownWorkflow, tmp_path, capsys)
+        err = sync_error(UnknownWorkflow, tmp_path, capsys)
 
         assert "workflow 'release' is not ci or cd" in err
 
@@ -2952,7 +3003,7 @@ class TestSharedWorkflows:
     def test_an_after_test_step_that_ends_on_its_pin_is_refused_naming_the_steps_block(
         self, tmp_path: Path, capsys: pytest.CaptureFixture
     ) -> None:
-        err = _sync_error(StepEndingOnItsPin, tmp_path, capsys)
+        err = sync_error(StepEndingOnItsPin, tmp_path, capsys)
 
         assert "editable block 'test_steps' needs fixed text that is not blank" in err
         assert "'pin_test_company_report_action'" in err
@@ -3054,26 +3105,26 @@ class TestSharedWorkflows:
     def test_two_legs_with_no_target_fail_naming_the_artifact_clash(
         self, tmp_path: Path, capsys: pytest.CaptureFixture
     ) -> None:
-        err = _sync_error(LibWithTwoDefaultLegs, tmp_path, capsys)
+        err = sync_error(LibWithTwoDefaultLegs, tmp_path, capsys)
 
         assert "_get_build_targets() lists target 'none' twice" in err
 
     def test_legs_with_and_without_a_target_fail_since_every_leg_passes_target(
         self, tmp_path: Path, capsys: pytest.CaptureFixture
     ) -> None:
-        err = _sync_error(LibWithAndWithoutTarget, tmp_path, capsys)
+        err = sync_error(LibWithAndWithoutTarget, tmp_path, capsys)
 
         assert "_get_build_targets() mixes legs with and without a target" in err
 
     def test_no_build_leg_fails(self, tmp_path: Path, capsys: pytest.CaptureFixture) -> None:
-        err = _sync_error(LibWithNoLeg, tmp_path, capsys)
+        err = sync_error(LibWithNoLeg, tmp_path, capsys)
 
         assert "_get_build_targets() returns no build leg" in err
 
     def test_a_build_step_at_another_hook_fails_naming_the_step(
         self, tmp_path: Path, capsys: pytest.CaptureFixture
     ) -> None:
-        err = _sync_error(LibWithBuildStepAfterInstall, tmp_path, capsys)
+        err = sync_error(LibWithBuildStepAfterInstall, tmp_path, capsys)
 
         assert "CI step 'warm': build.yml takes a step only at the install hook" in err
 
@@ -3404,7 +3455,7 @@ class TestPinSources:
         assert f"uses: {OLD_CHECKOUT}\n" in old_ci
 
         with (
-            _in_project(tmp_path),
+            in_project(tmp_path),
             context(chdir=tmp_path, dry_run=False) as ctx,
             patch.object(ctx, "run", side_effect=PostUpdateProcess(also=actions_up).run),
         ):
@@ -3514,7 +3565,7 @@ class TestReplacingATemplate:
     def test_a_replaced_flow_template_without_the_sections_hook_fails(
         self, tmp_path: Path, capsys: pytest.CaptureFixture
     ) -> None:
-        err = _sync_error(StagesCiWithoutHook, tmp_path, capsys)
+        err = sync_error(StagesCiWithoutHook, tmp_path, capsys)
 
         assert f"{CI} has no template hook 'zerv_flow_sections'" in err
 
