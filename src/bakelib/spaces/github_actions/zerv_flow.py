@@ -342,6 +342,12 @@ def _render_sections(workflow_name: str, workflow: ZervFlowWorkflow) -> str:
     return "\n".join(out)
 
 
+def _show(block: str, dropped: str, declared: Mapping[str, str]) -> str:
+    if any(section == block for job, section in declared.items() if job != dropped):
+        return ""
+    return f" and set `shown = True` on section {block!r}, which has no other job,"
+
+
 def _check_block_jobs(
     workflow_name: str, declared: Mapping[str, str], blocks: Mapping[str, str]
 ) -> None:
@@ -354,7 +360,8 @@ def _check_block_jobs(
                 raise ManagedContentError(
                     f"zerv flow {workflow_name}: job {job!r} is written in the editable block "
                     f"{block!r} and declared in section {declared[job]!r}; {ONCE_PER_WORKFLOW} "
-                    f"(drop the declared job in `_get_zerv_flow_jobs()` to keep the written one)"
+                    f"(drop the declared job in `_get_zerv_flow_jobs()`"
+                    f"{_show(block, job, declared)} to keep the written one)"
                 )
             if job in seen:
                 raise ManagedContentError(

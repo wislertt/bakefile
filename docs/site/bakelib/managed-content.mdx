@@ -521,7 +521,7 @@ def _get_zerv_flow_jobs(self) -> ZervFlowJobs:
 
 Set `shown` when the dropped job was the section's last, so the section and its block stay. From then on the job is yours and no Space changes it.
 
-**Job names.** A job name appears once per workflow, and both ways to break that exit 2 with no workflow written and name the two places. A name declared twice, in one section's list or in two sections of one workflow, fails when the Space builds its files, before anything is read or written. A job you wrote in a block that is named like a declared job, or like a job in another block of the same file, fails in the sync plan, and the message says to remove one of the two.
+**Job names.** A job name appears once per workflow, and both ways to break that exit 2 with no workflow written and name the two places. A name declared twice, in one section's list or in two sections of one workflow, fails when the Space builds its files, before anything is read or written. A job you wrote in a block that is named like a declared job, or like a job in another block of the same file, fails in the sync plan, and the message says to remove one of the two. When the declared job is the last one in that section, it also says to set `shown`, since a section with no job leaves the file and takes your job with it.
 
 **Dropped content.** If a section whose block you edited stops rendering, for example because you remove `shown`, its content is dropped with a note that prints it, so you can move it. A stored pin of a job that is no longer declared is dropped the same way. Upgrading from the layout with one `jobs` block drops your edits to the `space_jobs` and `jobs` blocks too; move those jobs into the sections.
 

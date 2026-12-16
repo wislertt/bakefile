@@ -1008,6 +1008,47 @@ class TestFollowingTheBlockJobError:
         assert files[CI].endswith(WRITTEN_LINT)
         assert files[CD].endswith(WRITTEN_NOTIFY)
 
+    def test_the_error_says_to_show_a_section_that_dropping_the_job_would_empty(
+        self, tmp_path: Path, capsys: pytest.CaptureFixture
+    ) -> None:
+        _sync(DeclaresLintJob, tmp_path)
+        workflow = tmp_path / CI
+        workflow.write_text(workflow.read_text() + WRITTEN_LINT)
+        capsys.readouterr()
+
+        err = sync_error(DeclaresLintJob, tmp_path, capsys, records_edits=True)
+
+        assert "set `shown = True` on section 'checks', which has no other job" in err
+
+        class ShowsChecks(FlowOnly):
+            def _get_zerv_flow_jobs(self) -> ZervFlowJobs:
+                jobs = super()._get_zerv_flow_jobs()
+                jobs.ci.checks.shown = True
+                return jobs
+
+        assert _sync(ShowsChecks, tmp_path)[CI].endswith(WRITTEN_LINT)
+
+    def test_the_error_says_nothing_of_shown_when_the_section_keeps_a_job(
+        self, tmp_path: Path, capsys: pytest.CaptureFixture
+    ) -> None:
+        _sync(DeclaresTwoChecks, tmp_path)
+        workflow = tmp_path / CI
+        workflow.write_text(workflow.read_text() + WRITTEN_LINT)
+        capsys.readouterr()
+
+        err = sync_error(DeclaresTwoChecks, tmp_path, capsys, records_edits=True)
+
+        assert "to keep the written one" in err
+        assert "shown" not in err
+
+
+class DeclaresTwoChecks(FlowOnly):
+    def _get_zerv_flow_jobs(self) -> ZervFlowJobs:
+        jobs = super()._get_zerv_flow_jobs()
+        for name in ("lint", "test"):
+            jobs.ci.checks.jobs.append(ZervFlowJob(name, f"uses: company/{name}.yml@v1\n"))
+        return jobs
+
 
 class TestUpgrade:
     @staticmethod
