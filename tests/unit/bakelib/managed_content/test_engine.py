@@ -1,9 +1,11 @@
+import random
 from dataclasses import replace
 from pathlib import Path
+from typing import NamedTuple
 
 import pytest
 
-from bakelib.managed_content import ManagedContentError, ManagedFile
+from bakelib.managed_content import ManagedContentError, ManagedFile, engine
 from bakelib.managed_content.engine import LockEntry, Plan, Template, load_templates, plan_sync
 
 PATH = "conf.yml"
@@ -332,3 +334,151 @@ def test_force_keeps_a_locked_block_that_holds_a_copy_of_an_edited_fixed_line(
     plan = _sync_after_change(tmp_path, OWN, OWN, locked, current, force=True)
 
     assert plan.writes[PATH] == HEADER + locked
+
+
+FIXED_LINES = tuple(f"l{n}\n" for n in range(8))
+CONTENT_LINES = ("l1\n", "l2\n", "  x\n", "\n", "u: 1\n", "u: 2\n", "w: 1\n", "w: 12\n")
+INLINE_CONTENTS = ("1", "2", "12", "]", "u: 1", "")
+INLINE_BLOCKS = {"v": ("k: ", ""), "w": ("k: [", "]")}
+BLOCK_NAMES = ("a", "b", "c", *INLINE_BLOCKS)
+
+
+class _Change(NamedTuple):
+    old: str
+    new: str
+    locked: str
+    current: str
+
+
+def _random_fixed(rng: random.Random) -> str:
+    return "".join(rng.choices(FIXED_LINES, k=rng.randint(1, 2)))
+
+
+def _random_content(rng: random.Random, name: str) -> str:
+    if name in INLINE_BLOCKS:
+        return rng.choice(INLINE_CONTENTS)
+    return "".join(rng.choices(CONTENT_LINES, k=rng.randint(0, 3)))
+
+
+def _source(names: list[str], fixed: list[str], defaults: dict[str, str]) -> str:
+    source = fixed[0]
+    for name, below in zip(names, fixed[1:], strict=True):
+        if name in INLINE_BLOCKS:
+            before, after = INLINE_BLOCKS[name]
+            source += f"{before}{_inline(name, defaults[name])}{after}\n{below}"
+        else:
+            source += _block(name, defaults[name]) + below
+    return source
+
+
+def _rearrange(rng: random.Random, names: list[str], fixed: list[str]) -> None:
+    at = rng.randrange(len(names))
+    match rng.choice(["swap", "rename", "move", "remove", "fixed"]):
+        case "swap":
+            other = rng.randrange(len(names))
+            names[at], names[other] = names[other], names[at]
+        case "rename":
+            names[at] = rng.choice([name for name in BLOCK_NAMES if name not in names])
+        case "move":
+            names.append(names.pop(at))
+            fixed[at] += fixed.pop(at + 1)
+            fixed.append(_random_fixed(rng))
+        case "remove" if len(names) > 1:
+            del names[at]
+            fixed[at] += fixed.pop(at + 1)
+        case _:
+            fixed[at] = _random_fixed(rng)
+
+
+def _edit_any_line(rng: random.Random, body: str) -> str:
+    lines = body.splitlines(keepends=True)
+    at = rng.randrange(len(lines))
+    lines[at : at + rng.randint(0, 1)] = [rng.choice(CONTENT_LINES)]
+    return "".join(lines)
+
+
+def _random_change(rng: random.Random) -> _Change:
+    names = rng.sample(BLOCK_NAMES, rng.randint(1, 3))
+    fixed = [_random_fixed(rng) for _ in range(len(names) + 1)]
+    defaults = {name: rng.choice(["", "", _random_content(rng, name)]) for name in BLOCK_NAMES}
+    old = _source(names, fixed, defaults)
+    template = _template(ManagedFile.from_text(old))
+    locked = {name: rng.choice([defaults[name], _random_content(rng, name)]) for name in names}
+    edited = rng.choice(names)
+    current = template.render({**locked, edited: _random_content(rng, edited)})
+    current = current.removeprefix(HEADER)
+    if rng.random() < 0.3:
+        current = _edit_any_line(rng, current)
+    if rng.random() < 0.8:
+        for _ in range(rng.randint(1, 2)):
+            _rearrange(rng, names, fixed)
+        fixed[0] = "added: 1\n" + fixed[0]
+    return _Change(
+        old=old,
+        new=_source(names, fixed, defaults),
+        locked=template.render(locked).removeprefix(HEADER),
+        current=current,
+    )
+
+
+@pytest.fixture
+def files_in_memory(monkeypatch: pytest.MonkeyPatch) -> dict[str, str]:
+    files: dict[str, str] = {}
+    monkeypatch.setattr(engine, "read_file", lambda _root, path: files.get(path))
+    return files
+
+
+def _sync_in_memory(files: dict[str, str], change: _Change, *, force: bool) -> Plan:
+    files[PATH] = HEADER + change.locked
+    old = {PATH: _template(ManagedFile.from_text(change.old))}
+    first = plan_sync(Path(), old, {}, force=False)
+    files[PATH] = HEADER + change.current
+    new = {PATH: _template(ManagedFile.from_text(change.new))}
+    return plan_sync(Path(), new, first.lock, force=force)
+
+
+@pytest.mark.parametrize("seed", range(2))
+def test_sync_never_stores_an_edit_under_another_block_after_a_random_template_change(
+    files_in_memory: dict[str, str], seed: int
+):
+    rng = random.Random(seed)
+    kept_edits = 0
+    for _ in range(800):
+        change = _random_change(rng)
+        new = _template(ManagedFile.from_text(change.new))
+        # TODO: drop this skip once sync also proves blocks in a file the new template reads
+        if new.read(HEADER + change.current) is not None:
+            continue
+        plan = _sync_in_memory(files_in_memory, change, force=False)
+        if plan.errors:
+            continue
+        reading = _template(ManagedFile.from_text(change.old)).read(HEADER + change.current)
+        assert reading is not None, change
+        assert plan.lock[PATH].editable == new.changed(reading.editable), change
+        kept_edits += change.current != change.locked
+
+    assert kept_edits > 0
+
+
+@pytest.mark.parametrize("seed", range(2))
+def test_force_writes_the_blocks_of_the_lock_when_a_random_change_leaves_no_proof(
+    files_in_memory: dict[str, str], seed: int
+):
+    rng = random.Random(seed)
+    unproven = 0
+    for _ in range(200):
+        change = _random_change(rng)
+        if not _sync_in_memory(files_in_memory, change, force=False).errors:
+            continue
+        unproven += 1
+        locked = _template(ManagedFile.from_text(change.old)).read(HEADER + change.locked)
+        assert locked is not None
+        new = _template(ManagedFile.from_text(change.new))
+        kept = {name: text for name, text in locked.editable.items() if name in new.blocks}
+
+        plan = _sync_in_memory(files_in_memory, change, force=True)
+
+        assert plan.errors == []
+        assert plan.writes.get(PATH, HEADER + change.current) == new.render(kept), change
+
+    assert unproven > 0
