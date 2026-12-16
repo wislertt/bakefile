@@ -191,7 +191,7 @@ _Avoid_: hook manager, hook runner
 ## GitHub settings
 
 **Declared label**:
-A GitHub label a Space or a zerv flow job declares because a file bake writes reads it.
+A GitHub label that a Space or a zerv flow job declares because a workflow reads it or a tool in that workflow adds it.
 _Avoid_: managed label, required label, bake label
 
 **Declared repository setting**:

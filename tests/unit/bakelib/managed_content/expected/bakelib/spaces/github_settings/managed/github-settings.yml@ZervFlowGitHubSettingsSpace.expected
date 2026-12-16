@@ -10,6 +10,9 @@ labels:
     - name: "pre-release"
       color: "fbca04"
       description: "Version this pull request as a pre-release and run its pre-release deploy jobs"
+    - name: "released"
+      color: "ededed"
+      description: "Added by semantic-release to each issue and pull request in a release"
     # your own labels go below
 
 # your own settings go below, such as branches:
