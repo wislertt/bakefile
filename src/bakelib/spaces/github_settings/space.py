@@ -220,14 +220,24 @@ class GitHubSettingsSpace(_GitHubDeclarationsSpace):
             return Skip(lines[0] if lines else "gh label list failed")
         on_github = {label["name"] for label in json.loads(result.stdout or "[]")}
         # exact names, as the app compares them
+        missing, deleted = listed - on_github, on_github - listed
+        wanted = {name.casefold(): name for name in missing}
+        renames = {name: wanted[name.casefold()] for name in deleted if name.casefold() in wanted}
         findings = []
-        if missing := sorted(listed - on_github):
+        if renames:
+            pairs = ", ".join(f"{old} to {new}" for old, new in sorted(renames.items()))
+            findings.append(
+                f"Labels on GitHub that differ from {_SETTINGS} only by case, which the Settings "
+                f"app deletes on the next push to the default branch. To keep one, rename it on "
+                f"GitHub: {pairs}."
+            )
+        if missing := sorted(missing - set(renames.values())):
             findings.append(
                 f"Labels in {_SETTINGS} missing on GitHub: {', '.join(missing)}. The Settings "
                 "app applies the file only once it reaches the default branch; if it has, the "
                 f"app is likely not installed: {_APP_INSTALL}"
             )
-        if deleted := sorted(on_github - listed):
+        if deleted := sorted(deleted - set(renames)):
             findings.append(
                 "Labels on GitHub the Settings app deletes on the next push to the default "
                 f"branch: {', '.join(deleted)}. To keep one, add it to the `labels` block of "

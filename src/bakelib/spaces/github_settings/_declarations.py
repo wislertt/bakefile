@@ -32,6 +32,7 @@ class GitHubLabel:
                 f"GitHub label {self.name!r}: the description has {len(self.description)} "
                 f"characters, over GitHub's limit of {_MAX_DESCRIPTION}"
             )
+        object.__setattr__(self, "color", self.color.lower())
 
 
 @dataclass(frozen=True)

@@ -811,7 +811,7 @@ To replace a parent's file whole, map its path to your own `ManagedFile`. You th
 The file has three parts. Under `repository:` come the declared repository settings, sorted by key, then an editable block for your own (`description:`, `topics:`, `has_wiki:`, `delete_branch_on_merge:`), under the line `# your own repository settings go below`. Under `labels:` come the declared labels, sorted by name, each as `- name:`, a quoted six-digit `color:` and `description:`, then an editable block for your own labels, under the line `# your own labels go below`. The file ends in the catch-all `repo` block, under the line `# your own settings go below, such as branches:`. Declared entries are fixed text that sync rewrites, so a label or setting a Space adds or changes reaches your repo on the next `bake update`. With nothing declared and an empty block, `repository:` and `labels:` are YAML null, and the app changes nothing on GitHub; the file never holds `labels: []`, which would delete every label.
 
 1. **Install the app once.** Install the [Settings app](https://github.com/apps/settings) on the repo before you merge the file. It needs repo admin, and no bake command does it for you.
-2. **First adoption deletes labels.** Once `labels:` is a list, the app deletes every label not in it, GitHub's default labels and hand-made ones included, on the first push to the default branch after the install. Before you merge, copy each label you keep into the `labels` block. `bake setup-dev` lists the labels on GitHub the file would delete. This prints your current labels as entries for the block:
+2. **First adoption deletes labels.** Once `labels:` is a list, the app deletes every label not in it, GitHub's default labels and hand-made ones included, on the first push to the default branch after the install. Before you merge, copy each label you keep into the `labels` block. `bake setup-dev` lists the labels on GitHub the file would delete. For one that differs from a label in the file only by case, it says to rename it on GitHub, since the same name in the block would fail sync. This prints your current labels as entries for the block:
 
     ```bash
     gh label list --limit 1000 --json name,color,description \
@@ -832,7 +832,7 @@ The file has three parts. Under `repository:` come the declared repository setti
             return [*super()._get_github_labels(), blocked]
     ```
 
-    `color` is six hex digits without `#`. A label with an empty name, a colour that is not six hex digits or a description over GitHub's limit of 100 characters raises where it is declared. Two Spaces that declare the same label (names compared regardless of case) or the same setting with the same value give one entry. The file does not depend on the order of the bases. A bakebook drops a declaration by filtering the list `super()` returns, and replaces one by dropping it and adding its own:
+    `color` is six hex digits without `#`, and upper case becomes lower case. A label with an empty name, a colour that is not six hex digits or a description over GitHub's limit of 100 characters raises where it is declared. Two Spaces that declare the same label (names compared regardless of case) or the same setting with the same value give one entry. The file does not depend on the order of the bases. A bakebook drops a declaration by filtering the list `super()` returns, and replaces one by dropping it and adding its own:
 
     ```python
     class MyBakebook(TriageSpace):

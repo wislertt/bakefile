@@ -244,7 +244,7 @@ class TestComparison:
         assert len(calls) == 1
         assert _warnings(mock_ctx) == []
 
-    def test_names_compare_exactly_as_the_app_does(
+    def test_a_label_that_differs_only_by_case_is_to_be_renamed_not_added(
         self,
         project: Path,
         mock_ctx: Context,
@@ -256,8 +256,25 @@ class TestComparison:
         _setup_dev(LabelledSpace, project, mock_ctx, capsys)
 
         [warning] = _warnings(mock_ctx)
-        assert "missing on GitHub: deploy." in warning
-        assert "default branch: Deploy." in warning
+        assert "rename it on GitHub: Deploy to deploy." in warning
+        assert "missing on GitHub" not in warning
+        assert "`labels` block" not in warning
+
+    def test_a_case_difference_leaves_the_advice_for_other_labels(
+        self,
+        project: Path,
+        mock_ctx: Context,
+        capsys: pytest.CaptureFixture,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        _stub_gh(monkeypatch, labels=("Deploy", "bug"))
+
+        _setup_dev(LabelledSpace, project, mock_ctx, capsys)
+
+        [warning] = _warnings(mock_ctx)
+        assert "rename it on GitHub: Deploy to deploy." in warning
+        assert "missing on GitHub: pre-release." in warning
+        assert "default branch: bug." in warning
 
     def test_null_labels_make_no_comparison(
         self,

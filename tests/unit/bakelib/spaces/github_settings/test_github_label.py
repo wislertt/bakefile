@@ -27,3 +27,8 @@ def test_a_description_over_100_characters_raises() -> None:
 
 def test_a_description_of_100_characters_is_valid() -> None:
     assert GitHubLabel("deploy", "0E8A16", "x" * 100).description == "x" * 100
+
+
+def test_the_case_of_a_colour_does_not_matter() -> None:
+    assert GitHubLabel("deploy", "FBCA04", "x") == GitHubLabel("deploy", "fbca04", "x")
+    assert GitHubLabel("deploy", "FBCA04", "x").color == "fbca04"
