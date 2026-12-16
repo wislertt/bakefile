@@ -335,10 +335,21 @@ class FlowOnly(ZervFlowGitHubActionsSpace):
     zerv_flow = COMPANY_SERVICE
 
 
+class FlowOnlyWithClash(FlowOnly):
+    def _get_zerv_flow_jobs(self) -> ZervFlowJobs:
+        jobs = super()._get_zerv_flow_jobs()
+        other = GitHubLabel("deploy-staging", "000000", "Deploy to staging")
+        jobs.ci.extra.jobs.append(ZervFlowJob("smoke", "uses: company/smoke.yml@v1\n", (other,)))
+        return jobs
+
+
 class TestWithoutTheSettingsSpace:
-    def test_a_flow_repo_writes_its_workflows_and_no_settings_file(self, tmp_path: Path) -> None:
+    @pytest.mark.parametrize("bakebook", [FlowOnly, FlowOnlyWithClash])
+    def test_a_flow_repo_writes_its_workflows_and_no_settings_file(
+        self, bakebook: type[BaseSpace], tmp_path: Path
+    ) -> None:
         with in_project(tmp_path):
-            FlowOnly().managed_content_sync()
+            bakebook().managed_content_sync()
 
         assert (tmp_path / CI).exists()
         assert not (tmp_path / SETTINGS).exists()

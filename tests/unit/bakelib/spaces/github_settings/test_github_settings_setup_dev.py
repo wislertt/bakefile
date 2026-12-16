@@ -14,6 +14,13 @@ from bake.ui.logger import strip_ansi
 from bake.utils.settings import bake_settings
 from bakelib import GitHubLabel, GitHubSettingsSpace
 from bakelib.managed_content import ManagedFile
+from bakelib.spaces.github_actions import (
+    PRE_RELEASE_LABEL,
+    ZervFlowGitHubActionsSpace,
+    ZervFlowJob,
+    ZervFlowJobs,
+)
+from tests.utils.cli import exit_code
 from tests.utils.stepped import plain_text
 
 SETTINGS = ".github/settings.yml"
@@ -265,3 +272,33 @@ class TestComparison:
 
         assert yaml.safe_load((project / SETTINGS).read_text())["labels"] is None
         assert _warnings(mock_ctx) == []
+
+
+class ShipLabelSpace(ManagedSpace):
+    def _get_github_labels(self) -> list[GitHubLabel]:
+        return [*super()._get_github_labels(), GitHubLabel("Deploy", "ffffff", "Ship it")]
+
+
+class SpacesClash(LabelledSpace, ShipLabelSpace): ...
+
+
+class JobsClash(ManagedSpace, ZervFlowGitHubActionsSpace):
+    def _get_zerv_flow_jobs(self) -> ZervFlowJobs:
+        jobs = super()._get_zerv_flow_jobs()
+        ours = GitHubLabel(PRE_RELEASE_LABEL.name, "000000", "Ours")
+        jobs.ci.extra.jobs.append(ZervFlowJob("mine", "uses: company/mine.yml@v1\n", (ours,)))
+        return jobs
+
+
+class TestDeclarationClash:
+    @pytest.mark.parametrize("space", [SpacesClash, JobsClash])
+    def test_fails_on_the_managed_content_sync_row_only(
+        self, space: type[ManagedSpace], mock_ctx: Context, capsys: pytest.CaptureFixture
+    ) -> None:
+        with mock_ctx:
+            code = exit_code(lambda: space().setup_dev(fast=2))
+
+        err = strip_ansi(capsys.readouterr().err)
+        assert code == 1
+        assert "✗ managed-content-sync" in err
+        assert "✗ apply-migrations" not in err

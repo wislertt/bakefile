@@ -9,7 +9,12 @@ from typing import Any, ClassVar, TypeVar
 
 from bake import Skip, Warn
 from bake.utils.settings import bake_settings
-from bakelib.managed_content import ManagedContent, ManagedContentError, ManagedFile
+from bakelib.managed_content import (
+    ManagedContent,
+    ManagedContentError,
+    ManagedFile,
+    exit_on_error,
+)
 from bakelib.spaces.base import SetupDevStep, SetupDevSteps
 from bakelib.utils import Fetch
 
@@ -158,8 +163,6 @@ class GitHubSettingsSpace(_GitHubDeclarationsSpace):
         return {**super()._get_managed_files(), _SETTINGS: self._github_settings()}
 
     def _github_settings(self) -> ManagedFile:
-        _check_clashes(self, "label", "_get_github_labels")
-        _check_clashes(self, "repository setting", "_get_github_repository_settings")
         declared_settings = sorted(self._get_github_repository_settings(), key=entry_key)
         declared_labels = sorted(
             self._get_github_labels(), key=lambda label: (entry_key(label), label.name)
@@ -171,7 +174,15 @@ class GitHubSettingsSpace(_GitHubDeclarationsSpace):
             settings = settings.insert("github_labels", _label_text(label))
         return settings
 
+    def _check_github_declarations(self) -> None:
+        super()._check_github_declarations()
+        _check_clashes(self, "label", "_get_github_labels")
+        _check_clashes(self, "repository setting", "_get_github_repository_settings")
+
     def _managed_content(self, fetch: Fetch) -> ManagedContent:
+        # not while the files are assembled: the migration steps do that too, and would fail first
+        with exit_on_error():
+            self._check_github_declarations()
         content = super()._managed_content(fetch)
         check = partial(
             _check_blocks,

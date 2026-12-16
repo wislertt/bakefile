@@ -315,17 +315,14 @@ def _label_clash(
     )
 
 
-def _job_labels(jobs: ZervFlowJobs) -> list[GitHubLabel]:
-    declared = [
+def _job_labels(jobs: ZervFlowJobs) -> list[tuple[tuple[str, str], GitHubLabel]]:
+    return [
         ((workflow_name, job.name), label)
         for workflow_name in WORKFLOW_PATHS
         for section in _sections_of(getattr(jobs, workflow_name))
         for job in section.jobs
         for label in job.labels
     ]
-    if clash := find_clash(declared):
-        raise _label_clash(*clash)
-    return [label for _, label in declared]
 
 
 def _render_sections(workflow_name: str, workflow: ZervFlowWorkflow) -> str:
@@ -472,7 +469,13 @@ class ZervFlowGitHubActionsSpace(GitHubActionsSpace, _GitHubDeclarationsSpace):
                 ]
 
     def _get_github_labels(self) -> list[GitHubLabel]:
-        return [*super()._get_github_labels(), *_job_labels(self._flow().jobs)]
+        declared = _job_labels(self._flow().jobs)
+        return [*super()._get_github_labels(), *(label for _, label in declared)]
+
+    def _check_github_declarations(self) -> None:
+        if clash := find_clash(_job_labels(self._flow().jobs)):
+            raise _label_clash(*clash)
+        super()._check_github_declarations()
 
     def _get_managed_values(self, fetch: Fetch) -> dict[str, str]:
         key_files = sorted(self._get_ci_cache_key_files())

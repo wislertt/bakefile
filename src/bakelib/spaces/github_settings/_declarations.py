@@ -84,3 +84,6 @@ class _GitHubDeclarationsSpace(BaseSpace):
 
     def _get_github_repository_settings(self) -> list[GitHubRepositorySetting]:
         return []
+
+    def _check_github_declarations(self) -> None:
+        pass
