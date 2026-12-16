@@ -6,6 +6,11 @@ template = "bakelib.spaces.misc:renovate.json5"
 hash = "sha256:91e9336e7ae1eb6ff05d5face446c7eec9812580da774f74059fda011d07c891"
 editable.repo = "    customManagers: [\n        {\n            customType: \"regex\",\n            managerFilePatterns: [\"/^src/bakelib/spaces/node/verdaccio\\\\.py$/\"],\n            matchStrings: [\n                '\"(?<depName>verdaccio/verdaccio):(?<currentValue>[^@\"]+)@(?<currentDigest>sha256:[a-f0-9]+)\"',\n            ],\n            datasourceTemplate: \"docker\",\n        },\n    ],\n"
 
+[managed-content.".github/settings.yml"]
+template = "bakelib.spaces.github_settings:github-settings.yml"
+hash = "sha256:5354798ccb2adb2edb8c4ca1b8a83b409ceb4d0621359e40617832670019d47f"
+editable.labels = "    - name: \"released\"\n      color: \"ededed\"\n      description: \"\"\n"
+
 [managed-content.".github/workflows/build.yml"]
 template = "bakelib.spaces.github_actions:build.yml"
 hash = "sha256:0a46364bf94c3bb013f5cbca3243d321aa8fe37ddbe6932724fd2acd922f3229"

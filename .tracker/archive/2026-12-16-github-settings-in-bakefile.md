@@ -1,0 +1,6 @@
+- **Stale steering**: "GitHub settings" in `docs/site/bakelib/managed-content.mdx` and the `bake setup-dev` warnings in `src/bakelib/spaces/github_settings/space.py` said the Settings app applies `settings.yml` on any push to the default branch. Both are fixed.
+- **Information access**: the Settings app's `index.js` (https://github.com/repository-settings/app) shows when it applies `settings.yml`: when a push to the default branch adds or modifies the file, and when the repo's default branch changes.
+- **Coding standards**: `ctx.run` in `src/bake/ui/run/main.py` forces colour by default, so a captured output that is parsed needs `color=False`.
+- **Coding standards**: `_compare_github_labels` in `src/bakelib/spaces/github_settings/space.py` lacked `color=False` and crashed on coloured `gh` JSON.
+- **Coding standards**: the stand-in `gh` in `tests/unit/bakelib/spaces/github_settings/test_github_settings_setup_dev.py` returned plain JSON and hid that crash.
+- **Read**: `CONTRIBUTING.md`, `CODING_STANDARDS.md`, `tests/README.md`, `docs/agents/debrief.md`

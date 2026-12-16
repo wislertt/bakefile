@@ -84,6 +84,9 @@ def _stub_gh(
             return subprocess.CompletedProcess(cmd, 1, stdout="", stderr=fail)
         # gh prints nothing, not [], for a repo with no labels
         stdout = json.dumps([{"name": name} for name in labels]) if labels else ""
+        # gh colours its JSON when colour is forced
+        if stdout and kwargs.get("color", True):
+            stdout = f"\033[1;37m{stdout}\033[m"
         return subprocess.CompletedProcess(cmd, 0, stdout=stdout, stderr="")
 
     monkeypatch.setattr(Context, "run", run)
@@ -197,7 +200,7 @@ class TestComparison:
         assert calls == ["gh label list --json name --limit 1000"]
         [warning] = _warnings(mock_ctx)
         assert "bug, wontfix" in warning
-        assert "deletes on the next push" in warning
+        assert f"next push that changes {SETTINGS} on the default branch" in warning
         assert "`labels` block" in warning
 
     def test_warns_about_listed_labels_missing_on_github_with_the_install_link(
@@ -215,6 +218,7 @@ class TestComparison:
         assert "missing on GitHub: pre-release" in warning
         assert "default branch" in warning
         assert "https://github.com/apps/settings" in warning
+        assert "installed after the file was merged" in warning
 
     def test_warns_about_every_listed_label_when_the_repo_has_none(
         self,
@@ -257,6 +261,7 @@ class TestComparison:
 
         [warning] = _warnings(mock_ctx)
         assert "rename it on GitHub: Deploy to deploy." in warning
+        assert "next push that changes the file on the default branch" in warning
         assert "missing on GitHub" not in warning
         assert "`labels` block" not in warning
 

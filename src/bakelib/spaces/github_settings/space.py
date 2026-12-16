@@ -207,6 +207,7 @@ class GitHubSettingsSpace(_GitHubDeclarationsSpace):
             check=False,
             echo=False,
             stream=False,
+            color=False,
             dry_run=False,
         )
         if result.returncode != 0:
@@ -222,20 +223,21 @@ class GitHubSettingsSpace(_GitHubDeclarationsSpace):
             pairs = ", ".join(f"{old} to {new}" for old, new in sorted(renames.items()))
             findings.append(
                 f"Labels on GitHub that differ from {_SETTINGS} only by case, which the Settings "
-                f"app deletes on the next push to the default branch. To keep one, rename it on "
-                f"GitHub: {pairs}."
+                f"app deletes on the next push that changes the file on the default branch. To "
+                f"keep one, rename it on GitHub: {pairs}."
             )
         if missing := sorted(missing - set(renames.values())):
             findings.append(
                 f"Labels in {_SETTINGS} missing on GitHub: {', '.join(missing)}. The Settings "
                 "app applies the file only once it reaches the default branch; if it has, the "
-                f"app is likely not installed: {_APP_INSTALL}"
+                f"app is likely not installed ({_APP_INSTALL}), or it was installed after the "
+                "file was merged and waits for a push that changes the file."
             )
         if deleted := sorted(deleted - set(renames)):
             findings.append(
-                "Labels on GitHub the Settings app deletes on the next push to the default "
-                f"branch: {', '.join(deleted)}. To keep one, add it to the `labels` block of "
-                f"{_SETTINGS}."
+                "Labels on GitHub the Settings app deletes on the next push that changes "
+                f"{_SETTINGS} on the default branch: {', '.join(deleted)}. To keep one, add it "
+                "to the file's `labels` block."
             )
         return Warn("\n".join(findings)) if findings else None
 
