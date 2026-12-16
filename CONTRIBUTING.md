@@ -39,5 +39,5 @@ Work is tracked as markdown files under `.tracker/`, committed to git. Read `doc
 - `bake lint` exits 1 on the run in which a formatter or an auto-fix (ruff format, oxfmt, ruff check) rewrites a file; run it again.
 - Dependency bumps, with any small code changes they need, can go in any PR. Give a bump its own PR only when it needs large code changes.
 - How a beta or a release candidate is published (maintainers): [docs/reference/releasing.md](./docs/reference/releasing.md).
-- Read one CI job's log with `gh run view <run> --log --job <job-id>`; the whole run's `--log` gave no lines to grep, and `gh api .../logs` refuses the output.
+- Read one CI job's log as soon as that job ends with `gh api --allow-escape-sequences repos/wislertt/bakefile/actions/jobs/<job-id>/logs > <file>`, then grep the file. `gh run view --log --job <job-id>` prints nothing until the whole run ends.
 - How to write a GitHub Actions cache step (maintainers): [docs/reference/ci-caching.md](./docs/reference/ci-caching.md).
