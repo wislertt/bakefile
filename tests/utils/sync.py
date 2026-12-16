@@ -24,10 +24,18 @@ def files_of(project: Path) -> dict[str, str]:
     }
 
 
-def sync_error(space_cls: type[BaseSpace], project: Path, capsys: pytest.CaptureFixture) -> str:
+def sync_error(
+    space_cls: type[BaseSpace],
+    project: Path,
+    capsys: pytest.CaptureFixture,
+    *,
+    records_edits: bool = False,
+) -> str:
     with in_project(project):
         before = files_of(project)
         code = exit_code(space_cls().managed_content_sync)
     assert code == 2
-    assert files_of(project) == before
+    after = files_of(project)
+    changed = {path for path in before | after if before.get(path) != after.get(path)}
+    assert changed == ({"bake.lock"} if records_edits else set())
     return " ".join(strip_ansi(capsys.readouterr().err).split())

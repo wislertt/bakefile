@@ -13,6 +13,7 @@ from bakelib import (
     GitHubSettingsSpace,
     SquashMergeGitHubSettingsSpace,
 )
+from tests.utils.cli import exit_code
 from tests.utils.sync import sync_error
 
 SETTINGS = ".github/settings.yml"
@@ -336,7 +337,7 @@ class TestBlockClash:
                 "    # your own labels go below\n",
                 '    - name: Deploy\n      color: "ffffff"\n      description: Mine\n',
             )
-        err = sync_error(DeploySpace, project, capsys)
+        err = sync_error(DeploySpace, project, capsys, records_edits=True)
 
         assert "'Deploy'" in err
         assert "'labels'" in err
@@ -353,7 +354,7 @@ class TestBlockClash:
                 "    # your own repository settings go below\n",
                 "    squash_merge_commit_title: PR_TITLE\n",
             )
-        err = sync_error(DeploySpace, project, capsys)
+        err = sync_error(DeploySpace, project, capsys, records_edits=True)
 
         assert "'squash_merge_commit_title'" in err
         assert "'repository'" in err
@@ -379,3 +380,67 @@ class TestBlockClash:
             DeploySpace().managed_content_sync()
 
         assert path.read_text() == text
+
+
+OWN_DEPLOY = '    - name: Deploy\n      color: "ffffff"\n      description: Mine\n'
+OWN_TITLE = "    squash_merge_commit_title: PR_TITLE\n"
+
+
+class TestFollowingTheBlockClashError:
+    @pytest.mark.parametrize(
+        ("marker", "lines"),
+        [
+            pytest.param("    # your own labels go below\n", OWN_DEPLOY, id="label"),
+            pytest.param("    # your own repository settings go below\n", OWN_TITLE, id="setting"),
+        ],
+    )
+    def test_dropping_the_declared_entry_keeps_the_written_one(
+        self,
+        ctx: Context,
+        project: Path,
+        capsys: pytest.CaptureFixture,
+        marker: str,
+        lines: str,
+    ) -> None:
+        with ctx:
+            DeployThenBug().managed_content_sync()
+        _write_in_block(project, marker, lines)
+        err = sync_error(DeployThenBug, project, capsys, records_edits=True)
+        assert "only bake.lock written" in err
+
+        with context(chdir=project, dry_run=False):
+            DropDeploySpace().managed_content_sync()
+
+        assert marker + lines in (project / SETTINGS).read_text()
+        settings = _settings(project)
+        assert "deploy" not in [label["name"] for label in settings["labels"]]
+
+    def test_an_edit_outside_the_blocks_of_another_file_is_still_refused(
+        self, ctx: Context, project: Path, capsys: pytest.CaptureFixture
+    ) -> None:
+        config = project / "oxfmt.config.ts"
+        with ctx:
+            DeployThenBug().managed_content_sync()
+        _write_in_block(project, "    # your own labels go below\n", OWN_DEPLOY)
+        config.write_text(config.read_text().replace("semi: false", "semi: true"))
+        sync_error(DeployThenBug, project, capsys, records_edits=True)
+
+        err = sync_error(DropDeploySpace, project, capsys)
+
+        assert "expected ' semi: false,'" in err
+        assert SETTINGS not in err
+
+    def test_a_dry_run_records_nothing(
+        self, ctx: Context, project: Path, capsys: pytest.CaptureFixture
+    ) -> None:
+        with ctx:
+            DeployThenBug().managed_content_sync()
+            _write_in_block(project, "    # your own labels go below\n", OWN_DEPLOY)
+            lock = (project / "bake.lock").read_text()
+            capsys.readouterr()
+
+            code = exit_code(lambda: DeployThenBug().managed_content_sync(dry_run=True))
+
+        assert code == 2
+        assert (project / "bake.lock").read_text() == lock
+        assert "nothing written" in capsys.readouterr().err

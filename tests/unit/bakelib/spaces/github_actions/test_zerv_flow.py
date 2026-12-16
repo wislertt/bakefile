@@ -974,6 +974,41 @@ class TestEditedBlocks:
         assert "'deploy_without_env'" in err
 
 
+class ShowsCdChecks(ShowsCiDeploy):
+    def _get_zerv_flow_jobs(self) -> ZervFlowJobs:
+        jobs = super()._get_zerv_flow_jobs()
+        jobs.cd.checks.shown = True
+        return jobs
+
+
+class DeclaresLintTwice(ShowsCdChecks, DeclaresLint):
+    def _get_zerv_flow_jobs(self) -> ZervFlowJobs:
+        jobs = super()._get_zerv_flow_jobs()
+        jobs.cd.checks.jobs.append(ZervFlowJob("lint", "uses: company/lint.yml@v1\n"))
+        return jobs
+
+
+WRITTEN_LINT = "    lint:\n        uses: a.yml\n"
+WRITTEN_NOTIFY = "    notify:\n        uses: b.yml\n"
+
+
+class TestFollowingTheBlockJobError:
+    def test_dropping_the_declared_job_keeps_the_edits_of_every_file_it_was_in(
+        self, tmp_path: Path, capsys: pytest.CaptureFixture
+    ) -> None:
+        _sync(DeclaresLintTwice, tmp_path)
+        for path, written in ((CI, WRITTEN_LINT), (CD, WRITTEN_NOTIFY)):
+            workflow = tmp_path / path
+            workflow.write_text(workflow.read_text() + written)
+        capsys.readouterr()
+        sync_error(DeclaresLintTwice, tmp_path, capsys, records_edits=True)
+
+        files = _sync(ShowsCdChecks, tmp_path)
+
+        assert files[CI].endswith(WRITTEN_LINT)
+        assert files[CD].endswith(WRITTEN_NOTIFY)
+
+
 class TestUpgrade:
     @staticmethod
     def _with_old_pre_commit_workflow(project: Path, text: str) -> None:
@@ -1339,7 +1374,7 @@ class TestOneOwnerPerJob:
         workflow.write_text(workflow.read_text() + "    lint:\n        uses: a.yml\n")
         capsys.readouterr()
 
-        err = sync_error(DeclaresLintJob, tmp_path, capsys)
+        err = sync_error(DeclaresLintJob, tmp_path, capsys, records_edits=True)
 
         assert "'lint'" in err
         assert "block 'checks'" in err
@@ -1355,7 +1390,7 @@ class TestOneOwnerPerJob:
         DeclaresLintOnFirstCall.calls.clear()
         capsys.readouterr()
 
-        err = sync_error(DeclaresLintOnFirstCall, tmp_path, capsys)
+        err = sync_error(DeclaresLintOnFirstCall, tmp_path, capsys, records_edits=True)
 
         assert "job 'lint' is written in the editable block 'checks'" in err
 
@@ -1368,7 +1403,7 @@ class TestOneOwnerPerJob:
         workflow.write_text(workflow.read_text() + f"    {key}:\n        uses: a.yml\n")
         capsys.readouterr()
 
-        err = sync_error(DeclaresLintJob, tmp_path, capsys)
+        err = sync_error(DeclaresLintJob, tmp_path, capsys, records_edits=True)
 
         assert "job 'lint' is written in the editable block 'checks'" in err
 
@@ -1383,7 +1418,7 @@ class TestOneOwnerPerJob:
         workflow.write_text(text.replace(MORE_JOBS, MORE_JOBS + own))
         capsys.readouterr()
 
-        err = sync_error(ShowsCiDeploy, tmp_path, capsys)
+        err = sync_error(ShowsCiDeploy, tmp_path, capsys, records_edits=True)
 
         assert "'docs'" in err
         assert "'versioning'" in err

@@ -521,7 +521,7 @@ def _get_zerv_flow_jobs(self) -> ZervFlowJobs:
 
 Set `shown` when the dropped job was the section's last, so the section and its block stay. From then on the job is yours and no Space changes it.
 
-**Job names.** A job name appears once per workflow, and both ways to break that exit 2 with nothing written and name the two places. A name declared twice, in one section's list or in two sections of one workflow, fails when the Space builds its files, before anything is read or written. A job you wrote in a block that is named like a declared job, or like a job in another block of the same file, fails in the sync plan, and the message says to remove one of the two.
+**Job names.** A job name appears once per workflow, and both ways to break that exit 2 with no workflow written and name the two places. A name declared twice, in one section's list or in two sections of one workflow, fails when the Space builds its files, before anything is read or written. A job you wrote in a block that is named like a declared job, or like a job in another block of the same file, fails in the sync plan, and the message says to remove one of the two.
 
 **Dropped content.** If a section whose block you edited stops rendering, for example because you remove `shown`, its content is dropped with a note that prints it, so you can move it. A stored pin of a job that is no longer declared is dropped the same way. Upgrading from the layout with one `jobs` block drops your edits to the `space_jobs` and `jobs` blocks too; move those jobs into the sections.
 
@@ -550,7 +550,7 @@ Every managed file starts with a header in its own comment syntax:
 
 `mc` is a short alias for the `managed-content` command group (`bake managed-content sync` works too).
 
-Exit codes: `0` clean, `1` drift (from `lint`: run `bake mc sync`), `2` error. An error leaves every file untouched: bake prints `nothing written` and writes nothing.
+Exit codes: `0` clean, `1` drift (from `lint`: run `bake mc sync`), `2` error. An error leaves every managed file untouched, and bake prints `nothing written`. One kind of error still updates `bake.lock`: when an editable block repeats something a Space declares, sync records your block edits there, as `bake lint` does, and prints `only bake.lock written, to record your block edits`. You can then drop the declaration and sync again with your edits kept.
 
 `bake update` writes from a fresh `bake` process, after applying [Migrations](/bakelib/spaces#migrations), so the files use the templates the upgrade just installed. It keeps your `--chdir`, `--global`, `--file-name` and `--book-name` options.
 
@@ -854,10 +854,10 @@ The file has three parts. Under `repository:` come the declared repository setti
 
     A label leaves the file when its job leaves the flow, so `ZERV_CI_VERSIONING_MINIMAL` drops `pre-release`, and replacing a job at its `index()` replaces its labels too. Two jobs that declare one label (names compared regardless of case) with a different colour or description fail sync, naming the workflow and both jobs.
 
-    Two more errors stop `bake mc sync`, and every command that syncs, before anything is written:
+    Two more errors stop `bake mc sync`, and every command that syncs, before any managed file is written:
 
     - **Two Spaces disagree.** They declare one label (names compared regardless of case) with a different colour or description, or one setting key with different values. The error names both Spaces and both values. Drop one of the two in the declaring method, in the Space or in your bakebook.
-    - **A block repeats a declaration.** You wrote a declared label (names compared regardless of case) or setting key in the `labels` or `repository` block. The error names it and the Space that declares it. Drop the declared one in your bakebook to keep yours, or delete yours. The `repo` block is not read.
+    - **A block repeats a declaration.** You wrote a declared label (names compared regardless of case) or setting key in the `labels` or `repository` block. The error names it and the Space that declares it. Drop the declared one in your bakebook and sync again to keep yours, or delete yours. The `repo` block is not read.
 
 6. **Repository settings.** bakelib declares no repository setting by default. Each repo chooses its merge methods and branch deletion. To set them:
     - in one repo, write the keys in the `repository` block:

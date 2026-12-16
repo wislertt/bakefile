@@ -40,12 +40,11 @@ def exit_on_error() -> Generator[None]:
         raise typer.Exit(EXIT_ERROR) from e
 
 
-def _report_errors(plan: Plan) -> None:
-    if not plan.errors:
-        return
+def _report_errors(plan: Plan, *, lock_written: bool) -> None:
     for error in plan.errors:
         console.error(error, markup=False)
-    console.error("nothing written", markup=False)
+    written = f"only {LOCK_FILE} written, to record your block edits"
+    console.error(written if lock_written else "nothing written", markup=False)
     raise typer.Exit(EXIT_ERROR)
 
 
@@ -78,7 +77,7 @@ class ManagedContent:
                 console.success(f"{LOCK_FILE}: written", markup=False)
 
     def sync(self, *, dry_run: bool, force: bool) -> None:
-        plan = self._plan(force=force)
+        plan = self._plan(force=force, record_edits=not dry_run)
         for note in plan.notes:
             console.warning(note, markup=False)
         if dry_run:
@@ -168,14 +167,18 @@ class ManagedContent:
             raise ManagedContentError(f"{path}: detached, bake no longer manages it")
         return path
 
-    def _plan(self, *, force: bool) -> Plan:
+    def _plan(self, *, force: bool, record_edits: bool = False) -> Plan:
         with exit_on_error():
             templates = load_templates(self.managed_files, self.values)
-            locked, notes = drop_detached(read_lock(self.root), self.managed_files)
+            as_locked = read_lock(self.root)
+            locked, notes = drop_detached(as_locked, self.managed_files)
             kept = {path: entry for path, entry in locked.items() if path in self.untouched}
             planned = {path: entry for path, entry in locked.items() if path not in kept}
             plan = plan_sync(self.root, templates, planned, force=force, checks=self.checks)
             plan.lock.update(kept)
             plan.notes[:0] = notes
-        _report_errors(plan)
+        if plan.errors:
+            record = record_edits and bool(plan.relocked)
+            lock_written = record and write_lock(self.root, {**as_locked, **plan.relocked})
+            _report_errors(plan, lock_written=lock_written)
         return plan
