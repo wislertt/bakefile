@@ -78,7 +78,7 @@ def find_clash(
     return None
 
 
-class _GitHubSettingsSpace(BaseSpace):
+class _GitHubDeclarationsSpace(BaseSpace):
     def _get_github_labels(self) -> list[GitHubLabel]:
         return []
 

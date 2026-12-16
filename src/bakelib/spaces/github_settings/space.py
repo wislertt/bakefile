@@ -16,7 +16,7 @@ from bakelib.utils import Fetch
 from ._declarations import (
     GitHubLabel,
     GitHubRepositorySetting,
-    _GitHubSettingsSpace,
+    _GitHubDeclarationsSpace,
     describe_entry,
     entry_key,
     find_clash,
@@ -150,7 +150,7 @@ def _unique(entries: Iterable[_Entry]) -> list[_Entry]:
     return list(unique.values())
 
 
-class GitHubSettingsSpace(_GitHubSettingsSpace):
+class GitHubSettingsSpace(_GitHubDeclarationsSpace):
     files_only: ClassVar[bool] = True
     repo_root_only: ClassVar[bool] = True
 
