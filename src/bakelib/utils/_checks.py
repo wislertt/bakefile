@@ -13,7 +13,6 @@ def report_problems(problems: Iterable[str]) -> None:
     if not found:
         return
     for problem in found:
-        # in the step's row, so each problem prints under its failed row, not above the batch
         console.error(problem, markup=False, fold=True)
     raise typer.Exit(EXIT_ERROR)
 

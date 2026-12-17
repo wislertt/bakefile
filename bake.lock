@@ -99,7 +99,7 @@ hash = "sha256:7f3c74ca250ec46efbe027be47329fbe020db13957b4553ae29e7ef090598b46"
 
 [managed-content."docs/agents/debrief.md"]
 template = "bakelib.factories:debrief.md"
-hash = "sha256:b1c59d402526e42bb9c91a7387a0b046df0a943620a180dd436d95a173e0c40a"
+hash = "sha256:1edd9a68e7fe9068ad3db07a91fd07d2e269141cc5811934de2b9f6eecdcd58d"
 
 [managed-content."docs/agents/domain.md"]
 template = "bakelib.factories:domain.md"
@@ -107,7 +107,7 @@ hash = "sha256:1744129badaab7f2373e7c33fa7da2689dfbad57b74c27dbe4e545e96908b3f2"
 
 [managed-content."docs/agents/issue-tracker.md"]
 template = "bakelib.factories.tracker:local-markdown-issue-tracker.md"
-hash = "sha256:56e97f0803068c05c62c8095cf549d1729a61ddecdaacd87c40b5b8ba9161e41"
+hash = "sha256:c72eb4f481e0320910817392b433f50fc3f3419b2d17be2dfa5d4049193a3e3f"
 
 [managed-content."docs/agents/pstack/LICENSE.md"]
 template = "bakelib.factories:pstack-license.md"

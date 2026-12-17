@@ -13,11 +13,14 @@ _SLUG = r"[a-z0-9]+(?:-[a-z0-9]+)*"
 TICKET_NAME = re.compile(rf"\d{{2,}}-{_SLUG}\.md")
 SINGLE_DEBRIEF_NAME = re.compile(rf"\d{{4}}-\d{{2}}-\d{{2}}-{_SLUG}\.md")
 DEBRIEF_TASKS = ("implement", "review", "review-fix", "follow-up")
+_DATE = r"\d{4}-\d{2}-\d{2}"
+# a later whole-spec review round the same day, from 02
+_ROUND = r"(?:0[2-9]|[1-9]\d+)"
 DEBRIEF_NAME = re.compile(
-    rf"\d{{4}}-\d{{2}}-\d{{2}}-(?:(?:\d{{2,}}-)?(?:{'|'.join(DEBRIEF_TASKS)})|review-\d{{2,}})\.md"
+    rf"{_DATE}-(?:(?:\d{{2,}}-)?(?:{'|'.join(DEBRIEF_TASKS)})|review(?:-fix)?-{_ROUND})\.md"
 )
-REVIEW_FIX_NAME = re.compile(r"\d{4}-\d{2}-\d{2}-(?:\d{2,}-)?review-fix\.md")
-REVIEW_NAME = re.compile(r"\d{4}-\d{2}-\d{2}-review(?:-\d{2,})?\.md")
+REVIEW_FIX_NAME = re.compile(rf"{_DATE}-(?:\d{{2,}}-review-fix|review-fix(?:-({_ROUND}))?)\.md")
+REVIEW_NAME = re.compile(rf"{_DATE}-review(?:-({_ROUND}))?\.md")
 STATUS_LINE = re.compile(r"^Status:", re.MULTILINE)
 
 
@@ -83,18 +86,24 @@ def _debrief_name_problems(root: Path, debriefs: Path) -> Iterator[str]:
         if not DEBRIEF_NAME.fullmatch(debrief.name):
             yield (
                 f"{_rel(root, debrief)}: a debrief must be named <YYYY-MM-DD>-<NN>-<task>.md, "
-                f"<YYYY-MM-DD>-<task>.md or <YYYY-MM-DD>-review-<NN>.md, "
+                f"<YYYY-MM-DD>-<task>.md, or <YYYY-MM-DD>-review-<NN>.md or "
+                f"<YYYY-MM-DD>-review-fix-<NN>.md with <NN> from 02, "
                 f"<task> one of {', '.join(DEBRIEF_TASKS)}; rename it"
             )
 
 
 def _missing_review_problems(root: Path, debriefs: Path) -> Iterator[str]:
     names = [debrief.name for debrief in _visible_files(debriefs)]
-    has_fix = any(REVIEW_FIX_NAME.fullmatch(name) for name in names)
-    if has_fix and not any(REVIEW_NAME.fullmatch(name) for name in names):
+    fixes = {m.group(1) for name in names if (m := REVIEW_FIX_NAME.fullmatch(name))}
+    reviews = {m.group(1) for name in names if (m := REVIEW_NAME.fullmatch(name))}
+    # a numbered review-fix needs the review of its round; an unnumbered one, any review
+    for round_ in sorted(fixes - reviews, key=str):
+        if round_ is None and reviews:
+            continue
+        review = "<YYYY-MM-DD>-review.md" if round_ is None else f"<YYYY-MM-DD>-review-{round_}.md"
         yield (
             f"{_rel(root, debriefs)}: a review-fix debrief needs the Automated review "
-            "debrief it fixes; add <YYYY-MM-DD>-review.md to this folder"
+            f"debrief it fixes; add {review} to this folder"
         )
 
 

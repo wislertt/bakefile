@@ -1930,6 +1930,35 @@ class TestLintTracker:
 
         assert code == 0, strip_ansi(capsys.readouterr().err)
 
+    def test_a_numbered_review_fix_needs_the_review_of_its_round(
+        self, project: Path, capsys: pytest.CaptureFixture
+    ) -> None:
+        _bake(project, "mc", "sync")
+        _write(project, ".tracker/active/feat/debriefs/2026-12-07-review.md", NOTE)
+        _write(project, ".tracker/active/feat/debriefs/2026-12-07-review-fix-02.md", NOTE)
+        capsys.readouterr()
+
+        code = _lint(project)
+
+        assert code != 0
+        assert (
+            ".tracker/active/feat/debriefs: a review-fix debrief needs the Automated review "
+            "debrief it fixes; add <YYYY-MM-DD>-review-02.md to this folder"
+        ) in strip_ansi(capsys.readouterr().err)
+
+    @pytest.mark.parametrize("name", ["2026-12-07-review-01.md", "2026-12-07-review-fix-01.md"])
+    def test_a_round_numbered_below_02_fails(
+        self, project: Path, capsys: pytest.CaptureFixture, name: str
+    ) -> None:
+        _bake(project, "mc", "sync")
+        _write(project, f".tracker/active/feat/debriefs/{name}", NOTE)
+        capsys.readouterr()
+
+        code = _lint(project)
+
+        assert code != 0
+        assert f"debriefs/{name}: a debrief must be named" in strip_ansi(capsys.readouterr().err)
+
     def test_every_problem_is_reported(self, project: Path, capsys: pytest.CaptureFixture) -> None:
         _bake(project, "mc", "sync")
         _write(project, ".tracker/stray.md")
@@ -2516,6 +2545,7 @@ class TestLintSteering:
         _write(project, ".tracker/active/feat/debriefs/2026-12-07-01-implement.md", NOTE * 10)
         _write(project, ".tracker/active/feat/debriefs/2026-12-07-review.md", NOTE)
         _write(project, ".tracker/active/feat/debriefs/2026-12-07-review-02.md", NOTE)
+        _write(project, ".tracker/active/feat/debriefs/2026-12-07-review-fix-02.md", NOTE)
         _write(project, ".tracker/archive/old/debriefs/2026-12-06-review.md", NOTE)
         _write(project, ".tracker/archive/old/debriefs/2026-12-06-03-review-fix.md", NOTE)
         _write(project, ".tracker/archive/2026-12-07-small-fix.md", f"{NOTE}\n{NOTE}")
@@ -2559,8 +2589,9 @@ class TestLintSteering:
                 ".tracker/active/feat/debriefs/notes.md",
                 NOTE,
                 ".tracker/active/feat/debriefs/notes.md: a debrief must be named "
-                "<YYYY-MM-DD>-<NN>-<task>.md, <YYYY-MM-DD>-<task>.md or "
-                "<YYYY-MM-DD>-review-<NN>.md, <task> one of "
+                "<YYYY-MM-DD>-<NN>-<task>.md, <YYYY-MM-DD>-<task>.md, or "
+                "<YYYY-MM-DD>-review-<NN>.md or <YYYY-MM-DD>-review-fix-<NN>.md with <NN> "
+                "from 02, <task> one of "
                 "implement, review, review-fix, follow-up; rename it",
             ),
             (
