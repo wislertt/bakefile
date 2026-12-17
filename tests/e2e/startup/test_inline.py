@@ -45,7 +45,6 @@ def test_bake_runs_a_healthy_inline_bakefile(
     assert run.result.stdout.count("Hello world!") == 1
     assert run.one("resolved", "reinvoked")["bakefile"] == str(inline)
     _ran_in(run, script_env_of(sandbox, inline))
-    # one uv sync --script, which also names the Python, then the re-invocation
     assert _uv_commands(run) == ["sync --script"]
     assert len(run.subprocesses("reinvoke")) == 1
     assert len(run.subprocesses()) == 2
@@ -144,12 +143,11 @@ def test_bake_reports_an_inline_header_ahead_of_its_lock(
 
     run = run_cell(["bake", "hello"], cwd=bakefile.parent)
 
-    # today the frozen re-sync keeps the stale lock, so the run fails once, with one clear error
     assert run.result.returncode == 1
     assert "Hello world!" not in run.result.stdout
-    assert run.result.stderr.count("Failed to load bakebook after dependency sync") == 1
     assert run.result.stderr.count("No module named 'iniconfig'") == 1
-    assert run.result.stderr.count(echoed("uv sync --script bakefile.py --frozen")) == 1
+    assert _uv_commands(run) == ["sync --script"]
+    assert "uv sync" not in run.result.stderr
     assert script_envs(sandbox) == envs_before
     assert len(run.subprocesses("reinvoke")) == 1
 
@@ -199,12 +197,14 @@ def test_an_inline_environment_follows_its_lock(
     )
     assert added.result.returncode == 0, added.result.stderr
 
-    # the lock moves up, then back down, as a pull and a checkout of an older commit do
     bake_prints("2.1.0", bakefile.parent)
     bake_prints("2.0.0", subfolder)
 
     [env] = script_envs(own_sandbox)
     assert (site_packages(env) / "pluggy").is_dir(), "bake removed what bakefile pip installed"
+
+
+REPAIR_THE_LOCK = "bakefile.py.lock, delete it and run `bakefile lock`"
 
 
 def test_a_failed_sync_stops_bake_but_not_the_repair_commands(
@@ -218,8 +218,16 @@ def test_a_failed_sync_stops_bake_but_not_the_repair_commands(
 
     assert run.result.returncode == 2
     assert "Hello world!" not in run.result.stdout
+    assert run.result.stderr.count("`uv sync --script bakefile.py` failed") == 1
     assert run.result.stderr.count("Failed to parse `uv.lock`") == 1
+    assert run.result.stderr.count(REPAIR_THE_LOCK) == 1
+    assert _uv_commands(run) == ["sync --script"]
     assert run.subprocesses("reinvoke") == []
+
+    which = run_cell(["bakefile", "which"], cwd=bakefile.parent)
+    assert which.result.returncode == 2
+    assert which.result.stderr.count(REPAIR_THE_LOCK) == 1
+    assert "add-inline" not in which.result.stdout
 
     shown = run_cell(["bakefile", "--help"], cwd=bakefile.parent)
     assert shown.result.returncode == 0, shown.result.stderr
@@ -229,3 +237,44 @@ def test_a_failed_sync_stops_bake_but_not_the_repair_commands(
     locked = run_cell(["bakefile", "lock"], cwd=bakefile.parent)
     assert locked.result.returncode == 0, locked.result.stderr
     assert run_cell(["bake", "hello"], cwd=bakefile.parent).result.returncode == 0
+
+
+@pytest.mark.parametrize("source", ["environment", "uv.toml"])
+def test_bake_stops_when_uv_keeps_no_cache(
+    source: str, sandbox: StartupSandbox, run_cell: RunCell
+) -> None:
+    bakefile = build_inline(sandbox, sandbox.root / f"no-cache-{source}", bakefile=MATRIX_BAKEFILE)
+    if source == "uv.toml":
+        bakefile.with_name("uv.toml").write_text("no-cache = true\n", encoding="utf-8")
+
+    run = run_cell(
+        ["bake", "hello"],
+        cwd=bakefile.parent,
+        env={"UV_NO_CACHE": "1"} if source == "environment" else None,
+    )
+
+    assert run.result.returncode == 1
+    assert "Hello world!" not in run.result.stdout
+    assert run.result.stderr.count("Unset UV_NO_CACHE, or remove `no-cache`") == 1
+    assert "Traceback" not in run.result.stderr
+
+
+def test_bake_stops_on_an_inline_header_without_bakefile_until_add_inline_repairs_it(
+    sandbox: StartupSandbox, run_cell: RunCell
+) -> None:
+    bakefile = sandbox.root / "no-bakefile" / "bakefile.py"
+    bakefile.parent.mkdir()
+    header = "# /// script\n# dependencies = []\n# ///\n"
+    bakefile.write_text(f"{header}{STARTUP_BAKEFILE}", encoding="utf-8")
+
+    run = run_cell(["bake", "hello"], cwd=bakefile.parent)
+
+    assert run.result.returncode == 1
+    assert "Hello world!" not in run.result.stdout
+    assert run.result.stderr.count("'bakefile' dependency is missing") == 1
+    assert run.subprocesses() == []
+
+    for args in (["--help"], ["lock", "--help"], ["sync", "--help"], ["add-inline"]):
+        repair = run_cell(["bakefile", *args], cwd=bakefile.parent)
+        assert repair.result.returncode == 0, repair.result.stderr
+    assert "bakefile[lib]" in bakefile.read_text(encoding="utf-8")
