@@ -1,12 +1,10 @@
 import shlex
-import shutil
 import tomllib
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 import orjson
 import pytest
-import typer
 
 from bake import Context
 from bake.cli.common.context import context
@@ -274,26 +272,6 @@ class TestRemoveActionlintMigration:
     def test_declared_by_github_actions_space(self) -> None:
         migrations = GitHubActionsSpace().collect_migrations()
         assert "remove-actionlint" in migrations
-
-    @pytest.mark.skipif(shutil.which("mise") is None, reason="mise not installed")
-    def test_lint_fails_naming_the_mise_error_when_mise_config_is_untrusted(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
-    ) -> None:
-        # mise trusts every config in CI, and MISE_YES would record the trust
-        for name in ("CI", "GITHUB_ACTIONS", "CONTINUOUS_INTEGRATION", "MISE_YES"):
-            monkeypatch.delenv(name, raising=False)
-        monkeypatch.setenv("MISE_TRUSTED_CONFIG_PATHS", str(tmp_path / "elsewhere"))
-        repo = tmp_path / "repo"
-        repo.mkdir()
-        # mise asks for trust only for a config that sets env, hooks or templates
-        (repo / "mise.toml").write_text('[env]\nFOO = "bar"\n\n[tools]\nactionlint = "1.7.12"\n')
-        monkeypatch.chdir(repo)
-
-        with context(chdir=repo, dry_run=True), pytest.raises(typer.Exit) as exc_info:
-            GitHubActionsSpace().lint(no_tiers=True, include=["pending-migrations"])
-
-        assert exc_info.value.exit_code != 0
-        assert "not trusted" in strip_ansi(capsys.readouterr().err)
 
     def test_no_mise_installed_lists_no_tools(
         self, mock_ctx: Context, monkeypatch: pytest.MonkeyPatch

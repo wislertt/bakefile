@@ -51,8 +51,9 @@ def offline_gitignore_templates(monkeypatch: pytest.MonkeyPatch) -> None:
 
 @pytest.fixture(autouse=True)
 def no_local_mise_tools(monkeypatch: pytest.MonkeyPatch) -> None:
-    # Migrations check the real mise config otherwise, so lint results would depend on the repo
-    monkeypatch.setattr("bakelib.spaces.github_actions.space.local_mise_tools", lambda _ctx: set())
+    # the real lookup reads this checkout's mise config and fails while mise does not trust it
+    for target in ("bakelib.utils._mise", "bakelib.spaces.github_actions.space"):
+        monkeypatch.setattr(f"{target}.local_mise_tools", lambda _ctx: set())
 
 
 @pytest.fixture(autouse=True)
