@@ -127,3 +127,35 @@ def test_script_env_is_reused_only_when_synced_from_the_lock(
 ) -> None:
     python, found = _lookup_script_env(tmp_path, monkeypatch, lock=lock, synced=synced)
     assert found == (python if reused else None)
+
+
+@pytest.mark.parametrize(
+    "logged",
+    [
+        pytest.param("{env}", id="absolute"),
+        pytest.param("`{env}`", id="in backticks, as uv before 0.13"),
+        pytest.param("cache/env", id="relative to the bakefile's folder"),
+    ],
+)
+def test_an_env_uv_rejects_is_stale_however_uv_logs_its_path(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, logged: str
+) -> None:
+    bakefile = tmp_path / "bakefile.py"
+    bakefile.write_text(INLINE_BAKEFILE, encoding="utf-8")
+    (tmp_path / "bakefile.py.lock").write_text("lock b", encoding="utf-8")
+    env = tmp_path / "cache" / "env"
+    env.mkdir(parents=True)
+    (env / "pyvenv.cfg").write_text("prompt = bakefile.py\n", encoding="utf-8")
+    subfolder = tmp_path / "sub"
+    subfolder.mkdir()
+    monkeypatch.chdir(subfolder)
+    log = f"DEBUG Checking for Python environment at: {logged.format(env=env)}\nDEBUG next\n"
+
+    def run_uv(
+        cmd: list[str], *_args: object, **_kwargs: object
+    ) -> subprocess.CompletedProcess[str]:
+        return subprocess.CompletedProcess(cmd, 2, stdout="", stderr=log)
+
+    lookup = find_target_python(bakefile, "bake.cli.bake", run_uv)
+
+    assert lookup.stale_python == env / "bin" / "python"

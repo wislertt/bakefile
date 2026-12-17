@@ -162,8 +162,10 @@ def _find_rejected_script_env(bakefile_path: Path, run_uv: UvRunner) -> Path | N
     result = traced_uv(
         run_uv, ["python", "find", "-v", "--script", bakefile_path.name], bakefile_path.parent
     )
-    match = re.search(r"Checking for Python environment at: (.+)", result.stderr)
-    python_path = Path(match.group(1).strip()) / "bin" / "python" if match else None
+    match = re.search(r"Checking for Python environment at: `?([^`\n]+)", result.stderr)
+    python_path = (
+        bakefile_path.parent / match.group(1).strip() / "bin" / "python" if match else None
+    )
     if python_path and is_bakefile_script_env(python_path, bakefile_path.name):
         return python_path
     return None
