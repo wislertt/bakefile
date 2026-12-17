@@ -1,7 +1,8 @@
 import logging
 from pathlib import Path
 
-from bake.manage.find_python import find_python_path, is_standalone_bakefile
+from _bake_launcher.target_python import find_bakefile_python, forget_synced_lock
+from bake.manage.find_python import find_python_path, is_standalone_bakefile, uv_python_find
 from bake.ui import console, style
 from bake.ui.run import StrOrNoneCompletedProcess, run, run_uv
 from bake.utils import BakebookError
@@ -23,6 +24,11 @@ def _run_uv(
             f"or use {style.code(f'uv {command_name}')} directly for project-level dependencies."
         )
         raise BakebookError(error_msg)
+
+    if command_name == "sync" and not dry_run:
+        python_path = find_bakefile_python(bakefile_path, uv_python_find)
+        if python_path:
+            forget_synced_lock(python_path)
 
     logger.debug(f"Running `uv {command_name}` for {bakefile_path}")
     result = run_uv(
