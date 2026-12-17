@@ -99,14 +99,16 @@ class BaseNodeSpace(_BuildSpace):
         package_json = self._node_path(PACKAGE_JSON)
         if not package_json.exists():
             return {}
-        return json.loads(package_json.read_text()).get("scripts", {})
+        return json.loads(package_json.read_text(encoding="utf-8")).get("scripts", {})
 
     def _get_version_from_package_json(self) -> str:
-        return json.loads(self._node_path(PACKAGE_JSON).read_text())["version"]
+        return json.loads(self._node_path(PACKAGE_JSON).read_text(encoding="utf-8"))["version"]
 
     def _has_package_json_version(self) -> bool:
         package_json = self._node_path(PACKAGE_JSON)
-        return package_json.exists() and "version" in json.loads(package_json.read_text())
+        return package_json.exists() and "version" in json.loads(
+            package_json.read_text(encoding="utf-8")
+        )
 
     def _get_version_sources(self) -> dict[str, Callable[[], str]]:
         package_json_source = (
@@ -128,13 +130,13 @@ class BaseNodeSpace(_BuildSpace):
         version = zerv.render(version=version, output_format="semver")
         package_json = self._node_path(PACKAGE_JSON)
         original_version = self._get_version_from_package_json()
-        content = _with_version(package_json.read_text(), version)
+        content = _with_version(package_json.read_text(encoding="utf-8"), version)
         if content is None:
             raise ValueError(f"{package_json.as_posix()} has no top-level version to set")
         if self.ctx.dry_run:
             echo_would_set_version(version, package_json)
             return
-        package_json.write_text(content)
+        package_json.write_text(content, encoding="utf-8")
         console.echo(
             f"{package_json.as_posix()}: update version {original_version} => {version}",
             highlight=False,

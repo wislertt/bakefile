@@ -15,6 +15,6 @@ def write_bakefile(
     if sample_module.__file__ is None:
         raise ValueError(f"Could not find `{sample_module.__name__}`")
 
-    original_bakefile_content = Path(sample_module.__file__).read_text()
+    original_bakefile_content = Path(sample_module.__file__).read_text(encoding="utf-8")
     customized_content = original_bakefile_content.replace(BAKEBOOK_NAME_IN_SAMPLES, bakebook_name)
-    bakefile_path.write_text(customized_content)
+    bakefile_path.write_text(customized_content, encoding="utf-8")

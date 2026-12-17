@@ -67,6 +67,9 @@ class FactoryPart(BaseSpace):
     def _get_agents_skills(self) -> dict[str, str]:
         return {}
 
+    def _get_pre_pr_commands(self) -> dict[str, str]:
+        return {}
+
     def _get_contributing_workflow(self) -> str | None:
         return None
 
@@ -170,6 +173,8 @@ class BaseFactory(FactoryPart):
 
     def _contributing_md(self) -> ManagedFile:
         contributing = ManagedFile(__package__, "contributing.md").take_over_hand_file(into="repo")
+        if commands := self._get_pre_pr_commands():
+            contributing = contributing.insert("pre_pr_commands", _lines(commands))
         return _insert_filled(
             contributing,
             [

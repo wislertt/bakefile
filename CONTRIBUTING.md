@@ -6,6 +6,7 @@
 
 - Read `CODING_STANDARDS.md` before writing code or reviewing a diff.
 - Read `docs/agents/steering.md` before editing a Steering file or reviewing a diff to one.
+- Read `docs/agents/pstack/comment-sicko.md` and `docs/agents/pstack/unslop.md` before reviewing a diff.
 - Read `GLOSSARY-MAP.md` and the glossaries it lists before naming something new.
 - Read `docs/adr/` before changing a decision already made.
 
@@ -36,7 +37,8 @@ Work is tracked as markdown files under `.tracker/`, committed to git. Read `doc
 - Before writing tests, read [tests/README.md](./tests/README.md).
 - After changing a managed template, run `bake update-expected`. It rewrites the `.expected` snapshots and runs `bake mc sync`, in place of `BAKE_UPDATE_EXPECTED=1` by hand.
 - To show what a change does to a command's output (`--help`, `--plan`, `-n`), run `bake cli-diff <ref> -- <args>`.
-- `bake lint` exits 1 on the run in which a formatter or an auto-fix (ruff format, oxfmt, ruff check) rewrites a file; run it again.
+- `bake lint` runs the formatters once more when one of them fixes a file, so one run is usually enough. Run it again when ruff check removed the only import of a file, which leaves ruff format a second fix. Under pre-commit and in CI a fix fails the run.
+- To run CI's full OS matrix on a pushed branch before its pull request, run `gh workflow run ci.yml --ref <branch>`. It tags and uploads nothing.
 - Dependency bumps, with any small code changes they need, can go in any PR. Give a bump its own PR only when it needs large code changes.
 - How a beta or a release candidate is published (maintainers): [docs/reference/releasing.md](./docs/reference/releasing.md).
 - Read one CI job's log as soon as that job ends with `gh api --allow-escape-sequences repos/wislertt/bakefile/actions/jobs/<job-id>/logs > <file>`, then grep the file. `gh run view --log --job <job-id>` prints nothing until the whole run ends.

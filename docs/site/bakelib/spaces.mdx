@@ -518,6 +518,10 @@ check
     ✗ ruff-check (exit 1)
 ```
 
+**A fix does not fail the run.** Several formatters exit non-zero when they fix a file. So when a step of the `format` phase fails, lint prints one line that names it, runs every selected `format` step once more, and counts only that second run. Lint passes when the first run fixed everything, and fails when a step fails again. That second failure can still be a fix. When `ruff-check` removes the only import of a file, `ruff-format` has a blank line left to remove in the second run, so run `bake lint` once more. The `check` steps start after the second run. With `--fail-fast`, every formatter still runs the first time, and the second run stops at its first failure. A dry run repeats nothing, and `--plan` lists each step once, since a rerun depends on the result.
+
+Lint never runs the phase again under pre-commit (`PRE_COMMIT` set), where the commit must stop so you can stage the fix, or in CI (`CI` or `GITHUB_ACTIONS` set), where unformatted code must fail. On a CI service that sets neither variable, set `CI=true` yourself.
+
 | Flag                             | Effect                                                                                                  |
 | -------------------------------- | ------------------------------------------------------------------------------------------------------- |
 | `-s`, `--slow`                   | Add the slow tier                                                                                       |

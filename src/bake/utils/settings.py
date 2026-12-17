@@ -65,6 +65,8 @@ class BakeSettings(BaseSettings):
     ci: bool = False
     github_actions: bool = False
     github_event_name: str | None = None
+    # pre-commit sets PRE_COMMIT for the hooks it runs
+    pre_commit: bool = False
     no_color: bool = False
     platform: PlatformType = Field(default_factory=_detect_platform)
     bake_reinvoked: bool = Field(default=False, alias=ENV__BAKE_REINVOKED)
@@ -89,6 +91,10 @@ class BakeSettings(BaseSettings):
         if self.no_color:
             return False
         return os.environ.get(ENV_NO_COLOR, "") == ""
+
+    def reruns_formatters(self) -> bool:
+        a_fix_must_fail_the_run = self.ci or self.github_actions or self.pre_commit
+        return not a_fix_must_fail_the_run
 
     def github_actions_workflow_commands(self) -> bool:
         # a nested bake prints as a local one: the bake around it holds the output and its group

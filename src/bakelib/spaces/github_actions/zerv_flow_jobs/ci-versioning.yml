@@ -6,6 +6,8 @@ check-pre-release:
     uses: wislertt/zerv/.github/workflows/shared-check-pr-label-and-branch.yml@f4464ed1aa7bdee91bf735deadae4f233a918e44 # v0.8.54
     with:
         target_label: "pre-release"
+        # a run without a pull request, such as a manual one, has no labels
+        labels: ${{ !github.event.pull_request && '[]' || '' }}
         branch_prefixes: '["release/", "beta/"]'
         branch_names: '["develop"]'
 
@@ -22,7 +24,7 @@ zerv-versioning:
 tag-pre-release:
     name: tag-pre-release
     needs: [zerv-versioning, check-pre-release]
-    if: ${{ needs.check-pre-release.outputs.is_valid == 'true' }}
+    if: ${{ github.event_name != 'workflow_dispatch' && needs.check-pre-release.outputs.is_valid == 'true' }}
     permissions:
         contents: write # push the pre-release tag
     uses: wislertt/zerv/.github/workflows/shared-create-tags.yml@f4464ed1aa7bdee91bf735deadae4f233a918e44 # v0.8.54

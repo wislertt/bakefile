@@ -440,6 +440,10 @@ class MetaBakebook(Bakebook):
         # the user's arguments replace the defaults whole, so count flags never add up
         self._run_foreach(name, command_args or self.foreach_commands[name].default_args(), options)
 
+    def _before_foreach(self, name: str, tasks: Sequence[CliTask]) -> None:
+        # a hook: foreach itself prepares nothing, and a subclass may
+        pass
+
     def _run_foreach(self, name: str, command_args: list[str], options: _ForeachOptions) -> None:
         # each SubBakebook does its own dry run, so the user sees what it would do
         dry_run = ["-n"] if self.ctx.dry_run else []
@@ -450,9 +454,11 @@ class MetaBakebook(Bakebook):
             options.include,
             options.exclude,
         )
-        starting = sum(1 for task in tasks if not task.skip)
+        to_start = [task for task in tasks if not task.skip]
+        starting = len(to_start)
         if tasks and not starting:
             raise self._no_sub_bakebook_offers_the_env(tasks)
+        self._before_foreach(name, to_start)
         budget = self._concurrency(name, options.concurrency) or auto_concurrency()
         at_once = max(1, min(budget, starting))
         # an auto run in a SubBakebook reads its share as its cap, so the runs share one budget

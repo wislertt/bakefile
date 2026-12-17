@@ -3,9 +3,10 @@ from pathlib import Path
 from typing import Unpack
 
 from bake import SteppedOptions, stepped_command
+from bake.utils.settings import bake_settings
 
 from ._migrations import _MigrationsSpace
-from .steps import LINT_DEFAULT_TIER, LINT_PHASES, LINT_TIERS, LintStep, LintSteps
+from .steps import FORMAT_PHASE, LINT_DEFAULT_TIER, LINT_PHASES, LINT_TIERS, LintStep, LintSteps
 
 OXFMT_SUFFIXES = ("js", "jsx", "ts", "tsx", "css", "json", "json5", "yaml", "yml", "md", "mdx")
 
@@ -27,7 +28,10 @@ class _LintSpace(_MigrationsSpace):
 
     @stepped_command(help="Run linters and formatters")
     def lint(self, **_: Unpack[SteppedOptions]) -> LintSteps:
-        return self._get_lint_steps()
+        steps = self._get_lint_steps()
+        if bake_settings.reruns_formatters() and FORMAT_PHASE in steps.phases:
+            steps.rerun_on_failure(FORMAT_PHASE)
+        return steps
 
     def _get_lint_steps(self) -> LintSteps:
         pre_format = partial(LintStep, tier="fast", at="pre-format", parallel=True)

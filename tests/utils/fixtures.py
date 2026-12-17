@@ -212,6 +212,9 @@ def isolate_github_actions(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv("GITHUB_ACTIONS", raising=False)
     monkeypatch.setattr(bake_settings, "github_actions", False)
     monkeypatch.setattr(bake_settings, "github_event_name", None)
+    for name, setting in (("CI", "ci"), ("PRE_COMMIT", "pre_commit")):
+        monkeypatch.delenv(name, raising=False)
+        monkeypatch.setattr(bake_settings, setting, False)
     # typer forces a terminal for its help in GitHub Actions, read once at import
     monkeypatch.setattr(typer.rich_utils, "FORCE_TERMINAL", None)
     # console.out and console.err were built at import with a forced terminal and its colours

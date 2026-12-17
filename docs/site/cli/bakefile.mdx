@@ -39,6 +39,8 @@ bakefile lint --no-ty           # Skip type checking
 bakefile lint --line-length 88  # Override ruff line length (default 100)
 ```
 
+ruff format and ruff check exit non-zero when they fix a file. When one of them fails, both run once more, and the command fails only if that second run fails, so one `bakefile lint` is usually enough after an edit. Under pre-commit (`PRE_COMMIT` set) and in CI (`CI` or `GITHUB_ACTIONS` set) nothing runs again, so a fix fails the run.
+
 ## uv-based commands (PEP 723 bakefile.py only)
 
 Convenience wrappers around `uv` commands with `--script bakefile.py` added. For PEP 723 bakefile.py files only. For normal Python projects, use your preferred dependency manager (pip, poetry, uv, etc.):

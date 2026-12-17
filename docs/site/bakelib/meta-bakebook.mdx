@@ -310,6 +310,32 @@ bakebook = RootSpace(sub_bakebooks=["packages/*"])
 
 `bake lint` lints the root project; `bake foreach lint` lints every SubBakebook.
 
+## Before the SubBakebooks start
+
+Override `_before_foreach(name, tasks)` to prepare the SubBakebooks of a run. foreach calls it once in the root's process, before any SubBakebook starts, with the foreach command's name and one `CliTask` per SubBakebook that is about to run: `--include`, `--exclude` and an Env one does not offer have already left the others out. A task's `name` is the SubBakebook's folder (its file, for one not named `bakefile.py`). By default it does nothing.
+
+```python
+from collections.abc import Sequence
+from pathlib import Path
+
+from bake import CliTask, spawn_env
+from bakelib import MetaBakebook, PythonSpace
+
+
+class RootSpace(PythonSpace, MetaBakebook):
+    def _before_foreach(self, name: str, tasks: Sequence[CliTask]) -> None:
+        for task in tasks:
+            folder = Path(task.name)
+            if (folder / "pyproject.toml").exists() and not (folder / ".venv").exists():
+                self.ctx.run("uv sync --frozen", cwd=folder, env=spawn_env(folder))
+```
+
+This gives each SubBakebook its own environment, with the options you choose, before its `bake` picks a Python. foreach adds no sync of its own. For a `bakefile.py` with no inline header, a SubBakebook's `bake` runs `uv sync` only when uv finds no Python for the folder, or when its `bakefile.py` fails to import a package, so without a `.venv` it can run on another environment, such as the root's.
+
+- A dry run calls it too, so its `self.ctx.run` commands print and do not run. Check `self.ctx.dry_run` before anything else that changes a file.
+- A failure in it (a failed `self.ctx.run` included) ends the command before any SubBakebook starts.
+- `self._foreach(...)` calls it as `bake foreach` does.
+
 ## From your own command
 
 `bake foreach` is a thin wrapper around the protected step `_foreach(args, *, include=None, exclude=None, concurrency=None, fail_fast=True)`, so any command of a subclass can run a batch over the SubBakebooks without parsing CLI flags. It behaves exactly as `bake foreach` with the same options: it passes `--dry-run` on to each SubBakebook, rejects a command that is not a foreach command (exit 1, since no CLI usage is involved), applies the command's default arguments (a function's, called with its defaults), and uses the command's concurrency from the table, then `foreach_concurrency`, when `concurrency` is not given.

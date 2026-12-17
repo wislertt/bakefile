@@ -23,6 +23,8 @@ from tests.utils.stepped import (
     plain_text,
 )
 
+FORMAT_FAILED_TWICE = ["✗ format-a  exit 3"] * 2
+
 
 class FailingSpace(SteppedSpace):
     def _get_lint_steps(self, **options: object) -> LintSteps:
@@ -97,7 +99,7 @@ def test_lint_keeps_going_after_a_failure_and_exits_1_with_the_failed_steps_in_t
     err = capsys.readouterr().err
     assert commands_ran(err) == ["check-b"]
     assert padded_step_rows(err) == [
-        "✗ format-a  exit 3",
+        *FORMAT_FAILED_TWICE,
         "✗ check-a   exit 1",
         "✓ check-b ",
     ]
@@ -199,7 +201,7 @@ def test_lint_fail_fast_stops_at_the_first_failure_and_counts_the_rest_as_skippe
         FailingSpace().lint(fail_fast=True)
 
     assert exc_info.value.exit_code == 1
-    assert padded_step_rows(capsys.readouterr().err) == ["✗ format-a  exit 3"]
+    assert padded_step_rows(capsys.readouterr().err) == FORMAT_FAILED_TWICE
     [entry] = real_ctx.summary.entries
     first, *rest = plain_text(entry).splitlines()
     assert first.startswith("lint  0 passed, 1 failed, 2 skipped, 1 not run in ")
@@ -371,9 +373,9 @@ def test_lint_cli_rejects_an_unknown_tier(real_ctx: Context) -> None:
 @pytest.mark.parametrize(
     ("flags", "rows"),
     [
-        ([], ["✗ format-a  exit 3", "✗ check-a   exit 1", "✓ check-b "]),
-        (["--no-fail-fast"], ["✗ format-a  exit 3", "✗ check-a   exit 1", "✓ check-b "]),
-        (["--fail-fast"], ["✗ format-a  exit 3"]),
+        ([], [*FORMAT_FAILED_TWICE, "✗ check-a   exit 1", "✓ check-b "]),
+        (["--no-fail-fast"], [*FORMAT_FAILED_TWICE, "✗ check-a   exit 1", "✓ check-b "]),
+        (["--fail-fast"], FORMAT_FAILED_TWICE),
     ],
 )
 def test_lint_cli_keeps_going_unless_fail_fast(

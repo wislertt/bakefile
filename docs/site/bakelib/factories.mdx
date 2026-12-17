@@ -107,18 +107,19 @@ A repo changes a Factory file in two ways.
 
 **A structured change goes through the bakebook class**, by a setting or by overriding a method:
 
-| To change                                    | Set or override                                                         |
-| -------------------------------------------- | ----------------------------------------------------------------------- |
-| The [size budgets](#budgets-and-checks)      | `pushed_char_limit`, `standards_char_limit`                             |
-| A line of Read before, Rules or Agent skills | `_get_agents_pointers()`, `_get_agents_rules()`, `_get_agents_skills()` |
-| Workflow in `CONTRIBUTING.md`                | `_get_contributing_workflow()`                                          |
-| Tickets in `CONTRIBUTING.md`                 | `_get_contributing_tickets()`                                           |
-| The opening of `issue-tracker.md`            | `_get_issue_tracker_intro()`                                            |
-| The tracker rows of the Steering map         | `_get_tracker_steering_rows()`                                          |
-| Where debriefs go                            | `_get_debrief_location()`, `_get_debrief_files()`                       |
-| The first steps of a retro                   | `_get_retro_read_steps()`                                               |
-| The Shared glossary terms                    | `_get_glossary_topics()`                                                |
-| A lint step or a managed sync step           | Remove its name in `_get_lint_steps()` or `_get_managed_sync_steps()`   |
+| To change                                                 | Set or override                                                         |
+| --------------------------------------------------------- | ----------------------------------------------------------------------- |
+| The [size budgets](#budgets-and-checks)                   | `pushed_char_limit`, `standards_char_limit`                             |
+| A line of Read before, Rules or Agent skills              | `_get_agents_pointers()`, `_get_agents_rules()`, `_get_agents_skills()` |
+| More commands before a pull request, in `CONTRIBUTING.md` | `_get_pre_pr_commands()`                                                |
+| Workflow in `CONTRIBUTING.md`                             | `_get_contributing_workflow()`                                          |
+| Tickets in `CONTRIBUTING.md`                              | `_get_contributing_tickets()`                                           |
+| The opening of `issue-tracker.md`                         | `_get_issue_tracker_intro()`                                            |
+| The tracker rows of the Steering map                      | `_get_tracker_steering_rows()`                                          |
+| Where debriefs go                                         | `_get_debrief_location()`, `_get_debrief_files()`                       |
+| The first steps of a retro                                | `_get_retro_read_steps()`                                               |
+| The Shared glossary terms                                 | `_get_glossary_topics()`                                                |
+| A lint step or a managed sync step                        | Remove its name in `_get_lint_steps()` or `_get_managed_sync_steps()`   |
 
 ```python
 class MyBakebook(LocalMarkdownTrackerFactory, BaseFactory):
@@ -128,7 +129,7 @@ class MyBakebook(LocalMarkdownTrackerFactory, BaseFactory):
         return "- Open a pull request into `main`. A maintainer squash-merges it."
 ```
 
-The three `AGENTS.md` seams each return a dict from an id to one line, composed with `super()`: add a line under a new id, and drop an inherited one by leaving its id out. bake's own lines are not in a seam, so no class can drop or reorder them: its two pointers under **Read before**, and the **Domain docs**, **Debrief** and **Retro** lines.
+The three `AGENTS.md` seams and `_get_pre_pr_commands()` each return a dict from an id to one line, composed with `super()`: add a line under a new id, and drop an inherited one by leaving its id out. bake's own lines are not in a seam, so no class can drop or reorder them: its two pointers under **Read before**, and the **Domain docs**, **Debrief** and **Retro** lines.
 
 ```python
 class MyBakebook(LocalMarkdownTrackerFactory, BaseFactory):
@@ -146,6 +147,19 @@ class QuietBakebook(MyBakebook):
         lines = super()._get_agents_pointers()
         del lines["guide"]
         return lines
+```
+
+`_get_pre_pr_commands()` adds its lines to `CONTRIBUTING.md`, below the checks to run before you open a pull request:
+
+```python
+class MyBakebook(LocalMarkdownTrackerFactory, BaseFactory):
+    bake_manage_content = True
+
+    def _get_pre_pr_commands(self) -> dict[str, str]:
+        return {
+            **super()._get_pre_pr_commands(),
+            "foreach": "- Checks of every leaf (before you open a pull request): `bake foreach test`.",
+        }
 ```
 
 `bake lint` checks a line the pointers or rules seam adds like a line of your own: a path in it must exist or be gitignored, and every line counts toward the budget.
@@ -169,6 +183,23 @@ class MyBakebook(ZervFlowFactory, PythonLibSpace, LocalMarkdownTrackerFactory, B
 ```
 
 The section then states the release branch (`release_branch`), the check jobs CI runs on a pull request, and how a version and a release come about. bake derives each line from the flow's settings, so the section follows them when they change: the version line is written only when CI declares the `zerv-versioning` job, and the release line only when CD declares the `semantic-release` job.
+
+The check jobs are the ones declared in ci's `checks` section. A job you write by hand in the `checks` block of `ci.yml` is not listed. To list it, declare it in [`_get_zerv_flow_jobs()`](/bakelib/managed-content#the-zerv-flow) instead and delete it from the block; sync then writes it to both files:
+
+```python
+from bakelib import BaseFactory, LocalMarkdownTrackerFactory, ZervFlowFactory
+from bakelib.spaces.github_actions import ZERV_FLOW, ZervFlowJob, ZervFlowJobs
+
+
+class MyBakebook(ZervFlowFactory, LocalMarkdownTrackerFactory, BaseFactory):
+    bake_manage_content = True
+    zerv_flow = ZERV_FLOW
+
+    def _get_zerv_flow_jobs(self) -> ZervFlowJobs:
+        jobs = super()._get_zerv_flow_jobs()
+        jobs.ci.checks.jobs.append(ZervFlowJob("foreach", "uses: $/.github/workflows/foreach.yml\n"))
+        return jobs
+```
 
 It is not a slot. With plain `ZervFlowGitHubActionsSpace`, or no flow class, the file has no Workflow section and nothing fails. For another flow, override `_get_contributing_workflow()` as shown above.
 

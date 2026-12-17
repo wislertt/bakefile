@@ -6,6 +6,8 @@ from bake.cli.common.context import Context
 from bake.manage.find_python import find_python_path
 from bake.manage.lint import run_ruff_check, run_ruff_format, run_ty_check
 from bake.ui import console
+from bake.ui.look import rerun_message
+from bake.utils.settings import bake_settings
 
 
 def lint(
@@ -56,20 +58,32 @@ def lint(
         console.warning("All linters disabled. Nothing to do.")
         raise typer.Exit(code=0)
 
-    try:
-        if ruff_format:
-            run_ruff_format(
-                bakefile_path, only_bakefile=only_bakefile, check=True, dry_run=ctx.obj.dry_run
-            )
+    dry_run = ctx.obj.dry_run
 
+    def format_and_fix(check: bool) -> bool:
+        codes: list[int] = []
+        if ruff_format:
+            formatted = run_ruff_format(
+                bakefile_path, only_bakefile=only_bakefile, check=check, dry_run=dry_run
+            )
+            codes.append(formatted.returncode)
         if ruff_check:
-            run_ruff_check(
+            checked = run_ruff_check(
                 bakefile_path,
                 only_bakefile=only_bakefile,
                 line_length=line_length,
-                check=True,
-                dry_run=ctx.obj.dry_run,
+                check=check,
+                dry_run=dry_run,
             )
+            codes.append(checked.returncode)
+        return not any(codes)
+
+    try:
+        if dry_run or not bake_settings.reruns_formatters():
+            format_and_fix(check=True)
+        elif not format_and_fix(check=False):
+            console.info(rerun_message("ruff", "it"))
+            format_and_fix(check=True)
 
         if ty_check:
             python_path = find_python_path(bakefile_path)
@@ -78,7 +92,7 @@ def lint(
                 python_path,
                 only_bakefile=only_bakefile,
                 check=True,
-                dry_run=ctx.obj.dry_run,
+                dry_run=dry_run,
             )
     except typer.Exit as e:
         if e.exit_code != 0:
