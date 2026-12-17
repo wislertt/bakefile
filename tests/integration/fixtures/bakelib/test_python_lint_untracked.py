@@ -1,3 +1,4 @@
+import shlex
 import subprocess
 import sys
 from pathlib import Path
@@ -41,8 +42,14 @@ def _project(
     monkeypatch.setattr(bake_settings, "pre_commit", True)
 
 
-def _tool(name: str) -> str:
-    return str(Path(sys.executable).parent / name)
+def _run_tool(project: Path, name: str, args: str) -> subprocess.CompletedProcess[str]:
+    # through bake's runner, which uses sh on Windows as the lint step does
+    tool = shlex.quote((Path(sys.executable).parent / name).as_posix())
+    ctx = context(chdir=project)
+    with ctx:
+        return ctx.run(
+            f"{tool} {args}", check=False, capture_output=True, stream=False, cwd=project
+        )
 
 
 def test_ty_skips_untracked_files_with_spaces_and_brackets(
@@ -56,22 +63,22 @@ def test_ty_skips_untracked_files_with_spaces_and_brackets(
 
     with context(chdir=tmp_path):
         args = PythonSpace()._ty_check_args()
-    result = subprocess.run(f"{_tool('ty')} check {args}", shell=True, cwd=tmp_path, check=False)
+    result = _run_tool(tmp_path, "ty", f"check {args}")
 
-    assert result.returncode == 0
+    assert result.returncode == 0, result.stdout + result.stderr
 
 
 def test_deptry_skips_an_untracked_file_but_not_a_tracked_file_it_prefixes(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     files = {"pkg/a.py": "import requests\n", "pkg/a": "", "new.py": "import numpy\n"}
     _project(tmp_path, monkeypatch, files, tracked=["pkg/a.py"])
 
     with context(chdir=tmp_path):
         args = PythonSpace()._deptry_args()
-    result = subprocess.run(f"{_tool('deptry')} {args}", shell=True, cwd=tmp_path, check=False)
+    result = _run_tool(tmp_path, "deptry", args)
 
-    out = capfd.readouterr()
+    output = result.stdout + result.stderr
     assert result.returncode == 1
-    assert "'requests'" in out.out + out.err
-    assert "'numpy'" not in out.out + out.err
+    assert "'requests'" in output
+    assert "'numpy'" not in output
