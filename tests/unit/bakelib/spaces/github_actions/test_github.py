@@ -273,6 +273,14 @@ class TestRemoveActionlintMigration:
         migrations = GitHubActionsSpace().collect_migrations()
         assert "remove-actionlint" in migrations
 
+    def test_no_mise_installed_lists_no_tools(
+        self, mock_ctx: Context, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr("bakelib.utils._mise.shutil.which", lambda _name: None)
+        with mock_ctx, patch.object(mock_ctx, "run") as run:
+            assert local_mise_tools(mock_ctx) == set()
+        run.assert_not_called()
+
     def test_applies_while_actionlint_is_a_local_mise_tool(self, mock_ctx: Context) -> None:
         migration = GitHubActionsSpace().collect_migrations()["remove-actionlint"]
         calls: list[tuple[str, dict[str, object]]] = []
@@ -293,7 +301,6 @@ class TestRemoveActionlintMigration:
                     "capture_output": True,
                     "clean_capture_output": False,
                     "dry_run": False,
-                    "check": False,
                 },
             )
         ]

@@ -51,8 +51,18 @@ def offline_gitignore_templates(monkeypatch: pytest.MonkeyPatch) -> None:
 
 @pytest.fixture(autouse=True)
 def no_local_mise_tools(monkeypatch: pytest.MonkeyPatch) -> None:
-    # Migrations check the real mise config otherwise, so lint results would depend on the repo
-    monkeypatch.setattr("bakelib.spaces.github_actions.space.local_mise_tools", lambda _ctx: set())
+    # the real lookup reads this checkout's mise config and fails while mise does not trust it
+    for target in ("bakelib.utils._mise", "bakelib.spaces.github_actions.space"):
+        monkeypatch.setattr(f"{target}.local_mise_tools", lambda _ctx: set())
+
+
+@pytest.fixture(autouse=True)
+def no_git_clean_lookup(monkeypatch: pytest.MonkeyPatch) -> None:
+    # clean runs its git lookup even in dry-run, so print it only, as a dry run did before
+    def print_only(ctx: Context) -> str:
+        return ctx.run("git clean -fdX -n", stream=False, capture_output=True, dry_run=True).stdout
+
+    monkeypatch.setattr("bakelib.bakebooks.misc.clean.list_git_clean_candidates", print_only)
 
 
 @pytest.fixture(autouse=True)

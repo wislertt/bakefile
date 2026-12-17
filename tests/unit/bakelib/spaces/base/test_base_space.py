@@ -901,6 +901,11 @@ class TestLocalMiseTools:
 
 
 class TestAddMiseTools:
+    @pytest.fixture(autouse=True)
+    def real_local_mise_tools(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        # each test fakes ctx.run, so the real lookup runs no mise
+        monkeypatch.setattr("bakelib.utils._mise.local_mise_tools", local_mise_tools)
+
     def test_parses_current_tools_and_installs_missing(self, mock_ctx: Context) -> None:
         base_space = MinimalTestSpace()
 
@@ -953,7 +958,6 @@ class TestAddMiseTools:
         detection_cmd, detection_kwargs = calls[0]
         assert detection_cmd == "mise list --local --current --json"
         assert detection_kwargs["dry_run"] is False
-        assert detection_kwargs["check"] is False
         for cmd, kwargs in calls[1:]:
             assert cmd.startswith("mise use")
             assert "dry_run" not in kwargs
