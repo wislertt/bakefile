@@ -1,3 +1,4 @@
+import subprocess
 import sys
 from pathlib import Path
 from unittest.mock import patch
@@ -100,6 +101,17 @@ class TestPythonSpace:
             r"--extend-exclude 'pkg[/\x5c]\[new\]\.py$' --extend-exclude '!x\.py$' "
             r"--extend-exclude '\-scratch\.py$' --extend-exclude 'b\\sl\.py$'" in err
         )
+
+    def test_untracked_paths_splits_the_nul_separated_git_output(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr(bake_settings, "pre_commit", True)
+        done = subprocess.CompletedProcess([], 0, stdout="new dir/\0pkg/a b.py\0", stderr="")
+
+        with patch.object(PythonSpace, "_python_run", return_value=done) as run:
+            assert PythonSpace()._untracked_paths() == ["new dir/", "pkg/a b.py"]
+
+        assert run.call_args.args[0].startswith("git ls-files -z --others --exclude-standard")
 
     def test_lint_by_hand_checks_untracked_files_too(
         self, mock_ctx: Context, capsys: pytest.CaptureFixture
