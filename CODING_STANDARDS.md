@@ -27,7 +27,7 @@ Mechanical rules live in the automated checks (`bake lint --all-tiers`). This fi
 
 ## Coverage
 
-- Unit tests cover every line by design, and only their coverage uploads to Codecov. A `codecov/patch` failure means a missing unit test: add one, and do not upload integration-test coverage.
+- Unit tests cover every line by design, and only they run under coverage and upload to Codecov. A `codecov/patch` failure means a missing unit test: add one, and do not add coverage to integration tests.
 
 ## Comments
 

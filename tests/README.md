@@ -252,7 +252,5 @@ def test_real_command(uv_project_folder: Path):
 
 ## Coverage Goals
 
-- Unit tests should cover core logic paths
-- Integration and e2e tests cover critical user workflows
-- Coverage reports are generated in `htmlcov/` after running `bake test` or `bake test-all`
-- Target: Maintain >90% coverage for core modules
+- Unit tests cover every line of `src/`. Only they run under coverage, and `bake test` writes the report to `htmlcov/`.
+- Integration and e2e tests cover critical user workflows, without coverage.
