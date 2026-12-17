@@ -4,6 +4,7 @@ from typing import NamedTuple
 from unittest.mock import patch
 
 import pytest
+import typer
 
 from _bake_launcher.lazy_imports import EXIT_BAKEFILE_NOT_LOADED as NOT_LOADED
 from bake.cli.common import reinvocation
@@ -91,6 +92,41 @@ def test_reinvoke_graceful_degradation_on_error(
         _reinvoke_with_detected_python(Path("bakefile.py"), cli_module="bake.cli.bake")
 
     assert len(subprocess_mock) == 0
+
+
+@pytest.mark.parametrize("stale", [True, False], ids=["stale environment", "no environment"])
+def test_a_failed_sync_stops_bake_only_for_a_stale_environment(
+    stale: bool,
+    tmp_path: Path,
+    subprocess_mock: list[SubprocessCall],
+    monkeypatch: pytest.MonkeyPatch,
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    monkeypatch.delenv(ENV__BAKE_REINVOKED, raising=False)
+    importlib.reload(settings)
+    importlib.reload(reinvocation)
+    bakefile = tmp_path / "bakefile.py"
+    bakefile.write_text('# /// script\n# dependencies = ["bakefile"]\n# ///\n')
+    (tmp_path / "bakefile.py.lock").write_text("lock b")
+    python = tmp_path / "env" / "bin" / "python"
+
+    with (
+        patch(
+            "_bake_launcher.target_python.find_bakefile_python",
+            return_value=python if stale else None,
+        ),
+        patch("bake.manage.find_python.run_uv", side_effect=typer.Exit(2)),
+    ):
+        if stale:
+            with pytest.raises(SystemExit) as exc_info:
+                reinvocation._reinvoke_with_detected_python(bakefile, cli_module="bake.cli.bake")
+            assert exc_info.value.code == 2
+        else:
+            reinvocation._reinvoke_with_detected_python(bakefile, cli_module="bake.cli.bake")
+
+    assert len(subprocess_mock) == 0
+    err = " ".join(strip_ansi(capfd.readouterr().err).split())
+    assert ("The script environment does not match" in err) is stale
 
 
 def test_reinvoke_keyboard_interrupt_exits_cleanly(

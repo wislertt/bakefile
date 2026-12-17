@@ -1,0 +1,3 @@
+- **Automated checks**: `tests/unit/_bake_launcher/test_cli.py` depends on test order: two of its tests fail when pytest runs only `tests/unit/bake/manage`, `tests/unit/bake/cli/common`, `tests/unit/_bake_launcher` and `tests/unit/bake/bakebook/test_get.py` together with `-n auto`, also at `41cdd362`.
+- **Automated checks**: `run_uv(check=True)` raises `typer.Exit`, but `resync_script_env` in `src/bake/manage/find_python.py` catches `subprocess.CalledProcessError`, and its tests raise that error too, so they do not cover a real failed sync.
+- **Read**: `AGENTS.md`, `CONTRIBUTING.md`, `CODING_STANDARDS.md`, `docs/agents/debrief.md`, `docs/reference/architecture.md`, `tests/README.md`

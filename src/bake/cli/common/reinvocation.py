@@ -5,6 +5,7 @@ from typing import TYPE_CHECKING, Literal, NamedTuple
 
 from _bake_launcher.reinvoke import reinvoke
 from _bake_launcher.target_python import CliModule
+from bake.ui import console
 from bake.utils.settings import bake_settings
 
 if TYPE_CHECKING:
@@ -42,10 +43,16 @@ def _reinvoke_with_detected_python(
         )
         return
 
-    try:
-        from bake.manage.find_python import find_python_path
+    from bake.manage.find_python import StaleScriptEnvError, find_python_path
 
+    try:
         target_python = find_python_path(bakefile_path, cli_module=cli_module, lookup=lookup)
+    except StaleScriptEnvError as e:
+        console.error(
+            f"The script environment does not match {bakefile_path}.lock, and syncing it failed.\n"
+            "Fix the uv error above, then run the command again."
+        )
+        raise SystemExit(e.exit_code) from None
     except Exception:
         logger.debug("Failed to find Python for bakefile, continuing with current Python")
         return

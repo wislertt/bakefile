@@ -2,6 +2,8 @@ import logging
 import subprocess
 from pathlib import Path
 
+import typer
+
 from _bake_launcher import inline
 from _bake_launcher.script_envs import script_env_cache_dir
 from _bake_launcher.target_python import (
@@ -23,6 +25,10 @@ from bake.utils import BakebookError
 from bake.utils.exceptions import PythonNotFoundError
 
 logger = logging.getLogger(__name__)
+
+
+class StaleScriptEnvError(typer.Exit):
+    pass
 
 
 def uv_python_find(
@@ -110,9 +116,13 @@ def _create_standalone_python(
             f"(cannot find {package}). Re-syncing."
         )
     if old_python := lookup.broken_python or lookup.stale_python:
-        # a sync that fails half way must not leave the environment marked as synced
         forget_synced_lock(old_python)
-    return _create_bakefile_venv(bakefile_path)
+    try:
+        return _create_bakefile_venv(bakefile_path)
+    except typer.Exit as e:
+        if lookup.stale_python:
+            raise StaleScriptEnvError(e.exit_code) from e
+        raise
 
 
 def _create_project_python(bakefile_path: Path, lookup: TargetPythonLookup) -> Path | None:
