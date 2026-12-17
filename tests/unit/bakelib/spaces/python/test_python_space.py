@@ -84,7 +84,7 @@ class TestPythonSpace:
             '[tool.deptry]\nextend_exclude = ["docs"]\n', encoding="utf-8"
         )
         monkeypatch.setattr(bake_settings, "pre_commit", True)
-        untracked = ["new dir/", "pkg/[new].py", "!x.py"]
+        untracked = ["new dir/", "pkg/[new].py", "!x.py", "-scratch.py", "b\\sl.py"]
 
         with mock_ctx, patch.object(PythonSpace, "_untracked_paths", return_value=untracked):
             PythonSpace().lint()
@@ -92,11 +92,13 @@ class TestPythonSpace:
         err = strip_ansi(capsys.readouterr().err)
         assert (
             "check --python .venv --error-on-warning --no-progress "
-            r"--exclude 'new\ dir/' --exclude 'pkg/\[new\].py' --exclude '\!x.py' ." in err
+            r"--exclude='new\ dir/' --exclude='pkg/\[new\].py' --exclude='\!x.py' "
+            r"--exclude=-scratch.py --exclude='b?sl.py' ." in err
         )
         assert (
             r"uv run deptry . --extend-exclude docs --extend-exclude 'new\ dir[/\\]' "
-            r"--extend-exclude 'pkg[/\\]\[new\]\.py$' --extend-exclude '!x\.py$'" in err
+            r"--extend-exclude 'pkg[/\\]\[new\]\.py$' --extend-exclude '!x\.py$' "
+            r"--extend-exclude '\-scratch\.py$' --extend-exclude 'b\\sl\.py$'" in err
         )
 
     def test_lint_by_hand_checks_untracked_files_too(

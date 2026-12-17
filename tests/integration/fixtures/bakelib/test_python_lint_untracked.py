@@ -49,7 +49,9 @@ def test_ty_skips_untracked_files_with_spaces_and_brackets(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     bad = 'x: int = "s"\n'
-    files = {"ok.py": "x: int = 1\n", "new dir/a.py": bad, "pkg/[new].py": bad}
+    files = {"ok.py": "x: int = 1\n", "new dir/a.py": bad, "pkg/[new].py": bad, "-s.py": bad}
+    if sys.platform != "win32":
+        files["b\\sl.py"] = bad
     _project(tmp_path, monkeypatch, files, tracked=["ok.py"])
 
     with context(chdir=tmp_path):

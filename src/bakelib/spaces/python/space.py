@@ -113,6 +113,10 @@ def _declares_uv_workspace(pyproject: Path) -> bool:
     )
 
 
+def _escape_glob_char(match: re.Match[str]) -> str:
+    return "?" if match[0] == "\\" else f"\\{match[0]}"
+
+
 class PythonSpace(BaseSpace):
     ruff_extend_select: ClassVar[tuple[str, ...]] = ("ERA001",)
     python_project_dir: ClassVar[str] = "."
@@ -206,9 +210,9 @@ class PythonSpace(BaseSpace):
         return [path for path in (result.stdout or "").split("\0") if path]
 
     def _ty_check_args(self) -> str:
-        # ty rejects the [*] form of glob.escape
-        globs = [re.sub(r"[^A-Za-z0-9._/-]", r"\\\g<0>", p) for p in self._untracked_paths()]
-        excludes = [f"--exclude {shlex.quote(glob)}" for glob in globs]
+        # ty globs take backslash escapes, except of a backslash, which reads as a separator
+        globs = [re.sub(r"[^A-Za-z0-9._/-]", _escape_glob_char, p) for p in self._untracked_paths()]
+        excludes = [f"--exclude={shlex.quote(glob)}" for glob in globs]
         return " ".join(["--error-on-warning --no-progress", *excludes, "."])
 
     def _deptry_args(self) -> str:
