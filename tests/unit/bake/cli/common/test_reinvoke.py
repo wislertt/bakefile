@@ -105,9 +105,11 @@ def test_a_failed_sync_stops_bake_only_for_a_stale_environment(
     monkeypatch.delenv(ENV__BAKE_REINVOKED, raising=False)
     importlib.reload(settings)
     importlib.reload(reinvocation)
-    bakefile = tmp_path / "bakefile.py"
+    bakefile = tmp_path / "[app]" / "bakefile.py"
+    bakefile.parent.mkdir()
     bakefile.write_text('# /// script\n# dependencies = ["bakefile"]\n# ///\n')
-    (tmp_path / "bakefile.py.lock").write_text("lock b")
+    lock = bakefile.with_name("bakefile.py.lock")
+    lock.write_text("lock b")
     python = tmp_path / "env" / "bin" / "python"
 
     with (
@@ -125,8 +127,9 @@ def test_a_failed_sync_stops_bake_only_for_a_stale_environment(
             reinvocation._reinvoke_with_detected_python(bakefile, cli_module="bake.cli.bake")
 
     assert len(subprocess_mock) == 0
-    err = " ".join(strip_ansi(capfd.readouterr().err).split())
-    assert ("The script environment does not match" in err) is stale
+    err = "".join(strip_ansi(capfd.readouterr().err).split())
+    assert ("".join(f"Could not sync the script environment to {lock}".split()) in err) is stale
+    assert ("deleteit,thenrun`bakefilelock`" in err) is stale
 
 
 def test_reinvoke_keyboard_interrupt_exits_cleanly(

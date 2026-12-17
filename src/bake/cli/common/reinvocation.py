@@ -49,8 +49,10 @@ def _reinvoke_with_detected_python(
         target_python = find_python_path(bakefile_path, cli_module=cli_module, lookup=lookup)
     except StaleScriptEnvError as e:
         console.error(
-            f"The script environment does not match {bakefile_path}.lock, and syncing it failed.\n"
-            "Fix the uv error above, then run the command again."
+            f"Could not sync the script environment to {bakefile_path}.lock (uv error above).\n"
+            "If the lock is broken, delete it, then run `bakefile lock` before you run bake again. "
+            "Otherwise fix the cause, such as no network, and retry.",
+            markup=False,
         )
         raise SystemExit(e.exit_code) from None
     except Exception:
