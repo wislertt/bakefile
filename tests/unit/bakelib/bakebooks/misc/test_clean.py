@@ -1,5 +1,5 @@
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 import pytest
 
@@ -9,6 +9,7 @@ from bakelib.bakebooks.misc import clean
 from bakelib.bakebooks.misc.clean import (
     CleanUtils,
     _should_remove_path,
+    list_git_clean_candidates,
     remove_git_clean_candidates,
 )
 
@@ -352,6 +353,30 @@ class TestRemoveGitCleanCandidates:
         captured = capsys.readouterr()
         assert "Removing" in captured.out
         assert not test_file.exists()
+
+
+class TestListGitCleanCandidates:
+    @pytest.fixture(autouse=True)
+    def real_git_clean_lookup(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        # each test fakes ctx.run, so the real lookup runs no git
+        monkeypatch.setattr(clean, "list_git_clean_candidates", list_git_clean_candidates)
+
+    def test_clean_lists_candidates_even_in_dry_run(self, mock_ctx: Context) -> None:
+        result = MagicMock(stdout="Would remove build/\n")
+        with (
+            mock_ctx,
+            patch.object(mock_ctx, "run", return_value=result) as run,
+            patch.object(clean, "remove_git_clean_candidates") as remove,
+        ):
+            CleanUtils().clean(exclude_patterns=["*.log"])
+
+        assert run.call_args.args == ("git clean -fdX -n",)
+        assert run.call_args.kwargs["dry_run"] is False
+        assert remove.call_args.kwargs["git_clean_dry_run_output"] == "Would remove build/\n"
+        assert remove.call_args.kwargs["exclude_patterns"] == {
+            "*.log",
+            *CleanUtils()._get_default_exclude_patterns(),
+        }
 
 
 class TestCleanUtils:
