@@ -1,3 +1,4 @@
+# Only unit tests run under coverage: they cover every line by design, so a patch failure means a missing unit test.
 coverage:
     status:
         project:

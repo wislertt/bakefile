@@ -25,6 +25,10 @@ Mechanical rules live in the automated checks (`bake lint --all-tiers`). This fi
 
 - A `# ty: ignore` in `src/` needs a reason ty cannot see. An `incompatible-method-override`, or a `missing-attribute` on a `super()` call, usually means the class tree is wrong: an override that adds a required parameter, or a mixin calling a method its bases lack. Fix the design first.
 
+## Coverage
+
+- Unit tests cover every line by design, and only they run under coverage and upload to Codecov. A `codecov/patch` failure means a missing unit test: add one, and do not add coverage to integration or e2e tests.
+
 ## Comments
 
 - A comment is one line, and only for a non-obvious why.

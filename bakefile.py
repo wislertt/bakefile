@@ -99,7 +99,7 @@ class MyBakebook(
 
     def _pytest_step(self, tests_paths: str, *, tier: TestTier, **test_options: Any) -> TestStep:
         return super()._pytest_step(
-            tests_paths, tier=tier, parallel=True, coverage_report=tier != "e2e", **test_options
+            tests_paths, tier=tier, parallel=True, coverage_report=tier == "unit", **test_options
         )
 
     @command(help="Refresh the templates' expected files, then sync this repo's managed files")
