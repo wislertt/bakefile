@@ -118,6 +118,8 @@ def test_find_python_with_inline_metadata_with_lock_and_venv(
     # Explicitly set up lock and venv (simulating pre-existing environment)
     run_uv(["lock", "--script", str(bakefile_path.name)], check=True, cwd=bakefile_path.parent)
     run_uv(["sync", "--script", str(bakefile_path.name)], check=True, cwd=bakefile_path.parent)
+    # an environment bake did not sync is synced once, which records its lock
+    find_python_path(bakefile_path)
 
     # Act ====================
     _ = capfd.readouterr()
@@ -830,6 +832,22 @@ class TestResyncScriptEnv:
             f"Script environment at {Path('/broken/bin/python')} is broken "
             "(cannot import bake.cli.bake). Re-syncing." in err
         )
+
+    def test_a_sync_records_the_lock_in_the_env(self, tmp_path: Path) -> None:
+        bakefile_path = tmp_path / DEFAULT_FILE_NAME
+        bakefile_path.write_text(_INLINE_BAKEFILE)
+        (tmp_path / f"{DEFAULT_FILE_NAME}.lock").write_text("lock b")
+        python = tmp_path / "env" / "bin" / "python"
+        python.parent.mkdir(parents=True)
+        (tmp_path / "env" / "bake-synced.lock").write_text("lock a")
+
+        with (
+            patch("bake.manage.find_python.run_uv"),
+            patch("bake.manage.find_python.find_bakefile_python", return_value=python),
+        ):
+            resync_script_env(bakefile_path, python, "bake.cli.bake")
+
+        assert (tmp_path / "env" / "bake-synced.lock").read_text() == "lock b"
 
     def test_a_failed_sync_returns_none(self, tmp_path: Path) -> None:
         bakefile_path = tmp_path / DEFAULT_FILE_NAME

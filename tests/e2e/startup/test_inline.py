@@ -5,6 +5,7 @@ import pytest
 from tests.utils.startup_e2e import (
     MANY_SCRIPT_ENVS_WARNING,
     MATRIX_BAKEFILE,
+    STARTUP_BAKEFILE,
     RunCell,
     StartupSandbox,
     build_inline,
@@ -149,3 +150,49 @@ def test_bake_reports_an_inline_header_ahead_of_its_lock(
     assert run.result.stderr.count(echoed("uv sync --script bakefile.py --frozen")) == 1
     assert script_envs(sandbox) == envs_before
     assert len(run.subprocesses("reinvoke")) == 1
+
+
+PRINTS_INICONFIG_VERSION = (
+    STARTUP_BAKEFILE
+    + """
+
+@bakebook.command()
+def iniconfig_version():
+    from importlib.metadata import version
+
+    console.echo(f"iniconfig {version('iniconfig')}")
+"""
+)
+
+
+def test_bake_syncs_an_inline_environment_to_a_changed_lock(
+    own_sandbox: StartupSandbox, run_cell: RunCell
+) -> None:
+    bakefile = build_inline(
+        own_sandbox, own_sandbox.root / "relocked", bakefile=PRINTS_INICONFIG_VERSION, sync=False
+    )
+    lock = bakefile.with_name("bakefile.py.lock")
+    checkouts: dict[str, tuple[str, str]] = {}
+    for version in ("2.0.0", "2.1.0"):
+        own_sandbox.run(
+            ["uv", "add", "--script", "bakefile.py", f"iniconfig=={version}"], cwd=bakefile.parent
+        )
+        own_sandbox.run(["uv", "lock", "--script", "bakefile.py"], cwd=bakefile.parent)
+        checkouts[version] = (bakefile.read_text("utf-8"), lock.read_text("utf-8"))
+
+    # the lock moves up, then back down, as a pull and a checkout of an older commit do
+    for version in ("2.0.0", "2.1.0", "2.0.0"):
+        header, locked = checkouts[version]
+        bakefile.write_text(header, encoding="utf-8")
+        lock.write_text(locked, encoding="utf-8")
+
+        run = run_cell(["bake", "iniconfig-version"], cwd=bakefile.parent, sandbox=own_sandbox)
+
+        assert run.result.returncode == 0, run.result.stderr
+        assert run.result.stdout.count(f"iniconfig {version}") == 1
+        assert "Re-syncing" not in run.result.stderr
+
+    # an unchanged lock costs no sync: uv python find, the package probe, the re-invocation
+    run = run_cell(["bake", "iniconfig-version"], cwd=bakefile.parent, sandbox=own_sandbox)
+    assert len(run.subprocesses()) == 3
+    assert len(script_envs(own_sandbox)) == 1

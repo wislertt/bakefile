@@ -84,6 +84,30 @@ def find_bakefile_lock(bakefile_path: Path) -> Path | None:
     return None
 
 
+def _synced_lock_path(python_path: Path) -> Path:
+    return python_path.parent.parent / "bake-synced.lock"
+
+
+def script_env_matches_lock(python_path: Path, bakefile_path: Path) -> bool:
+    lock_path = find_bakefile_lock(bakefile_path)
+    if lock_path is None:
+        return True
+    try:
+        # a copy compared byte for byte: a hash would cost the launcher a 2 ms hashlib import
+        return _synced_lock_path(python_path).read_bytes() == lock_path.read_bytes()
+    except OSError:
+        return False
+
+
+def record_synced_lock(python_path: Path, bakefile_path: Path) -> None:
+    lock_path = bakefile_path.with_suffix(bakefile_path.suffix + ".lock")
+    try:
+        _synced_lock_path(python_path).write_bytes(lock_path.read_bytes())
+    except OSError:
+        # an environment that cannot be written to is synced again on the next run
+        logger.debug(f"Could not record the synced lock beside {python_path}")
+
+
 def find_project_lock(project_root: Path) -> Path | None:
     lock_path = project_root / "uv.lock"
     if lock_path.exists():
@@ -195,6 +219,9 @@ def find_target_python(
         logger.debug("Bakefile has inline metadata -> bakefile-level Python")
         # `uv python find --script` checks the interpreter, not the packages, so a gutted env passes
         python_path = find_bakefile_python(bakefile_path, run_uv)
+        if python_path and not script_env_matches_lock(python_path, bakefile_path):
+            logger.debug("Script environment was synced from another bakefile lock")
+            return TargetPythonLookup(standalone=True, python=None)
         if python_path and can_find_package(python_path, cli_module.partition(".")[0]):
             return TargetPythonLookup(standalone=True, python=python_path)
         return TargetPythonLookup(standalone=True, python=None, broken_python=python_path)

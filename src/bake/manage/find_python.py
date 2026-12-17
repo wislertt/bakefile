@@ -13,6 +13,7 @@ from _bake_launcher.target_python import (
     find_project_lock,
     find_project_python,
     find_target_python,
+    record_synced_lock,
     traced_uv,
 )
 from bake.manage.script_envs import warn_if_many_script_envs
@@ -64,7 +65,10 @@ def _create_bakefile_venv(bakefile_path: Path, *, reinstall: bool = False) -> Pa
         traced_uv(_uv_sync, ["sync", "--script", script, *reinstall_flag], bakefile_path.parent)
         traced_uv(_uv_sync, ["lock", "--script", script], bakefile_path.parent)
 
-    return find_bakefile_python(bakefile_path, uv_python_find)
+    python_path = find_bakefile_python(bakefile_path, uv_python_find)
+    if python_path:
+        record_synced_lock(python_path, bakefile_path)
+    return python_path
 
 
 def resync_script_env(
