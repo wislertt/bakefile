@@ -485,6 +485,7 @@ def error(
     *,
     stderr: bool = True,
     no_color: bool = False,
+    fold: bool = False,
     **kwargs: Unpack[PrintKwargs],
 ) -> None:
     if bake_settings.github_actions_workflow_commands():
@@ -492,7 +493,13 @@ def error(
         console.print(f"::error::{message}", **kwargs)
         return
     _marked(
-        message, mark=MARKS.fail, mark_style="bold red", stderr=stderr, no_color=no_color, **kwargs
+        message,
+        mark=MARKS.fail,
+        mark_style="bold red",
+        stderr=stderr,
+        no_color=no_color,
+        fold=fold,
+        **kwargs,
     )
 
 

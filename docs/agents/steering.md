@@ -48,7 +48,7 @@ A Steering file directs an agent's work in this repo: `AGENTS.md`, which every c
 - A rule with no exceptions: a lint step, or a test when it is a fact about the code.
 - What a word of the project's domain means: the repo's glossary, or a module's. A tooling or workflow word: the Steering file that uses it.
 - Why a decision was made: an ADR in `docs/adr/`.
-- How the system works now: `docs/reference/`, or a module's README.
+- A doc for internal contributors, such as how the system works now: `docs/reference/`, or a module's README.
 - A procedure only agents follow: `docs/agents/`.
 - What an agent must know on every run: `AGENTS.md`, as a fact or a pointer.
 - Work in progress (specs, tickets, research): the ticket tracker. It is temporary, so nothing outside it links into it: a doc that needs a finding from it states the finding itself.
