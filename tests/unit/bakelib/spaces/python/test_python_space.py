@@ -96,8 +96,8 @@ class TestPythonSpace:
             r"--exclude=-scratch.py --exclude='b?sl.py' ." in err
         )
         assert (
-            r"uv run deptry . --extend-exclude docs --extend-exclude 'new\ dir[/\\]' "
-            r"--extend-exclude 'pkg[/\\]\[new\]\.py$' --extend-exclude '!x\.py$' "
+            r"uv run deptry . --extend-exclude docs --extend-exclude 'new\ dir[/\x5c]' "
+            r"--extend-exclude 'pkg[/\x5c]\[new\]\.py$' --extend-exclude '!x\.py$' "
             r"--extend-exclude '\-scratch\.py$' --extend-exclude 'b\\sl\.py$'" in err
         )
 

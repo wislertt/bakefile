@@ -223,8 +223,9 @@ class PythonSpace(BaseSpace):
         config = tomllib.loads(pyproject.read_text(encoding="utf-8")) if pyproject.exists() else {}
         # --extend-exclude on the command line replaces the one in pyproject.toml
         patterns = config.get("tool", {}).get("deptry", {}).get("extend_exclude", [])
+        # \x5c, since a doubled backslash reaches deptry on Windows as one
         patterns += [
-            re.escape(path).replace("/", r"[/\\]") + ("" if path.endswith("/") else "$")
+            re.escape(path).replace("/", r"[/\x5c]") + ("" if path.endswith("/") else "$")
             for path in untracked
         ]
         return " ".join([".", *(f"--extend-exclude {shlex.quote(p)}" for p in patterns)])
