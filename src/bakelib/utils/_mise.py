@@ -1,4 +1,5 @@
 import re
+import shutil
 from collections.abc import Set as AbstractSet
 
 import orjson
@@ -31,6 +32,9 @@ def _strip_mise_options(tool: str) -> str:
 
 
 def local_mise_tools(ctx: Context) -> set[str]:
+    # setup-dev checks Migrations before it installs mise
+    if shutil.which("mise") is None:
+        return set()
     # read-only: run even in dry-run so a preview sees the real tools
     result = ctx.run(
         "mise list --local --current --json",
@@ -39,7 +43,6 @@ def local_mise_tools(ctx: Context) -> set[str]:
         capture_output=True,
         clean_capture_output=False,  # parsed as JSON below
         dry_run=False,
-        check=False,
     )
     if not result or not result.stdout:
         return set()

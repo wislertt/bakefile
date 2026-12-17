@@ -56,6 +56,15 @@ def no_local_mise_tools(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 @pytest.fixture(autouse=True)
+def no_git_clean_lookup(monkeypatch: pytest.MonkeyPatch) -> None:
+    # clean runs its git lookup even in dry-run, so print it only, as a dry run did before
+    def print_only(ctx: Context) -> str:
+        return ctx.run("git clean -fdX -n", stream=False, capture_output=True, dry_run=True).stdout
+
+    monkeypatch.setattr("bakelib.bakebooks.misc.clean.list_git_clean_candidates", print_only)
+
+
+@pytest.fixture(autouse=True)
 def no_rustup_temp_cleanup(monkeypatch: pytest.MonkeyPatch) -> None:
     # the cleanup rmtrees the real ~/.rustup/tmp and downloads; xdist workers race on them
     monkeypatch.setattr("bakelib.spaces.rust.space._cleanup_rustup_temp_dirs", lambda **_: None)

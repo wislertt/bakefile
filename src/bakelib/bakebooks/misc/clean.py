@@ -7,7 +7,7 @@ from typing import Annotated
 
 import typer
 
-from bake import Bakebook, command, console
+from bake import Bakebook, Context, command, console
 
 RUNNING_FILES_ARE_LOCKED = sys.platform == "win32"
 _held_until_exit: list[int] = []
@@ -138,6 +138,18 @@ def _exit_without_running_venv() -> None:
     os._exit(0)
 
 
+def list_git_clean_candidates(ctx: Context) -> str:
+    # read-only: run even in dry-run so the preview lists each path
+    return ctx.run(
+        "git clean -fdX -n",
+        stream=False,
+        echo=True,
+        capture_output=True,
+        clean_capture_output=False,  # output is parsed as path lines
+        dry_run=False,
+    ).stdout
+
+
 class CleanUtils(Bakebook):
     def _get_default_exclude_patterns(self) -> set[str]:
         return {".env", ".scratch", ".local", "*.local", "*.local.*"}
@@ -148,13 +160,7 @@ class CleanUtils(Bakebook):
         default_excludes: bool,
         keep_running_venv: bool,
     ):
-        results = self.ctx.run(
-            "git clean -fdX -n",
-            stream=False,
-            echo=True,
-            capture_output=True,
-            clean_capture_output=False,  # output is parsed as path lines
-        )
+        git_clean_dry_run_output = list_git_clean_candidates(self.ctx)
 
         exclude_patterns: set[str] = set(exclude_patterns if exclude_patterns else [])
 
@@ -164,7 +170,7 @@ class CleanUtils(Bakebook):
         console.err.print(f"Exclude patterns: {exclude_patterns}")
 
         remove_git_clean_candidates(
-            git_clean_dry_run_output=results.stdout,
+            git_clean_dry_run_output=git_clean_dry_run_output,
             exclude_patterns=exclude_patterns,
             dry_run=self.ctx.dry_run,
             keep_running_venv=keep_running_venv,
