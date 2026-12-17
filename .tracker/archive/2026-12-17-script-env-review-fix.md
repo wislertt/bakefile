@@ -1,3 +1,4 @@
 - **Automated checks**: `tests/unit/_bake_launcher/test_cli.py` depends on test order: two of its tests fail when pytest runs only `tests/unit/bake/manage`, `tests/unit/bake/cli/common`, `tests/unit/_bake_launcher` and `tests/unit/bake/bakebook/test_get.py` together with `-n auto`, also at `41cdd362`.
-- **Automated checks**: `run_uv(check=True)` raises `typer.Exit`, but `resync_script_env` in `src/bake/manage/find_python.py` catches `subprocess.CalledProcessError`, and its tests raise that error too, so they do not cover a real failed sync.
+- **Automated checks**: `run_uv(check=True)` raises `typer.Exit`, never `subprocess.CalledProcessError`; tests of `src/bake/manage/find_python.py` that mocked a failed sync with the latter hid that `resync_script_env` did not catch a real one.
+- **Automated checks**: `xfail_on_local_failure` in `tests/unit/bake/manage/test_find_python.py` hides a changed uv call count locally; it fails only in CI.
 - **Read**: `AGENTS.md`, `CONTRIBUTING.md`, `CODING_STANDARDS.md`, `docs/agents/debrief.md`, `docs/reference/architecture.md`, `tests/README.md`

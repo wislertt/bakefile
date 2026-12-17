@@ -88,7 +88,7 @@ def resync_script_env(
     try:
         # a package deleted from disk can leave its dist-info behind, which a plain sync trusts
         return _create_bakefile_venv(bakefile_path, reinstall=True)
-    except subprocess.CalledProcessError:
+    except typer.Exit:
         return None
 
 

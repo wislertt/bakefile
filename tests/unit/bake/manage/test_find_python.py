@@ -6,6 +6,7 @@ from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 import pytest
+import typer
 
 from _bake_launcher.target_python import can_find_package as _can_find_package
 from _bake_launcher.target_python import can_import as _can_import
@@ -900,7 +901,7 @@ class TestResyncScriptEnv:
         python.parent.mkdir(parents=True)
         synced_lock = tmp_path / "env" / "bake-synced.lock"
         synced_lock.write_text(synced)
-        failure = subprocess.CalledProcessError(1, ["uv", "sync"])
+        failure = typer.Exit(2)
 
         with (
             patch("bake.manage.find_python.run_uv", side_effect=failure),
@@ -910,7 +911,7 @@ class TestResyncScriptEnv:
             if reinvoked:
                 assert resync_script_env(bakefile_path, python, "bake.cli.bake") is None
             else:
-                with pytest.raises(subprocess.CalledProcessError):
+                with pytest.raises(typer.Exit):
                     find_python_path(bakefile_path)
 
         assert not synced_lock.exists()
@@ -918,7 +919,7 @@ class TestResyncScriptEnv:
     def test_a_failed_sync_returns_none(self, tmp_path: Path) -> None:
         bakefile_path = tmp_path / DEFAULT_FILE_NAME
         bakefile_path.write_text(_INLINE_BAKEFILE)
-        failure = subprocess.CalledProcessError(1, ["uv", "sync"])
+        failure = typer.Exit(2)
 
         with patch("bake.manage.find_python._create_bakefile_venv", side_effect=failure):
             result = resync_script_env(bakefile_path, Path("/broken/bin/python"), "bake.cli.bake")
