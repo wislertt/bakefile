@@ -1,5 +1,4 @@
 - **Navigation**: `tests/README.md` says `tests/unit/` runs nothing outside the test process, but `tests/unit/bake/manage/test_find_python.py` runs real `uv add`, `uv lock` and `uv sync`, so a change to when bake syncs changes its uv call counts.
 - **Automated checks**: no test covered a `bakefile.py.lock` that changes under a built script environment; `tests/e2e/startup/test_inline.py` now moves the lock up and back down and reads the installed version.
-- **Tool economy**: `import hashlib` costs about 2.5 ms in a fresh interpreter, so `src/_bake_launcher/target_python.py` compares a copy of the lock (`bake-synced.lock` in the environment) instead of a hash.
 - **Repeated work**: an environment synced outside bake (`uv sync --script`, `bakefile sync`, `bakefile add`) has no current `bake-synced.lock`, so the next `bake` syncs it once more; `tests/utils/startup_e2e.py` `build_inline` records the lock by hand for that reason.
 - **Read**: `AGENTS.md`, `CONTRIBUTING.md`, `CODING_STANDARDS.md`, `docs/agents/debrief.md`, `docs/reference/architecture.md`, `tests/README.md`

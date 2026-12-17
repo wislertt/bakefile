@@ -849,6 +849,39 @@ class TestResyncScriptEnv:
 
         assert (tmp_path / "env" / "bake-synced.lock").read_text() == "lock b"
 
+    @pytest.mark.parametrize(
+        ("synced", "reinvoked"),
+        [
+            pytest.param("lock b", False, id="stale environment"),
+            pytest.param("lock a", False, id="environment without bake"),
+            pytest.param("lock a", True, id="environment that failed in the re-invocation"),
+        ],
+    )
+    def test_a_failed_sync_leaves_no_recorded_lock(
+        self, tmp_path: Path, synced: str, reinvoked: bool
+    ) -> None:
+        bakefile_path = tmp_path / DEFAULT_FILE_NAME
+        bakefile_path.write_text(_INLINE_BAKEFILE)
+        (tmp_path / f"{DEFAULT_FILE_NAME}.lock").write_text("lock a")
+        python = tmp_path / "env" / "bin" / "python"
+        python.parent.mkdir(parents=True)
+        recorded = tmp_path / "env" / "bake-synced.lock"
+        recorded.write_text(synced)
+        failure = subprocess.CalledProcessError(1, ["uv", "sync"])
+
+        with (
+            patch("bake.manage.find_python.run_uv", side_effect=failure),
+            patch("_bake_launcher.target_python.find_bakefile_python", return_value=python),
+            patch("_bake_launcher.target_python.can_find_package", return_value=False),
+        ):
+            if reinvoked:
+                assert resync_script_env(bakefile_path, python, "bake.cli.bake") is None
+            else:
+                with pytest.raises(subprocess.CalledProcessError):
+                    find_python_path(bakefile_path)
+
+        assert not recorded.exists()
+
     def test_a_failed_sync_returns_none(self, tmp_path: Path) -> None:
         bakefile_path = tmp_path / DEFAULT_FILE_NAME
         bakefile_path.write_text(_INLINE_BAKEFILE)

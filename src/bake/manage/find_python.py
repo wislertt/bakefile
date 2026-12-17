@@ -13,6 +13,7 @@ from _bake_launcher.target_python import (
     find_project_lock,
     find_project_python,
     find_target_python,
+    forget_synced_lock,
     record_synced_lock,
     traced_uv,
 )
@@ -79,6 +80,7 @@ def resync_script_env(
     console.warning(
         f"Script environment at {broken_python} is broken (cannot import {cli_module}). Re-syncing."
     )
+    forget_synced_lock(broken_python)
     try:
         # a package deleted from disk can leave its dist-info behind, which a plain sync trusts
         return _create_bakefile_venv(bakefile_path, reinstall=True)
@@ -109,6 +111,9 @@ def _create_standalone_python(
             f"Script environment at {lookup.broken_python} is broken "
             f"(cannot find {package}). Re-syncing."
         )
+    if old_python := lookup.broken_python or lookup.stale_python:
+        # a sync that fails half way must not leave the environment marked as synced
+        forget_synced_lock(old_python)
     return _create_bakefile_venv(bakefile_path)
 
 

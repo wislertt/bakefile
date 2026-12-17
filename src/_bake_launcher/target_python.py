@@ -48,6 +48,7 @@ class TargetPythonLookup:
     standalone: bool
     python: Path | None
     broken_python: Path | None = None
+    stale_python: Path | None = None
     project_root: Path | None = None
 
 
@@ -93,10 +94,17 @@ def script_env_matches_lock(python_path: Path, bakefile_path: Path) -> bool:
     if lock_path is None:
         return True
     try:
-        # a copy compared byte for byte: a hash would cost the launcher a 2 ms hashlib import
+        # a copy compared byte for byte: a hash would cost the launcher a 2.5 ms hashlib import
         return _synced_lock_path(python_path).read_bytes() == lock_path.read_bytes()
     except OSError:
         return False
+
+
+def forget_synced_lock(python_path: Path) -> None:
+    try:
+        _synced_lock_path(python_path).unlink(missing_ok=True)
+    except OSError:
+        logger.debug(f"Could not remove the synced lock beside {python_path}")
 
 
 def record_synced_lock(python_path: Path, bakefile_path: Path) -> None:
@@ -221,7 +229,7 @@ def find_target_python(
         python_path = find_bakefile_python(bakefile_path, run_uv)
         if python_path and not script_env_matches_lock(python_path, bakefile_path):
             logger.debug("Script environment was synced from another bakefile lock")
-            return TargetPythonLookup(standalone=True, python=None)
+            return TargetPythonLookup(standalone=True, python=None, stale_python=python_path)
         if python_path and can_find_package(python_path, cli_module.partition(".")[0]):
             return TargetPythonLookup(standalone=True, python=python_path)
         return TargetPythonLookup(standalone=True, python=None, broken_python=python_path)
