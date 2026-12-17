@@ -14,10 +14,10 @@ TICKET_NAME = re.compile(rf"\d{{2,}}-{_SLUG}\.md")
 SINGLE_DEBRIEF_NAME = re.compile(rf"\d{{4}}-\d{{2}}-\d{{2}}-{_SLUG}\.md")
 DEBRIEF_TASKS = ("implement", "review", "review-fix", "follow-up")
 DEBRIEF_NAME = re.compile(
-    rf"\d{{4}}-\d{{2}}-\d{{2}}-(?:\d{{2,}}-)?(?:{'|'.join(DEBRIEF_TASKS)})\.md"
+    rf"\d{{4}}-\d{{2}}-\d{{2}}-(?:(?:\d{{2,}}-)?(?:{'|'.join(DEBRIEF_TASKS)})|review-\d{{2,}})\.md"
 )
 REVIEW_FIX_NAME = re.compile(r"\d{4}-\d{2}-\d{2}-(?:\d{2,}-)?review-fix\.md")
-REVIEW_NAME = re.compile(r"\d{4}-\d{2}-\d{2}-review\.md")
+REVIEW_NAME = re.compile(r"\d{4}-\d{2}-\d{2}-review(?:-\d{2,})?\.md")
 STATUS_LINE = re.compile(r"^Status:", re.MULTILINE)
 
 
@@ -82,8 +82,9 @@ def _debrief_name_problems(root: Path, debriefs: Path) -> Iterator[str]:
     for debrief in _visible_files(debriefs):
         if not DEBRIEF_NAME.fullmatch(debrief.name):
             yield (
-                f"{_rel(root, debrief)}: a debrief must be named <YYYY-MM-DD>-<NN>-<task>.md or "
-                f"<YYYY-MM-DD>-<task>.md, <task> one of {', '.join(DEBRIEF_TASKS)}; rename it"
+                f"{_rel(root, debrief)}: a debrief must be named <YYYY-MM-DD>-<NN>-<task>.md, "
+                f"<YYYY-MM-DD>-<task>.md or <YYYY-MM-DD>-review-<NN>.md, "
+                f"<task> one of {', '.join(DEBRIEF_TASKS)}; rename it"
             )
 
 

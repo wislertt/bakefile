@@ -20,7 +20,9 @@ Wherever a skill says `.scratch/`, it means `.tracker/active/`: a skill's `.scra
 
 - Tickets are one file per ticket at `.tracker/active/<slug>/issues/<NN>-<slug>.md`, numbered from `01`, never a single combined file
 - State is a `Status:` line near the top of each ticket: a triage role (see `triage-labels.md`) while open, `resolved` when done
+- Write the `Status:` line as plain text, not bold: `bake lint` reads only a line that starts with `Status:`
 - Comments and history append under a `## Comments` heading
+- An implement run appends its own line under its ticket's `## Comments`, even when its brief forbids other ticket edits.
 - Commit spec and ticket files on the branch implementation starts from, so workers see them. For multi-ticket features, use an integration branch: workers branch from it and merge back, status changes ride along with each merge, and the integration branch lands on `main` as one squash merge.
 - A spec that must reach `main` before it finishes stays in `active/` on `main`
 - A spec is completed when every ticket in its `issues/` is `resolved` (every child ticket, for a `/wayfinder` map); a folder with no tickets yet stays active. The session that resolves a spec's last ticket moves its folder from `active/` to `archive/`, on the branch that resolves the ticket. A retro moves any completed spec still in `active/`.
@@ -49,4 +51,4 @@ Used by `/wayfinder`. The **map** is a file with one **child** file per ticket.
 - **Blocking**: a `Blocked by: NN, NN` line near the top. A ticket is unblocked when every file it lists is `resolved`.
 - **Frontier**: scan `.tracker/active/<effort>/issues/` for files that are open, unblocked, and unclaimed; first by number wins.
 - **Claim**: set `Status: claimed` and save before any work.
-- **Resolve**: append the answer under an `## Answer` heading, set `Status: resolved`, then append a context pointer (gist + link) to the map's Decisions-so-far in `map.md`. When every child is resolved, move the effort's folder to `.tracker/archive/`.
+- **Resolve**: append the answer under an `## Answer` heading. Tick each acceptance box its evidence passed, then set `Status: resolved`. Then append a context pointer (gist + link) to the map's Decisions-so-far in `map.md`. When every child is resolved, move the effort's folder to `.tracker/archive/`.
