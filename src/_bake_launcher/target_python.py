@@ -43,11 +43,18 @@ CliModule = Literal["bake.cli.bake", "bake.cli.bakefile"]
 _NO_PROJECT_PYTHON_MSG = "No project Python found"
 
 
+class ScriptEnvError(Exception):
+    def __init__(self, message: str, exit_code: int = 1) -> None:
+        super().__init__(message)
+        self.exit_code = exit_code
+
+
 @dataclass(frozen=True)
 class TargetPythonLookup:
     standalone: bool
     python: Path | None
     project_root: Path | None = None
+    error: ScriptEnvError | None = None
 
 
 def traced_uv(
@@ -92,17 +99,47 @@ def find_project_lock(project_root: Path) -> Path | None:
     return None
 
 
-def sync_script_env(bakefile_path: Path, run_uv: UvRunner, *flags: str) -> Path | None:
-    # --inexact keeps what `bakefile pip install` added; --quiet hides only the JSON preview warning
-    cmd = ["sync", "--script", bakefile_path.name, "--frozen", "--inexact", "--quiet"]
-    result = traced_uv(run_uv, [*cmd, "--output-format", "json", *flags], bakefile_path.parent)
+def _run_script_uv(
+    bakefile_path: Path, run_uv: UvRunner, command: str, *flags: str, repair: str
+) -> str:
+    cmd = [command, "--script", bakefile_path.name]
+    result = traced_uv(run_uv, [*cmd, *flags], bakefile_path.parent)
     if result.returncode != 0:
-        logger.debug("Could not sync the script environment")
-        return None
+        raise ScriptEnvError(
+            f"`uv {' '.join(cmd)}` failed in {bakefile_path.parent}\n"
+            f"{result.stderr.strip()}\n{repair}",
+            result.returncode,
+        )
+    return result.stdout
 
-    import json
 
-    python_path = Path(json.loads(result.stdout)["sync"]["environment"]["python"]["path"])
+def sync_script_env(bakefile_path: Path, run_uv: UvRunner, *flags: str) -> Path:
+    if find_bakefile_lock(bakefile_path) is None:
+        repair = "Fix the error above, then run `bakefile lock`."
+        _run_script_uv(bakefile_path, run_uv, "lock", repair=repair)
+
+    # --inexact keeps what `bakefile pip install` added; --quiet hides only the JSON preview warning
+    sync_flags = ["--frozen", "--inexact", "--quiet", "--output-format", "json", *flags]
+    repair = (
+        f"If uv cannot read {bakefile_path.name}.lock, delete it and run `bakefile lock`. "
+        "Otherwise fix the error above and retry."
+    )
+    stdout = _run_script_uv(bakefile_path, run_uv, "sync", *sync_flags, repair=repair)
+
+    import json  # pre-3.15-lazy
+
+    try:
+        python_path = Path(json.loads(stdout)["sync"]["environment"]["python"]["path"])
+    except (ValueError, KeyError, TypeError) as e:
+        raise ScriptEnvError(
+            "bake cannot read the JSON output of `uv sync`. This uv version may have changed it.\n"
+            "Install bake with the uv version it is tested with: `bakefile[locked]`."
+        ) from e
+    if not python_path.exists():
+        raise ScriptEnvError(
+            "uv deleted the script environment after the sync, as it does when `no-cache` is set.\n"
+            "Unset UV_NO_CACHE, or remove `no-cache` from uv's configuration."
+        )
     logger.debug(f"Synced the script environment of {python_path.as_posix()}")
     return python_path
 
@@ -157,12 +194,15 @@ def can_import(python_path: Path, module: str) -> bool:
     return result.returncode == 0
 
 
-def find_target_python(bakefile_path: Path, run_uv: UvRunner) -> TargetPythonLookup:
+def resolve_target_python(bakefile_path: Path, run_uv: UvRunner) -> TargetPythonLookup:
     if is_standalone_bakefile(bakefile_path):
         logger.debug("Bakefile has inline metadata -> bakefile-level Python")
-        has_lock = find_bakefile_lock(bakefile_path) is not None
-        python_path = sync_script_env(bakefile_path, run_uv) if has_lock else None
-        return TargetPythonLookup(standalone=True, python=python_path)
+        try:
+            return TargetPythonLookup(
+                standalone=True, python=sync_script_env(bakefile_path, run_uv)
+            )
+        except ScriptEnvError as e:
+            return TargetPythonLookup(standalone=True, python=None, error=e)
 
     logger.debug("No inline metadata -> project-level Python")
     project_root = find_project_root(bakefile_path)

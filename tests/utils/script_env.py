@@ -20,7 +20,6 @@ def _standalone_bakefiles(root: Path) -> list[Path]:
 
 
 def remove_script_env(bakefile_path: Path, environments_dir: Path) -> None:
-    # not a lookup through bake, which would sync the environment first
     found = run_uv(
         ["python", "find", "--script", bakefile_path.name],
         check=False,

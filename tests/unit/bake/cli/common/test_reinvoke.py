@@ -100,13 +100,11 @@ def test_a_failed_sync_stops_bake_only_for_an_inline_bakefile(
     tmp_path: Path,
     subprocess_mock: list[SubprocessCall],
     monkeypatch: pytest.MonkeyPatch,
-    capfd: pytest.CaptureFixture[str],
 ) -> None:
     monkeypatch.delenv(ENV__BAKE_REINVOKED, raising=False)
     importlib.reload(settings)
     importlib.reload(reinvocation)
-    bakefile = tmp_path / "[app]" / "bakefile.py"
-    bakefile.parent.mkdir()
+    bakefile = tmp_path / "bakefile.py"
     bakefile.write_text('# /// script\n# dependencies = ["bakefile"]\n# ///\n' if inline else "")
 
     with patch("bake.manage.find_python.find_python_path", side_effect=typer.Exit(2)):
@@ -118,26 +116,28 @@ def test_a_failed_sync_stops_bake_only_for_an_inline_bakefile(
             reinvocation._reinvoke_with_detected_python(bakefile, cli_module="bake.cli.bake")
 
     assert len(subprocess_mock) == 0
-    err = "".join(strip_ansi(capfd.readouterr().err).split())
-    assert (f"{bakefile}.lock" in err) is inline
 
 
-def test_an_unreadable_sync_result_stops_an_inline_bakefile(
-    tmp_path: Path, subprocess_mock: list[SubprocessCall], monkeypatch: pytest.MonkeyPatch
+def test_an_inline_header_without_bakefile_stops_bake(
+    tmp_path: Path,
+    subprocess_mock: list[SubprocessCall],
+    monkeypatch: pytest.MonkeyPatch,
+    capfd: pytest.CaptureFixture[str],
 ) -> None:
     monkeypatch.delenv(ENV__BAKE_REINVOKED, raising=False)
     importlib.reload(settings)
     importlib.reload(reinvocation)
     bakefile = tmp_path / "bakefile.py"
-    bakefile.write_text('# /// script\n# dependencies = ["bakefile"]\n# ///\n')
+    bakefile.write_text('# /// script\n# dependencies = ["rich"]\n# ///\n')
 
-    with (
-        patch("bake.manage.find_python.find_python_path", side_effect=KeyError("environment")),
-        pytest.raises(KeyError),
-    ):
+    with pytest.raises(SystemExit) as exc_info:
         reinvocation._reinvoke_with_detected_python(bakefile, cli_module="bake.cli.bake")
 
+    assert exc_info.value.code == 1
     assert len(subprocess_mock) == 0
+    err = " ".join(strip_ansi(capfd.readouterr().err).split())
+    assert "'bakefile' dependency is missing" in err
+    assert "Run 'bakefile add-inline' to fix." in err
 
 
 def test_reinvoke_keyboard_interrupt_exits_cleanly(
@@ -390,3 +390,16 @@ def test_detect_target_python_no_bakefile_when_missing() -> None:
         result = detect_target_python(Path("/nonexistent/bakefile.py"))
     assert result.status == "no_bakefile"
     assert result.python is None
+
+
+@pytest.mark.parametrize("inline", [True, False], ids=["inline header", "project"])
+def test_detect_target_python_stops_on_a_failed_inline_sync(inline: bool, tmp_path: Path) -> None:
+    bakefile = tmp_path / "bakefile.py"
+    bakefile.write_text('# /// script\n# dependencies = ["bakefile"]\n# ///\n' if inline else "")
+
+    with patch("bake.manage.find_python.find_python_path", side_effect=typer.Exit(2)):
+        if inline:
+            with pytest.raises(typer.Exit):
+                detect_target_python(bakefile)
+        else:
+            assert detect_target_python(bakefile).status == "no_project_python"

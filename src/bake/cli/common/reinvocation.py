@@ -8,7 +8,7 @@ import typer
 from _bake_launcher.reinvoke import reinvoke
 from _bake_launcher.target_python import CliModule
 from bake.ui import console
-from bake.utils.exceptions import BaseBakefileError
+from bake.utils.exceptions import BakebookError, PythonNotFoundError
 from bake.utils.settings import bake_settings
 
 if TYPE_CHECKING:
@@ -50,17 +50,18 @@ def _reinvoke_with_detected_python(
 
     try:
         target_python = find_python_path(bakefile_path, lookup=lookup)
+    except BakebookError as e:
+        console.error(str(e), markup=False)
+        raise SystemExit(1) from None
     except Exception as e:
-        # an inline bakefile never runs on a Python other than its script environment's
         if (
             bakefile_path is None
-            or isinstance(e, BaseBakefileError)
+            or isinstance(e, PythonNotFoundError)
             or not is_standalone_bakefile(bakefile_path)
         ):
             logger.debug("Failed to find Python for bakefile, continuing with current Python")
             return
         if isinstance(e, typer.Exit):
-            console.error(f"Could not sync the environment to {bakefile_path}.lock", markup=False)
             raise SystemExit(e.exit_code) from None
         raise
 
@@ -93,11 +94,13 @@ def detect_target_python(bakefile_path: Path | None) -> DetectResult:
         logger.debug("No bakefile found, no target detected")
         return DetectResult("no_bakefile", None)
 
-    try:
-        from bake.manage.find_python import find_python_path
+    from bake.manage.find_python import find_python_path, is_standalone_bakefile
 
+    try:
         target_python = find_python_path(bakefile_path)
-    except Exception:
+    except Exception as e:
+        if isinstance(e, typer.Exit) and is_standalone_bakefile(bakefile_path):
+            raise
         logger.debug("Failed to find Python for bakefile, no target detected")
         return DetectResult("no_project_python", None)
 

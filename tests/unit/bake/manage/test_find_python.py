@@ -9,14 +9,14 @@ from unittest.mock import MagicMock, patch
 import pytest
 import typer
 
+from _bake_launcher.target_python import ScriptEnvError, find_project_python, sync_script_env
 from _bake_launcher.target_python import can_import as _can_import
-from _bake_launcher.target_python import find_project_python, sync_script_env
 from _bake_launcher.target_python import find_project_root as _find_project_root
 from bake.manage.find_python import (
     find_python_path,
     is_standalone_bakefile,
     resync_script_env,
-    uv_python_find,
+    run_uv_captured,
 )
 from bake.ui import run, run_uv
 from bake.ui.logger import (
@@ -93,7 +93,6 @@ def test_find_python_with_inline_metadata_without_lock_and_venv(
             [
                 "Bakefile has inline metadata -> bakefile-level Python",
                 "No bakefile lock found",
-                "Creating bakefile lock",
                 "Synced the script environment of",
             ],
         )
@@ -388,7 +387,7 @@ class TestFindProjectPythonEdgeCases:
         with patch("bake.manage.find_python.run_uv", return_value=mock_result):
             # Act ====================
             _ = capfd.readouterr()
-            result = find_project_python(tmp_path, uv_python_find)
+            result = find_project_python(tmp_path, run_uv_captured)
 
             # Assert =================
             assert result is None
@@ -410,7 +409,7 @@ class TestFindProjectPythonEdgeCases:
         with patch("bake.manage.find_python.run_uv", return_value=mock_result):
             # Act ====================
             _ = capfd.readouterr()
-            result = find_project_python(tmp_path, uv_python_find)
+            result = find_project_python(tmp_path, run_uv_captured)
 
             # Assert =================
             assert result is None
@@ -432,7 +431,7 @@ class TestFindProjectPythonEdgeCases:
         with patch("bake.manage.find_python.run_uv", return_value=mock_result):
             # Act ====================
             _ = capfd.readouterr()
-            result = find_project_python(tmp_path, uv_python_find)
+            result = find_project_python(tmp_path, run_uv_captured)
 
             # Assert =================
             assert result is None
@@ -456,7 +455,7 @@ class TestFindProjectPythonEdgeCases:
         with patch("bake.manage.find_python.run_uv", return_value=mock_result):
             # Act ====================
             _ = capfd.readouterr()
-            result = find_project_python(tmp_path, uv_python_find)
+            result = find_project_python(tmp_path, run_uv_captured)
 
             # Assert =================
             assert result is None
@@ -479,7 +478,7 @@ class TestFindProjectPythonEdgeCases:
         )
 
         with patch("bake.manage.find_python.run_uv", return_value=mock_result):
-            assert find_project_python(tmp_path, uv_python_find) == Path("/proj/.venv/bin/python")
+            assert find_project_python(tmp_path, run_uv_captured) == Path("/proj/.venv/bin/python")
 
 
 class TestFindProjectRoot:
@@ -650,16 +649,54 @@ def _synced(python: Path) -> subprocess.CompletedProcess[str]:
     return subprocess.CompletedProcess(["uv", "sync"], 0, stdout=stdout, stderr="")
 
 
+def _failed(stderr: str) -> subprocess.CompletedProcess[str]:
+    return subprocess.CompletedProcess(["uv"], 2, stdout="", stderr=stderr)
+
+
 class TestSyncScriptEnv:
     def test_returns_the_python_uv_names(self, tmp_path: Path) -> None:
         python = tmp_path / "env" / "bin" / "python"
+        python.parent.mkdir(parents=True)
+        python.touch()
         with patch("bake.manage.find_python.run_uv", return_value=_synced(python)):
-            assert sync_script_env(tmp_path / DEFAULT_FILE_NAME, uv_python_find) == python
+            assert sync_script_env(tmp_path / DEFAULT_FILE_NAME, run_uv_captured) == python
 
-    def test_returns_none_when_the_sync_fails(self, tmp_path: Path) -> None:
-        failed = subprocess.CompletedProcess(["uv", "sync"], 2, stdout="", stderr="error")
-        with patch("bake.manage.find_python.run_uv", return_value=failed):
-            assert sync_script_env(tmp_path / DEFAULT_FILE_NAME, uv_python_find) is None
+    def test_a_failed_lock_is_named_without_advice_about_a_lock_file(self, tmp_path: Path) -> None:
+        with (
+            patch("bake.manage.find_python.run_uv", return_value=_failed("no network")),
+            pytest.raises(ScriptEnvError, match="`uv lock --script") as exc_info,
+        ):
+            sync_script_env(tmp_path / DEFAULT_FILE_NAME, run_uv_captured)
+
+        assert exc_info.value.exit_code == 2
+        assert "no network" in str(exc_info.value)
+        assert "delete" not in str(exc_info.value)
+
+    def test_a_failed_sync_says_how_to_repair_the_lock(self, tmp_path: Path) -> None:
+        (tmp_path / f"{DEFAULT_FILE_NAME}.lock").write_text("not a lock")
+        with (
+            patch("bake.manage.find_python.run_uv", return_value=_failed("cannot parse")),
+            pytest.raises(ScriptEnvError, match="`uv sync --script") as exc_info,
+        ):
+            sync_script_env(tmp_path / DEFAULT_FILE_NAME, run_uv_captured)
+
+        assert "bakefile.py.lock, delete it and run `bakefile lock`" in str(exc_info.value)
+
+    @pytest.mark.parametrize("stdout", ["", "not json", "[]", '{"sync": {}}', '{"sync": null}'])
+    def test_unreadable_output_stops_with_a_plain_error(
+        self, tmp_path: Path, stdout: str, capfd: pytest.CaptureFixture[str]
+    ) -> None:
+        bakefile_path = tmp_path / DEFAULT_FILE_NAME
+        bakefile_path.write_text(_INLINE_BAKEFILE)
+        done = subprocess.CompletedProcess(["uv", "sync"], 0, stdout=stdout, stderr="")
+        with (
+            patch("bake.manage.find_python.run_uv", return_value=done),
+            pytest.raises(typer.Exit) as exc_info,
+        ):
+            find_python_path(bakefile_path)
+
+        assert exc_info.value.exit_code == 1
+        assert "cannot read the JSON output of `uv sync`" in capfd.readouterr().err
 
 
 class TestResyncScriptEnv:
@@ -669,7 +706,9 @@ class TestResyncScriptEnv:
         bakefile_path = tmp_path / DEFAULT_FILE_NAME
         bakefile_path.write_text(_INLINE_BAKEFILE)
         (tmp_path / f"{DEFAULT_FILE_NAME}.lock").write_text("")
-        healed = Path("/healed/bin/python")
+        healed = tmp_path / "healed" / "bin" / "python"
+        healed.parent.mkdir(parents=True)
+        healed.touch()
 
         with patch("bake.manage.find_python.run_uv", return_value=_synced(healed)) as uv:
             result = resync_script_env(bakefile_path, Path("/broken/bin/python"), "bake.cli.bake")
@@ -683,14 +722,17 @@ class TestResyncScriptEnv:
             "(cannot import bake.cli.bake). Re-syncing." in err
         )
 
-    def test_a_failed_sync_returns_none(self, tmp_path: Path) -> None:
+    def test_a_failed_sync_returns_none_and_prints_the_error(
+        self, tmp_path: Path, capfd: pytest.CaptureFixture[str]
+    ) -> None:
         bakefile_path = tmp_path / DEFAULT_FILE_NAME
         bakefile_path.write_text(_INLINE_BAKEFILE)
 
-        with patch("bake.manage.find_python.run_uv", side_effect=typer.Exit(1)):
+        with patch("bake.manage.find_python.run_uv", return_value=_failed("no network")):
             result = resync_script_env(bakefile_path, Path("/broken/bin/python"), "bake.cli.bake")
 
         assert result is None
+        assert capfd.readouterr().err.count("no network") == 1
 
     @pytest.mark.parametrize("content", [None, "print('no inline metadata')\n"])
     def test_skips_a_missing_or_project_level_bakefile(
@@ -700,11 +742,11 @@ class TestResyncScriptEnv:
         if content is not None:
             bakefile_path.write_text(content)
 
-        with patch("bake.manage.find_python._create_bakefile_venv") as create:
+        with patch("bake.manage.find_python.run_uv") as uv:
             result = resync_script_env(bakefile_path, Path("/broken/bin/python"), "bake.cli.bake")
 
         assert result is None
-        create.assert_not_called()
+        uv.assert_not_called()
         assert "Re-syncing" not in capfd.readouterr().err
 
 
@@ -722,6 +764,7 @@ def test_find_python_path_counts_script_envs_in_the_envs_own_cache(
     (environments_dir / "bakefile-0000000000000001").mkdir(parents=True)
     python = environments_dir / "bakefile-0000000000000000" / "bin" / "python"
     python.parent.mkdir(parents=True)
+    python.touch()
     with patch("bake.manage.find_python.run_uv", return_value=_synced(python)):
         find_python_path(empty_project_folder / DEFAULT_FILE_NAME)
     assert "uv has 2 bakefile-* script environments" in strip_ansi(capfd.readouterr().err)
