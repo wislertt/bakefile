@@ -522,6 +522,8 @@ check
 
 Lint never runs the phase again under pre-commit (`PRE_COMMIT` set), where the commit must stop so you can stage the fix, or in CI (`CI` or `GITHUB_ACTIONS` set), where unformatted code must fail. On a CI service that sets neither variable, set `CI=true` yourself.
 
+**Untracked files do not fail a commit.** Under pre-commit, `PythonSpace` passes each untracked file and folder (`git ls-files --others --exclude-standard`) to `ty` as `--exclude` and to `deptry` as `--extend-exclude`, so you can commit part of your work while the rest is not yet added. `deptry` also gets the `extend_exclude` list of `[tool.deptry]` in `pyproject.toml` again, since a command-line `--extend-exclude` replaces it. Run by hand or in CI, lint checks untracked files too.
+
 | Flag                             | Effect                                                                                                  |
 | -------------------------------- | ------------------------------------------------------------------------------------------------------- |
 | `-s`, `--slow`                   | Add the slow tier                                                                                       |
