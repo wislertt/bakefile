@@ -132,7 +132,7 @@ def _plan(cli_module: CliModule, settings: LauncherSettings, options: BakeOption
     if not resolution.found:
         return _Plan(cli_module, settings, options, resolution, None)
     run_uv = uv_runner(colors_enabled=settings.colors_enabled)
-    lookup = find_target_python(resolution.path, cli_module, run_uv)
+    lookup = find_target_python(resolution.path, run_uv)
     return _Plan(cli_module, settings, options, resolution, lookup)
 
 

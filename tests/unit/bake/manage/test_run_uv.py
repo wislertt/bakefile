@@ -4,8 +4,6 @@ from pathlib import Path
 import orjson
 import pytest
 
-from _bake_launcher.target_python import script_env_matches_lock
-from bake.manage.find_python import find_python_path
 from bake.manage.run_uv import run_uv_add, run_uv_lock, run_uv_pip, run_uv_sync
 from bake.ui.logger import setup_logging
 from bake.utils import BakebookError
@@ -120,18 +118,6 @@ class TestRunUvSync:
         # Check that the command was printed (from run_uv's echo=True)
         captured = capfd.readouterr()
         assert "uv sync" in captured.err
-
-    @pytest.mark.parametrize("dry_run", [False, True])
-    def test_bake_syncs_again_after_a_real_sync(
-        self, empty_project_folder: Path, dry_run: bool
-    ) -> None:
-        bakefile_path = empty_project_folder / DEFAULT_FILE_NAME
-        python = find_python_path(bakefile_path)
-        assert script_env_matches_lock(python, bakefile_path)
-
-        run_uv_sync(bakefile_path, [], dry_run=dry_run)
-
-        assert script_env_matches_lock(python, bakefile_path) is dry_run
 
 
 class TestRunUvPip:

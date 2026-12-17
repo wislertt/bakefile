@@ -15,7 +15,6 @@ from typing import Protocol
 
 import pytest
 
-from _bake_launcher.target_python import record_synced_lock
 from tests.utils.startup_trace import (
     CHILD_ENCODING,
     REPO_ROOT,
@@ -182,9 +181,6 @@ def build_inline(
     if sync:
         sandbox.run(["uv", "sync", "--script", "bakefile.py"], cwd=folder)
         sandbox.run(["uv", "lock", "--script", "bakefile.py"], cwd=folder)
-        # as bake's own sync leaves it, so the first cell finds an environment that matches its lock
-        found = sandbox.run(["uv", "python", "find", "--script", "bakefile.py"], cwd=folder)
-        record_synced_lock(Path(found.stdout.strip()), path)
     return path
 
 

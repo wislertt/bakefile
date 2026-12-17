@@ -47,8 +47,6 @@ _NO_PROJECT_PYTHON_MSG = "No project Python found"
 class TargetPythonLookup:
     standalone: bool
     python: Path | None
-    broken_python: Path | None = None
-    stale_python: Path | None = None
     project_root: Path | None = None
 
 
@@ -85,37 +83,6 @@ def find_bakefile_lock(bakefile_path: Path) -> Path | None:
     return None
 
 
-def _synced_lock_path(python_path: Path) -> Path:
-    return python_path.parent.parent / "bake-synced.lock"
-
-
-def script_env_matches_lock(python_path: Path, bakefile_path: Path) -> bool:
-    lock_path = find_bakefile_lock(bakefile_path)
-    if lock_path is None:
-        return True
-    try:
-        # a copy compared byte for byte: a hash would cost the launcher a 2.5 ms hashlib import
-        return _synced_lock_path(python_path).read_bytes() == lock_path.read_bytes()
-    except OSError:
-        return False
-
-
-def forget_synced_lock(python_path: Path) -> None:
-    try:
-        _synced_lock_path(python_path).unlink(missing_ok=True)
-    except OSError:
-        logger.debug(f"Could not remove the synced lock beside {python_path}")
-
-
-def record_synced_lock(python_path: Path, bakefile_path: Path) -> None:
-    lock_path = bakefile_path.with_suffix(bakefile_path.suffix + ".lock")
-    try:
-        _synced_lock_path(python_path).write_bytes(lock_path.read_bytes())
-    except OSError:
-        # an environment that cannot be written to is synced again on the next run
-        logger.debug(f"Could not record the synced lock beside {python_path}")
-
-
 def find_project_lock(project_root: Path) -> Path | None:
     lock_path = project_root / "uv.lock"
     if lock_path.exists():
@@ -125,50 +92,19 @@ def find_project_lock(project_root: Path) -> Path | None:
     return None
 
 
-def is_bakefile_script_env(python_path: Path, bakefile_name: str) -> bool:
-    # uv sets the venv prompt (PEP 405 pyvenv.cfg) to the script name, stabler than its logs
-    pyvenv_cfg = python_path.parent.parent / "pyvenv.cfg"
-    if not pyvenv_cfg.exists():
-        return False
-
-    for line in pyvenv_cfg.read_text().splitlines():
-        key, _, value = line.partition("=")
-        if key.strip().lower() == "prompt":
-            return value.strip() == bakefile_name
-    return False
-
-
-def find_bakefile_python(bakefile_path: Path, run_uv: UvRunner) -> Path | None:
-    result = traced_uv(
-        run_uv, ["python", "find", "--script", bakefile_path.name], bakefile_path.parent
-    )
-
+def sync_script_env(bakefile_path: Path, run_uv: UvRunner, *flags: str) -> Path | None:
+    # --inexact keeps what `bakefile pip install` added; --quiet hides only the JSON preview warning
+    cmd = ["sync", "--script", bakefile_path.name, "--frozen", "--inexact", "--quiet"]
+    result = traced_uv(run_uv, [*cmd, "--output-format", "json", *flags], bakefile_path.parent)
     if result.returncode != 0:
-        logger.debug("No bakefile Python found")
+        logger.debug("Could not sync the script environment")
         return None
 
-    python_path = Path(result.stdout.strip())
-    # with no script env uv exits 0 with another Python; pyvenv.cfg tells them apart
-    if not is_bakefile_script_env(python_path, bakefile_path.name):
-        logger.debug("No bakefile Python found")
-        return None
+    import json
 
-    logger.debug(f"Found bakefile Python at {python_path.as_posix()}")
+    python_path = Path(json.loads(result.stdout)["sync"]["environment"]["python"]["path"])
+    logger.debug(f"Synced the script environment of {python_path.as_posix()}")
     return python_path
-
-
-def _find_rejected_script_env(bakefile_path: Path, run_uv: UvRunner) -> Path | None:
-    # uv names an environment whose Python no longer fits requires-python only in its log
-    result = traced_uv(
-        run_uv, ["python", "find", "-v", "--script", bakefile_path.name], bakefile_path.parent
-    )
-    match = re.search(r"Checking for Python environment at: `?([^`\n]+)", result.stderr)
-    python_path = (
-        bakefile_path.parent / match.group(1).strip() / "bin" / "python" if match else None
-    )
-    if python_path and is_bakefile_script_env(python_path, bakefile_path.name):
-        return python_path
-    return None
 
 
 def _foreign_virtual_env_override(project_root: Path) -> UvEnv | None:
@@ -221,36 +157,12 @@ def can_import(python_path: Path, module: str) -> bool:
     return result.returncode == 0
 
 
-# find_spec reads the paths without running the package: an import of bake costs about a second
-_FIND_PACKAGE = (
-    "import importlib.util, sys; spec = importlib.util.find_spec(sys.argv[1]);"
-    # no origin: a folder left behind, which Python reads as an empty namespace package
-    " sys.exit(spec is None or spec.origin is None)"
-)
-
-
-def can_find_package(python_path: Path, package: str) -> bool:
-    result = _probe([str(python_path), "-I", "-c", _FIND_PACKAGE, package])
-    return result.returncode == 0
-
-
-def find_target_python(
-    bakefile_path: Path, cli_module: CliModule, run_uv: UvRunner
-) -> TargetPythonLookup:
+def find_target_python(bakefile_path: Path, run_uv: UvRunner) -> TargetPythonLookup:
     if is_standalone_bakefile(bakefile_path):
         logger.debug("Bakefile has inline metadata -> bakefile-level Python")
-        # `uv python find --script` checks the interpreter, not the packages, so a gutted env passes
-        python_path = find_bakefile_python(bakefile_path, run_uv)
-        if python_path is None and find_bakefile_lock(bakefile_path):
-            rejected = _find_rejected_script_env(bakefile_path, run_uv)
-            if rejected and not script_env_matches_lock(rejected, bakefile_path):
-                return TargetPythonLookup(standalone=True, python=None, stale_python=rejected)
-        if python_path and not script_env_matches_lock(python_path, bakefile_path):
-            logger.debug("Script environment was synced from another bakefile lock")
-            return TargetPythonLookup(standalone=True, python=None, stale_python=python_path)
-        if python_path and can_find_package(python_path, cli_module.partition(".")[0]):
-            return TargetPythonLookup(standalone=True, python=python_path)
-        return TargetPythonLookup(standalone=True, python=None, broken_python=python_path)
+        has_lock = find_bakefile_lock(bakefile_path) is not None
+        python_path = sync_script_env(bakefile_path, run_uv) if has_lock else None
+        return TargetPythonLookup(standalone=True, python=python_path)
 
     logger.debug("No inline metadata -> project-level Python")
     project_root = find_project_root(bakefile_path)

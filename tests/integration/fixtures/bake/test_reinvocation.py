@@ -88,19 +88,11 @@ def test_reinvocation_self_heals_corrupted_script_env(
     # Gut the env: keep the interpreter, drop every installed package
     site_packages.rename(site_packages.with_name("site-packages.corrupt"))
 
-    # Second run must warn, re-sync (frozen lock), and succeed
-    result = run_bake()
-    assert result.returncode == 0
-    err = strip_ansi(result.stderr)
-    assert "is broken" in err
-    assert "Re-syncing" in err
-    logs = parse_pretty_log(result.stderr)
-    assert has_messages_in_logs(logs, ["Syncing bakefile with frozen lock"])
-
-    # Third run is steady state: healthy env, no warning
+    # uv's own sync refills it before the switch, so the run never meets the broken env
     result = run_bake()
     assert result.returncode == 0
     assert "is broken" not in strip_ansi(result.stderr)
+    assert (site_packages / "bake").is_dir()
 
 
 def test_reinvocation_heals_a_script_env_missing_a_dependency(
@@ -129,7 +121,7 @@ def test_reinvocation_heals_a_script_env_missing_a_dependency(
         for pattern in ("lib/python*/site-packages", "Lib/site-packages")
         for candidate in env_dir.glob(pattern)
     )
-    # bake itself stays, so the check before the switch passes and the run fails on import
+    # the dist-info stays, so uv sync trusts it and the run fails on import
     shutil.rmtree(site_packages / "rich")
 
     result = run_bake()

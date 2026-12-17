@@ -3,9 +3,12 @@ import sys
 from pathlib import Path
 from typing import TYPE_CHECKING, Literal, NamedTuple
 
+import typer
+
 from _bake_launcher.reinvoke import reinvoke
 from _bake_launcher.target_python import CliModule
 from bake.ui import console
+from bake.utils.exceptions import BaseBakefileError
 from bake.utils.settings import bake_settings
 
 if TYPE_CHECKING:
@@ -43,21 +46,23 @@ def _reinvoke_with_detected_python(
         )
         return
 
-    from bake.manage.find_python import StaleScriptEnvError, find_python_path
+    from bake.manage.find_python import find_python_path, is_standalone_bakefile
 
     try:
-        target_python = find_python_path(bakefile_path, cli_module=cli_module, lookup=lookup)
-    except StaleScriptEnvError as e:
-        console.error(
-            f"Could not sync the script environment to {bakefile_path}.lock (uv error above).\n"
-            "If the lock is broken, delete it, then run `bakefile lock` before you run bake again. "
-            "Otherwise fix the cause, such as no network, and retry.",
-            markup=False,
-        )
-        raise SystemExit(e.exit_code) from None
-    except Exception:
-        logger.debug("Failed to find Python for bakefile, continuing with current Python")
-        return
+        target_python = find_python_path(bakefile_path, lookup=lookup)
+    except Exception as e:
+        # an inline bakefile never runs on a Python other than its script environment's
+        if (
+            bakefile_path is None
+            or isinstance(e, BaseBakefileError)
+            or not is_standalone_bakefile(bakefile_path)
+        ):
+            logger.debug("Failed to find Python for bakefile, continuing with current Python")
+            return
+        if isinstance(e, typer.Exit):
+            console.error(f"Could not sync the environment to {bakefile_path}.lock", markup=False)
+            raise SystemExit(e.exit_code) from None
+        raise
 
     # 3. Compare with current Python (don't resolve symlinks - we want the venv Python)
     current_python = Path(sys.executable)

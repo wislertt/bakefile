@@ -94,9 +94,9 @@ def test_reinvoke_graceful_degradation_on_error(
     assert len(subprocess_mock) == 0
 
 
-@pytest.mark.parametrize("stale", [True, False], ids=["stale environment", "no environment"])
-def test_a_failed_sync_stops_bake_only_for_a_stale_environment(
-    stale: bool,
+@pytest.mark.parametrize("inline", [True, False], ids=["inline header", "project"])
+def test_a_failed_sync_stops_bake_only_for_an_inline_bakefile(
+    inline: bool,
     tmp_path: Path,
     subprocess_mock: list[SubprocessCall],
     monkeypatch: pytest.MonkeyPatch,
@@ -107,19 +107,10 @@ def test_a_failed_sync_stops_bake_only_for_a_stale_environment(
     importlib.reload(reinvocation)
     bakefile = tmp_path / "[app]" / "bakefile.py"
     bakefile.parent.mkdir()
-    bakefile.write_text('# /// script\n# dependencies = ["bakefile"]\n# ///\n')
-    lock = bakefile.with_name("bakefile.py.lock")
-    lock.write_text("lock b")
-    python = tmp_path / "env" / "bin" / "python"
+    bakefile.write_text('# /// script\n# dependencies = ["bakefile"]\n# ///\n' if inline else "")
 
-    with (
-        patch(
-            "_bake_launcher.target_python.find_bakefile_python",
-            return_value=python if stale else None,
-        ),
-        patch("bake.manage.find_python.run_uv", side_effect=typer.Exit(2)),
-    ):
-        if stale:
+    with patch("bake.manage.find_python.find_python_path", side_effect=typer.Exit(2)):
+        if inline:
             with pytest.raises(SystemExit) as exc_info:
                 reinvocation._reinvoke_with_detected_python(bakefile, cli_module="bake.cli.bake")
             assert exc_info.value.code == 2
@@ -128,8 +119,25 @@ def test_a_failed_sync_stops_bake_only_for_a_stale_environment(
 
     assert len(subprocess_mock) == 0
     err = "".join(strip_ansi(capfd.readouterr().err).split())
-    assert ("".join(f"Could not sync the script environment to {lock}".split()) in err) is stale
-    assert ("deleteit,thenrun`bakefilelock`" in err) is stale
+    assert (f"{bakefile}.lock" in err) is inline
+
+
+def test_an_unreadable_sync_result_stops_an_inline_bakefile(
+    tmp_path: Path, subprocess_mock: list[SubprocessCall], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.delenv(ENV__BAKE_REINVOKED, raising=False)
+    importlib.reload(settings)
+    importlib.reload(reinvocation)
+    bakefile = tmp_path / "bakefile.py"
+    bakefile.write_text('# /// script\n# dependencies = ["bakefile"]\n# ///\n')
+
+    with (
+        patch("bake.manage.find_python.find_python_path", side_effect=KeyError("environment")),
+        pytest.raises(KeyError),
+    ):
+        reinvocation._reinvoke_with_detected_python(bakefile, cli_module="bake.cli.bake")
+
+    assert len(subprocess_mock) == 0
 
 
 def test_reinvoke_keyboard_interrupt_exits_cleanly(

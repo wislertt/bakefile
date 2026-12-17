@@ -11,12 +11,10 @@ from _bake_launcher.target_python import (
     TargetPythonLookup,
     UvEnv,
     find_bakefile_lock,
-    find_bakefile_python,
     find_project_lock,
     find_project_python,
     find_target_python,
-    forget_synced_lock,
-    record_synced_lock,
+    sync_script_env,
     traced_uv,
 )
 from bake.manage.script_envs import warn_if_many_script_envs
@@ -25,10 +23,6 @@ from bake.utils import BakebookError
 from bake.utils.exceptions import PythonNotFoundError
 
 logger = logging.getLogger(__name__)
-
-
-class StaleScriptEnvError(typer.Exit):
-    pass
 
 
 def uv_python_find(
@@ -55,25 +49,11 @@ def is_standalone_bakefile(bakefile_path: Path) -> bool:
         raise _invalid_inline_metadata(e) from None
 
 
-def _create_bakefile_venv(bakefile_path: Path, *, reinstall: bool = False) -> Path | None:
-    reinstall_flag = ["--reinstall"] if reinstall else []
-
-    script = str(bakefile_path.name)
-    if find_bakefile_lock(bakefile_path):
-        logger.debug("Syncing bakefile with frozen lock")
-    else:
-        logger.debug("Creating bakefile lock and syncing")
-        traced_uv(_uv_sync, ["lock", "--script", script], bakefile_path.parent)
-    traced_uv(
-        _uv_sync,
-        ["sync", "--script", script, "--frozen", *reinstall_flag],
-        bakefile_path.parent,
-    )
-
-    python_path = find_bakefile_python(bakefile_path, uv_python_find)
-    if python_path:
-        record_synced_lock(python_path, bakefile_path)
-    return python_path
+def _create_bakefile_venv(bakefile_path: Path, *flags: str) -> Path | None:
+    if not find_bakefile_lock(bakefile_path):
+        logger.debug("Creating bakefile lock")
+        traced_uv(_uv_sync, ["lock", "--script", bakefile_path.name], bakefile_path.parent)
+    return sync_script_env(bakefile_path, _uv_sync, *flags)
 
 
 def resync_script_env(
@@ -84,10 +64,9 @@ def resync_script_env(
     console.warning(
         f"Script environment at {broken_python} is broken (cannot import {cli_module}). Re-syncing."
     )
-    forget_synced_lock(broken_python)
     try:
         # a package deleted from disk can leave its dist-info behind, which a plain sync trusts
-        return _create_bakefile_venv(bakefile_path, reinstall=True)
+        return _create_bakefile_venv(bakefile_path, "--reinstall")
     except typer.Exit:
         return None
 
@@ -106,25 +85,6 @@ def _create_project_venv(project_root: Path) -> Path | None:
     return find_project_python(project_root, uv_python_find)
 
 
-def _create_standalone_python(
-    bakefile_path: Path, lookup: TargetPythonLookup, package: str
-) -> Path | None:
-    if lookup.broken_python:
-        # console (not logger): heal must be visible at default verbosity 0
-        console.warning(
-            f"Script environment at {lookup.broken_python} is broken "
-            f"(cannot find {package}). Re-syncing."
-        )
-    if old_python := lookup.broken_python or lookup.stale_python:
-        forget_synced_lock(old_python)
-    try:
-        return _create_bakefile_venv(bakefile_path)
-    except typer.Exit as e:
-        if lookup.stale_python:
-            raise StaleScriptEnvError(e.exit_code) from e
-        raise
-
-
 def _create_project_python(bakefile_path: Path, lookup: TargetPythonLookup) -> Path | None:
     if lookup.project_root is None:
         raise PythonNotFoundError(
@@ -137,7 +97,6 @@ def _create_project_python(bakefile_path: Path, lookup: TargetPythonLookup) -> P
 def find_python_path(
     bakefile_path: Path | None,
     *,
-    cli_module: CliModule = "bake.cli.bake",
     lookup: TargetPythonLookup | None = None,
 ) -> Path:
     if bakefile_path is None or not bakefile_path.exists():
@@ -145,15 +104,13 @@ def find_python_path(
 
     if lookup is None:
         try:
-            lookup = find_target_python(bakefile_path, cli_module, uv_python_find)
+            lookup = find_target_python(bakefile_path, uv_python_find)
         except inline.InvalidInlineMetadataError as e:
             raise _invalid_inline_metadata(e) from None
 
     python_path = lookup.python
     if lookup.standalone:
-        python_path = python_path or _create_standalone_python(
-            bakefile_path, lookup, cli_module.partition(".")[0]
-        )
+        python_path = python_path or _create_bakefile_venv(bakefile_path)
         if python_path:
             warn_if_many_script_envs(
                 bakefile_path.name, cache_dir=script_env_cache_dir(python_path)

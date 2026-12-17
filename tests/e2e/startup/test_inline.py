@@ -1,3 +1,4 @@
+import shutil
 from pathlib import Path
 
 import pytest
@@ -9,12 +10,12 @@ from tests.utils.startup_e2e import (
     RunCell,
     StartupSandbox,
     build_inline,
-    drop_package,
     echoed,
     gut,
     many_script_envs,
     script_env_of,
     script_envs,
+    site_packages,
     ubuntu_only,
 )
 from tests.utils.startup_trace import TracedRun
@@ -31,6 +32,10 @@ def _ran_in(run: TracedRun, env: Path) -> None:
     assert Path(command_start["prefix"]).resolve() == env.resolve()
 
 
+def _uv_commands(run: TracedRun) -> list[str]:
+    return [" ".join(argv[1:3]) for argv in run.subprocesses("uv")]
+
+
 def test_bake_runs_a_healthy_inline_bakefile(
     inline: Path, sandbox: StartupSandbox, run_cell: RunCell
 ) -> None:
@@ -40,12 +45,11 @@ def test_bake_runs_a_healthy_inline_bakefile(
     assert run.result.stdout.count("Hello world!") == 1
     assert run.one("resolved", "reinvoked")["bakefile"] == str(inline)
     _ran_in(run, script_env_of(sandbox, inline))
-    # uv python find --script, the package probe, the re-invocation
-    assert len(run.uv_python_finds) == 1
-    assert len(run.subprocesses("probe")) == 1
+    # one uv sync --script, which also names the Python, then the re-invocation
+    assert _uv_commands(run) == ["sync --script"]
     assert len(run.subprocesses("reinvoke")) == 1
-    assert len(run.subprocesses()) == 3
-    assert "Re-syncing" not in run.result.stderr
+    assert len(run.subprocesses()) == 2
+    assert run.result.stderr == ""
 
 
 @ubuntu_only
@@ -86,8 +90,7 @@ def test_bake_builds_a_fresh_inline_environment(
     assert (bakefile.parent / "bakefile.py.lock").is_file()
     [env] = script_envs(own_sandbox)
     _ran_in(run, env)
-    uv_commands = [" ".join(argv[1:3]) for argv in run.subprocesses("uv")]
-    assert uv_commands == ["python find", "lock --script", "sync --script", "python find"]
+    assert _uv_commands(run) == ["lock --script", "sync --script"]
     assert len(run.subprocesses("reinvoke")) == 1
     assert "Re-syncing" not in run.result.stderr
 
@@ -103,9 +106,8 @@ def test_bake_heals_a_gutted_inline_environment(
 
     assert run.result.returncode == 0, run.result.stderr
     assert run.result.stdout.count("Hello world!") == 1
-    assert run.result.stderr.count("is broken (cannot find bake). Re-syncing.") == 1
     _ran_in(run, env)
-    assert ["sync", "--script"] in [argv[1:3] for argv in run.subprocesses("uv")]
+    assert _uv_commands(run) == ["sync --script"]
     assert len(run.subprocesses("reinvoke")) == 1
 
 
@@ -115,8 +117,8 @@ def test_bake_heals_an_inline_environment_missing_a_dependency(
 ) -> None:
     bakefile = build_inline(own_sandbox, own_sandbox.root / "missing", bakefile=MATRIX_BAKEFILE)
     [env] = script_envs(own_sandbox)
-    # bake itself stays, so the probe before the switch passes and the re-invoked run fails
-    drop_package(env, "rich")
+    # the dist-info stays, so uv sync trusts it and only the re-invoked run finds the gap
+    shutil.rmtree(site_packages(env) / "rich")
 
     run = run_cell(["bake", "hello"], cwd=bakefile.parent, sandbox=own_sandbox)
 
@@ -165,13 +167,15 @@ def iniconfig_version():
 )
 
 
-def test_bake_syncs_an_inline_environment_to_a_changed_lock(
+def test_an_inline_environment_follows_its_lock(
     own_sandbox: StartupSandbox, run_cell: RunCell
 ) -> None:
     bakefile = build_inline(
         own_sandbox, own_sandbox.root / "relocked", bakefile=PRINTS_INICONFIG_VERSION, sync=False
     )
     lock = bakefile.with_name("bakefile.py.lock")
+    subfolder = bakefile.parent / "sub"
+    subfolder.mkdir()
     checkouts: dict[str, tuple[str, str]] = {}
     for version in ("2.0.0", "2.1.0"):
         own_sandbox.run(
@@ -180,19 +184,48 @@ def test_bake_syncs_an_inline_environment_to_a_changed_lock(
         own_sandbox.run(["uv", "lock", "--script", "bakefile.py"], cwd=bakefile.parent)
         checkouts[version] = (bakefile.read_text("utf-8"), lock.read_text("utf-8"))
 
-    # the lock moves up, then back down, as a pull and a checkout of an older commit do
-    for version in ("2.0.0", "2.1.0", "2.0.0"):
+    def bake_prints(version: str, cwd: Path) -> None:
         header, locked = checkouts[version]
         bakefile.write_text(header, encoding="utf-8")
         lock.write_text(locked, encoding="utf-8")
-
-        run = run_cell(["bake", "iniconfig-version"], cwd=bakefile.parent, sandbox=own_sandbox)
-
+        run = run_cell(["bake", "iniconfig-version"], cwd=cwd, sandbox=own_sandbox)
         assert run.result.returncode == 0, run.result.stderr
         assert run.result.stdout.count(f"iniconfig {version}") == 1
-        assert "Re-syncing" not in run.result.stderr
+        assert _uv_commands(run) == ["sync --script"]
 
-    # an unchanged lock costs no sync: uv python find, the package probe, the re-invocation
-    run = run_cell(["bake", "iniconfig-version"], cwd=bakefile.parent, sandbox=own_sandbox)
-    assert len(run.subprocesses()) == 3
-    assert len(script_envs(own_sandbox)) == 1
+    bake_prints("2.0.0", bakefile.parent)
+    added = run_cell(
+        ["bakefile", "pip", "install", "pluggy"], cwd=bakefile.parent, sandbox=own_sandbox
+    )
+    assert added.result.returncode == 0, added.result.stderr
+
+    # the lock moves up, then back down, as a pull and a checkout of an older commit do
+    bake_prints("2.1.0", bakefile.parent)
+    bake_prints("2.0.0", subfolder)
+
+    [env] = script_envs(own_sandbox)
+    assert (site_packages(env) / "pluggy").is_dir(), "bake removed what bakefile pip installed"
+
+
+def test_a_failed_sync_stops_bake_but_not_the_repair_commands(
+    sandbox: StartupSandbox, run_cell: RunCell
+) -> None:
+    bakefile = build_inline(sandbox, sandbox.root / "unsyncable", bakefile=MATRIX_BAKEFILE)
+    lock = bakefile.with_name("bakefile.py.lock")
+    lock.write_text("not a lock\n", encoding="utf-8")
+
+    run = run_cell(["bake", "hello"], cwd=bakefile.parent)
+
+    assert run.result.returncode == 2
+    assert "Hello world!" not in run.result.stdout
+    assert run.result.stderr.count("Failed to parse `uv.lock`") == 1
+    assert run.subprocesses("reinvoke") == []
+
+    shown = run_cell(["bakefile", "--help"], cwd=bakefile.parent)
+    assert shown.result.returncode == 0, shown.result.stderr
+    synced = run_cell(["bakefile", "sync"], cwd=bakefile.parent)
+    assert echoed("uv sync --script bakefile.py") in synced.result.stderr
+    lock.unlink()
+    locked = run_cell(["bakefile", "lock"], cwd=bakefile.parent)
+    assert locked.result.returncode == 0, locked.result.stderr
+    assert run_cell(["bake", "hello"], cwd=bakefile.parent).result.returncode == 0

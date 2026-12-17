@@ -6,12 +6,10 @@ from pathlib import Path
 
 import pytest
 
-from _bake_launcher import target_python
 from _bake_launcher.target_python import (
     can_import,
     find_project_python,
     find_project_root,
-    find_target_python,
     logger,
 )
 from bake.ui.logger import capsys_to_logs, setup_logging
@@ -81,81 +79,3 @@ def test_project_python_keeps_a_virtual_env_inside_the_project(
 
 def test_can_import_is_false_when_the_python_is_gone(tmp_path: Path) -> None:
     assert can_import(tmp_path / ".venv" / "bin" / "python", "bake") is False
-
-
-INLINE_BAKEFILE = '# /// script\n# dependencies = ["bakefile"]\n# ///\n'
-
-
-def _lookup_script_env(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *, lock: str | None, synced: str | None
-) -> tuple[Path, Path | None]:
-    bakefile = tmp_path / "bakefile.py"
-    bakefile.write_text(INLINE_BAKEFILE, encoding="utf-8")
-    if lock is not None:
-        (tmp_path / "bakefile.py.lock").write_text(lock, encoding="utf-8")
-    env = tmp_path / "env"
-    python = env / "bin" / "python"
-    python.parent.mkdir(parents=True)
-    (env / "pyvenv.cfg").write_text("prompt = bakefile.py\n", encoding="utf-8")
-    if synced is not None:
-        (env / "bake-synced.lock").write_text(synced, encoding="utf-8")
-    monkeypatch.setattr(target_python, "can_find_package", lambda *_: True)
-
-    def run_uv(
-        cmd: list[str], *_args: object, **_kwargs: object
-    ) -> subprocess.CompletedProcess[str]:
-        return subprocess.CompletedProcess(cmd, 0, stdout=f"{python}\n", stderr="")
-
-    return python, find_target_python(bakefile, "bake.cli.bake", run_uv).python
-
-
-@pytest.mark.parametrize(
-    ("lock", "synced", "reused"),
-    [
-        pytest.param("lock a", "lock a", True, id="synced from this lock"),
-        pytest.param("lock b", "lock a", False, id="synced from another lock"),
-        pytest.param("lock a", None, False, id="synced before bake recorded the lock"),
-        pytest.param(None, None, True, id="no lock yet"),
-    ],
-)
-def test_script_env_is_reused_only_when_synced_from_the_lock(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-    lock: str | None,
-    synced: str | None,
-    reused: bool,
-) -> None:
-    python, found = _lookup_script_env(tmp_path, monkeypatch, lock=lock, synced=synced)
-    assert found == (python if reused else None)
-
-
-@pytest.mark.parametrize(
-    "logged",
-    [
-        pytest.param("{env}", id="absolute"),
-        pytest.param("`{env}`", id="in backticks, as uv before 0.13"),
-        pytest.param("cache/env", id="relative to the bakefile's folder"),
-    ],
-)
-def test_an_env_uv_rejects_is_stale_however_uv_logs_its_path(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, logged: str
-) -> None:
-    bakefile = tmp_path / "bakefile.py"
-    bakefile.write_text(INLINE_BAKEFILE, encoding="utf-8")
-    (tmp_path / "bakefile.py.lock").write_text("lock b", encoding="utf-8")
-    env = tmp_path / "cache" / "env"
-    env.mkdir(parents=True)
-    (env / "pyvenv.cfg").write_text("prompt = bakefile.py\n", encoding="utf-8")
-    subfolder = tmp_path / "sub"
-    subfolder.mkdir()
-    monkeypatch.chdir(subfolder)
-    log = f"DEBUG Checking for Python environment at: {logged.format(env=env)}\nDEBUG next\n"
-
-    def run_uv(
-        cmd: list[str], *_args: object, **_kwargs: object
-    ) -> subprocess.CompletedProcess[str]:
-        return subprocess.CompletedProcess(cmd, 2, stdout="", stderr=log)
-
-    lookup = find_target_python(bakefile, "bake.cli.bake", run_uv)
-
-    assert lookup.stale_python == env / "bin" / "python"
