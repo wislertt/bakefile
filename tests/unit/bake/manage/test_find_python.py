@@ -849,6 +849,20 @@ class TestResyncScriptEnv:
 
         assert (tmp_path / "env" / "bake-synced.lock").read_text() == "lock b"
 
+    def test_a_sync_succeeds_when_the_lock_cannot_be_recorded(self, tmp_path: Path) -> None:
+        bakefile_path = tmp_path / DEFAULT_FILE_NAME
+        bakefile_path.write_text(_INLINE_BAKEFILE)
+        (tmp_path / f"{DEFAULT_FILE_NAME}.lock").write_text("lock a")
+        python = tmp_path / "env" / "bin" / "python"
+        # a folder in the recorded lock's place can be neither unlinked nor written on any platform
+        (tmp_path / "env" / "bake-synced.lock").mkdir(parents=True)
+
+        with (
+            patch("bake.manage.find_python.run_uv"),
+            patch("bake.manage.find_python.find_bakefile_python", return_value=python),
+        ):
+            assert resync_script_env(bakefile_path, python, "bake.cli.bake") == python
+
     @pytest.mark.parametrize(
         ("synced", "reinvoked"),
         [
