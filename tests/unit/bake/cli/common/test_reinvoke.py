@@ -93,6 +93,51 @@ def test_reinvoke_graceful_degradation_on_error(
     assert len(subprocess_mock) == 0
 
 
+@pytest.mark.parametrize("inline", [True, False], ids=["inline header", "project"])
+def test_an_unexpected_error_stops_bake_only_for_an_inline_bakefile(
+    inline: bool,
+    tmp_path: Path,
+    subprocess_mock: list[SubprocessCall],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.delenv(ENV__BAKE_REINVOKED, raising=False)
+    importlib.reload(settings)
+    importlib.reload(reinvocation)
+    bakefile = tmp_path / "bakefile.py"
+    bakefile.write_text('# /// script\n# dependencies = ["bakefile"]\n# ///\n' if inline else "")
+
+    with patch("bake.manage.find_python.find_python_path", side_effect=FileNotFoundError("uv")):
+        if inline:
+            with pytest.raises(FileNotFoundError):
+                reinvocation._reinvoke_with_detected_python(bakefile, cli_module="bake.cli.bake")
+        else:
+            reinvocation._reinvoke_with_detected_python(bakefile, cli_module="bake.cli.bake")
+
+    assert len(subprocess_mock) == 0
+
+
+def test_an_inline_header_without_bakefile_stops_bake(
+    tmp_path: Path,
+    subprocess_mock: list[SubprocessCall],
+    monkeypatch: pytest.MonkeyPatch,
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    monkeypatch.delenv(ENV__BAKE_REINVOKED, raising=False)
+    importlib.reload(settings)
+    importlib.reload(reinvocation)
+    bakefile = tmp_path / "bakefile.py"
+    bakefile.write_text('# /// script\n# dependencies = ["rich"]\n# ///\n')
+
+    with pytest.raises(SystemExit) as exc_info:
+        reinvocation._reinvoke_with_detected_python(bakefile, cli_module="bake.cli.bake")
+
+    assert exc_info.value.code == 1
+    assert len(subprocess_mock) == 0
+    err = " ".join(strip_ansi(capfd.readouterr().err).split())
+    assert "'bakefile' dependency is missing" in err
+    assert "Run 'bakefile add-inline' to fix." in err
+
+
 def test_reinvoke_keyboard_interrupt_exits_cleanly(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

@@ -330,7 +330,7 @@ class RootSpace(PythonSpace, MetaBakebook):
                 self.ctx.run("uv sync --frozen", cwd=folder, env=spawn_env(folder))
 ```
 
-This gives each SubBakebook its own environment, with the options you choose, before its `bake` picks a Python. foreach adds no sync of its own. A SubBakebook's `bake` runs `uv sync` only when uv finds no Python for the folder, or when its `bakefile.py` fails to import a package, so without a `.venv` it can run on another environment, such as the root's.
+This gives each SubBakebook its own environment, with the options you choose, before its `bake` picks a Python. foreach adds no sync of its own. For a `bakefile.py` with no inline header, a SubBakebook's `bake` runs `uv sync` only when uv finds no Python for the folder, or when its `bakefile.py` fails to import a package, so without a `.venv` it can run on another environment, such as the root's.
 
 - A dry run calls it too, so its `self.ctx.run` commands print and do not run. Check `self.ctx.dry_run` before anything else that changes a file.
 - A failure in it (a failed `self.ctx.run` included) ends the command before any SubBakebook starts.

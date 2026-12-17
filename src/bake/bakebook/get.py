@@ -13,7 +13,6 @@ from _bake_launcher.resolution import ResolvedBy as ResolvedBy
 from _bake_launcher.resolution import TargetDirError, target_dir_path
 from _bake_launcher.resolution import resolve_bakefile_path as _resolve_bakefile_path
 from bake.manage.find_python import is_standalone_bakefile
-from bake.manage.run_uv import run_uv_sync
 from bake.ui import console, style
 from bake.ui.run import run_uv
 from bake.utils.exceptions import BakebookError, BakefileNotFoundError
@@ -81,28 +80,16 @@ def retry_load_module_with_uv_sync(
 ):
     logger.debug(f"Missing dependency: {error.name}. Running sync...")
 
-    sync_args = ["--frozen"]
-
     try:
-        if is_standalone_bakefile(target_dir_path):
-            # Standalone bakefile: use --script flag
-            run_uv_sync(
-                bakefile_path=target_dir_path,
-                cmd=sync_args,
-                dry_run=dry_run,
-            )
-        else:
-            # Project-level: use uv sync directly
-            sync_args.extend(["--all-groups", "--all-extras"])
-            run_uv(
-                ("sync", *sync_args),
-                cwd=parent_dir,
-                capture_output=True,
-                stream=True,
-                check=True,
-                echo=True,
-                dry_run=dry_run,
-            )
+        run_uv(
+            ("sync", "--frozen", "--all-groups", "--all-extras"),
+            cwd=parent_dir,
+            capture_output=True,
+            stream=True,
+            check=True,
+            echo=True,
+            dry_run=dry_run,
+        )
     except Exception as sync_error:
         # Without this, the failure (typer.Exit from check=True) escapes from
         # inside the caller's `except ImportError` handler as a raw traceback.
@@ -149,15 +136,17 @@ def load_module(target_dir_path: Path) -> types.ModuleType:
 
         try:
             spec.loader.exec_module(module)
-        except ImportError as e:
-            retry_load_module_with_uv_sync(
-                target_dir_path=target_dir_path,
-                error=e,
-                parent_dir=parent_dir,
-                loader=spec.loader,
-                module=module,
-            )
         except Exception as e:
+            # bake has already synced an inline bakefile's environment to its lock
+            if isinstance(e, ImportError) and not is_standalone_bakefile(target_dir_path):
+                retry_load_module_with_uv_sync(
+                    target_dir_path=target_dir_path,
+                    error=e,
+                    parent_dir=parent_dir,
+                    loader=spec.loader,
+                    module=module,
+                )
+                return module
             error_message = (
                 f"Failed get bakebook from: {target_dir_path}.\n{e.__class__.__name__}: {e}"
             )

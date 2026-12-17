@@ -43,12 +43,18 @@ CliModule = Literal["bake.cli.bake", "bake.cli.bakefile"]
 _NO_PROJECT_PYTHON_MSG = "No project Python found"
 
 
+class ScriptEnvError(Exception):
+    def __init__(self, message: str, exit_code: int = 1) -> None:
+        super().__init__(message)
+        self.exit_code = exit_code
+
+
 @dataclass(frozen=True)
 class TargetPythonLookup:
     standalone: bool
     python: Path | None
-    broken_python: Path | None = None
     project_root: Path | None = None
+    error: ScriptEnvError | None = None
 
 
 def traced_uv(
@@ -93,35 +99,48 @@ def find_project_lock(project_root: Path) -> Path | None:
     return None
 
 
-def is_bakefile_script_env(python_path: Path, bakefile_name: str) -> bool:
-    # uv sets the venv prompt (PEP 405 pyvenv.cfg) to the script name, stabler than its logs
-    pyvenv_cfg = python_path.parent.parent / "pyvenv.cfg"
-    if not pyvenv_cfg.exists():
-        return False
-
-    for line in pyvenv_cfg.read_text(encoding="utf-8").splitlines():
-        key, _, value = line.partition("=")
-        if key.strip().lower() == "prompt":
-            return value.strip() == bakefile_name
-    return False
-
-
-def find_bakefile_python(bakefile_path: Path, run_uv: UvRunner) -> Path | None:
-    result = traced_uv(
-        run_uv, ["python", "find", "--script", bakefile_path.name], bakefile_path.parent
-    )
-
+def _run_script_uv(
+    bakefile_path: Path, run_uv: UvRunner, command: str, *flags: str, repair: str
+) -> str:
+    cmd = [command, "--script", bakefile_path.name]
+    result = traced_uv(run_uv, [*cmd, *flags], bakefile_path.parent)
     if result.returncode != 0:
-        logger.debug("No bakefile Python found")
-        return None
+        raise ScriptEnvError(
+            f"`uv {' '.join(cmd)}` failed in {bakefile_path.parent}\n"
+            f"{result.stderr.strip()}\n{repair}",
+            result.returncode,
+        )
+    return result.stdout
 
-    python_path = Path(result.stdout.strip())
-    # with no script env uv exits 0 with another Python; pyvenv.cfg tells them apart
-    if not is_bakefile_script_env(python_path, bakefile_path.name):
-        logger.debug("No bakefile Python found")
-        return None
 
-    logger.debug(f"Found bakefile Python at {python_path.as_posix()}")
+def sync_script_env(bakefile_path: Path, run_uv: UvRunner, *flags: str) -> Path:
+    if find_bakefile_lock(bakefile_path) is None:
+        repair = "Fix the error above, then run `bakefile lock`."
+        _run_script_uv(bakefile_path, run_uv, "lock", repair=repair)
+
+    # --inexact keeps what `bakefile pip install` added; --quiet hides only the JSON preview warning
+    sync_flags = ["--frozen", "--inexact", "--quiet", "--output-format", "json", *flags]
+    repair = (
+        f"If {bakefile_path.name}.lock is out of date, run `bakefile lock`. "
+        "If uv cannot read it, delete it first. Otherwise fix the error above and retry."
+    )
+    stdout = _run_script_uv(bakefile_path, run_uv, "sync", *sync_flags, repair=repair)
+
+    import json  # pre-3.15-lazy
+
+    try:
+        python_path = Path(json.loads(stdout)["sync"]["environment"]["python"]["path"])
+    except (ValueError, KeyError, TypeError) as e:
+        raise ScriptEnvError(
+            "bake cannot read the JSON output of `uv sync`. This uv version may have changed it.\n"
+            "Install bake with the uv version it is tested with: `bakefile[locked]`."
+        ) from e
+    if not python_path.exists():
+        raise ScriptEnvError(
+            "uv deleted the script environment after the sync, as it does when `no-cache` is set.\n"
+            "Unset UV_NO_CACHE, or remove `no-cache` from uv's configuration."
+        )
+    logger.debug(f"Synced the script environment of {python_path.as_posix()}")
     return python_path
 
 
@@ -175,29 +194,15 @@ def can_import(python_path: Path, module: str) -> bool:
     return result.returncode == 0
 
 
-# find_spec reads the paths without running the package: an import of bake costs about a second
-_FIND_PACKAGE = (
-    "import importlib.util, sys; spec = importlib.util.find_spec(sys.argv[1]);"
-    # no origin: a folder left behind, which Python reads as an empty namespace package
-    " sys.exit(spec is None or spec.origin is None)"
-)
-
-
-def can_find_package(python_path: Path, package: str) -> bool:
-    result = _probe([str(python_path), "-I", "-c", _FIND_PACKAGE, package])
-    return result.returncode == 0
-
-
-def find_target_python(
-    bakefile_path: Path, cli_module: CliModule, run_uv: UvRunner
-) -> TargetPythonLookup:
+def resolve_target_python(bakefile_path: Path, run_uv: UvRunner) -> TargetPythonLookup:
     if is_standalone_bakefile(bakefile_path):
         logger.debug("Bakefile has inline metadata -> bakefile-level Python")
-        # `uv python find --script` checks the interpreter, not the packages, so a gutted env passes
-        python_path = find_bakefile_python(bakefile_path, run_uv)
-        if python_path and can_find_package(python_path, cli_module.partition(".")[0]):
-            return TargetPythonLookup(standalone=True, python=python_path)
-        return TargetPythonLookup(standalone=True, python=None, broken_python=python_path)
+        try:
+            return TargetPythonLookup(
+                standalone=True, python=sync_script_env(bakefile_path, run_uv)
+            )
+        except ScriptEnvError as e:
+            return TargetPythonLookup(standalone=True, python=None, error=e)
 
     logger.debug("No inline metadata -> project-level Python")
     project_root = find_project_root(bakefile_path)

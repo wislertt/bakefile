@@ -13,7 +13,7 @@ from _bake_launcher.reinvoke import reinvoke
 from _bake_launcher.resolution import BakefileResolution, resolve_bakefile_path
 from _bake_launcher.script_envs import count_script_envs, script_env_cache_dir, uv_cache_dir
 from _bake_launcher.settings import LauncherSettings, UnsupportedSettingsError, read_settings
-from _bake_launcher.target_python import CliModule, TargetPythonLookup, find_target_python
+from _bake_launcher.target_python import CliModule, TargetPythonLookup, resolve_target_python
 from _bake_launcher.uv import uv_runner
 
 BAKE_CLI_MODULE: CliModule = "bake.cli.bake"
@@ -132,7 +132,7 @@ def _plan(cli_module: CliModule, settings: LauncherSettings, options: BakeOption
     if not resolution.found:
         return _Plan(cli_module, settings, options, resolution, None)
     run_uv = uv_runner(colors_enabled=settings.colors_enabled)
-    lookup = find_target_python(resolution.path, cli_module, run_uv)
+    lookup = resolve_target_python(resolution.path, run_uv)
     return _Plan(cli_module, settings, options, resolution, lookup)
 
 
