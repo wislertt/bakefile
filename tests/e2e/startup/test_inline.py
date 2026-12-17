@@ -87,7 +87,7 @@ def test_bake_builds_a_fresh_inline_environment(
     [env] = script_envs(own_sandbox)
     _ran_in(run, env)
     uv_commands = [" ".join(argv[1:3]) for argv in run.subprocesses("uv")]
-    assert uv_commands == ["python find", "sync --script", "lock --script", "python find"]
+    assert uv_commands == ["python find", "lock --script", "sync --script", "python find"]
     assert len(run.subprocesses("reinvoke")) == 1
     assert "Re-syncing" not in run.result.stderr
 

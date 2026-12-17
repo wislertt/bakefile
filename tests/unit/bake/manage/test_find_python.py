@@ -833,6 +833,25 @@ class TestResyncScriptEnv:
             "(cannot import bake.cli.bake). Re-syncing." in err
         )
 
+    def test_a_missing_lock_is_created_before_the_sync(self, tmp_path: Path) -> None:
+        bakefile_path = tmp_path / DEFAULT_FILE_NAME
+        bakefile_path.write_text(_INLINE_BAKEFILE)
+
+        with (
+            patch("bake.manage.find_python.run_uv") as uv,
+            patch("_bake_launcher.target_python.find_bakefile_python", return_value=None),
+            patch(
+                "bake.manage.find_python.find_bakefile_python",
+                return_value=tmp_path / "env" / "bin" / "python",
+            ),
+        ):
+            find_python_path(bakefile_path)
+
+        assert [call.args[0] for call in uv.call_args_list] == [
+            ["lock", "--script", DEFAULT_FILE_NAME],
+            ["sync", "--script", DEFAULT_FILE_NAME, "--frozen"],
+        ]
+
     def test_a_sync_records_the_lock_in_the_env(self, tmp_path: Path) -> None:
         bakefile_path = tmp_path / DEFAULT_FILE_NAME
         bakefile_path.write_text(_INLINE_BAKEFILE)

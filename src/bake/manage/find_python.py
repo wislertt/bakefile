@@ -50,21 +50,19 @@ def is_standalone_bakefile(bakefile_path: Path) -> bool:
 
 
 def _create_bakefile_venv(bakefile_path: Path, *, reinstall: bool = False) -> Path | None:
-    lock_path = find_bakefile_lock(bakefile_path)
     reinstall_flag = ["--reinstall"] if reinstall else []
 
     script = str(bakefile_path.name)
-    if lock_path:
+    if find_bakefile_lock(bakefile_path):
         logger.debug("Syncing bakefile with frozen lock")
-        traced_uv(
-            _uv_sync,
-            ["sync", "--script", script, "--frozen", *reinstall_flag],
-            bakefile_path.parent,
-        )
     else:
         logger.debug("Creating bakefile lock and syncing")
-        traced_uv(_uv_sync, ["sync", "--script", script, *reinstall_flag], bakefile_path.parent)
         traced_uv(_uv_sync, ["lock", "--script", script], bakefile_path.parent)
+    traced_uv(
+        _uv_sync,
+        ["sync", "--script", script, "--frozen", *reinstall_flag],
+        bakefile_path.parent,
+    )
 
     python_path = find_bakefile_python(bakefile_path, uv_python_find)
     if python_path:
