@@ -8,6 +8,7 @@ import typer
 from bake import Context, context
 from bake.manage.tool_pins import TOOL_PINS
 from bake.ui.logger import strip_ansi
+from bake.utils.settings import bake_settings
 from bakelib.spaces.base import BaseSpace
 from bakelib.spaces.python.space import PythonSpace
 
@@ -70,6 +71,43 @@ class TestPythonSpace:
         assert f"{ruff} check --fix --exit-non-zero-on-fix --extend-select ERA001 ." in err
         # without --python, ty under uv tool run resolves imports against its own tool env
         assert f"{ty} check --python .venv --error-on-warning --no-progress ." in err
+
+    def test_lint_under_pre_commit_leaves_untracked_files_to_ty_and_deptry(
+        self,
+        tmp_path: Path,
+        mock_ctx: Context,
+        capsys: pytest.CaptureFixture,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        monkeypatch.chdir(tmp_path)
+        (tmp_path / "pyproject.toml").write_text(
+            '[tool.deptry]\nextend_exclude = ["docs"]\n', encoding="utf-8"
+        )
+        monkeypatch.setattr(bake_settings, "pre_commit", True)
+        untracked = ["new dir/", "pkg/[new].py"]
+
+        with mock_ctx, patch.object(PythonSpace, "_untracked_paths", return_value=untracked):
+            PythonSpace().lint()
+
+        err = strip_ansi(capsys.readouterr().err)
+        assert (
+            "check --python .venv --error-on-warning --no-progress "
+            "--exclude 'new dir/' --exclude 'pkg/[[]new].py' ." in err
+        )
+        assert (
+            r"uv run deptry . --extend-exclude docs --extend-exclude 'new\ dir[/\\]' "
+            r"--extend-exclude 'pkg[/\\]\[new\]\.py'" in err
+        )
+
+    def test_lint_by_hand_checks_untracked_files_too(
+        self, mock_ctx: Context, capsys: pytest.CaptureFixture
+    ) -> None:
+        with mock_ctx:
+            PythonSpace().lint()
+
+        err = strip_ansi(capsys.readouterr().err)
+        assert "--error-on-warning --no-progress ." in err
+        assert "uv run deptry .\n" in err
 
     def test_lint_turns_on_the_commented_out_code_rule(
         self, mock_ctx: Context, capsys: pytest.CaptureFixture

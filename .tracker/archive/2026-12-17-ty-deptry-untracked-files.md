@@ -1,0 +1,2 @@
+- **Automated checks**: under pre-commit, `PythonSpace` in `src/bakelib/spaces/python/space.py` excludes untracked files from `ty` (`--exclude`) and `deptry` (`--extend-exclude`); deptry's command-line `--extend-exclude` replaces `[tool.deptry] extend_exclude`, while ty's `--exclude` adds to `[tool.ty.src] exclude`, so only deptry gets its config list passed again.
+- **Read**: `AGENTS.md`, `CONTRIBUTING.md`, `CODING_STANDARDS.md`, `docs/agents/debrief.md`, `tests/README.md`, `tests/_docs/try-a-space.md`

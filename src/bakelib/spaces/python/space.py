@@ -1,5 +1,8 @@
+import glob
 import importlib.util
 import os
+import re
+import shlex
 import shutil
 import sys
 import tomllib
@@ -11,6 +14,7 @@ from typing import TYPE_CHECKING, Any, ClassVar
 from bake import StrOrNoneCompletedProcess, console
 from bake.manage.tool_pins import tool_run_args
 from bake.ui.logger import strip_ansi
+from bake.utils.settings import bake_settings
 from bakelib.spaces.base import (
     BaseSpace,
     CiStep,
@@ -184,6 +188,35 @@ class PythonSpace(BaseSpace):
             lambda: self._python_run(self._python_tool_cmd(tool, subcommand, args)), **kwargs
         )
 
+    def _untracked_paths(self) -> list[str]:
+        # under the pre-commit hook, work not yet added must not fail a commit of the rest
+        if not bake_settings.pre_commit:
+            return []
+        result = self._python_run(
+            "git ls-files -z --others --exclude-standard --directory --no-empty-directory",
+            stream=False,
+            dry_run=False,
+            echo=False,
+            capture_output=True,
+            clean_capture_output=False,
+        )
+        return [path for path in (result.stdout or "").split("\0") if path]
+
+    def _ty_check_args(self) -> str:
+        excludes = [f"--exclude {shlex.quote(glob.escape(p))}" for p in self._untracked_paths()]
+        return " ".join(["--error-on-warning --no-progress", *excludes, "."])
+
+    def _deptry_args(self) -> str:
+        untracked = self._untracked_paths()
+        if not untracked:
+            return "."
+        pyproject = self._python_path(PYPROJECT_TOML)
+        config = tomllib.loads(pyproject.read_text(encoding="utf-8")) if pyproject.exists() else {}
+        # --extend-exclude on the command line replaces the one in pyproject.toml
+        patterns = config.get("tool", {}).get("deptry", {}).get("extend_exclude", [])
+        patterns += [re.escape(path).replace("/", r"[/\\]") for path in untracked]
+        return " ".join([".", *(f"--extend-exclude {shlex.quote(p)}" for p in patterns)])
+
     def _ruff_check_args(self) -> str:
         args = ["--fix", "--exit-non-zero-on-fix"]
         if self.ruff_extend_select:
@@ -193,9 +226,9 @@ class PythonSpace(BaseSpace):
     def _get_lint_steps(self, **options: object) -> LintSteps:
         cwd = project_cwd(self.python_project_dir)
         formatter = partial(self._command_lint_step, tier="fast", at="format", cwd=cwd)
-        check = partial(self._command_lint_step, tier="fast", at="check", parallel=True, cwd=cwd)
         tool_formatter = partial(self._python_tool_step, tier="fast", at="format")
-        tool_check = partial(self._python_tool_step, tier="fast", at="check", parallel=True)
+        # built when the step runs, since the untracked files are read then
+        check = partial(LintStep, tier="fast", at="check", parallel=True)
         return (
             super()
             ._get_lint_steps(**options)
@@ -207,8 +240,14 @@ class PythonSpace(BaseSpace):
                     ),
                     "ruff-format": tool_formatter("ruff", "format", "--exit-non-zero-on-format ."),
                     "ruff-check": tool_formatter("ruff", "check", self._ruff_check_args()),
-                    "ty": tool_check("ty", "check", "--error-on-warning --no-progress ."),
-                    "deptry": check("uv run deptry ."),
+                    "ty": check(
+                        lambda: self._python_run(
+                            self._python_tool_cmd("ty", "check", self._ty_check_args())
+                        )
+                    ),
+                    "deptry": check(
+                        lambda: self._python_run(f"uv run deptry {self._deptry_args()}")
+                    ),
                 }
             )
         )
