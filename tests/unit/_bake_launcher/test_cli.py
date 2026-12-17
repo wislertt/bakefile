@@ -40,7 +40,7 @@ def ran(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> list[Handover | None
     monkeypatch.setenv("BAKE_SCRIPT_ENV_WARN_LIMIT", "35")
     other_python = tmp_path / ".venv" / "bin" / "python"
     lookup = TargetPythonLookup(standalone=False, python=other_python, project_root=tmp_path)
-    monkeypatch.setattr(cli, "find_target_python", lambda *_: lookup)
+    monkeypatch.setattr(cli, "resolve_target_python", lambda *_: lookup)
 
     def no_reinvoke(*_args: object, **_kwargs: object) -> None:
         raise AssertionError("reinvoked")
@@ -120,7 +120,7 @@ def _target(
 ) -> None:
     lookup = TargetPythonLookup(standalone=standalone, python=python)
     # finding the target Python runs uv in a subprocess
-    monkeypatch.setattr(cli, "find_target_python", lambda *_: lookup)
+    monkeypatch.setattr(cli, "resolve_target_python", lambda *_: lookup)
 
 
 @pytest.fixture
@@ -230,7 +230,7 @@ def test_bake_reports_a_missing_bakefile_after_the_fast_path(
     def no_lookup(*_args: object) -> None:
         raise AssertionError("looked for a target Python without a bakefile")
 
-    monkeypatch.setattr(cli, "find_target_python", no_lookup)
+    monkeypatch.setattr(cli, "resolve_target_python", no_lookup)
 
     code, _, err = _run(monkeypatch, capfd, ["bake", "hello"])
 
@@ -277,7 +277,7 @@ def test_ctrl_c_while_finding_the_target_python_exits_130(
     def interrupted(*_args: object) -> None:
         raise KeyboardInterrupt
 
-    monkeypatch.setattr(cli, "find_target_python", interrupted)
+    monkeypatch.setattr(cli, "resolve_target_python", interrupted)
     monkeypatch.setattr(sys, "argv", ["bake", "hello"])
 
     with pytest.raises(SystemExit) as exc_info:
@@ -297,7 +297,7 @@ def test_bakefile_runs_commands_that_skip_the_bakebook_in_process(
     def no_lookup(*_args: object) -> None:
         raise AssertionError("looked for a target Python")
 
-    monkeypatch.setattr(cli, "find_target_python", no_lookup)
+    monkeypatch.setattr(cli, "resolve_target_python", no_lookup)
 
     code, out, _ = _run(monkeypatch, capfd, ["bakefile", "env"])
 

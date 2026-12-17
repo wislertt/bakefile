@@ -94,6 +94,30 @@ class TestBakefileObject:
         assert exc_info.value.code == 1
         mock_error.assert_called_once_with("not found")
 
+    @pytest.mark.parametrize("inline", [True, False], ids=["inline header", "project"])
+    def test_a_missing_module_points_to_the_lock_only_for_an_inline_bakefile(
+        self, inline: bool, tmp_path: Path, capfd: pytest.CaptureFixture[str]
+    ) -> None:
+        header = '# /// script\n# dependencies = ["bakefile"]\n# ///\n' if inline else ""
+        bakefile_path = tmp_path / DEFAULT_FILE_NAME
+        bakefile_path.write_text(f"{header}import nonexistent_module\n")
+        obj = BakefileObject(
+            chdir=tmp_path,
+            file_name=DEFAULT_FILE_NAME,
+            bakebook_name=DEFAULT_BAKEBOOK_NAME,
+        )
+
+        with (
+            patch("bake.bakebook.get.run_uv"),
+            pytest.raises(SystemExit) as exc_info,
+        ):
+            obj.get_bakebook(allow_missing=False)
+
+        assert exc_info.value.code == 1
+        err = capfd.readouterr().err
+        assert "No module named 'nonexistent_module'" in err
+        assert ("run `bakefile lock`" in err) is inline
+
     @patch("bake.cli.common.obj.console.warning")
     @patch("bake.cli.common.obj.console.echo")
     def test_bakefile_object_warn_if_no_bakebook(

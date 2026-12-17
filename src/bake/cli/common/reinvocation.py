@@ -5,6 +5,8 @@ from typing import TYPE_CHECKING, Literal, NamedTuple
 
 from _bake_launcher.reinvoke import reinvoke
 from _bake_launcher.target_python import CliModule
+from bake.ui import console
+from bake.utils.exceptions import BakebookError, PythonNotFoundError
 from bake.utils.settings import bake_settings
 
 if TYPE_CHECKING:
@@ -42,13 +44,22 @@ def _reinvoke_with_detected_python(
         )
         return
 
-    try:
-        from bake.manage.find_python import find_python_path
+    from bake.manage.find_python import find_python_path, is_standalone_bakefile
 
-        target_python = find_python_path(bakefile_path, cli_module=cli_module, lookup=lookup)
-    except Exception:
-        logger.debug("Failed to find Python for bakefile, continuing with current Python")
-        return
+    try:
+        target_python = find_python_path(bakefile_path, lookup=lookup)
+    except BakebookError as e:
+        console.error(str(e), markup=False)
+        raise SystemExit(1) from None
+    except Exception as e:
+        if (
+            bakefile_path is None
+            or isinstance(e, PythonNotFoundError)
+            or not is_standalone_bakefile(bakefile_path)
+        ):
+            logger.debug("Failed to find Python for bakefile, continuing with current Python")
+            return
+        raise
 
     # 3. Compare with current Python (don't resolve symlinks - we want the venv Python)
     current_python = Path(sys.executable)

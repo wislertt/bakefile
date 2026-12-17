@@ -1,8 +1,6 @@
 import shutil
 from pathlib import Path
 
-from _bake_launcher.target_python import find_bakefile_python
-from bake.manage.find_python import uv_python_find
 from bake.ui import run_uv
 from bake.utils.constants import DEFAULT_FILE_NAME
 
@@ -22,10 +20,15 @@ def _standalone_bakefiles(root: Path) -> list[Path]:
 
 
 def remove_script_env(bakefile_path: Path, environments_dir: Path) -> None:
-    python_path = find_bakefile_python(bakefile_path, uv_python_find)
-    if python_path is None:
+    found = run_uv(
+        ["python", "find", "--script", bakefile_path.name],
+        check=False,
+        echo=False,
+        cwd=bakefile_path.parent,
+    )
+    if found.returncode != 0:
         return
-    env_dir = python_path.parent.parent
+    env_dir = Path(found.stdout.strip()).parent.parent
     # Guard: only ever delete a direct child of the uv cache's script-env folder
     if env_dir.parent.resolve() != environments_dir.resolve():
         return
