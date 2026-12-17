@@ -159,8 +159,8 @@ err = Console(
     force_interactive=_force_interactive(sys.stderr),
     legacy_windows=_LEGACY_WINDOWS_DEFAULT,
 )
-plain_out = Console(no_color=True, stderr=False)
-plain_err = Console(no_color=True, stderr=True)
+plain_out = Console(no_color=True, color_system=None, stderr=False)
+plain_err = Console(no_color=True, color_system=None, stderr=True)
 
 
 def _replace_emoji(emoji_code: str) -> str:
