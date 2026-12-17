@@ -40,6 +40,7 @@ def _print_dim(line: str, *, colors_enabled: bool, github_actions: bool) -> None
     console = Console(
         stderr=True,
         no_color=not colors_enabled,
+        color_system="auto" if colors_enabled else None,
         force_terminal=True if github_actions else None,
         force_interactive=False,
         legacy_windows=False if github_actions else None,

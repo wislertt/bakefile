@@ -596,6 +596,40 @@ def test_a_console_on_a_pipe_keeps_forced_colour_but_redraws_only_when_asked(
     assert result.stdout.strip() == expected
 
 
+def test_no_color_drops_bold_too_on_a_forced_terminal() -> None:
+    inherited = {
+        name: value for name, value in os.environ.items() if name not in _DECIDES_THE_CONSOLE
+    }
+    result = subprocess.run(
+        [sys.executable, "-c", "from bake.ui import console; console.err.print('[bold]x[/]')"],
+        env={**inherited, "NO_COLOR": "1", "FORCE_COLOR": "1"},
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+
+    assert result.stderr == "x\n"
+
+
+def test_a_no_color_call_drops_bold_too_on_a_forced_terminal() -> None:
+    inherited = {
+        name: value for name, value in os.environ.items() if name not in _DECIDES_THE_CONSOLE
+    }
+    result = subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            "from bake.ui import console; console.echo('[bold]x[/]', no_color=True)",
+        ],
+        env={**inherited, "FORCE_COLOR": "1"},
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+
+    assert result.stdout == "x\n"
+
+
 class _Stream(io.StringIO):
     def __init__(self, *, tty: bool) -> None:
         super().__init__()

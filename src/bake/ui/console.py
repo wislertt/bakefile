@@ -145,6 +145,8 @@ class Console(RichConsole):
 out = Console(
     stderr=False,
     no_color=not bake_settings.colors_enabled(),
+    # no_color alone still renders bold and dim
+    color_system="auto" if bake_settings.colors_enabled() else None,
     force_terminal=_FORCE_TERMINAL_DEFAULT,
     force_interactive=_force_interactive(sys.stdout),
     legacy_windows=_LEGACY_WINDOWS_DEFAULT,
@@ -152,12 +154,13 @@ out = Console(
 err = Console(
     stderr=True,
     no_color=not bake_settings.colors_enabled(),
+    color_system="auto" if bake_settings.colors_enabled() else None,
     force_terminal=_FORCE_TERMINAL_DEFAULT,
     force_interactive=_force_interactive(sys.stderr),
     legacy_windows=_LEGACY_WINDOWS_DEFAULT,
 )
-plain_out = Console(no_color=True, stderr=False)
-plain_err = Console(no_color=True, stderr=True)
+plain_out = Console(no_color=True, color_system=None, stderr=False)
+plain_err = Console(no_color=True, color_system=None, stderr=True)
 
 
 def _replace_emoji(emoji_code: str) -> str:

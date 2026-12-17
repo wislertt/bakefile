@@ -250,7 +250,7 @@ def whole_lines(lines: list[str]) -> list[Text]:
 
 
 def unstyled(console: Console, style: str) -> str:
-    # A no-colour console still renders bold and dim, so it gets no style at all.
+    # to_ansi renders a style whatever the console's colour system, so drop it here.
     return "" if console.no_color else style
 
 

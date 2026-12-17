@@ -33,10 +33,11 @@ def _printed(
     tty: bool | None,
     path: Path = PATH,
     github_actions: bool = False,
+    colors_enabled: bool = True,
 ) -> str:
     stderr = _Stderr(tty=tty)
     monkeypatch.setattr(sys, "stderr", stderr)
-    print_using(path, colors_enabled=True, github_actions=github_actions)
+    print_using(path, colors_enabled=colors_enabled, github_actions=github_actions)
     return stderr.getvalue()
 
 
@@ -49,6 +50,10 @@ def test_on_a_terminal_the_line_is_dim(monkeypatch: pytest.MonkeyPatch) -> None:
 
     assert out.startswith(DIM)
     assert f"Using: {PATH}" in out
+
+
+def test_no_color_drops_dim_too_on_a_terminal(monkeypatch: pytest.MonkeyPatch) -> None:
+    assert _printed(monkeypatch, tty=True, colors_enabled=False) == f"Using: {PATH}\n"
 
 
 def test_a_stream_that_cannot_answer_isatty_gets_the_plain_line(
