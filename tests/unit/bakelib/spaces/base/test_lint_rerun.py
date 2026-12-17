@@ -1,16 +1,18 @@
+import threading
 from collections.abc import Callable, Generator
 from contextlib import contextmanager
+from typing import Unpack
 
 import pytest
 import typer
 
-from bake import Context, Steps, Warn, context
+from bake import Context, Step, SteppedOptions, Steps, Warn, context, stepped_command
 from bake.ui.logger import strip_ansi
 from bake.utils.settings import bake_settings
 from bakelib import BaseSpace, LintStep, LintSteps
 from tests.utils.stepped import failing, lint_steps, padded_step_rows, plain_text
 
-RERUN = "the format phase runs once more"
+RERUN = "Running the format phase once more."
 
 
 class Recorder:
@@ -197,6 +199,60 @@ def test_a_warning_of_the_first_run_is_not_reported_twice(
 
     messages = [entry.message for entry in real_ctx.summary.entries if entry.steps is None]
     assert messages == ["old config"]
+
+
+def test_a_warning_of_a_parallel_formatter_is_not_reported_twice(
+    recorder: Recorder, real_ctx: Context
+) -> None:
+    steps = {
+        "warns": LintStep(lambda: Warn("old config"), tier="fast", at="format", parallel=True),
+        "fixes": recorder.step("fixes", 1, parallel=True),
+    }
+
+    with real_ctx:
+        _space(lambda: lint_steps(steps)).lint(concurrency=2)
+
+    messages = [entry.message for entry in real_ctx.summary.entries if entry.steps is None]
+    assert messages == ["old config"]
+
+
+def test_a_rerun_keeps_what_a_parallel_step_reported_meanwhile(real_ctx: Context) -> None:
+    formatting, reported = threading.Event(), threading.Event()
+    codes = [1, 0]
+
+    class Space(BaseSpace):
+        def _get_lint_steps(self, **_: object) -> LintSteps:
+            return lint_steps({"fixes": LintStep(self._fix, tier="fast", at="format")})
+
+        def _fix(self) -> None:
+            self.ctx.summary.warning("from the formatter")
+            formatting.set()
+            assert reported.wait(timeout=10)
+            raise typer.Exit(codes.pop(0))
+
+        def _lint(self) -> None:
+            self.lint()
+
+        def _report(self) -> None:
+            assert formatting.wait(timeout=10)
+            self.ctx.summary.warning("from the sibling")
+            self.ctx.summary.error("also from the sibling")
+            reported.set()
+
+        @stepped_command()
+        def verify(self, **_: Unpack[SteppedOptions]) -> Steps[Step]:
+            return Steps(
+                {
+                    "lint": Step(self._lint, parallel=True),
+                    "sibling": Step(self._report, parallel=True),
+                }
+            )
+
+    with real_ctx:
+        Space().verify(concurrency=2)
+
+    messages = [entry.message for entry in real_ctx.summary.entries if entry.steps is None]
+    assert sorted(messages) == ["also from the sibling", "from the formatter", "from the sibling"]
 
 
 def test_ctrl_c_in_the_first_run_keeps_its_results(recorder: Recorder, real_ctx: Context) -> None:

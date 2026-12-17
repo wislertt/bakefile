@@ -287,7 +287,7 @@ class Steps(Mapping[str, StepT]):
     def rerun_phases(self) -> tuple[str, ...]:
         return self._rerun_phases
 
-    def rerun_failed(self, *phases: str) -> Self:
+    def rerun_on_failure(self, *phases: str) -> Self:
         for phase in phases:
             if phase not in self._phases:
                 hint = name_hint(phase, self._phases, "Phases")

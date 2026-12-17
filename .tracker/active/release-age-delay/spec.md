@@ -2,7 +2,7 @@
 
 Status: needs-triage
 
-Promoted on 2026-12-16 from the backlog item `release-age-delay`, after a grilling the same day. Waiting for the maintainer's review, then tickets. Build it after the `fix/lint-rerun-and-small-fixes` branch merges: both touch `PythonSpace` and the GitHub Actions Space.
+Promoted on 2026-12-16 from the backlog item `release-age-delay`, after a grilling the same day. Waiting for the maintainer's review, then tickets. Build it after the `fix/lint-rerun-and-small-fixes` branch merges, because both touch `PythonSpace` and the GitHub Actions Space.
 
 ## Problem Statement
 
@@ -45,7 +45,7 @@ bake writes it into the config file of each tool the repo uses, in that tool's o
 - Each Space writes only its own tool's file. Only the Space for the package manager in use writes a Node file.
 - The PEP 723 block is edited only when no `pyproject.toml` sits beside `bakefile.py`: uv reads that file's `[tool.uv]` for the script too.
 - A `bake setup-dev` step adds a missing line and creates a missing file. It edits TOML with tomlkit and keeps comments and other keys. It re-locks right after, so the lock matches.
-- `.npmrc` can hold a registry token: no message, log or error prints its other lines.
+- `.npmrc` can hold a registry token, so no message, log or error prints its other lines.
 - The lint check runs only when the setting is set. Removing the setting leaves the written lines in place; the docs say to delete them by hand.
 - pre-commit is not covered: `pre-commit autoupdate` has no such option. The docs say so.
 - `bake update` adds no report of its own on versions held back.

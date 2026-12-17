@@ -29,9 +29,8 @@ class _LintSpace(_MigrationsSpace):
     @stepped_command(help="Run linters and formatters")
     def lint(self, **_: Unpack[SteppedOptions]) -> LintSteps:
         steps = self._get_lint_steps()
-        # a rebuild may have dropped the phase
         if bake_settings.reruns_formatters() and FORMAT_PHASE in steps.phases:
-            steps.rerun_failed(FORMAT_PHASE)
+            steps.rerun_on_failure(FORMAT_PHASE)
         return steps
 
     def _get_lint_steps(self) -> LintSteps:

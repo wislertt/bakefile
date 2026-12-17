@@ -1,3 +1,4 @@
+import copy
 import subprocess
 from collections.abc import Generator
 from contextlib import AbstractContextManager, contextmanager
@@ -24,6 +25,7 @@ if TYPE_CHECKING:
 
 class Context(typer.Context):
     obj: BakefileObject
+    _own_summary: RunSummary | None = None
 
     @property
     def dry_run(self) -> bool:
@@ -82,7 +84,14 @@ class Context(typer.Context):
 
     @property
     def summary(self) -> RunSummary:
-        return self.obj.summary
+        return self.obj.summary if self._own_summary is None else self._own_summary
+
+    @contextmanager
+    def with_summary(self, summary: RunSummary) -> Generator["Context", None, None]:
+        own = copy.copy(self)
+        own._own_summary = summary
+        with own.in_thread():
+            yield own
 
     def step(
         self, name: str, *, collapse: bool = False, name_width: int = 0

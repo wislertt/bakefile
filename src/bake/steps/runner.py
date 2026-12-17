@@ -20,7 +20,14 @@ from bake.cli.common.context import Context
 from bake.steps.machine_lock import machine_lock
 from bake.steps.steps import ContextSpan, Skip, Step, Steps, StepsError, StepT, Warn, name_hint
 from bake.ui import console
-from bake.ui.look import MARKS, RowName, RowStatus, format_duration, supports_unicode
+from bake.ui.look import (
+    MARKS,
+    RowName,
+    RowStatus,
+    format_duration,
+    rerun_message,
+    supports_unicode,
+)
 from bake.ui.run.main import wait_interruptibly
 from bake.ui.run.step import (
     INTERRUPTED_EXIT_CODE,
@@ -793,6 +800,11 @@ class _Contexts:
             self.result.failed.append((label, code))
 
 
+def _keep_run(ctx: Context, result: StepsResult, ran: StepsResult, reported: RunSummary) -> None:
+    result.merge(ran)
+    ctx.summary.extend(reported)
+
+
 def _run_phase_again_on_failure(
     ctx: Context,
     batches: Sequence[Sequence[PlannedStep]],
@@ -802,26 +814,20 @@ def _run_phase_again_on_failure(
     phase_line: _PhaseLine,
 ) -> None:
     if not (options.fail_fast and result.failed):
-        first = StepsResult()
-        reported = len(ctx.summary.entries)
-        # every step runs, so one rerun covers what each of them fixed
+        first, first_summary = StepsResult(), RunSummary()
         every_step = replace(options, fail_fast=False)
         try:
-            for batch in batches:
-                _run_batch(ctx, batch, first, every_step, width, phase_line)
-        except KeyboardInterrupt:
-            result.merge(first)
+            with ctx.with_summary(first_summary) as first_ctx:
+                for batch in batches:
+                    _run_batch(first_ctx, batch, first, every_step, width, phase_line)  # NOSONAR
+        except BaseException:
+            _keep_run(ctx, result, first, first_summary)
             raise
         if not first.failed:
-            result.merge(first)
+            _keep_run(ctx, result, first, first_summary)
             return
-        # the rerun reports its own
-        ctx.summary.drop_after(reported)
         failed = ", ".join(name for name, _ in first.failed)
-        _say_outside_the_row(
-            f"{failed} failed, maybe only because files were fixed: "
-            f"the {phase_line.phase} phase runs once more"
-        )
+        _say_outside_the_row(rerun_message(failed, f"the {phase_line.phase} phase"))
     for batch in batches:
         _run_batch(ctx, batch, result, options, width, phase_line)
 
@@ -855,7 +861,6 @@ def run_steps(
             phase_line.phase = phase
             batches = list(phase_batches)
             if phase in rerun_phases and not ctx.dry_run:
-                # a context spans whole phases, so it opens and closes around both runs
                 runnable = [opened.open_before(batch, options.fail_fast) for batch in batches]
                 _run_phase_again_on_failure(
                     ctx, [batch for batch in runnable if batch], result, options, width, phase_line

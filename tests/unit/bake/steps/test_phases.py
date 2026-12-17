@@ -597,12 +597,12 @@ class TestAddTier:
             Steps().add_tier("mine", after="fast")
 
 
-class TestRerunFailed:
+class TestRerunOnFailure:
     def test_an_unknown_phase_suggests_the_closest(self) -> None:
         with pytest.raises(StepsError, match=r"No phase named 'mian'\. Did you mean 'main'\?"):
-            _steps().rerun_failed("mian")
+            _steps().rerun_on_failure("mian")
 
     def test_a_rebuild_keeps_it_for_the_phases_it_has(self) -> None:
-        steps = _steps({"a": _step("main")}).rerun_failed("main", "post")
+        steps = _steps({"a": _step("main")}).rerun_on_failure("main", "post")
 
         assert Steps(steps, phases=["main"]).rerun_phases == ("main",)

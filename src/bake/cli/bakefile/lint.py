@@ -6,6 +6,7 @@ from bake.cli.common.context import Context
 from bake.manage.find_python import find_python_path
 from bake.manage.lint import run_ruff_check, run_ruff_format, run_ty_check
 from bake.ui import console
+from bake.ui.look import rerun_message
 from bake.utils.settings import bake_settings
 
 
@@ -81,7 +82,7 @@ def lint(
         if dry_run or not bake_settings.reruns_formatters():
             format_and_fix(check=True)
         elif not format_and_fix(check=False):
-            console.info("ruff failed, maybe only because it fixed files: it runs once more")
+            console.info(rerun_message("ruff", "it"))
             format_and_fix(check=True)
 
         if ty_check:

@@ -28,7 +28,6 @@ WHEN_CONDITIONS: dict[DeployWhen, str] = {
     "pre-release-label": f"needs.{PRE_RELEASE_JOB}.outputs.has_label == 'true'",
     "release-candidate": f"needs.{PRE_RELEASE_JOB}.outputs.is_valid == 'true'",
 }
-# a manual ci run checks a branch, so it uploads nothing
 NOT_A_MANUAL_RUN = "github.event_name != 'workflow_dispatch'"
 DEPLOY_HEAD = """\
 name: deploy-{registry}

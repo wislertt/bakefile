@@ -16,8 +16,9 @@ def _mode(call: ast.Call, position: int, default: str = "r") -> str:
 
 
 def _misses_encoding(call: ast.Call) -> bool:
-    # **kwargs may hold it, which only a reader can tell
-    if any(keyword.arg in ("encoding", None) for keyword in call.keywords):
+    passes_encoding = any(keyword.arg == "encoding" for keyword in call.keywords)
+    unpacks_kwargs = any(keyword.arg is None for keyword in call.keywords)
+    if passes_encoding or unpacks_kwargs:
         return False
     owner, _, name = ast.unparse(call.func).rpartition(".")
     match name:

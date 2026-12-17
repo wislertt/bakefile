@@ -227,7 +227,7 @@ Each section is a ruler banner with its title, its declared jobs as fixed text i
 - The coverage and SonarQube uploads are skipped.
 - A second manual run on a branch cancels the first. It does not cancel the run of a pull request, whose concurrency group is its number.
 
-A job you write in a section's block, or declare yourself, gets no such condition: give one that deploys on every ci run `if: ${{ github.event_name != 'workflow_dispatch' }}`. A repo that edited its `workflow_keys` block keeps its own triggers, so add `workflow_dispatch:` there by hand.
+A job you write in a section's block, or declare yourself, gets no such condition. Give one that deploys on every ci run `if: ${{ github.event_name != 'workflow_dispatch' }}`. A repo that edited its `workflow_keys` block keeps its own triggers, so add `workflow_dispatch:` there by hand.
 
 **Squash merge.** The flow expects pull requests merged by squash, with the pull request title as the commit title, for correct versioning: `semantic-pull-request.yml` checks only the pull request title, and semantic-release reads the commit header on the release branch, so only that merge makes the checked title the released one. bakelib sets no merge method for you; see item 6 of [GitHub settings](#github-settings) for how to set it.
 

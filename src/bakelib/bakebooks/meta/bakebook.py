@@ -441,6 +441,7 @@ class MetaBakebook(Bakebook):
         self._run_foreach(name, command_args or self.foreach_commands[name].default_args(), options)
 
     def _before_foreach(self, name: str, tasks: Sequence[CliTask]) -> None:
+        # a hook: foreach itself prepares nothing, and a subclass may
         pass
 
     def _run_foreach(self, name: str, command_args: list[str], options: _ForeachOptions) -> None:

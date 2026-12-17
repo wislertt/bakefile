@@ -93,8 +93,8 @@ class BakeSettings(BaseSettings):
         return os.environ.get(ENV_NO_COLOR, "") == ""
 
     def reruns_formatters(self) -> bool:
-        # CI must fail on unformatted code, and a commit must not go through without the fix
-        return not (self.ci or self.github_actions or self.pre_commit)
+        a_fix_must_fail_the_run = self.ci or self.github_actions or self.pre_commit
+        return not a_fix_must_fail_the_run
 
     def github_actions_workflow_commands(self) -> bool:
         # a nested bake prints as a local one: the bake around it holds the output and its group

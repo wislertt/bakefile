@@ -50,7 +50,6 @@ def pytest_configure(config: pytest.Config) -> None:
     os.environ["UV_EXCLUDE_NEWER"] = "1 hour"
     # the cutoff is per file, so an sdist can pass while its wheel does not; never build zerv
     os.environ["UV_NO_BUILD_PACKAGE"] = "zerv-version"
-    # here and not in a fixture, so a read at import is checked too
     encoding_check = pytest.MonkeyPatch()
     refuse_default_encoding_for_non_ascii(encoding_check)
     config.add_cleanup(encoding_check.undo)

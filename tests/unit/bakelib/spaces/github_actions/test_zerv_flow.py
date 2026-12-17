@@ -2475,8 +2475,8 @@ class TestDeployJobs:
             or "write" in job.get("permissions", {}).values()
             or (name.startswith("deploy-") and not job.get("with", {}).get("dry_run"))
         }
-        # test writes only its token for Codecov, whose upload step reads the event itself
-        writes.pop("test", None)
+        coverage_upload_job = "test"
+        writes.pop(coverage_upload_job, None)
         assert "tag-pre-release" in writes
         assert all(NOT_BY_HAND in job.get("if", "") for job in writes.values()), writes
 

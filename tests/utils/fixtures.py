@@ -212,7 +212,6 @@ def isolate_github_actions(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv("GITHUB_ACTIONS", raising=False)
     monkeypatch.setattr(bake_settings, "github_actions", False)
     monkeypatch.setattr(bake_settings, "github_event_name", None)
-    # both turn off lint's rerun of the format phase, here and in a bake the test starts
     for name, setting in (("CI", "ci"), ("PRE_COMMIT", "pre_commit")):
         monkeypatch.delenv(name, raising=False)
         monkeypatch.setattr(bake_settings, setting, False)

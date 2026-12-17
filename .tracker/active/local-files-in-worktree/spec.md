@@ -41,15 +41,15 @@ The maintainer saw these as assumptions and did not object:
 
 ## Facts
 
-- Orca's installed app resolves and copies `.worktreeinclude` when it creates a worktree. Read in its code on 2026-12-16, not run.
-- `claude --worktree` and subagent worktrees read the file; Claude Code's `EnterWorktree` tool did not, per an open bug report. From the backlog item, not checked again.
-- Git runs `post-checkout` on `git worktree add`, with the null ref as its first argument, but not with `--no-checkout`. Checked on 2026-12-16.
+- Orca's installed app resolves and copies `.worktreeinclude` when it creates a worktree. This was read in its code on 2026-12-16, and the app was not run.
+- `claude --worktree` and subagent worktrees read the file; Claude Code's `EnterWorktree` tool did not, per an open bug report. This comes from the backlog item and was not checked again.
+- Git runs `post-checkout` on `git worktree add`, with the null ref as its first argument, but not with `--no-checkout`. This was checked on 2026-12-16.
 
 ## Testing Decisions
 
 - The template snapshot, and a sync into a temp project that keeps the `repo` block.
 - A test that the managed `.gitignore` ignores every listed path, since the tools copy only gitignored files.
-- First, by hand, before any code: make a worktree with Orca and one with `claude --worktree` in a repo with a hand-written `.worktreeinclude` and dummy files, and check what arrives. If Orca copies nothing, stop and go back to the maintainer: decision 1 rests on it.
+- First, by hand, before any code: make a worktree with Orca and one with `claude --worktree` in a repo with a hand-written `.worktreeinclude` and dummy files, and check what arrives. If Orca copies nothing, stop and go back to the maintainer, because decision 1 rests on it.
 
 ## Out of Scope
 

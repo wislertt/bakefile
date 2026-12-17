@@ -233,7 +233,7 @@ class FormatsThenDeploys(Library):
             if len(self._ran) == 1:
                 raise typer.Exit(1)
 
-        return Steps({"fix": Step(fix, at="format")}, phases=["format"]).rerun_failed("format")
+        return Steps({"fix": Step(fix, at="format")}, phases=["format"]).rerun_on_failure("format")
 
     @stepped_command()
     def tidy_twice(self) -> Steps[Step]:
