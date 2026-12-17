@@ -252,5 +252,5 @@ def test_real_command(uv_project_folder: Path):
 
 ## Coverage Goals
 
-- Unit tests cover every line of `src/`. Only they run under coverage, and `bake test` writes the report to `htmlcov/`.
+- Unit tests cover every line of `src/`. Only they run under coverage, and `bake test` writes the report to `htmlcov/` and `coverage.xml`, the file Codecov and Sonar read.
 - Integration and e2e tests cover critical user workflows, without coverage.
