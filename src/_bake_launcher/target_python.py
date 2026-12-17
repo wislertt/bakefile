@@ -121,8 +121,8 @@ def sync_script_env(bakefile_path: Path, run_uv: UvRunner, *flags: str) -> Path:
     # --inexact keeps what `bakefile pip install` added; --quiet hides only the JSON preview warning
     sync_flags = ["--frozen", "--inexact", "--quiet", "--output-format", "json", *flags]
     repair = (
-        f"If uv cannot read {bakefile_path.name}.lock, delete it and run `bakefile lock`. "
-        "Otherwise fix the error above and retry."
+        f"If {bakefile_path.name}.lock is out of date, run `bakefile lock`. "
+        "If uv cannot read it, delete it first. Otherwise fix the error above and retry."
     )
     stdout = _run_script_uv(bakefile_path, run_uv, "sync", *sync_flags, repair=repair)
 

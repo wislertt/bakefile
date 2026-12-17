@@ -145,6 +145,7 @@ def test_bake_reports_an_inline_header_ahead_of_its_lock(
     assert run.result.returncode == 1
     assert "Hello world!" not in run.result.stdout
     assert run.result.stderr.count("No module named 'iniconfig'") == 1
+    assert "lists the package, then run `bakefile lock`" in run.result.stderr
     assert _uv_commands(run) == ["sync --script"]
     assert "uv sync" not in run.result.stderr
     assert script_envs(sandbox) == envs_before
@@ -203,7 +204,7 @@ def test_an_inline_environment_follows_its_lock(
     assert (site_packages(env) / "pluggy").is_dir(), "bake removed what bakefile pip installed"
 
 
-REPAIR_THE_LOCK = "bakefile.py.lock, delete it and run `bakefile lock`"
+REPAIR_THE_LOCK = "out of date, run `bakefile lock`. If uv cannot read it, delete it first."
 
 
 def test_a_failed_sync_stops_bake_but_not_the_repair_commands(
@@ -223,10 +224,19 @@ def test_a_failed_sync_stops_bake_but_not_the_repair_commands(
     assert _uv_commands(run) == ["sync --script"]
     assert run.subprocesses("reinvoke") == []
 
-    which = run_cell(["bakefile", "which"], cwd=bakefile.parent)
-    assert which.result.returncode == 2
-    assert which.result.stderr.count(REPAIR_THE_LOCK) == 1
-    assert "add-inline" not in which.result.stdout
+    for argv in (
+        ["bake", "-vv", "hello"],
+        ["bakefile", "which"],
+        ["bakefile", "env", "greeting"],
+        ["bakefile", "find-python"],
+        ["bakefile", "run", "bake"],
+        ["bakefile", "pip", "list"],
+        ["bakefile", "venv"],
+    ):
+        stopped = run_cell(argv, cwd=bakefile.parent)
+        assert stopped.result.returncode == 2, argv
+        assert stopped.result.stderr.count(REPAIR_THE_LOCK) == 1, argv
+        assert "add-inline" not in stopped.result.stdout, argv
 
     shown = run_cell(["bakefile", "--help"], cwd=bakefile.parent)
     assert shown.result.returncode == 0, shown.result.stderr
@@ -236,6 +246,27 @@ def test_a_failed_sync_stops_bake_but_not_the_repair_commands(
     locked = run_cell(["bakefile", "lock"], cwd=bakefile.parent)
     assert locked.result.returncode == 0, locked.result.stderr
     assert run_cell(["bake", "hello"], cwd=bakefile.parent).result.returncode == 0
+
+
+@ubuntu_only
+def test_the_repair_advice_fixes_a_lock_made_for_another_python(
+    sandbox: StartupSandbox, run_cell: RunCell
+) -> None:
+    bakefile = build_inline(sandbox, sandbox.root / "outdated", bakefile=MATRIX_BAKEFILE)
+    text = bakefile.read_text(encoding="utf-8")
+    [requires] = [line for line in text.splitlines() if line.startswith("# requires-python")]
+    bakefile.write_text(text.replace(requires, '# requires-python = ">=3.14"'), encoding="utf-8")
+    sandbox.run(["uv", "lock", "--script", "bakefile.py"], cwd=bakefile.parent)
+    bakefile.write_text(text.replace(requires, '# requires-python = "==3.12.*"'), encoding="utf-8")
+
+    run = run_cell(["bake", "hello"], cwd=bakefile.parent)
+    assert run.result.returncode == 2
+    assert run.result.stderr.count(REPAIR_THE_LOCK) == 1
+
+    locked = run_cell(["bakefile", "lock"], cwd=bakefile.parent)
+    assert locked.result.returncode == 0, locked.result.stderr
+    run = run_cell(["bake", "hello"], cwd=bakefile.parent)
+    assert run.result.returncode == 0, run.result.stderr
 
 
 @pytest.mark.parametrize("source", ["environment", "uv.toml"])

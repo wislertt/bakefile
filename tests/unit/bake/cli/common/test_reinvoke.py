@@ -4,7 +4,6 @@ from typing import NamedTuple
 from unittest.mock import patch
 
 import pytest
-import typer
 
 from _bake_launcher.lazy_imports import EXIT_BAKEFILE_NOT_LOADED as NOT_LOADED
 from bake.cli.common import reinvocation
@@ -95,7 +94,7 @@ def test_reinvoke_graceful_degradation_on_error(
 
 
 @pytest.mark.parametrize("inline", [True, False], ids=["inline header", "project"])
-def test_a_failed_sync_stops_bake_only_for_an_inline_bakefile(
+def test_an_unexpected_error_stops_bake_only_for_an_inline_bakefile(
     inline: bool,
     tmp_path: Path,
     subprocess_mock: list[SubprocessCall],
@@ -107,11 +106,10 @@ def test_a_failed_sync_stops_bake_only_for_an_inline_bakefile(
     bakefile = tmp_path / "bakefile.py"
     bakefile.write_text('# /// script\n# dependencies = ["bakefile"]\n# ///\n' if inline else "")
 
-    with patch("bake.manage.find_python.find_python_path", side_effect=typer.Exit(2)):
+    with patch("bake.manage.find_python.find_python_path", side_effect=FileNotFoundError("uv")):
         if inline:
-            with pytest.raises(SystemExit) as exc_info:
+            with pytest.raises(FileNotFoundError):
                 reinvocation._reinvoke_with_detected_python(bakefile, cli_module="bake.cli.bake")
-            assert exc_info.value.code == 2
         else:
             reinvocation._reinvoke_with_detected_python(bakefile, cli_module="bake.cli.bake")
 
@@ -390,16 +388,3 @@ def test_detect_target_python_no_bakefile_when_missing() -> None:
         result = detect_target_python(Path("/nonexistent/bakefile.py"))
     assert result.status == "no_bakefile"
     assert result.python is None
-
-
-@pytest.mark.parametrize("inline", [True, False], ids=["inline header", "project"])
-def test_detect_target_python_stops_on_a_failed_inline_sync(inline: bool, tmp_path: Path) -> None:
-    bakefile = tmp_path / "bakefile.py"
-    bakefile.write_text('# /// script\n# dependencies = ["bakefile"]\n# ///\n' if inline else "")
-
-    with patch("bake.manage.find_python.find_python_path", side_effect=typer.Exit(2)):
-        if inline:
-            with pytest.raises(typer.Exit):
-                detect_target_python(bakefile)
-        else:
-            assert detect_target_python(bakefile).status == "no_project_python"

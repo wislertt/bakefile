@@ -173,6 +173,10 @@ class BakefileObject:
         }:
             console.err.print(f"[bold red]{exc_to_show.__class__.__name__}:[/bold red]", end=" ")
             console.err.print(exc_to_show)
+            if isinstance(exc_to_show, ModuleNotFoundError) and self.is_standalone_bakefile:
+                console.err.print(
+                    "Check that the inline header lists the package, then run `bakefile lock`."
+                )
             console.err.print(f"Searched in: {self.search_dir}\n")
         elif self.bake_log_verbosity < 1:
             console.err.print(f"[bold red]{exc_to_show.__class__.__name__}:[/bold red]", end=" ")

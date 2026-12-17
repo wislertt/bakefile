@@ -3,8 +3,6 @@ import sys
 from pathlib import Path
 from typing import TYPE_CHECKING, Literal, NamedTuple
 
-import typer
-
 from _bake_launcher.reinvoke import reinvoke
 from _bake_launcher.target_python import CliModule
 from bake.ui import console
@@ -61,8 +59,6 @@ def _reinvoke_with_detected_python(
         ):
             logger.debug("Failed to find Python for bakefile, continuing with current Python")
             return
-        if isinstance(e, typer.Exit):
-            raise SystemExit(e.exit_code) from None
         raise
 
     # 3. Compare with current Python (don't resolve symlinks - we want the venv Python)
@@ -94,13 +90,11 @@ def detect_target_python(bakefile_path: Path | None) -> DetectResult:
         logger.debug("No bakefile found, no target detected")
         return DetectResult("no_bakefile", None)
 
-    from bake.manage.find_python import find_python_path, is_standalone_bakefile
-
     try:
+        from bake.manage.find_python import find_python_path
+
         target_python = find_python_path(bakefile_path)
-    except Exception as e:
-        if isinstance(e, typer.Exit) and is_standalone_bakefile(bakefile_path):
-            raise
+    except Exception:
         logger.debug("Failed to find Python for bakefile, no target detected")
         return DetectResult("no_project_python", None)
 

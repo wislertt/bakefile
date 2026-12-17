@@ -2,7 +2,6 @@ import logging
 import subprocess
 from pathlib import Path
 
-import typer
 from rich.text import Text
 
 from _bake_launcher import inline
@@ -110,7 +109,7 @@ def find_python_path(
 
     if lookup.error is not None:
         _print_script_env_error(lookup.error)
-        raise typer.Exit(lookup.error.exit_code)
+        raise SystemExit(lookup.error.exit_code)
 
     python_path = lookup.python
     if python_path and lookup.standalone:

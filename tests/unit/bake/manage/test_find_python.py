@@ -7,7 +7,6 @@ from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 import pytest
-import typer
 
 from _bake_launcher.target_python import ScriptEnvError, find_project_python, sync_script_env
 from _bake_launcher.target_python import can_import as _can_import
@@ -680,7 +679,14 @@ class TestSyncScriptEnv:
         ):
             sync_script_env(tmp_path / DEFAULT_FILE_NAME, run_uv_captured)
 
-        assert "bakefile.py.lock, delete it and run `bakefile lock`" in str(exc_info.value)
+        assert "bakefile.py.lock is out of date, run `bakefile lock`" in str(exc_info.value)
+
+    def test_an_environment_uv_deleted_names_no_cache(self, tmp_path: Path) -> None:
+        with (
+            patch("bake.manage.find_python.run_uv", return_value=_synced(tmp_path / "gone")),
+            pytest.raises(ScriptEnvError, match="UV_NO_CACHE"),
+        ):
+            sync_script_env(tmp_path / DEFAULT_FILE_NAME, run_uv_captured)
 
     @pytest.mark.parametrize("stdout", ["", "not json", "[]", '{"sync": {}}', '{"sync": null}'])
     def test_unreadable_output_stops_with_a_plain_error(
@@ -691,11 +697,11 @@ class TestSyncScriptEnv:
         done = subprocess.CompletedProcess(["uv", "sync"], 0, stdout=stdout, stderr="")
         with (
             patch("bake.manage.find_python.run_uv", return_value=done),
-            pytest.raises(typer.Exit) as exc_info,
+            pytest.raises(SystemExit) as exc_info,
         ):
             find_python_path(bakefile_path)
 
-        assert exc_info.value.exit_code == 1
+        assert exc_info.value.code == 1
         assert "cannot read the JSON output of `uv sync`" in capfd.readouterr().err
 
 
