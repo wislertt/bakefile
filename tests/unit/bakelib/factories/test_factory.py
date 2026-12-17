@@ -72,7 +72,8 @@ BASE_SKILLS = (
     "its work done, unless it has no fact to report. "
     "Read `docs/agents/debrief.md` before writing it.\n"
     '- **Retro**: read "Running a retro" in `docs/agents/steering.md` before a retro; '
-    "it replaces a skill's own retro steps.\n"
+    "it replaces steps 2 to 4 of the retro skill, so its step 1 "
+    "(load `writing-for-agents`) still runs.\n"
 )
 SKILLS_HEAD = "## Agent skills\n\n"
 SKILLS = f"{SKILLS_HEAD}{TRACKER_SKILLS}{BASE_SKILLS}"
@@ -1030,7 +1031,10 @@ class TestSteering:
             re.MULTILINE,
         )
         assert ("Why a decision was made", "an ADR in `docs/adr/`") in homes
-        assert ("How the system works now", "`docs/reference/`, or a module's README") in homes
+        assert (
+            "A doc for internal contributors, such as how the system works now",
+            "`docs/reference/`, or a module's README",
+        ) in homes
 
     def test_the_route_step_checks_for_a_rule_already_written(self, project: Path) -> None:
         _bake(project, "mc", "sync")
@@ -1912,11 +1916,12 @@ class TestLintTracker:
             "debrief it fixes; add <YYYY-MM-DD>-review.md to this folder"
         ) in err
 
+    @pytest.mark.parametrize("review", ["2026-12-07-review.md", "2026-12-07-review-02.md"])
     def test_a_review_fix_debrief_beside_a_review_debrief_passes(
-        self, project: Path, capsys: pytest.CaptureFixture
+        self, project: Path, capsys: pytest.CaptureFixture, review: str
     ) -> None:
         _bake(project, "mc", "sync")
-        _write(project, ".tracker/active/feat/debriefs/2026-12-07-review.md", NOTE)
+        _write(project, f".tracker/active/feat/debriefs/{review}", NOTE)
         _write(project, ".tracker/active/feat/debriefs/2026-12-08-review-fix.md", NOTE)
         _write(project, ".tracker/active/feat/debriefs/2026-12-08-02-review-fix.md", NOTE)
         capsys.readouterr()
@@ -1924,6 +1929,35 @@ class TestLintTracker:
         code = _lint(project)
 
         assert code == 0, strip_ansi(capsys.readouterr().err)
+
+    def test_a_numbered_review_fix_needs_the_review_of_its_round(
+        self, project: Path, capsys: pytest.CaptureFixture
+    ) -> None:
+        _bake(project, "mc", "sync")
+        _write(project, ".tracker/active/feat/debriefs/2026-12-07-review.md", NOTE)
+        _write(project, ".tracker/active/feat/debriefs/2026-12-07-review-fix-02.md", NOTE)
+        capsys.readouterr()
+
+        code = _lint(project)
+
+        assert code != 0
+        assert (
+            ".tracker/active/feat/debriefs: a review-fix debrief needs the Automated review "
+            "debrief it fixes; add <YYYY-MM-DD>-review-02.md to this folder"
+        ) in strip_ansi(capsys.readouterr().err)
+
+    @pytest.mark.parametrize("name", ["2026-12-07-review-01.md", "2026-12-07-review-fix-01.md"])
+    def test_a_round_numbered_below_02_fails(
+        self, project: Path, capsys: pytest.CaptureFixture, name: str
+    ) -> None:
+        _bake(project, "mc", "sync")
+        _write(project, f".tracker/active/feat/debriefs/{name}", NOTE)
+        capsys.readouterr()
+
+        code = _lint(project)
+
+        assert code != 0
+        assert f"debriefs/{name}: a debrief must be named" in strip_ansi(capsys.readouterr().err)
 
     def test_every_problem_is_reported(self, project: Path, capsys: pytest.CaptureFixture) -> None:
         _bake(project, "mc", "sync")
@@ -1936,6 +1970,22 @@ class TestLintTracker:
         err = strip_ansi(capsys.readouterr().err)
         assert ".tracker/stray.md:" in err
         assert ".tracker/active/feat/issues/1-x.md:" in err
+
+    def test_a_problem_prints_under_its_step_row(
+        self, project: Path, capsys: pytest.CaptureFixture
+    ) -> None:
+        _bake(project, "mc", "sync")
+        _write(project, ".tracker/active/feat/issues/01-x.md", "# X\n\n**Status:** ready\n")
+        capsys.readouterr()
+
+        _lint(project)
+
+        err = strip_ansi(capsys.readouterr().err)
+        assert re.search(
+            r"● tracker-layout\n✗ \.tracker/active/feat/issues/01-x\.md: no `Status:` line.*\n"
+            r"✗ tracker-layout +exit 2",
+            err,
+        ), err
 
     @pytest.mark.parametrize("folder", [".tracker", ".tracker/active"])
     def test_a_missing_folder_passes_the_layout_check(
@@ -2494,6 +2544,8 @@ class TestLintSteering:
         _bake(project, "mc", "sync")
         _write(project, ".tracker/active/feat/debriefs/2026-12-07-01-implement.md", NOTE * 10)
         _write(project, ".tracker/active/feat/debriefs/2026-12-07-review.md", NOTE)
+        _write(project, ".tracker/active/feat/debriefs/2026-12-07-review-02.md", NOTE)
+        _write(project, ".tracker/active/feat/debriefs/2026-12-07-review-fix-02.md", NOTE)
         _write(project, ".tracker/archive/old/debriefs/2026-12-06-review.md", NOTE)
         _write(project, ".tracker/archive/old/debriefs/2026-12-06-03-review-fix.md", NOTE)
         _write(project, ".tracker/archive/2026-12-07-small-fix.md", f"{NOTE}\n{NOTE}")
@@ -2537,7 +2589,9 @@ class TestLintSteering:
                 ".tracker/active/feat/debriefs/notes.md",
                 NOTE,
                 ".tracker/active/feat/debriefs/notes.md: a debrief must be named "
-                "<YYYY-MM-DD>-<NN>-<task>.md or <YYYY-MM-DD>-<task>.md, <task> one of "
+                "<YYYY-MM-DD>-<NN>-<task>.md, <YYYY-MM-DD>-<task>.md, or "
+                "<YYYY-MM-DD>-review-<NN>.md or <YYYY-MM-DD>-review-fix-<NN>.md with <NN> "
+                "from 02, <task> one of "
                 "implement, review, review-fix, follow-up; rename it",
             ),
             (

@@ -36,4 +36,4 @@
 - **Triage labels**: canonical names, unchanged. Read `docs/agents/triage-labels.md` before labelling a ticket.
 - **Domain docs**: multi-context. Read `docs/agents/domain.md` before naming a new class, command, option or step, or exploring code.
 - **Debrief**: every session that changes the repo writes one before it reports its work done, unless it has no fact to report. Read `docs/agents/debrief.md` before writing it.
-- **Retro**: read "Running a retro" in `docs/agents/steering.md` before a retro; it replaces a skill's own retro steps.
+- **Retro**: read "Running a retro" in `docs/agents/steering.md` before a retro; it replaces steps 2 to 4 of the retro skill, so its step 1 (load `writing-for-agents`) still runs.

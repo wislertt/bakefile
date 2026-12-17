@@ -1,0 +1,4 @@
+- **Automated checks**: `src/bakelib/factories/tracker/layout.py` now accepts `<YYYY-MM-DD>-review-fix-<NN>.md`, pairs it with `<YYYY-MM-DD>-review-<NN>.md` in the missing-review check, and rejects a round below `02`.
+- **Stale steering**: `src/bake/ui/README.md` now says `console.error(fold=True)` does nothing in GitHub Actions, where the `::error::` annotation prints at once.
+- **Human correction**: the acceptance-box line sat only under Wayfinding's Resolve in the managed `docs/agents/issue-tracker.md`, which ordinary tickets never reach; it moved to the general `Status:` rules.
+- **Stale steering**: the managed `docs/agents/debrief.md` named only `<YYYY-MM-DD>-review.md` as the review a review-fix needs; it now says a `review-fix-<NN>` needs a `review-<NN>` in the same folder, matched by number, not by date.
