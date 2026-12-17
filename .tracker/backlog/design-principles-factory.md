@@ -14,7 +14,7 @@ Raised on 2026-12-15, while grilling the `github-settings` spec: the user kept a
 - The doc is named for its content, the class for the file.
 - The doc lists no area docs. It holds one fixed sentence: rules for one area are in the Principles section of that area's README, and `AGENTS.md` points to each. A list would be a second home for the `AGENTS.md` pointers (Factory principle 2).
 - `DesignPrinciplesFactory` adds a lint step through `_get_lint_steps`, as `LocalMarkdownTrackerFactory` does (`src/bakelib/factories/tracker/local_markdown.py:57`): `bake lint` fails when a README with a `## Principles` heading has no `Read …` line in `AGENTS.md`. It reuses the `Read`-line parsing in `src/bakelib/factories/steering_check.py`. A repo without the part gets no such check.
-- Folder meanings: `docs/reference/` is docs for internal contributors, `docs/agents/` docs for agents, `docs/site/` docs for users. The managed `docs/agents/steering.md` template (`src/bakelib/factories/managed/steering.md`) says `docs/reference/` is "How the system works now", which is narrower. Fixing that wording, and its copy in the "Which home for which content" list of `src/bakelib/factories/_docs/base-factory.md`, is part of this item.
+- Folder meanings: `docs/reference/` is docs for internal contributors, `docs/agents/` docs for agents, `docs/site/` docs for users. Done on 2026-12-17: the "Which home for which content" line in the managed `docs/agents/steering.md` template and its copy in `src/bakelib/factories/_docs/base-factory.md` now call `docs/reference/` docs for internal contributors, not only "How the system works now".
 
 ## Seed for bakefile's own doc
 
@@ -25,6 +25,7 @@ bakefile adds `DesignPrinciplesFactory` to its bakebook and seeds the doc with:
 - On a clash between two declarations, fail and name both sides.
 - An opinionated feature is opt-in; a base class ships no taste default.
 - Test a managed-content feature by a sync into a temp project plus template tests.
+- Before tracking state about a wrapped tool, run and time its own command (wislertt/bakefile#222).
 
 ## Work
 
@@ -37,4 +38,3 @@ Follow "Adding or changing a file" in `src/bakelib/factories/README.md`: an entr
 - How much of the doc is managed: only the header and the two-layer convention (fixed), with the rules in an Editable block, or something patterned.
 - How the `AGENTS.md` pointer and the Steering rows reach the templates from an optional part: through existing seams on `FactoryPart` or new Template hooks.
 - How the retro prunes it: whether Prune reads it every retro, what promotes an area rule to the cross-cutting doc (second area seen) and what demotes or cuts one, and which debrief labels route to it in the Steering map.
-- Whether the `docs/reference/` wording fix lands on its own first, since it is a one-line template change independent of the new part.

@@ -13,7 +13,7 @@ def report_problems(problems: Iterable[str]) -> None:
     if not found:
         return
     for problem in found:
-        console.error(problem, markup=False)
+        console.error(problem, markup=False, fold=True)
     raise typer.Exit(EXIT_ERROR)
 
 
