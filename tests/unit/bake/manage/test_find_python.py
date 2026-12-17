@@ -868,12 +868,12 @@ class TestResyncScriptEnv:
 
         assert (tmp_path / "env" / "bake-synced.lock").read_text() == "lock b"
 
-    def test_a_sync_succeeds_when_the_lock_cannot_be_recorded(self, tmp_path: Path) -> None:
+    def test_a_sync_succeeds_when_the_synced_lock_cannot_be_written(self, tmp_path: Path) -> None:
         bakefile_path = tmp_path / DEFAULT_FILE_NAME
         bakefile_path.write_text(_INLINE_BAKEFILE)
         (tmp_path / f"{DEFAULT_FILE_NAME}.lock").write_text("lock a")
         python = tmp_path / "env" / "bin" / "python"
-        # a folder in the recorded lock's place can be neither unlinked nor written on any platform
+        # a folder in the synced lock's place can be neither unlinked nor written on any platform
         (tmp_path / "env" / "bake-synced.lock").mkdir(parents=True)
 
         with (
@@ -890,7 +890,7 @@ class TestResyncScriptEnv:
             pytest.param("lock a", True, id="environment that failed in the re-invocation"),
         ],
     )
-    def test_a_failed_sync_leaves_no_recorded_lock(
+    def test_a_failed_sync_leaves_no_synced_lock(
         self, tmp_path: Path, synced: str, reinvoked: bool
     ) -> None:
         bakefile_path = tmp_path / DEFAULT_FILE_NAME
@@ -898,8 +898,8 @@ class TestResyncScriptEnv:
         (tmp_path / f"{DEFAULT_FILE_NAME}.lock").write_text("lock a")
         python = tmp_path / "env" / "bin" / "python"
         python.parent.mkdir(parents=True)
-        recorded = tmp_path / "env" / "bake-synced.lock"
-        recorded.write_text(synced)
+        synced_lock = tmp_path / "env" / "bake-synced.lock"
+        synced_lock.write_text(synced)
         failure = subprocess.CalledProcessError(1, ["uv", "sync"])
 
         with (
@@ -913,7 +913,7 @@ class TestResyncScriptEnv:
                 with pytest.raises(subprocess.CalledProcessError):
                     find_python_path(bakefile_path)
 
-        assert not recorded.exists()
+        assert not synced_lock.exists()
 
     def test_a_failed_sync_returns_none(self, tmp_path: Path) -> None:
         bakefile_path = tmp_path / DEFAULT_FILE_NAME
