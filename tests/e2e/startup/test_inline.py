@@ -10,7 +10,6 @@ from tests.utils.startup_e2e import (
     RunCell,
     StartupSandbox,
     build_inline,
-    echoed,
     gut,
     many_script_envs,
     script_env_of,
@@ -232,7 +231,7 @@ def test_a_failed_sync_stops_bake_but_not_the_repair_commands(
     shown = run_cell(["bakefile", "--help"], cwd=bakefile.parent)
     assert shown.result.returncode == 0, shown.result.stderr
     synced = run_cell(["bakefile", "sync"], cwd=bakefile.parent)
-    assert echoed("uv sync --script bakefile.py") in synced.result.stderr
+    assert "uv sync --script bakefile.py  exit 2" in synced.result.stderr
     lock.unlink()
     locked = run_cell(["bakefile", "lock"], cwd=bakefile.parent)
     assert locked.result.returncode == 0, locked.result.stderr
