@@ -1,4 +1,5 @@
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -23,3 +24,52 @@ def test_pre_commit_lists_untracked_files_and_folders_only(
 
     with context(chdir=tmp_path):
         assert sorted(PythonSpace()._untracked_paths()) == ["new dir/", "pkg/new.py"]
+
+
+def _project(
+    project: Path, monkeypatch: pytest.MonkeyPatch, files: dict[str, str], tracked: list[str]
+) -> None:
+    subprocess.run(["git", "init", "-q"], cwd=project, check=True)
+    (project / "pyproject.toml").write_text(
+        '[project]\nname = "probe"\nversion = "0"\ndependencies = []\n', encoding="utf-8"
+    )
+    for name, text in files.items():
+        (project / name).parent.mkdir(parents=True, exist_ok=True)
+        (project / name).write_text(text, encoding="utf-8")
+    subprocess.run(["git", "add", "pyproject.toml", *tracked], cwd=project, check=True)
+    monkeypatch.chdir(project)
+    monkeypatch.setattr(bake_settings, "pre_commit", True)
+
+
+def _tool(name: str) -> str:
+    return str(Path(sys.executable).parent / name)
+
+
+def test_ty_skips_untracked_files_with_spaces_and_brackets(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    bad = 'x: int = "s"\n'
+    files = {"ok.py": "x: int = 1\n", "new dir/a.py": bad, "pkg/[new].py": bad}
+    _project(tmp_path, monkeypatch, files, tracked=["ok.py"])
+
+    with context(chdir=tmp_path):
+        args = PythonSpace()._ty_check_args()
+    result = subprocess.run(f"{_tool('ty')} check {args}", shell=True, cwd=tmp_path, check=False)
+
+    assert result.returncode == 0
+
+
+def test_deptry_skips_an_untracked_file_but_not_a_tracked_file_it_prefixes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture
+) -> None:
+    files = {"pkg/a.py": "import requests\n", "pkg/a": "", "new.py": "import numpy\n"}
+    _project(tmp_path, monkeypatch, files, tracked=["pkg/a.py"])
+
+    with context(chdir=tmp_path):
+        args = PythonSpace()._deptry_args()
+    result = subprocess.run(f"{_tool('deptry')} {args}", shell=True, cwd=tmp_path, check=False)
+
+    out = capfd.readouterr()
+    assert result.returncode == 1
+    assert "'requests'" in out.out + out.err
+    assert "'numpy'" not in out.out + out.err

@@ -1,4 +1,3 @@
-import glob
 import importlib.util
 import os
 import re
@@ -183,13 +182,17 @@ class PythonSpace(BaseSpace):
             args = f"--python {venv} {args}"
         return " ".join(["uv", *tool_run_args(tool), subcommand, args])
 
-    def _python_tool_step(self, tool: str, subcommand: str, args: str, **kwargs) -> LintStep:
+    def _python_tool_step(
+        self, tool: str, subcommand: str, args: str | Callable[[], str], **kwargs
+    ) -> LintStep:
         return LintStep(
-            lambda: self._python_run(self._python_tool_cmd(tool, subcommand, args)), **kwargs
+            lambda: self._python_run(
+                self._python_tool_cmd(tool, subcommand, args if isinstance(args, str) else args())
+            ),
+            **kwargs,
         )
 
     def _untracked_paths(self) -> list[str]:
-        # under the pre-commit hook, work not yet added must not fail a commit of the rest
         if not bake_settings.pre_commit:
             return []
         result = self._python_run(
@@ -203,7 +206,9 @@ class PythonSpace(BaseSpace):
         return [path for path in (result.stdout or "").split("\0") if path]
 
     def _ty_check_args(self) -> str:
-        excludes = [f"--exclude {shlex.quote(glob.escape(p))}" for p in self._untracked_paths()]
+        # ty rejects the [*] form of glob.escape
+        globs = [re.sub(r"[^A-Za-z0-9._/-]", r"\\\g<0>", p) for p in self._untracked_paths()]
+        excludes = [f"--exclude {shlex.quote(glob)}" for glob in globs]
         return " ".join(["--error-on-warning --no-progress", *excludes, "."])
 
     def _deptry_args(self) -> str:
@@ -214,7 +219,10 @@ class PythonSpace(BaseSpace):
         config = tomllib.loads(pyproject.read_text(encoding="utf-8")) if pyproject.exists() else {}
         # --extend-exclude on the command line replaces the one in pyproject.toml
         patterns = config.get("tool", {}).get("deptry", {}).get("extend_exclude", [])
-        patterns += [re.escape(path).replace("/", r"[/\\]") for path in untracked]
+        patterns += [
+            re.escape(path).replace("/", r"[/\\]") + ("" if path.endswith("/") else "$")
+            for path in untracked
+        ]
         return " ".join([".", *(f"--extend-exclude {shlex.quote(p)}" for p in patterns)])
 
     def _ruff_check_args(self) -> str:
@@ -227,8 +235,7 @@ class PythonSpace(BaseSpace):
         cwd = project_cwd(self.python_project_dir)
         formatter = partial(self._command_lint_step, tier="fast", at="format", cwd=cwd)
         tool_formatter = partial(self._python_tool_step, tier="fast", at="format")
-        # built when the step runs, since the untracked files are read then
-        check = partial(LintStep, tier="fast", at="check", parallel=True)
+        tool_check = partial(self._python_tool_step, tier="fast", at="check", parallel=True)
         return (
             super()
             ._get_lint_steps(**options)
@@ -240,13 +247,12 @@ class PythonSpace(BaseSpace):
                     ),
                     "ruff-format": tool_formatter("ruff", "format", "--exit-non-zero-on-format ."),
                     "ruff-check": tool_formatter("ruff", "check", self._ruff_check_args()),
-                    "ty": check(
-                        lambda: self._python_run(
-                            self._python_tool_cmd("ty", "check", self._ty_check_args())
-                        )
-                    ),
-                    "deptry": check(
-                        lambda: self._python_run(f"uv run deptry {self._deptry_args()}")
+                    "ty": tool_check("ty", "check", self._ty_check_args),
+                    "deptry": LintStep(
+                        lambda: self._python_run(f"uv run deptry {self._deptry_args()}"),
+                        tier="fast",
+                        at="check",
+                        parallel=True,
                     ),
                 }
             )
