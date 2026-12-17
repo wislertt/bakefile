@@ -13,6 +13,7 @@ from _bake_launcher.target_python import can_import as _can_import
 from _bake_launcher.target_python import find_bakefile_python, find_project_python
 from _bake_launcher.target_python import find_project_root as _find_project_root
 from bake.manage.find_python import (
+    StaleScriptEnvError,
     find_python_path,
     is_standalone_bakefile,
     resync_script_env,
@@ -164,7 +165,7 @@ def test_find_python_with_inline_metadata_with_lock_without_venv(
     assert assert_bakefile_level_python_exe(python_path)
 
     with xfail_on_local_failure(warning=STALE_UV_CACHE_WARNING):
-        assert count_message_in_logs(logs, message=r"\[run\].*uv") == 3
+        assert count_message_in_logs(logs, message=r"\[run\].*uv") == 4
         assert has_messages_in_logs(
             logs,
             [
@@ -940,6 +941,27 @@ class TestResyncScriptEnv:
         assert result is None
         create.assert_not_called()
         assert "Re-syncing" not in capfd.readouterr().err
+
+
+@pytest.mark.parametrize("lock_changed", [True, False])
+def test_a_failed_sync_of_an_env_uv_rejects_is_stale_only_when_the_lock_changed(
+    empty_project_folder: Path, lock_changed: bool
+) -> None:
+    bakefile_path = empty_project_folder / DEFAULT_FILE_NAME
+    find_python_path(bakefile_path)
+    header = re.sub(
+        r"requires-python = .*", 'requires-python = ">=3.99"', bakefile_path.read_text()
+    )
+    assert "3.99" in header
+    bakefile_path.write_text(header)
+    if lock_changed:
+        with bakefile_path.with_name(f"{DEFAULT_FILE_NAME}.lock").open("a") as lock:
+            lock.write("# changed\n")
+
+    with pytest.raises(typer.Exit) as exc_info:
+        find_python_path(bakefile_path)
+
+    assert isinstance(exc_info.value, StaleScriptEnvError) is lock_changed
 
 
 def test_find_python_path_counts_script_envs_in_the_envs_own_cache(

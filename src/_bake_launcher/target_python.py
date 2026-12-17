@@ -157,6 +157,18 @@ def find_bakefile_python(bakefile_path: Path, run_uv: UvRunner) -> Path | None:
     return python_path
 
 
+def _find_rejected_script_env(bakefile_path: Path, run_uv: UvRunner) -> Path | None:
+    # uv names an environment whose Python no longer fits requires-python only in its log
+    result = traced_uv(
+        run_uv, ["python", "find", "-v", "--script", bakefile_path.name], bakefile_path.parent
+    )
+    match = re.search(r"Checking for Python environment at: (.+)", result.stderr)
+    python_path = Path(match.group(1).strip()) / "bin" / "python" if match else None
+    if python_path and is_bakefile_script_env(python_path, bakefile_path.name):
+        return python_path
+    return None
+
+
 def _foreign_virtual_env_override(project_root: Path) -> UvEnv | None:
     virtual_env = os.environ.get("VIRTUAL_ENV")
     if not virtual_env or Path(virtual_env).resolve().is_relative_to(project_root.resolve()):
@@ -227,6 +239,10 @@ def find_target_python(
         logger.debug("Bakefile has inline metadata -> bakefile-level Python")
         # `uv python find --script` checks the interpreter, not the packages, so a gutted env passes
         python_path = find_bakefile_python(bakefile_path, run_uv)
+        if python_path is None and find_bakefile_lock(bakefile_path):
+            rejected = _find_rejected_script_env(bakefile_path, run_uv)
+            if rejected and not script_env_matches_lock(rejected, bakefile_path):
+                return TargetPythonLookup(standalone=True, python=None, stale_python=rejected)
         if python_path and not script_env_matches_lock(python_path, bakefile_path):
             logger.debug("Script environment was synced from another bakefile lock")
             return TargetPythonLookup(standalone=True, python=None, stale_python=python_path)
