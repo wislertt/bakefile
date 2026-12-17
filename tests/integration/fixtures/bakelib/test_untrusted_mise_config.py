@@ -17,6 +17,8 @@ def untrusted_mise_repo(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path
     for name in ("CI", "GITHUB_ACTIONS", "CONTINUOUS_INTEGRATION", "MISE_YES"):
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setenv("MISE_TRUSTED_CONFIG_PATHS", str(tmp_path / "elsewhere"))
+    # keeps mise's trust store, which records trust, out of the user's home
+    monkeypatch.setenv("MISE_STATE_DIR", str(tmp_path / "mise-state"))
     repo = tmp_path / "repo"
     repo.mkdir()
     # mise asks for trust only for a config that sets env, hooks or templates
