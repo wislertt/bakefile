@@ -130,6 +130,8 @@ class StartupSandbox:
     @property
     def env(self) -> dict[str, str]:
         return {
+            # sandbox projects have no .python-version, so pin the matrix Python over PATH's first
+            "UV_PYTHON": sys.executable,
             "UV_CACHE_DIR": str(self.uv_cache),
             "BAKE_CONFIG_DIR": str(self.config_dir),
             "XDG_CONFIG_HOME": str(self.config_dir),
