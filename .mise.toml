@@ -6,7 +6,7 @@ age = "latest"
 bitwarden-secrets-manager = "latest"
 bun = "latest"
 fnox = "latest"
-# TODO: back to latest (or arbitre) once mise accepts the arbitre signing identity
+# WAITING(2026-12-25): back to latest or arbitre, jactionlint's new name, once mise accepts its signer: https://github.com/jdx/mise/releases/tag/v2026.12.11
 jactionlint = "2.7.2"
 "npm:actions-up" = "latest"
 "npm:mint" = "latest"
