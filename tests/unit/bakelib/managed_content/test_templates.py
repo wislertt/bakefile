@@ -215,6 +215,9 @@ steps:
 """
 
 
+STEPS_JOB_MISE_PIN = "924e7c586e33d7d4bae9c14e26c5d22e2beb6e78"
+
+
 class ZervFlowStepsSpace(ManagedFlow):
     zerv_flow = ZervFlowJobs(
         ci=ZervFlowWorkflow(
@@ -375,6 +378,19 @@ def test_every_workflow_template_has_a_pedantic_case() -> None:
 @pytest.mark.parametrize("case", WORKFLOW_CASES, ids=str)
 def test_workflow_template_passes_jactionlint_pedantic(case: TemplateCase, tmp_path: Path) -> None:
     SUITE.assert_passes_jactionlint(case, tmp_path, config_file=JACTIONLINT_CONFIG)
+
+
+@pytest.mark.parametrize("case", WORKFLOW_CASES, ids=str)
+def test_workflow_setup_mise_steps_require_a_mise_that_reads_the_lock(case: TemplateCase) -> None:
+    expected = (SUITE.expected_dir / f"{case.expected_name}.expected").read_text(encoding="utf-8")
+    # STEPS_JOB is a repo's own job, which bakelib does not write
+    steps = [
+        step
+        for step in expected.split("\n\n")
+        if "name: setup-mise" in step and STEPS_JOB_MISE_PIN not in step
+    ]
+
+    assert [step for step in steps if 'min_version: "2026.12.9"' not in step] == []
 
 
 OXFMT_CONFIG = "oxfmt.config.ts"

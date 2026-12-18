@@ -97,7 +97,7 @@ A broken upstream release now costs nothing: `mise upgrade` warns that it could 
 - Experiments on 2026-12-18 with mise 2026.12.9 on macOS arm64 and in Docker Linux amd64 and arm64, plus mise-action v5.6.0's source (`138657d`), read on 2026-12-18. Each "Measured" above comes from them.
 - About 7 lock sections change per tool per update, so `bake update` diffs grow.
 - A lock written by a Mac mise less than 24 hours old with a new lock format can fail CI until mise-action's 24-hour release age lets it install that mise, or bakelib raises `min_version`. Lock format changes are rare (format 4 in 2026.11.1; format 6 only for locked skills).
-- Open for the implementer to check: whether `mise upgrade` removes the old version's dependency folder (`lockfile_auto_prune` is on by default).
+- Checked on 2026-12-18 with mise 2026.12.11: `mise upgrade` removes the old version's dependency folder. A scratch `npm:mint` locked at 4.3.166, then upgraded under `latest`, kept only `.mise/locks/npm-mint/4.3.187/`; bakefile's own `bake update` (`npm:mint` 4.3.166 to 4.3.187) left one folder per tool. Nothing to act on.
 
 ## Maintainer's answers (2026-12-18)
 

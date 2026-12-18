@@ -46,6 +46,7 @@ SETUP_STEPS = """\
   uses: jdx/mise-action@ea69a564b0fc6275e517b0f8e00bb1c5cb3cbedd # v5.6.1
   with:
       cache: false # a publishing job restores no cache
+      min_version: "2026.12.9" # a cached older mise may not read mise.lock
 
 {install}- name: setup-path
   run: echo "$GITHUB_WORKSPACE/.venv/bin" >> "$GITHUB_PATH"
