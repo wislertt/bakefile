@@ -17,8 +17,8 @@ def test_a_crashing_task_prints_a_rich_traceback(project: Path, run_cell: RunCel
     assert run.result.returncode == 1
     err = strip_ansi(run.result.stderr)
     assert err.count("Traceback (most recent call last)") == 1
-    # rich falls back to an ASCII box where the stream cannot encode "╭" (Windows pipes)
-    assert "╭" in err or "+---" in err
+    # Windows pipes: an ASCII box where "╭" cannot be encoded, a square one on 3.15's UTF-8
+    assert "╭" in err or "┌" in err or "+---" in err
     assert "RuntimeError: crashing on purpose" in err
     assert "Traceback" not in run.result.stdout
     assert len(run.subprocesses("reinvoke")) == 1

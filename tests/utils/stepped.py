@@ -121,6 +121,15 @@ def commands_ran(err: str) -> list[str]:
     return [line.split(echo)[1] for line in strip_ansi(err).splitlines() if echo in line]
 
 
+def mise_commands(err: str) -> list[str]:
+    cmd = f"{MARKS.cmd} "
+    return [
+        line.split(cmd, 1)[1].strip()
+        for line in strip_ansi(err).splitlines()
+        if f"{cmd}mise " in line
+    ]
+
+
 def padded_step_rows(err: str) -> list[str]:
     # the padding stays, so a test can see every row of a run share one name width
     return [

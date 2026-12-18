@@ -1,10 +1,14 @@
 import re
 import shutil
 from collections.abc import Set as AbstractSet
+from pathlib import Path
 
 import orjson
 
 from bake import Context
+
+MISE_CONFIGS = (".mise.toml", "mise.toml")
+MISE_LOCK = "mise.lock"
 
 # mirrors mise's tool-arg grammar (src/cli/args/tool_arg.rs parse_input)
 _MISE_TOOL_SPEC = re.compile(
@@ -18,10 +22,21 @@ def setup_mise(ctx: Context) -> None:
     ctx.run("brew install mise")
 
 
+def create_missing_mise_lock(ctx: Context) -> None:
+    if Path(MISE_LOCK).exists() or not any(Path(config).exists() for config in MISE_CONFIGS):
+        return
+    ctx.run("mise lock")
+
+
 def install_mise_tools(ctx: Context) -> None:
+    create_missing_mise_lock(ctx)
     ctx.run("mise install")
     ctx.run("mise doctor")
     ctx.run("mise list --local")
+
+
+def upgrade_mise_tools(ctx: Context) -> None:
+    create_missing_mise_lock(ctx)
     ctx.run("mise upgrade")
 
 

@@ -33,6 +33,7 @@ from bakelib import (
     UpdateStep,
     UpdateSteps,
 )
+from bakelib.utils._mise import _strip_mise_options
 from tests.utils.post_update import PostUpdateProcess
 from tests.utils.stepped import (
     BOTH_ORDERS,
@@ -45,6 +46,7 @@ from tests.utils.stepped import (
     echo,
     failing,
     invoke,
+    mise_commands,
     padded_step_rows,
     plain_text,
     standalone_bakefile,
@@ -1231,3 +1233,33 @@ def test_post_update_pads_its_rows_to_the_width_update_ended_with(
     assert {len(row) for row in padded_step_rows(capsys.readouterr().err)} == {
         len(f"{MARKS.ok} ") + 30
     }
+
+
+@pytest.mark.parametrize(
+    ("files", "expected"),
+    [
+        ([".mise.toml"], ["mise use 'python'", "mise lock", "mise upgrade"]),
+        (["mise.toml"], ["mise use 'python'", "mise lock", "mise upgrade"]),
+        ([".mise.toml", "mise.lock"], ["mise use 'python'", "mise upgrade"]),
+        ([], ["mise use 'python'", "mise upgrade"]),
+    ],
+    ids=["dot-config-no-lock", "config-no-lock", "locked", "no-config-mock-writes-none"],
+)
+def test_mise_upgrade_adds_missing_tools_and_locks_an_unlocked_config_before_upgrading(
+    files: list[str],
+    expected: list[str],
+    project: Path,
+    mock_ctx: Context,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture,
+) -> None:
+    for name in files:
+        (project / name).touch()
+    # mise list reports bare ids
+    listed = {_strip_mise_options(tool) for tool in BaseSpace()._get_mise_tools()} - {"python"}
+    monkeypatch.setattr("bakelib.utils._mise.local_mise_tools", lambda _ctx: listed)
+
+    with mock_ctx:
+        BaseSpace().update(no_tiers=True, include=["mise-upgrade"])
+
+    assert mise_commands(capsys.readouterr().err) == expected

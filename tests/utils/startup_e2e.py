@@ -53,6 +53,8 @@ def hello(name: str = "world"):
 """
 
 NESTED_BAKE_ENV = "STARTUP_NESTED_BAKE"
+# a runner's PATH may put mise's Python first. Inline scripts still pick by requires-python.
+TEST_PYTHON = {"UV_PYTHON": sys.executable}
 
 # the startup matrix's bakefile: failing and crashing tasks, a task that logs, a task to
 # interrupt, and a nested bake two ways
@@ -136,14 +138,16 @@ class StartupSandbox:
             "NO_COLOR": "1",
         }
 
-    def run(self, argv: list[str], *, cwd: Path) -> subprocess.CompletedProcess[str]:
+    def run(
+        self, argv: list[str], *, cwd: Path, env: dict[str, str] | None = None
+    ) -> subprocess.CompletedProcess[str]:
         base = {
             k: v for k, v in os.environ.items() if not k.startswith("_BAKE_") and k != "VIRTUAL_ENV"
         }
         return subprocess.run(
             argv,
             cwd=cwd,
-            env={**base, **self.env},
+            env={**base, **self.env, **(env or {})},
             capture_output=True,
             text=True,
             encoding="utf-8",
@@ -161,10 +165,12 @@ def build_project_level(
 ) -> Path:
     project = sandbox.root / name
     project.mkdir()
-    sandbox.run(["uv", "init", "--bare", "--no-workspace"], cwd=project)
+    sandbox.run(["uv", "init", "--bare", "--no-workspace"], cwd=project, env=TEST_PYTHON)
     (project / "bakefile.py").write_text(bakefile, encoding="utf-8")
     package = f"bakefile[{','.join(extras)}]" if extras else "bakefile"
-    sandbox.run(["uv", "add", f"{package} @ {requirement.as_posix()}"], cwd=project)
+    sandbox.run(
+        ["uv", "add", f"{package} @ {requirement.as_posix()}"], cwd=project, env=TEST_PYTHON
+    )
     return project
 
 
@@ -292,7 +298,7 @@ def wheel_version(wheel: Path) -> str:
 
 def build_release_wrappers(sandbox: StartupSandbox, wheel: Path) -> Path:
     venv = sandbox.root / "release-tool"
-    sandbox.run(["uv", "venv", str(venv)], cwd=sandbox.root)
+    sandbox.run(["uv", "venv", str(venv)], cwd=sandbox.root, env=TEST_PYTHON)
     sandbox.run(["uv", "pip", "install", "--python", str(venv), str(wheel)], cwd=sandbox.root)
     return venv / ("Scripts" if sys.platform == "win32" else "bin")
 
