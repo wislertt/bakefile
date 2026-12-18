@@ -65,7 +65,7 @@ A broken upstream release now costs nothing: `mise upgrade` warns that it could 
 
 - The cache key needs no change: mise-action hashes `mise.lock` (and the other mise lock names) into its own cache key, with no fallback restore key, so a changed lock always installs afresh. bakelib's `cache-deps` key holds the project's dependencies, not mise tools.
 - `MISE_LOCKED` is not set: mise-action v5.6.0 adds `--locked` to its `mise install` whenever it finds a lock, and no later CI step installs mise tools.
-- The `setup-mise` step of `lint.yml`, `test.yml`, `build.yml` and the generated deploy jobs gains `with: min_version: "2026.12.9"`, fixed text, not an editable block. A cached mise older than that is replaced. 2026.12.9 is the version that wrote and read the lock in the experiments; bakelib raises it when a newer lock format must be read. Older mise refuses a newer lock format (mise's notes for lock format 4).
+- The `setup-mise` steps carry no `min_version`. Dropped after ticket 02 first added it: mise-action v5.6.1 keys its cache on a hash of `mise.lock` with no fallback restore key, so a changed lock always gets a fresh mise (the latest release older than 24 hours); lockfile version 5 is readable since mise v2026.12.0; an older mise refuses a newer lock with a clear error (`unsupported lockfile version`), never a silent wrong result; and the maintainer does not want the line in the default templates (2026-12-18).
 - The docs rows for `mise-tools` and `mise-upgrade` in the Spaces page say what each now does, and the page gains a short note: commit `mise.lock` and `.mise/locks/`, and run `bake update` to move them.
 - The deploy jobs keep `cache: false`: their fresh install now reads the lock, which is what they lacked on 2026-12-17.
 
@@ -81,7 +81,6 @@ A broken upstream release now costs nothing: `mise upgrade` warns that it could 
 - `mise-upgrade`: adds missing tools, runs `mise lock` only when the lock is missing, then `mise upgrade`; with no mise config, no `mise lock`; prior art in `test_update_stepped.py`.
 - `python` is among the base Space's mise tools, and a repo that already lists it gains no `mise use`.
 - The `oxfmt` step's command carries the exclusion; prior art in `test_lint_phases.py`.
-- The workflow snapshots (`.expected`) show `min_version` in every `setup-mise` step, deploy jobs included, regenerated with `bake update-expected`.
 - By hand before release: bakefile's own `bake update` writes the lock, and a PR's CI passes on all three operating systems with `mise install --locked` in its logs.
 
 ## Out of Scope
@@ -96,7 +95,7 @@ A broken upstream release now costs nothing: `mise upgrade` warns that it could 
 
 - Experiments on 2026-12-18 with mise 2026.12.9 on macOS arm64 and in Docker Linux amd64 and arm64, plus mise-action v5.6.0's source (`138657d`), read on 2026-12-18. Each "Measured" above comes from them.
 - About 7 lock sections change per tool per update, so `bake update` diffs grow.
-- A lock written by a Mac mise less than 24 hours old with a new lock format can fail CI until mise-action's 24-hour release age lets it install that mise, or bakelib raises `min_version`. Lock format changes are rare (format 4 in 2026.11.1; format 6 only for locked skills).
+- A lock written by a Mac mise less than 24 hours old with a new lock format fails CI with `unsupported lockfile version` until mise-action's 24-hour release age lets it install that mise. Lock format changes are rare (format 4 in 2026.11.1; format 6 only for locked skills).
 - Checked on 2026-12-18 with mise 2026.12.11: `mise upgrade` removes the old version's dependency folder. A scratch `npm:mint` locked at 4.3.166, then upgraded under `latest`, kept only `.mise/locks/npm-mint/4.3.187/`; bakefile's own `bake update` (`npm:mint` 4.3.166 to 4.3.187) left one folder per tool. Nothing to act on.
 
 ## Maintainer's answers (2026-12-18)
@@ -115,7 +114,7 @@ Self-decided on 2026-12-18 by the auto-grill, with sources. The maintainer may c
 5. `python` added to the base Space's mise tools: required by mise-action's automatic `--locked` (measured); `bun` and `uv` set the pattern of base tools.
 6. oxfmt exclusion in bake's command, not the managed config: the config's `ignorePatterns` are the repo's editable block.
 7. No cache-key change and no `MISE_LOCKED`: mise-action already does both (read from its source).
-8. `min_version: "2026.12.9"` as fixed text: cheap value; fixed so a bakelib release can raise it everywhere.
+8. No `min_version` in the `setup-mise` steps: the lock-keyed cache already installs a fresh mise for a changed lock, an old mise fails loudly, and the maintainer does not want the line in the default templates (2026-12-18).
 9. Nothing added for a broken `mise upgrade`: measured harmless under the lock; bakefile principles (scale, no gold-plating).
 10. Python for pipx dependencies is locked rather than left version-only: comes with item 5 at no extra cost.
 11. No `lockfile_platforms` setting: mise's default set covers every CI platform (measured).

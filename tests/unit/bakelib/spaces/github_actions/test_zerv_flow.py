@@ -1723,7 +1723,6 @@ DEPLOY_STEPS = f"""\
               uses: jdx/mise-action@{MISE_PIN}
               with:
                   cache: false # a publishing job restores no cache
-                  min_version: "2026.12.9" # a cached older mise may not read mise.lock
 
             - name: install-dependencies
               run: uv sync --all-extras --all-groups --frozen
@@ -2001,7 +2000,6 @@ jobs:
               uses: jdx/mise-action@{MISE_PIN}
               with:
                   cache: false # a publishing job restores no cache
-                  min_version: "2026.12.9" # a cached older mise may not read mise.lock
 
             - name: setup-path
               run: echo "$GITHUB_WORKSPACE/.venv/bin" >> "$GITHUB_PATH"
@@ -2313,7 +2311,6 @@ def _local_npm_deploy(head: str) -> str:
               uses: jdx/mise-action@{MISE_PIN}
               with:
                   cache: false # a publishing job restores no cache
-                  min_version: "2026.12.9" # a cached older mise may not read mise.lock
 
             - name: install-dependencies
               run: uv sync --all-extras --all-groups --frozen
@@ -2388,7 +2385,6 @@ jobs:
               uses: jdx/mise-action@{MISE_PIN}
               with:
                   cache: false # a publishing job restores no cache
-                  min_version: "2026.12.9" # a cached older mise may not read mise.lock
 
             - name: install-dependencies
               run: uv sync --all-extras --all-groups --frozen
