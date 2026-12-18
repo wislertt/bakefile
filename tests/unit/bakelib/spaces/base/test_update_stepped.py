@@ -1243,7 +1243,7 @@ def test_post_update_pads_its_rows_to_the_width_update_ended_with(
         ([".mise.toml", "mise.lock"], ["mise use 'python'", "mise upgrade"]),
         ([], ["mise use 'python'", "mise upgrade"]),
     ],
-    ids=["dot-config-no-lock", "config-no-lock", "locked", "no-config-written"],
+    ids=["dot-config-no-lock", "config-no-lock", "locked", "no-config-mock-writes-none"],
 )
 def test_mise_upgrade_adds_missing_tools_and_locks_an_unlocked_config_before_upgrading(
     files: list[str],
