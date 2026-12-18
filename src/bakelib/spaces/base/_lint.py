@@ -60,7 +60,7 @@ class _LintSpace(_MigrationsSpace):
         )
 
     def _oxfmt(self) -> None:
-        # mise checks the digests of the dependency locks it keeps there
+        # oxfmt rewrites the dependency locks there and mise then rejects their digests
         self.ctx.run(
             "oxfmt --no-error-on-unmatched-pattern "
             f'"**/*.{{{",".join(OXFMT_SUFFIXES)}}}" "!.mise/locks/**"'
