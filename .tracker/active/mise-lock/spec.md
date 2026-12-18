@@ -53,7 +53,7 @@ A broken upstream release now costs nothing: `mise upgrade` warns that it could 
 ### Python for pipx tools
 
 - The base Space's mise tools gain `python`, at `latest` like the others. Measured: `mise lock` writes a `uv.lock` dependency folder for each pipx tool even without python, but a fresh `mise install --locked` then fails ("Python graph installs require an installed interpreter"). Without `--locked` it falls back to version-only installs with a warning. mise-action adds `--locked` whenever a lock exists, so every CI job would fail without python. With python in the tools, a fresh locked install passed in 7.5 s.
-- Measured on the Mac: mise does not read `.python-version` (so `build.yml`'s matrix write does not clash with the lock), and `uv venv` still picks uv's own managed Python over mise's.
+- Measured on the Mac: mise does not read `.python-version` (so `build.yml`'s matrix write does not clash with the lock). On the Mac `uv venv` still picks uv's own managed Python over mise's, but only because uv-managed Pythons exist there. On a CI runner PATH order decides: mise's Python sits ahead of the matrix Python (seen on Windows), so a uv project with no `.python-version` builds on mise's Python. The repo's own jobs write `.python-version`; the e2e sandbox projects set `UV_PYTHON` to the test's interpreter.
 
 ### The dependency folders
 
