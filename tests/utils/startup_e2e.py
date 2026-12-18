@@ -53,7 +53,7 @@ def hello(name: str = "world"):
 """
 
 NESTED_BAKE_ENV = "STARTUP_NESTED_BAKE"
-# on a runner PATH may put mise's Python first; inline scripts stay free to pick by requires-python
+# a runner's PATH may put mise's Python first. Inline scripts still pick by requires-python.
 TEST_PYTHON = {"UV_PYTHON": sys.executable}
 
 # the startup matrix's bakefile: failing and crashing tasks, a task that logs, a task to
