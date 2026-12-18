@@ -78,7 +78,7 @@ A broken upstream release now costs nothing: `mise upgrade` warns that it could 
 
 - Test behaviour through the existing seams: the setup-dev and update steps' commands, the lint step's command line, and the managed-content snapshots. No new seam.
 - `mise-tools`: the commands it runs no longer include `mise upgrade`, and include `mise lock` only when a mise config has no `mise.lock` beside it; prior art in `test_base_space.py`.
-- `mise-upgrade`: adds missing tools, runs `mise lock` only when the lock is missing, then `mise upgrade`. With no mise config and no tool missing (so no `mise use` writes one), no `mise lock`. With no mise config and a tool missing, `mise use` most likely writes `mise.toml` and `mise lock` then runs, which leaves a valid lock. Prior art in `test_update_stepped.py`.
+- `mise-upgrade`: adds missing tools, runs `mise lock` only when the lock is missing, then `mise upgrade`. With no mise config and no tool missing (so no `mise use` writes one), no `mise lock`. With no mise config and a tool missing, `mise use` writes `mise.toml` in the current folder, so `mise lock` then runs and makes a valid lock (checked 2026-12-18 with mise 2026.12.11: `mise use jq@latest` in a git repo with no mise config). Prior art in `test_update_stepped.py`.
 - `python` is among the base Space's mise tools, and a repo that already lists it gains no `mise use`.
 - The `oxfmt` step's command carries the exclusion; prior art in `test_lint_phases.py`.
 - By hand before release: bakefile's own `bake update` writes the lock, and a PR's CI passes on all three operating systems with `mise install --locked` in its logs.
