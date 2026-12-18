@@ -35,7 +35,12 @@ from bake.utils.settings import (
     ENV__BAKE_RUN_SUMMARY_FILE,
     PlatformType,
 )
-from bakelib.utils._mise import add_missing_mise_tools, install_mise_tools, setup_mise
+from bakelib.utils._mise import (
+    add_missing_mise_tools,
+    install_mise_tools,
+    setup_mise,
+    upgrade_mise_tools,
+)
 
 from ._lint import _LintSpace
 from .steps import (
@@ -183,6 +188,7 @@ class _ToolsSpace(_LintSpace):
             "pipx:bakefile[extras=locked]",
             "pipx:toml-sort",
             "pipx:zerv-version",
+            "python",
             "uv",
         }
 
@@ -203,6 +209,10 @@ class _ToolsSpace(_LintSpace):
     def _install_mise_tools(self) -> None:
         self._add_mise_tools()
         install_mise_tools(self.ctx)
+
+    def _upgrade_mise_tools(self) -> None:
+        self._add_mise_tools()
+        upgrade_mise_tools(self.ctx)
 
     def _get_install_commands(self) -> list[str]:
         return []
@@ -310,9 +320,7 @@ class _ToolsSpace(_LintSpace):
                     )
                 ),
                 # alone and first: it can replace uv itself, so the uv steps start after it
-                "mise-upgrade": UpdateStep(
-                    lambda: self.ctx.run("mise upgrade"), tier=TOOLS_TIER, at="tools"
-                ),
+                "mise-upgrade": UpdateStep(self._upgrade_mise_tools, tier=TOOLS_TIER, at="tools"),
                 "uv-python-upgrade": tools(lambda: self.ctx.run("uv python upgrade")),
                 "uv-tool-upgrade": tools(
                     lambda: self.ctx.run("uv tool upgrade --all", env=_global_keyring_env())

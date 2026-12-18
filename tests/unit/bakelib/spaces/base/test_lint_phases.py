@@ -56,6 +56,15 @@ def test_lint_runs_a_check_step_after_every_formatter(
     assert err.index(OXFMT_CMD) < err.index(RUFF_CHECK_CMD) < err.index("echo check")
 
 
+def test_oxfmt_leaves_the_mise_lock_dependency_folders_alone(
+    mock_ctx: Context, capsys: pytest.CaptureFixture
+) -> None:
+    err = _lint_err(BaseSpace(), mock_ctx, capsys)
+
+    oxfmt_line = next(line for line in err.splitlines() if OXFMT_CMD in line)
+    assert oxfmt_line.rstrip().endswith('"!.mise/locks/**"')
+
+
 @BOTH_ORDERS
 def test_lint_runs_a_step_at_an_added_phase_between_its_neighbours(
     space: type[BaseSpace], mock_ctx: Context, capsys: pytest.CaptureFixture

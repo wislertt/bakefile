@@ -60,7 +60,11 @@ class _LintSpace(_MigrationsSpace):
         )
 
     def _oxfmt(self) -> None:
-        self.ctx.run(f'oxfmt --no-error-on-unmatched-pattern "**/*.{{{",".join(OXFMT_SUFFIXES)}}}"')
+        # mise checks the digests of the dependency locks it keeps there
+        self.ctx.run(
+            "oxfmt --no-error-on-unmatched-pattern "
+            f'"**/*.{{{",".join(OXFMT_SUFFIXES)}}}" "!.mise/locks/**"'
+        )
 
     def _toml_sort_mise(self) -> None:
         for mise_toml in (Path(".mise.toml"), Path("mise.toml")):

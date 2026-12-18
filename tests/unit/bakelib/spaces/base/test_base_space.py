@@ -20,6 +20,7 @@ from bake.utils.settings import PlatformType, bake_settings
 from bakelib.spaces.base import BaseSpace, LintStep, LintSteps
 from bakelib.spaces.base._tools import _global_keyring_env
 from bakelib.utils._mise import _strip_mise_options, local_mise_tools
+from tests.utils.stepped import mise_commands
 
 
 class MinimalTestSpace(BaseSpace):
@@ -961,6 +962,50 @@ class TestAddMiseTools:
         for cmd, kwargs in calls[1:]:
             assert cmd.startswith("mise use")
             assert "dry_run" not in kwargs
+
+
+class TestMiseToolsStep:
+    @pytest.mark.parametrize(
+        ("files", "expected"),
+        [
+            ([".mise.toml"], ["mise lock", "mise install", "mise doctor", "mise list --local"]),
+            (["mise.toml"], ["mise lock", "mise install", "mise doctor", "mise list --local"]),
+            ([".mise.toml", "mise.lock"], ["mise install", "mise doctor", "mise list --local"]),
+        ],
+        ids=["dot-config-no-lock", "config-no-lock", "locked"],
+    )
+    def test_locks_only_an_unlocked_config_and_upgrades_nothing(
+        self,
+        files: list[str],
+        expected: list[str],
+        tmp_path: Path,
+        mock_ctx: Context,
+        monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str],
+    ) -> None:
+        monkeypatch.chdir(tmp_path)
+        for name in files:
+            (tmp_path / name).touch()
+        listed = {_strip_mise_options(tool) for tool in MinimalTestSpace()._get_mise_tools()}
+        monkeypatch.setattr("bakelib.utils._mise.local_mise_tools", lambda _ctx: listed)
+
+        with mock_ctx:
+            MinimalTestSpace().setup_dev(no_tiers=True, include=["mise-tools"])
+
+        assert mise_commands(capsys.readouterr().err) == expected
+
+    def test_adds_python_unless_the_repo_lists_it(
+        self, mock_ctx: Context, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        listed = {"bun", "uv"}
+        monkeypatch.setattr("bakelib.utils._mise.local_mise_tools", lambda _ctx: listed)
+        with mock_ctx, patch.object(mock_ctx, "run") as run_mock:
+            MinimalTestSpace()._add_mise_tools()
+            listed.add("python")
+            MinimalTestSpace()._add_mise_tools()
+
+        uses = [call.args[0] for call in run_mock.call_args_list]
+        assert uses.count("mise use 'python'") == 1
 
 
 class TestAssertTools:
