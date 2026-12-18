@@ -1713,7 +1713,7 @@ SHIPPED_BUILD = (
     "            version: ${{ fromJson(needs.zerv-versioning.outputs.versions).pep440 }}\n"
 )
 CHECKOUT_PIN = "3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1"
-MISE_PIN = "138657d3802327733c2c415677eb495ff96a46ca # v5.6.0"
+MISE_PIN = "ea69a564b0fc6275e517b0f8e00bb1c5cb3cbedd # v5.6.1"
 DOWNLOAD_PIN = "9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2"
 DEPLOY_STEPS = f"""\
             - name: checkout
