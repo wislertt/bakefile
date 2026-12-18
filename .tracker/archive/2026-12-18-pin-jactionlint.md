@@ -1,0 +1,2 @@
+- **Automated checks**: `bake update -ff` bumps the jdx/mise-action pin in the templates and `.expected` snapshots, but not the `MISE_PIN` constant in `tests/unit/bakelib/spaces/github_actions/test_zerv_flow.py`, so 9 unit tests fail until it is edited by hand.
+- **Read**: `AGENTS.md`, `CONTRIBUTING.md`, `docs/agents/debrief.md`
