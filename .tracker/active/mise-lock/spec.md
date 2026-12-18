@@ -1,8 +1,8 @@
 # Lock every repo's mise tools in `mise.lock`
 
-Status: needs-info
+Status: ready-for-agent
 
-Approved for writing by the maintainer on 2026-12-18, after the jactionlint break of 2026-12-17. Auto-grilled on 2026-12-18 (see "Decisions record"). Two questions are open for the maintainer: the Migration's public names and provenance checks in CI. Everything else is decided. This spec assumes `jactionlint` is pinned to `2.7.2` in bakefile's `.mise.toml` (a separate PR): mise 2026.12.9 cannot resolve jactionlint's version list at all while its new signer is rejected, so no lock can hold it under `latest`.
+Approved for writing by the maintainer on 2026-12-18, after the jactionlint break of 2026-12-17. Auto-grilled on 2026-12-18 (see "Decisions record"). On 2026-12-18 the maintainer settled the two questions it raised: no Migration creates the first lock (`bake update` and `bake setup-dev` do), and `locked_verify_provenance` stays off. Nothing is open. This spec assumes `jactionlint` is pinned to `2.7.2` in bakefile's `.mise.toml` (a separate PR): mise 2026.12.9 cannot resolve jactionlint's version list at all while its new signer is rejected, so no lock can hold it under `latest`.
 
 ## Problem Statement
 
@@ -14,7 +14,7 @@ Each repo commits a `mise.lock` beside its mise config, plus the dependency fold
 
 - `bake update` moves it: its `mise-upgrade` step runs `mise upgrade`, and the lock follows the upgraded versions.
 - `bake setup-dev` installs the locked versions and no longer upgrades.
-- A shipped Migration writes the first lock in a repo that has none, on the next `bake update` or `bake setup-dev`. Until then `bake lint` fails on the pending Migration, so CI points at a repo that has not adopted it.
+- `bake update` and `bake setup-dev` run `mise lock` when a repo has no `mise.lock`, so a repo adopts the lock the next time the maintainer runs either. Until then it behaves as today: mise-action adds `--locked` only when a lock exists.
 - CI needs no new step: mise-action already sees `mise.lock`, runs `mise install --locked`, and keys its cache on the lock. A tool missing from the lock, or a lock edited by hand, fails the job instead of installing something else.
 
 A broken upstream release now costs nothing: `mise upgrade` warns that it could not check the tool, keeps the locked version, and every machine and CI job stays on it.
@@ -26,8 +26,8 @@ A broken upstream release now costs nothing: `mise upgrade` warns that it could 
 3. As the maintainer, I want tool upgrades to happen only in `bake update`, so that I see them in the diff of one commit and can revert them.
 4. As the maintainer, I want `bake update` to work as today, so that adopting the lock changes no habit.
 5. As the maintainer, I want `bake setup-dev` to install the locked versions and upgrade nothing, so that a fresh clone gets what CI tested.
-6. As the maintainer, I want the first lock written for me in each repo, so that I adopt it by running `bake update` once per repo.
-7. As the maintainer, I want `bake lint` to fail while a repo has no lock, so that CI tells me which repos have not adopted it.
+6. As the maintainer, I want the first lock written for me in each repo, so that I adopt it by running `bake update` or `bake setup-dev` once per repo.
+7. As the maintainer, I want a repo with no lock yet to keep working as today, so that adopting the lock waits for my next update and breaks nothing before it.
 8. As the maintainer, I want the lock to hold entries for every platform CI runs on (Linux, macOS, Windows), though I generate it only on my Mac, so that no CI job resolves a version itself.
 9. As the maintainer, I want a tool added by a Space (`mise use`) to be locked for every platform at once, so that the next CI run does not fail on a missing entry.
 10. As the maintainer, I want CI to fail when `.mise.toml` asks for a tool the lock does not hold, so that a hand edit without a relock is caught on the pull request.
@@ -42,18 +42,13 @@ A broken upstream release now costs nothing: `mise upgrade` warns that it could 
 
 ### Where the lock is written and moved
 
-- The base Space's `mise-tools` setup-dev step runs `mise use` for each missing tool, then `mise install`, `mise doctor` and `mise list --local`, as today, but no longer `mise upgrade`. Setup-dev installs from locks (`uv sync --frozen`, `bakefile sync --frozen`); `bake update` upgrades.
+- The base Space's `mise-tools` setup-dev step runs `mise use` for each missing tool, then `mise lock` when no `mise.lock` sits beside the mise config, then `mise install`, `mise doctor` and `mise list --local`, as today, but no longer `mise upgrade`. Setup-dev installs from locks (`uv sync --frozen`, `bakefile sync --frozen`); `bake update` upgrades.
 - `mise install` stays without `--locked` locally: when the maintainer edits `.mise.toml` by hand, it adds the missing entries to the lock. Measured: `mise use` adds a new tool's entries for all 7 platforms (linux arm64/x64 and musl, macos arm64/x64, windows-x64).
-- The `mise-upgrade` update step keeps running plain `mise upgrade`. Measured: it moves entries locked under `latest`, and the lock follows. `mise install` never moves them.
-- The first `mise install` after a lock is written adds `*-baseline` sections and npm provenance blocks (about 28 sections, once). The Migration and the `mise-tools` step run in the same command, so this lands in the same commit as the lock.
+- The `mise-upgrade` update step runs `mise use` for each missing tool (as `mise-tools` does, so `python` is in place before the first lock; see below), then `mise lock` when no `mise.lock` exists, then plain `mise upgrade`. Measured: `mise upgrade` moves entries locked under `latest`, and the lock follows. `mise install` never moves them.
+- The first lock comes from these steps, not a Migration: bakefile principles, "No migration for what `bake update` or `bake setup-dev` can do" (maintainer, 2026-12-18). Measured: `mise lock` writes `mise.lock` (not `.mise.lock`) even beside a `.mise.toml`, and plain `mise install` does not create a lock.
+- No lint check for a missing lock: a repo without one runs as today until the maintainer's next `bake update` or `bake setup-dev`.
+- The first `mise install` after a lock is written adds `*-baseline` sections and npm provenance blocks (about 28 sections, once). In `bake setup-dev` this lands in the same run as the lock. After `bake update` alone it may land with the next `bake setup-dev`, a harmless second churn commit.
 - No `lockfile_platforms` setting: a new lock on the Mac gets all 7 platforms by default, and later relocks keep the platforms already in the file.
-
-### The Migration that adopts the lock
-
-- A shipped Migration on the base Space (ADR 0008). Check: a `.mise.toml` or `mise.toml` exists in the project folder and no `mise.lock` sits beside it. Apply: `mise lock`. Measured: `mise lock` writes `mise.lock` (not `.mise.lock`) even beside a `.mise.toml`.
-- It runs in `bake update`'s post phase and `bake setup-dev`'s pre phase as every Migration does; `bake lint`'s `pending-migrations` step fails while it is pending, in CI too.
-- Expires 2027-03-18, three months out.
-- Its key and class name are open: see Q1.
 
 ### Python for pipx tools
 
@@ -81,9 +76,9 @@ A broken upstream release now costs nothing: `mise upgrade` warns that it could 
 
 ## Testing Decisions
 
-- Test behaviour through the existing seams: the setup-dev and update plans, Migration check and apply, the lint step's command line, and the managed-content snapshots. No new seam.
-- `mise-tools`: the commands it runs no longer include `mise upgrade`; prior art in `test_base_space.py` and `test_update_stepped.py`.
-- The Migration: pending with a mise config and no lock, not pending with a lock, not pending with no mise config, and apply runs `mise lock`; prior art in `test_shipped_migrations.py` and the `RemoveActionlint` tests in `test_github.py`.
+- Test behaviour through the existing seams: the setup-dev and update steps' commands, the lint step's command line, and the managed-content snapshots. No new seam.
+- `mise-tools`: the commands it runs no longer include `mise upgrade`, and include `mise lock` only when a mise config has no `mise.lock` beside it; prior art in `test_base_space.py`.
+- `mise-upgrade`: adds missing tools, runs `mise lock` only when the lock is missing, then `mise upgrade`; with no mise config, no `mise lock`; prior art in `test_update_stepped.py`.
 - `python` is among the base Space's mise tools, and a repo that already lists it gains no `mise use`.
 - The `oxfmt` step's command carries the exclusion; prior art in `test_lint_phases.py`.
 - The workflow snapshots (`.expected`) show `min_version` in every `setup-mise` step, deploy jobs included, regenerated with `bake update-expected`.
@@ -104,10 +99,10 @@ A broken upstream release now costs nothing: `mise upgrade` warns that it could 
 - A lock written by a Mac mise less than 24 hours old with a new lock format can fail CI until mise-action's 24-hour release age lets it install that mise, or bakelib raises `min_version`. Lock format changes are rare (format 4 in 2026.11.1; format 6 only for locked skills).
 - Open for the implementer to check: whether `mise upgrade` removes the old version's dependency folder (`lockfile_auto_prune` is on by default).
 
-## Open questions
+## Maintainer's answers (2026-12-18)
 
-- **Q1, public names.** The Migration needs a key (used in `del migrations["<key>"]`) and a class name. Proposed, after `remove-actionlint` and `RemoveActionlint`: `lock-mise-tools` and `LockMiseTools`.
-- **Q2, provenance in CI.** mise's `locked_verify_provenance` (off by default) makes a locked install verify each artifact's provenance again, not only its checksum. The lock already pins checksums, and the Mac verified provenance when it locked. Recommended: leave it off; the checksum catches a swapped artifact.
+- **No Migration.** A Migration (`LockMiseTools`) that created the first lock was proposed and rejected: `bake update` and `bake setup-dev` run `mise lock` when the lock is missing. Filed as a bakefile principle, "No migration for what `bake update` or `bake setup-dev` can do".
+- **Provenance in CI.** mise's `locked_verify_provenance` stays off (mise's default): the lock pins checksums, and the Mac verified provenance when it locked.
 
 ## Decisions record
 
@@ -116,12 +111,11 @@ Self-decided on 2026-12-18 by the auto-grill, with sources. The maintainer may c
 1. Lock on for every repo, not opt-in: the brief's objective ("every repo built on bakelib"), and `uv.lock` is always on.
 2. setup-dev drops `mise upgrade`: follows setup-dev's frozen installs (`uv sync --frozen`, `bakefile sync --frozen`).
 3. Local `mise install` without `--locked`: lets mise add entries on the Mac (let the wrapped tool do its work, design principles 2026-12-17).
-4. A Migration writes the first lock: ADR 0008, which made Migrations the way a Space changes what it once put in a project.
+4. `mise-upgrade` also adds missing tools: without `python` a lock made by `bake update` alone would fail every CI job's locked install on pipx tools (measured); follows `mise-tools`.
 5. `python` added to the base Space's mise tools: required by mise-action's automatic `--locked` (measured); `bun` and `uv` set the pattern of base tools.
 6. oxfmt exclusion in bake's command, not the managed config: the config's `ignorePatterns` are the repo's editable block.
 7. No cache-key change and no `MISE_LOCKED`: mise-action already does both (read from its source).
 8. `min_version: "2026.12.9"` as fixed text: cheap value; fixed so a bakelib release can raise it everywhere.
 9. Nothing added for a broken `mise upgrade`: measured harmless under the lock; bakefile principles (scale, no gold-plating).
 10. Python for pipx dependencies is locked rather than left version-only: comes with item 5 at no extra cost.
-11. Expiry 2027-03-18: cheap value.
-12. No `lockfile_platforms` setting: mise's default set covers every CI platform (measured).
+11. No `lockfile_platforms` setting: mise's default set covers every CI platform (measured).
