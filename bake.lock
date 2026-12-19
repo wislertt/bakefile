@@ -3,8 +3,8 @@ revision = 1
 
 [managed-content.".github/renovate.json5"]
 template = "bakelib.spaces.misc:renovate.json5"
-hash = "sha256:91e9336e7ae1eb6ff05d5face446c7eec9812580da774f74059fda011d07c891"
-editable.repo = "    customManagers: [\n        {\n            customType: \"regex\",\n            managerFilePatterns: [\"/^src/bakelib/spaces/node/verdaccio\\\\.py$/\"],\n            matchStrings: [\n                '\"(?<depName>verdaccio/verdaccio):(?<currentValue>[^@\"]+)@(?<currentDigest>sha256:[a-f0-9]+)\"',\n            ],\n            datasourceTemplate: \"docker\",\n        },\n    ],\n"
+hash = "sha256:f08827a227536699d95dbe1563d9988c9815ee86ac8b44c1d9930ca2b64ef252"
+editable.repo = "    customManagers: [\n        {\n            customType: \"regex\",\n            managerFilePatterns: [\"/^src/bakelib/spaces/node/verdaccio\\\\.py$/\"],\n            matchStrings: [\n                '\"(?<depName>verdaccio/verdaccio):(?<currentValue>[^@\"]+)@(?<currentDigest>sha256:[a-f0-9]+)\"',\n            ],\n            datasourceTemplate: \"docker\",\n        },\n        {\n            // the github-actions manager skips matrix lists, so bump the test matrix's runner labels here\n            customType: \"regex\",\n            managerFilePatterns: [\"/^src/bakelib/spaces/github_actions/managed/test\\\\.yml$/\"],\n            matchStrings: [\"(?<depName>ubuntu|windows|macos)-(?<currentValue>\\\\d+(?:\\\\.\\\\d+)?)\"],\n            datasourceTemplate: \"github-runners\",\n        },\n    ],\n"
 
 [managed-content.".github/settings.yml"]
 template = "bakelib.spaces.github_settings:github-settings.yml"
