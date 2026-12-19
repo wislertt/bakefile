@@ -43,6 +43,7 @@ CI = ".github/workflows/ci.yml"
 CD = ".github/workflows/cd.yml"
 DEPLOY_REPORT = ".github/workflows/deploy-report.yml"
 WORKFLOW_PATHS = {"ci": CI, "cd": CD}
+REGRESSED_IN = ".github/workflows/regressed-in.yml"
 SECTIONS_HOOK = "zerv_flow_sections"
 RULE = "# ===================================================="
 JOB_NAME = r"[A-Za-z_][A-Za-z0-9_-]*"
@@ -443,6 +444,7 @@ class ZervFlowGitHubActionsSpace(GitHubActionsSpace, _GitHubDeclarationsSpace):
                 f"ZERV_FLOW_PYTHON_LIB, or drop ci_build"
             )
         deploys = self._get_deploy_jobs()
+        records_events = self._records_deploy_events()
         if not has_build_workflow:
             # a kind without build.yml skips the deploys that download what it builds
             deploys = [
@@ -462,13 +464,17 @@ class ZervFlowGitHubActionsSpace(GitHubActionsSpace, _GitHubDeclarationsSpace):
                     install_commands,
                     registry_jobs,
                     build_always=name == "ci" and self.ci_build == "always",
+                    records_events=records_events,
                 )
             ]
             for deploy in workflow_deploys:
                 registry_job = registry_jobs[deploy.registry]
                 if registry_job.reusable:
                     jobs.workflows[workflow_path(deploy.registry)] = deploy_workflow(
-                        deploy.registry, registry_job, install_commands
+                        deploy.registry,
+                        registry_job,
+                        install_commands,
+                        records_events=records_events,
                     )
 
     def _fill_shared_workflows(self, jobs: ZervFlowJobs) -> None:
@@ -541,6 +547,8 @@ class ZervFlowGitHubActionsSpace(GitHubActionsSpace, _GitHubDeclarationsSpace):
                 __package__, "semantic-pull-request.yml"
             ),
         }
+        if self._records_deploy_events():
+            files[REGRESSED_IN] = self._regressed_in_workflow()
         for path, managed_file in flow_jobs.workflows.items():
             if path in files or path in WORKFLOW_PATHS.values():
                 raise _already_managed(path)
@@ -553,6 +561,12 @@ class ZervFlowGitHubActionsSpace(GitHubActionsSpace, _GitHubDeclarationsSpace):
                 report = report.insert("install", install)
             files[DEPLOY_REPORT] = report
         return files
+
+    def _regressed_in_workflow(self) -> ManagedFile:
+        managed_file = ManagedFile(__package__, "regressed-in.yml")
+        if install := install_step(self._get_ci_install_commands()):
+            managed_file = managed_file.insert("install", install)
+        return managed_file
 
     def _assembled_managed_files(self) -> dict[str, ManagedFile]:
         # after the hook, so a template a bakebook replaced there still gets the sections

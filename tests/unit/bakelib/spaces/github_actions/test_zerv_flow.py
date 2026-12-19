@@ -27,6 +27,7 @@ from bakelib.spaces.base import (
     TokenPermission,
 )
 from bakelib.spaces.base.steps import CiHook
+from bakelib.spaces.deploy_events import DeployEventsSpace
 from bakelib.spaces.github_actions import (
     ZERV_CD_VERSIONING,
     ZERV_CHECK_DEPLOY_ENV_LABELS,
@@ -3050,6 +3051,172 @@ class StepEndingOnItsPin(BunOnFlow):
 
 class StepEndingOnItsPinAfterInstall(StepEndingOnItsPin):
     hook: ClassVar[CiHook] = "after_install"
+
+
+class RecordsBakefileDeploys(DeployEventsSpace, BakefileDeploys): ...
+
+
+class RecordsCratesDeploys(DeployEventsSpace, DeploysToCrates): ...
+
+
+class RecordsCratesDryRun(DeployEventsSpace, DryRunsCratesOnLabel): ...
+
+
+class RecordsNoDeploys(DeployEventsSpace, NoDeploys): ...
+
+
+class RecordsWithSecurity(DeployEventsSpace, SecurityGitHubActionsSpace, BakefileDeploys): ...
+
+
+class SecurityWithDeploys(SecurityGitHubActionsSpace, BakefileDeploys): ...
+
+
+REGRESSED_IN_WORKFLOW = ".github/workflows/regressed-in.yml"
+DEPLOY_REPORT_WORKFLOW = ".github/workflows/deploy-report.yml"
+UPLOAD_EVENT = {
+    "name": "upload-deploy-event",
+    "if": "${{ !cancelled() }}",
+    "uses": "actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9",
+    "with": {
+        "name": "deploy-event-${{ env.REGISTRY }}-${{ github.run_attempt }}",
+        "path": "deploy-events/",
+        "if-no-files-found": "ignore",
+    },
+}
+
+
+def _deploy_jobs_of(workflow: dict) -> dict[str, dict]:
+    return {name: job for name, job in workflow["jobs"].items() if name.startswith("deploy-")}
+
+
+def _step(job: dict, name: str) -> dict:
+    (step,) = [step for step in job["steps"] if step.get("name") == name]
+    return step
+
+
+class TestDeployEvents:
+    @pytest.mark.parametrize("path", [CI, CD])
+    def test_each_deploy_job_ends_by_uploading_its_event(self, tmp_path: Path, path: str) -> None:
+        workflow = yaml.safe_load(_sync(RecordsBakefileDeploys, tmp_path)[path])
+
+        jobs = _deploy_jobs_of(workflow)
+        assert len(jobs) == 2
+        for job in jobs.values():
+            assert job["steps"][-1] == UPLOAD_EVENT
+            assert "write" not in job["permissions"].get("contents", "")
+
+    @pytest.mark.parametrize("path", [CI, CD])
+    def test_deploy_jobs_check_out_the_full_history_without_blobs(
+        self, tmp_path: Path, path: str
+    ) -> None:
+        workflow = yaml.safe_load(_sync(RecordsBakefileDeploys, tmp_path)[path])
+
+        for job in _deploy_jobs_of(workflow).values():
+            assert _step(job, "checkout")["with"] == {"fetch-depth": 0, "filter": "blob:none"}
+
+    def test_a_deploy_job_passes_the_version_so_its_event_names_it(self, tmp_path: Path) -> None:
+        cd = yaml.safe_load(_sync(RecordsBakefileDeploys, tmp_path)[CD])
+
+        deploy = _step(cd["jobs"]["deploy-pypi"], "deploy")
+        assert deploy["run"] == 'bake deploy --registry "$REGISTRY" --version "$VERSION"'
+
+    @pytest.mark.parametrize(
+        ("path", "needs", "condition"),
+        [
+            (CD, ["deploy-pypi", "deploy-test-pypi"], "${{ !cancelled() }}"),
+            (
+                CI,
+                ["deploy-test-pypi", "deploy-pypi"],
+                f"${{{{ !cancelled() && {NOT_BY_HAND} && (contains(needs.*.result, 'success')"
+                " || contains(needs.*.result, 'failure')) }}",
+            ),
+        ],
+    )
+    def test_one_record_job_per_workflow_commits_every_deploy_job_s_event(
+        self, tmp_path: Path, path: str, needs: list[str], condition: str
+    ) -> None:
+        workflow = yaml.safe_load(_sync(RecordsBakefileDeploys, tmp_path)[path])
+
+        job = workflow["jobs"]["record-event"]
+        assert job["needs"] == needs
+        assert job["if"] == condition
+        assert job["permissions"] == {"contents": "write"}
+        assert _step(job, "checkout")["uses"].startswith("actions/checkout@")
+        assert "with" not in _step(job, "checkout")
+        assert _step(job, "download-deploy-events")["with"] == {
+            "pattern": "deploy-event-*",
+            "path": "deploy-events/",
+            "merge-multiple": True,
+        }
+        assert _step(job, "record-deploy-events")["run"] == "bake record-deploy-events"
+        writers = [
+            name
+            for name, other in {**_deploy_jobs_of(workflow), "record-event": job}.items()
+            if other.get("permissions", {}).get("contents") == "write"
+        ]
+        assert writers == ["record-event"]
+
+    def test_a_reusable_deploy_workflow_uploads_after_a_full_history_checkout(
+        self, tmp_path: Path
+    ) -> None:
+        files = _sync(RecordsCratesDeploys, tmp_path)
+        workflow = yaml.safe_load(files[DEPLOY_CRATES_WORKFLOW])
+        cd = yaml.safe_load(files[CD])
+
+        (job,) = workflow["jobs"].values()
+        assert job["steps"][-1] == UPLOAD_EVENT
+        assert _step(job, "checkout")["with"] == {"fetch-depth": 0, "filter": "blob:none"}
+        assert cd["jobs"]["record-event"]["needs"] == "deploy-crates"
+
+    def test_a_dry_run_deploy_job_uploads_too(self, tmp_path: Path) -> None:
+        workflow = yaml.safe_load(_sync(RecordsCratesDryRun, tmp_path)[DEPLOY_CRATES_WORKFLOW])
+
+        (job,) = workflow["jobs"].values()
+        assert job["steps"][-1] == UPLOAD_EVENT
+
+    def test_a_workflow_with_no_deploy_job_has_no_record_job(self, tmp_path: Path) -> None:
+        files = _sync(RecordsNoDeploys, tmp_path)
+
+        assert "record-event" not in files[CI]
+        assert "record-event" not in files[CD]
+
+    def test_the_regressed_in_check_reads_the_body_from_env(self, tmp_path: Path) -> None:
+        workflow = yaml.safe_load(_sync(RecordsBakefileDeploys, tmp_path)[REGRESSED_IN_WORKFLOW])
+
+        assert workflow[True]["pull_request"]["types"] == [
+            "opened",
+            "edited",
+            "synchronize",
+            "reopened",
+        ]
+        assert workflow["permissions"] == {"contents": "read"}
+        check = _step(workflow["jobs"]["regressed-in"], "check-regressed-in")
+        assert check == {
+            "name": "check-regressed-in",
+            "env": {"PR_BODY": "${{ github.event.pull_request.body }}"},
+            "run": "bake check-regressed-in",
+        }
+
+    @pytest.mark.parametrize(
+        ("opted_in", "not_opted_in"),
+        [(RecordsBakefileDeploys, BakefileDeploys), (RecordsCratesDeploys, DeploysToCrates)],
+    )
+    def test_not_opted_in_renders_no_event_wiring(
+        self, tmp_path: Path, opted_in: type[BaseSpace], not_opted_in: type[BaseSpace]
+    ) -> None:
+        recorded = _sync(opted_in, tmp_path / "in")
+        files = _sync(not_opted_in, tmp_path / "out")
+
+        assert set(recorded) - set(files) == {REGRESSED_IN_WORKFLOW, DEPLOY_REPORT_WORKFLOW}
+        for path in _workflows(files):
+            assert "deploy-event" not in files[path]
+            assert "blob:none" not in files[path]
+
+    def test_security_scans_every_branch_the_storage_branch_included(self, tmp_path: Path) -> None:
+        recorded = _sync(RecordsWithSecurity, tmp_path / "in")[SECURITY_WORKFLOW]
+
+        assert recorded == _sync(SecurityWithDeploys, tmp_path / "out")[SECURITY_WORKFLOW]
+        assert yaml.safe_load(recorded)[True]["push"] is None
 
 
 class TestSharedWorkflows:

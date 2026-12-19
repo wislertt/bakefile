@@ -91,6 +91,9 @@ class ZervFlowPythonLibDeploysSpace(ZervFlowPythonLibSpace):
         ]
 
 
+class ZervFlowPythonLibDeployEventsSpace(DeployEventsSpace, ZervFlowPythonLibDeploysSpace): ...
+
+
 class ZervFlowDeployReportSpace(DeployEventsSpace, ZervFlowPythonLibSpace):
     def _get_managed_files(self) -> dict[str, ManagedFile]:
         files = super()._get_managed_files()
@@ -307,6 +310,7 @@ SUITE = TemplateSuite(
         ZervFlowPythonSpace,
         ZervFlowPythonLibSpace,
         ZervFlowPythonLibDeploysSpace,
+        ZervFlowPythonLibDeployEventsSpace,
         ZervFlowDeployReportSpace,
         ZervFlowBunSpace,
         ZervFlowNpmSpace,
@@ -376,6 +380,7 @@ def test_every_workflow_template_has_a_pedantic_case() -> None:
         "deploy-crates.yml",
         "deploy-report.yml",
         "lint.yml",
+        "regressed-in.yml",
         "security.yml",
         "semantic-pull-request.yml",
         "test.yml",

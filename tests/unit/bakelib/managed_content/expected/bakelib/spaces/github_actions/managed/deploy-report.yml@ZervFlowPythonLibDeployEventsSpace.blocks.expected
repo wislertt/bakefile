@@ -1,0 +1,7 @@
+workflow_keys
+deploy_report_runs_on
+deploy_report_timeout
+pin_deploy_report_actions_checkout
+pin_deploy_report_jdx_mise_action
+deploy_report_steps
+jobs

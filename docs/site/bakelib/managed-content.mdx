@@ -168,6 +168,14 @@ class GitHubReleaseSpace(BaseSpace):
         return {**super()._get_registry_jobs(), "github-release": release}
 ```
 
+**Deploy events.** List `DeployEventsSpace` in the Root bakebook, in any base order, and the flow wires its [deploy events](/bakelib/spaces#deploy-events) to the storage branch (ADR 0028 in `docs/adr/`). A repo that does not list it renders exactly as before.
+
+- Each deploy job, inline or in a reusable `deploy-<registry>.yml`, a `dry_run` one included, checks out with `fetch-depth: 0` and `filter: blob:none` (lead time and `fixes` read the history) and ends with `upload-deploy-event`, which uploads `deploy-events/` as the artifact `deploy-event-<registry>-<run attempt>`, `if: ${{ !cancelled() }}`, and uploads nothing when the deploy wrote no event. The step comes after the job's catch-all steps block. A deploy job that reads a version passes it to `bake deploy` too, so the `deployed` event names it.
+- Each workflow with a deploy job gets one `record-event` job. It needs every deploy job of the workflow, runs `if: ${{ !cancelled() }}` (in ci, not on a [manual run](#the-zerv-flow) either, and only when some deploy job succeeded or failed), holds `contents: write` and no other grant, downloads every `deploy-event-*` artifact into `deploy-events/` and runs `bake record-deploy-events`, which validates each file and commits them in one commit to the branch `bake_data_branch` names (`bake-data` by default). No deploy job holds `contents: write`. Its blocks are `record_event_runs_on`, `record_event_timeout` and the catch-all `record_event_steps`.
+- The `regressed-in` workflow (`regressed-in.yml`) runs `bake check-regressed-in` on each pull request that opens, is edited or gets a push. The body reaches it through the `PR_BODY` env entry, never inlined in `run:`. A fix names the release it repairs with a trailer on its own line in the last paragraph of the pull request body, `Regressed-in: v1.4.0`; the check fails when the value is not `vX.Y.Z`, when the tag is not on origin, or when the body has the trailer outside its last paragraph.
+- A workflow with no `DeployJob` gets no `record-event`. A repo that writes its deploy jobs by hand writes its own `record-event` in the section's block, under its `# additional jobs` line, and adds the upload step to each of its jobs.
+- `security.yml` runs on pushes to the storage branch like any other; pushes made with `GITHUB_TOKEN` start no workflow run.
+
 `RustSpace` adds no job to the security workflow, because a cargo audit job needs pinned actions and a pin bake renders would fight Renovate. Add it in the `jobs` block of `.github/workflows/security.yml`, under the `# additional jobs` line at the end of the file and indented as a job:
 
 ```yaml
@@ -225,6 +233,7 @@ Each section is a ruler banner with its title, its declared jobs as fixed text i
 - The label checks (`check-pre-release`, `check-deploy-label`, `check-deploy-env-labels`) read no labels, as there is no pull request, so every job gated on a label is skipped.
 - `tag-pre-release` and every ci deploy job but a `dry_run` one also carry `github.event_name != 'workflow_dispatch'`, so they are skipped whatever the branch. That includes a `local-npm` Rehearsal.
 - The coverage and SonarQube uploads are skipped.
+- `record-event` is skipped, so a manual run records no deploy event.
 - A second manual run on a branch cancels the first. It does not cancel the run of a pull request, whose concurrency group is its number.
 
 A job you write in a section's block, or declare yourself, gets no such condition. Give one that deploys on every ci run `if: ${{ github.event_name != 'workflow_dispatch' }}`. A repo that edited its `workflow_keys` block keeps its own triggers, so add `workflow_dispatch:` there by hand.

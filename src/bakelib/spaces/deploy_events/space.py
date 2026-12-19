@@ -35,6 +35,7 @@ from .event import (
     check_sha,
     is_pre_release,
 )
+from .record import RefusedEventsError, record_events
 from .regressed_in import TRAILER, check_body
 from .report import month_period, old_event_paths, read_events, render_report
 
@@ -171,6 +172,26 @@ class DeployEventsSpace(_DeployableSpace):
             raise typer.Exit(1)
         if checked.tags:
             console.success(f"{TRAILER} names tags on origin: {', '.join(checked.tags)}")
+
+    @command(help="Commit the deploy events in deploy-events/ to the storage branch")
+    def record_deploy_events(self) -> None:
+        try:
+            count, commit = record_events(self.ctx, DEPLOY_EVENTS_DIR, self.bake_data_branch)
+        except RefusedEventsError as refused:
+            for problem in refused.problems:
+                console.error(problem, markup=False)
+            console.error("Recorded none of the deploy events.", markup=False)
+            raise typer.Exit(1) from None
+        branch = self.bake_data_branch
+        if count == 0:
+            message = f"No deploy event in {DEPLOY_EVENTS_DIR}/ to record."
+        elif self.ctx.dry_run:
+            message = f"Would record {count} deploy events on {branch}."
+        elif commit is None:
+            message = f"{branch} already holds the {count} deploy events."
+        else:
+            message = f"Recorded {count} deploy events on {branch}."
+        console.success(message, markup=False)
 
     @command(help="Report a month of DORA metrics from the deploy events, then delete old events")
     def deploy_report(

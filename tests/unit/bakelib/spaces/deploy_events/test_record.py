@@ -1,0 +1,243 @@
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any
+
+import pytest
+import typer
+
+from bake import context
+from bake.ui.logger import strip_ansi
+from bakelib.spaces.deploy_events import DeployEventsSpace, record
+from bakelib.spaces.deploy_events.event import MAX_EVENT_BYTES, DeployEvent
+
+SHA = "a" * 40
+PYPI_PATH = "deploys/pypi/20261219T103000Z-1.2.3-deployed-123456.json"
+
+
+def _event(**changes: Any) -> DeployEvent:
+    fields: dict[str, Any] = {
+        "repo": "octo/widgets",
+        "env": "pypi",
+        "version": "1.2.3",
+        "sha": SHA,
+        "ref": "refs/heads/main",
+        "event_name": "push",
+        "kind": "deployed",
+        "time": datetime(2026, 12, 19, 10, 30, tzinfo=UTC),
+        "run_id": "123456",
+        "run_attempt": "1",
+        "run_url": "https://github.com/octo/widgets/actions/runs/123456",
+        "production": True,
+    }
+    return DeployEvent(**{**fields, **changes})
+
+
+class FakeHelper:
+    def __init__(self) -> None:
+        self.calls: list[dict[str, Any]] = []
+        self.commit: str | None = "c" * 40
+
+    def __call__(self, ctx: Any, branch: str, **kwargs: Any) -> str | None:
+        _ = ctx
+        files = {path: local.read_text(encoding="utf-8") for path, local in kwargs["add"].items()}
+        self.calls.append({"branch": branch, "message": kwargs["message"], "files": files})
+        return self.commit
+
+
+@pytest.fixture
+def helper(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> FakeHelper:
+    fake = FakeHelper()
+    monkeypatch.setattr(record, "write_data_branch", fake)
+    monkeypatch.chdir(tmp_path)
+    return fake
+
+
+def _write(tmp_path: Path, name: str, text: str) -> Path:
+    folder = tmp_path / "deploy-events"
+    folder.mkdir(exist_ok=True)
+    path = folder / name
+    path.write_text(text, encoding="utf-8")
+    return path
+
+
+def _record(tmp_path: Path, *, dry_run: bool = False) -> None:
+    with context(chdir=tmp_path, dry_run=dry_run):
+        DeployEventsSpace().record_deploy_events()
+
+
+def _refused(tmp_path: Path, capsys: pytest.CaptureFixture) -> str:
+    with pytest.raises(typer.Exit) as exit_info:
+        _record(tmp_path)
+    assert exit_info.value.exit_code == 1
+    return strip_ansi(capsys.readouterr().err)
+
+
+def test_no_folder_records_nothing_without_the_helper(
+    tmp_path: Path, helper: FakeHelper, capsys: pytest.CaptureFixture
+) -> None:
+    _record(tmp_path)
+
+    assert helper.calls == []
+    assert "No deploy event in deploy-events/ to record." in strip_ansi(capsys.readouterr().err)
+
+
+def test_empty_folder_records_nothing_without_the_helper(
+    tmp_path: Path, helper: FakeHelper
+) -> None:
+    (tmp_path / "deploy-events").mkdir()
+
+    _record(tmp_path)
+
+    assert helper.calls == []
+
+
+def test_every_valid_file_goes_to_its_storage_path_in_one_call(
+    tmp_path: Path, helper: FakeHelper, capsys: pytest.CaptureFixture
+) -> None:
+    pypi = _event()
+    test_pypi = _event(env="test-pypi", kind="check-passed", production=False)
+    _write(tmp_path, "a.json", pypi.to_json())
+    _write(tmp_path, "b.json", test_pypi.model_dump_json())
+
+    _record(tmp_path)
+
+    (call,) = helper.calls
+    assert call["branch"] == "bake-data"
+    assert call["message"] == "chore(deploy-events): record 2 deploy events"
+    assert call["files"] == {
+        PYPI_PATH: pypi.to_json(),
+        "deploys/test-pypi/20261219T103000Z-1.2.3-check-passed-123456.json": test_pypi.to_json(),
+    }
+    assert "Recorded 2 deploy events on bake-data." in strip_ansi(capsys.readouterr().err)
+
+
+def test_a_re_run_s_events_are_kept_beside_the_first_attempt_s(
+    tmp_path: Path, helper: FakeHelper
+) -> None:
+    first = _event()
+    second = _event(time=datetime(2026, 12, 19, 11, 0, tzinfo=UTC), run_attempt="2")
+    _write(tmp_path, "a.json", first.to_json())
+    _write(tmp_path, "b.json", second.to_json())
+
+    _record(tmp_path)
+
+    (call,) = helper.calls
+    assert call["files"] == {
+        PYPI_PATH: first.to_json(),
+        "deploys/pypi/20261219T110000Z-1.2.3-deployed-123456.json": second.to_json(),
+    }
+
+
+def test_one_event_in_two_files_is_recorded_once(tmp_path: Path, helper: FakeHelper) -> None:
+    _write(tmp_path, "a.json", _event().to_json())
+    _write(tmp_path, "b.json", _event().to_json())
+
+    _record(tmp_path)
+
+    (call,) = helper.calls
+    assert list(call["files"]) == [PYPI_PATH]
+
+
+def test_two_events_at_one_storage_path_are_refused(
+    tmp_path: Path, helper: FakeHelper, capsys: pytest.CaptureFixture
+) -> None:
+    _write(tmp_path, "a.json", _event().to_json())
+    _write(tmp_path, "b.json", _event(run_attempt="2").to_json())
+
+    err = _refused(tmp_path, capsys)
+
+    a, b = Path("deploy-events", "a.json"), Path("deploy-events", "b.json")
+    assert f"Refused {b}: {a} is another event at {PYPI_PATH}" in err
+    assert helper.calls == []
+
+
+def test_a_missing_version_or_run_id_is_written_as_none() -> None:
+    event = _event(version=None, run_id="", run_attempt="", run_url="")
+
+    assert record.storage_path(event) == "deploys/pypi/20261219T103000Z-none-deployed-none.json"
+
+
+def test_dry_run_says_what_it_would_record(
+    tmp_path: Path, helper: FakeHelper, capsys: pytest.CaptureFixture
+) -> None:
+    helper.commit = None
+    _write(tmp_path, "a.json", _event().to_json())
+
+    _record(tmp_path, dry_run=True)
+
+    assert "Would record 1 deploy events on bake-data." in strip_ansi(capsys.readouterr().err)
+
+
+def test_events_the_branch_already_holds_commit_nothing(
+    tmp_path: Path, helper: FakeHelper, capsys: pytest.CaptureFixture
+) -> None:
+    helper.commit = None
+    _write(tmp_path, "a.json", _event().to_json())
+
+    _record(tmp_path)
+
+    assert "bake-data already holds the 1 deploy events." in strip_ansi(capsys.readouterr().err)
+
+
+@pytest.mark.parametrize(
+    ("text", "reason"),
+    [
+        ("{not json", "Invalid JSON"),
+        ('{"schema": 1}', "Field required"),
+        (_event().to_json().replace('"pypi"', '"../x"'), "env"),
+        (_event().to_json().replace('"1.2.3"', '"../../x"'), "version"),
+        (" " * (MAX_EVENT_BYTES + 1), f"at most {MAX_EVENT_BYTES} bytes"),
+    ],
+    ids=["invalid-json", "schema", "env-escape", "version-escape", "oversized"],
+)
+def test_a_bad_file_is_refused_by_name_and_nothing_is_recorded(
+    tmp_path: Path, helper: FakeHelper, capsys: pytest.CaptureFixture, text: str, reason: str
+) -> None:
+    _write(tmp_path, "a-good.json", _event().to_json())
+    bad = _write(tmp_path, "b-bad.json", text)
+
+    err = _refused(tmp_path, capsys)
+
+    assert f"Refused {bad.relative_to(tmp_path)}" in err
+    assert reason in err
+    assert "Recorded none of the deploy events." in err
+    assert helper.calls == []
+
+
+def test_a_symlinked_file_is_refused(
+    tmp_path: Path, helper: FakeHelper, capsys: pytest.CaptureFixture
+) -> None:
+    target = tmp_path / "elsewhere.json"
+    target.write_text(_event().to_json(), encoding="utf-8")
+    (tmp_path / "deploy-events").mkdir()
+    (tmp_path / "deploy-events" / "a.json").symlink_to(target)
+
+    err = _refused(tmp_path, capsys)
+
+    assert f"Refused {Path('deploy-events', 'a.json')}: it is a symlink" in err
+    assert helper.calls == []
+
+
+def test_a_folder_in_the_folder_is_refused(
+    tmp_path: Path, helper: FakeHelper, capsys: pytest.CaptureFixture
+) -> None:
+    (tmp_path / "deploy-events" / "nested").mkdir(parents=True)
+
+    err = _refused(tmp_path, capsys)
+
+    assert f"Refused {Path('deploy-events', 'nested')}: it is not a regular file" in err
+    assert helper.calls == []
+
+
+def test_a_symlinked_folder_is_refused(
+    tmp_path: Path, helper: FakeHelper, capsys: pytest.CaptureFixture
+) -> None:
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    (elsewhere / "a.json").write_text(_event().to_json(), encoding="utf-8")
+    (tmp_path / "deploy-events").symlink_to(elsewhere)
+
+    err = _refused(tmp_path, capsys)
+
+    assert "Refused deploy-events: it is a symlink" in err
+    assert helper.calls == []
