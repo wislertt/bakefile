@@ -155,8 +155,7 @@ class _ManagedContentSpace(_ToolsSpace):
         return {}
 
     def _get_lint_steps(self, **options: object) -> LintSteps:
-        # before any formatter, so drift is reported against the files as committed; alone, as
-        # it rewrites bake.lock, which neighbours such as pending-migrations read
+        # before any formatter, to see the files as committed; alone, as it rewrites bake.lock
         drift = LintStep(
             self._check_managed_content_drift,
             tier="fast",
