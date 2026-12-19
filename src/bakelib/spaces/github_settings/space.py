@@ -250,5 +250,5 @@ class SquashMergeGitHubSettingsSpace(GitHubSettingsSpace):
             GitHubRepositorySetting("allow_merge_commit", False),
             GitHubRepositorySetting("allow_rebase_merge", False),
             GitHubRepositorySetting("squash_merge_commit_title", "PR_TITLE"),
-            GitHubRepositorySetting("squash_merge_commit_message", "COMMIT_MESSAGES"),
+            GitHubRepositorySetting("squash_merge_commit_message", "PR_BODY"),
         ]
