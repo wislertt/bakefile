@@ -387,7 +387,7 @@ class TestMoveToArbitreMigration:
             Path(old_file).write_text("{}\n")
             assert migration.check(mock_ctx)
 
-    def test_apply_renames_the_old_files_and_ignore_comments(
+    def test_apply_renames_the_baseline_and_ignore_comments(
         self, real_ctx: Context, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         monkeypatch.chdir(tmp_path)
@@ -401,8 +401,6 @@ class TestMoveToArbitreMigration:
         migration = GitHubActionsSpace().collect_migrations()["move-to-arbitre"]
         with real_ctx:
             Path(".github/workflows").mkdir(parents=True)
-            Path(".github/jactionlint.yaml").write_text("profile: default\n")
-            Path(".github/jactionlint.yml").write_text("profile: correctness\n")
             Path(".github/jactionlint-baseline.json").write_text("[]\n")
             Path(".github/workflows/ci.yml").write_text(
                 "jobs:\n    a:\n        #  jactionlint ignore=continue-on-error\n"
@@ -412,9 +410,6 @@ class TestMoveToArbitreMigration:
 
             migration.apply(real_ctx)
 
-            assert Path(".github/arbitre.yaml").read_text() == "profile: default\n"
-            # arbitre reads only the new config when both are present, so the old one stays
-            assert Path(".github/jactionlint.yml").is_file()
             assert Path(".github/arbitre-baseline.json").read_text() == "[]\n"
             assert not Path(".github/jactionlint-baseline.json").exists()
             assert Path(".github/workflows/ci.yml").read_text() == (
@@ -442,40 +437,53 @@ class TestMoveToArbitreMigration:
         assert workflow.read_bytes() == b"jobs:\r\n    a:\r\n        # arbitre ignore=x\r\n"
 
     @pytest.mark.usefixtures("moved_tools")
-    @pytest.mark.parametrize("existing", [".github/arbitre.yaml", ".github/arbitre.yml"])
-    def test_an_existing_arbitre_config_keeps_the_old_one_in_place(
-        self, existing: str, real_ctx: Context
+    @pytest.mark.parametrize(
+        "old_configs",
+        [
+            [".github/jactionlint.yaml"],
+            [".github/jactionlint.yml"],
+            [".github/jactionlint.yaml", ".github/jactionlint.yml"],
+        ],
+    )
+    def test_an_old_config_stops_the_run_and_stays_as_it_is(
+        self, old_configs: list[str], real_ctx: Context
     ) -> None:
-        Path(existing).write_text("profile: default\n")
-        Path(".github/jactionlint.yaml").write_text("profile: correctness\n")
+        for config in old_configs:
+            Path(config).write_text("profile: default\n")
+        Path(".github/workflows/ci.yml").write_text("# jactionlint ignore=x\n")
         migration = GitHubActionsSpace().collect_migrations()["move-to-arbitre"]
         with real_ctx:
-            assert not migration.check(real_ctx)
-            migration.apply(real_ctx)
+            assert migration.check(real_ctx)
+            with pytest.raises(RuntimeError) as raised:
+                migration.apply(real_ctx)
+            assert migration.check(real_ctx)
 
-        assert Path(".github/jactionlint.yaml").is_file()
-        assert Path(existing).read_text() == "profile: default\n"
+        named = " and ".join(str(Path(config)) for config in old_configs)
+        assert str(raised.value).startswith(f"rename {named} to {Path('.github/arbitre.yaml')} ")
+        assert all(Path(config).read_text() == "profile: default\n" for config in old_configs)
+        assert not Path(".github/arbitre.yaml").exists()
+        assert Path(".github/workflows/ci.yml").read_text() == "# arbitre ignore=x\n"
 
     @pytest.mark.usefixtures("moved_tools")
-    def test_both_old_configs_rename_one_and_warn_about_the_other(
+    def test_an_existing_arbitre_baseline_keeps_the_old_one_and_warns(
         self, real_ctx: Context, capsys: pytest.CaptureFixture
     ) -> None:
-        Path(".github/jactionlint.yaml").write_text("profile: default\n")
-        Path(".github/jactionlint.yml").write_text("profile: correctness\n")
+        Path(".github/jactionlint-baseline.json").write_text("[1]\n")
+        Path(".github/arbitre-baseline.json").write_text("[2]\n")
         migration = GitHubActionsSpace().collect_migrations()["move-to-arbitre"]
         with real_ctx:
-            migration.apply(real_ctx)
             assert not migration.check(real_ctx)
+            migration.apply(real_ctx)
 
-        assert Path(".github/arbitre.yaml").read_text() == "profile: default\n"
-        assert Path(".github/jactionlint.yml").read_text() == "profile: correctness\n"
+        assert Path(".github/jactionlint-baseline.json").read_text() == "[1]\n"
+        assert Path(".github/arbitre-baseline.json").read_text() == "[2]\n"
         err = " ".join(strip_ansi(capsys.readouterr().err).split())
-        kept, taken = Path(".github/jactionlint.yml"), Path(".github/arbitre.yaml")
-        assert f"Kept {kept}: {taken} is already taken" in err
+        old, new = Path(".github/jactionlint-baseline.json"), Path(".github/arbitre-baseline.json")
+        assert f"Kept {old}: {new} exists" in err
 
     @pytest.mark.usefixtures("moved_tools")
-    def test_apply_points_a_renamed_config_at_arbitre_s_schema(self, real_ctx: Context) -> None:
-        Path(".github/jactionlint.yaml").write_text(
+    def test_apply_points_arbitre_s_config_at_its_schema(self, real_ctx: Context) -> None:
+        Path(".github/arbitre.yaml").write_text(
             "# yaml-language-server: $schema=https://raw.githubusercontent.com"
             "/jdx/jactionlint/main/schema/jactionlint-config.json\n"
         )
@@ -514,12 +522,12 @@ class TestMoveToArbitreMigration:
         migration = GitHubActionsSpace().collect_migrations()["move-to-arbitre"]
         with mock_ctx:
             Path(".github").mkdir()
-            Path(".github/jactionlint.yaml").write_text("{}\n")
+            Path(".github/jactionlint-baseline.json").write_text("{}\n")
             Path(".github/ci.yml").write_text("# jactionlint ignore=x\n")
 
             migration.apply(mock_ctx)
 
-            assert Path(".github/jactionlint.yaml").is_file()
+            assert Path(".github/jactionlint-baseline.json").is_file()
             assert Path(".github/ci.yml").read_text() == "# jactionlint ignore=x\n"
 
     def test_check_without_a_github_folder_reads_no_file(

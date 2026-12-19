@@ -27,13 +27,10 @@ ARBITRE_MISE_TOOLS = frozenset({"arbitre", "shellcheck"})
 # arbitre is jactionlint renamed; jactionlint replaced actionlint
 REPLACED_MISE_TOOLS = ("actionlint", "jactionlint")
 GITHUB = Path(".github")
-ARBITRE_CONFIG = GITHUB / "arbitre.yaml"
-ARBITRE_CONFIGS = (ARBITRE_CONFIG, GITHUB / "arbitre.yml")
-RENAMED_FILES = {
-    GITHUB / "jactionlint.yaml": ARBITRE_CONFIG,
-    GITHUB / "jactionlint.yml": ARBITRE_CONFIG,
-    GITHUB / "jactionlint-baseline.json": GITHUB / "arbitre-baseline.json",
-}
+# what an old config keeps is the repo's call, so the Migration only asks for its rename
+OLD_CONFIGS = (GITHUB / "jactionlint.yaml", GITHUB / "jactionlint.yml")
+OLD_BASELINE = GITHUB / "jactionlint-baseline.json"
+BASELINE = GITHUB / "arbitre-baseline.json"
 REWRITES = (
     (re.compile(r"#(\s*)jactionlint(\s+ignore=)"), r"#\1arbitre\2"),
     (
@@ -64,38 +61,32 @@ def _files_to_rewrite() -> list[Path]:
         for path in sorted(GITHUB.rglob("*"))
         if path.suffix in (".yml", ".yaml")
         and path not in managed
+        and path not in OLD_CONFIGS
         and path.is_file()
         and _rewritten(text := _read(path)) != text
     ]
 
 
-def _renames() -> tuple[dict[Path, Path], dict[Path, Path]]:
-    # arbitre reads either config name as its one config, so an arbitre.yml claims arbitre.yaml
-    claimed = {new for new in (*RENAMED_FILES.values(), *ARBITRE_CONFIGS) if new.exists()}
-    if claimed & set(ARBITRE_CONFIGS):
-        claimed.add(ARBITRE_CONFIG)
-    renames: dict[Path, Path] = {}
-    skipped: dict[Path, Path] = {}
-    for old, new in RENAMED_FILES.items():
-        if old.is_file():
-            (skipped if new in claimed else renames)[old] = new
-            claimed.add(new)
-    return renames, skipped
+def _baseline_to_rename() -> bool:
+    # arbitre no longer reads the old baseline, so the findings it hid come back until it moves
+    return OLD_BASELINE.is_file() and not BASELINE.exists()
 
 
 class MoveToArbitre(Migration):
     expires = date(2027, 3, 19)
     description = (
         "Replace actionlint and jactionlint with arbitre and shellcheck in the project's mise "
-        "config, and rename jactionlint's config, baseline, schema and ignore comments; a "
-        "Space's jactionlint_profile is now arbitre_profile"
+        "config, rename jactionlint's baseline, schema URL and ignore comments, and stop until "
+        "the repo renames its jactionlint config; a Space's jactionlint_profile is now "
+        "arbitre_profile"
     )
 
     def check(self, ctx: Context) -> bool:
         tools = local_mise_tools(ctx)
         if any(tool in tools for tool in REPLACED_MISE_TOOLS):
             return True
-        return bool(_renames()[0] or _files_to_rewrite())
+        old_configs = [config for config in OLD_CONFIGS if config.is_file()]
+        return bool(old_configs or _baseline_to_rename() or _files_to_rewrite())
 
     def apply(self, ctx: Context) -> None:
         tools = local_mise_tools(ctx)
@@ -103,19 +94,23 @@ class MoveToArbitre(Migration):
             if tool in tools:
                 ctx.run(f"mise unuse {tool}")
         add_missing_mise_tools(ctx, ARBITRE_MISE_TOOLS)
-        renames, skipped = _renames()
-        for old, new in skipped.items():
-            console.warning(
-                f"Kept {old}: {new} is already taken, so merge them by hand", markup=False
-            )
-        for old, new in renames.items():
-            console.cmd(f"mv {old} {new}")
+        if _baseline_to_rename():
+            console.cmd(f"mv {OLD_BASELINE} {BASELINE}")
             if not ctx.dry_run:
-                old.rename(new)
+                OLD_BASELINE.rename(BASELINE)
+        elif OLD_BASELINE.is_file():
+            console.warning(
+                f"Kept {OLD_BASELINE}: {BASELINE} exists, so merge them by hand", markup=False
+            )
         for path in _files_to_rewrite():
             console.info(f"Moving jactionlint names to arbitre's in {path}", markup=False)
             if not ctx.dry_run:
                 path.write_bytes(_rewritten(_read(path)).encode("utf-8"))
+        if old_configs := [str(config) for config in OLD_CONFIGS if config.is_file()]:
+            raise RuntimeError(
+                f"rename {' and '.join(old_configs)} to {GITHUB / 'arbitre.yaml'} and decide "
+                "what it keeps: arbitre reads the old name only until v4"
+            )
 
 
 class GitHubActionsSpace(BaseSpace, CiVars):
