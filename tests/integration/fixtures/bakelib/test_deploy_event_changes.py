@@ -248,3 +248,25 @@ def test_a_squash_message_is_read_for_fixes(
     _git(dev, "push", "--quiet", "--follow-tags", "origin", "main")
 
     assert _shipped(_clone(tmp_path, origin), monkeypatch).fixes == fixes
+
+
+def test_a_pull_request_origin_lacks_leaves_only_its_change_without_a_time(
+    tmp_path: Path, origin: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    dev = _dev(tmp_path, origin)
+    squash = _commit(dev, "fix: parser (#99)\n\nRegressed-in: v1.0.0", day=2)
+    _commit(dev, "docs: typo", day=3)
+    _git(dev, "push", "--quiet", "--follow-tags", "origin", "main")
+
+    shipped = _shipped(_clone(tmp_path, origin), monkeypatch)
+
+    assert (shipped.fixes, shipped.changes) == (
+        ("v1.0.0",),
+        (
+            Change(pr=99, first_commit_time=None, source="pull-request"),
+            Change(pr=None, first_commit_time=_at(3), source="author-date"),
+        ),
+    )
+    assert shipped.warnings == (
+        f"pull request #99 of {squash[:7]} could not be fetched, so its change has no time",
+    )

@@ -1,3 +1,4 @@
+import dataclasses
 import json
 import re
 import subprocess
@@ -167,7 +168,7 @@ class PlainFirst(DeployEventsSpace, Plain): ...
 
 
 class LeadTimed(PlainFirst):
-    def _with_lead_time(self, event: DeployEvent) -> DeployEvent:
+    def _with_lead_time(self, event: DeployEvent) -> tuple[DeployEvent, tuple[str, ...]]:
         raise AssertionError(f"no lead time without a readable {event.ref!r}")
 
 
@@ -402,6 +403,22 @@ class TestLeadTime:
             "none",
         )
         assert "The deployed event has no lead time" in _summary(real_ctx)
+
+    def test_a_lead_time_warning_keeps_the_lead_time_and_is_shown(
+        self, real_ctx: Context, github: MagicMock
+    ) -> None:
+        github.return_value = dataclasses.replace(
+            SHIPPED, warnings=("pull request #7 of 0123456 could not be fetched",)
+        )
+
+        result = invoke(PlainFirst(), ["deploy"], real_ctx)
+
+        assert result.exit_code == 0, result.output
+        (event,) = _events()
+        assert (event["fixes"], event["lead_time_source"]) == (["v1.1.0"], "git")
+        assert "The deployed event's lead time: pull request #7 of 0123456 could not" in _summary(
+            real_ctx
+        )
 
 
 @pytest.mark.usefixtures("github")
@@ -646,7 +663,7 @@ class TestRecordFailures:
 
     def test_a_lead_time_failure_still_writes_the_event_and_warns(self, real_ctx: Context) -> None:
         class NoLeadTime(PlainFirst):
-            def _with_lead_time(self, event: DeployEvent) -> DeployEvent:
+            def _with_lead_time(self, event: DeployEvent) -> tuple[DeployEvent, tuple[str, ...]]:
                 raise RuntimeError(f"shallow clone at {event.sha[:7]}")
 
         result = invoke(NoLeadTime(), ["deploy"], real_ctx)

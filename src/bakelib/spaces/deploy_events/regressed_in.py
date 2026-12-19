@@ -8,7 +8,7 @@ from bake import Context
 TRAILER = "Regressed-in"
 TAG_FORM = "vX.Y.Z"
 
-_TAG = re.compile(r"v\d+\.\d+\.\d+")
+_TAG = re.compile(r"v[0-9]+\.[0-9]+\.[0-9]+")
 
 _MENTION = re.compile(rf"^[ \t]*{TRAILER}[ \t]*:", re.IGNORECASE | re.MULTILINE)
 
@@ -29,6 +29,10 @@ def _git(ctx: Context, *args: str) -> str:
         dry_run=False,
     )
     return result.stdout or ""
+
+
+def is_release_tag(value: str) -> bool:
+    return bool(_TAG.fullmatch(value))
 
 
 def trailer_values(ctx: Context, body: str) -> list[str]:
@@ -67,7 +71,7 @@ def check_body(ctx: Context, body: str) -> RegressedIn:
     problems = [
         f"{TRAILER}: {tag} is not a release tag; write it as {TAG_FORM}, such as v1.2.3"
         for tag in tags
-        if not _TAG.fullmatch(tag)
+        if not is_release_tag(tag)
     ]
     if problems:
         return RegressedIn(tags=tags, problems=problems)

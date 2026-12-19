@@ -225,6 +225,42 @@ def test_a_deploy_with_an_empty_sha_is_passed_over(tmp_path: Path, git: FakeGit)
     assert _shipped(tmp_path).range_start == TAG
 
 
+def test_an_unreadable_event_file_is_skipped_with_a_warning(tmp_path: Path, git: FakeGit) -> None:
+    broken = "deploys/pypi/20261210T000000Z-1.4.0-deployed-2.json"
+    _storage_branch(
+        git,
+        {
+            "deploys/pypi/20261205T000000Z-1.3.0-deployed-1.json": _event(OLDER, 5),
+            broken: "{not json",
+        },
+    )
+    _ancestors(git, yes=(OLDER,))
+    git.first_parents(OLDER)
+
+    shipped = _shipped(tmp_path)
+
+    assert shipped.range_start == OLDER
+    (warning,) = shipped.warnings
+    assert warning.startswith(f"skipped the unreadable deploy event {broken}: ")
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "20261210T000000Z-1.4.0-deployed-x-check-passed-2.json",
+        "20261210T000000Z-1.4.0-deployed-2.json.bak",
+        "notes-deployed-.json",
+    ],
+)
+def test_only_a_deployed_file_name_is_read(tmp_path: Path, git: FakeGit, name: str) -> None:
+    _storage_branch(git, {f"deploys/pypi/{name}": _event(DEPLOYED, 10)})
+    git.tag_before_head()
+    git.first_parents(TAG)
+
+    assert _shipped(tmp_path).range_start == TAG
+    assert not [args for args in git.commands if args[0] == "show"]
+
+
 def test_a_failed_ancestry_check_raises(tmp_path: Path, git: FakeGit) -> None:
     _storage_branch(git, {"deploys/pypi/a-1.4.0-deployed-2.json": _event(DEPLOYED, 10)})
     git.on("cat-file", "-e", f"{DEPLOYED}^{{commit}}")
@@ -396,9 +432,58 @@ def test_a_pull_request_with_no_commits_of_its_own_has_no_time(
     assert change == Change(pr=7, first_commit_time=None, source="pull-request")
 
 
-def test_a_failed_pull_request_fetch_raises(tmp_path: Path, git: FakeGit) -> None:
-    _one_change(git, "fix: parser (#7)")
+def test_a_failed_pull_request_fetch_leaves_only_that_change_without_a_time(
+    tmp_path: Path, git: FakeGit
+) -> None:
+    fixed = "fix: parser (#7)\n\nRegressed-in: v1.2.0"
+    commits = _range_of(git, fixed, "feat: direct push")
+    git.trailers = {f"{fixed}\n": "Regressed-in: v1.2.0\n"}
     git.on("fetch", "--quiet", "--no-tags", "origin", "refs/pull/7/head", code=128)
+
+    shipped = _shipped(tmp_path)
+
+    assert shipped.fixes == ("v1.2.0",)
+    assert shipped.changes == (
+        Change(pr=7, first_commit_time=None, source="pull-request"),
+        Change(pr=None, first_commit_time=_at(DEC_1), source="author-date"),
+    )
+    assert shipped.warnings == (
+        f"pull request #7 of {commits[0][:7]} could not be fetched, so its change has no time",
+    )
+
+
+def test_a_failed_sub_pull_request_fetch_leaves_the_change_without_a_time(
+    tmp_path: Path, git: FakeGit
+) -> None:
+    _one_change(git, "feat: big thing (#20)")
+    _pull_request(git, 20, PR_TIP, PARENT, f"{DEC_1 + 4 * DAY}\0{PARENT}\0feat: part one (#21)")
+    git.on("fetch", "--quiet", "--no-tags", "origin", "refs/pull/21/head", code=128)
+
+    shipped = _shipped(tmp_path)
+
+    assert shipped.changes == (Change(pr=20, first_commit_time=None, source="pull-request"),)
+    assert shipped.warnings == (
+        f"pull request #21 of {COMMIT[:7]} could not be fetched, so its change has no time",
+    )
+
+
+def test_a_failed_git_log_of_a_pull_request_still_raises(tmp_path: Path, git: FakeGit) -> None:
+    _one_change(git, "fix: parser (#7)")
+    git.on("fetch", "--quiet", "--no-tags", "origin", "refs/pull/7/head", fetches=PR_TIP)
+    git.on("log", "--format=%at%x00%P%x00%s", PR_TIP, f"^{PARENT}", code=128)
 
     with pytest.raises(subprocess.CalledProcessError):
         _shipped(tmp_path)
+
+
+def test_a_regressed_in_value_that_is_not_a_release_tag_is_dropped_with_a_warning(
+    tmp_path: Path, git: FakeGit
+) -> None:
+    message = "fix: pushed to main\n\nRegressed-in: 1.2.0\nRegressed-in: v1.3.0"
+    _range_of(git, message)
+    git.trailers = {f"{message}\n": "Regressed-in: 1.2.0\nRegressed-in: v1.3.0\n"}
+
+    shipped = _shipped(tmp_path)
+
+    assert shipped.fixes == ("v1.3.0",)
+    assert shipped.warnings == ("Regressed-in: '1.2.0' is not a vX.Y.Z release tag: dropped",)

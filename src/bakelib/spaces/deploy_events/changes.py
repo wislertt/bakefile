@@ -6,7 +6,7 @@ from datetime import UTC, datetime
 from bake import Context
 
 from .event import Change, DeployEvent
-from .regressed_in import trailer_values
+from .regressed_in import TAG_FORM, TRAILER, is_release_tag, trailer_values
 
 STORAGE_FOLDER = "deploys"
 MERGE_SOURCE = "merge"
@@ -17,7 +17,8 @@ CO_AUTHOR = "Co-authored-by:"
 
 _SQUASH_PR = re.compile(r"\(#([0-9]+)\)$")
 _MERGE_PR = re.compile(r"^Merge pull request #([0-9]+) ")
-_DEPLOYED_FILE = "-deployed-"
+# <UTC time>-<version>-<kind>-<run id>.json, where a version may itself hold "-deployed-"
+_DEPLOYED_FILE = re.compile(r".+-.+-deployed-[0-9]{1,20}\.json")
 # a missing ref makes `git ls-remote --exit-code` exit 2
 _NO_MATCHING_REF = 2
 
@@ -27,10 +28,18 @@ class ShippedChanges:
     range_start: str
     fixes: tuple[str, ...]
     changes: tuple[Change, ...]
+    warnings: tuple[str, ...] = ()
+
+
+class _PullRequestFetchError(Exception):
+    def __init__(self, number: str) -> None:
+        super().__init__(number)
+        self.number = number
 
 
 @dataclass(frozen=True)
 class _Commit:
+    sha: str
     time: datetime
     parents: list[str]
     message: str
@@ -39,6 +48,7 @@ class _Commit:
 class _Git:
     def __init__(self, ctx: Context) -> None:
         self.ctx = ctx
+        self.warnings: list[str] = []
 
     def run(self, *args: str, check: bool = True) -> subprocess.CompletedProcess[str]:
         return self.ctx.run(
@@ -59,7 +69,7 @@ class _Git:
 
     def commit(self, sha: str) -> _Commit:
         at, parents, message = self.out("log", "-1", "--format=%at%n%P%n%B", sha).split("\n", 2)
-        return _Commit(_time(at), parents.split(), message)
+        return _Commit(sha, _time(at), parents.split(), message)
 
 
 def _time(epoch: str) -> datetime:
@@ -76,15 +86,24 @@ def shipped_changes(ctx: Context, *, head: str, env: str, branch: str) -> Shippe
     else:
         start, commits = head, [head]
     shipped = [git.commit(sha) for sha in commits]
-    return ShippedChanges(
-        range_start=start,
-        fixes=tuple(
-            tag
-            for commit in shipped
-            for tag in trailer_values(git.ctx, without_co_authors(commit.message))
-        ),
-        changes=tuple(_change(git, commit) for commit in shipped),
+    fixes = tuple(
+        tag
+        for commit in shipped
+        for tag in trailer_values(git.ctx, without_co_authors(commit.message))
+        if _is_fix(git, tag)
     )
+    changes = tuple(_change(git, commit) for commit in shipped)
+    return ShippedChanges(
+        range_start=start, fixes=fixes, changes=changes, warnings=tuple(git.warnings)
+    )
+
+
+def _is_fix(git: _Git, tag: str) -> bool:
+    # a direct push to main skips the pull request check
+    if is_release_tag(tag):
+        return True
+    git.warnings.append(f"{TRAILER}: {tag!r} is not a {TAG_FORM} release tag: dropped")
+    return False
 
 
 def without_co_authors(message: str) -> str:
@@ -108,9 +127,13 @@ def _last_deploy(git: _Git, head: str, env: str, branch: str) -> str | None:
     paths = git.lines("ls-tree", "-r", "--name-only", tip, "--", f"{STORAGE_FOLDER}/{env}/")
     # names start with the UTC time, and a blob:none checkout fetches each file it reads
     for path in sorted(paths, reverse=True):
-        if _DEPLOYED_FILE not in path.rpartition("/")[2]:
+        if not _DEPLOYED_FILE.fullmatch(path.rpartition("/")[2]):
             continue
-        event = DeployEvent.from_json(git.out("show", f"{tip}:{path}"))
+        try:
+            event = DeployEvent.from_json(git.out("show", f"{tip}:{path}"))
+        except ValueError as exc:
+            git.warnings.append(f"skipped the unreadable deploy event {path}: {exc}")
+            continue
         shipped = event.kind == "deployed" and event.production and event.sha
         if shipped and _is_ancestor(git, event.sha, head):
             return event.sha
@@ -151,7 +174,14 @@ def _change(git: _Git, commit: _Commit) -> Change:
         )
     squashed = _SQUASH_PR.search(subject)
     if squashed:
-        times = _pull_request_times(git, squashed[1], commit.parents, follow_sub_prs=True)
+        try:
+            times = _pull_request_times(git, squashed[1], commit.parents, follow_sub_prs=True)
+        except _PullRequestFetchError as missing:
+            git.warnings.append(
+                f"pull request #{missing.number} of {commit.sha[:7]} could not be fetched, "
+                "so its change has no time"
+            )
+            times = []
         return Change(
             pr=int(squashed[1]),
             first_commit_time=min(times, default=None),
@@ -163,7 +193,9 @@ def _change(git: _Git, commit: _Commit) -> Change:
 def _pull_request_times(
     git: _Git, number: str, base: list[str], *, follow_sub_prs: bool
 ) -> list[datetime]:
-    git.run("fetch", "--quiet", "--no-tags", "origin", f"refs/pull/{number}/head")
+    ref = f"refs/pull/{number}/head"
+    if git.run("fetch", "--quiet", "--no-tags", "origin", ref, check=False).returncode:
+        raise _PullRequestFetchError(number)
     rows = git.lines("log", "--format=%at%x00%P%x00%s", "FETCH_HEAD", *(f"^{p}" for p in base[:1]))
     times = []
     for row in rows:

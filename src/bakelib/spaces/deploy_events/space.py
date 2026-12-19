@@ -92,9 +92,11 @@ class _Recorder:
         warnings = [f"The {kind} event has an empty {f}: {why}" for f, why in unreadable.items()]
         if not unreadable:
             try:
-                event = self.space._with_lead_time(event)
+                event, notes = self.space._with_lead_time(event)
             except Exception as exc:
                 warnings.append(f"The {kind} event has no lead time: {exc}")
+            else:
+                warnings += [f"The {kind} event's lead time: {note}" for note in notes]
         try:
             _write(event)
         except Exception as exc:
@@ -237,9 +239,9 @@ class DeployEventsSpace(_DeployableSpace):
         )
         return event, unreadable
 
-    def _with_lead_time(self, event: DeployEvent) -> DeployEvent:
+    def _with_lead_time(self, event: DeployEvent) -> tuple[DeployEvent, tuple[str, ...]]:
         if event.kind != "deployed" or not event.production:
-            return event
+            return event, ()
         shipped = shipped_changes(
             self.ctx, head=event.sha, env=event.env, branch=self.bake_data_branch
         )
@@ -251,4 +253,4 @@ class DeployEventsSpace(_DeployableSpace):
                 "changes": shipped.changes,
                 "lead_time_source": GIT_LEAD_TIME,
             }
-        )
+        ), shipped.warnings
