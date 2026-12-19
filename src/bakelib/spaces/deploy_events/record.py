@@ -36,6 +36,7 @@ def _read(path: Path) -> DeployEvent:
 
 def read_events(folder: Path) -> dict[str, DeployEvent]:
     events: dict[str, DeployEvent] = {}
+    sources: dict[str, Path] = {}
     problems: list[str] = []
     for path in sorted(folder.iterdir()):
         try:
@@ -43,7 +44,12 @@ def read_events(folder: Path) -> dict[str, DeployEvent]:
         except ValueError as exc:
             problems.append(f"Refused {path}: {exc}")
             continue
-        events[storage_path(event)] = event
+        stored = storage_path(event)
+        if stored in events and events[stored] != event:
+            problems.append(f"Refused {path}: {sources[stored]} is another event at {stored}")
+            continue
+        events[stored] = event
+        sources[stored] = path
     if problems:
         raise RefusedEventsError(problems)
     return events

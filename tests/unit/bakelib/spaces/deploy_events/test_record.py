@@ -111,6 +111,47 @@ def test_every_valid_file_goes_to_its_storage_path_in_one_call(
     assert "Recorded 2 deploy events on bake-data." in strip_ansi(capsys.readouterr().err)
 
 
+def test_a_re_run_s_events_are_kept_beside_the_first_attempt_s(
+    tmp_path: Path, helper: FakeHelper
+) -> None:
+    first = _event()
+    second = _event(time=datetime(2026, 12, 19, 11, 0, tzinfo=UTC), run_attempt="2")
+    _write(tmp_path, "a.json", first.to_json())
+    _write(tmp_path, "b.json", second.to_json())
+
+    _record(tmp_path)
+
+    (call,) = helper.calls
+    assert call["files"] == {
+        PYPI_PATH: first.to_json(),
+        "deploys/pypi/20261219T110000Z-1.2.3-deployed-123456.json": second.to_json(),
+    }
+
+
+def test_one_event_in_two_files_is_recorded_once(tmp_path: Path, helper: FakeHelper) -> None:
+    _write(tmp_path, "a.json", _event().to_json())
+    _write(tmp_path, "b.json", _event().to_json())
+
+    _record(tmp_path)
+
+    (call,) = helper.calls
+    assert list(call["files"]) == [PYPI_PATH]
+
+
+def test_two_events_at_one_storage_path_are_refused(
+    tmp_path: Path, helper: FakeHelper, capsys: pytest.CaptureFixture
+) -> None:
+    _write(tmp_path, "a.json", _event().to_json())
+    _write(tmp_path, "b.json", _event(run_attempt="2").to_json())
+
+    err = _refused(tmp_path, capsys)
+
+    assert (
+        f"Refused deploy-events/b.json: deploy-events/a.json is another event at {PYPI_PATH}" in err
+    )
+    assert helper.calls == []
+
+
 def test_a_missing_version_or_run_id_is_written_as_none() -> None:
     event = _event(version=None, run_id="", run_attempt="", run_url="")
 

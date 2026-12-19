@@ -30,6 +30,7 @@ WHEN_CONDITIONS: dict[DeployWhen, str] = {
     "release-candidate": f"needs.{PRE_RELEASE_JOB}.outputs.is_valid == 'true'",
 }
 NOT_A_MANUAL_RUN = "github.event_name != 'workflow_dispatch'"
+SOME_DEPLOY_RAN = "(contains(needs.*.result, 'success') || contains(needs.*.result, 'failure'))"
 DEPLOY_HEAD = """\
 name: deploy-{registry}
 {gates}runs-on: {{% editable {block}_runs_on %}}ubuntu-26.04{{% endeditable %}}
@@ -71,7 +72,7 @@ UPLOAD_EVENT = """
   if: ${{ !cancelled() }}
   uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
   with:
-      name: deploy-event-${{ env.REGISTRY }}
+      name: deploy-event-${{ env.REGISTRY }}-${{ github.run_attempt }}
       path: deploy-events/
       if-no-files-found: ignore
 """
@@ -456,8 +457,10 @@ def _with_steps(
 
 
 def _record_job(workflow: DeployWorkflow, deploys: list[DeployJob], install: str) -> str:
-    # a manual ci run deploys nothing, and no ci job writes on one
-    condition = "!cancelled()" + (f" && {NOT_A_MANUAL_RUN}" if workflow == "ci" else "")
+    # no ci job writes on a manual run, or on a pull request that skipped every deploy job
+    condition = "!cancelled()" + (
+        f" && {NOT_A_MANUAL_RUN} && {SOME_DEPLOY_RAN}" if workflow == "ci" else ""
+    )
     needs = _needs([_job_names(deploy.registry)[0] for deploy in deploys])
     setup = SETUP_STEPS.format(checkout_with="", install=install)
     return RECORD_HEAD.format(needs=needs, condition=condition) + indent(setup + RECORD_STEPS)

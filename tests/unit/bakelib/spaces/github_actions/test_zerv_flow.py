@@ -3077,7 +3077,7 @@ UPLOAD_EVENT = {
     "if": "${{ !cancelled() }}",
     "uses": "actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9",
     "with": {
-        "name": "deploy-event-${{ env.REGISTRY }}",
+        "name": "deploy-event-${{ env.REGISTRY }}-${{ github.run_attempt }}",
         "path": "deploy-events/",
         "if-no-files-found": "ignore",
     },
@@ -3126,7 +3126,8 @@ class TestDeployEvents:
             (
                 CI,
                 ["deploy-test-pypi", "deploy-pypi"],
-                f"${{{{ !cancelled() && {NOT_BY_HAND} }}}}",
+                f"${{{{ !cancelled() && {NOT_BY_HAND} && (contains(needs.*.result, 'success')"
+                " || contains(needs.*.result, 'failure')) }}",
             ),
         ],
     )
