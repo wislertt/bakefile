@@ -1,3 +1,4 @@
+from collections.abc import Mapping
 from dataclasses import astuple, dataclass
 from enum import StrEnum
 
@@ -63,8 +64,8 @@ def render_rows(rows: list[SteeringRow]) -> str:
     return render_table(HEADINGS, [astuple(row) for row in rows])
 
 
-def render_debrief_labels() -> str:
-    return "".join(f"- **{label}**: {routes}.\n" for label, routes in DEBRIEF_LABELS.items())
+def render_debrief_labels(labels: Mapping[str, str] = DEBRIEF_LABELS) -> str:
+    return "".join(f"- **{label}**: {routes}.\n" for label, routes in labels.items())
 
 
 def render_table(headings: tuple[str, ...], rows: list[tuple[str, ...]]) -> str:
