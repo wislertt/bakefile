@@ -6,7 +6,7 @@ Status: needs-triage
 
 ## What to build
 
-A production `deployed` event carries `range_start`, `fixes` and one `changes` entry per first-parent commit since the last production deploy of its Env, each with its PR number, first-commit time and source, as the spec's "Fixes and lead time" section says. Non-production events keep `lead_time_source: none` and fetch nothing.
+A production `deployed` event carries `range_start`, `fixes` and one `changes` entry per first-parent commit since the last production deploy of its Env, each with its PR number, first-commit time and source, as the spec's "Fixes and lead time" section says. Lead time for each change ends at the `deployed` event's time, written before `settle` runs (spec Decision 5). Non-production events keep `lead_time_source: none` and fetch nothing.
 
 The storage branch is read with plain `git fetch` and `git show` (the deploy job holds `contents: read`), not through ticket 01's helper.
 

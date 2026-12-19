@@ -18,8 +18,8 @@ Status: needs-triage
 ## Acceptance criteria
 
 - [ ] Deployment frequency counts the first `deployed` production event per Env and version; a second `deployed` of the same version (a re-run, PyPI's `ALREADY_EXISTS`) adds nothing.
-- [ ] Lead time is the median over the changes of those deploys; changes with `lead_time_source: none` are left out and counted in a note.
-- [ ] A release is failed once when a production `check-failed` follows its `deployed`, or a production deploy within `deploy_events_fix_window_days` of it carries a fix naming its tag, or both.
+- [ ] Lead time is the median over the changes of those deploys, each ending at its `deployed` event's time; changes with `lead_time_source: none` are left out and counted in a note.
+- [ ] A release is failed once when a production `check-failed`, from `settle` or `check-deploy`, follows its `deployed`, or a production deploy within `deploy_events_fix_window_days` of it carries a fix naming its tag, or both.
 - [ ] A fix deployed after the window does not mark the release failed.
 - [ ] Recovery runs from the failed release's production deploy to the later of its last fix's production deploy and the next production deploy whose `check-deploy` passed.
 - [ ] Non-production events and pre-releases appear only in the per-Env table, split by `event_name` into from PRs and from `main`.

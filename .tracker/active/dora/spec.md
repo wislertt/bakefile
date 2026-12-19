@@ -2,17 +2,20 @@
 
 Status: needs-triage
 
-Written on 2026-12-19 from the deploy-event design (agent-home wiki, `dora-zerv-flow.md`, "Deploy-event design") and its grilling the same day, with the maintainer's answers to the grilling's four escalations. Waiting for the maintainer's review: the names under "Names for the user to confirm" are proposals. Tickets are in `issues/`; they build on the `integration/dora` branch, which lands on `main` as one squash merge only on the maintainer's word, since every merge to `main` releases to PyPI.
+Written on 2026-12-19 from the deploy-event design (agent-home wiki, `dora-zerv-flow.md`, "Deploy-event design") and its grilling the same day, with the maintainer's answers to the grilling's four escalations. Amended the same day with the maintainer's decisions on the two-part deploy; every name is accepted. Ticket 07 waits for the maintainer's answer to Q21. Tickets are in `issues/`; they build on the `integration/dora` branch, which lands on `main` as one squash merge only on the maintainer's word, since every merge to `main` releases to PyPI.
 
 ## Problem Statement
 
-A maintainer of a zerv-flow repo cannot measure two of the four DORA metrics. Deployment frequency and lead time can be rebuilt from tags, releases and job times, but nothing records which release failed or when it was fixed, so change fail rate and failed deployment recovery time are unknown in every repo that uses the flow. Rebuilding even the first two from GitHub data each month is slow, and it loses what only the deploy job knows: which Env it deployed to, whether that was production, and whether `check-deploy` passed afterwards.
+A maintainer of a zerv-flow repo cannot measure two of the four DORA metrics. Deployment frequency and lead time can be rebuilt from tags, releases and job times, but nothing records which release failed or when it was fixed, so change fail rate and failed deployment recovery time are unknown in every repo that uses the flow. Rebuilding even the first two from GitHub data each month is slow, and it loses what only the deploy job knows: which Env it deployed to, whether that was production, and whether the change went live and stayed healthy.
+
+A deploy also has two parts that today's `deploy` command does not tell apart: sending the change out, and waiting until it is live. A Helm deploy, for example, runs `helm upgrade`, then waits for the rollout and runs post-deploy steps, while its smoke tests stay in `check-deploy`. The moment the change goes out is when lead time ends; a failure while waiting is a change failure, not a failed deployment.
 
 ## Solution
 
 A repo opts in by adding one Space, `DeployEventsSpace`, to its Root bakebook. From then on:
 
-- In CI, `bake deploy` writes a `deployed` event once every deploy step has passed, and `bake check-deploy` writes `check-passed` or `check-failed`. Each event is a small JSON file.
+- `bake deploy` runs in two parts: part 1 sends the change out (an upload, a `helm upgrade`), then a `settle` phase waits until it is live (a rollout, propagation, the new version served). A repo adds its wait steps to `settle`; `check-deploy` checks health only and does not wait.
+- In CI, `bake deploy` writes a `deployed` event between part 1 and `settle`. A failed `settle` step writes `check-failed`. `bake check-deploy` writes `check-passed` or `check-failed`. Each event is a small JSON file.
 - A `record-event` job at the end of each workflow that deploys commits that run's event files to a data-only branch, `bake-data` by default, in one commit.
 - A fix PR names the release it fixes with a `Regressed-in: vX.Y.Z` line as the last paragraph of its body. A PR check validates the line, and the squash commit carries it to `main` as a git trailer.
 - A monthly workflow runs `bake deploy-report`, which writes the four DORA metrics for production deploys, and a table of every Env's deploys, to the run summary, then deletes events older than the retention.
@@ -24,12 +27,12 @@ Nothing changes for a repo that does not add the Space, apart from the squash co
 1. As a maintainer, I want to opt in by adding one Space to my bakebook, so that I do not wire workflows by hand.
 2. As a maintainer, I want the opt-in to work wherever the Space sits among my bakebook's bases, so that I do not learn an MRO rule.
 3. As a maintainer, I want each successful deploy in CI recorded with its Env, version, commit and time, so that deployment frequency comes from data rather than guesses.
-4. As a maintainer, I want a deploy whose steps failed to record nothing, so that a failed upload never counts as a deployment.
+4. As a maintainer, I want a deploy whose part 1 failed to record nothing, so that a failed upload never counts as a deployment.
 5. As a maintainer, I want a failed `check-deploy` after a passing deploy to mark that release a change failure, so that failures my checks catch need no manual step.
 6. As a maintainer, I want `check-deploy` to keep exiting non-zero when a check fails, so that recording never hides a red check.
 7. As a developer running `bake deploy` or `bake check-deploy` on my machine, I want nothing recorded, so that local trials never pollute the data.
 8. As a developer, I want `bake -n` and a Registry `--dry-run` to record nothing, so that rehearsals are not deployments.
-9. As a maintainer, I want a deploy with no checks to record no check result, so that "no checks" never reads as "checks passed".
+9. As a maintainer, I want a deploy with no checks to still record `deployed` but no check result, so that it counts as a deployment and "no checks" never reads as "checks passed".
 10. As a maintainer, I want pre-releases (betas and release candidates published from PRs) excluded from production, so that DORA counts only what users get by default.
 11. As a maintainer, I want my stack's production Registry counted as production by default (PyPI, npm, crates.io), so that I configure nothing in the common case.
 12. As a maintainer with an unusual setup, I want to override which Envs are production in my bakebook, so that my repo carries its own rule.
@@ -38,7 +41,7 @@ Nothing changes for a repo that does not add the Space, apart from the squash co
 15. As a maintainer, I want the squash commit to carry the PR body, so that the trailer reaches `main`.
 16. As a maintainer, I want only fixes deployed within a window (14 days by default) after the broken release to count as its failure, so that a late, unrelated fix does not inflate the change fail rate.
 17. As a maintainer, I want a release with several fixes, or with both a failed check and a fix, to count as one failure, so that the rate counts releases, not fixes.
-18. As a maintainer, I want lead time measured from the first commit of each PR to its production deploy, including each sub-PR of an integration branch, so that lead time reflects real work.
+18. As a maintainer, I want lead time measured from the first commit of each PR to the `deployed` event of its production deploy, including each sub-PR of an integration branch, so that lead time reflects real work.
 19. As a maintainer, I want the event storage to live in my repo with no external service, so that the data stays with the code and costs nothing.
 20. As a maintainer, I want the storage branch to hold only data, with no history from `main`, so that it never mixes with code.
 21. As a maintainer in an org whose rulesets enforce branch names, I want to set the storage branch's whole name, so that I can pick a name the ruleset allows.
@@ -53,6 +56,9 @@ Nothing changes for a repo that does not add the Space, apart from the squash co
 30. As a maintainer, I want the retention and the fix window as settings in my bakebook, so that I tune them without editing workflows.
 31. As a maintainer whose deploy jobs are hand-written, I want to take over `record-event` and add the upload step myself, so that I can still opt in.
 32. As a maintainer of a repo that does not opt in, I want no new job, workflow or step, so that the feature costs me nothing.
+33. As a maintainer, I want to add the steps that wait for my change to go live to a `settle` phase of `deploy`, so that waiting is part of deploying and `check-deploy` stays a health check.
+34. As a maintainer, I want a failed `settle` step to record a change failure, so that a change that went out but never came up counts against the release.
+35. As a maintainer, I want `deploy` to keep exiting non-zero when a `settle` step fails, so that recording never hides a red deploy.
 
 ## Decisions (maintainer, 2026-12-19)
 
@@ -60,6 +66,12 @@ Nothing changes for a repo that does not add the Space, apart from the squash co
 2. **Pre-releases are not production deploys.** The decision lives in the Python class the repo uses, a seam with a stack default, never in workflow YAML.
 3. **Squash commits take the PR title and body.** `SquashMergeGitHubSettingsSpace` declares `squash_merge_commit_title: PR_TITLE` and `squash_merge_commit_message: PR_BODY`, for every repo listing it. bakefile's own bakebook drops its override, which becomes redundant.
 4. **The storage branch is an orphan branch holding only data.** It shares no history or file with `main`, and the first write creates it empty. `security.yml` keeps no exclusion for it: pushes made with `GITHUB_TOKEN` start no workflow run.
+5. **`deploy` has two parts.** Part 1 sends the change out; then `DeployEventsSpace` records `deployed`; then a named phase, `settle`, waits until the change is live. `check-deploy` checks health only, with no waiting. A repo adds wait steps to `settle`. Lead time ends at the `deployed` event.
+6. **A failed `settle` step records `check-failed`.** It is a change failure; recovery ends at the next production deploy whose check passes.
+7. **`deployed` is always recorded** once part 1 passes, checks or no checks; only the check events are absent when a deploy has no checks.
+8. **Every name in "Accepted names" is accepted**, `settle` included.
+
+Pending (Q21, not decided): npm's wait for its last Publish phase moves from `check-deploy` into `settle`, leaving `check-deploy` one check with no retry. Ticket 07 holds it.
 
 Carried from the design (2026-12-19): DORA counts production only; no rework rate; no revert detection (a revert carries `Regressed-in` like any fix); no GitHub Deployments; a failed `check-deploy` after a passing `deploy` is a change failure (Q18); a release counts once; storage in plain git, not issue comments.
 
@@ -73,9 +85,11 @@ Carried from the design (2026-12-19): DORA counts production only; no rework rat
 
 ### Event capture
 
-- `deployed` is a last step of `deploy`, after every other step. `deploy` is `fail_fast`, so the step runs only when every deploy step passed.
+- `deploy` gains a last phase, `settle`, in every deployable Space whether or not a repo opts in; it is empty by default. Part 1 is every phase before it.
+- `deployed` is a step that runs after every part-1 step and before `settle`. `deploy` is `fail_fast`, so the step runs only when part 1 passed, and the event is written whether or not `settle` has steps.
+- A failed `settle` step writes `check-failed`. `deploy` is `fail_fast` and the grilling found that a step after a failed one is skipped, so a record step after `settle` would never run: each `settle` step is wrapped to write the `check-failed` event itself, once, before it re-raises. `deploy` still exits non-zero.
 - `check-passed` and `check-failed` come from a last step of `check-deploy`. `check-deploy` is not `fail_fast`, so the runner reaches the step after a failed check; each check step is wrapped to note its own failure, and the record step reads the notes. The command still exits non-zero. Verified in the grilling's experiment with a failing parallel step.
-- The record step is added after the `no-checks` stand-in is decided; a `check-deploy` with no checks gets no record step.
+- The `check-deploy` record step is added after the `no-checks` stand-in is decided; a `check-deploy` with no checks gets no record step and writes no check event. `deployed` is unaffected.
 - The record step returns Skip off GitHub Actions, under `bake -n`, and under a Registry `--dry-run`.
 - Each event is one JSON file under `deploy-events/` in the workspace, as `dist/` is for builds. Fields: `schema` (1), `repo`, `env`, `version`, `sha`, `ref`, `event_name` (the GitHub event, so the report splits PR deploys from `main` deploys), `kind`, `time` (UTC), `run_id`, `run_attempt`, `run_url`, `production`, `range_start`, `fixes`, `changes` (one entry per change with its PR number, first-commit time and source), `lead_time_source`.
 - Env: the Registry for a Library, `str(self.env)` for an Env Bakebook, else `default`.
@@ -112,7 +126,7 @@ Carried from the design (2026-12-19): DORA counts production only; no rework rat
 ### Report
 
 - `bake deploy-report` reads every event from the fetched branch tip without a checkout, reports the previous calendar month (UTC) by default, writes Markdown to `$GITHUB_STEP_SUMMARY` when set and to stdout otherwise, then deletes events older than `deploy_events_keep_days` through the storage helper.
-- DORA, production events only: deployment frequency counts the first `deployed` event per Env and version; lead time is the median of deploy time minus first-commit time over the changes of those deploys; a release is failed when a production `check-failed` follows its `deployed` event, or when a production deploy within `deploy_events_fix_window_days` of it carries a fix naming its tag; recovery runs from the failed release's production deploy to the later of its last fix's production deploy and the next production deploy whose `check-deploy` passed.
+- DORA, production events only: deployment frequency counts the first `deployed` event per Env and version; lead time is the median of the `deployed` event's time minus first-commit time over the changes of those deploys; a release is failed when a production `check-failed` (from `settle` or `check-deploy`) follows its `deployed` event, or when a production deploy within `deploy_events_fix_window_days` of it carries a fix naming its tag; recovery runs from the failed release's production deploy to the later of its last fix's production deploy and the next production deploy whose `check-deploy` passed.
 - Non-DORA table: successful deploys per Env, split by `event_name` into from PRs and from `main`.
 
 ## Threat model
@@ -140,9 +154,10 @@ The code pushes, so this section bounds what it defends.
 
 **Not verified in the grilling.** A real `git push` rejection, the credentials from `actions/checkout`, and GitHub's ruleset error text (`GH013`) were not run: the grilling's guard blocked `git push`, so the publish step was modelled as a compare-and-swap `update-ref` on a bare repo. The storage helper's own tests must push to a local bare remote: a racing writer for the non-fast-forward rejection, and a `pre-receive` hook printing GitHub's ruleset message for the ruleset error.
 
-## Names for the user to confirm
+## Accepted names (maintainer, 2026-12-19)
 
-- Space: `DeployEventsSpace` (decided as a child class; the name is still a proposal; alternatives `DoraSpace`, `DeployRecordSpace`).
+- Space: `DeployEventsSpace`.
+- Phase of `deploy`: `settle`.
 - Settings: `bake_data_branch = "bake-data"`, `deploy_events_keep_days = 183`, `deploy_events_fix_window_days = 14`.
 - Commands: `bake deploy-report`, `bake check-regressed-in`, and `bake record-deploy-events` (the `record-event` job's commit command).
 - Seam: `_get_production_envs()`.
@@ -171,7 +186,7 @@ The code pushes, so this section bounds what it defends.
 ## Further Notes
 
 - The private hook on `BaseSpace` follows `_get_deploy_jobs()` and `_get_registry_jobs()`, which already sit there with empty defaults; it carries no GitHub text, so ADR 0011's neutral stack Spaces hold.
-- A repo that re-decorates `check_deploy` with `fail_fast=True` loses `check-failed` events; a bake crash before any step (a bad version) records nothing. Both accepted in the grilling.
+- A repo that re-decorates `check_deploy` with `fail_fast=True` loses `check-failed` events from `check-deploy`; a bake crash before any step (a bad version) records nothing. Both accepted in the grilling.
 - Re-runs: a re-run's new attempt writes events with a new time, so a re-deploy of the same version (PyPI answers `ALREADY_EXISTS` and bake passes) adds a second `deployed` event; the report counts the first per Env and version.
 - The storage branch is general: later bakelib features may store other data beside `deploys/`, which is why its setting has no `deploy_events_` prefix.
 - Concurrency at today's scale is low (one `record-event` per run; `cd.yml` serialized by its concurrency group); the grilling's experiment ran 10 racing writers from two clones to one root commit and 10 files.
