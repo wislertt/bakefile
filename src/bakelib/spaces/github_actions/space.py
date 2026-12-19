@@ -8,6 +8,7 @@ import typer
 
 from bake import Context, console
 from bakelib.bakebooks.misc import CiVars
+from bakelib.managed_content.engine import read_lock
 from bakelib.spaces.base import (
     PROJECT_PHASE,
     BaseSpace,
@@ -27,43 +28,68 @@ ARBITRE_MISE_TOOLS = frozenset({"arbitre", "shellcheck"})
 REPLACED_MISE_TOOLS = ("actionlint", "jactionlint")
 GITHUB = Path(".github")
 ARBITRE_CONFIG = GITHUB / "arbitre.yaml"
+ARBITRE_CONFIGS = (ARBITRE_CONFIG, GITHUB / "arbitre.yml")
 RENAMED_FILES = {
     GITHUB / "jactionlint.yaml": ARBITRE_CONFIG,
     GITHUB / "jactionlint.yml": ARBITRE_CONFIG,
     GITHUB / "jactionlint-baseline.json": GITHUB / "arbitre-baseline.json",
 }
-_JACTIONLINT_IGNORE = re.compile(r"#(\s*)jactionlint(\s+ignore=)")
+REWRITES = (
+    (re.compile(r"#(\s*)jactionlint(\s+ignore=)"), r"#\1arbitre\2"),
+    (
+        re.compile(r"jdx/jactionlint/main/schema/jactionlint-config\.json"),
+        "jdx/arbitre/main/schema/arbitre-config.json",
+    ),
+)
 
 
-def _files_with_jactionlint_ignores() -> list[Path]:
+def _read(path: Path) -> str:
+    # bytes keep a CRLF file's line endings on the way back out
+    return path.read_bytes().decode("utf-8")
+
+
+def _rewritten(text: str) -> str:
+    for pattern, replacement in REWRITES:
+        text = pattern.sub(replacement, text)
+    return text
+
+
+def _files_to_rewrite() -> list[Path]:
     if not GITHUB.is_dir():
         return []
+    # an edit would break the lock's hash, and the refresh re-renders these with the new names
+    managed = {Path(path) for path in read_lock(Path.cwd())}
     return [
         path
         for path in sorted(GITHUB.rglob("*"))
         if path.suffix in (".yml", ".yaml")
+        and path not in managed
         and path.is_file()
-        and _JACTIONLINT_IGNORE.search(path.read_text(encoding="utf-8"))
+        and _rewritten(text := _read(path)) != text
     ]
 
 
 def _files_to_rename() -> dict[Path, Path]:
     # with both present arbitre reads only the new one and warns, so the old one is the repo's call
-    return {old: new for old, new in RENAMED_FILES.items() if old.is_file() and not new.exists()}
+    taken = {new for new in RENAMED_FILES.values() if new.exists()}
+    if any(config.exists() for config in ARBITRE_CONFIGS):
+        taken.add(ARBITRE_CONFIG)
+    return {old: new for old, new in RENAMED_FILES.items() if old.is_file() and new not in taken}
 
 
 class MoveToArbitre(Migration):
     expires = date(2027, 3, 19)
     description = (
         "Replace actionlint and jactionlint with arbitre and shellcheck in the project's mise "
-        "config, and rename jactionlint's config, baseline and ignore comments"
+        "config, and rename jactionlint's config, baseline, schema and ignore comments; a "
+        "Space's jactionlint_profile is now arbitre_profile"
     )
 
     def check(self, ctx: Context) -> bool:
         tools = local_mise_tools(ctx)
         if any(tool in tools for tool in REPLACED_MISE_TOOLS):
             return True
-        return bool(_files_to_rename() or _files_with_jactionlint_ignores())
+        return bool(_files_to_rename() or _files_to_rewrite())
 
     def apply(self, ctx: Context) -> None:
         tools = local_mise_tools(ctx)
@@ -77,11 +103,12 @@ class MoveToArbitre(Migration):
             console.cmd(f"mv {old} {new}")
             if not ctx.dry_run:
                 old.rename(new)
-        for path in _files_with_jactionlint_ignores():
-            console.info(f"Renaming jactionlint ignore comments to arbitre in {path}", markup=False)
+        for path in _files_to_rewrite():
+            console.info(
+                f"Moving jactionlint names and runner labels to arbitre's in {path}", markup=False
+            )
             if not ctx.dry_run:
-                text = path.read_text(encoding="utf-8")
-                path.write_text(_JACTIONLINT_IGNORE.sub(r"#\1arbitre\2", text), encoding="utf-8")
+                path.write_bytes(_rewritten(_read(path)).encode("utf-8"))
 
 
 class GitHubActionsSpace(BaseSpace, CiVars):

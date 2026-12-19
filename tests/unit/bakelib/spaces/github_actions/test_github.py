@@ -423,6 +423,67 @@ class TestMoveToArbitreMigration:
             assert Path(".github/workflows/notes.md").read_text() == "# jactionlint ignore=x\n"
             assert not migration.check(real_ctx)
 
+    @pytest.fixture
+    def moved_tools(self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+        monkeypatch.chdir(tmp_path)
+        for target in ("bakelib.utils._mise", "bakelib.spaces.github_actions.space"):
+            monkeypatch.setattr(
+                f"{target}.local_mise_tools", lambda _ctx: {"arbitre", "shellcheck"}
+            )
+        Path(".github/workflows").mkdir(parents=True)
+
+    @pytest.mark.usefixtures("moved_tools")
+    def test_apply_keeps_crlf_line_endings(self, real_ctx: Context) -> None:
+        workflow = Path(".github/workflows/ci.yml")
+        workflow.write_bytes(b"jobs:\r\n    a:\r\n        # jactionlint ignore=x\r\n")
+        with real_ctx:
+            GitHubActionsSpace().collect_migrations()["move-to-arbitre"].apply(real_ctx)
+
+        assert workflow.read_bytes() == b"jobs:\r\n    a:\r\n        # arbitre ignore=x\r\n"
+
+    @pytest.mark.usefixtures("moved_tools")
+    @pytest.mark.parametrize("existing", [".github/arbitre.yaml", ".github/arbitre.yml"])
+    def test_an_existing_arbitre_config_keeps_the_old_one_in_place(
+        self, existing: str, real_ctx: Context
+    ) -> None:
+        Path(existing).write_text("profile: default\n")
+        Path(".github/jactionlint.yaml").write_text("profile: correctness\n")
+        migration = GitHubActionsSpace().collect_migrations()["move-to-arbitre"]
+        with real_ctx:
+            assert not migration.check(real_ctx)
+            migration.apply(real_ctx)
+
+        assert Path(".github/jactionlint.yaml").is_file()
+        assert Path(existing).read_text() == "profile: default\n"
+
+    @pytest.mark.usefixtures("moved_tools")
+    def test_apply_points_a_renamed_config_at_arbitre_s_schema(self, real_ctx: Context) -> None:
+        Path(".github/jactionlint.yaml").write_text(
+            "# yaml-language-server: $schema=https://raw.githubusercontent.com"
+            "/jdx/jactionlint/main/schema/jactionlint-config.json\n"
+        )
+        with real_ctx:
+            GitHubActionsSpace().collect_migrations()["move-to-arbitre"].apply(real_ctx)
+
+        assert Path(".github/arbitre.yaml").read_text() == (
+            "# yaml-language-server: $schema=https://raw.githubusercontent.com"
+            "/jdx/arbitre/main/schema/arbitre-config.json\n"
+        )
+
+    @pytest.mark.usefixtures("moved_tools")
+    def test_apply_leaves_a_managed_file_to_the_refresh(self, real_ctx: Context) -> None:
+        managed = Path(".github/workflows/cd.yml")
+        managed.write_text("# jactionlint ignore=x\n")
+        Path("bake.lock").write_text(
+            'version = 1\nrevision = 1\n\n[managed-content.".github/workflows/cd.yml"]\n'
+            'template = "t:cd.yml"\nhash = "sha256:0"\n'
+        )
+        migration = GitHubActionsSpace().collect_migrations()["move-to-arbitre"]
+        with real_ctx:
+            assert not migration.check(real_ctx)
+
+        assert managed.read_text() == "# jactionlint ignore=x\n"
+
     def test_dry_run_apply_changes_no_file(
         self, mock_ctx: Context, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
