@@ -53,7 +53,7 @@ locked = [
   "python-dotenv==1.2.4",
   "pyyaml==6.0.5",
   "rich==15.0.0",
-  "typer==0.29.4",
+  "typer==0.29.5",
   "typing-extensions==4.16.0",
   "uv==0.14.0"
 ]
