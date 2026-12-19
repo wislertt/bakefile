@@ -1,4 +1,3 @@
-import shlex
 import subprocess
 import sys
 from pathlib import Path
@@ -42,14 +41,12 @@ def _project(
     monkeypatch.setattr(bake_settings, "pre_commit", True)
 
 
-def _run_tool(project: Path, name: str, args: str) -> subprocess.CompletedProcess[str]:
-    # through bake's runner, which uses sh on Windows as the lint step does
-    tool = shlex.quote((Path(sys.executable).parent / name).as_posix())
+def _run_tool(project: Path, name: str, args: list[str]) -> subprocess.CompletedProcess[str]:
+    # through bake's runner, as an argv list as the lint step passes it
+    tool = (Path(sys.executable).parent / name).as_posix()
     ctx = context(chdir=project)
     with ctx:
-        return ctx.run(
-            f"{tool} {args}", check=False, capture_output=True, stream=False, cwd=project
-        )
+        return ctx.run([tool, *args], check=False, capture_output=True, stream=False, cwd=project)
 
 
 def test_ty_skips_untracked_files_with_spaces_and_brackets(
@@ -63,7 +60,7 @@ def test_ty_skips_untracked_files_with_spaces_and_brackets(
 
     with context(chdir=tmp_path):
         args = PythonSpace()._ty_check_args()
-    result = _run_tool(tmp_path, "ty", f"check {args}")
+    result = _run_tool(tmp_path, "ty", ["check", *args])
 
     assert result.returncode == 0, result.stdout + result.stderr
 

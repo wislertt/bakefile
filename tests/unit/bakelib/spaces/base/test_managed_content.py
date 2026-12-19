@@ -2451,7 +2451,7 @@ class TestRenovateBump:
 SPACE_LINES = (
     "# Lines from bakefile.py; to change them, override _get_gitignore_lines()\n"
     "**/.ssh/*_id_*\n**/.ssh/id_*\n**/.ssh/known_hosts\n*.local.md\n*.local.toml\n"
-    ".claude/settings.local.json\n.claude/worktrees/\n.env*\n.playwright-mcp/\n.scratch\n"
+    ".claude/settings.local.json\n.claude/worktrees/\n.env*\n.playwright-mcp/\n.scratch\n.worktrees/\n"
 )
 REPO_BLOCK = "# Your own entries go below\n"
 HAND_GITIGNORE = (
@@ -3558,7 +3558,7 @@ class TestGitignoreLines:
         with ctx:
             NegatingSpace().managed_content_sync()
 
-        without_scratch = SPACE_LINES.removesuffix(".scratch\n")
+        without_scratch = SPACE_LINES.replace(".scratch\n", "")
         text = (project / ".gitignore").read_text()
         assert text.endswith(f"{without_scratch}!.env.example\n\n{REPO_BLOCK}")
 

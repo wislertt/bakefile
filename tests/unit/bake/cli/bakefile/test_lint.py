@@ -145,8 +145,10 @@ def test_lint_passes_on_one_run_when_ruff_fixes_the_file(
     empty_project_folder: Path, run_cli: RunCli
 ) -> None:
     bakefile_path = _append(empty_project_folder, "\nX = [ 1,2 ]\n")
+    # the PEP 723 dependency line holds this checkout's absolute path, as long as it is
+    args = [*FORMATTERS_ONLY, "--line-length", "1000"]
 
-    result = run_cli(command=CMD_BAKEFILE, dir_path=empty_project_folder, args=FORMATTERS_ONLY)
+    result = run_cli(command=CMD_BAKEFILE, dir_path=empty_project_folder, args=args)
 
     assert result.exit_code == 0, result.err
     assert "X = [1, 2]" in bakefile_path.read_text(encoding="utf-8")
