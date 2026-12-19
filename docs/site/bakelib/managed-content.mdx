@@ -759,7 +759,7 @@ class MyBakebook(ZervFlowGitHubActionsSpace, PythonSpace):
 
 A `.gitignore` has three parts: the stack section from github/gitignore, the lines from your bakebook's Spaces, then one editable block, under the line `# Your own entries go below`.
 
-The Space lines come from the `_get_gitignore_lines()` hook, a set of patterns. It and `_get_gitignore_templates()` are on `BaseSpace`, which holds the shared entries, so a stack Space such as `RustSpace` or `BunSpace` describes its `.gitignore` without turning managed content on; bake writes the file only while the switch is on. `BaseSpace` has `.env*`, `*.local.md`, `*.local.toml`, `.claude/settings.local.json`, `.claude/worktrees/`, `.playwright-mcp/`, `.scratch` and the ssh key patterns; `RustSpace` adds `rust-project.json`. Add or remove lines with `super()`:
+The Space lines come from the `_get_gitignore_lines()` hook, a set of patterns. It and `_get_gitignore_templates()` are on `BaseSpace`, which holds the shared entries, so a stack Space such as `RustSpace` or `BunSpace` describes its `.gitignore` without turning managed content on; bake writes the file only while the switch is on. `BaseSpace` has `.env*`, `*.local.md`, `*.local.toml`, `.claude/settings.local.json`, `.claude/worktrees/`, `.playwright-mcp/`, `.scratch`, `.worktrees/` and the ssh key patterns; `RustSpace` adds `rust-project.json`. Add or remove lines with `super()`:
 
 ```python
 class NodeSpace(BaseSpace):

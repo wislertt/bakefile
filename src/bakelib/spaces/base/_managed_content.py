@@ -91,6 +91,7 @@ class _ManagedContentSpace(_ToolsSpace):
             ".claude/worktrees/",
             ".playwright-mcp/",
             ".scratch",
+            ".worktrees/",
             "**/.ssh/id_*",
             "**/.ssh/*_id_*",
             "**/.ssh/known_hosts",

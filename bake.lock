@@ -43,7 +43,7 @@ editable.jobs = "    test-integration:\n        name: test-integration\n        
 
 [managed-content.".gitignore"]
 template = "bakelib.spaces.base:gitignore"
-hash = "sha256:650561023d9077d75650e0c28647ca5c3e15ca0bb0ffd94181c5f2c3ec9e5455"
+hash = "sha256:a4442e6ce63ef40b2b52f570523a68ee29f524911fcbc150112f7ac9daf82e3f"
 editable.repo = "### Claude Code ###\n# Internal tracking cache\n.claude/tsc-cache/\n\n.playwright-mcp\n*.local.toml\n.scratch\n\n# bakelib's lib package, not a build folder\n!src/bakelib/spaces/lib/\n!tests/unit/bakelib/spaces/lib/\n"
 
 [managed-content.".pre-commit-config.yaml"]
