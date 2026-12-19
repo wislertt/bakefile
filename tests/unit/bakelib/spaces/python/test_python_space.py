@@ -283,6 +283,37 @@ class TestPythonSpace:
         capture_err = strip_ansi(captured.err)
         assert "-n auto" in capture_err
 
+    @pytest.mark.parametrize(
+        ("ci", "platform", "prefix", "workers"),
+        [
+            (False, "darwin", "nice -n 19 uv run pytest", "-n auto --maxprocesses 2"),
+            (False, "win32", "uv run pytest", "-n auto --maxprocesses 2"),
+            (True, "linux", "uv run pytest", "-n auto"),
+        ],
+    )
+    def test_test_runs_nice_with_two_workers_only_off_ci(
+        self,
+        ci: bool,
+        platform: str,
+        prefix: str,
+        workers: str,
+        mock_ctx: Context,
+        capsys: pytest.CaptureFixture,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        monkeypatch.setattr(bake_settings, "ci", ci)
+        python_space = PythonSpace()
+        with (
+            mock_ctx,
+            patch("importlib.util.find_spec", return_value=object()),
+            patch.object(sys, "platform", platform),
+        ):
+            python_space._test(tests_paths="tests/", parallel=True, coverage_report=False)
+        command = next(
+            line for line in strip_ansi(capsys.readouterr().err).splitlines() if "pytest" in line
+        )
+        assert command.split(maxsplit=1)[1] == f"{prefix} tests/ {workers}"
+
     def test_test_skips_parallel_when_xdist_not_installed(
         self, mock_ctx: Context, capsys: pytest.CaptureFixture
     ) -> None:

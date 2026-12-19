@@ -603,7 +603,7 @@ A `TestStep` without `tier=` is a `unit` step, so `bake test --tier integration`
 - Test stops at the first failed step, so a test step never runs after the build it needs failed; `--no-fail-fast` keeps going.
 - Each pytest step writes its own coverage report to `htmlcov/`, `coverage.xml` and the terminal. Under `-s`, `-a` or `test-all`, the last suite's report replaces the earlier ones, so the files cover that suite only.
 - With no selected step, `bake test` prints `Nothing to run: no step of test is selected.` and exits 0: a project with no tests, or `--tier integration` with no `tests/integration/`.
-- A pytest step runs what `PythonSpace._test()` builds: coverage on `src`, plus `-x`, markers or xdist (`parallel=True`, only when pytest-xdist is installed) when asked for. `_pytest_step(tests_paths, tier=..., **test_options)` builds each step, so a project changes every suite's pytest options in one override:
+- A pytest step runs what `PythonSpace._test()` builds: coverage on `src`, plus `-x`, markers or xdist (`parallel=True`, only when pytest-xdist is installed) when asked for. Off CI (`CI` unset) pytest runs under `nice -n 19` (not on Windows) and xdist uses at most 2 workers, so the machine stays usable; in CI xdist uses `-n auto`. `_pytest_step(tests_paths, tier=..., **test_options)` builds each step, so a project changes every suite's pytest options in one override:
 
 ```python
 from typing import Any

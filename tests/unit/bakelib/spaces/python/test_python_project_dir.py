@@ -1,4 +1,5 @@
 import sys
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -36,7 +37,12 @@ def dry(project: Path) -> Context:
 
 
 def _pytest_runs(runs: list[Run]) -> list[Run]:
-    return [run for run in runs if run.cmd.startswith("uv run pytest")]
+    # off CI the command runs under nice, which has its own test
+    return [
+        replace(run, cmd=run.cmd.removeprefix("nice -n 19 "))
+        for run in runs
+        if "uv run pytest" in run.cmd
+    ]
 
 
 class TestSubfolderProject:

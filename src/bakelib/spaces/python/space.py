@@ -282,6 +282,9 @@ class PythonSpace(BaseSpace):
         paths = tests_paths if isinstance(tests_paths, str) else " ".join(tests_paths)
 
         cmd = f"uv run pytest {paths}"
+        # Off CI, keep the user's machine usable while the suite runs; Windows has no nice
+        if not bake_settings.ci and sys.platform != "win32":
+            cmd = f"nice -n 19 {cmd}"
 
         if coverage_report:
             cmd += (
@@ -291,7 +294,7 @@ class PythonSpace(BaseSpace):
 
         # Runtime detect, not an import: consuming projects may not install pytest-xdist
         if parallel and importlib.util.find_spec("xdist") is not None:
-            cmd += " -n auto"
+            cmd += " -n auto" if bake_settings.ci else " -n auto --maxprocesses 2"
 
         if verbose:
             cmd += " -s -v"
