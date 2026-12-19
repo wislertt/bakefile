@@ -1,4 +1,0 @@
-- **Automated checks**: `tracker-layout` and `steering` printed their problems with `console.error`, which prints loose above the parallel batch, so in a long `bake lint` the problem sat at the top of `pre-format` and the `✗ tracker-layout exit 2` row had nothing under it; `report_problems` in `src/bakelib/utils/_checks.py` now passes `fold=True`, a new `console.error` option, so each problem prints in its failed row.
-- **Stale steering**: `src/bake/ui/README.md` said `console.error` always prints loose; it now names `fold=True`.
-- **Repeated work**: a whole-spec review and a later one the same day had no valid debrief name; `src/bakelib/factories/tracker/layout.py` now accepts `<YYYY-MM-DD>-review-<NN>.md` and counts it as the review a review-fix needs.
-- **Read**: `src/bakelib/factories/README.md`, `src/bake/ui/README.md`, `docs/agents/debrief.md`

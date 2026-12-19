@@ -1,2 +1,0 @@
-- **Navigation**: what a watch is is written in three sources that must change together: `src/bakelib/factories/tracker/retro-read-steps.md` (the Watch step), `src/bakelib/factories/tracker/managed/local-markdown-issue-tracker.md` and the table in `src/bakelib/factories/_docs/tracker-factory.md`.
-- **Read**: `src/bakelib/factories/_docs/tracker-factory.md`

@@ -1,3 +1,0 @@
-- **Navigation**: the Factory unit tests that lived in `tests/unit/bakelib/factories/test_factory.py` are now one file per area in that folder (`test_agents_md.py`, `test_steering.py`, `test_lint_steering.py` and others); the `project` fixture is in its `conftest.py`, and helpers and constants used by more than one file are in its `utils.py`.
-- **Repeated work**: the split was done by a throwaway `ast` script that sent each top-level helper to the one file using it, or to `utils.py` when several did, then `ruff check --fix --select F401,I` dropped the unused imports.
-- **Read**: `CONTRIBUTING.md`, `CODING_STANDARDS.md`, `docs/agents/issue-tracker.md`, `docs/agents/debrief.md`, `tests/README.md`

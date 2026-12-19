@@ -1,2 +1,0 @@
-- **Coding standards**: Rich's `Console(no_color=True)`, and Rich's own `NO_COLOR` handling, drop colours only: bold and dim still render as ANSI codes; `color_system=None` drops every style. `src/bake/ui/console.py` (`out`, `err`) and `src/_bake_launcher/output.py` now pass both, and so do `plain_out` and `plain_err`; `unstyled()` in `src/bake/ui/look.py` stays because `to_ansi` renders a style whatever the console's colour system.
-- **Read**: `CONTRIBUTING.md`, `CODING_STANDARDS.md`, `docs/agents/debrief.md`, `src/bake/ui/README.md`
