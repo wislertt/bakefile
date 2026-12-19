@@ -1,0 +1,159 @@
+import subprocess
+from pathlib import Path
+from typing import Any
+
+import pytest
+import typer
+
+from bake import Context, context
+from bake.ui.logger import strip_ansi
+from bakelib.spaces.deploy_events import DeployEventsSpace
+from tests.utils.stepped import invoke
+
+
+class FakeGit:
+    def __init__(self, trailers: str = "", remote_tags: tuple[str, ...] = ()) -> None:
+        self.trailers = trailers
+        self.remote_tags = remote_tags
+        self.commands: list[list[str]] = []
+
+    def run(self, cmd: list[str], **kwargs: Any) -> subprocess.CompletedProcess:
+        _ = kwargs
+        self.commands.append(cmd)
+        if "interpret-trailers" in cmd:
+            stdout = self.trailers
+        else:
+            asked = {arg for arg in cmd if arg.startswith("refs/tags/")}
+            stdout = "".join(
+                f"{'0' * 40}\trefs/tags/{tag}\n{'1' * 40}\trefs/tags/{tag}^{{}}\n"
+                for tag in self.remote_tags
+                if f"refs/tags/{tag}" in asked
+            )
+        return subprocess.CompletedProcess(cmd, 0, stdout=stdout, stderr="")
+
+
+@pytest.fixture
+def git(monkeypatch: pytest.MonkeyPatch) -> FakeGit:
+    fake = FakeGit()
+    monkeypatch.setattr(Context, "run", fake.run)
+    return fake
+
+
+def _check(tmp_path: Path, body: str) -> None:
+    with context(chdir=tmp_path):
+        DeployEventsSpace().check_regressed_in(body=body)
+
+
+def _fails(tmp_path: Path, body: str, capsys: pytest.CaptureFixture) -> str:
+    with pytest.raises(typer.Exit) as exit_info:
+        _check(tmp_path, body)
+    assert exit_info.value.exit_code == 1
+    return strip_ansi(capsys.readouterr().err)
+
+
+def test_body_with_no_trailer_passes_without_running_git(tmp_path: Path, git: FakeGit) -> None:
+    _check(tmp_path, "Fix the parser.\n\nIt mentions regressions only in prose.")
+
+    assert git.commands == []
+
+
+def test_trailer_naming_a_tag_on_origin_passes(
+    tmp_path: Path, git: FakeGit, capsys: pytest.CaptureFixture
+) -> None:
+    git.trailers = "Regressed-in: v1.2.3\n"
+    git.remote_tags = ("v1.2.3",)
+
+    _check(tmp_path, "Fix the parser.\n\nRegressed-in: v1.2.3\n")
+
+    assert "v1.2.3" in strip_ansi(capsys.readouterr().err)
+
+
+def test_trailers_are_read_by_git_as_a_commit_message_reads_them(
+    tmp_path: Path, git: FakeGit
+) -> None:
+    git.trailers = "Regressed-in: v1.2.3\n"
+    git.remote_tags = ("v1.2.3",)
+
+    _check(tmp_path, "Fix the parser.\n\nRegressed-in: v1.2.3\n")
+
+    parse, ls_remote = git.commands
+    assert parse[:4] == ["git", "interpret-trailers", "--parse", "--no-divider"]
+    assert ls_remote == ["git", "ls-remote", "--tags", "origin", "refs/tags/v1.2.3"]
+
+
+def test_missing_tag_fails_naming_it(
+    tmp_path: Path, git: FakeGit, capsys: pytest.CaptureFixture
+) -> None:
+    git.trailers = "Regressed-in: v9.9.9\n"
+
+    err = _fails(tmp_path, "Fix.\n\nRegressed-in: v9.9.9\n", capsys)
+
+    assert "v9.9.9" in err
+    assert "does not exist on origin" in err
+
+
+@pytest.mark.parametrize("value", ["1.2.3", "v1.2", "v1.2.3-rc1"])
+def test_value_not_a_release_tag_fails_naming_the_form(
+    tmp_path: Path, git: FakeGit, capsys: pytest.CaptureFixture, value: str
+) -> None:
+    git.trailers = f"Regressed-in: {value}\n"
+
+    err = _fails(tmp_path, f"Fix.\n\nRegressed-in: {value}\n", capsys)
+
+    assert value in err
+    assert "vX.Y.Z" in err
+    assert not any("ls-remote" in cmd for cmd in git.commands)
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        "Fix the parser.\nRegressed-in: v1.2.3\n",
+        "Fix the parser.\n\nRegressed-in: v1.2.3\n\nThanks for the report.\n",
+    ],
+    ids=["glued-to-text", "followed-by-a-paragraph"],
+)
+def test_line_git_does_not_read_as_a_trailer_fails(
+    tmp_path: Path, git: FakeGit, capsys: pytest.CaptureFixture, body: str
+) -> None:
+    git.trailers = ""
+
+    err = _fails(tmp_path, body, capsys)
+
+    assert "own last paragraph" in err
+
+
+def test_two_trailers_naming_two_tags_on_origin_pass(
+    tmp_path: Path, git: FakeGit, capsys: pytest.CaptureFixture
+) -> None:
+    git.trailers = "Regressed-in: v1.2.3\nRegressed-in: v1.3.0\n"
+    git.remote_tags = ("v1.2.3", "v1.3.0")
+
+    _check(tmp_path, "Fix.\n\nRegressed-in: v1.2.3\nRegressed-in: v1.3.0\n")
+
+    assert "v1.2.3, v1.3.0" in strip_ansi(capsys.readouterr().err)
+
+
+def test_one_of_two_tags_missing_fails_naming_only_it(
+    tmp_path: Path, git: FakeGit, capsys: pytest.CaptureFixture
+) -> None:
+    git.trailers = "Regressed-in: v1.2.3\nRegressed-in: v1.3.0\n"
+    git.remote_tags = ("v1.2.3",)
+
+    err = _fails(tmp_path, "Fix.\n\nRegressed-in: v1.2.3\nRegressed-in: v1.3.0\n", capsys)
+
+    assert "v1.3.0" in err
+    assert "v1.2.3" not in err
+
+
+def test_body_is_read_from_the_pr_body_variable(
+    tmp_path: Path, git: FakeGit, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("PR_BODY", "Fix.\nRegressed-in: v1.2.3\n")
+
+    ctx = context(chdir=tmp_path)
+    with ctx:
+        result = invoke(DeployEventsSpace(), ["check-regressed-in"], ctx)
+
+    assert result.exit_code == 1
+    assert git.commands[0][1] == "interpret-trailers"

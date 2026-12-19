@@ -906,7 +906,7 @@ The file has three parts. Under `repository:` come the declared repository setti
                 ]
         ```
 
-    - for the squash-merge set the [zerv flow](#the-zerv-flow) relies on, list `SquashMergeGitHubSettingsSpace` in place of `GitHubSettingsSpace`. It declares `allow_squash_merge: true`, `allow_merge_commit: false`, `allow_rebase_merge: false`, `squash_merge_commit_title: PR_TITLE` and `squash_merge_commit_message: COMMIT_MESSAGES`, and nothing else:
+    - for the squash-merge set the [zerv flow](#the-zerv-flow) relies on, list `SquashMergeGitHubSettingsSpace` in place of `GitHubSettingsSpace`. It declares `allow_squash_merge: true`, `allow_merge_commit: false`, `allow_rebase_merge: false`, `squash_merge_commit_title: PR_TITLE` and `squash_merge_commit_message: PR_BODY`, and nothing else:
 
         ```python
         from bakelib import SquashMergeGitHubSettingsSpace

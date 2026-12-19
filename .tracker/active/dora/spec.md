@@ -111,7 +111,7 @@ Carried from the design (2026-12-19): DORA counts production only; no revert det
 
 ### The `Regressed-in` PR check
 
-- `bake check-regressed-in` reads the PR body, parses it with `git interpret-trailers --parse`, and fails when a `Regressed-in` value is not `vX.Y.Z`, when the tag does not exist on the remote, or when the body mentions `Regressed-in:` outside the trailer block (git reads a trailer only in the last paragraph, on its own; verified in the grilling). A body with no trailer passes.
+- `bake check-regressed-in` reads the PR body, parses it with `git interpret-trailers --parse --no-divider`, and fails when a `Regressed-in` value is not `vX.Y.Z`, when the tag does not exist on the remote, or when the body mentions `Regressed-in:` outside the trailer block (git reads a trailer only in the last paragraph, on its own; verified in the grilling). A body with no trailer passes.
 - `regressed-in.yml` runs it on `pull_request` `opened, edited, synchronize, reopened`, as `semantic-pull-request.yml` does, since `ci.yml` does not run on `edited`. The body reaches the command through an `env:` entry, never inlined into `run:`.
 
 ### Storage branch
@@ -196,3 +196,4 @@ The code pushes, so this section bounds what it defends.
 - The storage branch is general: later bakelib features may store other data beside `deploys/`, which is why its setting has no `deploy_events_` prefix.
 - Concurrency at today's scale is low (one `record-event` per run; `cd.yml` serialized by its concurrency group); the grilling's experiment ran 10 racing writers from two clones to one root commit and 10 files.
 - Storage helper (ticket 01): a push the remote rejects (`[remote rejected]`) is retried like a non-fast-forward when the branch tip moved since the fetch, since a remote's own compare-and-swap failure has no fixed wording (git 2.54 says `incorrect old value provided` or `reference already exists`). The tip is read with `git ls-remote` and fetched by sha, not into `refs/remotes/`, so writers sharing a clone do not race on a tracking ref.
+- `check-regressed-in` (ticket 03) reads the body from `--body`, else the `PR_BODY` variable, which `regressed-in.yml` sets in its `env:` entry. It parses with `--no-divider` as well as `--parse`: `git log` reads a commit's trailers past a `---` line, which `interpret-trailers` otherwise treats as the end of the message, and a Markdown rule in a PR body is one. Verified with git 2.54 on 2026-12-19.
