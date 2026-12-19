@@ -143,10 +143,10 @@ TIERS  ● fast  ● medium  ○ slow
 
 A command declares its phases in order, and they run in series: a step in a phase starts only after every step in the earlier phases has finished.
 
-| Command               | Phases                                        | What they mean                                                                                                 |
-| --------------------- | --------------------------------------------- | -------------------------------------------------------------------------------------------------------------- |
-| `lint`                | `pre-format`, `format`, `check`               | `pre-format` sees the files as committed, `format` holds every step that writes files, `check` only reads them |
-| `setup-dev`, `update` | `pre`, `platform`, `tools`, `project`, `post` | `pre` sees the code and files as they are, before anything changes. `post` comes after the project steps       |
+| Command               | Phases                                        | What they mean                                                                                                                              |
+| --------------------- | --------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
+| `lint`                | `pre-format`, `format`, `check`               | `pre-format` sees the files as committed, `format` holds every step that writes files except the `bake.lock` write, `check` only reads them |
+| `setup-dev`, `update` | `pre`, `platform`, `tools`, `project`, `post` | `pre` sees the code and files as they are, before anything changes. `post` comes after the project steps                                    |
 
 When a command has phases, every step names one with `at=`. A step without `at=`, or with a name that is no phase, fails before any step runs:
 

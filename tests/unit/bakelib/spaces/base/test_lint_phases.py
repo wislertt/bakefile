@@ -118,7 +118,8 @@ BASE_STEPS = {
     "oxfmt": FAST_FORMAT,
     "toml-sort-mise": FAST_FORMAT,
 }
-MANAGED_STEPS = {**BASE_STEPS, "managed-content-drift": FAST_PRE_FORMAT}
+# alone: it rewrites bake.lock, which pending-migrations reads beside it
+MANAGED_STEPS = {**BASE_STEPS, "managed-content-drift": ("pre-format", "fast", "alone")}
 AUDITED_SPACES = [
     (BaseSpace, BASE_STEPS),
     (ManagedSpace, MANAGED_STEPS),
