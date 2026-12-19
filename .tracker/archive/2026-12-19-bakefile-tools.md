@@ -1,6 +1,0 @@
-- **Automated checks**: `bake test` hardcodes `-n auto`; capping it at 2 workers needed `PYTEST_XDIST_AUTO_NUM_WORKERS=2` from the environment, which no doc names.
-- **Repeated work**: changing a managed template's `runs_on` default needed `ubuntu-latest` replaced by hand across `tests/unit/bakelib/spaces/github_actions/test_zerv_flow.py`, `tests/unit/bakelib/spaces/base/test_managed_content.py` and `tests/unit/bakelib/managed_content/test_templates.py`, beside `bake update-expected`.
-- **Navigation**: a Migration that edits a file `bake.lock` manages breaks the hash the refresh matches it by, so `bake update` then refuses the file (`src/bakelib/spaces/github_actions/space.py` skips them); ADR `docs/adr/0008-migrations-with-expiry.md` does not say so.
-- **Navigation**: `mock_ctx` in the test fixtures neither changes directory nor writes (dry run), so a Migration test that renames files needs `real_ctx` and `monkeypatch.chdir`; `CONTRIBUTING.md` does not say so.
-- **Repeated work**: `bake update -ff` again bumped the jdx/mise-action pin without the `MISE_PIN` constant in `tests/unit/bakelib/spaces/github_actions/test_zerv_flow.py`, edited by hand a second day running.
-- **Read**: AGENTS.md, CONTRIBUTING.md, CODING_STANDARDS.md, docs/agents/debrief.md, docs/site/bakelib/spaces.mdx, docs/site/bakelib/managed-content.mdx
