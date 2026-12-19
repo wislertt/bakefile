@@ -9,6 +9,7 @@ from bake import Step, Steps, console
 from bake.ui.run.step import mark_step
 from bake.utils.settings import bake_settings
 from bakelib.spaces.base import RegistryJob, TokenPermission
+from bakelib.spaces.base.deployable import SETTLE_PHASE
 from bakelib.spaces.lib import BaseLibSpace, Publisher
 from bakelib.spaces.lib.registry import NPM_REGISTRY, Retry, check_registry_has_packages
 
@@ -146,8 +147,23 @@ class NodeLibSpace(BaseLibSpace):
             )
         upload = _Upload(self.ctx, registry, version, dry_run)
         steps.add(self._npm_pack_steps(upload))
+        steps.add({"npm-publish": _npm_publish_step(upload, after="npm-pack", target=registry)})
+        if dry_run:
+            return steps
         return steps.add(
-            {"npm-publish": _npm_publish_step(upload, after="npm-pack", target=registry)}
+            {
+                "registry-has-version": Step(
+                    lambda: check_registry_has_packages(
+                        self.ctx,
+                        NPM,
+                        self._npm_packages()[-1],
+                        version,
+                        retry=Retry(NPM_RETRY_SECONDS, NPM_RETRY_LIMIT_SECONDS),
+                    ),
+                    at=SETTLE_PHASE,
+                    help="Wait until npm has every package of the last Publish phase",
+                )
+            }
         )
 
     def _add_rehearsal_steps(self, steps: Steps[Step], rehearsal: Rehearsal) -> Steps[Step]:
@@ -183,7 +199,6 @@ class NodeLibSpace(BaseLibSpace):
                         NPM,
                         [name for phase in self._npm_packages() for name in phase],
                         version,
-                        retry=Retry(NPM_RETRY_SECONDS, NPM_RETRY_LIMIT_SECONDS),
                     ),
                     help="Check that npm has every package of every Publish phase at the version",
                 )
