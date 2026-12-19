@@ -197,6 +197,7 @@ def test_a_process_given_a_summary_file_writes_its_entries_and_step_results_and_
                 "seconds": 1.5,
                 "interrupted": False,
                 "not_run": [],
+                "failed_output": {},
             }
         ],
     }

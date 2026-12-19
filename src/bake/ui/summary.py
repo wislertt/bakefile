@@ -1,5 +1,5 @@
 import json
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
 from typing import Any, Literal, Self
@@ -35,6 +35,8 @@ class StepsResult:
     interrupted: bool = False
     # left out by tier: never started, so neither passed nor skipped
     not_run: list[str] = field(default_factory=list)
+    # the end of a failed step's output, so the tally says why without scrolling back
+    failed_output: dict[str, list[str]] = field(default_factory=dict)
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> Self:
@@ -47,11 +49,14 @@ class StepsResult:
             interrupted=data["interrupted"],
             # a bake from before not_run writes none
             not_run=list(data.get("not_run", ())),
+            failed_output=dict(data.get("failed_output", {})),
         )
 
-    def record(self, name: str, code: int, status: RowStatus) -> None:
+    def record(self, name: str, code: int, status: RowStatus, output: Sequence[str] = ()) -> None:
         if code:
             self.failed.append((name, code))
+            if output:
+                self.failed_output[name] = list(output)
         elif status == "warned":
             self.warned.append(name)
         elif status == "skipped":
@@ -66,6 +71,7 @@ class StepsResult:
         self.failed += other.failed
         self.skipped += other.skipped
         self.not_run += other.not_run
+        self.failed_output |= other.failed_output
         self.interrupted = self.interrupted or other.interrupted
 
     def step_names(self) -> set[str]:
@@ -79,6 +85,9 @@ class StepsResult:
             failed=[(_qualify(source, name), code) for name, code in self.failed],
             skipped=[_qualify(source, name) for name in self.skipped],
             not_run=[_qualify(source, name) for name in self.not_run],
+            failed_output={
+                _qualify(source, name): output for name, output in self.failed_output.items()
+            },
         )
 
 
