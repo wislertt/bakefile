@@ -1,3 +1,4 @@
+import re
 import shlex
 from datetime import date
 from pathlib import Path
@@ -7,6 +8,7 @@ import typer
 
 from bake import Context, console
 from bakelib.bakebooks.misc import CiVars
+from bakelib.managed_content.engine import read_lock
 from bakelib.spaces.base import (
     PROJECT_PHASE,
     BaseSpace,
@@ -21,39 +23,114 @@ from bakelib.utils._mise import add_missing_mise_tools, local_mise_tools
 from .action_pins import bump_action_pins
 
 ACTIONS_UP_MIN_AGE_DAYS = 3
-JACTIONLINT_MISE_TOOLS = frozenset({"jactionlint", "shellcheck"})
+ARBITRE_MISE_TOOLS = frozenset({"arbitre", "shellcheck"})
+# arbitre is jactionlint renamed; jactionlint replaced actionlint
+REPLACED_MISE_TOOLS = ("actionlint", "jactionlint")
+GITHUB = Path(".github")
+# what an old config keeps is the repo's call, so the Migration only asks for its rename
+OLD_CONFIGS = (GITHUB / "jactionlint.yaml", GITHUB / "jactionlint.yml")
+OLD_BASELINE = GITHUB / "jactionlint-baseline.json"
+BASELINE = GITHUB / "arbitre-baseline.json"
+REWRITES = (
+    (re.compile(r"#(\s*)jactionlint(\s+ignore=)"), r"#\1arbitre\2"),
+    (
+        re.compile(r"jdx/jactionlint/main/schema/jactionlint-config\.json"),
+        "jdx/arbitre/main/schema/arbitre-config.json",
+    ),
+)
 
 
-class RemoveActionlint(Migration):
-    expires = date(2027, 2, 25)
-    description = "Replace actionlint with jactionlint and shellcheck in the project's mise config"
+def _read(path: Path) -> str:
+    # bytes keep a CRLF file's line endings on the way back out
+    return path.read_bytes().decode("utf-8")
+
+
+def _rewritten(text: str) -> str:
+    for pattern, replacement in REWRITES:
+        text = pattern.sub(replacement, text)
+    return text
+
+
+def _files_to_rewrite() -> list[Path]:
+    if not GITHUB.is_dir():
+        return []
+    # an edit would break the lock's hash, and the refresh re-renders these with the new names
+    managed = {Path(path) for path in read_lock(Path.cwd())}
+    return [
+        path
+        for path in sorted(GITHUB.rglob("*"))
+        if path.suffix in (".yml", ".yaml")
+        and path not in managed
+        and path not in OLD_CONFIGS
+        and path.is_file()
+        and _rewritten(text := _read(path)) != text
+    ]
+
+
+def _baseline_to_rename() -> bool:
+    # arbitre no longer reads the old baseline, so the findings it hid come back until it moves
+    return OLD_BASELINE.is_file() and not BASELINE.exists()
+
+
+class MoveToArbitre(Migration):
+    expires = date(2027, 3, 19)
+    description = (
+        "Replace actionlint and jactionlint with arbitre and shellcheck in the project's mise "
+        "config, rename jactionlint's baseline, schema URL and ignore comments, and stop until "
+        "the repo renames its jactionlint config; a Space's jactionlint_profile is now "
+        "arbitre_profile"
+    )
 
     def check(self, ctx: Context) -> bool:
-        return "actionlint" in local_mise_tools(ctx)
+        tools = local_mise_tools(ctx)
+        if any(tool in tools for tool in REPLACED_MISE_TOOLS):
+            return True
+        old_configs = [config for config in OLD_CONFIGS if config.is_file()]
+        return bool(old_configs or _baseline_to_rename() or _files_to_rewrite())
 
     def apply(self, ctx: Context) -> None:
-        ctx.run("mise unuse actionlint")
-        add_missing_mise_tools(ctx, JACTIONLINT_MISE_TOOLS)
+        tools = local_mise_tools(ctx)
+        for tool in REPLACED_MISE_TOOLS:
+            if tool in tools:
+                ctx.run(f"mise unuse {tool}")
+        add_missing_mise_tools(ctx, ARBITRE_MISE_TOOLS)
+        if _baseline_to_rename():
+            console.cmd(f"mv {OLD_BASELINE} {BASELINE}")
+            if not ctx.dry_run:
+                OLD_BASELINE.rename(BASELINE)
+        elif OLD_BASELINE.is_file():
+            console.warning(
+                f"Kept {OLD_BASELINE}: {BASELINE} exists, so merge them by hand", markup=False
+            )
+        for path in _files_to_rewrite():
+            console.info(f"Moving jactionlint names to arbitre's in {path}", markup=False)
+            if not ctx.dry_run:
+                path.write_bytes(_rewritten(_read(path)).encode("utf-8"))
+        if old_configs := [str(config) for config in OLD_CONFIGS if config.is_file()]:
+            raise RuntimeError(
+                f"rename {' and '.join(old_configs)} to {GITHUB / 'arbitre.yaml'} and decide "
+                "what it keeps: arbitre reads the old name only until v4"
+            )
 
 
 class GitHubActionsSpace(BaseSpace, CiVars):
-    _kept_steps: ClassVar[str] = "jactionlint and pin bumps"
-    # every bakelib workflow template passes pedantic; None lets .github/jactionlint.yaml decide
-    jactionlint_profile: ClassVar[Literal["correctness", "default", "pedantic"] | None] = "pedantic"
+    _kept_steps: ClassVar[str] = "arbitre and pin bumps"
+    # every bakelib workflow template passes pedantic; None lets .github/arbitre.yaml decide
+    arbitre_profile: ClassVar[Literal["correctness", "default", "pedantic"] | None] = "pedantic"
 
     def _get_mise_tools(self) -> set[str]:
-        return super()._get_mise_tools() | JACTIONLINT_MISE_TOOLS | {"npm:actions-up"}
+        return super()._get_mise_tools() | ARBITRE_MISE_TOOLS | {"npm:actions-up"}
 
     def _get_required_cli_tools(self) -> dict[str, set[Path] | None]:
         tools = super()._get_required_cli_tools()
-        tools["jactionlint"] = None
+        tools["arbitre"] = None
         tools["actions-up"] = None
-        # jactionlint skips run: scripts without shellcheck, unlike CI runners
+        # arbitre skips run: scripts without shellcheck, unlike CI runners
         tools["shellcheck"] = None
         return tools
 
     def _get_migrations(self) -> dict[str, Migration]:
-        return {**super()._get_migrations(), "remove-actionlint": RemoveActionlint()}
+        return {**super()._get_migrations(), "move-to-arbitre": MoveToArbitre()}
 
     def _get_lint_steps(self, **options: object) -> LintSteps:
         return (
@@ -61,20 +138,18 @@ class GitHubActionsSpace(BaseSpace, CiVars):
             ._get_lint_steps(**options)
             .add(
                 {
-                    "jactionlint": LintStep(
-                        self._jactionlint, tier="fast", at="check", parallel=True
-                    ),
-                    "jactionlint-online": LintStep(
-                        lambda: self._jactionlint("--online"), at="check", parallel=True
+                    "arbitre": LintStep(self._arbitre, tier="fast", at="check", parallel=True),
+                    "arbitre-online": LintStep(
+                        lambda: self._arbitre("--online"), at="check", parallel=True
                     ),
                 }
             )
         )
 
-    def _jactionlint(self, *flags: str) -> None:
+    def _arbitre(self, *flags: str) -> None:
         # --profile overrides the config file's profile, so pass it only when set
-        profile = ["--profile", self.jactionlint_profile] if self.jactionlint_profile else []
-        self.ctx.run(" ".join(["jactionlint", *profile, *flags]))
+        profile = ["--profile", self.arbitre_profile] if self.arbitre_profile else []
+        self.ctx.run(" ".join(["arbitre", *profile, *flags]))
 
     def _actions_up(self):
         # Separate method for overriding - subclasses can customize the command

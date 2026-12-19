@@ -154,7 +154,7 @@ AUDITED_SPACES = [
     ),
     (
         GitHubActionsSpace,
-        {**BASE_STEPS, "jactionlint": FAST_CHECK, "jactionlint-online": SLOW_CHECK},
+        {**BASE_STEPS, "arbitre": FAST_CHECK, "arbitre-online": SLOW_CHECK},
     ),
     (MintlifySpace, {**BASE_STEPS, "docs-check": ("check", "slow", "alone")}),
     (ConfiguredDvcSpace, {**MANAGED_STEPS, "dvc-check": ("check", "fast", "alone")}),

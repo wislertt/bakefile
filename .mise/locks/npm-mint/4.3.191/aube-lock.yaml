@@ -9,8 +9,8 @@ importers:
   .:
     dependencies:
       mint:
-        specifier: 4.3.187
-        version: 4.3.187
+        specifier: 4.3.191
+        version: 4.3.191
 
 packages:
 
@@ -290,13 +290,13 @@ packages:
     cpu: [x64]
     os: [win32]
 
-  '@mintlify/cli@4.1.187':
-    resolution: {integrity: sha512-vo59CNGIaOwXjB7SBLThS4ptTvhp4S88wAw2/DKQw4TfGyvaZKCS3r+awuoGSWYVQFHsRXGZQSHviXsOy5dYcQ==}
+  '@mintlify/cli@4.1.191':
+    resolution: {integrity: sha512-6W4UHL8sGt9fzG3BiT41C7hCQH4VR/O7gHeLhdCPF8zK9RnDzRmYUYeFFFg4czTTMB7qwXwSBbeuzN9YSy9smA==}
     engines: {node: '>=22.20.0'}
     hasBin: true
 
-  '@mintlify/package-builder@0.0.271':
-    resolution: {integrity: sha512-/SyjKgxggglKPVFdHrlGqCng55I9oQKPRGUR5aZ8u4Ou1+9uD+EnlDOKtfZtcrmXDlGV0IPEjSj+Usqjps76MA==}
+  '@mintlify/package-builder@0.0.275':
+    resolution: {integrity: sha512-b8mkaC3SsQoI8X+tfkDc0O5i5atqT2upQlsOSjIus7dfEmBIRU/FFZ1rJPXiam00BpGOAtd/tLxmv8t/B1vl/Q==}
     engines: {node: '>=18.0.0'}
     hasBin: true
 
@@ -511,8 +511,8 @@ packages:
   minimist@1.2.8:
     resolution: {integrity: sha512-2yyAR8qBkN3YuheJanUpWC5U3bb5osDywNB8RzDVlDwDHbocAJveqqj1u8+SVD7jkWT4yvsHCpWqqWqAxb0zCA==}
 
-  mint@4.3.187:
-    resolution: {integrity: sha512-Y0IkH4PMrbNS1+lzAAMhXIyMq0B2idHlxVMFu5//bcAx2s2AVqg2IZl6U4nyu0DFFjobKCZVN10TK08dP/U58A==}
+  mint@4.3.191:
+    resolution: {integrity: sha512-1Vbtk+Of6SnKlcr0fgPSUcUWLtionnaC1Q4iq0eMFQOzsOAcdMlQlmyBBBtmyCAevb8AUyMRbTfccCQCKJbpag==}
     engines: {node: '>=22.20.0'}
     hasBin: true
 
@@ -772,16 +772,16 @@ snapshots:
   '@img/sharp-win32-x64@0.33.5':
     optional: true
 
-  '@mintlify/cli@4.1.187':
+  '@mintlify/cli@4.1.191':
     dependencies:
       sharp: 0.33.5
     optionalDependencies:
-      '@mintlify/package-builder': 0.0.271
+      '@mintlify/package-builder': 0.0.275
       '@parcel/watcher': 2.5.1
       fsevents: 2.3.3
       keytar: 7.9.0
 
-  '@mintlify/package-builder@0.0.271':
+  '@mintlify/package-builder@0.0.275':
     dependencies:
       entities: 7.0.1
       esbuild: 0.25.12
@@ -1006,9 +1006,9 @@ snapshots:
   minimist@1.2.8:
     optional: true
 
-  mint@4.3.187:
+  mint@4.3.191:
     dependencies:
-      '@mintlify/cli': 4.1.187
+      '@mintlify/cli': 4.1.191
 
   mkdirp-classic@0.5.3:
     optional: true

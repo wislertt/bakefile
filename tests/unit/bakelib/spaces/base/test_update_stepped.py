@@ -1238,10 +1238,10 @@ def test_post_update_pads_its_rows_to_the_width_update_ended_with(
 @pytest.mark.parametrize(
     ("files", "expected"),
     [
-        ([".mise.toml"], ["mise use 'python'", "mise lock", "mise upgrade"]),
-        (["mise.toml"], ["mise use 'python'", "mise lock", "mise upgrade"]),
-        ([".mise.toml", "mise.lock"], ["mise use 'python'", "mise upgrade"]),
-        ([], ["mise use 'python'", "mise upgrade"]),
+        ([".mise.toml"], ["mise use 'uv'", "mise lock", "mise upgrade"]),
+        (["mise.toml"], ["mise use 'uv'", "mise lock", "mise upgrade"]),
+        ([".mise.toml", "mise.lock"], ["mise use 'uv'", "mise upgrade"]),
+        ([], ["mise use 'uv'", "mise upgrade"]),
     ],
     ids=["dot-config-no-lock", "config-no-lock", "locked", "no-config-mock-writes-none"],
 )
@@ -1256,7 +1256,7 @@ def test_mise_upgrade_adds_missing_tools_and_locks_an_unlocked_config_before_upg
     for name in files:
         (project / name).touch()
     # mise list reports bare ids
-    listed = {_strip_mise_options(tool) for tool in BaseSpace()._get_mise_tools()} - {"python"}
+    listed = {_strip_mise_options(tool) for tool in BaseSpace()._get_mise_tools()} - {"uv"}
     monkeypatch.setattr("bakelib.utils._mise.local_mise_tools", lambda _ctx: listed)
 
     with mock_ctx:

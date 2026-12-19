@@ -72,48 +72,48 @@ class TestGitHubActionsSpace:
     def test_get_mise_tools_includes_github_tools(self) -> None:
         github_actions_space = GitHubActionsSpace()
         tools = github_actions_space._get_mise_tools()
-        assert {"jactionlint", "npm:actions-up", "shellcheck"} <= tools
-        assert "actionlint" not in tools
+        assert {"arbitre", "npm:actions-up", "shellcheck"} <= tools
+        assert {"actionlint", "jactionlint"}.isdisjoint(tools)
 
     def test_get_required_cli_tools_includes_github_tools(
         self,
     ) -> None:
         github_actions_space = GitHubActionsSpace()
         tools = github_actions_space._get_required_cli_tools()
-        assert tools["jactionlint"] is None
+        assert tools["arbitre"] is None
         assert tools["actions-up"] is None
         assert tools["shellcheck"] is None
-        assert "actionlint" not in tools
+        assert {"actionlint", "jactionlint"}.isdisjoint(tools)
 
-    def test_lint_runs_jactionlint_offline(
+    def test_lint_runs_arbitre_offline(
         self, mock_ctx: Context, capsys: pytest.CaptureFixture
     ) -> None:
         github_actions_space = GitHubActionsSpace()
         with mock_ctx:
             github_actions_space.lint()
         captured = capsys.readouterr()
-        assert "jactionlint --profile pedantic\n" in captured.err
+        assert "arbitre --profile pedantic\n" in captured.err
         assert "--online" not in captured.err
 
-    def test_lint_slow_runs_jactionlint_online(
+    def test_lint_slow_runs_arbitre_online(
         self, mock_ctx: Context, capsys: pytest.CaptureFixture
     ) -> None:
         github_actions_space = GitHubActionsSpace()
         with mock_ctx:
             github_actions_space.lint(slow=1)
         captured = capsys.readouterr()
-        assert "jactionlint --profile pedantic --online" in captured.err
+        assert "arbitre --profile pedantic --online" in captured.err
 
     def test_lint_leaves_profile_to_config_when_unset(
         self, mock_ctx: Context, capsys: pytest.CaptureFixture
     ) -> None:
         class ConfigProfileSpace(GitHubActionsSpace):
-            jactionlint_profile = None
+            arbitre_profile = None
 
         with mock_ctx:
             ConfigProfileSpace().lint()
         captured = capsys.readouterr()
-        assert "jactionlint\n" in captured.err
+        assert "arbitre\n" in captured.err
         assert "--profile" not in captured.err
 
     def test_post_update_runs_actions_up(
@@ -262,7 +262,7 @@ class TestGitHubActionsSpace:
         assert (Path(source) / "lint.yml").read_text() == OLD_JOB
 
 
-class TestRemoveActionlintMigration:
+class TestMoveToArbitreMigration:
     @pytest.fixture(autouse=True)
     def real_local_mise_tools(self, monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.setattr(
@@ -271,7 +271,7 @@ class TestRemoveActionlintMigration:
 
     def test_declared_by_github_actions_space(self) -> None:
         migrations = GitHubActionsSpace().collect_migrations()
-        assert "remove-actionlint" in migrations
+        assert "move-to-arbitre" in migrations
 
     def test_no_mise_installed_lists_no_tools(
         self, mock_ctx: Context, monkeypatch: pytest.MonkeyPatch
@@ -281,13 +281,16 @@ class TestRemoveActionlintMigration:
             assert local_mise_tools(mock_ctx) == set()
         run.assert_not_called()
 
-    def test_applies_while_actionlint_is_a_local_mise_tool(self, mock_ctx: Context) -> None:
-        migration = GitHubActionsSpace().collect_migrations()["remove-actionlint"]
+    @pytest.mark.parametrize("old_tool", ["actionlint", "jactionlint"])
+    def test_applies_while_an_old_linter_is_a_local_mise_tool(
+        self, old_tool: str, mock_ctx: Context
+    ) -> None:
+        migration = GitHubActionsSpace().collect_migrations()["move-to-arbitre"]
         calls: list[tuple[str, dict[str, object]]] = []
         with (
             mock_ctx,
             patch.object(
-                mock_ctx, "run", side_effect=_mise_tools_run(["actionlint", "shellcheck"], calls)
+                mock_ctx, "run", side_effect=_mise_tools_run([old_tool, "shellcheck"], calls)
             ),
         ):
             assert migration.check(mock_ctx)
@@ -305,13 +308,13 @@ class TestRemoveActionlintMigration:
             )
         ]
 
-    def test_does_not_apply_without_actionlint(self, mock_ctx: Context) -> None:
-        migration = GitHubActionsSpace().collect_migrations()["remove-actionlint"]
+    def test_does_not_apply_once_moved_to_arbitre(self, mock_ctx: Context) -> None:
+        migration = GitHubActionsSpace().collect_migrations()["move-to-arbitre"]
         calls: list[tuple[str, dict[str, object]]] = []
         with (
             mock_ctx,
             patch.object(
-                mock_ctx, "run", side_effect=_mise_tools_run(["jactionlint", "shellcheck"], calls)
+                mock_ctx, "run", side_effect=_mise_tools_run(["arbitre", "shellcheck"], calls)
             ),
         ):
             assert not migration.check(mock_ctx)
@@ -321,12 +324,16 @@ class TestRemoveActionlintMigration:
         [
             (
                 {"actionlint"},
-                ["mise unuse actionlint", "mise use 'jactionlint'", "mise use 'shellcheck'"],
+                ["mise unuse actionlint", "mise use 'arbitre'", "mise use 'shellcheck'"],
             ),
-            ({"actionlint", "jactionlint", "shellcheck"}, ["mise unuse actionlint"]),
+            (
+                {"actionlint", "jactionlint", "shellcheck"},
+                ["mise unuse actionlint", "mise unuse jactionlint", "mise use 'arbitre'"],
+            ),
+            ({"arbitre", "shellcheck"}, []),
         ],
     )
-    def test_apply_replaces_actionlint_with_the_missing_replacements(
+    def test_apply_replaces_old_linters_with_the_missing_replacements(
         self,
         listed: set[str],
         expected: list[str],
@@ -336,7 +343,10 @@ class TestRemoveActionlintMigration:
     ) -> None:
         # mise list reads the real machine even in dry-run
         monkeypatch.setattr("bakelib.utils._mise.local_mise_tools", lambda _ctx: listed)
-        migration = GitHubActionsSpace().collect_migrations()["remove-actionlint"]
+        monkeypatch.setattr(
+            "bakelib.spaces.github_actions.space.local_mise_tools", lambda _ctx: listed
+        )
+        migration = GitHubActionsSpace().collect_migrations()["move-to-arbitre"]
 
         with mock_ctx:
             migration.apply(mock_ctx)
@@ -345,9 +355,7 @@ class TestRemoveActionlintMigration:
         ran = [line.split(" ", 1)[1] for line in err.splitlines() if line.startswith(MARKS.cmd)]
         assert ran == expected
 
-    def test_setup_dev_removes_actionlint_before_adding_jactionlint(
-        self, mock_ctx: Context
-    ) -> None:
+    def test_setup_dev_removes_actionlint_before_adding_arbitre(self, mock_ctx: Context) -> None:
         calls: list[tuple[str, dict[str, object]]] = []
         with (
             mock_ctx,
@@ -361,7 +369,177 @@ class TestRemoveActionlintMigration:
             )
 
         cmds = [cmd for cmd, _ in calls]
-        assert cmds.index("mise unuse actionlint") < cmds.index("mise use 'jactionlint'")
+        assert cmds.index("mise unuse actionlint") < cmds.index("mise use 'arbitre'")
+
+    @pytest.mark.parametrize(
+        "old_file", [".github/jactionlint.yaml", ".github/jactionlint-baseline.json"]
+    )
+    def test_applies_while_an_old_file_is_in_place(
+        self, old_file: str, mock_ctx: Context, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.chdir(tmp_path)
+        monkeypatch.setattr(
+            "bakelib.spaces.github_actions.space.local_mise_tools", lambda _ctx: {"arbitre"}
+        )
+        migration = GitHubActionsSpace().collect_migrations()["move-to-arbitre"]
+        with mock_ctx:
+            Path(".github").mkdir()
+            Path(old_file).write_text("{}\n")
+            assert migration.check(mock_ctx)
+
+    def test_apply_renames_the_baseline_and_ignore_comments(
+        self, real_ctx: Context, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.chdir(tmp_path)
+        monkeypatch.setattr(
+            "bakelib.utils._mise.local_mise_tools", lambda _ctx: {"arbitre", "shellcheck"}
+        )
+        monkeypatch.setattr(
+            "bakelib.spaces.github_actions.space.local_mise_tools",
+            lambda _ctx: {"arbitre", "shellcheck"},
+        )
+        migration = GitHubActionsSpace().collect_migrations()["move-to-arbitre"]
+        with real_ctx:
+            Path(".github/workflows").mkdir(parents=True)
+            Path(".github/jactionlint-baseline.json").write_text("[]\n")
+            Path(".github/workflows/ci.yml").write_text(
+                "jobs:\n    a:\n        #  jactionlint ignore=continue-on-error\n"
+            )
+            Path(".github/workflows/notes.md").write_text("# jactionlint ignore=x\n")
+            assert migration.check(real_ctx)
+
+            migration.apply(real_ctx)
+
+            assert Path(".github/arbitre-baseline.json").read_text() == "[]\n"
+            assert not Path(".github/jactionlint-baseline.json").exists()
+            assert Path(".github/workflows/ci.yml").read_text() == (
+                "jobs:\n    a:\n        #  arbitre ignore=continue-on-error\n"
+            )
+            assert Path(".github/workflows/notes.md").read_text() == "# jactionlint ignore=x\n"
+            assert not migration.check(real_ctx)
+
+    @pytest.fixture
+    def moved_tools(self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+        monkeypatch.chdir(tmp_path)
+        for target in ("bakelib.utils._mise", "bakelib.spaces.github_actions.space"):
+            monkeypatch.setattr(
+                f"{target}.local_mise_tools", lambda _ctx: {"arbitre", "shellcheck"}
+            )
+        Path(".github/workflows").mkdir(parents=True)
+
+    @pytest.mark.usefixtures("moved_tools")
+    def test_apply_keeps_crlf_line_endings(self, real_ctx: Context) -> None:
+        workflow = Path(".github/workflows/ci.yml")
+        workflow.write_bytes(b"jobs:\r\n    a:\r\n        # jactionlint ignore=x\r\n")
+        with real_ctx:
+            GitHubActionsSpace().collect_migrations()["move-to-arbitre"].apply(real_ctx)
+
+        assert workflow.read_bytes() == b"jobs:\r\n    a:\r\n        # arbitre ignore=x\r\n"
+
+    @pytest.mark.usefixtures("moved_tools")
+    @pytest.mark.parametrize(
+        "old_configs",
+        [
+            [".github/jactionlint.yaml"],
+            [".github/jactionlint.yml"],
+            [".github/jactionlint.yaml", ".github/jactionlint.yml"],
+        ],
+    )
+    def test_an_old_config_stops_the_run_and_stays_as_it_is(
+        self, old_configs: list[str], real_ctx: Context
+    ) -> None:
+        for config in old_configs:
+            Path(config).write_text("profile: default\n")
+        Path(".github/workflows/ci.yml").write_text("# jactionlint ignore=x\n")
+        migration = GitHubActionsSpace().collect_migrations()["move-to-arbitre"]
+        with real_ctx:
+            assert migration.check(real_ctx)
+            with pytest.raises(RuntimeError) as raised:
+                migration.apply(real_ctx)
+            assert migration.check(real_ctx)
+
+        named = " and ".join(str(Path(config)) for config in old_configs)
+        assert str(raised.value).startswith(f"rename {named} to {Path('.github/arbitre.yaml')} ")
+        assert all(Path(config).read_text() == "profile: default\n" for config in old_configs)
+        assert not Path(".github/arbitre.yaml").exists()
+        assert Path(".github/workflows/ci.yml").read_text() == "# arbitre ignore=x\n"
+
+    @pytest.mark.usefixtures("moved_tools")
+    def test_an_existing_arbitre_baseline_keeps_the_old_one_and_warns(
+        self, real_ctx: Context, capsys: pytest.CaptureFixture
+    ) -> None:
+        Path(".github/jactionlint-baseline.json").write_text("[1]\n")
+        Path(".github/arbitre-baseline.json").write_text("[2]\n")
+        migration = GitHubActionsSpace().collect_migrations()["move-to-arbitre"]
+        with real_ctx:
+            assert not migration.check(real_ctx)
+            migration.apply(real_ctx)
+
+        assert Path(".github/jactionlint-baseline.json").read_text() == "[1]\n"
+        assert Path(".github/arbitre-baseline.json").read_text() == "[2]\n"
+        err = " ".join(strip_ansi(capsys.readouterr().err).split())
+        old, new = Path(".github/jactionlint-baseline.json"), Path(".github/arbitre-baseline.json")
+        assert f"Kept {old}: {new} exists" in err
+
+    @pytest.mark.usefixtures("moved_tools")
+    def test_apply_points_arbitre_s_config_at_its_schema(self, real_ctx: Context) -> None:
+        Path(".github/arbitre.yaml").write_text(
+            "# yaml-language-server: $schema=https://raw.githubusercontent.com"
+            "/jdx/jactionlint/main/schema/jactionlint-config.json\n"
+        )
+        with real_ctx:
+            GitHubActionsSpace().collect_migrations()["move-to-arbitre"].apply(real_ctx)
+
+        assert Path(".github/arbitre.yaml").read_text() == (
+            "# yaml-language-server: $schema=https://raw.githubusercontent.com"
+            "/jdx/arbitre/main/schema/arbitre-config.json\n"
+        )
+
+    @pytest.mark.usefixtures("moved_tools")
+    def test_apply_leaves_a_managed_file_to_the_refresh(self, real_ctx: Context) -> None:
+        managed = Path(".github/workflows/cd.yml")
+        managed.write_text("# jactionlint ignore=x\n")
+        Path("bake.lock").write_text(
+            'version = 1\nrevision = 1\n\n[managed-content.".github/workflows/cd.yml"]\n'
+            'template = "t:cd.yml"\nhash = "sha256:0"\n'
+        )
+        migration = GitHubActionsSpace().collect_migrations()["move-to-arbitre"]
+        with real_ctx:
+            assert not migration.check(real_ctx)
+
+        assert managed.read_text() == "# jactionlint ignore=x\n"
+
+    def test_dry_run_apply_changes_no_file(
+        self, mock_ctx: Context, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.chdir(tmp_path)
+        monkeypatch.setattr(
+            "bakelib.spaces.github_actions.space.local_mise_tools", lambda _ctx: {"arbitre"}
+        )
+        monkeypatch.setattr(
+            "bakelib.utils._mise.local_mise_tools", lambda _ctx: {"arbitre", "shellcheck"}
+        )
+        migration = GitHubActionsSpace().collect_migrations()["move-to-arbitre"]
+        with mock_ctx:
+            Path(".github").mkdir()
+            Path(".github/jactionlint-baseline.json").write_text("{}\n")
+            Path(".github/ci.yml").write_text("# jactionlint ignore=x\n")
+
+            migration.apply(mock_ctx)
+
+            assert Path(".github/jactionlint-baseline.json").is_file()
+            assert Path(".github/ci.yml").read_text() == "# jactionlint ignore=x\n"
+
+    def test_check_without_a_github_folder_reads_no_file(
+        self, mock_ctx: Context, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.chdir(tmp_path)
+        monkeypatch.setattr(
+            "bakelib.spaces.github_actions.space.local_mise_tools", lambda _ctx: {"arbitre"}
+        )
+        migration = GitHubActionsSpace().collect_migrations()["move-to-arbitre"]
+        with mock_ctx:
+            assert not migration.check(mock_ctx)
 
 
 def test_update_bumps_pins_in_a_managed_workflow_whose_template_changed(

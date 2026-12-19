@@ -398,7 +398,7 @@ Waits that form a loop fail with the loop spelled out, and so does a removed ste
 
 Steps take `after=` and never `before=`: a step's place is a wait, and a `before=` would keep that wait on the other step. Tiers and phases are positions in one ordered list, so for them `before=` only says where the name goes.
 
-**A Space does not name a sibling Space's step.** A Space knows the steps of its own bases and nothing of the Spaces a bakebook lists beside it, so a name from a sibling fails in every bakebook without that sibling. Between siblings, place by phase: `GitHubActionsSpace` puts `jactionlint` at lint's `check` and so runs after the formatters of `PythonSpace`, `RustSpace` and any Space written later, without naming one. A repo's own bakebook inherits from every Space it lists, so it may name any of their steps.
+**A Space does not name a sibling Space's step.** A Space knows the steps of its own bases and nothing of the Spaces a bakebook lists beside it, so a name from a sibling fails in every bakebook without that sibling. Between siblings, place by phase: `GitHubActionsSpace` puts `arbitre` at lint's `check` and so runs after the formatters of `PythonSpace`, `RustSpace` and any Space written later, without naming one. A repo's own bakebook inherits from every Space it lists, so it may name any of their steps.
 
 ## Running one
 

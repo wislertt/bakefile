@@ -293,12 +293,42 @@ def test_unformatted_template_fails_oxfmt(make_kit, tmp_path: Path) -> None:
         kit.suite.assert_clean_and_stable(case, kit.project(tmp_path))
 
 
-def test_invalid_workflow_fails_jactionlint(make_kit, tmp_path: Path) -> None:
+def test_invalid_workflow_fails_arbitre(make_kit, tmp_path: Path) -> None:
     kit = make_kit(kit_yml="name: kit\n")
     (case,) = [c for c in kit.suite.cases() if c.path == "kit.yml"]
 
-    with pytest.raises(AssertionError, match="jactionlint --profile pedantic failed"):
-        kit.suite.assert_passes_jactionlint(case, kit.project(tmp_path))
+    with pytest.raises(AssertionError, match="arbitre --profile pedantic failed"):
+        kit.suite.assert_passes_arbitre(case, kit.project(tmp_path))
+
+
+MUTABLE_LABEL_WORKFLOW = """\
+name: kit
+on: push
+permissions: {}
+concurrency:
+    group: ${{ github.workflow }}-${{ github.ref }}
+    cancel-in-progress: true
+jobs:
+    kit:
+        name: kit
+        runs-on: ubuntu-latest
+        timeout-minutes: 5
+        steps:
+            - name: hello
+              shell: bash
+              run: echo hello
+"""
+
+
+def test_arbitre_reads_the_given_config_file(make_kit, tmp_path: Path) -> None:
+    kit = make_kit(kit_yml=MUTABLE_LABEL_WORKFLOW)
+    (case,) = [c for c in kit.suite.cases() if c.path == "kit.yml"]
+    config = tmp_path / "arbitre.yaml"
+    config.write_text("rules:\n    mutable-runner-label: off\n", encoding="utf-8")
+
+    with pytest.raises(AssertionError, match="mutable-runner-label"):
+        kit.suite.assert_passes_arbitre(case, kit.project(tmp_path))
+    kit.suite.assert_passes_arbitre(case, kit.project(tmp_path), config_file=config)
 
 
 def test_template_whose_defaults_do_not_read_back_fails(make_kit, tmp_path: Path) -> None:

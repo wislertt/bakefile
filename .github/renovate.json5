@@ -11,5 +11,12 @@
             ],
             datasourceTemplate: "docker",
         },
+        {
+            // the github-actions manager skips matrix lists, so bump the test matrix's runner labels here
+            customType: "regex",
+            managerFilePatterns: ["/^src/bakelib/spaces/github_actions/managed/test\\.yml$/"],
+            matchStrings: ["(?<depName>ubuntu|windows|macos)-(?<currentValue>\\d+(?:\\.\\d+)?)"],
+            datasourceTemplate: "github-runners",
+        },
     ],
 }

@@ -17,7 +17,7 @@ concurrency:
 jobs:
     trivy-scan:
         name: trivy-scan
-        runs-on: {% editable trivy_scan_runs_on %}ubuntu-latest{% endeditable %}
+        runs-on: {% editable trivy_scan_runs_on %}ubuntu-26.04{% endeditable %}
         timeout-minutes: {% editable trivy_scan_timeout %}10{% endeditable %}
         steps:
             - name: checkout
@@ -38,7 +38,7 @@ jobs:
 
     gitleaks:
         name: gitleaks
-        runs-on: {% editable gitleaks_runs_on %}ubuntu-latest{% endeditable %}
+        runs-on: {% editable gitleaks_runs_on %}ubuntu-26.04{% endeditable %}
         timeout-minutes: {% editable gitleaks_timeout %}10{% endeditable %}
         steps:
             - name: checkout

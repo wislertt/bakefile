@@ -31,7 +31,7 @@ WHEN_CONDITIONS: dict[DeployWhen, str] = {
 NOT_A_MANUAL_RUN = "github.event_name != 'workflow_dispatch'"
 DEPLOY_HEAD = """\
 name: deploy-{registry}
-{gates}runs-on: {{% editable {block}_runs_on %}}ubuntu-latest{{% endeditable %}}
+{gates}runs-on: {{% editable {block}_runs_on %}}ubuntu-26.04{{% endeditable %}}
 timeout-minutes: {{% editable {block}_timeout %}}15{{% endeditable %}}
 {permissions}env:
 {env}defaults:
@@ -43,7 +43,7 @@ SETUP_STEPS = """\
   uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
 - name: setup-mise
-  uses: jdx/mise-action@ea69a564b0fc6275e517b0f8e00bb1c5cb3cbedd # v5.6.1
+  uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
   with:
       cache: false # a publishing job restores no cache
 
@@ -67,7 +67,7 @@ DOWNLOADS: dict[DistDownload, str] = {
 }
 WORKFLOW_HEAD = """\
 # the caller grants the permissions: asking for more here fails a dry-run caller that grants less
-# jactionlint ignore=excessive-permissions
+# arbitre ignore=excessive-permissions
 name: {job}
 
 on:
@@ -81,7 +81,7 @@ defaults:
 jobs:
     {job}:
         name: {job}
-        runs-on: {{% editable {block}_runs_on %}}ubuntu-latest{{% endeditable %}}
+        runs-on: {{% editable {block}_runs_on %}}ubuntu-26.04{{% endeditable %}}
         timeout-minutes: {{% editable {block}_timeout %}}15{{% endeditable %}}
         env:
 {env}        steps:
@@ -106,7 +106,7 @@ dry_run:
 """
 ALLOW_FAIL = """\
 # allow_fail: a failed upload shows red without failing the workflow
-# jactionlint ignore=continue-on-error
+# arbitre ignore=continue-on-error
 continue-on-error: true
 """
 

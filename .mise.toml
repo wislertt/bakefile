@@ -3,17 +3,15 @@ pipx.uvx = true
 
 [tools]
 age = "latest"
+arbitre = "latest"
 bitwarden-secrets-manager = "latest"
 bun = "latest"
 fnox = "latest"
-# WAITING(2026-12-25): back to latest or arbitre, jactionlint's new name, once mise accepts its signer: https://github.com/jdx/mise/releases/tag/v2026.12.11
-jactionlint = "2.7.2"
 "npm:actions-up" = "latest"
 "npm:mint" = "latest"
 "npm:oxfmt" = "latest"
 "pipx:pre-commit" = "latest"
 "pipx:toml-sort" = "latest"
 "pipx:zerv-version" = "latest"
-python = "latest"
 shellcheck = "latest"
 uv = "latest"
