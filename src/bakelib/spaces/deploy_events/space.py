@@ -3,7 +3,7 @@ import os
 import subprocess
 import threading
 from collections.abc import Callable
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from functools import partial
 from pathlib import Path
 from typing import Annotated, Any, ClassVar
@@ -20,6 +20,7 @@ from bakelib.spaces.base.deployable import (
     DeployCommand,
     _DeployableSpace,
 )
+from bakelib.utils.data_branch import write_data_branch
 
 from .changes import shipped_changes
 from .event import (
@@ -35,10 +36,12 @@ from .event import (
     is_pre_release,
 )
 from .regressed_in import TRAILER, check_body
+from .report import month_period, old_event_paths, read_events, render_report
 
 DEPLOY_EVENTS_DIR = Path("deploy-events")
 RECORD_STEP = "record-event"
 PR_BODY_ENV = "PR_BODY"
+STEP_SUMMARY_ENV = "GITHUB_STEP_SUMMARY"
 
 
 def _checked_out_sha() -> str:
@@ -130,6 +133,15 @@ def _write(event: DeployEvent) -> Path:
     return path
 
 
+def _publish(report: str) -> None:
+    summary = os.environ.get(STEP_SUMMARY_ENV)
+    if not summary:
+        console.echo(report, end="", soft_wrap=True, **console.VERBATIM)
+        return
+    with Path(summary).open("a", encoding="utf-8") as file:
+        file.write(report)
+
+
 def _record_phase(steps: Steps[Step]) -> str | None:
     phases = steps.phases
     if SETTLE_PHASE in phases[1:]:
@@ -159,6 +171,41 @@ class DeployEventsSpace(_DeployableSpace):
             raise typer.Exit(1)
         if checked.tags:
             console.success(f"{TRAILER} names tags on origin: {', '.join(checked.tags)}")
+
+    @command(help="Report a month of DORA metrics from the deploy events, then delete old events")
+    def deploy_report(
+        self,
+        month: Annotated[
+            str | None,
+            typer.Option(help="The month to report, as YYYY-MM [default: the previous month, UTC]"),
+        ] = None,
+    ) -> None:
+        now = datetime.now(UTC)
+        try:
+            period = month_period(month, now)
+        except ValueError as exc:
+            raise typer.BadParameter(str(exc), param_hint="--month") from exc
+        stored = read_events(self.ctx, self.bake_data_branch)
+        for warning in stored.warnings:
+            console.warning(warning, markup=False)
+        fix_window = timedelta(days=self.deploy_events_fix_window_days)
+        _publish(render_report(stored.events.values(), period, fix_window))
+        if stored.tip is None:
+            return
+        cutoff = now - timedelta(days=self.deploy_events_keep_days)
+        old = old_event_paths(stored.events, cutoff)
+        if not old:
+            return
+        if self.ctx.dry_run:
+            console.info(f"Would delete {len(old)} events older than {cutoff:%Y-%m-%d}")
+            return
+        write_data_branch(
+            self.ctx,
+            self.bake_data_branch,
+            message=f"chore(deploy-events): delete events older than {cutoff:%Y-%m-%d}",
+            delete=old.__contains__,
+        )
+        console.success(f"Deleted {len(old)} events older than {cutoff:%Y-%m-%d}")
 
     def _with_deploy_event(
         self,

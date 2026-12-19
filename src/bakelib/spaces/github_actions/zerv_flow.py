@@ -34,12 +34,14 @@ from .shared_ci import (
     HookToolRun,
     StackCi,
     fill_shared_workflows,
+    install_step,
     permissions_key,
 )
 from .space import GitHubActionsSpace
 
 CI = ".github/workflows/ci.yml"
 CD = ".github/workflows/cd.yml"
+DEPLOY_REPORT = ".github/workflows/deploy-report.yml"
 WORKFLOW_PATHS = {"ci": CI, "cd": CD}
 SECTIONS_HOOK = "zerv_flow_sections"
 RULE = "# ===================================================="
@@ -545,6 +547,11 @@ class ZervFlowGitHubActionsSpace(GitHubActionsSpace, _GitHubDeclarationsSpace):
             files[path] = managed_file
         for name, path in WORKFLOW_PATHS.items():
             files[path] = ManagedFile(__package__, f"{name}.yml")
+        if self._records_deploy_events():
+            report = ManagedFile(__package__, "deploy-report.yml")
+            if install := install_step(self._get_ci_install_commands()):
+                report = report.insert("install", install)
+            files[DEPLOY_REPORT] = report
         return files
 
     def _assembled_managed_files(self) -> dict[str, ManagedFile]:

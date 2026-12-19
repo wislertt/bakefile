@@ -1,0 +1,276 @@
+import re
+import statistics
+from collections import defaultdict
+from collections.abc import Iterable, Mapping
+from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
+
+from bake import Context
+
+from .changes import STORAGE_FOLDER, Git, fetch_storage_tip
+from .event import NO_LEAD_TIME, DeployEvent
+
+_MONTH = re.compile(r"([0-9]{4})-(0[1-9]|1[0-2])")
+_PR_EVENT_PREFIX = "pull_request"
+
+DeployKey = tuple[str, str | None]
+
+
+@dataclass(frozen=True)
+class StoredEvents:
+    tip: str | None
+    events: Mapping[str, DeployEvent]
+    warnings: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True)
+class Period:
+    label: str
+    start: datetime
+    end: datetime
+
+    def holds(self, time: datetime) -> bool:
+        return self.start <= time < self.end
+
+
+@dataclass(frozen=True)
+class Failure:
+    deploy: DeployEvent
+    recovered_at: datetime | None
+
+
+@dataclass(frozen=True)
+class DoraMetrics:
+    deploys: int
+    lead_times: tuple[timedelta, ...]
+    deploys_without_lead_time: int
+    changes_without_time: int
+    failures: tuple[Failure, ...]
+    rework: int
+
+
+@dataclass(frozen=True)
+class EnvDeploys:
+    from_main: int = 0
+    from_prs: int = 0
+
+
+def read_events(ctx: Context, branch: str) -> StoredEvents:
+    git = Git(ctx)
+    tip = fetch_storage_tip(git, branch)
+    if tip is None:
+        return StoredEvents(tip=None, events={})
+    paths = git.lines("ls-tree", "-r", "--name-only", tip, "--", f"{STORAGE_FOLDER}/")
+    events: dict[str, DeployEvent] = {}
+    warnings: list[str] = []
+    for path in paths:
+        try:
+            events[path] = DeployEvent.from_json(git.out("cat-file", "blob", f"{tip}:{path}"))
+        except ValueError as exc:
+            warnings.append(f"skipped the unreadable deploy event {path}: {exc}")
+    return StoredEvents(tip=tip, events=events, warnings=tuple(warnings))
+
+
+def month_period(month: str | None, now: datetime) -> Period:
+    if month is None:
+        this_month = now.astimezone(UTC).replace(day=1, hour=0, minute=0, second=0, microsecond=0)
+        start = (this_month - timedelta(days=1)).replace(day=1)
+    else:
+        matched = _MONTH.fullmatch(month)
+        if not matched:
+            raise ValueError(f"not a month in the form YYYY-MM: {month!r}")
+        start = datetime(int(matched[1]), int(matched[2]), 1, tzinfo=UTC)
+    end = (start + timedelta(days=32)).replace(day=1)
+    return Period(label=start.strftime("%Y-%m"), start=start, end=end)
+
+
+def first_deploys(events: Iterable[DeployEvent]) -> list[DeployEvent]:
+    first: dict[DeployKey, DeployEvent] = {}
+    for event in sorted(events, key=lambda event: event.time):
+        if event.kind == "deployed":
+            first.setdefault((event.env, event.version), event)
+    return list(first.values())
+
+
+def _check_times(events: Iterable[DeployEvent]) -> dict[tuple[DeployKey, str], list[datetime]]:
+    times: dict[tuple[DeployKey, str], list[datetime]] = defaultdict(list)
+    for event in events:
+        if event.kind != "deployed":
+            times[((event.env, event.version), event.kind)].append(event.time)
+    return times
+
+
+class _History:
+    def __init__(self, events: Iterable[DeployEvent], fix_window: timedelta) -> None:
+        production = [event for event in events if event.production]
+        self.deploys = first_deploys(production)
+        self.checks = _check_times(production)
+        self.fix_window = fix_window
+
+    def _checked(self, deploy: DeployEvent, kind: str) -> bool:
+        times = self.checks.get(((deploy.env, deploy.version), kind), [])
+        return any(time >= deploy.time for time in times)
+
+    def _later(self, deploy: DeployEvent) -> list[DeployEvent]:
+        return [d for d in self.deploys if d.env == deploy.env and d.time > deploy.time]
+
+    def check_failed(self, deploy: DeployEvent) -> bool:
+        return self._checked(deploy, "check-failed")
+
+    def failure(self, deploy: DeployEvent) -> Failure | None:
+        later = self._later(deploy)
+        tag = f"v{deploy.version}"
+        fixes = [d for d in later if tag in d.fixes and d.time - deploy.time <= self.fix_window]
+        check_failed = self.check_failed(deploy)
+        if not check_failed and not fixes:
+            return None
+        passed = next((d for d in later if self._checked(d, "check-passed")), None)
+        # a release a check failed has recovered only once a later deploy's check passes
+        if passed is None and check_failed:
+            return Failure(deploy, recovered_at=None)
+        ends = [d.time for d in (*fixes, passed) if d is not None]
+        return Failure(deploy, recovered_at=max(ends))
+
+    def is_rework(self, deploy: DeployEvent) -> bool:
+        if deploy.fixes:
+            return True
+        earlier = [d for d in self.deploys if d.env == deploy.env and d.time < deploy.time]
+        return bool(earlier) and self.check_failed(earlier[-1])
+
+
+def dora_metrics(
+    events: Iterable[DeployEvent], period: Period, fix_window: timedelta
+) -> DoraMetrics:
+    history = _History(events, fix_window)
+    deploys = [deploy for deploy in history.deploys if period.holds(deploy.time)]
+    lead_times: list[timedelta] = []
+    without_lead_time = without_time = 0
+    for deploy in deploys:
+        if deploy.lead_time_source == NO_LEAD_TIME:
+            without_lead_time += 1
+            continue
+        for change in deploy.changes:
+            if change.first_commit_time is None:
+                without_time += 1
+            else:
+                lead_times.append(deploy.time - change.first_commit_time)
+    failures = tuple(f for deploy in deploys if (f := history.failure(deploy)) is not None)
+    return DoraMetrics(
+        deploys=len(deploys),
+        lead_times=tuple(lead_times),
+        deploys_without_lead_time=without_lead_time,
+        changes_without_time=without_time,
+        failures=failures,
+        rework=sum(history.is_rework(deploy) for deploy in deploys),
+    )
+
+
+def deploys_per_env(events: Iterable[DeployEvent], period: Period) -> dict[str, EnvDeploys]:
+    table: dict[str, EnvDeploys] = {}
+    for deploy in first_deploys(events):
+        if not period.holds(deploy.time):
+            continue
+        row = table.get(deploy.env, EnvDeploys())
+        if deploy.event_name.startswith(_PR_EVENT_PREFIX):
+            row = EnvDeploys(row.from_main, row.from_prs + 1)
+        else:
+            row = EnvDeploys(row.from_main + 1, row.from_prs)
+        table[deploy.env] = row
+    return dict(sorted(table.items()))
+
+
+def old_event_paths(events: Mapping[str, DeployEvent], cutoff: datetime) -> set[str]:
+    return {path for path, event in events.items() if event.time < cutoff}
+
+
+def _duration(value: timedelta) -> str:
+    minutes = round(value.total_seconds() / 60)
+    sign = "-" if minutes < 0 else ""
+    days, rest = divmod(abs(minutes), 24 * 60)
+    hours, minutes = divmod(rest, 60)
+    parts = (
+        [f"{days}d"] * bool(days) + [f"{hours}h"] * bool(hours) + [f"{minutes}m"] * bool(minutes)
+    )
+    return sign + (" ".join(parts) or "0m")
+
+
+def _median(values: Iterable[timedelta]) -> timedelta:
+    return timedelta(seconds=statistics.median(value.total_seconds() for value in values))
+
+
+def _rate(part: int, whole: int) -> str:
+    return f"{part / whole:.0%} ({part} of {whole})" if whole else "n/a"
+
+
+def _plural(count: int, one: str, many: str) -> str:
+    return f"{count} {one if count == 1 else many}"
+
+
+def _metric_rows(metrics: DoraMetrics) -> list[tuple[str, str]]:
+    lead_time = (
+        f"{_duration(_median(metrics.lead_times))} over "
+        f"{_plural(len(metrics.lead_times), 'change', 'changes')}"
+        if metrics.lead_times
+        else "n/a"
+    )
+    recovered = [f.recovered_at - f.deploy.time for f in metrics.failures if f.recovered_at]
+    recovery = (
+        f"{_duration(_median(recovered))} over "
+        f"{_plural(len(recovered), 'recovered release', 'recovered releases')}"
+        if recovered
+        else "n/a"
+    )
+    return [
+        ("Deployment frequency", _plural(metrics.deploys, "deploy", "deploys")),
+        ("Lead time for changes (median)", lead_time),
+        ("Change fail rate", _rate(len(metrics.failures), metrics.deploys)),
+        ("Failed deployment recovery time (median)", recovery),
+        ("Rework rate", _rate(metrics.rework, metrics.deploys)),
+    ]
+
+
+def _notes(metrics: DoraMetrics, fix_window: timedelta) -> list[str]:
+    notes = []
+    if metrics.deploys_without_lead_time:
+        deploys = _plural(metrics.deploys_without_lead_time, "deploy", "deploys")
+        notes.append(f"Left out of lead time: {deploys} with `lead_time_source: none`.")
+    if metrics.changes_without_time:
+        changes = _plural(metrics.changes_without_time, "change", "changes")
+        notes.append(f"Left out of lead time: {changes} with no first-commit time.")
+    if unrecovered := [f.deploy for f in metrics.failures if f.recovered_at is None]:
+        notes.append(
+            f"Not recovered yet: {', '.join(f'{d.env} {d.version}' for d in unrecovered)}."
+        )
+    notes.append(
+        f"A fix counts against its release only when deployed within {fix_window.days} days of it."
+    )
+    return notes
+
+
+def render_report(events: Iterable[DeployEvent], period: Period, fix_window: timedelta) -> str:
+    events = list(events)
+    metrics = dora_metrics(events, period, fix_window)
+    lines = [
+        f"## Deploy report for {period.label}",
+        "",
+        "### DORA metrics, production deploys",
+        "",
+        "| Metric | Value |",
+        "| --- | --- |",
+        *(f"| {name} | {value} |" for name, value in _metric_rows(metrics)),
+        "",
+        *(f"- {note}" for note in _notes(metrics, fix_window)),
+        "",
+        "### Successful deploys per Env",
+        "",
+    ]
+    table = deploys_per_env(events, period)
+    if table:
+        lines += [
+            "| Env | From `main` | From PRs |",
+            "| --- | --- | --- |",
+            *(f"| {env} | {row.from_main} | {row.from_prs} |" for env, row in table.items()),
+        ]
+    else:
+        lines.append("No deploys in this month.")
+    return "\n".join(lines) + "\n"

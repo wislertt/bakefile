@@ -1,0 +1,47 @@
+name: deploy-report
+
+{% editable workflow_keys %}
+on:
+    schedule:
+        - cron: "0 6 1 * *"
+    workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+    group: deploy-report
+    cancel-in-progress: false
+{% endeditable %}
+
+defaults:
+    run:
+        shell: bash
+
+jobs:
+    deploy-report:
+        name: deploy-report
+        permissions:
+            contents: write # delete old events from the storage branch
+        runs-on: {% editable deploy_report_runs_on %}ubuntu-26.04{% endeditable %}
+        timeout-minutes: {% editable deploy_report_timeout %}15{% endeditable %}
+        steps:
+            - name: checkout
+              uses: actions/checkout@{% editable pin_deploy_report_actions_checkout %}3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1{% endeditable %}
+
+            - name: setup-mise
+              uses: jdx/mise-action@{% editable pin_deploy_report_jdx_mise_action %}409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2{% endeditable %}
+              with:
+                  cache: false # a job holding a write token restores no cache
+
+            {% hook install %}
+            - name: setup-path
+              run: echo "$GITHUB_WORKSPACE/.venv/bin" >> "$GITHUB_PATH"
+
+            - name: deploy-report
+              run: bake deploy-report
+{% editable deploy_report_steps %}
+{% endeditable %}
+
+    # additional jobs
+{% editable jobs %}
+{% endeditable %}
