@@ -1882,6 +1882,15 @@ class TestLintTracker:
             "title, such as `Status: ready-for-agent`"
         ) in err
 
+    def test_a_bold_status_line_passes(self, project: Path, capsys: pytest.CaptureFixture) -> None:
+        _bake(project, "mc", "sync")
+        _write(project, ".tracker/active/feat/issues/01-x.md", "# X\n\n**Status:** ready\n")
+        capsys.readouterr()
+
+        code = _lint(project)
+
+        assert code == 0, strip_ansi(capsys.readouterr().err)
+
     def test_a_single_archive_file_not_named_as_notes_fails(
         self, project: Path, capsys: pytest.CaptureFixture
     ) -> None:
@@ -1975,7 +1984,7 @@ class TestLintTracker:
         self, project: Path, capsys: pytest.CaptureFixture
     ) -> None:
         _bake(project, "mc", "sync")
-        _write(project, ".tracker/active/feat/issues/01-x.md", "# X\n\n**Status:** ready\n")
+        _write(project, ".tracker/active/feat/issues/01-x.md", "# X\n\nState: ready\n")
         capsys.readouterr()
 
         _lint(project)
