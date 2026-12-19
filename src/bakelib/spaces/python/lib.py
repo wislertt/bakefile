@@ -165,7 +165,15 @@ class PythonLibSpace(PythonSpace, BaseLibSpace):
         check_registry_has_version(self.ctx, registry, package, version, Path(DIST), retry=retry)
 
     def _dist_version(self) -> str:
-        versions = sorted({_distribution_version(path) for path in _distributions()})
+        distributions = _distributions() if Path(DIST).is_dir() else []
+        if not distributions:
+            console.error(
+                f"{DIST}/ holds no wheel or sdist to take the version from: "
+                "run 'bake build' first, or pass --version.",
+                markup=False,
+            )
+            raise typer.Exit(1)
+        versions = sorted({_distribution_version(path) for path in distributions})
         if len(versions) != 1:
             console.error(
                 f"{DIST}/ holds {', '.join(versions)}, not one version: pass --version.",

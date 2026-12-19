@@ -122,6 +122,22 @@ def test_without_a_version_a_dist_at_two_versions_fails_naming_them(
     assert fake_registry.asked == []
 
 
+@pytest.mark.parametrize("make_dist", [dist, lambda: None], ids=["empty", "missing"])
+def test_without_a_version_a_dist_with_no_files_fails_saying_build_first(
+    real_ctx: Context, fake_registry: FakeRegistry, make_dist: Any
+) -> None:
+    make_dist()
+
+    result = pypi_deploy(real_ctx, "--exclude", "uv-publish")
+
+    assert result.exit_code == 1
+    assert (
+        "dist/ holds no wheel or sdist to take the version from: "
+        "run 'bake build' first, or pass --version." in output(result)
+    )
+    assert fake_registry.asked == []
+
+
 def test_a_crate_crates_serves_late_passes_after_retries(
     real_ctx: Context, fake_registry: FakeRegistry
 ) -> None:
