@@ -152,7 +152,15 @@ def list_git_clean_candidates(ctx: Context) -> str:
 
 class CleanUtils(Bakebook):
     def _get_default_exclude_patterns(self) -> set[str]:
-        return {".env", ".scratch", ".local", "*.local", "*.local.*"}
+        return {
+            ".env",
+            ".scratch",
+            ".local",
+            "*.local",
+            "*.local.*",
+            ".worktrees",
+            ".claude/worktrees",
+        }
 
     def _clean(
         self,
