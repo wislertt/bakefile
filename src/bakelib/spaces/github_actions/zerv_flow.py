@@ -246,7 +246,7 @@ ZERV_FLOW_PYTHON_LIB = ZervFlowJobs(
 )
 TAKE_OVER_SECRETS = (
     "# repository secrets; to use an environment, take this job over in the section's block "
-    "and drop the ignore\n# jactionlint ignore=secrets-outside-env\n"
+    "and drop the ignore\n# arbitre ignore=secrets-outside-env\n"
 )
 
 

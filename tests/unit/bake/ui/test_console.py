@@ -3,6 +3,7 @@ import io
 import os
 import subprocess
 import sys
+import threading
 from unittest import mock
 
 import pytest
@@ -663,3 +664,17 @@ def test_a_console_redraws_only_on_a_terminal_or_when_asked_and_never_in_github_
         monkeypatch.setenv("TTY_INTERACTIVE", "1")
 
     assert console._force_interactive(_Stream(tty=tty)) is expected
+
+
+def test_a_no_color_message_inside_a_step_is_recorded_plain(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from bake.ui.run.step import Window
+
+    window = Window(None, 0, threading.Lock())
+    monkeypatch.setattr(console, "_step_window", lambda: window)
+
+    console.echo("[bold]held[/bold] back", stderr=True, no_color=True)
+    console.info("kept", label="note", no_color=True, style="bold")
+
+    assert window.record == ["held back", "[note] kept"]

@@ -845,7 +845,7 @@ class TestSetupDev:
             ManagedSpace().setup_dev(fast=2)
 
         err = strip_ansi(capsys.readouterr().err)
-        assert err.index("would write oxfmt.config.ts") < err.index("git clean")
+        assert err.index("would write oxfmt.config.ts") < err.index("clean -fdX")
         assert list(project.iterdir()) == []
 
     def test_writes_managed_files(self, ctx: Context, project: Path) -> None:
@@ -2451,7 +2451,7 @@ class TestRenovateBump:
 SPACE_LINES = (
     "# Lines from bakefile.py; to change them, override _get_gitignore_lines()\n"
     "**/.ssh/*_id_*\n**/.ssh/id_*\n**/.ssh/known_hosts\n*.local.md\n*.local.toml\n"
-    ".claude/settings.local.json\n.claude/worktrees/\n.env*\n.playwright-mcp/\n.scratch\n"
+    ".claude/settings.local.json\n.claude/worktrees/\n.env*\n.playwright-mcp/\n.scratch\n.worktrees/\n"
 )
 REPO_BLOCK = "# Your own entries go below\n"
 HAND_GITIGNORE = (
@@ -2899,14 +2899,14 @@ class TestWorkflows:
         assert (
             "    trivy-scan:\n"
             "        name: trivy-scan\n"
-            "        runs-on: ubuntu-latest\n"
+            "        runs-on: ubuntu-26.04\n"
             "        timeout-minutes: 10\n"
             "        steps:\n"
         ) in written
         assert (
             "    gitleaks:\n"
             "        name: gitleaks\n"
-            "        runs-on: ubuntu-latest\n"
+            "        runs-on: ubuntu-26.04\n"
             "        timeout-minutes: 10\n"
             "        steps:\n"
         ) in written
@@ -2948,7 +2948,7 @@ class TestWorkflows:
             ManagedSecuritySpace().managed_content_sync()
 
         assert (project / SECURITY_PATH).read_text() == written
-        assert "        runs-on: ubuntu-latest\n" in written
+        assert "        runs-on: ubuntu-26.04\n" in written
         assert "editable" not in _lock_entry(project, SECURITY_PATH)
         assert (
             f"{SECURITY_PATH}: editable block 'trivy_runs_on' is no longer in the template, its "
@@ -3076,7 +3076,7 @@ class TestWorkflows:
         assert (
             "jobs:\n"
             "    lint:\n        name: lint\n"
-            "        runs-on: ubuntu-latest\n"
+            "        runs-on: ubuntu-26.04\n"
             "        timeout-minutes: 30\n"
             "        steps:\n"
         ) in written
@@ -3105,7 +3105,7 @@ class TestWorkflows:
         assert (
             "                default: |\n"
             "                    [\n"
-            '                        {"os": "ubuntu-latest"}\n'
+            '                        {"os": "ubuntu-26.04"}\n'
             "                    ]\n"
         ) in written
         assert "                include: ${{ fromJSON(inputs.targets) }}\n" in written
@@ -3558,7 +3558,7 @@ class TestGitignoreLines:
         with ctx:
             NegatingSpace().managed_content_sync()
 
-        without_scratch = SPACE_LINES.removesuffix(".scratch\n")
+        without_scratch = SPACE_LINES.replace(".scratch\n", "")
         text = (project / ".gitignore").read_text()
         assert text.endswith(f"{without_scratch}!.env.example\n\n{REPO_BLOCK}")
 

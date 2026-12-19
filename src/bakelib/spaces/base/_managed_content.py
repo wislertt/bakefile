@@ -91,6 +91,7 @@ class _ManagedContentSpace(_ToolsSpace):
             ".claude/worktrees/",
             ".playwright-mcp/",
             ".scratch",
+            ".worktrees/",
             "**/.ssh/id_*",
             "**/.ssh/*_id_*",
             "**/.ssh/known_hosts",
@@ -154,12 +155,11 @@ class _ManagedContentSpace(_ToolsSpace):
         return {}
 
     def _get_lint_steps(self, **options: object) -> LintSteps:
-        # before any formatter, so drift is reported against the files as committed
+        # before any formatter, to see the files as committed; alone, as it rewrites bake.lock
         drift = LintStep(
             self._check_managed_content_drift,
             tier="fast",
             at="pre-format",
-            parallel=True,
             help="Fail when a managed file differs from bake's text",
         )
         return (

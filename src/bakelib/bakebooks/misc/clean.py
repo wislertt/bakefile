@@ -140,8 +140,9 @@ def _exit_without_running_venv() -> None:
 
 def list_git_clean_candidates(ctx: Context) -> str:
     # read-only: run even in dry-run so the preview lists each path
+    # quotePath=false keeps non-ASCII names raw; git would octal-escape and quote them
     return ctx.run(
-        "git clean -fdX -n",
+        "git -c core.quotePath=false clean -fdX -n",
         stream=False,
         echo=True,
         capture_output=True,
@@ -152,7 +153,15 @@ def list_git_clean_candidates(ctx: Context) -> str:
 
 class CleanUtils(Bakebook):
     def _get_default_exclude_patterns(self) -> set[str]:
-        return {".env", ".scratch", ".local", "*.local", "*.local.*"}
+        return {
+            ".env",
+            ".scratch",
+            ".local",
+            "*.local",
+            "*.local.*",
+            ".worktrees",
+            ".claude/worktrees",
+        }
 
     def _clean(
         self,

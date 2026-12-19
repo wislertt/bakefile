@@ -23,6 +23,7 @@ from .steering import (
     CODING_STANDARDS_MD,
     COMMENTS_MD,
     CONTRIBUTING_MD,
+    DEBRIEF_LABELS,
     DEBRIEF_MD,
     GLOSSARY_MAP,
     PROSE_MD,
@@ -82,6 +83,9 @@ class FactoryPart(BaseSpace):
     def _get_debrief_location(self) -> str | None:
         return None
 
+    def _get_debrief_labels(self) -> Mapping[str, str]:
+        return {}
+
     def _get_retro_read_steps(self) -> str | None:
         return None
 
@@ -124,10 +128,11 @@ class BaseFactory(FactoryPart):
         }
 
     def _debrief_md(self) -> ManagedFile:
+        labels = {**DEBRIEF_LABELS, **self._get_debrief_labels()}
         debrief = (
             ManagedFile(__package__, "debrief.md")
             .take_over_hand_file()
-            .insert("labels", render_debrief_labels())
+            .insert("labels", render_debrief_labels(labels))
         )
         return _insert_filled(
             debrief, [("debrief_location", "{}\n\n", self._get_debrief_location())]
@@ -238,6 +243,7 @@ class BaseFactory(FactoryPart):
             standards_limit=self._char_limit("standards_char_limit"),
             debriefs=self._get_debrief_files(),
             blocks=self._agents_blocks(managed_files, values()),
+            labels={*self._get_debrief_labels()},
         )
 
     def _agents_blocks(

@@ -22,7 +22,7 @@ jobs:
         permissions:
             contents: read
             pull-requests: read # read the pre-release label of the pull request
-        uses: wislertt/zerv/.github/workflows/shared-check-pr-label-and-branch.yml@cb060e795888338e258a5998a95ca5dfa8dde67c # v0.8.59
+        uses: wislertt/zerv/.github/workflows/shared-check-pr-label-and-branch.yml@5a6eb131d14e07ba8b2ee838789aeace687e3815 # v0.8.60
         with:
             target_label: "pre-release"
             # a run without a pull request, such as a manual one, has no labels
@@ -33,7 +33,7 @@ jobs:
     zerv-versioning:
         name: zerv-versioning
         needs: check-pre-release
-        uses: wislertt/zerv/.github/workflows/shared-zerv-versioning.yml@cb060e795888338e258a5998a95ca5dfa8dde67c # v0.8.59
+        uses: wislertt/zerv/.github/workflows/shared-zerv-versioning.yml@5a6eb131d14e07ba8b2ee838789aeace687e3815 # v0.8.60
         with:
             schema: >-
                 ${{ (needs.check-pre-release.outputs.is_valid == 'true'
@@ -46,7 +46,7 @@ jobs:
         if: ${{ github.event_name != 'workflow_dispatch' && needs.check-pre-release.outputs.is_valid == 'true' }}
         permissions:
             contents: write # push the pre-release tag
-        uses: wislertt/zerv/.github/workflows/shared-create-tags.yml@cb060e795888338e258a5998a95ca5dfa8dde67c # v0.8.59
+        uses: wislertt/zerv/.github/workflows/shared-create-tags.yml@5a6eb131d14e07ba8b2ee838789aeace687e3815 # v0.8.60
         with:
             tags: '["${{ fromJson(needs.zerv-versioning.outputs.versions).v_semver }}"]'
 
@@ -59,7 +59,7 @@ jobs:
         name: check-deploy-env-labels
         permissions:
             pull-requests: read # read the deploy-* labels of the pull request
-        uses: wislertt/zerv/.github/workflows/shared-check-pr-labels-with-prefix.yml@cb060e795888338e258a5998a95ca5dfa8dde67c # v0.8.59
+        uses: wislertt/zerv/.github/workflows/shared-check-pr-labels-with-prefix.yml@5a6eb131d14e07ba8b2ee838789aeace687e3815 # v0.8.60
         with:
             prefix: "deploy-"
             # a run without a pull request, such as a manual one, has no labels
@@ -74,7 +74,7 @@ jobs:
         name: check-deploy-label
         permissions:
             pull-requests: read # read the deploy label of the pull request
-        uses: wislertt/zerv/.github/workflows/shared-check-pr-label-and-branch.yml@cb060e795888338e258a5998a95ca5dfa8dde67c # v0.8.59
+        uses: wislertt/zerv/.github/workflows/shared-check-pr-label-and-branch.yml@5a6eb131d14e07ba8b2ee838789aeace687e3815 # v0.8.60
         with:
             target_label: "deploy"
             # a run without a pull request, such as a manual one, has no labels

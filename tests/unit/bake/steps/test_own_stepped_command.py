@@ -1,7 +1,9 @@
 import io
+from collections.abc import Callable
 from typing import Annotated
 
 import pytest
+import typer
 
 from bake import Bakebook, Context, Step, Steps, command, params
 from bake.steps import runner as step_runner
@@ -402,3 +404,34 @@ def test_own_command_failed_step_exits_1_and_fail_fast_stops_the_rest(real_ctx: 
     assert commands_ran(result.output) == []
     [tally] = real_ctx.summary.entries
     assert f"{MARKS.fail} build (exit 3)" in plain_text(tally)
+
+
+def _fails_saying(*lines: str) -> Callable[[], None]:
+    def run() -> None:
+        for line in lines:
+            console.echo(line, stderr=True, markup=False)
+        raise typer.Exit(2)
+
+    return run
+
+
+class ExplainedFailureBakebook(ShipBakebook):
+    def _get_ship_steps(self) -> Steps[Step]:
+        return (
+            super()
+            ._get_ship_steps()
+            .replace("lint", run=_fails_saying("checking", "error: no [x] config"))
+            .replace("typecheck", run=_fails_saying("type: bad line"))
+        )
+
+
+def test_the_tally_prints_the_end_of_each_failed_steps_output(real_ctx: Context) -> None:
+    invoke(ExplainedFailureBakebook(), ["--concurrency", "2"], real_ctx)
+
+    [tally] = real_ctx.summary.entries
+    assert plain_text(tally).splitlines()[1:] == [
+        f"  {MARKS.fail} lint (exit 2)",
+        "      error: no [x] config",
+        f"  {MARKS.fail} typecheck (exit 2)",
+        "      type: bad line",
+    ]

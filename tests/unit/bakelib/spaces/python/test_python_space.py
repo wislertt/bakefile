@@ -77,7 +77,6 @@ class TestPythonSpace:
         self,
         tmp_path: Path,
         mock_ctx: Context,
-        capsys: pytest.CaptureFixture,
         monkeypatch: pytest.MonkeyPatch,
     ) -> None:
         monkeypatch.chdir(tmp_path)
@@ -88,19 +87,28 @@ class TestPythonSpace:
         untracked = ["new dir/", "pkg/[new].py", "!x.py", "-scratch.py", "b\\sl.py"]
 
         with mock_ctx, patch.object(PythonSpace, "_untracked_paths", return_value=untracked):
-            PythonSpace().lint()
+            ty, deptry = PythonSpace()._ty_check_args(), PythonSpace()._deptry_args()
 
-        err = strip_ansi(capsys.readouterr().err)
-        assert (
-            "check --python .venv --error-on-warning --no-progress "
-            r"--exclude='new\ dir/' --exclude='pkg/\[new\].py' --exclude='\!x.py' "
-            r"--exclude=-scratch.py --exclude='b?sl.py' ." in err
-        )
-        assert (
-            r"uv run deptry . --extend-exclude docs --extend-exclude 'new\ dir[/\x5c]' "
-            r"--extend-exclude 'pkg[/\x5c]\[new\]\.py$' --extend-exclude '!x\.py$' "
-            r"--extend-exclude '\-scratch\.py$' --extend-exclude 'b\\sl\.py$'" in err
-        )
+        # an argv list: ty and deptry get each argument as written, with no shell quoting
+        assert ty == [
+            "--error-on-warning",
+            "--no-progress",
+            r"--exclude=new\ dir/",
+            r"--exclude=pkg/\[new\].py",
+            r"--exclude=\!x.py",
+            "--exclude=-scratch.py",
+            "--exclude=b?sl.py",
+            ".",
+        ]
+        assert deptry == [
+            ".",
+            *("--extend-exclude", "docs"),
+            *("--extend-exclude", r"new\ dir[/\\]"),
+            *("--extend-exclude", r"pkg[/\\]\[new\]\.py$"),
+            *("--extend-exclude", r"!x\.py$"),
+            *("--extend-exclude", r"\-scratch\.py$"),
+            *("--extend-exclude", r"b\\sl\.py$"),
+        ]
 
     def test_untracked_paths_splits_the_nul_separated_git_output(
         self, monkeypatch: pytest.MonkeyPatch
@@ -274,6 +282,37 @@ class TestPythonSpace:
         captured = capsys.readouterr()
         capture_err = strip_ansi(captured.err)
         assert "-n auto" in capture_err
+
+    @pytest.mark.parametrize(
+        ("ci", "platform", "prefix", "workers"),
+        [
+            (False, "darwin", "nice -n 19 uv run pytest", "-n auto --maxprocesses 2"),
+            (False, "win32", "uv run pytest", "-n auto --maxprocesses 2"),
+            (True, "linux", "uv run pytest", "-n auto"),
+        ],
+    )
+    def test_test_runs_nice_with_two_workers_only_off_ci(
+        self,
+        ci: bool,
+        platform: str,
+        prefix: str,
+        workers: str,
+        mock_ctx: Context,
+        capsys: pytest.CaptureFixture,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        monkeypatch.setattr(bake_settings, "ci", ci)
+        python_space = PythonSpace()
+        with (
+            mock_ctx,
+            patch("importlib.util.find_spec", return_value=object()),
+            patch.object(sys, "platform", platform),
+        ):
+            python_space._test(tests_paths="tests/", parallel=True, coverage_report=False)
+        command = next(
+            line for line in strip_ansi(capsys.readouterr().err).splitlines() if "pytest" in line
+        )
+        assert command.split(maxsplit=1)[1] == f"{prefix} tests/ {workers}"
 
     def test_test_skips_parallel_when_xdist_not_installed(
         self, mock_ctx: Context, capsys: pytest.CaptureFixture

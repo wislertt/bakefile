@@ -1,5 +1,0 @@
-- **Automated checks**: no test ran `local_mise_tools` (`src/bakelib/utils/_mise.py`) against a config mise refuses; it ran with `check=False`, so an untrusted `mise.toml` read as no tools and `pending-migrations` passed. `tests/unit/bakelib/spaces/github_actions/test_github.py` now lints an untrusted config with real mise.
-- **Automated checks**: mise trusts every config when `CI` or `GITHUB_ACTIONS` is set, and `MISE_YES=1` records the trust in the user's trust store, so a test of an untrusted config must unset all three.
-- **Automated checks**: no test ran `bake -n clean` in a real git repo; the lookup in `src/bakelib/bakebooks/misc/clean.py` was printed only, so a dry run listed no path. `tests/integration/fixtures/bakelib/test_clean.py` now covers it.
-- **Navigation**: under `-n`, a read-only lookup runs for real by passing `dry_run=False` to `ctx.run`, as `local_mise_tools` already did; `tests/unit/conftest.py` keeps the git lookup print-only in unit tests, beside the stub for `local_mise_tools`.
-- **Read**: `AGENTS.md`, `CONTRIBUTING.md`, `CODING_STANDARDS.md`, `docs/agents/debrief.md`, `docs/agents/issue-tracker.md`, `tests/README.md`

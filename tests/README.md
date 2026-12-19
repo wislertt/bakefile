@@ -207,9 +207,10 @@ Available in `tests/conftest.py`:
 
 1. **Default to unit tests** - They're fast and reliable
 2. **Use integration tests sparingly** - Only when real subprocess behavior is essential; see "Which suite a test belongs in"
-3. **Mock subprocess calls** - In unit tests, use `unittest.mock.patch` or fixture-based mocks
+3. **Mock subprocess calls** - In unit tests, use `unittest.mock.patch` or fixture-based mocks. A fake of a wrapped tool returns what the real tool prints and raises (coloured or empty output, the exception the wrapper raises, the escaping its shell keeps), and one integration test runs the real tool on the same case
 4. **Use descriptive test names** - `test_<what>_<expected_outcome>` format
 5. **Keep tests focused** - One assertion per test when possible
+6. **Build expected paths from `Path`** - `f"Kept {Path('.github/a.yml')}"`, not a `/` literal: Windows prints `\`, and only CI runs Windows
 
 ### Test Organization
 

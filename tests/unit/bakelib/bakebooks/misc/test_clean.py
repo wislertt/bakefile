@@ -299,6 +299,25 @@ class TestRemoveGitCleanCandidates:
         assert "Removing" in captured.out
         assert not test_dir.exists()
 
+    def test_default_excludes_keep_worktrees_folder_and_its_paths(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.chdir(tmp_path)
+        (tmp_path / ".worktrees" / "task").mkdir(parents=True)
+        (tmp_path / ".worktrees" / "task" / "note.txt").write_text("unlanded")
+        (tmp_path / ".claude" / "worktrees" / "task").mkdir(parents=True)
+        output = (
+            "Would remove .worktrees/\nWould remove .worktrees/task/note.txt\n"
+            "Would remove .claude/worktrees/task/"
+        )
+
+        remove_git_clean_candidates(
+            output, CleanUtils()._get_default_exclude_patterns(), dry_run=False
+        )
+
+        assert (tmp_path / ".worktrees" / "task" / "note.txt").exists()
+        assert (tmp_path / ".claude" / "worktrees" / "task").exists()
+
     def test_skips_excluded_patterns_non_dry_run(
         self, tmp_path: Path, capsys: pytest.CaptureFixture
     ) -> None:
@@ -370,7 +389,7 @@ class TestListGitCleanCandidates:
         ):
             CleanUtils().clean(exclude_patterns=["*.log"])
 
-        assert run.call_args.args == ("git clean -fdX -n",)
+        assert run.call_args.args == ("git -c core.quotePath=false clean -fdX -n",)
         assert run.call_args.kwargs["dry_run"] is False
         assert remove.call_args.kwargs["git_clean_dry_run_output"] == "Would remove build/\n"
         assert remove.call_args.kwargs["exclude_patterns"] == {
@@ -401,12 +420,14 @@ class TestCleanUtils:
 
         captured = capsys.readouterr()
         err = strip_ansi(captured.err)
-        assert "git clean -fdX -n" in err
+        assert "git -c core.quotePath=false clean -fdX -n" in err
         assert ".env" in err
         assert ".scratch" in err
         assert ".local" in err
         assert "*.local" in err
         assert "*.local.*" in err
+        assert ".worktrees" in err
+        assert ".claude/worktrees" in err
 
     def test_clean_with_custom_exclude_patterns(
         self, mock_ctx: Context, capsys: pytest.CaptureFixture
@@ -417,7 +438,7 @@ class TestCleanUtils:
 
         captured = capsys.readouterr()
         err = strip_ansi(captured.err)
-        assert "git clean -fdX -n" in err
+        assert "git -c core.quotePath=false clean -fdX -n" in err
         assert "*.log" in err
         assert "*.tmp" in err
         assert ".env" in err  # default excludes still applied

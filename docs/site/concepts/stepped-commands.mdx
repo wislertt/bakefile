@@ -143,10 +143,10 @@ TIERS  ● fast  ● medium  ○ slow
 
 A command declares its phases in order, and they run in series: a step in a phase starts only after every step in the earlier phases has finished.
 
-| Command               | Phases                                        | What they mean                                                                                                 |
-| --------------------- | --------------------------------------------- | -------------------------------------------------------------------------------------------------------------- |
-| `lint`                | `pre-format`, `format`, `check`               | `pre-format` sees the files as committed, `format` holds every step that writes files, `check` only reads them |
-| `setup-dev`, `update` | `pre`, `platform`, `tools`, `project`, `post` | `pre` sees the code and files as they are, before anything changes. `post` comes after the project steps       |
+| Command               | Phases                                        | What they mean                                                                                                                              |
+| --------------------- | --------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
+| `lint`                | `pre-format`, `format`, `check`               | `pre-format` sees the files as committed, `format` holds every step that writes files except the `bake.lock` write, `check` only reads them |
+| `setup-dev`, `update` | `pre`, `platform`, `tools`, `project`, `post` | `pre` sees the code and files as they are, before anything changes. `post` comes after the project steps                                    |
 
 When a command has phases, every step names one with `at=`. A step without `at=`, or with a name that is no phase, fails before any step runs:
 
@@ -398,7 +398,7 @@ Waits that form a loop fail with the loop spelled out, and so does a removed ste
 
 Steps take `after=` and never `before=`: a step's place is a wait, and a `before=` would keep that wait on the other step. Tiers and phases are positions in one ordered list, so for them `before=` only says where the name goes.
 
-**A Space does not name a sibling Space's step.** A Space knows the steps of its own bases and nothing of the Spaces a bakebook lists beside it, so a name from a sibling fails in every bakebook without that sibling. Between siblings, place by phase: `GitHubActionsSpace` puts `jactionlint` at lint's `check` and so runs after the formatters of `PythonSpace`, `RustSpace` and any Space written later, without naming one. A repo's own bakebook inherits from every Space it lists, so it may name any of their steps.
+**A Space does not name a sibling Space's step.** A Space knows the steps of its own bases and nothing of the Spaces a bakebook lists beside it, so a name from a sibling fails in every bakebook without that sibling. Between siblings, place by phase: `GitHubActionsSpace` puts `arbitre` at lint's `check` and so runs after the formatters of `PythonSpace`, `RustSpace` and any Space written later, without naming one. A repo's own bakebook inherits from every Space it lists, so it may name any of their steps.
 
 ## Running one
 
@@ -488,8 +488,11 @@ Each step prints one row, named by its key. On a terminal the row is live while 
 
 ✗ setup-dev  1 passed, 1 failed, 1 skipped in 0.1s
     ✗ two (exit 2)
+        ❯ echo two; exit 2
+        two
 ```
 
+- Under a failed step the tally repeats the end of its output, picked as for a `Warn` (at most 10 lines, from the first that mentions an error), so a run piped through `tail` still says why. It does so for every step on a terminal and for parallel steps anywhere; a step run alone off a terminal streams its output above instead.
 - "Skipped" counts the steps that returned `Skip` and the steps never started after a fail-fast stop.
 - "Not run" counts the steps the selected tiers left out and `--include` did not add back (`✓ stepped  4 passed, 6 not run in 3.1s`), so the tally says a run skipped part of the work, `--no-tiers` runs included. A step left out by `--exclude` is not counted.
 - A tally with a warned step and no failed one is a warning (`! update  15 passed, 1 warned in 42.6s`).

@@ -118,7 +118,8 @@ BASE_STEPS = {
     "oxfmt": FAST_FORMAT,
     "toml-sort-mise": FAST_FORMAT,
 }
-MANAGED_STEPS = {**BASE_STEPS, "managed-content-drift": FAST_PRE_FORMAT}
+# alone: it rewrites bake.lock, which pending-migrations reads beside it
+MANAGED_STEPS = {**BASE_STEPS, "managed-content-drift": ("pre-format", "fast", "alone")}
 AUDITED_SPACES = [
     (BaseSpace, BASE_STEPS),
     (ManagedSpace, MANAGED_STEPS),
@@ -154,7 +155,7 @@ AUDITED_SPACES = [
     ),
     (
         GitHubActionsSpace,
-        {**BASE_STEPS, "jactionlint": FAST_CHECK, "jactionlint-online": SLOW_CHECK},
+        {**BASE_STEPS, "arbitre": FAST_CHECK, "arbitre-online": SLOW_CHECK},
     ),
     (MintlifySpace, {**BASE_STEPS, "docs-check": ("check", "slow", "alone")}),
     (ConfiguredDvcSpace, {**MANAGED_STEPS, "dvc-check": ("check", "fast", "alone")}),

@@ -256,7 +256,7 @@ def _fold_into_step(
         highlight=kwargs.get("highlight"),
     )
     for line in Text(" ").join([*chrome, text]).split():
-        window.wrote(to_ansi(line))
+        window.wrote(line.plain if console.no_color else to_ansi(line))
     return True
 
 

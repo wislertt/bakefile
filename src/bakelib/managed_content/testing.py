@@ -184,7 +184,7 @@ class TemplateSuite:
                     f"{case}: line {number} is an {EDITABLE_COMMENT} comment: {line.strip()!r}"
                 )
 
-    def assert_passes_jactionlint(
+    def assert_passes_arbitre(
         self,
         case: TemplateCase,
         project_dir: Path,
@@ -193,12 +193,12 @@ class TemplateSuite:
     ) -> None:
         self._sync(case, project_dir)
         # --strict-exit fails on warn and info findings too, which pedantic mostly reports
-        jactionlint = _mise_executable("jactionlint")
+        arbitre = _mise_executable("arbitre")
         flags = ["--profile", profile, "--strict-exit", "--no-color", "--no-hints"]
         if config_file is not None:
             flags += ["--config-file", str(config_file)]
         result = subprocess.run(
-            [jactionlint, *flags, case.path],
+            [arbitre, *flags, case.path],
             cwd=project_dir,
             capture_output=True,
             text=True,
@@ -206,7 +206,7 @@ class TemplateSuite:
         )
         if result.returncode != 0:
             output = result.stdout + result.stderr
-            raise AssertionError(f"{case}: jactionlint --profile {profile} failed\n{output}")
+            raise AssertionError(f"{case}: arbitre --profile {profile} failed\n{output}")
 
     def _assert_reads_back_to_defaults(self, case: TemplateCase, project_dir: Path) -> None:
         # a template whose defaults split differently on reading would corrupt hand edits on sync

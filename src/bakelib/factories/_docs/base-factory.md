@@ -230,11 +230,11 @@ A repo adds no term here. A child class may add a topic through the seam.
 - **Load:** pointed, before an Implement, Automated review or review-fix run, or a follow-up session, writes its debrief, and in the Read step of a retro.
 - **Guarded by:** the `steering` lint step (the format of each debrief).
 
-| Part              | Owner          | Kind      | Filled by                                               |
-| ----------------- | -------------- | --------- | ------------------------------------------------------- |
-| The format        | `BaseFactory`  | fixed     | template                                                |
-| The labels        | `BaseFactory`  | patterned | hook `labels`, from `DEBRIEF_LABELS` (`steering.py`)    |
-| Where debriefs go | ticket tracker | patterned | hook `debrief_location`, from `_get_debrief_location()` |
+| Part              | Owner          | Kind      | Filled by                                                                        |
+| ----------------- | -------------- | --------- | -------------------------------------------------------------------------------- |
+| The format        | `BaseFactory`  | fixed     | template                                                                         |
+| The labels        | `BaseFactory`  | patterned | hook `labels`, from `DEBRIEF_LABELS` (`steering.py`) and `_get_debrief_labels()` |
+| Where debriefs go | ticket tracker | patterned | hook `debrief_location`, from `_get_debrief_location()`                          |
 
 ## `docs/adr/.gitkeep`
 

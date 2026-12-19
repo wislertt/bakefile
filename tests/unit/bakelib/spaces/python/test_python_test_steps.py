@@ -29,7 +29,8 @@ def _folders(project: Path, *names: str) -> None:
 
 
 def _pytest_ran(runs: list[Run]) -> list[str]:
-    return [run.cmd for run in runs if run.cmd.startswith("uv run pytest")]
+    # off CI the command runs under nice, which has its own test
+    return [run.cmd.removeprefix("nice -n 19 ") for run in runs if "uv run pytest" in run.cmd]
 
 
 @pytest.mark.parametrize(

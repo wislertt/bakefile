@@ -32,6 +32,7 @@ from bake.ui.run.main import wait_interruptibly
 from bake.ui.run.step import (
     INTERRUPTED_EXIT_CODE,
     ROW_INDENT,
+    Window,
     current_step,
     exit_code_of,
     mark_step,
@@ -534,7 +535,13 @@ def _run_step_showing_its_traceback(
         raise
 
 
-def _run_alone(ctx: Context, name: str, step: Step, *, width: RowWidth) -> tuple[int, RowStatus]:
+def _output_of(window: Window | None) -> list[str]:
+    return list(window.record) if window is not None else []
+
+
+def _run_alone(
+    ctx: Context, name: str, step: Step, *, width: RowWidth
+) -> tuple[int, RowStatus, list[str]]:
     # a folded row would hide the prompt of a step that may ask
     collapse = not ctx.show_output and not step.interactive and step.fold
     row = None
@@ -545,11 +552,11 @@ def _run_alone(ctx: Context, name: str, step: Step, *, width: RowWidth) -> tuple
             status = _row_status()
     except Exception as exc:
         # the same reading as the step's own row
-        return exit_code_of(exc), "passed"
+        return exit_code_of(exc), "passed", _output_of(row.window if row is not None else None)
     finally:
         if row is not None:
             width.value = max(width.value, row.name_width)
-    return 0, status
+    return 0, status, []
 
 
 def _batches(selected: Sequence[PlannedStep]) -> list[list[PlannedStep]]:
@@ -577,11 +584,11 @@ def _run_one(
     width: RowWidth,
 ) -> None:
     try:
-        code, status = _run_alone(ctx, item.name, item.step, width=width)
+        code, status, output = _run_alone(ctx, item.name, item.step, width=width)
     except KeyboardInterrupt:
         result.failed.append((item.name, INTERRUPTED_EXIT_CODE))
         raise
-    result.record(item.name, code, status)
+    result.record(item.name, code, status, warning_output("\n".join(output)))
 
 
 @dataclass
@@ -592,6 +599,7 @@ class _Together:
     # None while a step runs; a step that never started has no entry
     codes: dict[str, int | None]
     statuses: dict[str, RowStatus]
+    outputs: dict[str, list[str]]
 
     def run_in_row(self, display: StepBatch, item: PlannedStep) -> int:
         try:
@@ -603,6 +611,8 @@ class _Together:
                     # set before the row ends, so no worker starts a step after this failure shows
                     if self.options.fail_fast and exit_code_of(exc):
                         self.stop.set()
+                    row = current_step()
+                    self.outputs[item.name] = _output_of(row.window if row is not None else None)
                     raise
         except Exception as exc:
             return exit_code_of(exc)
@@ -624,6 +634,7 @@ def _record_together(
     names: Sequence[str],
     codes: dict[str, int | None],
     statuses: dict[str, RowStatus],
+    outputs: dict[str, list[str]],
 ) -> None:
     for name in names:
         if name not in codes:
@@ -631,7 +642,8 @@ def _record_together(
         elif (code := codes[name]) is None:
             result.failed.append((name, INTERRUPTED_EXIT_CODE))
         else:
-            result.record(name, code, statuses.get(name, "passed"))
+            output = warning_output("\n".join(outputs.get(name, [])))
+            result.record(name, code, statuses.get(name, "passed"), output)
 
 
 def _run_together(
@@ -643,7 +655,7 @@ def _run_together(
     workers: int,
     name_width: int,
 ) -> None:
-    together = _Together(ctx, options, threading.Event(), {}, {})
+    together = _Together(ctx, options, threading.Event(), {}, {}, {})
     executor = ThreadPoolExecutor(max_workers=workers)
     names = [item.name for item in batch]
     codes_at_interrupt: dict[str, int | None] | None = None
@@ -661,7 +673,7 @@ def _run_together(
         executor.shutdown()
     finally:
         final = together.codes if codes_at_interrupt is None else codes_at_interrupt
-        _record_together(result, names, final, together.statuses)
+        _record_together(result, names, final, together.statuses, together.outputs)
 
 
 def row_name_width(plan: Sequence[PlannedStep]) -> int:
@@ -776,7 +788,7 @@ class _Contexts:
 
         label = RowName("open", span.name)
         self.phase_line.show()
-        code, _ = _run_alone(self.ctx, label, Step(enter), width=self.width)
+        code, _, _ = _run_alone(self.ctx, label, Step(enter), width=self.width)
         if code:
             self.result.failed.append((label, code))
             self.steps_of_failed_opens.update(inside)
@@ -795,7 +807,7 @@ class _Contexts:
                     raise
 
         label = RowName("close", opened.span.name)
-        code, _ = _run_alone(self.ctx, label, Step(leave), width=self.width)
+        code, _, _ = _run_alone(self.ctx, label, Step(leave), width=self.width)
         if code:
             self.result.failed.append((label, code))
 
@@ -898,10 +910,14 @@ def tally_message(command: str, result: StepsResult, *, name_warned: bool = Fals
     if result.interrupted:
         first += " (interrupted)"
     lines = [first]
-    lines += [
-        f"  [red]{MARKS.fail}[/red] [bold]{escape(name)}[/bold][dim] (exit {code})[/dim]"
-        for name, code in result.failed
-    ]
+    for name, code in result.failed:
+        lines.append(
+            f"  [red]{MARKS.fail}[/red] [bold]{escape(name)}[/bold][dim] (exit {code})[/dim]"
+        )
+        lines += [
+            f"      [dim]{escape(_visible(line))}[/dim]"
+            for line in result.failed_output.get(name, ())
+        ]
     if name_warned:
         lines += [
             f"  [yellow]{MARKS.warn}[/yellow] [bold]{escape(name)}[/bold]" for name in result.warned

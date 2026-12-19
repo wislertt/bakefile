@@ -48,10 +48,12 @@ from bakelib.spaces.github_actions import (
     ZervFlowWorkflow,
     read_zerv_flow_jobs,
 )
+from bakelib.spaces.github_actions._deploy_jobs import DOWNLOAD_DIST, SETUP_STEPS
 from bakelib.spaces.node import BunSpace, NodeLibSpace
 from bakelib.spaces.python import PythonLibSpace, PythonSpace
 from bakelib.spaces.rust import RustLibSpace
 from bakelib.spaces.rust.crates import CratesPublisher
+from bakelib.spaces.rust.lib import CRATES_AUTH
 from tests.utils.post_update import PostUpdateProcess
 from tests.utils.sync import files_of, in_project, sync_error
 
@@ -127,7 +129,7 @@ permissions:
 
 jobs:
     docs:
-        runs-on: ubuntu-latest
+        runs-on: ubuntu-26.04
         steps:
             - run: echo docs
 """,
@@ -1692,7 +1694,7 @@ class TestKinds:
 TAKE_OVER = (
     "        # repository secrets; to use an environment, take this job over in the section's "
     "block and drop the ignore\n"
-    "        # jactionlint ignore=secrets-outside-env\n"
+    "        # arbitre ignore=secrets-outside-env\n"
 )
 SONAR_OIDC = "SonarQube Cloud secretless analysis"
 SHIPPED_TEST = (
@@ -1712,9 +1714,18 @@ SHIPPED_BUILD = (
     "        with:\n"
     "            version: ${{ fromJson(needs.zerv-versioning.outputs.versions).pep440 }}\n"
 )
-CHECKOUT_PIN = "3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1"
-MISE_PIN = "ea69a564b0fc6275e517b0f8e00bb1c5cb3cbedd # v5.6.1"
-DOWNLOAD_PIN = "9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2"
+
+
+def _shipped_pin(action: str, text: str) -> str:
+    # read from the source, so a `bake update` pin bump needs no edit here
+    match = re.search(rf"uses: {re.escape(action)}@(\w{{40}} # v[\d.]+)", text)
+    assert match is not None, f"no pinned {action} in the source"
+    return match[1]
+
+
+CHECKOUT_PIN = _shipped_pin("actions/checkout", SETUP_STEPS)
+MISE_PIN = _shipped_pin("jdx/mise-action", SETUP_STEPS)
+DOWNLOAD_PIN = _shipped_pin("actions/download-artifact", DOWNLOAD_DIST)
 DEPLOY_STEPS = f"""\
             - name: checkout
               uses: actions/checkout@{CHECKOUT_PIN}
@@ -1759,7 +1770,7 @@ def _rendered_deploy(registry: str, head: str = DEPLOY_NEEDS, *, steps_key: str)
         f"    deploy-{registry}:\n"
         f"        name: deploy-{registry}\n"
         f"{head}"
-        "        runs-on: ubuntu-latest\n"
+        "        runs-on: ubuntu-26.04\n"
         "        timeout-minutes: 15\n"
         "        permissions:\n"
         "            contents: read\n"
@@ -1935,7 +1946,7 @@ RELEASE_CANDIDATE = (
 )
 ALLOW_FAIL = (
     "        # allow_fail: a failed upload shows red without failing the workflow\n"
-    "        # jactionlint ignore=continue-on-error\n"
+    "        # arbitre ignore=continue-on-error\n"
     "        continue-on-error: true\n"
 )
 CD_TEST_PYPI_HEAD = f"{DEPLOY_NEEDS}{ALLOW_FAIL}"
@@ -1952,7 +1963,7 @@ CRATES_CALLER = """\
         with:
             version: ${{ fromJson(needs.zerv-versioning.outputs.versions).semver }}
 """
-CRATES_ACTION_PIN = "3268eb413133e2960fa4ae0e963ca76380c54cd9 # v1.0.6"
+CRATES_ACTION_PIN = _shipped_pin("rust-lang/crates-io-auth-action", CRATES_AUTH)
 CRATES_DEPLOY_RUN = (
     '              run: bake deploy --registry "$REGISTRY" --version "$VERSION" '
     '${DRY_RUN:+"$DRY_RUN"}\n'
@@ -1963,7 +1974,7 @@ CRATES_CHECK_RUN = (
 DEPLOY_CRATES = f"""\
 # managed by bakefile; run `bake mc view <path>` to see what you may edit
 # the caller grants the permissions: asking for more here fails a dry-run caller that grants less
-# jactionlint ignore=excessive-permissions
+# arbitre ignore=excessive-permissions
 name: deploy-crates
 
 on:
@@ -1986,7 +1997,7 @@ defaults:
 jobs:
     deploy-crates:
         name: deploy-crates
-        runs-on: ubuntu-latest
+        runs-on: ubuntu-26.04
         timeout-minutes: 15
         env:
             REGISTRY: crates
@@ -2293,7 +2304,7 @@ def _local_npm_deploy(head: str) -> str:
     return f"""\
     deploy-local-npm:
         name: deploy-local-npm
-{head}        runs-on: ubuntu-latest
+{head}        runs-on: ubuntu-26.04
         timeout-minutes: 15
         permissions:
             contents: read
@@ -2348,7 +2359,7 @@ def _npm_caller(head: str) -> str:
 DEPLOY_NPM = f"""\
 # managed by bakefile; run `bake mc view <path>` to see what you may edit
 # the caller grants the permissions: asking for more here fails a dry-run caller that grants less
-# jactionlint ignore=excessive-permissions
+# arbitre ignore=excessive-permissions
 name: deploy-npm
 
 on:
@@ -2371,7 +2382,7 @@ defaults:
 jobs:
     deploy-npm:
         name: deploy-npm
-        runs-on: ubuntu-latest
+        runs-on: ubuntu-26.04
         timeout-minutes: 15
         env:
             REGISTRY: npm
@@ -2565,7 +2576,7 @@ class TestDeployJobs:
         workflow = tmp_path / CD
         own_step = "            - name: notify\n              run: echo done\n"
         text = workflow.read_text()
-        text = text.replace("runs-on: ubuntu-latest\n", "runs-on: macos-latest\n", 1)
+        text = text.replace("runs-on: ubuntu-26.04\n", "runs-on: macos-latest\n", 1)
         text = text.replace("timeout-minutes: 15\n", "timeout-minutes: 30\n", 1)
         check_run = (
             '              run: bake check-deploy --registry "$REGISTRY" --version "$VERSION"\n'
@@ -2601,7 +2612,7 @@ class TestDeployJobs:
             "    deploy-npm:\n"
             "        name: deploy-npm\n"
             "        needs: [build, zerv-versioning]\n"
-            "        runs-on: ubuntu-latest\n"
+            "        runs-on: ubuntu-26.04\n"
             "        timeout-minutes: 15\n"
             "        permissions:\n"
             "            contents: write # upload the release assets\n"
@@ -2636,7 +2647,7 @@ class TestDeployJobs:
 
         assert (
             "        needs: zerv-versioning\n"
-            "        runs-on: ubuntu-latest\n"
+            "        runs-on: ubuntu-26.04\n"
             "        timeout-minutes: 15\n"
             "        permissions:\n"
             "            contents: read\n"
@@ -2738,7 +2749,7 @@ class TestDeployJobs:
         own_step = "            - name: notify\n              run: echo done\n"
         bumped = "0123456789abcdef0123456789abcdef01234567 # v7.0.2"
         text = workflow.read_text()
-        text = text.replace("runs-on: ubuntu-latest\n", "runs-on: macos-latest\n")
+        text = text.replace("runs-on: ubuntu-26.04\n", "runs-on: macos-latest\n")
         text = text.replace("timeout-minutes: 15\n", "timeout-minutes: 20\n")
         text = text.replace(CHECKOUT_PIN, bumped)
         text = text.replace(CRATES_CHECK_RUN, f"{CRATES_CHECK_RUN}{own_step}")
@@ -2823,7 +2834,7 @@ class TestDeployJobs:
             "        name: deploy-pypi\n"
             "        needs: [build, check-pre-release]\n"
             f"        if: {DRY_RUN_LABEL}\n"
-            "        runs-on: ubuntu-latest\n"
+            "        runs-on: ubuntu-26.04\n"
             "        timeout-minutes: 15\n"
             "        permissions:\n"
             "            contents: read\n"

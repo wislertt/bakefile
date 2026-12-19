@@ -21,7 +21,7 @@ DEBRIEF_NAME = re.compile(
 )
 REVIEW_FIX_NAME = re.compile(rf"{_DATE}-(?:\d{{2,}}-review-fix|review-fix(?:-({_ROUND}))?)\.md")
 REVIEW_NAME = re.compile(rf"{_DATE}-review(?:-({_ROUND}))?\.md")
-STATUS_LINE = re.compile(r"^Status:", re.MULTILINE)
+STATUS_LINE = re.compile(r"^(?:Status:|\*\*Status:\*\*)", re.MULTILINE)
 
 
 def check_tracker_layout() -> None:

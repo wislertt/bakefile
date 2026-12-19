@@ -188,7 +188,6 @@ class _ToolsSpace(_LintSpace):
             "pipx:bakefile[extras=locked]",
             "pipx:toml-sort",
             "pipx:zerv-version",
-            "python",
             "uv",
         }
 
@@ -236,7 +235,7 @@ class _ToolsSpace(_LintSpace):
         return {}
 
     def _get_build_targets(self) -> list[BuildTarget]:
-        return [BuildTarget("ubuntu-latest")]
+        return [BuildTarget("ubuntu-26.04")]
 
     def _get_deploy_jobs(self) -> list[DeployJob]:
         return []
