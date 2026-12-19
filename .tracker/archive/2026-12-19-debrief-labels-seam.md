@@ -1,2 +1,0 @@
-- **Automated checks**: `tests/unit/bakelib/factories/test_design_doc.py` checks the Template hooks named in a parts table but not the seams, so the new `_get_debrief_labels()` seam left the labels row of `src/bakelib/factories/_docs/base-factory.md` stale without a failure; the run updated it by hand.
-- **Read**: `AGENTS.md`, `CONTRIBUTING.md`, `CODING_STANDARDS.md`, `docs/agents/debrief.md`, `src/bakelib/factories/README.md`

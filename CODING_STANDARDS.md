@@ -16,6 +16,10 @@ Mechanical rules live in the automated checks (`bake lint --all-tiers`). This fi
 
 - Do not reinvent what a wrapped tool already does: use the tool's own command by default, such as `uv sync --frozen` rather than bake tracking a lock hash (wislertt/bakefile#222).
 
+## Migrations
+
+- Check a Migration's `apply` against the contract under "Migrations" in `docs/site/bakelib/spaces.mdx`, above all the files `bake.lock` lists and the targets that already exist.
+
 ## Startup
 
 - Mark hand-written laziness for startup (an import moved into a function, a module `__getattr__`, a lazy export table) with `# pre-3.15-lazy`. PEP 810 lazy imports make it redundant on 3.15+, and a startup test lists every marked place once `requires-python` reaches 3.15.

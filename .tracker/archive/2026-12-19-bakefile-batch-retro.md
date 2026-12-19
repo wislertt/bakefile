@@ -1,0 +1,2 @@
+- **Stale steering**: "Running a retro" in `docs/agents/steering.md` reads every debrief in `.tracker/archive/`, but a retro of one integration branch reads only that branch's debriefs; this one left the debriefs dated 2026-12-15 to 2026-12-18 and the `github-settings` and `mise-lock` folders for the next retro.
+- **Read**: `AGENTS.md`, `CODING_STANDARDS.md`, `docs/agents/steering.md`, `docs/agents/debrief.md`, `docs/adr/0008-migrations-with-expiry.md`, `docs/site/bakelib/spaces.mdx`, `tests/README.md`
