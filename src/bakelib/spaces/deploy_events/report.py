@@ -72,7 +72,7 @@ def read_events(ctx: Context, branch: str) -> StoredEvents:
             continue
         if deploy_key(events[path]) is None:
             warnings.append(
-                f"the deploy event {path} has no version or run_id, so it is counted on its own"
+                f"the event {path} has no version or run_id, so it is counted on its own"
                 " and matched to no other event"
             )
     return StoredEvents(tip=tip, events=events, warnings=tuple(warnings))

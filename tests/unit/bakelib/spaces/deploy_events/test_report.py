@@ -463,7 +463,7 @@ def test_read_events_warns_about_an_event_with_no_version_or_run() -> None:
 
     assert stored.events == {"deploys/pypi/a.json": event}
     assert stored.warnings == (
-        "the deploy event deploys/pypi/a.json has no version or run_id,"
+        "the event deploys/pypi/a.json has no version or run_id,"
         " so it is counted on its own and matched to no other event",
     )
 
