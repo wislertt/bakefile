@@ -13,9 +13,10 @@ from pydantic import (
 )
 
 EventKind = Literal["deployed", "check-passed", "check-failed"]
-LeadTimeSource = Literal["none"]
+LeadTimeSource = Literal["none", "git"]
 MAX_EVENT_BYTES = 64 * 1024
 NO_LEAD_TIME: LeadTimeSource = "none"
+GIT_LEAD_TIME: LeadTimeSource = "git"
 
 _NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,99}")
 _VERSION = re.compile(r"[0-9A-Za-z][0-9A-Za-z.+_-]{0,127}")

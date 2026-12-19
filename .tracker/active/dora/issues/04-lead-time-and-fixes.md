@@ -1,6 +1,6 @@
 # 04: Lead time and fixes in production events
 
-Status: ready-for-agent
+Status: resolved
 
 **Blocked by:** 02 (the event and its record step).
 
@@ -18,14 +18,14 @@ The storage branch is read with plain `git fetch` and `git show` (the deploy job
 
 ## Acceptance criteria
 
-- [ ] Range start is the sha of the newest production `deployed` event of the same Env on the storage branch that is an ancestor of HEAD; else the previous `v*` tag before HEAD; else HEAD alone; `range_start` stores it.
-- [ ] An event on the branch whose sha is not an ancestor (a rewritten history) is passed over.
-- [ ] An absent storage branch falls back to the tag without an error.
-- [ ] `fixes` lists every `Regressed-in` value of the commits in the range; a line that is not a trailer is not read. Each message is read with git's own parser, `git interpret-trailers --parse --no-divider`, after GitHub's appended co-author block is cut: the message is cut at the last line that is exactly `---------` when only blank lines and `Co-authored-by:` lines follow it (the same parse as ticket 03's check).
-- [ ] A squash message laid out as the PR body ending in a `Regressed-in: vX.Y.Z` paragraph, a blank line, `---------`, a blank line, then `Co-authored-by:` lines yields that `Regressed-in` value in `fixes`.
-- [ ] A merge commit's change takes its first commit from the second parent; a squash commit with `(#N)` fetches `refs/pull/N/head`, and a sub-PR's squash commit inside it is followed one level deeper; otherwise the oldest commit's author date; each change records its source.
-- [ ] A shallow clone gives `lead_time_source: none` and no times.
-- [ ] A git failure in any of this writes the event with `lead_time_source: none` and returns Warn (ticket 02's path).
+- [x] Range start is the sha of the newest production `deployed` event of the same Env on the storage branch that is an ancestor of HEAD; else the previous `v*` tag before HEAD; else HEAD alone; `range_start` stores it.
+- [x] An event on the branch whose sha is not an ancestor (a rewritten history) is passed over.
+- [x] An absent storage branch falls back to the tag without an error.
+- [x] `fixes` lists every `Regressed-in` value of the commits in the range; a line that is not a trailer is not read. Each message is read with git's own parser, `git interpret-trailers --parse --no-divider`, after GitHub's appended co-author block is cut: the message is cut at the last line that is exactly `---------` when only blank lines and `Co-authored-by:` lines follow it (the same parse as ticket 03's check).
+- [x] A squash message laid out as the PR body ending in a `Regressed-in: vX.Y.Z` paragraph, a blank line, `---------`, a blank line, then `Co-authored-by:` lines yields that `Regressed-in` value in `fixes`.
+- [x] A merge commit's change takes its first commit from the second parent; a squash commit with `(#N)` fetches `refs/pull/N/head`, and a sub-PR's squash commit inside it is followed one level deeper; otherwise the oldest commit's author date; each change records its source.
+- [x] A shallow clone gives `lead_time_source: none` and no times.
+- [x] A git failure in any of this writes the event with `lead_time_source: none` and returns Warn (ticket 02's path).
 
 ## Tests
 

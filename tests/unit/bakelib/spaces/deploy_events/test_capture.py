@@ -1,10 +1,12 @@
+import dataclasses
 import json
 import re
 import subprocess
 from collections.abc import Callable, Generator
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 import pytest
 import typer
@@ -26,12 +28,21 @@ from bakelib import (
 from bakelib.spaces.base import BaseSpace
 from bakelib.spaces.base.deployable import DEPLOY_PHASES
 from bakelib.spaces.deploy_events import space as space_module
-from bakelib.spaces.deploy_events.event import DeployEvent
+from bakelib.spaces.deploy_events.changes import ShippedChanges
+from bakelib.spaces.deploy_events.event import Change, DeployEvent
 from bakelib.spaces.lib.publisher import Publisher
 from bakelib.spaces.lib.space import BaseLibSpace
 from tests.utils.stepped import commands_ran, echo, invoke, plain_text
 
 SHA = "0123456789abcdef0123456789abcdef01234567"
+LAST_DEPLOY = "f" * 40
+SHIPPED = ShippedChanges(
+    range_start=LAST_DEPLOY,
+    fixes=("v1.1.0",),
+    changes=(
+        Change(pr=7, first_commit_time=datetime(2026, 12, 1, tzinfo=UTC), source="pull-request"),
+    ),
+)
 EVENTS = Path("deploy-events")
 GITHUB_ENV = {
     "GITHUB_REPOSITORY": "octo/widgets",
@@ -71,14 +82,19 @@ def _sees_deployed(seen: list[list[str]]) -> Callable[[], None]:
 
 
 @pytest.fixture
-def github(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, log_console: None) -> Generator[None]:
+def github(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, log_console: None
+) -> Generator[MagicMock]:
     _ = log_console
     monkeypatch.chdir(tmp_path)
     monkeypatch.setattr(bake_settings, "github_actions", True)
     for name, value in GITHUB_ENV.items():
         monkeypatch.setenv(name, value)
-    with patch("bakelib.spaces.deploy_events.space._checked_out_sha", return_value=SHA):
-        yield
+    with (
+        patch.object(space_module, "_checked_out_sha", return_value=SHA),
+        patch.object(space_module, "shipped_changes", return_value=SHIPPED) as shipped,
+    ):
+        yield shipped
 
 
 class Plain(BaseDeployableSpace):
@@ -152,7 +168,7 @@ class PlainFirst(DeployEventsSpace, Plain): ...
 
 
 class LeadTimed(PlainFirst):
-    def _with_lead_time(self, event: DeployEvent) -> DeployEvent:
+    def _with_lead_time(self, event: DeployEvent) -> tuple[DeployEvent, tuple[str, ...]]:
         raise AssertionError(f"no lead time without a readable {event.ref!r}")
 
 
@@ -313,12 +329,96 @@ class TestDeployed:
             "run_attempt": "2",
             "run_url": "https://github.com/octo/widgets/actions/runs/4242",
             "production": True,
-            "range_start": None,
-            "fixes": [],
-            "changes": [],
-            "lead_time_source": "none",
+            "range_start": LAST_DEPLOY,
+            "fixes": ["v1.1.0"],
+            "changes": [
+                {"pr": 7, "first_commit_time": "2026-12-01T00:00:00Z", "source": "pull-request"}
+            ],
+            "lead_time_source": "git",
         }
         assert re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ", event["time"])
+
+
+class TestLeadTime:
+    def test_a_production_deploy_reads_the_changes_since_the_last_deploy_of_its_env(
+        self, real_ctx: Context, github: MagicMock
+    ) -> None:
+        result = invoke(LibFirst(), ["deploy", *LIB_ARGS], real_ctx)
+
+        assert result.exit_code == 0, result.output
+        github.assert_called_once()
+        assert github.call_args.kwargs == {"head": SHA, "env": "pypi", "branch": "bake-data"}
+
+    def test_the_branch_setting_names_where_deploys_are_read(
+        self, real_ctx: Context, github: MagicMock
+    ) -> None:
+        class OwnBranch(PlainFirst):
+            bake_data_branch = "data/bake"
+
+        invoke(OwnBranch(), ["deploy"], real_ctx)
+
+        assert github.call_args.kwargs["branch"] == "data/bake"
+
+    @pytest.mark.parametrize(
+        ("space", "args"),
+        [
+            (LibFirst, ["--registry", "test-pypi", "--version", "1.2.3"]),
+            (LibFirst, ["--registry", "pypi", "--version", "1.2.3rc1"]),
+        ],
+        ids=["not-production-env", "pre-release"],
+    )
+    def test_a_non_production_deploy_fetches_nothing(
+        self, real_ctx: Context, github: MagicMock, space: type[BaseSpace], args: list[str]
+    ) -> None:
+        result = invoke(space(), ["deploy", *args], real_ctx)
+
+        assert result.exit_code == 0, result.output
+        github.assert_not_called()
+        ((event),) = _events()
+        assert (event["range_start"], event["changes"], event["lead_time_source"]) == (
+            None,
+            [],
+            "none",
+        )
+
+    def test_a_check_event_fetches_nothing(self, real_ctx: Context, github: MagicMock) -> None:
+        result = invoke(CheckedFirst(), ["check-deploy"], real_ctx)
+
+        assert result.exit_code == 0, result.output
+        github.assert_not_called()
+        assert [e["lead_time_source"] for e in _events()] == ["none"]
+
+    def test_a_git_failure_writes_the_event_without_lead_time_and_warns(
+        self, real_ctx: Context, github: MagicMock
+    ) -> None:
+        github.side_effect = subprocess.CalledProcessError(128, ["git", "fetch"])
+
+        result = invoke(PlainFirst(), ["deploy"], real_ctx)
+
+        assert result.exit_code == 0, result.output
+        (event,) = _events()
+        assert (event["range_start"], event["fixes"], event["lead_time_source"]) == (
+            None,
+            [],
+            "none",
+        )
+        assert "The deployed event has no lead time" in _summary(real_ctx)
+
+    def test_a_lead_time_warning_keeps_the_lead_time_and_is_shown(
+        self, real_ctx: Context, github: MagicMock
+    ) -> None:
+        github.return_value = dataclasses.replace(
+            SHIPPED, warnings=("pull request #7 of 0123456 could not be fetched",)
+        )
+
+        result = invoke(PlainFirst(), ["deploy"], real_ctx)
+
+        assert result.exit_code == 0, result.output
+        (event,) = _events()
+        assert (event["fixes"], event["lead_time_source"]) == (["v1.1.0"], "git")
+        assert "The deployed event's lead time: pull request #7 of 0123456 could not" in _summary(
+            real_ctx
+        )
 
 
 @pytest.mark.usefixtures("github")
@@ -563,7 +663,7 @@ class TestRecordFailures:
 
     def test_a_lead_time_failure_still_writes_the_event_and_warns(self, real_ctx: Context) -> None:
         class NoLeadTime(PlainFirst):
-            def _with_lead_time(self, event: DeployEvent) -> DeployEvent:
+            def _with_lead_time(self, event: DeployEvent) -> tuple[DeployEvent, tuple[str, ...]]:
                 raise RuntimeError(f"shallow clone at {event.sha[:7]}")
 
         result = invoke(NoLeadTime(), ["deploy"], real_ctx)
