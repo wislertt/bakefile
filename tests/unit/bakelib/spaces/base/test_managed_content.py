@@ -845,7 +845,7 @@ class TestSetupDev:
             ManagedSpace().setup_dev(fast=2)
 
         err = strip_ansi(capsys.readouterr().err)
-        assert err.index("would write oxfmt.config.ts") < err.index("git clean")
+        assert err.index("would write oxfmt.config.ts") < err.index("clean -fdX")
         assert list(project.iterdir()) == []
 
     def test_writes_managed_files(self, ctx: Context, project: Path) -> None:

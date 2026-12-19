@@ -60,7 +60,12 @@ def no_local_mise_tools(monkeypatch: pytest.MonkeyPatch) -> None:
 def no_git_clean_lookup(monkeypatch: pytest.MonkeyPatch) -> None:
     # clean runs its git lookup even in dry-run, so print it only, as a dry run did before
     def print_only(ctx: Context) -> str:
-        return ctx.run("git clean -fdX -n", stream=False, capture_output=True, dry_run=True).stdout
+        return ctx.run(
+            "git -c core.quotePath=false clean -fdX -n",
+            stream=False,
+            capture_output=True,
+            dry_run=True,
+        ).stdout
 
     monkeypatch.setattr("bakelib.bakebooks.misc.clean.list_git_clean_candidates", print_only)
 
