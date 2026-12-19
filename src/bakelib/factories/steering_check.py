@@ -1,5 +1,5 @@
 import re
-from collections.abc import Callable, Iterator, Mapping
+from collections.abc import Callable, Collection, Iterator, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -91,12 +91,13 @@ def check_steering(
     standards_limit: CharLimit,
     debriefs: list[Path],
     blocks: Mapping[str, BlockLines],
+    labels: Collection[str] = (),
 ) -> None:
     report_problems(
         [
             *_problems(root, repo_text, pushed_limit, standards_limit),
             *_section_problems(blocks),
-            *(p for debrief in debriefs for p in _debrief_problems(root, debrief)),
+            *(p for debrief in debriefs for p in _debrief_problems(root, debrief, labels)),
         ]
     )
 
@@ -256,7 +257,7 @@ def _doc_pointers(root: Path, agents: str) -> Iterator[str]:
             yield span
 
 
-def _debrief_problems(root: Path, debrief: Path) -> Iterator[str]:
+def _debrief_problems(root: Path, debrief: Path, labels: Collection[str]) -> Iterator[str]:
     name = debrief.relative_to(root).as_posix()
     lines = [
         (number, line)
@@ -272,7 +273,7 @@ def _debrief_problems(root: Path, debrief: Path) -> Iterator[str]:
         label = _label(line)
         if label is None:
             yield f"{where}: not a `- **<Label>**: <fact>` line; rewrite it as one"
-        elif label not in DEBRIEF_LABELS:
+        elif label not in DEBRIEF_LABELS and label not in labels:
             yield (
                 f"{where}: unknown label `{label}`; use a label from the Labels list "
                 f"in {DEBRIEF_MD}"

@@ -117,6 +117,7 @@ A repo changes a Factory file in two ways.
 | The opening of `issue-tracker.md`                         | `_get_issue_tracker_intro()`                                            |
 | The tracker rows of the Steering map                      | `_get_tracker_steering_rows()`                                          |
 | Where debriefs go                                         | `_get_debrief_location()`, `_get_debrief_files()`                       |
+| A debrief label of your own                               | `_get_debrief_labels()`                                                 |
 | The first steps of a retro                                | `_get_retro_read_steps()`                                               |
 | The Shared glossary terms                                 | `_get_glossary_topics()`                                                |
 | A lint step or a managed sync step                        | Remove its name in `_get_lint_steps()` or `_get_managed_sync_steps()`   |
@@ -238,7 +239,7 @@ The path rules check only text you write: files bake does not manage, editable b
 
 Every session that changes the repo writes a debrief before it reports its work done, unless it has no fact to report: an Implement, Automated review or review-fix run, a follow-up on a spec's branch, or a fix asked for in chat with no spec. A debrief says what in the repo slowed the session down, one fact per line. A retro later routes each line to an edit through the Steering map. `docs/agents/debrief.md` in your repo gives the labels and the file names, and `docs/agents/steering.md` gives the retro steps.
 
-The `steering` step fails on a debrief with a line not shaped `- **<Label>**: <fact>`, or a label not in the Labels list of `docs/agents/debrief.md`. A debrief has one `Read` line, which lists the pointed files the run opened; a second `Read` line fails.
+The `steering` step fails on a debrief with a line not shaped `- **<Label>**: <fact>`, or a label not in the Labels list of `docs/agents/debrief.md`. A label of your own joins that list through `_get_debrief_labels()` in the bakebook, and the step then accepts it. A debrief has one `Read` line, which lists the pointed files the run opened; a second `Read` line fails.
 
 ## The Shared glossary
 
