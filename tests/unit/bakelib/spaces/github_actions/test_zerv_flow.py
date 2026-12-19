@@ -48,10 +48,12 @@ from bakelib.spaces.github_actions import (
     ZervFlowWorkflow,
     read_zerv_flow_jobs,
 )
+from bakelib.spaces.github_actions._deploy_jobs import DOWNLOAD_DIST, SETUP_STEPS
 from bakelib.spaces.node import BunSpace, NodeLibSpace
 from bakelib.spaces.python import PythonLibSpace, PythonSpace
 from bakelib.spaces.rust import RustLibSpace
 from bakelib.spaces.rust.crates import CratesPublisher
+from bakelib.spaces.rust.lib import CRATES_AUTH
 from tests.utils.post_update import PostUpdateProcess
 from tests.utils.sync import files_of, in_project, sync_error
 
@@ -1712,9 +1714,18 @@ SHIPPED_BUILD = (
     "        with:\n"
     "            version: ${{ fromJson(needs.zerv-versioning.outputs.versions).pep440 }}\n"
 )
-CHECKOUT_PIN = "3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1"
-MISE_PIN = "409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2"
-DOWNLOAD_PIN = "9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2"
+
+
+def _shipped_pin(action: str, text: str) -> str:
+    # read from the source, so a `bake update` pin bump needs no edit here
+    match = re.search(rf"uses: {re.escape(action)}@(\w{{40}} # v[\d.]+)", text)
+    assert match is not None, f"no pinned {action} in the source"
+    return match[1]
+
+
+CHECKOUT_PIN = _shipped_pin("actions/checkout", SETUP_STEPS)
+MISE_PIN = _shipped_pin("jdx/mise-action", SETUP_STEPS)
+DOWNLOAD_PIN = _shipped_pin("actions/download-artifact", DOWNLOAD_DIST)
 DEPLOY_STEPS = f"""\
             - name: checkout
               uses: actions/checkout@{CHECKOUT_PIN}
@@ -1952,7 +1963,7 @@ CRATES_CALLER = """\
         with:
             version: ${{ fromJson(needs.zerv-versioning.outputs.versions).semver }}
 """
-CRATES_ACTION_PIN = "3268eb413133e2960fa4ae0e963ca76380c54cd9 # v1.0.6"
+CRATES_ACTION_PIN = _shipped_pin("rust-lang/crates-io-auth-action", CRATES_AUTH)
 CRATES_DEPLOY_RUN = (
     '              run: bake deploy --registry "$REGISTRY" --version "$VERSION" '
     '${DRY_RUN:+"$DRY_RUN"}\n'
