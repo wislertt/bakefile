@@ -46,6 +46,7 @@ class FakeGit:
         default: str = "main",
         ref_format: tuple[int, str] | None = None,
         fails: str | None = None,
+        fetch_failures: int = 0,
         listed: str = "",
         dropped: tuple[str, ...] = (),
         clobbered: tuple[str, ...] = (),
@@ -60,6 +61,7 @@ class FakeGit:
         self.default = default
         self.ref_format = ref_format
         self.fails = fails
+        self.fetch_failures = fetch_failures
         self.listed = listed
         self.dropped = dropped
         self.clobbered = clobbered
@@ -83,6 +85,11 @@ class FakeGit:
         self.calls.append((args, {"cmd": cmd, **kwargs}, stdin))
         if args[0] == self.fails:
             return done(128, stderr=f"fatal: {args[0]} broke")
+        if args[0] == "fetch" and self.fetch_failures:
+            self.fetch_failures -= 1
+            return done(
+                128, stderr="error: unable to write file .git/objects/65/65d8: Permission denied"
+            )
         return self._answer(args, stdin or "")
 
     def _answer(self, args: list[str], stdin: str) -> subprocess.CompletedProcess[str]:
@@ -455,7 +462,31 @@ def test_unreachable_remote_stops_with_git_message(
 def test_failed_plumbing_command_stops_with_git_message(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, source: Path
 ) -> None:
+    fake = FakeGit(fails="commit-tree")
+
+    with pytest.raises(DataBranchError, match="git commit-tree failed: fatal: commit-tree broke"):
+        write(tmp_path, fake, monkeypatch, add={"a.json": source})
+
+
+def test_failed_fetch_is_retried_with_jitter_and_lands(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, source: Path, sleeps: list[float]
+) -> None:
+    fake = FakeGit(fetch_failures=2)
+
+    assert write(tmp_path, fake, monkeypatch, add={"a.json": source}) == "commit1"
+    assert len(fake.commands("fetch")) == 3
+    assert len(sleeps) == 2
+    assert all(0 <= slept <= 0.5 for slept in sleeps)
+
+
+def test_fetch_failing_every_try_stops_with_git_message(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, source: Path, sleeps: list[float]
+) -> None:
     fake = FakeGit(fails="fetch")
 
     with pytest.raises(DataBranchError, match="git fetch failed: fatal: fetch broke"):
         write(tmp_path, fake, monkeypatch, add={"a.json": source})
+
+    assert len(fake.commands("fetch")) == 10
+    assert len(sleeps) == 9
+    assert fake.commands("push") == []

@@ -124,7 +124,7 @@ def write_data_branch(
             if not _lost_race(git, remote, tip, rejection):
                 raise DataBranchError(branch, rejection)
             if attempt < MAX_ATTEMPTS:
-                time.sleep(random.uniform(0, MAX_JITTER_SECONDS))
+                _jitter()
         raise DataBranchError(
             branch,
             f"the push was still rejected after {MAX_ATTEMPTS} tries as the branch tip kept moving",
@@ -167,12 +167,23 @@ def _remote_tip(git: _Git, remote: str) -> str | None:
     return None
 
 
+def _jitter() -> None:
+    time.sleep(random.uniform(0, MAX_JITTER_SECONDS))
+
+
 def _fetch_tip(git: _Git, remote: str) -> str | None:
     tip = _remote_tip(git, remote)
-    if tip is not None:
+    if tip is None:
+        return None
+    for attempt in range(1, MAX_ATTEMPTS + 1):
         # fetched by sha into no ref, so writers sharing a clone never race on a tracking ref
-        git.out("fetch", "--quiet", "--no-tags", "--no-write-fetch-head", remote, tip)
-    return tip
+        fetched = git.run("fetch", "--quiet", "--no-tags", "--no-write-fetch-head", remote, tip)
+        if fetched.returncode == 0:
+            return tip
+        # Windows refuses a write of an object that another writer sharing the clone is writing
+        if attempt < MAX_ATTEMPTS:
+            _jitter()
+    raise DataBranchError(git.branch, f"git fetch failed: {fetched.stderr.strip()}")
 
 
 def _commit(
