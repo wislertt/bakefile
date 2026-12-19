@@ -120,7 +120,7 @@ def test_deploy_to_crates_without_a_version_resolves_one(
 def test_deploy_to_pypi_checks_dist_against_the_version_in_pep440(
     space_class: type[BaseLibSpace], real_ctx: Context, cargo_toml: FakeRegistry
 ) -> None:
-    _ = cargo_toml
+    cargo_toml.releases[("pypi", "demo", PEP440)] = RegistryRelease(files=None)
     Path("dist").mkdir()
     Path("dist", f"demo-{PEP440}-py3-none-any.whl").write_text("wheel")
 
@@ -131,6 +131,7 @@ def test_deploy_to_pypi_checks_dist_against_the_version_in_pep440(
     )
 
     assert result.exit_code == 0, result.output
+    assert cargo_toml.asked == [("pypi", "demo", PEP440)]
 
 
 def test_a_wheel_space_overriding_only_the_default_and_build_steps_deploys_to_its_default(
@@ -195,7 +196,7 @@ def test_publish_resolves_the_version_as_bd_does(
 def test_a_python_library_deploys_a_version_given_as_build_was_given_it(
     real_ctx: Context, cargo_toml: FakeRegistry
 ) -> None:
-    _ = cargo_toml
+    cargo_toml.releases[("pypi", "demo", "1.0.0")] = RegistryRelease(files=None)
     Path("dist").mkdir()
     Path("dist", "demo-1.0.0-py3-none-any.whl").write_text("wheel")
 

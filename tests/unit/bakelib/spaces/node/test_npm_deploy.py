@@ -1,5 +1,6 @@
 import io
 import json
+import re
 import subprocess
 import tarfile
 import tempfile
@@ -15,6 +16,7 @@ from bake.ui.look import MARKS
 from bake.utils.settings import bake_settings
 from bakelib import NodeLibSpace
 from bakelib.spaces.lib import registry
+from bakelib.spaces.lib.registry import RegistryRelease
 from bakelib.spaces.node import NpmPublisher, Rehearsal
 from bakelib.spaces.node import verdaccio as verdaccio_module
 from tests.utils.stepped import invoke, step_rows
@@ -77,6 +79,21 @@ class FakeNpm:
         self.npmrc_paths: set[str] = set()
         self.ping_failures = 0
         self.rehearse_code = 0
+        self.looked_up: list[str] = []
+        self.api_lag: dict[str, int] = {}
+        self.api_failures: dict[str, int] = {}
+
+    def lookup(self, registry_name: str, package: str, version: str) -> RegistryRelease | None:
+        assert registry_name == "npm"
+        spec = f"{package}@{version}"
+        self.looked_up.append(spec)
+        if self.api_failures.get(spec):
+            self.api_failures[spec] -= 1
+            raise ConnectionResetError("connection reset")
+        if self.api_lag.get(spec):
+            self.api_lag[spec] -= 1
+            return None
+        return RegistryRelease(files=None) if spec in self.served else None
 
     def run(self, ctx: Context, cmd: Any, **kwargs: Any) -> subprocess.CompletedProcess[str]:
         args = cmd.split() if isinstance(cmd, str) else [str(part) for part in cmd]
@@ -164,6 +181,7 @@ def npm(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> FakeNpm:
     fake = FakeNpm()
     monkeypatch.setattr(Context, "run", lambda ctx, cmd, **kwargs: fake.run(ctx, cmd, **kwargs))
     monkeypatch.setattr(registry, "_sleep", fake.sleeps.append)
+    monkeypatch.setattr(registry, "lookup_release", fake.lookup)
     monkeypatch.setattr(verdaccio_module, "_sleep", fake.sleeps.append)
     monkeypatch.setattr(verdaccio_module, "_free_port", lambda: VERDACCIO_PORT)
     monkeypatch.setattr(tempfile, "tempdir", str(tmp_path / "temp"))
@@ -717,3 +735,101 @@ def test_a_subclass_adds_a_step_before_and_after_the_rehearsal_publish(
     ]
     assert reports == ["1 uploaded, 0 skipped", "2 uploaded, 1 skipped", "0 uploaded, 3 skipped"]
     assert npm.containers == set()
+
+
+def _plan(ctx: Context, registry_name: str, *extra: str) -> list[str]:
+    code, output = _deploy(ctx, "1.2.3", registry_name, "--plan", *extra)
+    assert code == 0, output
+    return output.splitlines()
+
+
+def test_the_plan_waits_for_npm_in_settle_after_the_publish(
+    npm: FakeNpm, real_ctx: Context
+) -> None:
+    lines = _plan(real_ctx, "npm")
+
+    settle = [index for index, line in enumerate(lines) if line.startswith("settle")]
+    assert len(settle) == 1
+    assert re.match(r"settle\s+registry-has-version\b", lines[settle[0]])
+    assert not any("npm-publish" in line for line in lines[settle[0] :])
+    assert npm.looked_up == []
+
+
+@pytest.mark.parametrize(("registry_name", "extra"), [("local-npm", []), ("npm", ["--dry-run"])])
+def test_no_upload_to_npm_means_no_settle_step(
+    npm: FakeNpm, real_ctx: Context, registry_name: str, extra: list[str]
+) -> None:
+    _ = npm
+    lines = _plan(real_ctx, registry_name, *extra)
+
+    assert not any("registry-has-version" in line for line in lines)
+
+
+@pytest.mark.usefixtures("in_github_actions")
+def test_settle_looks_up_only_the_last_publish_phase(npm: FakeNpm, real_ctx: Context) -> None:
+    code, output = _deploy(real_ctx, "1.2.3-rc.1", "npm")
+
+    assert code == 0, output
+    assert npm.looked_up == [f"{MAIN}@1.2.3-rc.1"]
+    assert f"Present {MAIN}@1.2.3-rc.1" in output
+
+
+@pytest.mark.usefixtures("in_github_actions")
+def test_settle_waits_until_npm_serves_the_last_phase(npm: FakeNpm, real_ctx: Context) -> None:
+    npm.api_lag[f"{MAIN}@1.2.3"] = 24
+
+    code, output = _deploy(real_ctx, "1.2.3", "npm")
+
+    assert code == 0, output
+    assert npm.sleeps == [10] * 24
+    assert output.count("Not on npm yet: 1 of 1 packages. Retrying in 10s.") == 24
+
+
+@pytest.mark.usefixtures("in_github_actions")
+def test_settle_fails_after_ten_minutes_when_npm_never_serves_the_last_phase(
+    npm: FakeNpm, real_ctx: Context
+) -> None:
+    npm.api_lag[f"{MAIN}@1.2.3"] = 10_000
+
+    code, output = _deploy(real_ctx, "1.2.3", "npm")
+
+    assert code == 1
+    assert npm.sleeps == [10] * 60
+    assert f"Missing {MAIN}@1.2.3" in output
+
+
+@pytest.mark.usefixtures("in_github_actions")
+def test_settle_retries_a_failed_lookup_like_a_missing_package(
+    npm: FakeNpm, real_ctx: Context
+) -> None:
+    npm.api_failures[f"{MAIN}@1.2.3"] = 1
+
+    code, output = _deploy(real_ctx, "1.2.3", "npm")
+
+    assert code == 0, output
+    assert npm.sleeps == [10]
+
+
+@pytest.mark.usefixtures("in_github_actions")
+def test_settle_reports_a_lookup_that_keeps_failing_with_its_error(
+    npm: FakeNpm, real_ctx: Context
+) -> None:
+    npm.api_failures[f"{MAIN}@1.2.3"] = 99
+
+    code, output = _deploy(real_ctx, "1.2.3", "npm")
+
+    assert code == 1
+    assert sum(npm.sleeps) == 600
+    assert f"Lookup failed {MAIN}@1.2.3: connection reset" in output
+
+
+def test_bake_n_prints_what_settle_would_check_and_asks_nothing(
+    npm: FakeNpm, tmp_path: Path, log_console: None
+) -> None:
+    _ = log_console
+    code, output = _deploy(context(chdir=tmp_path, dry_run=True), "1.2.3", "npm")
+
+    assert code == 0, output
+    assert f"Would check npm for {MAIN} 1.2.3" in output
+    assert f"Would check npm for {PLATFORMS[0]} 1.2.3" not in output
+    assert npm.looked_up == []

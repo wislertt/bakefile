@@ -64,7 +64,7 @@ def test_every_package_present_passes_without_packing_or_waiting(
     assert npm.slept == []
 
 
-def test_missing_packages_are_reported_and_fail_after_ten_minutes_of_retries(
+def test_missing_packages_are_reported_and_fail_after_one_lookup_each(
     real_ctx: Context, npm: FakeRegistry
 ) -> None:
     publish(npm, "1.2.3", [MAIN])
@@ -74,32 +74,22 @@ def test_missing_packages_are_reported_and_fail_after_ten_minutes_of_retries(
     assert code == 1
     assert starting(lines, "Present ") == [f"Present {MAIN}@1.2.3"]
     assert starting(lines, "Missing ") == [f"Missing {name}@1.2.3" for name in PLATFORMS]
-    assert npm.slept == [10] * 60
-    assert npm.asked.count(("npm", MAIN, "1.2.3")) == 1
-
-
-def test_a_package_npm_serves_minutes_after_the_upload_passes(
-    real_ctx: Context, npm: FakeRegistry
-) -> None:
-    publish(npm, "1.2.3")
-    npm.stale[MAIN] = 24
-
-    code, lines = check(real_ctx, "1.2.3")
-
-    assert code == 0, lines
-    assert len(starting(lines, "Present ")) == 3
-    assert npm.slept == [10] * 24
+    assert sorted(npm.asked) == sorted(("npm", name, "1.2.3") for name in PACKAGES)
+    assert npm.slept == []
 
 
 @pytest.mark.parametrize(
-    "failure",
+    ("failure", "error"),
     [
-        urllib.error.HTTPError("url", 503, "Unavailable", email.message.Message(), None),
-        urllib.error.URLError("network unreachable"),
+        (
+            urllib.error.HTTPError("url", 503, "Unavailable", email.message.Message(), None),
+            "HTTP Error 503: Unavailable",
+        ),
+        (urllib.error.URLError("network unreachable"), "<urlopen error network unreachable>"),
     ],
 )
-def test_a_failed_lookup_is_retried_like_a_missing_package(
-    real_ctx: Context, npm: FakeRegistry, failure: OSError
+def test_a_failed_lookup_fails_at_once_with_its_error(
+    real_ctx: Context, npm: FakeRegistry, failure: OSError, error: str
 ) -> None:
     publish(npm, "1.2.3")
     npm.failures[MAIN] = 1
@@ -107,23 +97,10 @@ def test_a_failed_lookup_is_retried_like_a_missing_package(
 
     code, lines = check(real_ctx, "1.2.3")
 
-    assert code == 0, lines
-    assert len(starting(lines, "Present ")) == 3
-    assert npm.slept == [10]
-
-
-def test_a_lookup_that_keeps_failing_is_reported_with_its_error_and_fails(
-    real_ctx: Context, npm: FakeRegistry
-) -> None:
-    publish(npm, "1.2.3")
-    npm.failures[MAIN] = 99
-
-    code, lines = check(real_ctx, "1.2.3")
-
     assert code == 1
     assert len(starting(lines, "Present ")) == 2
-    assert starting(lines, "Lookup failed ") == [f"Lookup failed {MAIN}@1.2.3: connection reset"]
-    assert sum(npm.slept) == 600
+    assert starting(lines, "Lookup failed ") == [f"Lookup failed {MAIN}@1.2.3: {error}"]
+    assert npm.slept == []
 
 
 def test_checks_the_semver_version_npm_publishes(real_ctx: Context, npm: FakeRegistry) -> None:

@@ -1,6 +1,6 @@
 # 07: Registry waits move from `check-deploy` into `settle`
 
-Status: ready-for-agent
+Status: resolved
 
 **Blocked by:** 02 (the `settle` phase).
 
@@ -17,12 +17,19 @@ Every Library's wait for its upload to show on the Registry moves out of `check-
 
 ## Acceptance criteria
 
-- [ ] `deploy --plan` shows the wait step in `settle`, after every part-1 step, for `npm`, `pypi`, `test-pypi` and `crates`.
-- [ ] `check-deploy` for each of them looks the version up once and fails at once when it, or a file of `dist/` for PyPI, is missing.
-- [ ] npm's waits between Publish phases are unchanged.
-- [ ] `local-npm` and other Registries get no `settle` step.
-- [ ] Under `bake -n` the `settle` step prints what it would check and makes no request, as the check does today.
+- [x] `deploy --plan` shows the wait step in `settle`, after every part-1 step, for `npm`, `pypi`, `test-pypi` and `crates`.
+- [x] `check-deploy` for each of them looks the version up once and fails at once when it, or a file of `dist/` for PyPI, is missing.
+- [x] npm's waits between Publish phases are unchanged.
+- [x] `local-npm` and other Registries get no `settle` step.
+- [x] Under `bake -n` the `settle` step prints what it would check and makes no request, as the check does today.
 
 ## Tests
 
 - Unit: the step lists of `deploy` and `check-deploy` per Registry, the single lookup in `check-deploy`, and the retry in `settle`, with the Registry lookup mocked.
+
+## As built
+
+- The `settle` step keeps the check's name, `registry-has-version`, in `deploy` as in `check-deploy`.
+- `deploy --dry-run` uploads nothing, so it adds no `settle` step on any Registry.
+- CI runs `bake deploy --registry pypi` without `--version`, so a PyPI `settle` step with no version waits for the one version the files in `dist/` carry, and fails when they carry several. Under `bake -n` it prints "Would check pypi for <package> at the version in dist/".
+- crates.io's `deploy-version` context now covers `send` only, so `Cargo.toml` is restored before `settle` waits.

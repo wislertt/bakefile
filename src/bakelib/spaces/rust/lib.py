@@ -3,8 +3,14 @@ from typing import Unpack
 from bake import Step, SteppedOptions, Steps
 from bakelib._params import BuildTargetOption, BuildVersionOption
 from bakelib.spaces.base import RegistryJob, TokenPermission
+from bakelib.spaces.base.deployable import SEND_PHASE, SETTLE_PHASE
 from bakelib.spaces.lib import BaseLibSpace, Publisher
-from bakelib.spaces.lib.registry import check_registry_has_version
+from bakelib.spaces.lib.registry import (
+    RETRY_LIMIT_SECONDS,
+    RETRY_SECONDS,
+    Retry,
+    check_registry_has_version,
+)
 from bakelib.utils.dry_run import remove_tree
 
 from .crates import TARGET_PACKAGE, CratesPublisher
@@ -103,9 +109,26 @@ class RustLibSpace(RustSpace, BaseLibSpace):
                 ),
             }
         )
+        if not dry_run and version is not None:
+            steps.add(
+                {
+                    "registry-has-version": Step(
+                        lambda: check_registry_has_version(
+                            self.ctx,
+                            registry,
+                            self._get_package_name_from_cargo_toml(),
+                            version,
+                            retry=Retry(RETRY_SECONDS, RETRY_LIMIT_SECONDS),
+                        ),
+                        at=SETTLE_PHASE,
+                        help="Wait until the Registry has the version",
+                    )
+                }
+            )
         # cargo packs from source at upload time, so the version files hold V while it runs
         return steps.add_context(
             "deploy-version",
             lambda: self._version_bump_context(version),
+            phases=(SEND_PHASE,),
             help="Sets the crate's version for the upload",
         )

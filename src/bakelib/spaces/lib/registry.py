@@ -108,16 +108,25 @@ def _missing_on_registry(
 
 
 def check_registry_has_version(
-    ctx: Context, registry: str, package: str, version: str, dist: Path | None = None
+    ctx: Context,
+    registry: str,
+    package: str,
+    version: str,
+    dist: Path | None = None,
+    *,
+    retry: Retry | None = None,
 ) -> None:
     if ctx.dry_run:
         console.echo(f"Would check {registry} for {package} {version}", highlight=False)
         return
     local = _dist_files(dist)
-    retry = Retry(RETRY_SECONDS, RETRY_LIMIT_SECONDS)
     release = lookup_release(registry, package, version)
-    while (missing := _missing_on_registry(release, local, package, version)) and retry.again(
-        f"Not on {registry} yet: {', '.join(missing)}. Retrying in {retry.seconds}s."
+    while (
+        (missing := _missing_on_registry(release, local, package, version))
+        and retry is not None
+        and retry.again(
+            f"Not on {registry} yet: {', '.join(missing)}. Retrying in {retry.seconds}s."
+        )
     ):
         release = lookup_release(registry, package, version)
     if release is None:
@@ -184,16 +193,20 @@ def check_registry_has_packages(
     packages: Sequence[str],
     version: str,
     *,
-    retry: Retry,
+    retry: Retry | None = None,
 ) -> None:
     if ctx.dry_run:
         for package in packages:
             console.echo(f"Would check {registry} for {package} {version}", highlight=False)
         return
     unconfirmed = _unconfirmed(registry, packages, version)
-    while unconfirmed and retry.again(
-        f"Not on {registry} yet: {len(unconfirmed)} of {len(packages)} packages. "
-        f"Retrying in {retry.seconds}s."
+    while (
+        unconfirmed
+        and retry is not None
+        and retry.again(
+            f"Not on {registry} yet: {len(unconfirmed)} of {len(packages)} packages. "
+            f"Retrying in {retry.seconds}s."
+        )
     ):
         unconfirmed = _unconfirmed(registry, unconfirmed, version)
     for package in packages:

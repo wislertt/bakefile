@@ -11,6 +11,8 @@ from bake import Context, Step, SteppedOptions, Steps
 from bake.ui.logger import strip_ansi
 from bake.utils.settings import bake_settings
 from bakelib import PythonLibSpace, params
+from bakelib.spaces.lib import registry
+from bakelib.spaces.lib.registry import RegistryRelease
 from tests.utils.stepped import invoke
 
 FLOW_VERSION = "1.3.0a2"
@@ -26,6 +28,11 @@ class Uv:
         self.publish_stderr = ""
         self.publish_stdout = ""
         self.version = "0.1.0"
+        self.looked_up: list[tuple[str, str, str]] = []
+
+    def lookup(self, registry_name: str, package: str, version: str) -> RegistryRelease:
+        self.looked_up.append((registry_name, package, version))
+        return RegistryRelease(files=None)
 
     def run(self, ctx: Context, cmd: Any, **kwargs: Any) -> subprocess.CompletedProcess[str]:
         text = cmd if isinstance(cmd, str) else " ".join(map(str, cmd))
@@ -54,6 +61,7 @@ class Uv:
 def uv(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Uv:
     fake = Uv()
     monkeypatch.setattr(Context, "run", lambda self, cmd, **kwargs: fake.run(self, cmd, **kwargs))
+    monkeypatch.setattr(registry, "lookup_release", fake.lookup)
     monkeypatch.chdir(tmp_path)
     return fake
 
@@ -107,6 +115,7 @@ def test_deploy_with_a_version_uploads_a_dist_at_that_version(real_ctx: Context,
 
     assert result.exit_code == 0, result.output
     assert uv.ran == ["uv publish"]
+    assert uv.looked_up == [("pypi", "demo", "1.2.3")]
 
 
 def test_deploy_with_a_version_fails_on_a_dist_at_another_version(
@@ -423,6 +432,7 @@ def test_bd_plan_shows_build_then_deploy(real_ctx: Context, uv: Uv) -> None:
         ["close", "build-version"],
         ["deploy:send", "dist-has-version"],
         ["uv-publish", "-"],
+        ["deploy:settle", "registry-has-version"],
     ]
     assert uv.ran == []
 
