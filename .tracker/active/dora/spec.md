@@ -140,10 +140,10 @@ The code pushes, so this section bounds what it defends.
 
 **The asset.** `record-event` and the report job hold a `GITHUB_TOKEN` with `contents: write` on the whole repo. The design keeps that token out of every job that holds a publish token, and keeps it from writing anywhere but the storage branch.
 
-**Hostile environment, and the defence for each:**
+**The environment, and what is trusted or defended in each part:**
 
-- Environment variables: the helper runs git with `GIT_DIR`, `GIT_WORK_TREE`, `GIT_INDEX_FILE`, `GIT_OBJECT_DIRECTORY`, `GIT_ALTERNATE_OBJECT_DIRECTORIES`, `GIT_NAMESPACE`, `GIT_CONFIG_PARAMETERS`, `GIT_CONFIG_COUNT`, every `GIT_CONFIG_KEY_*` and `GIT_CONFIG_VALUE_*`, `GIT_SSH_COMMAND`, `GIT_ASKPASS` and `GIT_EXEC_PATH` removed and its own `GIT_INDEX_FILE` set, and sets author and committer through its own variables, so no inherited value redirects a write or runs a program with the token.
-- Repository configuration: the checkout's own `.git/config` is trusted, since a pull request cannot change it in CI.
+- Environment variables: the job's environment is trusted, since whoever can set it in `record-event` already controls the workflow. The helper still runs git with `GIT_DIR`, `GIT_WORK_TREE`, `GIT_INDEX_FILE`, `GIT_OBJECT_DIRECTORY`, `GIT_ALTERNATE_OBJECT_DIRECTORIES`, `GIT_NAMESPACE`, `GIT_CONFIG_PARAMETERS`, `GIT_CONFIG_COUNT`, every `GIT_CONFIG_KEY_*` and `GIT_CONFIG_VALUE_*`, `GIT_SSH_COMMAND`, `GIT_ASKPASS` and `GIT_EXEC_PATH` removed and its own `GIT_INDEX_FILE` set, and sets author and committer through its own variables, so a value an earlier step left behind does not redirect a write by accident. With the full-tree check under the target ref below, this scrub guards against accidents; it is not a security boundary.
+- Git configuration: the checkout's own `.git/config` and the runner's global and system git config are trusted, since a pull request cannot change them in CI and whoever can change them already controls the workflow.
 - Working-tree configuration: blobs are hashed with `--no-filters`, so a `.gitattributes` filter never runs; the push runs with an empty hooks path, so no installed hook runs with the token in reach.
 - Event content: an artifact file is untrusted input. The record command parses it as JSON against the schema, checks that `env`, `version`, `kind` and the run id match strict patterns, and caps its size. A path with `..`, a slash in a field, or a symlink is refused.
 - The target ref: the helper pushes only a fully qualified `refs/heads/<bake_data_branch>`, takes the tip only from the `git ls-remote` line whose ref is exactly that name (so `refs/heads/a/refs/heads/<bake_data_branch>` is ignored), fails before the push when the written tree's paths differ from the tip's minus deletes plus adds (git drops `../x` or `.git/x`, or a file/folder clash drops a stored path), refuses a name `git check-ref-format --branch` rejects, refuses the branch the job checked out and the remote's default branch, and never force-pushes.
@@ -156,6 +156,7 @@ The code pushes, so this section bounds what it defends.
 - Anyone with push rights writing forged events to the branch by hand. The data is advisory; a ruleset that limits who pushes is the repo's choice.
 - A compromised dependency installed in `record-event` or the report job, which runs with the write token.
 - A malicious maintainer, or a workflow edited to grant more.
+- A hostile job environment or runner git config, such as a variable, `~/.gitconfig` or `/etc/gitconfig` set to redirect a write or run a program with the token: setting either already takes control of the workflow.
 - Events from pull requests from forks: their token is read-only, so `record-event`'s push fails and their events are lost.
 
 **Not verified in the grilling.** A real `git push` rejection, the credentials from `actions/checkout`, and GitHub's ruleset error text (`GH013`) were not run: the grilling's guard blocked `git push`, so the publish step was modelled as a compare-and-swap `update-ref` on a bare repo. The storage helper's own tests must push to a local bare remote: a racing writer for the non-fast-forward rejection, and a `pre-receive` hook printing GitHub's ruleset message for the ruleset error.
