@@ -48,6 +48,8 @@ class FakeGit:
         fails: str | None = None,
         listed: str = "",
         dropped: tuple[str, ...] = (),
+        clobbered: tuple[str, ...] = (),
+        extra: tuple[str, ...] = (),
         lookalike: bool = False,
     ) -> None:
         self.tips = tips if tips is not None else [TIP]
@@ -60,8 +62,11 @@ class FakeGit:
         self.fails = fails
         self.listed = listed
         self.dropped = dropped
+        self.clobbered = clobbered
+        self.extra = extra
         self.lookalike = lookalike
         self.added: list[str] = []
+        self.removed: list[str] = []
         self.calls: list[tuple[list[str], dict, str | None]] = []
 
     def commands(self, name: str) -> list[list[str]]:
@@ -96,9 +101,18 @@ class FakeGit:
             case "update-index" if "--index-info" in args:
                 self.added = [entry.split("\t")[1] for entry in stdin.split("\0") if entry]
                 return done()
+            case "update-index" if "--force-remove" in args:
+                self.removed = [path for path in stdin.split("\0") if path]
+                return done()
             case "ls-tree" if self.tree in args:
-                kept = [path for path in self.added if path not in self.dropped]
-                return done(0, "".join(f"{path}\0" for path in kept))
+                gone = {*self.removed, *self.dropped, *self.clobbered}
+                paths = [*self.listed.split("\0"), *self.added, *self.extra]
+                return done(
+                    0,
+                    "".join(
+                        f"{path}\0" for path in dict.fromkeys(paths) if path and path not in gone
+                    ),
+                )
             case "ls-tree":
                 return done(0, self.listed)
             case "write-tree":
@@ -284,6 +298,42 @@ def test_path_git_drops_from_the_tree_fails_before_any_push(
 
     assert fake.commands("commit-tree") == []
     assert fake.commands("push") == []
+
+
+def test_tip_path_git_drops_from_the_tree_fails_before_any_push(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, source: Path
+) -> None:
+    fake = FakeGit(listed="deploys\0keep.json\0", clobbered=("deploys",))
+
+    with pytest.raises(DataBranchError, match=r"git removed paths not asked for: deploys\n"):
+        write(tmp_path, fake, monkeypatch, add={"deploys/x.json": source})
+
+    assert fake.commands("commit-tree") == []
+    assert fake.commands("push") == []
+
+
+def test_path_git_adds_to_the_tree_unasked_fails_before_any_push(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, source: Path
+) -> None:
+    fake = FakeGit(extra=("stray",))
+
+    with pytest.raises(DataBranchError, match=r"git added paths not asked for: stray\n"):
+        write(tmp_path, fake, monkeypatch, add={"a.json": source})
+
+    assert fake.commands("push") == []
+
+
+def test_add_and_delete_together_pass_the_tree_check(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, source: Path
+) -> None:
+    fake = FakeGit(listed="old/a.json\0keep/b.json\0")
+
+    commit = write(
+        tmp_path, fake, monkeypatch, add={"new.json": source}, delete=lambda p: p.startswith("old/")
+    )
+
+    assert commit == "commit1"
+    assert fake.commands("ls-tree")[-1] == ["ls-tree", "-r", "-z", "--name-only", "new-tree"]
 
 
 def test_delete_predicate_removes_only_matched_paths_of_the_tip(

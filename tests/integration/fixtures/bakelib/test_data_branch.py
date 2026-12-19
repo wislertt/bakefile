@@ -232,6 +232,33 @@ def test_path_git_cannot_store_fails_before_any_push(
     assert git(remote, "for-each-ref", "--format=%(refname)") == "refs/heads/main"
 
 
+@pytest.mark.parametrize(
+    ("stored", "added"), [("deploys", "deploys/x.json"), ("deploys/x.json", "deploys")]
+)
+def test_add_that_clashes_with_a_stored_file_or_folder_fails_before_any_push(
+    tmp_path: Path, remote: Path, checkout: Path, stored: str, added: str
+) -> None:
+    write(checkout, add={stored: event(tmp_path, "a.json"), "keep.json": event(tmp_path, "k.json")})
+    before = git(remote, "rev-parse", BRANCH)
+
+    with pytest.raises(DataBranchError, match=f"git removed paths not asked for: {stored}"):
+        write(checkout, add={added: event(tmp_path, "b.json")})
+
+    assert git(remote, "rev-parse", BRANCH) == before
+
+
+def test_add_replacing_a_deleted_file_with_a_folder_lands(
+    tmp_path: Path, remote: Path, checkout: Path
+) -> None:
+    write(checkout, add={"deploys": event(tmp_path, "a.json")})
+
+    write(
+        checkout, add={"deploys/x.json": event(tmp_path, "b.json")}, delete=lambda p: p == "deploys"
+    )
+
+    assert files_on_branch(remote) == ["deploys/x.json"]
+
+
 @pytest.mark.parametrize("name", ["bad..name", "-leading-dash", "@{-1}", "HEAD"])
 def test_refuses_a_name_git_rejects_as_a_branch(
     tmp_path: Path, remote: Path, checkout: Path, name: str

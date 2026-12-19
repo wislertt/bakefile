@@ -196,29 +196,40 @@ def _build_tree(
 ) -> str:
     git.index.unlink(missing_ok=True)
     git.out("read-tree", tip if tip is not None else "--empty", index=True)
-    if tip is not None and delete is not None:
-        listed = git.out("ls-tree", "-r", "-z", "--name-only", tip).split("\0")
-        removals = [path for path in listed if path and delete(path)]
-        if removals:
-            stdin = git.stdin_file("removals", removals)
-            git.out("update-index", "--force-remove", "-z", "--stdin", index=True, stdin=stdin)
+    kept = _tree_paths(git, tip) if tip is not None else set()
+    removals = sorted(path for path in kept if delete(path)) if delete is not None else []
+    if removals:
+        stdin = git.stdin_file("removals", removals)
+        git.out("update-index", "--force-remove", "-z", "--stdin", index=True, stdin=stdin)
     if blobs:
         entries = [f"100644 {sha}\t{path}" for path, sha in blobs.items()]
         stdin = git.stdin_file("additions", entries)
         git.out("update-index", "--add", "-z", "--index-info", index=True, stdin=stdin)
     tree = git.out("write-tree", index=True)
-    _refuse_dropped_paths(git, tree, blobs)
+    _refuse_unasked_changes(git, tree, (kept - set(removals)) | set(blobs), blobs)
     return tree
 
 
-def _refuse_dropped_paths(git: _Git, tree: str, blobs: Mapping[str, str]) -> None:
-    if not blobs:
-        return
-    # update-index skips a path it cannot store (../x, .git/x, a//b) and still exits 0
-    stored = set(git.out("ls-tree", "-r", "-z", "--name-only", tree).split("\0"))
-    dropped = [path for path in blobs if path not in stored]
-    if dropped:
-        raise DataBranchError(git.branch, f"not a valid path in a git tree: {', '.join(dropped)}")
+def _tree_paths(git: _Git, tree: str) -> set[str]:
+    return {
+        path for path in git.out("ls-tree", "-r", "-z", "--name-only", tree).split("\0") if path
+    }
+
+
+def _refuse_unasked_changes(
+    git: _Git, tree: str, expected: set[str], blobs: Mapping[str, str]
+) -> None:
+    # update-index exits 0 after skipping a bad path (../x) or dropping one an add clashes with
+    actual = _tree_paths(git, tree)
+    problems = []
+    if invalid := [path for path in blobs if path not in actual]:
+        problems.append(f"not a valid path in a git tree: {', '.join(invalid)}")
+    if removed := sorted(expected - actual - set(blobs)):
+        problems.append(f"git removed paths not asked for: {', '.join(removed)}")
+    if extra := sorted(actual - expected):
+        problems.append(f"git added paths not asked for: {', '.join(extra)}")
+    if problems:
+        raise DataBranchError(git.branch, "; ".join(problems))
 
 
 def _lost_race(git: _Git, remote: str, tip: str | None, rejection: str) -> bool:
