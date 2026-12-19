@@ -1,6 +1,6 @@
 # 05: Zerv flow wiring and the record command
 
-Status: ready-for-agent
+Status: resolved
 
 **Blocked by:** 01 (storage helper), 02 (event and opt-in hook).
 
@@ -21,19 +21,23 @@ An opted-in repo's `bake mc sync` renders everything that moves events from depl
 
 ## Acceptance criteria
 
-- [ ] Opted in, each deploy job ends with `upload-artifact` named `deploy-event-<registry>`, path `deploy-events/`, `if-no-files-found: ignore`, `if: ${{ !cancelled() }}`; the dry-run deploy jobs get it too and upload nothing.
-- [ ] `record-event` `needs` every deploy job of its workflow, runs `if: ${{ !cancelled() }}`, grants `contents: write` and no other scope, downloads with `pattern: deploy-event-*` and `merge-multiple: true`, and runs `bake record-deploy-events`; no deploy job holds `contents: write`.
-- [ ] Opted-in deploy jobs check out with `fetch-depth: 0` and `filter: blob:none`.
-- [ ] `regressed-in.yml` is rendered only when opted in, and never inlines the PR body into `run:`.
-- [ ] Not opted in, every rendered file is byte-identical to today's snapshots.
-- [ ] `security.yml` has no exclusion for the storage branch.
-- [ ] `record-deploy-events` with no files exits 0 without fetching or pushing.
-- [ ] It commits every valid file to `deploys/<env>/<UTC time>-<version>-<kind>-<run id>.json`, the path rebuilt from the event's fields, in one commit; running it again on the same files commits nothing.
-- [ ] It refuses a file that is not valid JSON, fails the schema, exceeds the size cap, is a symlink, or holds a field that would escape `deploys/`, naming the file, and commits none of the run's files.
-- [ ] `arbitre` and the lint suite pass on the rendered workflows.
+- [x] Opted in, each deploy job ends with `upload-artifact` named `deploy-event-<registry>`, path `deploy-events/`, `if-no-files-found: ignore`, `if: ${{ !cancelled() }}`; the dry-run deploy jobs get it too and upload nothing.
+- [x] `record-event` `needs` every deploy job of its workflow, runs `if: ${{ !cancelled() }}`, grants `contents: write` and no other scope, downloads with `pattern: deploy-event-*` and `merge-multiple: true`, and runs `bake record-deploy-events`; no deploy job holds `contents: write`.
+- [x] Opted-in deploy jobs check out with `fetch-depth: 0` and `filter: blob:none`.
+- [x] `regressed-in.yml` is rendered only when opted in, and never inlines the PR body into `run:`.
+- [x] Not opted in, every rendered file is byte-identical to today's snapshots.
+- [x] `security.yml` has no exclusion for the storage branch.
+- [x] `record-deploy-events` with no files exits 0 without fetching or pushing.
+- [x] It commits every valid file to `deploys/<env>/<UTC time>-<version>-<kind>-<run id>.json`, the path rebuilt from the event's fields, in one commit; running it again on the same files commits nothing.
+- [x] It refuses a file that is not valid JSON, fails the schema, exceeds the size cap, is a symlink, or holds a field that would escape `deploys/`, naming the file, and commits none of the run's files.
+- [x] `arbitre` and the lint suite pass on the rendered workflows.
 
 ## Tests
 
 - Unit: rendered workflow text against `.expected` snapshots, opted in and not, for a Python Library with ci and cd deploy jobs and one with a reusable deploy workflow.
 - Unit: the record command's validation, with the helper mocked.
 - Integration: `bake record-deploy-events` in a temp repo with a local bare `origin` and a `deploy-events/` folder, real push through the helper.
+
+## Comments
+
+- 2026-12-20, implement run: built as specified, with these choices (see the spec's Further Notes): ci's `record-event` also carries `github.event_name != 'workflow_dispatch'`, keeping the rule that no ci job writes on a manual run; the upload names its artifact `deploy-event-${{ env.REGISTRY }}`, so the inline deploy jobs still share one anchored step list; the upload comes after the job's catch-all steps block; a missing version or run id is `none` in the storage path; each event is committed as the validated event's JSON, not the downloaded bytes. The opted-in reusable deploy workflow is checked in `test_zerv_flow.py`, not by an `.expected` snapshot: `TemplateSuite` keys a `ManagedFile.from_text` file by its template name alone, so an opted-in `deploy-crates.yml` would overwrite the not-opted-in snapshot.

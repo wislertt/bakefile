@@ -19,6 +19,7 @@ if TYPE_CHECKING:
     import zerv
 
 BUILD_JOB = "build"
+RECORD_JOB = "record-event"
 VERSIONING_JOB = "zerv-versioning"
 PRE_RELEASE_JOB = "check-pre-release"
 STEPS_ANCHOR = "deploy-steps"
@@ -38,10 +39,16 @@ timeout-minutes: {{% editable {block}_timeout %}}15{{% endeditable %}}
     run:
         shell: bash
 """
+# lead time and fixes read the history and the pull request refs
+FULL_HISTORY = """\
+  with:
+      fetch-depth: 0
+      filter: blob:none
+"""
 SETUP_STEPS = """\
 - name: checkout
   uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-
+{checkout_with}
 - name: setup-mise
   uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
   with:
@@ -58,6 +65,40 @@ DOWNLOAD_DIST = """\
       pattern: dist-*
       path: {path}/
 {merge}
+"""
+UPLOAD_EVENT = """
+- name: upload-deploy-event
+  if: ${{ !cancelled() }}
+  uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+  with:
+      name: deploy-event-${{ env.REGISTRY }}
+      path: deploy-events/
+      if-no-files-found: ignore
+"""
+RECORD_HEAD = """\
+name: record-event
+{needs}if: ${{{{ {condition} }}}}
+runs-on: {{% editable record_event_runs_on %}}ubuntu-26.04{{% endeditable %}}
+timeout-minutes: {{% editable record_event_timeout %}}10{{% endeditable %}}
+permissions:
+    contents: write # commit the deploy events to the storage branch
+defaults:
+    run:
+        shell: bash
+steps:
+"""
+RECORD_STEPS = """\
+- name: download-deploy-events
+  uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+  with:
+      pattern: deploy-event-*
+      path: deploy-events/
+      merge-multiple: true
+
+- name: record-deploy-events
+  run: bake record-deploy-events
+{% editable record_event_steps %}
+{% endeditable %}
 """
 DOWNLOADS: dict[DistDownload, str] = {
     "merged": DOWNLOAD_DIST.format(
@@ -243,6 +284,7 @@ class DeployStepsConfig(NamedTuple):
     dry_run_option: str = ""
     real_deploy_steps: bool = True
     real_deploy_if: str = ""
+    records_events: bool = False
 
 
 def _real_deploy_step(step: str, config: DeployStepsConfig) -> str:
@@ -265,17 +307,24 @@ def deploy_steps(registry_job: RegistryJob, install: str, config: DeployStepsCon
     if registry_job.token and config.real_deploy_steps:
         deploy_env["BAKE_PUBLISH_TOKEN"] = registry_job.token
     deploy_run = 'bake deploy --registry "$REGISTRY"'
-    deploy_run += version_option if _deploy_passes_version(registry_job) else ""
+    # a deploy that records its event names the version; a dry run records none
+    records_version = config.records_events and config.real_deploy_steps
+    passes_version = _deploy_passes_version(registry_job) or (
+        records_version and _version_format(registry_job) is not None
+    )
+    deploy_run += version_option if passes_version else ""
     check_run = 'bake check-deploy --registry "$REGISTRY"'
     check_run += version_option if _version_format(registry_job) else ""
     check = _real_deploy_step(_run_step("check-deploy", registry_job.env, check_run), config)
+    checkout_with = FULL_HISTORY if config.records_events else ""
     return (
-        SETUP_STEPS.format(install=install)
+        SETUP_STEPS.format(checkout_with=checkout_with, install=install)
         + (DOWNLOADS[registry_job.dist] if registry_job.dist else "")
         + _real_deploy_step(registry_job.auth, config)
         + _run_step("deploy", deploy_env, deploy_run + config.dry_run_option)
         + (f"\n{check}" if check else "")
         + f"{{% editable {config.steps_block} %}}\n{{% endeditable %}}\n"
+        + (UPLOAD_EVENT if config.records_events else "")
     )
 
 
@@ -333,7 +382,11 @@ def workflow_path(registry: str) -> str:
 
 
 def deploy_workflow(
-    registry: str, registry_job: RegistryJob, install_commands: list[str]
+    registry: str,
+    registry_job: RegistryJob,
+    install_commands: list[str],
+    *,
+    records_events: bool = False,
 ) -> ManagedFile:
     job, block = _job_names(registry)
     version_format = _version_format(registry_job)
@@ -349,6 +402,7 @@ def deploy_workflow(
         f"{block}_steps",
         dry_run_option=' ${DRY_RUN:+"$DRY_RUN"}',
         real_deploy_if="${{ !inputs.dry_run }}",
+        records_events=records_events,
     )
     steps = deploy_steps(registry_job, install_step(install_commands), config)
     pinned = "".join(line for line, _ in pin_blocks(job, f"steps:\n{steps}", set()))
@@ -366,14 +420,19 @@ def deploy_workflow(
 
 
 def _with_steps(
-    registry_jobs: Mapping[str, RegistryJob], deploys: list[DeployJob], install: str
+    registry_jobs: Mapping[str, RegistryJob],
+    deploys: list[DeployJob],
+    install: str,
+    records_events: bool,
 ) -> dict[str, str]:
     # per inline Registry, its `steps:` key and text; a later job with the same list aliases it
     def steps_of(deploy: DeployJob, block: str) -> str:
         config = (
-            DeployStepsConfig(block, " --dry-run", real_deploy_steps=False)
+            DeployStepsConfig(
+                block, " --dry-run", real_deploy_steps=False, records_events=records_events
+            )
             if deploy.dry_run
-            else DeployStepsConfig(block)
+            else DeployStepsConfig(block, records_events=records_events)
         )
         return deploy_steps(registry_jobs[deploy.registry], install, config)
 
@@ -396,6 +455,34 @@ def _with_steps(
     return steps
 
 
+def _record_job(workflow: DeployWorkflow, deploys: list[DeployJob], install: str) -> str:
+    # a manual ci run deploys nothing, and no ci job writes on one
+    condition = "!cancelled()" + (f" && {NOT_A_MANUAL_RUN}" if workflow == "ci" else "")
+    needs = _needs([_job_names(deploy.registry)[0] for deploy in deploys])
+    setup = SETUP_STEPS.format(checkout_with="", install=install)
+    return RECORD_HEAD.format(needs=needs, condition=condition) + indent(setup + RECORD_STEPS)
+
+
+def _reject_missing_versioning(
+    workflow: DeployWorkflow,
+    deploys: list[DeployJob],
+    registry_jobs: Mapping[str, RegistryJob],
+    *,
+    build_always: bool,
+) -> None:
+    culprits = [
+        f"_get_deploy_jobs(): {deploy}"
+        for deploy in deploys
+        if registry_jobs[deploy.registry].dist
+        or _job_version(deploy, registry_jobs[deploy.registry])
+    ]
+    if build_always or culprits:
+        raise ManagedContentError(
+            f"{'ci_build' if build_always else culprits[0]}: {workflow} builds or passes a "
+            f"version but declares no job {VERSIONING_JOB!r}, which computes it"
+        )
+
+
 def deploy_jobs(
     workflow: DeployWorkflow,
     deploys: list[DeployJob],
@@ -404,25 +491,17 @@ def deploy_jobs(
     registry_jobs: Mapping[str, RegistryJob],
     *,
     build_always: bool = False,
+    records_events: bool = False,
 ) -> list[tuple[str, str]]:
     _reject_invalid_deploy_jobs(workflow, deploys, declared, registry_jobs)
     downloading = [deploy for deploy in deploys if registry_jobs[deploy.registry].dist]
     if VERSIONING_JOB not in declared:
-        culprits = [
-            f"_get_deploy_jobs(): {deploy}"
-            for deploy in deploys
-            if registry_jobs[deploy.registry].dist
-            or _job_version(deploy, registry_jobs[deploy.registry])
-        ]
-        if build_always or culprits:
-            raise ManagedContentError(
-                f"{'ci_build' if build_always else culprits[0]}: {workflow} builds or passes a "
-                f"version but declares no job {VERSIONING_JOB!r}, which computes it"
-            )
+        _reject_missing_versioning(workflow, deploys, registry_jobs, build_always=build_always)
     # an always-on build runs whether or not a deploy job does; else only for a job that needs it
     gating = [] if build_always else downloading
     jobs = [(BUILD_JOB, _build_job(gating))] if build_always or downloading else []
-    steps = _with_steps(registry_jobs, deploys, install_step(install_commands))
+    install = install_step(install_commands)
+    steps = _with_steps(registry_jobs, deploys, install, records_events)
     for deploy in deploys:
         registry_job = registry_jobs[deploy.registry]
         text = (
@@ -431,4 +510,6 @@ def deploy_jobs(
             else _head(deploy, registry_job) + steps[deploy.registry]
         )
         jobs.append((_job_names(deploy.registry)[0], text))
+    if records_events and deploys:
+        jobs.append((RECORD_JOB, _record_job(workflow, deploys, install)))
     return jobs

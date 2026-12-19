@@ -1,0 +1,7 @@
+workflow_keys
+regressed_in_runs_on
+regressed_in_timeout
+pin_regressed_in_actions_checkout
+pin_regressed_in_jdx_mise_action
+regressed_in_steps
+jobs

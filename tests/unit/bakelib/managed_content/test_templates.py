@@ -26,6 +26,7 @@ from bakelib.spaces.base import (
     DeployJob,
     TokenPermission,
 )
+from bakelib.spaces.deploy_events import DeployEventsSpace
 from bakelib.spaces.dvc import DvcSpace
 from bakelib.spaces.git_hooks import PreCommitSpace
 from bakelib.spaces.github_actions import (
@@ -86,6 +87,9 @@ class ZervFlowPythonLibDeploysSpace(ZervFlowPythonLibSpace):
             DeployJob("ci", "test-pypi", allow_fail=True, when="pre-release-label"),
             DeployJob("ci", "pypi", when="release-candidate"),
         ]
+
+
+class ZervFlowPythonLibDeployEventsSpace(DeployEventsSpace, ZervFlowPythonLibDeploysSpace): ...
 
 
 class ZervFlowBunSpace(ManagedFlow, BunSpace):
@@ -297,6 +301,7 @@ SUITE = TemplateSuite(
         ZervFlowPythonSpace,
         ZervFlowPythonLibSpace,
         ZervFlowPythonLibDeploysSpace,
+        ZervFlowPythonLibDeployEventsSpace,
         ZervFlowBunSpace,
         ZervFlowNpmSpace,
         ZervFlowRustSpace,
@@ -364,6 +369,7 @@ def test_every_workflow_template_has_a_pedantic_case() -> None:
         "build.yml",
         "deploy-crates.yml",
         "lint.yml",
+        "regressed-in.yml",
         "security.yml",
         "semantic-pull-request.yml",
         "test.yml",

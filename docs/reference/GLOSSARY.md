@@ -223,6 +223,16 @@ _Avoid_: RC (in prose), release branch
 A manifest from which a stack Space reads and into which it writes the project's version, such as `Cargo.toml`, `pyproject.toml` or `package.json`.
 _Avoid_: version file
 
+## Deploy events
+
+**Deploy event**:
+One JSON record of a `deploy` or `check-deploy` run in CI, of kind `deployed`, `check-passed` or `check-failed`, from which `bake deploy-report` computes the DORA metrics.
+_Avoid_: deployment (a GitHub Deployment), release, deploy record
+
+**Storage branch**:
+The orphan branch, `bake-data` by default (`bake_data_branch`), that holds only data such as deploy events under `deploys/`, written by the storage helper and never merged.
+_Avoid_: events branch
+
 ## Secrets
 
 **Seed secret**:
