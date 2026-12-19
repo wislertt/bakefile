@@ -4,8 +4,14 @@ import typer
 
 from bake import Step, Steps, console
 from bakelib.spaces.base import DeployJob, RegistryJob, TokenPermission
+from bakelib.spaces.base.deployable import SETTLE_PHASE
 from bakelib.spaces.lib import BaseLibSpace, Publisher
-from bakelib.spaces.lib.registry import check_registry_has_version
+from bakelib.spaces.lib.registry import (
+    RETRY_LIMIT_SECONDS,
+    RETRY_SECONDS,
+    Retry,
+    check_registry_has_version,
+)
 from bakelib.utils.dry_run import remove_tree
 
 from .pypi import DIST, PyPIPublisher
@@ -17,6 +23,15 @@ TRUSTED_PUBLISHING = RegistryJob(
 )
 NO_WHEEL = f"{DIST}/ has no wheel. Run 'bake build' first."
 DISTRIBUTIONS = (".whl", ".tar.gz")
+
+
+def _distributions() -> list[Path]:
+    return [path for path in Path(DIST).iterdir() if path.name.endswith(DISTRIBUTIONS)]
+
+
+def _distribution_version(path: Path) -> str:
+    # wheel and sdist names are {name}-{version}..., with '-' escaped in both parts
+    return path.name.removesuffix(".tar.gz").split("-")[1]
 
 
 class PythonLibSpace(PythonSpace, BaseLibSpace):
@@ -116,7 +131,7 @@ class PythonLibSpace(PythonSpace, BaseLibSpace):
                     )
                 }
             )
-        return steps.add(
+        steps.add(
             {
                 "uv-publish": Step(
                     lambda: self._upload_dist(registry, token, check=dry_run),
@@ -124,6 +139,48 @@ class PythonLibSpace(PythonSpace, BaseLibSpace):
                 )
             }
         )
+        if dry_run:
+            return steps
+        return steps.add(
+            {
+                "registry-has-version": Step(
+                    lambda: self._wait_for_registry(registry, version),
+                    at=SETTLE_PHASE,
+                    help=f"Wait until the Registry has the version and every file in {DIST}/",
+                )
+            }
+        )
+
+    def _wait_for_registry(self, registry: str, version: str | None) -> None:
+        package = self._get_package_name_from_pyproject_toml()
+        if version is None:
+            if self.ctx.dry_run:
+                console.echo(
+                    f"Would check {registry} for {package} at the version in {DIST}/",
+                    highlight=False,
+                )
+                return
+            version = self._dist_version()
+        retry = Retry(RETRY_SECONDS, RETRY_LIMIT_SECONDS)
+        check_registry_has_version(self.ctx, registry, package, version, Path(DIST), retry=retry)
+
+    def _dist_version(self) -> str:
+        distributions = _distributions() if Path(DIST).is_dir() else []
+        if not distributions:
+            console.error(
+                f"{DIST}/ holds no wheel or sdist to take the version from: "
+                "run 'bake build' first, or pass --version.",
+                markup=False,
+            )
+            raise typer.Exit(1)
+        versions = sorted({_distribution_version(path) for path in distributions})
+        if len(versions) != 1:
+            console.error(
+                f"{DIST}/ holds {', '.join(versions)}, not one version: pass --version.",
+                markup=False,
+            )
+            raise typer.Exit(1)
+        return versions[0]
 
     def _build_if_no_wheel(self, version: str | None) -> None:
         if any(Path(DIST).glob("*.whl")):
@@ -135,12 +192,8 @@ class PythonLibSpace(PythonSpace, BaseLibSpace):
         # a dry run's build only printed, so dist/ may hold nothing yet
         if self.ctx.dry_run or not Path(DIST).is_dir():
             return
-        # wheel and sdist names are {name}-{version}..., with '-' escaped in both parts
         others = sorted(
-            path.name
-            for path in Path(DIST).iterdir()
-            if path.name.endswith(DISTRIBUTIONS)
-            and path.name.removesuffix(".tar.gz").split("-")[1] != version
+            path.name for path in _distributions() if _distribution_version(path) != version
         )
         if others:
             console.error(
