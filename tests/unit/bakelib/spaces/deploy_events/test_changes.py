@@ -103,8 +103,8 @@ def _storage_branch(git: "FakeGit", files: dict[str, str]) -> None:
         fetches=TIP,
     )
     git.on("rev-parse", TIP, out=f"{TIP}\n")
-    listed = "".join(f"{path}\n" for path in files)
-    git.on("ls-tree", "-r", "--name-only", TIP, "--", "deploys/pypi/", out=listed)
+    listed = "".join(f"{path}\0" for path in files)
+    git.on("ls-tree", "-r", "-z", "--name-only", TIP, "--", "deploys/pypi/", out=listed)
     for path, text in files.items():
         git.on("show", f"{TIP}:{path}", out=text)
 

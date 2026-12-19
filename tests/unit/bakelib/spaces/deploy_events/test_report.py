@@ -110,26 +110,21 @@ class TestDeploymentFrequency:
 
         assert dora_metrics(events, DECEMBER, WINDOW).deploys == 1
 
-    def test_counts_unversioned_deploys_once_per_sha(self) -> None:
+    def test_counts_an_unversioned_deploy_once_per_run(self) -> None:
         events = [
             _deployed(None, 2, sha="a" * 40, run_id="11"),
-            _deployed(None, 2, hour=1, sha="a" * 40, run_id="11"),
+            _deployed(None, 2, hour=1, sha="a" * 40, run_id="11", run_attempt="2"),
             _deployed(None, 3, sha="b" * 40, run_id="12"),
+            _deployed(None, 4, sha="a" * 40, run_id="13"),
         ]
+
+        assert dora_metrics(events, DECEMBER, WINDOW).deploys == 3
+        assert deploys_per_env(events, DECEMBER)["pypi"].from_main == 3
+
+    def test_counts_each_unversioned_deploy_without_a_run_on_its_own(self) -> None:
+        events = [_deployed(None, 4, run_id=""), _deployed(None, 4, run_id="")]
 
         assert dora_metrics(events, DECEMBER, WINDOW).deploys == 2
-        assert deploys_per_env(events, DECEMBER)["pypi"].from_main == 2
-
-    def test_counts_unversioned_deploys_without_a_sha_once_per_run(self) -> None:
-        events = [
-            _deployed(None, 2, run_id="11"),
-            _deployed(None, 2, hour=1, run_id="11"),
-            _deployed(None, 3, run_id="12"),
-            _deployed(None, 4, run_id=""),
-            _deployed(None, 5, run_id=""),
-        ]
-
-        assert dora_metrics(events, DECEMBER, WINDOW).deploys == 4
 
     def test_a_re_run_in_the_next_month_counts_in_the_first_one(self) -> None:
         events = [_deployed("1.0.0", 30, month=11), _deployed("1.0.0", 1)]
@@ -249,6 +244,23 @@ class TestChangeFailures:
         events = [_deployed("1.0.0", 2), _deployed("1.0.1", 4, fixes=("v1.0.0",))]
 
         assert _failures(events) == {"1.0.0": _at(4)}
+
+    def test_a_redeploy_of_the_same_sha_in_a_new_run_is_its_own_deploy(self) -> None:
+        sha_a, sha_b = "a" * 40, "b" * 40
+        events = [
+            _deployed(None, 2, sha=sha_a, run_id="11"),
+            _deployed(None, 3, sha=sha_b, run_id="12"),
+            _event("check-failed", None, 3, hour=1, sha=sha_b, run_id="12"),
+            _deployed(None, 4, sha=sha_a, run_id="13"),
+            _event("check-passed", None, 4, hour=1, sha=sha_a, run_id="13"),
+        ]
+
+        assert _failures(events) == {None: _at(4)}
+
+    def test_a_check_with_no_run_matches_no_unversioned_deploy(self) -> None:
+        events = [_deployed(None, 2, run_id=""), _event("check-failed", None, 2, hour=1, run_id="")]
+
+        assert _failures(events) == {}
 
     def test_a_check_failed_before_the_deploy_does_not_count(self) -> None:
         events = [_event("check-failed", "1.0.0", 1), _deployed("1.0.0", 2)]
@@ -443,6 +455,17 @@ def test_read_events_skips_a_file_git_cannot_read() -> None:
 
     assert stored.events == {"deploys/pypi/a.json": event}
     assert stored.warnings[0].startswith("skipped the unreadable deploy event deploys/pypi/b.json")
+
+
+def test_read_events_warns_about_an_event_with_no_version_or_run() -> None:
+    event = _deployed(None, 2, run_id="")
+    stored, _ = _read({"deploys/pypi/a.json": event.to_json()})
+
+    assert stored.events == {"deploys/pypi/a.json": event}
+    assert stored.warnings == (
+        "the deploy event deploys/pypi/a.json has no version or run_id,"
+        " so it is counted on its own and matched to no other event",
+    )
 
 
 def test_read_events_without_the_branch_reads_nothing() -> None:

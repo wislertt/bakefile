@@ -130,7 +130,8 @@ def _last_deploy(git: Git, head: str, env: str, branch: str) -> str | None:
     tip = fetch_storage_tip(git, branch)
     if tip is None:
         return None
-    paths = git.lines("ls-tree", "-r", "--name-only", tip, "--", f"{STORAGE_FOLDER}/{env}/")
+    listed = git.out("ls-tree", "-r", "-z", "--name-only", tip, "--", f"{STORAGE_FOLDER}/{env}/")
+    paths = filter(None, listed.split("\0"))
     # names start with the UTC time, and a blob:none checkout fetches each file it reads
     for path in sorted(paths, reverse=True):
         if not _DEPLOYED_FILE.fullmatch(path.rpartition("/")[2]):

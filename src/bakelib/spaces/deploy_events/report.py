@@ -69,6 +69,12 @@ def read_events(ctx: Context, branch: str) -> StoredEvents:
             events[path] = DeployEvent.from_json(git.out("cat-file", "blob", f"{tip}:{path}"))
         except (ValueError, subprocess.CalledProcessError) as exc:
             warnings.append(f"skipped the unreadable deploy event {path}: {exc}")
+            continue
+        if deploy_key(events[path]) is None:
+            warnings.append(
+                f"the deploy event {path} has no version or run_id, so it is counted on its own"
+                " and matched to no other event"
+            )
     return StoredEvents(tip=tip, events=events, warnings=tuple(warnings))
 
 
@@ -88,27 +94,31 @@ def month_period(month: str | None, now: datetime) -> Period:
     return Period(label=start.strftime("%Y-%m"), start=start, end=end)
 
 
-def deploy_key(event: DeployEvent) -> DeployKey:
+def deploy_key(event: DeployEvent) -> DeployKey | None:
     if event.version is not None:
         return event.env, f"version {event.version}"
-    if event.sha:
-        return event.env, f"sha {event.sha}"
-    return event.env, f"run {event.run_id or event.time.isoformat()}"
+    if event.run_id:
+        return event.env, f"run {event.run_id}"
+    return None
 
 
 def first_deploys(events: Iterable[DeployEvent]) -> list[DeployEvent]:
-    first: dict[DeployKey, DeployEvent] = {}
+    seen: set[DeployKey] = set()
+    first: list[DeployEvent] = []
     for event in sorted(events, key=lambda event: event.time):
-        if event.kind == "deployed":
-            first.setdefault(deploy_key(event), event)
-    return list(first.values())
+        key = deploy_key(event)
+        if event.kind == "deployed" and (key is None or key not in seen):
+            first.append(event)
+            if key is not None:
+                seen.add(key)
+    return first
 
 
 def _check_times(events: Iterable[DeployEvent]) -> dict[tuple[DeployKey, str], list[datetime]]:
     times: dict[tuple[DeployKey, str], list[datetime]] = defaultdict(list)
     for event in events:
-        if event.kind != "deployed":
-            times[(deploy_key(event), event.kind)].append(event.time)
+        if event.kind != "deployed" and (key := deploy_key(event)) is not None:
+            times[(key, event.kind)].append(event.time)
     return times
 
 
@@ -120,7 +130,8 @@ class _History:
         self.fix_window = fix_window
 
     def _checked(self, deploy: DeployEvent, kind: str, before: datetime | None = None) -> bool:
-        times = self.checks.get((deploy_key(deploy), kind), [])
+        key = deploy_key(deploy)
+        times = self.checks.get((key, kind), []) if key is not None else []
         return any(deploy.time <= time and (before is None or time < before) for time in times)
 
     def _later(self, deploy: DeployEvent) -> list[DeployEvent]:
