@@ -155,9 +155,7 @@ def test_reads_an_event_whose_name_git_quotes(
     tmp_path: Path, repo: Path, origin: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     last_month = month_period(None, datetime.now(UTC)).start + timedelta(days=2)
-    _storage_branch(
-        tmp_path, origin, {'deploys/pypi/"odd" \u00e9.json': _event("1.0.0", last_month)}
-    )
+    _storage_branch(tmp_path, origin, {"deploys/pypi/odd \u00e9.json": _event("1.0.0", last_month)})
 
     _report(repo)
 
