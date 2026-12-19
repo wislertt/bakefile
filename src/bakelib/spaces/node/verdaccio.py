@@ -16,7 +16,7 @@ if TYPE_CHECKING:
     from bake.cli.common.context import Context
 
 VERDACCIO_IMAGE = (
-    "verdaccio/verdaccio:6@sha256:12aa308710fae79576f9901bdcf5caf06dcb2abee52f6d6a25c2ee98fff32614"
+    "verdaccio/verdaccio:6@sha256:f403915a0c8b3e943cb81ca590c265baf6b5ca016d8e83233b7f53a66a99423b"
 )
 VERDACCIO_PORT = 4873
 READY_ATTEMPTS = 60

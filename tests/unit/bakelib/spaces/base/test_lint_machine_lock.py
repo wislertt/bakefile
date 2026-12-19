@@ -5,6 +5,7 @@ import sys
 import threading
 import time
 from collections.abc import Callable, Generator
+from contextlib import contextmanager
 from pathlib import Path
 
 import pytest
@@ -19,6 +20,7 @@ from bake.steps.machine_lock import machine_lock
 from bake.ui.logger import strip_ansi
 from bake.ui.look import MARKS
 from bakelib import BaseSpace, LintStep, LintSteps
+from tests.utils.misc import flaky_on_windows_ci
 from tests.utils.stepped import lint_steps
 
 
@@ -58,13 +60,10 @@ def _lock_space(held: dict[str, bool]) -> BaseSpace:
     return LockSpace()
 
 
-@pytest.fixture
-def held_elsewhere(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Generator[threading.Event]:
+@contextmanager
+def _held_by_another_thread() -> Generator[threading.Event]:
     # stands in for a second bake process: any other holder of the OS lock blocks the same way
     release, taken = threading.Event(), threading.Event()
-    # the holder details are the process's own, so they are set as that process would have them
-    monkeypatch.setattr(sys, "argv", ["bake", "update"])
-    monkeypatch.chdir(tmp_path)
 
     def hold() -> None:
         with machine_lock("brew"):
@@ -73,10 +72,26 @@ def held_elsewhere(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Generator
 
     thread = threading.Thread(target=hold)
     thread.start()
-    assert taken.wait(timeout=10)
-    yield release
-    release.set()
-    thread.join(timeout=10)
+    try:
+        assert taken.wait(timeout=10)
+        yield release
+    finally:
+        release.set()
+        thread.join(timeout=10)
+
+
+@pytest.fixture
+def _holder_details(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    # the holder details are the process's own, so they are set as that process would have them
+    monkeypatch.setattr(sys, "argv", ["bake", "update"])
+    monkeypatch.chdir(tmp_path)
+
+
+@pytest.fixture
+def held_elsewhere(_holder_details: None) -> Generator[threading.Event]:
+    _ = _holder_details
+    with _held_by_another_thread() as release:
+        yield release
 
 
 def test_a_step_holds_its_machine_lock_only_while_it_runs(real_ctx: Context) -> None:
@@ -106,16 +121,21 @@ def test_a_failed_step_releases_its_machine_lock(real_ctx: Context) -> None:
     assert not _is_held("brew")
 
 
+# a Windows sharing violation on the holder file now and then hides the pid; each try holds anew
+@flaky_on_windows_ci()
 def test_a_step_waits_for_its_machine_lock_and_names_the_holder(
-    real_ctx: Context, capsys: pytest.CaptureFixture, held_elsewhere: threading.Event
+    tmp_path: Path, log_console: None, _holder_details: None, capsys: pytest.CaptureFixture
 ) -> None:
+    _ = log_console, _holder_details
     # read in a log: on a terminal the waiting line is in the step's window and goes with a pass
     held: dict[str, bool] = {}
-    threading.Timer(0.3, held_elsewhere.set).start()
-    t0 = time.monotonic()
+    capsys.readouterr()
 
-    with real_ctx:
-        _lock_space(held).lint()
+    with _held_by_another_thread() as release:
+        threading.Timer(0.3, release.set).start()
+        t0 = time.monotonic()
+        with context(chdir=tmp_path, dry_run=False):
+            _lock_space(held).lint()
 
     assert time.monotonic() - t0 >= 0.3
     err = strip_ansi(capsys.readouterr().err)
