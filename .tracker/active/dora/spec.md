@@ -111,7 +111,7 @@ Carried from the design (2026-12-19): DORA counts production only; no revert det
 
 ### The `Regressed-in` PR check
 
-- `bake check-regressed-in` reads the PR body, parses it with `git interpret-trailers --parse`, and fails when a `Regressed-in` value is not `vX.Y.Z`, when the tag does not exist on the remote, or when the body mentions `Regressed-in:` outside the trailer block (git reads a trailer only in the last paragraph, on its own; verified in the grilling). A body with no trailer passes.
+- `bake check-regressed-in` reads the PR body, parses it with `git interpret-trailers --parse --no-divider`, and fails when a `Regressed-in` value is not `vX.Y.Z`, when the tag does not exist on the remote, or when the body mentions `Regressed-in:` outside the trailer block (git reads a trailer only in the last paragraph, on its own; verified in the grilling). A body with no trailer passes.
 - `regressed-in.yml` runs it on `pull_request` `opened, edited, synchronize, reopened`, as `semantic-pull-request.yml` does, since `ci.yml` does not run on `edited`. The body reaches the command through an `env:` entry, never inlined into `run:`.
 
 ### Storage branch
