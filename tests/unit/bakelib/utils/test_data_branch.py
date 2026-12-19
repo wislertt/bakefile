@@ -17,6 +17,13 @@ SCRUBBED = (
     "GIT_OBJECT_DIRECTORY",
     "GIT_ALTERNATE_OBJECT_DIRECTORIES",
     "GIT_NAMESPACE",
+    "GIT_CONFIG_PARAMETERS",
+    "GIT_CONFIG_COUNT",
+    "GIT_CONFIG_KEY_0",
+    "GIT_CONFIG_VALUE_0",
+    "GIT_SSH_COMMAND",
+    "GIT_ASKPASS",
+    "GIT_EXEC_PATH",
 )
 INDEX_COMMANDS = ("read-tree", "update-index", "write-tree")
 FETCH_FIRST = f"To origin\n!\tc:refs/heads/{BRANCH}\t[rejected] (fetch first)\nDone"
@@ -40,6 +47,8 @@ class FakeGit:
         ref_format: tuple[int, str] | None = None,
         fails: str | None = None,
         listed: str = "",
+        dropped: tuple[str, ...] = (),
+        lookalike: bool = False,
     ) -> None:
         self.tips = tips if tips is not None else [TIP]
         self.pushes = pushes if pushes is not None else ["ok"]
@@ -50,6 +59,9 @@ class FakeGit:
         self.ref_format = ref_format
         self.fails = fails
         self.listed = listed
+        self.dropped = dropped
+        self.lookalike = lookalike
+        self.added: list[str] = []
         self.calls: list[tuple[list[str], dict, str | None]] = []
 
     def commands(self, name: str) -> list[list[str]]:
@@ -81,6 +93,12 @@ class FakeGit:
                 return self._tip()
             case "hash-object":
                 return done(0, "".join(f"blob{n}\n" for n in range(len(stdin.splitlines()))))
+            case "update-index" if "--index-info" in args:
+                self.added = [entry.split("\t")[1] for entry in stdin.split("\0") if entry]
+                return done()
+            case "ls-tree" if self.tree in args:
+                kept = [path for path in self.added if path not in self.dropped]
+                return done(0, "".join(f"{path}\0" for path in kept))
             case "ls-tree":
                 return done(0, self.listed)
             case "write-tree":
@@ -96,11 +114,11 @@ class FakeGit:
 
     def _tip(self) -> subprocess.CompletedProcess[str]:
         tip = self.tips.pop(0) if len(self.tips) > 1 else self.tips[0]
-        if tip is None:
-            return done(2)
         if isinstance(tip, int):
             return done(tip, stderr="fatal: could not read from remote")
-        return done(0, f"{tip}\trefs/heads/{BRANCH}\n")
+        decoy = f"{MOVED}\trefs/heads/a/refs/heads/{BRANCH}\n" if self.lookalike else ""
+        exact = f"{tip}\trefs/heads/{BRANCH}\n" if tip is not None else ""
+        return done(0, decoy + exact) if decoy or exact else done(2)
 
     def _push(self) -> subprocess.CompletedProcess[str]:
         result = self.pushes.pop(0) if len(self.pushes) > 1 else self.pushes[0]
@@ -203,6 +221,8 @@ def test_every_git_call_runs_with_a_scrubbed_environment_and_no_hooks(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, source: Path
 ) -> None:
     fake = FakeGit()
+    monkeypatch.setenv("GIT_CONFIG_KEY_0", "remote.origin.pushurl")
+    monkeypatch.setenv("GIT_CONFIG_VALUE_0", "/elsewhere")
 
     write(tmp_path, fake, monkeypatch, add={"a.json": source})
 
@@ -231,6 +251,39 @@ def test_later_write_builds_on_the_fetched_tip(
     ]
     assert fake.commands("read-tree") == [["read-tree", TIP]]
     assert fake.commands("commit-tree") == [["commit-tree", "new-tree", "-p", TIP, "-m", "record"]]
+
+
+def test_only_the_exact_branch_ref_is_taken_as_the_tip(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, source: Path
+) -> None:
+    fake = FakeGit(lookalike=True)
+
+    write(tmp_path, fake, monkeypatch, add={"a.json": source})
+
+    assert fake.commands("read-tree") == [["read-tree", TIP]]
+
+
+def test_lookalike_ref_alone_counts_as_an_absent_branch(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, source: Path
+) -> None:
+    fake = FakeGit(tips=[None], lookalike=True)
+
+    write(tmp_path, fake, monkeypatch, add={"a.json": source})
+
+    assert fake.commands("fetch") == []
+    assert fake.commands("read-tree") == [["read-tree", "--empty"]]
+
+
+def test_path_git_drops_from_the_tree_fails_before_any_push(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, source: Path
+) -> None:
+    fake = FakeGit(dropped=("../x",))
+
+    with pytest.raises(DataBranchError, match=r"not a valid path in a git tree: \.\./x"):
+        write(tmp_path, fake, monkeypatch, add={"a.json": source, "../x": source})
+
+    assert fake.commands("commit-tree") == []
+    assert fake.commands("push") == []
 
 
 def test_delete_predicate_removes_only_matched_paths_of_the_tip(
@@ -302,7 +355,9 @@ def test_gives_up_after_ten_attempts(
 ) -> None:
     fake = FakeGit(pushes=[FETCH_FIRST])
 
-    with pytest.raises(DataBranchError, match="after 10 tries"):
+    with pytest.raises(
+        DataBranchError, match="still rejected after 10 tries as the branch tip kept moving"
+    ):
         write(tmp_path, fake, monkeypatch, add={"a.json": source})
 
     assert len(fake.commands("push")) == 10

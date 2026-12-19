@@ -175,6 +175,63 @@ def test_clean_filter_and_pre_push_hook_in_the_checkout_do_not_run(
     assert git(remote, "show", f"{BRANCH}:deploys/pypi/a.json") == '{"kind": "deployed"}'
 
 
+@pytest.mark.parametrize(
+    "config",
+    [
+        {"GIT_CONFIG_COUNT": "1", "GIT_CONFIG_KEY_0": "remote.origin.pushurl"},
+        {"GIT_CONFIG_PARAMETERS": "'remote.origin.pushurl'='{decoy}'"},
+    ],
+    ids=["count", "parameters"],
+)
+def test_inherited_git_config_does_not_redirect_the_push(
+    tmp_path: Path,
+    remote: Path,
+    checkout: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    config: dict[str, str],
+) -> None:
+    decoy = tmp_path / "decoy.git"
+    git(tmp_path, "init", "--quiet", "--bare", str(decoy))
+    source = event(tmp_path, "a.json")
+    with monkeypatch.context() as env:
+        for name, value in config.items():
+            env.setenv(name, value.format(decoy=decoy))
+        if "GIT_CONFIG_COUNT" in config:
+            env.setenv("GIT_CONFIG_VALUE_0", str(decoy))
+        write(checkout, add={"deploys/pypi/a.json": source})
+
+    assert files_on_branch(remote) == ["deploys/pypi/a.json"]
+    assert git(decoy, "for-each-ref") == ""
+
+
+def test_lookalike_ref_on_the_remote_is_not_taken_for_the_branch(
+    tmp_path: Path, remote: Path, checkout: Path
+) -> None:
+    (checkout / "evil.json").write_text("{}\n", encoding="utf-8")
+    git(checkout, "add", "evil.json")
+    git(checkout, "commit", "--quiet", "-m", "evil")
+    git(checkout, "push", "--quiet", "origin", f"HEAD:refs/heads/a/refs/heads/{BRANCH}")
+    git(checkout, "reset", "--quiet", "--hard", "origin/main")
+
+    first = write(checkout, add={"deploys/pypi/a.json": event(tmp_path, "a.json")})
+    write(checkout, add={"deploys/pypi/b.json": event(tmp_path, "b.json")})
+
+    assert files_on_branch(remote) == ["deploys/pypi/a.json", "deploys/pypi/b.json"]
+    assert git(remote, "rev-list", "--max-parents=0", BRANCH) == first
+
+
+@pytest.mark.parametrize("path", ["../x", "/abs", ".git/x", "a//b", "deploys/"])
+def test_path_git_cannot_store_fails_before_any_push(
+    tmp_path: Path, remote: Path, checkout: Path, path: str
+) -> None:
+    source = event(tmp_path, "a.json")
+
+    with pytest.raises(DataBranchError, match="not a valid path"):
+        write(checkout, add={"deploys/pypi/a.json": source, path: source})
+
+    assert git(remote, "for-each-ref", "--format=%(refname)") == "refs/heads/main"
+
+
 @pytest.mark.parametrize("name", ["bad..name", "-leading-dash", "@{-1}", "HEAD"])
 def test_refuses_a_name_git_rejects_as_a_branch(
     tmp_path: Path, remote: Path, checkout: Path, name: str

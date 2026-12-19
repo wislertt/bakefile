@@ -1,4 +1,5 @@
 import contextlib
+import os
 import random
 import subprocess
 import tempfile
@@ -12,7 +13,7 @@ BRANCH_SETTING = "bake_data_branch"
 MAX_ATTEMPTS = 10
 MAX_JITTER_SECONDS = 0.5
 
-# an inherited value of any of these would point the write at another repo, index or namespace
+# an inherited value of any of these would redirect the write or run a program with the token
 _SCRUBBED_ENV = (
     "GIT_DIR",
     "GIT_WORK_TREE",
@@ -20,7 +21,13 @@ _SCRUBBED_ENV = (
     "GIT_OBJECT_DIRECTORY",
     "GIT_ALTERNATE_OBJECT_DIRECTORIES",
     "GIT_NAMESPACE",
+    "GIT_CONFIG_PARAMETERS",
+    "GIT_CONFIG_COUNT",
+    "GIT_SSH_COMMAND",
+    "GIT_ASKPASS",
+    "GIT_EXEC_PATH",
 )
+_SCRUBBED_ENV_PREFIXES = ("GIT_CONFIG_KEY_", "GIT_CONFIG_VALUE_")
 _IDENTITY_ENV = {
     "GIT_AUTHOR_NAME": "github-actions[bot]",
     "GIT_AUTHOR_EMAIL": "41898282+github-actions[bot]@users.noreply.github.com",
@@ -53,7 +60,8 @@ class _Git:
     def run(
         self, *args: str, index: bool = False, stdin: Path | None = None
     ) -> subprocess.CompletedProcess[str]:
-        env: dict[str, str | None] = dict.fromkeys(_SCRUBBED_ENV) | _IDENTITY_ENV
+        inherited = [name for name in os.environ if name.startswith(_SCRUBBED_ENV_PREFIXES)]
+        env: dict[str, str | None] = dict.fromkeys([*_SCRUBBED_ENV, *inherited]) | _IDENTITY_ENV
         if index:
             env["GIT_INDEX_FILE"] = str(self.index)
         command = [
@@ -118,7 +126,8 @@ def write_data_branch(
             if attempt < MAX_ATTEMPTS:
                 time.sleep(random.uniform(0, MAX_JITTER_SECONDS))
         raise DataBranchError(
-            branch, f"the push was still rejected as not a fast-forward after {MAX_ATTEMPTS} tries"
+            branch,
+            f"the push was still rejected after {MAX_ATTEMPTS} tries as the branch tip kept moving",
         )
 
 
@@ -149,7 +158,13 @@ def _remote_tip(git: _Git, remote: str) -> str | None:
         return None
     if listed.returncode != 0:
         raise DataBranchError(git.branch, f"git ls-remote failed: {listed.stderr.strip()}")
-    return listed.stdout.split()[0]
+    ref = f"refs/heads/{git.branch}"
+    # ls-remote matches by suffix, so refs/heads/a/refs/heads/<branch> is listed too
+    for line in listed.stdout.splitlines():
+        sha, _, name = line.partition("\t")
+        if name == ref:
+            return sha
+    return None
 
 
 def _fetch_tip(git: _Git, remote: str) -> str | None:
@@ -191,7 +206,19 @@ def _build_tree(
         entries = [f"100644 {sha}\t{path}" for path, sha in blobs.items()]
         stdin = git.stdin_file("additions", entries)
         git.out("update-index", "--add", "-z", "--index-info", index=True, stdin=stdin)
-    return git.out("write-tree", index=True)
+    tree = git.out("write-tree", index=True)
+    _refuse_dropped_paths(git, tree, blobs)
+    return tree
+
+
+def _refuse_dropped_paths(git: _Git, tree: str, blobs: Mapping[str, str]) -> None:
+    if not blobs:
+        return
+    # update-index skips a path it cannot store (../x, .git/x, a//b) and still exits 0
+    stored = set(git.out("ls-tree", "-r", "-z", "--name-only", tree).split("\0"))
+    dropped = [path for path in blobs if path not in stored]
+    if dropped:
+        raise DataBranchError(git.branch, f"not a valid path in a git tree: {', '.join(dropped)}")
 
 
 def _lost_race(git: _Git, remote: str, tip: str | None, rejection: str) -> bool:
