@@ -210,6 +210,7 @@ Available in `tests/conftest.py`:
 3. **Mock subprocess calls** - In unit tests, use `unittest.mock.patch` or fixture-based mocks
 4. **Use descriptive test names** - `test_<what>_<expected_outcome>` format
 5. **Keep tests focused** - One assertion per test when possible
+6. **Build expected paths from `Path`** - `f"Kept {Path('.github/a.yml')}"`, not a `/` literal: Windows prints `\`, and only CI runs Windows
 
 ### Test Organization
 
