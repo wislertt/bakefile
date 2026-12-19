@@ -43,4 +43,5 @@ Status: resolved
 
 ## Comments
 
-- 2026-12-19, implement run: built as specified, except: `deploy --plan` hides the empty `settle` phase (bake hides every phase with no step; the box stays open, the phase is there and shows once it has a step), part 1 is a phase named `send`, the `_get_production_envs()` default sits on `_DeployableSpace` so a stack's override wins in any base order, and a `GITHUB_*` value that fails validation writes no event (only a lead-time failure writes one with `lead_time_source: none`). See the spec's Further Notes.
+- 2026-12-19, implement run: built as specified, except: `deploy --plan` hides the empty `settle` phase (bake hides every phase with no step; the box stays open, the phase is there and shows once it has a step), part 1 is a phase named `send`, and the `_get_production_envs()` default sits on `_DeployableSpace` so a stack's override wins in any base order. See the spec's Further Notes.
+- 2026-12-19, review fix: an unreadable `GITHUB_*` value or HEAD now writes the event with that field empty and `lead_time_source: none`, as the last box says; a `deploy` with no part-1 step now writes `deployed`.

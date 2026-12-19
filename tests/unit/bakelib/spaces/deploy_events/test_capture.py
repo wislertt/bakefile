@@ -25,6 +25,7 @@ from bakelib import (
 )
 from bakelib.spaces.base import BaseSpace
 from bakelib.spaces.base.deployable import DEPLOY_PHASES
+from bakelib.spaces.deploy_events import space as space_module
 from bakelib.spaces.deploy_events.event import DeployEvent
 from bakelib.spaces.lib.publisher import Publisher
 from bakelib.spaces.lib.space import BaseLibSpace
@@ -56,6 +57,10 @@ def _kinds() -> list[str]:
 
 def _summary(ctx: Context) -> str:
     return "\n".join(plain_text(entry) for entry in ctx.summary.entries)
+
+
+def _no_write(event: DeployEvent) -> Path:
+    raise RuntimeError(f"disk gone before {event.kind}")
 
 
 def _sees_deployed(seen: list[list[str]]) -> Callable[[], None]:
@@ -144,6 +149,11 @@ class Lib(BaseLibSpace):
 
 
 class PlainFirst(DeployEventsSpace, Plain): ...
+
+
+class LeadTimed(PlainFirst):
+    def _with_lead_time(self, event: DeployEvent) -> DeployEvent:
+        raise AssertionError(f"no lead time without a readable {event.ref!r}")
 
 
 class PlainLast(Plain, DeployEventsSpace): ...
@@ -265,13 +275,25 @@ class TestDeployed:
         assert deployed.exit_code == checked.exit_code == 0
         assert _kinds() == ["deployed"]
 
-    def test_a_deploy_with_no_steps_records_nothing(self, real_ctx: Context) -> None:
+    def test_a_deploy_with_no_steps_still_writes_deployed(self, real_ctx: Context) -> None:
         class Empty(DeployEventsSpace, BaseDeployableSpace): ...
 
         result = invoke(Empty(), ["deploy"], real_ctx)
 
         assert result.exit_code == 0, result.output
-        assert not EVENTS.exists()
+        assert _kinds() == ["deployed"]
+
+    def test_a_deploy_with_only_settle_steps_writes_deployed_first(self, real_ctx: Context) -> None:
+        class SettleOnly(DeployEventsSpace, BaseDeployableSpace):
+            def _get_deploy_steps(self, **options: object) -> Steps[Step]:
+                wait = Step(_sees_deployed(seen), at="settle")
+                return super()._get_deploy_steps(**options).add({"wait": wait})
+
+        seen: list[list[str]] = []
+        result = invoke(SettleOnly(), ["deploy"], real_ctx)
+
+        assert result.exit_code == 0, result.output
+        assert seen == [["deployed"]]
 
     def test_the_event_carries_the_github_run(self, real_ctx: Context) -> None:
         result = invoke(VersionedFirst(), ["deploy", "--version", "1.2.3"], real_ctx)
@@ -339,15 +361,16 @@ class TestSettle:
     def test_a_check_failed_that_cannot_be_recorded_warns(
         self, real_ctx: Context, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        def unset_then_fail() -> None:
-            monkeypatch.delenv("GITHUB_REF")
+        def break_writes_then_fail() -> None:
+            monkeypatch.setattr(space_module, "_write", _no_write)
             _fail()
 
-        result = invoke(PlainFirst(settle={"wait": Step(unset_then_fail)}), ["deploy"], real_ctx)
+        settle = {"wait": Step(break_writes_then_fail)}
+        result = invoke(PlainFirst(settle=settle), ["deploy"], real_ctx)
 
         assert result.exit_code == 1
         assert _kinds() == ["deployed"]
-        assert "Recorded no check-failed event: GITHUB_REF is not set" in strip_ansi(result.output)
+        assert "Recorded no check-failed event: disk gone" in strip_ansi(result.output)
 
     def test_bd_puts_build_first_and_settle_last(self, real_ctx: Context) -> None:
         class Built(PlainFirst):
@@ -487,12 +510,52 @@ def test_each_stack_counts_its_registry_as_production(
 
 @pytest.mark.usefixtures("github")
 class TestRecordFailures:
-    def test_a_bad_github_variable_warns_and_records_nothing(
+    def test_a_bad_github_variable_writes_the_event_with_that_field_empty(
         self, real_ctx: Context, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        monkeypatch.setenv("GITHUB_REF", "main; rm -rf /")
+        monkeypatch.setenv("GITHUB_REF", "refs/heads/caf\u00e9@x")
+
+        result = invoke(LeadTimed(), ["deploy"], real_ctx)
+
+        assert result.exit_code == 0, result.output
+        (event,) = _events()
+        assert (event["ref"], event["repo"], event["lead_time_source"]) == (
+            "",
+            "octo/widgets",
+            "none",
+        )
+        assert "The deployed event has an empty ref: not a valid git ref" in _summary(real_ctx)
+        assert "no lead time" not in _summary(real_ctx)
+
+    def test_a_missing_run_id_empties_the_run_id_and_run_url(
+        self, real_ctx: Context, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.delenv("GITHUB_RUN_ID")
 
         result = invoke(PlainFirst(), ["deploy"], real_ctx)
+
+        assert result.exit_code == 0, result.output
+        (event,) = _events()
+        assert (event["run_id"], event["run_url"]) == ("", "")
+        assert "The deployed event has an empty run_id: GITHUB_RUN_ID is not set" in _summary(
+            real_ctx
+        )
+
+    def test_a_failed_rev_parse_empties_the_sha(self, real_ctx: Context) -> None:
+        failure = subprocess.CalledProcessError(128, ["git", "rev-parse", "HEAD"])
+        with patch.object(space_module, "_checked_out_sha", side_effect=failure):
+            result = invoke(PlainFirst(), ["deploy"], real_ctx)
+
+        assert result.exit_code == 0, result.output
+        assert [event["sha"] for event in _events()] == [""]
+        assert "The deployed event has an empty sha" in _summary(real_ctx)
+
+    def test_a_bad_env_still_records_nothing(self, real_ctx: Context) -> None:
+        class BadEnv(PlainFirst):
+            def _deploy_event_env(self) -> str:
+                return "../prod"
+
+        result = invoke(BadEnv(), ["deploy"], real_ctx)
 
         assert result.exit_code == 0, result.output
         assert "Recorded no deployed event" in _summary(real_ctx)
@@ -517,13 +580,18 @@ class TestRecordFailures:
         assert result.exit_code == 0, result.output
         assert "Recorded no deployed event" in _summary(real_ctx)
 
+    def test_any_write_error_only_warns(self, real_ctx: Context) -> None:
+        with patch.object(space_module, "_write", _no_write):
+            result = invoke(PlainFirst(), ["deploy"], real_ctx)
+
+        assert result.exit_code == 0, result.output
+        assert "Recorded no deployed event: disk gone" in _summary(real_ctx)
+
 
 def test_the_sha_is_the_checked_out_head() -> None:
-    from bakelib.spaces.deploy_events import space
-
     completed = subprocess.CompletedProcess([], 0, stdout=f"{SHA}\n")
-    with patch.object(space.subprocess, "run", return_value=completed) as run:
-        assert space._checked_out_sha() == SHA
+    with patch.object(space_module.subprocess, "run", return_value=completed) as run:
+        assert space_module._checked_out_sha() == SHA
 
     assert run.call_args.args[0] == ["git", "rev-parse", "HEAD"]
 

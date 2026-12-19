@@ -19,7 +19,17 @@ from bakelib.spaces.base.deployable import (
     _DeployableSpace,
 )
 
-from .event import DeployEvent, EventKind, is_pre_release
+from .event import (
+    DeployEvent,
+    EventKind,
+    check_event_name,
+    check_number,
+    check_ref,
+    check_repo,
+    check_server,
+    check_sha,
+    is_pre_release,
+)
 
 DEPLOY_EVENTS_DIR = Path("deploy-events")
 RECORD_STEP = "record-event"
@@ -70,19 +80,20 @@ class _Recorder:
         if self.space.ctx.dry_run or self.dry_run:
             return Skip("a dry run records no event")
         try:
-            event = self.space._new_deploy_event(kind, self.env, self.version)
+            event, unreadable = self.space._new_deploy_event(kind, self.env, self.version)
         except Exception as exc:
             return Warn(f"Recorded no {kind} event: {exc}")
-        warning = None
-        try:
-            event = self.space._with_lead_time(event)
-        except Exception as exc:
-            warning = f"The {kind} event has no lead time: {exc}"
+        warnings = [f"The {kind} event has an empty {f}: {why}" for f, why in unreadable.items()]
+        if not unreadable:
+            try:
+                event = self.space._with_lead_time(event)
+            except Exception as exc:
+                warnings.append(f"The {kind} event has no lead time: {exc}")
         try:
             _write(event)
-        except OSError as exc:
+        except Exception as exc:
             return Warn(f"Recorded no {kind} event: {exc}")
-        return Warn(warning) if warning else None
+        return Warn("; ".join(warnings)) if warnings else None
 
     def note_check_failed(self, name: str) -> None:
         with self.lock:
@@ -142,8 +153,6 @@ class DeployEventsSpace(_DeployableSpace):
 
     def _with_deployed_event(self, steps: Steps[Step], recorder: _Recorder) -> Steps[Step]:
         part_one = tuple(name for name, step in steps.items() if step.at != SETTLE_PHASE)
-        if not part_one:
-            return steps
         for name, step in list(steps.items()):
             if step.at == SETTLE_PHASE:
                 steps.replace(name, run=_noting_failure(step.run, recorder.settle_failed))
@@ -176,22 +185,36 @@ class DeployEventsSpace(_DeployableSpace):
             }
         )
 
-    def _new_deploy_event(self, kind: EventKind, env: str, version: str | None) -> DeployEvent:
-        repo, run_id = _github("REPOSITORY"), _github("RUN_ID")
-        return DeployEvent(
+    def _new_deploy_event(
+        self, kind: EventKind, env: str, version: str | None
+    ) -> tuple[DeployEvent, dict[str, str]]:
+        unreadable: dict[str, str] = {}
+
+        def read(field: str, value: Callable[[], str], check: Callable[[str], str]) -> str:
+            try:
+                return check(value())
+            except Exception as exc:
+                unreadable[field] = str(exc)
+                return ""
+
+        repo = read("repo", partial(_github, "REPOSITORY"), check_repo)
+        run_id = read("run_id", partial(_github, "RUN_ID"), check_number)
+        server = read("run_url", partial(_github, "SERVER_URL"), check_server)
+        event = DeployEvent(
             repo=repo,
             env=env,
             version=version,
-            sha=_checked_out_sha(),
-            ref=_github("REF"),
-            event_name=_github("EVENT_NAME"),
+            sha=read("sha", _checked_out_sha, check_sha),
+            ref=read("ref", partial(_github, "REF"), check_ref),
+            event_name=read("event_name", partial(_github, "EVENT_NAME"), check_event_name),
             kind=kind,
             time=datetime.now(UTC).replace(microsecond=0),
             run_id=run_id,
-            run_attempt=_github("RUN_ATTEMPT"),
-            run_url=f"{_github('SERVER_URL')}/{repo}/actions/runs/{run_id}",
+            run_attempt=read("run_attempt", partial(_github, "RUN_ATTEMPT"), check_number),
+            run_url=f"{server}/{repo}/actions/runs/{run_id}" if server and repo and run_id else "",
             production=env in self._get_production_envs() and not is_pre_release(version),
         )
+        return event, unreadable
 
     def _with_lead_time(self, event: DeployEvent) -> DeployEvent:
         return event

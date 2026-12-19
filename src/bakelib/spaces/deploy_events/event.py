@@ -1,4 +1,5 @@
 import re
+from collections.abc import Callable
 from datetime import datetime, timedelta
 from typing import Annotated, Literal, Self
 
@@ -14,7 +15,6 @@ from pydantic import (
 EventKind = Literal["deployed", "check-passed", "check-failed"]
 LeadTimeSource = Literal["none"]
 MAX_EVENT_BYTES = 64 * 1024
-# ticket 04 fills range_start, fixes and changes; until then every event has no lead time
 NO_LEAD_TIME: LeadTimeSource = "none"
 
 _NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,99}")
@@ -30,13 +30,18 @@ _TAG = re.compile(r"v[0-9]+\.[0-9]+\.[0-9]+")
 _PEP440_PRE = re.compile(r"[0-9](?:a|b|rc)[0-9]+|\.dev[0-9]+")
 
 
-def _matching(pattern: re.Pattern[str], what: str) -> AfterValidator:
+def _matching(pattern: re.Pattern[str], what: str) -> Callable[[str], str]:
     def check(value: str) -> str:
         if not pattern.fullmatch(value) or ".." in value:
             raise ValueError(f"not a valid {what}: {value!r}")
         return value
 
-    return AfterValidator(check)
+    return check
+
+
+# an unreadable GITHUB_* value or HEAD leaves its field empty rather than dropping the event
+def _empty_or(check: Callable[[str], str]) -> AfterValidator:
+    return AfterValidator(lambda value: value and check(value))
 
 
 def _utc(value: datetime) -> datetime:
@@ -45,10 +50,16 @@ def _utc(value: datetime) -> datetime:
     return value
 
 
-Name = Annotated[str, _matching(_NAME, "name")]
-Version = Annotated[str, _matching(_VERSION, "version")]
-Sha = Annotated[str, _matching(_SHA, "commit sha")]
-Number = Annotated[str, _matching(_NUMBER, "number")]
+check_sha = _matching(_SHA, "commit sha")
+check_repo = _matching(_REPO, "repository")
+check_ref = _matching(_REF, "git ref")
+check_event_name = _matching(_EVENT_NAME, "GitHub event name")
+check_number = _matching(_NUMBER, "number")
+check_server = _matching(_SERVER, "GitHub server URL")
+
+Name = Annotated[str, AfterValidator(_matching(_NAME, "name"))]
+Version = Annotated[str, AfterValidator(_matching(_VERSION, "version"))]
+Sha = Annotated[str, AfterValidator(check_sha)]
 UtcTime = Annotated[
     datetime,
     AfterValidator(_utc),
@@ -70,25 +81,27 @@ class DeployEvent(BaseModel):
     )
 
     schema_: Literal[1] = Field(1, alias="schema")
-    repo: Annotated[str, _matching(_REPO, "repository")]
+    repo: Annotated[str, _empty_or(check_repo)]
     env: Name
     version: Version | None
-    sha: Sha
-    ref: Annotated[str, _matching(_REF, "git ref")]
-    event_name: Annotated[str, _matching(_EVENT_NAME, "GitHub event name")]
+    sha: Annotated[str, _empty_or(check_sha)]
+    ref: Annotated[str, _empty_or(check_ref)]
+    event_name: Annotated[str, _empty_or(check_event_name)]
     kind: EventKind
     time: UtcTime
-    run_id: Number
-    run_attempt: Number
+    run_id: Annotated[str, _empty_or(check_number)]
+    run_attempt: Annotated[str, _empty_or(check_number)]
     run_url: str
     production: bool
     range_start: Sha | None = None
-    fixes: tuple[Annotated[str, _matching(_TAG, "release tag")], ...] = ()
+    fixes: tuple[Annotated[str, AfterValidator(_matching(_TAG, "release tag"))], ...] = ()
     changes: tuple[Change, ...] = ()
     lead_time_source: LeadTimeSource = NO_LEAD_TIME
 
     @model_validator(mode="after")
     def _run_url_names_the_run(self) -> Self:
+        if not self.run_url:
+            return self
         server, _, rest = self.run_url.partition(f"/{self.repo}/actions/runs/")
         if not _SERVER.fullmatch(server) or rest != self.run_id:
             raise ValueError(f"run_url is not this repository's run {self.run_id}: {self.run_url}")

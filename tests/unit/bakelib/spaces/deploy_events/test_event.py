@@ -72,6 +72,7 @@ def test_a_version_may_be_absent() -> None:
         ("version", "1..2"),
         ("version", ""),
         ("kind", "exploded"),
+        ("kind", ""),
         ("sha", "xyz"),
         ("sha", "A" * 40),
         ("repo", "octo"),
@@ -94,6 +95,13 @@ def test_a_version_may_be_absent() -> None:
 def test_refuses_a_bad_field(field: str, value: object) -> None:
     with pytest.raises(ValidationError):
         DeployEvent(**_fields(**{field: value}))
+
+
+@pytest.mark.parametrize("field", ["repo", "sha", "ref", "event_name", "run_id", "run_attempt"])
+def test_an_unreadable_body_field_may_be_empty(field: str) -> None:
+    event = DeployEvent(**_fields(**{field: "", "run_url": ""}))
+
+    assert getattr(event, field) == ""
 
 
 def test_refuses_an_unknown_field() -> None:
