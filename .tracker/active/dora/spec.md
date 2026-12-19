@@ -71,7 +71,7 @@ Nothing changes for a repo that does not add the Space, apart from the squash co
 7. **`deployed` is always recorded** once part 1 passes, checks or no checks; only the check events are absent when a deploy has no checks.
 8. **Every name in "Accepted names" is accepted**, `settle` included.
 
-9. **npm waits in `settle` (Q21).** npm's wait for its last Publish phase moves from `check-deploy` into `settle`, leaving `check-deploy` one check with no retry; the waits between Publish phases stay in part 1. Ticket 07.
+9. **Registry waits move into `settle` (Q21).** A Library's wait for the Registry to show its upload moves from `check-deploy` into `settle`, leaving `check-deploy` one check with no retry: npm's wait for its last Publish phase (the maintainer), and PyPI's and crates.io's by the same rule (the COO). npm's waits between Publish phases stay in part 1. Ticket 07.
 
 Carried from the design (2026-12-19): DORA counts production only; no rework rate; no revert detection (a revert carries `Regressed-in` like any fix); no GitHub Deployments; a failed `check-deploy` after a passing `deploy` is a change failure (Q18); a release counts once; storage in plain git, not issue comments.
 
