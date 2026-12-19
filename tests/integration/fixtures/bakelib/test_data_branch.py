@@ -1,0 +1,308 @@
+import subprocess
+from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+
+import pytest
+
+from bake import Context, context
+from bakelib.utils.data_branch import DataBranchError, write_data_branch
+
+BRANCH = "bake-data"
+
+
+def git(cwd: Path, *args: str) -> str:
+    return subprocess.run(
+        ["git", *args], cwd=cwd, check=True, capture_output=True, text=True
+    ).stdout.strip()
+
+
+@pytest.fixture(autouse=True)
+def isolate_git_config(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    config = tmp_path / "gitconfig"
+    config.write_text("[user]\n\tname = Test\n\temail = test@example.com\n", encoding="utf-8")
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(config))
+    monkeypatch.setenv("GIT_CONFIG_NOSYSTEM", "1")
+
+
+def make_remote(tmp_path: Path) -> Path:
+    remote = tmp_path / "remote.git"
+    git(tmp_path, "init", "--quiet", "--bare", "--initial-branch=main", str(remote))
+    seed = tmp_path / "seed"
+    git(tmp_path, "clone", "--quiet", str(remote), str(seed))
+    (seed / "README.md").write_text("main\n", encoding="utf-8")
+    git(seed, "add", "README.md")
+    git(seed, "commit", "--quiet", "-m", "main")
+    git(seed, "push", "--quiet", "origin", "HEAD:main")
+    return remote
+
+
+def clone(tmp_path: Path, remote: Path, name: str) -> Path:
+    checkout = tmp_path / name
+    git(tmp_path, "clone", "--quiet", str(remote), str(checkout))
+    return checkout
+
+
+@pytest.fixture
+def remote(tmp_path: Path) -> Path:
+    return make_remote(tmp_path)
+
+
+@pytest.fixture
+def checkout(tmp_path: Path, remote: Path) -> Path:
+    return clone(tmp_path, remote, "checkout")
+
+
+def event(tmp_path: Path, name: str, text: str = "{}\n") -> Path:
+    path = tmp_path / "events" / name
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text, encoding="utf-8")
+    return path
+
+
+def write(checkout: Path, **kwargs) -> str | None:
+    return write_data_branch(
+        context(chdir=checkout), BRANCH, message="record", cwd=checkout, **kwargs
+    )
+
+
+def files_on_branch(remote: Path) -> list[str]:
+    return git(remote, "ls-tree", "-r", "--name-only", BRANCH).splitlines()
+
+
+def test_first_write_creates_a_root_commit_with_only_the_given_files(
+    tmp_path: Path, remote: Path, checkout: Path
+) -> None:
+    commit = write(checkout, add={"deploys/pypi/a.json": event(tmp_path, "a.json")})
+
+    assert commit == git(remote, "rev-parse", BRANCH)
+    assert files_on_branch(remote) == ["deploys/pypi/a.json"]
+    assert git(remote, "rev-list", BRANCH).splitlines() == [commit]
+    unrelated = subprocess.run(["git", "merge-base", BRANCH, "main"], cwd=remote, check=False)
+    assert unrelated.returncode == 1
+
+
+def test_later_write_keeps_existing_files_and_deletes_only_matched_paths(
+    tmp_path: Path, remote: Path, checkout: Path
+) -> None:
+    write(
+        checkout,
+        add={
+            "deploys/pypi/old.json": event(tmp_path, "old.json"),
+            "deploys/pypi/keep.json": event(tmp_path, "keep.json"),
+        },
+    )
+
+    write(
+        checkout,
+        add={"deploys/pypi/new.json": event(tmp_path, "new.json")},
+        delete=lambda path: path.endswith("old.json"),
+    )
+
+    assert files_on_branch(remote) == ["deploys/pypi/keep.json", "deploys/pypi/new.json"]
+    assert len(git(remote, "rev-list", BRANCH).splitlines()) == 2
+
+
+def test_write_that_changes_nothing_creates_no_commit(
+    tmp_path: Path, remote: Path, checkout: Path
+) -> None:
+    first = write(checkout, add={"deploys/pypi/a.json": event(tmp_path, "a.json")})
+
+    again = write(checkout, add={"deploys/pypi/a.json": event(tmp_path, "a.json")})
+
+    assert again is None
+    assert git(remote, "rev-parse", BRANCH) == first
+
+
+def test_write_with_nothing_to_add_leaves_an_absent_branch_absent(
+    remote: Path, checkout: Path
+) -> None:
+    assert write(checkout, delete=lambda _: True) is None
+    assert git(remote, "branch", "--list", BRANCH) == ""
+
+
+def test_write_leaves_the_checkout_untouched(tmp_path: Path, checkout: Path) -> None:
+    (checkout / "staged.txt").write_text("staged\n", encoding="utf-8")
+    git(checkout, "add", "staged.txt")
+    (checkout / "README.md").write_text("dirty\n", encoding="utf-8")
+    before = (git(checkout, "rev-parse", "HEAD"), git(checkout, "status", "--porcelain"))
+    index_before = (checkout / ".git" / "index").read_bytes()
+
+    write(checkout, add={"deploys/pypi/a.json": event(tmp_path, "a.json")})
+
+    assert (git(checkout, "rev-parse", "HEAD"), git(checkout, "status", "--porcelain")) == before
+    assert (checkout / ".git" / "index").read_bytes() == index_before
+    assert (checkout / "README.md").read_text(encoding="utf-8") == "dirty\n"
+
+
+def test_inherited_git_variables_change_nothing(
+    tmp_path: Path, remote: Path, checkout: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    decoy = tmp_path / "decoy"
+    git(tmp_path, "init", "--quiet", str(decoy))
+    source = event(tmp_path, "a.json")
+    with monkeypatch.context() as env:
+        env.setenv("GIT_DIR", str(decoy / ".git"))
+        env.setenv("GIT_WORK_TREE", str(decoy))
+        env.setenv("GIT_INDEX_FILE", str(tmp_path / "decoy-index"))
+        env.setenv("GIT_OBJECT_DIRECTORY", str(tmp_path / "decoy-objects"))
+        env.setenv("GIT_ALTERNATE_OBJECT_DIRECTORIES", str(tmp_path / "decoy-alternates"))
+        env.setenv("GIT_NAMESPACE", "decoy")
+        write(checkout, add={"deploys/pypi/a.json": source})
+
+    assert files_on_branch(remote) == ["deploys/pypi/a.json"]
+    assert git(decoy, "for-each-ref") == ""
+    assert not (tmp_path / "decoy-index").exists()
+    assert not (tmp_path / "decoy-objects").exists()
+
+
+def test_clean_filter_and_pre_push_hook_in_the_checkout_do_not_run(
+    tmp_path: Path, remote: Path, checkout: Path
+) -> None:
+    marker = tmp_path / "ran"
+    (checkout / ".gitattributes").write_text("*.json filter=spy\n", encoding="utf-8")
+    git(checkout, "config", "filter.spy.clean", f"touch '{marker}'; cat")
+    hook = checkout / ".git" / "hooks" / "pre-push"
+    hook.write_text(f"#!/bin/sh\ntouch '{marker}'\nexit 1\n", encoding="utf-8")
+    hook.chmod(0o755)
+    source = checkout / "deploy-events" / "a.json"
+    source.parent.mkdir()
+    source.write_text('{"kind": "deployed"}\n', encoding="utf-8")
+
+    write(checkout, add={"deploys/pypi/a.json": source})
+
+    assert not marker.exists()
+    assert git(remote, "show", f"{BRANCH}:deploys/pypi/a.json") == '{"kind": "deployed"}'
+
+
+@pytest.mark.parametrize("name", ["bad..name", "-leading-dash", "@{-1}", "HEAD"])
+def test_refuses_a_name_git_rejects_as_a_branch(
+    tmp_path: Path, remote: Path, checkout: Path, name: str
+) -> None:
+    with pytest.raises(DataBranchError):
+        write_data_branch(
+            context(chdir=checkout),
+            name,
+            message="record",
+            add={"a.json": event(tmp_path, "a.json")},
+            cwd=checkout,
+        )
+
+    assert git(remote, "for-each-ref", "--format=%(refname)") == "refs/heads/main"
+
+
+def test_refuses_the_checked_out_branch_and_the_default_branch(
+    tmp_path: Path, remote: Path, checkout: Path
+) -> None:
+    git(checkout, "switch", "--quiet", "-c", "work")
+    source = {"a.json": event(tmp_path, "a.json")}
+
+    for name, reason in (("work", "checked out"), ("main", "default branch")):
+        with pytest.raises(DataBranchError, match=reason):
+            write_data_branch(
+                context(chdir=checkout), name, message="record", add=source, cwd=checkout
+            )
+
+    assert git(remote, "for-each-ref", "--format=%(refname)") == "refs/heads/main"
+    assert git(remote, "rev-parse", "main") == git(checkout, "rev-parse", "origin/main")
+
+
+def test_ruleset_rejection_stops_at_once_with_the_named_error(
+    tmp_path: Path, remote: Path, checkout: Path
+) -> None:
+    pushes = tmp_path / "pushes"
+    hook = remote / "hooks" / "pre-receive"
+    # GitHub's ruleset output, as captured in renovatebot/renovate lib/util/git/errors.spec.ts
+    hook.write_text(
+        "#!/bin/sh\n"
+        f"echo push >> '{pushes}'\n"
+        f"echo 'error: GH013: Repository rule violations found for refs/heads/{BRANCH}.' >&2\n"
+        "echo 'Review all repository rules at "
+        f"https://github.com/OWNER/REPO/rules?ref=refs%2Fheads%2F{BRANCH}' >&2\n"
+        "exit 1\n",
+        encoding="utf-8",
+    )
+    hook.chmod(0o755)
+
+    with pytest.raises(DataBranchError) as raised:
+        write(checkout, add={"a.json": event(tmp_path, "a.json")})
+
+    message = str(raised.value)
+    assert "GH013: Repository rule violations found" in message
+    assert f"'{BRANCH}'" in message
+    assert "bake_data_branch" in message
+    assert pushes.read_text(encoding="utf-8").splitlines() == ["push"]
+
+
+class _RacedContext(Context):
+    def __init__(self, *args, rival: Callable[[], object], **kwargs) -> None:
+        super().__init__(*args, **kwargs)
+        self.rival = rival
+        self.pushes = 0
+
+    def run(self, cmd, **kwargs):
+        if "push" in cmd:
+            self.pushes += 1
+            if self.pushes == 1:
+                self.rival()
+        return super().run(cmd, **kwargs)
+
+
+def test_rejected_push_rebuilds_from_the_new_tip_and_lands(
+    tmp_path: Path, remote: Path, checkout: Path
+) -> None:
+    other = clone(tmp_path, remote, "other")
+    write(checkout, add={"deploys/pypi/old.json": event(tmp_path, "old.json")})
+    mock = context(chdir=checkout)
+    raced = _RacedContext(
+        command=mock.command,
+        obj=mock.obj,
+        info_name="raced",
+        rival=lambda: write(other, add={"deploys/pypi/rival.json": event(tmp_path, "rival.json")}),
+    )
+
+    write_data_branch(
+        raced,
+        BRANCH,
+        message="prune",
+        add={"deploys/pypi/mine.json": event(tmp_path, "mine.json")},
+        delete=lambda path: path.endswith("old.json"),
+        cwd=checkout,
+    )
+
+    assert raced.pushes == 2
+    assert files_on_branch(remote) == ["deploys/pypi/mine.json", "deploys/pypi/rival.json"]
+
+
+def test_racing_writers_from_two_clones_all_land(tmp_path: Path, remote: Path) -> None:
+    clones = [clone(tmp_path, remote, "w1"), clone(tmp_path, remote, "w2")]
+
+    def writer(number: int) -> str | None:
+        name = f"deploys/pypi/{number:02}.json"
+        return write(clones[number % 2], add={name: event(tmp_path, f"{number:02}.json")})
+
+    with ThreadPoolExecutor(max_workers=10) as pool:
+        commits = list(pool.map(writer, range(10)))
+
+    assert None not in commits
+    assert files_on_branch(remote) == [f"deploys/pypi/{n:02}.json" for n in range(10)]
+    assert len(git(remote, "rev-list", BRANCH).splitlines()) == 10
+    assert len(git(remote, "rev-list", "--max-parents=0", BRANCH).splitlines()) == 1
+
+
+def test_prune_racing_writers_keeps_every_new_file(
+    tmp_path: Path, remote: Path, checkout: Path
+) -> None:
+    write(checkout, add={f"old/{n}.json": event(tmp_path, f"old{n}.json") for n in range(3)})
+    clones = [clone(tmp_path, remote, "w1"), clone(tmp_path, remote, "w2")]
+
+    def job(number: int) -> str | None:
+        if number == 0:
+            return write(checkout, delete=lambda path: path.startswith("old/"))
+        name = f"new/{number}.json"
+        return write(clones[number % 2], add={name: event(tmp_path, f"new{number}.json")})
+
+    with ThreadPoolExecutor(max_workers=5) as pool:
+        list(pool.map(job, range(5)))
+
+    assert files_on_branch(remote) == [f"new/{n}.json" for n in range(1, 5)]
