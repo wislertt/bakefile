@@ -6,7 +6,7 @@ Status: ready-for-agent
 
 ## What to build
 
-`bake deploy-report` reads every event on the storage branch and writes the four DORA metrics for production deploys and a non-DORA table of successful deploys per Env, from PRs and from `main`, to the run summary (stdout off GitHub), then deletes events older than `deploy_events_keep_days`, as the spec's "Report" section says. An opted-in repo gets `deploy-report.yml`, run monthly and by hand.
+`bake deploy-report` reads every event on the storage branch and writes the five DORA metrics (rework rate included) for production deploys and a non-DORA table of successful deploys per Env, from PRs and from `main`, to the run summary (stdout off GitHub), then deletes events older than `deploy_events_keep_days`, as the spec's "Report" section says. An opted-in repo gets `deploy-report.yml`, run monthly and by hand.
 
 ## Files
 
@@ -22,6 +22,8 @@ Status: ready-for-agent
 - [ ] A release is failed once when a production `check-failed`, from `settle` or `check-deploy`, follows its `deployed`, or a production deploy within `deploy_events_fix_window_days` of it carries a fix naming its tag, or both.
 - [ ] A fix deployed after the window does not mark the release failed.
 - [ ] Recovery runs from the failed release's production deploy to the later of its last fix's production deploy and the next production deploy whose `check-deploy` passed.
+- [ ] Rework rate is rework deploys over production deploys in the report month, each Env and version counted once. A rework deploy is a production deploy whose `fixes` is non-empty, or the first production deploy after a release that had a production `check-failed`, even without a `Regressed-in` trailer.
+- [ ] A month with no production deploys shows no rework rate ("n/a"), never a division by zero.
 - [ ] Non-production events and pre-releases appear only in the per-Env table, split by `event_name` into from PRs and from `main`.
 - [ ] With `GITHUB_STEP_SUMMARY` set the report goes there, else to stdout.
 - [ ] Events older than `deploy_events_keep_days` are deleted in one commit through the helper, after the report is written; `bake -n` deletes nothing; an absent branch reports no deploys and pushes nothing.
@@ -30,5 +32,6 @@ Status: ready-for-agent
 ## Tests
 
 - Unit: the metrics over hand-built event lists, covering each rule above, the window edge, and a release with both a failed check and a fix.
+- Unit: rework rate over hand-built event lists: a deploy with non-empty `fixes` counts as rework; the first production deploy after a release with a production `check-failed` counts as rework without a trailer, and the second one after it does not; a version deployed twice (a re-run) counts once in numerator and denominator; a month with no production deploys shows no rate and raises nothing.
 - Unit: rendered workflow text against `.expected` snapshots.
 - Integration: a temp repo with a local bare `origin` whose storage branch holds events, real read and real prune push.

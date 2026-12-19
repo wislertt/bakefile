@@ -6,7 +6,7 @@ Written on 2026-12-19 from the deploy-event design (agent-home wiki, `dora-zerv-
 
 ## Problem Statement
 
-A maintainer of a zerv-flow repo cannot measure two of the four DORA metrics. Deployment frequency and lead time can be rebuilt from tags, releases and job times, but nothing records which release failed or when it was fixed, so change fail rate and failed deployment recovery time are unknown in every repo that uses the flow. Rebuilding even the first two from GitHub data each month is slow, and it loses what only the deploy job knows: which Env it deployed to, whether that was production, and whether the change went live and stayed healthy.
+A maintainer of a zerv-flow repo cannot measure three of the five DORA metrics. Deployment frequency and lead time can be rebuilt from tags, releases and job times, but nothing records which release failed or when it was fixed, so change fail rate, failed deployment recovery time and rework rate are unknown in every repo that uses the flow. Rebuilding even the first two from GitHub data each month is slow, and it loses what only the deploy job knows: which Env it deployed to, whether that was production, and whether the change went live and stayed healthy.
 
 A deploy also has two parts that today's `deploy` command does not tell apart: sending the change out, and waiting until it is live. A Helm deploy, for example, runs `helm upgrade`, then waits for the rollout and runs post-deploy steps, while its smoke tests stay in `check-deploy`. The moment the change goes out is when lead time ends; a failure while waiting is a change failure, not a failed deployment.
 
@@ -18,7 +18,7 @@ A repo opts in by adding one Space, `DeployEventsSpace`, to its Root bakebook. F
 - In CI, `bake deploy` writes a `deployed` event between part 1 and `settle`. A failed `settle` step writes `check-failed`. `bake check-deploy` writes `check-passed` or `check-failed`. Each event is a small JSON file.
 - A `record-event` job at the end of each workflow that deploys commits that run's event files to a data-only branch, `bake-data` by default, in one commit.
 - A fix PR names the release it fixes with a `Regressed-in: vX.Y.Z` line as the last paragraph of its body. A PR check validates the line, and the squash commit carries it to `main` as a git trailer.
-- A monthly workflow runs `bake deploy-report`, which writes the four DORA metrics for production deploys, and a table of every Env's deploys, to the run summary, then deletes events older than the retention.
+- A monthly workflow runs `bake deploy-report`, which writes the five DORA metrics (deployment frequency, lead time, change fail rate, failed deployment recovery time, rework rate) for production deploys, and a table of every Env's deploys, to the run summary, then deletes events older than the retention.
 
 Nothing changes for a repo that does not add the Space, apart from the squash commit message (see Decisions, 3).
 
@@ -59,6 +59,7 @@ Nothing changes for a repo that does not add the Space, apart from the squash co
 33. As a maintainer, I want to add the steps that wait for my change to go live to a `settle` phase of `deploy`, so that waiting is part of deploying and `check-deploy` stays a health check.
 34. As a maintainer, I want a failed `settle` step to record a change failure, so that a change that went out but never came up counts against the release.
 35. As a maintainer, I want `deploy` to keep exiting non-zero when a `settle` step fails, so that recording never hides a red deploy.
+36. As a maintainer, I want the report to show rework rate, the share of production deploys that are unplanned fixes, so that I see how much of my deploying is spent repairing production, with no new event field to record.
 
 ## Decisions (maintainer, 2026-12-19)
 
@@ -73,8 +74,9 @@ Nothing changes for a repo that does not add the Space, apart from the squash co
 
 9. **Registry waits move into `settle` (Q21).** A Library's wait for the Registry to show its upload moves from `check-deploy` into `settle`, leaving `check-deploy` one check with no retry: npm's wait for its last Publish phase (the maintainer), and PyPI's and crates.io's by the same rule (the COO). npm's waits between Publish phases stay in part 1. Ticket 07.
 10. **Lead time runs from a PR's first commit to its production `deployed` event.** A pre-release deploy from a PR never restarts the clock, and `range_start` only picks which changes are new to a deploy (see "Fixes and lead time").
+11. **The report includes rework rate (Q25, maintainer, 2026-12-19).** DORA's 2024 report (dora.dev) defines it as the share of deployments that are unplanned and made to fix a user-facing problem in production. A rework deploy is a production deploy whose `fixes` is non-empty (it carries a `Regressed-in` trailer), or the first production deploy after a release that had a production `check-failed`, even without a trailer. Rework rate is rework deploys over production deploys in the report month, each Env and version counted once, as deployment frequency counts. It adds no event field: it reads what tickets 02 and 04 already record.
 
-Carried from the design (2026-12-19): DORA counts production only; no rework rate; no revert detection (a revert carries `Regressed-in` like any fix); no GitHub Deployments; a failed `check-deploy` after a passing `deploy` is a change failure (Q18); a release counts once; storage in plain git, not issue comments.
+Carried from the design (2026-12-19): DORA counts production only; no revert detection (a revert carries `Regressed-in` like any fix); no GitHub Deployments; a failed `check-deploy` after a passing `deploy` is a change failure (Q18); a release counts once; storage in plain git, not issue comments.
 
 ## Implementation Decisions
 
@@ -129,7 +131,7 @@ Carried from the design (2026-12-19): DORA counts production only; no rework rat
 ### Report
 
 - `bake deploy-report` reads every event from the fetched branch tip without a checkout, reports the previous calendar month (UTC) by default, writes Markdown to `$GITHUB_STEP_SUMMARY` when set and to stdout otherwise, then deletes events older than `deploy_events_keep_days` through the storage helper.
-- DORA, production events only: deployment frequency counts the first `deployed` event per Env and version; lead time is the median of the `deployed` event's time minus first-commit time over the changes of those deploys; a release is failed when a production `check-failed` (from `settle` or `check-deploy`) follows its `deployed` event, or when a production deploy within `deploy_events_fix_window_days` of it carries a fix naming its tag; recovery runs from the failed release's production deploy to the later of its last fix's production deploy and the next production deploy whose `check-deploy` passed.
+- DORA, production events only (five metrics): deployment frequency counts the first `deployed` event per Env and version; lead time is the median of the `deployed` event's time minus first-commit time over the changes of those deploys; a release is failed when a production `check-failed` (from `settle` or `check-deploy`) follows its `deployed` event, or when a production deploy within `deploy_events_fix_window_days` of it carries a fix naming its tag; recovery runs from the failed release's production deploy to the later of its last fix's production deploy and the next production deploy whose `check-deploy` passed. Rework rate is rework deploys over production deploys in the month, where a rework deploy has non-empty `fixes` or is the first production deploy after a release with a production `check-failed` (decision 11); no production deploys in the month means no rate.
 - Non-DORA table: successful deploys per Env, split by `event_name` into from PRs and from `main`.
 
 ## Threat model
@@ -179,7 +181,6 @@ The code pushes, so this section bounds what it defends.
 ## Out of Scope
 
 - GitHub Deployments, issue comments, or any external store.
-- Rework rate.
 - Automatic revert detection.
 - A report across repos; each repo reports itself.
 - Recording deploys outside GitHub Actions.
