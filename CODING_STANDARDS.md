@@ -18,7 +18,7 @@ Mechanical rules live in the automated checks (`bake lint --all-tiers`). This fi
 
 ## Migrations
 
-- Check a Migration's `apply` against the contract under "Migrations" in `docs/site/bakelib/spaces.mdx`, above all the files `bake.lock` lists and the targets that already exist.
+- Check that a Migration's `apply` edits no file `bake.lock` lists and renames nothing onto an existing or already-claimed target, as the contract under "Migrations" in `docs/site/bakelib/spaces.mdx` says.
 
 ## Startup
 

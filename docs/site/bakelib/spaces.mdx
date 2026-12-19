@@ -926,8 +926,8 @@ The contract:
 
 - `check(ctx)` decides from the project itself whether the Migration still applies. It is read-only and offline, and runs for real under `--dry-run`, so any `ctx.run` it makes passes `dry_run=False`. Nothing records which Migrations ran: once `apply` succeeds, `check` returns false and the Migration does nothing again.
 - `apply(ctx)` makes every side effect through `ctx.run`, so `--dry-run` prints the commands without running them. A direct file edit checks `ctx.dry_run` itself and skips the edit when it is set.
-- `apply(ctx)` leaves every file `bake.lock` lists to the managed-content refresh: an edit breaks the file's lock hash, and `bake update` then refuses to refresh it.
-- `apply(ctx)` never writes or renames onto a path that exists, or that an earlier write in the same `apply` claimed (such as `.yaml` and `.yml` both mapping to one name): it keeps the old file and says so.
+- `apply(ctx)` leaves files `bake.lock` lists to the refresh: an edit breaks their lock hash, so `bake update` refuses them.
+- `apply(ctx)` never renames or moves a file onto a target that exists or that an earlier rename in the same `apply` claimed: it skips the move and says so.
 - An error raised by `apply` fails the `apply-migrations` step with exit 2, and the command exits 1 as for any failed step. The next run continues with the Migrations whose `check` is still true.
 - Keys are stable kebab-case ids. Migrations run in dict order, parents first, and do not depend on each other.
 - `expires` is the date after which the Space author removes the Migration, usually 90 days after the release that adds it.
