@@ -166,7 +166,7 @@ class TestSetupDevMigrations:
         err = _err(capsys)
         description = err.index("Remove old-tool from mise.toml")
         applied = err.index("mise unuse old-tool")
-        assert description < applied < err.index("git clean")
+        assert description < applied < err.index("clean -fdX")
         if fast < 1:
             assert applied < err.index("brew update")
         if fast < 2:
