@@ -1,14 +1,12 @@
 # 07: npm waits in `settle`, not `check-deploy`
 
-Status: needs-info
-
-**Waits for the user's Q21.** Not decided: build nothing until the maintainer answers.
+Status: needs-triage
 
 **Blocked by:** 02 (the `settle` phase).
 
 ## What to build
 
-If Q21 is accepted: npm's wait for its last Publish phase to show on the Registry moves out of `check-deploy` into `settle`, so `check-deploy` keeps one check with no retry, as the spec's Decision 5 says `check-deploy` should. The waits between Publish phases stay in part 1, since the next phase needs the last one on the Registry before it starts.
+npm's wait for its last Publish phase to show on the Registry moves out of `check-deploy` into `settle`, so `check-deploy` keeps one check with no retry, as the spec's Decisions 5 and 9 say. The waits between Publish phases stay in part 1, since the next phase needs the last one on the Registry before it starts.
 
 ## Files
 

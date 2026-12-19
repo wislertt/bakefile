@@ -2,7 +2,7 @@
 
 Status: needs-triage
 
-Written on 2026-12-19 from the deploy-event design (agent-home wiki, `dora-zerv-flow.md`, "Deploy-event design") and its grilling the same day, with the maintainer's answers to the grilling's four escalations. Amended the same day with the maintainer's decisions on the two-part deploy; every name is accepted. Ticket 07 waits for the maintainer's answer to Q21. Tickets are in `issues/`; they build on the `integration/dora` branch, which lands on `main` as one squash merge only on the maintainer's word, since every merge to `main` releases to PyPI.
+Written on 2026-12-19 from the deploy-event design (agent-home wiki, `dora-zerv-flow.md`, "Deploy-event design") and its grilling the same day, with the maintainer's answers to the grilling's four escalations. Amended the same day with the maintainer's decisions on the two-part deploy; every name is accepted. Q21 was decided the same day. Tickets are in `issues/`; they build on the `integration/dora` branch, which lands on `main` as one squash merge only on the maintainer's word, since every merge to `main` releases to PyPI.
 
 ## Problem Statement
 
@@ -71,7 +71,7 @@ Nothing changes for a repo that does not add the Space, apart from the squash co
 7. **`deployed` is always recorded** once part 1 passes, checks or no checks; only the check events are absent when a deploy has no checks.
 8. **Every name in "Accepted names" is accepted**, `settle` included.
 
-Pending (Q21, not decided): npm's wait for its last Publish phase moves from `check-deploy` into `settle`, leaving `check-deploy` one check with no retry. Ticket 07 holds it.
+9. **npm waits in `settle` (Q21).** npm's wait for its last Publish phase moves from `check-deploy` into `settle`, leaving `check-deploy` one check with no retry; the waits between Publish phases stay in part 1. Ticket 07.
 
 Carried from the design (2026-12-19): DORA counts production only; no rework rate; no revert detection (a revert carries `Regressed-in` like any fix); no GitHub Deployments; a failed `check-deploy` after a passing `deploy` is a change failure (Q18); a release counts once; storage in plain git, not issue comments.
 
