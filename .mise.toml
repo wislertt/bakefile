@@ -7,7 +7,7 @@ bitwarden-secrets-manager = "latest"
 bun = "latest"
 fnox = "latest"
 # WAITING(2026-12-25): back to latest or arbitre, jactionlint's new name, once mise accepts its signer: https://github.com/jdx/mise/releases/tag/v2026.12.11
-jactionlint = "2.7.2"
+jactionlint = "v3.1.0"
 "npm:actions-up" = "latest"
 "npm:mint" = "latest"
 "npm:oxfmt" = "latest"
