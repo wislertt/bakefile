@@ -584,7 +584,7 @@ editable.repo = "    automerge: true,\n"
 
 `template` names the template exactly as the code declares it: `<package>:<name>` for a template from a package, `repo:<path>` for [your own](#your-own-files). `hash` is the file's content as bake last locked or wrote it, and `editable.<name>` holds each editable block you changed from its template default. A block equal to its default is left out, so it follows the default when the template changes.
 
-The lock catches up on its own: every command that writes relocks first, and `bake lint` (so the `lint` git hook) relocks too. Renovate needs no config for it, and CI tolerates a stale lock. A conflicted, missing or hand-edited lock is fixed with `bake mc lock`. A lock that does not parse makes every other command exit 2 with that hint.
+The lock catches up on its own: every command that writes relocks first, and `bake lint` (so the `lint` git hook) relocks too. So after you edit an editable block, `bake lint` leaves `bake.lock` changed: commit it with the edit. Renovate needs no config for it, and CI tolerates a stale lock. A conflicted, missing or hand-edited lock is fixed with `bake mc lock`. A lock that does not parse makes every other command exit 2 with that hint.
 
 ## Editable blocks
 
