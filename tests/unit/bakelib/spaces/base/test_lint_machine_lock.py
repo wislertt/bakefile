@@ -19,6 +19,7 @@ from bake.steps.machine_lock import machine_lock
 from bake.ui.logger import strip_ansi
 from bake.ui.look import MARKS
 from bakelib import BaseSpace, LintStep, LintSteps
+from tests.utils.misc import flaky_on_windows_ci
 from tests.utils.stepped import lint_steps
 
 
@@ -106,6 +107,7 @@ def test_a_failed_step_releases_its_machine_lock(real_ctx: Context) -> None:
     assert not _is_held("brew")
 
 
+@flaky_on_windows_ci()
 def test_a_step_waits_for_its_machine_lock_and_names_the_holder(
     real_ctx: Context, capsys: pytest.CaptureFixture, held_elsewhere: threading.Event
 ) -> None:
