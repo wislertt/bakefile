@@ -142,11 +142,12 @@ The code pushes, so this section bounds what it defends.
 
 **Hostile environment, and the defence for each:**
 
-- Environment variables: the helper runs git with `GIT_DIR`, `GIT_WORK_TREE`, `GIT_INDEX_FILE`, `GIT_OBJECT_DIRECTORY`, `GIT_ALTERNATE_OBJECT_DIRECTORIES` and `GIT_NAMESPACE` removed and its own `GIT_INDEX_FILE` set, and sets author and committer through its own variables, so no inherited value redirects a write.
+- Environment variables: the helper runs git with `GIT_DIR`, `GIT_WORK_TREE`, `GIT_INDEX_FILE`, `GIT_OBJECT_DIRECTORY`, `GIT_ALTERNATE_OBJECT_DIRECTORIES`, `GIT_NAMESPACE`, `GIT_CONFIG_PARAMETERS`, `GIT_CONFIG_COUNT`, every `GIT_CONFIG_KEY_*` and `GIT_CONFIG_VALUE_*`, `GIT_SSH_COMMAND`, `GIT_ASKPASS` and `GIT_EXEC_PATH` removed and its own `GIT_INDEX_FILE` set, and sets author and committer through its own variables, so no inherited value redirects a write or runs a program with the token.
+- Repository configuration: the checkout's own `.git/config` is trusted, since a pull request cannot change it in CI.
 - Working-tree configuration: blobs are hashed with `--no-filters`, so a `.gitattributes` filter never runs; the push runs with an empty hooks path, so no installed hook runs with the token in reach.
 - Event content: an artifact file is untrusted input. The record command parses it as JSON against the schema, checks that `env`, `version`, `kind` and the run id match strict patterns, and caps its size. A path with `..`, a slash in a field, or a symlink is refused.
-- The target ref: the helper pushes only a fully qualified `refs/heads/<bake_data_branch>`, refuses a name `git check-ref-format --branch` rejects, refuses the branch the job checked out and the remote's default branch, and never force-pushes.
-- A ruleset on the branch: the push fails; the helper stops with the named error above and does not retry.
+- The target ref: the helper pushes only a fully qualified `refs/heads/<bake_data_branch>`, takes the tip only from the `git ls-remote` line whose ref is exactly that name (so `refs/heads/a/refs/heads/<bake_data_branch>` is ignored), fails before the push when git drops an added path from the tree (`../x`, `.git/x`), refuses a name `git check-ref-format --branch` rejects, refuses the branch the job checked out and the remote's default branch, and never force-pushes.
+- A ruleset on the branch: the push fails; the helper stops with the named error above and does not retry a rejection when the branch tip has not moved since its fetch.
 - Other writers racing (another workflow's `record-event`, the report's prune): the non-force push is a compare-and-swap; the retry rebuilds adds and deletes from the new tip.
 - The token itself: the helper uses the credentials `actions/checkout` persisted, never puts the token in a URL or an argument, and never prints git's environment.
 
