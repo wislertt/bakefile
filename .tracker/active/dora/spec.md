@@ -102,7 +102,7 @@ Carried from the design (2026-12-19): DORA counts production only; no revert det
 ### Fixes and lead time (production events only)
 
 - Range start: fetch the storage branch read-only and take the newest `deployed` production event of the same Env whose sha is an ancestor of HEAD; else the previous `v*` tag before HEAD; else HEAD alone. The start sha is stored as `range_start`.
-- `fixes`: the `Regressed-in` trailers of the first-parent commits in the range, read with `git log`'s trailer format, git's own parser.
+- `fixes`: the `Regressed-in` trailers of the first-parent commits in the range, read with git's own parser on each message (`git log --format=%B`) with GitHub's appended co-author block removed: cut the message at the last line that is exactly `---------` when only blank lines and `Co-authored-by:` lines follow it, then run `git interpret-trailers --parse --no-divider`, the same parse as the PR check, so the two agree. GitHub adds that block after the PR body, so the body's last paragraph is no longer the message's last, and `git log --format=%(trailers)` alone would miss the fix.
 - First commit of each change, in order: a merge commit's second parent; else the squash title's `(#N)` and `git fetch origin refs/pull/N/head`, one level deeper for a sub-PR of an integration branch; else the oldest commit's author date. Each change records which source gave its time.
 - A shallow clone gives `lead_time_source: none`, never a wrong time.
 - Lead time runs from each change's first commit (the first after the PR branched from its base) to the production `deployed` event that ships it. A pre-release deploy from a PR never restarts a change's clock.
