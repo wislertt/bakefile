@@ -41,6 +41,7 @@ from .space import GitHubActionsSpace
 
 CI = ".github/workflows/ci.yml"
 CD = ".github/workflows/cd.yml"
+DEPLOY_REPORT = ".github/workflows/deploy-report.yml"
 WORKFLOW_PATHS = {"ci": CI, "cd": CD}
 REGRESSED_IN = ".github/workflows/regressed-in.yml"
 SECTIONS_HOOK = "zerv_flow_sections"
@@ -554,6 +555,11 @@ class ZervFlowGitHubActionsSpace(GitHubActionsSpace, _GitHubDeclarationsSpace):
             files[path] = managed_file
         for name, path in WORKFLOW_PATHS.items():
             files[path] = ManagedFile(__package__, f"{name}.yml")
+        if self._records_deploy_events():
+            report = ManagedFile(__package__, "deploy-report.yml")
+            if install := install_step(self._get_ci_install_commands()):
+                report = report.insert("install", install)
+            files[DEPLOY_REPORT] = report
         return files
 
     def _regressed_in_workflow(self) -> ManagedFile:

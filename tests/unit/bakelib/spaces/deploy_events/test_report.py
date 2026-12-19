@@ -1,0 +1,598 @@
+import subprocess
+from collections.abc import Generator
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from typing import Any
+from unittest.mock import MagicMock, patch
+
+import pytest
+import typer
+
+from bake.cli.common.context import context
+from bake.ui.logger import strip_ansi
+from bakelib.spaces.deploy_events import DeployEventsSpace
+from bakelib.spaces.deploy_events import space as space_module
+from bakelib.spaces.deploy_events.event import Change, DeployEvent
+from bakelib.spaces.deploy_events.report import (
+    Period,
+    StoredEvents,
+    deploys_per_env,
+    dora_metrics,
+    month_period,
+    old_event_paths,
+    read_events,
+    render_report,
+)
+from bakelib.spaces.github_actions import ZERV_FLOW_PYTHON_LIB, ZervFlowGitHubActionsSpace
+from bakelib.spaces.github_actions.zerv_flow import DEPLOY_REPORT
+from bakelib.spaces.python import PythonLibSpace
+
+WINDOW = timedelta(days=14)
+DECEMBER = month_period("2026-12", datetime(2027, 1, 5, tzinfo=UTC))
+TIP = "7" * 40
+BRANCH = "bake-data"
+
+
+def _at(day: int, month: int = 12, hour: int = 0) -> datetime:
+    return datetime(2026, month, day, hour, tzinfo=UTC)
+
+
+def _event(
+    kind: str, version: str | None, day: int, month: int = 12, hour: int = 0, **fields: Any
+) -> DeployEvent:
+    return DeployEvent.model_validate(
+        {
+            "repo": "octo/widgets",
+            "env": "pypi",
+            "version": version,
+            "sha": "",
+            "ref": "refs/heads/main",
+            "event_name": "push",
+            "kind": kind,
+            "time": _at(day, month, hour),
+            "run_id": "1",
+            "run_attempt": "1",
+            "run_url": "",
+            "production": True,
+            "lead_time_source": "git",
+        }
+        | fields
+    )
+
+
+def _deployed(version: str | None, day: int, month: int = 12, **fields: Any) -> DeployEvent:
+    return _event("deployed", version, day, month, **fields)
+
+
+def _change(day: int, month: int = 12) -> Change:
+    return Change(pr=1, first_commit_time=_at(day, month), source="pull-request")
+
+
+class TestMonthPeriod:
+    def test_default_is_the_previous_calendar_month(self) -> None:
+        period = month_period(None, datetime(2027, 1, 1, 0, 30, tzinfo=UTC))
+
+        assert period == Period("2026-12", _at(1), datetime(2027, 1, 1, tzinfo=UTC))
+
+    def test_named_month(self) -> None:
+        assert month_period("2026-02", _at(5)) == Period(
+            "2026-02", _at(1, 2), datetime(2026, 3, 1, tzinfo=UTC)
+        )
+
+    def test_rejects_the_last_representable_month(self) -> None:
+        with pytest.raises(ValueError, match="9999-12"):
+            month_period("9999-12", _at(5))
+
+    @pytest.mark.parametrize("month", ["2026-13", "2026-1", "december"])
+    def test_rejects_what_is_not_a_month(self, month: str) -> None:
+        with pytest.raises(ValueError, match="YYYY-MM"):
+            month_period(month, _at(5))
+
+
+class TestDeploymentFrequency:
+    def test_counts_the_first_deployed_event_per_env_and_version(self) -> None:
+        events = [
+            _deployed("1.0.0", 2),
+            _deployed("1.0.0", 2, hour=3),
+            _deployed("1.0.0", 3, env="npm"),
+            _deployed("1.1.0", 4),
+        ]
+
+        assert dora_metrics(events, DECEMBER, WINDOW).deploys == 3
+
+    def test_counts_only_production_deploys_in_the_month(self) -> None:
+        events = [
+            _deployed("1.0.0", 30, month=11),
+            _deployed("1.1.0", 2, production=False, env="test-pypi"),
+            _deployed("1.2.0", 3),
+            _event("check-passed", "1.2.0", 3),
+        ]
+
+        assert dora_metrics(events, DECEMBER, WINDOW).deploys == 1
+
+    def test_counts_an_unversioned_deploy_once_per_run(self) -> None:
+        events = [
+            _deployed(None, 2, sha="a" * 40, run_id="11"),
+            _deployed(None, 2, hour=1, sha="a" * 40, run_id="11", run_attempt="2"),
+            _deployed(None, 3, sha="b" * 40, run_id="12"),
+            _deployed(None, 4, sha="a" * 40, run_id="13"),
+        ]
+
+        assert dora_metrics(events, DECEMBER, WINDOW).deploys == 3
+        assert deploys_per_env(events, DECEMBER)["pypi"].from_main == 3
+
+    def test_counts_each_unversioned_deploy_without_a_run_on_its_own(self) -> None:
+        events = [_deployed(None, 4, run_id=""), _deployed(None, 4, run_id="")]
+
+        assert dora_metrics(events, DECEMBER, WINDOW).deploys == 2
+
+    def test_a_re_run_in_the_next_month_counts_in_the_first_one(self) -> None:
+        events = [_deployed("1.0.0", 30, month=11), _deployed("1.0.0", 1)]
+
+        assert dora_metrics(events, DECEMBER, WINDOW).deploys == 0
+
+
+class TestLeadTime:
+    def test_runs_from_each_change_to_its_first_deployed_event(self) -> None:
+        changes = (_change(1), _change(3), _change(9))
+        events = [
+            _deployed("1.0.0", 10, changes=changes),
+            _deployed("1.0.0", 12, changes=changes),
+        ]
+
+        metrics = dora_metrics(events, DECEMBER, WINDOW)
+
+        assert metrics.lead_times == (timedelta(days=9), timedelta(days=7), timedelta(days=1))
+
+    def test_leaves_out_deploys_without_lead_time_and_changes_without_a_time(self) -> None:
+        untimed = Change(pr=2, first_commit_time=None, source="pull-request")
+        events = [
+            _deployed("1.0.0", 10, changes=(_change(9), untimed)),
+            _deployed("1.1.0", 11, lead_time_source="none"),
+            _deployed("1.2.0", 12, lead_time_source="none"),
+        ]
+
+        metrics = dora_metrics(events, DECEMBER, WINDOW)
+
+        assert metrics.lead_times == (timedelta(days=1),)
+        assert metrics.deploys_without_lead_time == 2
+        assert metrics.changes_without_time == 1
+
+
+def _failures(events: list[DeployEvent]) -> dict[str | None, datetime | None]:
+    failures = dora_metrics(events, DECEMBER, WINDOW).failures
+    return {failure.deploy.version: failure.recovered_at for failure in failures}
+
+
+class TestChangeFailures:
+    def test_a_failed_check_after_the_deploy_fails_the_release(self) -> None:
+        events = [
+            _deployed("1.0.0", 2),
+            _event("check-failed", "1.0.0", 2, hour=1),
+            _deployed("1.0.1", 3),
+            _event("check-passed", "1.0.1", 3, hour=1),
+        ]
+
+        assert _failures(events) == {"1.0.0": _at(3)}
+
+    def test_a_non_production_failed_check_fails_nothing(self) -> None:
+        events = [
+            _deployed("1.0.0", 2),
+            _event("check-failed", "1.0.0", 2, production=False, env="test-pypi"),
+        ]
+
+        assert _failures(events) == {}
+
+    def test_a_fix_within_the_window_fails_the_release(self) -> None:
+        events = [
+            _deployed("1.0.0", 2),
+            _event("check-passed", "1.0.0", 2),
+            _deployed("1.0.1", 16, fixes=("v1.0.0",)),
+        ]
+
+        assert _failures(events) == {"1.0.0": _at(16)}
+
+    def test_a_fix_after_the_window_fails_nothing(self) -> None:
+        events = [
+            _deployed("1.0.0", 2),
+            _deployed("1.0.1", 16, hour=1, fixes=("v1.0.0",)),
+        ]
+
+        assert _failures(events) == {}
+
+    def test_a_fix_in_another_env_fails_nothing(self) -> None:
+        events = [_deployed("1.0.0", 2), _deployed("1.0.1", 3, env="npm", fixes=("v1.0.0",))]
+
+        assert _failures(events) == {}
+
+    def test_a_failed_check_and_two_fixes_fail_the_release_once(self) -> None:
+        events = [
+            _deployed("1.0.0", 2),
+            _event("check-failed", "1.0.0", 2),
+            _deployed("1.0.1", 3, fixes=("v1.0.0",)),
+            _event("check-passed", "1.0.1", 3),
+            _deployed("1.0.2", 5, fixes=("v1.0.0",)),
+        ]
+
+        metrics = dora_metrics(events, DECEMBER, WINDOW)
+
+        assert _failures(events) == {"1.0.0": _at(5)}
+        assert metrics.deploys == 3
+
+    def test_recovery_ends_at_a_later_passing_deploy_after_the_fix(self) -> None:
+        events = [
+            _deployed("1.0.0", 2),
+            _event("check-failed", "1.0.0", 2),
+            _deployed("1.0.1", 3, fixes=("v1.0.0",)),
+            _event("check-failed", "1.0.1", 3),
+            _deployed("1.0.2", 6),
+            _event("check-passed", "1.0.2", 6),
+        ]
+
+        assert _failures(events)["1.0.0"] == _at(6)
+
+    def test_a_failed_check_with_no_passing_deploy_after_it_has_not_recovered(self) -> None:
+        events = [
+            _deployed("1.0.0", 2),
+            _event("check-failed", "1.0.0", 2),
+            _deployed("1.0.1", 3, fixes=("v1.0.0",)),
+        ]
+
+        assert _failures(events) == {"1.0.0": None}
+
+    def test_a_release_failed_only_by_a_fix_recovers_at_the_fix_with_no_checks(self) -> None:
+        events = [_deployed("1.0.0", 2), _deployed("1.0.1", 4, fixes=("v1.0.0",))]
+
+        assert _failures(events) == {"1.0.0": _at(4)}
+
+    def test_a_redeploy_of_the_same_sha_in_a_new_run_is_its_own_deploy(self) -> None:
+        sha_a, sha_b = "a" * 40, "b" * 40
+        events = [
+            _deployed(None, 2, sha=sha_a, run_id="11"),
+            _deployed(None, 3, sha=sha_b, run_id="12"),
+            _event("check-failed", None, 3, hour=1, sha=sha_b, run_id="12"),
+            _deployed(None, 4, sha=sha_a, run_id="13"),
+            _event("check-passed", None, 4, hour=1, sha=sha_a, run_id="13"),
+        ]
+
+        assert _failures(events) == {None: _at(4)}
+
+    def test_a_check_with_no_run_matches_no_unversioned_deploy(self) -> None:
+        events = [_deployed(None, 2, run_id=""), _event("check-failed", None, 2, hour=1, run_id="")]
+
+        assert _failures(events) == {}
+
+    def test_a_check_failed_before_the_deploy_does_not_count(self) -> None:
+        events = [_event("check-failed", "1.0.0", 1), _deployed("1.0.0", 2)]
+
+        assert _failures(events) == {}
+
+
+class TestRework:
+    def test_a_deploy_with_fixes_is_rework(self) -> None:
+        events = [_deployed("1.0.0", 2), _deployed("1.0.1", 3, fixes=("v0.9.0",))]
+
+        assert dora_metrics(events, DECEMBER, WINDOW).rework == 1
+
+    def test_only_the_first_deploy_after_a_failed_check_is_rework(self) -> None:
+        events = [
+            _deployed("1.0.0", 2),
+            _event("check-failed", "1.0.0", 2),
+            _deployed("1.0.1", 3),
+            _event("check-passed", "1.0.1", 3),
+            _deployed("1.0.2", 4),
+        ]
+
+        assert dora_metrics(events, DECEMBER, WINDOW).rework == 1
+
+    def test_a_re_run_counts_once_in_both_numerator_and_denominator(self) -> None:
+        events = [
+            _deployed("1.0.0", 2),
+            _deployed("1.0.1", 3, fixes=("v1.0.0",)),
+            _deployed("1.0.1", 3, hour=2, fixes=("v1.0.0",)),
+        ]
+
+        metrics = dora_metrics(events, DECEMBER, WINDOW)
+
+        assert (metrics.rework, metrics.deploys) == (1, 2)
+
+    def test_a_check_failed_after_the_next_deploy_makes_it_no_rework(self) -> None:
+        events = [
+            _deployed("1.0.0", 2),
+            _deployed("1.0.1", 3),
+            _event("check-failed", "1.0.0", 4),
+        ]
+
+        assert dora_metrics(events, DECEMBER, WINDOW).rework == 0
+
+    def test_the_first_deploy_of_a_month_after_a_failed_release_is_rework(self) -> None:
+        events = [
+            _deployed("1.0.0", 30, month=11),
+            _event("check-failed", "1.0.0", 30, month=11),
+            _deployed("1.0.1", 1),
+        ]
+
+        assert dora_metrics(events, DECEMBER, WINDOW).rework == 1
+
+    def test_a_month_with_no_production_deploys_shows_no_rate(self) -> None:
+        report = render_report([_deployed("1.0.0", 2, month=11)], DECEMBER, WINDOW)
+
+        assert "| Rework rate | n/a |" in report
+        assert "| Change fail rate | n/a |" in report
+
+
+class TestDeploysPerEnv:
+    def test_splits_successful_deploys_from_prs_and_from_main(self) -> None:
+        events = [
+            _deployed("1.0.0", 2),
+            _deployed("1.1.0b1", 3, env="test-pypi", event_name="pull_request", production=False),
+            _deployed("1.1.0b1", 3, hour=1, env="test-pypi", event_name="pull_request"),
+            _deployed("1.1.0rc1", 4, event_name="pull_request", production=False),
+            _deployed("1.1.0", 5, env="test-pypi", production=False),
+            _event("check-passed", "1.1.0", 5, env="test-pypi"),
+            _deployed("0.9.0", 30, month=11, env="test-pypi"),
+        ]
+
+        table = deploys_per_env(events, DECEMBER)
+
+        assert {env: (row.from_main, row.from_prs) for env, row in table.items()} == {
+            "pypi": (1, 1),
+            "test-pypi": (1, 1),
+        }
+
+    def test_pre_releases_stay_out_of_dora(self) -> None:
+        events = [_deployed("1.1.0rc1", 4, event_name="pull_request", production=False)]
+
+        assert dora_metrics(events, DECEMBER, WINDOW).deploys == 0
+
+
+def test_old_event_paths_are_the_events_before_the_cutoff() -> None:
+    events = {
+        "deploys/pypi/a.json": _deployed("1.0.0", 1),
+        "deploys/pypi/b.json": _deployed("1.1", 3),
+    }
+
+    assert old_event_paths(events, _at(2)) == {"deploys/pypi/a.json"}
+
+
+def test_report_renders_every_metric_and_note() -> None:
+    untimed = Change(pr=2, first_commit_time=None, source="pull-request")
+    late = Change(pr=3, first_commit_time=_at(6) - timedelta(minutes=90), source="merge")
+    events = [
+        _deployed("1.0.0", 2, changes=(_change(1), untimed)),
+        _event("check-failed", "1.0.0", 2),
+        _deployed("1.0.1", 4, fixes=("v1.0.0",), lead_time_source="none"),
+        _event("check-passed", "1.0.1", 4, hour=1),
+        _deployed("1.0.2", 6, changes=(late,), event_name="pull_request"),
+        _event("check-failed", "1.0.2", 6),
+        _deployed("2.0.0b1", 7, env="test-pypi", production=False, event_name="pull_request"),
+    ]
+
+    report = render_report(events, DECEMBER, WINDOW)
+
+    assert report == (
+        "## Deploy report for 2026-12\n"
+        "\n"
+        "### DORA metrics, production deploys\n"
+        "\n"
+        "| Metric | Value |\n"
+        "| --- | --- |\n"
+        "| Deployment frequency | 3 deploys |\n"
+        "| Lead time for changes (median) | 12h 45m over 2 changes |\n"
+        "| Change fail rate | 67% (2 of 3) |\n"
+        "| Failed deployment recovery time (median) | 2d over 1 recovered release |\n"
+        "| Rework rate | 33% (1 of 3) |\n"
+        "\n"
+        "- Left out of lead time: 1 deploy with `lead_time_source: none`.\n"
+        "- Left out of lead time: 1 change with no first-commit time.\n"
+        "- Not recovered yet: pypi 1.0.2.\n"
+        "- A fix counts against its release only when deployed within 14 days of it.\n"
+        "\n"
+        "### Successful deploys per Env\n"
+        "\n"
+        "| Env | From `main` | From PRs |\n"
+        "| --- | --- | --- |\n"
+        "| pypi | 2 | 1 |\n"
+        "| test-pypi | 0 | 1 |\n"
+    )
+
+
+def test_report_with_no_events_says_so() -> None:
+    report = render_report([], DECEMBER, WINDOW)
+
+    assert "| Deployment frequency | 0 deploys |" in report
+    assert "| Lead time for changes (median) | n/a |" in report
+    assert "| Failed deployment recovery time (median) | n/a |" in report
+    assert report.endswith("No deploys in this month.\n")
+
+
+class FakeGit:
+    def __init__(self, files: dict[str, str] | None, unreadable: tuple[str, ...] = ()) -> None:
+        self.files = files
+        self.unreadable = unreadable
+        self.commands: list[tuple[str, ...]] = []
+
+    def run(self, cmd: list[str], **kwargs: Any) -> subprocess.CompletedProcess[str]:
+        args = tuple(cmd[1:])
+        self.commands.append(args)
+        out, code = "", 0
+        if args[0] == "ls-remote":
+            code = 0 if self.files is not None else 2
+        elif args[0] == "rev-parse":
+            out = TIP
+        elif args[0] == "ls-tree":
+            out = "".join(f"{path}\0" for path in [*(self.files or {}), *self.unreadable])
+        elif args[0] == "cat-file":
+            path = args[-1].removeprefix(f"{TIP}:")
+            out, code = ((self.files or {})[path], 0) if path not in self.unreadable else ("", 128)
+        if code and kwargs.get("check", True):
+            raise subprocess.CalledProcessError(code, cmd)
+        return subprocess.CompletedProcess(cmd, code, stdout=out, stderr="")
+
+
+def _read(
+    files: dict[str, str] | None, unreadable: tuple[str, ...] = ()
+) -> tuple[StoredEvents, FakeGit]:
+    git = FakeGit(files, unreadable)
+    ctx = context()
+    with patch.object(type(ctx), "run", lambda _self, cmd, **kw: git.run(cmd, **kw)):
+        return read_events(ctx, BRANCH), git
+
+
+def test_read_events_reads_every_file_under_deploys() -> None:
+    event = _deployed("1.0.0", 2)
+    stored, git = _read({"deploys/pypi/a.json": event.to_json(), "deploys/pypi/b.json": "{"})
+
+    assert stored.tip == TIP
+    assert stored.events == {"deploys/pypi/a.json": event}
+    assert stored.warnings[0].startswith("skipped the unreadable deploy event deploys/pypi/b.json")
+    assert ("ls-tree", "-r", "-z", "--name-only", TIP, "--", "deploys/") in git.commands
+
+
+def test_read_events_skips_a_file_git_cannot_read() -> None:
+    event = _deployed("1.0.0", 2)
+    stored, _ = _read({"deploys/pypi/a.json": event.to_json()}, unreadable=("deploys/pypi/b.json",))
+
+    assert stored.events == {"deploys/pypi/a.json": event}
+    assert stored.warnings[0].startswith("skipped the unreadable deploy event deploys/pypi/b.json")
+
+
+def test_read_events_warns_about_an_event_with_no_version_or_run() -> None:
+    event = _deployed(None, 2, run_id="")
+    stored, _ = _read({"deploys/pypi/a.json": event.to_json()})
+
+    assert stored.events == {"deploys/pypi/a.json": event}
+    assert stored.warnings == (
+        "the event deploys/pypi/a.json has no version or run_id,"
+        " so it is counted on its own and matched to no other event",
+    )
+
+
+def test_read_events_without_the_branch_reads_nothing() -> None:
+    stored, git = _read(None)
+
+    assert stored == StoredEvents(tip=None, events={})
+    assert [args[0] for args in git.commands] == ["ls-remote"]
+
+
+@pytest.fixture
+def stored(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Generator[MagicMock]:
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.delenv("GITHUB_STEP_SUMMARY", raising=False)
+    events = {
+        "deploys/pypi/old.json": _deployed("0.9.0", 1, month=1),
+        "deploys/pypi/new.json": _deployed("1.0.0", 2),
+    }
+    with (
+        patch.object(
+            space_module,
+            "read_events",
+            return_value=StoredEvents(TIP, events, ("skipped the unreadable deploy event x",)),
+        ) as read,
+        patch.object(space_module, "datetime") as clock,
+    ):
+        clock.now.return_value = datetime(2027, 1, 5, tzinfo=UTC)
+        yield read
+
+
+def _report(*, dry_run: bool = False, month: str | None = None) -> None:
+    with context(dry_run=dry_run):
+        DeployEventsSpace().deploy_report(month=month)
+
+
+def test_command_writes_the_report_to_stdout_then_deletes_old_events(
+    stored: MagicMock, capsys: pytest.CaptureFixture[str]
+) -> None:
+    with patch.object(space_module, "write_data_branch") as write:
+        _report()
+
+    out, err = capsys.readouterr()
+    assert out.startswith("## Deploy report for 2026-12\n")
+    assert "| Deployment frequency | 1 deploy |" in out
+    assert "skipped the unreadable deploy event x" in strip_ansi(err)
+    assert "Deleted 1 events older than 2026-07-06" in strip_ansi(err)
+    assert stored.call_args.args[1] == "bake-data"
+    kwargs = write.call_args.kwargs
+    assert kwargs["delete"]("deploys/pypi/old.json")
+    assert not kwargs["delete"]("deploys/pypi/new.json")
+    assert kwargs["message"] == "chore(deploy-events): delete events older than 2026-07-06"
+
+
+def test_command_writes_to_the_step_summary_when_set(
+    stored: MagicMock,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    _ = stored
+    summary = tmp_path / "summary.md"
+    summary.write_text("earlier\n")
+    monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(summary))
+
+    with patch.object(space_module, "write_data_branch"):
+        _report(month="2026-11")
+
+    assert summary.read_text().startswith("earlier\n## Deploy report for 2026-11\n")
+    assert capsys.readouterr().out == ""
+
+
+def test_a_dry_run_deletes_nothing(
+    stored: MagicMock,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    _ = stored
+    summary = tmp_path / "summary.md"
+    monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(summary))
+    with patch.object(space_module, "write_data_branch") as write:
+        _report(dry_run=True)
+
+    write.assert_not_called()
+    out, err = capsys.readouterr()
+    assert out.startswith("## Deploy report for 2026-12\n")
+    assert not summary.exists()
+    assert "Would delete 1 events older than 2026-07-06" in strip_ansi(err)
+
+
+def test_no_old_events_pushes_nothing(stored: MagicMock) -> None:
+    stored.return_value = StoredEvents(TIP, {"deploys/pypi/new.json": _deployed("1.0.0", 2)})
+
+    with patch.object(space_module, "write_data_branch") as write:
+        _report()
+
+    write.assert_not_called()
+
+
+def test_an_absent_branch_reports_no_deploys_and_pushes_nothing(
+    stored: MagicMock, capsys: pytest.CaptureFixture[str]
+) -> None:
+    stored.return_value = StoredEvents(None, {})
+
+    with patch.object(space_module, "write_data_branch") as write:
+        _report()
+
+    write.assert_not_called()
+    assert "No deploys in this month." in capsys.readouterr().out
+
+
+def test_a_bad_month_is_a_usage_error(stored: MagicMock) -> None:
+    with pytest.raises(typer.BadParameter, match="YYYY-MM"):
+        _report(month="2026-13")
+    stored.assert_not_called()
+
+
+class Flow(ZervFlowGitHubActionsSpace, PythonLibSpace):
+    bake_manage_content = True
+    zerv_flow = ZERV_FLOW_PYTHON_LIB
+
+
+class OptedInFlow(DeployEventsSpace, Flow): ...
+
+
+@pytest.mark.parametrize(("space", "rendered"), [(Flow, False), (OptedInFlow, True)])
+def test_deploy_report_workflow_is_rendered_only_when_opted_in(
+    space: type[Flow], rendered: bool
+) -> None:
+    with context():
+        assert (DEPLOY_REPORT in space()._get_managed_files()) is rendered

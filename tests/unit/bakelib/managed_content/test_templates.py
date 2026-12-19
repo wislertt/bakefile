@@ -44,6 +44,7 @@ from bakelib.spaces.github_actions import (
     ZervFlowSection,
     ZervFlowWorkflow,
 )
+from bakelib.spaces.github_actions.zerv_flow import DEPLOY_REPORT
 from bakelib.spaces.github_settings import GitHubRepositorySetting, GitHubSettingsSpace
 from bakelib.spaces.node import BunSpace, NpmSpace
 from bakelib.spaces.python import PythonLibSpace, PythonSpace
@@ -51,6 +52,7 @@ from bakelib.spaces.rust import RustLibSpace, RustSpace
 from bakelib.utils.gitignore import Upstream
 
 SECURITY_PATH = ".github/workflows/security.yml"
+OXFMT_CONFIG = "oxfmt.config.ts"
 SNAPSHOT_DIR = Path(__file__).parent / "github_gitignore"
 # templates downloaded once from github/gitignore at this commit, so the expected .gitignore is real
 SNAPSHOT_SHA = "5e329a286aeb62cf9f7ffa6cf8721c4c3caae5b4"
@@ -90,6 +92,13 @@ class ZervFlowPythonLibDeploysSpace(ZervFlowPythonLibSpace):
 
 
 class ZervFlowPythonLibDeployEventsSpace(DeployEventsSpace, ZervFlowPythonLibDeploysSpace): ...
+
+
+class ZervFlowDeployReportSpace(DeployEventsSpace, ZervFlowPythonLibSpace):
+    def _get_managed_files(self) -> dict[str, ManagedFile]:
+        files = super()._get_managed_files()
+        # oxfmt checks the workflow with the project's own config
+        return {path: files[path] for path in (DEPLOY_REPORT, OXFMT_CONFIG)}
 
 
 class ZervFlowBunSpace(ManagedFlow, BunSpace):
@@ -302,6 +311,7 @@ SUITE = TemplateSuite(
         ZervFlowPythonLibSpace,
         ZervFlowPythonLibDeploysSpace,
         ZervFlowPythonLibDeployEventsSpace,
+        ZervFlowDeployReportSpace,
         ZervFlowBunSpace,
         ZervFlowNpmSpace,
         ZervFlowRustSpace,
@@ -368,6 +378,7 @@ def test_every_workflow_template_has_a_pedantic_case() -> None:
         "ci.yml",
         "build.yml",
         "deploy-crates.yml",
+        "deploy-report.yml",
         "lint.yml",
         "regressed-in.yml",
         "security.yml",
@@ -379,9 +390,6 @@ def test_every_workflow_template_has_a_pedantic_case() -> None:
 @pytest.mark.parametrize("case", WORKFLOW_CASES, ids=str)
 def test_workflow_template_passes_arbitre_pedantic(case: TemplateCase, tmp_path: Path) -> None:
     SUITE.assert_passes_arbitre(case, tmp_path)
-
-
-OXFMT_CONFIG = "oxfmt.config.ts"
 
 
 class OxfmtConfigSpace(BaseSpace):

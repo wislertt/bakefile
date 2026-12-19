@@ -3072,6 +3072,7 @@ class SecurityWithDeploys(SecurityGitHubActionsSpace, BakefileDeploys): ...
 
 
 REGRESSED_IN_WORKFLOW = ".github/workflows/regressed-in.yml"
+DEPLOY_REPORT_WORKFLOW = ".github/workflows/deploy-report.yml"
 UPLOAD_EVENT = {
     "name": "upload-deploy-event",
     "if": "${{ !cancelled() }}",
@@ -3206,7 +3207,7 @@ class TestDeployEvents:
         recorded = _sync(opted_in, tmp_path / "in")
         files = _sync(not_opted_in, tmp_path / "out")
 
-        assert set(recorded) - set(files) == {REGRESSED_IN_WORKFLOW}
+        assert set(recorded) - set(files) == {REGRESSED_IN_WORKFLOW, DEPLOY_REPORT_WORKFLOW}
         for path in _workflows(files):
             assert "deploy-event" not in files[path]
             assert "blob:none" not in files[path]

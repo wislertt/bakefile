@@ -200,6 +200,17 @@ def test_the_range_starts_at_the_newest_production_deploy_under_head(
     assert shipped.fixes == ()
 
 
+def test_the_range_starts_at_a_deploy_whose_file_name_git_quotes(
+    tmp_path: Path, origin: Path, history: dict[str, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    name = "deploys/pypi/20261205T000000Z-1.1.0-\u00e9-deployed-2.json"
+    _storage_branch(tmp_path, origin, {name: _event(history["merge"], 5)})
+
+    shipped = _shipped(_clone(tmp_path, origin), monkeypatch)
+
+    assert shipped.range_start == history["merge"]
+
+
 def test_a_shallow_clone_gives_no_lead_time(
     tmp_path: Path, origin: Path, history: dict[str, str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
