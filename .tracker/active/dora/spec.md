@@ -102,7 +102,7 @@ Carried from the design (2026-12-19): DORA counts production only; no revert det
 ### Fixes and lead time (production events only)
 
 - Range start: fetch the storage branch read-only and take the newest `deployed` production event of the same Env whose sha is an ancestor of HEAD; else the previous `v*` tag before HEAD; else HEAD alone. The start sha is stored as `range_start`.
-- `fixes`: the `Regressed-in` trailers of the first-parent commits in the range, read with `git log`'s trailer format, git's own parser.
+- `fixes`: the `Regressed-in` trailers of the first-parent commits in the range, read with git's own parser on each message (`git log --format=%B`) with GitHub's appended co-author block removed: cut the message at the last line that is exactly `---------` when only blank lines and `Co-authored-by:` lines follow it, then run `git interpret-trailers --parse --no-divider`, the same parse as the PR check, so the two agree. GitHub adds that block after the PR body, so the body's last paragraph is no longer the message's last, and `git log --format=%(trailers)` alone would miss the fix.
 - First commit of each change, in order: a merge commit's second parent; else the squash title's `(#N)` and `git fetch origin refs/pull/N/head`, one level deeper for a sub-PR of an integration branch; else the oldest commit's author date. Each change records which source gave its time.
 - A shallow clone gives `lead_time_source: none`, never a wrong time.
 - Lead time runs from each change's first commit (the first after the PR branched from its base) to the production `deployed` event that ships it. A pre-release deploy from a PR never restarts a change's clock.
@@ -111,7 +111,7 @@ Carried from the design (2026-12-19): DORA counts production only; no revert det
 
 ### The `Regressed-in` PR check
 
-- `bake check-regressed-in` reads the PR body, parses it with `git interpret-trailers --parse`, and fails when a `Regressed-in` value is not `vX.Y.Z`, when the tag does not exist on the remote, or when the body mentions `Regressed-in:` outside the trailer block (git reads a trailer only in the last paragraph, on its own; verified in the grilling). A body with no trailer passes.
+- `bake check-regressed-in` reads the PR body, parses it with `git interpret-trailers --parse --no-divider`, and fails when a `Regressed-in` value is not `vX.Y.Z`, when the tag does not exist on the remote, or when the body mentions `Regressed-in:` outside the trailer block (git reads a trailer only in the last paragraph, on its own; verified in the grilling). A body with no trailer passes.
 - `regressed-in.yml` runs it on `pull_request` `opened, edited, synchronize, reopened`, as `semantic-pull-request.yml` does, since `ci.yml` does not run on `edited`. The body reaches the command through an `env:` entry, never inlined into `run:`.
 
 ### Storage branch
@@ -196,3 +196,4 @@ The code pushes, so this section bounds what it defends.
 - Ticket 02 as built: part 1 of `deploy` is a phase named `send` (`deploy:send` in `bd`), and a step added with no `at=` lands there, so builders written before `settle` need no change. `_get_production_envs()` has its default on `_DeployableSpace`, not `DeployEventsSpace`, so the Library Spaces' overrides win whatever the base order. A missing or invalid `GITHUB_*` value, or a failed `git rev-parse HEAD`, writes the event with that field empty and `lead_time_source: none`, and warns; an invalid `env` or `version` (both in the file name) writes no event and warns.
 - A `settle` step added in a hand-written `deploy()` override, outside the builder, records no `check-failed` (accepted by the COO, 2026-12-19); `--plan` hides an empty `settle` phase, as bake hides every empty phase.
 - Concurrency at today's scale is low (one `record-event` per run; `cd.yml` serialized by its concurrency group); the grilling's experiment ran 10 racing writers from two clones to one root commit and 10 files.
+- `check-regressed-in` (ticket 03) reads the body from `--body`, else the `PR_BODY` variable, which `regressed-in.yml` sets in its `env:` entry. It parses with `--no-divider` as well as `--parse`: `git log` reads a commit's trailers past a `---` line, which `interpret-trailers` otherwise treats as the end of the message, and a Markdown rule in a PR body is one. Verified with git 2.54 on 2026-12-19.

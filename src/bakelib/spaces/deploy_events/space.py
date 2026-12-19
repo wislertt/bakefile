@@ -6,9 +6,11 @@ from collections.abc import Callable
 from datetime import UTC, datetime
 from functools import partial
 from pathlib import Path
-from typing import Any, ClassVar
+from typing import Annotated, Any, ClassVar
 
-from bake import Skip, Step, StepOutcome, Steps, Warn, console
+import typer
+
+from bake import Skip, Step, StepOutcome, Steps, Warn, command, console
 from bake.steps.steps import StepFunction
 from bake.ui.run.step import exit_code_of
 from bake.utils.settings import bake_settings
@@ -30,9 +32,11 @@ from .event import (
     check_sha,
     is_pre_release,
 )
+from .regressed_in import TRAILER, check_body
 
 DEPLOY_EVENTS_DIR = Path("deploy-events")
 RECORD_STEP = "record-event"
+PR_BODY_ENV = "PR_BODY"
 
 
 def _checked_out_sha() -> str:
@@ -136,6 +140,21 @@ class DeployEventsSpace(_DeployableSpace):
 
     def _records_deploy_events(self) -> bool:
         return True
+
+    @command(help="Check the Regressed-in trailers of a pull request body")
+    def check_regressed_in(
+        self,
+        body: Annotated[
+            str, typer.Option(envvar=PR_BODY_ENV, help="The pull request body to check")
+        ] = "",
+    ) -> None:
+        checked = check_body(self.ctx, body)
+        for problem in checked.problems:
+            console.error(problem, markup=False)
+        if checked.problems:
+            raise typer.Exit(1)
+        if checked.tags:
+            console.success(f"{TRAILER} names tags on origin: {', '.join(checked.tags)}")
 
     def _with_deploy_event(
         self,

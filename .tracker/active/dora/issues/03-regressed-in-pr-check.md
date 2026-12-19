@@ -1,6 +1,6 @@
 # 03: `Regressed-in` PR check and squash message
 
-Status: ready-for-agent
+Status: resolved
 
 **Blocked by:** None (can start immediately).
 
@@ -21,15 +21,19 @@ The command is a method of `DeployEventsSpace`. Ticket 02 creates that class; if
 
 ## Acceptance criteria
 
-- [ ] `SquashMergeGitHubSettingsSpace` declares `PR_TITLE` and `PR_BODY`; bakefile's rendered `.github/settings.yml` is unchanged by dropping its override.
-- [ ] A body with no trailer passes.
-- [ ] A body ending in its own paragraph `Regressed-in: v1.2.3`, with the tag on the remote, passes.
-- [ ] A missing tag fails, naming the tag.
-- [ ] `Regressed-in: 1.2.3`, `Regressed-in: v1.2`, and `Regressed-in: v1.2.3-rc1` fail, naming the expected form.
-- [ ] A `Regressed-in:` line glued to body text, or followed by another paragraph, fails with a message saying to put it in its own last paragraph (the grilling's verified case).
-- [ ] Two trailers naming two releases pass when both tags exist.
+- [x] `SquashMergeGitHubSettingsSpace` declares `PR_TITLE` and `PR_BODY`; bakefile's rendered `.github/settings.yml` is unchanged by dropping its override.
+- [x] A body with no trailer passes.
+- [x] A body ending in its own paragraph `Regressed-in: v1.2.3`, with the tag on the remote, passes.
+- [x] A missing tag fails, naming the tag.
+- [x] `Regressed-in: 1.2.3`, `Regressed-in: v1.2`, and `Regressed-in: v1.2.3-rc1` fail, naming the expected form.
+- [x] A `Regressed-in:` line glued to body text, or followed by another paragraph, fails with a message saying to put it in its own last paragraph (the grilling's verified case).
+- [x] Two trailers naming two releases pass when both tags exist.
 
 ## Tests
 
 - Integration: a temp repo with a local bare `origin` holding tags, real `git interpret-trailers` and `git ls-remote`.
 - Unit: every line with `ctx.run` mocked, and the declared repository settings.
+
+## Comments
+
+- 2026-12-19, implement run: built `check-regressed-in` on a new `DeployEventsSpace` (only this command), body from `--body` or the `PR_BODY` variable; trailers parsed with `git interpret-trailers --parse --no-divider`, tags checked with one `git ls-remote --tags origin`. `bakelib/__init__.py` does not export `DeployEventsSpace` yet, left to ticket 02.
