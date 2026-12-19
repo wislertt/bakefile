@@ -1,6 +1,6 @@
 # 01: Storage branch helper
 
-Status: needs-triage
+Status: ready-for-agent
 
 **Blocked by:** None (can start immediately).
 

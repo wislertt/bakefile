@@ -1,6 +1,6 @@
 # 06: Monthly deploy report and retention
 
-Status: needs-triage
+Status: ready-for-agent
 
 **Blocked by:** 01 (storage helper), 02 (event schema). Uses ticket 04's fields when present; without them lead time shows as unknown.
 

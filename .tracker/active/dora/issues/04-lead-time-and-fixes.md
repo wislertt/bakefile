@@ -1,6 +1,6 @@
 # 04: Lead time and fixes in production events
 
-Status: needs-triage
+Status: ready-for-agent
 
 **Blocked by:** 02 (the event and its record step).
 

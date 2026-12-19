@@ -1,6 +1,6 @@
 # 05: Zerv flow wiring and the record command
 
-Status: needs-triage
+Status: ready-for-agent
 
 **Blocked by:** 01 (storage helper), 02 (event and opt-in hook).
 

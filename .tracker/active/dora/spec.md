@@ -2,7 +2,7 @@
 
 Status: needs-triage
 
-Written on 2026-12-19 from the deploy-event design (agent-home wiki, `dora-zerv-flow.md`, "Deploy-event design") and its grilling the same day, with the maintainer's answers to the grilling's four escalations. Amended the same day with the maintainer's decisions on the two-part deploy; every name is accepted. Q21 was decided the same day. Tickets are in `issues/`; they build on the `integration/dora` branch, which lands on `main` as one squash merge only on the maintainer's word, since every merge to `main` releases to PyPI.
+Written on 2026-12-19 from the deploy-event design (agent-home wiki, `dora-zerv-flow.md`, "Deploy-event design") and its grilling the same day, with the maintainer's answers to the grilling's four escalations. Amended the same day with the maintainer's decisions on the two-part deploy; every name is accepted. Q21 was decided the same day. The maintainer confirmed the lead-time rule (decision 10) the same day. Tickets are in `issues/`; they build on the `integration/dora` branch, which lands on `main` as one squash merge only on the maintainer's word, since every merge to `main` releases to PyPI.
 
 ## Problem Statement
 
@@ -72,6 +72,7 @@ Nothing changes for a repo that does not add the Space, apart from the squash co
 8. **Every name in "Accepted names" is accepted**, `settle` included.
 
 9. **Registry waits move into `settle` (Q21).** A Library's wait for the Registry to show its upload moves from `check-deploy` into `settle`, leaving `check-deploy` one check with no retry: npm's wait for its last Publish phase (the maintainer), and PyPI's and crates.io's by the same rule (the COO). npm's waits between Publish phases stay in part 1. Ticket 07.
+10. **Lead time runs from a PR's first commit to its production `deployed` event.** A pre-release deploy from a PR never restarts the clock, and `range_start` only picks which changes are new to a deploy (see "Fixes and lead time").
 
 Carried from the design (2026-12-19): DORA counts production only; no rework rate; no revert detection (a revert carries `Regressed-in` like any fix); no GitHub Deployments; a failed `check-deploy` after a passing `deploy` is a change failure (Q18); a release counts once; storage in plain git, not issue comments.
 
@@ -102,6 +103,8 @@ Carried from the design (2026-12-19): DORA counts production only; no rework rat
 - `fixes`: the `Regressed-in` trailers of the first-parent commits in the range, read with `git log`'s trailer format, git's own parser.
 - First commit of each change, in order: a merge commit's second parent; else the squash title's `(#N)` and `git fetch origin refs/pull/N/head`, one level deeper for a sub-PR of an integration branch; else the oldest commit's author date. Each change records which source gave its time.
 - A shallow clone gives `lead_time_source: none`, never a wrong time.
+- Lead time runs from each change's first commit (the first after the PR branched from its base) to the production `deployed` event that ships it. A pre-release deploy from a PR never restarts a change's clock.
+- `range_start` only picks which changes are new to this deploy, so no change counts twice; it is never the start of lead time. Example: v1.4.0 deploys to prod on Dec 10; PR A has its first commit on Dec 1 and merges on Dec 12; PR B has its first commit on Dec 14 and merges on Dec 15; v1.5.0 deploys to prod on Dec 16. The range v1.4.0..v1.5.0 picks A and B. A's lead time runs from Dec 1 to Dec 16, B's from Dec 14 to Dec 16.
 - Opted-in deploy jobs check out with `fetch-depth: 0` and `filter: blob:none`, the checkout action's own options.
 
 ### The `Regressed-in` PR check

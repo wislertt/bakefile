@@ -1,6 +1,6 @@
 # 02: Deploy event capture
 
-Status: needs-triage
+Status: ready-for-agent
 
 **Blocked by:** None (can start immediately).
 

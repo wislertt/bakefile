@@ -1,6 +1,6 @@
 # 03: `Regressed-in` PR check and squash message
 
-Status: needs-triage
+Status: ready-for-agent
 
 **Blocked by:** None (can start immediately).
 

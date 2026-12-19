@@ -1,6 +1,6 @@
 # 07: Registry waits move from `check-deploy` into `settle`
 
-Status: needs-triage
+Status: ready-for-agent
 
 **Blocked by:** 02 (the `settle` phase).
 
