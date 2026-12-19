@@ -215,7 +215,7 @@ def test_a_symlinked_file_is_refused(
 
     err = _refused(tmp_path, capsys)
 
-    assert "Refused deploy-events/a.json: it is a symlink" in err
+    assert f"Refused {Path('deploy-events', 'a.json')}: it is a symlink" in err
     assert helper.calls == []
 
 
@@ -226,7 +226,7 @@ def test_a_folder_in_the_folder_is_refused(
 
     err = _refused(tmp_path, capsys)
 
-    assert "Refused deploy-events/nested: it is not a regular file" in err
+    assert f"Refused {Path('deploy-events', 'nested')}: it is not a regular file" in err
     assert helper.calls == []
 
 

@@ -115,5 +115,5 @@ def test_one_bad_file_records_none(
     with pytest.raises(typer.Exit):
         _record(checkout)
 
-    assert "Refused deploy-events/bad.json" in strip_ansi(capsys.readouterr().err)
+    assert f"Refused {Path('deploy-events', 'bad.json')}" in strip_ansi(capsys.readouterr().err)
     assert git(remote, "branch", "--list", BRANCH) == ""
