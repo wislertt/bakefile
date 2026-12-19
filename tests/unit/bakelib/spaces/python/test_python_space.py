@@ -77,7 +77,6 @@ class TestPythonSpace:
         self,
         tmp_path: Path,
         mock_ctx: Context,
-        capsys: pytest.CaptureFixture,
         monkeypatch: pytest.MonkeyPatch,
     ) -> None:
         monkeypatch.chdir(tmp_path)
@@ -88,19 +87,28 @@ class TestPythonSpace:
         untracked = ["new dir/", "pkg/[new].py", "!x.py", "-scratch.py", "b\\sl.py"]
 
         with mock_ctx, patch.object(PythonSpace, "_untracked_paths", return_value=untracked):
-            PythonSpace().lint()
+            ty, deptry = PythonSpace()._ty_check_args(), PythonSpace()._deptry_args()
 
-        err = strip_ansi(capsys.readouterr().err)
-        assert (
-            "check --python .venv --error-on-warning --no-progress "
-            r"--exclude='new\ dir/' --exclude='pkg/\[new\].py' --exclude='\!x.py' "
-            r"--exclude=-scratch.py --exclude='b?sl.py' ." in err
-        )
-        assert (
-            r"uv run deptry . --extend-exclude docs --extend-exclude 'new\ dir[/\x5c]' "
-            r"--extend-exclude 'pkg[/\x5c]\[new\]\.py$' --extend-exclude '!x\.py$' "
-            r"--extend-exclude '\-scratch\.py$' --extend-exclude 'b\\sl\.py$'" in err
-        )
+        # an argv list: ty and deptry get each argument as written, with no shell quoting
+        assert ty == [
+            "--error-on-warning",
+            "--no-progress",
+            r"--exclude=new\ dir/",
+            r"--exclude=pkg/\[new\].py",
+            r"--exclude=\!x.py",
+            "--exclude=-scratch.py",
+            "--exclude=b?sl.py",
+            ".",
+        ]
+        assert deptry == [
+            ".",
+            *("--extend-exclude", "docs"),
+            *("--extend-exclude", r"new\ dir[/\\]"),
+            *("--extend-exclude", r"pkg[/\\]\[new\]\.py$"),
+            *("--extend-exclude", r"!x\.py$"),
+            *("--extend-exclude", r"\-scratch\.py$"),
+            *("--extend-exclude", r"b\\sl\.py$"),
+        ]
 
     def test_untracked_paths_splits_the_nul_separated_git_output(
         self, monkeypatch: pytest.MonkeyPatch

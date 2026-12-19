@@ -1,7 +1,6 @@
 import importlib.util
 import os
 import re
-import shlex
 import shutil
 import sys
 import tomllib
@@ -10,7 +9,7 @@ from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, ClassVar
 
-from bake import StrOrNoneCompletedProcess, console
+from bake import CmdType, StrOrNoneCompletedProcess, console
 from bake.manage.tool_pins import tool_run_args
 from bake.ui.logger import strip_ansi
 from bake.utils.settings import bake_settings
@@ -121,7 +120,7 @@ class PythonSpace(BaseSpace):
     ruff_extend_select: ClassVar[tuple[str, ...]] = ("ERA001",)
     python_project_dir: ClassVar[str] = "."
 
-    def _python_run(self, cmd: str, **kwargs: Any) -> StrOrNoneCompletedProcess:
+    def _python_run(self, cmd: CmdType, **kwargs: Any) -> StrOrNoneCompletedProcess:
         return self.ctx.run(cmd, cwd=project_cwd(self.python_project_dir), **kwargs)
 
     def _python_path(self, name: str) -> Path:
@@ -177,21 +176,21 @@ class PythonSpace(BaseSpace):
             return True
         return super()._assert_which_path(tool_name, tool_paths)
 
-    def _python_tool_cmd(self, tool: str, subcommand: str, args: str) -> str:
+    def _python_tool_cmd(self, tool: str, subcommand: str, args: list[str]) -> list[str]:
         if shutil.which(tool, path=str(self._venv_bin())):
-            return f"uv run {tool} {subcommand} {args}"
+            return ["uv", "run", tool, subcommand, *args]
         if tool == "ty":
             # ty under uv tool run finds its own tool env before the project's .venv
             venv = Path(os.path.relpath(self._venv(), self._python_path("."))).as_posix()
-            args = f"--python {venv} {args}"
-        return " ".join(["uv", *tool_run_args(tool), subcommand, args])
+            args = ["--python", venv, *args]
+        return ["uv", *tool_run_args(tool), subcommand, *args]
 
     def _python_tool_step(
-        self, tool: str, subcommand: str, args: str | Callable[[], str], **kwargs
+        self, tool: str, subcommand: str, args: list[str] | Callable[[], list[str]], **kwargs
     ) -> LintStep:
         return LintStep(
             lambda: self._python_run(
-                self._python_tool_cmd(tool, subcommand, args if isinstance(args, str) else args())
+                self._python_tool_cmd(tool, subcommand, args if isinstance(args, list) else args())
             ),
             **kwargs,
         )
@@ -209,32 +208,35 @@ class PythonSpace(BaseSpace):
         )
         return [path for path in (result.stdout or "").split("\0") if path]
 
-    def _ty_check_args(self) -> str:
+    def _ty_check_args(self) -> list[str]:
         # ty globs take backslash escapes, except of a backslash, which reads as a separator
         globs = [re.sub(r"[^A-Za-z0-9._/-]", _escape_glob_char, p) for p in self._untracked_paths()]
-        excludes = [f"--exclude={shlex.quote(glob)}" for glob in globs]
-        return " ".join(["--error-on-warning --no-progress", *excludes, "."])
+        return [
+            "--error-on-warning",
+            "--no-progress",
+            *(f"--exclude={glob}" for glob in globs),
+            ".",
+        ]
 
-    def _deptry_args(self) -> str:
+    def _deptry_args(self) -> list[str]:
         untracked = self._untracked_paths()
         if not untracked:
-            return "."
+            return ["."]
         pyproject = self._python_path(PYPROJECT_TOML)
         config = tomllib.loads(pyproject.read_text(encoding="utf-8")) if pyproject.exists() else {}
         # --extend-exclude on the command line replaces the one in pyproject.toml
         patterns = config.get("tool", {}).get("deptry", {}).get("extend_exclude", [])
-        # \x5c, since a doubled backslash reaches deptry on Windows as one
         patterns += [
-            re.escape(path).replace("/", r"[/\x5c]") + ("" if path.endswith("/") else "$")
+            re.escape(path).replace("/", r"[/\\]") + ("" if path.endswith("/") else "$")
             for path in untracked
         ]
-        return " ".join([".", *(f"--extend-exclude {shlex.quote(p)}" for p in patterns)])
+        return [".", *(arg for p in patterns for arg in ("--extend-exclude", p))]
 
-    def _ruff_check_args(self) -> str:
+    def _ruff_check_args(self) -> list[str]:
         args = ["--fix", "--exit-non-zero-on-fix"]
         if self.ruff_extend_select:
             args += ["--extend-select", ",".join(self.ruff_extend_select)]
-        return " ".join([*args, "."])
+        return [*args, "."]
 
     def _get_lint_steps(self, **options: object) -> LintSteps:
         cwd = project_cwd(self.python_project_dir)
@@ -250,11 +252,13 @@ class PythonSpace(BaseSpace):
                         "uv run toml-sort --sort-inline-arrays --in-place "
                         "--sort-first=project,dependency-groups pyproject.toml"
                     ),
-                    "ruff-format": tool_formatter("ruff", "format", "--exit-non-zero-on-format ."),
+                    "ruff-format": tool_formatter(
+                        "ruff", "format", ["--exit-non-zero-on-format", "."]
+                    ),
                     "ruff-check": tool_formatter("ruff", "check", self._ruff_check_args()),
                     "ty": tool_check("ty", "check", self._ty_check_args),
                     "deptry": LintStep(
-                        lambda: self._python_run(f"uv run deptry {self._deptry_args()}"),
+                        lambda: self._python_run(["uv", "run", "deptry", *self._deptry_args()]),
                         tier="fast",
                         at="check",
                         parallel=True,
