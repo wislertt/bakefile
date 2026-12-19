@@ -470,7 +470,8 @@ class TestMoveToArbitreMigration:
         assert Path(".github/arbitre.yaml").read_text() == "profile: default\n"
         assert Path(".github/jactionlint.yml").read_text() == "profile: correctness\n"
         err = " ".join(strip_ansi(capsys.readouterr().err).split())
-        assert "Kept .github/jactionlint.yml: .github/arbitre.yaml is already taken" in err
+        kept, taken = Path(".github/jactionlint.yml"), Path(".github/arbitre.yaml")
+        assert f"Kept {kept}: {taken} is already taken" in err
 
     @pytest.mark.usefixtures("moved_tools")
     def test_apply_points_a_renamed_config_at_arbitre_s_schema(self, real_ctx: Context) -> None:
