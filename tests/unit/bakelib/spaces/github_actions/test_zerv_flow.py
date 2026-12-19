@@ -1719,7 +1719,7 @@ SHIPPED_BUILD = (
 def _shipped_pin(action: str, text: str) -> str:
     # read from the source, so a `bake update` pin bump needs no edit here
     match = re.search(rf"uses: {re.escape(action)}@(\w{{40}} # v[\d.]+)", text)
-    assert match is not None
+    assert match is not None, f"no pinned {action} in the source"
     return match[1]
 
 
