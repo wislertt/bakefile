@@ -1,5 +1,6 @@
 import re
 import statistics
+import subprocess
 from collections import defaultdict
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
@@ -13,7 +14,7 @@ from .event import NO_LEAD_TIME, DeployEvent
 _MONTH = re.compile(r"([0-9]{4})-(0[1-9]|1[0-2])")
 _PR_EVENT_PREFIX = "pull_request"
 
-DeployKey = tuple[str, str | None]
+DeployKey = tuple[str, str]
 
 
 @dataclass(frozen=True)
@@ -60,13 +61,13 @@ def read_events(ctx: Context, branch: str) -> StoredEvents:
     tip = fetch_storage_tip(git, branch)
     if tip is None:
         return StoredEvents(tip=None, events={})
-    paths = git.lines("ls-tree", "-r", "--name-only", tip, "--", f"{STORAGE_FOLDER}/")
+    listed = git.out("ls-tree", "-r", "-z", "--name-only", tip, "--", f"{STORAGE_FOLDER}/")
     events: dict[str, DeployEvent] = {}
     warnings: list[str] = []
-    for path in paths:
+    for path in filter(None, listed.split("\0")):
         try:
             events[path] = DeployEvent.from_json(git.out("cat-file", "blob", f"{tip}:{path}"))
-        except ValueError as exc:
+        except (ValueError, subprocess.CalledProcessError) as exc:
             warnings.append(f"skipped the unreadable deploy event {path}: {exc}")
     return StoredEvents(tip=tip, events=events, warnings=tuple(warnings))
 
@@ -80,15 +81,26 @@ def month_period(month: str | None, now: datetime) -> Period:
         if not matched:
             raise ValueError(f"not a month in the form YYYY-MM: {month!r}")
         start = datetime(int(matched[1]), int(matched[2]), 1, tzinfo=UTC)
-    end = (start + timedelta(days=32)).replace(day=1)
+    try:
+        end = (start + timedelta(days=32)).replace(day=1)
+    except OverflowError:
+        raise ValueError(f"no month follows {month}, so it cannot be reported") from None
     return Period(label=start.strftime("%Y-%m"), start=start, end=end)
+
+
+def deploy_key(event: DeployEvent) -> DeployKey:
+    if event.version is not None:
+        return event.env, f"version {event.version}"
+    if event.sha:
+        return event.env, f"sha {event.sha}"
+    return event.env, f"run {event.run_id or event.time.isoformat()}"
 
 
 def first_deploys(events: Iterable[DeployEvent]) -> list[DeployEvent]:
     first: dict[DeployKey, DeployEvent] = {}
     for event in sorted(events, key=lambda event: event.time):
         if event.kind == "deployed":
-            first.setdefault((event.env, event.version), event)
+            first.setdefault(deploy_key(event), event)
     return list(first.values())
 
 
@@ -96,7 +108,7 @@ def _check_times(events: Iterable[DeployEvent]) -> dict[tuple[DeployKey, str], l
     times: dict[tuple[DeployKey, str], list[datetime]] = defaultdict(list)
     for event in events:
         if event.kind != "deployed":
-            times[((event.env, event.version), event.kind)].append(event.time)
+            times[(deploy_key(event), event.kind)].append(event.time)
     return times
 
 
@@ -107,9 +119,9 @@ class _History:
         self.checks = _check_times(production)
         self.fix_window = fix_window
 
-    def _checked(self, deploy: DeployEvent, kind: str) -> bool:
-        times = self.checks.get(((deploy.env, deploy.version), kind), [])
-        return any(time >= deploy.time for time in times)
+    def _checked(self, deploy: DeployEvent, kind: str, before: datetime | None = None) -> bool:
+        times = self.checks.get((deploy_key(deploy), kind), [])
+        return any(deploy.time <= time and (before is None or time < before) for time in times)
 
     def _later(self, deploy: DeployEvent) -> list[DeployEvent]:
         return [d for d in self.deploys if d.env == deploy.env and d.time > deploy.time]
@@ -125,7 +137,6 @@ class _History:
         if not check_failed and not fixes:
             return None
         passed = next((d for d in later if self._checked(d, "check-passed")), None)
-        # a release a check failed has recovered only once a later deploy's check passes
         if passed is None and check_failed:
             return Failure(deploy, recovered_at=None)
         ends = [d.time for d in (*fixes, passed) if d is not None]
@@ -135,7 +146,7 @@ class _History:
         if deploy.fixes:
             return True
         earlier = [d for d in self.deploys if d.env == deploy.env and d.time < deploy.time]
-        return bool(earlier) and self.check_failed(earlier[-1])
+        return bool(earlier) and self._checked(earlier[-1], "check-failed", before=deploy.time)
 
 
 def dora_metrics(

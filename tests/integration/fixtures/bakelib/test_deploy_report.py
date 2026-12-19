@@ -149,3 +149,16 @@ def test_an_absent_branch_reports_no_deploys_and_pushes_nothing(
 
     assert "No deploys in this month." in capsys.readouterr().out
     assert _git(origin, "branch", "--list", BRANCH) == ""
+
+
+def test_reads_an_event_whose_name_git_quotes(
+    tmp_path: Path, repo: Path, origin: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    last_month = month_period(None, datetime.now(UTC)).start + timedelta(days=2)
+    _storage_branch(
+        tmp_path, origin, {'deploys/pypi/"odd" \u00e9.json': _event("1.0.0", last_month)}
+    )
+
+    _report(repo)
+
+    assert "| Deployment frequency | 1 deploy |" in capsys.readouterr().out

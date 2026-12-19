@@ -38,7 +38,7 @@ def _at(day: int, month: int = 12, hour: int = 0) -> datetime:
 
 
 def _event(
-    kind: str, version: str, day: int, month: int = 12, hour: int = 0, **fields: Any
+    kind: str, version: str | None, day: int, month: int = 12, hour: int = 0, **fields: Any
 ) -> DeployEvent:
     return DeployEvent.model_validate(
         {
@@ -60,7 +60,7 @@ def _event(
     )
 
 
-def _deployed(version: str, day: int, month: int = 12, **fields: Any) -> DeployEvent:
+def _deployed(version: str | None, day: int, month: int = 12, **fields: Any) -> DeployEvent:
     return _event("deployed", version, day, month, **fields)
 
 
@@ -78,6 +78,10 @@ class TestMonthPeriod:
         assert month_period("2026-02", _at(5)) == Period(
             "2026-02", _at(1, 2), datetime(2026, 3, 1, tzinfo=UTC)
         )
+
+    def test_rejects_the_last_representable_month(self) -> None:
+        with pytest.raises(ValueError, match="9999-12"):
+            month_period("9999-12", _at(5))
 
     @pytest.mark.parametrize("month", ["2026-13", "2026-1", "december"])
     def test_rejects_what_is_not_a_month(self, month: str) -> None:
@@ -105,6 +109,27 @@ class TestDeploymentFrequency:
         ]
 
         assert dora_metrics(events, DECEMBER, WINDOW).deploys == 1
+
+    def test_counts_unversioned_deploys_once_per_sha(self) -> None:
+        events = [
+            _deployed(None, 2, sha="a" * 40, run_id="11"),
+            _deployed(None, 2, hour=1, sha="a" * 40, run_id="11"),
+            _deployed(None, 3, sha="b" * 40, run_id="12"),
+        ]
+
+        assert dora_metrics(events, DECEMBER, WINDOW).deploys == 2
+        assert deploys_per_env(events, DECEMBER)["pypi"].from_main == 2
+
+    def test_counts_unversioned_deploys_without_a_sha_once_per_run(self) -> None:
+        events = [
+            _deployed(None, 2, run_id="11"),
+            _deployed(None, 2, hour=1, run_id="11"),
+            _deployed(None, 3, run_id="12"),
+            _deployed(None, 4, run_id=""),
+            _deployed(None, 5, run_id=""),
+        ]
+
+        assert dora_metrics(events, DECEMBER, WINDOW).deploys == 4
 
     def test_a_re_run_in_the_next_month_counts_in_the_first_one(self) -> None:
         events = [_deployed("1.0.0", 30, month=11), _deployed("1.0.0", 1)]
@@ -259,6 +284,15 @@ class TestRework:
 
         assert (metrics.rework, metrics.deploys) == (1, 2)
 
+    def test_a_check_failed_after_the_next_deploy_makes_it_no_rework(self) -> None:
+        events = [
+            _deployed("1.0.0", 2),
+            _deployed("1.0.1", 3),
+            _event("check-failed", "1.0.0", 4),
+        ]
+
+        assert dora_metrics(events, DECEMBER, WINDOW).rework == 0
+
     def test_the_first_deploy_of_a_month_after_a_failed_release_is_rework(self) -> None:
         events = [
             _deployed("1.0.0", 30, month=11),
@@ -361,8 +395,9 @@ def test_report_with_no_events_says_so() -> None:
 
 
 class FakeGit:
-    def __init__(self, files: dict[str, str] | None) -> None:
+    def __init__(self, files: dict[str, str] | None, unreadable: tuple[str, ...] = ()) -> None:
         self.files = files
+        self.unreadable = unreadable
         self.commands: list[tuple[str, ...]] = []
 
     def run(self, cmd: list[str], **kwargs: Any) -> subprocess.CompletedProcess[str]:
@@ -374,16 +409,19 @@ class FakeGit:
         elif args[0] == "rev-parse":
             out = TIP
         elif args[0] == "ls-tree":
-            out = "".join(f"{path}\n" for path in self.files or {})
+            out = "".join(f"{path}\0" for path in [*(self.files or {}), *self.unreadable])
         elif args[0] == "cat-file":
-            out = (self.files or {})[args[-1].removeprefix(f"{TIP}:")]
+            path = args[-1].removeprefix(f"{TIP}:")
+            out, code = ((self.files or {})[path], 0) if path not in self.unreadable else ("", 128)
         if code and kwargs.get("check", True):
             raise subprocess.CalledProcessError(code, cmd)
         return subprocess.CompletedProcess(cmd, code, stdout=out, stderr="")
 
 
-def _read(files: dict[str, str] | None) -> tuple[StoredEvents, FakeGit]:
-    git = FakeGit(files)
+def _read(
+    files: dict[str, str] | None, unreadable: tuple[str, ...] = ()
+) -> tuple[StoredEvents, FakeGit]:
+    git = FakeGit(files, unreadable)
     ctx = context()
     with patch.object(type(ctx), "run", lambda _self, cmd, **kw: git.run(cmd, **kw)):
         return read_events(ctx, BRANCH), git
@@ -396,7 +434,15 @@ def test_read_events_reads_every_file_under_deploys() -> None:
     assert stored.tip == TIP
     assert stored.events == {"deploys/pypi/a.json": event}
     assert stored.warnings[0].startswith("skipped the unreadable deploy event deploys/pypi/b.json")
-    assert ("ls-tree", "-r", "--name-only", TIP, "--", "deploys/") in git.commands
+    assert ("ls-tree", "-r", "-z", "--name-only", TIP, "--", "deploys/") in git.commands
+
+
+def test_read_events_skips_a_file_git_cannot_read() -> None:
+    event = _deployed("1.0.0", 2)
+    stored, _ = _read({"deploys/pypi/a.json": event.to_json()}, unreadable=("deploys/pypi/b.json",))
+
+    assert stored.events == {"deploys/pypi/a.json": event}
+    assert stored.warnings[0].startswith("skipped the unreadable deploy event deploys/pypi/b.json")
 
 
 def test_read_events_without_the_branch_reads_nothing() -> None:
@@ -467,13 +513,23 @@ def test_command_writes_to_the_step_summary_when_set(
     assert capsys.readouterr().out == ""
 
 
-def test_a_dry_run_deletes_nothing(stored: MagicMock, capsys: pytest.CaptureFixture[str]) -> None:
+def test_a_dry_run_deletes_nothing(
+    stored: MagicMock,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
     _ = stored
+    summary = tmp_path / "summary.md"
+    monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(summary))
     with patch.object(space_module, "write_data_branch") as write:
         _report(dry_run=True)
 
     write.assert_not_called()
-    assert "Would delete 1 events older than 2026-07-06" in strip_ansi(capsys.readouterr().err)
+    out, err = capsys.readouterr()
+    assert out.startswith("## Deploy report for 2026-12\n")
+    assert not summary.exists()
+    assert "Would delete 1 events older than 2026-07-06" in strip_ansi(err)
 
 
 def test_no_old_events_pushes_nothing(stored: MagicMock) -> None:

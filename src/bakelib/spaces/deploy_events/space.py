@@ -133,9 +133,9 @@ def _write(event: DeployEvent) -> Path:
     return path
 
 
-def _publish(report: str) -> None:
+def _publish(report: str, *, dry_run: bool) -> None:
     summary = os.environ.get(STEP_SUMMARY_ENV)
-    if not summary:
+    if dry_run or not summary:
         console.echo(report, end="", soft_wrap=True, **console.VERBATIM)
         return
     with Path(summary).open("a", encoding="utf-8") as file:
@@ -189,7 +189,9 @@ class DeployEventsSpace(_DeployableSpace):
         for warning in stored.warnings:
             console.warning(warning, markup=False)
         fix_window = timedelta(days=self.deploy_events_fix_window_days)
-        _publish(render_report(stored.events.values(), period, fix_window))
+        _publish(
+            render_report(stored.events.values(), period, fix_window), dry_run=self.ctx.dry_run
+        )
         if stored.tip is None:
             return
         cutoff = now - timedelta(days=self.deploy_events_keep_days)
