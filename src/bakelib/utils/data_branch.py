@@ -1,0 +1,257 @@
+import contextlib
+import os
+import random
+import subprocess
+import tempfile
+import time
+from collections.abc import Callable, Mapping
+from pathlib import Path
+
+from bake import Context
+
+BRANCH_SETTING = "bake_data_branch"
+MAX_ATTEMPTS = 10
+MAX_JITTER_SECONDS = 0.5
+
+# an inherited value of any of these would redirect the write or run a program with the token
+_SCRUBBED_ENV = (
+    "GIT_DIR",
+    "GIT_WORK_TREE",
+    "GIT_INDEX_FILE",
+    "GIT_OBJECT_DIRECTORY",
+    "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+    "GIT_NAMESPACE",
+    "GIT_CONFIG_PARAMETERS",
+    "GIT_CONFIG_COUNT",
+    "GIT_SSH_COMMAND",
+    "GIT_ASKPASS",
+    "GIT_EXEC_PATH",
+)
+_SCRUBBED_ENV_PREFIXES = ("GIT_CONFIG_KEY_", "GIT_CONFIG_VALUE_")
+_IDENTITY_ENV = {
+    "GIT_AUTHOR_NAME": "github-actions[bot]",
+    "GIT_AUTHOR_EMAIL": "41898282+github-actions[bot]@users.noreply.github.com",
+    "GIT_COMMITTER_NAME": "github-actions[bot]",
+    "GIT_COMMITTER_EMAIL": "41898282+github-actions[bot]@users.noreply.github.com",
+}
+_STALE_TIP_REASONS = ("[rejected] (non-fast-forward)", "[rejected] (fetch first)")
+
+
+class DataBranchError(Exception):
+    def __init__(self, branch: str, detail: str) -> None:
+        super().__init__(
+            f"Could not write to branch '{branch}': {detail}\n"
+            f"If a ruleset or branch protection blocks it, set `{BRANCH_SETTING}` "
+            "to a branch name they allow."
+        )
+        self.branch = branch
+
+
+class _Git:
+    def __init__(self, ctx: Context, cwd: Path, scratch: Path, branch: str) -> None:
+        self.ctx = ctx
+        self.cwd = cwd
+        self.branch = branch
+        self.index = scratch / "index"
+        self.hooks = scratch / "hooks"
+        self.hooks.mkdir()
+        self.scratch = scratch
+
+    def run(
+        self, *args: str, index: bool = False, stdin: Path | None = None
+    ) -> subprocess.CompletedProcess[str]:
+        inherited = [name for name in os.environ if name.startswith(_SCRUBBED_ENV_PREFIXES)]
+        env: dict[str, str | None] = dict.fromkeys([*_SCRUBBED_ENV, *inherited]) | _IDENTITY_ENV
+        if index:
+            env["GIT_INDEX_FILE"] = str(self.index)
+        command = [
+            "git",
+            "-c",
+            f"core.hooksPath={self.hooks}",
+            "-c",
+            "core.fsmonitor=false",
+            *args,
+        ]
+        with contextlib.ExitStack() as stack:
+            handle = stack.enter_context(stdin.open("rb")) if stdin is not None else None
+            return self.ctx.run(
+                command,
+                capture_output=True,
+                check=False,
+                stream=False,
+                echo=False,
+                cwd=self.cwd,
+                env=env,
+                stdin=handle,
+            )
+
+    def out(self, *args: str, index: bool = False, stdin: Path | None = None) -> str:
+        result = self.run(*args, index=index, stdin=stdin)
+        if result.returncode != 0:
+            raise DataBranchError(self.branch, f"git {args[0]} failed: {result.stderr.strip()}")
+        return result.stdout.strip()
+
+    def stdin_file(self, name: str, items: list[str], end: str = "\0") -> Path:
+        path = self.scratch / name
+        path.write_bytes("".join(f"{item}{end}" for item in items).encode())
+        return path
+
+
+def write_data_branch(
+    ctx: Context,
+    branch: str,
+    *,
+    message: str,
+    add: Mapping[str, Path] | None = None,
+    delete: Callable[[str], bool] | None = None,
+    remote: str = "origin",
+    cwd: Path | None = None,
+) -> str | None:
+    if ctx.dry_run:
+        return None
+    with tempfile.TemporaryDirectory(prefix="bake-data-branch-") as scratch:
+        git = _Git(ctx, cwd or Path.cwd(), Path(scratch), branch)
+        _refuse_unsafe_branch(git, remote)
+        blobs = _hash_blobs(git, add or {})
+        for attempt in range(1, MAX_ATTEMPTS + 1):
+            tip = _fetch_tip(git, remote)
+            commit = _commit(git, tip, blobs, delete, message)
+            if commit is None:
+                return None
+            rejection = _push(git, remote, commit)
+            if rejection is None:
+                return commit
+            if not _lost_race(git, remote, tip, rejection):
+                raise DataBranchError(branch, rejection)
+            if attempt < MAX_ATTEMPTS:
+                _jitter()
+        raise DataBranchError(
+            branch,
+            f"the push was still rejected after {MAX_ATTEMPTS} tries as the branch tip kept moving",
+        )
+
+
+def _refuse_unsafe_branch(git: _Git, remote: str) -> None:
+    branch = git.branch
+    checked = git.run("check-ref-format", "--branch", branch)
+    if checked.returncode != 0 or checked.stdout.strip() != branch:
+        raise DataBranchError(branch, "git check-ref-format --branch rejects the name")
+    head = git.run("symbolic-ref", "--quiet", "--short", "HEAD")
+    if head.returncode == 0 and head.stdout.strip() == branch:
+        raise DataBranchError(branch, "it is the branch this checkout has checked out")
+    symref = git.out("ls-remote", "--symref", remote, "HEAD")
+    if f"ref: refs/heads/{branch}\tHEAD" in symref.splitlines():
+        raise DataBranchError(branch, f"it is the default branch of {remote}")
+
+
+def _hash_blobs(git: _Git, add: Mapping[str, Path]) -> dict[str, str]:
+    if not add:
+        return {}
+    sources = git.stdin_file("sources", [str(source) for source in add.values()], end="\n")
+    shas = git.out("hash-object", "-w", "--no-filters", "--stdin-paths", stdin=sources).split()
+    return dict(zip(add, shas, strict=True))
+
+
+def _remote_tip(git: _Git, remote: str) -> str | None:
+    listed = git.run("ls-remote", "--exit-code", remote, f"refs/heads/{git.branch}")
+    if listed.returncode == 2:
+        return None
+    if listed.returncode != 0:
+        raise DataBranchError(git.branch, f"git ls-remote failed: {listed.stderr.strip()}")
+    ref = f"refs/heads/{git.branch}"
+    # ls-remote matches by suffix, so refs/heads/a/refs/heads/<branch> is listed too
+    for line in listed.stdout.splitlines():
+        sha, _, name = line.partition("\t")
+        if name == ref:
+            return sha
+    return None
+
+
+def _jitter() -> None:
+    time.sleep(random.uniform(0, MAX_JITTER_SECONDS))
+
+
+def _fetch_tip(git: _Git, remote: str) -> str | None:
+    tip = _remote_tip(git, remote)
+    if tip is None:
+        return None
+    for attempt in range(1, MAX_ATTEMPTS + 1):
+        # fetched by sha into no ref, so writers sharing a clone never race on a tracking ref
+        fetched = git.run("fetch", "--quiet", "--no-tags", "--no-write-fetch-head", remote, tip)
+        if fetched.returncode == 0:
+            return tip
+        # Windows refuses a write of an object that another writer sharing the clone is writing
+        if attempt < MAX_ATTEMPTS:
+            _jitter()
+    raise DataBranchError(git.branch, f"git fetch failed: {fetched.stderr.strip()}")
+
+
+def _commit(
+    git: _Git,
+    tip: str | None,
+    blobs: Mapping[str, str],
+    delete: Callable[[str], bool] | None,
+    message: str,
+) -> str | None:
+    if tip is None and not blobs:
+        return None
+    tree = _build_tree(git, tip, blobs, delete)
+    if tip is not None and tree == git.out("rev-parse", f"{tip}^{{tree}}"):
+        return None
+    parent = ["-p", tip] if tip is not None else []
+    return git.out("commit-tree", tree, *parent, "-m", message)
+
+
+def _build_tree(
+    git: _Git, tip: str | None, blobs: Mapping[str, str], delete: Callable[[str], bool] | None
+) -> str:
+    git.index.unlink(missing_ok=True)
+    git.out("read-tree", tip if tip is not None else "--empty", index=True)
+    kept = _tree_paths(git, tip) if tip is not None else set()
+    removals = sorted(path for path in kept if delete(path)) if delete is not None else []
+    if removals:
+        stdin = git.stdin_file("removals", removals)
+        git.out("update-index", "--force-remove", "-z", "--stdin", index=True, stdin=stdin)
+    if blobs:
+        entries = [f"100644 {sha}\t{path}" for path, sha in blobs.items()]
+        stdin = git.stdin_file("additions", entries)
+        git.out("update-index", "--add", "-z", "--index-info", index=True, stdin=stdin)
+    tree = git.out("write-tree", index=True)
+    _refuse_unasked_changes(git, tree, (kept - set(removals)) | set(blobs), blobs)
+    return tree
+
+
+def _tree_paths(git: _Git, tree: str) -> set[str]:
+    return {
+        path for path in git.out("ls-tree", "-r", "-z", "--name-only", tree).split("\0") if path
+    }
+
+
+def _refuse_unasked_changes(
+    git: _Git, tree: str, expected: set[str], blobs: Mapping[str, str]
+) -> None:
+    # update-index exits 0 after skipping a bad path (../x) or dropping one an add clashes with
+    actual = _tree_paths(git, tree)
+    problems = []
+    if invalid := [path for path in blobs if path not in actual]:
+        problems.append(f"not a valid path in a git tree: {', '.join(invalid)}")
+    if removed := sorted(expected - actual - set(blobs)):
+        problems.append(f"git removed paths not asked for: {', '.join(removed)}")
+    if extra := sorted(actual - expected):
+        problems.append(f"git added paths not asked for: {', '.join(extra)}")
+    if problems:
+        raise DataBranchError(git.branch, "; ".join(problems))
+
+
+def _lost_race(git: _Git, remote: str, tip: str | None, rejection: str) -> bool:
+    if any(reason in rejection for reason in _STALE_TIP_REASONS):
+        return True
+    # a remote's own compare-and-swap failure has no fixed wording, so ask whether the tip moved
+    return _remote_tip(git, remote) != tip
+
+
+def _push(git: _Git, remote: str, commit: str) -> str | None:
+    pushed = git.run("push", "--porcelain", remote, f"{commit}:refs/heads/{git.branch}")
+    if pushed.returncode == 0:
+        return None
+    return f"{pushed.stdout.strip()}\n{pushed.stderr.strip()}".strip()
