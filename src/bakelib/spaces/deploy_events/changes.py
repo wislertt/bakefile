@@ -45,7 +45,7 @@ class _Commit:
     message: str
 
 
-class _Git:
+class Git:
     def __init__(self, ctx: Context) -> None:
         self.ctx = ctx
         self.warnings: list[str] = []
@@ -77,7 +77,7 @@ def _time(epoch: str) -> datetime:
 
 
 def shipped_changes(ctx: Context, *, head: str, env: str, branch: str) -> ShippedChanges:
-    git = _Git(ctx)
+    git = Git(ctx)
     if git.out("rev-parse", "--is-shallow-repository") == "true":
         raise ValueError("the clone is shallow: check out with fetch-depth: 0")
     start = _last_deploy(git, head, env, branch) or _previous_tag(git, head)
@@ -98,7 +98,7 @@ def shipped_changes(ctx: Context, *, head: str, env: str, branch: str) -> Shippe
     )
 
 
-def _is_fix(git: _Git, tag: str) -> bool:
+def _is_fix(git: Git, tag: str) -> bool:
     # a direct push to main skips the pull request check
     if is_release_tag(tag):
         return True
@@ -116,15 +116,22 @@ def without_co_authors(message: str) -> str:
     return "\n".join(lines).rstrip() + "\n"
 
 
-def _last_deploy(git: _Git, head: str, env: str, branch: str) -> str | None:
+def fetch_storage_tip(git: Git, branch: str) -> str | None:
     ref = f"refs/heads/{branch}"
     listed = git.run("ls-remote", "--exit-code", "--heads", "origin", ref, check=False)
     if listed.returncode == _NO_MATCHING_REF:
         return None
     listed.check_returncode()
     git.run("fetch", "--quiet", "--no-tags", "origin", ref)
-    tip = git.out("rev-parse", "FETCH_HEAD")
-    paths = git.lines("ls-tree", "-r", "--name-only", tip, "--", f"{STORAGE_FOLDER}/{env}/")
+    return git.out("rev-parse", "FETCH_HEAD")
+
+
+def _last_deploy(git: Git, head: str, env: str, branch: str) -> str | None:
+    tip = fetch_storage_tip(git, branch)
+    if tip is None:
+        return None
+    listed = git.out("ls-tree", "-r", "-z", "--name-only", tip, "--", f"{STORAGE_FOLDER}/{env}/")
+    paths = filter(None, listed.split("\0"))
     # names start with the UTC time, and a blob:none checkout fetches each file it reads
     for path in sorted(paths, reverse=True):
         if not _DEPLOYED_FILE.fullmatch(path.rpartition("/")[2]):
@@ -140,7 +147,7 @@ def _last_deploy(git: _Git, head: str, env: str, branch: str) -> str | None:
     return None
 
 
-def _is_ancestor(git: _Git, sha: str, head: str) -> bool:
+def _is_ancestor(git: Git, sha: str, head: str) -> bool:
     # an event from a rewritten history may name a commit this clone lacks
     if git.run("cat-file", "-e", f"{sha}^{{commit}}", check=False).returncode:
         return False
@@ -150,7 +157,7 @@ def _is_ancestor(git: _Git, sha: str, head: str) -> bool:
     return checked.returncode == 0
 
 
-def _previous_tag(git: _Git, head: str) -> str | None:
+def _previous_tag(git: Git, head: str) -> str | None:
     parents = git.out("log", "-1", "--format=%P", head).split()
     if not parents:
         return None
@@ -161,7 +168,7 @@ def _previous_tag(git: _Git, head: str) -> str | None:
     return git.out("rev-parse", f"{tag}^{{commit}}")
 
 
-def _change(git: _Git, commit: _Commit) -> Change:
+def _change(git: Git, commit: _Commit) -> Change:
     subject = commit.message.partition("\n")[0]
     if len(commit.parents) > 1:
         merged = _MERGE_PR.match(subject)
@@ -191,7 +198,7 @@ def _change(git: _Git, commit: _Commit) -> Change:
 
 
 def _pull_request_times(
-    git: _Git, number: str, base: list[str], *, follow_sub_prs: bool
+    git: Git, number: str, base: list[str], *, follow_sub_prs: bool
 ) -> list[datetime]:
     ref = f"refs/pull/{number}/head"
     if git.run("fetch", "--quiet", "--no-tags", "origin", ref, check=False).returncode:

@@ -1,6 +1,6 @@
 # 06: Monthly deploy report and retention
 
-Status: ready-for-agent
+Status: resolved
 
 **Blocked by:** 01 (storage helper), 02 (event schema). Uses ticket 04's fields when present; without them lead time shows as unknown.
 
@@ -17,17 +17,17 @@ Status: ready-for-agent
 
 ## Acceptance criteria
 
-- [ ] Deployment frequency counts the first `deployed` production event per Env and version; a second `deployed` of the same version (a re-run, PyPI's `ALREADY_EXISTS`) adds nothing.
-- [ ] Lead time is the median over the changes of those deploys, each ending at its `deployed` event's time; changes with `lead_time_source: none` are left out and counted in a note.
-- [ ] A release is failed once when a production `check-failed`, from `settle` or `check-deploy`, follows its `deployed`, or a production deploy within `deploy_events_fix_window_days` of it carries a fix naming its tag, or both.
-- [ ] A fix deployed after the window does not mark the release failed.
-- [ ] Recovery runs from the failed release's production deploy to the later of its last fix's production deploy and the next production deploy whose `check-deploy` passed.
-- [ ] Rework rate is rework deploys over production deploys in the report month, each Env and version counted once. A rework deploy is a production deploy whose `fixes` is non-empty, or the first production deploy after a release that had a production `check-failed`, even without a `Regressed-in` trailer.
-- [ ] A month with no production deploys shows no rework rate ("n/a"), never a division by zero.
-- [ ] Non-production events and pre-releases appear only in the per-Env table, split by `event_name` into from PRs and from `main`.
-- [ ] With `GITHUB_STEP_SUMMARY` set the report goes there, else to stdout.
-- [ ] Events older than `deploy_events_keep_days` are deleted in one commit through the helper, after the report is written; `bake -n` deletes nothing; an absent branch reports no deploys and pushes nothing.
-- [ ] `deploy-report.yml` is rendered only when opted in.
+- [x] Deployment frequency counts the first `deployed` production event per Env and version; a second `deployed` of the same version (a re-run, PyPI's `ALREADY_EXISTS`) adds nothing.
+- [x] Lead time is the median over the changes of those deploys, each ending at its `deployed` event's time; changes with `lead_time_source: none` are left out and counted in a note.
+- [x] A release is failed once when a production `check-failed`, from `settle` or `check-deploy`, follows its `deployed`, or a production deploy within `deploy_events_fix_window_days` of it carries a fix naming its tag, or both.
+- [x] A fix deployed after the window does not mark the release failed.
+- [x] Recovery runs from the failed release's production deploy to the later of its last fix's production deploy and the next production deploy whose `check-deploy` passed.
+- [x] Rework rate is rework deploys over production deploys in the report month, each Env and version counted once. A rework deploy is a production deploy whose `fixes` is non-empty, or the first production deploy after a release that had a production `check-failed`, even without a `Regressed-in` trailer.
+- [x] A month with no production deploys shows no rework rate ("n/a"), never a division by zero.
+- [x] Non-production events and pre-releases appear only in the per-Env table, split by `event_name` into from PRs and from `main`.
+- [x] With `GITHUB_STEP_SUMMARY` set the report goes there, else to stdout.
+- [x] Events older than `deploy_events_keep_days` are deleted in one commit through the helper, after the report is written; `bake -n` deletes nothing; an absent branch reports no deploys and pushes nothing.
+- [x] `deploy-report.yml` is rendered only when opted in.
 
 ## Tests
 
