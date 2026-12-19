@@ -2899,14 +2899,14 @@ class TestWorkflows:
         assert (
             "    trivy-scan:\n"
             "        name: trivy-scan\n"
-            "        runs-on: ubuntu-latest\n"
+            "        runs-on: ubuntu-26.04\n"
             "        timeout-minutes: 10\n"
             "        steps:\n"
         ) in written
         assert (
             "    gitleaks:\n"
             "        name: gitleaks\n"
-            "        runs-on: ubuntu-latest\n"
+            "        runs-on: ubuntu-26.04\n"
             "        timeout-minutes: 10\n"
             "        steps:\n"
         ) in written
@@ -2948,7 +2948,7 @@ class TestWorkflows:
             ManagedSecuritySpace().managed_content_sync()
 
         assert (project / SECURITY_PATH).read_text() == written
-        assert "        runs-on: ubuntu-latest\n" in written
+        assert "        runs-on: ubuntu-26.04\n" in written
         assert "editable" not in _lock_entry(project, SECURITY_PATH)
         assert (
             f"{SECURITY_PATH}: editable block 'trivy_runs_on' is no longer in the template, its "
@@ -3076,7 +3076,7 @@ class TestWorkflows:
         assert (
             "jobs:\n"
             "    lint:\n        name: lint\n"
-            "        runs-on: ubuntu-latest\n"
+            "        runs-on: ubuntu-26.04\n"
             "        timeout-minutes: 30\n"
             "        steps:\n"
         ) in written
@@ -3105,7 +3105,7 @@ class TestWorkflows:
         assert (
             "                default: |\n"
             "                    [\n"
-            '                        {"os": "ubuntu-latest"}\n'
+            '                        {"os": "ubuntu-26.04"}\n'
             "                    ]\n"
         ) in written
         assert "                include: ${{ fromJSON(inputs.targets) }}\n" in written

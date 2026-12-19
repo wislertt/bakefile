@@ -38,7 +38,7 @@ class TestSwitchOff:
         with pytest.raises(BakebookError) as raised:
             MyBakebook()
 
-        assert "`GitHubActionsSpace` keeps jactionlint and pin bumps" in str(raised.value)
+        assert "`GitHubActionsSpace` keeps arbitre and pin bumps" in str(raised.value)
 
     def test_renovate_error_names_no_space_to_keep(self) -> None:
         class MyBakebook(RenovateSpace): ...

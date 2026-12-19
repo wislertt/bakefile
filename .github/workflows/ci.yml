@@ -83,9 +83,9 @@ jobs:
         needs: [build, zerv-versioning, check-pre-release]
         if: ${{ github.event_name != 'workflow_dispatch' && needs.check-pre-release.outputs.has_label == 'true' }}
         # allow_fail: a failed upload shows red without failing the workflow
-        # jactionlint ignore=continue-on-error
+        # arbitre ignore=continue-on-error
         continue-on-error: true
-        runs-on: ubuntu-latest
+        runs-on: ubuntu-26.04
         timeout-minutes: 15
         permissions:
             contents: read
@@ -128,7 +128,7 @@ jobs:
         name: deploy-pypi
         needs: [build, zerv-versioning, check-pre-release]
         if: ${{ github.event_name != 'workflow_dispatch' && needs.check-pre-release.outputs.is_valid == 'true' }}
-        runs-on: ubuntu-latest
+        runs-on: ubuntu-26.04
         timeout-minutes: 15
         permissions:
             contents: read

@@ -1,3 +1,4 @@
+import re
 import shlex
 from datetime import date
 from pathlib import Path
@@ -21,39 +22,86 @@ from bakelib.utils._mise import add_missing_mise_tools, local_mise_tools
 from .action_pins import bump_action_pins
 
 ACTIONS_UP_MIN_AGE_DAYS = 3
-JACTIONLINT_MISE_TOOLS = frozenset({"jactionlint", "shellcheck"})
+ARBITRE_MISE_TOOLS = frozenset({"arbitre", "shellcheck"})
+# arbitre is jactionlint renamed; jactionlint replaced actionlint
+REPLACED_MISE_TOOLS = ("actionlint", "jactionlint")
+GITHUB = Path(".github")
+ARBITRE_CONFIG = GITHUB / "arbitre.yaml"
+RENAMED_FILES = {
+    GITHUB / "jactionlint.yaml": ARBITRE_CONFIG,
+    GITHUB / "jactionlint.yml": ARBITRE_CONFIG,
+    GITHUB / "jactionlint-baseline.json": GITHUB / "arbitre-baseline.json",
+}
+_JACTIONLINT_IGNORE = re.compile(r"#(\s*)jactionlint(\s+ignore=)")
 
 
-class RemoveActionlint(Migration):
-    expires = date(2027, 2, 25)
-    description = "Replace actionlint with jactionlint and shellcheck in the project's mise config"
+def _files_with_jactionlint_ignores() -> list[Path]:
+    if not GITHUB.is_dir():
+        return []
+    return [
+        path
+        for path in sorted(GITHUB.rglob("*"))
+        if path.suffix in (".yml", ".yaml")
+        and path.is_file()
+        and _JACTIONLINT_IGNORE.search(path.read_text(encoding="utf-8"))
+    ]
+
+
+def _files_to_rename() -> dict[Path, Path]:
+    # with both present arbitre reads only the new one and warns, so the old one is the repo's call
+    return {old: new for old, new in RENAMED_FILES.items() if old.is_file() and not new.exists()}
+
+
+class MoveToArbitre(Migration):
+    expires = date(2027, 3, 19)
+    description = (
+        "Replace actionlint and jactionlint with arbitre and shellcheck in the project's mise "
+        "config, and rename jactionlint's config, baseline and ignore comments"
+    )
 
     def check(self, ctx: Context) -> bool:
-        return "actionlint" in local_mise_tools(ctx)
+        tools = local_mise_tools(ctx)
+        if any(tool in tools for tool in REPLACED_MISE_TOOLS):
+            return True
+        return bool(_files_to_rename() or _files_with_jactionlint_ignores())
 
     def apply(self, ctx: Context) -> None:
-        ctx.run("mise unuse actionlint")
-        add_missing_mise_tools(ctx, JACTIONLINT_MISE_TOOLS)
+        tools = local_mise_tools(ctx)
+        for tool in REPLACED_MISE_TOOLS:
+            if tool in tools:
+                ctx.run(f"mise unuse {tool}")
+        add_missing_mise_tools(ctx, ARBITRE_MISE_TOOLS)
+        for old, new in _files_to_rename().items():
+            if new.exists():  # the .yaml and .yml configs both map to one name
+                continue
+            console.cmd(f"mv {old} {new}")
+            if not ctx.dry_run:
+                old.rename(new)
+        for path in _files_with_jactionlint_ignores():
+            console.info(f"Renaming jactionlint ignore comments to arbitre in {path}", markup=False)
+            if not ctx.dry_run:
+                text = path.read_text(encoding="utf-8")
+                path.write_text(_JACTIONLINT_IGNORE.sub(r"#\1arbitre\2", text), encoding="utf-8")
 
 
 class GitHubActionsSpace(BaseSpace, CiVars):
-    _kept_steps: ClassVar[str] = "jactionlint and pin bumps"
-    # every bakelib workflow template passes pedantic; None lets .github/jactionlint.yaml decide
-    jactionlint_profile: ClassVar[Literal["correctness", "default", "pedantic"] | None] = "pedantic"
+    _kept_steps: ClassVar[str] = "arbitre and pin bumps"
+    # every bakelib workflow template passes pedantic; None lets .github/arbitre.yaml decide
+    arbitre_profile: ClassVar[Literal["correctness", "default", "pedantic"] | None] = "pedantic"
 
     def _get_mise_tools(self) -> set[str]:
-        return super()._get_mise_tools() | JACTIONLINT_MISE_TOOLS | {"npm:actions-up"}
+        return super()._get_mise_tools() | ARBITRE_MISE_TOOLS | {"npm:actions-up"}
 
     def _get_required_cli_tools(self) -> dict[str, set[Path] | None]:
         tools = super()._get_required_cli_tools()
-        tools["jactionlint"] = None
+        tools["arbitre"] = None
         tools["actions-up"] = None
-        # jactionlint skips run: scripts without shellcheck, unlike CI runners
+        # arbitre skips run: scripts without shellcheck, unlike CI runners
         tools["shellcheck"] = None
         return tools
 
     def _get_migrations(self) -> dict[str, Migration]:
-        return {**super()._get_migrations(), "remove-actionlint": RemoveActionlint()}
+        return {**super()._get_migrations(), "move-to-arbitre": MoveToArbitre()}
 
     def _get_lint_steps(self, **options: object) -> LintSteps:
         return (
@@ -61,20 +109,18 @@ class GitHubActionsSpace(BaseSpace, CiVars):
             ._get_lint_steps(**options)
             .add(
                 {
-                    "jactionlint": LintStep(
-                        self._jactionlint, tier="fast", at="check", parallel=True
-                    ),
-                    "jactionlint-online": LintStep(
-                        lambda: self._jactionlint("--online"), at="check", parallel=True
+                    "arbitre": LintStep(self._arbitre, tier="fast", at="check", parallel=True),
+                    "arbitre-online": LintStep(
+                        lambda: self._arbitre("--online"), at="check", parallel=True
                     ),
                 }
             )
         )
 
-    def _jactionlint(self, *flags: str) -> None:
+    def _arbitre(self, *flags: str) -> None:
         # --profile overrides the config file's profile, so pass it only when set
-        profile = ["--profile", self.jactionlint_profile] if self.jactionlint_profile else []
-        self.ctx.run(" ".join(["jactionlint", *profile, *flags]))
+        profile = ["--profile", self.arbitre_profile] if self.arbitre_profile else []
+        self.ctx.run(" ".join(["arbitre", *profile, *flags]))
 
     def _actions_up(self):
         # Separate method for overriding - subclasses can customize the command

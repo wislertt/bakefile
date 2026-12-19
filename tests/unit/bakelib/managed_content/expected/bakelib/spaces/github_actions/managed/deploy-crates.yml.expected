@@ -1,6 +1,6 @@
 # managed by bakefile; run `bake mc view <path>` to see what you may edit
 # the caller grants the permissions: asking for more here fails a dry-run caller that grants less
-# jactionlint ignore=excessive-permissions
+# arbitre ignore=excessive-permissions
 name: deploy-crates
 
 on:
@@ -23,7 +23,7 @@ defaults:
 jobs:
     deploy-crates:
         name: deploy-crates
-        runs-on: ubuntu-latest
+        runs-on: ubuntu-26.04
         timeout-minutes: 15
         env:
             REGISTRY: crates

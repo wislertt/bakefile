@@ -31,7 +31,7 @@ WHEN_CONDITIONS: dict[DeployWhen, str] = {
 NOT_A_MANUAL_RUN = "github.event_name != 'workflow_dispatch'"
 DEPLOY_HEAD = """\
 name: deploy-{registry}
-{gates}runs-on: {{% editable {block}_runs_on %}}ubuntu-latest{{% endeditable %}}
+{gates}runs-on: {{% editable {block}_runs_on %}}ubuntu-26.04{{% endeditable %}}
 timeout-minutes: {{% editable {block}_timeout %}}15{{% endeditable %}}
 {permissions}env:
 {env}defaults:
@@ -67,7 +67,7 @@ DOWNLOADS: dict[DistDownload, str] = {
 }
 WORKFLOW_HEAD = """\
 # the caller grants the permissions: asking for more here fails a dry-run caller that grants less
-# jactionlint ignore=excessive-permissions
+# arbitre ignore=excessive-permissions
 name: {job}
 
 on:
@@ -81,7 +81,7 @@ defaults:
 jobs:
     {job}:
         name: {job}
-        runs-on: {{% editable {block}_runs_on %}}ubuntu-latest{{% endeditable %}}
+        runs-on: {{% editable {block}_runs_on %}}ubuntu-26.04{{% endeditable %}}
         timeout-minutes: {{% editable {block}_timeout %}}15{{% endeditable %}}
         env:
 {env}        steps:
@@ -106,7 +106,7 @@ dry_run:
 """
 ALLOW_FAIL = """\
 # allow_fail: a failed upload shows red without failing the workflow
-# jactionlint ignore=continue-on-error
+# arbitre ignore=continue-on-error
 continue-on-error: true
 """
 

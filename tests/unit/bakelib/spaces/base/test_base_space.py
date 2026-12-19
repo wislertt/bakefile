@@ -895,10 +895,10 @@ class TestLocalMiseTools:
             assert local_mise_tools(mock_ctx) == set()
 
     def test_returns_tool_names_without_options(self, mock_ctx: Context) -> None:
-        result = MagicMock(stdout=orjson.dumps({"jactionlint": {}, "pipx:poetry@1.7.0": {}}))
+        result = MagicMock(stdout=orjson.dumps({"arbitre": {}, "pipx:poetry@1.7.0": {}}))
 
         with mock_ctx, patch.object(mock_ctx, "run", return_value=result):
-            assert local_mise_tools(mock_ctx) == {"jactionlint", "pipx:poetry"}
+            assert local_mise_tools(mock_ctx) == {"arbitre", "pipx:poetry"}
 
 
 class TestAddMiseTools:
@@ -994,18 +994,20 @@ class TestMiseToolsStep:
 
         assert mise_commands(capsys.readouterr().err) == expected
 
-    def test_adds_python_unless_the_repo_lists_it(
+    def test_adds_uv_unless_the_repo_lists_it_and_never_python(
         self, mock_ctx: Context, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        listed = {"bun", "uv"}
+        listed = {"bun"}
         monkeypatch.setattr("bakelib.utils._mise.local_mise_tools", lambda _ctx: listed)
         with mock_ctx, patch.object(mock_ctx, "run") as run_mock:
             MinimalTestSpace()._add_mise_tools()
-            listed.add("python")
+            listed.add("uv")
             MinimalTestSpace()._add_mise_tools()
 
         uses = [call.args[0] for call in run_mock.call_args_list]
-        assert uses.count("mise use 'python'") == 1
+        assert uses.count("mise use 'uv'") == 1
+        # uv supplies Python from .python-version
+        assert not any("python" in use for use in uses)
 
 
 class TestAssertTools:

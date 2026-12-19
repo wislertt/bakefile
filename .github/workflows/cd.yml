@@ -79,7 +79,7 @@ jobs:
     deploy-pypi:
         name: deploy-pypi
         needs: [build, zerv-versioning]
-        runs-on: ubuntu-latest
+        runs-on: ubuntu-26.04
         timeout-minutes: 15
         permissions:
             contents: read
@@ -122,9 +122,9 @@ jobs:
         name: deploy-test-pypi
         needs: [build, zerv-versioning]
         # allow_fail: a failed upload shows red without failing the workflow
-        # jactionlint ignore=continue-on-error
+        # arbitre ignore=continue-on-error
         continue-on-error: true
-        runs-on: ubuntu-latest
+        runs-on: ubuntu-26.04
         timeout-minutes: 15
         permissions:
             contents: read

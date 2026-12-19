@@ -14,7 +14,7 @@ on:
                 description: "JSON list of build legs, each with an os and an optional target"
                 default: |
                     [
-                        {"os": "ubuntu-latest"}
+                        {"os": "ubuntu-26.04"}
                     ]
             python_version:
                 required: false
