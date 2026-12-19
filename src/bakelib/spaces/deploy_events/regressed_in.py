@@ -31,7 +31,7 @@ def _git(ctx: Context, *args: str) -> str:
     return result.stdout or ""
 
 
-def _trailer_values(ctx: Context, body: str) -> list[str]:
+def trailer_values(ctx: Context, body: str) -> list[str]:
     with tempfile.TemporaryDirectory() as folder:
         message = Path(folder, "body.txt")
         message.write_text(body, encoding="utf-8")
@@ -55,7 +55,7 @@ def check_body(ctx: Context, body: str) -> RegressedIn:
     mentions = len(_MENTION.findall(body))
     if not mentions:
         return RegressedIn()
-    tags = _trailer_values(ctx, body)
+    tags = trailer_values(ctx, body)
     if len(tags) < mentions:
         return RegressedIn(
             tags=tags,
