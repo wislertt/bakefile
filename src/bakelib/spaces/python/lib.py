@@ -23,6 +23,9 @@ class PythonLibSpace(PythonSpace, BaseLibSpace):
     def get_publish_registries(self) -> set[str]:
         return super().get_publish_registries() | set(PyPIPublisher.valid_registries)
 
+    def _get_production_envs(self) -> set[str]:
+        return super()._get_production_envs() | {"pypi"}
+
     def get_publisher(self, registry: str) -> Publisher:
         if registry in PyPIPublisher.valid_registries:
             return PyPIPublisher(registry)

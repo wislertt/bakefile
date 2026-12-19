@@ -421,7 +421,7 @@ def test_bd_plan_shows_build_then_deploy(real_ctx: Context, uv: Uv) -> None:
         ["clean-dist", "-"],
         ["uv-build", "-"],
         ["close", "build-version"],
-        ["deploy", "dist-has-version"],
+        ["deploy:send", "dist-has-version"],
         ["uv-publish", "-"],
     ]
     assert uv.ran == []

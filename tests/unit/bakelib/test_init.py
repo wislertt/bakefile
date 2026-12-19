@@ -34,6 +34,7 @@ EXPORTS = {
     "BuildTarget",
     "BunSpace",
     "CiStep",
+    "DeployEventsSpace",
     "DeployJob",
     "CiVars",
     "CleanUtils",

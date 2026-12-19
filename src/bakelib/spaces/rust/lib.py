@@ -31,6 +31,9 @@ class RustLibSpace(RustSpace, BaseLibSpace):
     def get_publish_registries(self) -> set[str]:
         return super().get_publish_registries() | set(CratesPublisher.valid_registries)
 
+    def _get_production_envs(self) -> set[str]:
+        return super()._get_production_envs() | {"crates"}
+
     def get_publisher(self, registry: str) -> Publisher:
         if registry in CratesPublisher.valid_registries:
             return CratesPublisher(registry)
