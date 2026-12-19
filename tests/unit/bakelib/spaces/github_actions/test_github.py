@@ -457,6 +457,22 @@ class TestMoveToArbitreMigration:
         assert Path(existing).read_text() == "profile: default\n"
 
     @pytest.mark.usefixtures("moved_tools")
+    def test_both_old_configs_rename_one_and_warn_about_the_other(
+        self, real_ctx: Context, capsys: pytest.CaptureFixture
+    ) -> None:
+        Path(".github/jactionlint.yaml").write_text("profile: default\n")
+        Path(".github/jactionlint.yml").write_text("profile: correctness\n")
+        migration = GitHubActionsSpace().collect_migrations()["move-to-arbitre"]
+        with real_ctx:
+            migration.apply(real_ctx)
+            assert not migration.check(real_ctx)
+
+        assert Path(".github/arbitre.yaml").read_text() == "profile: default\n"
+        assert Path(".github/jactionlint.yml").read_text() == "profile: correctness\n"
+        err = " ".join(strip_ansi(capsys.readouterr().err).split())
+        assert "Kept .github/jactionlint.yml: .github/arbitre.yaml is already taken" in err
+
+    @pytest.mark.usefixtures("moved_tools")
     def test_apply_points_a_renamed_config_at_arbitre_s_schema(self, real_ctx: Context) -> None:
         Path(".github/jactionlint.yaml").write_text(
             "# yaml-language-server: $schema=https://raw.githubusercontent.com"

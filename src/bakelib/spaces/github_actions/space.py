@@ -69,12 +69,18 @@ def _files_to_rewrite() -> list[Path]:
     ]
 
 
-def _files_to_rename() -> dict[Path, Path]:
-    # with both present arbitre reads only the new one and warns, so the old one is the repo's call
-    taken = {new for new in RENAMED_FILES.values() if new.exists()}
-    if any(config.exists() for config in ARBITRE_CONFIGS):
-        taken.add(ARBITRE_CONFIG)
-    return {old: new for old, new in RENAMED_FILES.items() if old.is_file() and new not in taken}
+def _renames() -> tuple[dict[Path, Path], dict[Path, Path]]:
+    # arbitre reads either config name as its one config, so an arbitre.yml claims arbitre.yaml
+    claimed = {new for new in (*RENAMED_FILES.values(), *ARBITRE_CONFIGS) if new.exists()}
+    if claimed & set(ARBITRE_CONFIGS):
+        claimed.add(ARBITRE_CONFIG)
+    renames: dict[Path, Path] = {}
+    skipped: dict[Path, Path] = {}
+    for old, new in RENAMED_FILES.items():
+        if old.is_file():
+            (skipped if new in claimed else renames)[old] = new
+            claimed.add(new)
+    return renames, skipped
 
 
 class MoveToArbitre(Migration):
@@ -89,7 +95,7 @@ class MoveToArbitre(Migration):
         tools = local_mise_tools(ctx)
         if any(tool in tools for tool in REPLACED_MISE_TOOLS):
             return True
-        return bool(_files_to_rename() or _files_to_rewrite())
+        return bool(_renames()[0] or _files_to_rewrite())
 
     def apply(self, ctx: Context) -> None:
         tools = local_mise_tools(ctx)
@@ -97,16 +103,17 @@ class MoveToArbitre(Migration):
             if tool in tools:
                 ctx.run(f"mise unuse {tool}")
         add_missing_mise_tools(ctx, ARBITRE_MISE_TOOLS)
-        for old, new in _files_to_rename().items():
-            if new.exists():  # the .yaml and .yml configs both map to one name
-                continue
+        renames, skipped = _renames()
+        for old, new in skipped.items():
+            console.warning(
+                f"Kept {old}: {new} is already taken, so merge them by hand", markup=False
+            )
+        for old, new in renames.items():
             console.cmd(f"mv {old} {new}")
             if not ctx.dry_run:
                 old.rename(new)
         for path in _files_to_rewrite():
-            console.info(
-                f"Moving jactionlint names and runner labels to arbitre's in {path}", markup=False
-            )
+            console.info(f"Moving jactionlint names to arbitre's in {path}", markup=False)
             if not ctx.dry_run:
                 path.write_bytes(_rewritten(_read(path)).encode("utf-8"))
 
