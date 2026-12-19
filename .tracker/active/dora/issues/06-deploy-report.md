@@ -1,0 +1,34 @@
+# 06: Monthly deploy report and retention
+
+Status: needs-triage
+
+**Blocked by:** 01 (storage helper), 02 (event schema). Uses ticket 04's fields when present; without them lead time shows as unknown.
+
+## What to build
+
+`bake deploy-report` reads every event on the storage branch and writes the four DORA metrics for production deploys and a non-DORA table of successful deploys per Env, from PRs and from `main`, to the run summary (stdout off GitHub), then deletes events older than `deploy_events_keep_days`, as the spec's "Report" section says. An opted-in repo gets `deploy-report.yml`, run monthly and by hand.
+
+## Files
+
+- `src/bakelib/spaces/deploy_events/report.py` (new): read events from the fetched tip with `git ls-tree` and `git cat-file`, compute, render Markdown.
+- `src/bakelib/spaces/deploy_events/space.py`: the `deploy-report` command, with options for the period (default: the previous calendar month, UTC).
+- `src/bakelib/spaces/github_actions/managed/deploy-report.yml` (new) and `src/bakelib/spaces/github_actions/zerv_flow.py`: rendered only when `_records_deploy_events()` is true; `schedule` monthly and `workflow_dispatch`; `contents: write` and nothing else; checkout, setup, `bake deploy-report`.
+- `.expected` snapshots; `tests/unit/bakelib/spaces/deploy_events/test_report.py` (new); `tests/integration/fixtures/bakelib/test_deploy_report.py` (new).
+
+## Acceptance criteria
+
+- [ ] Deployment frequency counts the first `deployed` production event per Env and version; a second `deployed` of the same version (a re-run, PyPI's `ALREADY_EXISTS`) adds nothing.
+- [ ] Lead time is the median over the changes of those deploys; changes with `lead_time_source: none` are left out and counted in a note.
+- [ ] A release is failed once when a production `check-failed` follows its `deployed`, or a production deploy within `deploy_events_fix_window_days` of it carries a fix naming its tag, or both.
+- [ ] A fix deployed after the window does not mark the release failed.
+- [ ] Recovery runs from the failed release's production deploy to the later of its last fix's production deploy and the next production deploy whose `check-deploy` passed.
+- [ ] Non-production events and pre-releases appear only in the per-Env table, split by `event_name` into from PRs and from `main`.
+- [ ] With `GITHUB_STEP_SUMMARY` set the report goes there, else to stdout.
+- [ ] Events older than `deploy_events_keep_days` are deleted in one commit through the helper, after the report is written; `bake -n` deletes nothing; an absent branch reports no deploys and pushes nothing.
+- [ ] `deploy-report.yml` is rendered only when opted in.
+
+## Tests
+
+- Unit: the metrics over hand-built event lists, covering each rule above, the window edge, and a release with both a failed check and a fix.
+- Unit: rendered workflow text against `.expected` snapshots.
+- Integration: a temp repo with a local bare `origin` whose storage branch holds events, real read and real prune push.

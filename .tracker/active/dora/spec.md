@@ -1,0 +1,177 @@
+# Deploy events for DORA metrics in the zerv flow
+
+Status: needs-triage
+
+Written on 2026-12-19 from the deploy-event design (agent-home wiki, `dora-zerv-flow.md`, "Deploy-event design") and its grilling the same day, with the maintainer's answers to the grilling's four escalations. Waiting for the maintainer's review: the names under "Names for the user to confirm" are proposals. Tickets are in `issues/`; they build on the `integration/dora` branch, which lands on `main` as one squash merge only on the maintainer's word, since every merge to `main` releases to PyPI.
+
+## Problem Statement
+
+A maintainer of a zerv-flow repo cannot measure two of the four DORA metrics. Deployment frequency and lead time can be rebuilt from tags, releases and job times, but nothing records which release failed or when it was fixed, so change fail rate and failed deployment recovery time are unknown in every repo that uses the flow. Rebuilding even the first two from GitHub data each month is slow, and it loses what only the deploy job knows: which Env it deployed to, whether that was production, and whether `check-deploy` passed afterwards.
+
+## Solution
+
+A repo opts in by adding one Space, `DeployEventsSpace`, to its Root bakebook. From then on:
+
+- In CI, `bake deploy` writes a `deployed` event once every deploy step has passed, and `bake check-deploy` writes `check-passed` or `check-failed`. Each event is a small JSON file.
+- A `record-event` job at the end of each workflow that deploys commits that run's event files to a data-only branch, `bake-data` by default, in one commit.
+- A fix PR names the release it fixes with a `Regressed-in: vX.Y.Z` line as the last paragraph of its body. A PR check validates the line, and the squash commit carries it to `main` as a git trailer.
+- A monthly workflow runs `bake deploy-report`, which writes the four DORA metrics for production deploys, and a table of every Env's deploys, to the run summary, then deletes events older than the retention.
+
+Nothing changes for a repo that does not add the Space, apart from the squash commit message (see Decisions, 3).
+
+## User Stories
+
+1. As a maintainer, I want to opt in by adding one Space to my bakebook, so that I do not wire workflows by hand.
+2. As a maintainer, I want the opt-in to work wherever the Space sits among my bakebook's bases, so that I do not learn an MRO rule.
+3. As a maintainer, I want each successful deploy in CI recorded with its Env, version, commit and time, so that deployment frequency comes from data rather than guesses.
+4. As a maintainer, I want a deploy whose steps failed to record nothing, so that a failed upload never counts as a deployment.
+5. As a maintainer, I want a failed `check-deploy` after a passing deploy to mark that release a change failure, so that failures my checks catch need no manual step.
+6. As a maintainer, I want `check-deploy` to keep exiting non-zero when a check fails, so that recording never hides a red check.
+7. As a developer running `bake deploy` or `bake check-deploy` on my machine, I want nothing recorded, so that local trials never pollute the data.
+8. As a developer, I want `bake -n` and a Registry `--dry-run` to record nothing, so that rehearsals are not deployments.
+9. As a maintainer, I want a deploy with no checks to record no check result, so that "no checks" never reads as "checks passed".
+10. As a maintainer, I want pre-releases (betas and release candidates published from PRs) excluded from production, so that DORA counts only what users get by default.
+11. As a maintainer, I want my stack's production Registry counted as production by default (PyPI, npm, crates.io), so that I configure nothing in the common case.
+12. As a maintainer with an unusual setup, I want to override which Envs are production in my bakebook, so that my repo carries its own rule.
+13. As a maintainer, I want a fix PR to name the release it fixes in its body, so that recording a failure is one line where I already write.
+14. As a maintainer, I want a PR check to fail when a `Regressed-in` line is malformed, misplaced or names a tag that does not exist, so that a typo never silently drops a failure.
+15. As a maintainer, I want the squash commit to carry the PR body, so that the trailer reaches `main`.
+16. As a maintainer, I want only fixes deployed within a window (14 days by default) after the broken release to count as its failure, so that a late, unrelated fix does not inflate the change fail rate.
+17. As a maintainer, I want a release with several fixes, or with both a failed check and a fix, to count as one failure, so that the rate counts releases, not fixes.
+18. As a maintainer, I want lead time measured from the first commit of each PR to its production deploy, including each sub-PR of an integration branch, so that lead time reflects real work.
+19. As a maintainer, I want the event storage to live in my repo with no external service, so that the data stays with the code and costs nothing.
+20. As a maintainer, I want the storage branch to hold only data, with no history from `main`, so that it never mixes with code.
+21. As a maintainer in an org whose rulesets enforce branch names, I want to set the storage branch's whole name, so that I can pick a name the ruleset allows.
+22. As a maintainer, I want a clear error naming the setting and the branch when a ruleset blocks the write, so that I know what to change.
+23. As a maintainer, I want only one job per workflow to hold push rights, never the deploy jobs that hold publish tokens, so that a compromised publish step cannot push.
+24. As a maintainer, I want concurrent workflows writing events to never lose one, so that the data is complete.
+25. As a maintainer, I want a re-run of a workflow to add no duplicate deployment, so that re-runs do not inflate deployment frequency.
+26. As a maintainer, I want the report in the Actions run summary, so that I read it where I already look.
+27. As a maintainer, I want the report on stdout when I run it locally, so that I can check it without CI.
+28. As a maintainer, I want a table of successful deploys per Env, split into from `main` and from PRs, so that I see non-production activity without it skewing DORA.
+29. As a maintainer, I want events older than a retention (183 days by default) deleted by the report job, so that the branch stays small.
+30. As a maintainer, I want the retention and the fix window as settings in my bakebook, so that I tune them without editing workflows.
+31. As a maintainer whose deploy jobs are hand-written, I want to take over `record-event` and add the upload step myself, so that I can still opt in.
+32. As a maintainer of a repo that does not opt in, I want no new job, workflow or step, so that the feature costs me nothing.
+
+## Decisions (maintainer, 2026-12-19)
+
+1. **The opt-in is a child class of the deployable Space.** `DeployEventsSpace` subclasses the private base that declares `deploy` and `check-deploy`, and the recording is part of those two commands, not a separate emit command. A repo opts in by listing the class.
+2. **Pre-releases are not production deploys.** The decision lives in the Python class the repo uses, a seam with a stack default, never in workflow YAML.
+3. **Squash commits take the PR title and body.** `SquashMergeGitHubSettingsSpace` declares `squash_merge_commit_title: PR_TITLE` and `squash_merge_commit_message: PR_BODY`, for every repo listing it. bakefile's own bakebook drops its override, which becomes redundant.
+4. **The storage branch is an orphan branch holding only data.** It shares no history or file with `main`, and the first write creates it empty. `security.yml` keeps no exclusion for it: pushes made with `GITHUB_TOKEN` start no workflow run.
+
+Carried from the design (2026-12-19): DORA counts production only; no rework rate; no revert detection (a revert carries `Regressed-in` like any fix); no GitHub Deployments; a failed `check-deploy` after a passing `deploy` is a change failure (Q18); a release counts once; storage in plain git, not issue comments.
+
+## Implementation Decisions
+
+### Opt-in
+
+- `DeployEventsSpace` overrides a private hook that the private deployable base defines as a no-op, `_with_deploy_event(steps, kind, env, version)`. The three builders of `deploy` and `check-deploy` (the plain, the versioned and the Library deployable Spaces) pass their steps through it. No builder overrides the hook, so `DeployEventsSpace`'s override wins in any base order.
+- A second private hook with a `False` default on `BaseSpace`, beside `_get_deploy_jobs()`, returns `True` in `DeployEventsSpace`. The zerv flow Space reads it to render every workflow part below. One opt-in drives everything; stack Spaces stay neutral of GitHub (ADR 0011).
+- The Space's settings are prefixed ClassVars, the pattern of `dvc_keep_days`: `bake_data_branch`, `deploy_events_keep_days`, `deploy_events_fix_window_days`.
+
+### Event capture
+
+- `deployed` is a last step of `deploy`, after every other step. `deploy` is `fail_fast`, so the step runs only when every deploy step passed.
+- `check-passed` and `check-failed` come from a last step of `check-deploy`. `check-deploy` is not `fail_fast`, so the runner reaches the step after a failed check; each check step is wrapped to note its own failure, and the record step reads the notes. The command still exits non-zero. Verified in the grilling's experiment with a failing parallel step.
+- The record step is added after the `no-checks` stand-in is decided; a `check-deploy` with no checks gets no record step.
+- The record step returns Skip off GitHub Actions, under `bake -n`, and under a Registry `--dry-run`.
+- Each event is one JSON file under `deploy-events/` in the workspace, as `dist/` is for builds. Fields: `schema` (1), `repo`, `env`, `version`, `sha`, `ref`, `event_name` (the GitHub event, so the report splits PR deploys from `main` deploys), `kind`, `time` (UTC), `run_id`, `run_attempt`, `run_url`, `production`, `range_start`, `fixes`, `changes` (one entry per change with its PR number, first-commit time and source), `lead_time_source`.
+- Env: the Registry for a Library, `str(self.env)` for an Env Bakebook, else `default`.
+- Production: the event's Env is in `_get_production_envs()` and its version is not a pre-release in the version format the Space already uses (PEP 440 for Python, semver for npm and crates.io). Stack defaults: Python `pypi`, Node `npm`, Rust `crates`; the base default is `prod` and `default`. A repo overrides the seam in its bakebook.
+- A record step that cannot compute `fixes` or lead time still writes the event, with `lead_time_source: none`, and returns Warn: a deploy never turns red over bookkeeping, and the warning shows in the run summary.
+
+### Fixes and lead time (production events only)
+
+- Range start: fetch the storage branch read-only and take the newest `deployed` production event of the same Env whose sha is an ancestor of HEAD; else the previous `v*` tag before HEAD; else HEAD alone. The start sha is stored as `range_start`.
+- `fixes`: the `Regressed-in` trailers of the first-parent commits in the range, read with `git log`'s trailer format, git's own parser.
+- First commit of each change, in order: a merge commit's second parent; else the squash title's `(#N)` and `git fetch origin refs/pull/N/head`, one level deeper for a sub-PR of an integration branch; else the oldest commit's author date. Each change records which source gave its time.
+- A shallow clone gives `lead_time_source: none`, never a wrong time.
+- Opted-in deploy jobs check out with `fetch-depth: 0` and `filter: blob:none`, the checkout action's own options.
+
+### The `Regressed-in` PR check
+
+- `bake check-regressed-in` reads the PR body, parses it with `git interpret-trailers --parse`, and fails when a `Regressed-in` value is not `vX.Y.Z`, when the tag does not exist on the remote, or when the body mentions `Regressed-in:` outside the trailer block (git reads a trailer only in the last paragraph, on its own; verified in the grilling). A body with no trailer passes.
+- `regressed-in.yml` runs it on `pull_request` `opened, edited, synchronize, reopened`, as `semantic-pull-request.yml` does, since `ci.yml` does not run on `edited`. The body reaches the command through an `env:` entry, never inlined into `run:`.
+
+### Storage branch
+
+- One bakelib helper writes to the branch with git plumbing and a temporary index, never touching the checkout: fetch the branch tip (absent: start from an empty tree, no parent), read the tip into the temporary index, add blobs and remove paths, write the tree, commit, push `<commit>:refs/heads/<branch>` without force. A push rejected as not a fast-forward rebuilds from the new tip and retries, up to 10 attempts with 0 to 0.5 s jitter. Deletes are recomputed from each fresh tip, so a racing writer's new file is never lost.
+- A commit whose tree equals its parent's is skipped, so a re-run that writes the same paths commits nothing.
+- Layout: `deploys/<env>/<UTC time>-<version>-<kind>-<run id>.json`. The path is rebuilt from the event's validated fields, never taken from the file name in the artifact.
+- Any other rejection (a ruleset, a protected branch, missing rights) stops with an error that names the branch, the `bake_data_branch` setting and git's own message.
+
+### Workflow wiring
+
+- Each opted-in deploy job, inline or in a reusable deploy workflow, ends with an `upload-artifact` step: name `deploy-event-<registry>`, path `deploy-events/`, `if-no-files-found: ignore`, `if: ${{ !cancelled() }}`.
+- `record-event`, one job per workflow that deploys, `needs` every deploy job of that workflow, runs `if: ${{ !cancelled() }}`, holds `contents: write` and nothing else, and runs: checkout, setup, `download-artifact` with `pattern: deploy-event-*` and `merge-multiple: true`, then `bake record-deploy-events`. That command exists only because the deploy jobs hold publish tokens and no push rights: it validates each event file and hands them to the storage helper in one commit, and does nothing else. With no file it exits 0 without fetching or pushing.
+- A repo whose deploy jobs are hand-written takes `record-event` over (ADR 0011 takeover) and adds the upload step itself.
+- `deploy-report.yml` runs `bake deploy-report` monthly and on `workflow_dispatch`, with `contents: write` for the prune.
+
+### Report
+
+- `bake deploy-report` reads every event from the fetched branch tip without a checkout, reports the previous calendar month (UTC) by default, writes Markdown to `$GITHUB_STEP_SUMMARY` when set and to stdout otherwise, then deletes events older than `deploy_events_keep_days` through the storage helper.
+- DORA, production events only: deployment frequency counts the first `deployed` event per Env and version; lead time is the median of deploy time minus first-commit time over the changes of those deploys; a release is failed when a production `check-failed` follows its `deployed` event, or when a production deploy within `deploy_events_fix_window_days` of it carries a fix naming its tag; recovery runs from the failed release's production deploy to the later of its last fix's production deploy and the next production deploy whose `check-deploy` passed.
+- Non-DORA table: successful deploys per Env, split by `event_name` into from PRs and from `main`.
+
+## Threat model
+
+The code pushes, so this section bounds what it defends.
+
+**The asset.** `record-event` and the report job hold a `GITHUB_TOKEN` with `contents: write` on the whole repo. The design keeps that token out of every job that holds a publish token, and keeps it from writing anywhere but the storage branch.
+
+**Hostile environment, and the defence for each:**
+
+- Environment variables: the helper runs git with `GIT_DIR`, `GIT_WORK_TREE`, `GIT_INDEX_FILE`, `GIT_OBJECT_DIRECTORY`, `GIT_ALTERNATE_OBJECT_DIRECTORIES` and `GIT_NAMESPACE` removed and its own `GIT_INDEX_FILE` set, and sets author and committer through its own variables, so no inherited value redirects a write.
+- Working-tree configuration: blobs are hashed with `--no-filters`, so a `.gitattributes` filter never runs; the push runs with an empty hooks path, so no installed hook runs with the token in reach.
+- Event content: an artifact file is untrusted input. The record command parses it as JSON against the schema, checks that `env`, `version`, `kind` and the run id match strict patterns, and caps its size. A path with `..`, a slash in a field, or a symlink is refused.
+- The target ref: the helper pushes only a fully qualified `refs/heads/<bake_data_branch>`, refuses a name `git check-ref-format --branch` rejects, refuses the branch the job checked out and the remote's default branch, and never force-pushes.
+- A ruleset on the branch: the push fails; the helper stops with the named error above and does not retry.
+- Other writers racing (another workflow's `record-event`, the report's prune): the non-force push is a compare-and-swap; the retry rebuilds adds and deletes from the new tip.
+- The token itself: the helper uses the credentials `actions/checkout` persisted, never puts the token in a URL or an argument, and never prints git's environment.
+
+**Not covered:**
+
+- Anyone with push rights writing forged events to the branch by hand. The data is advisory; a ruleset that limits who pushes is the repo's choice.
+- A compromised dependency installed in `record-event` or the report job, which runs with the write token.
+- A malicious maintainer, or a workflow edited to grant more.
+- Events from pull requests from forks: their token is read-only, so `record-event`'s push fails and their events are lost.
+
+**Not verified in the grilling.** A real `git push` rejection, the credentials from `actions/checkout`, and GitHub's ruleset error text (`GH013`) were not run: the grilling's guard blocked `git push`, so the publish step was modelled as a compare-and-swap `update-ref` on a bare repo. The storage helper's own tests must push to a local bare remote: a racing writer for the non-fast-forward rejection, and a `pre-receive` hook printing GitHub's ruleset message for the ruleset error.
+
+## Names for the user to confirm
+
+- Space: `DeployEventsSpace` (decided as a child class; the name is still a proposal; alternatives `DoraSpace`, `DeployRecordSpace`).
+- Settings: `bake_data_branch = "bake-data"`, `deploy_events_keep_days = 183`, `deploy_events_fix_window_days = 14`.
+- Commands: `bake deploy-report`, `bake check-regressed-in`, and `bake record-deploy-events` (the `record-event` job's commit command).
+- Seam: `_get_production_envs()`.
+- Private hooks: `_with_deploy_event()` and the flow's opt-in hook, `_records_deploy_events()`.
+- Workflows and jobs: `.github/workflows/deploy-report.yml`, `.github/workflows/regressed-in.yml`, job `record-event`.
+- Artifact `deploy-event-<registry>`, workspace folder `deploy-events/`, branch folder `deploys/`.
+- Trailer `Regressed-in`.
+
+## Testing Decisions
+
+- Test external behaviour: the files a command writes, the commits that reach a remote, the workflow text the flow renders, the report a command prints. Not private call order.
+- Unit tests cover every line (coverage runs on unit tests only). Real git runs in integration tests against temp repos and a local bare remote, each test in its own `tmp_path`, under 10 seconds.
+- Prior art: `tests/unit/bakelib/spaces/base/test_deployable.py` and `test_steps.py` for stepped commands and step outcomes; `tests/unit/bakelib/spaces/github_actions/test_zerv_flow.py` with its `.expected` snapshots for rendered workflows; `tests/unit/bakelib/spaces/github_settings/test_github_settings.py` for declared repository settings; `tests/integration/fixtures/bakelib/test_clean.py` for real git in a temp repo; `tests/unit/bakelib/spaces/dvc/test_dvc_space.py` for a retention setting.
+- The storage helper's integration tests push to a local bare remote, as "Not verified in the grilling" requires.
+
+## Out of Scope
+
+- GitHub Deployments, issue comments, or any external store.
+- Rework rate.
+- Automatic revert detection.
+- A report across repos; each repo reports itself.
+- Recording deploys outside GitHub Actions.
+- A Root bakebook that does not list `DeployEventsSpace` while a Non-root bakebook does: the flow sees only the Root bakebook's hook, so such a repo wires its jobs by hand.
+- A migration: a repo opts in by editing its bakebook, and `bake mc sync` renders the rest.
+
+## Further Notes
+
+- The private hook on `BaseSpace` follows `_get_deploy_jobs()` and `_get_registry_jobs()`, which already sit there with empty defaults; it carries no GitHub text, so ADR 0011's neutral stack Spaces hold.
+- A repo that re-decorates `check_deploy` with `fail_fast=True` loses `check-failed` events; a bake crash before any step (a bad version) records nothing. Both accepted in the grilling.
+- Re-runs: a re-run's new attempt writes events with a new time, so a re-deploy of the same version (PyPI answers `ALREADY_EXISTS` and bake passes) adds a second `deployed` event; the report counts the first per Env and version.
+- The storage branch is general: later bakelib features may store other data beside `deploys/`, which is why its setting has no `deploy_events_` prefix.
+- Concurrency at today's scale is low (one `record-event` per run; `cd.yml` serialized by its concurrency group); the grilling's experiment ran 10 racing writers from two clones to one root commit and 10 files.

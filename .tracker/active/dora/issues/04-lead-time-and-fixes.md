@@ -1,0 +1,32 @@
+# 04: Lead time and fixes in production events
+
+Status: needs-triage
+
+**Blocked by:** 02 (the event and its record step).
+
+## What to build
+
+A production `deployed` event carries `range_start`, `fixes` and one `changes` entry per first-parent commit since the last production deploy of its Env, each with its PR number, first-commit time and source, as the spec's "Fixes and lead time" section says. Non-production events keep `lead_time_source: none` and fetch nothing.
+
+The storage branch is read with plain `git fetch` and `git show` (the deploy job holds `contents: read`), not through ticket 01's helper.
+
+## Files
+
+- `src/bakelib/spaces/deploy_events/changes.py` (new): range start, trailers, first-commit times.
+- `src/bakelib/spaces/deploy_events/space.py`: the record step fills the fields for production events.
+- `tests/unit/bakelib/spaces/deploy_events/test_changes.py` (new), `tests/integration/fixtures/bakelib/test_deploy_event_changes.py` (new).
+
+## Acceptance criteria
+
+- [ ] Range start is the sha of the newest production `deployed` event of the same Env on the storage branch that is an ancestor of HEAD; else the previous `v*` tag before HEAD; else HEAD alone; `range_start` stores it.
+- [ ] An event on the branch whose sha is not an ancestor (a rewritten history) is passed over.
+- [ ] An absent storage branch falls back to the tag without an error.
+- [ ] `fixes` lists every `Regressed-in` value of the commits in the range, read through `git log`'s trailer format; a line that is not a trailer is not read.
+- [ ] A merge commit's change takes its first commit from the second parent; a squash commit with `(#N)` fetches `refs/pull/N/head`, and a sub-PR's squash commit inside it is followed one level deeper; otherwise the oldest commit's author date; each change records its source.
+- [ ] A shallow clone gives `lead_time_source: none` and no times.
+- [ ] A git failure in any of this writes the event with `lead_time_source: none` and returns Warn (ticket 02's path).
+
+## Tests
+
+- Integration: temp repos with a local bare `origin` holding `refs/pull/N/head` refs, an integration branch with a sub-PR, squash and merge commits with trailers, a storage branch written with plain git in the fixture, and a shallow clone.
+- Unit: every line with `ctx.run` mocked.
