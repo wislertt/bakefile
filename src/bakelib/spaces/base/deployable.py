@@ -1,4 +1,6 @@
-from typing import Unpack
+import dataclasses
+from collections.abc import Mapping
+from typing import Literal, Self, Unpack
 
 from bake import Step, SteppedOptions, Steps, command, console, stepped_command
 from bakelib._params import (
@@ -10,6 +12,32 @@ from bakelib._params import (
 from bakelib.spaces.base._build import _BuildSpace
 
 NO_CHECKS = "No checks for this project."
+NO_CHECKS_STEP = "no-checks"
+# part 1 sends the change out; settle waits until it is live
+SEND_PHASE = "send"
+SETTLE_PHASE = "settle"
+DEPLOY_PHASES = (SEND_PHASE, SETTLE_PHASE)
+DEFAULT_ENV = "default"
+DeployCommand = Literal["deploy", "check-deploy"]
+
+
+class _DeploySteps(Steps[Step]):
+    # a step with no phase is part 1, so builders that predate settle need no at=
+    def add(self, steps: Mapping[str, Step]) -> Self:
+        return super().add({name: _in_send(step) for name, step in steps.items()})
+
+    def replace(self, name: str, step: Step | None = None, /, **changes: object) -> Self:
+        if step is None:
+            return super().replace(name, **changes)
+        return super().replace(name, _in_send(step))
+
+
+def _in_send(step: Step) -> Step:
+    return step if step.at is not None else dataclasses.replace(step, at=SEND_PHASE)
+
+
+def _deploy_steps() -> Steps[Step]:
+    return _DeploySteps(phases=DEPLOY_PHASES)
 
 
 # the two kinds share commands but not builder signatures, so neither subclasses the other
@@ -18,7 +46,7 @@ class _DeployableSpace(_BuildSpace):
 
     @stepped_command(help="Deploy the project", fail_fast=True)
     def deploy(self, **_: Unpack[SteppedOptions]) -> Steps[Step]:
-        return Steps()
+        return _deploy_steps()
 
     @stepped_command(help="Build, then deploy the project", fail_fast=True)
     def bd(self, **_: Unpack[SteppedOptions]) -> Steps[Step]:
@@ -32,13 +60,32 @@ class _DeployableSpace(_BuildSpace):
     def destroy(self) -> None:
         self._command_not_available("destroy")
 
+    def _with_deploy_event(
+        self,
+        steps: Steps[Step],
+        command: DeployCommand,
+        env: str,
+        version: str | None,
+        *,
+        dry_run: bool = False,
+    ) -> Steps[Step]:
+        _ = command, env, version, dry_run
+        return steps
+
+    def _get_production_envs(self) -> set[str]:
+        return {DEFAULT_ENV, "prod"}
+
+    def _deploy_event_env(self) -> str:
+        env = getattr(self, "env", None)
+        return DEFAULT_ENV if env is None else str(env)
+
     def _or_no_checks(self, steps: Steps[Step]) -> Steps[Step]:
         # a step, not a print in the body: the body also runs at --plan and inside a join
         if steps:
             return steps
         return steps.add(
             {
-                "no-checks": Step(
+                NO_CHECKS_STEP: Step(
                     lambda: console.echo(NO_CHECKS), help="Stands in while there are no checks"
                 )
             }
@@ -50,19 +97,21 @@ class BaseDeployableSpace(_DeployableSpace):
         return self._get_build_steps()
 
     def deploy(self, **_: Unpack[SteppedOptions]) -> Steps[Step]:
-        return self._get_deploy_steps()
+        env = self._deploy_event_env()
+        return self._with_deploy_event(self._get_deploy_steps(), "deploy", env, None)
 
     def bd(self, **_: Unpack[SteppedOptions]) -> Steps[Step]:
         return Steps.join(self.build(), self.deploy())
 
     def check_deploy(self, **_: Unpack[SteppedOptions]) -> Steps[Step]:
-        return self._or_no_checks(self._get_check_deploy_steps())
+        steps = self._or_no_checks(self._get_check_deploy_steps())
+        return self._with_deploy_event(steps, "check-deploy", self._deploy_event_env(), None)
 
     def _get_build_steps(self) -> Steps[Step]:
         return self._get_stack_build_steps()
 
     def _get_deploy_steps(self) -> Steps[Step]:
-        return Steps()
+        return _deploy_steps()
 
     def _get_check_deploy_steps(self) -> Steps[Step]:
         return Steps()
@@ -80,7 +129,9 @@ class BaseVersionedDeployableSpace(_DeployableSpace):
     def deploy(
         self, version: DeployVersionOption = None, **_: Unpack[SteppedOptions]
     ) -> Steps[Step]:
-        return self._get_deploy_steps(version=self._resolve_deploy_version(version))
+        resolved = self._resolve_deploy_version(version)
+        steps = self._get_deploy_steps(version=resolved)
+        return self._with_deploy_event(steps, "deploy", self._deploy_event_env(), resolved)
 
     def bd(self, version: BdVersionOption = None, **_: Unpack[SteppedOptions]) -> Steps[Step]:
         resolved = self._determine_new_version(version)
@@ -89,9 +140,9 @@ class BaseVersionedDeployableSpace(_DeployableSpace):
     def check_deploy(
         self, version: CheckDeployVersionOption = None, **_: Unpack[SteppedOptions]
     ) -> Steps[Step]:
-        return self._or_no_checks(
-            self._get_check_deploy_steps(self._determine_new_version(version))
-        )
+        resolved = self._determine_new_version(version)
+        steps = self._or_no_checks(self._get_check_deploy_steps(resolved))
+        return self._with_deploy_event(steps, "check-deploy", self._deploy_event_env(), resolved)
 
     def _resolve_deploy_version(self, version: str | None) -> str | None:
         return None if version is None else self._determine_new_version(version)
@@ -101,7 +152,8 @@ class BaseVersionedDeployableSpace(_DeployableSpace):
         return self._get_stack_build_steps()
 
     def _get_deploy_steps(self, *, version: str | None = None) -> Steps[Step]:
-        return _no_steps(version)
+        _ = version
+        return _deploy_steps()
 
     def _get_check_deploy_steps(self, version: str) -> Steps[Step]:
         return _no_steps(version)

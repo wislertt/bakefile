@@ -103,12 +103,11 @@ class BaseLibSpace(BaseVersionedDeployableSpace):
         **_: Unpack[SteppedOptions],
     ) -> Steps[Step]:
         registry = self._resolve_registry(registry)
-        return self._get_deploy_steps(
-            version=self._deploy_version(registry, version),
-            registry=registry,
-            token=token,
-            dry_run=dry_run,
+        resolved = self._deploy_version(registry, version)
+        steps = self._get_deploy_steps(
+            version=resolved, registry=registry, token=token, dry_run=dry_run
         )
+        return self._with_deploy_event(steps, "deploy", registry, resolved, dry_run=dry_run)
 
     def bd(
         self,
@@ -159,7 +158,8 @@ class BaseLibSpace(BaseVersionedDeployableSpace):
         registry = self._resolve_registry(registry)
         version_format = self.get_publisher(registry).version_format
         resolved = self._determine_new_version(version, version_format=version_format)
-        return self._or_no_checks(self._get_check_deploy_steps(resolved, registry=registry))
+        steps = self._or_no_checks(self._get_check_deploy_steps(resolved, registry=registry))
+        return self._with_deploy_event(steps, "check-deploy", registry, resolved)
 
     def _get_build_steps(
         self, version: str, *, target: str | None = None, **options: object

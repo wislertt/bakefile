@@ -1,0 +1,550 @@
+import json
+import re
+import subprocess
+from collections.abc import Callable, Generator
+from pathlib import Path
+from typing import Any
+from unittest.mock import patch
+
+import pytest
+import typer
+from pydantic import Field
+
+from bake import Context, Step, Steps
+from bake.cli.common.context import context
+from bake.ui.logger import strip_ansi
+from bake.utils.settings import bake_settings
+from bakelib import (
+    BaseDeployableSpace,
+    BaseVersionedDeployableSpace,
+    DeployEventsSpace,
+    NodeLibSpace,
+    ProdEnvBakebook,
+    PythonLibSpace,
+    RustLibSpace,
+)
+from bakelib.spaces.base import BaseSpace
+from bakelib.spaces.base.deployable import DEPLOY_PHASES
+from bakelib.spaces.deploy_events.event import DeployEvent
+from bakelib.spaces.lib.publisher import Publisher
+from bakelib.spaces.lib.space import BaseLibSpace
+from tests.utils.stepped import commands_ran, echo, invoke, plain_text
+
+SHA = "0123456789abcdef0123456789abcdef01234567"
+EVENTS = Path("deploy-events")
+GITHUB_ENV = {
+    "GITHUB_REPOSITORY": "octo/widgets",
+    "GITHUB_REF": "refs/heads/main",
+    "GITHUB_EVENT_NAME": "push",
+    "GITHUB_RUN_ID": "4242",
+    "GITHUB_RUN_ATTEMPT": "2",
+    "GITHUB_SERVER_URL": "https://github.com",
+}
+
+
+def _fail() -> None:
+    raise RuntimeError("step failed")
+
+
+def _events() -> list[dict[str, Any]]:
+    return [json.loads(path.read_text()) for path in sorted(EVENTS.glob("*.json"))]
+
+
+def _kinds() -> list[str]:
+    return [event["kind"] for event in _events()]
+
+
+def _summary(ctx: Context) -> str:
+    return "\n".join(plain_text(entry) for entry in ctx.summary.entries)
+
+
+def _sees_deployed(seen: list[list[str]]) -> Callable[[], None]:
+    def run() -> None:
+        seen.append(_kinds())
+
+    return run
+
+
+@pytest.fixture
+def github(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, log_console: None) -> Generator[None]:
+    _ = log_console
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(bake_settings, "github_actions", True)
+    for name, value in GITHUB_ENV.items():
+        monkeypatch.setenv(name, value)
+    with patch("bakelib.spaces.deploy_events.space._checked_out_sha", return_value=SHA):
+        yield
+
+
+class Plain(BaseDeployableSpace):
+    settle: dict[str, Step] = Field(default_factory=dict)
+    checks: dict[str, Step] = Field(default_factory=dict)
+
+    def _get_deploy_steps(self, **options: object) -> Steps[Step]:
+        steps = super()._get_deploy_steps(**options)
+        # settle added first: its phase, not the order of adding, puts it last
+        steps.add(
+            {
+                name: Step(step.run, at="settle", parallel=step.parallel)
+                for name, step in self.settle.items()
+            }
+        )
+        return steps.add({"apply": Step(echo(self, "apply"))})
+
+    def _get_check_deploy_steps(self, **options: object) -> Steps[Step]:
+        return super()._get_check_deploy_steps(**options).add(dict(self.checks))
+
+
+class Versioned(BaseVersionedDeployableSpace):
+    def _get_deploy_steps(self, *, version: str | None = None, **options: object) -> Steps[Step]:
+        steps = super()._get_deploy_steps(version=version, **options)
+        return steps.add({"push": Step(echo(self, f"push-{version}"))})
+
+    def _get_check_deploy_steps(self, version: str, **options: object) -> Steps[Step]:
+        steps = super()._get_check_deploy_steps(version, **options)
+        return steps.add({"running": Step(echo(self, f"running-{version}"))})
+
+
+class FakePublisher(Publisher):
+    valid_registries: tuple[str, ...] = ("pypi", "test-pypi")
+
+    def _upload_command(self, *, token: bool, check: bool) -> str:
+        _ = token, check
+        return "upload"
+
+    def _token_env(self, token: str) -> dict[str, str]:
+        _ = token
+        return {}
+
+    def _is_auth_failure(self, result: subprocess.CompletedProcess[str]) -> bool:
+        _ = result
+        return False
+
+    def _is_already_exists_error(self, result: subprocess.CompletedProcess[str]) -> bool:
+        _ = result
+        return False
+
+
+class Lib(BaseLibSpace):
+    def get_publish_registries(self) -> set[str]:
+        return {"pypi", "test-pypi"}
+
+    def get_publisher(self, registry: str) -> FakePublisher:
+        return FakePublisher(registry)
+
+    def _get_production_envs(self) -> set[str]:
+        return super()._get_production_envs() | {"pypi"}
+
+    def _get_deploy_steps(self, **options: Any) -> Steps[Step]:
+        return super()._get_deploy_steps(**options).add({"upload": Step(echo(self, "upload"))})
+
+    def _get_check_deploy_steps(self, version: str, **options: Any) -> Steps[Step]:
+        steps = super()._get_check_deploy_steps(version, **options)
+        return steps.add({"on-registry": Step(echo(self, "on-registry"))})
+
+
+class PlainFirst(DeployEventsSpace, Plain): ...
+
+
+class PlainLast(Plain, DeployEventsSpace): ...
+
+
+class CheckedFirst(DeployEventsSpace, Plain):
+    checks: dict[str, Step] = Field(default_factory=lambda: {"healthy": Step(lambda: None)})
+
+
+class CheckedLast(Plain, DeployEventsSpace):
+    checks: dict[str, Step] = Field(default_factory=lambda: {"healthy": Step(lambda: None)})
+
+
+class VersionedFirst(DeployEventsSpace, Versioned): ...
+
+
+class VersionedLast(Versioned, DeployEventsSpace): ...
+
+
+class LibFirst(DeployEventsSpace, Lib): ...
+
+
+class LibLast(Lib, DeployEventsSpace): ...
+
+
+LIB_ARGS = ["--registry", "pypi", "--version", "1.2.3"]
+VERSIONED_ARGS = ["--version", "1.2.3"]
+
+
+@pytest.mark.parametrize(
+    ("space", "args"),
+    [
+        (CheckedFirst, []),
+        (CheckedLast, []),
+        (VersionedFirst, VERSIONED_ARGS),
+        (VersionedLast, VERSIONED_ARGS),
+        (LibFirst, LIB_ARGS),
+        (LibLast, LIB_ARGS),
+    ],
+)
+@pytest.mark.parametrize("command", ["deploy", "check-deploy"])
+def test_the_opt_in_adds_the_record_step_in_any_base_order(
+    real_ctx: Context, space: type[BaseSpace], args: list[str], command: str
+) -> None:
+    result = invoke(space(), [command, *args, "--plan"], real_ctx)
+
+    assert result.exit_code == 0, result.output
+    assert "record-event" in strip_ansi(result.output)
+
+
+@pytest.mark.usefixtures("github")
+class TestWithoutOptIn:
+    @pytest.mark.parametrize(
+        ("space", "args"), [(Plain, []), (Versioned, VERSIONED_ARGS), (Lib, LIB_ARGS)]
+    )
+    def test_steps_and_files_are_todays(
+        self, real_ctx: Context, space: type[BaseSpace], args: list[str]
+    ) -> None:
+        deployed = invoke(space(), ["deploy", *args], real_ctx)
+        checked = invoke(space(), ["check-deploy", *args], real_ctx)
+
+        assert deployed.exit_code == checked.exit_code == 0, deployed.output + checked.output
+        assert "record-event" not in strip_ansi(deployed.output + checked.output)
+        assert not EVENTS.exists()
+
+    def test_deploy_ends_in_an_empty_settle_phase(self) -> None:
+        steps = Plain()._get_deploy_steps()
+
+        assert steps.phases == DEPLOY_PHASES
+        assert [name for name, step in steps.items() if step.at == "settle"] == []
+
+    def test_a_settle_step_runs_after_every_part_one_step(self, real_ctx: Context) -> None:
+        space = Plain()
+        space.settle = {"wait": Step(echo(space, "wait"))}
+
+        planned = invoke(space, ["deploy", "--plan"], real_ctx)
+        ran = invoke(space, ["deploy"], real_ctx)
+
+        assert re.search(r"^settle\s+wait\b", strip_ansi(planned.output), re.MULTILINE)
+        assert ran.exit_code == 0, ran.output
+        assert commands_ran(ran.output) == ["apply", "wait"]
+
+    def test_a_whole_step_replaced_without_a_phase_stays_in_part_one(self) -> None:
+        space = Plain()
+
+        steps = space._get_deploy_steps().replace("apply", Step(echo(space, "again")))
+
+        assert steps["apply"].at == "send"
+
+
+@pytest.mark.usefixtures("github")
+class TestDeployed:
+    def test_a_passing_deploy_writes_one_deployed_event_before_settle(
+        self, real_ctx: Context
+    ) -> None:
+        seen: list[list[str]] = []
+        space = PlainFirst(settle={"wait": Step(_sees_deployed(seen))})
+
+        result = invoke(space, ["deploy"], real_ctx)
+
+        assert result.exit_code == 0, result.output
+        assert seen == [["deployed"]]
+        assert _kinds() == ["deployed"]
+
+    def test_a_failed_part_one_writes_nothing(self, real_ctx: Context) -> None:
+        class Broken(PlainFirst):
+            def _get_deploy_steps(self, **options: object) -> Steps[Step]:
+                return super()._get_deploy_steps(**options).add({"broken": Step(_fail)})
+
+        result = invoke(Broken(), ["deploy"], real_ctx)
+
+        assert result.exit_code == 1
+        assert not EVENTS.exists()
+
+    def test_no_settle_and_no_checks_still_writes_deployed(self, real_ctx: Context) -> None:
+        deployed = invoke(PlainFirst(), ["deploy"], real_ctx)
+        checked = invoke(PlainFirst(), ["check-deploy"], real_ctx)
+
+        assert deployed.exit_code == checked.exit_code == 0
+        assert _kinds() == ["deployed"]
+
+    def test_a_deploy_with_no_steps_records_nothing(self, real_ctx: Context) -> None:
+        class Empty(DeployEventsSpace, BaseDeployableSpace): ...
+
+        result = invoke(Empty(), ["deploy"], real_ctx)
+
+        assert result.exit_code == 0, result.output
+        assert not EVENTS.exists()
+
+    def test_the_event_carries_the_github_run(self, real_ctx: Context) -> None:
+        result = invoke(VersionedFirst(), ["deploy", "--version", "1.2.3"], real_ctx)
+
+        assert result.exit_code == 0, result.output
+        (event,) = _events()
+        assert {key: value for key, value in event.items() if key != "time"} == {
+            "schema": 1,
+            "repo": "octo/widgets",
+            "env": "default",
+            "version": "1.2.3",
+            "sha": SHA,
+            "ref": "refs/heads/main",
+            "event_name": "push",
+            "kind": "deployed",
+            "run_id": "4242",
+            "run_attempt": "2",
+            "run_url": "https://github.com/octo/widgets/actions/runs/4242",
+            "production": True,
+            "range_start": None,
+            "fixes": [],
+            "changes": [],
+            "lead_time_source": "none",
+        }
+        assert re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ", event["time"])
+
+
+@pytest.mark.usefixtures("github")
+class TestSettle:
+    def test_a_failing_settle_step_writes_check_failed_after_deployed(
+        self, real_ctx: Context
+    ) -> None:
+        seen: list[list[str]] = []
+
+        def fail_after_looking() -> None:
+            seen.append(_kinds())
+            _fail()
+
+        result = invoke(PlainFirst(settle={"wait": Step(fail_after_looking)}), ["deploy"], real_ctx)
+
+        assert result.exit_code == 1
+        assert seen == [["deployed"]]
+        assert sorted(_kinds()) == ["check-failed", "deployed"]
+        assert "1 failed" in _summary(real_ctx)
+
+    def test_two_failing_parallel_settle_steps_write_one_check_failed(
+        self, real_ctx: Context
+    ) -> None:
+        settle = {name: Step(_fail, parallel=True) for name in ("wait-a", "wait-b")}
+
+        result = invoke(PlainFirst(settle=settle), ["deploy"], real_ctx)
+
+        assert result.exit_code == 1
+        assert sorted(_kinds()) == ["check-failed", "deployed"]
+
+    def test_a_settle_step_that_exits_zero_is_no_failure(self, real_ctx: Context) -> None:
+        def done() -> None:
+            raise typer.Exit(0)
+
+        result = invoke(PlainFirst(settle={"wait": Step(done)}), ["deploy"], real_ctx)
+
+        assert result.exit_code == 0, result.output
+        assert _kinds() == ["deployed"]
+
+    def test_a_check_failed_that_cannot_be_recorded_warns(
+        self, real_ctx: Context, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        def unset_then_fail() -> None:
+            monkeypatch.delenv("GITHUB_REF")
+            _fail()
+
+        result = invoke(PlainFirst(settle={"wait": Step(unset_then_fail)}), ["deploy"], real_ctx)
+
+        assert result.exit_code == 1
+        assert _kinds() == ["deployed"]
+        assert "Recorded no check-failed event: GITHUB_REF is not set" in strip_ansi(result.output)
+
+    def test_bd_puts_build_first_and_settle_last(self, real_ctx: Context) -> None:
+        class Built(PlainFirst):
+            def _get_build_steps(self, **options: object) -> Steps[Step]:
+                steps = super()._get_build_steps(**options)
+                return steps.add({"compile": Step(echo(self, "compile"))})
+
+        space = Built()
+        space.settle = {"wait": Step(echo(space, "wait"))}
+
+        result = invoke(space, ["bd", "--plan"], real_ctx)
+
+        rows = [line.split()[:2] for line in strip_ansi(result.output).splitlines()[1:]]
+        assert rows == [
+            ["build", "compile"],
+            ["deploy:send", "apply"],
+            ["record-event", "apply"],
+            ["deploy:settle", "wait"],
+        ]
+
+
+@pytest.mark.usefixtures("github")
+class TestCheckDeploy:
+    def test_one_failing_parallel_check_writes_check_failed(self, real_ctx: Context) -> None:
+        space = PlainFirst()
+        space.checks = {
+            "broken": Step(_fail, parallel=True),
+            "fine": Step(echo(space, "fine"), parallel=True),
+        }
+
+        result = invoke(space, ["check-deploy"], real_ctx)
+
+        assert result.exit_code == 1
+        assert _kinds() == ["check-failed"]
+        assert "1 failed" in _summary(real_ctx)
+
+    def test_every_check_passing_writes_check_passed(self, real_ctx: Context) -> None:
+        result = invoke(LibFirst(), ["check-deploy", *LIB_ARGS], real_ctx)
+
+        assert result.exit_code == 0, result.output
+        assert _kinds() == ["check-passed"]
+        assert _events()[0]["env"] == "pypi"
+
+    def test_no_checks_shows_the_stand_in_and_writes_nothing(self, real_ctx: Context) -> None:
+        result = invoke(PlainFirst(), ["check-deploy"], real_ctx)
+
+        assert result.exit_code == 0, result.output
+        assert "No checks for this project." in strip_ansi(result.output)
+        assert "record-event" not in strip_ansi(result.output)
+        assert not EVENTS.exists()
+
+
+class TestSkip:
+    def test_off_github_actions(self, real_ctx: Context, github: None) -> None:
+        _ = github
+        bake_settings.github_actions = False
+
+        result = invoke(PlainFirst(), ["deploy"], real_ctx)
+
+        assert result.exit_code == 0, result.output
+        assert not EVENTS.exists()
+
+    @pytest.mark.usefixtures("github")
+    def test_under_a_bake_dry_run(self, tmp_path: Path, log_console: None) -> None:
+        _ = log_console
+        ctx = context(chdir=tmp_path, dry_run=True)
+
+        result = invoke(PlainFirst(), ["deploy"], ctx)
+
+        assert result.exit_code == 0, result.output
+        assert not EVENTS.exists()
+
+    @pytest.mark.usefixtures("github")
+    def test_under_a_registry_dry_run(self, real_ctx: Context) -> None:
+        result = invoke(LibFirst(), ["deploy", *LIB_ARGS, "--dry-run"], real_ctx)
+
+        assert result.exit_code == 0, result.output
+        assert not EVENTS.exists()
+
+
+class ProdPlain(ProdEnvBakebook, PlainFirst): ...
+
+
+@pytest.mark.usefixtures("github")
+class TestEnvAndProduction:
+    def test_an_env_bakebook_records_its_env(self, real_ctx: Context) -> None:
+        result = invoke(ProdPlain(), ["deploy"], real_ctx)
+
+        assert result.exit_code == 0, result.output
+        assert [(e["env"], e["production"]) for e in _events()] == [("prod", True)]
+
+    @pytest.mark.parametrize(
+        ("registry", "version", "production"),
+        [
+            ("pypi", "1.2.3", True),
+            ("pypi", "1.2.3rc1", False),
+            ("pypi", "1.2.3b2.post3", False),
+            ("test-pypi", "1.2.3", False),
+        ],
+    )
+    def test_a_library_records_its_registry(
+        self, real_ctx: Context, registry: str, version: str, production: bool
+    ) -> None:
+        args = ["deploy", "--registry", registry, "--version", version]
+
+        result = invoke(LibFirst(), args, real_ctx)
+
+        assert result.exit_code == 0, result.output
+        assert [(e["env"], e["production"]) for e in _events()] == [(registry, production)]
+
+    def test_a_semver_pre_release_is_not_production(self, real_ctx: Context) -> None:
+        result = invoke(VersionedFirst(), ["deploy", "--version", "1.2.3-rc.1"], real_ctx)
+
+        assert result.exit_code == 0, result.output
+        assert [e["production"] for e in _events()] == [False]
+
+    def test_a_bakebook_override_of_production_envs_wins(self, real_ctx: Context) -> None:
+        class StagingIsProduction(PlainFirst):
+            def _get_production_envs(self) -> set[str]:
+                return {"nowhere"}
+
+        result = invoke(StagingIsProduction(), ["deploy"], real_ctx)
+
+        assert result.exit_code == 0, result.output
+        assert [e["production"] for e in _events()] == [False]
+
+
+@pytest.mark.parametrize(
+    ("space", "registry"),
+    [(PythonLibSpace, "pypi"), (NodeLibSpace, "npm"), (RustLibSpace, "crates")],
+)
+def test_each_stack_counts_its_registry_as_production(
+    space: type[BaseLibSpace], registry: str
+) -> None:
+    assert registry in space()._get_production_envs()
+
+
+@pytest.mark.usefixtures("github")
+class TestRecordFailures:
+    def test_a_bad_github_variable_warns_and_records_nothing(
+        self, real_ctx: Context, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setenv("GITHUB_REF", "main; rm -rf /")
+
+        result = invoke(PlainFirst(), ["deploy"], real_ctx)
+
+        assert result.exit_code == 0, result.output
+        assert "Recorded no deployed event" in _summary(real_ctx)
+        assert not EVENTS.exists()
+
+    def test_a_lead_time_failure_still_writes_the_event_and_warns(self, real_ctx: Context) -> None:
+        class NoLeadTime(PlainFirst):
+            def _with_lead_time(self, event: DeployEvent) -> DeployEvent:
+                raise RuntimeError(f"shallow clone at {event.sha[:7]}")
+
+        result = invoke(NoLeadTime(), ["deploy"], real_ctx)
+
+        assert result.exit_code == 0, result.output
+        assert [e["lead_time_source"] for e in _events()] == ["none"]
+        assert "The deployed event has no lead time: shallow clone at 0123456" in _summary(real_ctx)
+
+    def test_a_write_failure_warns(self, real_ctx: Context) -> None:
+        EVENTS.write_text("not a folder")
+
+        result = invoke(PlainFirst(), ["deploy"], real_ctx)
+
+        assert result.exit_code == 0, result.output
+        assert "Recorded no deployed event" in _summary(real_ctx)
+
+
+def test_the_sha_is_the_checked_out_head() -> None:
+    from bakelib.spaces.deploy_events import space
+
+    completed = subprocess.CompletedProcess([], 0, stdout=f"{SHA}\n")
+    with patch.object(space.subprocess, "run", return_value=completed) as run:
+        assert space._checked_out_sha() == SHA
+
+    assert run.call_args.args[0] == ["git", "rev-parse", "HEAD"]
+
+
+@pytest.mark.parametrize(
+    ("space", "records"), [(Plain, False), (PlainFirst, True), (LibLast, True)]
+)
+def test_the_opt_in_hook_says_whether_events_are_recorded(
+    space: type[BaseSpace], records: bool
+) -> None:
+    assert space()._records_deploy_events() is records
+
+
+@pytest.mark.usefixtures("github")
+def test_a_builder_without_the_two_phases_still_records(real_ctx: Context) -> None:
+    class OwnSteps(PlainFirst):
+        def _get_deploy_steps(self, **options: object) -> Steps[Step]:
+            _ = options
+            return Steps({"apply": Step(echo(self, "apply"))})
+
+    result = invoke(OwnSteps(), ["deploy"], real_ctx)
+
+    assert result.exit_code == 0, result.output
+    assert _kinds() == ["deployed"]

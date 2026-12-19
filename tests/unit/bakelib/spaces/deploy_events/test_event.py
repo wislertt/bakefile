@@ -1,0 +1,133 @@
+from datetime import UTC, datetime, timedelta, timezone
+from typing import Any
+
+import pytest
+from pydantic import ValidationError
+
+from bakelib.spaces.deploy_events.event import MAX_EVENT_BYTES, DeployEvent, is_pre_release
+
+SHA = "a" * 40
+
+
+def _fields(**changes: Any) -> dict[str, Any]:
+    return {
+        "repo": "octo/widgets",
+        "env": "pypi",
+        "version": "1.2.3",
+        "sha": SHA,
+        "ref": "refs/heads/main",
+        "event_name": "push",
+        "kind": "deployed",
+        "time": datetime(2026, 12, 19, 10, 30, tzinfo=UTC),
+        "run_id": "123456",
+        "run_attempt": "1",
+        "run_url": "https://github.com/octo/widgets/actions/runs/123456",
+        "production": True,
+        **changes,
+    }
+
+
+def test_json_round_trip() -> None:
+    event = DeployEvent(**_fields())
+
+    assert DeployEvent.from_json(event.to_json()) == event
+
+
+def test_json_form_has_every_field_with_empty_lead_time() -> None:
+    data = DeployEvent(**_fields()).model_dump(mode="json")
+
+    assert data == {
+        "schema": 1,
+        "repo": "octo/widgets",
+        "env": "pypi",
+        "version": "1.2.3",
+        "sha": SHA,
+        "ref": "refs/heads/main",
+        "event_name": "push",
+        "kind": "deployed",
+        "time": "2026-12-19T10:30:00Z",
+        "run_id": "123456",
+        "run_attempt": "1",
+        "run_url": "https://github.com/octo/widgets/actions/runs/123456",
+        "production": True,
+        "range_start": None,
+        "fixes": [],
+        "changes": [],
+        "lead_time_source": "none",
+    }
+
+
+def test_a_version_may_be_absent() -> None:
+    assert DeployEvent(**_fields(version=None)).version is None
+
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        ("env", "../prod"),
+        ("env", "a/b"),
+        ("env", ""),
+        ("env", "a..b"),
+        ("version", "1.2/3"),
+        ("version", "1..2"),
+        ("version", ""),
+        ("kind", "exploded"),
+        ("sha", "xyz"),
+        ("sha", "A" * 40),
+        ("repo", "octo"),
+        ("repo", "octo/../x"),
+        ("ref", "refs/heads/main\nx"),
+        ("ref", "main"),
+        ("event_name", "Push Event"),
+        ("run_id", "12a"),
+        ("run_attempt", "-1"),
+        ("run_url", "javascript:alert(1)"),
+        ("run_url", "https://github.com/octo/widgets/actions/runs/9"),
+        ("time", datetime(2026, 12, 19, 10, 30)),
+        ("time", datetime(2026, 12, 19, 10, 30, tzinfo=timezone(timedelta(hours=7)))),
+        ("range_start", "nope"),
+        ("fixes", ["1.2.3"]),
+        ("lead_time_source", "Bad Source"),
+        ("schema", 2),
+    ],
+)
+def test_refuses_a_bad_field(field: str, value: object) -> None:
+    with pytest.raises(ValidationError):
+        DeployEvent(**_fields(**{field: value}))
+
+
+def test_refuses_an_unknown_field() -> None:
+    with pytest.raises(ValidationError):
+        DeployEvent(**_fields(extra="x"))
+
+
+def test_refuses_json_over_the_size_cap() -> None:
+    text = DeployEvent(**_fields()).to_json() + " " * MAX_EVENT_BYTES
+
+    with pytest.raises(ValueError, match="bytes"):
+        DeployEvent.from_json(text)
+
+
+def test_refuses_json_that_is_not_an_event() -> None:
+    with pytest.raises(ValidationError):
+        DeployEvent.from_json('{"schema": 1}')
+
+
+@pytest.mark.parametrize(
+    ("version", "expected"),
+    [
+        ("1.2.3", False),
+        ("1.2.3.post3", False),
+        ("1.2.3+local.1", False),
+        ("1.2.3rc1", True),
+        ("1.2.3b2.post3", True),
+        ("1.2.3a1", True),
+        ("1.2.3.dev4", True),
+        ("1.2.3-rc.1", True),
+        ("1.2.3-alpha.1+build.5", True),
+        ("1.2.3+build-5", False),
+        (None, False),
+    ],
+)
+def test_is_pre_release(version: str | None, expected: bool) -> None:
+    assert is_pre_release(version) is expected

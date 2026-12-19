@@ -243,6 +243,9 @@ class _ToolsSpace(_LintSpace):
     def _get_registry_jobs(self) -> dict[str, RegistryJob]:
         return {}
 
+    def _records_deploy_events(self) -> bool:
+        return False
+
     def _brew_steps(self, step: Callable[..., StepT]) -> dict[str, StepT]:
         return {
             "brew-update": step(lambda: self.ctx.run("brew update")),
