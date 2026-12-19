@@ -146,9 +146,8 @@ def test_two_events_at_one_storage_path_are_refused(
 
     err = _refused(tmp_path, capsys)
 
-    assert (
-        f"Refused deploy-events/b.json: deploy-events/a.json is another event at {PYPI_PATH}" in err
-    )
+    a, b = Path("deploy-events", "a.json"), Path("deploy-events", "b.json")
+    assert f"Refused {b}: {a} is another event at {PYPI_PATH}" in err
     assert helper.calls == []
 
 
