@@ -1,0 +1,5 @@
+- **Automated checks**: Renovate's action bumps edit the generated `.github/workflows/*.yml` and miss the pin sources (`src/bakelib/spaces/github_actions/managed/`, `src/bakelib/spaces/python/space.py`), so a merged bump is undone by the next managed-content refresh; `bake update` (`action-pin-sources`, `actions-up`) already covers them.
+- **Automated checks**: Renovate's `uv_build` bump changes `pyproject.toml` but not `examples/python-package/pyproject.toml`, which carries the same `[build-system]` range.
+- **Automated checks**: Renovate proposes releases younger than the repo's own wait (3 days for `actions-up`, mise's 24 hours for `mise.lock`), as `.tracker/active/release-age-delay/spec.md` describes.
+- **Repeated work**: triaging the open Renovate PRs against an integration branch was done by hand: compare each diff with `mise.lock`, `uv.lock`, `pyproject.toml` and the pin sources, then check release ages against the updaters' waits.
+- **Read**: `AGENTS.md`, `CONTRIBUTING.md`, `docs/agents/debrief.md`, `src/bakelib/spaces/github_actions/space.py`, `tests/README.md`
