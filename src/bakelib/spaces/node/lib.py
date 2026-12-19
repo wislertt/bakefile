@@ -100,6 +100,9 @@ class NodeLibSpace(BaseLibSpace):
     def get_publish_registries(self) -> set[str]:
         return super().get_publish_registries() | set(NpmPublisher.valid_registries)
 
+    def _get_production_envs(self) -> set[str]:
+        return super()._get_production_envs() | {"npm"}
+
     def get_publisher(self, registry: str) -> Publisher:
         if registry in NpmPublisher.valid_registries:
             return NpmPublisher(registry)
