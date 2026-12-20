@@ -8,6 +8,7 @@ import pytest
 from bake import context
 from bakelib.spaces.deploy_events.changes import ShippedChanges, shipped_changes
 from bakelib.spaces.deploy_events.event import Change, DeployEvent
+from bakelib.spaces.github_actions.ci_context import GitHubActionsContext
 
 BRANCH = "bake-data"
 CO_AUTHORS = "\n\n---------\n\nCo-authored-by: A <a@example.com>\nCo-authored-by: B <b@example.com>"
@@ -77,7 +78,13 @@ def _clone(tmp_path: Path, origin: Path, name: str = "deploy", *options: str) ->
 def _shipped(repo: Path, monkeypatch: pytest.MonkeyPatch) -> ShippedChanges:
     monkeypatch.chdir(repo)
     head = _git(repo, "rev-parse", "HEAD")
-    return shipped_changes(context(chdir=repo), head=head, env="pypi", branch=BRANCH)
+    return shipped_changes(
+        context(chdir=repo),
+        head=head,
+        env="pypi",
+        branch=BRANCH,
+        pull_request_ref=GitHubActionsContext.pull_request_ref,
+    )
 
 
 @pytest.fixture

@@ -43,6 +43,7 @@ from bakelib.utils._mise import (
 )
 
 from ._lint import _LintSpace
+from .ci_context import NO_CI_CONTEXT, CiContext
 from .steps import (
     BREW_MACHINE_LOCK,
     PLATFORM_PHASE,
@@ -245,6 +246,9 @@ class _ToolsSpace(_LintSpace):
 
     def _records_deploy_events(self) -> bool:
         return False
+
+    def _get_ci_context(self) -> CiContext:
+        return NO_CI_CONTEXT
 
     def _brew_steps(self, step: Callable[..., StepT]) -> dict[str, StepT]:
         return {

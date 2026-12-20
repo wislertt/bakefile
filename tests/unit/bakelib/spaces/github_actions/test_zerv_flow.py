@@ -6,6 +6,7 @@ import shlex
 import tomllib
 from importlib import resources
 from pathlib import Path
+from types import SimpleNamespace
 from typing import ClassVar, Literal
 from unittest.mock import patch
 
@@ -3085,8 +3086,25 @@ UPLOAD_EVENT = {
         "name": "deploy-event-${{ env.REGISTRY }}-${{ github.run_attempt }}",
         "path": "deploy-events/",
         "if-no-files-found": "ignore",
+        "retention-days": 7,
     },
 }
+RECORD_DEPLOY_EVENTS_WORKFLOW = ".github/workflows/record-deploy-events.yml"
+
+
+def _namespace(value: object) -> object:
+    if isinstance(value, dict):
+        return SimpleNamespace(**{key: _namespace(item) for key, item in value.items()})
+    return value
+
+
+# evaluates an if: of ==, !=, &&, || and string literals, the subset the record gate uses
+def _passes(condition: str, workflow_run: dict) -> bool:
+    body = condition.removeprefix("${{").removesuffix("}}")
+    assert set(re.findall(r"[!=&|]+", body)) <= {"==", "!=", "&&", "||"}, body
+    python = body.replace("&&", " and ").replace("||", " or ")
+    github = _namespace({"repository": "octo/widgets", "event": {"workflow_run": workflow_run}})
+    return bool(eval(python, {"__builtins__": {}}, {"github": github}))
 
 
 def _deploy_jobs_of(workflow: dict) -> dict[str, dict]:
@@ -3124,51 +3142,89 @@ class TestDeployEvents:
         deploy = _step(cd["jobs"]["deploy-pypi"], "deploy")
         assert deploy["run"] == 'bake deploy --registry "$REGISTRY" --version "$VERSION"'
 
-    @pytest.mark.parametrize(
-        ("path", "needs", "condition"),
-        [
-            (
-                CD,
-                ["deploy-pypi", "deploy-test-pypi"],
-                f"${{{{ !cancelled() && ({NOT_BY_HAND} || github.ref == 'refs/heads/main')"
-                " && (contains(needs.*.result, 'success') || contains(needs.*.result, 'failure'))"
-                " }}",
-            ),
-            (
-                CI,
-                ["deploy-test-pypi", "deploy-pypi"],
-                f"${{{{ !cancelled() && {NOT_BY_HAND} && (github.event_name != 'pull_request'"
-                " || (github.event.pull_request.head.repo.full_name == github.repository"
-                " && github.event.pull_request.user.type != 'Bot'"
-                " && !endsWith(github.actor, '[bot]')))"
-                " && (contains(needs.*.result, 'success') || contains(needs.*.result, 'failure'))"
-                " }}",
-            ),
-        ],
-    )
-    def test_one_record_job_per_workflow_commits_every_deploy_job_s_event(
-        self, tmp_path: Path, path: str, needs: list[str], condition: str
-    ) -> None:
-        workflow = yaml.safe_load(_sync(RecordsBakefileDeploys, tmp_path)[path])
+    def test_a_workflow_run_of_ci_or_cd_records_that_run_s_events(self, tmp_path: Path) -> None:
+        files = _sync(RecordsBakefileDeploys, tmp_path)
+        workflow = yaml.safe_load(files[RECORD_DEPLOY_EVENTS_WORKFLOW])
 
-        job = workflow["jobs"]["record-event"]
-        assert job["needs"] == needs
-        assert job["if"] == condition
-        assert job["permissions"] == {"contents": "write"}
-        assert _step(job, "checkout")["uses"].startswith("actions/checkout@")
+        assert workflow[True] == {
+            "workflow_run": {"workflows": ["ci", "cd"], "types": ["completed"]}
+        }
+        assert workflow["permissions"] == {}
+        job = workflow["jobs"]["record-deploy-events"]
+        assert job["if"] == (
+            "${{ github.event.workflow_run.head_repository.full_name == github.repository"
+            " && (github.event.workflow_run.event != 'pull_request'"
+            " || (github.event.workflow_run.actor.type != 'Bot'"
+            " && github.event.workflow_run.triggering_actor.type != 'Bot')) }}"
+        )
+        assert job["permissions"] == {"actions": "read", "contents": "write"}
         assert "with" not in _step(job, "checkout")
         assert _step(job, "download-deploy-events")["with"] == {
             "pattern": "deploy-event-*",
             "path": "deploy-events/",
             "merge-multiple": True,
+            "run-id": "${{ github.event.workflow_run.id }}",
+            "github-token": "${{ github.token }}",
         }
-        assert _step(job, "record-deploy-events")["run"] == "bake record-deploy-events"
-        writers = [
-            name
-            for name, other in {**_deploy_jobs_of(workflow), "record-event": job}.items()
-            if other.get("permissions", {}).get("contents") == "write"
-        ]
-        assert writers == ["record-event"]
+        assert _step(job, "record-deploy-events") == {
+            "name": "record-deploy-events",
+            "env": {
+                "RUN_ID": "${{ github.event.workflow_run.id }}",
+                "WORKFLOW_RUN_EVENT": "${{ github.event.workflow_run.event }}",
+                "WORKFLOW_RUN_HEAD_BRANCH": "${{ github.event.workflow_run.head_branch }}",
+            },
+            "run": 'bake record-deploy-events --run-id "$RUN_ID"',
+        }
+
+    @pytest.mark.parametrize(
+        ("event", "actor", "head_repository", "records"),
+        [
+            ("push", "User", "octo/widgets", True),
+            ("workflow_dispatch", "User", "octo/widgets", True),
+            ("push", "Bot", "octo/widgets", True),
+            ("workflow_dispatch", "Bot", "octo/widgets", True),
+            ("pull_request", "User", "octo/widgets", True),
+            ("pull_request", "Bot", "octo/widgets", False),
+            ("pull_request", "User", "fork/widgets", False),
+            ("push", "User", "fork/widgets", False),
+        ],
+    )
+    def test_the_record_job_s_gate_skips_forks_and_only_bot_pull_requests(
+        self, tmp_path: Path, event: str, actor: str, head_repository: str, *, records: bool
+    ) -> None:
+        workflow = yaml.safe_load(
+            _sync(RecordsBakefileDeploys, tmp_path)[RECORD_DEPLOY_EVENTS_WORKFLOW]
+        )
+        run = {
+            "event": event,
+            "head_branch": "main",
+            "head_repository": {"full_name": head_repository},
+            "actor": {"type": actor},
+            "triggering_actor": {"type": actor},
+        }
+
+        assert _passes(workflow["jobs"]["record-deploy-events"]["if"], run) is records
+
+    @pytest.mark.parametrize("path", [CI, CD])
+    def test_ci_and_cd_hold_no_record_job(self, tmp_path: Path, path: str) -> None:
+        recorded = yaml.safe_load(_sync(RecordsBakefileDeploys, tmp_path / "in")[path])
+        plain = yaml.safe_load(_sync(BakefileDeploys, tmp_path / "out")[path])
+
+        assert set(recorded["jobs"]) == set(plain["jobs"])
+
+    def test_the_record_workflow_follows_only_the_workflows_with_deploy_jobs(
+        self, tmp_path: Path
+    ) -> None:
+        workflow = yaml.safe_load(
+            _sync(RecordsCratesDeploys, tmp_path)[RECORD_DEPLOY_EVENTS_WORKFLOW]
+        )
+
+        assert workflow[True]["workflow_run"]["workflows"] == ["cd"]
+
+    def test_with_no_deploy_job_the_record_workflow_follows_ci_and_cd(self, tmp_path: Path) -> None:
+        workflow = yaml.safe_load(_sync(RecordsNoDeploys, tmp_path)[RECORD_DEPLOY_EVENTS_WORKFLOW])
+
+        assert workflow[True]["workflow_run"]["workflows"] == ["ci", "cd"]
 
     def test_a_reusable_deploy_workflow_uploads_after_a_full_history_checkout(
         self, tmp_path: Path
@@ -3180,15 +3236,7 @@ class TestDeployEvents:
         (job,) = workflow["jobs"].values()
         assert job["steps"][-1] == UPLOAD_EVENT
         assert _step(job, "checkout")["with"] == {"fetch-depth": 0, "filter": "blob:none"}
-        assert cd["jobs"]["record-event"]["needs"] == "deploy-crates"
-
-    def test_cd_records_a_manual_run_only_from_the_release_branch(self, tmp_path: Path) -> None:
-        cd = yaml.safe_load(_sync(RecordsFromDevelop, tmp_path)[CD])
-
-        assert (
-            f"({NOT_BY_HAND} || github.ref == 'refs/heads/develop')"
-            in (cd["jobs"]["record-event"]["if"])
-        )
+        assert "record-event" not in cd["jobs"]
 
     def test_the_report_runs_a_manual_run_only_from_the_release_branch(
         self, tmp_path: Path
@@ -3204,12 +3252,6 @@ class TestDeployEvents:
 
         (job,) = workflow["jobs"].values()
         assert job["steps"][-1] == UPLOAD_EVENT
-
-    def test_a_workflow_with_no_deploy_job_has_no_record_job(self, tmp_path: Path) -> None:
-        files = _sync(RecordsNoDeploys, tmp_path)
-
-        assert "record-event" not in files[CI]
-        assert "record-event" not in files[CD]
 
     def test_the_regressed_in_check_reads_the_body_from_env(self, tmp_path: Path) -> None:
         workflow = yaml.safe_load(_sync(RecordsBakefileDeploys, tmp_path)[REGRESSED_IN_WORKFLOW])
@@ -3238,7 +3280,11 @@ class TestDeployEvents:
         recorded = _sync(opted_in, tmp_path / "in")
         files = _sync(not_opted_in, tmp_path / "out")
 
-        assert set(recorded) - set(files) == {REGRESSED_IN_WORKFLOW, DEPLOY_REPORT_WORKFLOW}
+        assert set(recorded) - set(files) == {
+            REGRESSED_IN_WORKFLOW,
+            DEPLOY_REPORT_WORKFLOW,
+            RECORD_DEPLOY_EVENTS_WORKFLOW,
+        }
         for path in _workflows(files):
             assert "deploy-event" not in files[path]
             assert "blob:none" not in files[path]

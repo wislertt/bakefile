@@ -1,0 +1,65 @@
+# managed by bakefile; run `bake mc view <path>` to see what you may edit
+name: record-deploy-events
+
+on:
+    # the default branch's code runs, the run's artifacts are read as untrusted data, and fork and bot runs are skipped
+    # arbitre ignore=dangerous-triggers
+    workflow_run:
+        workflows: [ci, cd]
+        types: [completed]
+
+permissions: {}
+
+concurrency:
+    group: record-deploy-events-${{ github.event.workflow_run.id }}
+    cancel-in-progress: false
+
+defaults:
+    run:
+        shell: bash
+
+jobs:
+    record-deploy-events:
+        name: record-deploy-events
+        # the run's events are untrusted data; a run from a fork or a bot's pull request is not recorded at all
+        if: ${{ github.event.workflow_run.head_repository.full_name == github.repository && (github.event.workflow_run.event != 'pull_request' || (github.event.workflow_run.actor.type != 'Bot' && github.event.workflow_run.triggering_actor.type != 'Bot')) }}
+        permissions:
+            actions: read # download the artifacts of the ci or cd run
+            contents: write # commit the deploy events to the storage branch
+        runs-on: ubuntu-26.04
+        timeout-minutes: 10
+        steps:
+            - name: checkout
+              uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+            - name: setup-mise
+              uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
+              with:
+                  cache: false # a job holding a write token restores no cache
+
+            - name: install-dependencies
+              run: uv sync --all-extras --all-groups --frozen
+
+            - name: setup-path
+              # the runner sets GITHUB_WORKSPACE, and the artifacts are downloaded after this step
+              # arbitre ignore=github-env
+              run: echo "$GITHUB_WORKSPACE/.venv/bin" >> "$GITHUB_PATH"
+
+            - name: download-deploy-events
+              uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+              with:
+                  pattern: deploy-event-*
+                  path: deploy-events/
+                  merge-multiple: true
+                  run-id: ${{ github.event.workflow_run.id }}
+                  github-token: ${{ github.token }}
+
+            # https://bakefile.wisl.dev/bakelib/spaces#deploy-events
+            - name: record-deploy-events
+              env:
+                  RUN_ID: ${{ github.event.workflow_run.id }}
+                  WORKFLOW_RUN_EVENT: ${{ github.event.workflow_run.event }}
+                  WORKFLOW_RUN_HEAD_BRANCH: ${{ github.event.workflow_run.head_branch }}
+              run: bake record-deploy-events --run-id "$RUN_ID"
+
+    # additional jobs

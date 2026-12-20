@@ -21,11 +21,14 @@ GIT_LEAD_TIME: LeadTimeSource = "git"
 _NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,99}")
 _VERSION = re.compile(r"[0-9A-Za-z][0-9A-Za-z.+_-]{0,127}")
 _SHA = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
-_REPO = re.compile(r"[A-Za-z0-9-]{1,39}/[A-Za-z0-9._-]{1,100}")
-_REF = re.compile(r"refs/(?:heads|tags|pull)/[A-Za-z0-9._/+-]{1,200}")
+# a GitLab project may sit in nested groups
+_REPO = re.compile(r"[A-Za-z0-9._-]{1,100}(?:/[A-Za-z0-9._-]{1,100}){1,20}")
+_REF = re.compile(r"refs/[a-z-]{1,50}/[A-Za-z0-9._/+-]{1,200}")
 _EVENT_NAME = re.compile(r"[a-z_]{1,50}")
 _NUMBER = re.compile(r"\d{1,20}", re.ASCII)
 _SERVER = re.compile(r"https://[A-Za-z0-9.-]{1,253}(?::\d{1,5})?", re.ASCII)
+_URL_PATH = re.compile(r"[A-Za-z0-9._~-]{1,100}(?:/[A-Za-z0-9._~-]{1,100}){0,30}", re.ASCII)
+_RUN_URL = re.compile(rf"{_SERVER.pattern}/{_URL_PATH.pattern}", re.ASCII)
 _TAG = re.compile(r"v\d+\.\d+\.\d+", re.ASCII)
 # normalized PEP 440: a, b or rc before an optional .postN, or .devN; semver: anything after "-"
 _PEP440_PRE = re.compile(r"\d(?:a|b|rc)\d+|\.dev\d+", re.ASCII)
@@ -40,7 +43,7 @@ def _matching(pattern: re.Pattern[str], what: str) -> Callable[[str], str]:
     return check
 
 
-# an unreadable GITHUB_* value or HEAD leaves its field empty rather than dropping the event
+# a value the CI context or HEAD cannot give leaves its field empty rather than dropping the event
 def _empty_or(check: Callable[[str], str]) -> AfterValidator:
     return AfterValidator(lambda value: value and check(value))
 
@@ -54,9 +57,9 @@ def _utc(value: datetime) -> datetime:
 check_sha = _matching(_SHA, "commit sha")
 check_repo = _matching(_REPO, "repository")
 check_ref = _matching(_REF, "git ref")
-check_event_name = _matching(_EVENT_NAME, "GitHub event name")
+check_event_name = _matching(_EVENT_NAME, "CI event name")
 check_number = _matching(_NUMBER, "number")
-check_server = _matching(_SERVER, "GitHub server URL")
+check_run_url = _matching(_RUN_URL, "CI run URL")
 
 Name = Annotated[str, AfterValidator(_matching(_NAME, "name"))]
 Version = Annotated[str, AfterValidator(_matching(_VERSION, "version"))]
@@ -88,6 +91,8 @@ class DeployEvent(BaseModel):
     sha: Annotated[str, _empty_or(check_sha)]
     ref: Annotated[str, _empty_or(check_ref)]
     event_name: Annotated[str, _empty_or(check_event_name)]
+    # set by the CI context from event_name; None in events recorded before it existed
+    from_pull_request: bool | None = None
     kind: EventKind
     time: UtcTime
     run_id: Annotated[str, _empty_or(check_number)]
@@ -103,8 +108,15 @@ class DeployEvent(BaseModel):
     def _run_url_names_the_run(self) -> Self:
         if not self.run_url:
             return self
-        server, _, rest = self.run_url.partition(f"/{self.repo}/actions/runs/")
-        if not _SERVER.fullmatch(server) or rest != self.run_id:
+        # the CI's own path to the run, such as GitHub's actions/runs/<id>, ends in the run id
+        server, found, path = self.run_url.partition(f"/{self.repo}/")
+        if (
+            not found
+            or not _SERVER.fullmatch(server)
+            or not _URL_PATH.fullmatch(path)
+            or ".." in path
+            or path.rpartition("/")[2] != self.run_id
+        ):
             raise ValueError(f"run_url is not this repository's run {self.run_id}: {self.run_url}")
         return self
 

@@ -25,6 +25,7 @@ from bakelib.spaces.deploy_events.report import (
     render_report,
 )
 from bakelib.spaces.github_actions import ZERV_FLOW_PYTHON_LIB, ZervFlowGitHubActionsSpace
+from bakelib.spaces.github_actions.ci_context import GitHubActionsContext
 from bakelib.spaces.github_actions.zerv_flow import DEPLOY_REPORT
 from bakelib.spaces.python import PythonLibSpace
 
@@ -582,10 +583,37 @@ class TestDeploysPerEnv:
             "test-pypi": (1, 1),
         }
 
+    def test_the_ci_context_s_pull_request_mark_decides_over_the_event_name(self) -> None:
+        events = [
+            _deployed("1.0.0", 2, event_name="merge_request_event", from_pull_request=True),
+            _deployed("1.0.1", 3, event_name="pull_request", from_pull_request=False),
+        ]
+
+        (row,) = deploys_per_env(events, DECEMBER).values()
+
+        assert (row.from_main, row.from_prs) == (1, 1)
+
+    def test_an_event_recorded_before_the_mark_counts_pull_request_target_from_main(self) -> None:
+        events = [
+            _deployed("1.0.0", 2, event_name="pull_request_target"),
+            _deployed("1.0.1", 3, event_name="pull_request"),
+        ]
+
+        (row,) = deploys_per_env(events, DECEMBER).values()
+
+        assert (row.from_main, row.from_prs) == (1, 1)
+
     def test_pre_releases_stay_out_of_dora(self) -> None:
         events = [_deployed("1.1.0rc1", 4, event_name="pull_request", production=False)]
 
         assert dora_metrics(events, DECEMBER, WINDOW).deploys == 0
+
+
+def test_the_report_never_shows_an_event_s_run_url() -> None:
+    url = "https://github.com/octo/widgets/actions/runs/1"
+    events = [_deployed("1.0.0", 2, run_url=url), _event("check-failed", "1.0.0", 2, run_url=url)]
+
+    assert "actions/runs" not in render_report(events, DECEMBER, WINDOW)
 
 
 def test_old_event_paths_are_the_events_before_the_cutoff() -> None:
@@ -770,9 +798,12 @@ def test_command_writes_to_the_step_summary_when_set(
     summary = tmp_path / "summary.md"
     summary.write_text("earlier\n")
     monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(summary))
+    monkeypatch.setattr(DeployEventsSpace, "_get_ci_context", lambda _: GitHubActionsContext())
 
-    with patch.object(space_module, "write_data_branch"):
+    with patch.object(space_module, "write_data_branch") as write:
         _report(month="2026-11")
+
+    assert write.call_args.kwargs["identity"].name == "github-actions[bot]"
 
     assert summary.read_text().startswith("earlier\n## Deploy report for 2026-11\n")
     assert capsys.readouterr().out == ""

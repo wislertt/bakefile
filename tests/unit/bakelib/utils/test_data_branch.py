@@ -6,7 +6,12 @@ import pytest
 
 from bake import context
 from bakelib.utils import data_branch
-from bakelib.utils.data_branch import DataBranchError, write_data_branch
+from bakelib.utils.data_branch import (
+    CommitIdentity,
+    DataBranchError,
+    ExistingPathsError,
+    write_data_branch,
+)
 
 BRANCH = "bake-data"
 TIP = "a" * 40
@@ -52,6 +57,7 @@ class FakeGit:
         clobbered: tuple[str, ...] = (),
         extra: tuple[str, ...] = (),
         lookalike: bool = False,
+        held: str = "",
     ) -> None:
         self.tips = tips if tips is not None else [TIP]
         self.pushes = pushes if pushes is not None else ["ok"]
@@ -67,6 +73,7 @@ class FakeGit:
         self.clobbered = clobbered
         self.extra = extra
         self.lookalike = lookalike
+        self.held = held
         self.added: list[str] = []
         self.removed: list[str] = []
         self.calls: list[tuple[list[str], dict, str | None]] = []
@@ -120,6 +127,8 @@ class FakeGit:
                         f"{path}\0" for path in dict.fromkeys(paths) if path and path not in gone
                     ),
                 )
+            case "ls-tree" if "--name-only" not in args:
+                return done(0, self.held)
             case "ls-tree":
                 return done(0, self.listed)
             case "write-tree":
@@ -175,10 +184,13 @@ def write(
     branch: str = BRANCH,
     add: dict[str, Path] | None = None,
     delete: Callable[[str], bool] | None = None,
+    overwrite: bool = True,
 ) -> str | None:
     ctx = context(chdir=tmp_path)
     monkeypatch.setattr(ctx, "run", fake)
-    return write_data_branch(ctx, branch, message="record", add=add, delete=delete, cwd=tmp_path)
+    return write_data_branch(
+        ctx, branch, message="record", add=add, delete=delete, cwd=tmp_path, overwrite=overwrite
+    )
 
 
 def test_dry_run_runs_no_git(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, source: Path) -> None:
@@ -250,7 +262,7 @@ def test_every_git_call_runs_with_a_scrubbed_environment_and_no_hooks(
     for args, kwargs, _ in fake.calls:
         env = kwargs["env"]
         assert all(env[name] is None for name in SCRUBBED)
-        assert env["GIT_COMMITTER_NAME"] == env["GIT_AUTHOR_NAME"] == "github-actions[bot]"
+        assert env["GIT_COMMITTER_NAME"] == env["GIT_AUTHOR_NAME"] == "bake"
         if args[0] in INDEX_COMMANDS:
             assert Path(env["GIT_INDEX_FILE"]).name == "index"
         else:
@@ -258,6 +270,22 @@ def test_every_git_call_runs_with_a_scrubbed_environment_and_no_hooks(
         assert kwargs["cmd"][2].startswith("core.hooksPath=")
         assert kwargs["cmd"][4] == "core.fsmonitor=false"
         assert kwargs["check"] is False
+
+
+def test_the_commit_carries_the_given_identity(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, source: Path
+) -> None:
+    fake = FakeGit()
+    ctx = context(chdir=tmp_path)
+    monkeypatch.setattr(ctx, "run", fake)
+    identity = CommitIdentity("ci-bot", "ci-bot@example.com")
+
+    write_data_branch(
+        ctx, BRANCH, message="record", add={"a.json": source}, cwd=tmp_path, identity=identity
+    )
+
+    (commit,) = [kwargs["env"] for args, kwargs, _ in fake.calls if args[0] == "commit-tree"]
+    assert (commit["GIT_AUTHOR_NAME"], commit["GIT_COMMITTER_EMAIL"]) == identity
 
 
 def test_later_write_builds_on_the_fetched_tip(
@@ -371,6 +399,45 @@ def test_unchanged_tree_creates_no_commit(
     assert write(tmp_path, fake, monkeypatch, add={"a.json": source}) is None
     assert fake.commands("commit-tree") == []
     assert fake.commands("push") == []
+
+
+def test_without_overwrite_a_path_the_tip_holds_with_other_content_is_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, source: Path
+) -> None:
+    fake = FakeGit(held="100644 blob other\tdeploys/a.json\x00100644 blob x\tdeploys/b.json\0")
+
+    with pytest.raises(ExistingPathsError, match=r"deploys/a\.json") as refused:
+        write(tmp_path, fake, monkeypatch, add={"deploys/a.json": source}, overwrite=False)
+
+    assert refused.value.paths == ["deploys/a.json"]
+    assert fake.commands("push") == []
+
+
+def test_without_overwrite_a_path_the_tip_holds_with_the_same_content_is_written(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, source: Path
+) -> None:
+    fake = FakeGit(held="100644 blob blob0\tdeploys/a.json\0")
+
+    assert write(tmp_path, fake, monkeypatch, add={"deploys/a.json": source}, overwrite=False)
+    assert ["ls-tree", "-r", "-z", TIP] in fake.commands("ls-tree")
+
+
+def test_without_overwrite_a_first_write_lists_no_tip(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, source: Path
+) -> None:
+    fake = FakeGit(tips=[None], head=None)
+
+    assert write(tmp_path, fake, monkeypatch, add={"deploys/a.json": source}, overwrite=False)
+    assert fake.commands("ls-tree") == [["ls-tree", "-r", "-z", "--name-only", "new-tree"]]
+
+
+def test_overwrite_by_default_lists_no_held_content(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, source: Path
+) -> None:
+    fake = FakeGit(held="100644 blob other\tdeploys/a.json\0")
+
+    assert write(tmp_path, fake, monkeypatch, add={"deploys/a.json": source})
+    assert ["ls-tree", "-r", "-z", TIP] not in fake.commands("ls-tree")
 
 
 def test_absent_branch_with_nothing_to_add_runs_no_write(

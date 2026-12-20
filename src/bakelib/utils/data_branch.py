@@ -6,6 +6,7 @@ import tempfile
 import time
 from collections.abc import Callable, Mapping
 from pathlib import Path
+from typing import NamedTuple
 
 from bake import Context
 
@@ -28,12 +29,14 @@ _SCRUBBED_ENV = (
     "GIT_EXEC_PATH",
 )
 _SCRUBBED_ENV_PREFIXES = ("GIT_CONFIG_KEY_", "GIT_CONFIG_VALUE_")
-_IDENTITY_ENV = {
-    "GIT_AUTHOR_NAME": "github-actions[bot]",
-    "GIT_AUTHOR_EMAIL": "41898282+github-actions[bot]@users.noreply.github.com",
-    "GIT_COMMITTER_NAME": "github-actions[bot]",
-    "GIT_COMMITTER_EMAIL": "41898282+github-actions[bot]@users.noreply.github.com",
-}
+
+
+class CommitIdentity(NamedTuple):
+    name: str
+    email: str
+
+
+DEFAULT_IDENTITY = CommitIdentity("bake", "bake@localhost")
 _STALE_TIP_REASONS = ("[rejected] (non-fast-forward)", "[rejected] (fetch first)")
 
 
@@ -47,11 +50,25 @@ class DataBranchError(Exception):
         self.branch = branch
 
 
+class ExistingPathsError(Exception):
+    def __init__(self, branch: str, paths: list[str]) -> None:
+        super().__init__(f"Branch '{branch}' already holds other content at {', '.join(paths)}")
+        self.paths = paths
+
+
 class _Git:
-    def __init__(self, ctx: Context, cwd: Path, scratch: Path, branch: str) -> None:
+    def __init__(
+        self, ctx: Context, cwd: Path, scratch: Path, branch: str, identity: CommitIdentity
+    ) -> None:
         self.ctx = ctx
         self.cwd = cwd
         self.branch = branch
+        self.identity = {
+            "GIT_AUTHOR_NAME": identity.name,
+            "GIT_AUTHOR_EMAIL": identity.email,
+            "GIT_COMMITTER_NAME": identity.name,
+            "GIT_COMMITTER_EMAIL": identity.email,
+        }
         self.index = scratch / "index"
         self.hooks = scratch / "hooks"
         self.hooks.mkdir()
@@ -61,7 +78,7 @@ class _Git:
         self, *args: str, index: bool = False, stdin: Path | None = None
     ) -> subprocess.CompletedProcess[str]:
         inherited = [name for name in os.environ if name.startswith(_SCRUBBED_ENV_PREFIXES)]
-        env: dict[str, str | None] = dict.fromkeys([*_SCRUBBED_ENV, *inherited]) | _IDENTITY_ENV
+        env: dict[str, str | None] = dict.fromkeys([*_SCRUBBED_ENV, *inherited]) | self.identity
         if index:
             env["GIT_INDEX_FILE"] = str(self.index)
         command = [
@@ -106,15 +123,19 @@ def write_data_branch(
     delete: Callable[[str], bool] | None = None,
     remote: str = "origin",
     cwd: Path | None = None,
+    identity: CommitIdentity = DEFAULT_IDENTITY,
+    overwrite: bool = True,
 ) -> str | None:
     if ctx.dry_run:
         return None
     with tempfile.TemporaryDirectory(prefix="bake-data-branch-") as scratch:
-        git = _Git(ctx, cwd or Path.cwd(), Path(scratch), branch)
+        git = _Git(ctx, cwd or Path.cwd(), Path(scratch), branch, identity)
         _refuse_unsafe_branch(git, remote)
         blobs = _hash_blobs(git, add or {})
         for attempt in range(1, MAX_ATTEMPTS + 1):
             tip = _fetch_tip(git, remote)
+            if not overwrite and tip is not None:
+                _refuse_changed_paths(git, tip, blobs)
             commit = _commit(git, tip, blobs, delete, message)
             if commit is None:
                 return None
@@ -219,6 +240,15 @@ def _build_tree(
     tree = git.out("write-tree", index=True)
     _refuse_unasked_changes(git, tree, (kept - set(removals)) | set(blobs), blobs)
     return tree
+
+
+def _refuse_changed_paths(git: _Git, tip: str, blobs: Mapping[str, str]) -> None:
+    held: dict[str, str] = {}
+    for entry in filter(None, git.out("ls-tree", "-r", "-z", tip).split("\0")):
+        info, _, path = entry.partition("\t")
+        held[path] = info.split()[-1]
+    if changed := sorted(path for path, sha in blobs.items() if held.get(path, sha) != sha):
+        raise ExistingPathsError(git.branch, changed)
 
 
 def _tree_paths(git: _Git, tree: str) -> set[str]:

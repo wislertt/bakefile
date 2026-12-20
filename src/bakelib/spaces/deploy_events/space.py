@@ -1,5 +1,4 @@
 import dataclasses
-import os
 import subprocess
 import threading
 from collections.abc import Callable
@@ -14,6 +13,7 @@ from bake import Skip, Step, StepOutcome, Steps, Warn, command, console
 from bake.steps.steps import StepFunction
 from bake.ui.run.step import exit_code_of
 from bake.utils.settings import bake_settings
+from bakelib.spaces.base.ci_context import CiContext
 from bakelib.spaces.base.deployable import (
     NO_CHECKS_STEP,
     SETTLE_PHASE,
@@ -31,7 +31,7 @@ from .event import (
     check_number,
     check_ref,
     check_repo,
-    check_server,
+    check_run_url,
     check_sha,
     is_pre_release,
 )
@@ -42,20 +42,18 @@ from .report import month_period, old_event_paths, read_events, render_report
 DEPLOY_EVENTS_DIR = Path("deploy-events")
 RECORD_STEP = "record-event"
 PR_BODY_ENV = "PR_BODY"
-STEP_SUMMARY_ENV = "GITHUB_STEP_SUMMARY"
+# the event fields shipped_changes reads
+LEAD_TIME_FIELDS = frozenset({"sha"})
+NO_CI_CONTEXT_HINT = (
+    "CI is set but the bakebook has no CI context: add GitHubActionsSpace to it, "
+    "or override _get_ci_context() with your CI's CiContext"
+)
 
 
 def _checked_out_sha() -> str:
     return subprocess.run(
         ["git", "rev-parse", "HEAD"], capture_output=True, text=True, check=True
     ).stdout.strip()
-
-
-def _github(name: str) -> str:
-    value = os.environ.get(f"GITHUB_{name}")
-    if not value:
-        raise ValueError(f"GITHUB_{name} is not set")
-    return value
 
 
 def _failed(exc: BaseException) -> bool:
@@ -85,18 +83,21 @@ class _Recorder:
     settle_recorded: bool = False
 
     def record(self, kind: EventKind) -> StepOutcome | None:
-        if not bake_settings.github_actions:
-            return Skip("events are recorded only on GitHub Actions")
+        ci = self.space._get_ci_context()
+        if not ci.is_ci:
+            if bake_settings.ci:
+                return Warn(f"Recorded no {kind} event: {NO_CI_CONTEXT_HINT}")
+            return Skip("events are recorded only in CI")
         if self.space.ctx.dry_run or self.dry_run:
             return Skip("a dry run records no event")
         try:
-            event, unreadable = self.space._new_deploy_event(kind, self.env, self.version)
+            event, unreadable = self.space._new_deploy_event(kind, self.env, self.version, ci)
         except Exception as exc:
             return Warn(f"Recorded no {kind} event: {exc}")
         warnings = [f"The {kind} event has an empty {f}: {why}" for f, why in unreadable.items()]
-        if not unreadable:
+        if not LEAD_TIME_FIELDS & unreadable.keys():
             try:
-                event, notes = self.space._with_lead_time(event)
+                event, notes = self.space._with_lead_time(event, ci)
             except Exception as exc:
                 warnings.append(f"The {kind} event has no lead time: {exc}")
             else:
@@ -134,12 +135,11 @@ def _write(event: DeployEvent) -> Path:
     return path
 
 
-def _publish(report: str, *, dry_run: bool) -> None:
-    summary = os.environ.get(STEP_SUMMARY_ENV)
-    if dry_run or not summary:
+def _publish(report: str, summary: Path | None, *, dry_run: bool) -> None:
+    if dry_run or summary is None:
         console.echo(report, end="", soft_wrap=True, **console.VERBATIM)
         return
-    with Path(summary).open("a", encoding="utf-8") as file:
+    with summary.open("a", encoding="utf-8") as file:
         file.write(report)
 
 
@@ -178,9 +178,20 @@ class DeployEventsSpace(_DeployableSpace):
             console.success(f"{TRAILER} names tags on origin: {', '.join(checked.tags)}")
 
     @command(help="Commit the deploy events in deploy-events/ to the storage branch")
-    def record_deploy_events(self) -> None:
+    def record_deploy_events(
+        self,
+        run_id: Annotated[
+            str | None,
+            typer.Option(help="Refuse every event whose run_id is not this CI run's id"),
+        ] = None,
+    ) -> None:
+        ci = self._get_ci_context()
         try:
-            count, commit = record_events(self.ctx, DEPLOY_EVENTS_DIR, self.bake_data_branch)
+            if bake_settings.ci and not ci.is_ci:
+                raise RefusedEventsError([NO_CI_CONTEXT_HINT])
+            count, commit = record_events(
+                self.ctx, DEPLOY_EVENTS_DIR, self.bake_data_branch, run_id=run_id, ci=ci
+            )
         except RefusedEventsError as refused:
             for problem in refused.problems:
                 console.error(problem, markup=False)
@@ -214,8 +225,11 @@ class DeployEventsSpace(_DeployableSpace):
         for warning in stored.warnings:
             console.warning(warning, markup=False)
         fix_window = timedelta(days=self.deploy_events_fix_window_days)
+        ci = self._get_ci_context()
         _publish(
-            render_report(stored.events.values(), period, fix_window), dry_run=self.ctx.dry_run
+            render_report(stored.events.values(), period, fix_window),
+            ci.summary_file(),
+            dry_run=self.ctx.dry_run,
         )
         if stored.tip is None:
             return
@@ -231,6 +245,7 @@ class DeployEventsSpace(_DeployableSpace):
             self.bake_data_branch,
             message=f"chore(deploy-events): delete events older than {cutoff:%Y-%m-%d}",
             delete=old.__contains__,
+            identity=ci.committer,
         )
         console.success(f"Deleted {len(old)} events older than {cutoff:%Y-%m-%d}")
 
@@ -259,7 +274,7 @@ class DeployEventsSpace(_DeployableSpace):
                     lambda: recorder.record("deployed"),
                     at=_record_phase(steps),
                     after=part_one,
-                    help="Record the deployed event in deploy-events/ (GitHub Actions only)",
+                    help="Record the deployed event in deploy-events/ (in CI only)",
                 )
             }
         )
@@ -277,47 +292,62 @@ class DeployEventsSpace(_DeployableSpace):
                     recorder.check_result,
                     at=steps.phases[-1] if steps.phases else None,
                     after=checks,
-                    help="Record the check result in deploy-events/ (GitHub Actions only)",
+                    help="Record the check result in deploy-events/ (in CI only)",
                 )
             }
         )
 
     def _new_deploy_event(
-        self, kind: EventKind, env: str, version: str | None
+        self, kind: EventKind, env: str, version: str | None, ci: CiContext
     ) -> tuple[DeployEvent, dict[str, str]]:
-        unreadable: dict[str, str] = {}
+        run = ci.run()
+        unreadable: dict[str, str] = dict(run.unreadable)
 
         def read(field: str, value: Callable[[], str], check: Callable[[str], str]) -> str:
+            if field in unreadable:
+                return ""
             try:
                 return check(value())
             except Exception as exc:
                 unreadable[field] = str(exc)
                 return ""
 
-        repo = read("repo", partial(_github, "REPOSITORY"), check_repo)
-        run_id = read("run_id", partial(_github, "RUN_ID"), check_number)
-        server = read("run_url", partial(_github, "SERVER_URL"), check_server)
+        def given(field: str, check: Callable[[str], str]) -> str:
+            return read(field, lambda: getattr(run, field), check)
+
+        repo = given("repo", check_repo)
+        run_id = given("run_id", check_number)
+        event_name = given("event_name", check_event_name)
+        # a URL naming a repo or run the event lacks would fail the event's own check
+        named_run = run.run_url and repo and run_id
         event = DeployEvent(
             repo=repo,
             env=env,
             version=version,
             sha=read("sha", _checked_out_sha, check_sha),
-            ref=read("ref", partial(_github, "REF"), check_ref),
-            event_name=read("event_name", partial(_github, "EVENT_NAME"), check_event_name),
+            ref=given("ref", check_ref),
+            event_name=event_name,
+            from_pull_request=ci.is_pull_request(event_name) if event_name else None,
             kind=kind,
             time=datetime.now(UTC).replace(microsecond=0),
             run_id=run_id,
-            run_attempt=read("run_attempt", partial(_github, "RUN_ATTEMPT"), check_number),
-            run_url=f"{server}/{repo}/actions/runs/{run_id}" if server and repo and run_id else "",
+            run_attempt=given("run_attempt", check_number),
+            run_url=given("run_url", check_run_url) if named_run else "",
             production=env in self._get_production_envs() and not is_pre_release(version),
         )
         return event, unreadable
 
-    def _with_lead_time(self, event: DeployEvent) -> tuple[DeployEvent, tuple[str, ...]]:
+    def _with_lead_time(
+        self, event: DeployEvent, ci: CiContext
+    ) -> tuple[DeployEvent, tuple[str, ...]]:
         if event.kind != "deployed" or not event.production:
             return event, ()
         shipped = shipped_changes(
-            self.ctx, head=event.sha, env=event.env, branch=self.bake_data_branch
+            self.ctx,
+            head=event.sha,
+            env=event.env,
+            branch=self.bake_data_branch,
+            pull_request_ref=ci.pull_request_ref,
         )
         return DeployEvent.model_validate(
             event.model_dump()

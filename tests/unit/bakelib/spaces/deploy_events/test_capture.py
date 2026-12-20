@@ -26,10 +26,13 @@ from bakelib import (
     RustLibSpace,
 )
 from bakelib.spaces.base import BaseSpace
+from bakelib.spaces.base.ci_context import NO_CI_CONTEXT, CiContext, CiRun
 from bakelib.spaces.base.deployable import DEPLOY_PHASES
 from bakelib.spaces.deploy_events import space as space_module
 from bakelib.spaces.deploy_events.changes import ShippedChanges
 from bakelib.spaces.deploy_events.event import Change, DeployEvent
+from bakelib.spaces.deploy_events.space import NO_CI_CONTEXT_HINT
+from bakelib.spaces.github_actions.ci_context import GitHubActionsContext
 from bakelib.spaces.lib.publisher import Publisher
 from bakelib.spaces.lib.space import BaseLibSpace
 from tests.utils.stepped import commands_ran, echo, invoke, plain_text
@@ -88,6 +91,12 @@ def github(
     _ = log_console
     monkeypatch.chdir(tmp_path)
     monkeypatch.setattr(bake_settings, "github_actions", True)
+    # as GitHubActionsSpace does, which these Spaces leave out
+    monkeypatch.setattr(
+        DeployEventsSpace,
+        "_get_ci_context",
+        lambda _: GitHubActionsContext() if bake_settings.github_actions else NO_CI_CONTEXT,
+    )
     for name, value in GITHUB_ENV.items():
         monkeypatch.setenv(name, value)
     with (
@@ -168,8 +177,12 @@ class PlainFirst(DeployEventsSpace, Plain): ...
 
 
 class LeadTimed(PlainFirst):
-    def _with_lead_time(self, event: DeployEvent) -> tuple[DeployEvent, tuple[str, ...]]:
-        raise AssertionError(f"no lead time without a readable {event.ref!r}")
+    def _with_lead_time(
+        self,
+        event: DeployEvent,
+        ci: CiContext,  # noqa: ARG002
+    ) -> tuple[DeployEvent, tuple[str, ...]]:
+        raise AssertionError(f"no lead time without a readable sha {event.sha!r}")
 
 
 class PlainLast(Plain, DeployEventsSpace): ...
@@ -324,6 +337,7 @@ class TestDeployed:
             "sha": SHA,
             "ref": "refs/heads/main",
             "event_name": "push",
+            "from_pull_request": False,
             "kind": "deployed",
             "run_id": "4242",
             "run_attempt": "2",
@@ -347,7 +361,12 @@ class TestLeadTime:
 
         assert result.exit_code == 0, result.output
         github.assert_called_once()
-        assert github.call_args.kwargs == {"head": SHA, "env": "pypi", "branch": "bake-data"}
+        assert github.call_args.kwargs == {
+            "head": SHA,
+            "env": "pypi",
+            "branch": "bake-data",
+            "pull_request_ref": "refs/pull/{number}/head",
+        }
 
     def test_the_branch_setting_names_where_deploys_are_read(
         self, real_ctx: Context, github: MagicMock
@@ -552,6 +571,19 @@ class TestSkip:
         assert result.exit_code == 0, result.output
         assert not EVENTS.exists()
 
+    def test_in_ci_with_no_ci_context_it_warns_how_to_record(
+        self, real_ctx: Context, github: None
+    ) -> None:
+        _ = github
+        bake_settings.github_actions = False
+        bake_settings.ci = True
+
+        result = invoke(PlainFirst(), ["deploy"], real_ctx)
+
+        assert result.exit_code == 0, result.output
+        assert NO_CI_CONTEXT_HINT in " ".join(_summary(real_ctx).split())
+        assert not EVENTS.exists()
+
     @pytest.mark.usefixtures("github")
     def test_under_a_bake_dry_run(self, tmp_path: Path, log_console: None) -> None:
         _ = log_console
@@ -634,16 +666,32 @@ class TestRecordFailures:
     ) -> None:
         monkeypatch.setenv("GITHUB_REF", "refs/heads/caf\u00e9@x")
 
-        result = invoke(LeadTimed(), ["deploy"], real_ctx)
+        result = invoke(PlainFirst(), ["deploy"], real_ctx)
 
         assert result.exit_code == 0, result.output
         (event,) = _events()
-        assert (event["ref"], event["repo"], event["lead_time_source"]) == (
-            "",
-            "octo/widgets",
-            "none",
-        )
+        assert (event["ref"], event["repo"]) == ("", "octo/widgets")
         assert "The deployed event has an empty ref: not a valid git ref" in _summary(real_ctx)
+
+    @pytest.mark.parametrize("variable", ["GITHUB_SERVER_URL", "GITHUB_REF", "GITHUB_EVENT_NAME"])
+    def test_a_field_lead_time_does_not_read_keeps_the_lead_time(
+        self, real_ctx: Context, monkeypatch: pytest.MonkeyPatch, variable: str
+    ) -> None:
+        monkeypatch.delenv(variable)
+
+        result = invoke(PlainFirst(), ["deploy"], real_ctx)
+
+        assert result.exit_code == 0, result.output
+        assert [event["lead_time_source"] for event in _events()] == ["git"]
+        assert "no lead time" not in _summary(real_ctx)
+
+    def test_an_unreadable_sha_drops_the_lead_time(self, real_ctx: Context) -> None:
+        failure = subprocess.CalledProcessError(128, ["git", "rev-parse", "HEAD"])
+        with patch.object(space_module, "_checked_out_sha", side_effect=failure):
+            result = invoke(LeadTimed(), ["deploy"], real_ctx)
+
+        assert result.exit_code == 0, result.output
+        assert [event["lead_time_source"] for event in _events()] == ["none"]
         assert "no lead time" not in _summary(real_ctx)
 
     def test_a_missing_run_id_empties_the_run_id_and_run_url(
@@ -682,7 +730,11 @@ class TestRecordFailures:
 
     def test_a_lead_time_failure_still_writes_the_event_and_warns(self, real_ctx: Context) -> None:
         class NoLeadTime(PlainFirst):
-            def _with_lead_time(self, event: DeployEvent) -> tuple[DeployEvent, tuple[str, ...]]:
+            def _with_lead_time(
+                self,
+                event: DeployEvent,
+                ci: CiContext,  # noqa: ARG002
+            ) -> tuple[DeployEvent, tuple[str, ...]]:
                 raise RuntimeError(f"shallow clone at {event.sha[:7]}")
 
         result = invoke(NoLeadTime(), ["deploy"], real_ctx)
@@ -705,6 +757,66 @@ class TestRecordFailures:
 
         assert result.exit_code == 0, result.output
         assert "Recorded no deployed event: disk gone" in _summary(real_ctx)
+
+
+class PipelineContext(CiContext):
+    def run(self) -> CiRun:
+        return CiRun(
+            repo="group/sub/widgets",
+            ref="refs/merge-requests/7/head",
+            event_name="merge_request_event",
+            run_id="77",
+            run_attempt="1",
+            run_url="https://gitlab.example.com/group/sub/widgets/-/pipelines/77",
+        )
+
+    def is_pull_request(self, event_name: str) -> bool:
+        return event_name == "merge_request_event"
+
+
+class OtherCi(PlainFirst):
+    def _get_ci_context(self) -> CiContext:
+        return PipelineContext()
+
+
+class TestOtherCi:
+    def test_a_bakebook_s_ci_context_gives_the_run(
+        self, real_ctx: Context, github: MagicMock
+    ) -> None:
+        bake_settings.github_actions = False
+
+        result = invoke(OtherCi(), ["deploy"], real_ctx)
+
+        assert result.exit_code == 0, result.output
+        (event,) = _events()
+        keys = ("repo", "ref", "event_name", "from_pull_request", "run_id", "run_url")
+        assert {key: event[key] for key in keys} == {
+            "repo": "group/sub/widgets",
+            "ref": "refs/merge-requests/7/head",
+            "event_name": "merge_request_event",
+            "from_pull_request": True,
+            "run_id": "77",
+            "run_url": "https://gitlab.example.com/group/sub/widgets/-/pipelines/77",
+        }
+        assert github.call_args.kwargs["pull_request_ref"] is None
+
+    @pytest.mark.usefixtures("github")
+    def test_a_bad_run_url_writes_the_event_with_it_empty(self, real_ctx: Context) -> None:
+        class BadUrl(PipelineContext):
+            def run(self) -> CiRun:
+                return dataclasses.replace(super().run(), run_url="ftp://x/group/sub/widgets/77")
+
+        class BadUrlCi(PlainFirst):
+            def _get_ci_context(self) -> CiContext:
+                return BadUrl()
+
+        result = invoke(BadUrlCi(), ["deploy"], real_ctx)
+
+        assert result.exit_code == 0, result.output
+        assert [event["run_url"] for event in _events()] == [""]
+        assert "The deployed event has an empty run_url: not a valid CI run URL" in _summary(
+            real_ctx
+        )
 
 
 def test_the_sha_is_the_checked_out_head() -> None:

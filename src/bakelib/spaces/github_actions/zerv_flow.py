@@ -16,7 +16,7 @@ from bakelib.managed_content import (
     ManagedFile,
     exit_on_error,
 )
-from bakelib.spaces.base.steps import BuildTarget, CiWorkflow
+from bakelib.spaces.base.steps import BuildTarget, CiWorkflow, DeployJob
 from bakelib.spaces.github_settings import GitHubLabel
 from bakelib.spaces.github_settings._declarations import (
     _GitHubDeclarationsSpace,
@@ -42,6 +42,7 @@ from .space import GitHubActionsSpace
 CI = ".github/workflows/ci.yml"
 CD = ".github/workflows/cd.yml"
 DEPLOY_REPORT = ".github/workflows/deploy-report.yml"
+RECORD_DEPLOY_EVENTS = ".github/workflows/record-deploy-events.yml"
 WORKFLOW_PATHS = {"ci": CI, "cd": CD}
 REGRESSED_IN = ".github/workflows/regressed-in.yml"
 SECTIONS_HOOK = "zerv_flow_sections"
@@ -443,15 +444,8 @@ class ZervFlowGitHubActionsSpace(GitHubActionsSpace, _GitHubDeclarationsSpace):
                 f"picked zerv_flow has no {BUILD.path}; pick a kind with it, such as "
                 f"ZERV_FLOW_PYTHON_LIB, or drop ci_build"
             )
-        deploys = self._get_deploy_jobs()
+        deploys = self._rendered_deploy_jobs(has_build_workflow=has_build_workflow)
         records_events = self._records_deploy_events()
-        if not has_build_workflow:
-            # a kind without build.yml skips the deploys that download what it builds
-            deploys = [
-                deploy
-                for deploy in deploys
-                if deploy.registry not in registry_jobs or not registry_jobs[deploy.registry].dist
-            ]
         for name, workflow_deploys in by_workflow(deploys).items():
             workflow: ZervFlowWorkflow = getattr(jobs, name)
             declared = {job.name for section in _sections_of(workflow) for job in section.jobs}
@@ -465,7 +459,6 @@ class ZervFlowGitHubActionsSpace(GitHubActionsSpace, _GitHubDeclarationsSpace):
                     registry_jobs,
                     build_always=name == "ci" and self.ci_build == "always",
                     records_events=records_events,
-                    release_branch=self.release_branch,
                 )
             ]
             for deploy in workflow_deploys:
@@ -477,6 +470,25 @@ class ZervFlowGitHubActionsSpace(GitHubActionsSpace, _GitHubDeclarationsSpace):
                         install_commands,
                         records_events=records_events,
                     )
+
+    def _rendered_deploy_jobs(self, *, has_build_workflow: bool) -> list[DeployJob]:
+        deploys = self._get_deploy_jobs()
+        if has_build_workflow:
+            return deploys
+        registry_jobs = self._get_registry_jobs()
+        # a kind without build.yml skips the deploys that download what it builds
+        return [
+            deploy
+            for deploy in deploys
+            if deploy.registry not in registry_jobs or not registry_jobs[deploy.registry].dist
+        ]
+
+    def _deploy_event_workflows(self) -> str:
+        has_build_workflow = BUILD.path in self._flow().jobs.workflows
+        grouped = by_workflow(self._rendered_deploy_jobs(has_build_workflow=has_build_workflow))
+        # with no DeployJob the repo's hand-written deploy jobs may run in either workflow
+        names = [name for name, deploys in grouped.items() if deploys] or list(grouped)
+        return f"[{', '.join(names)}]"
 
     def _fill_shared_workflows(self, jobs: ZervFlowJobs) -> None:
         command = self._get_hook_tool_ci_command()
@@ -517,6 +529,11 @@ class ZervFlowGitHubActionsSpace(GitHubActionsSpace, _GitHubDeclarationsSpace):
         return {
             **super()._get_managed_values(fetch),
             "release_branch": self.release_branch,
+            **(
+                {"deploy_event_workflows": self._deploy_event_workflows()}
+                if self._records_deploy_events()
+                else {}
+            ),
             # an empty pattern keeps hashFiles() well formed for a project with no lockfile
             "ci_cache_key_files": ", ".join(f"'{name}'" for name in key_files) or "''",
             # one part per axis: an expression cannot join the matrix
@@ -557,10 +574,13 @@ class ZervFlowGitHubActionsSpace(GitHubActionsSpace, _GitHubDeclarationsSpace):
         for name, path in WORKFLOW_PATHS.items():
             files[path] = ManagedFile(__package__, f"{name}.yml")
         if self._records_deploy_events():
-            report = ManagedFile(__package__, "deploy-report.yml")
-            if install := install_step(self._get_ci_install_commands()):
-                report = report.insert("install", install)
-            files[DEPLOY_REPORT] = report
+            install = install_step(self._get_ci_install_commands())
+            for path, name in (
+                (DEPLOY_REPORT, "deploy-report.yml"),
+                (RECORD_DEPLOY_EVENTS, "record-deploy-events.yml"),
+            ):
+                managed_file = ManagedFile(__package__, name)
+                files[path] = managed_file.insert("install", install) if install else managed_file
         return files
 
     def _regressed_in_workflow(self) -> ManagedFile:

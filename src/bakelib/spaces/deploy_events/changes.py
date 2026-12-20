@@ -46,8 +46,9 @@ class _Commit:
 
 
 class Git:
-    def __init__(self, ctx: Context) -> None:
+    def __init__(self, ctx: Context, pull_request_ref: str | None = None) -> None:
         self.ctx = ctx
+        self.pull_request_ref = pull_request_ref
         self.warnings: list[str] = []
 
     def run(self, *args: str, check: bool = True) -> subprocess.CompletedProcess[str]:
@@ -76,8 +77,15 @@ def _time(epoch: str) -> datetime:
     return datetime.fromtimestamp(int(epoch), UTC)
 
 
-def shipped_changes(ctx: Context, *, head: str, env: str, branch: str) -> ShippedChanges:
-    git = Git(ctx)
+def shipped_changes(
+    ctx: Context,
+    *,
+    head: str,
+    env: str,
+    branch: str,
+    pull_request_ref: str | None = None,
+) -> ShippedChanges:
+    git = Git(ctx, pull_request_ref)
     if git.out("rev-parse", "--is-shallow-repository") == "true":
         raise ValueError("the clone is shallow: check out with fetch-depth: 0")
     start = _last_deploy(git, head, env, branch) or _previous_tag(git, head)
@@ -191,9 +199,10 @@ def _change(git: Git, commit: _Commit) -> Change:
             source=MERGE_SOURCE,
         )
     squashed = _SQUASH_PR.search(subject)
-    if squashed:
+    ref = git.pull_request_ref
+    if squashed and ref:
         try:
-            times = _pull_request_times(git, squashed[1], commit.parents, follow_sub_prs=True)
+            times = _pull_request_times(git, ref, squashed[1], commit.parents, follow_sub_prs=True)
         except _PullRequestFetchError as missing:
             git.warnings.append(
                 f"pull request #{missing.number} of {commit.sha[:7]} could not be fetched, "
@@ -209,10 +218,12 @@ def _change(git: Git, commit: _Commit) -> Change:
 
 
 def _pull_request_times(
-    git: Git, number: str, base: list[str], *, follow_sub_prs: bool
+    git: Git, ref: str, number: str, base: list[str], *, follow_sub_prs: bool
 ) -> list[datetime]:
-    ref = f"refs/pull/{number}/head"
-    if git.run("fetch", "--quiet", "--no-tags", "origin", ref, check=False).returncode:
+    fetched = git.run(
+        "fetch", "--quiet", "--no-tags", "origin", ref.format(number=number), check=False
+    )
+    if fetched.returncode:
         raise _PullRequestFetchError(number)
     rows = git.lines("log", "--format=%at%x00%P%x00%s", "FETCH_HEAD", *(f"^{p}" for p in base[:1]))
     times = []
@@ -221,5 +232,5 @@ def _pull_request_times(
         times.append(_time(at))
         sub_pr = _SQUASH_PR.search(subject)
         if follow_sub_prs and sub_pr:
-            times += _pull_request_times(git, sub_pr[1], parents.split(), follow_sub_prs=False)
+            times += _pull_request_times(git, ref, sub_pr[1], parents.split(), follow_sub_prs=False)
     return times

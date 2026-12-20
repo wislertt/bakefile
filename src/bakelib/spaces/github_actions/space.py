@@ -7,6 +7,7 @@ from typing import ClassVar, Literal
 import typer
 
 from bake import Context, console
+from bake.utils.settings import bake_settings
 from bakelib.bakebooks.misc import CiVars
 from bakelib.managed_content.engine import read_lock
 from bakelib.spaces.base import (
@@ -18,9 +19,11 @@ from bakelib.spaces.base import (
     UpdateStep,
     UpdateSteps,
 )
+from bakelib.spaces.base.ci_context import CiContext
 from bakelib.utils._mise import add_missing_mise_tools, local_mise_tools
 
 from .action_pins import bump_action_pins
+from .ci_context import GitHubActionsContext
 
 ACTIONS_UP_MIN_AGE_DAYS = 3
 ARBITRE_MISE_TOOLS = frozenset({"arbitre", "shellcheck"})
@@ -117,6 +120,9 @@ class GitHubActionsSpace(BaseSpace, CiVars):
     _kept_steps: ClassVar[str] = "arbitre and pin bumps"
     # every bakelib workflow template passes pedantic; None lets .github/arbitre.yaml decide
     arbitre_profile: ClassVar[Literal["correctness", "default", "pedantic"] | None] = "pedantic"
+
+    def _get_ci_context(self) -> CiContext:
+        return GitHubActionsContext() if bake_settings.github_actions else super()._get_ci_context()
 
     def _get_mise_tools(self) -> set[str]:
         return super()._get_mise_tools() | ARBITRE_MISE_TOOLS | {"npm:actions-up"}

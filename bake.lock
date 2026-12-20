@@ -16,12 +16,12 @@ hash = "sha256:fa8584b778c98771f34e1e76e10439dccb8d9d4ff4a3a5669cc914ca43545289"
 
 [managed-content.".github/workflows/cd.yml"]
 template = "bakelib.spaces.github_actions:cd.yml"
-hash = "sha256:ec12163d14745abb3927020e9c25edd8ec5beb9e4887857bffc7d4912cb87da1"
+hash = "sha256:568d8a530d901257892bf3cafd9db8c58fe1338ab703d3a27e9c414ddb0cb649"
 editable.checks = "    demo:\n        uses: $/.github/workflows/demo.yml\n"
 
 [managed-content.".github/workflows/ci.yml"]
 template = "bakelib.spaces.github_actions:ci.yml"
-hash = "sha256:584c91df814f73ac7b6e60faf464bac93c6830d485878dff2d8650f2234c58a5"
+hash = "sha256:a635df6c6f1cd2255a6cbed296d9ee2ecf097021d3ee7e7f3f2d6c56ce139c64"
 editable.checks = "    demo:\n        uses: $/.github/workflows/demo.yml\n"
 
 [managed-content.".github/workflows/deploy-report.yml"]
@@ -31,6 +31,10 @@ hash = "sha256:9d55901d3e9e043fea3be12dcf1ccc591b8f6b37e3d1ffebb2e31712297a0bb1"
 [managed-content.".github/workflows/lint.yml"]
 template = "bakelib.spaces.github_actions:lint.yml"
 hash = "sha256:2e5f6cbf112e7982c4a53a89515dd16b5d8eb9c227abcc5565245e24c7449704"
+
+[managed-content.".github/workflows/record-deploy-events.yml"]
+template = "bakelib.spaces.github_actions:record-deploy-events.yml"
+hash = "sha256:4e9ed23e62ac1689449d91ffcab91d8c96c3320cdbe2b127590574478a08cc2f"
 
 [managed-content.".github/workflows/regressed-in.yml"]
 template = "bakelib.spaces.github_actions:regressed-in.yml"

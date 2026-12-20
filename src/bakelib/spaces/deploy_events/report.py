@@ -9,13 +9,13 @@ from typing import NamedTuple
 
 from bake import Context
 from bakelib.spaces.base._versioning import _semver_normalize
+from bakelib.spaces.github_actions.ci_context import is_github_pull_request
 
 from .changes import STORAGE_FOLDER, Git, fetch_storage_tip
 from .event import NO_LEAD_TIME, DeployEvent
 
 _MONTH = re.compile(r"(\d{4})-(0[1-9]|1[0-2])", re.ASCII)
 _SEMVER = re.compile(r"(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?(?:\+[0-9A-Za-z.-]+)?", re.ASCII)
-_PR_EVENT_PREFIX = "pull_request"
 
 
 class DeployKey(NamedTuple):
@@ -274,13 +274,20 @@ def dora_metrics(
     )
 
 
+def _from_pull_request(event: DeployEvent) -> bool:
+    if event.from_pull_request is not None:
+        return event.from_pull_request
+    # an event recorded before from_pull_request existed came from GitHub Actions
+    return is_github_pull_request(event.event_name)
+
+
 def deploys_per_env(events: Iterable[DeployEvent], period: Period) -> dict[str, EnvDeploys]:
     table: dict[str, EnvDeploys] = {}
     for deploy in first_deploys(events):
         if not period.holds(deploy.time):
             continue
         row = table.get(deploy.env, EnvDeploys())
-        if deploy.event_name.startswith(_PR_EVENT_PREFIX):
+        if _from_pull_request(deploy):
             row = EnvDeploys(row.from_main, row.from_prs + 1)
         else:
             row = EnvDeploys(row.from_main + 1, row.from_prs)
