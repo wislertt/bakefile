@@ -233,6 +233,10 @@ _Avoid_: deployment (a GitHub Deployment), release, deploy record
 The orphan branch, `bake-data` by default (`bake_data_branch`), that holds only data such as deploy events under `deploys/`, written by the storage helper and never merged.
 _Avoid_: events branch
 
+**CI context**:
+What bake reads from the CI that runs it to record and report deploy events: the run's identity and URL, the summary file, the committer and the pull request ref, given by `_get_ci_context()`.
+_Avoid_: CI provider, CI adapter
+
 ## Secrets
 
 **Seed secret**:
