@@ -149,7 +149,7 @@ jobs:
     record-event:
         name: record-event
         needs: [deploy-pypi, deploy-test-pypi]
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && (github.event_name != 'workflow_dispatch' || github.ref == 'refs/heads/main') && (contains(needs.*.result, 'success') || contains(needs.*.result, 'failure')) }}
         runs-on: ubuntu-26.04
         timeout-minutes: 10
         permissions:

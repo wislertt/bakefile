@@ -31,6 +31,11 @@ WHEN_CONDITIONS: dict[DeployWhen, str] = {
 }
 NOT_A_MANUAL_RUN = "github.event_name != 'workflow_dispatch'"
 SOME_DEPLOY_RAN = "(contains(needs.*.result, 'success') || contains(needs.*.result, 'failure'))"
+TRUSTED_PULL_REQUEST = (
+    "(github.event_name != 'pull_request'"
+    " || (github.event.pull_request.head.repo.full_name == github.repository"
+    " && github.event.pull_request.user.type != 'Bot' && !endsWith(github.actor, '[bot]')))"
+)
 DEPLOY_HEAD = """\
 name: deploy-{registry}
 {gates}runs-on: {{% editable {block}_runs_on %}}ubuntu-26.04{{% endeditable %}}
@@ -456,11 +461,20 @@ def _with_steps(
     return steps
 
 
-def _record_job(workflow: DeployWorkflow, deploys: list[DeployJob], install: str) -> str:
-    # no ci job writes on a manual run, or on a pull request that skipped every deploy job
-    condition = "!cancelled()" + (
-        f" && {NOT_A_MANUAL_RUN} && {SOME_DEPLOY_RAN}" if workflow == "ci" else ""
+def _record_condition(workflow: DeployWorkflow, release_branch: str) -> str:
+    # the job runs the checked-out code with a write token, so a fork's or a bot's change never runs
+    trigger = (
+        f"{NOT_A_MANUAL_RUN} && {TRUSTED_PULL_REQUEST}"
+        if workflow == "ci"
+        else f"({NOT_A_MANUAL_RUN} || github.ref == 'refs/heads/{release_branch}')"
     )
+    return f"!cancelled() && {trigger} && {SOME_DEPLOY_RAN}"
+
+
+def _record_job(
+    workflow: DeployWorkflow, deploys: list[DeployJob], install: str, release_branch: str
+) -> str:
+    condition = _record_condition(workflow, release_branch)
     needs = _needs([_job_names(deploy.registry)[0] for deploy in deploys])
     setup = SETUP_STEPS.format(checkout_with="", install=install)
     return RECORD_HEAD.format(needs=needs, condition=condition) + indent(setup + RECORD_STEPS)
@@ -495,6 +509,7 @@ def deploy_jobs(
     *,
     build_always: bool = False,
     records_events: bool = False,
+    release_branch: str = "main",
 ) -> list[tuple[str, str]]:
     _reject_invalid_deploy_jobs(workflow, deploys, declared, registry_jobs)
     downloading = [deploy for deploy in deploys if registry_jobs[deploy.registry].dist]
@@ -514,5 +529,5 @@ def deploy_jobs(
         )
         jobs.append((_job_names(deploy.registry)[0], text))
     if records_events and deploys:
-        jobs.append((RECORD_JOB, _record_job(workflow, deploys, install)))
+        jobs.append((RECORD_JOB, _record_job(workflow, deploys, install, release_branch)))
     return jobs

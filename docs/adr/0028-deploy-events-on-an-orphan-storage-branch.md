@@ -7,7 +7,7 @@ An opted-in repo keeps its deploy events in plain git, on a storage branch (`bak
 - No job holds both a publish token and push rights, so a compromised deploy step cannot write to the repo, and `record-event` holds no publish token.
 - The branch never merges with `main`, so a pull request never shows it and `main`'s history stays code only. `security.yml` keeps no exclusion for it: a push made with `GITHUB_TOKEN` starts no workflow run.
 - Every write is a non-force push, a compare-and-swap that retries from the new tip, so racing writers lose no file.
-- A pull request from a fork has a read-only token, so its `record-event` push fails and its events are lost.
+- A pull request from a fork, or one opened or pushed by a bot, skips `record-event`, since it would run that change's code with the write token, so its events are lost.
 - An org ruleset that enforces branch names needs the branch renamed through `bake_data_branch`; the setting has no `deploy_events_` prefix because later features may store other data on the same branch.
 
 ## Considered Options

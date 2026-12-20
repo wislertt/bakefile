@@ -3062,6 +3062,10 @@ class RecordsCratesDeploys(DeployEventsSpace, DeploysToCrates): ...
 class RecordsCratesDryRun(DeployEventsSpace, DryRunsCratesOnLabel): ...
 
 
+class RecordsFromDevelop(RecordsBakefileDeploys):
+    release_branch = "develop"
+
+
 class RecordsNoDeploys(DeployEventsSpace, NoDeploys): ...
 
 
@@ -3123,12 +3127,22 @@ class TestDeployEvents:
     @pytest.mark.parametrize(
         ("path", "needs", "condition"),
         [
-            (CD, ["deploy-pypi", "deploy-test-pypi"], "${{ !cancelled() }}"),
+            (
+                CD,
+                ["deploy-pypi", "deploy-test-pypi"],
+                f"${{{{ !cancelled() && ({NOT_BY_HAND} || github.ref == 'refs/heads/main')"
+                " && (contains(needs.*.result, 'success') || contains(needs.*.result, 'failure'))"
+                " }}",
+            ),
             (
                 CI,
                 ["deploy-test-pypi", "deploy-pypi"],
-                f"${{{{ !cancelled() && {NOT_BY_HAND} && (contains(needs.*.result, 'success')"
-                " || contains(needs.*.result, 'failure')) }}",
+                f"${{{{ !cancelled() && {NOT_BY_HAND} && (github.event_name != 'pull_request'"
+                " || (github.event.pull_request.head.repo.full_name == github.repository"
+                " && github.event.pull_request.user.type != 'Bot'"
+                " && !endsWith(github.actor, '[bot]')))"
+                " && (contains(needs.*.result, 'success') || contains(needs.*.result, 'failure'))"
+                " }}",
             ),
         ],
     )
@@ -3167,6 +3181,23 @@ class TestDeployEvents:
         assert job["steps"][-1] == UPLOAD_EVENT
         assert _step(job, "checkout")["with"] == {"fetch-depth": 0, "filter": "blob:none"}
         assert cd["jobs"]["record-event"]["needs"] == "deploy-crates"
+
+    def test_cd_records_a_manual_run_only_from_the_release_branch(self, tmp_path: Path) -> None:
+        cd = yaml.safe_load(_sync(RecordsFromDevelop, tmp_path)[CD])
+
+        assert (
+            f"({NOT_BY_HAND} || github.ref == 'refs/heads/develop')"
+            in (cd["jobs"]["record-event"]["if"])
+        )
+
+    def test_the_report_runs_a_manual_run_only_from_the_release_branch(
+        self, tmp_path: Path
+    ) -> None:
+        report = yaml.safe_load(_sync(RecordsFromDevelop, tmp_path)[DEPLOY_REPORT_WORKFLOW])
+
+        assert report["jobs"]["deploy-report"]["if"] == (
+            f"${{{{ {NOT_BY_HAND} || github.ref == 'refs/heads/develop' }}}}"
+        )
 
     def test_a_dry_run_deploy_job_uploads_too(self, tmp_path: Path) -> None:
         workflow = yaml.safe_load(_sync(RecordsCratesDryRun, tmp_path)[DEPLOY_CRATES_WORKFLOW])

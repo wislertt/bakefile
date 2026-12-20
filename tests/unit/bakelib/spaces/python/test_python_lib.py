@@ -118,6 +118,25 @@ def test_deploy_with_a_version_uploads_a_dist_at_that_version(real_ctx: Context,
     assert uv.looked_up == [("pypi", "demo", "1.2.3")]
 
 
+@pytest.mark.parametrize("version", ["1.2.3b1", "1.2.3-beta.1", "v1.2.3-beta.1"])
+def test_deploy_with_a_pre_release_version_matches_the_pep_440_dist(
+    real_ctx: Context, uv: Uv, version: str
+) -> None:
+    Path("dist").mkdir()
+    Path("dist/demo-1.2.3b1-py3-none-any.whl").write_text("wheel")
+    Path("dist/demo-1.2.3b1.tar.gz").write_text("sdist")
+
+    result = invoke(
+        PythonLibSpace(),
+        ["deploy", "--version", version, "--registry", "pypi", "--token", "t"],
+        real_ctx,
+    )
+
+    assert result.exit_code == 0, result.output
+    assert uv.ran == ["uv publish"]
+    assert uv.looked_up == [("pypi", "demo", "1.2.3b1")]
+
+
 def test_deploy_with_a_version_fails_on_a_dist_at_another_version(
     real_ctx: Context, uv: Uv
 ) -> None:
