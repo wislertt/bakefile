@@ -23,3 +23,4 @@ Preconditions:
 ## Gotchas
 
 - leetcode-py's lint regenerates its docs pages (`gen-catalog`, `gen-problems`); a change under `docs/site/` there is a drift in leetcode-py, not in bakefile.
+- `exec: node: not found` from `actions-up` or `oxfmt` is a known bakefile defect: record it as failed, naming the node-for-npm-tools fix, not as pass or environment limit.

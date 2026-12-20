@@ -25,3 +25,4 @@ Preconditions:
 
 - `actions-up` calls GitHub's API, anonymously unless the caller set `GITHUB_TOKEN`. A failure on its rate limit is an environment limit, handled as Launch in `SKILL.md` says.
 - `uv-upgrade` relocks every package; a `bakefile` back on a PyPI version in `uv.lock` means the update dropped the wheel, and the rest of the run no longer tests this build: rerun the Doctor.
+- `exec: node: not found` from `actions-up` or `oxfmt` is a known bakefile defect: record it as failed, naming the node-for-npm-tools fix, not as pass or environment limit.

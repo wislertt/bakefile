@@ -1,0 +1,4 @@
+- **Stale steering**: `.agents/skills/verify-bakefile/scripts/prepare` aborted with no message under `set -eu` when uv was missing and linked only `uv`, not `uvx`, into `$RUN/bin`; it now exits with "uv not found" and links `uvx` beside it.
+- **Stale steering**: `.agents/skills/verify-bakefile/SKILL.md` had no rule against printing token values; Launch now forbids `env`, `printenv` and `set -x` in a sweep.
+- **Stale steering**: `.agents/skills/verify-bakefile/features/update.md` and `features/lint.md` now name `exec: node: not found` from `actions-up` or `oxfmt` as a known bakefile defect, recorded as failed until the node-for-npm-tools fix lands.
+- **Read**: `AGENTS.md`, `CODING_STANDARDS.md`, `docs/agents/debrief.md`, `docs/agents/steering.md`
