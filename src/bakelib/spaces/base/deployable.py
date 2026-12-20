@@ -95,9 +95,29 @@ class _DeployableSpace(_BuildSpace):
         return {DEFAULT_ENV, "prod"}
 
     def _get_deploy_unit(self) -> str:
-        has_env = getattr(self, "env", None) is not None
+        # Env "default" is the no-Env deploy, as _deploy_event_env records it
+        has_env = self._deploy_event_env() != DEFAULT_ENV
         # bake runs from the bakefile's folder
         return deploy_unit(self.service_name, has_env=has_env, folder=folder_in_repo(Path.cwd()))
+
+    def _get_own_deploy_units(self) -> set[str]:
+        if type(self)._get_deploy_unit is not _DeployableSpace._get_deploy_unit:
+            return {self._get_deploy_unit()}
+        folder = folder_in_repo(Path.cwd())
+        return {
+            deploy_unit(self.service_name, has_env=has_env, folder=folder)
+            for has_env in self._deploy_env_kinds()
+        }
+
+    def _deploy_env_kinds(self) -> set[bool]:
+        from bakelib.bakebooks.environ.base import BaseEnv, BaseSubEnv  # pre-3.15-lazy
+
+        # every Env the Env type allows, not only the one the CLI built this bakebook with
+        env = getattr(self, "env", None)
+        if not isinstance(env, BaseEnv):
+            return {self._deploy_event_env() != DEFAULT_ENV}
+        kinds = {code != DEFAULT_ENV for code in env.flattened_envs}
+        return kinds | {True} if isinstance(env, BaseSubEnv) else kinds
 
     def _deploy_event_env(self) -> str:
         env = getattr(self, "env", None)
