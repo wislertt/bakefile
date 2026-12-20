@@ -18,8 +18,10 @@ from bake.ui.logger import strip_ansi
 from bake.utils.settings import bake_settings
 from bakelib import (
     BaseDeployableSpace,
+    BaseEnv,
     BaseVersionedDeployableSpace,
     DeployEventsSpace,
+    EnvBakebook,
     NodeLibSpace,
     ProdEnvBakebook,
     PythonLibSpace,
@@ -919,6 +921,15 @@ class ProdService(ProdEnvBakebook, ServiceFirst): ...
 class ProdCheckedPlain(ProdEnvBakebook, CheckedFirst): ...
 
 
+class NoEnvOrEnv(BaseEnv):
+    ENV_PRIORITY_ORDER = ("default", "prod")
+
+
+# deploy-no-env runs an Env bakebook at Env "default", the Env a deploy with no Env records
+class DefaultEnvCheckedPlain(EnvBakebook[NoEnvOrEnv], CheckedFirst):
+    env: NoEnvOrEnv = NoEnvOrEnv("default")
+
+
 @pytest.mark.usefixtures("github")
 class TestDeployUnit:
     @pytest.mark.parametrize(
@@ -926,6 +937,7 @@ class TestDeployUnit:
         [
             (CheckedFirst, "default"),
             (ProdCheckedPlain, "env"),
+            (DefaultEnvCheckedPlain, "default"),
             (ServiceFirst, "api"),
             (ServiceLast, "api"),
             (ProdService, "api"),

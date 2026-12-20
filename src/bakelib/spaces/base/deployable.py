@@ -95,7 +95,8 @@ class _DeployableSpace(_BuildSpace):
         return {DEFAULT_ENV, "prod"}
 
     def _get_deploy_unit(self) -> str:
-        has_env = getattr(self, "env", None) is not None
+        # Env "default" is the no-Env deploy, as _deploy_event_env records it
+        has_env = self._deploy_event_env() != DEFAULT_ENV
         # bake runs from the bakefile's folder
         return deploy_unit(self.service_name, has_env=has_env, folder=folder_in_repo(Path.cwd()))
 
