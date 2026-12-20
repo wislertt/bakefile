@@ -569,7 +569,7 @@ class TestRework:
         report = render_report([pre_release], DECEMBER, WINDOW, NOW)
 
         assert "(production)" not in report
-        assert "<summary>Non-production envs (1)</summary>" in report
+        assert "<summary>Envs without a release this month (1)</summary>" in report
         assert "### default / pypi (non-production)" in report
         assert "| Deployment frequency | 1 deploy |" in report
         assert "| pypi | 0 | 1 |" in report
@@ -837,7 +837,7 @@ def test_report_with_two_units_shows_a_total_then_each_pair() -> None:
         "| Failed deployment recovery time (median) | n/a |\n"
         "| Rework rate | 0% (0 of 2) |\n"
         "\n"
-        "<details><summary>Non-production envs (1)</summary>\n"
+        "<details><summary>Envs without a release this month (1)</summary>\n"
         "\n"
         "### api / staging (non-production)\n"
         "\n"
@@ -916,7 +916,7 @@ def test_report_renders_every_metric_and_note() -> None:
         "- Left out of lead time: 1 change with no first-commit time.\n"
         "- Not recovered yet: 1.0.2.\n"
         "\n"
-        "<details><summary>Non-production envs (1)</summary>\n"
+        "<details><summary>Envs without a release this month (1)</summary>\n"
         "\n"
         "### default / test-pypi (non-production)\n"
         "\n"
@@ -959,7 +959,7 @@ def test_a_non_production_table_shows_lead_time_of_its_deploys_from_the_default_
     report = render_report(events, DECEMBER, WINDOW, NOW)
 
     assert report.split("<details>", 1)[1].split("</details>", 1)[0] == (
-        "<summary>Non-production envs (1)</summary>\n"
+        "<summary>Envs without a release this month (1)</summary>\n"
         "\n"
         "### default / staging (non-production)\n"
         "\n"
@@ -1038,7 +1038,7 @@ def _read(
         return read_stored_events(ctx, BRANCH), git
 
 
-def test_read_events_reads_every_file_under_deploys() -> None:
+def test_read_stored_events_reads_every_file_under_deploys() -> None:
     event = _deployed("1.0.0", 2)
     stored, git = _read({"deploys/pypi/a.json": event.to_json(), "deploys/pypi/b.json": "{"})
 
@@ -1049,7 +1049,7 @@ def test_read_events_reads_every_file_under_deploys() -> None:
     assert ("ls-tree", "-r", "-z", "--name-only", TIP, "--", "deploys/") in git.commands
 
 
-def test_read_events_skips_a_file_git_cannot_read() -> None:
+def test_read_stored_events_skips_a_file_git_cannot_read() -> None:
     event = _deployed("1.0.0", 2)
     stored, _ = _read({"deploys/pypi/a.json": event.to_json()}, unreadable=("deploys/pypi/b.json",))
 
@@ -1057,7 +1057,7 @@ def test_read_events_skips_a_file_git_cannot_read() -> None:
     assert stored.warnings[0].startswith("skipped the unreadable deploy event deploys/pypi/b.json")
 
 
-def test_read_events_warns_about_an_event_with_no_run() -> None:
+def test_read_stored_events_warns_about_an_event_with_no_run() -> None:
     event = _deployed(None, 2, run_id="")
     stored, _ = _read({"deploys/pypi/a.json": event.to_json()})
 
@@ -1068,7 +1068,7 @@ def test_read_events_warns_about_an_event_with_no_run() -> None:
     )
 
 
-def test_read_events_without_the_branch_reads_nothing() -> None:
+def test_read_stored_events_without_the_branch_reads_nothing() -> None:
     stored, git = _read(None)
 
     assert stored == StoredEvents(tip=None, events={})

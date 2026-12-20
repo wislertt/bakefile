@@ -513,7 +513,10 @@ def render_report(
     for pair in production:
         lines += pair_table(pair, production=True)
     if others:
-        lines += [f"<details><summary>Non-production envs ({len(others)})</summary>", ""]
+        lines += [
+            f"<details><summary>Envs without a release this month ({len(others)})</summary>",
+            "",
+        ]
         for pair in others:
             lines += pair_table(pair, production=False)
         lines += ["</details>", ""]
