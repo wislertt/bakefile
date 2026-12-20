@@ -59,6 +59,8 @@ bake test
 
 Then `git status --short` and `git diff --stat` in the clone: `update -f` may rewrite `uv.lock`, `bake.lock`, managed files and action pins, and `lint` must leave the tree as `update -f` left it. Drive the `bakefile` and `bf` recipes in `features/bakefile-cli.md` from the clone too.
 
+After the release sweep, drive `features/deploy-events.md` in the same clone (it commits the sweep's state first) and `features/monorepo.md` in its own `$RUN/mono`. Both fake GitHub Actions and point `origin` at a local bare repo: follow their safety preconditions to the letter.
+
 ## Evidence
 
 - Write each drive's command, exit code, stdout and stderr to `$RUN/evidence/<feature>-<step>.log`: `cmd > "$RUN/evidence/x.log" 2>&1; echo "exit=$?" >> "$RUN/evidence/x.log"`.
