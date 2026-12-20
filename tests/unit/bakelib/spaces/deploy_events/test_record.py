@@ -391,7 +391,7 @@ def test_an_event_of_another_repo_is_refused_naming_the_repo(
     err = _refused(tmp_path, capsys)
 
     assert (
-        "Refused deploy-events/foreign.json: run_url "
+        f"Refused {Path('deploy-events', 'foreign.json')}: run_url "
         "https://github.com/octo/widgets/actions/runs/123456 is not a run of repo 'other/x'"
     ) in err
     assert "pydantic" not in err
