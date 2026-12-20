@@ -14,18 +14,30 @@ from tests.utils.misc import flaky_on_macos_ci
 BAKE = "bake"
 
 
-def shadow_node_outside_mise(env: dict[str, str], fake_bin: Path) -> None:
+def mise_shims_dir() -> Path:
+    data_home = Path(os.environ.get("XDG_DATA_HOME", Path.home() / ".local" / "share"))
+    return Path(os.environ.get("MISE_DATA_DIR", data_home / "mise")) / "shims"
+
+
+def isolate_node_to_project_mise(env: dict[str, str], sandbox: Path) -> None:
     # runner images ship node, which hid npm tools set up without mise's node
+    fake_bin = sandbox / "no-node-bin"
     fake_bin.mkdir()
     fake_node = fake_bin / "node"
     fake_node.write_text('#!/bin/sh\necho "node: not found" >&2\nexit 127\n')
     fake_node.chmod(0o755)
-    entries = env["PATH"].split(os.pathsep)
-    for index, entry in enumerate(entries):
-        if "mise" not in Path(entry).parts and (Path(entry) / "node").exists():
-            entries.insert(index, str(fake_bin))
-            break
-    env["PATH"] = os.pathsep.join(entries)
+    # activated mise dirs carry this repo's and the user's node; shims resolve the project's
+    project_bin, *rest = (
+        entry for entry in env["PATH"].split(os.pathsep) if "mise" not in Path(entry).parts
+    )
+    # the bake under test runs from the test's own venv, ahead of any bake shim
+    test_bin = str(Path(sys.executable).parent)
+    env["PATH"] = os.pathsep.join(
+        [project_bin, test_bin, str(mise_shims_dir()), str(fake_bin), *rest]
+    )
+    empty_global_config = sandbox / "mise-global.toml"
+    empty_global_config.touch()
+    env["MISE_GLOBAL_CONFIG_FILE"] = str(empty_global_config)
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="examples integration is untested on Windows")
@@ -35,7 +47,7 @@ def test_python_package(python_package_copy: Path) -> None:
     # setup-dev's `uv python upgrade` must not replace the interpreter the parallel tests run on
     env["UV_PYTHON_INSTALL_DIR"] = str(python_package_copy.parent / "uv-python")
     env["UV_PYTHON_BIN_DIR"] = str(python_package_copy.parent / "uv-python-bin")
-    shadow_node_outside_mise(env, python_package_copy.parent / "no-node-bin")
+    isolate_node_to_project_mise(env, python_package_copy.parent)
     # -v: a passing step's output is shown only on request, and the asserts below read it
 
     result = run(
