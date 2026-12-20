@@ -38,10 +38,8 @@ from bake.ui.summary import StepsResult
 from bake.utils._concurrency import auto_concurrency
 from bake.utils.constants import DEFAULT_FILE_NAME
 from bake.utils.settings import ENV__BAKE_CONCURRENCY_BUDGET, ENV__BAKE_RUN_SUMMARY_FILE
+from bakelib.utils.deploy_units import ENV__BAKE_DECLARED_DEPLOY_UNITS, SubDeployUnitsHook
 from bakelib.utils.repo_root import folder_in_repo
-
-# the Deploy units the root declares for a SubBakebook run, comma-joined
-ENV__BAKE_DECLARED_DEPLOY_UNITS = "_BAKE_DECLARED_DEPLOY_UNITS"
 
 
 @dataclass(frozen=True)
@@ -237,7 +235,7 @@ class _ForeachGroup(TyperGroup):
             formatter.write_text("\b\n" + "\n".join(paths))
 
 
-class MetaBakebook(Bakebook):
+class MetaBakebook(Bakebook, SubDeployUnitsHook):
     sub_bakebooks: Annotated[list[str | SubBakebook], Field(default_factory=list)]
     foreach_concurrency: int = 0
     foreach_commands: Annotated[Mapping[str, ForeachCommand], Field(default_factory=dict)]
@@ -391,7 +389,7 @@ class MetaBakebook(Bakebook):
                     _check_same_settings(name, first, sub)
         return reached_by
 
-    def _sub_bakebook_deploy_units(self) -> set[str]:
+    def _get_sub_deploy_units(self) -> set[str]:
         return {
             unit
             for bakefile, sub in self._reached_by().values()

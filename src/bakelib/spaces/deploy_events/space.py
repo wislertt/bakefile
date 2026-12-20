@@ -14,7 +14,6 @@ from bake import Skip, Step, StepOutcome, Steps, Warn, command, console
 from bake.steps.steps import StepFunction
 from bake.ui.run.step import exit_code_of
 from bake.utils.settings import bake_settings
-from bakelib.bakebooks.meta.bakebook import ENV__BAKE_DECLARED_DEPLOY_UNITS, MetaBakebook
 from bakelib.spaces.base._versioning import _semver_normalize
 from bakelib.spaces.base.ci_context import CiContext
 from bakelib.spaces.base.deployable import (
@@ -25,6 +24,7 @@ from bakelib.spaces.base.deployable import (
     deploy_unit_in_name,
 )
 from bakelib.utils.data_branch import write_data_branch
+from bakelib.utils.deploy_units import ENV__BAKE_DECLARED_DEPLOY_UNITS, SubDeployUnitsHook
 
 from .changes import shipped_changes
 from .event import (
@@ -156,7 +156,7 @@ def _record_phase(steps: Steps[Step]) -> str | None:
     return phases[-1] if phases else None
 
 
-class DeployEventsSpace(_DeployableSpace):
+class DeployEventsSpace(_DeployableSpace, SubDeployUnitsHook):
     bake_data_branch: ClassVar[str] = "bake-data"
     deploy_events_keep_days: ClassVar[int] = 183
     deploy_events_fix_window_days: ClassVar[int] = 14
@@ -165,10 +165,17 @@ class DeployEventsSpace(_DeployableSpace):
         return True
 
     def _get_deploy_units(self) -> set[str]:
-        units = {self._get_deploy_unit(), *self._get_flow_deploy_units()}
-        if isinstance(self, MetaBakebook):
-            units |= self._sub_bakebook_deploy_units()
-        return units
+        flow_units = self._get_flow_deploy_units()
+        sub_units = self._get_sub_deploy_units()
+        # a root that only runs its SubBakebooks deploys no unit of its own
+        deploys_itself = (
+            not sub_units
+            or bool(flow_units)
+            or bool(self.service_name)
+            or type(self)._get_deploy_unit is not _DeployableSpace._get_deploy_unit
+        )
+        own = {self._get_deploy_unit()} if deploys_itself else set()
+        return own | flow_units | sub_units
 
     @command(
         help="Check that the root MetaBakebook declares this bakebook's Deploy units, "

@@ -21,7 +21,7 @@ from bake.ui.summary import RunSummary, StepsResult
 from bake.utils.settings import ENV__BAKE_CONCURRENCY_BUDGET, ENV__BAKE_RUN_SUMMARY_FILE
 from bakelib import BaseSpace, LintStep, LintSteps, MetaBakebook
 from bakelib.bakebooks.meta import ForeachCommand, SubBakebook
-from bakelib.bakebooks.meta.bakebook import ENV__BAKE_DECLARED_DEPLOY_UNITS
+from bakelib.utils.deploy_units import ENV__BAKE_DECLARED_DEPLOY_UNITS
 from tests.utils.stepped import lint_steps
 
 
@@ -553,14 +553,14 @@ class TestDeployUnits:
     def test_each_sub_bakebook_declares_its_folder_from_the_git_root(self) -> None:
         bakebook = MetaBakebook(sub_bakebooks=["apps/*", "infra"])
 
-        assert bakebook._sub_bakebook_deploy_units() == {"apps/api", "apps/web", "infra"}
+        assert bakebook._get_sub_deploy_units() == {"apps/api", "apps/web", "infra"}
 
     def test_an_entry_s_deploy_units_replace_the_folder_of_each_match(self) -> None:
         bakebook = MetaBakebook(
             sub_bakebooks=[SubBakebook("apps/*", deploy_units=["api", "worker"]), "infra"]
         )
 
-        assert bakebook._sub_bakebook_deploy_units() == {"api", "worker", "infra"}
+        assert bakebook._get_sub_deploy_units() == {"api", "worker", "infra"}
 
     def test_a_root_below_the_git_root_declares_folders_from_the_git_root(
         self, project: Path, monkeypatch: pytest.MonkeyPatch
@@ -569,14 +569,14 @@ class TestDeployUnits:
 
         bakebook = MetaBakebook(sub_bakebooks=["*"])
 
-        assert bakebook._sub_bakebook_deploy_units() == {"apps/api", "apps/web"}
+        assert bakebook._get_sub_deploy_units() == {"apps/api", "apps/web"}
 
     def test_a_bakefile_at_the_git_root_declares_no_folder(self, project: Path) -> None:
         (project / "other.py").write_text("")
 
         bakebook = MetaBakebook(sub_bakebooks=["other.py", "infra"])
 
-        assert bakebook._sub_bakebook_deploy_units() == {"infra"}
+        assert bakebook._get_sub_deploy_units() == {"infra"}
 
     def test_each_run_gets_the_units_declared_for_it(
         self, runners: dict[str, list[FakeRunner]]
@@ -618,7 +618,7 @@ class TestDeployUnits:
             ]
         )
 
-        assert bakebook._sub_bakebook_deploy_units() == {"a"}
+        assert bakebook._get_sub_deploy_units() == {"a"}
 
 
 def test_sub_bakebook_takes_no_env_alias_of_env_vars() -> None:
