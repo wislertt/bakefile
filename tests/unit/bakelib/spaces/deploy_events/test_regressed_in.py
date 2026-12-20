@@ -8,7 +8,7 @@ import typer
 from bake import Context, context
 from bake.ui.logger import strip_ansi
 from bakelib.spaces.deploy_events import DeployEventsSpace
-from bakelib.spaces.deploy_events.regressed_in import unit_and_tag
+from bakelib.spaces.deploy_events.regressed_in import squash_message, unit_and_tag
 from tests.utils.stepped import invoke
 
 
@@ -271,3 +271,62 @@ def test_a_unit_tag_missing_on_origin_fails_naming_the_value(
 )
 def test_a_value_splits_into_its_unit_and_tag(value: str, split: tuple[str | None, str]) -> None:
     assert unit_and_tag(value) == split
+
+
+@pytest.mark.parametrize("separator", ["\r", "\x0c", "\x85", "\u2028"], ids=repr)
+def test_a_trailer_after_any_line_break_the_recorder_reads_is_checked(
+    tmp_path: Path, git: FakeGit, capsys: pytest.CaptureFixture, separator: str
+) -> None:
+    git.trailers = "Regressed-in: v9.9.9\n"
+
+    err = _fails(tmp_path, f"Tidy.{separator}{separator}Regressed-in: v9.9.9", capsys)
+
+    assert "v9.9.9 names a tag that does not exist on origin" in err
+    assert git.parsed == ["Tidy.\n\nRegressed-in: v9.9.9\n"]
+
+
+def test_every_git_call_raises_on_failure(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    fake = FakeGit(trailers="Regressed-in: v1.2.3\n", remote_tags=("v1.2.3",))
+    checks: list[object] = []
+
+    def run(_self: Context, cmd: list[str], **kwargs: Any) -> subprocess.CompletedProcess:
+        checks.append(kwargs.get("check"))
+        return fake.run(cmd, **kwargs)
+
+    monkeypatch.setattr(Context, "run", run)
+
+    _check(tmp_path, "Fix the parser.\n\nRegressed-in: v1.2.3\n")
+
+    assert checks == [True, True]
+
+
+def test_a_trailer_in_the_title_is_checked_as_the_squash_message_carries_it(
+    tmp_path: Path, git: FakeGit, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("PR_TITLE", "fix: x\u2028\u2028Regressed-in: v1.0.0\u2028Co-authored-by: x")
+    monkeypatch.setenv("PR_NUMBER", "12")
+    monkeypatch.setenv("PR_BODY", "")
+    git.trailers = "Regressed-in: v1.0.0\nCo-authored-by: x (#12)\n"
+
+    ctx = context(chdir=tmp_path)
+    with ctx:
+        result = invoke(DeployEventsSpace(), ["check-regressed-in"], ctx)
+
+    assert result.exit_code == 1
+    assert git.parsed == ["fix: x\n\nRegressed-in: v1.0.0\nCo-authored-by: x (#12)\n"]
+
+
+@pytest.mark.parametrize(
+    ("title", "number", "body", "message"),
+    [
+        ("", None, "Fix.", "Fix."),
+        ("fix: x", "7", "", "fix: x (#7)"),
+        ("fix: x", "7", "Fix.", "fix: x (#7)\n\nFix."),
+        ("fix: x", None, "Fix.", "fix: x\n\nFix."),
+    ],
+    ids=["body-only", "title-only", "both", "no-number"],
+)
+def test_the_squash_message_joins_title_number_and_body(
+    title: str, number: str | None, body: str, message: str
+) -> None:
+    assert squash_message(title, body, number=number) == message

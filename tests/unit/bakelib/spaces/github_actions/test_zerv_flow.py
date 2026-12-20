@@ -3349,7 +3349,7 @@ class TestDeployEvents:
         (job,) = workflow["jobs"].values()
         assert job["steps"][-1] == UPLOAD_EVENT
 
-    def test_the_regressed_in_check_reads_the_body_from_env(self, tmp_path: Path) -> None:
+    def test_the_regressed_in_check_reads_the_pull_request_from_env(self, tmp_path: Path) -> None:
         workflow = yaml.safe_load(_sync(RecordsBakefileDeploys, tmp_path)[REGRESSED_IN_WORKFLOW])
 
         assert workflow[True]["pull_request"]["types"] == [
@@ -3362,7 +3362,11 @@ class TestDeployEvents:
         check = _step(workflow["jobs"]["regressed-in"], "check-regressed-in")
         assert check == {
             "name": "check-regressed-in",
-            "env": {"PR_BODY": "${{ github.event.pull_request.body }}"},
+            "env": {
+                "PR_TITLE": "${{ github.event.pull_request.title }}",
+                "PR_NUMBER": "${{ github.event.pull_request.number }}",
+                "PR_BODY": "${{ github.event.pull_request.body }}",
+            },
             "run": "bake check-regressed-in",
         }
 

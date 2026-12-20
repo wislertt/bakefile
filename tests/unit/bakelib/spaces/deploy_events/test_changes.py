@@ -7,7 +7,12 @@ import pytest
 
 from bake import Context
 from bake.cli.common.context import context
-from bakelib.spaces.deploy_events.changes import ShippedChanges, shipped_changes
+from bakelib.spaces.deploy_events.changes import (
+    Git,
+    ShippedChanges,
+    fetch_storage_tip,
+    shipped_changes,
+)
 from bakelib.spaces.deploy_events.event import Change, DeployEvent
 from bakelib.spaces.github_actions.ci_context import GitHubActionsContext
 
@@ -98,16 +103,15 @@ def _event(sha: str, day: int, **fields: Any) -> str:
 def _storage_branch(
     git: "FakeGit", files: dict[str, str], folders: tuple[str, ...] = LEGACY_FOLDERS
 ) -> None:
-    git.on("ls-remote", "--exit-code", "--heads", "origin", f"refs/heads/{BRANCH}", out="x\n")
     git.on(
-        "fetch",
-        "--quiet",
-        "--no-tags",
+        "ls-remote",
+        "--exit-code",
+        "--heads",
         "origin",
         f"refs/heads/{BRANCH}",
-        fetches=TIP,
+        out=f"{TIP}\trefs/heads/{BRANCH}\n",
     )
-    git.on("rev-parse", TIP, out=f"{TIP}\n")
+    git.on("fetch", "--quiet", "--no-tags", "origin", TIP)
     listed = "".join(f"{path}\0" for path in files)
     git.on("ls-tree", "-r", "-z", "--name-only", TIP, "--", *folders, out=listed)
     for path, text in files.items():
@@ -414,6 +418,44 @@ def test_a_failed_ancestry_check_raises(tmp_path: Path, git: FakeGit) -> None:
         _shipped(tmp_path)
 
 
+def test_a_lookalike_ref_alone_counts_as_no_storage_branch(tmp_path: Path, git: FakeGit) -> None:
+    lookalike = f"{DEPLOYED}\trefs/heads/a/refs/heads/{BRANCH}\n"
+    git.on("ls-remote", "--exit-code", "--heads", "origin", f"refs/heads/{BRANCH}", out=lookalike)
+    git.tag_before_head()
+    git.first_parents(TAG, COMMIT)
+    git.commit(COMMIT, "fix: pushed straight to main", at=DEC_1)
+
+    shipped = _shipped(tmp_path)
+
+    assert shipped.range_start == TAG
+    assert not [args for args in git.commands if args[0] == "fetch"]
+
+
+def test_every_git_call_reads_the_real_objects(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    envs: list[object] = []
+    fake = FakeGit()
+    fake.deep_clone()
+    fake.no_storage_branch()
+    fake.tag_before_head()
+    fake.first_parents(TAG, COMMIT)
+    fake.commit(COMMIT, "fix: pushed straight to main", at=DEC_1)
+
+    def run(_self: Context, cmd: list[str], **kwargs: Any) -> subprocess.CompletedProcess[str]:
+        # interpret-trailers reads a file, not an object
+        if cmd[1] != "interpret-trailers":
+            envs.append(kwargs.get("env"))
+        return fake.run(cmd, **kwargs)
+
+    monkeypatch.setattr(Context, "run", run)
+
+    _shipped(tmp_path)
+
+    assert envs
+    assert all(env == {"GIT_NO_REPLACE_OBJECTS": "1", "GIT_REPLACE_REF_BASE": None} for env in envs)
+
+
 def test_a_failed_branch_lookup_raises(tmp_path: Path, git: FakeGit) -> None:
     git.on("ls-remote", "--exit-code", "--heads", "origin", f"refs/heads/{BRANCH}", code=128)
 
@@ -678,3 +720,14 @@ def test_a_regressed_in_value_that_is_not_a_release_tag_is_dropped_with_a_warnin
         f"Regressed-in: {value!r} is not a vX.Y.Z or <unit>@vX.Y.Z release tag: dropped"
         for value in ("1.2.0", "api@1.2.3", "a@b@v1.2.3")
     )
+
+
+def test_a_server_refusing_the_tip_sha_is_read_by_branch_name(tmp_path: Path, git: FakeGit) -> None:
+    moved = "8" * 40
+    ref = f"refs/heads/{BRANCH}"
+    git.on("ls-remote", "--exit-code", "--heads", "origin", ref, out=f"{TIP}\t{ref}\n")
+    git.on("fetch", "--quiet", "--no-tags", "origin", TIP, code=128)
+    git.on("fetch", "--quiet", "--no-tags", "origin", ref, fetches=moved)
+    git.on("rev-parse", moved, out=f"{moved}\n")
+
+    assert fetch_storage_tip(Git(context(chdir=tmp_path)), BRANCH) == moved

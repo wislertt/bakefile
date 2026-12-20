@@ -6,6 +6,7 @@ from datetime import UTC, datetime
 from bake import Context
 from bakelib.spaces.base.deployable import DEFAULT_UNIT
 from bakelib.spaces.github_actions.ci_context import is_github_pull_request
+from bakelib.utils.data_branch import branch_tip
 
 from .event import Change, DeployEvent, is_fix
 from .regressed_in import TAG_FORM, TRAILER, trailer_values
@@ -19,8 +20,8 @@ _SQUASH_PR = re.compile(r"\(#(\d+)\)$", re.ASCII)
 _MERGE_PR = re.compile(r"^Merge pull request #(\d+) ", re.ASCII)
 _DEPLOYED = "-deployed-"
 _RUN_ID_FILE = re.compile(r"\d{1,20}\.json", re.ASCII)
-# a missing ref makes `git ls-remote --exit-code` exit 2
-_NO_MATCHING_REF = 2
+# a replace ref in the clone could show the reader other events than the branch holds
+_REAL_OBJECTS_ENV = {"GIT_NO_REPLACE_OBJECTS": "1", "GIT_REPLACE_REF_BASE": None}
 
 
 @dataclass(frozen=True)
@@ -60,6 +61,7 @@ class Git:
             echo=False,
             color=False,
             dry_run=False,
+            env=_REAL_OBJECTS_ENV,
         )
 
     def out(self, *args: str) -> str:
@@ -110,9 +112,9 @@ def shipped_changes(
 
 
 def _is_fix(git: Git, tag: str) -> bool:
-    # a direct push to main skips the pull request check
     if is_fix(tag):
         return True
+    # a direct push to the default branch skips the pull request check
     git.warnings.append(
         f"{TRAILER}: {tag!r} is not a {TAG_FORM} or <unit>@{TAG_FORM} release tag: dropped"
     )
@@ -122,9 +124,12 @@ def _is_fix(git: Git, tag: str) -> bool:
 def fetch_storage_tip(git: Git, branch: str) -> str | None:
     ref = f"refs/heads/{branch}"
     listed = git.run("ls-remote", "--exit-code", "--heads", "origin", ref, check=False)
-    if listed.returncode == _NO_MATCHING_REF:
+    tip = branch_tip(listed, branch)
+    if tip is None:
         return None
-    listed.check_returncode()
+    if git.run("fetch", "--quiet", "--no-tags", "origin", tip, check=False).returncode == 0:
+        return tip
+    # a server may refuse a sha it no longer advertises, as when a writer moved the branch since
     git.run("fetch", "--quiet", "--no-tags", "origin", ref)
     return git.out("rev-parse", "FETCH_HEAD")
 

@@ -1,18 +1,22 @@
 import contextlib
 import os
 import random
+import re
 import subprocess
 import tempfile
 import time
 from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import NamedTuple
+from urllib.parse import urlsplit
 
 from bake import Context
 
 BRANCH_SETTING = "bake_data_branch"
-MAX_ATTEMPTS = 10
-MAX_JITTER_SECONDS = 0.5
+# a writer loses a race only to another writer's push, so 32 tries land 32 concurrent writers
+MAX_ATTEMPTS = 32
+BACKOFF_BASE_SECONDS = 0.1
+BACKOFF_CAP_SECONDS = 4.0
 
 # an inherited value of any of these would redirect the write or run a program with the token
 _SCRUBBED_ENV = (
@@ -24,11 +28,25 @@ _SCRUBBED_ENV = (
     "GIT_NAMESPACE",
     "GIT_CONFIG_PARAMETERS",
     "GIT_CONFIG_COUNT",
+    "GIT_SSH",
     "GIT_SSH_COMMAND",
-    "GIT_ASKPASS",
+    "GIT_PROXY_COMMAND",
+    "SSH_ASKPASS",
     "GIT_EXEC_PATH",
+    "GIT_REPLACE_REF_BASE",
 )
 _SCRUBBED_ENV_PREFIXES = ("GIT_CONFIG_KEY_", "GIT_CONFIG_VALUE_")
+# set whatever the config says: git reads the real objects and runs no transport program
+_FIXED_ENV = {
+    "GIT_NO_REPLACE_OBJECTS": "1",
+    "GIT_GRAFT_FILE": os.devnull,
+    "GIT_ALLOW_PROTOCOL": "https:ssh:file",
+    # an empty value stops git falling back to core.askPass and SSH_ASKPASS
+    "GIT_ASKPASS": "",
+}
+# a config value of these is a program git runs, so the options name the default one
+_UPLOAD_PACK = "--upload-pack=git-upload-pack"
+_RECEIVE_PACK = "--receive-pack=git-receive-pack"
 
 
 class CommitIdentity(NamedTuple):
@@ -38,6 +56,9 @@ class CommitIdentity(NamedTuple):
 
 DEFAULT_IDENTITY = CommitIdentity("bake", "bake@localhost")
 _STALE_TIP_REASONS = ("[rejected] (non-fast-forward)", "[rejected] (fetch first)")
+# a missing ref makes `git ls-remote --exit-code` exit 2
+_NO_MATCHING_REF = 2
+_SCP_LIKE = re.compile(r"(?:[^@/]+@)?(?P<host>[^:/]+):(?P<path>.*)")
 
 
 class DataBranchError(Exception):
@@ -78,7 +99,9 @@ class _Git:
         self, *args: str, index: bool = False, stdin: Path | None = None
     ) -> subprocess.CompletedProcess[str]:
         inherited = [name for name in os.environ if name.startswith(_SCRUBBED_ENV_PREFIXES)]
-        env: dict[str, str | None] = dict.fromkeys([*_SCRUBBED_ENV, *inherited]) | self.identity
+        env: dict[str, str | None] = (
+            dict.fromkeys([*_SCRUBBED_ENV, *inherited]) | _FIXED_ENV | self.identity
+        )
         if index:
             env["GIT_INDEX_FILE"] = str(self.index)
         command = [
@@ -87,6 +110,10 @@ class _Git:
             f"core.hooksPath={self.hooks}",
             "-c",
             "core.fsmonitor=false",
+            "-c",
+            "core.sshCommand=ssh",
+            "-c",
+            "advice.graftFileDeprecated=false",
             *args,
         ]
         with contextlib.ExitStack() as stack:
@@ -145,7 +172,7 @@ def write_data_branch(
             if not _lost_race(git, remote, tip, rejection):
                 raise DataBranchError(branch, rejection)
             if attempt < MAX_ATTEMPTS:
-                _jitter()
+                _backoff(attempt)
         raise DataBranchError(
             branch,
             f"the push was still rejected after {MAX_ATTEMPTS} tries as the branch tip kept moving",
@@ -160,9 +187,42 @@ def _refuse_unsafe_branch(git: _Git, remote: str) -> None:
     head = git.run("symbolic-ref", "--quiet", "--short", "HEAD")
     if head.returncode == 0 and head.stdout.strip() == branch:
         raise DataBranchError(branch, "it is the branch this checkout has checked out")
-    symref = git.out("ls-remote", "--symref", remote, "HEAD")
+    _refuse_rewritten_remote(git, remote)
+    symref = git.out("ls-remote", "--symref", _UPLOAD_PACK, remote, "HEAD")
     if f"ref: refs/heads/{branch}\tHEAD" in symref.splitlines():
         raise DataBranchError(branch, f"it is the default branch of {remote}")
+
+
+def _location(url: str) -> tuple[str, str]:
+    if "://" in url:
+        parts = urlsplit(url)
+        host, path = parts.hostname or "", parts.path
+    elif scp := _SCP_LIKE.fullmatch(url):
+        host, path = scp["host"], scp["path"]
+    else:
+        host, path = "", url
+    return host.lower(), path.strip("/").removesuffix(".git")
+
+
+def _refuse_rewritten_remote(git: _Git, remote: str) -> None:
+    listed = git.run("config", "--get-all", f"remote.{remote}.url")
+    if listed.returncode != 0:
+        raise DataBranchError(
+            git.branch, f"remote must be a configured remote name, not {remote!r}"
+        )
+    configured = listed.stdout.splitlines()
+    for flags in ([], ["--push"]):
+        resolved = git.out("remote", "get-url", *flags, "--all", remote).splitlines()
+        # a rewrite that only changes the scheme, as from https to ssh, still reaches the same repo
+        if len(configured) != 1 or [_location(url) for url in resolved] != [
+            _location(configured[0])
+        ]:
+            raise DataBranchError(
+                git.branch,
+                f"git would {'push to' if flags else 'fetch from'} {', '.join(resolved)}, "
+                f"not its url {', '.join(configured)}: a pushurl, url.<base>.insteadOf "
+                f"or url.<base>.pushInsteadOf setting rewrites {remote}",
+            )
 
 
 def _hash_blobs(git: _Git, add: Mapping[str, Path]) -> dict[str, str]:
@@ -173,13 +233,11 @@ def _hash_blobs(git: _Git, add: Mapping[str, Path]) -> dict[str, str]:
     return dict(zip(add, shas, strict=True))
 
 
-def _remote_tip(git: _Git, remote: str) -> str | None:
-    listed = git.run("ls-remote", "--exit-code", remote, f"refs/heads/{git.branch}")
-    if listed.returncode == 2:
+def branch_tip(listed: subprocess.CompletedProcess[str], branch: str) -> str | None:
+    if listed.returncode == _NO_MATCHING_REF:
         return None
-    if listed.returncode != 0:
-        raise DataBranchError(git.branch, f"git ls-remote failed: {listed.stderr.strip()}")
-    ref = f"refs/heads/{git.branch}"
+    listed.check_returncode()
+    ref = f"refs/heads/{branch}"
     # ls-remote matches by suffix, so refs/heads/a/refs/heads/<branch> is listed too
     for line in listed.stdout.splitlines():
         sha, _, name = line.partition("\t")
@@ -188,22 +246,46 @@ def _remote_tip(git: _Git, remote: str) -> str | None:
     return None
 
 
-def _jitter() -> None:
-    time.sleep(random.uniform(0, MAX_JITTER_SECONDS))
+def _remote_tip(git: _Git, remote: str) -> str | None:
+    listed = git.run("ls-remote", "--exit-code", _UPLOAD_PACK, remote, f"refs/heads/{git.branch}")
+    try:
+        return branch_tip(listed, git.branch)
+    except subprocess.CalledProcessError:
+        raise DataBranchError(
+            git.branch, f"git ls-remote failed: {listed.stderr.strip()}"
+        ) from None
+
+
+def _backoff(attempt: int) -> None:
+    window = min(BACKOFF_CAP_SECONDS, BACKOFF_BASE_SECONDS * 2 ** (attempt - 1))
+    time.sleep(random.uniform(0, window))
+
+
+def _fetch(git: _Git, remote: str, tip: str) -> subprocess.CompletedProcess[str]:
+    # fetched into no ref, so writers sharing a clone never race on a tracking ref
+    fetch = ("fetch", "--quiet", "--no-tags", "--no-write-fetch-head", _UPLOAD_PACK, remote)
+    fetched = git.run(*fetch, tip)
+    if fetched.returncode == 0:
+        return fetched
+    # a server may refuse a sha it no longer advertises; the branch holds it unless rewritten
+    by_name = git.run(*fetch, f"refs/heads/{git.branch}")
+    if by_name.returncode != 0:
+        return by_name
+    held = git.run("cat-file", "-e", f"{tip}^{{commit}}")
+    return held if held.returncode == 0 else fetched
 
 
 def _fetch_tip(git: _Git, remote: str) -> str | None:
-    tip = _remote_tip(git, remote)
-    if tip is None:
-        return None
     for attempt in range(1, MAX_ATTEMPTS + 1):
-        # fetched by sha into no ref, so writers sharing a clone never race on a tracking ref
-        fetched = git.run("fetch", "--quiet", "--no-tags", "--no-write-fetch-head", remote, tip)
+        tip = _remote_tip(git, remote)
+        if tip is None:
+            return None
+        fetched = _fetch(git, remote, tip)
         if fetched.returncode == 0:
             return tip
         # Windows refuses a write of an object that another writer sharing the clone is writing
         if attempt < MAX_ATTEMPTS:
-            _jitter()
+            _backoff(attempt)
     raise DataBranchError(git.branch, f"git fetch failed: {fetched.stderr.strip()}")
 
 
@@ -281,7 +363,9 @@ def _lost_race(git: _Git, remote: str, tip: str | None, rejection: str) -> bool:
 
 
 def _push(git: _Git, remote: str, commit: str) -> str | None:
-    pushed = git.run("push", "--porcelain", remote, f"{commit}:refs/heads/{git.branch}")
+    pushed = git.run(
+        "push", "--porcelain", _RECEIVE_PACK, remote, f"{commit}:refs/heads/{git.branch}"
+    )
     if pushed.returncode == 0:
         return None
     return f"{pushed.stdout.strip()}\n{pushed.stderr.strip()}".strip()

@@ -37,6 +37,8 @@ jobs:
             # https://bakefile.wisl.dev/bakelib/spaces#deploy-events
             - name: check-regressed-in
               env:
+                  PR_TITLE: ${{ github.event.pull_request.title }}
+                  PR_NUMBER: ${{ github.event.pull_request.number }}
                   PR_BODY: ${{ github.event.pull_request.body }}
               run: bake check-regressed-in
 

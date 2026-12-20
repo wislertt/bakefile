@@ -1016,7 +1016,7 @@ class FakeGit:
         self.commands.append(args)
         out, code = "", 0
         if args[0] == "ls-remote":
-            code = 0 if self.files is not None else 2
+            out, code = (f"{TIP}\trefs/heads/{BRANCH}\n", 0) if self.files is not None else ("", 2)
         elif args[0] == "rev-parse":
             out = TIP
         elif args[0] == "ls-tree":

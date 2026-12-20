@@ -28,6 +28,7 @@ def _git(ctx: Context, *args: str) -> str:
     result = ctx.run(
         ["git", *args],
         capture_output=True,
+        check=True,
         stream=False,
         echo=False,
         color=False,
@@ -61,11 +62,15 @@ def without_appended_trailers(message: str) -> str:
 
 
 def trailer_values(ctx: Context, body: str) -> list[str]:
+    return _trailer_values(ctx, without_appended_trailers(body))
+
+
+def _trailer_values(ctx: Context, message: str) -> list[str]:
     with tempfile.TemporaryDirectory() as folder:
-        message = Path(folder, "body.txt")
-        message.write_text(without_appended_trailers(body), encoding="utf-8")
+        path = Path(folder, "body.txt")
+        path.write_text(message, encoding="utf-8")
         # git log reads a commit's trailers past a `---` line, so the check must too
-        parsed = _git(ctx, "interpret-trailers", "--parse", "--no-divider", str(message))
+        parsed = _git(ctx, "interpret-trailers", "--parse", "--no-divider", str(path))
     values = []
     for line in parsed.splitlines():
         key, _, value = line.partition(":")
@@ -95,11 +100,21 @@ def _unit_problem(value: str, units: Collection[str]) -> str | None:
     return None
 
 
+# the squash commit's message as GitHub builds it with the PR_TITLE and PR_BODY settings
+def squash_message(title: str, body: str, *, number: str | None = None) -> str:
+    if not title:
+        return body
+    subject = f"{title} (#{number})" if number else title
+    return f"{subject}\n\n{body}" if body else subject
+
+
 def check_body(ctx: Context, body: str, *, units: Collection[str]) -> RegressedIn:
-    mentions = len(_MENTION.findall(body))
+    # the recorder splits lines as splitlines() does, at \u2028 too, so the check reads that text
+    message = without_appended_trailers(body)
+    mentions = len(_MENTION.findall(message))
     if not mentions:
         return RegressedIn()
-    values = trailer_values(ctx, body)
+    values = _trailer_values(ctx, message)
     if len(values) < mentions:
         return RegressedIn(
             tags=values,

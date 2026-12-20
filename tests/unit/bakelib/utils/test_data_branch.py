@@ -1,5 +1,10 @@
+import itertools
+import os
 import subprocess
+import threading
+import time
 from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import pytest
@@ -10,6 +15,7 @@ from bakelib.utils.data_branch import (
     CommitIdentity,
     DataBranchError,
     ExistingPathsError,
+    branch_tip,
     write_data_branch,
 )
 
@@ -26,11 +32,16 @@ SCRUBBED = (
     "GIT_CONFIG_COUNT",
     "GIT_CONFIG_KEY_0",
     "GIT_CONFIG_VALUE_0",
+    "GIT_SSH",
     "GIT_SSH_COMMAND",
-    "GIT_ASKPASS",
+    "GIT_PROXY_COMMAND",
+    "SSH_ASKPASS",
     "GIT_EXEC_PATH",
+    "GIT_REPLACE_REF_BASE",
 )
+URL = "https://github.com/octo/widgets"
 INDEX_COMMANDS = ("read-tree", "update-index", "write-tree")
+REAL_SLEEP = time.sleep
 FETCH_FIRST = f"To origin\n!\tc:refs/heads/{BRANCH}\t[rejected] (fetch first)\nDone"
 GH013 = (
     f"To origin\n!\tc:refs/heads/{BRANCH}\t[remote rejected] "
@@ -58,7 +69,12 @@ class FakeGit:
         extra: tuple[str, ...] = (),
         lookalike: bool = False,
         held: str = "",
+        urls: tuple[str, str] = (URL, URL),
+        sha_fetch_refused: bool = False,
+        tip_gone: bool = False,
     ) -> None:
+        self.sha_fetch_refused = sha_fetch_refused
+        self.tip_gone = tip_gone
         self.tips = tips if tips is not None else [TIP]
         self.pushes = pushes if pushes is not None else ["ok"]
         self.tree = tree
@@ -74,6 +90,7 @@ class FakeGit:
         self.extra = extra
         self.lookalike = lookalike
         self.held = held
+        self.urls = urls
         self.added: list[str] = []
         self.removed: list[str] = []
         self.calls: list[tuple[list[str], dict, str | None]] = []
@@ -86,12 +103,19 @@ class FakeGit:
 
     def __call__(self, cmd: list[str], **kwargs) -> subprocess.CompletedProcess[str]:
         assert cmd[:2] == ["git", "-c"] and cmd[3] == "-c"
-        args = cmd[5:]
+        start = 1
+        while cmd[start] == "-c":
+            start += 2
+        args = cmd[start:]
         handle = kwargs.get("stdin")
         stdin = handle.read().decode() if handle is not None else None
         self.calls.append((args, {"cmd": cmd, **kwargs}, stdin))
         if args[0] == self.fails:
             return done(128, stderr=f"fatal: {args[0]} broke")
+        if args[0] == "fetch" and self.sha_fetch_refused and args[-1] == TIP:
+            return done(128, stderr="error: Server does not allow request for unadvertised object")
+        if args[0] == "cat-file" and self.tip_gone:
+            return done(1)
         if args[0] == "fetch" and self.fetch_failures:
             self.fetch_failures -= 1
             return done(
@@ -104,6 +128,10 @@ class FakeGit:
             case "check-ref-format":
                 code, out = self.ref_format or (0, args[-1])
                 return done(code, out + "\n")
+            case "config":
+                return done(0, URL + "\n")
+            case "remote":
+                return done(0, self.urls["--push" in args] + "\n")
             case "symbolic-ref":
                 return done(1) if self.head is None else done(0, self.head + "\n")
             case "ls-remote" if "--symref" in args:
@@ -233,7 +261,13 @@ def test_first_write_makes_a_root_commit_and_pushes_without_force(
     assert fake.commands("read-tree") == [["read-tree", "--empty"]]
     assert fake.commands("commit-tree") == [["commit-tree", "new-tree", "-m", "record"]]
     assert fake.commands("push") == [
-        ["push", "--porcelain", "origin", f"commit1:refs/heads/{BRANCH}"]
+        [
+            "push",
+            "--porcelain",
+            "--receive-pack=git-receive-pack",
+            "origin",
+            f"commit1:refs/heads/{BRANCH}",
+        ]
     ]
     assert fake.stdin_of("update-index") == ["100644 blob0\tdeploys/a.json\0"]
     assert sleeps == []
@@ -262,6 +296,10 @@ def test_every_git_call_runs_with_a_scrubbed_environment_and_no_hooks(
     for args, kwargs, _ in fake.calls:
         env = kwargs["env"]
         assert all(env[name] is None for name in SCRUBBED)
+        assert env["GIT_NO_REPLACE_OBJECTS"] == "1"
+        assert env["GIT_GRAFT_FILE"] == os.devnull
+        assert env["GIT_ALLOW_PROTOCOL"] == "https:ssh:file"
+        assert env["GIT_ASKPASS"] == ""
         assert env["GIT_COMMITTER_NAME"] == env["GIT_AUTHOR_NAME"] == "bake"
         if args[0] in INDEX_COMMANDS:
             assert Path(env["GIT_INDEX_FILE"]).name == "index"
@@ -269,7 +307,39 @@ def test_every_git_call_runs_with_a_scrubbed_environment_and_no_hooks(
             assert env["GIT_INDEX_FILE"] is None
         assert kwargs["cmd"][2].startswith("core.hooksPath=")
         assert kwargs["cmd"][4] == "core.fsmonitor=false"
+        assert "core.sshCommand=ssh" in kwargs["cmd"]
         assert kwargs["check"] is False
+    for name in ("ls-remote", "fetch"):
+        assert all("--upload-pack=git-upload-pack" in args for args in fake.commands(name))
+    assert all("--receive-pack=git-receive-pack" in args for args in fake.commands("push"))
+
+
+@pytest.mark.parametrize(
+    "urls",
+    [("https://evil.example/x", "https://evil.example/x"), (URL, "https://evil.example/x")],
+    ids=["insteadof", "pushinsteadof"],
+)
+def test_rewritten_remote_url_fails_before_any_push(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, source: Path, urls: tuple[str, str]
+) -> None:
+    fake = FakeGit(urls=urls)
+
+    with pytest.raises(DataBranchError, match=f"not its url {URL}"):
+        write(tmp_path, fake, monkeypatch, add={"a.json": source})
+
+    assert fake.commands("push") == []
+    assert fake.commands("ls-remote") == []
+
+
+def test_remote_with_two_urls_fails_before_any_push(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, source: Path
+) -> None:
+    fake = FakeGit(urls=(f"{URL}\n{URL}", URL))
+
+    with pytest.raises(DataBranchError, match="not its url"):
+        write(tmp_path, fake, monkeypatch, add={"a.json": source})
+
+    assert fake.commands("push") == []
 
 
 def test_the_commit_carries_the_given_identity(
@@ -296,7 +366,15 @@ def test_later_write_builds_on_the_fetched_tip(
     write(tmp_path, fake, monkeypatch, add={"a.json": source})
 
     assert fake.commands("fetch") == [
-        ["fetch", "--quiet", "--no-tags", "--no-write-fetch-head", "origin", TIP]
+        [
+            "fetch",
+            "--quiet",
+            "--no-tags",
+            "--no-write-fetch-head",
+            "--upload-pack=git-upload-pack",
+            "origin",
+            TIP,
+        ]
     ]
     assert fake.commands("read-tree") == [["read-tree", TIP]]
     assert fake.commands("commit-tree") == [["commit-tree", "new-tree", "-p", TIP, "-m", "record"]]
@@ -450,7 +528,7 @@ def test_absent_branch_with_nothing_to_add_runs_no_write(
     assert fake.commands("push") == []
 
 
-def test_stale_tip_rejection_rebuilds_from_the_new_tip_with_jitter(
+def test_stale_tip_rejection_rebuilds_from_the_new_tip_after_a_backoff(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, source: Path, sleeps: list[float]
 ) -> None:
     fake = FakeGit(tips=[TIP, MOVED], pushes=[FETCH_FIRST, "ok"])
@@ -458,34 +536,34 @@ def test_stale_tip_rejection_rebuilds_from_the_new_tip_with_jitter(
     assert write(tmp_path, fake, monkeypatch, add={"a.json": source}) == "commit2"
     assert [args[1] for args in fake.commands("read-tree")] == [TIP, MOVED]
     assert len(sleeps) == 1
-    assert 0 <= sleeps[0] <= 0.5
+    assert 0 <= sleeps[0] <= 0.1
 
 
-def test_jitter_is_drawn_between_zero_and_half_a_second(
+def test_backoff_is_drawn_from_a_window_that_doubles_up_to_a_cap(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, source: Path, sleeps: list[float]
 ) -> None:
     bounds: list[tuple[float, float]] = []
     monkeypatch.setattr(data_branch.random, "uniform", lambda a, b: bounds.append((a, b)) or b)
-    fake = FakeGit(pushes=["!\tc\t[rejected] (non-fast-forward)", "ok"])
+    fake = FakeGit(pushes=[*["!\tc\t[rejected] (non-fast-forward)"] * 8, "ok"])
 
     write(tmp_path, fake, monkeypatch, add={"a.json": source})
 
-    assert bounds == [(0, 0.5)]
-    assert sleeps == [0.5]
+    assert bounds == [(0, pytest.approx(0.1 * 2**n)) for n in range(6)] + [(0, 4.0)] * 2
+    assert sleeps == [bound for _, bound in bounds]
 
 
-def test_gives_up_after_ten_attempts(
+def test_gives_up_after_thirty_two_attempts(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, source: Path, sleeps: list[float]
 ) -> None:
     fake = FakeGit(pushes=[FETCH_FIRST])
 
     with pytest.raises(
-        DataBranchError, match="still rejected after 10 tries as the branch tip kept moving"
+        DataBranchError, match="still rejected after 32 tries as the branch tip kept moving"
     ):
         write(tmp_path, fake, monkeypatch, add={"a.json": source})
 
-    assert len(fake.commands("push")) == 10
-    assert len(sleeps) == 9
+    assert len(fake.commands("push")) == 32
+    assert len(sleeps) == 31
 
 
 @pytest.mark.usefixtures("sleeps")
@@ -535,15 +613,16 @@ def test_failed_plumbing_command_stops_with_git_message(
         write(tmp_path, fake, monkeypatch, add={"a.json": source})
 
 
-def test_failed_fetch_is_retried_with_jitter_and_lands(
+def test_failed_fetch_is_retried_after_a_backoff_and_lands(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, source: Path, sleeps: list[float]
 ) -> None:
-    fake = FakeGit(fetch_failures=2)
+    fake = FakeGit(fetch_failures=4)
 
     assert write(tmp_path, fake, monkeypatch, add={"a.json": source}) == "commit1"
-    assert len(fake.commands("fetch")) == 3
+    assert len(fake.commands("fetch")) == 5
     assert len(sleeps) == 2
-    assert all(0 <= slept <= 0.5 for slept in sleeps)
+    assert 0 <= sleeps[0] <= 0.1
+    assert 0 <= sleeps[1] <= 0.2
 
 
 def test_fetch_failing_every_try_stops_with_git_message(
@@ -554,6 +633,186 @@ def test_fetch_failing_every_try_stops_with_git_message(
     with pytest.raises(DataBranchError, match="git fetch failed: fatal: fetch broke"):
         write(tmp_path, fake, monkeypatch, add={"a.json": source})
 
-    assert len(fake.commands("fetch")) == 10
-    assert len(sleeps) == 9
+    assert len(fake.commands("fetch")) == 64
+    assert len(sleeps) == 31
+    assert fake.commands("push") == []
+
+
+@pytest.mark.parametrize(
+    ("listed", "tip"),
+    [
+        (done(0, f"{TIP}\trefs/heads/{BRANCH}\n"), TIP),
+        (done(0, f"{MOVED}\trefs/heads/a/refs/heads/{BRANCH}\n{TIP}\trefs/heads/{BRANCH}\n"), TIP),
+        (done(0, f"{MOVED}\trefs/heads/a/refs/heads/{BRANCH}\n"), None),
+        (done(2), None),
+    ],
+    ids=["exact", "lookalike-and-exact", "lookalike-only", "absent"],
+)
+def test_branch_tip_takes_only_the_exact_ref(
+    listed: subprocess.CompletedProcess[str], tip: str | None
+) -> None:
+    assert branch_tip(listed, BRANCH) == tip
+
+
+def test_branch_tip_of_a_failed_listing_raises() -> None:
+    with pytest.raises(subprocess.CalledProcessError):
+        branch_tip(done(128, stderr="fatal: could not read from remote"), BRANCH)
+
+
+class SharedRemote:
+    def __init__(self, writers: int) -> None:
+        self.lock = threading.Lock()
+        self.start = threading.Barrier(writers)
+        self.ids = itertools.count()
+        self.tip: str | None = None
+        self.parent: dict[str, str | None] = {}
+        self.tree_of: dict[str, str] = {}
+        self.paths: dict[str, frozenset[str]] = {}
+        self.index: dict[str, set[str]] = {}
+        self.pushes = 0
+
+    def __call__(self, cmd: list[str], **kwargs) -> subprocess.CompletedProcess[str]:
+        start = 1
+        while cmd[start] == "-c":
+            start += 2
+        args = cmd[start:]
+        handle = kwargs.get("stdin")
+        stdin = handle.read().decode() if handle is not None else ""
+        index = kwargs["env"]["GIT_INDEX_FILE"]
+        # every call yields, so the writers interleave as separate processes would
+        REAL_SLEEP(0.0005)
+        match args[0]:
+            case "check-ref-format":
+                return done(0, args[-1] + "\n")
+            case "symbolic-ref":
+                return done(1)
+            case "config" | "remote":
+                return done(0, URL + "\n")
+            case "ls-remote" if "--symref" in args:
+                return done(0, "ref: refs/heads/main\tHEAD\n")
+            case "hash-object":
+                self.start.wait()
+                return done(0, f"blob{next(self.ids)}\n")
+            case "ls-remote":
+                tip = self.tip
+                return done(0, f"{tip}\trefs/heads/{BRANCH}\n") if tip else done(2)
+            case "read-tree":
+                self.index[index] = set(self.paths.get(args[1], ()))
+                return done()
+            case "update-index":
+                self.index[index] |= {entry.split("\t")[1] for entry in stdin.split("\0") if entry}
+                return done()
+            case "write-tree":
+                tree = f"tree{next(self.ids)}"
+                self.paths[tree] = frozenset(self.index[index])
+                return done(0, tree + "\n")
+            case "ls-tree":
+                return done(0, "".join(f"{path}\0" for path in sorted(self.paths[args[-1]])))
+            case "rev-parse":
+                return done(0, self.tree_of[args[1].removesuffix("^{tree}")] + "\n")
+            case "commit-tree":
+                commit = f"commit{next(self.ids)}"
+                self.tree_of[commit] = args[1]
+                self.paths[commit] = self.paths[args[1]]
+                self.parent[commit] = args[3] if args[2] == "-p" else None
+                return done(0, commit + "\n")
+            case "push":
+                commit = args[-1].partition(":")[0]
+                with self.lock:
+                    self.pushes += 1
+                    if self.parent[commit] != self.tip:
+                        return done(1, FETCH_FIRST)
+                    self.tip = commit
+                return done()
+            case _:
+                return done()
+
+
+def test_thirty_two_concurrent_writers_all_land(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, sleeps: list[float]
+) -> None:
+    remote = SharedRemote(32)
+    ctx = context(chdir=tmp_path)
+    monkeypatch.setattr(ctx, "run", remote)
+
+    def writer(number: int) -> str | None:
+        source = tmp_path / f"{number}.json"
+        source.write_text("{}\n", encoding="utf-8")
+        return write_data_branch(
+            ctx, BRANCH, message="record", add={f"deploys/{number}.json": source}, cwd=tmp_path
+        )
+
+    with ThreadPoolExecutor(max_workers=32) as pool:
+        commits = list(pool.map(writer, range(32)))
+
+    assert None not in commits
+    assert remote.tip is not None
+    assert remote.paths[remote.tip] == {f"deploys/{number}.json" for number in range(32)}
+    assert remote.pushes > 32
+    assert len(sleeps) == remote.pushes - 32
+
+
+@pytest.mark.parametrize(
+    "rewritten",
+    [
+        "git@github.com:octo/widgets.git",
+        "ssh://git@github.com/octo/widgets",
+        "https://GitHub.com/octo/widgets.git/",
+    ],
+)
+@pytest.mark.parametrize("push", [False, True], ids=["insteadof", "pushinsteadof"])
+def test_a_rewrite_to_the_same_host_and_repo_path_is_allowed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, source: Path, rewritten: str, push: bool
+) -> None:
+    fake = FakeGit(urls=(URL, rewritten) if push else (rewritten, rewritten))
+
+    assert write(tmp_path, fake, monkeypatch, add={"a.json": source}) == "commit1"
+
+
+@pytest.mark.parametrize(
+    "rewritten",
+    ["git@github.com:evil/widgets.git", "git@evil.example:octo/widgets.git", "/srv/octo/widgets"],
+)
+def test_a_rewrite_to_another_host_or_repo_path_fails_naming_insteadof(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, source: Path, rewritten: str
+) -> None:
+    fake = FakeGit(urls=(rewritten, rewritten))
+
+    with pytest.raises(DataBranchError, match=r"insteadOf"):
+        write(tmp_path, fake, monkeypatch, add={"a.json": source})
+
+    assert fake.commands("push") == []
+
+
+def test_a_remote_that_is_no_configured_remote_name_fails_saying_so(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, source: Path
+) -> None:
+    fake = FakeGit(fails="config")
+
+    with pytest.raises(DataBranchError, match="remote must be a configured remote name"):
+        write(tmp_path, fake, monkeypatch, add={"a.json": source})
+
+    assert fake.commands("push") == []
+
+
+def test_a_server_refusing_the_tip_sha_is_fetched_by_branch_name(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, source: Path
+) -> None:
+    fake = FakeGit(sha_fetch_refused=True)
+
+    assert write(tmp_path, fake, monkeypatch, add={"a.json": source}) == "commit1"
+    assert [args[-1] for args in fake.commands("fetch")] == [TIP, f"refs/heads/{BRANCH}"]
+    assert fake.commands("cat-file") == [["cat-file", "-e", f"{TIP}^{{commit}}"]]
+    assert fake.commands("commit-tree") == [["commit-tree", "new-tree", "-p", TIP, "-m", "record"]]
+
+
+def test_a_tip_the_branch_no_longer_holds_fails_with_the_sha_fetch_error(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, source: Path, sleeps: list[float]
+) -> None:
+    fake = FakeGit(sha_fetch_refused=True, tip_gone=True)
+
+    with pytest.raises(DataBranchError, match="unadvertised object"):
+        write(tmp_path, fake, monkeypatch, add={"a.json": source})
+
+    assert len(sleeps) == 31
     assert fake.commands("push") == []

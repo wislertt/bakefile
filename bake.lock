@@ -38,7 +38,7 @@ hash = "sha256:70bc760fceb6ebf9338c595d4155fb385071e119e68296467b599beed236a1a8"
 
 [managed-content.".github/workflows/regressed-in.yml"]
 template = "bakelib.spaces.github_actions:regressed-in.yml"
-hash = "sha256:f334822b562caf1f7abc7f494706f37da28df0fa65ff12dc023962f1c55b266a"
+hash = "sha256:891fa68005f44c1e481ff00633290d7ef621f72d1b54dda041745cf3ad187543"
 
 [managed-content.".github/workflows/security.yml"]
 template = "bakelib.spaces.github_actions:security.yml"
