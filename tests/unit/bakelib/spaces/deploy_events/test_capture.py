@@ -27,6 +27,7 @@ from bakelib import (
     PythonLibSpace,
     RustLibSpace,
 )
+from bakelib.bakebooks.environ.base import BaseSubEnv
 from bakelib.spaces.base import BaseSpace
 from bakelib.spaces.base.ci_context import NO_CI_CONTEXT, CiContext, CiRun
 from bakelib.spaces.base.deployable import DEPLOY_PHASES
@@ -930,6 +931,19 @@ class DefaultEnvCheckedPlain(EnvBakebook[NoEnvOrEnv], CheckedFirst):
     env: NoEnvOrEnv = NoEnvOrEnv("default")
 
 
+class ProdOfNoEnvOrEnvCheckedPlain(EnvBakebook[NoEnvOrEnv], CheckedFirst):
+    env: NoEnvOrEnv = NoEnvOrEnv("prod")
+
+
+class DefaultSubEnv(BaseSubEnv):
+    ENV_PRIORITY_ORDER = ("default",)
+
+
+# Env "default1" is a named Env, so it records unit env
+class DefaultSubEnvCheckedPlain(EnvBakebook[DefaultSubEnv], CheckedFirst):
+    env: DefaultSubEnv = DefaultSubEnv("default")
+
+
 @pytest.mark.usefixtures("github")
 class TestDeployUnit:
     @pytest.mark.parametrize(
@@ -1009,6 +1023,22 @@ class TestDeployUnit:
     def test_the_units_are_the_bakebook_s_own_by_default(self) -> None:
         assert ServiceFirst()._get_deploy_units() == {"api"}
         assert PlainFirst()._get_deploy_units() == {"default"}
+
+    # check-regressed-in runs at whichever Env the CLI picks, so the units come from the Env type
+    @pytest.mark.parametrize(
+        ("space", "units"),
+        [
+            (DefaultEnvCheckedPlain, {"default", "env"}),
+            (ProdOfNoEnvOrEnvCheckedPlain, {"default", "env"}),
+            (DefaultSubEnvCheckedPlain, {"default", "env"}),
+            (ProdCheckedPlain, {"env"}),
+            (ProdService, {"api"}),
+        ],
+    )
+    def test_the_own_units_cover_every_env_of_the_env_type(
+        self, space: type[DeployEventsSpace], units: set[str]
+    ) -> None:
+        assert space()._get_deploy_units() == units
 
     @pytest.mark.parametrize(
         ("space", "unit"),

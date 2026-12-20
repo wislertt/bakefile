@@ -183,7 +183,7 @@ class DeployEventsSpace(_DeployableSpace, SubDeployUnitsHook):
             or bool(self.service_name)
             or type(self)._get_deploy_unit is not _DeployableSpace._get_deploy_unit
         )
-        own = {self._get_deploy_unit()} if deploys_itself else set()
+        own = self._get_own_deploy_units() if deploys_itself else set()
         return own | flow_units | sub_units
 
     def _valid_deploy_units(self) -> set[str]:
