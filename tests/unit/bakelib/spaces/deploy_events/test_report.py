@@ -83,7 +83,7 @@ class TestMonthPeriod:
         with pytest.raises(ValueError, match="9999-12"):
             month_period("9999-12", _at(5))
 
-    @pytest.mark.parametrize("month", ["2026-13", "2026-1", "december"])
+    @pytest.mark.parametrize("month", ["2026-13", "2026-1", "december", "202\u0666-12"])
     def test_rejects_what_is_not_a_month(self, month: str) -> None:
         with pytest.raises(ValueError, match="YYYY-MM"):
             month_period(month, _at(5))

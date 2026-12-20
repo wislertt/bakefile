@@ -15,7 +15,7 @@ from .event import NO_LEAD_TIME, DeployEvent
 if TYPE_CHECKING:
     from packaging.version import Version
 
-_MONTH = re.compile(r"([0-9]{4})-(0[1-9]|1[0-2])")
+_MONTH = re.compile(r"(\d{4})-(0[1-9]|1[0-2])", re.ASCII)
 _PR_EVENT_PREFIX = "pull_request"
 
 

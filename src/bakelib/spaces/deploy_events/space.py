@@ -246,7 +246,7 @@ class DeployEventsSpace(_DeployableSpace):
 
     def _with_deployed_event(self, steps: Steps[Step], recorder: _Recorder) -> Steps[Step]:
         part_one = tuple(name for name, step in steps.items() if step.at != SETTLE_PHASE)
-        for name, step in list(steps.items()):
+        for name, step in steps.items():
             if step.at == SETTLE_PHASE:
                 steps.replace(name, run=_noting_failure(step.run, recorder.settle_failed))
         return steps.add(

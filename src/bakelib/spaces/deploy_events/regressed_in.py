@@ -8,7 +8,7 @@ from bake import Context
 TRAILER = "Regressed-in"
 TAG_FORM = "vX.Y.Z"
 
-_TAG = re.compile(r"v[0-9]+\.[0-9]+\.[0-9]+")
+_TAG = re.compile(r"v\d+\.\d+\.\d+", re.ASCII)
 
 _MENTION = re.compile(rf"^[ \t]*{TRAILER}[ \t]*:", re.IGNORECASE | re.MULTILINE)
 
