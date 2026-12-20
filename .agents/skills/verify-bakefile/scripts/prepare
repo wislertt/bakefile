@@ -1,10 +1,11 @@
 #!/bin/sh
-# usage: prepare <run-folder>
-# Builds the checkout's wheel, installs its bake as a uv tool, writes <run-folder>/env.sh
-# and clones leetcode-py onto the wheel. Run it from any folder of the checkout.
+# usage: prepare <run-folder>, run from any folder of the checkout
 set -eu
 run=$(mkdir -p "$1" && cd "$1" && pwd)
 repo=$(git -C "$(dirname "$0")" rev-parse --show-toplevel)
+# a rerun starts over, since build_bakefile keeps an existing build and its wheel may be stale
+chmod -R u+w "$run/built" "$run/leetcode-py" 2>/dev/null || true
+rm -rf "$run/built" "$run/leetcode-py"
 # built with the real HOME, so the checkout's own venv and uv cache are reused
 (cd "$repo" && uv run --frozen python -c '
 import sys

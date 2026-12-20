@@ -1,6 +1,6 @@
 ---
 name: verify-bakefile
-description: "Verify the bakefile wheel the way a user meets it: build it from the checkout, install its bake, bakefile and bf as a uv tool, run the e2e tests against it, then drive setup-dev, update, lint and test in a clean clone of leetcode-py. Use before a bakefile PR is called ready (touched features) and before the merge to main that releases to PyPI (every feature)."
+description: "Verify the bakefile wheel the way a user meets it. Builds it from the checkout, installs its bake, bakefile and bf as a uv tool, runs the e2e tests against it, then drives setup-dev, update, lint and test in a clean clone of leetcode-py. Use before a bakefile PR is called ready (touched features) and before the merge to main that releases to PyPI (every feature)."
 ---
 
 # Verify bakefile
@@ -39,8 +39,8 @@ Pass only when every path is under `$RUN/built/` and `bake --version` prints `ba
 
 ## E2E first
 
-- In the checkout, run `bake test-e2e`. It builds the wheel, installs it with `uv tool install` and runs every area against it (startup, bakelib, examples, registry).
-- `tests/e2e/examples/` runs `bake setup-dev` bare, which upgrades the machine's brew formulas. When the machine must stay untouched, run `uv run pytest tests/e2e --ignore tests/e2e/examples -n auto` and take the examples area from the PR's CI `test-e2e` job.
+- In the checkout, run `uv run pytest tests/e2e --ignore tests/e2e/examples -n auto`. It builds the wheel, installs it with `uv tool install` and runs the startup, bakelib and registry areas against it.
+- The examples area runs in the PR's CI `test-e2e` job (`bake test-e2e`, every area); take its result from there. It runs `bake setup-dev` bare, which upgrades the machine's brew formulas, so run it locally only on a machine you may change.
 - Then read the coverage marks in `features/README.md` and drive only the sub-features marked `drive`.
 - When a check you drove proves stable, move it into the e2e tests and mark it `e2e` in the map. There is no separate verify command.
 
