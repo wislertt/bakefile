@@ -507,6 +507,16 @@ class TestCheckDeploy:
         assert _kinds() == ["check-failed"]
         assert "1 failed" in _summary(real_ctx)
 
+    def test_a_failing_serial_check_still_runs_the_record_step(self, real_ctx: Context) -> None:
+        space = PlainFirst()
+        space.checks = {"broken": Step(_fail), "fine": Step(echo(space, "fine"))}
+
+        result = invoke(space, ["check-deploy"], real_ctx)
+
+        assert result.exit_code == 1
+        assert commands_ran(result.output) == ["fine"]
+        assert _kinds() == ["check-failed"]
+
     def test_every_check_passing_writes_check_passed(self, real_ctx: Context) -> None:
         result = invoke(LibFirst(), ["check-deploy", *LIB_ARGS], real_ctx)
 
