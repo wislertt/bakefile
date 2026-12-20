@@ -6,13 +6,13 @@ Status: ready-for-agent
 
 ## What to build
 
-Every deploy event names its Deploy unit and stores its version in SemVer, from capture to the storage branch, as the spec's decisions 12, 14 and 18, its writer decisions, "Opt-in", "Event capture", "Fixes and lead time", "Storage branch" and "Workflow wiring" say. A single-unit repo records `unit: default` (or `env` for a deploy with an Env) and needs no change. The report and the PR check are ticket 09.
+Every deploy event names its Deploy unit and stores its version in SemVer, from capture to the storage branch, as the spec's decisions 12, 14 and 18, its writer decisions, "Opt-in", "Event capture", "Fixes and lead time", "Storage branch" and "Workflow wiring" say. A single-unit repo records `unit: default` (or `env` for a deploy with an Env, or its `service_name` when set) and needs no change. The report and the PR check are ticket 09.
 
 ## Files
 
 - `src/bakelib/spaces/deploy_events/event.py`: `unit: Name = "default"` on `DeployEvent` (an event without it reads as `default`); `fixes` accepts `vX.Y.Z` and `<unit>@vX.Y.Z`; `is_pre_release` reads SemVer only, and `_PEP440_PRE` goes.
-- `src/bakelib/spaces/base/deployable.py`: `_get_deploy_unit()` on `_DeployableSpace`, `default` with no Env, else `env`.
-- `src/bakelib/spaces/deploy_events/space.py`: `_get_deploy_units()` on `DeployEventsSpace`, default `{self._get_deploy_unit()}`; the record step sets `unit`, renders the version with `_semver_normalize`, decides `production` from the SemVer form, and names the workspace file `<time>-<unit>-<env>-<version>-<kind>.json`.
+- `src/bakelib/spaces/base/deployable.py`: `_get_deploy_unit()` on `_DeployableSpace`: the `service_name` when set, else `default` with no Env, else `env` (Q7).
+- `src/bakelib/spaces/deploy_events/space.py`: `_get_deploy_units()` on `DeployEventsSpace`, default `{self._get_deploy_unit()}` plus `_get_flow_deploy_units()`, the units of the deploy sections the zerv flow shows (Q8); the record step sets `unit`, renders the version with `_semver_normalize`, decides `production` from the SemVer form, and names the workspace file `<time>-<unit>-<env>-<version>-<kind>.json`.
 - `src/bakelib/spaces/base/ci_context.py` and `src/bakelib/spaces/github_actions/ci_context.py`: the commit a pull request run deployed under its version, the PR head (`pull_request.head.sha` from `GITHUB_EVENT_PATH` on GitHub Actions); none elsewhere, so the event falls back to `git rev-parse HEAD`.
 - `src/bakelib/spaces/deploy_events/record.py`: `storage_path` is `deploys/<unit>/<env>/...`.
 - `src/bakelib/spaces/deploy_events/changes.py`: range start per unit and Env, matched on the parsed event's fields; `fixes` keeps `<unit>@vX.Y.Z` values.
@@ -22,7 +22,7 @@ Every deploy event names its Deploy unit and stores its version in SemVer, from 
 
 ## Acceptance criteria
 
-- [ ] A `deploy` and its `check-deploy` write events with the same `unit`; `default` with no Env, `env` with one, and a bakebook's `_get_deploy_unit()` override wins in any base order.
+- [ ] A `deploy` and its `check-deploy` write events with the same `unit`; its `service_name` when set, else `default` with no Env and `env` with one, and a bakebook's `_get_deploy_unit()` override wins in any base order.
 - [ ] Two units deploying the same Env, version and kind in the same run and second write two files and reach two storage paths; `bake record-deploy-events` records both.
 - [ ] An event JSON without `unit` (as stored before) parses as unit `default`; one with `unit` holding `@`, `/` or `..` is refused.
 - [ ] A Python Library deploy with PEP 440 version `0.0.131b2.post19` stores `0.0.131-beta.2.post.19`, `production: false`; `1.2.3` to `pypi` stores `1.2.3`, `production: true`. A version zerv cannot render writes no event and warns.
