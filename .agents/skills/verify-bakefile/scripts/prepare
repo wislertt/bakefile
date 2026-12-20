@@ -17,9 +17,11 @@ wheel=$(cat "$run/wheel.txt")
 mkdir -p "$run/home" "$run/evidence" "$run/bin"
 # the caller's mise tools leave PATH, so uv comes back as a fallback after them
 mise_data="${MISE_DATA_DIR:-${XDG_DATA_HOME:-$HOME/.local/share}/mise}"
-uv_bin=$(command -v uv)
+uv_bin=$(command -v uv) || { echo "prepare: uv not found on PATH" >&2; exit 1; }
 case $uv_bin in */shims/*) uv_bin=$(mise which uv) ;; esac
 ln -sf "$uv_bin" "$run/bin/uv"
+uvx_bin="$(dirname "$uv_bin")/uvx"
+if [ -x "$uvx_bin" ]; then ln -sf "$uvx_bin" "$run/bin/uvx"; fi
 cat >"$run/env.sh" <<ENV
 export HOME="$run/home"
 export XDG_CONFIG_HOME="$run/home/.config" XDG_DATA_HOME="$run/home/.local/share"
