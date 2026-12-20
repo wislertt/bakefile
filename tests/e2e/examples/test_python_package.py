@@ -10,7 +10,8 @@ from bake.ui.logger import strip_ansi
 from bake.ui.look import MARKS
 from tests.utils.fixtures import get_project_env
 from tests.utils.misc import flaky_on_macos_ci
-from tests.utils.startup_e2e import BuiltBakefile
+from tests.utils.startup_e2e import BUILT_VERSION, VERSION_LINE, BuiltBakefile
+from tests.utils.startup_trace import REPO_ROOT
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="examples integration is untested on Windows")
@@ -39,6 +40,20 @@ def test_python_package(python_package_copy: Path, built_bakefile: BuiltBakefile
     # instead of printing the warm-machine "already on latest patch" message
     # setup-dev keeps the venv bake runs from, so uv sync may only check it
     assert re.search(r"(Installed|Checked) \d+ packages", stderr)
+
+    # wide, so rich never wraps the path
+    result = run(
+        [bake, "--version"],
+        cwd=python_package_copy,
+        env={**env, "COLUMNS": "1000"},
+        capture_output=True,
+    )
+    assert built_bakefile.version == BUILT_VERSION
+    assert not Path(bake).resolve().is_relative_to(REPO_ROOT)
+    match = VERSION_LINE.search(strip_ansi(result.stdout))
+    assert match, result.stdout
+    assert match["version"] == BUILT_VERSION
+    assert Path(match["path"]).resolve().is_relative_to((python_package_copy / ".venv").resolve())
 
     result = run(
         [bake, "update", "-v"],

@@ -1,15 +1,16 @@
-import re
 import subprocess
 from pathlib import Path
 
 import pytest
 
-from tests.utils.startup_e2e import BUILT_VERSION, RunCell, StartupSandbox, build_project_level
-from tests.utils.startup_trace import REPO_ROOT
-
-VERSION_LINE = re.compile(
-    r"^bake (?P<version>\S+) from (?P<path>.+) \(python [^)]+\)$", re.MULTILINE
+from tests.utils.startup_e2e import (
+    BUILT_VERSION,
+    VERSION_LINE,
+    RunCell,
+    StartupSandbox,
+    build_project_level,
 )
+from tests.utils.startup_trace import REPO_ROOT
 
 
 def test_a_cell_never_sees_the_developer_uv_cache(

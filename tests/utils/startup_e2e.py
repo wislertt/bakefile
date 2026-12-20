@@ -33,6 +33,9 @@ FULL_MATRIX_ENV = "STARTUP_E2E_FULL"
 # a local version label, so a run can tell the built wheel from the editable checkout (0.0.0)
 BUILT_VERSION = "0.0.0+checkout"
 WHEEL_SOURCES = ("src", "pyproject.toml", "README.md", "LICENSE")
+VERSION_LINE = re.compile(
+    r"^bake (?P<version>\S+) from (?P<path>.+) \(python [^)]+\)$", re.MULTILINE
+)
 
 ubuntu_only = pytest.mark.skipif(
     sys.platform != "linux" and not os.environ.get(FULL_MATRIX_ENV),
@@ -528,6 +531,7 @@ __all__ = [
     "MANY_SCRIPT_ENVS_WARNING",
     "MATRIX_BAKEFILE",
     "NESTED_BAKE_ENV",
+    "VERSION_LINE",
     "BuiltBakefile",
     "RunCell",
     "StartupSandbox",
