@@ -13,27 +13,27 @@ from bakelib.spaces.base._build import _BuildSpace
 
 NO_CHECKS = "No checks for this project."
 NO_CHECKS_STEP = "no-checks"
-# part 1 sends the change out; settle waits until it is live
-SEND_PHASE = "send"
+# the deploy phase sends the change out; settle waits until it is live
+DEPLOY_PHASE = "deploy"
 SETTLE_PHASE = "settle"
-DEPLOY_PHASES = (SEND_PHASE, SETTLE_PHASE)
+DEPLOY_PHASES = (DEPLOY_PHASE, SETTLE_PHASE)
 DEFAULT_ENV = "default"
 DeployCommand = Literal["deploy", "check-deploy"]
 
 
 class _DeploySteps(Steps[Step]):
-    # a step with no phase is part 1, so builders that predate settle need no at=
+    # a step with no phase lands in the deploy phase, so builders that predate settle need no at=
     def add(self, steps: Mapping[str, Step]) -> Self:
-        return super().add({name: _in_send(step) for name, step in steps.items()})
+        return super().add({name: _in_deploy_phase(step) for name, step in steps.items()})
 
     def replace(self, name: str, step: Step | None = None, /, **changes: object) -> Self:
         if step is None:
             return super().replace(name, **changes)
-        return super().replace(name, _in_send(step))
+        return super().replace(name, _in_deploy_phase(step))
 
 
-def _in_send(step: Step) -> Step:
-    return step if step.at is not None else dataclasses.replace(step, at=SEND_PHASE)
+def _in_deploy_phase(step: Step) -> Step:
+    return step if step.at is not None else dataclasses.replace(step, at=DEPLOY_PHASE)
 
 
 def _deploy_steps() -> Steps[Step]:

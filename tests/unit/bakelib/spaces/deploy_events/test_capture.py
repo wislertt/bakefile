@@ -252,12 +252,12 @@ class TestWithoutOptIn:
         assert ran.exit_code == 0, ran.output
         assert commands_ran(ran.output) == ["apply", "wait"]
 
-    def test_a_whole_step_replaced_without_a_phase_stays_in_part_one(self) -> None:
+    def test_a_whole_step_replaced_without_a_phase_stays_in_the_deploy_phase(self) -> None:
         space = Plain()
 
         steps = space._get_deploy_steps().replace("apply", Step(echo(space, "again")))
 
-        assert steps["apply"].at == "send"
+        assert steps["apply"].at == "deploy"
 
 
 @pytest.mark.usefixtures("github")
@@ -486,7 +486,7 @@ class TestSettle:
         rows = [line.split()[:2] for line in strip_ansi(result.output).splitlines()[1:]]
         assert rows == [
             ["build", "compile"],
-            ["deploy:send", "apply"],
+            ["deploy:deploy", "apply"],
             ["record-event", "apply"],
             ["deploy:settle", "wait"],
         ]

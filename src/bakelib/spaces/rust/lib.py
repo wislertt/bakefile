@@ -3,7 +3,7 @@ from typing import Unpack
 from bake import Step, SteppedOptions, Steps
 from bakelib._params import BuildTargetOption, BuildVersionOption
 from bakelib.spaces.base import RegistryJob, TokenPermission
-from bakelib.spaces.base.deployable import SEND_PHASE, SETTLE_PHASE
+from bakelib.spaces.base.deployable import DEPLOY_PHASE, SETTLE_PHASE
 from bakelib.spaces.lib import BaseLibSpace, Publisher
 from bakelib.spaces.lib.registry import (
     RETRY_LIMIT_SECONDS,
@@ -129,6 +129,6 @@ class RustLibSpace(RustSpace, BaseLibSpace):
         return steps.add_context(
             "deploy-version",
             lambda: self._version_bump_context(version),
-            phases=(SEND_PHASE,),
+            phases=(DEPLOY_PHASE,),
             help="Sets the crate's version for the upload",
         )

@@ -430,7 +430,7 @@ def test_bd_plan_shows_build_then_deploy(real_ctx: Context, uv: Uv) -> None:
         ["clean-dist", "-"],
         ["uv-build", "-"],
         ["close", "build-version"],
-        ["deploy:send", "dist-has-version"],
+        ["deploy:deploy", "dist-has-version"],
         ["uv-publish", "-"],
         ["deploy:settle", "registry-has-version"],
     ]
