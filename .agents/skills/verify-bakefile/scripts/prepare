@@ -27,4 +27,6 @@ ENV
 git clone --quiet https://github.com/wislertt/leetcode-py "$run/leetcode-py"
 cd "$run/leetcode-py"
 uv add --quiet --dev --no-sync "bakefile[lib] @ $wheel"
+# uv add leaves a trailing comma that lint's toml-sort-pyproject step would remove
+"$repo/.venv/bin/toml-sort" --sort-inline-arrays --in-place --sort-first=project,dependency-groups pyproject.toml
 echo "$run/env.sh"
