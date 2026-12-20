@@ -487,6 +487,34 @@ def test_github_co_author_block_is_cut_before_git_reads_the_trailers(
     assert git.commands[-1][:3] == ("interpret-trailers", "--parse", "--no-divider")
 
 
+# the shape of wislertt/example-zerv-flow d5aa4e5c, squash-merged with PR_BODY
+PR_BODY_SQUASH = (
+    "fix: print deploy versions plainly\n\n## Merge Danger\n\n**Door:** two-way\n\n"
+    "Merging releases v0.1.26 and deploys d, n, p and default.\n\n"
+    "Regressed-in: default@v0.1.25\nRegressed-in: env@v0.1.25\n"
+)
+
+
+@pytest.mark.parametrize(
+    "appended",
+    [
+        "\nCo-authored-by: Claude <noreply@anthropic.com>",
+        "\nSigned-off-by: A <a@example.com>",
+        "\nCo-authored-by: A <a@example.com>\n\nSigned-off-by: B <b@example.com>",
+        "\n---------\nCo-authored-by: A <a@example.com>\n\nco-authored-by: B <b@example.com>\n",
+        "\n \n\nCo-authored-by: A <a@example.com>",
+    ],
+    ids=["co-author", "sign-off", "two-paragraphs", "glued-rule-and-lower-case", "blank-lines"],
+)
+def test_trailer_paragraphs_github_appends_to_a_pr_body_are_cut(
+    tmp_path: Path, git: FakeGit, appended: str
+) -> None:
+    _range_of(git, f"{PR_BODY_SQUASH}{appended}")
+    git.trailers = {PR_BODY_SQUASH: "Regressed-in: default@v0.1.25\nRegressed-in: env@v0.1.25\n"}
+
+    assert _shipped(tmp_path).fixes == ("default@v0.1.25", "env@v0.1.25")
+
+
 SECOND = "a" * 40
 PR_TIP = "b" * 40
 SUB_TIP = "c" * 40

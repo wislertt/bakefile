@@ -14,8 +14,6 @@ STORAGE_FOLDER = "deploys"
 MERGE_SOURCE = "merge"
 PULL_REQUEST_SOURCE = "pull-request"
 AUTHOR_DATE_SOURCE = "author-date"
-CO_AUTHOR_RULE = "---------"
-CO_AUTHOR = "Co-authored-by:"
 
 _SQUASH_PR = re.compile(r"\(#(\d+)\)$", re.ASCII)
 _MERGE_PR = re.compile(r"^Merge pull request #(\d+) ", re.ASCII)
@@ -102,7 +100,7 @@ def shipped_changes(
     fixes = tuple(
         tag
         for commit in shipped
-        for tag in trailer_values(git.ctx, without_co_authors(commit.message))
+        for tag in trailer_values(git.ctx, commit.message)
         if _is_fix(git, tag)
     )
     changes = tuple(_change(git, commit) for commit in shipped)
@@ -119,16 +117,6 @@ def _is_fix(git: Git, tag: str) -> bool:
         f"{TRAILER}: {tag!r} is not a {TAG_FORM} or <unit>@{TAG_FORM} release tag: dropped"
     )
     return False
-
-
-def without_co_authors(message: str) -> str:
-    lines = message.splitlines()
-    if CO_AUTHOR_RULE in lines:
-        rule = len(lines) - 1 - lines[::-1].index(CO_AUTHOR_RULE)
-        after = lines[rule + 1 :]
-        if all(not line.strip() or line.startswith(CO_AUTHOR) for line in after):
-            lines = lines[:rule]
-    return "\n".join(lines).rstrip() + "\n"
 
 
 def fetch_storage_tip(git: Git, branch: str) -> str | None:

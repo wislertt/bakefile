@@ -8,10 +8,13 @@ import pytest
 from bake import context
 from bakelib.spaces.deploy_events.changes import ShippedChanges, shipped_changes
 from bakelib.spaces.deploy_events.event import Change, DeployEvent
+from bakelib.spaces.deploy_events.regressed_in import check_body
 from bakelib.spaces.github_actions.ci_context import GitHubActionsContext
 
 BRANCH = "bake-data"
 CO_AUTHORS = "\n\n---------\n\nCo-authored-by: A <a@example.com>\nCo-authored-by: B <b@example.com>"
+# GitHub's tail on a PR_BODY squash, as on wislertt/example-zerv-flow d5aa4e5c
+PR_BODY_CO_AUTHOR = "\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>"
 
 
 def _git(cwd: Path, *args: str, day: int = 1, month: int = 12) -> str:
@@ -252,8 +255,25 @@ def test_with_no_tag_the_range_is_head_alone(
         ("Body.\n\n---\n\nRegressed-in: v1.0.0", ("v1.0.0",)),
         ("Body.\n\nRegressed-in: v1.0.0\n\n---------\n\nThanks to A.", ()),
         ("See Regressed-in: v1.0.0 in the notes.", ()),
+        (
+            "Merging releases v0.1.26.\n\n"
+            f"Regressed-in: default@v1.0.0\nRegressed-in: env@v1.0.0{PR_BODY_CO_AUTHOR}",
+            ("default@v1.0.0", "env@v1.0.0"),
+        ),
+        (
+            f"Body.\n\nRegressed-in: v1.0.0{PR_BODY_CO_AUTHOR}\n\nSigned-off-by: A <a@example.com>",
+            ("v1.0.0",),
+        ),
     ],
-    ids=["co-author-block", "no-block", "markdown-rule", "rule-then-text", "not-a-trailer"],
+    ids=[
+        "co-author-block",
+        "no-block",
+        "markdown-rule",
+        "rule-then-text",
+        "not-a-trailer",
+        "co-author-paragraph",
+        "sign-off-paragraph",
+    ],
 )
 def test_a_squash_message_is_read_for_fixes(
     tmp_path: Path,
@@ -289,3 +309,19 @@ def test_a_pull_request_origin_lacks_leaves_only_its_change_without_a_time(
     assert shipped.warnings == (
         f"pull request #99 of {squash[:7]} could not be fetched, so its change has no time",
     )
+
+
+@pytest.mark.parametrize("tail", ["", PR_BODY_CO_AUTHOR, CO_AUTHORS])
+def test_a_body_the_check_passes_yields_its_fixes_once_github_appends_its_trailers(
+    tmp_path: Path, origin: Path, monkeypatch: pytest.MonkeyPatch, tail: str
+) -> None:
+    body = "Body.\n\nRegressed-in: default@v1.0.0\nRegressed-in: env@v1.0.0\n"
+    dev = _dev(tmp_path, origin)
+    _git(dev, "push", "--quiet", "--follow-tags", "origin", "main")
+    monkeypatch.chdir(dev)
+    checked = check_body(context(chdir=dev), body, units={"default", "env"})
+    _commit(dev, f"fix: parser (#7)\n\n{body}{tail}", day=2)
+    _git(dev, "push", "--quiet", "--follow-tags", "origin", "main")
+
+    assert checked.problems == []
+    assert _shipped(_clone(tmp_path, origin), monkeypatch).fixes == tuple(checked.tags)
