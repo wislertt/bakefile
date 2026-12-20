@@ -465,6 +465,7 @@ class ZervFlowGitHubActionsSpace(GitHubActionsSpace, _GitHubDeclarationsSpace):
                     registry_jobs,
                     build_always=name == "ci" and self.ci_build == "always",
                     records_events=records_events,
+                    release_branch=self.release_branch,
                 )
             ]
             for deploy in workflow_deploys:
