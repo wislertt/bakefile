@@ -23,7 +23,7 @@ from bakelib.spaces.deploy_events.report import (
     figures,
     month_period,
     old_event_paths,
-    read_events,
+    read_stored_events,
     render_report,
 )
 from bakelib.spaces.github_actions import ZERV_FLOW_PYTHON_LIB, ZervFlowGitHubActionsSpace
@@ -36,7 +36,6 @@ NOW = datetime(2027, 1, 5, tzinfo=UTC)
 DECEMBER = month_period("2026-12", NOW)
 TIP = "7" * 40
 BRANCH = "bake-data"
-PRODUCTION = frozenset({"pypi", "npm"})
 RENDERED = {
     "v1.2.3": "1.2.3",
     "v1.2.2": "1.2.2",
@@ -356,7 +355,7 @@ class TestLateRegressions:
         ]
 
         metrics = dora_metrics(events, DECEMBER, WINDOW)
-        report = render_report(events, DECEMBER, WINDOW, NOW, PRODUCTION)
+        report = render_report(events, DECEMBER, WINDOW, NOW)
 
         assert (metrics.failures, metrics.rework) == ((), 0)
         assert [(late.release.version, late.fix.version) for late in metrics.late_regressions] == [
@@ -378,7 +377,7 @@ class TestLateRegressions:
             _deployed("1.0.1", 20, run_id="12", fixes=("v1.0.0",), sha=sha),
         ]
 
-        report = render_report(events, DECEMBER, WINDOW, NOW, PRODUCTION)
+        report = render_report(events, DECEMBER, WINDOW, NOW)
 
         assert f"1.0.0 fixed by {named}, 19 days after its deploy." in report
 
@@ -388,7 +387,7 @@ class TestLateRegressions:
             _event("deployed", "1.0.1", 15, hour=5, run_id="12", fixes=("v1.0.0",)),
         ]
 
-        report = render_report(events, DECEMBER, WINDOW, NOW, PRODUCTION)
+        report = render_report(events, DECEMBER, WINDOW, NOW)
 
         assert "1.0.0 fixed by an unknown commit, 15 days after its deploy." in report
 
@@ -525,7 +524,7 @@ class TestRework:
             for day, version in enumerate(["1.0.0", "1.1.0", "1.0.0", "1.1.0", "1.0.0"], 2)
         ]
 
-        render_report(events, DECEMBER, WINDOW, NOW, PRODUCTION)
+        render_report(events, DECEMBER, WINDOW, NOW)
 
         assert sorted(call.kwargs["version"] for call in zerv_render.call_args_list) == [
             "1.0.0",
@@ -536,7 +535,7 @@ class TestRework:
         version = "release-1"
         events = [_deployed("2.0.0", 2, run_id="11"), _deployed(version, 3, run_id="12")]
 
-        report = render_report(events, DECEMBER, WINDOW, NOW, PRODUCTION)
+        report = render_report(events, DECEMBER, WINDOW, NOW)
 
         assert "| Rework rate | 0% (0 of 2) |" in report
         assert (
@@ -549,7 +548,7 @@ class TestRework:
         zerv_render.return_value = "not-semver"
         events = [_deployed("1.1.0", 2, run_id="11"), _deployed("1.0.0", 3, run_id="12")]
 
-        report = render_report(events, DECEMBER, WINDOW, NOW, PRODUCTION)
+        report = render_report(events, DECEMBER, WINDOW, NOW)
 
         assert "- Left out of the rollback rule: 1.1.0, 1.0.0, which zerv" in report
 
@@ -557,19 +556,22 @@ class TestRework:
         zerv_render.side_effect = zerv.BinaryNotFoundError("no zerv binary", "zerv")
         events = [_deployed("1.1.0", 2, run_id="11"), _deployed("1.0.0", 3, run_id="12")]
 
-        report = render_report(events, DECEMBER, WINDOW, NOW, PRODUCTION)
+        report = render_report(events, DECEMBER, WINDOW, NOW)
 
         assert "| Rework rate | 0% (0 of 2) |" in report
         assert "- Left out of the rollback rule: 1.1.0, 1.0.0, which zerv" in report
 
-    def test_a_production_env_with_only_pre_release_deploys_gets_no_production_table(
+    def test_a_production_env_with_only_pre_release_deploys_shows_as_non_production(
         self,
     ) -> None:
         pre_release = _deployed("1.1.0-rc.1", 2, event_name="pull_request", production=False)
 
-        report = render_report([pre_release], DECEMBER, WINDOW, NOW, PRODUCTION)
+        report = render_report([pre_release], DECEMBER, WINDOW, NOW)
 
         assert "(production)" not in report
+        assert "<summary>Non-production envs (1)</summary>" in report
+        assert "### default / pypi (non-production)" in report
+        assert "| Deployment frequency | 1 deploy |" in report
         assert "| pypi | 0 | 1 |" in report
 
     def test_a_pre_release_only_production_pair_does_not_make_a_repo_total(self) -> None:
@@ -578,11 +580,12 @@ class TestRework:
             _deployed("1.1.0-rc.1", 3, unit="api", event_name="pull_request", production=False),
         ]
 
-        report = render_report(events, DECEMBER, WINDOW, NOW, PRODUCTION)
+        report = render_report(events, DECEMBER, WINDOW, NOW)
 
         assert "Repo total" not in report
         assert "### web / pypi (production)" in report
         assert "### api / pypi (production)" not in report
+        assert "### api / pypi (non-production)" in report
 
 
 class TestDeploysPerEnv:
@@ -797,7 +800,7 @@ def _two_units() -> list[DeployEvent]:
 
 
 def test_report_with_two_units_shows_a_total_then_each_pair() -> None:
-    report = render_report(_two_units(), DECEMBER, WINDOW, NOW, {"prod"})
+    report = render_report(_two_units(), DECEMBER, WINDOW, NOW)
 
     assert report == (
         "## Deploy report for 2026-12: Early figures\n"
@@ -864,7 +867,7 @@ def test_the_report_never_shows_an_event_s_run_url() -> None:
     url = "https://github.com/octo/widgets/actions/runs/1"
     events = [_deployed("1.0.0", 2, run_url=url), _event("check-failed", "1.0.0", 2, run_url=url)]
 
-    assert "actions/runs" not in render_report(events, DECEMBER, WINDOW, NOW, PRODUCTION)
+    assert "actions/runs" not in render_report(events, DECEMBER, WINDOW, NOW)
 
 
 def test_old_event_paths_are_the_files_stamped_before_the_cutoff() -> None:
@@ -892,7 +895,7 @@ def test_report_renders_every_metric_and_note() -> None:
         _deployed("2.0.0b1", 7, env="test-pypi", production=False, event_name="pull_request"),
     ]
 
-    report = render_report(events, DECEMBER, WINDOW, NOW, PRODUCTION)
+    report = render_report(events, DECEMBER, WINDOW, NOW)
 
     assert report == (
         "## Deploy report for 2026-12: Early figures\n"
@@ -953,7 +956,7 @@ def test_a_non_production_table_shows_lead_time_of_its_deploys_from_the_default_
         ),
     ]
 
-    report = render_report(events, DECEMBER, WINDOW, NOW, PRODUCTION)
+    report = render_report(events, DECEMBER, WINDOW, NOW)
 
     assert report.split("<details>", 1)[1].split("</details>", 1)[0] == (
         "<summary>Non-production envs (1)</summary>\n"
@@ -974,7 +977,7 @@ def test_a_non_production_table_shows_lead_time_of_its_deploys_from_the_default_
 
 
 def test_report_with_no_events_says_so() -> None:
-    report = render_report([], DECEMBER, WINDOW, NOW, PRODUCTION)
+    report = render_report([], DECEMBER, WINDOW, NOW)
 
     assert report == "## Deploy report for 2026-12: Early figures\n\nNo deploys in this month.\n"
 
@@ -997,7 +1000,7 @@ def test_figures_are_final_once_the_fix_window_after_the_month_has_passed(
     november = month_period("2026-11", now)
 
     assert figures(november, now, timedelta(days=window_days)) == expected
-    assert render_report([], november, timedelta(days=window_days), now, PRODUCTION).startswith(
+    assert render_report([], november, timedelta(days=window_days), now).startswith(
         f"## Deploy report for 2026-11: {expected}\n"
     )
 
@@ -1032,7 +1035,7 @@ def _read(
     git = FakeGit(files, unreadable)
     ctx = context()
     with patch.object(type(ctx), "run", lambda _self, cmd, **kw: git.run(cmd, **kw)):
-        return read_events(ctx, BRANCH), git
+        return read_stored_events(ctx, BRANCH), git
 
 
 def test_read_events_reads_every_file_under_deploys() -> None:
@@ -1086,7 +1089,7 @@ def stored(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Generator[MagicMo
         TIP, events, ("skipped the unreadable deploy event x",), (OLD, NEW, UNREADABLE_OLD)
     )
     with (
-        patch.object(space_module, "read_events", return_value=stored) as read,
+        patch.object(space_module, "read_stored_events", return_value=stored) as read,
         patch.object(space_module, "datetime") as clock,
     ):
         clock.now.return_value = datetime(2027, 1, 5, tzinfo=UTC)

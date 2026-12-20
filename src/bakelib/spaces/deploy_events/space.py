@@ -18,7 +18,7 @@ from bakelib.utils.deploy_units import (
 from .capture import DEPLOY_EVENTS_DIR, NO_CI_CONTEXT_HINT, _DeployEventCaptureSpace
 from .record import RefusedEventsError, record_events
 from .regressed_in import TRAILER, check_body
-from .report import month_period, old_event_paths, read_events, render_report
+from .report import month_period, old_event_paths, read_stored_events, render_report
 
 PR_BODY_ENV = "PR_BODY"
 
@@ -153,15 +153,13 @@ class DeployEventsSpace(_DeployEventCaptureSpace, SubDeployUnitsHook):
             period = month_period(month, now)
         except ValueError as exc:
             raise typer.BadParameter(str(exc), param_hint="--month") from exc
-        stored = read_events(self.ctx, self.bake_data_branch)
+        stored = read_stored_events(self.ctx, self.bake_data_branch)
         for warning in stored.warnings:
             console.warning(warning, markup=False)
         fix_window = timedelta(days=self.deploy_events_fix_window_days)
         ci = self._get_ci_context()
         _publish(
-            render_report(
-                stored.events.values(), period, fix_window, now, self._get_production_envs()
-            ),
+            render_report(stored.events.values(), period, fix_window, now),
             ci.summary_file(),
             dry_run=self.ctx.dry_run,
         )

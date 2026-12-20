@@ -2,7 +2,7 @@ import re
 import statistics
 import subprocess
 from collections import defaultdict
-from collections.abc import Collection, Iterable, Mapping
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import NamedTuple
@@ -79,7 +79,7 @@ class EnvDeploys:
     from_prs: int = 0
 
 
-def read_events(ctx: Context, branch: str) -> StoredEvents:
+def read_stored_events(ctx: Context, branch: str) -> StoredEvents:
     git = Git(ctx)
     tip = fetch_storage_tip(git, branch)
     if tip is None:
@@ -480,7 +480,6 @@ def render_report(
     period: Period,
     fix_window: timedelta,
     now: datetime,
-    production_envs: Collection[str],
 ) -> str:
     versions = _Versions()
     events = [versions.normalize(event) for event in events]
@@ -502,7 +501,7 @@ def render_report(
         if event.kind == "deployed" and event.production and period.holds(event.time)
     }
     production = [pair for pair in table if pair in released]
-    others = [pair for pair in table if pair.env not in production_envs]
+    others = [pair for pair in table if pair not in released]
     lines += [
         f"A fix counts against its release only when deployed within {fix_window.days} days of it.",
         "",
