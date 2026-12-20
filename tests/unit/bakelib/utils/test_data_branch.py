@@ -69,6 +69,7 @@ class FakeGit:
         extra: tuple[str, ...] = (),
         lookalike: bool = False,
         held: str = "",
+        url: str = URL,
         urls: tuple[str, str] = (URL, URL),
         sha_fetch_refused: bool = False,
         tip_gone: bool = False,
@@ -90,6 +91,7 @@ class FakeGit:
         self.extra = extra
         self.lookalike = lookalike
         self.held = held
+        self.url = url
         self.urls = urls
         self.added: list[str] = []
         self.removed: list[str] = []
@@ -129,7 +131,7 @@ class FakeGit:
                 code, out = self.ref_format or (0, args[-1])
                 return done(code, out + "\n")
             case "config":
-                return done(0, URL + "\n")
+                return done(0, self.url + "\n")
             case "remote":
                 return done(0, self.urls["--push" in args] + "\n")
             case "symbolic-ref":
@@ -782,6 +784,57 @@ def test_a_rewrite_to_another_host_or_repo_path_fails_naming_insteadof(
         write(tmp_path, fake, monkeypatch, add={"a.json": source})
 
     assert fake.commands("push") == []
+
+
+WINDOWS_URL = r"C:\Users\runner\remote.git"
+
+
+@pytest.mark.parametrize(
+    "rewritten",
+    [
+        r"file://C:\Users\runner\remote.git",
+        "file:///C:/Users/runner/remote.git",
+        "file:///c:/Users/runner/remote.git/",
+        "FILE://C:/Users/runner/remote",
+        "c:/Users/runner/remote.git",
+    ],
+)
+def test_a_file_url_to_the_same_windows_path_is_allowed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, source: Path, rewritten: str
+) -> None:
+    fake = FakeGit(url=WINDOWS_URL, urls=(rewritten, rewritten))
+
+    assert write(tmp_path, fake, monkeypatch, add={"a.json": source}) == "commit1"
+
+
+@pytest.mark.parametrize(
+    "rewritten",
+    [
+        r"file://D:\Users\runner\remote.git",
+        "file:///C:/Users/runner/other.git",
+        "file://server/C:/Users/runner/remote.git",
+        "ssh://C/Users/runner/remote.git",
+        r"\\server\share\remote.git",
+    ],
+)
+def test_a_rewrite_to_another_windows_path_or_host_fails_naming_insteadof(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, source: Path, rewritten: str
+) -> None:
+    fake = FakeGit(url=WINDOWS_URL, urls=(rewritten, rewritten))
+
+    with pytest.raises(DataBranchError, match=r"insteadOf"):
+        write(tmp_path, fake, monkeypatch, add={"a.json": source})
+
+    assert fake.commands("push") == []
+
+
+def test_a_file_url_to_the_same_posix_path_is_allowed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, source: Path
+) -> None:
+    rewritten = "file:///srv/my%20repo.git"
+    fake = FakeGit(url="/srv/my repo.git", urls=(rewritten, rewritten))
+
+    assert write(tmp_path, fake, monkeypatch, add={"a.json": source}) == "commit1"
 
 
 def test_a_remote_that_is_no_configured_remote_name_fails_saying_so(
