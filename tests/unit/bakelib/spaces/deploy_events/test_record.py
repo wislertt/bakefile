@@ -11,6 +11,7 @@ from bake.utils.settings import bake_settings
 from bakelib.spaces.base.ci_context import CiContext, CiRun
 from bakelib.spaces.deploy_events import DeployEventsSpace, record
 from bakelib.spaces.deploy_events.event import MAX_EVENT_BYTES, DeployEvent
+from bakelib.spaces.deploy_events.space import NO_CI_CONTEXT_HINT
 from bakelib.spaces.github_actions.ci_context import (
     TRIGGER_BRANCH_ENV,
     TRIGGER_EVENT_ENV,
@@ -237,6 +238,22 @@ def test_bake_commits_outside_ci(
     _record(tmp_path)
 
     assert helper.calls[0]["identity"] == DEFAULT_IDENTITY
+
+
+def test_in_ci_with_no_ci_context_it_records_none_and_says_how(
+    tmp_path: Path,
+    helper: FakeHelper,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture,
+) -> None:
+    monkeypatch.setattr(bake_settings, "github_actions", False)
+    monkeypatch.setattr(bake_settings, "ci", True)
+    _write(tmp_path, "a.json", _event().to_json())
+
+    err = _refused(tmp_path, capsys)
+
+    assert NO_CI_CONTEXT_HINT in " ".join(err.split())
+    assert helper.calls == []
 
 
 def test_one_event_in_two_files_is_recorded_once(tmp_path: Path, helper: FakeHelper) -> None:

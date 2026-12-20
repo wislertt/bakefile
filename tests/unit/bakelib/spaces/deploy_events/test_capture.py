@@ -31,6 +31,7 @@ from bakelib.spaces.base.deployable import DEPLOY_PHASES
 from bakelib.spaces.deploy_events import space as space_module
 from bakelib.spaces.deploy_events.changes import ShippedChanges
 from bakelib.spaces.deploy_events.event import Change, DeployEvent
+from bakelib.spaces.deploy_events.space import NO_CI_CONTEXT_HINT
 from bakelib.spaces.github_actions.ci_context import GitHubActionsContext
 from bakelib.spaces.lib.publisher import Publisher
 from bakelib.spaces.lib.space import BaseLibSpace
@@ -568,6 +569,19 @@ class TestSkip:
         result = invoke(PlainFirst(), ["deploy"], real_ctx)
 
         assert result.exit_code == 0, result.output
+        assert not EVENTS.exists()
+
+    def test_in_ci_with_no_ci_context_it_warns_how_to_record(
+        self, real_ctx: Context, github: None
+    ) -> None:
+        _ = github
+        bake_settings.github_actions = False
+        bake_settings.ci = True
+
+        result = invoke(PlainFirst(), ["deploy"], real_ctx)
+
+        assert result.exit_code == 0, result.output
+        assert NO_CI_CONTEXT_HINT in " ".join(_summary(real_ctx).split())
         assert not EVENTS.exists()
 
     @pytest.mark.usefixtures("github")

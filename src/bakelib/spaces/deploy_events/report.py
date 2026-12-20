@@ -9,14 +9,13 @@ from typing import NamedTuple
 
 from bake import Context
 from bakelib.spaces.base._versioning import _semver_normalize
+from bakelib.spaces.github_actions.ci_context import is_github_pull_request
 
 from .changes import STORAGE_FOLDER, Git, fetch_storage_tip
 from .event import NO_LEAD_TIME, DeployEvent
 
 _MONTH = re.compile(r"(\d{4})-(0[1-9]|1[0-2])", re.ASCII)
 _SEMVER = re.compile(r"(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?(?:\+[0-9A-Za-z.-]+)?", re.ASCII)
-# an event recorded before from_pull_request existed came from GitHub Actions
-_LEGACY_PR_EVENT_PREFIX = "pull_request"
 
 
 class DeployKey(NamedTuple):
@@ -278,7 +277,8 @@ def dora_metrics(
 def _from_pull_request(event: DeployEvent) -> bool:
     if event.from_pull_request is not None:
         return event.from_pull_request
-    return event.event_name.startswith(_LEGACY_PR_EVENT_PREFIX)
+    # an event recorded before from_pull_request existed came from GitHub Actions
+    return is_github_pull_request(event.event_name)
 
 
 def deploys_per_env(events: Iterable[DeployEvent], period: Period) -> dict[str, EnvDeploys]:

@@ -12,6 +12,7 @@ import typer
 from bake import Skip, Step, StepOutcome, Steps, Warn, command, console
 from bake.steps.steps import StepFunction
 from bake.ui.run.step import exit_code_of
+from bake.utils.settings import bake_settings
 from bakelib.spaces.base.ci_context import CiContext
 from bakelib.spaces.base.deployable import (
     NO_CHECKS_STEP,
@@ -43,6 +44,10 @@ RECORD_STEP = "record-event"
 PR_BODY_ENV = "PR_BODY"
 # the event fields shipped_changes reads
 LEAD_TIME_FIELDS = frozenset({"sha"})
+NO_CI_CONTEXT_HINT = (
+    "CI is set but the bakebook has no CI context: add GitHubActionsSpace to it, "
+    "or override _get_ci_context() with your CI's CiContext"
+)
 
 
 def _checked_out_sha() -> str:
@@ -80,6 +85,8 @@ class _Recorder:
     def record(self, kind: EventKind) -> StepOutcome | None:
         ci = self.space._get_ci_context()
         if not ci.is_ci:
+            if bake_settings.ci:
+                return Warn(f"Recorded no {kind} event: {NO_CI_CONTEXT_HINT}")
             return Skip("events are recorded only in CI")
         if self.space.ctx.dry_run or self.dry_run:
             return Skip("a dry run records no event")
@@ -178,13 +185,12 @@ class DeployEventsSpace(_DeployableSpace):
             typer.Option(help="Refuse every event whose run_id is not this CI run's id"),
         ] = None,
     ) -> None:
+        ci = self._get_ci_context()
         try:
+            if bake_settings.ci and not ci.is_ci:
+                raise RefusedEventsError([NO_CI_CONTEXT_HINT])
             count, commit = record_events(
-                self.ctx,
-                DEPLOY_EVENTS_DIR,
-                self.bake_data_branch,
-                run_id=run_id,
-                ci=self._get_ci_context(),
+                self.ctx, DEPLOY_EVENTS_DIR, self.bake_data_branch, run_id=run_id, ci=ci
             )
         except RefusedEventsError as refused:
             for problem in refused.problems:

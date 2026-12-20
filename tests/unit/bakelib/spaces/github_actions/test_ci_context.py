@@ -77,7 +77,8 @@ def test_github_actions_commits_as_its_bot_and_fetches_pull_request_heads() -> N
     ("event_name", "expected"),
     [
         ("pull_request", True),
-        ("pull_request_target", True),
+        ("pull_request_review", True),
+        ("pull_request_target", False),
         ("push", False),
         ("workflow_dispatch", False),
     ],
@@ -95,6 +96,7 @@ def test_a_pull_request_run_is_one_of_github_s_pull_request_events(
         ("workflow_dispatch", "feature", "workflow_dispatch", "refs/heads/feature"),
         ("workflow_dispatch", "v1.2.3", "workflow_dispatch", "refs/tags/v1.2.3"),
         ("pull_request", "feature", "pull_request", "refs/pull/7/merge"),
+        ("pull_request_target", "main", "pull_request_target", "refs/heads/main"),
     ],
 )
 def test_an_event_of_the_recorded_run_has_no_trigger_problem(
@@ -112,6 +114,7 @@ def test_an_event_of_the_recorded_run_has_no_trigger_problem(
         ("pull_request", "push", "refs/heads/main", "its event_name 'push' is not the run's"),
         ("push", "push", "refs/heads/feature", "is not the run's branch 'main'"),
         ("pull_request", "pull_request", "refs/heads/main", "is not a pull request's"),
+        ("pull_request_target", "pull_request_target", "refs/pull/7/merge", "is not the run's"),
     ],
 )
 def test_an_event_another_run_claims_has_a_trigger_problem(

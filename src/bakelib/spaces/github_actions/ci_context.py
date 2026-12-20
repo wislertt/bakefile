@@ -20,7 +20,16 @@ STEP_SUMMARY_ENV = "GITHUB_STEP_SUMMARY"
 TRIGGER_EVENT_ENV = "WORKFLOW_RUN_EVENT"
 TRIGGER_BRANCH_ENV = "WORKFLOW_RUN_HEAD_BRANCH"
 PULL_REQUEST_EVENT_PREFIX = "pull_request"
+# runs the base branch's code on its ref, so a deploy from it is not from the pull request
+BASE_BRANCH_PULL_REQUEST_EVENT = "pull_request_target"
 _PULL_REQUEST_REF = re.compile(r"refs/pull/\d{1,20}/(?:merge|head)", re.ASCII)
+
+
+def is_github_pull_request(event_name: str) -> bool:
+    return (
+        event_name.startswith(PULL_REQUEST_EVENT_PREFIX)
+        and event_name != BASE_BRANCH_PULL_REQUEST_EVENT
+    )
 
 
 class GitHubActionsContext(CiContext):
@@ -47,7 +56,7 @@ class GitHubActionsContext(CiContext):
         return Path(summary) if summary else None
 
     def is_pull_request(self, event_name: str) -> bool:
-        return event_name.startswith(PULL_REQUEST_EVENT_PREFIX)
+        return is_github_pull_request(event_name)
 
     def trigger_problem(self, event_name: str, ref: str) -> str | None:
         trigger = os.environ.get(TRIGGER_EVENT_ENV)

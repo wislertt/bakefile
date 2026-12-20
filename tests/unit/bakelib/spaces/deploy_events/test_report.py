@@ -593,6 +593,16 @@ class TestDeploysPerEnv:
 
         assert (row.from_main, row.from_prs) == (1, 1)
 
+    def test_an_event_recorded_before_the_mark_counts_pull_request_target_from_main(self) -> None:
+        events = [
+            _deployed("1.0.0", 2, event_name="pull_request_target"),
+            _deployed("1.0.1", 3, event_name="pull_request"),
+        ]
+
+        (row,) = deploys_per_env(events, DECEMBER).values()
+
+        assert (row.from_main, row.from_prs) == (1, 1)
+
     def test_pre_releases_stay_out_of_dora(self) -> None:
         events = [_deployed("1.1.0rc1", 4, event_name="pull_request", production=False)]
 

@@ -7,6 +7,7 @@ import typer
 
 from bake import context
 from bake.ui.logger import strip_ansi
+from bake.utils.settings import bake_settings
 from bakelib.spaces.deploy_events import DeployEventsSpace
 from bakelib.spaces.deploy_events.event import DeployEvent, EventKind
 
@@ -25,6 +26,8 @@ def isolate_git_config(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     config.write_text("[user]\n\tname = Test\n\temail = test@example.com\n", encoding="utf-8")
     monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(config))
     monkeypatch.setenv("GIT_CONFIG_NOSYSTEM", "1")
+    # a CI host sets CI, which makes a Space with no CI context refuse to record
+    monkeypatch.setattr(bake_settings, "ci", False)
 
 
 def _event(env: str, kind: EventKind) -> DeployEvent:
