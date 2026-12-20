@@ -1,0 +1,3 @@
+- **Coding standards**: `tests/unit/bakelib/spaces/base/test_lint_machine_lock.py` freed a held lock with `threading.Timer(0.3, ...)` started before `context()` and `lint()`, so a Windows runner slower than 0.3s to reach the step found the lock free and failed with no waiting line; the waiter now frees it from `_describe_holder`. `tests/unit/bake/ui/run/test_run.py:2858` still syncs with `threading.Timer(0.25, ...)`.
+- **Automated checks**: `flaky_on_windows_ci` in `tests/utils/misc.py` masked the race; the failing CI log for the test shows one holder cycle only, so its retries did not save it.
+- **Read**: `AGENTS.md`, `docs/agents/debrief.md`
