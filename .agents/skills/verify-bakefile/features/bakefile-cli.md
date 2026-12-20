@@ -21,7 +21,7 @@ Preconditions:
 
 - **Which.** Run `bakefile which`. Exit code `0`; the `Invoked Python` line is under `$RUN/built/` and the `Reinvoked Python` line under `$RUN/leetcode-py/.venv`, both `0.0.0+checkout`.
 - **Lint.** Run `bakefile lint -b`. Exit code `0`: ruff format, ruff check and ty pass on `bakefile.py`.
-- **Alias.** Run `bf which`. Same output as `bakefile which`.
+- **Alias.** `test_bf_is_bakefile` covers it on Ubuntu only; on another OS run `bf which`. Same output as `bakefile which`.
 
 ## Gotchas
 

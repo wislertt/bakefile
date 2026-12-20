@@ -30,30 +30,30 @@ Each feature file starts with an H1 title and one paragraph on the user-visible 
 
 `e2e` marks a sub-feature `bake test-e2e` covers against the built wheel (the test that covers it in brackets); `drive` marks one this skill drives by hand.
 
-| Feature                                 | Sub-feature          | Mark                                       |
-| --------------------------------------- | -------------------- | ------------------------------------------ |
-| [Run a task](./run-task.md)             | `task-project`       | e2e (`startup/test_project_states.py`)     |
-|                                         | `task-inline`        | e2e (`startup/test_inline.py`)             |
-|                                         | `task-selection`     | e2e (`startup/test_bakefile_selection.py`) |
-|                                         | `task-exit-codes`    | e2e (`startup/test_exit_codes.py`)         |
-|                                         | `task-nested`        | e2e (`startup/test_nested.py`)             |
-|                                         | `task-version-pair`  | e2e (`startup/test_version_pairs.py`)      |
-|                                         | `version`            | e2e (`startup/test_sandbox.py`)            |
-|                                         | `task-downstream`    | drive                                      |
-| [Manage bakefile.py](./bakefile-cli.md) | `bf-env`             | e2e (`startup/test_version_pairs.py`)      |
-|                                         | `bf-which`           | drive                                      |
-|                                         | `bf-lint`            | drive                                      |
-|                                         | `bf-alias`           | drive                                      |
-| [Set up a repo](./setup-dev.md)         | `setup-example`      | e2e (`examples/test_python_package.py`)    |
-|                                         | `setup-downstream`   | drive                                      |
-| [Update a repo](./update.md)            | `update-example`     | e2e (`examples/test_python_package.py`)    |
-|                                         | `update-downstream`  | drive                                      |
-| [Lint](./lint.md)                       | `lint-example`       | e2e (`examples/test_python_package.py`)    |
-|                                         | `lint-downstream`    | drive                                      |
-| [Test](./test.md)                       | `test-example`       | e2e (`examples/test_python_package.py`)    |
-|                                         | `test-downstream`    | drive                                      |
-| [Managed content](./managed-content.md) | `mc-check`           | drive                                      |
-|                                         | `mc-refresh`         | drive                                      |
-| [Clean](./clean.md)                     | `clean`, `clean-all` | e2e (`bakelib/test_clean.py`)              |
-| [Deploy](./deploy.md)                   | `deploy-auth`        | e2e (`registry/test_publish_auth.py`)      |
-|                                         | `deploy-plan`        | drive                                      |
+| Feature                                 | Sub-feature          | Mark                                                                     |
+| --------------------------------------- | -------------------- | ------------------------------------------------------------------------ |
+| [Run a task](./run-task.md)             | `task-project`       | e2e (`startup/test_project_level.py`, `startup/test_project_states.py`)  |
+|                                         | `task-inline`        | e2e (`startup/test_inline.py`)                                           |
+|                                         | `task-selection`     | e2e (`startup/test_bakefile_selection.py`)                               |
+|                                         | `task-exit-codes`    | e2e (`startup/test_exit_codes.py`)                                       |
+|                                         | `task-nested`        | e2e (`startup/test_nested.py`)                                           |
+|                                         | `task-version-pair`  | e2e (`startup/test_version_pairs.py`)                                    |
+|                                         | `version`            | e2e (`startup/test_sandbox.py`)                                          |
+|                                         | `task-downstream`    | drive                                                                    |
+| [Manage bakefile.py](./bakefile-cli.md) | `bf-env`             | e2e (`startup/test_project_level.py`)                                    |
+|                                         | `bf-which`           | drive                                                                    |
+|                                         | `bf-lint`            | drive                                                                    |
+|                                         | `bf-alias`           | e2e (`startup/test_project_states.py::test_bf_is_bakefile`, Ubuntu only) |
+| [Set up a repo](./setup-dev.md)         | `setup-example`      | e2e (`examples/test_python_package.py`)                                  |
+|                                         | `setup-downstream`   | drive                                                                    |
+| [Update a repo](./update.md)            | `update-example`     | e2e (`examples/test_python_package.py`)                                  |
+|                                         | `update-downstream`  | drive                                                                    |
+| [Lint](./lint.md)                       | `lint-example`       | e2e (`examples/test_python_package.py`, by `check-setup-dev`)            |
+|                                         | `lint-downstream`    | drive                                                                    |
+| [Test](./test.md)                       | `test-example`       | e2e (`examples/test_python_package.py`, by `check-setup-dev`)            |
+|                                         | `test-downstream`    | drive                                                                    |
+| [Managed content](./managed-content.md) | `mc-check`           | drive                                                                    |
+|                                         | `mc-refresh`         | drive                                                                    |
+| [Clean](./clean.md)                     | `clean`, `clean-all` | e2e (`bakelib/test_clean.py`)                                            |
+| [Deploy](./deploy.md)                   | `deploy-auth`        | e2e (`registry/test_publish_auth.py`)                                    |
+|                                         | `deploy-plan`        | drive                                                                    |
