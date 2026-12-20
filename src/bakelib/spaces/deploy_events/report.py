@@ -150,12 +150,9 @@ class _History:
     def failure(self, deploy: DeployEvent) -> Failure | None:
         later = self._later(deploy)
         tag = f"v{deploy.version}"
+        first = self._first_of_version(deploy)
         fixes = [
-            d
-            for d in later
-            if tag in d.fixes
-            and d.time - deploy.time <= self.fix_window
-            and self._first_of_version(deploy)
+            d for d in later if first and tag in d.fixes and d.time - deploy.time <= self.fix_window
         ]
         check_failed = self.check_failed(deploy)
         if not check_failed and not fixes:
