@@ -3137,8 +3137,9 @@ class TestDeployEvents:
         job = workflow["jobs"]["record-deploy-events"]
         assert job["if"] == (
             "${{ github.event.workflow_run.head_repository.full_name == github.repository"
-            " && github.event.workflow_run.actor.type != 'Bot'"
-            " && github.event.workflow_run.triggering_actor.type != 'Bot' }}"
+            " && (github.event.workflow_run.event != 'pull_request'"
+            " || (github.event.workflow_run.actor.type != 'Bot'"
+            " && github.event.workflow_run.triggering_actor.type != 'Bot')) }}"
         )
         assert job["permissions"] == {"actions": "read", "contents": "write"}
         assert "with" not in _step(job, "checkout")

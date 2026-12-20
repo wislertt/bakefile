@@ -21,8 +21,8 @@ defaults:
 jobs:
     record-deploy-events:
         name: record-deploy-events
-        # the run's events are untrusted data; a fork's or a bot's run is not recorded at all
-        if: ${{ github.event.workflow_run.head_repository.full_name == github.repository && github.event.workflow_run.actor.type != 'Bot' && github.event.workflow_run.triggering_actor.type != 'Bot' }}
+        # the run's events are untrusted data; a run from a fork or a bot's pull request is not recorded at all
+        if: ${{ github.event.workflow_run.head_repository.full_name == github.repository && (github.event.workflow_run.event != 'pull_request' || (github.event.workflow_run.actor.type != 'Bot' && github.event.workflow_run.triggering_actor.type != 'Bot')) }}
         permissions:
             actions: read # download the artifacts of the ci or cd run
             contents: write # commit the deploy events to the storage branch
