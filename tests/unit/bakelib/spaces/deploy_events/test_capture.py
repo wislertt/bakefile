@@ -31,7 +31,7 @@ from bakelib.spaces.base.deployable import DEPLOY_PHASES
 from bakelib.spaces.deploy_events import space as space_module
 from bakelib.spaces.deploy_events.changes import ShippedChanges
 from bakelib.spaces.deploy_events.event import Change, DeployEvent
-from bakelib.spaces.deploy_events.space import NO_CI_CONTEXT_HINT
+from bakelib.spaces.deploy_events.space import NO_CI_CONTEXT_HINT, event_file_name
 from bakelib.spaces.github_actions.ci_context import GitHubActionsContext
 from bakelib.spaces.lib.publisher import Publisher
 from bakelib.spaces.lib.space import BaseLibSpace
@@ -956,8 +956,42 @@ class TestDeployUnit:
             result = invoke(space, ["deploy"], real_ctx)
             assert result.exit_code == 0, result.output
 
-        names = sorted(path.name.split("-", 1)[1] for path in EVENTS.iterdir())
-        assert names == ["api-default-none-deployed.json", "site-default-none-deployed.json"]
+        names = sorted(path.name.split("~", 1)[1] for path in EVENTS.iterdir())
+        assert names == ["api~default~none~deployed.json", "site~default~none~deployed.json"]
+
+    @pytest.mark.parametrize(
+        ("first", "second"),
+        [
+            ({"unit": "api-prod", "env": "eu"}, {"unit": "api", "env": "prod-eu"}),
+            ({"unit": "a/b", "env": "c"}, {"unit": "a", "env": "b-c"}),
+            ({"env": "eu", "version": "1.0.0-rc.1"}, {"env": "eu-1.0.0", "version": "rc.1"}),
+        ],
+    )
+    def test_distinct_fields_never_share_a_file_name(
+        self, first: dict[str, str], second: dict[str, str]
+    ) -> None:
+        def name(fields: dict[str, str]) -> str:
+            return event_file_name(
+                DeployEvent.model_validate(
+                    {
+                        "repo": "octo/widgets",
+                        "env": "prod",
+                        "version": "1.0.0",
+                        "sha": SHA,
+                        "ref": "refs/heads/main",
+                        "event_name": "push",
+                        "kind": "deployed",
+                        "time": "2026-12-20T00:00:00Z",
+                        "run_id": "1",
+                        "run_attempt": "1",
+                        "run_url": "",
+                        "production": True,
+                    }
+                    | fields
+                )
+            )
+
+        assert name(first) != name(second)
 
     def test_the_units_are_the_bakebook_s_own_by_default(self) -> None:
         assert ServiceFirst()._get_deploy_units() == {"api"}
@@ -995,8 +1029,8 @@ class TestDeployUnit:
 
         invoke(CheckedFirst(), ["deploy"], context(chdir=folder, dry_run=False))
 
-        assert [path.name.split("-", 1)[1] for path in EVENTS.iterdir()] == [
-            "services~api-default-none-deployed.json"
+        assert [path.name.split("~", 1)[1] for path in EVENTS.iterdir()] == [
+            "services~api~default~none~deployed.json"
         ]
 
 
@@ -1019,8 +1053,8 @@ class TestSemVer:
 
         assert result.exit_code == 0, result.output
         assert [(e["version"], e["production"]) for e in _events()] == [(stored, production)]
-        assert [path.name.split("-", 1)[1] for path in EVENTS.iterdir()] == [
-            f"default-{registry}-{stored}-deployed.json"
+        assert [path.name.split("~", 1)[1] for path in EVENTS.iterdir()] == [
+            f"default~{registry}~{stored}~deployed.json"
         ]
 
     def test_a_deploy_and_its_check_store_one_version(self, real_ctx: Context) -> None:

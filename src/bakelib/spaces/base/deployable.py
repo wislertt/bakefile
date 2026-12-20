@@ -50,9 +50,13 @@ def deploy_unit(service_name: str | None, *, has_env: bool, folder: str = "") ->
     return ENV_UNIT if has_env else DEFAULT_UNIT
 
 
-# a file or artifact name cannot hold "/", and no unit holds "~"
+# no unit, Env, version, kind or Registry holds "~", so only the unit's "/" adds one
+NAME_SEPARATOR = "~"
+
+
+# a file or artifact name cannot hold "/"
 def deploy_unit_in_name(unit: str) -> str:
-    return unit.replace("/", "~")
+    return unit.replace("/", NAME_SEPARATOR)
 
 
 # the two kinds share commands but not builder signatures, so neither subclasses the other

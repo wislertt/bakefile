@@ -3,7 +3,7 @@ from collections.abc import Collection, Mapping
 from typing import TYPE_CHECKING, NamedTuple
 
 from bakelib.managed_content import ManagedContentError, ManagedFile
-from bakelib.spaces.base.deployable import deploy_unit_in_name
+from bakelib.spaces.base.deployable import NAME_SEPARATOR, deploy_unit_in_name
 from bakelib.spaces.base.steps import (
     DIST_DOWNLOAD_DIRS,
     DeployJob,
@@ -71,7 +71,7 @@ UPLOAD_EVENT = """
   if: ${{{{ !cancelled() }}}}
   uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
   with:
-      name: deploy-event-{unit}-${{{{ env.REGISTRY }}}}-${{{{ github.run_attempt }}}}
+      name: deploy-event-{unit}{sep}${{{{ env.REGISTRY }}}}{sep}${{{{ github.run_attempt }}}}
       path: deploy-events/
       if-no-files-found: ignore
       retention-days: 7 # record-deploy-events reads it when the run completes
@@ -303,7 +303,7 @@ def deploy_steps(registry_job: RegistryJob, install: str, config: DeployStepsCon
         + (f"\n{check}" if check else "")
         + f"{{% editable {config.steps_block} %}}\n{{% endeditable %}}\n"
         + (
-            UPLOAD_EVENT.format(unit=deploy_unit_in_name(config.event_unit))
+            UPLOAD_EVENT.format(unit=deploy_unit_in_name(config.event_unit), sep=NAME_SEPARATOR)
             if records_events
             else ""
         )

@@ -17,6 +17,7 @@ from bake.utils.settings import bake_settings
 from bakelib.spaces.base._versioning import _semver_normalize
 from bakelib.spaces.base.ci_context import CiContext
 from bakelib.spaces.base.deployable import (
+    NAME_SEPARATOR,
     NO_CHECKS_STEP,
     SETTLE_PHASE,
     DeployCommand,
@@ -130,12 +131,16 @@ class _Recorder:
         return self.record("check-failed" if self.failed else "check-passed")
 
 
+def event_file_name(event: DeployEvent) -> str:
+    stamp = event.time.strftime("%Y%m%dT%H%M%SZ")
+    unit = deploy_unit_in_name(event.unit)
+    fields = (stamp, unit, event.env, event.version or "none", event.kind)
+    return f"{NAME_SEPARATOR.join(fields)}.json"
+
+
 def _write(event: DeployEvent) -> Path:
     DEPLOY_EVENTS_DIR.mkdir(exist_ok=True)
-    stamp = event.time.strftime("%Y%m%dT%H%M%SZ")
-    version = event.version or "none"
-    unit = deploy_unit_in_name(event.unit)
-    path = DEPLOY_EVENTS_DIR / f"{stamp}-{unit}-{event.env}-{version}-{event.kind}.json"
+    path = DEPLOY_EVENTS_DIR / event_file_name(event)
     with path.open("x", encoding="utf-8") as file:
         file.write(event.to_json())
     return path

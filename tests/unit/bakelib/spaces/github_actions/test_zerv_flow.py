@@ -3107,7 +3107,7 @@ UPLOAD_EVENT = {
     "if": "${{ !cancelled() }}",
     "uses": "actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9",
     "with": {
-        "name": "deploy-event-default-${{ env.REGISTRY }}-${{ github.run_attempt }}",
+        "name": "deploy-event-default~${{ env.REGISTRY }}~${{ github.run_attempt }}",
         "path": "deploy-events/",
         "if-no-files-found": "ignore",
         "retention-days": 7,
@@ -3156,7 +3156,7 @@ class TestDeployEvents:
 
         for job in _deploy_jobs_of(workflow).values():
             assert job["steps"][-1]["with"]["name"] == (
-                "deploy-event-api-${{ env.REGISTRY }}-${{ github.run_attempt }}"
+                "deploy-event-api~${{ env.REGISTRY }}~${{ github.run_attempt }}"
             )
 
     def test_a_unit_holding_a_slash_uploads_under_a_tilde(self, tmp_path: Path) -> None:
@@ -3164,7 +3164,7 @@ class TestDeployEvents:
 
         for job in _deploy_jobs_of(workflow).values():
             assert job["steps"][-1]["with"]["name"] == (
-                "deploy-event-services~api-${{ env.REGISTRY }}-${{ github.run_attempt }}"
+                "deploy-event-services~api~${{ env.REGISTRY }}~${{ github.run_attempt }}"
             )
 
     @pytest.mark.parametrize(
