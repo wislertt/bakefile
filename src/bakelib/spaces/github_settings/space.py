@@ -244,11 +244,13 @@ class GitHubSettingsSpace(_GitHubDeclarationsSpace):
 
 class SquashMergeGitHubSettingsSpace(GitHubSettingsSpace):
     def _get_github_repository_settings(self) -> list[GitHubRepositorySetting]:
+        # deploy events read the Regressed-in trailer the PR body carries to the default branch
+        message = "PR_BODY" if self._records_deploy_events() else "COMMIT_MESSAGES"
         return [
             *super()._get_github_repository_settings(),
             GitHubRepositorySetting("allow_squash_merge", True),
             GitHubRepositorySetting("allow_merge_commit", False),
             GitHubRepositorySetting("allow_rebase_merge", False),
             GitHubRepositorySetting("squash_merge_commit_title", "PR_TITLE"),
-            GitHubRepositorySetting("squash_merge_commit_message", "PR_BODY"),
+            GitHubRepositorySetting("squash_merge_commit_message", message),
         ]

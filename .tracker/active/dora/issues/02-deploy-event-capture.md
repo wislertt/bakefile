@@ -22,7 +22,7 @@ Status: resolved
 
 - [x] With `DeployEventsSpace` listed before or after a stack Space, `deploy` and `check-deploy` both carry the record step (tested both orders, for a plain, a versioned and a Library deployable).
 - [x] Without it, the steps and files written are today's, apart from the empty `settle` phase.
-- [ ] Without the opt-in, `deploy --plan` shows the `settle` phase, empty, and a step a bakebook adds `at="settle"` runs after every part-1 step.
+- [x] Without the opt-in, `deploy --plan` shows the `settle` phase once it has a step (bake hides an empty phase), and a step a bakebook adds `at="settle"` runs after every part-1 step.
 - [x] A passing `deploy` writes one `deployed` file, before any `settle` step runs; a `deploy` whose part 1 fails writes none.
 - [x] A `deploy` with no `settle` steps and no checks still writes `deployed`.
 - [x] A failing `settle` step writes one `check-failed` file after the `deployed` file, even though `deploy` is `fail_fast`; `deploy` still exits non-zero and its tally shows the failure; two failing parallel `settle` steps still write one `check-failed`.
@@ -45,3 +45,4 @@ Status: resolved
 
 - 2026-12-19, implement run: built as specified, except: `deploy --plan` hides the empty `settle` phase (bake hides every phase with no step; the box stays open, the phase is there and shows once it has a step), part 1 is a phase named `send`, and the `_get_production_envs()` default sits on `_DeployableSpace` so a stack's override wins in any base order. See the spec's Further Notes.
 - 2026-12-19, review fix: an unreadable `GITHUB_*` value or HEAD now writes the event with that field empty and `lead_time_source: none`, as the last box says; a `deploy` with no part-1 step now writes `deployed`.
+- 2026-12-20, final review fix: the third box is amended to the shipped behaviour and ticked: `deploy --plan` shows `settle` once it has a step.
