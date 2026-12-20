@@ -1,3 +1,3 @@
 - **Automated checks**: `tests/e2e/examples/test_python_package.py` now drops every activated mise folder from PATH, puts mise's shims and a failing `node` ahead of the rest, and empties the global mise config, so only the example's own `node` can run `oxfmt`; with the node addition in `src/bakelib/utils/_mise.py` disabled, `check-setup-dev` fails with `node: not found`.
 - **Coding standards**: mise reads `.nvmrc` and `.node-version` only for tools listed in `idiomatic_version_file_enable_tools`, empty by default; when it does, `mise list --local --current --json` already reports `node`, so `add_missing_mise_tools` adds no node (`tests/integration/fixtures/bakelib/test_mise_idiomatic_node.py`).
-- **Read**: `AGENTS.md`, `CONTRIBUTING.md`, `CODING_STANDARDS.md`, `tests/README.md`, `docs/agents/debrief.md`.
+- **Read**: `CONTRIBUTING.md`, `CODING_STANDARDS.md`, `tests/README.md`, `docs/agents/debrief.md`.
