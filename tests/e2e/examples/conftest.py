@@ -6,6 +6,8 @@ from pathlib import Path
 
 import pytest
 
+from tests.utils.startup_e2e import BuiltBakefile
+
 REPO_ROOT = Path(__file__).parents[3]
 
 
@@ -26,7 +28,9 @@ def pin_brew_formulas_on_ci() -> None:
 
 
 @pytest.fixture
-def python_package_copy(tmp_path: Path, examples_python_package_dir: Path) -> Path:
+def python_package_copy(
+    tmp_path: Path, examples_python_package_dir: Path, built_bakefile: BuiltBakefile
+) -> Path:
     # bake update rewrites uv.lock; run in a copy so the checked-in example stays clean
     dest = tmp_path / "python-package"
     shutil.copytree(
@@ -36,9 +40,13 @@ def python_package_copy(tmp_path: Path, examples_python_package_dir: Path) -> Pa
             ".venv", "htmlcov", "__pycache__", ".coverage", "coverage.xml"
         ),
     )
-    for name in ("pyproject.toml", "uv.lock"):
-        path = dest / name
-        path.write_text(path.read_text().replace('"../../"', f'"{REPO_ROOT}"'))
+    # the built wheel in place of the editable checkout the example points at
+    subprocess.run(
+        ["uv", "add", "--no-sync", f"bakefile[lib] @ {built_bakefile.wheel.as_posix()}"],
+        cwd=dest,
+        capture_output=True,
+        check=True,
+    )
     shutil.copy(REPO_ROOT / ".pre-commit-config.yaml", dest)
     subprocess.run(["git", "init", "-q"], cwd=dest, check=True)
     return dest

@@ -1,4 +1,3 @@
-import importlib.metadata
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -47,7 +46,7 @@ def fail():
 class Pair:
     project: Path
     env_version: str
-    # None runs the checkout's wrappers
+    # None runs the built wheel's wrappers
     release_wrappers: Path | None = None
 
     def command(self, name: str) -> str:
@@ -68,7 +67,7 @@ def old_first(sandbox: StartupSandbox, last_release_wheel: Path) -> Pair:
     wrappers = build_release_wrappers(sandbox, last_release_wheel)
     return Pair(
         project=project,
-        env_version=importlib.metadata.version("bakefile"),
+        env_version=sandbox.bakefile.version,
         release_wrappers=wrappers,
     )
 
@@ -89,9 +88,9 @@ def test_bake_reinvokes_into_a_script_env_of_another_version(pair: Pair, run_cel
 
     assert run.result.returncode == 0, run.result.stderr
     _ran_in_script_env(run.result.stdout, pair)
-    # what a release writes to the trace varies by version, so assert only the checkout's side
-    checkout = "first" if pair.release_wrappers is None else "reinvoked"
-    assert checkout in run.roles
+    # what a release writes to the trace varies by version, so assert only the built wheel's side
+    built = "first" if pair.release_wrappers is None else "reinvoked"
+    assert built in run.roles
     if pair.release_wrappers is None:
         reinvoke = [
             line["argv"]

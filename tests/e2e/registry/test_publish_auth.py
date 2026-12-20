@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from tests.utils.startup_e2e import REPO_ROOT, StartupSandbox, build_project_level, venv_command
+from tests.utils.startup_e2e import StartupSandbox, build_project_level, venv_command
 
 AUTH_FAILED = "Authentication failed"
 
@@ -56,7 +56,9 @@ def test_a_rejected_token_fails_a_test_pypi_deploy_as_an_auth_failure(
     with (project / "pyproject.toml").open("a", encoding="utf-8") as pyproject:
         pyproject.write(TEST_PYPI_INDEX)
     (project / "bakefile.py").write_text(_bakefile("PythonLibSpace"), encoding="utf-8")
-    sandbox.run(["uv", "add", "--dev", f"bakefile[lib] @ {REPO_ROOT.as_posix()}"], cwd=project)
+    sandbox.run(
+        ["uv", "add", "--dev", f"bakefile[lib] @ {sandbox.bakefile.wheel.as_posix()}"], cwd=project
+    )
     token = f"pypi-AgEIcHlwaS5vcmc{secrets.token_urlsafe(48)}"
 
     result = _bake(

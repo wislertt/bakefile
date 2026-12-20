@@ -26,12 +26,15 @@ def test_clean_removes_the_venv_bake_runs_from_and_non_ascii_names(
 ) -> None:
     project = build_project_level(own_sandbox, "project", bakefile=CLEAN_BAKEFILE, extras=("lib",))
     own_sandbox.run(["git", "init", "--quiet"], cwd=project)
-    (project / ".gitignore").write_text(".venv/\n*.log\n", encoding="utf-8")
+    (project / ".gitignore").write_text(".venv/\n*.log\n.env\n", encoding="utf-8")
     (project / "café.log").write_text("", encoding="utf-8")
+    (project / ".env").write_text("", encoding="utf-8")
 
     run = run_cell(["bake", *args], cwd=project, sandbox=own_sandbox)
 
     assert run.result.returncode == 0, run.result.stderr
     assert "Traceback" not in run.result.stderr
     assert not (project / "café.log").exists()
+    # .env is a default exclude, which only --all removes
+    assert (project / ".env").exists() == ("--all" not in args)
     assert _wait_until_gone(project / ".venv")

@@ -1,0 +1,3 @@
+- **Automated checks**: `tests/e2e/examples/test_python_package.py` dropped every PATH entry with a `mise` folder, which on Ubuntu CI held the `mise` binary itself (`jdx/mise-action` installs it in `~/.local/share/mise/bin`), so `setup-dev` failed with `mise: not found`; local runs pass because Homebrew's `mise` sits outside any `mise` folder.
+- **Information access**: `gh run view --job <id> --log-failed` returns nothing while the run is in progress; `gh api --allow-escape-sequences repos/<owner>/<repo>/actions/jobs/<id>/logs` reads a finished job's log during the run.
+- **Read**: `AGENTS.md`, `docs/agents/debrief.md`
