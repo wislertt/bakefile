@@ -17,7 +17,7 @@ Preconditions:
 
 - `setup-dev` passed in `$RUN/leetcode-py` and its result is staged (`git add -A`).
 
-- **Update.** Run `bake update -f -v > "$RUN/evidence/update.log" 2>&1; echo "exit=$?" >> "$RUN/evidence/update.log"`. Exit code `0`, the summary ends `✓ update  10 passed`.
+- **Update.** Run `bake update -f -v > "$RUN/evidence/update.log" 2>&1; echo "exit=$?" >> "$RUN/evidence/update.log"`. Exit code `0`, the summary reads `✓ update  10 passed, 3 not run` (counts may move with leetcode-py; a `✓` line with no `failed` passes).
 - **What it changed.** Run `git diff --stat > "$RUN/evidence/update-diffstat.txt"`. Expect `uv.lock`, `bake.lock` and action pins in `.github/workflows/`; `uv.lock` keeps `bakefile` at `0.0.0+checkout` from the wheel path.
 - **Baseline.** Then `git add -A`.
 

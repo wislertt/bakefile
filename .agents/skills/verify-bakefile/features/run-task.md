@@ -25,7 +25,7 @@ Preconditions:
 
 - The Doctor passes in `$RUN/leetcode-py`.
 
-- **Downstream task.** Run `bake tools > "$RUN/evidence/run-task-tools.log" 2>&1; echo "exit=$?" >> "$RUN/evidence/run-task-tools.log"`. Exit code `0`; the output lists the tools on the project's path (`bake`, `bakefile`, `bun`, `arbitre`, `pre-commit`).
+- **Downstream task.** Run `bake tools > "$RUN/evidence/run-task-tools.log" 2>&1; echo "exit=$?" >> "$RUN/evidence/run-task-tools.log"`. Exit code `0`; the output lists the tools on the project's path, among them `bake`, `bakefile`, `bun`, `arbitre` and `pre-commit`.
 - **Task list.** Run `bake --help`. The command list holds the Space commands (`setup-dev`, `update`, `lint`, `test`, `managed-content`) and leetcode-py's own (`p-gen`, `check-consistency`). `check-consistency` and `gen-all-problems` rewrite `leetcode/`, so the downstream task driven is `tools`.
 
 ## Gotchas

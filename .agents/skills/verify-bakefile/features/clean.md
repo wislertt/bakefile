@@ -15,7 +15,7 @@
 
 Preconditions:
 
-- Covered by `tests/e2e/bakelib/test_clean.py` against the built wheel; drive it only when a change touches `CleanUtils` and the e2e tests miss the case.
+- Covered by `tests/e2e/bakelib/test_clean.py` against the built wheel, `--all` and the default excludes included, so a full sweep takes `clean` and `clean-all` from CI's `test-e2e` and drives neither. Drive `clean` only when a change touches `CleanUtils` and the e2e tests miss the case; a leetcode-py clone holds none of the default excludes, so `clean --all` there shows nothing `clean` does not.
 
 - **Clean.** In the clone, after `bake test`, run `bake clean`. Exit code `0`; `git status --short --ignored` lists no `htmlcov/`, `.coverage` or `.venv/`.
 

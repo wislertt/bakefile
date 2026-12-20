@@ -36,7 +36,7 @@ Run before the first drive and after any failed one:
 . "$RUN/env.sh" && cd "$RUN/leetcode-py" && command -v bake bakefile bf && bake --version
 ```
 
-Pass only when every path is under `$RUN/built/` and `bake --version` prints `bake 0.0.0+checkout from $RUN/leetcode-py/.venv/...`: the first process is the installed wheel, and the project's environment runs the same build. A path inside the checkout or a plain `0.0.0` means the checkout is being driven: stop.
+Pass only when every path is under `$RUN/built/built/bin/` and `bake --version` prints `bake 0.0.0+checkout from $RUN/leetcode-py/.venv/...`: the first process is the installed wheel, and the project's environment runs the same build. A path inside the checkout or a plain `0.0.0` means the checkout is being driven: stop.
 
 ## E2E first
 
@@ -78,7 +78,7 @@ Then `git status --short` and `git diff --stat` in the clone: `update -f` may re
 
 - Touched features, before a PR is called ready: the features whose entry points the branch changes (`git diff main...HEAD`), driven as above.
 - E2E in CI on every PR: the `test-e2e` job of `.github/workflows/test.yml` runs `bake test-e2e`, against the built wheel.
-- Every feature, before each release. Every merge to `main` can release to PyPI (semantic-release in `cd.yml`), so the full sweep runs before the merge the user approves. The cadence of the full sweep is the user's call, set on the measured cost of a run.
+- Every feature, before each release: every sub-feature marked `drive`, with the `e2e` marks taken from CI. Every merge to `main` can release to PyPI (semantic-release in `cd.yml`), so the full sweep runs before the merge the user approves. The cadence of the full sweep is the user's call, set on the measured cost of a run.
 - A feature's map entry is updated inside the PR that changes the feature, through `maintain-verification-skill` (in agent-home's `.agents/skills/`).
 
 ## Wrong turns

@@ -17,7 +17,7 @@ Preconditions:
 
 - `update -f` passed in `$RUN/leetcode-py` and its result is staged.
 
-- **Lint.** Run `bake lint > "$RUN/evidence/lint.log" 2>&1; echo "exit=$?" >> "$RUN/evidence/lint.log"`. Exit code `0`, the summary ends `✓ lint  15 passed`; `managed-content-drift` reports `managed content up to date`.
+- **Lint.** Run `bake lint > "$RUN/evidence/lint.log" 2>&1; echo "exit=$?" >> "$RUN/evidence/lint.log"`. Exit code `0`, the summary reads `✓ lint  15 passed, 2 not run` (counts may move with leetcode-py; a `✓` line with no `failed` passes); `managed-content-drift` reports `managed content up to date`.
 - **No rewrite.** Run `git diff --stat`. Empty: lint leaves the tree as `update -f` left it.
 
 ## Gotchas

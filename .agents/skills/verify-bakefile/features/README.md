@@ -6,7 +6,7 @@ The features a bakefile release must not break, as a user meets them: the `bake`
 
 - `scripts/prepare "$RUN"` has built the wheel, installed it as a uv tool and cloned leetcode-py onto it.
 - Each drive starts in a fresh shell with `. "$RUN/env.sh" && cd "$RUN/leetcode-py"`.
-- The Doctor in `SKILL.md` passes: `bake`, `bakefile` and `bf` resolve under `$RUN/built/`, and `bake --version` prints `0.0.0+checkout` from the clone's `.venv`.
+- The Doctor in `SKILL.md` passes: `bake`, `bakefile` and `bf` resolve under `$RUN/built/built/bin/`, and `bake --version` prints `0.0.0+checkout` from the clone's `.venv`.
 - Never drive the checkout's `.venv` or a clone this run did not make.
 
 ## Driving conventions
