@@ -200,6 +200,7 @@ List `DeployEventsSpace` in a Deployable bakebook, in any base order, and in Git
 - No event is written outside GitHub Actions, under `bake -n`, or under a Library's `--dry-run`.
 - A failure to record never fails the command: the `record-event` step warns, and the exit code is the steps' own.
 - `bake record-deploy-events` commits every event file in `deploy-events/` in one commit to the storage branch, `bake_data_branch` (`bake-data` by default), as `deploys/<env>/<UTC time>-<version>-<kind>-<run id>.json`, with `none` for a missing version or run id. It rebuilds each path from the validated event, never from the file name. One file that is not a valid event, is over 64 KiB, or is a symlink or a folder fails the command, naming the file, and records none. With no file it exits 0 and touches no branch, and files the branch already holds commit nothing. The zerv flow runs it in its `record-event` job (**Deploy events** in [What each Space manages](/bakelib/managed-content#what-each-space-manages)).
+- A fix PR whose release hurt users ends its body with a `Regressed-in: vX.Y.Z` paragraph, which the squash merge carries to `main` as a git trailer. It means users saw degraded service from vX.Y.Z and it needed an unplanned fix (a hotfix, rollback, fix forward or patch), which is DORA's change failure. A fix for a defect no user saw, or routine planned work, does not carry it. `bake check-regressed-in` checks the line on each PR.
 
 ### Libraries
 

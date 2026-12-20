@@ -17,7 +17,7 @@ A repo opts in by adding one Space, `DeployEventsSpace`, to its Root bakebook. F
 - `bake deploy` runs in two phases: the `deploy` phase sends the change out (an upload, a `helm upgrade`), then the `settle` phase waits until it is live (a rollout, propagation, the new version served). A repo adds its wait steps to `settle`; `check-deploy` checks health only and does not wait.
 - In CI, `bake deploy` writes a `deployed` event between the `deploy` phase and `settle`. A failed `settle` step writes `check-failed`. `bake check-deploy` writes `check-passed` or `check-failed`. Each event is a small JSON file.
 - A `record-event` job at the end of each workflow that deploys commits that run's event files to a data-only branch, `bake-data` by default, in one commit.
-- A fix PR names the release it fixes with a `Regressed-in: vX.Y.Z` line as the last paragraph of its body. A PR check validates the line, and the squash commit carries it to `main` as a git trailer.
+- A fix PR names the release it fixes with a `Regressed-in: vX.Y.Z` line as the last paragraph of its body. A PR check validates the line, and the squash commit carries it to `main` as a git trailer. The trailer means users saw degraded service from vX.Y.Z and it needed an unplanned fix (a hotfix, rollback, fix forward or patch), which is DORA's change failure. A fix for a defect no user saw, or routine planned work, does not carry the trailer (Q32, maintainer, 2026-12-20). This bullet owns the meaning in the spec; for users, "Deploy events" in `docs/site/bakelib/spaces.mdx` states it, and `bake check-regressed-in --help` and `regressed-in.yml` point there.
 - A monthly workflow runs `bake deploy-report`, which writes the five DORA metrics (deployment frequency, lead time, change fail rate, failed deployment recovery time, rework rate) for production deploys, and a table of every Env's deploys, to the run summary, then deletes events older than the retention.
 
 Nothing changes for a repo that does not add the Space, apart from the squash commit message (see Decisions, 3).
@@ -112,6 +112,7 @@ Carried from the design (2026-12-19): DORA counts production only; no revert det
 
 ### The `Regressed-in` PR check
 
+- What the trailer means, and when a PR carries it: the `Regressed-in` bullet of "Solution".
 - `bake check-regressed-in` reads the PR body, parses it with `git interpret-trailers --parse --no-divider`, and fails when a `Regressed-in` value is not `vX.Y.Z`, when the tag does not exist on the remote, or when the body mentions `Regressed-in:` outside the trailer block (git reads a trailer only in the last paragraph, on its own; verified in the grilling). A body with no trailer passes.
 - `regressed-in.yml` runs it on `pull_request` `opened, edited, synchronize, reopened`, as `semantic-pull-request.yml` does, since `ci.yml` does not run on `edited`. The body reaches the command through an `env:` entry, never inlined into `run:`.
 
