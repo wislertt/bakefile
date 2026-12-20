@@ -15,6 +15,7 @@ from bakelib.spaces.deploy_events import DeployEventsSpace
 from bakelib.spaces.deploy_events import space as space_module
 from bakelib.spaces.deploy_events.event import Change, DeployEvent
 from bakelib.spaces.deploy_events.report import (
+    Pair,
     Period,
     StoredEvents,
     deploys_per_env,
@@ -35,11 +36,13 @@ NOW = datetime(2027, 1, 5, tzinfo=UTC)
 DECEMBER = month_period("2026-12", NOW)
 TIP = "7" * 40
 BRANCH = "bake-data"
+PRODUCTION = frozenset({"pypi", "npm"})
 RENDERED = {
     "v1.2.3": "1.2.3",
     "v1.2.2": "1.2.2",
     "1.0.0a1": "1.0.0-alpha.1",
     "1.0.0.post1": "1.0.0-post.1",
+    "1.2.3rc1": "1.2.3-rc.1",
 }
 
 
@@ -144,7 +147,7 @@ class TestDeploymentFrequency:
         ]
 
         assert dora_metrics(events, DECEMBER, WINDOW).deploys == 3
-        assert deploys_per_env(events, DECEMBER)["pypi"].from_main == 3
+        assert deploys_per_env(events, DECEMBER)[Pair("default", "pypi")].from_main == 3
 
     def test_counts_each_unversioned_deploy_without_a_run_on_its_own(self) -> None:
         events = [_deployed(None, 4, run_id=""), _deployed(None, 4, run_id="")]
@@ -353,7 +356,7 @@ class TestLateRegressions:
         ]
 
         metrics = dora_metrics(events, DECEMBER, WINDOW)
-        report = render_report(events, DECEMBER, WINDOW, NOW)
+        report = render_report(events, DECEMBER, WINDOW, NOW, PRODUCTION)
 
         assert (metrics.failures, metrics.rework) == ((), 0)
         assert [(late.release.version, late.fix.version) for late in metrics.late_regressions] == [
@@ -361,7 +364,7 @@ class TestLateRegressions:
         ]
         assert (
             "- Late regressions, in neither change fail rate nor rework: "
-            "pypi 1.0.0 fixed by #1, 15 days after its deploy.\n"
+            "1.0.0 fixed by #1, 15 days after its deploy.\n"
         ) in report
 
     @pytest.mark.parametrize(
@@ -375,9 +378,9 @@ class TestLateRegressions:
             _deployed("1.0.1", 20, run_id="12", fixes=("v1.0.0",), sha=sha),
         ]
 
-        report = render_report(events, DECEMBER, WINDOW, NOW)
+        report = render_report(events, DECEMBER, WINDOW, NOW, PRODUCTION)
 
-        assert f"pypi 1.0.0 fixed by {named}, 19 days after its deploy." in report
+        assert f"1.0.0 fixed by {named}, 19 days after its deploy." in report
 
     def test_a_gap_just_past_the_window_reads_as_more_than_its_days(self) -> None:
         events = [
@@ -385,9 +388,9 @@ class TestLateRegressions:
             _event("deployed", "1.0.1", 15, hour=5, run_id="12", fixes=("v1.0.0",)),
         ]
 
-        report = render_report(events, DECEMBER, WINDOW, NOW)
+        report = render_report(events, DECEMBER, WINDOW, NOW, PRODUCTION)
 
-        assert "pypi 1.0.0 fixed by an unknown commit, 15 days after its deploy." in report
+        assert "1.0.0 fixed by an unknown commit, 15 days after its deploy." in report
 
     def test_a_deploy_with_a_late_and_an_on_time_fix_is_rework(self) -> None:
         events = [
@@ -522,7 +525,7 @@ class TestRework:
             for day, version in enumerate(["1.0.0", "1.1.0", "1.0.0", "1.1.0", "1.0.0"], 2)
         ]
 
-        render_report(events, DECEMBER, WINDOW, NOW)
+        render_report(events, DECEMBER, WINDOW, NOW, PRODUCTION)
 
         assert sorted(call.kwargs["version"] for call in zerv_render.call_args_list) == [
             "1.0.0",
@@ -533,7 +536,7 @@ class TestRework:
         version = "release-1"
         events = [_deployed("2.0.0", 2, run_id="11"), _deployed(version, 3, run_id="12")]
 
-        report = render_report(events, DECEMBER, WINDOW, NOW)
+        report = render_report(events, DECEMBER, WINDOW, NOW, PRODUCTION)
 
         assert "| Rework rate | 0% (0 of 2) |" in report
         assert (
@@ -546,7 +549,7 @@ class TestRework:
         zerv_render.return_value = "not-semver"
         events = [_deployed("1.1.0", 2, run_id="11"), _deployed("1.0.0", 3, run_id="12")]
 
-        report = render_report(events, DECEMBER, WINDOW, NOW)
+        report = render_report(events, DECEMBER, WINDOW, NOW, PRODUCTION)
 
         assert "- Left out of the rollback rule: 1.1.0, 1.0.0, which zerv" in report
 
@@ -554,13 +557,18 @@ class TestRework:
         zerv_render.side_effect = zerv.BinaryNotFoundError("no zerv binary", "zerv")
         events = [_deployed("1.1.0", 2, run_id="11"), _deployed("1.0.0", 3, run_id="12")]
 
-        report = render_report(events, DECEMBER, WINDOW, NOW)
+        report = render_report(events, DECEMBER, WINDOW, NOW, PRODUCTION)
 
         assert "| Rework rate | 0% (0 of 2) |" in report
         assert "- Left out of the rollback rule: 1.1.0, 1.0.0, which zerv" in report
 
-    def test_a_month_with_no_production_deploys_shows_no_rate(self) -> None:
-        report = render_report([_deployed("1.0.0", 2, month=11)], DECEMBER, WINDOW, NOW)
+    def test_a_production_env_with_only_pre_release_deploys_shows_no_rate(self) -> None:
+        pre_release = _deployed("1.1.0-rc.1", 2, event_name="pull_request", production=False)
+
+        report = render_report([pre_release], DECEMBER, WINDOW, NOW, PRODUCTION)
+
+        assert "### default / pypi (production)" in report
+        assert "| Deployment frequency | 0 deploys |" in report
 
         assert "| Rework rate | n/a |" in report
         assert "| Change fail rate | n/a |" in report
@@ -580,7 +588,7 @@ class TestDeploysPerEnv:
 
         table = deploys_per_env(events, DECEMBER)
 
-        assert {env: (row.from_main, row.from_prs) for env, row in table.items()} == {
+        assert {pair.env: (row.from_main, row.from_prs) for pair, row in table.items()} == {
             "pypi": (1, 1),
             "test-pypi": (1, 1),
         }
@@ -611,11 +619,212 @@ class TestDeploysPerEnv:
         assert dora_metrics(events, DECEMBER, WINDOW).deploys == 0
 
 
+class TestDeployUnits:
+    def test_each_unit_deployed_in_one_run_is_its_own_deploy(self) -> None:
+        units = [f"svc{n}" for n in range(10)]
+        events = [_deployed("1.2.3", 2, unit=unit, env="prod") for unit in units]
+        events.append(_event("check-failed", "1.2.3", 2, hour=1, unit="svc3", env="prod"))
+
+        metrics = dora_metrics(events, DECEMBER, WINDOW)
+
+        assert metrics.deploys == 10
+        assert [(f.deploy.unit, f.deploy.version) for f in metrics.failures] == [("svc3", "1.2.3")]
+
+    def test_a_fix_naming_a_unit_fails_only_that_unit_s_first_deploy(self) -> None:
+        events = [
+            _deployed("1.2.3", 2, unit="api", env="prod", run_id="11"),
+            _deployed("1.2.3", 2, unit="web", env="prod", run_id="11"),
+            _deployed("1.2.3", 3, unit="api", env="prod", run_id="12"),
+            _deployed("1.2.4", 5, unit="api", env="prod", run_id="13", fixes=("api@v1.2.3",)),
+            _deployed("1.2.4", 5, unit="web", env="prod", run_id="13", fixes=("api@v1.2.3",)),
+        ]
+
+        metrics = dora_metrics(events, DECEMBER, WINDOW)
+
+        assert [(f.deploy.unit, f.deploy.time) for f in metrics.failures] == [("api", _at(2))]
+        assert metrics.rework == 1
+
+    def test_a_bare_fix_counts_for_the_unit_of_the_deploy_carrying_it(self) -> None:
+        events = [
+            _deployed("1.2.3", 2, unit="api", env="prod"),
+            _deployed("1.2.3", 2, unit="web", env="prod"),
+            _deployed("1.2.4", 5, unit="web", env="prod", run_id="2", fixes=("v1.2.3",)),
+        ]
+
+        failures = dora_metrics(events, DECEMBER, WINDOW).failures
+
+        assert [(f.deploy.unit, f.recovered_at) for f in failures] == [("web", _at(5))]
+
+    def test_a_single_unit_repo_counts_its_own_unit_name_as_a_bare_fix(self) -> None:
+        bare = [_deployed("1.0.0", 2), _deployed("1.0.1", 4, run_id="2", fixes=("v1.0.0",))]
+        named = [bare[0], bare[1].model_copy(update={"fixes": ("default@v1.0.0",)})]
+
+        assert dora_metrics(bare, DECEMBER, WINDOW) == dora_metrics(named, DECEMBER, WINDOW)
+
+    def test_rework_compares_with_the_previous_deploy_of_the_same_unit_only(self) -> None:
+        events = [
+            _deployed("2.0.0", 2, unit="api", env="prod", run_id="11"),
+            _event("check-failed", "2.0.0", 2, hour=1, unit="api", env="prod", run_id="11"),
+            _deployed("1.0.0", 3, unit="web", env="prod", run_id="12"),
+            _deployed("2.0.1", 4, unit="api", env="prod", run_id="13"),
+        ]
+
+        metrics = dora_metrics(events, DECEMBER, WINDOW)
+
+        assert (metrics.deploys, metrics.rework) == (3, 1)
+
+    def test_a_version_that_broke_two_units_is_two_failures_in_the_total(self) -> None:
+        events = [
+            _deployed("1.2.3", 2, unit="api", env="prod"),
+            _deployed("1.2.3", 2, unit="web", env="prod"),
+            _deployed("1.2.4", 4, run_id="2", unit="api", env="prod", fixes=("api@v1.2.3",)),
+            _deployed("1.2.4", 4, run_id="2", unit="web", env="prod", fixes=("web@v1.2.3",)),
+        ]
+
+        metrics = dora_metrics(events, DECEMBER, WINDOW)
+
+        assert (metrics.deploys, len(metrics.failures), metrics.rework) == (4, 2, 2)
+
+    def test_a_pep440_event_and_a_semver_one_of_the_same_run_are_one_deploy(self) -> None:
+        legacy = _deployed("1.2.3rc1", 2)
+        event = legacy.model_dump(by_alias=True) | {"time": _at(2, hour=1)}
+        del event["unit"]
+        events = [legacy, DeployEvent.model_validate(event | {"version": "1.2.3-rc.1"})]
+
+        assert dora_metrics(events, DECEMBER, WINDOW).deploys == 1
+        assert list(deploys_per_env(events, DECEMBER)) == [Pair("default", "pypi")]
+
+    def test_a_non_production_env_counts_every_deploy_and_only_its_checks(self) -> None:
+        events = [
+            _deployed("1.0.0", 2, env="staging", production=False),
+            _event("check-failed", "1.0.0", 2, hour=1, env="staging", production=False),
+            _deployed(
+                "1.1.0-beta.1",
+                3,
+                run_id="2",
+                env="staging",
+                production=False,
+                event_name="pull_request",
+            ),
+            _deployed("1.1.0", 4, run_id="3", env="staging", production=False, fixes=("v1.0.0",)),
+        ]
+
+        metrics = dora_metrics(events, DECEMBER, WINDOW, production=False)
+
+        assert metrics.deploys == 3
+        assert [f.deploy.version for f in metrics.failures] == ["1.0.0"]
+        assert metrics.rework == 1
+
+
+def _two_units() -> list[DeployEvent]:
+    return [
+        _deployed("1.2.3", 2, unit="web", env="prod", changes=(_change(1),)),
+        _deployed("1.2.3", 2, unit="api", env="prod", changes=(_change(1),)),
+        _event("check-failed", "1.2.3", 2, hour=1, unit="api", env="prod"),
+        _deployed("1.2.4", 3, run_id="2", unit="api", env="prod", changes=(_change(2),)),
+        _event("check-passed", "1.2.4", 3, hour=1, run_id="2", unit="api", env="prod"),
+        _deployed("1.2.4", 3, run_id="2", unit="web", env="prod", changes=(_change(2),)),
+        _deployed(
+            "1.3.0-alpha.1",
+            4,
+            run_id="3",
+            unit="api",
+            env="prod",
+            production=False,
+            event_name="pull_request",
+        ),
+        _deployed(
+            "1.3.0-alpha.1",
+            4,
+            run_id="3",
+            unit="api",
+            env="staging",
+            production=False,
+            event_name="pull_request",
+        ),
+        _event(
+            "check-failed",
+            "1.3.0-alpha.1",
+            4,
+            hour=1,
+            run_id="3",
+            unit="api",
+            env="staging",
+            production=False,
+        ),
+        _deployed("1.2.4", 5, run_id="4", unit="api", env="staging", production=False),
+    ]
+
+
+def test_report_with_two_units_shows_a_total_then_each_pair() -> None:
+    report = render_report(_two_units(), DECEMBER, WINDOW, NOW, {"prod"})
+
+    assert report == (
+        "## Deploy report for 2026-12: Early figures\n"
+        "\n"
+        "A fix counts against its release only when deployed within 14 days of it.\n"
+        "\n"
+        "### Repo total (production)\n"
+        "\n"
+        "| Metric | Value |\n"
+        "| --- | --- |\n"
+        "| Deployment frequency | 4 deploys |\n"
+        "| Lead time for changes (median) | 1d over 4 changes |\n"
+        "| Change fail rate | 25% (1 of 4) |\n"
+        "| Failed deployment recovery time (median) | 1d over 1 recovered release |\n"
+        "| Rework rate | 25% (1 of 4) |\n"
+        "\n"
+        "### api / prod (production)\n"
+        "\n"
+        "| Metric | Value |\n"
+        "| --- | --- |\n"
+        "| Deployment frequency | 2 deploys |\n"
+        "| Lead time for changes (median) | 1d over 2 changes |\n"
+        "| Change fail rate | 50% (1 of 2) |\n"
+        "| Failed deployment recovery time (median) | 1d over 1 recovered release |\n"
+        "| Rework rate | 50% (1 of 2) |\n"
+        "\n"
+        "### web / prod (production)\n"
+        "\n"
+        "| Metric | Value |\n"
+        "| --- | --- |\n"
+        "| Deployment frequency | 2 deploys |\n"
+        "| Lead time for changes (median) | 1d over 2 changes |\n"
+        "| Change fail rate | 0% (0 of 2) |\n"
+        "| Failed deployment recovery time (median) | n/a |\n"
+        "| Rework rate | 0% (0 of 2) |\n"
+        "\n"
+        "<details><summary>Non-production envs (1)</summary>\n"
+        "\n"
+        "### api / staging (non-production)\n"
+        "\n"
+        "| Metric | Value |\n"
+        "| --- | --- |\n"
+        "| Deployment frequency | 2 deploys |\n"
+        "| Lead time for changes (median) | n/a |\n"
+        "| Change fail rate | 50% (1 of 2) |\n"
+        "| Failed deployment recovery time (median) | n/a |\n"
+        "| Rework rate | 50% (1 of 2) |\n"
+        "\n"
+        "- Not recovered yet: 1.3.0-alpha.1.\n"
+        "\n"
+        "</details>\n"
+        "\n"
+        "### Deploys per Env\n"
+        "\n"
+        "| Deploy unit | Env | From `main` | From PRs |\n"
+        "| --- | --- | --- | --- |\n"
+        "| api | prod | 2 | 1 |\n"
+        "| api | staging | 1 | 1 |\n"
+        "| web | prod | 2 | 0 |\n"
+    )
+
+
 def test_the_report_never_shows_an_event_s_run_url() -> None:
     url = "https://github.com/octo/widgets/actions/runs/1"
     events = [_deployed("1.0.0", 2, run_url=url), _event("check-failed", "1.0.0", 2, run_url=url)]
 
-    assert "actions/runs" not in render_report(events, DECEMBER, WINDOW, NOW)
+    assert "actions/runs" not in render_report(events, DECEMBER, WINDOW, NOW, PRODUCTION)
 
 
 def test_old_event_paths_are_the_events_before_the_cutoff() -> None:
@@ -640,12 +849,14 @@ def test_report_renders_every_metric_and_note() -> None:
         _deployed("2.0.0b1", 7, env="test-pypi", production=False, event_name="pull_request"),
     ]
 
-    report = render_report(events, DECEMBER, WINDOW, NOW)
+    report = render_report(events, DECEMBER, WINDOW, NOW, PRODUCTION)
 
     assert report == (
         "## Deploy report for 2026-12: Early figures\n"
         "\n"
-        "### DORA metrics, production deploys\n"
+        "A fix counts against its release only when deployed within 14 days of it.\n"
+        "\n"
+        "### default / pypi (production)\n"
         "\n"
         "| Metric | Value |\n"
         "| --- | --- |\n"
@@ -657,10 +868,23 @@ def test_report_renders_every_metric_and_note() -> None:
         "\n"
         "- Left out of lead time: 1 deploy with `lead_time_source: none`.\n"
         "- Left out of lead time: 1 change with no first-commit time.\n"
-        "- Not recovered yet: pypi 1.0.2.\n"
-        "- A fix counts against its release only when deployed within 14 days of it.\n"
+        "- Not recovered yet: 1.0.2.\n"
         "\n"
-        "### Successful deploys per Env\n"
+        "<details><summary>Non-production envs (1)</summary>\n"
+        "\n"
+        "### default / test-pypi (non-production)\n"
+        "\n"
+        "| Metric | Value |\n"
+        "| --- | --- |\n"
+        "| Deployment frequency | 1 deploy |\n"
+        "| Lead time for changes (median) | n/a |\n"
+        "| Change fail rate | 0% (0 of 1) |\n"
+        "| Failed deployment recovery time (median) | n/a |\n"
+        "| Rework rate | 0% (0 of 1) |\n"
+        "\n"
+        "</details>\n"
+        "\n"
+        "### Deploys per Env\n"
         "\n"
         "| Env | From `main` | From PRs |\n"
         "| --- | --- | --- |\n"
@@ -670,12 +894,9 @@ def test_report_renders_every_metric_and_note() -> None:
 
 
 def test_report_with_no_events_says_so() -> None:
-    report = render_report([], DECEMBER, WINDOW, NOW)
+    report = render_report([], DECEMBER, WINDOW, NOW, PRODUCTION)
 
-    assert "| Deployment frequency | 0 deploys |" in report
-    assert "| Lead time for changes (median) | n/a |" in report
-    assert "| Failed deployment recovery time (median) | n/a |" in report
-    assert report.endswith("No deploys in this month.\n")
+    assert report == "## Deploy report for 2026-12: Early figures\n\nNo deploys in this month.\n"
 
 
 @pytest.mark.parametrize(
@@ -696,7 +917,7 @@ def test_figures_are_final_once_the_fix_window_after_the_month_has_passed(
     november = month_period("2026-11", now)
 
     assert figures(november, now, timedelta(days=window_days)) == expected
-    assert render_report([], november, timedelta(days=window_days), now).startswith(
+    assert render_report([], november, timedelta(days=window_days), now, PRODUCTION).startswith(
         f"## Deploy report for 2026-11: {expected}\n"
     )
 

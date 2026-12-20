@@ -1,5 +1,6 @@
 import re
 import tempfile
+from collections.abc import Collection
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -55,30 +56,50 @@ def _tags_on_origin(ctx: Context, tags: list[str]) -> set[str]:
     return {ref.removeprefix("refs/tags/").removesuffix("^{}") for ref in refs}
 
 
-def check_body(ctx: Context, body: str) -> RegressedIn:
+def _unit_problem(value: str, units: Collection[str]) -> str | None:
+    unit, found, _ = value.partition("@")
+    known = ", ".join(sorted(units))
+    if not found:
+        if len(units) > 1:
+            return (
+                f"{TRAILER}: {value} names no Deploy unit, and this repo has several; "
+                f"write it as <unit>@{value}, with one of: {known}"
+            )
+        return None
+    if unit not in units:
+        return f"{TRAILER}: {value} names {unit!r}, not a Deploy unit of this repo: {known}"
+    return None
+
+
+def check_body(ctx: Context, body: str, *, units: Collection[str]) -> RegressedIn:
     mentions = len(_MENTION.findall(body))
     if not mentions:
         return RegressedIn()
-    tags = trailer_values(ctx, body)
-    if len(tags) < mentions:
+    values = trailer_values(ctx, body)
+    if len(values) < mentions:
         return RegressedIn(
-            tags=tags,
+            tags=values,
             problems=[
                 f"git does not read every {TRAILER} line as a trailer: put them in their own "
                 f"last paragraph of the PR body, after a blank line and with no text after them"
             ],
         )
-    problems = [
-        f"{TRAILER}: {tag} is not a release tag; write it as {TAG_FORM}, such as v1.2.3"
-        for tag in tags
-        if not is_release_tag(tag)
-    ]
+    problems = []
+    for value in values:
+        if not is_release_tag(value.partition("@")[2] or value):
+            problems.append(
+                f"{TRAILER}: {value} is not a release tag; write it as {TAG_FORM} or "
+                f"<unit>@{TAG_FORM}, such as v1.2.3"
+            )
+        elif (problem := _unit_problem(value, units)) is not None:
+            problems.append(problem)
     if problems:
-        return RegressedIn(tags=tags, problems=problems)
-    on_origin = _tags_on_origin(ctx, tags)
+        return RegressedIn(tags=values, problems=problems)
+    tags = [value.partition("@")[2] or value for value in values]
+    on_origin = _tags_on_origin(ctx, list(dict.fromkeys(tags)))
     problems = [
-        f"{TRAILER}: {tag} names a tag that does not exist on origin"
-        for tag in tags
+        f"{TRAILER}: {value} names a tag that does not exist on origin"
+        for value, tag in zip(values, tags, strict=True)
         if tag not in on_origin
     ]
-    return RegressedIn(tags=tags, problems=problems)
+    return RegressedIn(tags=values, problems=problems)

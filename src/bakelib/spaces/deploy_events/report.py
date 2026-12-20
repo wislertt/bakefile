@@ -2,7 +2,7 @@ import re
 import statistics
 import subprocess
 from collections import defaultdict
-from collections.abc import Iterable, Mapping
+from collections.abc import Collection, Iterable, Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import NamedTuple
@@ -18,7 +18,13 @@ _MONTH = re.compile(r"(\d{4})-(0[1-9]|1[0-2])", re.ASCII)
 _SEMVER = re.compile(r"(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?(?:\+[0-9A-Za-z.-]+)?", re.ASCII)
 
 
+class Pair(NamedTuple):
+    unit: str
+    env: str
+
+
 class DeployKey(NamedTuple):
+    unit: str
     env: str
     version: str | None
     run_id: str
@@ -112,7 +118,11 @@ def month_period(month: str | None, now: datetime) -> Period:
 def deploy_key(event: DeployEvent) -> DeployKey | None:
     if not event.run_id:
         return None
-    return DeployKey(event.env, event.version, event.run_id)
+    return DeployKey(event.unit, event.env, event.version, event.run_id)
+
+
+def pair_of(event: DeployEvent) -> Pair:
+    return Pair(event.unit, event.env)
 
 
 def first_deploys(events: Iterable[DeployEvent]) -> list[DeployEvent]:
@@ -142,10 +152,7 @@ class _Precedence(NamedTuple):
 
 
 # SemVer 2.0.0 section 11; build metadata is matched but ignored.
-def _semver_precedence(version: str) -> _Precedence | None:
-    matched = _SEMVER.fullmatch(version)
-    if matched is None:
-        return None
+def _semver_precedence(matched: re.Match[str]) -> _Precedence:
     major, minor, patch, pre_release = matched.groups()
     identifiers = pre_release.split(".") if pre_release else []
     return _Precedence(
@@ -159,50 +166,75 @@ def _semver_precedence(version: str) -> _Precedence | None:
 
 class _Versions:
     def __init__(self) -> None:
-        self._seen: dict[str, _Precedence | None] = {}
+        self._semver: dict[str, str | None] = {}
 
-    def precedence(self, version: str) -> _Precedence | None:
+    def semver(self, version: str) -> str | None:
         # pre-3.15-lazy
         import zerv
 
-        if version not in self._seen:
+        if version not in self._semver:
             try:
-                self._seen[version] = _semver_precedence(_semver_normalize(version))
+                rendered: str | None = _semver_normalize(version)
             except zerv.ZervError:
-                self._seen[version] = None
-        return self._seen[version]
+                rendered = None
+            if rendered is not None and _SEMVER.fullmatch(rendered) is None:
+                rendered = None
+            self._semver[version] = rendered
+            if rendered is not None:
+                self._semver.setdefault(rendered, rendered)
+        return self._semver[version]
 
-    def unreadable(self) -> tuple[str, ...]:
-        return tuple(version for version, seen in self._seen.items() if seen is None)
-
-    def is_rollback(self, previous: DeployEvent, deploy: DeployEvent) -> bool:
-        if previous.version is None or deploy.version is None:
-            return False
-        prior, current = self.precedence(previous.version), self.precedence(deploy.version)
-        return current is not None and prior is not None and current < prior
+    def normalize(self, event: DeployEvent) -> DeployEvent:
+        rendered = None if event.version is None else self.semver(event.version)
+        if rendered is None or rendered == event.version:
+            return event
+        return event.model_copy(update={"version": rendered})
 
 
 class _History:
-    def __init__(self, events: Iterable[DeployEvent], fix_window: timedelta) -> None:
-        production = [event for event in events if event.production]
-        self.deploys = first_deploys(production)
-        self.checks = _check_times(production)
+    def __init__(
+        self,
+        events: Iterable[DeployEvent],
+        fix_window: timedelta,
+        versions: _Versions,
+        *,
+        count_fixes: bool,
+    ) -> None:
+        events = list(events)
+        self.deploys = first_deploys(events)
+        self.checks = _check_times(events)
         self.fix_window = fix_window
-        self.versions = _Versions()
+        self.versions = versions
+        self.count_fixes = count_fixes
+        self.unreadable: dict[str, None] = {}
 
     def _checked(self, deploy: DeployEvent, kind: str, before: datetime | None = None) -> bool:
         key = deploy_key(deploy)
         times = self.checks.get((key, kind), []) if key is not None else []
         return any(deploy.time <= time and (before is None or time < before) for time in times)
 
+    def _same_pair(self, deploy: DeployEvent) -> list[DeployEvent]:
+        return [d for d in self.deploys if pair_of(d) == pair_of(deploy)]
+
     def _later(self, deploy: DeployEvent) -> list[DeployEvent]:
-        return [d for d in self.deploys if d.env == deploy.env and d.time > deploy.time]
+        return [d for d in self._same_pair(deploy) if d.time > deploy.time]
+
+    # a bare tag names the carrying deploy's own unit; a tag of another unit counts nothing here
+    def _fixes(self, deploy: DeployEvent) -> list[str]:
+        if not self.count_fixes:
+            return []
+        tags = []
+        for value in deploy.fixes:
+            unit, _, tag = value.rpartition("@")
+            if unit in ("", deploy.unit):
+                tags.append(tag)
+        return list(dict.fromkeys(tags))
 
     def check_failed(self, deploy: DeployEvent) -> bool:
         return self._checked(deploy, "check-failed")
 
     def _first_of_version(self, deploy: DeployEvent) -> bool:
-        same = (d for d in self.deploys if d.env == deploy.env and d.version == deploy.version)
+        same = (d for d in self._same_pair(deploy) if d.version == deploy.version)
         return deploy.version is not None and next(same) is deploy
 
     def failure(self, deploy: DeployEvent) -> Failure | None:
@@ -210,7 +242,9 @@ class _History:
         tag = f"v{deploy.version}"
         first = self._first_of_version(deploy)
         fixes = [
-            d for d in later if first and tag in d.fixes and d.time - deploy.time <= self.fix_window
+            d
+            for d in later
+            if first and tag in self._fixes(d) and d.time - deploy.time <= self.fix_window
         ]
         check_failed = self.check_failed(deploy)
         if not check_failed and not fixes:
@@ -223,30 +257,52 @@ class _History:
 
     def late_regressions(self, deploy: DeployEvent) -> list[LateRegression]:
         late = []
-        for tag in dict.fromkeys(deploy.fixes):
-            release = next(
-                (d for d in self.deploys if d.env == deploy.env and f"v{d.version}" == tag), None
-            )
+        for tag in self._fixes(deploy):
+            release = next((d for d in self._same_pair(deploy) if f"v{d.version}" == tag), None)
             if release is not None and deploy.time - release.time > self.fix_window:
                 late.append(LateRegression(release, deploy))
         return late
 
+    def _precedence(self, version: str) -> _Precedence | None:
+        rendered = self.versions.semver(version)
+        matched = None if rendered is None else _SEMVER.fullmatch(rendered)
+        if matched is None:
+            self.unreadable[version] = None
+            return None
+        return _semver_precedence(matched)
+
+    def _is_rollback(self, previous: DeployEvent, deploy: DeployEvent) -> bool:
+        if previous.version is None or deploy.version is None:
+            return False
+        prior, current = self._precedence(previous.version), self._precedence(deploy.version)
+        return current is not None and prior is not None and current < prior
+
     def is_rework(self, deploy: DeployEvent, late: list[LateRegression]) -> bool:
-        if len(set(deploy.fixes)) > len(late):
+        if len(self._fixes(deploy)) > len(late):
             return True
-        earlier = [d for d in self.deploys if d.env == deploy.env and d.time < deploy.time]
+        earlier = [d for d in self._same_pair(deploy) if d.time < deploy.time]
         if not earlier:
             return False
         previous = earlier[-1]
-        return self._checked(
-            previous, "check-failed", before=deploy.time
-        ) or self.versions.is_rollback(previous, deploy)
+        return self._checked(previous, "check-failed", before=deploy.time) or self._is_rollback(
+            previous, deploy
+        )
 
 
+# production counts release deploys and Regressed-in fixes; otherwise every deploy, checks only
 def dora_metrics(
-    events: Iterable[DeployEvent], period: Period, fix_window: timedelta
+    events: Iterable[DeployEvent],
+    period: Period,
+    fix_window: timedelta,
+    *,
+    production: bool = True,
+    versions: _Versions | None = None,
 ) -> DoraMetrics:
-    history = _History(events, fix_window)
+    versions = _Versions() if versions is None else versions
+    events = [versions.normalize(event) for event in events]
+    if production:
+        events = [event for event in events if event.production]
+    history = _History(events, fix_window, versions, count_fixes=production)
     deploys = [deploy for deploy in history.deploys if period.holds(deploy.time)]
     lead_times: list[timedelta] = []
     without_lead_time = without_time = 0
@@ -270,7 +326,7 @@ def dora_metrics(
         failures=failures,
         rework=rework,
         late_regressions=tuple(item for late in lates for item in late),
-        unreadable_versions=history.versions.unreadable(),
+        unreadable_versions=tuple(history.unreadable),
     )
 
 
@@ -281,17 +337,17 @@ def _from_pull_request(event: DeployEvent) -> bool:
     return is_github_pull_request(event.event_name)
 
 
-def deploys_per_env(events: Iterable[DeployEvent], period: Period) -> dict[str, EnvDeploys]:
-    table: dict[str, EnvDeploys] = {}
+def deploys_per_env(events: Iterable[DeployEvent], period: Period) -> dict[Pair, EnvDeploys]:
+    table: dict[Pair, EnvDeploys] = {}
     for deploy in first_deploys(events):
         if not period.holds(deploy.time):
             continue
-        row = table.get(deploy.env, EnvDeploys())
+        row = table.get(pair_of(deploy), EnvDeploys())
         if _from_pull_request(deploy):
             row = EnvDeploys(row.from_main, row.from_prs + 1)
         else:
             row = EnvDeploys(row.from_main + 1, row.from_prs)
-        table[deploy.env] = row
+        table[pair_of(deploy)] = row
     return dict(sorted(table.items()))
 
 
@@ -345,18 +401,17 @@ def _metric_rows(metrics: DoraMetrics) -> list[tuple[str, str]]:
     ]
 
 
-def _notes(metrics: DoraMetrics, fix_window: timedelta) -> list[str]:
+def _notes(metrics: DoraMetrics, *, production: bool) -> list[str]:
     notes = []
-    if metrics.deploys_without_lead_time:
+    # outside production no deploy records its changes, so these notes would only repeat that
+    if production and metrics.deploys_without_lead_time:
         deploys = _plural(metrics.deploys_without_lead_time, "deploy", "deploys")
         notes.append(f"Left out of lead time: {deploys} with `lead_time_source: none`.")
-    if metrics.changes_without_time:
+    if production and metrics.changes_without_time:
         changes = _plural(metrics.changes_without_time, "change", "changes")
         notes.append(f"Left out of lead time: {changes} with no first-commit time.")
     if unrecovered := [f.deploy for f in metrics.failures if f.recovered_at is None]:
-        notes.append(
-            f"Not recovered yet: {', '.join(f'{d.env} {d.version}' for d in unrecovered)}."
-        )
+        notes.append(f"Not recovered yet: {', '.join(str(d.version) for d in unrecovered)}.")
     if metrics.late_regressions:
         listed = "; ".join(_late_regression(late) for late in metrics.late_regressions)
         notes.append(f"Late regressions, in neither change fail rate nor rework: {listed}.")
@@ -365,9 +420,6 @@ def _notes(metrics: DoraMetrics, fix_window: timedelta) -> list[str]:
         notes.append(
             f"Left out of the rollback rule: {listed}, which zerv cannot render as SemVer."
         )
-    notes.append(
-        f"A fix counts against its release only when deployed within {fix_window.days} days of it."
-    )
     return notes
 
 
@@ -376,42 +428,77 @@ def _late_regression(late: LateRegression) -> str:
     fix = ", ".join(prs) or late.fix.sha[:12] or "an unknown commit"
     # rounded up, so a late gap never reads as inside the window
     days = -(-(late.fix.time - late.release.time) // timedelta(days=1))
-    return (
-        f"{late.release.env} {late.release.version} fixed by {fix}, "
-        f"{_plural(days, 'day', 'days')} after its deploy"
-    )
+    return f"{late.release.version} fixed by {fix}, {_plural(days, 'day', 'days')} after its deploy"
 
 
 def figures(period: Period, now: datetime, fix_window: timedelta) -> str:
     return "Early figures" if now - period.end < fix_window else "Final figures"
 
 
-def render_report(
-    events: Iterable[DeployEvent], period: Period, fix_window: timedelta, now: datetime
-) -> str:
-    events = list(events)
-    metrics = dora_metrics(events, period, fix_window)
-    lines = [
-        f"## Deploy report for {period.label}: {figures(period, now, fix_window)}",
-        "",
-        "### DORA metrics, production deploys",
+def _metrics_table(heading: str, metrics: DoraMetrics, notes: list[str]) -> list[str]:
+    return [
+        f"### {heading}",
         "",
         "| Metric | Value |",
         "| --- | --- |",
         *(f"| {name} | {value} |" for name, value in _metric_rows(metrics)),
         "",
-        *(f"- {note}" for note in _notes(metrics, fix_window)),
-        "",
-        "### Successful deploys per Env",
-        "",
+        *(f"- {note}" for note in notes),
+        *[""] * bool(notes),
     ]
-    table = deploys_per_env(events, period)
-    if table:
-        lines += [
+
+
+def _deploys_table(table: Mapping[Pair, EnvDeploys]) -> list[str]:
+    if len({pair.unit for pair in table}) == 1:
+        return [
             "| Env | From `main` | From PRs |",
             "| --- | --- | --- |",
-            *(f"| {env} | {row.from_main} | {row.from_prs} |" for env, row in table.items()),
+            *(f"| {p.env} | {row.from_main} | {row.from_prs} |" for p, row in table.items()),
         ]
-    else:
-        lines.append("No deploys in this month.")
+    return [
+        "| Deploy unit | Env | From `main` | From PRs |",
+        "| --- | --- | --- | --- |",
+        *(f"| {p.unit} | {p.env} | {row.from_main} | {row.from_prs} |" for p, row in table.items()),
+    ]
+
+
+def render_report(
+    events: Iterable[DeployEvent],
+    period: Period,
+    fix_window: timedelta,
+    now: datetime,
+    production_envs: Collection[str],
+) -> str:
+    versions = _Versions()
+    events = [versions.normalize(event) for event in events]
+    lines = [f"## Deploy report for {period.label}: {figures(period, now, fix_window)}", ""]
+    table = deploys_per_env(events, period)
+    if not table:
+        return "\n".join([*lines, "No deploys in this month."]) + "\n"
+
+    def pair_table(pair: Pair, *, production: bool) -> list[str]:
+        held = [event for event in events if pair_of(event) == pair]
+        metrics = dora_metrics(held, period, fix_window, production=production, versions=versions)
+        label = "production" if production else "non-production"
+        notes = _notes(metrics, production=production)
+        return _metrics_table(f"{pair.unit} / {pair.env} ({label})", metrics, notes)
+
+    production = [pair for pair in table if pair.env in production_envs]
+    others = [pair for pair in table if pair.env not in production_envs]
+    lines += [
+        f"A fix counts against its release only when deployed within {fix_window.days} days of it.",
+        "",
+    ]
+    if len(production) > 1:
+        held = [event for event in events if pair_of(event) in production]
+        total = dora_metrics(held, period, fix_window, versions=versions)
+        lines += _metrics_table("Repo total (production)", total, [])
+    for pair in production:
+        lines += pair_table(pair, production=True)
+    if others:
+        lines += [f"<details><summary>Non-production envs ({len(others)})</summary>", ""]
+        for pair in others:
+            lines += pair_table(pair, production=False)
+        lines += ["</details>", ""]
+    lines += ["### Deploys per Env", "", *_deploys_table(table)]
     return "\n".join(lines) + "\n"

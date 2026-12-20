@@ -165,7 +165,8 @@ class DeployEventsSpace(_DeployableSpace):
 
     @command(
         help="Check the Regressed-in trailers of a pull request body. Regressed-in: vX.Y.Z "
-        "means users saw degraded service from vX.Y.Z and it needed an unplanned fix; a fix "
+        "(<unit>@vX.Y.Z in a repo with several Deploy units) means users saw degraded service "
+        "from vX.Y.Z and it needed an unplanned fix; a fix "
         "for a defect no user saw, or planned work, does not carry it"
     )
     def check_regressed_in(
@@ -174,7 +175,7 @@ class DeployEventsSpace(_DeployableSpace):
             str, typer.Option(envvar=PR_BODY_ENV, help="The pull request body to check")
         ] = "",
     ) -> None:
-        checked = check_body(self.ctx, body)
+        checked = check_body(self.ctx, body, units=self._get_deploy_units())
         for problem in checked.problems:
             console.error(problem, markup=False)
         if checked.problems:
@@ -232,7 +233,9 @@ class DeployEventsSpace(_DeployableSpace):
         fix_window = timedelta(days=self.deploy_events_fix_window_days)
         ci = self._get_ci_context()
         _publish(
-            render_report(stored.events.values(), period, fix_window, now),
+            render_report(
+                stored.events.values(), period, fix_window, now, self._get_production_envs()
+            ),
             ci.summary_file(),
             dry_run=self.ctx.dry_run,
         )
