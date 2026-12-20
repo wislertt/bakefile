@@ -7,6 +7,7 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 import typer
+import zerv
 
 from bake.cli.common.context import context
 from bake.ui.logger import strip_ansi
@@ -31,6 +32,27 @@ WINDOW = timedelta(days=14)
 DECEMBER = month_period("2026-12", datetime(2027, 1, 5, tzinfo=UTC))
 TIP = "7" * 40
 BRANCH = "bake-data"
+RENDERED = {
+    "v1.2.3": "1.2.3",
+    "v1.2.2": "1.2.2",
+    "1.0.0a1": "1.0.0-alpha.1",
+    "1.0.0.post1": "1.0.0-post.1",
+}
+
+
+def _fake_render(version: str, output_format: str) -> str:
+    assert output_format == "semver"
+    if version in RENDERED:
+        return RENDERED[version]
+    if version[:1].isdigit():
+        return version
+    raise zerv.ZervError("InvalidVersion", f"Invalid version: {version}")
+
+
+@pytest.fixture(autouse=True)
+def zerv_render() -> Generator[MagicMock]:
+    with patch("zerv.render", side_effect=_fake_render) as render:
+        yield render
 
 
 def _at(day: int, month: int = 12, hour: int = 0) -> datetime:
@@ -83,7 +105,7 @@ class TestMonthPeriod:
         with pytest.raises(ValueError, match="9999-12"):
             month_period("9999-12", _at(5))
 
-    @pytest.mark.parametrize("month", ["2026-13", "2026-1", "december"])
+    @pytest.mark.parametrize("month", ["2026-13", "2026-1", "december", "202\u0666-12"])
     def test_rejects_what_is_not_a_month(self, month: str) -> None:
         with pytest.raises(ValueError, match="YYYY-MM"):
             month_period(month, _at(5))
@@ -310,6 +332,72 @@ class TestChangeFailures:
         assert _failures(events) == {}
 
 
+class TestLateRegressions:
+    def test_a_fix_on_day_14_counts_as_failure_and_rework(self) -> None:
+        events = [
+            _deployed("1.0.0", 1, run_id="11"),
+            _deployed("1.0.1", 15, run_id="12", fixes=("v1.0.0",)),
+        ]
+
+        metrics = dora_metrics(events, DECEMBER, WINDOW)
+
+        assert (len(metrics.failures), metrics.rework, metrics.late_regressions) == (1, 1, ())
+
+    def test_a_late_fix_is_listed_and_counted_nowhere(self) -> None:
+        events = [
+            _deployed("1.0.0", 1, run_id="11"),
+            _deployed("1.0.1", 16, run_id="12", fixes=("v1.0.0",), changes=(_change(14),)),
+        ]
+
+        metrics = dora_metrics(events, DECEMBER, WINDOW)
+        report = render_report(events, DECEMBER, WINDOW)
+
+        assert (metrics.failures, metrics.rework) == ((), 0)
+        assert [(late.release.version, late.fix.version) for late in metrics.late_regressions] == [
+            ("1.0.0", "1.0.1")
+        ]
+        assert (
+            "- Late regressions, in neither change fail rate nor rework: "
+            "pypi 1.0.0 fixed by #1, 15 days after its deploy.\n"
+        ) in report
+
+    @pytest.mark.parametrize(
+        ("sha", "named"), [("ab" * 20, "abababababab"), ("", "an unknown commit")]
+    )
+    def test_a_late_fix_with_no_pull_request_is_named_by_its_commit(
+        self, sha: str, named: str
+    ) -> None:
+        events = [
+            _deployed("1.0.0", 1, run_id="11"),
+            _deployed("1.0.1", 20, run_id="12", fixes=("v1.0.0",), sha=sha),
+        ]
+
+        report = render_report(events, DECEMBER, WINDOW)
+
+        assert f"pypi 1.0.0 fixed by {named}, 19 days after its deploy." in report
+
+    def test_a_gap_just_past_the_window_reads_as_more_than_its_days(self) -> None:
+        events = [
+            _deployed("1.0.0", 1, run_id="11"),
+            _event("deployed", "1.0.1", 15, hour=5, run_id="12", fixes=("v1.0.0",)),
+        ]
+
+        report = render_report(events, DECEMBER, WINDOW)
+
+        assert "pypi 1.0.0 fixed by an unknown commit, 15 days after its deploy." in report
+
+    def test_a_deploy_with_a_late_and_an_on_time_fix_is_rework(self) -> None:
+        events = [
+            _deployed("1.0.0", 1, run_id="11"),
+            _deployed("1.1.0", 10, run_id="12"),
+            _deployed("1.1.1", 20, run_id="13", fixes=("v1.0.0", "v1.1.0")),
+        ]
+
+        metrics = dora_metrics(events, DECEMBER, WINDOW)
+
+        assert (metrics.rework, len(metrics.late_regressions)) == (1, 1)
+
+
 class TestRework:
     def test_a_deploy_with_fixes_is_rework(self) -> None:
         events = [_deployed("1.0.0", 2), _deployed("1.0.1", 3, fixes=("v0.9.0",))]
@@ -355,6 +443,118 @@ class TestRework:
         ]
 
         assert dora_metrics(events, DECEMBER, WINDOW).rework == 1
+
+    def test_a_rollback_after_a_delayed_failure_is_rework_once(self) -> None:
+        events = [
+            _deployed("1.9.0", 2, run_id="11"),
+            _deployed("1.10.0", 3, run_id="12"),
+            _event("check-passed", "1.10.0", 3, hour=1, run_id="12"),
+            _deployed("1.9.0", 5, run_id="13"),
+            _deployed("1.9.0", 5, hour=2, run_id="13"),
+            _deployed("1.10.1", 6, run_id="14", fixes=("v1.10.0",)),
+        ]
+
+        metrics = dora_metrics(events, DECEMBER, WINDOW)
+
+        assert (metrics.rework, metrics.deploys) == (2, 4)
+
+    def test_a_redeploy_of_the_same_version_is_no_rollback(self) -> None:
+        events = [_deployed("1.0.0", 2, run_id="11"), _deployed("1.0.0", 3, run_id="12")]
+
+        assert dora_metrics(events, DECEMBER, WINDOW).rework == 0
+
+    @pytest.mark.parametrize(
+        ("previous", "current"),
+        [("1.1.0", None), (None, "1.0.0"), ("1.1.0", "release-1"), ("release-2", "1.0.0")],
+    )
+    def test_a_missing_or_unparseable_version_is_no_rollback(
+        self, previous: str | None, current: str | None
+    ) -> None:
+        events = [_deployed(previous, 2, run_id="11"), _deployed(current, 3, run_id="12")]
+
+        assert dora_metrics(events, DECEMBER, WINDOW).rework == 0
+
+    def test_a_rollback_after_a_failed_check_is_rework_once(self) -> None:
+        events = [
+            _deployed("1.0.0", 2, run_id="11"),
+            _deployed("1.1.0", 3, run_id="12"),
+            _event("check-failed", "1.1.0", 3, hour=1, run_id="12"),
+            _deployed("1.0.0", 4, run_id="13"),
+        ]
+
+        assert dora_metrics(events, DECEMBER, WINDOW).rework == 1
+
+    @pytest.mark.parametrize(
+        ("previous", "current", "rework"),
+        [
+            ("1.10.0", "1.9.0", 1),
+            ("1.0.0", "1.0.0-1", 1),
+            ("1.0.0-1", "1.0.0", 0),
+            ("1.0.0-alpha.1.2", "1.0.0-alpha.1", 1),
+            ("1.0.0-alpha.1", "1.0.0-alpha.1.2", 0),
+            ("1.0.0-alpha.beta", "1.0.0-alpha.1", 1),
+            ("1.0.0-alpha.10", "1.0.0-alpha.2", 1),
+            ("1.0.0-beta", "1.0.0-alpha.1", 1),
+            ("1.0.0", "1.0.0a1", 1),
+            ("1.0.0+build.6", "1.0.0+build.5", 0),
+            ("v1.2.3", "1.2.3", 0),
+            ("1.2.3", "v1.2.2", 1),
+        ],
+    )
+    def test_a_rollback_follows_semver_precedence(
+        self, previous: str, current: str, rework: int
+    ) -> None:
+        events = [_deployed(previous, 2, run_id="11"), _deployed(current, 3, run_id="12")]
+
+        assert dora_metrics(events, DECEMBER, WINDOW).rework == rework
+
+    def test_a_pep440_post_release_ranks_below_its_release(self) -> None:
+        events = [_deployed("1.0.0", 2, run_id="11"), _deployed("1.0.0.post1", 3, run_id="12")]
+
+        assert dora_metrics(events, DECEMBER, WINDOW).rework == 1
+
+    def test_renders_each_version_once(self, zerv_render: MagicMock) -> None:
+        events = [
+            _deployed(version, day, run_id=str(day))
+            for day, version in enumerate(["1.0.0", "1.1.0", "1.0.0", "1.1.0", "1.0.0"], 2)
+        ]
+
+        render_report(events, DECEMBER, WINDOW)
+
+        assert sorted(call.kwargs["version"] for call in zerv_render.call_args_list) == [
+            "1.0.0",
+            "1.1.0",
+        ]
+
+    def test_a_version_zerv_cannot_render_as_semver_is_noted(self) -> None:
+        version = "release-1"
+        events = [_deployed("2.0.0", 2, run_id="11"), _deployed(version, 3, run_id="12")]
+
+        report = render_report(events, DECEMBER, WINDOW)
+
+        assert "| Rework rate | 0% (0 of 2) |" in report
+        assert (
+            f"- Left out of the rollback rule: {version}, which zerv cannot render as SemVer.\n"
+            in report
+        )
+
+    def test_a_render_that_is_not_semver_is_noted(self, zerv_render: MagicMock) -> None:
+        zerv_render.side_effect = None
+        zerv_render.return_value = "not-semver"
+        events = [_deployed("1.1.0", 2, run_id="11"), _deployed("1.0.0", 3, run_id="12")]
+
+        report = render_report(events, DECEMBER, WINDOW)
+
+        assert "- Left out of the rollback rule: 1.1.0, 1.0.0, which zerv" in report
+
+    def test_a_failing_zerv_finds_no_rollback(self, zerv_render: MagicMock) -> None:
+        zerv_render.side_effect = zerv.BinaryNotFoundError("no zerv binary", "zerv")
+        events = [_deployed("1.1.0", 2, run_id="11"), _deployed("1.0.0", 3, run_id="12")]
+
+        report = render_report(events, DECEMBER, WINDOW)
+
+        assert "| Rework rate | 0% (0 of 2) |" in report
+        assert "- Left out of the rollback rule: 1.1.0, 1.0.0, which zerv" in report
 
     def test_a_month_with_no_production_deploys_shows_no_rate(self) -> None:
         report = render_report([_deployed("1.0.0", 2, month=11)], DECEMBER, WINDOW)

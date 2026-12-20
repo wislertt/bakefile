@@ -92,7 +92,7 @@ def test_missing_tag_fails_naming_it(
     assert "does not exist on origin" in err
 
 
-@pytest.mark.parametrize("value", ["1.2.3", "v1.2", "v1.2.3-rc1"])
+@pytest.mark.parametrize("value", ["1.2.3", "v1.2", "v1.2.3-rc1", "v1.2.\u0663"])
 def test_value_not_a_release_tag_fails_naming_the_form(
     tmp_path: Path, git: FakeGit, capsys: pytest.CaptureFixture, value: str
 ) -> None:

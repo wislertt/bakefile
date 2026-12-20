@@ -15,10 +15,10 @@ AUTHOR_DATE_SOURCE = "author-date"
 CO_AUTHOR_RULE = "---------"
 CO_AUTHOR = "Co-authored-by:"
 
-_SQUASH_PR = re.compile(r"\(#([0-9]+)\)$")
-_MERGE_PR = re.compile(r"^Merge pull request #([0-9]+) ")
-# <UTC time>-<version>-<kind>-<run id>.json, where a version may itself hold "-deployed-"
-_DEPLOYED_FILE = re.compile(r".+-.+-deployed-[0-9]{1,20}\.json")
+_SQUASH_PR = re.compile(r"\(#(\d+)\)$", re.ASCII)
+_MERGE_PR = re.compile(r"^Merge pull request #(\d+) ", re.ASCII)
+_DEPLOYED = "-deployed-"
+_RUN_ID_FILE = re.compile(r"\d{1,20}\.json", re.ASCII)
 # a missing ref makes `git ls-remote --exit-code` exit 2
 _NO_MATCHING_REF = 2
 
@@ -126,6 +126,17 @@ def fetch_storage_tip(git: Git, branch: str) -> str | None:
     return git.out("rev-parse", "FETCH_HEAD")
 
 
+# <UTC time>-<version>-<kind>-<run id>.json; a version may hold "-deployed-", so split at the last
+def _is_deployed_file(name: str) -> bool:
+    stem, found, run_file = name.rpartition(_DEPLOYED)
+    return (
+        bool(found)
+        and "\n" not in stem
+        and "-" in stem[1:-1]
+        and _RUN_ID_FILE.fullmatch(run_file) is not None
+    )
+
+
 def _last_deploy(git: Git, head: str, env: str, branch: str) -> str | None:
     tip = fetch_storage_tip(git, branch)
     if tip is None:
@@ -134,7 +145,7 @@ def _last_deploy(git: Git, head: str, env: str, branch: str) -> str | None:
     paths = filter(None, listed.split("\0"))
     # names start with the UTC time, and a blob:none checkout fetches each file it reads
     for path in sorted(paths, reverse=True):
-        if not _DEPLOYED_FILE.fullmatch(path.rpartition("/")[2]):
+        if not _is_deployed_file(path.rpartition("/")[2]):
             continue
         try:
             event = DeployEvent.from_json(git.out("show", f"{tip}:{path}"))

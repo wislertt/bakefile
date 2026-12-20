@@ -158,7 +158,11 @@ class DeployEventsSpace(_DeployableSpace):
     def _records_deploy_events(self) -> bool:
         return True
 
-    @command(help="Check the Regressed-in trailers of a pull request body")
+    @command(
+        help="Check the Regressed-in trailers of a pull request body. Regressed-in: vX.Y.Z "
+        "means users saw degraded service from vX.Y.Z and it needed an unplanned fix; a fix "
+        "for a defect no user saw, or planned work, does not carry it"
+    )
     def check_regressed_in(
         self,
         body: Annotated[
@@ -246,7 +250,7 @@ class DeployEventsSpace(_DeployableSpace):
 
     def _with_deployed_event(self, steps: Steps[Step], recorder: _Recorder) -> Steps[Step]:
         part_one = tuple(name for name, step in steps.items() if step.at != SETTLE_PHASE)
-        for name, step in list(steps.items()):
+        for name, step in steps.items():
             if step.at == SETTLE_PHASE:
                 steps.replace(name, run=_noting_failure(step.run, recorder.settle_failed))
         return steps.add(

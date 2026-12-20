@@ -8,11 +8,13 @@ from datetime import UTC, datetime, timedelta
 from typing import NamedTuple
 
 from bake import Context
+from bakelib.spaces.base._versioning import _semver_normalize
 
 from .changes import STORAGE_FOLDER, Git, fetch_storage_tip
 from .event import NO_LEAD_TIME, DeployEvent
 
-_MONTH = re.compile(r"([0-9]{4})-(0[1-9]|1[0-2])")
+_MONTH = re.compile(r"(\d{4})-(0[1-9]|1[0-2])", re.ASCII)
+_SEMVER = re.compile(r"(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?(?:\+[0-9A-Za-z.-]+)?", re.ASCII)
 _PR_EVENT_PREFIX = "pull_request"
 
 
@@ -46,6 +48,12 @@ class Failure:
 
 
 @dataclass(frozen=True)
+class LateRegression:
+    release: DeployEvent
+    fix: DeployEvent
+
+
+@dataclass(frozen=True)
 class DoraMetrics:
     deploys: int
     lead_times: tuple[timedelta, ...]
@@ -53,6 +61,8 @@ class DoraMetrics:
     changes_without_time: int
     failures: tuple[Failure, ...]
     rework: int
+    late_regressions: tuple[LateRegression, ...]
+    unreadable_versions: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -125,12 +135,60 @@ def _check_times(events: Iterable[DeployEvent]) -> dict[tuple[DeployKey, str], l
     return times
 
 
+class _Precedence(NamedTuple):
+    core: tuple[int, int, int]
+    released: bool
+    pre_release: tuple[tuple[int, int, str], ...]
+
+
+# SemVer 2.0.0 section 11; build metadata is matched but ignored.
+def _semver_precedence(version: str) -> _Precedence | None:
+    matched = _SEMVER.fullmatch(version)
+    if matched is None:
+        return None
+    major, minor, patch, pre_release = matched.groups()
+    identifiers = pre_release.split(".") if pre_release else []
+    return _Precedence(
+        core=(int(major), int(minor), int(patch)),
+        released=pre_release is None,
+        pre_release=tuple(
+            (0, int(part), "") if part.isdigit() else (1, 0, part) for part in identifiers
+        ),
+    )
+
+
+class _Versions:
+    def __init__(self) -> None:
+        self._seen: dict[str, _Precedence | None] = {}
+
+    def precedence(self, version: str) -> _Precedence | None:
+        # pre-3.15-lazy
+        import zerv
+
+        if version not in self._seen:
+            try:
+                self._seen[version] = _semver_precedence(_semver_normalize(version))
+            except zerv.ZervError:
+                self._seen[version] = None
+        return self._seen[version]
+
+    def unreadable(self) -> tuple[str, ...]:
+        return tuple(version for version, seen in self._seen.items() if seen is None)
+
+    def is_rollback(self, previous: DeployEvent, deploy: DeployEvent) -> bool:
+        if previous.version is None or deploy.version is None:
+            return False
+        prior, current = self.precedence(previous.version), self.precedence(deploy.version)
+        return current is not None and prior is not None and current < prior
+
+
 class _History:
     def __init__(self, events: Iterable[DeployEvent], fix_window: timedelta) -> None:
         production = [event for event in events if event.production]
         self.deploys = first_deploys(production)
         self.checks = _check_times(production)
         self.fix_window = fix_window
+        self.versions = _Versions()
 
     def _checked(self, deploy: DeployEvent, kind: str, before: datetime | None = None) -> bool:
         key = deploy_key(deploy)
@@ -163,11 +221,26 @@ class _History:
         ends = [d.time for d in (*fixes, passed) if d is not None]
         return Failure(deploy, recovered_at=max(ends))
 
-    def is_rework(self, deploy: DeployEvent) -> bool:
-        if deploy.fixes:
+    def late_regressions(self, deploy: DeployEvent) -> list[LateRegression]:
+        late = []
+        for tag in dict.fromkeys(deploy.fixes):
+            release = next(
+                (d for d in self.deploys if d.env == deploy.env and f"v{d.version}" == tag), None
+            )
+            if release is not None and deploy.time - release.time > self.fix_window:
+                late.append(LateRegression(release, deploy))
+        return late
+
+    def is_rework(self, deploy: DeployEvent, late: list[LateRegression]) -> bool:
+        if len(set(deploy.fixes)) > len(late):
             return True
         earlier = [d for d in self.deploys if d.env == deploy.env and d.time < deploy.time]
-        return bool(earlier) and self._checked(earlier[-1], "check-failed", before=deploy.time)
+        if not earlier:
+            return False
+        previous = earlier[-1]
+        return self._checked(
+            previous, "check-failed", before=deploy.time
+        ) or self.versions.is_rollback(previous, deploy)
 
 
 def dora_metrics(
@@ -187,13 +260,17 @@ def dora_metrics(
             else:
                 lead_times.append(deploy.time - change.first_commit_time)
     failures = tuple(f for deploy in deploys if (f := history.failure(deploy)) is not None)
+    lates = [history.late_regressions(deploy) for deploy in deploys]
+    rework = sum(history.is_rework(d, late) for d, late in zip(deploys, lates, strict=True))
     return DoraMetrics(
         deploys=len(deploys),
         lead_times=tuple(lead_times),
         deploys_without_lead_time=without_lead_time,
         changes_without_time=without_time,
         failures=failures,
-        rework=sum(history.is_rework(deploy) for deploy in deploys),
+        rework=rework,
+        late_regressions=tuple(item for late in lates for item in late),
+        unreadable_versions=history.versions.unreadable(),
     )
 
 
@@ -273,10 +350,29 @@ def _notes(metrics: DoraMetrics, fix_window: timedelta) -> list[str]:
         notes.append(
             f"Not recovered yet: {', '.join(f'{d.env} {d.version}' for d in unrecovered)}."
         )
+    if metrics.late_regressions:
+        listed = "; ".join(_late_regression(late) for late in metrics.late_regressions)
+        notes.append(f"Late regressions, in neither change fail rate nor rework: {listed}.")
+    if metrics.unreadable_versions:
+        listed = ", ".join(metrics.unreadable_versions)
+        notes.append(
+            f"Left out of the rollback rule: {listed}, which zerv cannot render as SemVer."
+        )
     notes.append(
         f"A fix counts against its release only when deployed within {fix_window.days} days of it."
     )
     return notes
+
+
+def _late_regression(late: LateRegression) -> str:
+    prs = [f"#{change.pr}" for change in late.fix.changes if change.pr is not None]
+    fix = ", ".join(prs) or late.fix.sha[:12] or "an unknown commit"
+    # rounded up, so a late gap never reads as inside the window
+    days = -(-(late.fix.time - late.release.time) // timedelta(days=1))
+    return (
+        f"{late.release.env} {late.release.version} fixed by {fix}, "
+        f"{_plural(days, 'day', 'days')} after its deploy"
+    )
 
 
 def render_report(events: Iterable[DeployEvent], period: Period, fix_window: timedelta) -> str:

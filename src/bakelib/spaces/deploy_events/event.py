@@ -24,11 +24,11 @@ _SHA = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
 _REPO = re.compile(r"[A-Za-z0-9-]{1,39}/[A-Za-z0-9._-]{1,100}")
 _REF = re.compile(r"refs/(?:heads|tags|pull)/[A-Za-z0-9._/+-]{1,200}")
 _EVENT_NAME = re.compile(r"[a-z_]{1,50}")
-_NUMBER = re.compile(r"[0-9]{1,20}")
-_SERVER = re.compile(r"https://[A-Za-z0-9.-]{1,253}(?::[0-9]{1,5})?")
-_TAG = re.compile(r"v[0-9]+\.[0-9]+\.[0-9]+")
+_NUMBER = re.compile(r"\d{1,20}", re.ASCII)
+_SERVER = re.compile(r"https://[A-Za-z0-9.-]{1,253}(?::\d{1,5})?", re.ASCII)
+_TAG = re.compile(r"v\d+\.\d+\.\d+", re.ASCII)
 # normalized PEP 440: a, b or rc before an optional .postN, or .devN; semver: anything after "-"
-_PEP440_PRE = re.compile(r"[0-9](?:a|b|rc)[0-9]+|\.dev[0-9]+")
+_PEP440_PRE = re.compile(r"\d(?:a|b|rc)\d+|\.dev\d+", re.ASCII)
 
 
 def _matching(pattern: re.Pattern[str], what: str) -> Callable[[str], str]:

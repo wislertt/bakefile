@@ -144,6 +144,19 @@ def test_with_no_storage_branch_the_range_starts_at_the_previous_tag(
     )
 
 
+def test_a_squash_title_with_a_non_ascii_digit_names_no_pull_request(
+    tmp_path: Path, git: FakeGit
+) -> None:
+    git.no_storage_branch()
+    git.tag_before_head()
+    git.first_parents(TAG, COMMIT)
+    git.commit(COMMIT, "fix: parser (#\u0667)", at=DEC_1)
+
+    (change,) = _shipped(tmp_path).changes
+
+    assert change == Change(pr=None, first_commit_time=_at(DEC_1), source="author-date")
+
+
 def test_with_no_tag_the_range_is_head_alone(tmp_path: Path, git: FakeGit) -> None:
     git.no_storage_branch()
     git.on("log", "-1", "--format=%P", HEAD, out=f"{PARENT}\n")
@@ -250,6 +263,9 @@ def test_an_unreadable_event_file_is_skipped_with_a_warning(tmp_path: Path, git:
         "20261210T000000Z-1.4.0-deployed-x-check-passed-2.json",
         "20261210T000000Z-1.4.0-deployed-2.json.bak",
         "notes-deployed-.json",
+        "20261210T000000Z-1.4.0-deployed-\u0663.json",
+        "1.4.0-deployed-2.json",
+        "-a-deployed-2.json",
     ],
 )
 def test_only_a_deployed_file_name_is_read(tmp_path: Path, git: FakeGit, name: str) -> None:
@@ -259,6 +275,18 @@ def test_only_a_deployed_file_name_is_read(tmp_path: Path, git: FakeGit, name: s
 
     assert _shipped(tmp_path).range_start == TAG
     assert not [args for args in git.commands if args[0] == "show"]
+
+
+def test_a_version_holding_deployed_is_still_read(tmp_path: Path, git: FakeGit) -> None:
+    path = "deploys/pypi/20261210T000000Z-1.4.0-deployed-1-deployed-2.json"
+    _storage_branch(git, {path: _event(DEPLOYED, 10)})
+    git.on("cat-file", "-e", f"{DEPLOYED}^{{commit}}", code=128)
+    git.tag_before_head()
+    git.first_parents(TAG)
+
+    _shipped(tmp_path)
+
+    assert [args for args in git.commands if args[0] == "show"]
 
 
 def test_a_failed_ancestry_check_raises(tmp_path: Path, git: FakeGit) -> None:
@@ -373,8 +401,13 @@ def test_a_merge_commit_takes_its_first_commit_from_the_second_parent(
     assert change == Change(pr=12, first_commit_time=_at(DEC_1), source="merge")
 
 
-def test_a_merge_commit_not_from_a_pull_request_has_no_number(tmp_path: Path, git: FakeGit) -> None:
-    _one_change(git, "Merge branch 'topic'", parents=f"{PARENT} {SECOND}")
+@pytest.mark.parametrize(
+    "subject", ["Merge branch 'topic'", "Merge pull request #1\u0662 from o/t"]
+)
+def test_a_merge_commit_not_from_a_pull_request_has_no_number(
+    tmp_path: Path, git: FakeGit, subject: str
+) -> None:
+    _one_change(git, subject, parents=f"{PARENT} {SECOND}")
     git.on("log", "--format=%at", f"{PARENT}..{SECOND}", out=f"{DEC_1}\n")
 
     (change,) = _shipped(tmp_path).changes

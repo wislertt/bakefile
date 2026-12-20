@@ -30,5 +30,7 @@ Status: resolved
 
 - Unit: the metrics over hand-built event lists, covering each rule the spec's "Report" section and "Ticket 06 as built" note give, the window edge, a release with both a failed check and a fix, and a rollback redeploy of an earlier version followed by a fix naming that version, which fails only its first deploy.
 - Unit: rework rate over hand-built event lists, covering each rework rule of the spec's "Report" section, and a month with no production deploys, which shows no rate and raises nothing.
+- Unit: rollback rework: a rollback after a failure found later by a fix counts once, a redeploy of the same version is no rollback, a missing version or one zerv cannot render as SemVer is no rollback and is noted, a rollback after a failed check counts once, versions order by SemVer precedence after zerv normalizes them (a pre-release below its release, build metadata ignored, `v1.2.3` equal to `1.2.3`), and each distinct version renders once per report.
+- Unit: late regressions: a fix on day 14 counts as failure and rework, a later fix is listed and counted in neither, a gap just past the window reads as more days than the window, and a deploy with a late and an on-time fix is rework.
 - Unit: rendered workflow text against `.expected` snapshots.
 - Integration: a temp repo with a local bare `origin` whose storage branch holds events, real read and real prune push.

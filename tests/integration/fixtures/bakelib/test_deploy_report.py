@@ -160,3 +160,23 @@ def test_reads_an_event_whose_name_git_quotes(
     _report(repo)
 
     assert "| Deployment frequency | 1 deploy |" in capsys.readouterr().out
+
+
+def test_a_rollback_compares_versions_rendered_by_zerv(
+    tmp_path: Path, repo: Path, origin: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    last_month = month_period(None, datetime.now(UTC)).start + timedelta(days=2)
+    deploys = ["v1.1.0", "1.1.0", "1.1.0a1", "1.1.0+build.2", "release-1"]
+    files = {
+        f"deploys/pypi/{day}.json": _event(
+            version, last_month + timedelta(days=day), run_id=str(day)
+        )
+        for day, version in enumerate(deploys)
+    }
+    _storage_branch(tmp_path, origin, files)
+
+    _report(repo)
+
+    out = capsys.readouterr().out
+    assert "| Rework rate | 20% (1 of 5) |" in out
+    assert "- Left out of the rollback rule: release-1, which zerv cannot render as SemVer." in out
