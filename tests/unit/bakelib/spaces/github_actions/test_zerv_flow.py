@@ -3127,8 +3127,12 @@ class TestDeployEvents:
             (
                 CI,
                 ["deploy-test-pypi", "deploy-pypi"],
-                f"${{{{ !cancelled() && {NOT_BY_HAND} && (contains(needs.*.result, 'success')"
-                " || contains(needs.*.result, 'failure')) }}",
+                f"${{{{ !cancelled() && {NOT_BY_HAND} && (github.event_name != 'pull_request'"
+                " || (github.event.pull_request.head.repo.full_name == github.repository"
+                " && github.event.pull_request.user.type != 'Bot'"
+                " && !endsWith(github.actor, '[bot]')))"
+                " && (contains(needs.*.result, 'success') || contains(needs.*.result, 'failure'))"
+                " }}",
             ),
         ],
     )

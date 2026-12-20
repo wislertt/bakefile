@@ -155,7 +155,7 @@ jobs:
     record-event:
         name: record-event
         needs: [deploy-test-pypi, deploy-pypi]
-        if: ${{ !cancelled() && github.event_name != 'workflow_dispatch' && (contains(needs.*.result, 'success') || contains(needs.*.result, 'failure')) }}
+        if: ${{ !cancelled() && github.event_name != 'workflow_dispatch' && (github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.type != 'Bot' && !endsWith(github.actor, '[bot]'))) && (contains(needs.*.result, 'success') || contains(needs.*.result, 'failure')) }}
         runs-on: ubuntu-26.04
         timeout-minutes: 10
         permissions:

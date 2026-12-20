@@ -31,6 +31,11 @@ WHEN_CONDITIONS: dict[DeployWhen, str] = {
 }
 NOT_A_MANUAL_RUN = "github.event_name != 'workflow_dispatch'"
 SOME_DEPLOY_RAN = "(contains(needs.*.result, 'success') || contains(needs.*.result, 'failure'))"
+TRUSTED_PULL_REQUEST = (
+    "(github.event_name != 'pull_request'"
+    " || (github.event.pull_request.head.repo.full_name == github.repository"
+    " && github.event.pull_request.user.type != 'Bot' && !endsWith(github.actor, '[bot]')))"
+)
 DEPLOY_HEAD = """\
 name: deploy-{registry}
 {gates}runs-on: {{% editable {block}_runs_on %}}ubuntu-26.04{{% endeditable %}}
@@ -457,9 +462,11 @@ def _with_steps(
 
 
 def _record_job(workflow: DeployWorkflow, deploys: list[DeployJob], install: str) -> str:
-    # no ci job writes on a manual run, or on a pull request that skipped every deploy job
+    # the job runs the checked-out code with a write token, so a fork's or a bot's change never runs
     condition = "!cancelled()" + (
-        f" && {NOT_A_MANUAL_RUN} && {SOME_DEPLOY_RAN}" if workflow == "ci" else ""
+        f" && {NOT_A_MANUAL_RUN} && {TRUSTED_PULL_REQUEST} && {SOME_DEPLOY_RAN}"
+        if workflow == "ci"
+        else ""
     )
     needs = _needs([_job_names(deploy.registry)[0] for deploy in deploys])
     setup = SETUP_STEPS.format(checkout_with="", install=install)
