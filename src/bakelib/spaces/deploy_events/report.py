@@ -72,7 +72,7 @@ def read_events(ctx: Context, branch: str) -> StoredEvents:
             continue
         if deploy_key(events[path]) is None:
             warnings.append(
-                f"the event {path} has no version or run_id, so it is counted on its own"
+                f"the event {path} has no run_id, so it is counted on its own"
                 " and matched to no other event"
             )
     return StoredEvents(tip=tip, events=events, warnings=tuple(warnings))
@@ -95,11 +95,12 @@ def month_period(month: str | None, now: datetime) -> Period:
 
 
 def deploy_key(event: DeployEvent) -> DeployKey | None:
+    # keyed on the run, so a rollback redeploy of an earlier version counts again
+    if not event.run_id:
+        return None
     if event.version is not None:
-        return event.env, f"version {event.version}"
-    if event.run_id:
-        return event.env, f"run {event.run_id}"
-    return None
+        return event.env, f"version {event.version} run {event.run_id}"
+    return event.env, f"run {event.run_id}"
 
 
 def first_deploys(events: Iterable[DeployEvent]) -> list[DeployEvent]:
