@@ -36,6 +36,12 @@ def is_release_tag(value: str) -> bool:
     return bool(_TAG.fullmatch(value))
 
 
+# a unit holds no "@", so the first one ends it; a bare tag names no unit
+def unit_and_tag(value: str) -> tuple[str | None, str]:
+    unit, found, tag = value.partition("@")
+    return (unit, tag) if found else (None, value)
+
+
 def trailer_values(ctx: Context, body: str) -> list[str]:
     with tempfile.TemporaryDirectory() as folder:
         message = Path(folder, "body.txt")
@@ -57,9 +63,9 @@ def _tags_on_origin(ctx: Context, tags: list[str]) -> set[str]:
 
 
 def _unit_problem(value: str, units: Collection[str]) -> str | None:
-    unit, found, _ = value.partition("@")
+    unit, _ = unit_and_tag(value)
     known = ", ".join(sorted(units))
-    if not found:
+    if unit is None:
         if len(units) > 1:
             return (
                 f"{TRAILER}: {value} names no Deploy unit, and this repo has several; "
@@ -86,7 +92,7 @@ def check_body(ctx: Context, body: str, *, units: Collection[str]) -> RegressedI
         )
     problems = []
     for value in values:
-        if not is_release_tag(value.partition("@")[2] or value):
+        if not is_release_tag(unit_and_tag(value)[1]):
             problems.append(
                 f"{TRAILER}: {value} is not a release tag; write it as {TAG_FORM} or "
                 f"<unit>@{TAG_FORM}, such as v1.2.3"
@@ -95,7 +101,7 @@ def check_body(ctx: Context, body: str, *, units: Collection[str]) -> RegressedI
             problems.append(problem)
     if problems:
         return RegressedIn(tags=values, problems=problems)
-    tags = [value.partition("@")[2] or value for value in values]
+    tags = [unit_and_tag(value)[1] for value in values]
     on_origin = _tags_on_origin(ctx, list(dict.fromkeys(tags)))
     problems = [
         f"{TRAILER}: {value} names a tag that does not exist on origin"

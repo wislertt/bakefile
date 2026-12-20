@@ -12,6 +12,7 @@ from bakelib.spaces.base._versioning import _semver_normalize
 
 from .changes import STORAGE_FOLDER, Git, fetch_storage_tip, is_from_pull_request
 from .event import NO_LEAD_TIME, DeployEvent
+from .regressed_in import unit_and_tag
 
 _MONTH = re.compile(r"(\d{4})-(0[1-9]|1[0-2])", re.ASCII)
 _SEMVER = re.compile(r"(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?(?:\+[0-9A-Za-z.-]+)?", re.ASCII)
@@ -224,8 +225,8 @@ class _History:
             return []
         tags = []
         for value in deploy.fixes:
-            unit, _, tag = value.rpartition("@")
-            if unit in ("", deploy.unit):
+            unit, tag = unit_and_tag(value)
+            if unit in (None, deploy.unit):
                 tags.append(tag)
         return list(dict.fromkeys(tags))
 

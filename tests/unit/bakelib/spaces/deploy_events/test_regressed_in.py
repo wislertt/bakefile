@@ -8,6 +8,7 @@ import typer
 from bake import Context, context
 from bake.ui.logger import strip_ansi
 from bakelib.spaces.deploy_events import DeployEventsSpace
+from bakelib.spaces.deploy_events.regressed_in import unit_and_tag
 from tests.utils.stepped import invoke
 
 
@@ -240,3 +241,16 @@ def test_a_unit_tag_missing_on_origin_fails_naming_the_value(
     assert "api@v9.9.9 names a tag that does not exist on origin" in strip_ansi(
         capsys.readouterr().err
     )
+
+
+@pytest.mark.parametrize(
+    ("value", "split"),
+    [
+        ("v1.2.3", (None, "v1.2.3")),
+        ("api@v1.2.3", ("api", "v1.2.3")),
+        ("services/api@v1.2.3", ("services/api", "v1.2.3")),
+        ("a@b@v1.2.3", ("a", "b@v1.2.3")),
+    ],
+)
+def test_a_value_splits_into_its_unit_and_tag(value: str, split: tuple[str | None, str]) -> None:
+    assert unit_and_tag(value) == split
