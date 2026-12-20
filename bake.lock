@@ -26,7 +26,7 @@ editable.checks = "    demo:\n        uses: $/.github/workflows/demo.yml\n"
 
 [managed-content.".github/workflows/deploy-report.yml"]
 template = "bakelib.spaces.github_actions:deploy-report.yml"
-hash = "sha256:3b7d50671eb39abdd14bd74e9e04b506e46c2b363d4929866d5e3c397c208ab9"
+hash = "sha256:4305375f41040171f1a237e7134e48944ea4209eee77f72f3bfc17ac0250e189"
 
 [managed-content.".github/workflows/lint.yml"]
 template = "bakelib.spaces.github_actions:lint.yml"

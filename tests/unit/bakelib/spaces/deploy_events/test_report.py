@@ -19,6 +19,7 @@ from bakelib.spaces.deploy_events.report import (
     StoredEvents,
     deploys_per_env,
     dora_metrics,
+    figures,
     month_period,
     old_event_paths,
     read_events,
@@ -30,7 +31,8 @@ from bakelib.spaces.github_actions.zerv_flow import DEPLOY_REPORT
 from bakelib.spaces.python import PythonLibSpace
 
 WINDOW = timedelta(days=14)
-DECEMBER = month_period("2026-12", datetime(2027, 1, 5, tzinfo=UTC))
+NOW = datetime(2027, 1, 5, tzinfo=UTC)
+DECEMBER = month_period("2026-12", NOW)
 TIP = "7" * 40
 BRANCH = "bake-data"
 RENDERED = {
@@ -351,7 +353,7 @@ class TestLateRegressions:
         ]
 
         metrics = dora_metrics(events, DECEMBER, WINDOW)
-        report = render_report(events, DECEMBER, WINDOW)
+        report = render_report(events, DECEMBER, WINDOW, NOW)
 
         assert (metrics.failures, metrics.rework) == ((), 0)
         assert [(late.release.version, late.fix.version) for late in metrics.late_regressions] == [
@@ -373,7 +375,7 @@ class TestLateRegressions:
             _deployed("1.0.1", 20, run_id="12", fixes=("v1.0.0",), sha=sha),
         ]
 
-        report = render_report(events, DECEMBER, WINDOW)
+        report = render_report(events, DECEMBER, WINDOW, NOW)
 
         assert f"pypi 1.0.0 fixed by {named}, 19 days after its deploy." in report
 
@@ -383,7 +385,7 @@ class TestLateRegressions:
             _event("deployed", "1.0.1", 15, hour=5, run_id="12", fixes=("v1.0.0",)),
         ]
 
-        report = render_report(events, DECEMBER, WINDOW)
+        report = render_report(events, DECEMBER, WINDOW, NOW)
 
         assert "pypi 1.0.0 fixed by an unknown commit, 15 days after its deploy." in report
 
@@ -520,7 +522,7 @@ class TestRework:
             for day, version in enumerate(["1.0.0", "1.1.0", "1.0.0", "1.1.0", "1.0.0"], 2)
         ]
 
-        render_report(events, DECEMBER, WINDOW)
+        render_report(events, DECEMBER, WINDOW, NOW)
 
         assert sorted(call.kwargs["version"] for call in zerv_render.call_args_list) == [
             "1.0.0",
@@ -531,7 +533,7 @@ class TestRework:
         version = "release-1"
         events = [_deployed("2.0.0", 2, run_id="11"), _deployed(version, 3, run_id="12")]
 
-        report = render_report(events, DECEMBER, WINDOW)
+        report = render_report(events, DECEMBER, WINDOW, NOW)
 
         assert "| Rework rate | 0% (0 of 2) |" in report
         assert (
@@ -544,7 +546,7 @@ class TestRework:
         zerv_render.return_value = "not-semver"
         events = [_deployed("1.1.0", 2, run_id="11"), _deployed("1.0.0", 3, run_id="12")]
 
-        report = render_report(events, DECEMBER, WINDOW)
+        report = render_report(events, DECEMBER, WINDOW, NOW)
 
         assert "- Left out of the rollback rule: 1.1.0, 1.0.0, which zerv" in report
 
@@ -552,13 +554,13 @@ class TestRework:
         zerv_render.side_effect = zerv.BinaryNotFoundError("no zerv binary", "zerv")
         events = [_deployed("1.1.0", 2, run_id="11"), _deployed("1.0.0", 3, run_id="12")]
 
-        report = render_report(events, DECEMBER, WINDOW)
+        report = render_report(events, DECEMBER, WINDOW, NOW)
 
         assert "| Rework rate | 0% (0 of 2) |" in report
         assert "- Left out of the rollback rule: 1.1.0, 1.0.0, which zerv" in report
 
     def test_a_month_with_no_production_deploys_shows_no_rate(self) -> None:
-        report = render_report([_deployed("1.0.0", 2, month=11)], DECEMBER, WINDOW)
+        report = render_report([_deployed("1.0.0", 2, month=11)], DECEMBER, WINDOW, NOW)
 
         assert "| Rework rate | n/a |" in report
         assert "| Change fail rate | n/a |" in report
@@ -613,7 +615,7 @@ def test_the_report_never_shows_an_event_s_run_url() -> None:
     url = "https://github.com/octo/widgets/actions/runs/1"
     events = [_deployed("1.0.0", 2, run_url=url), _event("check-failed", "1.0.0", 2, run_url=url)]
 
-    assert "actions/runs" not in render_report(events, DECEMBER, WINDOW)
+    assert "actions/runs" not in render_report(events, DECEMBER, WINDOW, NOW)
 
 
 def test_old_event_paths_are_the_events_before_the_cutoff() -> None:
@@ -638,10 +640,10 @@ def test_report_renders_every_metric_and_note() -> None:
         _deployed("2.0.0b1", 7, env="test-pypi", production=False, event_name="pull_request"),
     ]
 
-    report = render_report(events, DECEMBER, WINDOW)
+    report = render_report(events, DECEMBER, WINDOW, NOW)
 
     assert report == (
-        "## Deploy report for 2026-12\n"
+        "## Deploy report for 2026-12: Early figures\n"
         "\n"
         "### DORA metrics, production deploys\n"
         "\n"
@@ -668,12 +670,35 @@ def test_report_renders_every_metric_and_note() -> None:
 
 
 def test_report_with_no_events_says_so() -> None:
-    report = render_report([], DECEMBER, WINDOW)
+    report = render_report([], DECEMBER, WINDOW, NOW)
 
     assert "| Deployment frequency | 0 deploys |" in report
     assert "| Lead time for changes (median) | n/a |" in report
     assert "| Failed deployment recovery time (median) | n/a |" in report
     assert report.endswith("No deploys in this month.\n")
+
+
+@pytest.mark.parametrize(
+    ("now", "window_days", "expected"),
+    [
+        (datetime(2026, 12, 1, 6, tzinfo=UTC), 14, "Early figures"),
+        (datetime(2026, 12, 14, 23, 59, tzinfo=UTC), 14, "Early figures"),
+        (datetime(2026, 12, 15, tzinfo=UTC), 14, "Final figures"),
+        (datetime(2026, 12, 15, 6, tzinfo=UTC), 14, "Final figures"),
+        (datetime(2026, 12, 15, 6, tzinfo=UTC), 20, "Early figures"),
+        (datetime(2026, 12, 21, tzinfo=UTC), 20, "Final figures"),
+        (datetime(2027, 6, 1, tzinfo=UTC), 14, "Final figures"),
+    ],
+)
+def test_figures_are_final_once_the_fix_window_after_the_month_has_passed(
+    now: datetime, window_days: int, expected: str
+) -> None:
+    november = month_period("2026-11", now)
+
+    assert figures(november, now, timedelta(days=window_days)) == expected
+    assert render_report([], november, timedelta(days=window_days), now).startswith(
+        f"## Deploy report for 2026-11: {expected}\n"
+    )
 
 
 class FakeGit:
@@ -777,7 +802,7 @@ def test_command_writes_the_report_to_stdout_then_deletes_old_events(
         _report()
 
     out, err = capsys.readouterr()
-    assert out.startswith("## Deploy report for 2026-12\n")
+    assert out.startswith("## Deploy report for 2026-12: Early figures\n")
     assert "| Deployment frequency | 1 deploy |" in out
     assert "skipped the unreadable deploy event x" in strip_ansi(err)
     assert "Deleted 1 events older than 2026-07-06" in strip_ansi(err)
@@ -805,7 +830,7 @@ def test_command_writes_to_the_step_summary_when_set(
 
     assert write.call_args.kwargs["identity"].name == "github-actions[bot]"
 
-    assert summary.read_text().startswith("earlier\n## Deploy report for 2026-11\n")
+    assert summary.read_text().startswith("earlier\n## Deploy report for 2026-11: Final figures\n")
     assert capsys.readouterr().out == ""
 
 
@@ -823,7 +848,7 @@ def test_a_dry_run_deletes_nothing(
 
     write.assert_not_called()
     out, err = capsys.readouterr()
-    assert out.startswith("## Deploy report for 2026-12\n")
+    assert out.startswith("## Deploy report for 2026-12: Early figures\n")
     assert not summary.exists()
     assert "Would delete 1 events older than 2026-07-06" in strip_ansi(err)
 

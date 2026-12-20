@@ -227,7 +227,7 @@ class DeployEventsSpace(_DeployableSpace):
         fix_window = timedelta(days=self.deploy_events_fix_window_days)
         ci = self._get_ci_context()
         _publish(
-            render_report(stored.events.values(), period, fix_window),
+            render_report(stored.events.values(), period, fix_window, now),
             ci.summary_file(),
             dry_run=self.ctx.dry_run,
         )

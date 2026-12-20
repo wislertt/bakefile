@@ -382,11 +382,17 @@ def _late_regression(late: LateRegression) -> str:
     )
 
 
-def render_report(events: Iterable[DeployEvent], period: Period, fix_window: timedelta) -> str:
+def figures(period: Period, now: datetime, fix_window: timedelta) -> str:
+    return "Early figures" if now - period.end < fix_window else "Final figures"
+
+
+def render_report(
+    events: Iterable[DeployEvent], period: Period, fix_window: timedelta, now: datetime
+) -> str:
     events = list(events)
     metrics = dora_metrics(events, period, fix_window)
     lines = [
-        f"## Deploy report for {period.label}",
+        f"## Deploy report for {period.label}: {figures(period, now, fix_window)}",
         "",
         "### DORA metrics, production deploys",
         "",

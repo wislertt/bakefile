@@ -3254,7 +3254,7 @@ class TestDeployEvents:
 
         month = report[True]["workflow_dispatch"]["inputs"]["month"]
         assert (month["type"], month["required"], month["default"]) == ("string", False, "")
-        assert report[True]["schedule"] == [{"cron": "0 6 1 * *"}]
+        assert report[True]["schedule"] == [{"cron": "0 6 1,15 * *"}]
         assert _step(report["jobs"]["deploy-report"], "deploy-report") == {
             "name": "deploy-report",
             "env": {"MONTH": "${{ inputs.month }}"},

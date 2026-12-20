@@ -3,7 +3,7 @@ name: deploy-report
 
 on:
     schedule:
-        - cron: "0 6 1 * *"
+        - cron: "0 6 1,15 * *"
     workflow_dispatch:
         inputs:
             month:

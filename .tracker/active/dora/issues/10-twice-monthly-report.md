@@ -1,6 +1,6 @@
 # 10: Twice-monthly report with early and final figures
 
-Status: ready-for-agent
+Status: resolved
 
 **Blocked by:** None (can start immediately). It touches `render_report`'s first line, which ticket 09 also edits: the second to merge takes the other's change.
 
@@ -16,9 +16,9 @@ Status: ready-for-agent
 
 ## Acceptance criteria
 
-- [ ] The rendered workflow's schedule is `0 6 1,15 * *`; the `month` input and the release-branch gate are unchanged.
-- [ ] Reporting 2026-11 on 2026-12-01 says "Early figures"; on 2026-12-15 at 06:00 UTC, "Final figures"; with `deploy_events_fix_window_days = 20`, still "Early figures" on 2026-12-15.
-- [ ] A manual run for a month long past says "Final figures".
+- [x] The rendered workflow's schedule is `0 6 1,15 * *`; the `month` input and the release-branch gate are unchanged.
+- [x] Reporting 2026-11 on 2026-12-01 says "Early figures"; on 2026-12-15 at 06:00 UTC, "Final figures"; with `deploy_events_fix_window_days = 20`, still "Early figures" on 2026-12-15.
+- [x] A manual run for a month long past says "Final figures".
 
 ## Tests
 
