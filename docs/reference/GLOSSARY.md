@@ -230,7 +230,7 @@ One JSON record of a `deploy` or `check-deploy` run in CI, of kind `deployed`, `
 _Avoid_: deployment (a GitHub Deployment), release, deploy record
 
 **Deploy unit**:
-One thing a repo deploys and DORA measures on its own, such as a service, a package, a site or a stack, stored as an event's `unit` field and given by `_get_deploy_unit()`; it never holds the Env, so deploys are counted per (unit, Env).
+One thing a repo deploys and DORA measures on its own, such as a service, a package, a site or a stack, stored as an event's `unit` field and given by `_get_deploy_unit()`; it never holds the Env, so deploys are counted per (unit, Env). A Non-root bakebook's is its folder from the git root, such as `services/api`, unless it sets `service_name`.
 _Avoid_: bare "unit" in prose (it also names the unit test tier), component, app
 
 **Storage branch**:

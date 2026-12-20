@@ -9,9 +9,8 @@ from typing import NamedTuple
 
 from bake import Context
 from bakelib.spaces.base._versioning import _semver_normalize
-from bakelib.spaces.github_actions.ci_context import is_github_pull_request
 
-from .changes import STORAGE_FOLDER, Git, fetch_storage_tip
+from .changes import STORAGE_FOLDER, Git, fetch_storage_tip, is_from_pull_request
 from .event import NO_LEAD_TIME, DeployEvent
 
 _MONTH = re.compile(r"(\d{4})-(0[1-9]|1[0-2])", re.ASCII)
@@ -307,6 +306,9 @@ def dora_metrics(
     lead_times: list[timedelta] = []
     without_lead_time = without_time = 0
     for deploy in deploys:
+        # a pull request's deploy records no changes: main's deploy of them counts them
+        if is_from_pull_request(deploy):
+            continue
         if deploy.lead_time_source == NO_LEAD_TIME:
             without_lead_time += 1
             continue
@@ -330,20 +332,13 @@ def dora_metrics(
     )
 
 
-def _from_pull_request(event: DeployEvent) -> bool:
-    if event.from_pull_request is not None:
-        return event.from_pull_request
-    # an event recorded before from_pull_request existed came from GitHub Actions
-    return is_github_pull_request(event.event_name)
-
-
 def deploys_per_env(events: Iterable[DeployEvent], period: Period) -> dict[Pair, EnvDeploys]:
     table: dict[Pair, EnvDeploys] = {}
     for deploy in first_deploys(events):
         if not period.holds(deploy.time):
             continue
         row = table.get(pair_of(deploy), EnvDeploys())
-        if _from_pull_request(deploy):
+        if is_from_pull_request(deploy):
             row = EnvDeploys(row.from_main, row.from_prs + 1)
         else:
             row = EnvDeploys(row.from_main + 1, row.from_prs)
@@ -401,13 +396,12 @@ def _metric_rows(metrics: DoraMetrics) -> list[tuple[str, str]]:
     ]
 
 
-def _notes(metrics: DoraMetrics, *, production: bool) -> list[str]:
+def _notes(metrics: DoraMetrics) -> list[str]:
     notes = []
-    # outside production no deploy records its changes, so these notes would only repeat that
-    if production and metrics.deploys_without_lead_time:
+    if metrics.deploys_without_lead_time:
         deploys = _plural(metrics.deploys_without_lead_time, "deploy", "deploys")
         notes.append(f"Left out of lead time: {deploys} with `lead_time_source: none`.")
-    if production and metrics.changes_without_time:
+    if metrics.changes_without_time:
         changes = _plural(metrics.changes_without_time, "change", "changes")
         notes.append(f"Left out of lead time: {changes} with no first-commit time.")
     if unrecovered := [f.deploy for f in metrics.failures if f.recovered_at is None]:
@@ -480,7 +474,7 @@ def render_report(
         held = [event for event in events if pair_of(event) == pair]
         metrics = dora_metrics(held, period, fix_window, production=production, versions=versions)
         label = "production" if production else "non-production"
-        notes = _notes(metrics, production=production)
+        notes = _notes(metrics)
         return _metrics_table(f"{pair.unit} / {pair.env} ({label})", metrics, notes)
 
     production = [pair for pair in table if pair.env in production_envs]

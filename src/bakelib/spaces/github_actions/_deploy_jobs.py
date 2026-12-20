@@ -3,6 +3,7 @@ from collections.abc import Collection, Mapping
 from typing import TYPE_CHECKING, NamedTuple
 
 from bakelib.managed_content import ManagedContentError, ManagedFile
+from bakelib.spaces.base.deployable import deploy_unit_in_name
 from bakelib.spaces.base.steps import (
     DIST_DOWNLOAD_DIRS,
     DeployJob,
@@ -301,7 +302,11 @@ def deploy_steps(registry_job: RegistryJob, install: str, config: DeployStepsCon
         + _run_step("deploy", deploy_env, deploy_run + config.dry_run_option)
         + (f"\n{check}" if check else "")
         + f"{{% editable {config.steps_block} %}}\n{{% endeditable %}}\n"
-        + (UPLOAD_EVENT.format(unit=config.event_unit) if records_events else "")
+        + (
+            UPLOAD_EVENT.format(unit=deploy_unit_in_name(config.event_unit))
+            if records_events
+            else ""
+        )
     )
 
 

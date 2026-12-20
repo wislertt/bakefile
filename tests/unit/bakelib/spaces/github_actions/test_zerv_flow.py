@@ -3080,6 +3080,11 @@ class RecordsServiceDeploys(RecordsBakefileDeploys):
     service_name: str | None = "api"
 
 
+class RecordsFolderDeploys(RecordsBakefileDeploys):
+    def _get_deploy_unit(self) -> str:
+        return "services/api"
+
+
 class RecordsEverywhere(DeployEventsSpace, DeploysEverywhere): ...
 
 
@@ -3152,6 +3157,14 @@ class TestDeployEvents:
         for job in _deploy_jobs_of(workflow).values():
             assert job["steps"][-1]["with"]["name"] == (
                 "deploy-event-api-${{ env.REGISTRY }}-${{ github.run_attempt }}"
+            )
+
+    def test_a_unit_holding_a_slash_uploads_under_a_tilde(self, tmp_path: Path) -> None:
+        workflow = yaml.safe_load(_sync(RecordsFolderDeploys, tmp_path)[CD])
+
+        for job in _deploy_jobs_of(workflow).values():
+            assert job["steps"][-1]["with"]["name"] == (
+                "deploy-event-services~api-${{ env.REGISTRY }}-${{ github.run_attempt }}"
             )
 
     @pytest.mark.parametrize(

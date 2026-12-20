@@ -133,6 +133,7 @@ def _shipped(
     env: str = "pypi",
     pull_request_ref: str | None = GitHubActionsContext.pull_request_ref,
     unit: str = "default",
+    production: bool = True,
 ) -> ShippedChanges:
     return shipped_changes(
         context(chdir=tmp_path),
@@ -141,6 +142,7 @@ def _shipped(
         env=env,
         branch=BRANCH,
         pull_request_ref=pull_request_ref,
+        production=production,
     )
 
 
@@ -271,6 +273,48 @@ def test_a_legacy_folder_holding_a_unit_of_its_name_reads_only_unit_default(
             "deploys/pypi/pypi/20261210T000000Z-1.4.0-deployed-2.json": _event(
                 DEPLOYED, 10, unit="pypi"
             ),
+        },
+    )
+    _ancestors(git, yes=(OLDER,))
+    git.first_parents(OLDER)
+
+    assert _shipped(tmp_path).range_start == OLDER
+
+
+def test_a_non_production_range_starts_at_the_newest_non_production_deploy(
+    tmp_path: Path, git: FakeGit
+) -> None:
+    _storage_branch(
+        git,
+        {
+            "deploys/pypi/20261205T000000Z-1.4.0-rc.1-deployed-1.json": _event(
+                OLDER, 5, version="1.4.0-rc.1", production=False
+            ),
+            "deploys/pypi/20261210T000000Z-1.4.0-deployed-2.json": _event(DEPLOYED, 10),
+        },
+    )
+    _ancestors(git, yes=(OLDER,))
+    git.first_parents(OLDER)
+
+    assert _shipped(tmp_path, production=False).range_start == OLDER
+
+
+@pytest.mark.parametrize(
+    "fields",
+    [
+        {"from_pull_request": True},
+        {"event_name": "pull_request", "ref": "refs/pull/7/merge"},
+    ],
+    ids=["from-pull-request", "recorded-before-the-field"],
+)
+def test_a_pull_request_s_deploy_never_starts_the_range(
+    tmp_path: Path, git: FakeGit, fields: dict[str, Any]
+) -> None:
+    _storage_branch(
+        git,
+        {
+            "deploys/pypi/20261205T000000Z-1.3.0-deployed-1.json": _event(OLDER, 5),
+            "deploys/pypi/20261210T000000Z-1.4.0-deployed-2.json": _event(DEPLOYED, 10, **fields),
         },
     )
     _ancestors(git, yes=(OLDER,))

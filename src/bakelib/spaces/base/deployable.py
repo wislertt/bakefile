@@ -1,5 +1,6 @@
 import dataclasses
 from collections.abc import Mapping
+from pathlib import Path
 from typing import Literal, Self, Unpack
 
 from bake import Step, SteppedOptions, Steps, command, console, stepped_command
@@ -10,6 +11,7 @@ from bakelib._params import (
     DeployVersionOption,
 )
 from bakelib.spaces.base._build import _BuildSpace
+from bakelib.utils.repo_root import folder_in_repo
 
 NO_CHECKS = "No checks for this project."
 NO_CHECKS_STEP = "no-checks"
@@ -40,10 +42,17 @@ def _deploy_steps() -> Steps[Step]:
     return _DeploySteps(phases=DEPLOY_PHASES)
 
 
-def deploy_unit(service_name: str | None, *, has_env: bool) -> str:
+def deploy_unit(service_name: str | None, *, has_env: bool, folder: str = "") -> str:
     if service_name:
         return service_name
+    if folder:
+        return folder
     return ENV_UNIT if has_env else DEFAULT_UNIT
+
+
+# a file or artifact name cannot hold "/", and no unit holds "~"
+def deploy_unit_in_name(unit: str) -> str:
+    return unit.replace("/", "~")
 
 
 # the two kinds share commands but not builder signatures, so neither subclasses the other
@@ -82,7 +91,9 @@ class _DeployableSpace(_BuildSpace):
         return {DEFAULT_ENV, "prod"}
 
     def _get_deploy_unit(self) -> str:
-        return deploy_unit(self.service_name, has_env=getattr(self, "env", None) is not None)
+        has_env = getattr(self, "env", None) is not None
+        # bake runs from the bakefile's folder
+        return deploy_unit(self.service_name, has_env=has_env, folder=folder_in_repo(Path.cwd()))
 
     def _deploy_event_env(self) -> str:
         env = getattr(self, "env", None)

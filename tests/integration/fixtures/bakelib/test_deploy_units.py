@@ -1,0 +1,61 @@
+import subprocess
+import textwrap
+from pathlib import Path
+
+import pytest
+
+from bake.ui import run
+from bake.ui.logger import strip_ansi
+
+ROOT_BAKEFILE = """
+from bakelib import ForeachCommand, MetaBakebook, SubBakebook
+
+bakebook = MetaBakebook(
+    sub_bakebooks=["services/*"],
+    foreach_commands={"check-deploy-units": ForeachCommand()},
+)
+"""
+
+SUB_BAKEFILE = """
+from bakelib import BaseDeployableSpace
+from bakelib.spaces.deploy_events import DeployEventsSpace
+
+
+class Service(DeployEventsSpace, BaseDeployableSpace):
+    bake_manage_content: bool = False
+    service_name: str | None = {service_name!r}
+
+
+bakebook = Service()
+"""
+
+
+@pytest.fixture
+def monorepo(tmp_path: Path, isolate_virtual_env: None) -> Path:
+    _ = isolate_virtual_env
+    subprocess.run(["git", "init", "--quiet", str(tmp_path)], check=True)
+    (tmp_path / "bakefile.py").write_text(textwrap.dedent(ROOT_BAKEFILE))
+    for folder, service_name in [("services/api", None), ("services/web", "web")]:
+        (tmp_path / folder).mkdir(parents=True)
+        text = SUB_BAKEFILE.replace("{service_name!r}", repr(service_name))
+        (tmp_path / folder / "bakefile.py").write_text(textwrap.dedent(text))
+    return tmp_path
+
+
+def test_foreach_check_deploy_units_fails_only_the_sub_bakebook_naming_its_own_unit(
+    monorepo: Path,
+) -> None:
+    result = run(
+        ["bake", "foreach", "-v", "check-deploy-units"],
+        cwd=monorepo,
+        check=False,
+        capture_output=True,
+    )
+    output = strip_ansi(" ".join(((result.stdout or "") + (result.stderr or "")).split()))
+
+    assert result.returncode == 1
+    assert "The root bakebook declares this bakebook's Deploy units: services/api" in output
+    assert (
+        "Deploy unit 'web' is not declared by the root bakebook, which check-regressed-in reads "
+        "(it declares: services/web)"
+    ) in output

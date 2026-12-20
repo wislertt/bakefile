@@ -59,10 +59,11 @@ def test_json_form_has_every_field_with_empty_lead_time() -> None:
     }
 
 
-def test_json_round_trip_keeps_the_unit() -> None:
-    event = DeployEvent(**_fields(unit="api"))
+@pytest.mark.parametrize("unit", ["api", "services/api", "a/b.c/d-e"])
+def test_json_round_trip_keeps_the_unit(unit: str) -> None:
+    event = DeployEvent(**_fields(unit=unit))
 
-    assert DeployEvent.from_json(event.to_json()).unit == "api"
+    assert DeployEvent.from_json(event.to_json()).unit == unit
 
 
 def test_an_event_stored_before_the_unit_reads_as_unit_default() -> None:
@@ -84,9 +85,15 @@ def test_a_version_may_be_absent() -> None:
         ("env", ""),
         ("env", "a..b"),
         ("unit", "api@v1"),
-        ("unit", "a/b"),
         ("unit", "a..b"),
         ("unit", ""),
+        ("unit", "/a"),
+        ("unit", "a/"),
+        ("unit", "a//b"),
+        ("unit", "a/../b"),
+        ("unit", "a/.b"),
+        ("unit", "a~b"),
+        ("unit", "a\\b"),
         ("version", "1.2/3"),
         ("version", "1..2"),
         ("version", ""),
@@ -116,6 +123,8 @@ def test_a_version_may_be_absent() -> None:
         ("fixes", ["api@1.2.3"]),
         ("fixes", ["a@b@v1.2.3"]),
         ("fixes", ["a..b@v1.2.3"]),
+        ("fixes", ["/api@v1.2.3"]),
+        ("fixes", ["a//b@v1.2.3"]),
         ("lead_time_source", "Bad Source"),
         ("schema", 2),
     ],
@@ -146,9 +155,9 @@ def test_takes_another_ci_s_repo_ref_and_run_url() -> None:
 
 
 def test_fixes_keep_a_bare_tag_and_a_unit_s_tag_as_written() -> None:
-    event = DeployEvent(**_fields(fixes=["v1.2.3", "api@v1.2.3"]))
+    event = DeployEvent(**_fields(fixes=["v1.2.3", "api@v1.2.3", "services/api@v1.2.3"]))
 
-    assert event.fixes == ("v1.2.3", "api@v1.2.3")
+    assert event.fixes == ("v1.2.3", "api@v1.2.3", "services/api@v1.2.3")
 
 
 def test_refuses_an_unknown_field() -> None:

@@ -644,6 +644,19 @@ class TestDeployUnits:
         assert [(f.deploy.unit, f.deploy.time) for f in metrics.failures] == [("api", _at(2))]
         assert metrics.rework == 1
 
+    def test_a_fix_naming_a_unit_of_a_folder_fails_only_that_unit(self) -> None:
+        api, web = "services/api", "services/web"
+        events = [
+            _deployed("1.2.0", 2, unit=api, env="prod"),
+            _deployed("1.2.0", 2, unit=web, env="prod"),
+            _deployed("1.2.1", 5, unit=api, env="prod", run_id="2", fixes=(f"{api}@v1.2.0",)),
+            _deployed("1.2.1", 5, unit=web, env="prod", run_id="2", fixes=(f"{api}@v1.2.0",)),
+        ]
+
+        metrics = dora_metrics(events, DECEMBER, WINDOW)
+
+        assert [(f.deploy.unit, f.deploy.version) for f in metrics.failures] == [(api, "1.2.0")]
+
     def test_a_bare_fix_counts_for_the_unit_of_the_deploy_carrying_it(self) -> None:
         events = [
             _deployed("1.2.3", 2, unit="api", env="prod"),
@@ -844,7 +857,7 @@ def test_report_renders_every_metric_and_note() -> None:
         _event("check-failed", "1.0.0", 2),
         _deployed("1.0.1", 4, fixes=("v1.0.0",), lead_time_source="none"),
         _event("check-passed", "1.0.1", 4, hour=1),
-        _deployed("1.0.2", 6, changes=(late,), event_name="pull_request"),
+        _deployed("1.0.2", 6, changes=(late,)),
         _event("check-failed", "1.0.2", 6),
         _deployed("2.0.0b1", 7, env="test-pypi", production=False, event_name="pull_request"),
     ]
@@ -888,8 +901,45 @@ def test_report_renders_every_metric_and_note() -> None:
         "\n"
         "| Env | From `main` | From PRs |\n"
         "| --- | --- | --- |\n"
-        "| pypi | 2 | 1 |\n"
+        "| pypi | 3 | 0 |\n"
         "| test-pypi | 0 | 1 |\n"
+    )
+
+
+def test_a_non_production_table_shows_lead_time_of_its_deploys_from_main() -> None:
+    staging: dict[str, Any] = {"env": "staging", "production": False}
+    events = [
+        _deployed("1.0.0", 3, run_id="1", changes=(_change(1),), **staging),
+        _deployed("1.0.1", 5, run_id="2", changes=(_change(4),), **staging),
+        # recorded before non-production deploys read their changes
+        _deployed("0.9.0", 2, run_id="3", lead_time_source="none", **staging),
+        _deployed(
+            "1.1.0-alpha.1",
+            6,
+            run_id="4",
+            lead_time_source="none",
+            from_pull_request=True,
+            **staging,
+        ),
+    ]
+
+    report = render_report(events, DECEMBER, WINDOW, NOW, PRODUCTION)
+
+    assert report.split("<details>", 1)[1].split("</details>", 1)[0] == (
+        "<summary>Non-production envs (1)</summary>\n"
+        "\n"
+        "### default / staging (non-production)\n"
+        "\n"
+        "| Metric | Value |\n"
+        "| --- | --- |\n"
+        "| Deployment frequency | 4 deploys |\n"
+        "| Lead time for changes (median) | 1d 12h over 2 changes |\n"
+        "| Change fail rate | 0% (0 of 4) |\n"
+        "| Failed deployment recovery time (median) | n/a |\n"
+        "| Rework rate | 0% (0 of 4) |\n"
+        "\n"
+        "- Left out of lead time: 1 deploy with `lead_time_source: none`.\n"
+        "\n"
     )
 
 

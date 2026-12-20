@@ -21,6 +21,8 @@ NO_LEAD_TIME: LeadTimeSource = "none"
 GIT_LEAD_TIME: LeadTimeSource = "git"
 
 _NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,99}")
+# a Non-root bakebook's unit is its folder, so "/" joins name segments
+_UNIT = re.compile(rf"{_NAME.pattern}(?:/{_NAME.pattern}){{0,20}}")
 _VERSION = re.compile(r"[0-9A-Za-z][0-9A-Za-z.+_-]{0,127}")
 _SHA = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
 # a GitLab project may sit in nested groups
@@ -32,7 +34,7 @@ _SERVER = re.compile(r"https://[A-Za-z0-9.-]{1,253}(?::\d{1,5})?", re.ASCII)
 _URL_PATH = re.compile(r"[A-Za-z0-9._~-]{1,100}(?:/[A-Za-z0-9._~-]{1,100}){0,30}", re.ASCII)
 _RUN_URL = re.compile(rf"{_SERVER.pattern}/{_URL_PATH.pattern}", re.ASCII)
 _TAG = re.compile(r"v\d+\.\d+\.\d+", re.ASCII)
-_FIX = re.compile(rf"(?:{_NAME.pattern}@)?{_TAG.pattern}", re.ASCII)
+_FIX = re.compile(rf"(?:{_UNIT.pattern}@)?{_TAG.pattern}", re.ASCII)
 
 
 def _matching(pattern: re.Pattern[str], what: str) -> Callable[[str], str]:
@@ -62,8 +64,10 @@ check_event_name = _matching(_EVENT_NAME, "CI event name")
 check_number = _matching(_NUMBER, "number")
 check_run_url = _matching(_RUN_URL, "CI run URL")
 check_fix = _matching(_FIX, "release tag")
+check_unit = _matching(_UNIT, "Deploy unit")
 
 Name = Annotated[str, AfterValidator(_matching(_NAME, "name"))]
+Unit = Annotated[str, AfterValidator(check_unit)]
 Version = Annotated[str, AfterValidator(_matching(_VERSION, "version"))]
 Sha = Annotated[str, AfterValidator(check_sha)]
 UtcTime = Annotated[
@@ -89,7 +93,7 @@ class DeployEvent(BaseModel):
     schema_: Literal[1] = Field(1, alias="schema")
     repo: Annotated[str, _empty_or(check_repo)]
     # absent in events recorded before it existed
-    unit: Name = DEFAULT_UNIT
+    unit: Unit = DEFAULT_UNIT
     env: Name
     version: Version | None
     sha: Annotated[str, _empty_or(check_sha)]

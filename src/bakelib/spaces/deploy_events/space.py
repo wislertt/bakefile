@@ -1,4 +1,5 @@
 import dataclasses
+import os
 import subprocess
 import threading
 from collections.abc import Callable
@@ -13,6 +14,7 @@ from bake import Skip, Step, StepOutcome, Steps, Warn, command, console
 from bake.steps.steps import StepFunction
 from bake.ui.run.step import exit_code_of
 from bake.utils.settings import bake_settings
+from bakelib.bakebooks.meta.bakebook import ENV__BAKE_DECLARED_DEPLOY_UNITS, MetaBakebook
 from bakelib.spaces.base._versioning import _semver_normalize
 from bakelib.spaces.base.ci_context import CiContext
 from bakelib.spaces.base.deployable import (
@@ -20,6 +22,7 @@ from bakelib.spaces.base.deployable import (
     SETTLE_PHASE,
     DeployCommand,
     _DeployableSpace,
+    deploy_unit_in_name,
 )
 from bakelib.utils.data_branch import write_data_branch
 
@@ -131,7 +134,8 @@ def _write(event: DeployEvent) -> Path:
     DEPLOY_EVENTS_DIR.mkdir(exist_ok=True)
     stamp = event.time.strftime("%Y%m%dT%H%M%SZ")
     version = event.version or "none"
-    path = DEPLOY_EVENTS_DIR / f"{stamp}-{event.unit}-{event.env}-{version}-{event.kind}.json"
+    unit = deploy_unit_in_name(event.unit)
+    path = DEPLOY_EVENTS_DIR / f"{stamp}-{unit}-{event.env}-{version}-{event.kind}.json"
     with path.open("x", encoding="utf-8") as file:
         file.write(event.to_json())
     return path
@@ -161,7 +165,39 @@ class DeployEventsSpace(_DeployableSpace):
         return True
 
     def _get_deploy_units(self) -> set[str]:
-        return {self._get_deploy_unit(), *self._get_flow_deploy_units()}
+        units = {self._get_deploy_unit(), *self._get_flow_deploy_units()}
+        if isinstance(self, MetaBakebook):
+            units |= self._sub_bakebook_deploy_units()
+        return units
+
+    @command(
+        help="Check that the root MetaBakebook declares this bakebook's Deploy units, "
+        "so its check-regressed-in knows them; run it with bake foreach check-deploy-units"
+    )
+    def check_deploy_units(self) -> None:
+        declared = os.environ.get(ENV__BAKE_DECLARED_DEPLOY_UNITS)
+        if declared is None:
+            console.error(
+                "No root MetaBakebook started this bakebook, so nothing is declared for it: "
+                "run it from the root bakebook: bake foreach check-deploy-units",
+                markup=False,
+            )
+            raise typer.Exit(1)
+        named = [unit for unit in declared.split(",") if unit]
+        own = sorted(self._get_deploy_units())
+        missing = [unit for unit in own if unit not in named]
+        for unit in missing:
+            console.error(
+                f"Deploy unit {unit!r} is not declared by the root bakebook, "
+                f"which check-regressed-in reads (it declares: {', '.join(named) or 'none'}): "
+                "add it to deploy_units= of this bakebook's SubBakebook entry",
+                markup=False,
+            )
+        if missing:
+            raise typer.Exit(1)
+        console.success(
+            f"The root bakebook declares this bakebook's Deploy units: {', '.join(own)}"
+        )
 
     @command(
         help="Check the Regressed-in trailers of a pull request body. Regressed-in: vX.Y.Z "
@@ -351,7 +387,8 @@ class DeployEventsSpace(_DeployableSpace):
     def _with_lead_time(
         self, event: DeployEvent, ci: CiContext
     ) -> tuple[DeployEvent, tuple[str, ...]]:
-        if event.kind != "deployed" or not event.production:
+        # a pull request's changes are counted when main deploys them
+        if event.kind != "deployed" or event.from_pull_request:
             return event, ()
         shipped = shipped_changes(
             self.ctx,
@@ -360,6 +397,7 @@ class DeployEventsSpace(_DeployableSpace):
             env=event.env,
             branch=self.bake_data_branch,
             pull_request_ref=ci.pull_request_ref,
+            production=event.production,
         )
         return DeployEvent.model_validate(
             event.model_dump()

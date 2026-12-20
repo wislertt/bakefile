@@ -183,6 +183,18 @@ def test_two_units_deploying_one_env_version_and_kind_reach_two_paths(
     }
 
 
+def test_a_unit_of_a_folder_is_stored_under_its_folders(tmp_path: Path, helper: FakeHelper) -> None:
+    event = _event(unit="services/api")
+    _write(tmp_path, "a.json", event.to_json())
+
+    _record(tmp_path)
+
+    (call,) = helper.calls
+    assert call["files"] == {
+        "deploys/services/api/pypi/20261219T103000Z-1.2.3-deployed-123456.json": event.to_json()
+    }
+
+
 def test_events_of_the_named_run_are_recorded(tmp_path: Path, helper: FakeHelper) -> None:
     _write(tmp_path, "a.json", _event().to_json())
 

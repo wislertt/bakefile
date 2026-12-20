@@ -161,7 +161,7 @@ def test_body_is_read_from_the_pr_body_variable(
 
 class TwoUnits(DeployEventsSpace):
     def _get_deploy_units(self) -> set[str]:
-        return {"web", "api"}
+        return {"web", "api", "services/db"}
 
 
 def _check_units(tmp_path: Path, body: str) -> None:
@@ -197,7 +197,8 @@ def test_one_unit_refuses_another_unit_naming_its_own(
     ("value", "expected"),
     [
         ("v1.2.3", "names no Deploy unit, and this repo has several; write it as <unit>@v1.2.3"),
-        ("db@v1.2.3", "names 'db', not a Deploy unit of this repo: api, web"),
+        ("db@v1.2.3", "names 'db', not a Deploy unit of this repo: api, services/db, web"),
+        ("services/web@v1.2.3", "names 'services/web', not a Deploy unit of this repo"),
         ("api@1.2.3", "is not a release tag"),
         ("api@v1.2.3-rc.1", "is not a release tag"),
         ("a@b@v1.2.3", "is not a release tag"),
@@ -218,12 +219,13 @@ def test_several_units_refuse_a_bare_tag_an_unknown_unit_and_a_bad_tag(
 def test_several_units_take_one_line_per_unit_on_origin(
     tmp_path: Path, git: FakeGit, capsys: pytest.CaptureFixture
 ) -> None:
-    git.trailers = "Regressed-in: api@v1.2.3\nRegressed-in: web@v1.2.3\n"
+    lines = "Regressed-in: api@v1.2.3\nRegressed-in: services/db@v1.2.3\n"
+    git.trailers = lines
     git.remote_tags = ("v1.2.3",)
 
-    _check_units(tmp_path, "Fix.\n\nRegressed-in: api@v1.2.3\nRegressed-in: web@v1.2.3\n")
+    _check_units(tmp_path, f"Fix.\n\n{lines}")
 
-    assert "api@v1.2.3, web@v1.2.3" in strip_ansi(capsys.readouterr().err)
+    assert "api@v1.2.3, services/db@v1.2.3" in strip_ansi(capsys.readouterr().err)
     assert git.commands[-1] == ["git", "ls-remote", "--tags", "origin", "refs/tags/v1.2.3"]
 
 

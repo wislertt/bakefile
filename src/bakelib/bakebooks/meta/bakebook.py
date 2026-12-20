@@ -38,6 +38,10 @@ from bake.ui.summary import StepsResult
 from bake.utils._concurrency import auto_concurrency
 from bake.utils.constants import DEFAULT_FILE_NAME
 from bake.utils.settings import ENV__BAKE_CONCURRENCY_BUDGET, ENV__BAKE_RUN_SUMMARY_FILE
+from bakelib.utils.repo_root import folder_in_repo
+
+# the Deploy units the root declares for a SubBakebook run, comma-joined
+ENV__BAKE_DECLARED_DEPLOY_UNITS = "_BAKE_DECLARED_DEPLOY_UNITS"
 
 
 @dataclass(frozen=True)
@@ -45,11 +49,14 @@ class SubBakebook:
     path: str
     env_vars: Mapping[str, str] = field(default_factory=dict)
     envs: Sequence[str] | None = None
+    deploy_units: Sequence[str] | None = None
 
     def __post_init__(self) -> None:
+        # a tuple, so a list and a tuple of the same values compare equal
         if self.envs is not None:
-            # a tuple, so a list and a tuple of the same Envs compare equal
             object.__setattr__(self, "envs", tuple(self.envs))
+        if self.deploy_units is not None:
+            object.__setattr__(self, "deploy_units", tuple(self.deploy_units))
 
 
 @dataclass(frozen=True)
@@ -141,12 +148,21 @@ def _fail(message: str) -> typer.Exit:
     return typer.Exit(1)
 
 
-def _check_same_env_vars_and_envs(name: str, first: SubBakebook, second: SubBakebook) -> None:
-    if (first.env_vars, first.envs) != (second.env_vars, second.envs):
+def _check_same_settings(name: str, first: SubBakebook, second: SubBakebook) -> None:
+    settings = (first.env_vars, first.envs, first.deploy_units)
+    if settings != (second.env_vars, second.envs, second.deploy_units):
         raise _fail(
             f"SubBakebook {name!r} is reached by entries {first.path!r} and {second.path!r} "
-            "with different env_vars or envs"
+            "with different env_vars, envs or deploy_units"
         )
+
+
+def _declared_deploy_units(bakefile: Path, sub: SubBakebook) -> tuple[str, ...]:
+    if sub.deploy_units is not None:
+        return tuple(sub.deploy_units)
+    folder = folder_in_repo(bakefile.parent)
+    # a bakefile at the git root takes its unit from its own settings, which only it reads
+    return (folder,) if folder else ()
 
 
 def _undeclared(name: str, declared: Sequence[str]) -> str:
@@ -372,15 +388,29 @@ class MetaBakebook(Bakebook):
                 name = _sub_bakebook_name(bakefile)
                 _, first = reached_by.setdefault(name, (bakefile, sub))
                 if first is not sub:
-                    _check_same_env_vars_and_envs(name, first, sub)
+                    _check_same_settings(name, first, sub)
         return reached_by
+
+    def _sub_bakebook_deploy_units(self) -> set[str]:
+        return {
+            unit
+            for bakefile, sub in self._reached_by().values()
+            for unit in _declared_deploy_units(bakefile, sub)
+        }
 
     def _get_tasks(self, args: list[str]) -> list[CliTask]:
         return [
             CliTask(
                 name=name,
                 command=[*_bake_args(bakefile), *args],
-                env={**spawn_env(bakefile.parent, prepend_venv=True), **sub.env_vars},
+                env={
+                    **spawn_env(bakefile.parent, prepend_venv=True),
+                    **sub.env_vars,
+                    # bake strips internal variables from every command, so it is set by hand
+                    ENV__BAKE_DECLARED_DEPLOY_UNITS: ",".join(
+                        _declared_deploy_units(bakefile, sub)
+                    ),
+                },
                 skip=self._env_skip(sub),
             )
             for name, (bakefile, sub) in self._reached_by().items()

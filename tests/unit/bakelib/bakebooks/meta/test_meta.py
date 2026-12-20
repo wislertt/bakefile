@@ -21,6 +21,7 @@ from bake.ui.summary import RunSummary, StepsResult
 from bake.utils.settings import ENV__BAKE_CONCURRENCY_BUDGET, ENV__BAKE_RUN_SUMMARY_FILE
 from bakelib import BaseSpace, LintStep, LintSteps, MetaBakebook
 from bakelib.bakebooks.meta import ForeachCommand, SubBakebook
+from bakelib.bakebooks.meta.bakebook import ENV__BAKE_DECLARED_DEPLOY_UNITS
 from tests.utils.stepped import lint_steps
 
 
@@ -83,7 +84,7 @@ def commands(runner: FakeRunner) -> list[list[str]]:
 
 def envs_without_path(runner: FakeRunner) -> list[dict[str, str | None]]:
     # the summary file is a temporary path of each run's own
-    left_out = {"PATH", ENV__BAKE_RUN_SUMMARY_FILE}
+    left_out = {"PATH", ENV__BAKE_RUN_SUMMARY_FILE, ENV__BAKE_DECLARED_DEPLOY_UNITS}
     return [
         {k: v for k, v in (task.env or {}).items() if k not in left_out} for task in runner.tasks
     ]
@@ -301,7 +302,7 @@ class TestSubBakebooks:
         assert result.exit_code == 1
         assert strip_ansi(" ".join(result.output.split())) == (
             "✗ SubBakebook 'apps/web' is reached by entries 'apps/*' and 'apps/web' "
-            "with different env_vars or envs"
+            "with different env_vars, envs or deploy_units"
         )
         assert runners["parallel"] == []
 
@@ -524,7 +525,7 @@ class TestEnvFilter:
         assert result.exit_code == 1
         assert strip_ansi(" ".join(result.output.split())) == (
             "✗ SubBakebook 'apps/web' is reached by entries 'apps/*' and 'apps/web' "
-            "with different env_vars or envs"
+            "with different env_vars, envs or deploy_units"
         )
         assert runners["parallel"] == []
 
@@ -541,6 +542,83 @@ class TestEnvFilter:
         result = invoke(bakebook, ["foreach", "lint"])
 
         assert result.exit_code == 0, result.output
+
+
+@pytest.mark.usefixtures("project")
+class TestDeployUnits:
+    @pytest.fixture(autouse=True)
+    def git_root(self, project: Path) -> None:
+        (project / ".git").mkdir()
+
+    def test_each_sub_bakebook_declares_its_folder_from_the_git_root(self) -> None:
+        bakebook = MetaBakebook(sub_bakebooks=["apps/*", "infra"])
+
+        assert bakebook._sub_bakebook_deploy_units() == {"apps/api", "apps/web", "infra"}
+
+    def test_an_entry_s_deploy_units_replace_the_folder_of_each_match(self) -> None:
+        bakebook = MetaBakebook(
+            sub_bakebooks=[SubBakebook("apps/*", deploy_units=["api", "worker"]), "infra"]
+        )
+
+        assert bakebook._sub_bakebook_deploy_units() == {"api", "worker", "infra"}
+
+    def test_a_root_below_the_git_root_declares_folders_from_the_git_root(
+        self, project: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.chdir(project / "apps")
+
+        bakebook = MetaBakebook(sub_bakebooks=["*"])
+
+        assert bakebook._sub_bakebook_deploy_units() == {"apps/api", "apps/web"}
+
+    def test_a_bakefile_at_the_git_root_declares_no_folder(self, project: Path) -> None:
+        (project / "other.py").write_text("")
+
+        bakebook = MetaBakebook(sub_bakebooks=["other.py", "infra"])
+
+        assert bakebook._sub_bakebook_deploy_units() == {"infra"}
+
+    def test_each_run_gets_the_units_declared_for_it(
+        self, runners: dict[str, list[FakeRunner]]
+    ) -> None:
+        bakebook = MetaBakebook(
+            foreach_commands=DECLARED,
+            sub_bakebooks=["apps/web", SubBakebook("apps/api", deploy_units=["api", "worker"])],
+        )
+
+        invoke(bakebook, ["foreach", "lint"])
+
+        (runner,) = runners["parallel"]
+        assert {
+            task.name: (task.env or {})[ENV__BAKE_DECLARED_DEPLOY_UNITS] for task in runner.tasks
+        } == {
+            "apps/web": "apps/web",
+            "apps/api": "api,worker",
+        }
+
+    def test_entries_reaching_one_sub_bakebook_with_different_units_fail(
+        self, runners: dict[str, list[FakeRunner]]
+    ) -> None:
+        bakebook = MetaBakebook(
+            foreach_commands=DECLARED,
+            sub_bakebooks=["apps/*", SubBakebook("apps/web", deploy_units=["web"])],
+        )
+
+        result = invoke(bakebook, ["foreach", "lint"])
+
+        assert result.exit_code == 1
+        assert "with different env_vars, envs or deploy_units" in " ".join(result.output.split())
+        assert runners["parallel"] == []
+
+    def test_same_units_as_a_list_or_a_tuple_reach_one_sub_bakebook(self) -> None:
+        bakebook = MetaBakebook(
+            sub_bakebooks=[
+                SubBakebook("apps/*", deploy_units=["a"]),
+                SubBakebook("apps/web", deploy_units=("a",)),
+            ]
+        )
+
+        assert bakebook._sub_bakebook_deploy_units() == {"a"}
 
 
 def test_sub_bakebook_takes_no_env_alias_of_env_vars() -> None:
