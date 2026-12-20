@@ -310,6 +310,62 @@ class TestChangeFailures:
         assert _failures(events) == {}
 
 
+class TestLateRegressions:
+    def test_a_fix_on_day_14_counts_as_failure_and_rework(self) -> None:
+        events = [
+            _deployed("1.0.0", 1, run_id="11"),
+            _deployed("1.0.1", 15, run_id="12", fixes=("v1.0.0",)),
+        ]
+
+        metrics = dora_metrics(events, DECEMBER, WINDOW)
+
+        assert (len(metrics.failures), metrics.rework, metrics.late_regressions) == (1, 1, ())
+
+    def test_a_late_fix_is_listed_and_counted_nowhere(self) -> None:
+        events = [
+            _deployed("1.0.0", 1, run_id="11"),
+            _deployed("1.0.1", 16, run_id="12", fixes=("v1.0.0",), changes=(_change(14),)),
+        ]
+
+        metrics = dora_metrics(events, DECEMBER, WINDOW)
+        report = render_report(events, DECEMBER, WINDOW)
+
+        assert (metrics.failures, metrics.rework) == ((), 0)
+        assert [(late.release.version, late.fix.version) for late in metrics.late_regressions] == [
+            ("1.0.0", "1.0.1")
+        ]
+        assert (
+            "- Late regressions, in neither change fail rate nor rework: "
+            "pypi 1.0.0 fixed by #1, 15 days after its deploy.\n"
+        ) in report
+
+    @pytest.mark.parametrize(
+        ("sha", "named"), [("ab" * 20, "abababababab"), ("", "an unknown commit")]
+    )
+    def test_a_late_fix_with_no_pull_request_is_named_by_its_commit(
+        self, sha: str, named: str
+    ) -> None:
+        events = [
+            _deployed("1.0.0", 1, run_id="11"),
+            _deployed("1.0.1", 20, run_id="12", fixes=("v1.0.0",), sha=sha),
+        ]
+
+        report = render_report(events, DECEMBER, WINDOW)
+
+        assert f"pypi 1.0.0 fixed by {named}, 19 days after its deploy." in report
+
+    def test_a_deploy_with_a_late_and_an_on_time_fix_is_rework(self) -> None:
+        events = [
+            _deployed("1.0.0", 1, run_id="11"),
+            _deployed("1.1.0", 10, run_id="12"),
+            _deployed("1.1.1", 20, run_id="13", fixes=("v1.0.0", "v1.1.0")),
+        ]
+
+        metrics = dora_metrics(events, DECEMBER, WINDOW)
+
+        assert (metrics.rework, len(metrics.late_regressions)) == (1, 1)
+
+
 class TestRework:
     def test_a_deploy_with_fixes_is_rework(self) -> None:
         events = [_deployed("1.0.0", 2), _deployed("1.0.1", 3, fixes=("v0.9.0",))]

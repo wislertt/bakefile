@@ -49,6 +49,12 @@ class Failure:
 
 
 @dataclass(frozen=True)
+class LateRegression:
+    release: DeployEvent
+    fix: DeployEvent
+
+
+@dataclass(frozen=True)
 class DoraMetrics:
     deploys: int
     lead_times: tuple[timedelta, ...]
@@ -56,6 +62,7 @@ class DoraMetrics:
     changes_without_time: int
     failures: tuple[Failure, ...]
     rework: int
+    late_regressions: tuple[LateRegression, ...]
 
 
 @dataclass(frozen=True)
@@ -183,8 +190,18 @@ class _History:
         ends = [d.time for d in (*fixes, passed) if d is not None]
         return Failure(deploy, recovered_at=max(ends))
 
+    def late_regressions(self, deploy: DeployEvent) -> list[LateRegression]:
+        late = []
+        for tag in dict.fromkeys(deploy.fixes):
+            release = next(
+                (d for d in self.deploys if d.env == deploy.env and f"v{d.version}" == tag), None
+            )
+            if release is not None and deploy.time - release.time > self.fix_window:
+                late.append(LateRegression(release, deploy))
+        return late
+
     def is_rework(self, deploy: DeployEvent) -> bool:
-        if deploy.fixes:
+        if len(set(deploy.fixes)) > len(self.late_regressions(deploy)):
             return True
         earlier = [d for d in self.deploys if d.env == deploy.env and d.time < deploy.time]
         if not earlier:
@@ -219,6 +236,7 @@ def dora_metrics(
         changes_without_time=without_time,
         failures=failures,
         rework=sum(history.is_rework(deploy) for deploy in deploys),
+        late_regressions=tuple(late for d in deploys for late in history.late_regressions(d)),
     )
 
 
@@ -298,10 +316,23 @@ def _notes(metrics: DoraMetrics, fix_window: timedelta) -> list[str]:
         notes.append(
             f"Not recovered yet: {', '.join(f'{d.env} {d.version}' for d in unrecovered)}."
         )
+    if metrics.late_regressions:
+        listed = "; ".join(_late_regression(late) for late in metrics.late_regressions)
+        notes.append(f"Late regressions, in neither change fail rate nor rework: {listed}.")
     notes.append(
         f"A fix counts against its release only when deployed within {fix_window.days} days of it."
     )
     return notes
+
+
+def _late_regression(late: LateRegression) -> str:
+    prs = [f"#{change.pr}" for change in late.fix.changes if change.pr is not None]
+    fix = ", ".join(prs) or late.fix.sha[:12] or "an unknown commit"
+    days = (late.fix.time - late.release.time).days
+    return (
+        f"{late.release.env} {late.release.version} fixed by {fix}, "
+        f"{_plural(days, 'day', 'days')} after its deploy"
+    )
 
 
 def render_report(events: Iterable[DeployEvent], period: Period, fix_window: timedelta) -> str:
