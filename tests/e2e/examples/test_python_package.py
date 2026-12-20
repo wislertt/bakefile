@@ -27,9 +27,10 @@ def isolate_node_to_project_mise(env: dict[str, str], sandbox: Path) -> None:
     fake_node.write_text('#!/bin/sh\necho "node: not found" >&2\nexit 127\n')
     fake_node.chmod(0o755)
     # activated mise dirs carry this repo's and the user's node; shims resolve the project's
-    project_bin, *rest = (
-        entry for entry in env["PATH"].split(os.pathsep) if "mise" not in Path(entry).parts
-    )
+    project_bin = str(Path(env["VIRTUAL_ENV"]) / "bin")
+    path = env["PATH"].split(os.pathsep)
+    assert project_bin in path, f"{project_bin} is not on PATH: {env['PATH']}"
+    rest = [entry for entry in path if entry != project_bin and "mise" not in Path(entry).parts]
     # the bake under test runs from the test's own venv, ahead of any bake shim
     test_bin = str(Path(sys.executable).parent)
     env["PATH"] = os.pathsep.join(
