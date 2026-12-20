@@ -13,7 +13,6 @@ from bakelib.spaces.base._build import _BuildSpace
 
 NO_CHECKS = "No checks for this project."
 NO_CHECKS_STEP = "no-checks"
-# the deploy phase sends the change out; settle waits until it is live
 DEPLOY_PHASE = "deploy"
 SETTLE_PHASE = "settle"
 DEPLOY_PHASES = (DEPLOY_PHASE, SETTLE_PHASE)
@@ -22,7 +21,6 @@ DeployCommand = Literal["deploy", "check-deploy"]
 
 
 class _DeploySteps(Steps[Step]):
-    # a step with no phase lands in the deploy phase, so builders that predate settle need no at=
     def add(self, steps: Mapping[str, Step]) -> Self:
         return super().add({name: _in_deploy_phase(step) for name, step in steps.items()})
 

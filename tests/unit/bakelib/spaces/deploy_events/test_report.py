@@ -272,6 +272,21 @@ class TestChangeFailures:
         assert _failures(events) == {"1.1.0": _at(4)}
         assert metrics.deploys == 3
 
+    def test_a_later_fix_fails_only_the_first_deploy_of_a_rolled_back_version(self) -> None:
+        events = [
+            _deployed("1.0.0", 2, run_id="11"),
+            _event("check-passed", "1.0.0", 2, hour=1, run_id="11"),
+            _deployed("1.1.0", 3, run_id="12"),
+            _event("check-passed", "1.1.0", 3, hour=1, run_id="12"),
+            _deployed("1.0.0", 4, run_id="13"),
+            _event("check-passed", "1.0.0", 4, hour=1, run_id="13"),
+            _deployed("1.1.1", 5, run_id="14", fixes=("v1.0.0",)),
+        ]
+
+        failures = dora_metrics(events, DECEMBER, WINDOW).failures
+
+        assert [(f.deploy.time, f.recovered_at) for f in failures] == [(_at(2), _at(5))]
+
     def test_a_check_from_another_run_matches_no_versioned_deploy(self) -> None:
         events = [
             _deployed("1.0.0", 2, run_id="11"),
