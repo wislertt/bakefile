@@ -1,0 +1,3 @@
+- **Navigation**: `docs/site/bakelib/managed-content.mdx` says a child Space cannot change a template's fixed text, so making the test OS axis an expression needed the template change in `src/bakelib/spaces/github_actions/managed/test.yml` (block `test_os_axis`) before any per-repo config could do it.
+- **Automated checks**: `actionlint` has a mise shim but no version set, so a workflow expression change in `.github/workflows/test.yml` gets no local check before CI.
+- **Read**: `AGENTS.md`, `CONTRIBUTING.md`, `docs/agents/domain.md`, `docs/agents/debrief.md`, `docs/reference/releasing.md`, `docs/site/bakelib/managed-content.mdx`

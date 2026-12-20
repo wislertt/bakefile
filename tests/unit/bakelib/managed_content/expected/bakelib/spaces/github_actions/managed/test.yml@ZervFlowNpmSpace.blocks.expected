@@ -1,5 +1,5 @@
 workflow_keys
-test_os
+test_os_axis
 test_runs_on
 test_timeout
 pin_test_actions_checkout
