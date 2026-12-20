@@ -12,10 +12,4 @@ pin_deploy_actions_download_artifact
 deploy_steps
 deploy_pypi_runs_on
 deploy_pypi_timeout
-record_event_runs_on
-record_event_timeout
-pin_record_event_actions_checkout
-pin_record_event_jdx_mise_action
-pin_record_event_actions_download_artifact
-record_event_steps
 deploy_without_env
