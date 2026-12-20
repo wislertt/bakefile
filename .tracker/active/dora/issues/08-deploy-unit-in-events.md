@@ -1,6 +1,6 @@
 # 08: Deploy unit and SemVer version in every event
 
-Status: ready-for-agent
+Status: resolved
 
 **Blocked by:** None (can start immediately). Builds on `beta/2/dora`.
 
@@ -22,15 +22,15 @@ Every deploy event names its Deploy unit and stores its version in SemVer, from 
 
 ## Acceptance criteria
 
-- [ ] A `deploy` and its `check-deploy` write events with the same `unit`; its `service_name` when set, else `default` with no Env and `env` with one, and a bakebook's `_get_deploy_unit()` override wins in any base order.
-- [ ] Two units deploying the same Env, version and kind in the same run and second write two files and reach two storage paths; `bake record-deploy-events` records both.
-- [ ] An event JSON without `unit` (as stored before) parses as unit `default`; one with `unit` holding `@`, `/` or `..` is refused.
-- [ ] A Python Library deploy with PEP 440 version `0.0.131b2.post19` stores `0.0.131-beta.2.post.19`, `production: false`; `1.2.3` to `pypi` stores `1.2.3`, `production: true`. A version zerv cannot render writes no event and warns.
-- [ ] No PEP 440 pattern remains in `event.py`.
-- [ ] On a pull request run the event's `sha` is the PR head commit and `ref` stays `refs/pull/<n>/merge`; on a push run `sha` is HEAD; with no head commit readable, HEAD.
-- [ ] Range start takes the newest production `deployed` event of the same unit and Env; a later deploy of another unit in that Env is passed over; unit `default` finds an event stored at `deploys/<env>/` before the unit.
-- [ ] `fixes` keeps `api@v1.2.3` and `v1.2.3` as written, and drops `api@1.2.3` and `a@b@v1.2.3` with a warning.
-- [ ] Rendered deploy jobs upload `deploy-event-default-<registry>-<attempt>`.
+- [x] A `deploy` and its `check-deploy` write events with the same `unit`; its `service_name` when set, else `default` with no Env and `env` with one, and a bakebook's `_get_deploy_unit()` override wins in any base order.
+- [x] Two units deploying the same Env, version and kind in the same run and second write two files and reach two storage paths; `bake record-deploy-events` records both.
+- [x] An event JSON without `unit` (as stored before) parses as unit `default`; one with `unit` holding `@`, `/` or `..` is refused.
+- [x] A Python Library deploy with PEP 440 version `0.0.131b2.post19` stores `0.0.131-beta.2.post.19`, `production: false`; `1.2.3` to `pypi` stores `1.2.3`, `production: true`. A version zerv cannot render writes no event and warns.
+- [x] No PEP 440 pattern remains in `event.py`.
+- [x] On a pull request run the event's `sha` is the PR head commit and `ref` stays `refs/pull/<n>/merge`; on a push run `sha` is HEAD; with no head commit readable, HEAD.
+- [x] Range start takes the newest production `deployed` event of the same unit and Env; a later deploy of another unit in that Env is passed over; unit `default` finds an event stored at `deploys/<env>/` before the unit.
+- [x] `fixes` keeps `api@v1.2.3` and `v1.2.3` as written, and drops `api@1.2.3` and `a@b@v1.2.3` with a warning.
+- [x] Rendered deploy jobs upload `deploy-event-default~<registry>~<attempt>` (joined by `-` until the review fix).
 
 ## Tests
 
@@ -39,3 +39,7 @@ Every deploy event names its Deploy unit and stores its version in SemVer, from 
 - Unit, `test_record.py` and `test_changes.py`: storage path; range start per unit with a legacy-path event.
 - Unit: `.expected` snapshots of the rendered deploy jobs.
 - Integration: two units' events from one run recorded to a local bare remote in one commit.
+
+## Comments
+
+- 2026-12-20, review fix: resolved; every box is ticked from its unit or integration test. The artifact is now `deploy-event-default~<registry>~<attempt>` and the workspace file joins its fields with `~` (spec "Storage branch" and "Workflow wiring"), since `-` let two (unit, Env) pairs share a name.

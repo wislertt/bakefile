@@ -657,6 +657,18 @@ class TestDeployUnits:
 
         assert [(f.deploy.unit, f.deploy.version) for f in metrics.failures] == [(api, "1.2.0")]
 
+    def test_the_fix_window_ends_at_each_unit_s_own_deploy_plus_the_window(self) -> None:
+        events = [
+            _deployed("1.2.3", 2, unit="api", env="prod"),
+            _event("deployed", "1.2.3", 1, hour=23, unit="web", env="prod"),
+            _deployed("1.2.4", 16, unit="api", env="prod", run_id="2", fixes=("api@v1.2.3",)),
+            _deployed("1.2.4", 16, unit="web", env="prod", run_id="2", fixes=("web@v1.2.3",)),
+        ]
+
+        failures = dora_metrics(events, DECEMBER, WINDOW).failures
+
+        assert [(f.deploy.unit, f.recovered_at) for f in failures] == [("api", _at(16))]
+
     def test_a_bare_fix_counts_for_the_unit_of_the_deploy_carrying_it(self) -> None:
         events = [
             _deployed("1.2.3", 2, unit="api", env="prod"),
