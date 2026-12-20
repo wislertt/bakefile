@@ -68,6 +68,7 @@ dependencies = [
 [package.optional-dependencies]
 lib = [
     { name = "keyring" },
+    { name = "packaging" },
     { name = "pathspec" },
     { name = "tenacity" },
     { name = "zerv-version" },
@@ -92,7 +93,6 @@ dev = [
     { name = "complexipy" },
     { name = "coverage-conditional-plugin" },
     { name = "deptry" },
-    { name = "packaging" },
     { name = "pandas" },
     { name = "pillow" },
     { name = "pre-commit" },
@@ -117,6 +117,7 @@ requires-dist = [
     { name = "loguru", marker = "extra == 'locked'", specifier = "==0.8.0" },
     { name = "orjson", specifier = ">=3.11.5" },
     { name = "orjson", marker = "extra == 'locked'", specifier = "==3.13.0" },
+    { name = "packaging", marker = "extra == 'lib'", specifier = ">=26.3" },
     { name = "pathspec", marker = "extra == 'lib'", specifier = ">=1.0.3" },
     { name = "pydantic", specifier = ">=2.12.5" },
     { name = "pydantic", marker = "extra == 'locked'", specifier = "==2.14.4" },
@@ -144,7 +145,6 @@ dev = [
     { name = "complexipy", specifier = ">=9.0.0" },
     { name = "coverage-conditional-plugin", specifier = ">=0.9.0" },
     { name = "deptry", specifier = ">=0.24.0" },
-    { name = "packaging", specifier = ">=26.3" },
     { name = "pandas", specifier = ">=2.3.3" },
     { name = "pillow", specifier = ">=12.1.0" },
     { name = "pre-commit", specifier = ">=4.5.1" },

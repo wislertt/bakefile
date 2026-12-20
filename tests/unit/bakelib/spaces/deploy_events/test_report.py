@@ -356,6 +356,46 @@ class TestRework:
 
         assert dora_metrics(events, DECEMBER, WINDOW).rework == 1
 
+    def test_a_rollback_after_a_delayed_failure_is_rework_once(self) -> None:
+        events = [
+            _deployed("1.9.0", 2, run_id="11"),
+            _deployed("1.10.0", 3, run_id="12"),
+            _event("check-passed", "1.10.0", 3, hour=1, run_id="12"),
+            _deployed("1.9.0", 5, run_id="13"),
+            _deployed("1.9.0", 5, hour=2, run_id="13"),
+            _deployed("1.10.1", 6, run_id="14", fixes=("v1.10.0",)),
+        ]
+
+        metrics = dora_metrics(events, DECEMBER, WINDOW)
+
+        assert (metrics.rework, metrics.deploys) == (2, 4)
+
+    def test_a_redeploy_of_the_same_version_is_no_rollback(self) -> None:
+        events = [_deployed("1.0.0", 2, run_id="11"), _deployed("1.0.0", 3, run_id="12")]
+
+        assert dora_metrics(events, DECEMBER, WINDOW).rework == 0
+
+    @pytest.mark.parametrize(
+        ("previous", "current"),
+        [("1.1.0", None), (None, "1.0.0"), ("1.1.0", "release-1"), ("release-2", "1.0.0")],
+    )
+    def test_a_missing_or_unparseable_version_is_no_rollback(
+        self, previous: str | None, current: str | None
+    ) -> None:
+        events = [_deployed(previous, 2, run_id="11"), _deployed(current, 3, run_id="12")]
+
+        assert dora_metrics(events, DECEMBER, WINDOW).rework == 0
+
+    def test_a_rollback_after_a_failed_check_is_rework_once(self) -> None:
+        events = [
+            _deployed("1.0.0", 2, run_id="11"),
+            _deployed("1.1.0", 3, run_id="12"),
+            _event("check-failed", "1.1.0", 3, hour=1, run_id="12"),
+            _deployed("1.0.0", 4, run_id="13"),
+        ]
+
+        assert dora_metrics(events, DECEMBER, WINDOW).rework == 1
+
     def test_a_month_with_no_production_deploys_shows_no_rate(self) -> None:
         report = render_report([_deployed("1.0.0", 2, month=11)], DECEMBER, WINDOW)
 

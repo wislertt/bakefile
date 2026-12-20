@@ -5,12 +5,15 @@ from collections import defaultdict
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
-from typing import NamedTuple
+from typing import TYPE_CHECKING, NamedTuple
 
 from bake import Context
 
 from .changes import STORAGE_FOLDER, Git, fetch_storage_tip
 from .event import NO_LEAD_TIME, DeployEvent
+
+if TYPE_CHECKING:
+    from packaging.version import Version
 
 _MONTH = re.compile(r"([0-9]{4})-(0[1-9]|1[0-2])")
 _PR_EVENT_PREFIX = "pull_request"
@@ -125,6 +128,23 @@ def _check_times(events: Iterable[DeployEvent]) -> dict[tuple[DeployKey, str], l
     return times
 
 
+def _parsed_version(version: str | None) -> "Version | None":
+    # pre-3.15-lazy
+    from packaging.version import InvalidVersion, Version
+
+    if version is None:
+        return None
+    try:
+        return Version(version)
+    except InvalidVersion:
+        return None
+
+
+def _is_rollback(previous: DeployEvent, deploy: DeployEvent) -> bool:
+    older, newer = _parsed_version(deploy.version), _parsed_version(previous.version)
+    return older is not None and newer is not None and older < newer
+
+
 class _History:
     def __init__(self, events: Iterable[DeployEvent], fix_window: timedelta) -> None:
         production = [event for event in events if event.production]
@@ -167,7 +187,12 @@ class _History:
         if deploy.fixes:
             return True
         earlier = [d for d in self.deploys if d.env == deploy.env and d.time < deploy.time]
-        return bool(earlier) and self._checked(earlier[-1], "check-failed", before=deploy.time)
+        if not earlier:
+            return False
+        previous = earlier[-1]
+        return self._checked(previous, "check-failed", before=deploy.time) or _is_rollback(
+            previous, deploy
+        )
 
 
 def dora_metrics(
