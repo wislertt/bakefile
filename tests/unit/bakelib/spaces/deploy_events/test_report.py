@@ -7,6 +7,7 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 import typer
+import zerv
 
 from bake.cli.common.context import context
 from bake.ui.logger import strip_ansi
@@ -31,6 +32,28 @@ WINDOW = timedelta(days=14)
 DECEMBER = month_period("2026-12", datetime(2027, 1, 5, tzinfo=UTC))
 TIP = "7" * 40
 BRANCH = "bake-data"
+RENDERED = {
+    "v1.2.3": "1.2.3",
+    "v1.2.2": "1.2.2",
+    "1.0.0a1": "1.0.0-alpha.1",
+    "1.0.0.post1": "1.0.0-post.1",
+    "1.0": "1.0",
+}
+
+
+def _fake_render(version: str, output_format: str) -> str:
+    assert output_format == "semver"
+    if version in RENDERED:
+        return RENDERED[version]
+    if version[:1].isdigit():
+        return version
+    raise zerv.ZervError("InvalidVersion", f"Invalid version: {version}")
+
+
+@pytest.fixture(autouse=True)
+def zerv_render() -> Generator[MagicMock]:
+    with patch("zerv.render", side_effect=_fake_render) as render:
+        yield render
 
 
 def _at(day: int, month: int = 12, hour: int = 0) -> datetime:
@@ -461,6 +484,69 @@ class TestRework:
         ]
 
         assert dora_metrics(events, DECEMBER, WINDOW).rework == 1
+
+    @pytest.mark.parametrize(
+        ("previous", "current", "rework"),
+        [
+            ("1.10.0", "1.9.0", 1),
+            ("1.0.0", "1.0.0-1", 1),
+            ("1.0.0-1", "1.0.0", 0),
+            ("1.0.0-alpha.1.2", "1.0.0-alpha.1", 1),
+            ("1.0.0-alpha.1", "1.0.0-alpha.1.2", 0),
+            ("1.0.0-alpha.beta", "1.0.0-alpha.1", 1),
+            ("1.0.0-alpha.10", "1.0.0-alpha.2", 1),
+            ("1.0.0-beta", "1.0.0-alpha.1", 1),
+            ("1.0.0", "1.0.0a1", 1),
+            ("1.0.0+build.6", "1.0.0+build.5", 0),
+            ("v1.2.3", "1.2.3", 0),
+            ("1.2.3", "v1.2.2", 1),
+        ],
+    )
+    def test_a_rollback_follows_semver_precedence(
+        self, previous: str, current: str, rework: int
+    ) -> None:
+        events = [_deployed(previous, 2, run_id="11"), _deployed(current, 3, run_id="12")]
+
+        assert dora_metrics(events, DECEMBER, WINDOW).rework == rework
+
+    def test_a_pep440_post_release_ranks_below_its_release(self) -> None:
+        events = [_deployed("1.0.0", 2, run_id="11"), _deployed("1.0.0.post1", 3, run_id="12")]
+
+        assert dora_metrics(events, DECEMBER, WINDOW).rework == 1
+
+    def test_renders_each_version_once(self, zerv_render: MagicMock) -> None:
+        events = [
+            _deployed(version, day, run_id=str(day))
+            for day, version in enumerate(["1.0.0", "1.1.0", "1.0.0", "1.1.0", "1.0.0"], 2)
+        ]
+
+        render_report(events, DECEMBER, WINDOW)
+
+        assert sorted(call.kwargs["version"] for call in zerv_render.call_args_list) == [
+            "1.0.0",
+            "1.1.0",
+        ]
+
+    @pytest.mark.parametrize("version", ["release-1", "1.0"])
+    def test_a_version_zerv_cannot_render_as_semver_is_noted(self, version: str) -> None:
+        events = [_deployed("2.0.0", 2, run_id="11"), _deployed(version, 3, run_id="12")]
+
+        report = render_report(events, DECEMBER, WINDOW)
+
+        assert "| Rework rate | 0% (0 of 2) |" in report
+        assert (
+            f"- Left out of the rollback rule: {version}, which zerv cannot render as SemVer.\n"
+            in report
+        )
+
+    def test_a_failing_zerv_finds_no_rollback(self, zerv_render: MagicMock) -> None:
+        zerv_render.side_effect = zerv.BinaryNotFoundError("no zerv binary", "zerv")
+        events = [_deployed("1.1.0", 2, run_id="11"), _deployed("1.0.0", 3, run_id="12")]
+
+        report = render_report(events, DECEMBER, WINDOW)
+
+        assert "| Rework rate | 0% (0 of 2) |" in report
+        assert "- Left out of the rollback rule: 1.1.0, 1.0.0, which zerv" in report
 
     def test_a_month_with_no_production_deploys_shows_no_rate(self) -> None:
         report = render_report([_deployed("1.0.0", 2, month=11)], DECEMBER, WINDOW)

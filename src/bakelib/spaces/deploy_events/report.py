@@ -5,17 +5,16 @@ from collections import defaultdict
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
-from typing import TYPE_CHECKING, NamedTuple
+from typing import NamedTuple
 
 from bake import Context
+from bakelib.spaces.base._versioning import _semver_normalize
 
 from .changes import STORAGE_FOLDER, Git, fetch_storage_tip
 from .event import NO_LEAD_TIME, DeployEvent
 
-if TYPE_CHECKING:
-    from packaging.version import Version
-
 _MONTH = re.compile(r"(\d{4})-(0[1-9]|1[0-2])", re.ASCII)
+_SEMVER = re.compile(r"(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?(?:\+[0-9A-Za-z.-]+)?", re.ASCII)
 _PR_EVENT_PREFIX = "pull_request"
 
 
@@ -63,6 +62,7 @@ class DoraMetrics:
     failures: tuple[Failure, ...]
     rework: int
     late_regressions: tuple[LateRegression, ...]
+    unreadable_versions: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -135,21 +135,51 @@ def _check_times(events: Iterable[DeployEvent]) -> dict[tuple[DeployKey, str], l
     return times
 
 
-def _parsed_version(version: str | None) -> "Version | None":
-    # pre-3.15-lazy
-    from packaging.version import InvalidVersion, Version
+class _Precedence(NamedTuple):
+    core: tuple[int, int, int]
+    released: bool
+    pre_release: tuple[tuple[int, int, str], ...]
 
-    if version is None:
+
+# SemVer 2.0.0 section 11; build metadata is matched but ignored.
+def _semver_precedence(version: str) -> _Precedence | None:
+    matched = _SEMVER.fullmatch(version)
+    if matched is None:
         return None
-    try:
-        return Version(version)
-    except InvalidVersion:
-        return None
+    major, minor, patch, pre_release = matched.groups()
+    identifiers = pre_release.split(".") if pre_release else []
+    return _Precedence(
+        core=(int(major), int(minor), int(patch)),
+        released=pre_release is None,
+        pre_release=tuple(
+            (0, int(part), "") if part.isdigit() else (1, 0, part) for part in identifiers
+        ),
+    )
 
 
-def _is_rollback(previous: DeployEvent, deploy: DeployEvent) -> bool:
-    current, prior = _parsed_version(deploy.version), _parsed_version(previous.version)
-    return current is not None and prior is not None and current < prior
+class _Versions:
+    def __init__(self) -> None:
+        self._seen: dict[str, _Precedence | None] = {}
+
+    def precedence(self, version: str) -> _Precedence | None:
+        # pre-3.15-lazy
+        import zerv
+
+        if version not in self._seen:
+            try:
+                self._seen[version] = _semver_precedence(_semver_normalize(version))
+            except zerv.ZervError:
+                self._seen[version] = None
+        return self._seen[version]
+
+    def unreadable(self) -> tuple[str, ...]:
+        return tuple(version for version, seen in self._seen.items() if seen is None)
+
+    def is_rollback(self, previous: DeployEvent, deploy: DeployEvent) -> bool:
+        if previous.version is None or deploy.version is None:
+            return False
+        prior, current = self.precedence(previous.version), self.precedence(deploy.version)
+        return current is not None and prior is not None and current < prior
 
 
 class _History:
@@ -158,6 +188,7 @@ class _History:
         self.deploys = first_deploys(production)
         self.checks = _check_times(production)
         self.fix_window = fix_window
+        self.versions = _Versions()
 
     def _checked(self, deploy: DeployEvent, kind: str, before: datetime | None = None) -> bool:
         key = deploy_key(deploy)
@@ -207,9 +238,9 @@ class _History:
         if not earlier:
             return False
         previous = earlier[-1]
-        return self._checked(previous, "check-failed", before=deploy.time) or _is_rollback(
-            previous, deploy
-        )
+        return self._checked(
+            previous, "check-failed", before=deploy.time
+        ) or self.versions.is_rollback(previous, deploy)
 
 
 def dora_metrics(
@@ -230,14 +261,16 @@ def dora_metrics(
                 lead_times.append(deploy.time - change.first_commit_time)
     failures = tuple(f for deploy in deploys if (f := history.failure(deploy)) is not None)
     lates = [history.late_regressions(deploy) for deploy in deploys]
+    rework = sum(history.is_rework(d, late) for d, late in zip(deploys, lates, strict=True))
     return DoraMetrics(
         deploys=len(deploys),
         lead_times=tuple(lead_times),
         deploys_without_lead_time=without_lead_time,
         changes_without_time=without_time,
         failures=failures,
-        rework=sum(history.is_rework(d, late) for d, late in zip(deploys, lates, strict=True)),
+        rework=rework,
         late_regressions=tuple(item for late in lates for item in late),
+        unreadable_versions=history.versions.unreadable(),
     )
 
 
@@ -320,6 +353,11 @@ def _notes(metrics: DoraMetrics, fix_window: timedelta) -> list[str]:
     if metrics.late_regressions:
         listed = "; ".join(_late_regression(late) for late in metrics.late_regressions)
         notes.append(f"Late regressions, in neither change fail rate nor rework: {listed}.")
+    if metrics.unreadable_versions:
+        listed = ", ".join(metrics.unreadable_versions)
+        notes.append(
+            f"Left out of the rollback rule: {listed}, which zerv cannot render as SemVer."
+        )
     notes.append(
         f"A fix counts against its release only when deployed within {fix_window.days} days of it."
     )
