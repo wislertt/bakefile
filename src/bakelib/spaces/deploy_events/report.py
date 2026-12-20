@@ -94,7 +94,7 @@ def read_events(ctx: Context, branch: str) -> StoredEvents:
 
 
 def month_period(month: str | None, now: datetime) -> Period:
-    if month is None:
+    if not month:
         this_month = now.astimezone(UTC).replace(day=1, hour=0, minute=0, second=0, microsecond=0)
         start = (this_month - timedelta(days=1)).replace(day=1)
     else:

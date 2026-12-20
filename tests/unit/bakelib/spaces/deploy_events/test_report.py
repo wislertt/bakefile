@@ -92,8 +92,9 @@ def _change(day: int, month: int = 12) -> Change:
 
 
 class TestMonthPeriod:
-    def test_default_is_the_previous_calendar_month(self) -> None:
-        period = month_period(None, datetime(2027, 1, 1, 0, 30, tzinfo=UTC))
+    @pytest.mark.parametrize("month", [None, ""])
+    def test_default_is_the_previous_calendar_month(self, month: str | None) -> None:
+        period = month_period(month, datetime(2027, 1, 1, 0, 30, tzinfo=UTC))
 
         assert period == Period("2026-12", _at(1), datetime(2027, 1, 1, tzinfo=UTC))
 

@@ -3247,6 +3247,18 @@ class TestDeployEvents:
             f"${{{{ {NOT_BY_HAND} || github.ref == 'refs/heads/develop' }}}}"
         )
 
+    def test_a_manual_report_takes_its_month_from_env(self, tmp_path: Path) -> None:
+        report = yaml.safe_load(_sync(RecordsFromDevelop, tmp_path)[DEPLOY_REPORT_WORKFLOW])
+
+        month = report[True]["workflow_dispatch"]["inputs"]["month"]
+        assert (month["type"], month["required"], month["default"]) == ("string", False, "")
+        assert report[True]["schedule"] == [{"cron": "0 6 1 * *"}]
+        assert _step(report["jobs"]["deploy-report"], "deploy-report") == {
+            "name": "deploy-report",
+            "env": {"MONTH": "${{ inputs.month }}"},
+            "run": 'bake deploy-report --month "$MONTH"',
+        }
+
     def test_a_dry_run_deploy_job_uploads_too(self, tmp_path: Path) -> None:
         workflow = yaml.safe_load(_sync(RecordsCratesDryRun, tmp_path)[DEPLOY_CRATES_WORKFLOW])
 

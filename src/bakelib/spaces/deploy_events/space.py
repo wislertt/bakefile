@@ -213,7 +213,9 @@ class DeployEventsSpace(_DeployableSpace):
         self,
         month: Annotated[
             str | None,
-            typer.Option(help="The month to report, as YYYY-MM [default: the previous month, UTC]"),
+            typer.Option(
+                help="The month to report, as YYYY-MM [default, or empty: the previous month, UTC]"
+            ),
         ] = None,
     ) -> None:
         now = datetime.now(UTC)
