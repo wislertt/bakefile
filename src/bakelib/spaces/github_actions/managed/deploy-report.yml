@@ -48,7 +48,7 @@ jobs:
             - name: deploy-report
               env:
                   MONTH: ${{ inputs.month }}
-              run: bake deploy-report --month "$MONTH"
+              run: bake deploy-report ${MONTH:+--month "$MONTH"}
 {% editable deploy_report_steps %}
 {% endeditable %}
 
