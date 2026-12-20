@@ -17,6 +17,7 @@ from bake import (
 )
 from bakelib import (
     BaseFactory,
+    DeployEventsSpace,
     DeployJob,
     ForeachCommand,
     LintStep,
@@ -74,6 +75,7 @@ class MyBakebook(
     SquashMergeGitHubSettingsSpace,
     SecurityGitHubActionsSpace,
     RenovateSpace,
+    DeployEventsSpace,
     PythonLibSpace,
     MintlifySpace,
     DemoBakebook,
