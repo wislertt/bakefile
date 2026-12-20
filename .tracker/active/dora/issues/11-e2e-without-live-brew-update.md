@@ -20,8 +20,9 @@ Status: resolved
 
 ## Tests
 
-- Run the e2e test locally on macOS once: `uv run pytest tests/e2e/examples/test_python_package.py -v`.
+- [x] Run the e2e test locally on macOS once (covered by the macOS e2e CI jobs on the PR into `main`): `uv run pytest tests/e2e/examples/test_python_package.py -v`.
 
 ## Comments
 
 - 2026-12-20, review fix: resolved. Both commands pass `-f` and assert `brew-update` is absent; no assert depended on a platform-tier step, so none moved; the `pin_brew_formulas_on_ci` fixture went with the brew steps. The macOS run of the e2e test was not made locally: CI's macOS e2e job will show it.
+- 2026-12-20, final review fix: the local macOS run is covered by the macOS e2e CI jobs on the PR into `main`.

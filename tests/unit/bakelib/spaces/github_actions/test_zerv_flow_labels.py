@@ -384,7 +384,7 @@ SQUASH_SETTINGS = {
     "allow_merge_commit": False,
     "allow_rebase_merge": False,
     "allow_squash_merge": True,
-    "squash_merge_commit_message": "PR_BODY",
+    "squash_merge_commit_message": "COMMIT_MESSAGES",
     "squash_merge_commit_title": "PR_TITLE",
 }
 BASE_ORDERS = [

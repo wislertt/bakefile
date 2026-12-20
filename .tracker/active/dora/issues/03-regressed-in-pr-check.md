@@ -37,3 +37,4 @@ The command is a method of `DeployEventsSpace`. Ticket 02 creates that class; if
 ## Comments
 
 - 2026-12-19, implement run: built `check-regressed-in` on a new `DeployEventsSpace` (only this command), body from `--body` or the `PR_BODY` variable; trailers parsed with `git interpret-trailers --parse --no-divider`, tags checked with one `git ls-remote --tags origin`. `bakelib/__init__.py` does not export `DeployEventsSpace` yet, left to ticket 02.
+- 2026-12-20, final review fix: `SquashMergeGitHubSettingsSpace` declares `PR_BODY` only when the bakebook records deploy events (`_records_deploy_events()`), else `COMMIT_MESSAGES` as on `main`; bakefile's own bakebook lists `DeployEventsSpace`, so its `.github/settings.yml` keeps `PR_BODY`.

@@ -2,7 +2,7 @@ name: record-deploy-events
 
 {% editable workflow_keys %}
 on:
-    # the default branch's code runs, the run's artifacts are read as untrusted data, and fork and bot runs are skipped
+    # runs the default branch's code, reads artifacts as untrusted data, skips fork and bot runs
     # arbitre ignore=dangerous-triggers
     workflow_run:
         workflows: {{ bakefile.deploy_event_workflows }}

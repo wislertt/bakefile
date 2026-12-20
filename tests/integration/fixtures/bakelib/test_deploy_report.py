@@ -8,6 +8,7 @@ import pytest
 from bake import context
 from bakelib.spaces.deploy_events import DeployEventsSpace
 from bakelib.spaces.deploy_events.event import DeployEvent
+from bakelib.spaces.deploy_events.record import STAMP_FORMAT
 from bakelib.spaces.deploy_events.report import month_period
 
 BRANCH = "bake-data"
@@ -99,12 +100,18 @@ def _stored(origin: Path) -> list[str]:
     return _git(origin, "ls-tree", "-r", "--name-only", BRANCH).splitlines()
 
 
+def _stamped(time: datetime, version: str) -> str:
+    return f"deploys/pypi/{time.strftime(STAMP_FORMAT)}-{version}-deployed-1.json"
+
+
 @pytest.fixture
 def events(tmp_path: Path, origin: Path) -> dict[str, str]:
     now = datetime.now(UTC).replace(microsecond=0)
     last_month = month_period(None, now).start + timedelta(days=2)
+    old = now - timedelta(days=200)
     files = {
-        "deploys/pypi/old.json": _event("0.9.0", now - timedelta(days=200)),
+        _stamped(old, "0.9.0"): _event("0.9.0", old),
+        _stamped(old, "0.9.1"): "{",
         "deploys/pypi/new.json": _event("1.0.0", last_month),
         "deploys/pypi/fix.json": _event("1.0.1", last_month + timedelta(days=1), fixes=["v1.0.0"]),
         "deploys/pypi/broken.json": "{",

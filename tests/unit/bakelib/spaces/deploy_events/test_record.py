@@ -10,8 +10,8 @@ from bake.ui.logger import strip_ansi
 from bake.utils.settings import bake_settings
 from bakelib.spaces.base.ci_context import CiContext, CiRun
 from bakelib.spaces.deploy_events import DeployEventsSpace, record
+from bakelib.spaces.deploy_events.capture import NO_CI_CONTEXT_HINT
 from bakelib.spaces.deploy_events.event import MAX_EVENT_BYTES, DeployEvent
-from bakelib.spaces.deploy_events.space import NO_CI_CONTEXT_HINT
 from bakelib.spaces.github_actions.ci_context import (
     TRIGGER_BRANCH_ENV,
     TRIGGER_EVENT_ENV,

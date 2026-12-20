@@ -33,3 +33,4 @@ Every Library's wait for its upload to show on the Registry moves out of `check-
 - `deploy --dry-run` uploads nothing, so it adds no `settle` step on any Registry.
 - CI runs `bake deploy --registry pypi` without `--version`, so a PyPI `settle` step with no version waits for the one version the files in `dist/` carry, and fails when they carry several. Under `bake -n` it prints "Would check pypi for <package> at the version in dist/".
 - crates.io's `deploy-version` context now covers `send` only, so `Cargo.toml` is restored before `settle` waits.
+- 2026-12-20, final review fix: `bake deploy --registry crates` without `--version` already waits, since `deploy` resolves the version for a Registry that needs one before it builds the steps; a test now shows it. Only a direct `_get_deploy_steps()` call with no version skips the wait.
