@@ -1256,7 +1256,9 @@ def test_mise_upgrade_adds_missing_tools_and_locks_an_unlocked_config_before_upg
     for name in files:
         (project / name).touch()
     # mise list reports bare ids
-    listed = {_strip_mise_options(tool) for tool in BaseSpace()._get_mise_tools()} - {"uv"}
+    listed = ({_strip_mise_options(tool) for tool in BaseSpace()._get_mise_tools()} | {"node"}) - {
+        "uv"
+    }
     monkeypatch.setattr("bakelib.utils._mise.local_mise_tools", lambda _ctx: listed)
 
     with mock_ctx:

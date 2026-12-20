@@ -66,6 +66,9 @@ def local_mise_tools(ctx: Context) -> set[str]:
 
 def add_missing_mise_tools(ctx: Context, tools: AbstractSet[str]) -> None:
     current_tools = local_mise_tools(ctx)
+    # mise installs npm tools without node but never adds the node they run on
+    if any(tool.startswith("npm:") for tool in {*tools, *current_tools}):
+        tools = {*tools, "node"}
     missing_tools = sorted(tool for tool in tools if _strip_mise_options(tool) not in current_tools)
     if not missing_tools:
         return
