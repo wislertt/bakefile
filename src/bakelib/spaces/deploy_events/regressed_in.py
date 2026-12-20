@@ -100,6 +100,14 @@ def _unit_problem(value: str, units: Collection[str]) -> str | None:
     return None
 
 
+# the squash commit's message as GitHub builds it with the PR_TITLE and PR_BODY settings
+def squash_message(title: str, body: str, *, number: str | None = None) -> str:
+    if not title:
+        return body
+    subject = f"{title} (#{number})" if number else title
+    return f"{subject}\n\n{body}" if body else subject
+
+
 def check_body(ctx: Context, body: str, *, units: Collection[str]) -> RegressedIn:
     # the recorder splits lines as splitlines() does, at \u2028 too, so the check reads that text
     message = without_appended_trailers(body)

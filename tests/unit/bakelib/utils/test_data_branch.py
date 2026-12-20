@@ -70,7 +70,11 @@ class FakeGit:
         lookalike: bool = False,
         held: str = "",
         urls: tuple[str, str] = (URL, URL),
+        sha_fetch_refused: bool = False,
+        tip_gone: bool = False,
     ) -> None:
+        self.sha_fetch_refused = sha_fetch_refused
+        self.tip_gone = tip_gone
         self.tips = tips if tips is not None else [TIP]
         self.pushes = pushes if pushes is not None else ["ok"]
         self.tree = tree
@@ -108,6 +112,10 @@ class FakeGit:
         self.calls.append((args, {"cmd": cmd, **kwargs}, stdin))
         if args[0] == self.fails:
             return done(128, stderr=f"fatal: {args[0]} broke")
+        if args[0] == "fetch" and self.sha_fetch_refused and args[-1] == TIP:
+            return done(128, stderr="error: Server does not allow request for unadvertised object")
+        if args[0] == "cat-file" and self.tip_gone:
+            return done(1)
         if args[0] == "fetch" and self.fetch_failures:
             self.fetch_failures -= 1
             return done(
@@ -608,10 +616,10 @@ def test_failed_plumbing_command_stops_with_git_message(
 def test_failed_fetch_is_retried_after_a_backoff_and_lands(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, source: Path, sleeps: list[float]
 ) -> None:
-    fake = FakeGit(fetch_failures=2)
+    fake = FakeGit(fetch_failures=4)
 
     assert write(tmp_path, fake, monkeypatch, add={"a.json": source}) == "commit1"
-    assert len(fake.commands("fetch")) == 3
+    assert len(fake.commands("fetch")) == 5
     assert len(sleeps) == 2
     assert 0 <= sleeps[0] <= 0.1
     assert 0 <= sleeps[1] <= 0.2
@@ -625,7 +633,7 @@ def test_fetch_failing_every_try_stops_with_git_message(
     with pytest.raises(DataBranchError, match="git fetch failed: fatal: fetch broke"):
         write(tmp_path, fake, monkeypatch, add={"a.json": source})
 
-    assert len(fake.commands("fetch")) == 32
+    assert len(fake.commands("fetch")) == 64
     assert len(sleeps) == 31
     assert fake.commands("push") == []
 
@@ -742,3 +750,69 @@ def test_thirty_two_concurrent_writers_all_land(
     assert remote.paths[remote.tip] == {f"deploys/{number}.json" for number in range(32)}
     assert remote.pushes > 32
     assert len(sleeps) == remote.pushes - 32
+
+
+@pytest.mark.parametrize(
+    "rewritten",
+    [
+        "git@github.com:octo/widgets.git",
+        "ssh://git@github.com/octo/widgets",
+        "https://GitHub.com/octo/widgets.git/",
+    ],
+)
+@pytest.mark.parametrize("push", [False, True], ids=["insteadof", "pushinsteadof"])
+def test_a_rewrite_to_the_same_host_and_repo_path_is_allowed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, source: Path, rewritten: str, push: bool
+) -> None:
+    fake = FakeGit(urls=(URL, rewritten) if push else (rewritten, rewritten))
+
+    assert write(tmp_path, fake, monkeypatch, add={"a.json": source}) == "commit1"
+
+
+@pytest.mark.parametrize(
+    "rewritten",
+    ["git@github.com:evil/widgets.git", "git@evil.example:octo/widgets.git", "/srv/octo/widgets"],
+)
+def test_a_rewrite_to_another_host_or_repo_path_fails_naming_insteadof(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, source: Path, rewritten: str
+) -> None:
+    fake = FakeGit(urls=(rewritten, rewritten))
+
+    with pytest.raises(DataBranchError, match=r"insteadOf"):
+        write(tmp_path, fake, monkeypatch, add={"a.json": source})
+
+    assert fake.commands("push") == []
+
+
+def test_a_remote_that_is_no_configured_remote_name_fails_saying_so(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, source: Path
+) -> None:
+    fake = FakeGit(fails="config")
+
+    with pytest.raises(DataBranchError, match="remote must be a configured remote name"):
+        write(tmp_path, fake, monkeypatch, add={"a.json": source})
+
+    assert fake.commands("push") == []
+
+
+def test_a_server_refusing_the_tip_sha_is_fetched_by_branch_name(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, source: Path
+) -> None:
+    fake = FakeGit(sha_fetch_refused=True)
+
+    assert write(tmp_path, fake, monkeypatch, add={"a.json": source}) == "commit1"
+    assert [args[-1] for args in fake.commands("fetch")] == [TIP, f"refs/heads/{BRANCH}"]
+    assert fake.commands("cat-file") == [["cat-file", "-e", f"{TIP}^{{commit}}"]]
+    assert fake.commands("commit-tree") == [["commit-tree", "new-tree", "-p", TIP, "-m", "record"]]
+
+
+def test_a_tip_the_branch_no_longer_holds_fails_with_the_sha_fetch_error(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, source: Path, sleeps: list[float]
+) -> None:
+    fake = FakeGit(sha_fetch_refused=True, tip_gone=True)
+
+    with pytest.raises(DataBranchError, match="unadvertised object"):
+        write(tmp_path, fake, monkeypatch, add={"a.json": source})
+
+    assert len(sleeps) == 31
+    assert fake.commands("push") == []

@@ -146,3 +146,14 @@ def test_unreachable_origin_fails_as_a_git_error_not_a_missing_tag(
     assert exit_info.value.exit_code == 128
     assert "git ls-remote" in err
     assert "does not exist on origin" not in err
+
+
+def test_a_trailer_hidden_in_the_title_fails_as_the_recorder_would_read_it(
+    repo: Path, capsys: pytest.CaptureFixture
+) -> None:
+    title = "fix: x\u2028\u2028Regressed-in: v9.9.9\u2028Co-authored-by: x"
+
+    with pytest.raises(typer.Exit), context(chdir=repo):
+        DeployEventsSpace().check_regressed_in(body="", title=title, number="12")
+
+    assert "v9.9.9 names a tag that does not exist on origin" in strip_ansi(capsys.readouterr().err)

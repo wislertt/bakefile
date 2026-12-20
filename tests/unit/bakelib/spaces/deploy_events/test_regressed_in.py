@@ -8,7 +8,7 @@ import typer
 from bake import Context, context
 from bake.ui.logger import strip_ansi
 from bakelib.spaces.deploy_events import DeployEventsSpace
-from bakelib.spaces.deploy_events.regressed_in import unit_and_tag
+from bakelib.spaces.deploy_events.regressed_in import squash_message, unit_and_tag
 from tests.utils.stepped import invoke
 
 
@@ -298,3 +298,35 @@ def test_every_git_call_raises_on_failure(tmp_path: Path, monkeypatch: pytest.Mo
     _check(tmp_path, "Fix the parser.\n\nRegressed-in: v1.2.3\n")
 
     assert checks == [True, True]
+
+
+def test_a_trailer_in_the_title_is_checked_as_the_squash_message_carries_it(
+    tmp_path: Path, git: FakeGit, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("PR_TITLE", "fix: x\u2028\u2028Regressed-in: v1.0.0\u2028Co-authored-by: x")
+    monkeypatch.setenv("PR_NUMBER", "12")
+    monkeypatch.setenv("PR_BODY", "")
+    git.trailers = "Regressed-in: v1.0.0\nCo-authored-by: x (#12)\n"
+
+    ctx = context(chdir=tmp_path)
+    with ctx:
+        result = invoke(DeployEventsSpace(), ["check-regressed-in"], ctx)
+
+    assert result.exit_code == 1
+    assert git.parsed == ["fix: x\n\nRegressed-in: v1.0.0\nCo-authored-by: x (#12)\n"]
+
+
+@pytest.mark.parametrize(
+    ("title", "number", "body", "message"),
+    [
+        ("", None, "Fix.", "Fix."),
+        ("fix: x", "7", "", "fix: x (#7)"),
+        ("fix: x", "7", "Fix.", "fix: x (#7)\n\nFix."),
+        ("fix: x", None, "Fix.", "fix: x\n\nFix."),
+    ],
+    ids=["body-only", "title-only", "both", "no-number"],
+)
+def test_the_squash_message_joins_title_number_and_body(
+    title: str, number: str | None, body: str, message: str
+) -> None:
+    assert squash_message(title, body, number=number) == message

@@ -507,3 +507,44 @@ def test_prune_racing_writers_keeps_every_new_file(
         list(pool.map(job, range(5)))
 
     assert files_on_branch(remote) == [f"new/{n}.json" for n in range(1, 5)]
+
+
+def test_a_tip_moved_after_listing_is_fetched_by_branch_name_over_protocol_v0(
+    tmp_path: Path, remote: Path, checkout: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    other = clone(tmp_path, remote, "other")
+    write(other, add={"deploys/pypi/a.json": event(tmp_path, "a.json")})
+    git(checkout, "config", "--global", "protocol.version", "0")
+    real_run = Context.run
+    moved: list[bool] = []
+
+    def run(self: Context, cmd: list[str], **kwargs) -> subprocess.CompletedProcess[str]:
+        result = real_run(self, cmd, **kwargs)
+        # a racing writer moves the branch between this writer's ls-remote and its fetch
+        if "ls-remote" in cmd and "--symref" not in cmd and not moved:
+            moved.append(True)
+            write(other, add={"deploys/pypi/b.json": event(tmp_path, "b.json")})
+        return result
+
+    monkeypatch.setattr(Context, "run", run)
+
+    write(checkout, add={"deploys/pypi/c.json": event(tmp_path, "c.json")})
+
+    assert files_on_branch(remote) == [f"deploys/pypi/{name}.json" for name in "abc"]
+
+
+def test_a_rewrite_to_the_same_repo_by_another_scheme_lands(
+    tmp_path: Path, remote: Path, checkout: Path
+) -> None:
+    git(checkout, "config", "--global", f"url.file://{remote}.insteadOf", str(remote))
+
+    write(checkout, add={"deploys/pypi/a.json": event(tmp_path, "a.json")})
+
+    assert files_on_branch(remote) == ["deploys/pypi/a.json"]
+
+
+def test_a_remote_given_as_a_path_fails_naming_the_fix(
+    tmp_path: Path, remote: Path, checkout: Path
+) -> None:
+    with pytest.raises(DataBranchError, match="remote must be a configured remote name"):
+        write(checkout, add={"deploys/pypi/a.json": event(tmp_path, "a.json")}, remote=str(remote))

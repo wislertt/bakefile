@@ -125,9 +125,13 @@ def fetch_storage_tip(git: Git, branch: str) -> str | None:
     ref = f"refs/heads/{branch}"
     listed = git.run("ls-remote", "--exit-code", "--heads", "origin", ref, check=False)
     tip = branch_tip(listed, branch)
-    if tip is not None:
-        git.run("fetch", "--quiet", "--no-tags", "origin", tip)
-    return tip
+    if tip is None:
+        return None
+    if git.run("fetch", "--quiet", "--no-tags", "origin", tip, check=False).returncode == 0:
+        return tip
+    # a server may refuse a sha it no longer advertises, as when a writer moved the branch since
+    git.run("fetch", "--quiet", "--no-tags", "origin", ref)
+    return git.out("rev-parse", "FETCH_HEAD")
 
 
 # <UTC time>-<version>-<kind>-<run id>.json; a version may hold "-deployed-", so split at the last

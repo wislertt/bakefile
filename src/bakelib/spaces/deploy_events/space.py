@@ -45,12 +45,14 @@ from .event import (
     is_pre_release,
 )
 from .record import RefusedEventsError, record_events
-from .regressed_in import TRAILER, check_body
+from .regressed_in import TRAILER, check_body, squash_message
 from .report import month_period, old_event_paths, read_events, render_report
 
 DEPLOY_EVENTS_DIR = Path("deploy-events")
 RECORD_STEP = "record-event"
 PR_BODY_ENV = "PR_BODY"
+PR_TITLE_ENV = "PR_TITLE"
+PR_NUMBER_ENV = "PR_NUMBER"
 # the event fields shipped_changes reads
 LEAD_TIME_FIELDS = frozenset({"sha"})
 NO_CI_CONTEXT_HINT = (
@@ -235,8 +237,22 @@ class DeployEventsSpace(_DeployableSpace, SubDeployUnitsHook):
         body: Annotated[
             str, typer.Option(envvar=PR_BODY_ENV, help="The pull request body to check")
         ] = "",
+        title: Annotated[
+            str,
+            typer.Option(
+                envvar=PR_TITLE_ENV,
+                help="The pull request title, which the squash commit's message starts with",
+            ),
+        ] = "",
+        number: Annotated[
+            str | None,
+            typer.Option(
+                envvar=PR_NUMBER_ENV, help="The pull request number GitHub adds to the title"
+            ),
+        ] = None,
     ) -> None:
-        checked = check_body(self.ctx, body, units=self._valid_deploy_units())
+        message = squash_message(title, body, number=number)
+        checked = check_body(self.ctx, message, units=self._valid_deploy_units())
         for problem in checked.problems:
             console.error(problem, markup=False)
         if checked.problems:

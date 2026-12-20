@@ -7,7 +7,12 @@ import pytest
 
 from bake import Context
 from bake.cli.common.context import context
-from bakelib.spaces.deploy_events.changes import ShippedChanges, shipped_changes
+from bakelib.spaces.deploy_events.changes import (
+    Git,
+    ShippedChanges,
+    fetch_storage_tip,
+    shipped_changes,
+)
 from bakelib.spaces.deploy_events.event import Change, DeployEvent
 from bakelib.spaces.github_actions.ci_context import GitHubActionsContext
 
@@ -715,3 +720,14 @@ def test_a_regressed_in_value_that_is_not_a_release_tag_is_dropped_with_a_warnin
         f"Regressed-in: {value!r} is not a vX.Y.Z or <unit>@vX.Y.Z release tag: dropped"
         for value in ("1.2.0", "api@1.2.3", "a@b@v1.2.3")
     )
+
+
+def test_a_server_refusing_the_tip_sha_is_read_by_branch_name(tmp_path: Path, git: FakeGit) -> None:
+    moved = "8" * 40
+    ref = f"refs/heads/{BRANCH}"
+    git.on("ls-remote", "--exit-code", "--heads", "origin", ref, out=f"{TIP}\t{ref}\n")
+    git.on("fetch", "--quiet", "--no-tags", "origin", TIP, code=128)
+    git.on("fetch", "--quiet", "--no-tags", "origin", ref, fetches=moved)
+    git.on("rev-parse", moved, out=f"{moved}\n")
+
+    assert fetch_storage_tip(Git(context(chdir=tmp_path)), BRANCH) == moved
