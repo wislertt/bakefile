@@ -25,6 +25,7 @@ from bakelib.spaces.github_settings._declarations import (
     find_clash,
 )
 from bakelib.utils import Fetch
+from bakelib.utils.deploy_units import deploy_unit_problem
 
 from ._deploy_jobs import by_workflow, deploy_jobs, deploy_workflow, workflow_path
 from ._job_text import JOB_BODY_INDENT, as_lines, indent, pin_blocks
@@ -478,7 +479,10 @@ class ZervFlowGitHubActionsSpace(GitHubActionsSpace, _GitHubDeclarationsSpace):
         if not self._records_deploy_events():
             return None
         # a Registry job deploys with no Env, under the Root bakebook's own unit
-        return self._get_deploy_unit() if isinstance(self, _DeployableSpace) else DEFAULT_UNIT
+        unit = self._get_deploy_unit() if isinstance(self, _DeployableSpace) else DEFAULT_UNIT
+        if (problem := deploy_unit_problem(unit)) is not None:
+            raise ManagedContentError(problem)
+        return unit
 
     def _get_flow_deploy_units(self) -> set[str]:
         jobs = self._flow().jobs

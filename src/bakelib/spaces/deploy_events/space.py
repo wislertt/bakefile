@@ -25,7 +25,11 @@ from bakelib.spaces.base.deployable import (
     deploy_unit_in_name,
 )
 from bakelib.utils.data_branch import write_data_branch
-from bakelib.utils.deploy_units import ENV__BAKE_DECLARED_DEPLOY_UNITS, SubDeployUnitsHook
+from bakelib.utils.deploy_units import (
+    ENV__BAKE_DECLARED_DEPLOY_UNITS,
+    SubDeployUnitsHook,
+    deploy_unit_problem,
+)
 
 from .changes import shipped_changes
 from .event import (
@@ -182,6 +186,15 @@ class DeployEventsSpace(_DeployableSpace, SubDeployUnitsHook):
         own = {self._get_deploy_unit()} if deploys_itself else set()
         return own | flow_units | sub_units
 
+    def _valid_deploy_units(self) -> set[str]:
+        units = self._get_deploy_units()
+        problems = [p for unit in sorted(units) if (p := deploy_unit_problem(unit)) is not None]
+        for problem in problems:
+            console.error(problem, markup=False)
+        if problems:
+            raise typer.Exit(1)
+        return units
+
     @command(
         help="Check that the root MetaBakebook declares this bakebook's Deploy units, "
         "so its check-regressed-in knows them; run it with bake foreach check-deploy-units"
@@ -196,7 +209,7 @@ class DeployEventsSpace(_DeployableSpace, SubDeployUnitsHook):
             )
             raise typer.Exit(1)
         named = [unit for unit in declared.split(",") if unit]
-        own = sorted(self._get_deploy_units())
+        own = sorted(self._valid_deploy_units())
         missing = [unit for unit in own if unit not in named]
         for unit in missing:
             console.error(
@@ -223,7 +236,7 @@ class DeployEventsSpace(_DeployableSpace, SubDeployUnitsHook):
             str, typer.Option(envvar=PR_BODY_ENV, help="The pull request body to check")
         ] = "",
     ) -> None:
-        checked = check_body(self.ctx, body, units=self._get_deploy_units())
+        checked = check_body(self.ctx, body, units=self._valid_deploy_units())
         for problem in checked.problems:
             console.error(problem, markup=False)
         if checked.problems:

@@ -108,6 +108,19 @@ class TestOneServiceMonorepo:
         )
 
 
+def test_check_regressed_in_fails_on_a_sub_bakebook_folder_that_is_no_valid_unit(
+    repo: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    (repo / "apps/my app").mkdir(parents=True)
+    (repo / "apps/my app/bakefile.py").write_text("")
+
+    with pytest.raises(typer.Exit), context(dry_run=False):
+        Root(sub_bakebooks=["services/api", "apps/*"]).check_regressed_in(body="")
+
+    error = strip_ansi(" ".join(capsys.readouterr().err.split()))
+    assert "'apps/my app' is not a valid Deploy unit" in error
+
+
 def _check(folder: Path, space: DeployEventsSpace) -> tuple[int, str]:
     result = invoke(space, ["check-deploy-units"], context(chdir=folder, dry_run=False))
     return result.exit_code, strip_ansi(" ".join(result.output.split()))
@@ -152,6 +165,20 @@ class TestCheckDeployUnits:
         assert "Deploy unit 'api' is not declared by the root bakebook" in output
         assert f"it declares: {declared or 'none'}" in output
         assert "add it to deploy_units= of this bakebook's SubBakebook entry" in output
+
+    @pytest.mark.parametrize("folder", ["packages/@acme/api", "apps/my app"])
+    def test_a_folder_that_is_no_valid_unit_fails_naming_the_fix(
+        self, repo: Path, monkeypatch: pytest.MonkeyPatch, folder: str
+    ) -> None:
+        (repo / folder).mkdir(parents=True)
+        monkeypatch.chdir(repo / folder)
+        monkeypatch.setenv(ENV__BAKE_DECLARED_DEPLOY_UNITS, folder)
+
+        code, output = _check(repo / folder, Service())
+
+        assert code == 1
+        assert f"{folder!r} is not a valid Deploy unit" in output
+        assert "Set service_name on the bakebook, or deploy_units= on its SubBakebook" in output
 
     def test_run_outside_a_meta_bakebook_fails_saying_so(
         self, api: Path, monkeypatch: pytest.MonkeyPatch

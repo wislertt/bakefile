@@ -3085,6 +3085,10 @@ class RecordsFolderDeploys(RecordsBakefileDeploys):
         return "services/api"
 
 
+class RecordsInvalidServiceDeploys(RecordsBakefileDeploys):
+    service_name: str | None = "my api"
+
+
 class RecordsEverywhere(DeployEventsSpace, DeploysEverywhere): ...
 
 
@@ -3158,6 +3162,14 @@ class TestDeployEvents:
             assert job["steps"][-1]["with"]["name"] == (
                 "deploy-event-api~${{ env.REGISTRY }}~${{ github.run_attempt }}"
             )
+
+    def test_an_invalid_unit_fails_the_sync_naming_the_fix(
+        self, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        error = " ".join(sync_error(RecordsInvalidServiceDeploys, tmp_path, capsys).split())
+
+        assert "'my api' is not a valid Deploy unit" in error
+        assert "Set service_name on the bakebook, or deploy_units= on its SubBakebook" in error
 
     def test_a_unit_holding_a_slash_uploads_under_a_tilde(self, tmp_path: Path) -> None:
         workflow = yaml.safe_load(_sync(RecordsFolderDeploys, tmp_path)[CD])

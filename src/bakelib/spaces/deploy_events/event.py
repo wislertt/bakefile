@@ -13,6 +13,7 @@ from pydantic import (
 )
 
 from bakelib.spaces.base.deployable import DEFAULT_UNIT
+from bakelib.utils.deploy_units import DEPLOY_UNIT
 
 EventKind = Literal["deployed", "check-passed", "check-failed"]
 LeadTimeSource = Literal["none", "git"]
@@ -21,8 +22,7 @@ NO_LEAD_TIME: LeadTimeSource = "none"
 GIT_LEAD_TIME: LeadTimeSource = "git"
 
 _NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,99}")
-# a Non-root bakebook's unit is its folder, so "/" joins name segments
-_UNIT = re.compile(rf"{_NAME.pattern}(?:/{_NAME.pattern}){{0,20}}")
+_UNIT = DEPLOY_UNIT
 _VERSION = re.compile(r"[0-9A-Za-z][0-9A-Za-z.+_-]{0,127}")
 _SHA = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
 # a GitLab project may sit in nested groups
