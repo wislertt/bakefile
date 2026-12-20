@@ -71,6 +71,12 @@ Then `git status --short` and `git diff --stat` in the clone: `update -f` may re
 - `chmod -R u+w "$RUN" && rm -rf "$RUN"`: mise and uv leave read-only files, and the run started nothing that outlives its commands.
 - Then check the evidence copy still exists.
 
+## PR evidence
+
+End the run with one bullet for the PR body's Evidence section, in this form and nothing more; a rerun replaces it, and it names no local path and no token count:
+
+`- **Verification sweep** (verify-bakefile, <model>, at <short sha>): <N of M areas pass>. <Defects found, and where each was fixed, or "none">. <Environment limits, or nothing>.`
+
 ## Helpers
 
 - `scripts/prepare <run-folder>`: builds and installs the wheel, writes `env.sh`, clones leetcode-py onto the wheel. Shown under Artifact.
