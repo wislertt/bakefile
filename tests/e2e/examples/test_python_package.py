@@ -1,5 +1,6 @@
 import os
 import re
+import shutil
 import sys
 from pathlib import Path
 
@@ -31,10 +32,13 @@ def isolate_node_to_project_mise(env: dict[str, str], sandbox: Path) -> None:
     path = env["PATH"].split(os.pathsep)
     assert project_bin in path, f"{project_bin} is not on PATH: {env['PATH']}"
     rest = [entry for entry in path if entry != project_bin and "mise" not in Path(entry).parts]
+    # mise-action installs mise itself under a mise dir; behind fake_bin so its node stays hidden
+    mise = shutil.which("mise", path=env["PATH"])
+    assert mise, f"mise is not on PATH: {env['PATH']}"
     # the bake under test runs from the test's own venv, ahead of any bake shim
     test_bin = str(Path(sys.executable).parent)
     env["PATH"] = os.pathsep.join(
-        [project_bin, test_bin, str(mise_shims_dir()), str(fake_bin), *rest]
+        [project_bin, test_bin, str(mise_shims_dir()), str(fake_bin), str(Path(mise).parent), *rest]
     )
     empty_global_config = sandbox / "mise-global.toml"
     empty_global_config.touch()
