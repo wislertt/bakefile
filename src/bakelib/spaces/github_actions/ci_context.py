@@ -21,6 +21,7 @@ TRIGGER_EVENT_ENV = "WORKFLOW_RUN_EVENT"
 TRIGGER_BRANCH_ENV = "WORKFLOW_RUN_HEAD_BRANCH"
 PULL_REQUEST_EVENT_PREFIX = "pull_request"
 # runs the base branch's code on its ref, so a deploy from it is not from the pull request
+# its events are expected to be refused (ref vs workflow_run.head_branch), unverified against GitHub
 BASE_BRANCH_PULL_REQUEST_EVENT = "pull_request_target"
 _PULL_REQUEST_REF = re.compile(r"refs/pull/\d{1,20}/(?:merge|head)", re.ASCII)
 
