@@ -20,7 +20,7 @@ jobs:
         strategy:
             fail-fast: false
             matrix:
-                os: [{% editable test_os %}ubuntu-26.04, windows-2025, macos-26{% endeditable %}]
+                os: {% editable test_os_axis %}[ubuntu-26.04, windows-2025, macos-26]{% endeditable %}
                 {% hook test_matrix %}
         runs-on: {% editable test_runs_on %}${{ matrix.os }}{% endeditable %}
         timeout-minutes: {% editable test_timeout %}30{% endeditable %}
