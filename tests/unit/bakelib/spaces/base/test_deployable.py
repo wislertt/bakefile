@@ -106,7 +106,7 @@ class TestUnversioned:
         assert result.exit_code == 0, result.output
         out = strip_ansi(result.output)
         assert re.search(r"^build\s+tf-plan\b", out, re.MULTILINE)
-        assert re.search(r"^deploy:send\s+tf-apply\b", out, re.MULTILINE)
+        assert re.search(r"^deploy:deploy\s+tf-apply\b", out, re.MULTILINE)
         assert commands_ran(result.output) == []
 
     def test_bd_selects_steps_by_name(self, real_ctx: Context) -> None:
@@ -177,7 +177,7 @@ class TestVersioned:
         assert result.exit_code == 0, result.output
         out = strip_ansi(result.output)
         assert re.search(r"^build\s+image-build\b", out, re.MULTILINE)
-        assert re.search(r"^deploy:send\s+image-deploy\b", out, re.MULTILINE)
+        assert re.search(r"^deploy:deploy\s+image-deploy\b", out, re.MULTILINE)
 
     @pytest.mark.usefixtures("zerv_flow")
     def test_build_without_version_resolves_it(self, real_ctx: Context) -> None:

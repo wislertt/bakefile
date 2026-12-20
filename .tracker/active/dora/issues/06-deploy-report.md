@@ -17,21 +17,18 @@ Status: resolved
 
 ## Acceptance criteria
 
-- [x] Deployment frequency counts the first `deployed` production event per Env and version; a second `deployed` of the same version (a re-run, PyPI's `ALREADY_EXISTS`) adds nothing.
-- [x] Lead time is the median over the changes of those deploys, each ending at its `deployed` event's time; changes with `lead_time_source: none` are left out and counted in a note.
-- [x] A release is failed once when a production `check-failed`, from `settle` or `check-deploy`, follows its `deployed`, or a production deploy within `deploy_events_fix_window_days` of it carries a fix naming its tag, or both.
-- [x] A fix deployed after the window does not mark the release failed.
-- [x] Recovery runs from the failed release's production deploy to the later of its last fix's production deploy and the next production deploy whose `check-deploy` passed.
-- [x] Rework rate is rework deploys over production deploys in the report month, each Env and version counted once. A rework deploy is a production deploy whose `fixes` is non-empty, or the first production deploy after a release that had a production `check-failed`, even without a `Regressed-in` trailer.
-- [x] A month with no production deploys shows no rework rate ("n/a"), never a division by zero.
-- [x] Non-production events and pre-releases appear only in the per-Env table, split by `event_name` into from PRs and from `main`.
+- [x] Deployment frequency and lead time follow the DORA bullet of the spec's "Report" section, which owns how deploys are counted.
+- [x] Change fail rate and recovery time follow the same bullet, which owns when a release is failed and when it recovers.
+- [x] Rework rate follows the same bullet, and a month with no production deploys shows "n/a", never a division by zero.
+- [x] The per-Env table follows the spec's "Report" section (non-DORA table); non-production events and pre-releases appear only there.
+- [x] Every edge the spec's "Ticket 06 as built" note lists holds.
 - [x] With `GITHUB_STEP_SUMMARY` set the report goes there, else to stdout.
 - [x] Events older than `deploy_events_keep_days` are deleted in one commit through the helper, after the report is written; `bake -n` deletes nothing; an absent branch reports no deploys and pushes nothing.
 - [x] `deploy-report.yml` is rendered only when opted in.
 
 ## Tests
 
-- Unit: the metrics over hand-built event lists, covering each rule above, the window edge, and a release with both a failed check and a fix.
-- Unit: rework rate over hand-built event lists: a deploy with non-empty `fixes` counts as rework; the first production deploy after a release with a production `check-failed` counts as rework without a trailer, and the second one after it does not; a version deployed twice (a re-run) counts once in numerator and denominator; a month with no production deploys shows no rate and raises nothing.
+- Unit: the metrics over hand-built event lists, covering each rule the spec's "Report" section and "Ticket 06 as built" note give, the window edge, a release with both a failed check and a fix, and a rollback redeploy of an earlier version followed by a fix naming that version, which fails only its first deploy.
+- Unit: rework rate over hand-built event lists, covering each rework rule of the spec's "Report" section, and a month with no production deploys, which shows no rate and raises nothing.
 - Unit: rendered workflow text against `.expected` snapshots.
 - Integration: a temp repo with a local bare `origin` whose storage branch holds events, real read and real prune push.

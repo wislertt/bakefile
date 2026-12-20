@@ -257,8 +257,50 @@ class TestChangeFailures:
 
         assert _failures(events) == {None: _at(4)}
 
-    def test_a_check_with_no_run_matches_no_unversioned_deploy(self) -> None:
-        events = [_deployed(None, 2, run_id=""), _event("check-failed", None, 2, hour=1, run_id="")]
+    def test_a_rollback_redeploy_of_an_earlier_version_ends_the_recovery(self) -> None:
+        events = [
+            _deployed("1.0.0", 2, run_id="11"),
+            _event("check-passed", "1.0.0", 2, hour=1, run_id="11"),
+            _deployed("1.1.0", 3, run_id="12"),
+            _event("check-failed", "1.1.0", 3, hour=1, run_id="12"),
+            _deployed("1.0.0", 4, run_id="13"),
+            _event("check-passed", "1.0.0", 4, hour=1, run_id="13"),
+        ]
+
+        metrics = dora_metrics(events, DECEMBER, WINDOW)
+
+        assert _failures(events) == {"1.1.0": _at(4)}
+        assert metrics.deploys == 3
+
+    def test_a_later_fix_fails_only_the_first_deploy_of_a_rolled_back_version(self) -> None:
+        events = [
+            _deployed("1.0.0", 2, run_id="11"),
+            _event("check-passed", "1.0.0", 2, hour=1, run_id="11"),
+            _deployed("1.1.0", 3, run_id="12"),
+            _event("check-passed", "1.1.0", 3, hour=1, run_id="12"),
+            _deployed("1.0.0", 4, run_id="13"),
+            _event("check-passed", "1.0.0", 4, hour=1, run_id="13"),
+            _deployed("1.1.1", 5, run_id="14", fixes=("v1.0.0",)),
+        ]
+
+        failures = dora_metrics(events, DECEMBER, WINDOW).failures
+
+        assert [(f.deploy.time, f.recovered_at) for f in failures] == [(_at(2), _at(5))]
+
+    def test_a_check_from_another_run_matches_no_versioned_deploy(self) -> None:
+        events = [
+            _deployed("1.0.0", 2, run_id="11"),
+            _event("check-failed", "1.0.0", 3, run_id="12"),
+        ]
+
+        assert _failures(events) == {}
+
+    @pytest.mark.parametrize("version", [None, "1.0.0"])
+    def test_a_check_with_no_run_matches_no_deploy(self, version: str | None) -> None:
+        events = [
+            _deployed(version, 2, run_id=""),
+            _event("check-failed", version, 2, hour=1, run_id=""),
+        ]
 
         assert _failures(events) == {}
 
@@ -457,13 +499,13 @@ def test_read_events_skips_a_file_git_cannot_read() -> None:
     assert stored.warnings[0].startswith("skipped the unreadable deploy event deploys/pypi/b.json")
 
 
-def test_read_events_warns_about_an_event_with_no_version_or_run() -> None:
+def test_read_events_warns_about_an_event_with_no_run() -> None:
     event = _deployed(None, 2, run_id="")
     stored, _ = _read({"deploys/pypi/a.json": event.to_json()})
 
     assert stored.events == {"deploys/pypi/a.json": event}
     assert stored.warnings == (
-        "the event deploys/pypi/a.json has no version or run_id,"
+        "the event deploys/pypi/a.json has no run_id,"
         " so it is counted on its own and matched to no other event",
     )
 

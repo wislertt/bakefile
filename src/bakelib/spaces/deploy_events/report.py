@@ -5,6 +5,7 @@ from collections import defaultdict
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
+from typing import NamedTuple
 
 from bake import Context
 
@@ -14,7 +15,11 @@ from .event import NO_LEAD_TIME, DeployEvent
 _MONTH = re.compile(r"([0-9]{4})-(0[1-9]|1[0-2])")
 _PR_EVENT_PREFIX = "pull_request"
 
-DeployKey = tuple[str, str]
+
+class DeployKey(NamedTuple):
+    env: str
+    version: str | None
+    run_id: str
 
 
 @dataclass(frozen=True)
@@ -72,7 +77,7 @@ def read_events(ctx: Context, branch: str) -> StoredEvents:
             continue
         if deploy_key(events[path]) is None:
             warnings.append(
-                f"the event {path} has no version or run_id, so it is counted on its own"
+                f"the event {path} has no run_id, so it is counted on its own"
                 " and matched to no other event"
             )
     return StoredEvents(tip=tip, events=events, warnings=tuple(warnings))
@@ -95,11 +100,9 @@ def month_period(month: str | None, now: datetime) -> Period:
 
 
 def deploy_key(event: DeployEvent) -> DeployKey | None:
-    if event.version is not None:
-        return event.env, f"version {event.version}"
-    if event.run_id:
-        return event.env, f"run {event.run_id}"
-    return None
+    if not event.run_id:
+        return None
+    return DeployKey(event.env, event.version, event.run_id)
 
 
 def first_deploys(events: Iterable[DeployEvent]) -> list[DeployEvent]:
@@ -140,10 +143,17 @@ class _History:
     def check_failed(self, deploy: DeployEvent) -> bool:
         return self._checked(deploy, "check-failed")
 
+    def _first_of_version(self, deploy: DeployEvent) -> bool:
+        same = (d for d in self.deploys if d.env == deploy.env and d.version == deploy.version)
+        return deploy.version is not None and next(same) is deploy
+
     def failure(self, deploy: DeployEvent) -> Failure | None:
         later = self._later(deploy)
         tag = f"v{deploy.version}"
-        fixes = [d for d in later if tag in d.fixes and d.time - deploy.time <= self.fix_window]
+        first = self._first_of_version(deploy)
+        fixes = [
+            d for d in later if first and tag in d.fixes and d.time - deploy.time <= self.fix_window
+        ]
         check_failed = self.check_failed(deploy)
         if not check_failed and not fixes:
             return None

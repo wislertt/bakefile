@@ -252,12 +252,12 @@ class TestWithoutOptIn:
         assert ran.exit_code == 0, ran.output
         assert commands_ran(ran.output) == ["apply", "wait"]
 
-    def test_a_whole_step_replaced_without_a_phase_stays_in_part_one(self) -> None:
+    def test_a_whole_step_replaced_without_a_phase_stays_in_the_deploy_phase(self) -> None:
         space = Plain()
 
         steps = space._get_deploy_steps().replace("apply", Step(echo(space, "again")))
 
-        assert steps["apply"].at == "send"
+        assert steps["apply"].at == "deploy"
 
 
 @pytest.mark.usefixtures("github")
@@ -486,7 +486,7 @@ class TestSettle:
         rows = [line.split()[:2] for line in strip_ansi(result.output).splitlines()[1:]]
         assert rows == [
             ["build", "compile"],
-            ["deploy:send", "apply"],
+            ["deploy:deploy", "apply"],
             ["record-event", "apply"],
             ["deploy:settle", "wait"],
         ]
@@ -506,6 +506,16 @@ class TestCheckDeploy:
         assert result.exit_code == 1
         assert _kinds() == ["check-failed"]
         assert "1 failed" in _summary(real_ctx)
+
+    def test_a_failing_serial_check_still_runs_the_record_step(self, real_ctx: Context) -> None:
+        space = PlainFirst()
+        space.checks = {"broken": Step(_fail), "fine": Step(echo(space, "fine"))}
+
+        result = invoke(space, ["check-deploy"], real_ctx)
+
+        assert result.exit_code == 1
+        assert commands_ran(result.output) == ["fine"]
+        assert _kinds() == ["check-failed"]
 
     def test_every_check_passing_writes_check_passed(self, real_ctx: Context) -> None:
         result = invoke(LibFirst(), ["check-deploy", *LIB_ARGS], real_ctx)
