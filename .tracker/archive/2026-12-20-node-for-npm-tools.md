@@ -1,0 +1,3 @@
+- **Automated checks**: CI never ran an npm tool without node: the runner image `ubuntu26/20261214.36` ships Node.js 24.24.0, so `oxfmt` passed in the `lint` and `test-e2e` jobs with no `node` in `.mise.toml`; `tests/e2e/examples/test_python_package.py` now puts a failing `node` ahead of the first non-mise PATH folder that holds one.
+- **Repeated work**: reproduced the defect in an isolated mise (XDG_* under a temp folder, `MISE_CEILING_PATHS`, the user's mise folders dropped from PATH) by hand, building the wheel with `git archive` and `uv build`, the way `verify-bakefile`'s `prepare` does from a checkout.
+- **Read**: `AGENTS.md`, `CONTRIBUTING.md`, `CODING_STANDARDS.md`, `tests/README.md`, `docs/agents/debrief.md`.
