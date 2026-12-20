@@ -105,3 +105,21 @@ def test_squash_commit_of_a_passing_body_carries_the_trailer(repo: Path) -> None
     )
 
     assert logged.stdout.strip() == "v1.2.3"
+
+
+class TwoUnits(DeployEventsSpace):
+    def _get_deploy_units(self) -> set[str]:
+        return {"api", "web"}
+
+
+def test_a_unit_tag_on_origin_passes_where_a_bare_one_fails(
+    repo: Path, capsys: pytest.CaptureFixture
+) -> None:
+    with context(chdir=repo):
+        TwoUnits().check_regressed_in(body="Fix.\n\nRegressed-in: api@v1.2.3\n")
+        with pytest.raises(typer.Exit):
+            TwoUnits().check_regressed_in(body="Fix.\n\nRegressed-in: v1.2.3\n")
+
+    assert "write it as <unit>@v1.2.3, with one of: api, web" in " ".join(
+        strip_ansi(capsys.readouterr().err).split()
+    )

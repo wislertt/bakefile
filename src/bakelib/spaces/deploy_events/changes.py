@@ -4,9 +4,11 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 
 from bake import Context
+from bakelib.spaces.base.deployable import DEFAULT_UNIT
+from bakelib.spaces.github_actions.ci_context import is_github_pull_request
 
-from .event import Change, DeployEvent
-from .regressed_in import TAG_FORM, TRAILER, is_release_tag, trailer_values
+from .event import Change, DeployEvent, is_fix
+from .regressed_in import TAG_FORM, TRAILER, trailer_values
 
 STORAGE_FOLDER = "deploys"
 MERGE_SOURCE = "merge"
@@ -81,14 +83,17 @@ def shipped_changes(
     ctx: Context,
     *,
     head: str,
+    unit: str,
     env: str,
     branch: str,
     pull_request_ref: str | None = None,
+    production: bool = True,
 ) -> ShippedChanges:
     git = Git(ctx, pull_request_ref)
     if git.out("rev-parse", "--is-shallow-repository") == "true":
         raise ValueError("the clone is shallow: check out with fetch-depth: 0")
-    start = _last_deploy(git, head, env, branch) or _previous_tag(git, head)
+    last = _last_deploy(git, head, unit, env, branch, production=production)
+    start = last or _previous_tag(git, head)
     if start:
         commits = git.lines("rev-list", "--reverse", "--first-parent", f"{start}..{head}")
     else:
@@ -108,9 +113,11 @@ def shipped_changes(
 
 def _is_fix(git: Git, tag: str) -> bool:
     # a direct push to main skips the pull request check
-    if is_release_tag(tag):
+    if is_fix(tag):
         return True
-    git.warnings.append(f"{TRAILER}: {tag!r} is not a {TAG_FORM} release tag: dropped")
+    git.warnings.append(
+        f"{TRAILER}: {tag!r} is not a {TAG_FORM} or <unit>@{TAG_FORM} release tag: dropped"
+    )
     return False
 
 
@@ -145,14 +152,27 @@ def _is_deployed_file(name: str) -> bool:
     )
 
 
-def _last_deploy(git: Git, head: str, env: str, branch: str) -> str | None:
+def is_from_pull_request(event: DeployEvent) -> bool:
+    if event.from_pull_request is not None:
+        return event.from_pull_request
+    # an event recorded before from_pull_request existed came from GitHub Actions
+    return is_github_pull_request(event.event_name)
+
+
+def _last_deploy(
+    git: Git, head: str, unit: str, env: str, branch: str, *, production: bool
+) -> str | None:
     tip = fetch_storage_tip(git, branch)
     if tip is None:
         return None
-    listed = git.out("ls-tree", "-r", "-z", "--name-only", tip, "--", f"{STORAGE_FOLDER}/{env}/")
-    paths = filter(None, listed.split("\0"))
+    folders = [f"{STORAGE_FOLDER}/{unit}/{env}/"]
+    if unit == DEFAULT_UNIT:
+        # events stored before the unit sit at deploys/<env>/ and read as unit default
+        folders.append(f"{STORAGE_FOLDER}/{env}/")
+    listed = git.out("ls-tree", "-r", "-z", "--name-only", tip, "--", *folders)
+    paths = set(filter(None, listed.split("\0")))
     # names start with the UTC time, and a blob:none checkout fetches each file it reads
-    for path in sorted(paths, reverse=True):
+    for path in sorted(paths, key=lambda path: path.rpartition("/")[2], reverse=True):
         if not _is_deployed_file(path.rpartition("/")[2]):
             continue
         try:
@@ -160,7 +180,12 @@ def _last_deploy(git: Git, head: str, env: str, branch: str) -> str | None:
         except ValueError as exc:
             git.warnings.append(f"skipped the unreadable deploy event {path}: {exc}")
             continue
-        shipped = event.kind == "deployed" and event.production and event.sha
+        # deploys/<env>/ also holds the folders of a unit named <env>
+        mine = (event.unit, event.env, event.production) == (unit, env, production)
+        # a pull request's head is not on main, and main ships its changes again
+        shipped = (
+            mine and event.kind == "deployed" and event.sha and not is_from_pull_request(event)
+        )
         if shipped and _is_ancestor(git, event.sha, head):
             return event.sha
     return None

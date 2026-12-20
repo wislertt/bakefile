@@ -8,6 +8,7 @@ import typer
 from bake import Context, context
 from bake.ui.logger import strip_ansi
 from bakelib.spaces.deploy_events import DeployEventsSpace
+from bakelib.spaces.deploy_events.regressed_in import unit_and_tag
 from tests.utils.stepped import invoke
 
 
@@ -157,3 +158,99 @@ def test_body_is_read_from_the_pr_body_variable(
 
     assert result.exit_code == 1
     assert git.commands[0][1] == "interpret-trailers"
+
+
+class TwoUnits(DeployEventsSpace):
+    def _get_deploy_units(self) -> set[str]:
+        return {"web", "api", "services/db"}
+
+
+def _check_units(tmp_path: Path, body: str) -> None:
+    with context(chdir=tmp_path):
+        TwoUnits().check_regressed_in(body=body)
+
+
+@pytest.mark.parametrize("value", ["v1.2.3", "default@v1.2.3"])
+def test_one_unit_takes_a_bare_tag_or_its_own_unit(
+    tmp_path: Path, git: FakeGit, capsys: pytest.CaptureFixture, value: str
+) -> None:
+    git.trailers = f"Regressed-in: {value}\n"
+    git.remote_tags = ("v1.2.3",)
+
+    _check(tmp_path, f"Fix.\n\nRegressed-in: {value}\n")
+
+    assert value in strip_ansi(capsys.readouterr().err)
+    assert git.commands[-1][-1] == "refs/tags/v1.2.3"
+
+
+def test_one_unit_refuses_another_unit_naming_its_own(
+    tmp_path: Path, git: FakeGit, capsys: pytest.CaptureFixture
+) -> None:
+    git.trailers = "Regressed-in: api@v1.2.3\n"
+
+    err = _fails(tmp_path, "Fix.\n\nRegressed-in: api@v1.2.3\n", capsys)
+
+    assert "not a Deploy unit of this repo: default" in err
+    assert not any("ls-remote" in cmd for cmd in git.commands)
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [
+        ("v1.2.3", "names no Deploy unit, and this repo has several; write it as <unit>@v1.2.3"),
+        ("db@v1.2.3", "names 'db', not a Deploy unit of this repo: api, services/db, web"),
+        ("services/web@v1.2.3", "names 'services/web', not a Deploy unit of this repo"),
+        ("api@1.2.3", "is not a release tag"),
+        ("api@v1.2.3-rc.1", "is not a release tag"),
+        ("a@b@v1.2.3", "is not a release tag"),
+    ],
+)
+def test_several_units_refuse_a_bare_tag_an_unknown_unit_and_a_bad_tag(
+    tmp_path: Path, git: FakeGit, capsys: pytest.CaptureFixture, value: str, expected: str
+) -> None:
+    git.trailers = f"Regressed-in: {value}\n"
+
+    with pytest.raises(typer.Exit):
+        _check_units(tmp_path, f"Fix.\n\nRegressed-in: {value}\n")
+
+    err = strip_ansi(capsys.readouterr().err)
+    assert expected in " ".join(err.split())
+
+
+def test_several_units_take_one_line_per_unit_on_origin(
+    tmp_path: Path, git: FakeGit, capsys: pytest.CaptureFixture
+) -> None:
+    lines = "Regressed-in: api@v1.2.3\nRegressed-in: services/db@v1.2.3\n"
+    git.trailers = lines
+    git.remote_tags = ("v1.2.3",)
+
+    _check_units(tmp_path, f"Fix.\n\n{lines}")
+
+    assert "api@v1.2.3, services/db@v1.2.3" in strip_ansi(capsys.readouterr().err)
+    assert git.commands[-1] == ["git", "ls-remote", "--tags", "origin", "refs/tags/v1.2.3"]
+
+
+def test_a_unit_tag_missing_on_origin_fails_naming_the_value(
+    tmp_path: Path, git: FakeGit, capsys: pytest.CaptureFixture
+) -> None:
+    git.trailers = "Regressed-in: api@v9.9.9\n"
+
+    with pytest.raises(typer.Exit):
+        _check_units(tmp_path, "Fix.\n\nRegressed-in: api@v9.9.9\n")
+
+    assert "api@v9.9.9 names a tag that does not exist on origin" in strip_ansi(
+        capsys.readouterr().err
+    )
+
+
+@pytest.mark.parametrize(
+    ("value", "split"),
+    [
+        ("v1.2.3", (None, "v1.2.3")),
+        ("api@v1.2.3", ("api", "v1.2.3")),
+        ("services/api@v1.2.3", ("services/api", "v1.2.3")),
+        ("a@b@v1.2.3", ("a", "b@v1.2.3")),
+    ],
+)
+def test_a_value_splits_into_its_unit_and_tag(value: str, split: tuple[str | None, str]) -> None:
+    assert unit_and_tag(value) == split

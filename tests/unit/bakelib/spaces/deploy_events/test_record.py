@@ -20,7 +20,8 @@ from bakelib.spaces.github_actions.ci_context import (
 from bakelib.utils.data_branch import DEFAULT_IDENTITY, ExistingPathsError
 
 SHA = "a" * 40
-PYPI_PATH = "deploys/pypi/20261219T103000Z-1.2.3-deployed-123456.json"
+PYPI_PATH = "deploys/default/pypi/20261219T103000Z-1.2.3-deployed-123456.json"
+TEST_PYPI_PATH = "deploys/default/test-pypi/20261219T103000Z-1.2.3-check-passed-123456.json"
 
 
 def _event(**changes: Any) -> DeployEvent:
@@ -144,7 +145,7 @@ def test_every_valid_file_goes_to_its_storage_path_in_one_call(
     assert call["message"] == "chore(deploy-events): record 2 deploy events"
     assert call["files"] == {
         PYPI_PATH: pypi.to_json(),
-        "deploys/test-pypi/20261219T103000Z-1.2.3-check-passed-123456.json": test_pypi.to_json(),
+        TEST_PYPI_PATH: test_pypi.to_json(),
     }
     assert "Recorded 2 deploy events on bake-data." in strip_ansi(capsys.readouterr().err)
 
@@ -162,7 +163,35 @@ def test_a_re_run_s_events_are_kept_beside_the_first_attempt_s(
     (call,) = helper.calls
     assert call["files"] == {
         PYPI_PATH: first.to_json(),
-        "deploys/pypi/20261219T110000Z-1.2.3-deployed-123456.json": second.to_json(),
+        "deploys/default/pypi/20261219T110000Z-1.2.3-deployed-123456.json": second.to_json(),
+    }
+
+
+def test_two_units_deploying_one_env_version_and_kind_reach_two_paths(
+    tmp_path: Path, helper: FakeHelper
+) -> None:
+    api, web = _event(unit="api"), _event(unit="web")
+    _write(tmp_path, "a.json", api.to_json())
+    _write(tmp_path, "b.json", web.to_json())
+
+    _record(tmp_path)
+
+    (call,) = helper.calls
+    assert call["files"] == {
+        "deploys/api/pypi/20261219T103000Z-1.2.3-deployed-123456.json": api.to_json(),
+        "deploys/web/pypi/20261219T103000Z-1.2.3-deployed-123456.json": web.to_json(),
+    }
+
+
+def test_a_unit_of_a_folder_is_stored_under_its_folders(tmp_path: Path, helper: FakeHelper) -> None:
+    event = _event(unit="services/api")
+    _write(tmp_path, "a.json", event.to_json())
+
+    _record(tmp_path)
+
+    (call,) = helper.calls
+    assert call["files"] == {
+        "deploys/services/api/pypi/20261219T103000Z-1.2.3-deployed-123456.json": event.to_json()
     }
 
 
@@ -282,7 +311,10 @@ def test_two_events_at_one_storage_path_are_refused(
 def test_a_missing_version_or_run_id_is_written_as_none() -> None:
     event = _event(version=None, run_id="", run_attempt="", run_url="")
 
-    assert record.storage_path(event) == "deploys/pypi/20261219T103000Z-none-deployed-none.json"
+    assert (
+        record.storage_path(event)
+        == "deploys/default/pypi/20261219T103000Z-none-deployed-none.json"
+    )
 
 
 def test_dry_run_says_what_it_would_record(

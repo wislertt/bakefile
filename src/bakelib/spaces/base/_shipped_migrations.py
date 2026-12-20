@@ -9,8 +9,8 @@ import typer
 from bake import Context, console
 from bakelib.managed_content import EXIT_ERROR
 from bakelib.utils._mise import add_missing_mise_tools
+from bakelib.utils.repo_root import find_git_root
 
-from ._repo_root import find_git_root
 from .migration import Migration
 
 SCRIPT_EXTENSIONS = ("js", "mjs", "cjs", "ts", "mts", "cts")

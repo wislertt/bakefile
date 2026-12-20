@@ -1,4 +1,5 @@
 import dataclasses
+import os
 import subprocess
 import threading
 from collections.abc import Callable
@@ -13,14 +14,22 @@ from bake import Skip, Step, StepOutcome, Steps, Warn, command, console
 from bake.steps.steps import StepFunction
 from bake.ui.run.step import exit_code_of
 from bake.utils.settings import bake_settings
+from bakelib.spaces.base._versioning import _semver_normalize
 from bakelib.spaces.base.ci_context import CiContext
 from bakelib.spaces.base.deployable import (
+    NAME_SEPARATOR,
     NO_CHECKS_STEP,
     SETTLE_PHASE,
     DeployCommand,
     _DeployableSpace,
+    deploy_unit_in_name,
 )
 from bakelib.utils.data_branch import write_data_branch
+from bakelib.utils.deploy_units import (
+    ENV__BAKE_DECLARED_DEPLOY_UNITS,
+    SubDeployUnitsHook,
+    deploy_unit_problem,
+)
 
 from .changes import shipped_changes
 from .event import (
@@ -126,10 +135,16 @@ class _Recorder:
         return self.record("check-failed" if self.failed else "check-passed")
 
 
+def event_file_name(event: DeployEvent) -> str:
+    stamp = event.time.strftime("%Y%m%dT%H%M%SZ")
+    unit = deploy_unit_in_name(event.unit)
+    fields = (stamp, unit, event.env, event.version or "none", event.kind)
+    return f"{NAME_SEPARATOR.join(fields)}.json"
+
+
 def _write(event: DeployEvent) -> Path:
     DEPLOY_EVENTS_DIR.mkdir(exist_ok=True)
-    stamp = event.time.strftime("%Y%m%dT%H%M%SZ")
-    path = DEPLOY_EVENTS_DIR / f"{stamp}-{event.env}-{event.version or 'none'}-{event.kind}.json"
+    path = DEPLOY_EVENTS_DIR / event_file_name(event)
     with path.open("x", encoding="utf-8") as file:
         file.write(event.to_json())
     return path
@@ -150,7 +165,7 @@ def _record_phase(steps: Steps[Step]) -> str | None:
     return phases[-1] if phases else None
 
 
-class DeployEventsSpace(_DeployableSpace):
+class DeployEventsSpace(_DeployableSpace, SubDeployUnitsHook):
     bake_data_branch: ClassVar[str] = "bake-data"
     deploy_events_keep_days: ClassVar[int] = 183
     deploy_events_fix_window_days: ClassVar[int] = 14
@@ -158,9 +173,61 @@ class DeployEventsSpace(_DeployableSpace):
     def _records_deploy_events(self) -> bool:
         return True
 
+    def _get_deploy_units(self) -> set[str]:
+        flow_units = self._get_flow_deploy_units()
+        sub_units = self._get_sub_deploy_units()
+        # a root that only runs its SubBakebooks deploys no unit of its own
+        deploys_itself = (
+            not sub_units
+            or bool(flow_units)
+            or bool(self.service_name)
+            or type(self)._get_deploy_unit is not _DeployableSpace._get_deploy_unit
+        )
+        own = {self._get_deploy_unit()} if deploys_itself else set()
+        return own | flow_units | sub_units
+
+    def _valid_deploy_units(self) -> set[str]:
+        units = self._get_deploy_units()
+        problems = [p for unit in sorted(units) if (p := deploy_unit_problem(unit)) is not None]
+        for problem in problems:
+            console.error(problem, markup=False)
+        if problems:
+            raise typer.Exit(1)
+        return units
+
+    @command(
+        help="Check that the root MetaBakebook declares this bakebook's Deploy units, "
+        "so its check-regressed-in knows them; run it with bake foreach check-deploy-units"
+    )
+    def check_deploy_units(self) -> None:
+        declared = os.environ.get(ENV__BAKE_DECLARED_DEPLOY_UNITS)
+        if declared is None:
+            console.error(
+                "No root MetaBakebook started this bakebook, so nothing is declared for it: "
+                "run it from the root bakebook: bake foreach check-deploy-units",
+                markup=False,
+            )
+            raise typer.Exit(1)
+        named = [unit for unit in declared.split(",") if unit]
+        own = sorted(self._valid_deploy_units())
+        missing = [unit for unit in own if unit not in named]
+        for unit in missing:
+            console.error(
+                f"Deploy unit {unit!r} is not declared by the root bakebook, "
+                f"which check-regressed-in reads (it declares: {', '.join(named) or 'none'}): "
+                "add it to deploy_units= of this bakebook's SubBakebook entry",
+                markup=False,
+            )
+        if missing:
+            raise typer.Exit(1)
+        console.success(
+            f"The root bakebook declares this bakebook's Deploy units: {', '.join(own)}"
+        )
+
     @command(
         help="Check the Regressed-in trailers of a pull request body. Regressed-in: vX.Y.Z "
-        "means users saw degraded service from vX.Y.Z and it needed an unplanned fix; a fix "
+        "(<unit>@vX.Y.Z in a repo with several Deploy units) means users saw degraded service "
+        "from vX.Y.Z and it needed an unplanned fix; a fix "
         "for a defect no user saw, or planned work, does not carry it"
     )
     def check_regressed_in(
@@ -169,7 +236,7 @@ class DeployEventsSpace(_DeployableSpace):
             str, typer.Option(envvar=PR_BODY_ENV, help="The pull request body to check")
         ] = "",
     ) -> None:
-        checked = check_body(self.ctx, body)
+        checked = check_body(self.ctx, body, units=self._valid_deploy_units())
         for problem in checked.problems:
             console.error(problem, markup=False)
         if checked.problems:
@@ -227,7 +294,9 @@ class DeployEventsSpace(_DeployableSpace):
         fix_window = timedelta(days=self.deploy_events_fix_window_days)
         ci = self._get_ci_context()
         _publish(
-            render_report(stored.events.values(), period, fix_window),
+            render_report(
+                stored.events.values(), period, fix_window, now, self._get_production_envs()
+            ),
             ci.summary_file(),
             dry_run=self.ctx.dry_run,
         )
@@ -320,11 +389,14 @@ class DeployEventsSpace(_DeployableSpace):
         event_name = given("event_name", check_event_name)
         # a URL naming a repo or run the event lacks would fail the event's own check
         named_run = run.run_url and repo and run_id
+        # stored as SemVer whatever the stack, so PyPI's 1.0b2 and npm's 1.0.0-beta.2 agree
+        stored_version = None if version is None else _semver_normalize(version)
         event = DeployEvent(
             repo=repo,
+            unit=self._get_deploy_unit(),
             env=env,
-            version=version,
-            sha=read("sha", _checked_out_sha, check_sha),
+            version=stored_version,
+            sha=read("sha", lambda: ci.pull_request_head_sha() or _checked_out_sha(), check_sha),
             ref=given("ref", check_ref),
             event_name=event_name,
             from_pull_request=ci.is_pull_request(event_name) if event_name else None,
@@ -333,21 +405,24 @@ class DeployEventsSpace(_DeployableSpace):
             run_id=run_id,
             run_attempt=given("run_attempt", check_number),
             run_url=given("run_url", check_run_url) if named_run else "",
-            production=env in self._get_production_envs() and not is_pre_release(version),
+            production=env in self._get_production_envs() and not is_pre_release(stored_version),
         )
         return event, unreadable
 
     def _with_lead_time(
         self, event: DeployEvent, ci: CiContext
     ) -> tuple[DeployEvent, tuple[str, ...]]:
-        if event.kind != "deployed" or not event.production:
+        # a pull request's changes are counted when main deploys them
+        if event.kind != "deployed" or event.from_pull_request:
             return event, ()
         shipped = shipped_changes(
             self.ctx,
             head=event.sha,
+            unit=event.unit,
             env=event.env,
             branch=self.bake_data_branch,
             pull_request_ref=ci.pull_request_ref,
+            production=event.production,
         )
         return DeployEvent.model_validate(
             event.model_dump()

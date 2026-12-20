@@ -22,6 +22,7 @@ def test_another_ci_s_context_needs_only_its_run() -> None:
     assert context.pull_request_ref is None
     assert not context.is_pull_request("merge_request_event")
     assert context.trigger_problem("push", "refs/heads/main") is None
+    assert context.pull_request_head_sha() is None
 
 
 def test_outside_ci_the_context_is_empty() -> None:

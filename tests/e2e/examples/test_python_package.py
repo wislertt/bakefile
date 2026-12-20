@@ -21,9 +21,10 @@ def test_python_package(python_package_copy: Path) -> None:
     env["UV_PYTHON_INSTALL_DIR"] = str(python_package_copy.parent / "uv-python")
     env["UV_PYTHON_BIN_DIR"] = str(python_package_copy.parent / "uv-python-bin")
     # -v: a passing step's output is shown only on request, and the asserts below read it
+    # -f: drops the platform tier, so a GitHub blip in a live `brew update` cannot fail the test
 
     result = run(
-        [BAKE, "setup-dev", "-v"],
+        [BAKE, "setup-dev", "-f", "-v"],
         cwd=python_package_copy,
         env=env,
         check=False,
@@ -35,9 +36,10 @@ def test_python_package(python_package_copy: Path) -> None:
     # instead of printing the warm-machine "already on latest patch" message
     # setup-dev keeps the venv bake runs from, so uv sync may only check it
     assert re.search(r"(Installed|Checked) \d+ packages", stderr)
+    assert "brew-update" not in stderr
 
     result = run(
-        [BAKE, "update", "-v"],
+        [BAKE, "update", "-f", "-v"],
         cwd=python_package_copy,
         env=env,
         capture_output=True,
@@ -46,6 +48,7 @@ def test_python_package(python_package_copy: Path) -> None:
     assert result.returncode == 0
     assert "Resolved" in stderr
     assert "packages" in stderr
+    assert "brew-update" not in stderr
 
     result = run(
         [BAKE, "check-setup-dev"],

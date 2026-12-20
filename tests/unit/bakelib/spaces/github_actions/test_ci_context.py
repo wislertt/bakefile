@@ -1,9 +1,11 @@
+import json
 from pathlib import Path
 
 import pytest
 
 from bakelib.spaces.base.ci_context import CiRun
 from bakelib.spaces.github_actions.ci_context import (
+    EVENT_PATH_ENV,
     GITHUB_ACTIONS_BOT,
     TRIGGER_BRANCH_ENV,
     TRIGGER_EVENT_ENV,
@@ -137,3 +139,55 @@ def test_without_the_recorded_run_s_trigger_every_event_has_a_problem(
     problem = GitHubActionsContext().trigger_problem("push", "refs/heads/main")
 
     assert problem == f"{TRIGGER_EVENT_ENV} and {TRIGGER_BRANCH_ENV} must name the recorded run"
+
+
+HEAD_SHA = "f" * 40
+
+
+@pytest.mark.usefixtures("github_env")
+class TestPullRequestHeadSha:
+    @pytest.fixture
+    def event_file(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+        path = tmp_path / "event.json"
+        monkeypatch.setenv("GITHUB_EVENT_NAME", "pull_request")
+        monkeypatch.setenv(EVENT_PATH_ENV, str(path))
+        return path
+
+    def test_a_pull_request_run_gives_its_head_from_the_event_payload(
+        self, event_file: Path
+    ) -> None:
+        event_file.write_text(json.dumps({"pull_request": {"head": {"sha": HEAD_SHA}}}))
+
+        assert GitHubActionsContext().pull_request_head_sha() == HEAD_SHA
+
+    @pytest.mark.parametrize("event_name", ["push", "pull_request_target"])
+    def test_a_run_that_checks_out_no_pull_request_has_no_head(
+        self, event_file: Path, monkeypatch: pytest.MonkeyPatch, event_name: str
+    ) -> None:
+        event_file.write_text(json.dumps({"pull_request": {"head": {"sha": HEAD_SHA}}}))
+        monkeypatch.setenv("GITHUB_EVENT_NAME", event_name)
+
+        assert GitHubActionsContext().pull_request_head_sha() is None
+
+    @pytest.mark.usefixtures("event_file")
+    def test_with_no_event_path_there_is_no_head(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.delenv(EVENT_PATH_ENV)
+
+        assert GitHubActionsContext().pull_request_head_sha() is None
+
+    @pytest.mark.parametrize(
+        "content",
+        [
+            None,
+            "not json",
+            json.dumps({}),
+            json.dumps([]),
+            json.dumps({"pull_request": {"head": {"sha": 7}}}),
+        ],
+        ids=["missing", "not-json", "no-key", "not-an-object", "not-a-string"],
+    )
+    def test_an_unreadable_payload_has_no_head(self, event_file: Path, content: str | None) -> None:
+        if content is not None:
+            event_file.write_text(content)
+
+        assert GitHubActionsContext().pull_request_head_sha() is None

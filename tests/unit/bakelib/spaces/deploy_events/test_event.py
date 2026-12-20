@@ -39,6 +39,7 @@ def test_json_form_has_every_field_with_empty_lead_time() -> None:
     assert data == {
         "schema": 1,
         "repo": "octo/widgets",
+        "unit": "default",
         "env": "pypi",
         "version": "1.2.3",
         "sha": SHA,
@@ -58,6 +59,20 @@ def test_json_form_has_every_field_with_empty_lead_time() -> None:
     }
 
 
+@pytest.mark.parametrize("unit", ["api", "services/api", "a/b.c/d-e"])
+def test_json_round_trip_keeps_the_unit(unit: str) -> None:
+    event = DeployEvent(**_fields(unit=unit))
+
+    assert DeployEvent.from_json(event.to_json()).unit == unit
+
+
+def test_an_event_stored_before_the_unit_reads_as_unit_default() -> None:
+    event = DeployEvent(**_fields()).model_dump(mode="json", by_alias=True)
+    del event["unit"]
+
+    assert DeployEvent.model_validate(event).unit == "default"
+
+
 def test_a_version_may_be_absent() -> None:
     assert DeployEvent(**_fields(version=None)).version is None
 
@@ -69,6 +84,16 @@ def test_a_version_may_be_absent() -> None:
         ("env", "a/b"),
         ("env", ""),
         ("env", "a..b"),
+        ("unit", "api@v1"),
+        ("unit", "a..b"),
+        ("unit", ""),
+        ("unit", "/a"),
+        ("unit", "a/"),
+        ("unit", "a//b"),
+        ("unit", "a/../b"),
+        ("unit", "a/.b"),
+        ("unit", "a~b"),
+        ("unit", "a\\b"),
         ("version", "1.2/3"),
         ("version", "1..2"),
         ("version", ""),
@@ -95,6 +120,11 @@ def test_a_version_may_be_absent() -> None:
         ("range_start", "nope"),
         ("fixes", ["1.2.3"]),
         ("fixes", ["v1.2.\u0663"]),
+        ("fixes", ["api@1.2.3"]),
+        ("fixes", ["a@b@v1.2.3"]),
+        ("fixes", ["a..b@v1.2.3"]),
+        ("fixes", ["/api@v1.2.3"]),
+        ("fixes", ["a//b@v1.2.3"]),
         ("lead_time_source", "Bad Source"),
         ("schema", 2),
     ],
@@ -124,6 +154,12 @@ def test_takes_another_ci_s_repo_ref_and_run_url() -> None:
     assert event.repo == "group/sub/widgets"
 
 
+def test_fixes_keep_a_bare_tag_and_a_unit_s_tag_as_written() -> None:
+    event = DeployEvent(**_fields(fixes=["v1.2.3", "api@v1.2.3", "services/api@v1.2.3"]))
+
+    assert event.fixes == ("v1.2.3", "api@v1.2.3", "services/api@v1.2.3")
+
+
 def test_refuses_an_unknown_field() -> None:
     with pytest.raises(ValidationError):
         DeployEvent(**_fields(extra="x"))
@@ -145,12 +181,9 @@ def test_refuses_json_that_is_not_an_event() -> None:
     ("version", "expected"),
     [
         ("1.2.3", False),
-        ("1.2.3.post3", False),
         ("1.2.3+local.1", False),
-        ("1.2.3rc1", True),
-        ("1.2.3b2.post3", True),
-        ("1.2.3a1", True),
-        ("1.2.3.dev4", True),
+        ("1.2.3-beta.2.post.3", True),
+        ("0.0.131-beta.2.post.19", True),
         ("1.2.3-rc.1", True),
         ("1.2.3-alpha.1+build.5", True),
         ("1.2.3+build-5", False),

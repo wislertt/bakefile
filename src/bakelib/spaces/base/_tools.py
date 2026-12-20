@@ -247,6 +247,9 @@ class _ToolsSpace(_LintSpace):
     def _records_deploy_events(self) -> bool:
         return False
 
+    def _get_flow_deploy_units(self) -> set[str]:
+        return set()
+
     def _get_ci_context(self) -> CiContext:
         return NO_CI_CONTEXT
 

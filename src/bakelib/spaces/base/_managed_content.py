@@ -18,8 +18,8 @@ from bakelib.managed_content import (
 )
 from bakelib.utils import Fetch
 from bakelib.utils.gitignore import GITHUB, Upstream, render_lines, stack_section
+from bakelib.utils.repo_root import find_git_root, is_non_root_bakebook_dir
 
-from ._repo_root import find_git_root, is_non_root_bakebook_dir
 from ._shipped_migrations import MigratePrettierConfig, RemoveReplacedFormatterConfig
 from ._tools import _ToolsSpace
 from .migration import Migration

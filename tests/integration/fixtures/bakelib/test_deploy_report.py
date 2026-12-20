@@ -85,9 +85,14 @@ def _storage_branch(tmp_path: Path, origin: Path, files: dict[str, str]) -> None
     _git(data, "push", "--quiet", str(origin), BRANCH)
 
 
+class PyPiEvents(DeployEventsSpace):
+    def _get_production_envs(self) -> set[str]:
+        return {"pypi"}
+
+
 def _report(repo: Path, *, dry_run: bool = False) -> None:
     with context(chdir=repo, dry_run=dry_run):
-        DeployEventsSpace().deploy_report()
+        PyPiEvents().deploy_report()
 
 
 def _stored(origin: Path) -> list[str]:
@@ -180,3 +185,34 @@ def test_a_rollback_compares_versions_rendered_by_zerv(
     out = capsys.readouterr().out
     assert "| Rework rate | 20% (1 of 5) |" in out
     assert "- Left out of the rollback rule: release-1, which zerv cannot render as SemVer." in out
+
+
+def test_reports_legacy_and_unit_layouts_per_unit_and_env(
+    tmp_path: Path, repo: Path, origin: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    last_month = month_period(None, datetime.now(UTC)).start + timedelta(days=2)
+    legacy = DeployEvent.model_validate_json(_event("1.2.3rc1", last_month, production=False))
+    legacy_json = legacy.model_dump_json(by_alias=True, exclude={"unit"})
+    files = {
+        "deploys/pypi/legacy.json": legacy_json,
+        "deploys/default/pypi/same-run.json": _event(
+            "1.2.3-rc.1", last_month + timedelta(hours=1), production=False
+        ),
+        "deploys/default/pypi/release.json": _event("1.2.3", last_month + timedelta(days=1)),
+        "deploys/api/pypi/release.json": _event(
+            "1.2.3", last_month + timedelta(days=1), unit="api"
+        ),
+        "deploys/api/pypi/fix.json": _event(
+            "1.2.4", last_month + timedelta(days=2), unit="api", run_id="2", fixes=["api@v1.2.3"]
+        ),
+    }
+    _storage_branch(tmp_path, origin, files)
+
+    _report(repo)
+
+    out = capsys.readouterr().out
+    total = out.split("### Repo total (production)")[1].split("###")[0]
+    assert "| Deployment frequency | 3 deploys |" in total
+    assert "| Change fail rate | 33% (1 of 3) |" in total
+    assert out.index("### api / pypi (production)") < out.index("### default / pypi (production)")
+    assert "| default | pypi | 2 | 0 |" in out
