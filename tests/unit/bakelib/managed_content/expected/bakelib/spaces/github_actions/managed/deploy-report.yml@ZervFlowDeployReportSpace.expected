@@ -5,6 +5,12 @@ on:
     schedule:
         - cron: "0 6 1 * *"
     workflow_dispatch:
+        inputs:
+            month:
+                description: The month to report, as YYYY-MM (empty for the previous month)
+                type: string
+                required: false
+                default: ""
 
 permissions: {}
 
@@ -41,6 +47,8 @@ jobs:
               run: echo "$GITHUB_WORKSPACE/.venv/bin" >> "$GITHUB_PATH"
 
             - name: deploy-report
-              run: bake deploy-report
+              env:
+                  MONTH: ${{ inputs.month }}
+              run: bake deploy-report ${MONTH:+--month "$MONTH"}
 
     # additional jobs
