@@ -1,3 +1,4 @@
+import os
 import re
 import sys
 from pathlib import Path
@@ -9,21 +10,24 @@ from bake.ui.logger import strip_ansi
 from bake.ui.look import MARKS
 from tests.utils.fixtures import get_project_env
 from tests.utils.misc import flaky_on_macos_ci
-
-BAKE = "bake"
+from tests.utils.startup_e2e import BuiltBakefile
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="examples integration is untested on Windows")
 @flaky_on_macos_ci(max_retries=3)
-def test_python_package(python_package_copy: Path) -> None:
+def test_python_package(python_package_copy: Path, built_bakefile: BuiltBakefile) -> None:
     env = get_project_env(python_package_copy)
+    bake = str(built_bakefile.command("bake"))
+    # the uv tool bin folder ahead of the checkout's venv, so a bake a step starts by name is built
+    project_bin, rest = env["PATH"].split(os.pathsep, 1)
+    env["PATH"] = os.pathsep.join([project_bin, str(built_bakefile.bin_dir), rest])
     # setup-dev's `uv python upgrade` must not replace the interpreter the parallel tests run on
     env["UV_PYTHON_INSTALL_DIR"] = str(python_package_copy.parent / "uv-python")
     env["UV_PYTHON_BIN_DIR"] = str(python_package_copy.parent / "uv-python-bin")
     # -v: a passing step's output is shown only on request, and the asserts below read it
 
     result = run(
-        [BAKE, "setup-dev", "-v"],
+        [bake, "setup-dev", "-v"],
         cwd=python_package_copy,
         env=env,
         check=False,
@@ -37,7 +41,7 @@ def test_python_package(python_package_copy: Path) -> None:
     assert re.search(r"(Installed|Checked) \d+ packages", stderr)
 
     result = run(
-        [BAKE, "update", "-v"],
+        [bake, "update", "-v"],
         cwd=python_package_copy,
         env=env,
         capture_output=True,
@@ -48,7 +52,7 @@ def test_python_package(python_package_copy: Path) -> None:
     assert "packages" in stderr
 
     result = run(
-        [BAKE, "check-setup-dev"],
+        [bake, "check-setup-dev"],
         cwd=python_package_copy,
         env=env,
         capture_output=True,
