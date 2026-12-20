@@ -11,6 +11,7 @@ import zerv
 
 from bake.cli.common.context import context
 from bake.ui.logger import strip_ansi
+from bake.utils.settings import bake_settings
 from bakelib.spaces.deploy_events import DeployEventsSpace
 from bakelib.spaces.deploy_events import space as space_module
 from bakelib.spaces.deploy_events.event import Change, DeployEvent
@@ -770,9 +771,12 @@ def test_command_writes_to_the_step_summary_when_set(
     summary = tmp_path / "summary.md"
     summary.write_text("earlier\n")
     monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(summary))
+    monkeypatch.setattr(bake_settings, "github_actions", True)
 
-    with patch.object(space_module, "write_data_branch"):
+    with patch.object(space_module, "write_data_branch") as write:
         _report(month="2026-11")
+
+    assert write.call_args.kwargs["identity"].name == "github-actions[bot]"
 
     assert summary.read_text().startswith("earlier\n## Deploy report for 2026-11\n")
     assert capsys.readouterr().out == ""

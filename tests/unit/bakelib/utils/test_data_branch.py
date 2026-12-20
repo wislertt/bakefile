@@ -6,7 +6,7 @@ import pytest
 
 from bake import context
 from bakelib.utils import data_branch
-from bakelib.utils.data_branch import DataBranchError, write_data_branch
+from bakelib.utils.data_branch import CommitIdentity, DataBranchError, write_data_branch
 
 BRANCH = "bake-data"
 TIP = "a" * 40
@@ -250,7 +250,7 @@ def test_every_git_call_runs_with_a_scrubbed_environment_and_no_hooks(
     for args, kwargs, _ in fake.calls:
         env = kwargs["env"]
         assert all(env[name] is None for name in SCRUBBED)
-        assert env["GIT_COMMITTER_NAME"] == env["GIT_AUTHOR_NAME"] == "github-actions[bot]"
+        assert env["GIT_COMMITTER_NAME"] == env["GIT_AUTHOR_NAME"] == "bake"
         if args[0] in INDEX_COMMANDS:
             assert Path(env["GIT_INDEX_FILE"]).name == "index"
         else:
@@ -258,6 +258,22 @@ def test_every_git_call_runs_with_a_scrubbed_environment_and_no_hooks(
         assert kwargs["cmd"][2].startswith("core.hooksPath=")
         assert kwargs["cmd"][4] == "core.fsmonitor=false"
         assert kwargs["check"] is False
+
+
+def test_the_commit_carries_the_given_identity(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, source: Path
+) -> None:
+    fake = FakeGit()
+    ctx = context(chdir=tmp_path)
+    monkeypatch.setattr(ctx, "run", fake)
+    identity = CommitIdentity("ci-bot", "ci-bot@example.com")
+
+    write_data_branch(
+        ctx, BRANCH, message="record", add={"a.json": source}, cwd=tmp_path, identity=identity
+    )
+
+    (commit,) = [kwargs["env"] for args, kwargs, _ in fake.calls if args[0] == "commit-tree"]
+    assert (commit["GIT_AUTHOR_NAME"], commit["GIT_COMMITTER_EMAIL"]) == identity
 
 
 def test_later_write_builds_on_the_fetched_tip(

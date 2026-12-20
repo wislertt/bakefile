@@ -72,9 +72,9 @@ def _events(checkout: Path, *events: tuple[str, EventKind]) -> None:
         (folder / f"{env}-{kind}.json").write_text(_event(env, kind).to_json(), encoding="utf-8")
 
 
-def _record(checkout: Path) -> None:
+def _record(checkout: Path, run_id: str | None = None) -> None:
     with context(chdir=checkout):
-        DeployEventsSpace().record_deploy_events()
+        DeployEventsSpace().record_deploy_events(run_id=run_id)
 
 
 def test_records_every_event_in_one_commit_and_a_rerun_commits_nothing(
@@ -117,3 +117,20 @@ def test_one_bad_file_records_none(
 
     assert f"Refused {Path('deploy-events', 'bad.json')}" in strip_ansi(capsys.readouterr().err)
     assert git(remote, "branch", "--list", BRANCH) == ""
+
+
+def test_events_of_another_run_record_none_and_the_named_run_records_as_bake(
+    remote: Path, checkout: Path, capsys: pytest.CaptureFixture
+) -> None:
+    _events(checkout, ("pypi", "deployed"))
+
+    with pytest.raises(typer.Exit):
+        _record(checkout, run_id="999")
+    assert git(remote, "branch", "--list", BRANCH) == ""
+    assert "its run_id '123456' is not run 999" in strip_ansi(capsys.readouterr().err)
+
+    _record(checkout, run_id="123456")
+
+    assert (
+        git(remote, "log", "-1", "--format=%an <%ae>|%cn", BRANCH) == "bake <bake@localhost>|bake"
+    )

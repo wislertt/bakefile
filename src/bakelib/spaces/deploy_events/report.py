@@ -15,6 +15,7 @@ from .event import NO_LEAD_TIME, DeployEvent
 
 _MONTH = re.compile(r"(\d{4})-(0[1-9]|1[0-2])", re.ASCII)
 _SEMVER = re.compile(r"(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?(?:\+[0-9A-Za-z.-]+)?", re.ASCII)
+# a CI context gives event_name in GitHub's words, so a merge request pipeline is pull_request too
 _PR_EVENT_PREFIX = "pull_request"
 
 

@@ -7,8 +7,10 @@ import typer
 
 from bake import context
 from bake.ui.logger import strip_ansi
+from bake.utils.settings import bake_settings
 from bakelib.spaces.deploy_events import DeployEventsSpace, record
 from bakelib.spaces.deploy_events.event import MAX_EVENT_BYTES, DeployEvent
+from bakelib.utils.data_branch import DEFAULT_IDENTITY
 
 SHA = "a" * 40
 PYPI_PATH = "deploys/pypi/20261219T103000Z-1.2.3-deployed-123456.json"
@@ -40,7 +42,14 @@ class FakeHelper:
     def __call__(self, ctx: Any, branch: str, **kwargs: Any) -> str | None:
         _ = ctx
         files = {path: local.read_text(encoding="utf-8") for path, local in kwargs["add"].items()}
-        self.calls.append({"branch": branch, "message": kwargs["message"], "files": files})
+        self.calls.append(
+            {
+                "branch": branch,
+                "message": kwargs["message"],
+                "files": files,
+                "identity": kwargs["identity"],
+            }
+        )
         return self.commit
 
 
@@ -60,14 +69,14 @@ def _write(tmp_path: Path, name: str, text: str) -> Path:
     return path
 
 
-def _record(tmp_path: Path, *, dry_run: bool = False) -> None:
+def _record(tmp_path: Path, *, dry_run: bool = False, run_id: str | None = None) -> None:
     with context(chdir=tmp_path, dry_run=dry_run):
-        DeployEventsSpace().record_deploy_events()
+        DeployEventsSpace().record_deploy_events(run_id=run_id)
 
 
-def _refused(tmp_path: Path, capsys: pytest.CaptureFixture) -> str:
+def _refused(tmp_path: Path, capsys: pytest.CaptureFixture, *, run_id: str | None = None) -> str:
     with pytest.raises(typer.Exit) as exit_info:
-        _record(tmp_path)
+        _record(tmp_path, run_id=run_id)
     assert exit_info.value.exit_code == 1
     return strip_ansi(capsys.readouterr().err)
 
@@ -126,6 +135,51 @@ def test_a_re_run_s_events_are_kept_beside_the_first_attempt_s(
         PYPI_PATH: first.to_json(),
         "deploys/pypi/20261219T110000Z-1.2.3-deployed-123456.json": second.to_json(),
     }
+
+
+def test_events_of_the_named_run_are_recorded(tmp_path: Path, helper: FakeHelper) -> None:
+    _write(tmp_path, "a.json", _event().to_json())
+
+    _record(tmp_path, run_id="123456")
+
+    (call,) = helper.calls
+    assert list(call["files"]) == [PYPI_PATH]
+
+
+@pytest.mark.parametrize("run_id", ["", "999"])
+def test_an_event_of_another_run_is_refused_and_nothing_is_recorded(
+    tmp_path: Path, helper: FakeHelper, capsys: pytest.CaptureFixture, run_id: str
+) -> None:
+    _write(tmp_path, "a.json", _event().to_json())
+    other = _write(tmp_path, "b.json", _event(run_id=run_id, run_url="").to_json())
+
+    err = _refused(tmp_path, capsys, run_id="123456")
+
+    expected = f"Refused {other.relative_to(tmp_path)}: its run_id {run_id!r} is not run 123456"
+    assert expected in err
+    assert helper.calls == []
+
+
+def test_the_github_actions_bot_commits_on_github_actions(
+    tmp_path: Path, helper: FakeHelper, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(bake_settings, "github_actions", True)
+    _write(tmp_path, "a.json", _event().to_json())
+
+    _record(tmp_path)
+
+    assert helper.calls[0]["identity"].name == "github-actions[bot]"
+
+
+def test_bake_commits_outside_ci(
+    tmp_path: Path, helper: FakeHelper, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(bake_settings, "github_actions", False)
+    _write(tmp_path, "a.json", _event().to_json())
+
+    _record(tmp_path)
+
+    assert helper.calls[0]["identity"] == DEFAULT_IDENTITY
 
 
 def test_one_event_in_two_files_is_recorded_once(tmp_path: Path, helper: FakeHelper) -> None:

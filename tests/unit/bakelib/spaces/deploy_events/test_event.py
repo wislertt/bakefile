@@ -86,6 +86,9 @@ def test_a_version_may_be_absent() -> None:
         ("run_url", "javascript:alert(1)"),
         ("run_url", "https://github.com/octo/widgets/actions/runs/9"),
         ("run_url", "https://github.com:44\u0663/octo/widgets/actions/runs/123456"),
+        ("run_url", "https://github.com/octo/widgets/actions/../runs/123456"),
+        ("run_url", "https://github.com/other/repo/actions/runs/123456"),
+        ("run_url", "https://github.com/octo/widgets/actions/runs/123456?x=1"),
         ("time", datetime(2026, 12, 19, 10, 30)),
         ("time", datetime(2026, 12, 19, 10, 30, tzinfo=timezone(timedelta(hours=7)))),
         ("range_start", "nope"),
@@ -105,6 +108,19 @@ def test_an_unreadable_body_field_may_be_empty(field: str) -> None:
     event = DeployEvent(**_fields(**{field: "", "run_url": ""}))
 
     assert getattr(event, field) == ""
+
+
+def test_takes_another_ci_s_repo_ref_and_run_url() -> None:
+    event = DeployEvent(
+        **_fields(
+            repo="group/sub/widgets",
+            ref="refs/merge-requests/7/head",
+            event_name="merge_request_event",
+            run_url="https://gitlab.example.com:8443/group/sub/widgets/-/pipelines/123456",
+        )
+    )
+
+    assert event.repo == "group/sub/widgets"
 
 
 def test_refuses_an_unknown_field() -> None:

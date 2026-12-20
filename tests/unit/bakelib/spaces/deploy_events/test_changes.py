@@ -8,6 +8,7 @@ import pytest
 from bake import Context
 from bake.cli.common.context import context
 from bakelib.spaces.deploy_events.changes import ShippedChanges, shipped_changes
+from bakelib.spaces.deploy_events.ci import GitHubActionsContext
 from bakelib.spaces.deploy_events.event import Change, DeployEvent
 
 HEAD = "1" * 40
@@ -123,8 +124,18 @@ def git(monkeypatch: pytest.MonkeyPatch) -> FakeGit:
     return fake
 
 
-def _shipped(tmp_path: Path, env: str = "pypi") -> ShippedChanges:
-    return shipped_changes(context(chdir=tmp_path), head=HEAD, env=env, branch=BRANCH)
+def _shipped(
+    tmp_path: Path,
+    env: str = "pypi",
+    pull_request_ref: str | None = GitHubActionsContext.pull_request_ref,
+) -> ShippedChanges:
+    return shipped_changes(
+        context(chdir=tmp_path),
+        head=HEAD,
+        env=env,
+        branch=BRANCH,
+        pull_request_ref=pull_request_ref,
+    )
 
 
 def test_with_no_storage_branch_the_range_starts_at_the_previous_tag(
@@ -431,6 +442,16 @@ def test_a_squash_commit_takes_its_first_commit_from_the_pull_request_head(
     (change,) = _shipped(tmp_path).changes
 
     assert change == Change(pr=7, first_commit_time=_at(DEC_1), source="pull-request")
+
+
+def test_with_no_pull_request_ref_a_squash_commit_takes_its_author_date(
+    tmp_path: Path, git: FakeGit
+) -> None:
+    _one_change(git, "fix: parser (#7)")
+
+    (change,) = _shipped(tmp_path, pull_request_ref=None).changes
+
+    assert change == Change(pr=None, first_commit_time=_at(DEC_1 + 30 * DAY), source="author-date")
 
 
 def test_a_sub_pull_request_of_an_integration_branch_is_followed_one_level(

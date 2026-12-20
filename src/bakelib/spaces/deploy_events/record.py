@@ -2,7 +2,7 @@ import tempfile
 from pathlib import Path
 
 from bake import Context
-from bakelib.utils.data_branch import write_data_branch
+from bakelib.utils.data_branch import DEFAULT_IDENTITY, CommitIdentity, write_data_branch
 
 from .event import MAX_EVENT_BYTES, DeployEvent
 
@@ -34,7 +34,7 @@ def _read(path: Path) -> DeployEvent:
     return DeployEvent.from_json(path.read_bytes())
 
 
-def read_events(folder: Path) -> dict[str, DeployEvent]:
+def read_events(folder: Path, run_id: str | None = None) -> dict[str, DeployEvent]:
     events: dict[str, DeployEvent] = {}
     sources: dict[str, Path] = {}
     problems: list[str] = []
@@ -43,6 +43,9 @@ def read_events(folder: Path) -> dict[str, DeployEvent]:
             event = _read(path)
         except ValueError as exc:
             problems.append(f"Refused {path}: {exc}")
+            continue
+        if run_id is not None and event.run_id != run_id:
+            problems.append(f"Refused {path}: its run_id {event.run_id!r} is not run {run_id}")
             continue
         stored = storage_path(event)
         if stored in events and events[stored] != event:
@@ -55,12 +58,19 @@ def read_events(folder: Path) -> dict[str, DeployEvent]:
     return events
 
 
-def record_events(ctx: Context, folder: Path, branch: str) -> tuple[int, str | None]:
+def record_events(
+    ctx: Context,
+    folder: Path,
+    branch: str,
+    *,
+    run_id: str | None = None,
+    identity: CommitIdentity = DEFAULT_IDENTITY,
+) -> tuple[int, str | None]:
     if folder.is_symlink():
         raise RefusedEventsError([f"Refused {folder}: it is a symlink"])
     if not folder.is_dir():
         return 0, None
-    events = read_events(folder)
+    events = read_events(folder, run_id)
     if not events:
         return 0, None
     with tempfile.TemporaryDirectory(prefix="bake-deploy-events-") as scratch:
@@ -71,6 +81,10 @@ def record_events(ctx: Context, folder: Path, branch: str) -> tuple[int, str | N
             local.write_text(event.to_json(), encoding="utf-8", newline="\n")
             add[path] = local
         commit = write_data_branch(
-            ctx, branch, message=f"chore(deploy-events): record {len(add)} deploy events", add=add
+            ctx,
+            branch,
+            message=f"chore(deploy-events): record {len(add)} deploy events",
+            add=add,
+            identity=identity,
         )
     return len(add), commit

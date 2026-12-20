@@ -29,6 +29,7 @@ from bakelib.spaces.base import BaseSpace
 from bakelib.spaces.base.deployable import DEPLOY_PHASES
 from bakelib.spaces.deploy_events import space as space_module
 from bakelib.spaces.deploy_events.changes import ShippedChanges
+from bakelib.spaces.deploy_events.ci import CiContext, CiRun
 from bakelib.spaces.deploy_events.event import Change, DeployEvent
 from bakelib.spaces.lib.publisher import Publisher
 from bakelib.spaces.lib.space import BaseLibSpace
@@ -168,7 +169,11 @@ class PlainFirst(DeployEventsSpace, Plain): ...
 
 
 class LeadTimed(PlainFirst):
-    def _with_lead_time(self, event: DeployEvent) -> tuple[DeployEvent, tuple[str, ...]]:
+    def _with_lead_time(
+        self,
+        event: DeployEvent,
+        ci: CiContext,  # noqa: ARG002
+    ) -> tuple[DeployEvent, tuple[str, ...]]:
         raise AssertionError(f"no lead time without a readable {event.ref!r}")
 
 
@@ -347,7 +352,12 @@ class TestLeadTime:
 
         assert result.exit_code == 0, result.output
         github.assert_called_once()
-        assert github.call_args.kwargs == {"head": SHA, "env": "pypi", "branch": "bake-data"}
+        assert github.call_args.kwargs == {
+            "head": SHA,
+            "env": "pypi",
+            "branch": "bake-data",
+            "pull_request_ref": "refs/pull/{number}/head",
+        }
 
     def test_the_branch_setting_names_where_deploys_are_read(
         self, real_ctx: Context, github: MagicMock
@@ -682,7 +692,11 @@ class TestRecordFailures:
 
     def test_a_lead_time_failure_still_writes_the_event_and_warns(self, real_ctx: Context) -> None:
         class NoLeadTime(PlainFirst):
-            def _with_lead_time(self, event: DeployEvent) -> tuple[DeployEvent, tuple[str, ...]]:
+            def _with_lead_time(
+                self,
+                event: DeployEvent,
+                ci: CiContext,  # noqa: ARG002
+            ) -> tuple[DeployEvent, tuple[str, ...]]:
                 raise RuntimeError(f"shallow clone at {event.sha[:7]}")
 
         result = invoke(NoLeadTime(), ["deploy"], real_ctx)
@@ -705,6 +719,61 @@ class TestRecordFailures:
 
         assert result.exit_code == 0, result.output
         assert "Recorded no deployed event: disk gone" in _summary(real_ctx)
+
+
+class PipelineContext(CiContext):
+    def run(self) -> CiRun:
+        return CiRun(
+            repo="group/sub/widgets",
+            ref="refs/merge-requests/7/head",
+            event_name="merge_request_event",
+            run_id="77",
+            run_attempt="1",
+            run_url="https://gitlab.example.com/group/sub/widgets/-/pipelines/77",
+        )
+
+
+class OtherCi(PlainFirst):
+    def _get_ci_context(self) -> CiContext | None:
+        return PipelineContext()
+
+
+class TestOtherCi:
+    def test_a_bakebook_s_ci_context_gives_the_run(
+        self, real_ctx: Context, github: MagicMock
+    ) -> None:
+        bake_settings.github_actions = False
+
+        result = invoke(OtherCi(), ["deploy"], real_ctx)
+
+        assert result.exit_code == 0, result.output
+        (event,) = _events()
+        assert {key: event[key] for key in ("repo", "ref", "event_name", "run_id", "run_url")} == {
+            "repo": "group/sub/widgets",
+            "ref": "refs/merge-requests/7/head",
+            "event_name": "merge_request_event",
+            "run_id": "77",
+            "run_url": "https://gitlab.example.com/group/sub/widgets/-/pipelines/77",
+        }
+        assert github.call_args.kwargs["pull_request_ref"] is None
+
+    @pytest.mark.usefixtures("github")
+    def test_a_bad_run_url_writes_the_event_with_it_empty(self, real_ctx: Context) -> None:
+        class BadUrl(PipelineContext):
+            def run(self) -> CiRun:
+                return dataclasses.replace(super().run(), run_url="ftp://x/group/sub/widgets/77")
+
+        class BadUrlCi(PlainFirst):
+            def _get_ci_context(self) -> CiContext | None:
+                return BadUrl()
+
+        result = invoke(BadUrlCi(), ["deploy"], real_ctx)
+
+        assert result.exit_code == 0, result.output
+        assert [event["run_url"] for event in _events()] == [""]
+        assert "The deployed event has an empty run_url: not a valid CI run URL" in _summary(
+            real_ctx
+        )
 
 
 def test_the_sha_is_the_checked_out_head() -> None:
