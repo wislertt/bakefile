@@ -1,0 +1,99 @@
+---
+name: verify-bakefile
+description: "Verify the bakefile wheel the way a user meets it. Builds it from the checkout, installs its bake, bakefile and bf as a uv tool, runs the e2e tests against it, then drives setup-dev, update, lint and test in a clean clone of leetcode-py. Use before a bakefile PR is called ready (touched features) and before the merge to main that releases to PyPI (every feature)."
+---
+
+# Verify bakefile
+
+The unit is the `bakefile` wheel that a merge to `main` publishes to PyPI: the `bake`, `bakefile` and `bf` entry points, and bakelib, which downstream repos import from their `bakefile.py`. This skill drives that wheel, never the checkout's `.venv`. The feature map is `features/README.md`; read it before driving.
+
+## Artifact
+
+- A wheel built from the checkout as it is (uncommitted changes included), stamped `0.0.0+checkout` so it cannot pass for the editable checkout (`0.0.0`).
+- Installed with `uv tool install "bakefile[locked] @ <wheel>"`, as `CONTRIBUTING.md` tells a user, into a run folder outside the checkout.
+- The consumer is a fresh clone of `https://github.com/wislertt/leetcode-py`, a Project-level `PythonLibSpace` downstream with managed content, whose dev group then takes `bakefile[lib] @ <wheel>`.
+- One helper does all three. Pick a run folder outside the checkout (`RUN`) and run, from the checkout:
+
+```sh
+.agents/skills/verify-bakefile/scripts/prepare "$RUN"
+```
+
+It prints `$RUN/env.sh`. The e2e tests build the same wheel the same way (`build_bakefile` in `tests/utils/startup_e2e.py`).
+
+## Launch
+
+- Start each drive in a fresh shell: `. "$RUN/env.sh" && cd "$RUN/leetcode-py"`.
+- `env.sh` points `HOME` and every `XDG_*` folder at `$RUN/home`, so mise, uv Python, uv tools and the pre-commit cache install into the run folder, and the user's own mise config and tools are neither read nor changed. It drops the caller's `MISE_*` variables and mise tool folders from `PATH` (keeping the caller's `uv`, and its `uvx` when present, last), stops mise's config search at `$RUN`, puts the wheel's `bake` first on `PATH` and the run's own mise shims next, trusts the clone's `.mise.toml`, and sets `BROWSER=/usr/bin/false` and `NO_COLOR=1`.
+- `env.sh` passes on a `GITHUB_TOKEN` (or `GH_TOKEN`, as `GITHUB_TOKEN`) already set in the caller's environment, and no other credential. Never read a token from `gh`, the keychain or any secret store. With no token set, `update`'s `actions-up` step may hit GitHub's anonymous rate limit: record that as an environment limit, not a bakefile failure.
+- Never run `env`, `printenv` or `set -x` in a sweep: they print token values. Evidence holds token names only, never values.
+- `bake setup-dev` runs with `-f`: its platform tier is `brew update`, `brew upgrade` and `brew cleanup`, which change the whole machine whatever `HOME` is. A machine you may change runs it bare.
+- Two runs never share a run folder. Never drive the checkout or a clone you did not make.
+
+## Doctor
+
+Run before the first drive and after any failed one:
+
+```sh
+. "$RUN/env.sh" && cd "$RUN/leetcode-py" && command -v bake bakefile bf && bake --version
+```
+
+Pass only when every path is under `$RUN/built/built/bin/` and `bake --version` prints `bake 0.0.0+checkout from $RUN/leetcode-py/.venv/...`: the first process is the installed wheel, and the project's environment runs the same build. A path inside the checkout or a plain `0.0.0` means the checkout is being driven: stop.
+
+## E2E first
+
+- In the checkout, run `uv run pytest tests/e2e --ignore tests/e2e/examples -n auto`. It builds the wheel, installs it with `uv tool install` and runs the startup, bakelib and registry areas against it.
+- The examples area runs in the PR's CI `test-e2e` job (`bake test-e2e`, every area); take its result from there. It runs `bake setup-dev` bare, which upgrades the machine's brew formulas, so run it locally only on a machine you may change.
+- Then read the coverage marks in `features/README.md` and drive only the sub-features marked `drive`.
+- When a check you drove proves stable, move it into the e2e tests and mark it `e2e` in the map. There is no separate verify command.
+
+## Drive
+
+Each feature file has the recipe. The release sweep, in order, in the clone:
+
+```sh
+bake setup-dev -f -v
+bake update -f -v
+bake lint
+bake test
+```
+
+Then `git status --short` and `git diff --stat` in the clone: `update -f` may rewrite `uv.lock`, `bake.lock`, managed files and action pins, and `lint` must leave the tree as `update -f` left it. Drive the `bakefile` and `bf` recipes in `features/bakefile-cli.md` from the clone too.
+
+## Evidence
+
+- Write each drive's command, exit code, stdout and stderr to `$RUN/evidence/<feature>-<step>.log`: `cmd > "$RUN/evidence/x.log" 2>&1; echo "exit=$?" >> "$RUN/evidence/x.log"`.
+- Keep the doctor output, `git status --short` and `git diff --stat` of the clone after each mutating step, and `bake --version`.
+- Judge by side effects as well as exit codes: the files a step wrote, the venv it built, the hooks it installed.
+- Copy `$RUN/evidence/` out of the run folder, to the session's scratch folder, before cleanup.
+
+## Cleanup
+
+- `chmod -R u+w "$RUN" && rm -rf "$RUN"`: mise and uv leave read-only files, and the run started nothing that outlives its commands.
+- Then check the evidence copy still exists.
+
+## PR evidence
+
+End the run with one bullet for the PR body's Evidence section, in this form and nothing more; a rerun replaces it, and it names no local path and no token count:
+
+`- **Verification sweep** (verify-bakefile, <model>, at <short sha>): <N of M areas pass>. <Defects found, and where each was fixed, or "none">. <Environment limits, or nothing>.`
+
+## Helpers
+
+- `scripts/prepare <run-folder>`: builds and installs the wheel, writes `env.sh`, clones leetcode-py onto the wheel. Shown under Artifact.
+
+## Gates
+
+- Touched features, before a PR is called ready: the features whose entry points the branch changes (`git diff main...HEAD`), driven as above.
+- E2E in CI on every PR: the `test-e2e` job of `.github/workflows/test.yml` runs `bake test-e2e`, against the built wheel.
+- Every feature, before each release: every sub-feature marked `drive`, with the `e2e` marks taken from CI. Every merge to `main` can release to PyPI (semantic-release in `cd.yml`), so the full sweep runs before the merge the user approves. The cadence of the full sweep is the user's call, set on the measured cost of a run.
+- A feature's map entry is updated inside the PR that changes the feature, through `maintain-verification-skill` (in agent-home's `.agents/skills/`).
+
+## Wrong turns
+
+When a step of this skill, its feature map or the skill that made it led you wrong, write each case as a line in the session's debrief, as the repo's debrief doc says:
+
+- A step or map entry that was wrong or stale when run: **Stale steering**, naming the file, even when you fixed it in the same PR.
+- A wrong verdict, a pass on a broken feature or a fail on a working one, found by this session or a later one: the fact starts `wrong verdict:`, under **Stale steering** when the fix is in the skill or map and under **Automated checks** when it is in the e2e tests. A wrong verdict is a wrong result, so the retro routes it at once.
+- A drive step you did by hand that a helper or an e2e test could do: **Repeated work**.
+- A mistake traced to `create-verification-skill` or `maintain-verification-skill`: the label of the fix it needs, with the fact naming that agent-home skill, so a retro in another repo routes it to agent-home.
+- The tokens of a subagent that ran a verify pass ride on the line about that subagent, as the debrief doc says.

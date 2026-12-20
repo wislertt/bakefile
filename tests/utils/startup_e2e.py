@@ -14,13 +14,13 @@ from pathlib import Path
 from typing import Protocol
 
 import pytest
+from filelock import FileLock
 
 from tests.utils.startup_trace import (
     CHILD_ENCODING,
     REPO_ROOT,
     TRACE_ENV,
     TracedRun,
-    installed_command,
     read_trace,
     run_traced,
 )
@@ -30,6 +30,12 @@ STARTUP_COMMANDS = frozenset({"bake", "bakefile", "bf"})
 RELEASE_TAG = re.compile(r"v(\d+)\.(\d+)\.(\d+)")
 
 FULL_MATRIX_ENV = "STARTUP_E2E_FULL"
+# a local version label, so a run can tell the built wheel from the editable checkout (0.0.0)
+BUILT_VERSION = "0.0.0+checkout"
+WHEEL_SOURCES = ("src", "pyproject.toml", "README.md", "LICENSE")
+VERSION_LINE = re.compile(
+    r"^bake (?P<version>\S+) from (?P<path>.+) \(python [^)]+\)$", re.MULTILINE
+)
 
 ubuntu_only = pytest.mark.skipif(
     sys.platform != "linux" and not os.environ.get(FULL_MATRIX_ENV),
@@ -110,13 +116,90 @@ def nested(ctx: Context, raw: bool = False):
 )
 
 
+def _bin_dir(env: Path) -> Path:
+    return env / ("Scripts" if sys.platform == "win32" else "bin")
+
+
+@dataclass(frozen=True)
+class BuiltBakefile:
+    # a wheel built from the checkout, and its bake, bakefile and bf installed as a user does
+    wheel: Path
+    bin_dir: Path
+
+    @property
+    def version(self) -> str:
+        return wheel_version(self.wheel)
+
+    def command(self, name: str) -> Path:
+        suffix = ".exe" if sys.platform == "win32" else ""
+        return self.bin_dir / f"{name}{suffix}"
+
+
+def build_checkout_wheel(folder: Path) -> Path:
+    # built from a copy, since stamping the version in the checkout would edit pyproject.toml
+    source = folder / "source"
+    source.mkdir(parents=True)
+    for name in WHEEL_SOURCES:
+        path = REPO_ROOT / name
+        if path.is_dir():
+            shutil.copytree(path, source / name, ignore=shutil.ignore_patterns("__pycache__"))
+        else:
+            shutil.copy2(path, source / name)
+    dist = folder / "dist"
+    for argv in (
+        ["uv", "version", "--frozen", BUILT_VERSION],
+        ["uv", "build", "--wheel", "--out-dir", str(dist)],
+    ):
+        subprocess.run(argv, cwd=source, capture_output=True, check=True)
+    return next(dist.glob("bakefile-*.whl"))
+
+
+def install_as_tool(wheel: Path, folder: Path) -> Path:
+    # uv tool install, as CONTRIBUTING tells a user, into folders of this run only
+    env = {
+        **{k: v for k, v in os.environ.items() if k != "VIRTUAL_ENV"},
+        "UV_CACHE_DIR": str(folder / "uv-cache"),
+        "UV_TOOL_DIR": str(folder / "tools"),
+        "UV_TOOL_BIN_DIR": str(folder / "bin"),
+    }
+    subprocess.run(
+        [
+            "uv",
+            "tool",
+            "install",
+            "--python",
+            sys.executable,
+            f"bakefile[locked] @ {wheel.as_uri()}",
+        ],
+        env=env,
+        capture_output=True,
+        check=True,
+    )
+    return folder / "bin"
+
+
+def build_bakefile(folder: Path) -> BuiltBakefile:
+    # under a lock in a folder every xdist worker shares, so the run builds it once
+    folder.mkdir(parents=True, exist_ok=True)
+    built = folder / "built"
+    # the tool's wrappers point into its folder by absolute path, so it is built in place
+    done = folder / "done"
+    with FileLock(folder / "build.lock"):
+        if not done.exists():
+            shutil.rmtree(built, ignore_errors=True)
+            install_as_tool(build_checkout_wheel(built), built)
+            done.touch()
+    return BuiltBakefile(wheel=next((built / "dist").glob("bakefile-*.whl")), bin_dir=built / "bin")
+
+
 @dataclass(frozen=True)
 class StartupSandbox:
     root: Path
+    bakefile: BuiltBakefile
 
     @classmethod
-    def create(cls, root: Path) -> "StartupSandbox":
-        sandbox = cls(root)
+    def create(cls, root: Path, bakefile: BuiltBakefile) -> "StartupSandbox":
+        sandbox = cls(root, bakefile)
         sandbox.uv_cache.mkdir(parents=True)
         sandbox.config_dir.mkdir()
         return sandbox
@@ -136,6 +219,8 @@ class StartupSandbox:
             "BAKE_CONFIG_DIR": str(self.config_dir),
             "XDG_CONFIG_HOME": str(self.config_dir),
             "NO_COLOR": "1",
+            # a bake that a task or a step starts by name is the built one too
+            "PATH": os.pathsep.join([str(self.bakefile.bin_dir), os.environ.get("PATH", "")]),
         }
 
     def run(
@@ -160,7 +245,7 @@ def build_project_level(
     name: str,
     *,
     bakefile: str = STARTUP_BAKEFILE,
-    requirement: Path = REPO_ROOT,
+    requirement: Path | None = None,
     extras: tuple[str, ...] = (),
 ) -> Path:
     project = sandbox.root / name
@@ -168,9 +253,8 @@ def build_project_level(
     sandbox.run(["uv", "init", "--bare", "--no-workspace"], cwd=project, env=TEST_PYTHON)
     (project / "bakefile.py").write_text(bakefile, encoding="utf-8")
     package = f"bakefile[{','.join(extras)}]" if extras else "bakefile"
-    sandbox.run(
-        ["uv", "add", f"{package} @ {requirement.as_posix()}"], cwd=project, env=TEST_PYTHON
-    )
+    source = (requirement or sandbox.bakefile.wheel).as_posix()
+    sandbox.run(["uv", "add", f"{package} @ {source}"], cwd=project, env=TEST_PYTHON)
     return project
 
 
@@ -182,7 +266,8 @@ def build_inline(
     path = folder / "bakefile.py"
     path.write_text(bakefile, encoding="utf-8")
     sandbox.run(
-        ["uv", "add", "--script", "bakefile.py", f"bakefile @ {REPO_ROOT.as_posix()}"], cwd=folder
+        ["uv", "add", "--script", "bakefile.py", f"bakefile @ {sandbox.bakefile.wheel.as_posix()}"],
+        cwd=folder,
     )
     if sync:
         sandbox.run(["uv", "sync", "--script", "bakefile.py"], cwd=folder)
@@ -300,7 +385,7 @@ def build_release_wrappers(sandbox: StartupSandbox, wheel: Path) -> Path:
     venv = sandbox.root / "release-tool"
     sandbox.run(["uv", "venv", str(venv)], cwd=sandbox.root, env=TEST_PYTHON)
     sandbox.run(["uv", "pip", "install", "--python", str(venv), str(wheel)], cwd=sandbox.root)
-    return venv / ("Scripts" if sys.platform == "win32" else "bin")
+    return _bin_dir(venv)
 
 
 class RunCell(Protocol):
@@ -314,15 +399,26 @@ class RunCell(Protocol):
     ) -> TracedRun: ...
 
 
+@pytest.fixture(scope="session")
+def built_bakefile(tmp_path_factory: pytest.TempPathFactory) -> BuiltBakefile:
+    # an xdist worker's base temp sits in the run's own folder; without xdist it is that folder
+    run_temp = tmp_path_factory.getbasetemp()
+    if os.environ.get("PYTEST_XDIST_WORKER"):
+        run_temp = run_temp.parent
+    return build_bakefile(run_temp / "built-bakefile")
+
+
 @pytest.fixture(scope="module")
-def sandbox(tmp_path_factory: pytest.TempPathFactory) -> StartupSandbox:
-    return StartupSandbox.create(tmp_path_factory.mktemp("startup"))
+def sandbox(
+    tmp_path_factory: pytest.TempPathFactory, built_bakefile: BuiltBakefile
+) -> StartupSandbox:
+    return StartupSandbox.create(tmp_path_factory.mktemp("startup"), built_bakefile)
 
 
 @pytest.fixture
-def own_sandbox(tmp_path: Path) -> StartupSandbox:
+def own_sandbox(tmp_path: Path, built_bakefile: BuiltBakefile) -> StartupSandbox:
     # a cell that changes its environment builds it here, never in the module's shared sandbox
-    return StartupSandbox.create(tmp_path / "sandbox")
+    return StartupSandbox.create(tmp_path / "sandbox", built_bakefile)
 
 
 @pytest.fixture(scope="session")
@@ -347,10 +443,10 @@ def _startup_wall_ms(run: TracedRun) -> float | None:
     return round((starts[-1]["time"] - run.lines[0]["time"]) * 1000, 1)
 
 
-def _command(argv: list[str]) -> list[str]:
+def _command(argv: list[str], bakefile: BuiltBakefile) -> list[str]:
     command, *args = argv
     if command in STARTUP_COMMANDS:
-        command = str(installed_command(command))
+        command = str(bakefile.command(command))
     return [command, *args]
 
 
@@ -365,8 +461,9 @@ def run_cell(sandbox: StartupSandbox, request: pytest.FixtureRequest) -> RunCell
         env: dict[str, str] | None = None,
         sandbox: StartupSandbox | None = None,
     ) -> TracedRun:
-        cell_env = {**(sandbox or module_sandbox).env, **(env or {})}
-        run = run_traced(_command(argv), cwd=cwd, env=cell_env)
+        cell_sandbox = sandbox or module_sandbox
+        cell_env = {**cell_sandbox.env, **(env or {})}
+        run = run_traced(_command(argv, cell_sandbox.bakefile), cwd=cwd, env=cell_env)
         wall_ms = _startup_wall_ms(run)
         if wall_ms is not None:
             request.node.user_properties.append((WALL_TIME_PROPERTY, wall_ms))
@@ -383,7 +480,7 @@ def interrupt_cell(
     with tempfile.TemporaryDirectory() as tmp:
         trace_file = Path(tmp) / "trace.jsonl"
         process = subprocess.Popen(
-            _command(argv),
+            _command(argv, sandbox.bakefile),
             cwd=cwd,
             env={**base, **sandbox.env, TRACE_ENV: str(trace_file)},
             stdout=subprocess.PIPE,
@@ -430,19 +527,26 @@ def pytest_terminal_summary(terminalreporter: pytest.TerminalReporter) -> None:
 
 
 __all__ = [
+    "BUILT_VERSION",
     "MANY_SCRIPT_ENVS_WARNING",
     "MATRIX_BAKEFILE",
     "NESTED_BAKE_ENV",
+    "VERSION_LINE",
+    "BuiltBakefile",
     "RunCell",
     "StartupSandbox",
+    "build_bakefile",
+    "build_checkout_wheel",
     "build_inline",
     "build_project_level",
     "build_release_wrappers",
+    "built_bakefile",
     "download_last_release_wheel",
     "download_release_wheel",
     "drop_package",
     "echoed",
     "gut",
+    "install_as_tool",
     "interrupt_cell",
     "last_release_wheel",
     "many_script_envs",

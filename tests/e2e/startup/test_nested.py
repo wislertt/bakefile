@@ -10,12 +10,17 @@ from tests.utils.startup_e2e import (
     build_project_level,
     ubuntu_only,
 )
-from tests.utils.startup_trace import TracedRun, installed_command
+from tests.utils.startup_trace import TracedRun
 
 
 @pytest.fixture(scope="module")
 def project(sandbox: StartupSandbox) -> Path:
     return build_project_level(sandbox, "project", bakefile=MATRIX_BAKEFILE)
+
+
+@pytest.fixture
+def nested_bake(sandbox: StartupSandbox) -> dict[str, str]:
+    return {NESTED_BAKE_ENV: str(sandbox.bakefile.command("bake"))}
 
 
 def _pids(run: TracedRun, role: str) -> set[int]:
@@ -37,25 +42,17 @@ def _both_bakes_detected_their_own_python(run: TracedRun, project: Path) -> None
 
 
 def test_a_nested_bake_from_a_raw_subprocess_does_not_inherit_the_marker(
-    project: Path, run_cell: RunCell
+    project: Path, run_cell: RunCell, nested_bake: dict[str, str]
 ) -> None:
-    run = run_cell(
-        ["bake", "nested", "--raw"],
-        cwd=project,
-        env={NESTED_BAKE_ENV: str(installed_command("bake"))},
-    )
+    run = run_cell(["bake", "nested", "--raw"], cwd=project, env=nested_bake)
 
     _both_bakes_detected_their_own_python(run, project)
 
 
 @ubuntu_only
 def test_a_nested_bake_from_ctx_run_detects_its_own_python(
-    project: Path, run_cell: RunCell
+    project: Path, run_cell: RunCell, nested_bake: dict[str, str]
 ) -> None:
-    run = run_cell(
-        ["bake", "nested"],
-        cwd=project,
-        env={NESTED_BAKE_ENV: str(installed_command("bake"))},
-    )
+    run = run_cell(["bake", "nested"], cwd=project, env=nested_bake)
 
     _both_bakes_detected_their_own_python(run, project)

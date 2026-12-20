@@ -38,11 +38,11 @@ tests/
 
 Pick the suite by what the test runs for real, not by the area it covers:
 
-| Suite                | Runs for real                                                                                                                                                                                                             | Time per test       | Where it runs                                  |
-| -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------- | ---------------------------------------------- |
-| `tests/unit/`        | Nothing outside the test process: subprocess and tools mocked                                                                                                                                                             | Well under a second | `bake test`, every PR, full matrix             |
-| `tests/integration/` | Real `bake`, `bakefile` or Python processes, and local tools (uv, git) on a temp fixture or the repo's own environment                                                                                                    | Under 10 seconds    | `bake test-integration`, every PR, full matrix |
-| `tests/e2e/`         | A whole user workflow, or an environment built from an empty uv cache: an example project through `setup-dev -f` and `update -f` (mise tools, uv Python installs), the installed wrappers, a release downloaded from PyPI | Minutes are fine    | `bake test-e2e`, every PR, full matrix         |
+| Suite                | Runs for real                                                                                                                                                                                                                 | Time per test       | Where it runs                                  |
+| -------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------- | ---------------------------------------------- |
+| `tests/unit/`        | Nothing outside the test process: subprocess and tools mocked                                                                                                                                                                 | Well under a second | `bake test`, every PR, full matrix             |
+| `tests/integration/` | Real `bake`, `bakefile` or Python processes, and local tools (uv, git) on a temp fixture or the repo's own environment                                                                                                        | Under 10 seconds    | `bake test-integration`, every PR, full matrix |
+| `tests/e2e/`         | A whole user workflow, or an environment built from an empty uv cache: an example project through `setup-dev -f` and `update -f` (mise tools, uv Python installs), the built wheel's wrappers, a release downloaded from PyPI | Minutes are fine    | `bake test-e2e`, every PR, full matrix         |
 
 - A test that needs more than about 10 seconds, or that changes machine-wide tools (brew, mise, rustup), belongs in e2e. Split it if only part of it is slow.
 - A test that talks to a service we do not run (a package registry's upload endpoint) is e2e, and its assertions must show the service refused the request, so a test can never change anything there.
@@ -118,26 +118,26 @@ def test_reinvocation_actually_switches_python(
 
 ### End-to-end tests (`tests/e2e/`)
 
-Four areas:
+Four areas, all against the wheel the release would publish: the `built_bakefile` fixture builds it from the checkout as it is once per run (version `0.0.0+checkout`, shared by every xdist worker) and installs its `bake`, `bakefile` and `bf` with `uv tool install`, outside the checkout.
 
 - **`tests/e2e/startup/`** - The startup matrix, below
 - **`tests/e2e/bakelib/`** - bakelib commands that need a real environment, below
-- **`tests/e2e/examples/`** - `bake setup-dev`, `update` and `check-setup-dev` on a copy of `examples/python-package/`. They change machine-wide tools for real (brew, mise, uv Python), so on macOS CI the conftest pins the runner's brew formulas first
+- **`tests/e2e/examples/`** - `bake setup-dev`, `update` and `check-setup-dev` on a copy of `examples/python-package/` whose `bakefile[lib]` is the built wheel. They change machine-wide tools for real (brew, mise, uv Python), so on macOS CI the conftest pins the runner's brew formulas first
 - **`tests/e2e/registry/`** - `bake deploy` to test-pypi and crates.io with a rejected token, in a new project named `bake-auth-probe-<random>`. The registry refuses the upload, so nothing is published; the tests assert the registry's own auth error and bake's "Authentication failed", which shows the token reached the tool. Without a token, bake stops before the upload with "No token", so a dropped token fails them. They need the network and `cargo` (the crates test skips without it), and run with `bake test-e2e` on every OS, since bake runs the tools through a PTY on POSIX and without one on Windows
 
 #### Startup matrix
 
-The startup tests run the installed `bake`, `bakefile` and `bf` wrappers (the ones `[project.scripts]` generates, not `python -m bake.cli.bake`) against real environments with the startup trace on, and assert on exit code, output and the trace: which `bakefile.py` resolved, which interpreter ran the command, and how many subprocesses started before it. They never assert wall time; the run prints it per cell in the "startup wall time" summary instead. CI runs e2e in its own `test-e2e` job: every supported Python on Ubuntu, macOS and Windows. `test-integration` uses the same matrix.
+The startup tests run the built wheel's `bake`, `bakefile` and `bf` wrappers (the ones `[project.scripts]` generates, not `python -m bake.cli.bake`) against real environments with the startup trace on, and assert on exit code, output and the trace: which `bakefile.py` resolved, which interpreter ran the command, and how many subprocesses started before it. They never assert wall time; the run prints it per cell in the "startup wall time" summary instead. CI runs e2e in its own `test-e2e` job: every supported Python on Ubuntu, macOS and Windows. `test-integration` uses the same matrix.
 
 The harness is `tests/utils/startup_e2e.py`, wired in by `tests/e2e/conftest.py`:
 
-- `sandbox` (module scope) is a temp folder with its own uv cache and global config folder. Every cell runs with them, so a cell never reads or writes your real uv cache or script environments.
+- `sandbox` (module scope) is a temp folder with its own uv cache and global config folder, and the built wheel's wrappers first on `PATH`. Every cell runs with them, so a cell never reads or writes your real uv cache or script environments. `sandbox.bakefile` is the `BuiltBakefile`: its `wheel`, `version` and `command("bake")`. `test_sandbox.py` checks a cell's `bake --version` reports `0.0.0+checkout` from outside the checkout.
 - Build each environment kind once per module, in a module-scoped fixture on `sandbox` (for example `build_project_level(sandbox, "project")`). Under pytest-xdist each worker that runs a cell of the module builds its own copy.
 - `run_cell(["bake", "hello"], cwd=project)` runs one cell and returns a `TracedRun` (`tests/utils/startup_trace.py`). `env=` adds variables for that cell only (for example `many_script_envs(sandbox)`, since the root conftest turns the warning off). A cell that changes its environment (gutted, a dependency dropped) builds its own in the `own_sandbox` fixture and passes `sandbox=own_sandbox`, never changing the shared one.
-- `build_project_level` and `build_inline` build a Project-level or Bakefile-level `bakefile.py`; `MATRIX_BAKEFILE` adds a failing task, a task to interrupt (`interrupt_cell`, POSIX only) and a nested `bake`. `gut`, `drop_package`, `script_env_of` and `venv_command` set up and read the environment states.
+- `build_project_level` and `build_inline` build a Project-level or Bakefile-level `bakefile.py` that depends on the built wheel; `MATRIX_BAKEFILE` adds a failing task, a task to interrupt (`interrupt_cell`, POSIX only) and a nested `bake`. `gut`, `drop_package`, `script_env_of` and `venv_command` set up and read the environment states.
 - `@ubuntu_only` on a cell keeps it to Ubuntu, for the full matrix; unmarked cells are the subset every OS runs. `STARTUP_E2E_FULL=1` runs the full matrix on any OS.
 
-- Version pairs (`test_version_pairs.py`) run the checkout against the last release both ways round. The last release is the newest `vX.Y.Z` tag reachable from `HEAD` that is on PyPI, so a release moves it with no edit; it needs tags fetched. A tag pushed before its publish finishes (PyPI answers 404) falls back to the next older one. The `last_release_wheel` fixture downloads that wheel from PyPI once per run, shared by every xdist worker, and `wheel_version()` reads its version back; `build_project_level(..., requirement=wheel)` puts it in a script environment and `build_release_wrappers` installs its `bake` and `bakefile` as the first process.
+- Version pairs (`test_version_pairs.py`) run the built wheel against the last release both ways round. The last release is the newest `vX.Y.Z` tag reachable from `HEAD` that is on PyPI, so a release moves it with no edit; it needs tags fetched. A tag pushed before its publish finishes (PyPI answers 404) falls back to the next older one. The `last_release_wheel` fixture downloads that wheel from PyPI once per run, shared by every xdist worker, and `wheel_version()` reads its version back; `build_project_level(..., requirement=wheel)` puts it in a script environment and `build_release_wrappers` installs its `bake` and `bakefile` as the first process.
 
 The matrix, one module per area: `test_inline.py` and `test_project_states.py` (fresh, healthy, gutted, missing a dependency, stale lock), `test_bakefile_selection.py` (`-C`, `--chdir=`, `-C=`, `--file-name`, `-g`, the global fallback), `test_no_bakefile.py`, `test_exit_codes.py` (a failing task, Ctrl+C), `test_output.py` (a crashing task's rich traceback, log output silent and with `-vv`), `test_nested.py` (a nested `bake` from a task) and `test_version_pairs.py`.
 
@@ -151,7 +151,7 @@ STARTUP_E2E_FULL=1 uv run pytest tests/e2e/ -n auto
 PYTHON_LAZY_IMPORTS=normal STARTUP_E2E_FULL=1 uv run pytest tests/e2e/ -n auto
 ```
 
-Each module's uv cache starts empty, so its environments always build the checkout as it is.
+Each module's uv cache starts empty, and each run builds the wheel afresh, so its environments always hold the checkout as it is. `.agents/skills/verify-bakefile/` drives the same wheel in a clone of a downstream repo.
 
 ## Running Tests
 
@@ -177,7 +177,7 @@ The modules of `tests/utils/` whose use the name does not show:
 - `text_encoding.py` - `calls_without_encoding`: the lines of a Python source that read or write text with no `encoding=`, which `tests/unit/test_text_encoding.py` runs over `src/`. `refuse_default_encoding_for_non_ascii`, on for every suite: `Path.read_text()` or `write_text()` with no `encoding=` fails a test when the text is not ASCII, since it would fail on Windows before Python 3.15. It sees calls in the test process only
 - `sync.py` - `in_project`, `files_of` and `sync_error`: run a managed-content sync in a temp project, and read the error of one that must fail and change no file (only `bake.lock` with `records_edits=True`)
 - `startup_trace.py` - `run_traced`, `TracedRun` and `installed_command`: run an installed command with the startup trace on and read the trace
-- `startup_e2e.py` - The end-to-end startup harness: `sandbox`, `own_sandbox`, `run_cell`, `interrupt_cell`, the builders and environment-state helpers, `ubuntu_only`, the version pair helpers (`release_versions`, `last_release_wheel`, `wheel_version`, `build_release_wrappers`) and the wall time summary
+- `startup_e2e.py` - The end-to-end startup harness: `sandbox`, `own_sandbox`, `run_cell`, `interrupt_cell`, the builders and environment-state helpers, `ubuntu_only`, the built wheel (`built_bakefile`, `build_bakefile`), the version pair helpers (`release_versions`, `last_release_wheel`, `wheel_version`, `build_release_wrappers`) and the wall time summary
 - `stepped.py` - What the stepped command tests share: the test Spaces (`SteppedSpace` with echo-only lint, setup-dev and update steps, `MarkerSpace` with `MarkerFirst`, `MarkerAfterStack` and the `BOTH_ORDERS` parametrisation for both base orders, `ManagedSpace` and `ManagedPythonSpace` (managed content on), `PlatformSpace`, `ConfiguredDvcSpace`), the readers of what a run printed (`commands_ran`, `step_rows`, `padded_step_rows`, `plain_text`), and `failing`, `invoke`, `standalone_bakefile` and `NoLive`
 
 ## Shared Fixtures

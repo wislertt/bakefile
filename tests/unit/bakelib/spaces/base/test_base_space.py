@@ -19,7 +19,7 @@ from bake.utils.exceptions import BakebookError
 from bake.utils.settings import PlatformType, bake_settings
 from bakelib.spaces.base import BaseSpace, LintStep, LintSteps
 from bakelib.spaces.base._tools import _global_keyring_env
-from bakelib.utils._mise import _strip_mise_options, local_mise_tools
+from bakelib.utils._mise import NODE, NODE_SPEC, _strip_mise_options, local_mise_tools
 from tests.utils.stepped import mise_commands
 
 
@@ -922,7 +922,7 @@ class TestAddMiseTools:
             base_space._add_mise_tools()
 
         assert run_calls[0] == "mise list --local --current --json"
-        missing = sorted(base_space._get_mise_tools() - {"bun", "uv"})
+        missing = sorted({*base_space._get_mise_tools(), NODE_SPEC} - {"bun", "uv"})
         assert run_calls[1:] == [f"mise use '{tool}'" for tool in missing]
 
     def test_installed_bare_id_satisfies_inline_options_tool(self, mock_ctx: Context) -> None:
@@ -986,7 +986,9 @@ class TestMiseToolsStep:
         monkeypatch.chdir(tmp_path)
         for name in files:
             (tmp_path / name).touch()
-        listed = {_strip_mise_options(tool) for tool in MinimalTestSpace()._get_mise_tools()}
+        listed = {_strip_mise_options(tool) for tool in MinimalTestSpace()._get_mise_tools()} | {
+            NODE
+        }
         monkeypatch.setattr("bakelib.utils._mise.local_mise_tools", lambda _ctx: listed)
 
         with mock_ctx:
