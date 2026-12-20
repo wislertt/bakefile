@@ -17,6 +17,8 @@ DEPLOY_PHASE = "deploy"
 SETTLE_PHASE = "settle"
 DEPLOY_PHASES = (DEPLOY_PHASE, SETTLE_PHASE)
 DEFAULT_ENV = "default"
+DEFAULT_UNIT = "default"
+ENV_UNIT = "env"
 DeployCommand = Literal["deploy", "check-deploy"]
 
 
@@ -36,6 +38,12 @@ def _in_deploy_phase(step: Step) -> Step:
 
 def _deploy_steps() -> Steps[Step]:
     return _DeploySteps(phases=DEPLOY_PHASES)
+
+
+def deploy_unit(service_name: str | None, *, has_env: bool) -> str:
+    if service_name:
+        return service_name
+    return ENV_UNIT if has_env else DEFAULT_UNIT
 
 
 # the two kinds share commands but not builder signatures, so neither subclasses the other
@@ -72,6 +80,9 @@ class _DeployableSpace(_BuildSpace):
 
     def _get_production_envs(self) -> set[str]:
         return {DEFAULT_ENV, "prod"}
+
+    def _get_deploy_unit(self) -> str:
+        return deploy_unit(self.service_name, has_env=getattr(self, "env", None) is not None)
 
     def _deploy_event_env(self) -> str:
         env = getattr(self, "env", None)

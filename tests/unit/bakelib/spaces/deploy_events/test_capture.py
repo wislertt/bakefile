@@ -332,6 +332,7 @@ class TestDeployed:
         assert {key: value for key, value in event.items() if key != "time"} == {
             "schema": 1,
             "repo": "octo/widgets",
+            "unit": "default",
             "env": "default",
             "version": "1.2.3",
             "sha": SHA,
@@ -363,6 +364,7 @@ class TestLeadTime:
         github.assert_called_once()
         assert github.call_args.kwargs == {
             "head": SHA,
+            "unit": "default",
             "env": "pypi",
             "branch": "bake-data",
             "pull_request_ref": "refs/pull/{number}/head",
@@ -619,6 +621,7 @@ class TestEnvAndProduction:
             ("pypi", "1.2.3", True),
             ("pypi", "1.2.3rc1", False),
             ("pypi", "1.2.3b2.post3", False),
+            ("pypi", "1.0.0.post1", False),
             ("test-pypi", "1.2.3", False),
         ],
     )
@@ -847,3 +850,175 @@ def test_a_builder_without_the_two_phases_still_records(real_ctx: Context) -> No
 
     assert result.exit_code == 0, result.output
     assert _kinds() == ["deployed"]
+
+
+class ServiceFirst(CheckedFirst):
+    service_name: str | None = "api"
+
+
+class ServiceLast(CheckedLast):
+    service_name: str | None = "api"
+
+
+class OwnUnitFirst(CheckedFirst):
+    def _get_deploy_unit(self) -> str:
+        return "site"
+
+
+class OwnUnitLast(CheckedLast):
+    def _get_deploy_unit(self) -> str:
+        return "site"
+
+
+class ProdService(ProdEnvBakebook, ServiceFirst): ...
+
+
+class ProdCheckedPlain(ProdEnvBakebook, CheckedFirst): ...
+
+
+@pytest.mark.usefixtures("github")
+class TestDeployUnit:
+    @pytest.mark.parametrize(
+        ("space", "unit"),
+        [
+            (CheckedFirst, "default"),
+            (ProdCheckedPlain, "env"),
+            (ServiceFirst, "api"),
+            (ServiceLast, "api"),
+            (ProdService, "api"),
+            (OwnUnitFirst, "site"),
+            (OwnUnitLast, "site"),
+        ],
+    )
+    def test_deploy_and_check_deploy_record_one_unit(
+        self, real_ctx: Context, space: type[BaseSpace], unit: str
+    ) -> None:
+        deployed = invoke(space(), ["deploy"], real_ctx)
+        checked = invoke(space(), ["check-deploy"], real_ctx)
+
+        assert deployed.exit_code == checked.exit_code == 0, deployed.output + checked.output
+        assert [(e["kind"], e["unit"]) for e in _events()] == [
+            ("check-passed", unit),
+            ("deployed", unit),
+        ]
+
+    def test_a_library_deploy_is_unit_default(self, real_ctx: Context) -> None:
+        result = invoke(LibFirst(), ["deploy", *LIB_ARGS], real_ctx)
+
+        assert result.exit_code == 0, result.output
+        assert [(e["unit"], e["env"]) for e in _events()] == [("default", "pypi")]
+
+    def test_two_units_of_one_env_version_and_kind_write_two_files(self, real_ctx: Context) -> None:
+        for space in (ServiceFirst(), OwnUnitFirst()):
+            result = invoke(space, ["deploy"], real_ctx)
+            assert result.exit_code == 0, result.output
+
+        names = sorted(path.name.split("-", 1)[1] for path in EVENTS.iterdir())
+        assert names == ["api-default-none-deployed.json", "site-default-none-deployed.json"]
+
+    def test_the_units_are_the_bakebook_s_own_by_default(self) -> None:
+        assert ServiceFirst()._get_deploy_units() == {"api"}
+        assert PlainFirst()._get_deploy_units() == {"default"}
+
+
+@pytest.mark.usefixtures("github")
+class TestSemVer:
+    @pytest.mark.parametrize(
+        ("registry", "version", "stored", "production"),
+        [
+            ("pypi", "0.0.131b2.post19", "0.0.131-beta.2.post.19", False),
+            ("pypi", "1.2.3", "1.2.3", True),
+            ("pypi", "1.2.3rc1", "1.2.3-rc.1", False),
+        ],
+    )
+    def test_a_version_is_stored_in_semver(
+        self, real_ctx: Context, registry: str, version: str, stored: str, production: bool
+    ) -> None:
+        result = invoke(
+            LibFirst(), ["deploy", "--registry", registry, "--version", version], real_ctx
+        )
+
+        assert result.exit_code == 0, result.output
+        assert [(e["version"], e["production"]) for e in _events()] == [(stored, production)]
+        assert [path.name.split("-", 1)[1] for path in EVENTS.iterdir()] == [
+            f"default-{registry}-{stored}-deployed.json"
+        ]
+
+    def test_a_deploy_and_its_check_store_one_version(self, real_ctx: Context) -> None:
+        args = ["--registry", "pypi", "--version", "1.2.3b1"]
+
+        invoke(LibFirst(), ["deploy", *args], real_ctx)
+        invoke(LibFirst(), ["check-deploy", *args], real_ctx)
+
+        assert {e["version"] for e in _events()} == {"1.2.3-beta.1"}
+
+    def test_a_version_zerv_cannot_render_writes_no_event_and_warns(
+        self, real_ctx: Context
+    ) -> None:
+        with patch.object(space_module, "_semver_normalize", side_effect=ValueError("bad")):
+            result = invoke(VersionedFirst(), ["deploy", *VERSIONED_ARGS], real_ctx)
+
+        assert result.exit_code == 0, result.output
+        assert not EVENTS.exists()
+        assert "Recorded no deployed event: bad" in _summary(real_ctx)
+
+
+HEAD_SHA = "fedcba9876543210fedcba9876543210fedcba98"
+
+
+@pytest.mark.usefixtures("github")
+class TestPullRequestHead:
+    def _pull_request_run(
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, payload: object
+    ) -> None:
+        event_path = tmp_path.parent / f"{tmp_path.name}-event.json"
+        event_path.write_text(json.dumps(payload))
+        monkeypatch.setenv("GITHUB_EVENT_NAME", "pull_request")
+        monkeypatch.setenv("GITHUB_REF", "refs/pull/7/merge")
+        monkeypatch.setenv("GITHUB_EVENT_PATH", str(event_path))
+
+    def test_a_pull_request_run_records_the_head_commit(
+        self, real_ctx: Context, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    ) -> None:
+        self._pull_request_run(monkeypatch, tmp_path, {"pull_request": {"head": {"sha": HEAD_SHA}}})
+
+        result = invoke(PlainFirst(), ["deploy"], real_ctx)
+
+        assert result.exit_code == 0, result.output
+        assert [(e["sha"], e["ref"]) for e in _events()] == [(HEAD_SHA, "refs/pull/7/merge")]
+
+    @pytest.mark.parametrize(
+        "payload", [{}, {"pull_request": {"head": {"sha": 7}}}, ["not", "a", "payload"]]
+    )
+    def test_with_no_readable_head_the_sha_is_head(
+        self, real_ctx: Context, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, payload: object
+    ) -> None:
+        self._pull_request_run(monkeypatch, tmp_path, payload)
+
+        result = invoke(PlainFirst(), ["deploy"], real_ctx)
+
+        assert result.exit_code == 0, result.output
+        assert [e["sha"] for e in _events()] == [SHA]
+
+    def test_with_no_event_path_the_sha_is_head(
+        self, real_ctx: Context, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    ) -> None:
+        self._pull_request_run(monkeypatch, tmp_path, {})
+        monkeypatch.delenv("GITHUB_EVENT_PATH")
+
+        result = invoke(PlainFirst(), ["deploy"], real_ctx)
+
+        assert result.exit_code == 0, result.output
+        assert [e["sha"] for e in _events()] == [SHA]
+
+    def test_a_push_run_records_head_whatever_the_payload(
+        self, real_ctx: Context, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    ) -> None:
+        self._pull_request_run(monkeypatch, tmp_path, {"pull_request": {"head": {"sha": HEAD_SHA}}})
+        monkeypatch.setenv("GITHUB_EVENT_NAME", "push")
+        monkeypatch.setenv("GITHUB_REF", "refs/heads/main")
+
+        result = invoke(PlainFirst(), ["deploy"], real_ctx)
+
+        assert result.exit_code == 0, result.output
+        assert [e["sha"] for e in _events()] == [SHA]

@@ -81,6 +81,7 @@ def _shipped(repo: Path, monkeypatch: pytest.MonkeyPatch) -> ShippedChanges:
     return shipped_changes(
         context(chdir=repo),
         head=head,
+        unit="default",
         env="pypi",
         branch=BRANCH,
         pull_request_ref=GitHubActionsContext.pull_request_ref,

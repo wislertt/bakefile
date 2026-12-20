@@ -30,9 +30,10 @@ def isolate_git_config(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(bake_settings, "ci", False)
 
 
-def _event(env: str, kind: EventKind) -> DeployEvent:
+def _event(env: str, kind: EventKind, unit: str = "default") -> DeployEvent:
     return DeployEvent(
         repo="octo/widgets",
+        unit=unit,
         env=env,
         version="1.2.3",
         sha="a" * 40,
@@ -90,17 +91,33 @@ def test_records_every_event_in_one_commit_and_a_rerun_commits_nothing(
     _record(checkout)
 
     assert files_on_branch(remote) == [
-        "deploys/pypi/20261219T103000Z-1.2.3-deployed-123456.json",
-        "deploys/test-pypi/20261219T103000Z-1.2.3-check-passed-123456.json",
+        "deploys/default/pypi/20261219T103000Z-1.2.3-deployed-123456.json",
+        "deploys/default/test-pypi/20261219T103000Z-1.2.3-check-passed-123456.json",
     ]
     assert git(remote, "rev-list", BRANCH).splitlines() == [first]
     stored = git(
-        remote, "show", f"{BRANCH}:deploys/pypi/20261219T103000Z-1.2.3-deployed-123456.json"
+        remote, "show", f"{BRANCH}:deploys/default/pypi/20261219T103000Z-1.2.3-deployed-123456.json"
     )
     assert DeployEvent.from_json(stored) == _event("pypi", "deployed")
     err = strip_ansi(capsys.readouterr().err)
     assert f"Recorded 2 deploy events on {BRANCH}." in err
     assert f"{BRANCH} already holds the 2 deploy events." in err
+
+
+def test_two_units_of_one_run_are_recorded_in_one_commit(remote: Path, checkout: Path) -> None:
+    folder = checkout / "deploy-events"
+    folder.mkdir()
+    for unit in ("api", "web"):
+        event = _event("prod", "deployed", unit=unit)
+        (folder / f"{unit}-prod-deployed.json").write_text(event.to_json(), encoding="utf-8")
+
+    _record(checkout)
+
+    assert files_on_branch(remote) == [
+        "deploys/api/prod/20261219T103000Z-1.2.3-deployed-123456.json",
+        "deploys/web/prod/20261219T103000Z-1.2.3-deployed-123456.json",
+    ]
+    assert len(git(remote, "rev-list", BRANCH).splitlines()) == 1
 
 
 def test_no_event_touches_no_branch(remote: Path, checkout: Path) -> None:
@@ -153,7 +170,7 @@ def test_a_re_run_that_changes_a_stored_event_records_none(
     with pytest.raises(typer.Exit):
         _record(checkout)
 
-    path = "deploys/pypi/20261219T103000Z-1.2.3-deployed-123456.json"
+    path = "deploys/default/pypi/20261219T103000Z-1.2.3-deployed-123456.json"
     assert f"Refused {path}: {BRANCH} already holds another event at it" in strip_ansi(
         capsys.readouterr().err
     )

@@ -12,6 +12,8 @@ from pydantic import (
     model_validator,
 )
 
+from bakelib.spaces.base.deployable import DEFAULT_UNIT
+
 EventKind = Literal["deployed", "check-passed", "check-failed"]
 LeadTimeSource = Literal["none", "git"]
 MAX_EVENT_BYTES = 64 * 1024
@@ -30,8 +32,7 @@ _SERVER = re.compile(r"https://[A-Za-z0-9.-]{1,253}(?::\d{1,5})?", re.ASCII)
 _URL_PATH = re.compile(r"[A-Za-z0-9._~-]{1,100}(?:/[A-Za-z0-9._~-]{1,100}){0,30}", re.ASCII)
 _RUN_URL = re.compile(rf"{_SERVER.pattern}/{_URL_PATH.pattern}", re.ASCII)
 _TAG = re.compile(r"v\d+\.\d+\.\d+", re.ASCII)
-# normalized PEP 440: a, b or rc before an optional .postN, or .devN; semver: anything after "-"
-_PEP440_PRE = re.compile(r"\d(?:a|b|rc)\d+|\.dev\d+", re.ASCII)
+_FIX = re.compile(rf"(?:{_NAME.pattern}@)?{_TAG.pattern}", re.ASCII)
 
 
 def _matching(pattern: re.Pattern[str], what: str) -> Callable[[str], str]:
@@ -60,6 +61,7 @@ check_ref = _matching(_REF, "git ref")
 check_event_name = _matching(_EVENT_NAME, "CI event name")
 check_number = _matching(_NUMBER, "number")
 check_run_url = _matching(_RUN_URL, "CI run URL")
+check_fix = _matching(_FIX, "release tag")
 
 Name = Annotated[str, AfterValidator(_matching(_NAME, "name"))]
 Version = Annotated[str, AfterValidator(_matching(_VERSION, "version"))]
@@ -86,6 +88,8 @@ class DeployEvent(BaseModel):
 
     schema_: Literal[1] = Field(1, alias="schema")
     repo: Annotated[str, _empty_or(check_repo)]
+    # absent in events recorded before it existed
+    unit: Name = DEFAULT_UNIT
     env: Name
     version: Version | None
     sha: Annotated[str, _empty_or(check_sha)]
@@ -100,7 +104,7 @@ class DeployEvent(BaseModel):
     run_url: str
     production: bool
     range_start: Sha | None = None
-    fixes: tuple[Annotated[str, AfterValidator(_matching(_TAG, "release tag"))], ...] = ()
+    fixes: tuple[Annotated[str, AfterValidator(check_fix)], ...] = ()
     changes: tuple[Change, ...] = ()
     lead_time_source: LeadTimeSource = NO_LEAD_TIME
 
@@ -131,8 +135,9 @@ class DeployEvent(BaseModel):
         return self.model_dump_json(indent=2) + "\n"
 
 
+def is_fix(value: str) -> bool:
+    return bool(_FIX.fullmatch(value)) and ".." not in value
+
+
 def is_pre_release(version: str | None) -> bool:
-    if version is None:
-        return False
-    public = version.split("+", 1)[0]
-    return "-" in public or bool(_PEP440_PRE.search(public))
+    return version is not None and "-" in version.split("+", 1)[0]

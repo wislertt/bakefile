@@ -19,6 +19,8 @@ DEPLOYED = "5" * 40
 OLDER = "6" * 40
 TIP = "7" * 40
 BRANCH = "bake-data"
+# unit default reads its own folder and the one events sat in before the unit
+LEGACY_FOLDERS = ("deploys/default/pypi/", "deploys/pypi/")
 # 2026-12-01T00:00:00Z
 DEC_1 = 1796083200
 
@@ -93,7 +95,9 @@ def _event(sha: str, day: int, **fields: Any) -> str:
     ).to_json()
 
 
-def _storage_branch(git: "FakeGit", files: dict[str, str]) -> None:
+def _storage_branch(
+    git: "FakeGit", files: dict[str, str], folders: tuple[str, ...] = LEGACY_FOLDERS
+) -> None:
     git.on("ls-remote", "--exit-code", "--heads", "origin", f"refs/heads/{BRANCH}", out="x\n")
     git.on(
         "fetch",
@@ -105,7 +109,7 @@ def _storage_branch(git: "FakeGit", files: dict[str, str]) -> None:
     )
     git.on("rev-parse", TIP, out=f"{TIP}\n")
     listed = "".join(f"{path}\0" for path in files)
-    git.on("ls-tree", "-r", "-z", "--name-only", TIP, "--", "deploys/pypi/", out=listed)
+    git.on("ls-tree", "-r", "-z", "--name-only", TIP, "--", *folders, out=listed)
     for path, text in files.items():
         git.on("show", f"{TIP}:{path}", out=text)
 
@@ -128,10 +132,12 @@ def _shipped(
     tmp_path: Path,
     env: str = "pypi",
     pull_request_ref: str | None = GitHubActionsContext.pull_request_ref,
+    unit: str = "default",
 ) -> ShippedChanges:
     return shipped_changes(
         context(chdir=tmp_path),
         head=HEAD,
+        unit=unit,
         env=env,
         branch=BRANCH,
         pull_request_ref=pull_request_ref,
@@ -216,6 +222,61 @@ def test_the_range_starts_at_the_newest_production_deploy_of_the_env_under_head(
         "20261212T000000Z-1.5.0b1-deployed-3.json",
         "20261210T000000Z-1.4.0-deployed-2.json",
     ]
+
+
+def test_the_range_starts_at_the_newest_deploy_of_the_same_unit_and_env(
+    tmp_path: Path, git: FakeGit
+) -> None:
+    _storage_branch(
+        git,
+        {
+            "deploys/api/pypi/20261205T000000Z-1.3.0-deployed-1.json": _event(OLDER, 5, unit="api"),
+            # a later deploy of another unit, and of another Env, in the folders it reads
+            "deploys/api/pypi/20261210T000000Z-1.4.0-deployed-2.json": _event(
+                DEPLOYED, 10, unit="web"
+            ),
+            "deploys/api/pypi/20261211T000000Z-1.4.0-deployed-3.json": _event(
+                DEPLOYED, 11, unit="api", env="prod"
+            ),
+        },
+        folders=("deploys/api/pypi/",),
+    )
+    _ancestors(git, yes=(OLDER,))
+    git.first_parents(OLDER)
+
+    assert _shipped(tmp_path, unit="api").range_start == OLDER
+
+
+def test_unit_default_finds_an_event_stored_before_the_unit(tmp_path: Path, git: FakeGit) -> None:
+    _storage_branch(
+        git,
+        {
+            "deploys/default/pypi/20261205T000000Z-1.3.0-deployed-1.json": _event(OLDER, 5),
+            "deploys/pypi/20261210T000000Z-1.4.0-deployed-2.json": _event(DEPLOYED, 10),
+        },
+    )
+    _ancestors(git, yes=(DEPLOYED, OLDER))
+    git.first_parents(DEPLOYED)
+
+    assert _shipped(tmp_path).range_start == DEPLOYED
+
+
+def test_a_legacy_folder_holding_a_unit_of_its_name_reads_only_unit_default(
+    tmp_path: Path, git: FakeGit
+) -> None:
+    _storage_branch(
+        git,
+        {
+            "deploys/pypi/20261205T000000Z-1.3.0-deployed-1.json": _event(OLDER, 5),
+            "deploys/pypi/pypi/20261210T000000Z-1.4.0-deployed-2.json": _event(
+                DEPLOYED, 10, unit="pypi"
+            ),
+        },
+    )
+    _ancestors(git, yes=(OLDER,))
+    git.first_parents(OLDER)
+
+    assert _shipped(tmp_path).range_start == OLDER
 
 
 def test_a_deploy_not_under_head_is_passed_over(tmp_path: Path, git: FakeGit) -> None:
@@ -533,11 +594,15 @@ def test_a_failed_git_log_of_a_pull_request_still_raises(tmp_path: Path, git: Fa
 def test_a_regressed_in_value_that_is_not_a_release_tag_is_dropped_with_a_warning(
     tmp_path: Path, git: FakeGit
 ) -> None:
-    message = "fix: pushed to main\n\nRegressed-in: 1.2.0\nRegressed-in: v1.3.0"
+    values = ["1.2.0", "v1.3.0", "api@v1.2.3", "api@1.2.3", "a@b@v1.2.3"]
+    message = "fix: pushed to main\n\n" + "\n".join(f"Regressed-in: {v}" for v in values)
     _range_of(git, message)
-    git.trailers = {f"{message}\n": "Regressed-in: 1.2.0\nRegressed-in: v1.3.0\n"}
+    git.trailers = {f"{message}\n": "".join(f"Regressed-in: {v}\n" for v in values)}
 
     shipped = _shipped(tmp_path)
 
-    assert shipped.fixes == ("v1.3.0",)
-    assert shipped.warnings == ("Regressed-in: '1.2.0' is not a vX.Y.Z release tag: dropped",)
+    assert shipped.fixes == ("v1.3.0", "api@v1.2.3")
+    assert shipped.warnings == tuple(
+        f"Regressed-in: {value!r} is not a vX.Y.Z or <unit>@vX.Y.Z release tag: dropped"
+        for value in ("1.2.0", "api@1.2.3", "a@b@v1.2.3")
+    )

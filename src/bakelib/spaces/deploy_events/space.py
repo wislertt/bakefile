@@ -13,6 +13,7 @@ from bake import Skip, Step, StepOutcome, Steps, Warn, command, console
 from bake.steps.steps import StepFunction
 from bake.ui.run.step import exit_code_of
 from bake.utils.settings import bake_settings
+from bakelib.spaces.base._versioning import _semver_normalize
 from bakelib.spaces.base.ci_context import CiContext
 from bakelib.spaces.base.deployable import (
     NO_CHECKS_STEP,
@@ -129,7 +130,8 @@ class _Recorder:
 def _write(event: DeployEvent) -> Path:
     DEPLOY_EVENTS_DIR.mkdir(exist_ok=True)
     stamp = event.time.strftime("%Y%m%dT%H%M%SZ")
-    path = DEPLOY_EVENTS_DIR / f"{stamp}-{event.env}-{event.version or 'none'}-{event.kind}.json"
+    version = event.version or "none"
+    path = DEPLOY_EVENTS_DIR / f"{stamp}-{event.unit}-{event.env}-{version}-{event.kind}.json"
     with path.open("x", encoding="utf-8") as file:
         file.write(event.to_json())
     return path
@@ -157,6 +159,9 @@ class DeployEventsSpace(_DeployableSpace):
 
     def _records_deploy_events(self) -> bool:
         return True
+
+    def _get_deploy_units(self) -> set[str]:
+        return {self._get_deploy_unit(), *self._get_flow_deploy_units()}
 
     @command(
         help="Check the Regressed-in trailers of a pull request body. Regressed-in: vX.Y.Z "
@@ -320,11 +325,14 @@ class DeployEventsSpace(_DeployableSpace):
         event_name = given("event_name", check_event_name)
         # a URL naming a repo or run the event lacks would fail the event's own check
         named_run = run.run_url and repo and run_id
+        # stored as SemVer whatever the stack, so PyPI's 1.0b2 and npm's 1.0.0-beta.2 agree
+        stored_version = None if version is None else _semver_normalize(version)
         event = DeployEvent(
             repo=repo,
+            unit=self._get_deploy_unit(),
             env=env,
-            version=version,
-            sha=read("sha", _checked_out_sha, check_sha),
+            version=stored_version,
+            sha=read("sha", lambda: ci.pull_request_head_sha() or _checked_out_sha(), check_sha),
             ref=given("ref", check_ref),
             event_name=event_name,
             from_pull_request=ci.is_pull_request(event_name) if event_name else None,
@@ -333,7 +341,7 @@ class DeployEventsSpace(_DeployableSpace):
             run_id=run_id,
             run_attempt=given("run_attempt", check_number),
             run_url=given("run_url", check_run_url) if named_run else "",
-            production=env in self._get_production_envs() and not is_pre_release(version),
+            production=env in self._get_production_envs() and not is_pre_release(stored_version),
         )
         return event, unreadable
 
@@ -345,6 +353,7 @@ class DeployEventsSpace(_DeployableSpace):
         shipped = shipped_changes(
             self.ctx,
             head=event.sha,
+            unit=event.unit,
             env=event.env,
             branch=self.bake_data_branch,
             pull_request_ref=ci.pull_request_ref,

@@ -67,10 +67,10 @@ DOWNLOAD_DIST = """\
 """
 UPLOAD_EVENT = """
 - name: upload-deploy-event
-  if: ${{ !cancelled() }}
+  if: ${{{{ !cancelled() }}}}
   uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
   with:
-      name: deploy-event-${{ env.REGISTRY }}-${{ github.run_attempt }}
+      name: deploy-event-{unit}-${{{{ env.REGISTRY }}}}-${{{{ github.run_attempt }}}}
       path: deploy-events/
       if-no-files-found: ignore
       retention-days: 7 # record-deploy-events reads it when the run completes
@@ -259,7 +259,8 @@ class DeployStepsConfig(NamedTuple):
     dry_run_option: str = ""
     real_deploy_steps: bool = True
     real_deploy_if: str = ""
-    records_events: bool = False
+    # the Deploy unit of the events the job records, None when it records none
+    event_unit: str | None = None
 
 
 def _real_deploy_step(step: str, config: DeployStepsConfig) -> str:
@@ -283,7 +284,8 @@ def deploy_steps(registry_job: RegistryJob, install: str, config: DeployStepsCon
         deploy_env["BAKE_PUBLISH_TOKEN"] = registry_job.token
     deploy_run = 'bake deploy --registry "$REGISTRY"'
     # a deploy that records its event names the version; a dry run records none
-    records_version = config.records_events and config.real_deploy_steps
+    records_events = config.event_unit is not None
+    records_version = records_events and config.real_deploy_steps
     passes_version = _deploy_passes_version(registry_job) or (
         records_version and _version_format(registry_job) is not None
     )
@@ -291,7 +293,7 @@ def deploy_steps(registry_job: RegistryJob, install: str, config: DeployStepsCon
     check_run = 'bake check-deploy --registry "$REGISTRY"'
     check_run += version_option if _version_format(registry_job) else ""
     check = _real_deploy_step(_run_step("check-deploy", registry_job.env, check_run), config)
-    checkout_with = FULL_HISTORY if config.records_events else ""
+    checkout_with = FULL_HISTORY if records_events else ""
     return (
         SETUP_STEPS.format(checkout_with=checkout_with, install=install)
         + (DOWNLOADS[registry_job.dist] if registry_job.dist else "")
@@ -299,7 +301,7 @@ def deploy_steps(registry_job: RegistryJob, install: str, config: DeployStepsCon
         + _run_step("deploy", deploy_env, deploy_run + config.dry_run_option)
         + (f"\n{check}" if check else "")
         + f"{{% editable {config.steps_block} %}}\n{{% endeditable %}}\n"
-        + (UPLOAD_EVENT if config.records_events else "")
+        + (UPLOAD_EVENT.format(unit=config.event_unit) if records_events else "")
     )
 
 
@@ -361,7 +363,7 @@ def deploy_workflow(
     registry_job: RegistryJob,
     install_commands: list[str],
     *,
-    records_events: bool = False,
+    event_unit: str | None = None,
 ) -> ManagedFile:
     job, block = _job_names(registry)
     version_format = _version_format(registry_job)
@@ -377,7 +379,7 @@ def deploy_workflow(
         f"{block}_steps",
         dry_run_option=' ${DRY_RUN:+"$DRY_RUN"}',
         real_deploy_if="${{ !inputs.dry_run }}",
-        records_events=records_events,
+        event_unit=event_unit,
     )
     steps = deploy_steps(registry_job, install_step(install_commands), config)
     pinned = "".join(line for line, _ in pin_blocks(job, f"steps:\n{steps}", set()))
@@ -398,16 +400,14 @@ def _with_steps(
     registry_jobs: Mapping[str, RegistryJob],
     deploys: list[DeployJob],
     install: str,
-    records_events: bool,
+    event_unit: str | None,
 ) -> dict[str, str]:
     # per inline Registry, its `steps:` key and text; a later job with the same list aliases it
     def steps_of(deploy: DeployJob, block: str) -> str:
         config = (
-            DeployStepsConfig(
-                block, " --dry-run", real_deploy_steps=False, records_events=records_events
-            )
+            DeployStepsConfig(block, " --dry-run", real_deploy_steps=False, event_unit=event_unit)
             if deploy.dry_run
-            else DeployStepsConfig(block, records_events=records_events)
+            else DeployStepsConfig(block, event_unit=event_unit)
         )
         return deploy_steps(registry_jobs[deploy.registry], install, config)
 
@@ -458,7 +458,7 @@ def deploy_jobs(
     registry_jobs: Mapping[str, RegistryJob],
     *,
     build_always: bool = False,
-    records_events: bool = False,
+    event_unit: str | None = None,
 ) -> list[tuple[str, str]]:
     _reject_invalid_deploy_jobs(workflow, deploys, declared, registry_jobs)
     downloading = [deploy for deploy in deploys if registry_jobs[deploy.registry].dist]
@@ -468,7 +468,7 @@ def deploy_jobs(
     gating = [] if build_always else downloading
     jobs = [(BUILD_JOB, _build_job(gating))] if build_always or downloading else []
     install = install_step(install_commands)
-    steps = _with_steps(registry_jobs, deploys, install, records_events)
+    steps = _with_steps(registry_jobs, deploys, install, event_unit)
     for deploy in deploys:
         registry_job = registry_jobs[deploy.registry]
         text = (

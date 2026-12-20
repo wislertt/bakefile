@@ -1,3 +1,4 @@
+import json
 import os
 import re
 from pathlib import Path
@@ -16,6 +17,7 @@ GITHUB_FIELDS = {
     "run_attempt": "RUN_ATTEMPT",
 }
 STEP_SUMMARY_ENV = "GITHUB_STEP_SUMMARY"
+EVENT_PATH_ENV = "GITHUB_EVENT_PATH"
 # record-deploy-events.yml sets these from the workflow_run payload of the run it records
 TRIGGER_EVENT_ENV = "WORKFLOW_RUN_EVENT"
 TRIGGER_BRANCH_ENV = "WORKFLOW_RUN_HEAD_BRANCH"
@@ -58,6 +60,20 @@ class GitHubActionsContext(CiContext):
 
     def is_pull_request(self, event_name: str) -> bool:
         return is_github_pull_request(event_name)
+
+    def pull_request_head_sha(self) -> str | None:
+        # zerv versions a pull request run from its head, while it checks out the merge commit
+        if not self.is_pull_request(os.environ.get("GITHUB_EVENT_NAME", "")):
+            return None
+        path = os.environ.get(EVENT_PATH_ENV)
+        if not path:
+            return None
+        try:
+            payload = json.loads(Path(path).read_text(encoding="utf-8"))
+            sha = payload["pull_request"]["head"]["sha"]
+        except (OSError, ValueError, KeyError, TypeError):
+            return None
+        return sha if isinstance(sha, str) else None
 
     def trigger_problem(self, event_name: str, ref: str) -> str | None:
         trigger = os.environ.get(TRIGGER_EVENT_ENV)

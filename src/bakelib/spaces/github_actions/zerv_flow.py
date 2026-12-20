@@ -16,6 +16,7 @@ from bakelib.managed_content import (
     ManagedFile,
     exit_on_error,
 )
+from bakelib.spaces.base.deployable import DEFAULT_UNIT, _DeployableSpace, deploy_unit
 from bakelib.spaces.base.steps import BuildTarget, CiWorkflow, DeployJob
 from bakelib.spaces.github_settings import GitHubLabel
 from bakelib.spaces.github_settings._declarations import (
@@ -58,6 +59,8 @@ JOBS_DIR = files("bakelib.spaces.github_actions") / "zerv_flow_jobs"
 # fixed text above each block for a repo's own jobs, so a job ending on its pin never touches it
 ADDITIONAL_JOBS = "# additional jobs"
 ONCE_PER_WORKFLOW = "a job name appears once per workflow, remove one of the two"
+# each deploy section and whether its deploys have an Env
+DEPLOY_SECTIONS = {"deploy_with_env": True, "deploy_without_env": False}
 SECTION_TITLES = {
     "versioning": "Versioning",
     "checks": "Checks",
@@ -445,7 +448,7 @@ class ZervFlowGitHubActionsSpace(GitHubActionsSpace, _GitHubDeclarationsSpace):
                 f"ZERV_FLOW_PYTHON_LIB, or drop ci_build"
             )
         deploys = self._rendered_deploy_jobs(has_build_workflow=has_build_workflow)
-        records_events = self._records_deploy_events()
+        event_unit = self._deploy_job_unit()
         for name, workflow_deploys in by_workflow(deploys).items():
             workflow: ZervFlowWorkflow = getattr(jobs, name)
             declared = {job.name for section in _sections_of(workflow) for job in section.jobs}
@@ -458,7 +461,7 @@ class ZervFlowGitHubActionsSpace(GitHubActionsSpace, _GitHubDeclarationsSpace):
                     install_commands,
                     registry_jobs,
                     build_always=name == "ci" and self.ci_build == "always",
-                    records_events=records_events,
+                    event_unit=event_unit,
                 )
             ]
             for deploy in workflow_deploys:
@@ -468,8 +471,24 @@ class ZervFlowGitHubActionsSpace(GitHubActionsSpace, _GitHubDeclarationsSpace):
                         deploy.registry,
                         registry_job,
                         install_commands,
-                        records_events=records_events,
+                        event_unit=event_unit,
                     )
+
+    def _deploy_job_unit(self) -> str | None:
+        if not self._records_deploy_events():
+            return None
+        # a Registry job deploys with no Env, under the Root bakebook's own unit
+        return self._get_deploy_unit() if isinstance(self, _DeployableSpace) else DEFAULT_UNIT
+
+    def _get_flow_deploy_units(self) -> set[str]:
+        jobs = self._flow().jobs
+        service_name = getattr(self, "service_name", None)
+        return {
+            deploy_unit(service_name, has_env=has_env)
+            for workflow in (jobs.ci, jobs.cd)
+            for name, has_env in DEPLOY_SECTIONS.items()
+            if (section := getattr(workflow, name)).jobs or section.shown
+        }
 
     def _rendered_deploy_jobs(self, *, has_build_workflow: bool) -> list[DeployJob]:
         deploys = self._get_deploy_jobs()

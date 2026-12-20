@@ -3076,6 +3076,25 @@ class RecordsWithSecurity(DeployEventsSpace, SecurityGitHubActionsSpace, Bakefil
 class SecurityWithDeploys(SecurityGitHubActionsSpace, BakefileDeploys): ...
 
 
+class RecordsServiceDeploys(RecordsBakefileDeploys):
+    service_name: str | None = "api"
+
+
+class RecordsEverywhere(DeployEventsSpace, DeploysEverywhere): ...
+
+
+class RecordsServiceEverywhere(RecordsEverywhere):
+    service_name: str | None = "api"
+
+
+class RecordsShownCiDeploy(DeployEventsSpace, ShowsCiDeploy): ...
+
+
+class FlowRecordsWithoutDeploying(FlowOnly):
+    def _records_deploy_events(self) -> bool:
+        return True
+
+
 REGRESSED_IN_WORKFLOW = ".github/workflows/regressed-in.yml"
 DEPLOY_REPORT_WORKFLOW = ".github/workflows/deploy-report.yml"
 UPLOAD_EVENT = {
@@ -3083,7 +3102,7 @@ UPLOAD_EVENT = {
     "if": "${{ !cancelled() }}",
     "uses": "actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9",
     "with": {
-        "name": "deploy-event-${{ env.REGISTRY }}-${{ github.run_attempt }}",
+        "name": "deploy-event-default-${{ env.REGISTRY }}-${{ github.run_attempt }}",
         "path": "deploy-events/",
         "if-no-files-found": "ignore",
         "retention-days": 7,
@@ -3126,6 +3145,44 @@ class TestDeployEvents:
         for job in jobs.values():
             assert job["steps"][-1] == UPLOAD_EVENT
             assert "write" not in job["permissions"].get("contents", "")
+
+    def test_a_service_s_deploy_jobs_upload_under_its_unit(self, tmp_path: Path) -> None:
+        workflow = yaml.safe_load(_sync(RecordsServiceDeploys, tmp_path)[CD])
+
+        for job in _deploy_jobs_of(workflow).values():
+            assert job["steps"][-1]["with"]["name"] == (
+                "deploy-event-api-${{ env.REGISTRY }}-${{ github.run_attempt }}"
+            )
+
+    @pytest.mark.parametrize(
+        ("space", "unit"),
+        [
+            (BakefileDeploys, None),
+            (RecordsBakefileDeploys, "default"),
+            (FlowRecordsWithoutDeploying, "default"),
+        ],
+    )
+    def test_deploy_jobs_upload_under_the_root_bakebook_s_unit(
+        self, space: type[ZervFlowGitHubActionsSpace], unit: str | None
+    ) -> None:
+        assert space()._deploy_job_unit() == unit
+
+    @pytest.mark.parametrize(
+        ("space", "units"),
+        [
+            (RecordsEverywhere, {"default", "env"}),
+            (RecordsServiceEverywhere, {"api"}),
+            (RecordsShownCiDeploy, {"default"}),
+            (RecordsNoDeploys, {"default"}),
+        ],
+    )
+    def test_the_units_are_the_deploy_sections_the_flow_shows(
+        self, space: type[DeployEventsSpace], units: set[str]
+    ) -> None:
+        assert space()._get_deploy_units() == units
+
+    def test_a_flow_with_no_deploy_section_adds_no_unit(self) -> None:
+        assert FlowOnly()._get_flow_deploy_units() == set()
 
     @pytest.mark.parametrize("path", [CI, CD])
     def test_deploy_jobs_check_out_the_full_history_without_blobs(

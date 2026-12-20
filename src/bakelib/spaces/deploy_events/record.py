@@ -24,7 +24,8 @@ def storage_path(event: DeployEvent) -> str:
     stamp = event.time.strftime("%Y%m%dT%H%M%SZ")
     version = event.version or NO_VALUE
     run_id = event.run_id or NO_VALUE
-    return f"{STORAGE_FOLDER}/{event.env}/{stamp}-{version}-{event.kind}-{run_id}.json"
+    folder = f"{STORAGE_FOLDER}/{event.unit}/{event.env}"
+    return f"{folder}/{stamp}-{version}-{event.kind}-{run_id}.json"
 
 
 def _read(path: Path) -> DeployEvent:
