@@ -17,11 +17,13 @@ class FakeGit:
         self.trailers = trailers
         self.remote_tags = remote_tags
         self.commands: list[list[str]] = []
+        self.parsed: list[str] = []
 
     def run(self, cmd: list[str], **kwargs: Any) -> subprocess.CompletedProcess:
         _ = kwargs
         self.commands.append(cmd)
         if "interpret-trailers" in cmd:
+            self.parsed.append(Path(cmd[-1]).read_text(encoding="utf-8"))
             stdout = self.trailers
         else:
             asked = {arg for arg in cmd if arg.startswith("refs/tags/")}
@@ -122,6 +124,21 @@ def test_line_git_does_not_read_as_a_trailer_fails(
     err = _fails(tmp_path, body, capsys)
 
     assert "own last paragraph" in err
+
+
+def test_trailer_paragraphs_github_appends_are_cut_as_the_recorder_cuts_them(
+    tmp_path: Path, git: FakeGit
+) -> None:
+    git.trailers = "Regressed-in: v1.2.3\n"
+    git.remote_tags = ("v1.2.3",)
+
+    _check(
+        tmp_path,
+        "Fix.\n\nRegressed-in: v1.2.3\n\nCo-authored-by: A <a@example.com>\n\n"
+        "Signed-off-by: B <b@example.com>\n",
+    )
+
+    assert git.parsed == ["Fix.\n\nRegressed-in: v1.2.3\n"]
 
 
 def test_two_trailers_naming_two_tags_on_origin_pass(

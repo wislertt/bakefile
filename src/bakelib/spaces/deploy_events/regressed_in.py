@@ -13,6 +13,10 @@ _TAG = re.compile(r"v\d+\.\d+\.\d+", re.ASCII)
 
 _MENTION = re.compile(rf"^[ \t]*{TRAILER}[ \t]*:", re.IGNORECASE | re.MULTILINE)
 
+# GitHub ends a squash or merge message with these, after the PR body
+_APPENDED_RULE = "---------"
+_APPENDED = re.compile(r"(Co-authored-by|Signed-off-by)[ \t]*:", re.IGNORECASE)
+
 
 @dataclass(frozen=True)
 class RegressedIn:
@@ -42,10 +46,24 @@ def unit_and_tag(value: str) -> tuple[str | None, str]:
     return (unit, tag) if found else (None, value)
 
 
+def _is_appended(paragraph: list[str]) -> bool:
+    return all(line == _APPENDED_RULE or _APPENDED.match(line) for line in paragraph)
+
+
+def without_appended_trailers(message: str) -> str:
+    lines = message.rstrip().splitlines()
+    blanks = [index for index, line in enumerate(lines) if not line.strip()]
+    while blanks and _is_appended(lines[blanks[-1] + 1 :]):
+        lines = lines[: blanks.pop()]
+        while blanks and blanks[-1] == len(lines) - 1:
+            lines = lines[: blanks.pop()]
+    return "\n".join(lines).rstrip() + "\n"
+
+
 def trailer_values(ctx: Context, body: str) -> list[str]:
     with tempfile.TemporaryDirectory() as folder:
         message = Path(folder, "body.txt")
-        message.write_text(body, encoding="utf-8")
+        message.write_text(without_appended_trailers(body), encoding="utf-8")
         # git log reads a commit's trailers past a `---` line, so the check must too
         parsed = _git(ctx, "interpret-trailers", "--parse", "--no-divider", str(message))
     values = []
@@ -87,7 +105,8 @@ def check_body(ctx: Context, body: str, *, units: Collection[str]) -> RegressedI
             tags=values,
             problems=[
                 f"git does not read every {TRAILER} line as a trailer: put them in their own "
-                f"last paragraph of the PR body, after a blank line and with no text after them"
+                f"last paragraph of the PR body, after a blank line, with nothing after them but "
+                f"Co-authored-by or Signed-off-by paragraphs"
             ],
         )
     problems = []
