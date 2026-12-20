@@ -6,9 +6,9 @@ import subprocess
 import tempfile
 import time
 from collections.abc import Callable, Mapping
-from pathlib import Path
+from pathlib import Path, PurePath, PurePosixPath, PureWindowsPath
 from typing import NamedTuple
-from urllib.parse import urlsplit
+from urllib.parse import unquote, urlsplit
 
 from bake import Context
 
@@ -193,15 +193,24 @@ def _refuse_unsafe_branch(git: _Git, remote: str) -> None:
         raise DataBranchError(branch, f"it is the default branch of {remote}")
 
 
-def _location(url: str) -> tuple[str, str]:
-    if "://" in url:
+def _drive_path(path: str) -> PureWindowsPath | None:
+    windows = PureWindowsPath(path.removeprefix("/"))
+    return windows if len(windows.drive) == 2 and windows.root else None
+
+
+def _location(url: str) -> tuple[str, PurePath]:
+    host, path = "", url
+    if url[:7].lower() == "file://":
+        # git reads the rest of a file url as the path, so file://C:\repo is C:\repo
+        path = unquote(url[7:])
+    elif "://" in url:
         parts = urlsplit(url)
         host, path = parts.hostname or "", parts.path
-    elif scp := _SCP_LIKE.fullmatch(url):
+    elif (scp := _SCP_LIKE.fullmatch(url)) and not _drive_path(url):
         host, path = scp["host"], scp["path"]
-    else:
-        host, path = "", url
-    return host.lower(), path.strip("/").removesuffix(".git")
+    if windows := _drive_path(path):
+        return host.lower(), PureWindowsPath(str(windows).removesuffix(".git"))
+    return host.lower(), PurePosixPath(path.strip("/").removesuffix(".git"))
 
 
 def _refuse_rewritten_remote(git: _Git, remote: str) -> None:
