@@ -449,6 +449,15 @@ class TestSettle:
         assert result.exit_code == 1
         assert sorted(_kinds()) == ["check-failed", "deployed"]
 
+    def test_a_repeated_settle_failure_writes_one_check_failed(self, real_ctx: Context) -> None:
+        recorder = space_module._Recorder(PlainFirst(), "default", None, dry_run=False)
+
+        with real_ctx:
+            recorder.settle_failed()
+            recorder.settle_failed()
+
+        assert _kinds() == ["check-failed"]
+
     def test_a_settle_step_that_exits_zero_is_no_failure(self, real_ctx: Context) -> None:
         def done() -> None:
             raise typer.Exit(0)
