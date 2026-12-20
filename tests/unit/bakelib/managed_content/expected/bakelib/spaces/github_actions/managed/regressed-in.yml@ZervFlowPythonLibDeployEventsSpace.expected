@@ -34,7 +34,6 @@ jobs:
             - name: setup-path
               run: echo "$GITHUB_WORKSPACE/.venv/bin" >> "$GITHUB_PATH"
 
-            # Regressed-in: vX.Y.Z means users saw degraded service from vX.Y.Z and it needed an unplanned fix
             # https://bakefile.wisl.dev/bakelib/spaces#deploy-events
             - name: check-regressed-in
               env:

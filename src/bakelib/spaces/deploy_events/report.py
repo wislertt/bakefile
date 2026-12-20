@@ -148,8 +148,8 @@ def _parsed_version(version: str | None) -> "Version | None":
 
 
 def _is_rollback(previous: DeployEvent, deploy: DeployEvent) -> bool:
-    older, newer = _parsed_version(deploy.version), _parsed_version(previous.version)
-    return older is not None and newer is not None and older < newer
+    current, prior = _parsed_version(deploy.version), _parsed_version(previous.version)
+    return current is not None and prior is not None and current < prior
 
 
 class _History:
@@ -200,8 +200,8 @@ class _History:
                 late.append(LateRegression(release, deploy))
         return late
 
-    def is_rework(self, deploy: DeployEvent) -> bool:
-        if len(set(deploy.fixes)) > len(self.late_regressions(deploy)):
+    def is_rework(self, deploy: DeployEvent, late: list[LateRegression]) -> bool:
+        if len(set(deploy.fixes)) > len(late):
             return True
         earlier = [d for d in self.deploys if d.env == deploy.env and d.time < deploy.time]
         if not earlier:
@@ -229,14 +229,15 @@ def dora_metrics(
             else:
                 lead_times.append(deploy.time - change.first_commit_time)
     failures = tuple(f for deploy in deploys if (f := history.failure(deploy)) is not None)
+    lates = [history.late_regressions(deploy) for deploy in deploys]
     return DoraMetrics(
         deploys=len(deploys),
         lead_times=tuple(lead_times),
         deploys_without_lead_time=without_lead_time,
         changes_without_time=without_time,
         failures=failures,
-        rework=sum(history.is_rework(deploy) for deploy in deploys),
-        late_regressions=tuple(late for d in deploys for late in history.late_regressions(d)),
+        rework=sum(history.is_rework(d, late) for d, late in zip(deploys, lates, strict=True)),
+        late_regressions=tuple(item for late in lates for item in late),
     )
 
 
@@ -328,7 +329,8 @@ def _notes(metrics: DoraMetrics, fix_window: timedelta) -> list[str]:
 def _late_regression(late: LateRegression) -> str:
     prs = [f"#{change.pr}" for change in late.fix.changes if change.pr is not None]
     fix = ", ".join(prs) or late.fix.sha[:12] or "an unknown commit"
-    days = (late.fix.time - late.release.time).days
+    # rounded up, so a late gap never reads as inside the window
+    days = -(-(late.fix.time - late.release.time) // timedelta(days=1))
     return (
         f"{late.release.env} {late.release.version} fixed by {fix}, "
         f"{_plural(days, 'day', 'days')} after its deploy"

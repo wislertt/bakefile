@@ -354,6 +354,16 @@ class TestLateRegressions:
 
         assert f"pypi 1.0.0 fixed by {named}, 19 days after its deploy." in report
 
+    def test_a_gap_just_past_the_window_reads_as_more_than_its_days(self) -> None:
+        events = [
+            _deployed("1.0.0", 1, run_id="11"),
+            _event("deployed", "1.0.1", 15, hour=5, run_id="12", fixes=("v1.0.0",)),
+        ]
+
+        report = render_report(events, DECEMBER, WINDOW)
+
+        assert "pypi 1.0.0 fixed by an unknown commit, 15 days after its deploy." in report
+
     def test_a_deploy_with_a_late_and_an_on_time_fix_is_rework(self) -> None:
         events = [
             _deployed("1.0.0", 1, run_id="11"),
