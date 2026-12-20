@@ -3190,6 +3190,15 @@ class TestDeployEvents:
             in (cd["jobs"]["record-event"]["if"])
         )
 
+    def test_the_report_runs_a_manual_run_only_from_the_release_branch(
+        self, tmp_path: Path
+    ) -> None:
+        report = yaml.safe_load(_sync(RecordsFromDevelop, tmp_path)[DEPLOY_REPORT_WORKFLOW])
+
+        assert report["jobs"]["deploy-report"]["if"] == (
+            f"${{{{ {NOT_BY_HAND} || github.ref == 'refs/heads/develop' }}}}"
+        )
+
     def test_a_dry_run_deploy_job_uploads_too(self, tmp_path: Path) -> None:
         workflow = yaml.safe_load(_sync(RecordsCratesDryRun, tmp_path)[DEPLOY_CRATES_WORKFLOW])
 

@@ -128,7 +128,7 @@ Carried from the design (2026-12-19): DORA counts production only; no revert det
 - Each opted-in deploy job, inline or in a reusable deploy workflow, ends with an `upload-artifact` step: name `deploy-event-<registry>`, path `deploy-events/`, `if-no-files-found: ignore`, `if: ${{ !cancelled() }}`.
 - `record-event`, one job per workflow that deploys, `needs` every deploy job of that workflow, runs `if: ${{ !cancelled() }}`, holds `contents: write` and nothing else, and runs: checkout, setup, `download-artifact` with `pattern: deploy-event-*` and `merge-multiple: true`, then `bake record-deploy-events`. That command exists only because the deploy jobs hold publish tokens and no push rights: it validates each event file and hands them to the storage helper in one commit, and does nothing else. With no file it exits 0 without fetching or pushing.
 - A repo whose deploy jobs are hand-written takes `record-event` over (ADR 0011 takeover) and adds the upload step itself.
-- `deploy-report.yml` runs `bake deploy-report` monthly and on `workflow_dispatch`, with `contents: write` for the prune.
+- `deploy-report.yml` runs `bake deploy-report` monthly and on `workflow_dispatch` from the release branch only (its job skips a manual run from any other branch, since it runs the checked-out code with a write token), with `contents: write` for the prune.
 
 ### Report
 
