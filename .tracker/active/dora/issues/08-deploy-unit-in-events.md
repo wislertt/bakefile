@@ -1,0 +1,41 @@
+# 08: Deploy unit and SemVer version in every event
+
+Status: ready-for-agent
+
+**Blocked by:** None (can start immediately). Builds on `beta/2/dora`.
+
+## What to build
+
+Every deploy event names its Deploy unit and stores its version in SemVer, from capture to the storage branch, as the spec's decisions 12, 14 and 18, its writer decisions, "Opt-in", "Event capture", "Fixes and lead time", "Storage branch" and "Workflow wiring" say. A single-unit repo records `unit: default` (or `env` for a deploy with an Env) and needs no change. The report and the PR check are ticket 09.
+
+## Files
+
+- `src/bakelib/spaces/deploy_events/event.py`: `unit: Name = "default"` on `DeployEvent` (an event without it reads as `default`); `fixes` accepts `vX.Y.Z` and `<unit>@vX.Y.Z`; `is_pre_release` reads SemVer only, and `_PEP440_PRE` goes.
+- `src/bakelib/spaces/base/deployable.py`: `_get_deploy_unit()` on `_DeployableSpace`, `default` with no Env, else `env`.
+- `src/bakelib/spaces/deploy_events/space.py`: `_get_deploy_units()` on `DeployEventsSpace`, default `{self._get_deploy_unit()}`; the record step sets `unit`, renders the version with `_semver_normalize`, decides `production` from the SemVer form, and names the workspace file `<time>-<unit>-<env>-<version>-<kind>.json`.
+- `src/bakelib/spaces/base/ci_context.py` and `src/bakelib/spaces/github_actions/ci_context.py`: the commit a pull request run deployed under its version, the PR head (`pull_request.head.sha` from `GITHUB_EVENT_PATH` on GitHub Actions); none elsewhere, so the event falls back to `git rev-parse HEAD`.
+- `src/bakelib/spaces/deploy_events/record.py`: `storage_path` is `deploys/<unit>/<env>/...`.
+- `src/bakelib/spaces/deploy_events/changes.py`: range start per unit and Env, matched on the parsed event's fields; `fixes` keeps `<unit>@vX.Y.Z` values.
+- `src/bakelib/spaces/github_actions/_deploy_jobs.py`: artifact `deploy-event-<unit>-${{ env.REGISTRY }}-${{ github.run_attempt }}`, the unit from the Root bakebook's `_get_deploy_unit()`; `.expected` snapshots.
+- `docs/site/bakelib/spaces.mdx` ("Deploy events"): the unit, both hooks, the storage path, the artifact name for hand-written jobs, SemVer versions, the PR head commit.
+- `docs/reference/GLOSSARY.md`: the term Deploy unit, as the spec's decisions section defines it.
+
+## Acceptance criteria
+
+- [ ] A `deploy` and its `check-deploy` write events with the same `unit`; `default` with no Env, `env` with one, and a bakebook's `_get_deploy_unit()` override wins in any base order.
+- [ ] Two units deploying the same Env, version and kind in the same run and second write two files and reach two storage paths; `bake record-deploy-events` records both.
+- [ ] An event JSON without `unit` (as stored before) parses as unit `default`; one with `unit` holding `@`, `/` or `..` is refused.
+- [ ] A Python Library deploy with PEP 440 version `0.0.131b2.post19` stores `0.0.131-beta.2.post.19`, `production: false`; `1.2.3` to `pypi` stores `1.2.3`, `production: true`. A version zerv cannot render writes no event and warns.
+- [ ] No PEP 440 pattern remains in `event.py`.
+- [ ] On a pull request run the event's `sha` is the PR head commit and `ref` stays `refs/pull/<n>/merge`; on a push run `sha` is HEAD; with no head commit readable, HEAD.
+- [ ] Range start takes the newest production `deployed` event of the same unit and Env; a later deploy of another unit in that Env is passed over; unit `default` finds an event stored at `deploys/<env>/` before the unit.
+- [ ] `fixes` keeps `api@v1.2.3` and `v1.2.3` as written, and drops `api@1.2.3` and `a@b@v1.2.3` with a warning.
+- [ ] Rendered deploy jobs upload `deploy-event-default-<registry>-<attempt>`.
+
+## Tests
+
+- Unit, `tests/unit/bakelib/spaces/deploy_events/test_capture.py`: unit default, Env, override in both base orders; SemVer conversion and production; PR head sha from a fake event payload; file names of two units.
+- Unit, `test_event.py`: JSON round trip with and without `unit`; refusals; `fixes` forms.
+- Unit, `test_record.py` and `test_changes.py`: storage path; range start per unit with a legacy-path event.
+- Unit: `.expected` snapshots of the rendered deploy jobs.
+- Integration: two units' events from one run recorded to a local bare remote in one commit.
