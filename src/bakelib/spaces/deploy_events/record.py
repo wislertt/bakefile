@@ -9,6 +9,7 @@ from bakelib.utils.data_branch import ExistingPathsError, write_data_branch
 from .event import MAX_EVENT_BYTES, DeployEvent, check_number
 
 STORAGE_FOLDER = "deploys"
+STAMP_FORMAT = "%Y%m%dT%H%M%SZ"
 NO_VALUE = "none"
 # a runner's clock may run ahead of the recording job's
 MAX_CLOCK_SKEW = timedelta(minutes=5)
@@ -21,7 +22,7 @@ class RefusedEventsError(Exception):
 
 
 def storage_path(event: DeployEvent) -> str:
-    stamp = event.time.strftime("%Y%m%dT%H%M%SZ")
+    stamp = event.time.strftime(STAMP_FORMAT)
     version = event.version or NO_VALUE
     run_id = event.run_id or NO_VALUE
     folder = f"{STORAGE_FOLDER}/{event.unit}/{event.env}"
@@ -63,7 +64,7 @@ def _problem(
     return _foreign(event, ci, job) if ci.is_ci else None
 
 
-def read_events(
+def read_staged_events(
     folder: Path,
     run_id: str | None = None,
     *,
@@ -112,7 +113,7 @@ def record_events(
         raise RefusedEventsError([f"Refused {folder}: it is a symlink"])
     if not folder.is_dir():
         return 0, None
-    events = read_events(folder, run_id, ci=ci)
+    events = read_staged_events(folder, run_id, ci=ci)
     if not events:
         return 0, None
     with tempfile.TemporaryDirectory(prefix="bake-deploy-events-") as scratch:

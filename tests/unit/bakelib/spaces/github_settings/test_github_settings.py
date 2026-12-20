@@ -8,6 +8,7 @@ import yaml
 from bake import Context
 from bake.cli.common.context import context
 from bakelib import (
+    DeployEventsSpace,
     GitHubLabel,
     GitHubRepositorySetting,
     GitHubSettingsSpace,
@@ -63,12 +64,30 @@ class TestSquashMergeSpace:
                 "allow_merge_commit": False,
                 "allow_rebase_merge": False,
                 "allow_squash_merge": True,
-                "squash_merge_commit_message": "PR_BODY",
+                "squash_merge_commit_message": "COMMIT_MESSAGES",
                 "squash_merge_commit_title": "PR_TITLE",
             },
             "labels": None,
         }
         assert list(settings["repository"]) == sorted(settings["repository"])
+
+    @pytest.mark.parametrize(
+        "bases",
+        [
+            (SquashMergeGitHubSettingsSpace, DeployEventsSpace),
+            (DeployEventsSpace, SquashMergeGitHubSettingsSpace),
+        ],
+        ids=["squash-first", "deploy-events-first"],
+    )
+    def test_with_deploy_events_the_squash_commit_takes_the_pr_body(
+        self, ctx: Context, project: Path, bases: tuple[type, ...]
+    ) -> None:
+        bakebook = type("MyBakebook", bases, {"bake_manage_content": True})
+
+        with ctx:
+            bakebook().managed_content_sync()
+
+        assert _settings(project)["repository"]["squash_merge_commit_message"] == "PR_BODY"
 
 
 DEPLOY = GitHubLabel("deploy", "0e8a16", "Run the deploy jobs gated on this label")

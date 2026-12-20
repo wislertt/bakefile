@@ -12,7 +12,7 @@ if TYPE_CHECKING:
     import zerv
 
 
-def _semver_normalize(value: str) -> str:
+def semver_normalize(value: str) -> str:
     # pre-3.15-lazy
     import zerv
 
@@ -21,7 +21,7 @@ def _semver_normalize(value: str) -> str:
 
 # Normalized so pep440 1.0.0a1 and semver 1.0.0-alpha.1 agree; returns the first raw value.
 def _agreed_version(
-    values: dict[str, str], *, normalize: Callable[[str], str] = _semver_normalize
+    values: dict[str, str], *, normalize: Callable[[str], str] = semver_normalize
 ) -> str:
     if len({normalize(value) for value in values.values()}) > 1:
         listed = ", ".join(f"{name}: {value}" for name, value in values.items())
@@ -85,7 +85,7 @@ class _VersioningSpace(_CoreSpace):
         self,
         sources: tuple[type["_VersioningSpace"], ...],
         *,
-        normalize: Callable[[str], str] = _semver_normalize,
+        normalize: Callable[[str], str] = semver_normalize,
     ) -> str:
         if not sources:
             self._method_not_available("_version")

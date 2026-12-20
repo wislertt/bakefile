@@ -147,7 +147,7 @@ class TestDeploymentFrequency:
         ]
 
         assert dora_metrics(events, DECEMBER, WINDOW).deploys == 3
-        assert deploys_per_env(events, DECEMBER)[Pair("default", "pypi")].from_main == 3
+        assert deploys_per_env(events, DECEMBER)[Pair("default", "pypi")].from_default_branch == 3
 
     def test_counts_each_unversioned_deploy_without_a_run_on_its_own(self) -> None:
         events = [_deployed(None, 4, run_id=""), _deployed(None, 4, run_id="")]
@@ -562,20 +562,31 @@ class TestRework:
         assert "| Rework rate | 0% (0 of 2) |" in report
         assert "- Left out of the rollback rule: 1.1.0, 1.0.0, which zerv" in report
 
-    def test_a_production_env_with_only_pre_release_deploys_shows_no_rate(self) -> None:
+    def test_a_production_env_with_only_pre_release_deploys_gets_no_production_table(
+        self,
+    ) -> None:
         pre_release = _deployed("1.1.0-rc.1", 2, event_name="pull_request", production=False)
 
         report = render_report([pre_release], DECEMBER, WINDOW, NOW, PRODUCTION)
 
-        assert "### default / pypi (production)" in report
-        assert "| Deployment frequency | 0 deploys |" in report
+        assert "(production)" not in report
+        assert "| pypi | 0 | 1 |" in report
 
-        assert "| Rework rate | n/a |" in report
-        assert "| Change fail rate | n/a |" in report
+    def test_a_pre_release_only_production_pair_does_not_make_a_repo_total(self) -> None:
+        events = [
+            _deployed("1.0.0", 2, unit="web"),
+            _deployed("1.1.0-rc.1", 3, unit="api", event_name="pull_request", production=False),
+        ]
+
+        report = render_report(events, DECEMBER, WINDOW, NOW, PRODUCTION)
+
+        assert "Repo total" not in report
+        assert "### web / pypi (production)" in report
+        assert "### api / pypi (production)" not in report
 
 
 class TestDeploysPerEnv:
-    def test_splits_successful_deploys_from_prs_and_from_main(self) -> None:
+    def test_splits_successful_deploys_from_prs_and_from_the_default_branch(self) -> None:
         events = [
             _deployed("1.0.0", 2),
             _deployed("1.1.0b1", 3, env="test-pypi", event_name="pull_request", production=False),
@@ -588,7 +599,9 @@ class TestDeploysPerEnv:
 
         table = deploys_per_env(events, DECEMBER)
 
-        assert {pair.env: (row.from_main, row.from_prs) for pair, row in table.items()} == {
+        assert {
+            pair.env: (row.from_default_branch, row.from_prs) for pair, row in table.items()
+        } == {
             "pypi": (1, 1),
             "test-pypi": (1, 1),
         }
@@ -601,9 +614,11 @@ class TestDeploysPerEnv:
 
         (row,) = deploys_per_env(events, DECEMBER).values()
 
-        assert (row.from_main, row.from_prs) == (1, 1)
+        assert (row.from_default_branch, row.from_prs) == (1, 1)
 
-    def test_an_event_recorded_before_the_mark_counts_pull_request_target_from_main(self) -> None:
+    def test_an_event_recorded_before_the_mark_counts_pull_request_target_from_the_default_branch(
+        self,
+    ) -> None:
         events = [
             _deployed("1.0.0", 2, event_name="pull_request_target"),
             _deployed("1.0.1", 3, event_name="pull_request"),
@@ -611,7 +626,7 @@ class TestDeploysPerEnv:
 
         (row,) = deploys_per_env(events, DECEMBER).values()
 
-        assert (row.from_main, row.from_prs) == (1, 1)
+        assert (row.from_default_branch, row.from_prs) == (1, 1)
 
     def test_pre_releases_stay_out_of_dora(self) -> None:
         events = [_deployed("1.1.0rc1", 4, event_name="pull_request", production=False)]
@@ -837,7 +852,7 @@ def test_report_with_two_units_shows_a_total_then_each_pair() -> None:
         "\n"
         "### Deploys per Env\n"
         "\n"
-        "| Deploy unit | Env | From `main` | From PRs |\n"
+        "| Deploy unit | Env | From default branch | From PRs |\n"
         "| --- | --- | --- | --- |\n"
         "| api | prod | 2 | 1 |\n"
         "| api | staging | 1 | 1 |\n"
@@ -852,13 +867,16 @@ def test_the_report_never_shows_an_event_s_run_url() -> None:
     assert "actions/runs" not in render_report(events, DECEMBER, WINDOW, NOW, PRODUCTION)
 
 
-def test_old_event_paths_are_the_events_before_the_cutoff() -> None:
-    events = {
-        "deploys/pypi/a.json": _deployed("1.0.0", 1),
-        "deploys/pypi/b.json": _deployed("1.1", 3),
-    }
+def test_old_event_paths_are_the_files_stamped_before_the_cutoff() -> None:
+    paths = [
+        "deploys/pypi/default/20261201T000000Z-1.0.0-deployed-1.json",
+        "deploys/pypi/default/20261203T000000Z-1.1.0-deployed-2.json",
+        "deploys/pypi/default/not-a-stamp.json",
+    ]
 
-    assert old_event_paths(events, _at(2)) == {"deploys/pypi/a.json"}
+    assert old_event_paths(paths, _at(2)) == {
+        "deploys/pypi/default/20261201T000000Z-1.0.0-deployed-1.json"
+    }
 
 
 def test_report_renders_every_metric_and_note() -> None:
@@ -911,14 +929,14 @@ def test_report_renders_every_metric_and_note() -> None:
         "\n"
         "### Deploys per Env\n"
         "\n"
-        "| Env | From `main` | From PRs |\n"
+        "| Env | From default branch | From PRs |\n"
         "| --- | --- | --- |\n"
         "| pypi | 3 | 0 |\n"
         "| test-pypi | 0 | 1 |\n"
     )
 
 
-def test_a_non_production_table_shows_lead_time_of_its_deploys_from_main() -> None:
+def test_a_non_production_table_shows_lead_time_of_its_deploys_from_the_default_branch() -> None:
     staging: dict[str, Any] = {"env": "staging", "production": False}
     events = [
         _deployed("1.0.0", 3, run_id="1", changes=(_change(1),), **staging),
@@ -1023,6 +1041,7 @@ def test_read_events_reads_every_file_under_deploys() -> None:
 
     assert stored.tip == TIP
     assert stored.events == {"deploys/pypi/a.json": event}
+    assert stored.paths == ("deploys/pypi/a.json", "deploys/pypi/b.json")
     assert stored.warnings[0].startswith("skipped the unreadable deploy event deploys/pypi/b.json")
     assert ("ls-tree", "-r", "-z", "--name-only", TIP, "--", "deploys/") in git.commands
 
@@ -1053,20 +1072,21 @@ def test_read_events_without_the_branch_reads_nothing() -> None:
     assert [args[0] for args in git.commands] == ["ls-remote"]
 
 
+OLD = "deploys/pypi/default/20260101T000000Z-0.9.0-deployed-1.json"
+NEW = "deploys/pypi/default/20261202T000000Z-1.0.0-deployed-2.json"
+UNREADABLE_OLD = "deploys/pypi/default/20260102T000000Z-0.9.1-deployed-3.json"
+
+
 @pytest.fixture
 def stored(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Generator[MagicMock]:
     monkeypatch.chdir(tmp_path)
     monkeypatch.delenv("GITHUB_STEP_SUMMARY", raising=False)
-    events = {
-        "deploys/pypi/old.json": _deployed("0.9.0", 1, month=1),
-        "deploys/pypi/new.json": _deployed("1.0.0", 2),
-    }
+    events = {OLD: _deployed("0.9.0", 1, month=1), NEW: _deployed("1.0.0", 2)}
+    stored = StoredEvents(
+        TIP, events, ("skipped the unreadable deploy event x",), (OLD, NEW, UNREADABLE_OLD)
+    )
     with (
-        patch.object(
-            space_module,
-            "read_events",
-            return_value=StoredEvents(TIP, events, ("skipped the unreadable deploy event x",)),
-        ) as read,
+        patch.object(space_module, "read_events", return_value=stored) as read,
         patch.object(space_module, "datetime") as clock,
     ):
         clock.now.return_value = datetime(2027, 1, 5, tzinfo=UTC)
@@ -1088,11 +1108,12 @@ def test_command_writes_the_report_to_stdout_then_deletes_old_events(
     assert out.startswith("## Deploy report for 2026-12: Early figures\n")
     assert "| Deployment frequency | 1 deploy |" in out
     assert "skipped the unreadable deploy event x" in strip_ansi(err)
-    assert "Deleted 1 events older than 2026-07-06" in strip_ansi(err)
+    assert "Deleted 2 events older than 2026-07-06" in strip_ansi(err)
     assert stored.call_args.args[1] == "bake-data"
     kwargs = write.call_args.kwargs
-    assert kwargs["delete"]("deploys/pypi/old.json")
-    assert not kwargs["delete"]("deploys/pypi/new.json")
+    assert kwargs["delete"](OLD)
+    assert kwargs["delete"](UNREADABLE_OLD)
+    assert not kwargs["delete"](NEW)
     assert kwargs["message"] == "chore(deploy-events): delete events older than 2026-07-06"
 
 
@@ -1133,11 +1154,11 @@ def test_a_dry_run_deletes_nothing(
     out, err = capsys.readouterr()
     assert out.startswith("## Deploy report for 2026-12: Early figures\n")
     assert not summary.exists()
-    assert "Would delete 1 events older than 2026-07-06" in strip_ansi(err)
+    assert "Would delete 2 events older than 2026-07-06" in strip_ansi(err)
 
 
 def test_no_old_events_pushes_nothing(stored: MagicMock) -> None:
-    stored.return_value = StoredEvents(TIP, {"deploys/pypi/new.json": _deployed("1.0.0", 2)})
+    stored.return_value = StoredEvents(TIP, {NEW: _deployed("1.0.0", 2)}, paths=(NEW,))
 
     with patch.object(space_module, "write_data_branch") as write:
         _report()

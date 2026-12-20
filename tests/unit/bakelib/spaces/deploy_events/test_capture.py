@@ -31,10 +31,10 @@ from bakelib.bakebooks.environ.base import BaseSubEnv
 from bakelib.spaces.base import BaseSpace
 from bakelib.spaces.base.ci_context import NO_CI_CONTEXT, CiContext, CiRun
 from bakelib.spaces.base.deployable import DEPLOY_PHASES
-from bakelib.spaces.deploy_events import space as space_module
+from bakelib.spaces.deploy_events import capture as capture_module
+from bakelib.spaces.deploy_events.capture import NO_CI_CONTEXT_HINT, event_file_name
 from bakelib.spaces.deploy_events.changes import ShippedChanges
 from bakelib.spaces.deploy_events.event import Change, DeployEvent
-from bakelib.spaces.deploy_events.space import NO_CI_CONTEXT_HINT, event_file_name
 from bakelib.spaces.github_actions.ci_context import GitHubActionsContext
 from bakelib.spaces.lib.publisher import Publisher
 from bakelib.spaces.lib.space import BaseLibSpace
@@ -103,8 +103,8 @@ def github(
     for name, value in GITHUB_ENV.items():
         monkeypatch.setenv(name, value)
     with (
-        patch.object(space_module, "_checked_out_sha", return_value=SHA),
-        patch.object(space_module, "shipped_changes", return_value=SHIPPED) as shipped,
+        patch.object(capture_module, "_checked_out_sha", return_value=SHA),
+        patch.object(capture_module, "shipped_changes", return_value=SHIPPED) as shipped,
     ):
         yield shipped
 
@@ -498,7 +498,10 @@ class TestSettle:
         assert sorted(_kinds()) == ["check-failed", "deployed"]
 
     def test_a_repeated_settle_failure_writes_one_check_failed(self, real_ctx: Context) -> None:
-        recorder = space_module._Recorder(PlainFirst(), "default", None, dry_run=False)
+        space = PlainFirst()
+        recorder = capture_module._Recorder(
+            space, "default", None, dry_run=False, ci=space._get_ci_context()
+        )
 
         with real_ctx:
             recorder.settle_failed()
@@ -519,7 +522,7 @@ class TestSettle:
         self, real_ctx: Context, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         def break_writes_then_fail() -> None:
-            monkeypatch.setattr(space_module, "_write", _no_write)
+            monkeypatch.setattr(capture_module, "_write", _no_write)
             _fail()
 
         settle = {"wait": Step(break_writes_then_fail)}
@@ -717,7 +720,7 @@ class TestRecordFailures:
 
     def test_an_unreadable_sha_drops_the_lead_time(self, real_ctx: Context) -> None:
         failure = subprocess.CalledProcessError(128, ["git", "rev-parse", "HEAD"])
-        with patch.object(space_module, "_checked_out_sha", side_effect=failure):
+        with patch.object(capture_module, "_checked_out_sha", side_effect=failure):
             result = invoke(LeadTimed(), ["deploy"], real_ctx)
 
         assert result.exit_code == 0, result.output
@@ -740,7 +743,7 @@ class TestRecordFailures:
 
     def test_a_failed_rev_parse_empties_the_sha(self, real_ctx: Context) -> None:
         failure = subprocess.CalledProcessError(128, ["git", "rev-parse", "HEAD"])
-        with patch.object(space_module, "_checked_out_sha", side_effect=failure):
+        with patch.object(capture_module, "_checked_out_sha", side_effect=failure):
             result = invoke(PlainFirst(), ["deploy"], real_ctx)
 
         assert result.exit_code == 0, result.output
@@ -782,7 +785,7 @@ class TestRecordFailures:
         assert "Recorded no deployed event" in _summary(real_ctx)
 
     def test_any_write_error_only_warns(self, real_ctx: Context) -> None:
-        with patch.object(space_module, "_write", _no_write):
+        with patch.object(capture_module, "_write", _no_write):
             result = invoke(PlainFirst(), ["deploy"], real_ctx)
 
         assert result.exit_code == 0, result.output
@@ -870,10 +873,12 @@ class TestOtherCi:
 
 def test_the_sha_is_the_checked_out_head() -> None:
     completed = subprocess.CompletedProcess([], 0, stdout=f"{SHA}\n")
-    with patch.object(space_module.subprocess, "run", return_value=completed) as run:
-        assert space_module._checked_out_sha() == SHA
+    ctx = context()
+    with patch.object(type(ctx), "run", return_value=completed) as run:
+        assert capture_module._checked_out_sha(ctx) == SHA
 
     assert run.call_args.args[0] == ["git", "rev-parse", "HEAD"]
+    assert run.call_args.kwargs["dry_run"] is False
 
 
 @pytest.mark.parametrize(
@@ -1111,7 +1116,7 @@ class TestSemVer:
     def test_a_version_zerv_cannot_render_writes_no_event_and_warns(
         self, real_ctx: Context
     ) -> None:
-        with patch.object(space_module, "_semver_normalize", side_effect=ValueError("bad")):
+        with patch.object(capture_module, "semver_normalize", side_effect=ValueError("bad")):
             result = invoke(VersionedFirst(), ["deploy", *VERSIONED_ARGS], real_ctx)
 
         assert result.exit_code == 0, result.output

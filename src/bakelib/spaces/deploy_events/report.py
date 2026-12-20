@@ -8,10 +8,11 @@ from datetime import UTC, datetime, timedelta
 from typing import NamedTuple
 
 from bake import Context
-from bakelib.spaces.base._versioning import _semver_normalize
+from bakelib.spaces.base._versioning import semver_normalize
 
 from .changes import STORAGE_FOLDER, Git, fetch_storage_tip, is_from_pull_request
 from .event import NO_LEAD_TIME, DeployEvent
+from .record import STAMP_FORMAT
 from .regressed_in import unit_and_tag
 
 _MONTH = re.compile(r"(\d{4})-(0[1-9]|1[0-2])", re.ASCII)
@@ -35,6 +36,7 @@ class StoredEvents:
     tip: str | None
     events: Mapping[str, DeployEvent]
     warnings: tuple[str, ...] = ()
+    paths: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -73,7 +75,7 @@ class DoraMetrics:
 
 @dataclass(frozen=True)
 class EnvDeploys:
-    from_main: int = 0
+    from_default_branch: int = 0
     from_prs: int = 0
 
 
@@ -83,9 +85,10 @@ def read_events(ctx: Context, branch: str) -> StoredEvents:
     if tip is None:
         return StoredEvents(tip=None, events={})
     listed = git.out("ls-tree", "-r", "-z", "--name-only", tip, "--", f"{STORAGE_FOLDER}/")
+    paths = tuple(filter(None, listed.split("\0")))
     events: dict[str, DeployEvent] = {}
     warnings: list[str] = []
-    for path in filter(None, listed.split("\0")):
+    for path in paths:
         try:
             events[path] = DeployEvent.from_json(git.out("cat-file", "blob", f"{tip}:{path}"))
         except (ValueError, subprocess.CalledProcessError) as exc:
@@ -96,7 +99,7 @@ def read_events(ctx: Context, branch: str) -> StoredEvents:
                 f"the event {path} has no run_id, so it is counted on its own"
                 " and matched to no other event"
             )
-    return StoredEvents(tip=tip, events=events, warnings=tuple(warnings))
+    return StoredEvents(tip=tip, events=events, warnings=tuple(warnings), paths=paths)
 
 
 def month_period(month: str | None, now: datetime) -> Period:
@@ -174,7 +177,7 @@ class _Versions:
 
         if version not in self._semver:
             try:
-                rendered: str | None = _semver_normalize(version)
+                rendered: str | None = semver_normalize(version)
             except zerv.ZervError:
                 rendered = None
             if rendered is not None and _SEMVER.fullmatch(rendered) is None:
@@ -340,15 +343,24 @@ def deploys_per_env(events: Iterable[DeployEvent], period: Period) -> dict[Pair,
             continue
         row = table.get(pair_of(deploy), EnvDeploys())
         if is_from_pull_request(deploy):
-            row = EnvDeploys(row.from_main, row.from_prs + 1)
+            row = EnvDeploys(row.from_default_branch, row.from_prs + 1)
         else:
-            row = EnvDeploys(row.from_main + 1, row.from_prs)
+            row = EnvDeploys(row.from_default_branch + 1, row.from_prs)
         table[pair_of(deploy)] = row
     return dict(sorted(table.items()))
 
 
-def old_event_paths(events: Mapping[str, DeployEvent], cutoff: datetime) -> set[str]:
-    return {path for path, event in events.items() if event.time < cutoff}
+def _stamp_of(path: str) -> datetime | None:
+    try:
+        stamp = datetime.strptime(path.rpartition("/")[2].partition("-")[0], STAMP_FORMAT)
+    except ValueError:
+        return None
+    return stamp.replace(tzinfo=UTC)
+
+
+# by the stamp in the file name, so an event that no longer parses is pruned too
+def old_event_paths(paths: Iterable[str], cutoff: datetime) -> set[str]:
+    return {path for path in paths if (stamp := _stamp_of(path)) is not None and stamp < cutoff}
 
 
 def _duration(value: timedelta) -> str:
@@ -446,14 +458,20 @@ def _metrics_table(heading: str, metrics: DoraMetrics, notes: list[str]) -> list
 def _deploys_table(table: Mapping[Pair, EnvDeploys]) -> list[str]:
     if len({pair.unit for pair in table}) == 1:
         return [
-            "| Env | From `main` | From PRs |",
+            "| Env | From default branch | From PRs |",
             "| --- | --- | --- |",
-            *(f"| {p.env} | {row.from_main} | {row.from_prs} |" for p, row in table.items()),
+            *(
+                f"| {p.env} | {row.from_default_branch} | {row.from_prs} |"
+                for p, row in table.items()
+            ),
         ]
     return [
-        "| Deploy unit | Env | From `main` | From PRs |",
+        "| Deploy unit | Env | From default branch | From PRs |",
         "| --- | --- | --- | --- |",
-        *(f"| {p.unit} | {p.env} | {row.from_main} | {row.from_prs} |" for p, row in table.items()),
+        *(
+            f"| {p.unit} | {p.env} | {row.from_default_branch} | {row.from_prs} |"
+            for p, row in table.items()
+        ),
     ]
 
 
@@ -478,7 +496,12 @@ def render_report(
         notes = _notes(metrics)
         return _metrics_table(f"{pair.unit} / {pair.env} ({label})", metrics, notes)
 
-    production = [pair for pair in table if pair.env in production_envs]
+    released = {
+        pair_of(event)
+        for event in events
+        if event.kind == "deployed" and event.production and period.holds(event.time)
+    }
+    production = [pair for pair in table if pair in released]
     others = [pair for pair in table if pair.env not in production_envs]
     lines += [
         f"A fix counts against its release only when deployed within {fix_window.days} days of it.",

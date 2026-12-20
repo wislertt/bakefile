@@ -152,6 +152,19 @@ def test_a_crate_crates_serves_late_passes_after_retries(
     assert fake_registry.asked == [("crates", "demo-crate", "1.2.3")] * 3
 
 
+def test_a_crate_deploy_without_a_version_waits_for_the_version_it_resolves(
+    real_ctx: Context, fake_registry: FakeRegistry, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    crate()
+    fake_registry.releases[("crates", "demo-crate", "1.2.3")] = RegistryRelease(files=None)
+    monkeypatch.setattr(RustLibSpace, "_determine_new_version", lambda *_, **__: "1.2.3")
+
+    result = deploy(RustLibSpace(), real_ctx, "--registry", "crates")
+
+    assert result.exit_code == 0, result.output
+    assert fake_registry.asked == [("crates", "demo-crate", "1.2.3")]
+
+
 @pytest.mark.parametrize(
     ("space", "args"),
     [(PythonLibSpace, ["--registry", "pypi"]), (RustLibSpace, ["--registry", "crates"])],

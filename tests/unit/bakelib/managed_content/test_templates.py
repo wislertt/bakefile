@@ -45,7 +45,11 @@ from bakelib.spaces.github_actions import (
     ZervFlowWorkflow,
 )
 from bakelib.spaces.github_actions.zerv_flow import DEPLOY_REPORT
-from bakelib.spaces.github_settings import GitHubRepositorySetting, GitHubSettingsSpace
+from bakelib.spaces.github_settings import (
+    GitHubRepositorySetting,
+    GitHubSettingsSpace,
+    SquashMergeGitHubSettingsSpace,
+)
 from bakelib.spaces.node import BunSpace, NpmSpace
 from bakelib.spaces.python import PythonLibSpace, PythonSpace
 from bakelib.spaces.rust import RustLibSpace, RustSpace
@@ -99,6 +103,10 @@ class ZervFlowDeployReportSpace(DeployEventsSpace, ZervFlowPythonLibSpace):
         files = super()._get_managed_files()
         # oxfmt checks the workflow with the project's own config
         return {path: files[path] for path in (DEPLOY_REPORT, OXFMT_CONFIG)}
+
+
+class SquashMergeDeployEventsSpace(DeployEventsSpace, SquashMergeGitHubSettingsSpace):
+    bake_manage_content = True
 
 
 class ZervFlowBunSpace(ManagedFlow, BunSpace):
@@ -312,6 +320,7 @@ SUITE = TemplateSuite(
         ZervFlowPythonLibDeploysSpace,
         ZervFlowPythonLibDeployEventsSpace,
         ZervFlowDeployReportSpace,
+        SquashMergeDeployEventsSpace,
         ZervFlowBunSpace,
         ZervFlowNpmSpace,
         ZervFlowRustSpace,
