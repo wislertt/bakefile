@@ -172,9 +172,22 @@ def test_refuses_json_over_the_size_cap() -> None:
         DeployEvent.from_json(text)
 
 
-def test_refuses_json_that_is_not_an_event() -> None:
-    with pytest.raises(ValidationError):
+def test_refuses_json_that_is_not_an_event_naming_each_field_on_one_line() -> None:
+    with pytest.raises(ValueError, match=r"^repo: Field required; env: Field required; ") as error:
         DeployEvent.from_json('{"schema": 1}')
+
+    assert "\n" not in str(error.value)
+
+
+def test_refuses_a_run_url_of_another_repo_naming_the_repo() -> None:
+    text = DeployEvent(**_fields()).to_json().replace('octo/widgets"', 'other/x"', 1)
+
+    with pytest.raises(ValueError) as error:
+        DeployEvent.from_json(text)
+
+    assert str(error.value) == (
+        "run_url https://github.com/octo/widgets/actions/runs/123456 is not a run of repo 'other/x'"
+    )
 
 
 @pytest.mark.parametrize(

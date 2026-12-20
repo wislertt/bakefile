@@ -64,7 +64,7 @@ def event(tmp_path: Path, name: str, text: str = "{}\n") -> Path:
 def write(checkout: Path, **kwargs) -> str | None:
     return write_data_branch(
         context(chdir=checkout), BRANCH, message="record", cwd=checkout, **kwargs
-    )
+    ).commit
 
 
 def files_on_branch(remote: Path) -> list[str]:

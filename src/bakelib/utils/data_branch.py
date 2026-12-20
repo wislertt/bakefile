@@ -5,7 +5,7 @@ import re
 import subprocess
 import tempfile
 import time
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path, PurePath, PurePosixPath, PureWindowsPath
 from typing import NamedTuple
 from urllib.parse import unquote, urlsplit
@@ -54,7 +54,13 @@ class CommitIdentity(NamedTuple):
     email: str
 
 
+class DataBranchWrite(NamedTuple):
+    commit: str | None
+    added: tuple[str, ...]
+
+
 DEFAULT_IDENTITY = CommitIdentity("bake", "bake@localhost")
+NO_WRITE = DataBranchWrite(None, ())
 _STALE_TIP_REASONS = ("[rejected] (non-fast-forward)", "[rejected] (fetch first)")
 # a missing ref makes `git ls-remote --exit-code` exit 2
 _NO_MATCHING_REF = 2
@@ -145,16 +151,16 @@ def write_data_branch(
     ctx: Context,
     branch: str,
     *,
-    message: str,
+    message: str | Callable[[Sequence[str]], str],
     add: Mapping[str, Path] | None = None,
     delete: Callable[[str], bool] | None = None,
     remote: str = "origin",
     cwd: Path | None = None,
     identity: CommitIdentity = DEFAULT_IDENTITY,
     overwrite: bool = True,
-) -> str | None:
+) -> DataBranchWrite:
     if ctx.dry_run:
-        return None
+        return NO_WRITE
     with tempfile.TemporaryDirectory(prefix="bake-data-branch-") as scratch:
         git = _Git(ctx, cwd or Path.cwd(), Path(scratch), branch, identity)
         _refuse_unsafe_branch(git, remote)
@@ -163,12 +169,12 @@ def write_data_branch(
             tip = _fetch_tip(git, remote)
             if not overwrite and tip is not None:
                 _refuse_changed_paths(git, tip, blobs)
-            commit = _commit(git, tip, blobs, delete, message)
-            if commit is None:
-                return None
-            rejection = _push(git, remote, commit)
+            written = _commit(git, tip, blobs, delete, message)
+            if written.commit is None:
+                return written
+            rejection = _push(git, remote, written.commit)
             if rejection is None:
-                return commit
+                return written
             if not _lost_race(git, remote, tip, rejection):
                 raise DataBranchError(branch, rejection)
             if attempt < MAX_ATTEMPTS:
@@ -303,20 +309,21 @@ def _commit(
     tip: str | None,
     blobs: Mapping[str, str],
     delete: Callable[[str], bool] | None,
-    message: str,
-) -> str | None:
+    message: str | Callable[[Sequence[str]], str],
+) -> DataBranchWrite:
     if tip is None and not blobs:
-        return None
-    tree = _build_tree(git, tip, blobs, delete)
+        return NO_WRITE
+    tree, added = _build_tree(git, tip, blobs, delete)
     if tip is not None and tree == git.out("rev-parse", f"{tip}^{{tree}}"):
-        return None
+        return NO_WRITE
     parent = ["-p", tip] if tip is not None else []
-    return git.out("commit-tree", tree, *parent, "-m", message)
+    text = message if isinstance(message, str) else message(added)
+    return DataBranchWrite(git.out("commit-tree", tree, *parent, "-m", text), added)
 
 
 def _build_tree(
     git: _Git, tip: str | None, blobs: Mapping[str, str], delete: Callable[[str], bool] | None
-) -> str:
+) -> tuple[str, tuple[str, ...]]:
     git.index.unlink(missing_ok=True)
     git.out("read-tree", tip if tip is not None else "--empty", index=True)
     kept = _tree_paths(git, tip) if tip is not None else set()
@@ -330,7 +337,7 @@ def _build_tree(
         git.out("update-index", "--add", "-z", "--index-info", index=True, stdin=stdin)
     tree = git.out("write-tree", index=True)
     _refuse_unasked_changes(git, tree, (kept - set(removals)) | set(blobs), blobs)
-    return tree
+    return tree, tuple(path for path in blobs if path not in kept)
 
 
 def _refuse_changed_paths(git: _Git, tip: str, blobs: Mapping[str, str]) -> None:

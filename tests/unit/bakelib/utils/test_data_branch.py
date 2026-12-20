@@ -14,6 +14,7 @@ from bakelib.utils import data_branch
 from bakelib.utils.data_branch import (
     CommitIdentity,
     DataBranchError,
+    DataBranchWrite,
     ExistingPathsError,
     branch_tip,
     write_data_branch,
@@ -220,7 +221,7 @@ def write(
     monkeypatch.setattr(ctx, "run", fake)
     return write_data_branch(
         ctx, branch, message="record", add=add, delete=delete, cwd=tmp_path, overwrite=overwrite
-    )
+    ).commit
 
 
 def test_dry_run_runs_no_git(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, source: Path) -> None:
@@ -228,7 +229,9 @@ def test_dry_run_runs_no_git(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, so
     ctx = context(chdir=tmp_path, dry_run=True)
     monkeypatch.setattr(ctx, "run", fake)
 
-    assert write_data_branch(ctx, BRANCH, message="record", add={"a.json": source}) is None
+    written = write_data_branch(ctx, BRANCH, message="record", add={"a.json": source})
+
+    assert written == DataBranchWrite(None, ())
     assert fake.calls == []
 
 
@@ -451,6 +454,27 @@ def test_add_and_delete_together_pass_the_tree_check(
     assert fake.commands("ls-tree")[-1] == ["ls-tree", "-r", "-z", "--name-only", "new-tree"]
 
 
+def test_a_write_names_only_the_paths_new_to_the_branch(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, source: Path
+) -> None:
+    fake = FakeGit(listed="deploys/held.json\0")
+    ctx = context(chdir=tmp_path)
+    monkeypatch.setattr(ctx, "run", fake)
+
+    written = write_data_branch(
+        ctx,
+        BRANCH,
+        message=lambda added: f"record {', '.join(added)}",
+        add={"deploys/held.json": source, "deploys/new.json": source},
+        cwd=tmp_path,
+    )
+
+    assert written == DataBranchWrite("commit1", ("deploys/new.json",))
+    assert fake.commands("commit-tree") == [
+        ["commit-tree", "new-tree", "-p", TIP, "-m", "record deploys/new.json"]
+    ]
+
+
 def test_delete_predicate_removes_only_matched_paths_of_the_tip(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -577,6 +601,36 @@ def test_remote_rejection_after_the_tip_moved_is_retried(
 
     assert write(tmp_path, fake, monkeypatch, add={"a.json": source}) == "commit2"
     assert len(fake.commands("push")) == 2
+
+
+class RacedGit(FakeGit):
+    def _answer(self, args: list[str], stdin: str) -> subprocess.CompletedProcess[str]:
+        if args[:4] == ["ls-tree", "-r", "-z", "--name-only"] and args[-1] == MOVED:
+            return done(0, "deploys/b.json\0")
+        return super()._answer(args, stdin)
+
+
+@pytest.mark.usefixtures("sleeps")
+def test_a_lost_race_rebuilds_the_message_from_the_paths_still_new(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, source: Path
+) -> None:
+    fake = RacedGit(tips=[TIP, MOVED], pushes=[FETCH_FIRST, "ok"])
+    ctx = context(chdir=tmp_path)
+    monkeypatch.setattr(ctx, "run", fake)
+
+    written = write_data_branch(
+        ctx,
+        BRANCH,
+        message=lambda added: f"record {', '.join(added)}",
+        add={"deploys/a.json": source, "deploys/b.json": source},
+        cwd=tmp_path,
+    )
+
+    assert written == DataBranchWrite("commit2", ("deploys/a.json",))
+    assert fake.commands("commit-tree") == [
+        ["commit-tree", "new-tree", "-p", TIP, "-m", "record deploys/a.json, deploys/b.json"],
+        ["commit-tree", "new-tree", "-p", MOVED, "-m", "record deploys/a.json"],
+    ]
 
 
 def test_ruleset_rejection_stops_at_once_naming_branch_and_setting(
@@ -742,7 +796,7 @@ def test_thirty_two_concurrent_writers_all_land(
         source.write_text("{}\n", encoding="utf-8")
         return write_data_branch(
             ctx, BRANCH, message="record", add={f"deploys/{number}.json": source}, cwd=tmp_path
-        )
+        ).commit
 
     with ThreadPoolExecutor(max_workers=32) as pool:
         commits = list(pool.map(writer, range(32)))

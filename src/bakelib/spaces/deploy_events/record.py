@@ -1,10 +1,16 @@
 import tempfile
+from collections.abc import Sequence
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 from bake import Context
 from bakelib.spaces.base.ci_context import NO_CI_CONTEXT, CiContext, CiRun
-from bakelib.utils.data_branch import ExistingPathsError, write_data_branch
+from bakelib.utils.data_branch import (
+    NO_WRITE,
+    DataBranchWrite,
+    ExistingPathsError,
+    write_data_branch,
+)
 
 from .event import MAX_EVENT_BYTES, DeployEvent, check_number
 
@@ -19,6 +25,14 @@ class RefusedEventsError(Exception):
     def __init__(self, problems: list[str]) -> None:
         super().__init__("\n".join(problems))
         self.problems = problems
+
+
+def count_phrase(count: int) -> str:
+    return f"{count} deploy event{'' if count == 1 else 's'}"
+
+
+def _commit_message(added: Sequence[str]) -> str:
+    return f"chore(deploy-events): record {count_phrase(len(added))}"
 
 
 def storage_path(event: DeployEvent) -> str:
@@ -103,7 +117,7 @@ def record_events(
     *,
     run_id: str | None = None,
     ci: CiContext = NO_CI_CONTEXT,
-) -> tuple[int, str | None]:
+) -> tuple[int, DataBranchWrite]:
     if run_id is not None:
         try:
             check_number(run_id)
@@ -112,10 +126,10 @@ def record_events(
     if folder.is_symlink():
         raise RefusedEventsError([f"Refused {folder}: it is a symlink"])
     if not folder.is_dir():
-        return 0, None
+        return 0, NO_WRITE
     events = read_staged_events(folder, run_id, ci=ci)
     if not events:
-        return 0, None
+        return 0, NO_WRITE
     with tempfile.TemporaryDirectory(prefix="bake-deploy-events-") as scratch:
         add: dict[str, Path] = {}
         for number, (path, event) in enumerate(sorted(events.items())):
@@ -124,10 +138,10 @@ def record_events(
             local.write_text(event.to_json(), encoding="utf-8", newline="\n")
             add[path] = local
         try:
-            commit = write_data_branch(
+            written = write_data_branch(
                 ctx,
                 branch,
-                message=f"chore(deploy-events): record {len(add)} deploy events",
+                message=_commit_message,
                 add=add,
                 identity=ci.committer,
                 overwrite=False,
@@ -139,4 +153,4 @@ def record_events(
                     for path in held.paths
                 ]
             ) from None
-    return len(add), commit
+    return len(add), written

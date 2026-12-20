@@ -9,6 +9,7 @@ from pydantic import (
     ConfigDict,
     Field,
     PlainSerializer,
+    ValidationError,
     model_validator,
 )
 
@@ -118,9 +119,10 @@ class DeployEvent(BaseModel):
             return self
         # the CI's own path to the run, such as GitHub's actions/runs/<id>, ends in the run id
         server, found, path = self.run_url.partition(f"/{self.repo}/")
+        if not found:
+            raise ValueError(f"run_url {self.run_url} is not a run of repo {self.repo!r}")
         if (
-            not found
-            or not _SERVER.fullmatch(server)
+            not _SERVER.fullmatch(server)
             or not _URL_PATH.fullmatch(path)
             or ".." in path
             or path.rpartition("/")[2] != self.run_id
@@ -133,10 +135,22 @@ class DeployEvent(BaseModel):
         size = len(text.encode() if isinstance(text, str) else text)
         if size > MAX_EVENT_BYTES:
             raise ValueError(f"a deploy event is at most {MAX_EVENT_BYTES} bytes, not {size}")
-        return cls.model_validate_json(text)
+        try:
+            return cls.model_validate_json(text)
+        except ValidationError as exc:
+            raise ValueError(_one_line(exc)) from None
 
     def to_json(self) -> str:
         return self.model_dump_json(indent=2) + "\n"
+
+
+def _one_line(error: ValidationError) -> str:
+    problems = []
+    for detail in error.errors(include_url=False):
+        message = detail["msg"].removeprefix("Value error, ")
+        field = ".".join(str(part) for part in detail["loc"])
+        problems.append(f"{field}: {message}" if field else message)
+    return "; ".join(problems)
 
 
 def is_fix(value: str) -> bool:

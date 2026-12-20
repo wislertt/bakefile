@@ -17,7 +17,7 @@ from bakelib.spaces.github_actions.ci_context import (
     TRIGGER_EVENT_ENV,
     GitHubActionsContext,
 )
-from bakelib.utils.data_branch import DEFAULT_IDENTITY, ExistingPathsError
+from bakelib.utils.data_branch import DEFAULT_IDENTITY, DataBranchWrite, ExistingPathsError
 
 SHA = "a" * 40
 PYPI_PATH = "deploys/default/pypi/20261219T103000Z-1.2.3-deployed-123456.json"
@@ -65,14 +65,16 @@ class FakeHelper:
         self.calls: list[dict[str, Any]] = []
         self.commit: str | None = "c" * 40
         self.held: list[str] = []
+        self.stored: set[str] = set()
 
-    def __call__(self, ctx: Any, branch: str, **kwargs: Any) -> str | None:
+    def __call__(self, ctx: Any, branch: str, **kwargs: Any) -> DataBranchWrite:
         _ = ctx
         files = {path: local.read_text(encoding="utf-8") for path, local in kwargs["add"].items()}
+        added = tuple(path for path in files if path not in self.stored)
         self.calls.append(
             {
                 "branch": branch,
-                "message": kwargs["message"],
+                "message": kwargs["message"](added),
                 "files": files,
                 "identity": kwargs["identity"],
                 "overwrite": kwargs["overwrite"],
@@ -80,7 +82,7 @@ class FakeHelper:
         )
         if self.held:
             raise ExistingPathsError(branch, self.held)
-        return self.commit
+        return DataBranchWrite(self.commit, added if self.commit else ())
 
 
 @pytest.fixture
@@ -325,7 +327,7 @@ def test_dry_run_says_what_it_would_record(
 
     _record(tmp_path, dry_run=True)
 
-    assert "Would record 1 deploy events on bake-data." in strip_ansi(capsys.readouterr().err)
+    assert "Would record 1 deploy event on bake-data." in strip_ansi(capsys.readouterr().err)
 
 
 def test_events_the_branch_already_holds_commit_nothing(
@@ -336,7 +338,23 @@ def test_events_the_branch_already_holds_commit_nothing(
 
     _record(tmp_path)
 
-    assert "bake-data already holds the 1 deploy events." in strip_ansi(capsys.readouterr().err)
+    assert "bake-data already holds the 1 deploy event." in strip_ansi(capsys.readouterr().err)
+
+
+def test_only_the_events_the_branch_did_not_hold_count_as_recorded(
+    tmp_path: Path, helper: FakeHelper, capsys: pytest.CaptureFixture
+) -> None:
+    helper.stored = {PYPI_PATH}
+    _write(tmp_path, "a.json", _event().to_json())
+    _write(tmp_path, "b.json", _event(env="test-pypi", kind="check-passed").to_json())
+
+    _record(tmp_path)
+
+    (call,) = helper.calls
+    assert call["message"] == "chore(deploy-events): record 1 deploy event"
+    assert "Recorded 1 deploy event on bake-data; it already held the other 1." in strip_ansi(
+        capsys.readouterr().err
+    )
 
 
 @pytest.mark.parametrize(
@@ -361,6 +379,22 @@ def test_a_bad_file_is_refused_by_name_and_nothing_is_recorded(
     assert f"Refused {bad.relative_to(tmp_path)}" in err
     assert reason in err
     assert "Recorded none of the deploy events." in err
+    assert helper.calls == []
+
+
+def test_an_event_of_another_repo_is_refused_naming_the_repo(
+    tmp_path: Path, helper: FakeHelper, capsys: pytest.CaptureFixture
+) -> None:
+    text = _event().to_json().replace('"repo": "octo/widgets"', '"repo": "other/x"')
+    _write(tmp_path, "foreign.json", text)
+
+    err = _refused(tmp_path, capsys)
+
+    assert (
+        "Refused deploy-events/foreign.json: run_url "
+        "https://github.com/octo/widgets/actions/runs/123456 is not a run of repo 'other/x'"
+    ) in err
+    assert "pydantic" not in err
     assert helper.calls == []
 
 
