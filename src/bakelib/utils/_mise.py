@@ -9,6 +9,9 @@ from bake import Context
 
 MISE_CONFIGS = (".mise.toml", "mise.toml")
 MISE_LOCK = "mise.lock"
+NPM_BACKEND_PREFIX = "npm:"
+NODE = "node"
+NODE_SPEC = f"{NODE}@lts"
 
 # mirrors mise's tool-arg grammar (src/cli/args/tool_arg.rs parse_input)
 _MISE_TOOL_SPEC = re.compile(
@@ -66,10 +69,14 @@ def local_mise_tools(ctx: Context) -> set[str]:
 
 def add_missing_mise_tools(ctx: Context, tools: AbstractSet[str]) -> None:
     current_tools = local_mise_tools(ctx)
+    wanted_tools = set(tools)
     # mise installs npm tools without node but never adds the node they run on
-    if any(tool.startswith("npm:") for tool in {*tools, *current_tools}):
-        tools = {*tools, "node"}
-    missing_tools = sorted(tool for tool in tools if _strip_mise_options(tool) not in current_tools)
+    has_npm_tool = any(tool.startswith(NPM_BACKEND_PREFIX) for tool in {*tools, *current_tools})
+    if has_npm_tool and NODE not in {_strip_mise_options(tool) for tool in tools}:
+        wanted_tools.add(NODE_SPEC)
+    missing_tools = sorted(
+        tool for tool in wanted_tools if _strip_mise_options(tool) not in current_tools
+    )
     if not missing_tools:
         return
     with ctx.step("Adding missing mise tools"):

@@ -33,7 +33,7 @@ from bakelib import (
     UpdateStep,
     UpdateSteps,
 )
-from bakelib.utils._mise import _strip_mise_options
+from bakelib.utils._mise import NODE, _strip_mise_options
 from tests.utils.post_update import PostUpdateProcess
 from tests.utils.stepped import (
     BOTH_ORDERS,
@@ -1256,7 +1256,7 @@ def test_mise_upgrade_adds_missing_tools_and_locks_an_unlocked_config_before_upg
     for name in files:
         (project / name).touch()
     # mise list reports bare ids
-    listed = ({_strip_mise_options(tool) for tool in BaseSpace()._get_mise_tools()} | {"node"}) - {
+    listed = ({_strip_mise_options(tool) for tool in BaseSpace()._get_mise_tools()} | {NODE}) - {
         "uv"
     }
     monkeypatch.setattr("bakelib.utils._mise.local_mise_tools", lambda _ctx: listed)

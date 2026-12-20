@@ -19,7 +19,7 @@ from bake.utils.exceptions import BakebookError
 from bake.utils.settings import PlatformType, bake_settings
 from bakelib.spaces.base import BaseSpace, LintStep, LintSteps
 from bakelib.spaces.base._tools import _global_keyring_env
-from bakelib.utils._mise import _strip_mise_options, add_missing_mise_tools, local_mise_tools
+from bakelib.utils._mise import NODE, NODE_SPEC, _strip_mise_options, local_mise_tools
 from tests.utils.stepped import mise_commands
 
 
@@ -922,7 +922,7 @@ class TestAddMiseTools:
             base_space._add_mise_tools()
 
         assert run_calls[0] == "mise list --local --current --json"
-        missing = sorted({*base_space._get_mise_tools(), "node"} - {"bun", "uv"})
+        missing = sorted({*base_space._get_mise_tools(), NODE_SPEC} - {"bun", "uv"})
         assert run_calls[1:] == [f"mise use '{tool}'" for tool in missing]
 
     def test_installed_bare_id_satisfies_inline_options_tool(self, mock_ctx: Context) -> None:
@@ -964,33 +964,6 @@ class TestAddMiseTools:
             assert "dry_run" not in kwargs
 
 
-class TestNodeForNpmTools:
-    @pytest.mark.parametrize(
-        ("listed", "tools", "expected"),
-        [
-            (set(), {"npm:oxfmt"}, ["mise use 'node'", "mise use 'npm:oxfmt'"]),
-            ({"npm:mint"}, {"uv"}, ["mise use 'node'", "mise use 'uv'"]),
-            ({"node"}, {"npm:oxfmt"}, ["mise use 'npm:oxfmt'"]),
-            (set(), {"uv"}, ["mise use 'uv'"]),
-        ],
-        ids=["bake-adds-npm-tool", "repo-lists-npm-tool", "node-listed", "no-npm-tool"],
-    )
-    def test_adds_node_when_an_npm_tool_is_present(
-        self,
-        listed: set[str],
-        tools: set[str],
-        expected: list[str],
-        mock_ctx: Context,
-        monkeypatch: pytest.MonkeyPatch,
-    ) -> None:
-        monkeypatch.setattr("bakelib.utils._mise.local_mise_tools", lambda _ctx: listed)
-
-        with mock_ctx, patch.object(mock_ctx, "run") as run_mock:
-            add_missing_mise_tools(mock_ctx, tools)
-
-        assert [call.args[0] for call in run_mock.call_args_list] == expected
-
-
 class TestMiseToolsStep:
     @pytest.mark.parametrize(
         ("files", "expected"),
@@ -1014,7 +987,7 @@ class TestMiseToolsStep:
         for name in files:
             (tmp_path / name).touch()
         listed = {_strip_mise_options(tool) for tool in MinimalTestSpace()._get_mise_tools()} | {
-            "node"
+            NODE
         }
         monkeypatch.setattr("bakelib.utils._mise.local_mise_tools", lambda _ctx: listed)
 
