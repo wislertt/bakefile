@@ -1,11 +1,11 @@
 # Clean
 
-`bake clean` removes gitignored files except the default excludes; `bake clean --all` removes them all, the `.venv` bake runs from included.
+`bake clean` removes gitignored files, the `.venv` bake runs from included, except the default excludes (`.env`, `.scratch`, `*.local` and the worktree folders); `bake clean --all` removes the default excludes too.
 
 ## Sub-features
 
-- `clean` removes gitignored files but keeps `.venv`.
-- `clean-all` removes the `.venv` bake runs from as well.
+- `clean` removes gitignored files and the `.venv` bake runs from, and keeps the default excludes.
+- `clean-all` removes the default excludes as well.
 
 ## How to get to it (user POV)
 
@@ -17,8 +17,8 @@ Preconditions:
 
 - Covered by `tests/e2e/bakelib/test_clean.py` against the built wheel; drive it only when a change touches `CleanUtils` and the e2e tests miss the case.
 
-- **Clean.** In the clone, after `bake test`, run `bake clean`. Exit code `0`; `git status --short --ignored` lists no `htmlcov/` or `.coverage`, and `.venv/` stays.
+- **Clean.** In the clone, after `bake test`, run `bake clean`. Exit code `0`; `git status --short --ignored` lists no `htmlcov/`, `.coverage` or `.venv/`.
 
 ## Gotchas
 
-- `bake clean --all` deletes the `.venv` the drive runs from; run it last, then rerun the Doctor before anything else.
+- `bake clean` and `bake clean --all` both delete the `.venv` the drive runs from; run them last, then rerun the Doctor before anything else.
