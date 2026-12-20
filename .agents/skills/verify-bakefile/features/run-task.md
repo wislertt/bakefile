@@ -1,0 +1,34 @@
+# Run a task
+
+`bake <task>` finds the `bakefile.py` (Project-level, in a uv project with its own `.venv`, or Bakefile-level, with PEP 723 inline metadata), re-invokes into that environment's Python when it is not the one running, and runs the task with its exit code passed through.
+
+## Sub-features
+
+- `task-project` runs a task of a Project-level `bakefile.py` in fresh, healthy, gutted and stale environments.
+- `task-inline` runs a task of a Bakefile-level `bakefile.py` from its uv script environment.
+- `task-selection` picks the file with `-C`, `--chdir`, `--file-name` and `-g` (the Global `bakefile.py`).
+- `task-exit-codes` passes a failing task's code through and stops on Ctrl+C.
+- `task-nested` runs a `bake` started from a task.
+- `task-version-pair` runs a release's `bake` against this build's environment and the other way round.
+- `version` prints `bake <version> from <path>` for the build that runs the task.
+- `task-downstream` runs a real downstream's own task from its clone.
+
+## How to get to it (user POV)
+
+- `bake <task>` in the folder of a `bakefile.py` or below it.
+- `bake -C <folder> <task>`, `bake -g <task>`.
+- `bake --version`.
+
+## Driving it with the sandbox shell
+
+Preconditions:
+
+- The Doctor passes in `$RUN/leetcode-py`.
+
+- **Downstream task.** Run `bake tools > "$RUN/evidence/run-task-tools.log" 2>&1; echo "exit=$?" >> "$RUN/evidence/run-task-tools.log"`. Exit code `0`; the output lists the tools on the project's path (`bake`, `bakefile`, `bun`, `arbitre`, `pre-commit`).
+- **Task list.** Run `bake --help`. The command list holds the Space commands (`setup-dev`, `update`, `lint`, `test`, `managed-content`) and leetcode-py's own (`p-gen`, `check-consistency`). `check-consistency` and `gen-all-problems` rewrite `leetcode/`, so the downstream task driven is `tools`.
+
+## Gotchas
+
+- `bake --help` prints the `Using:` path of the `bakefile.py` it loaded; a path outside the clone means the wrong file.
+- Under `NO_COLOR=1` the help text shows raw rich markup (`[cyan]bake[/cyan]`), released 0.0.130 included: a known product gap, not a failure of this run.
