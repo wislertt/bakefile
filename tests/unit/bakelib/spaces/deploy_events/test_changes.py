@@ -98,16 +98,15 @@ def _event(sha: str, day: int, **fields: Any) -> str:
 def _storage_branch(
     git: "FakeGit", files: dict[str, str], folders: tuple[str, ...] = LEGACY_FOLDERS
 ) -> None:
-    git.on("ls-remote", "--exit-code", "--heads", "origin", f"refs/heads/{BRANCH}", out="x\n")
     git.on(
-        "fetch",
-        "--quiet",
-        "--no-tags",
+        "ls-remote",
+        "--exit-code",
+        "--heads",
         "origin",
         f"refs/heads/{BRANCH}",
-        fetches=TIP,
+        out=f"{TIP}\trefs/heads/{BRANCH}\n",
     )
-    git.on("rev-parse", TIP, out=f"{TIP}\n")
+    git.on("fetch", "--quiet", "--no-tags", "origin", TIP)
     listed = "".join(f"{path}\0" for path in files)
     git.on("ls-tree", "-r", "-z", "--name-only", TIP, "--", *folders, out=listed)
     for path, text in files.items():
@@ -412,6 +411,44 @@ def test_a_failed_ancestry_check_raises(tmp_path: Path, git: FakeGit) -> None:
 
     with pytest.raises(subprocess.CalledProcessError):
         _shipped(tmp_path)
+
+
+def test_a_lookalike_ref_alone_counts_as_no_storage_branch(tmp_path: Path, git: FakeGit) -> None:
+    lookalike = f"{DEPLOYED}\trefs/heads/a/refs/heads/{BRANCH}\n"
+    git.on("ls-remote", "--exit-code", "--heads", "origin", f"refs/heads/{BRANCH}", out=lookalike)
+    git.tag_before_head()
+    git.first_parents(TAG, COMMIT)
+    git.commit(COMMIT, "fix: pushed straight to main", at=DEC_1)
+
+    shipped = _shipped(tmp_path)
+
+    assert shipped.range_start == TAG
+    assert not [args for args in git.commands if args[0] == "fetch"]
+
+
+def test_every_git_call_reads_the_real_objects(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    envs: list[object] = []
+    fake = FakeGit()
+    fake.deep_clone()
+    fake.no_storage_branch()
+    fake.tag_before_head()
+    fake.first_parents(TAG, COMMIT)
+    fake.commit(COMMIT, "fix: pushed straight to main", at=DEC_1)
+
+    def run(_self: Context, cmd: list[str], **kwargs: Any) -> subprocess.CompletedProcess[str]:
+        # interpret-trailers reads a file, not an object
+        if cmd[1] != "interpret-trailers":
+            envs.append(kwargs.get("env"))
+        return fake.run(cmd, **kwargs)
+
+    monkeypatch.setattr(Context, "run", run)
+
+    _shipped(tmp_path)
+
+    assert envs
+    assert all(env == {"GIT_NO_REPLACE_OBJECTS": "1", "GIT_REPLACE_REF_BASE": None} for env in envs)
 
 
 def test_a_failed_branch_lookup_raises(tmp_path: Path, git: FakeGit) -> None:

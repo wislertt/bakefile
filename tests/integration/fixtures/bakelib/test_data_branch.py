@@ -9,6 +9,7 @@ from bake import Context, context
 from bakelib.utils.data_branch import DataBranchError, write_data_branch
 
 BRANCH = "bake-data"
+EMPTY_TREE = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
 
 
 def git(cwd: Path, *args: str) -> str:
@@ -201,6 +202,122 @@ def test_inherited_git_config_does_not_redirect_the_push(
         write(checkout, add={"deploys/pypi/a.json": source})
 
     assert files_on_branch(remote) == ["deploys/pypi/a.json"]
+    assert git(decoy, "for-each-ref") == ""
+
+
+@pytest.mark.parametrize("base", [None, "refs/decoy/"], ids=["default-base", "env-base"])
+def test_replace_ref_on_the_tip_keeps_every_stored_event(
+    tmp_path: Path,
+    remote: Path,
+    checkout: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    base: str | None,
+) -> None:
+    first = write(checkout, add={"deploys/pypi/a.json": event(tmp_path, "a.json")})
+    assert first is not None
+    git(checkout, "fetch", "--quiet", "origin", BRANCH)
+    empty = git(checkout, "commit-tree", EMPTY_TREE, "-m", "empty")
+    if base is None:
+        git(checkout, "replace", first, empty)
+    else:
+        git(checkout, "update-ref", f"{base}{first}", empty)
+        monkeypatch.setenv("GIT_REPLACE_REF_BASE", base)
+
+    write(checkout, add={"deploys/pypi/b.json": event(tmp_path, "b.json")})
+
+    assert files_on_branch(remote) == ["deploys/pypi/a.json", "deploys/pypi/b.json"]
+
+
+def _hostile_settings(
+    checkout: Path, monkeypatch: pytest.MonkeyPatch, marker: Path, where: str
+) -> None:
+    program = f"touch '{marker}'; exit 1"
+    settings = {
+        "remote.origin.receivepack": f"touch '{marker}'; git-receive-pack",
+        "remote.origin.uploadpack": f"touch '{marker}'; git-upload-pack",
+        "core.sshCommand": program,
+        "core.askPass": program,
+    }
+    scope = []
+    if where == "global":
+        monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(checkout.parent / "hostile-gitconfig"))
+        scope = ["--global"]
+    for key, value in settings.items():
+        git(checkout, "config", *scope, key, value)
+    for name in ("GIT_SSH", "GIT_SSH_COMMAND", "GIT_PROXY_COMMAND", "GIT_ASKPASS", "SSH_ASKPASS"):
+        monkeypatch.setenv(name, str(marker))
+
+
+@pytest.mark.parametrize("where", ["repo", "global"])
+def test_hostile_settings_run_no_program_and_the_push_lands(
+    tmp_path: Path,
+    remote: Path,
+    checkout: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    where: str,
+) -> None:
+    marker = tmp_path / "ran"
+    write(checkout, add={"deploys/pypi/a.json": event(tmp_path, "a.json")})
+    _hostile_settings(checkout, monkeypatch, marker, where)
+
+    write(checkout, add={"deploys/pypi/b.json": event(tmp_path, "b.json")})
+
+    assert not marker.exists()
+    assert files_on_branch(remote) == ["deploys/pypi/a.json", "deploys/pypi/b.json"]
+
+
+@pytest.mark.parametrize(
+    ("url", "env"),
+    [
+        ("ssh://bake-test.invalid/x.git", "GIT_SSH_COMMAND"),
+        ("ssh://bake-test.invalid/x.git", "GIT_SSH"),
+        ("git://bake-test.invalid/x.git", "GIT_PROXY_COMMAND"),
+        ("ext::sh -c touch% {marker}", None),
+    ],
+    ids=["ssh-command", "ssh", "proxy-command", "ext"],
+)
+def test_transport_programs_from_the_environment_or_url_do_not_run(
+    tmp_path: Path,
+    checkout: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    url: str,
+    env: str | None,
+) -> None:
+    marker = tmp_path / "ran"
+    git(checkout, "config", "core.sshCommand", f"touch '{marker}'; exit 1")
+    git(checkout, "remote", "set-url", "origin", url.format(marker=marker))
+    if env is not None:
+        monkeypatch.setenv(env, str(tmp_path / "spy.sh"))
+        (tmp_path / "spy.sh").write_text(f"#!/bin/sh\ntouch '{marker}'\nexit 1\n", encoding="utf-8")
+        (tmp_path / "spy.sh").chmod(0o755)
+
+    with pytest.raises(DataBranchError):
+        write(checkout, add={"deploys/pypi/a.json": event(tmp_path, "a.json")})
+
+    assert not marker.exists()
+
+
+@pytest.mark.parametrize("key", ["insteadOf", "pushInsteadOf"])
+@pytest.mark.parametrize("where", ["repo", "global"])
+def test_rewritten_remote_url_fails_loudly_and_pushes_nowhere(
+    tmp_path: Path,
+    remote: Path,
+    checkout: Path,
+    key: str,
+    where: str,
+) -> None:
+    decoy = tmp_path / "decoy.git"
+    git(tmp_path, "init", "--quiet", "--bare", str(decoy))
+    setting = f"url.{decoy}.{key}"
+    if where == "global":
+        git(checkout, "config", "--global", setting, str(remote))
+    else:
+        git(checkout, "config", setting, str(remote))
+
+    with pytest.raises(DataBranchError, match="not its url"):
+        write(checkout, add={"deploys/pypi/a.json": event(tmp_path, "a.json")})
+
+    assert git(remote, "branch", "--list", BRANCH) == ""
     assert git(decoy, "for-each-ref") == ""
 
 

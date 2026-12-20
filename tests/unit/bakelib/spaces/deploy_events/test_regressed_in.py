@@ -271,3 +271,30 @@ def test_a_unit_tag_missing_on_origin_fails_naming_the_value(
 )
 def test_a_value_splits_into_its_unit_and_tag(value: str, split: tuple[str | None, str]) -> None:
     assert unit_and_tag(value) == split
+
+
+@pytest.mark.parametrize("separator", ["\r", "\x0c", "\x85", "\u2028"], ids=repr)
+def test_a_trailer_after_any_line_break_the_recorder_reads_is_checked(
+    tmp_path: Path, git: FakeGit, capsys: pytest.CaptureFixture, separator: str
+) -> None:
+    git.trailers = "Regressed-in: v9.9.9\n"
+
+    err = _fails(tmp_path, f"Tidy.{separator}{separator}Regressed-in: v9.9.9", capsys)
+
+    assert "v9.9.9 names a tag that does not exist on origin" in err
+    assert git.parsed == ["Tidy.\n\nRegressed-in: v9.9.9\n"]
+
+
+def test_every_git_call_raises_on_failure(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    fake = FakeGit(trailers="Regressed-in: v1.2.3\n", remote_tags=("v1.2.3",))
+    checks: list[object] = []
+
+    def run(_self: Context, cmd: list[str], **kwargs: Any) -> subprocess.CompletedProcess:
+        checks.append(kwargs.get("check"))
+        return fake.run(cmd, **kwargs)
+
+    monkeypatch.setattr(Context, "run", run)
+
+    _check(tmp_path, "Fix the parser.\n\nRegressed-in: v1.2.3\n")
+
+    assert checks == [True, True]

@@ -123,3 +123,26 @@ def test_a_unit_tag_on_origin_passes_where_a_bare_one_fails(
     assert "write it as <unit>@v1.2.3, with one of: api, web" in " ".join(
         strip_ansi(capsys.readouterr().err).split()
     )
+
+
+@pytest.mark.parametrize("separator", ["\r", "\x0c", "\x85", "\u2028"], ids=repr)
+def test_a_trailer_after_a_unicode_line_break_is_checked(
+    repo: Path, capsys: pytest.CaptureFixture, separator: str
+) -> None:
+    err = _error(repo, f"Tidy.{separator}{separator}Regressed-in: v9.9.9", capsys)
+
+    assert "v9.9.9 names a tag that does not exist on origin" in err
+
+
+def test_unreachable_origin_fails_as_a_git_error_not_a_missing_tag(
+    repo: Path, capsys: pytest.CaptureFixture
+) -> None:
+    _git(repo, "remote", "set-url", "origin", str(repo.parent / "missing.git"))
+
+    with pytest.raises(typer.Exit) as exit_info:
+        _check(repo, "Fix.\n\nRegressed-in: v1.2.3\n")
+
+    err = strip_ansi(capsys.readouterr().err)
+    assert exit_info.value.exit_code == 128
+    assert "git ls-remote" in err
+    assert "does not exist on origin" not in err
