@@ -234,7 +234,7 @@ The orphan branch, `bake-data` by default (`bake_data_branch`), that holds only 
 _Avoid_: events branch
 
 **CI context**:
-What bake reads from the CI that runs it to record and report deploy events: the run's identity and URL, the summary file, the committer and the pull request ref, given by `_get_ci_context()`.
+What bake reads from the CI that runs it to record and report deploy events: the run's identity and URL, the CI's server URL, whether an event name is a pull request's, the recorded run's trigger, the summary file, the committer and the pull request ref, given by `_get_ci_context()`.
 _Avoid_: CI provider, CI adapter
 
 ## Secrets

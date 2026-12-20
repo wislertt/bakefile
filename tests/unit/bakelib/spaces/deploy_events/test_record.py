@@ -1,4 +1,4 @@
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -8,9 +8,15 @@ import typer
 from bake import context
 from bake.ui.logger import strip_ansi
 from bake.utils.settings import bake_settings
+from bakelib.spaces.base.ci_context import CiContext, CiRun
 from bakelib.spaces.deploy_events import DeployEventsSpace, record
 from bakelib.spaces.deploy_events.event import MAX_EVENT_BYTES, DeployEvent
-from bakelib.utils.data_branch import DEFAULT_IDENTITY
+from bakelib.spaces.github_actions.ci_context import (
+    TRIGGER_BRANCH_ENV,
+    TRIGGER_EVENT_ENV,
+    GitHubActionsContext,
+)
+from bakelib.utils.data_branch import DEFAULT_IDENTITY, ExistingPathsError
 
 SHA = "a" * 40
 PYPI_PATH = "deploys/pypi/20261219T103000Z-1.2.3-deployed-123456.json"
@@ -34,10 +40,29 @@ def _event(**changes: Any) -> DeployEvent:
     return DeployEvent(**{**fields, **changes})
 
 
+class RecordingJob(CiContext):
+    def run(self) -> CiRun:
+        return CiRun(repo="octo/widgets", server_url="https://github.com")
+
+    def is_pull_request(self, event_name: str) -> bool:
+        return event_name == "pull_request"
+
+    def trigger_problem(self, event_name: str, ref: str) -> str | None:
+        if (event_name, ref) == ("push", "refs/heads/main"):
+            return None
+        return f"{event_name} {ref} is not the recorded run's"
+
+
+@pytest.fixture
+def in_ci(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(DeployEventsSpace, "_get_ci_context", lambda _: RecordingJob())
+
+
 class FakeHelper:
     def __init__(self) -> None:
         self.calls: list[dict[str, Any]] = []
         self.commit: str | None = "c" * 40
+        self.held: list[str] = []
 
     def __call__(self, ctx: Any, branch: str, **kwargs: Any) -> str | None:
         _ = ctx
@@ -48,8 +73,11 @@ class FakeHelper:
                 "message": kwargs["message"],
                 "files": files,
                 "identity": kwargs["identity"],
+                "overwrite": kwargs["overwrite"],
             }
         )
+        if self.held:
+            raise ExistingPathsError(branch, self.held)
         return self.commit
 
 
@@ -163,12 +191,41 @@ def test_an_event_of_another_run_is_refused_and_nothing_is_recorded(
 def test_the_github_actions_bot_commits_on_github_actions(
     tmp_path: Path, helper: FakeHelper, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(bake_settings, "github_actions", True)
+    monkeypatch.setattr(DeployEventsSpace, "_get_ci_context", lambda _: GitHubActionsContext())
+    for name, value in {
+        "GITHUB_REPOSITORY": "octo/widgets",
+        "GITHUB_SERVER_URL": "https://github.com",
+        TRIGGER_EVENT_ENV: "push",
+        TRIGGER_BRANCH_ENV: "main",
+    }.items():
+        monkeypatch.setenv(name, value)
     _write(tmp_path, "a.json", _event().to_json())
 
     _record(tmp_path)
 
     assert helper.calls[0]["identity"].name == "github-actions[bot]"
+
+
+def test_a_pull_request_run_s_event_claiming_a_push_to_main_is_refused_on_github_actions(
+    tmp_path: Path,
+    helper: FakeHelper,
+    capsys: pytest.CaptureFixture,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(DeployEventsSpace, "_get_ci_context", lambda _: GitHubActionsContext())
+    for name, value in {
+        "GITHUB_REPOSITORY": "octo/widgets",
+        "GITHUB_SERVER_URL": "https://github.com",
+        TRIGGER_EVENT_ENV: "pull_request",
+        TRIGGER_BRANCH_ENV: "feature",
+    }.items():
+        monkeypatch.setenv(name, value)
+    _write(tmp_path, "a.json", _event().to_json())
+
+    err = _refused(tmp_path, capsys)
+
+    assert "its event_name 'push' is not the run's 'pull_request'" in err
+    assert helper.calls == []
 
 
 def test_bake_commits_outside_ci(
@@ -294,4 +351,107 @@ def test_a_symlinked_folder_is_refused(
     err = _refused(tmp_path, capsys)
 
     assert "Refused deploy-events: it is a symlink" in err
+    assert helper.calls == []
+
+
+def test_stored_events_are_never_overwritten(tmp_path: Path, helper: FakeHelper) -> None:
+    _write(tmp_path, "a.json", _event().to_json())
+
+    _record(tmp_path)
+
+    assert helper.calls[0]["overwrite"] is False
+
+
+def test_an_event_the_branch_holds_with_other_content_is_refused(
+    tmp_path: Path, helper: FakeHelper, capsys: pytest.CaptureFixture
+) -> None:
+    helper.held = [PYPI_PATH]
+    _write(tmp_path, "a.json", _event().to_json())
+
+    err = _refused(tmp_path, capsys)
+
+    assert f"Refused {PYPI_PATH}: bake-data already holds another event at it" in err
+    assert "Recorded none of the deploy events." in err
+
+
+@pytest.mark.parametrize("run_id", ["", "12a"])
+def test_a_run_id_that_is_not_a_number_is_refused(
+    tmp_path: Path, helper: FakeHelper, capsys: pytest.CaptureFixture, run_id: str
+) -> None:
+    _write(tmp_path, "a.json", _event(run_id="", run_url="").to_json())
+
+    err = _refused(tmp_path, capsys, run_id=run_id)
+
+    assert f"Refused --run-id {run_id!r}: not a valid number" in err
+    assert helper.calls == []
+
+
+def test_an_event_from_the_future_is_refused(
+    tmp_path: Path, helper: FakeHelper, capsys: pytest.CaptureFixture
+) -> None:
+    later = datetime.now(UTC).replace(microsecond=0) + record.MAX_CLOCK_SKEW + timedelta(minutes=1)
+    future = _write(tmp_path, "a.json", _event(time=later).to_json())
+
+    err = _refused(tmp_path, capsys)
+
+    assert f"Refused {future.relative_to(tmp_path)}: its time {later:%Y-%m-%dT%H:%M:%SZ}" in err
+    assert helper.calls == []
+
+
+def test_an_event_within_the_clock_skew_is_recorded(tmp_path: Path, helper: FakeHelper) -> None:
+    soon = datetime.now(UTC).replace(microsecond=0) + record.MAX_CLOCK_SKEW - timedelta(minutes=1)
+    _write(tmp_path, "a.json", _event(time=soon).to_json())
+
+    _record(tmp_path)
+
+    assert len(helper.calls) == 1
+
+
+@pytest.mark.usefixtures("in_ci")
+def test_in_ci_an_event_of_the_recorded_run_is_recorded(tmp_path: Path, helper: FakeHelper) -> None:
+    _write(tmp_path, "a.json", _event(from_pull_request=False).to_json())
+    _write(tmp_path, "b.json", _event(kind="check-passed", run_url="").to_json())
+
+    _record(tmp_path, run_id="123456")
+
+    assert len(helper.calls[0]["files"]) == 2
+
+
+@pytest.mark.usefixtures("in_ci")
+@pytest.mark.parametrize(
+    ("changes", "reason"),
+    [
+        (
+            {
+                "repo": "evil/widgets",
+                "run_url": "https://github.com/evil/widgets/actions/runs/123456",
+            },
+            "its repo 'evil/widgets' is not 'octo/widgets'",
+        ),
+        (
+            {"run_url": "https://evil.example/octo/widgets/actions/runs/123456"},
+            "its run_url is not on https://github.com",
+        ),
+        ({"event_name": "pull_request"}, "pull_request refs/heads/main is not the recorded run's"),
+        ({"ref": "refs/heads/feature"}, "push refs/heads/feature is not the recorded run's"),
+        (
+            {"from_pull_request": True},
+            "its from_pull_request True disagrees with event_name 'push'",
+        ),
+    ],
+    ids=["repo", "run-url-host", "event-name", "ref", "from-pull-request"],
+)
+def test_in_ci_an_event_another_run_claims_is_refused(
+    tmp_path: Path,
+    helper: FakeHelper,
+    capsys: pytest.CaptureFixture,
+    changes: dict[str, Any],
+    reason: str,
+) -> None:
+    _write(tmp_path, "a.json", _event().to_json())
+    forged = _write(tmp_path, "b.json", _event(kind="check-passed", **changes).to_json())
+
+    err = _refused(tmp_path, capsys, run_id="123456")
+
+    assert f"Refused {forged.relative_to(tmp_path)}: {reason}" in err
     assert helper.calls == []

@@ -58,6 +58,8 @@ jobs:
             - name: record-deploy-events
               env:
                   RUN_ID: ${{ github.event.workflow_run.id }}
+                  WORKFLOW_RUN_EVENT: ${{ github.event.workflow_run.event }}
+                  WORKFLOW_RUN_HEAD_BRANCH: ${{ github.event.workflow_run.head_branch }}
               run: bake record-deploy-events --run-id "$RUN_ID"
 
     # additional jobs

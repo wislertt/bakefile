@@ -44,6 +44,7 @@ def test_json_form_has_every_field_with_empty_lead_time() -> None:
         "sha": SHA,
         "ref": "refs/heads/main",
         "event_name": "push",
+        "from_pull_request": None,
         "kind": "deployed",
         "time": "2026-12-19T10:30:00Z",
         "run_id": "123456",

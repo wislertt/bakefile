@@ -134,3 +134,24 @@ def test_events_of_another_run_record_none_and_the_named_run_records_as_bake(
     assert (
         git(remote, "log", "-1", "--format=%an <%ae>|%cn", BRANCH) == "bake <bake@localhost>|bake"
     )
+
+
+def test_a_re_run_that_changes_a_stored_event_records_none(
+    remote: Path, checkout: Path, capsys: pytest.CaptureFixture
+) -> None:
+    _events(checkout, ("pypi", "deployed"))
+    _record(checkout)
+    first = git(remote, "rev-parse", BRANCH)
+    changed = _event("pypi", "deployed").model_copy(update={"run_attempt": "2"})
+    (checkout / "deploy-events" / "pypi-deployed.json").write_text(
+        changed.to_json(), encoding="utf-8"
+    )
+
+    with pytest.raises(typer.Exit):
+        _record(checkout)
+
+    path = "deploys/pypi/20261219T103000Z-1.2.3-deployed-123456.json"
+    assert f"Refused {path}: {BRANCH} already holds another event at it" in strip_ansi(
+        capsys.readouterr().err
+    )
+    assert git(remote, "rev-parse", BRANCH) == first

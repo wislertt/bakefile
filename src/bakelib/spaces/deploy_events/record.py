@@ -1,13 +1,17 @@
 import tempfile
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 from bake import Context
-from bakelib.utils.data_branch import DEFAULT_IDENTITY, CommitIdentity, write_data_branch
+from bakelib.spaces.base.ci_context import NO_CI_CONTEXT, CiContext, CiRun
+from bakelib.utils.data_branch import ExistingPathsError, write_data_branch
 
-from .event import MAX_EVENT_BYTES, DeployEvent
+from .event import MAX_EVENT_BYTES, DeployEvent, check_number
 
 STORAGE_FOLDER = "deploys"
 NO_VALUE = "none"
+# a runner's clock may run ahead of the recording job's
+MAX_CLOCK_SKEW = timedelta(minutes=5)
 
 
 class RefusedEventsError(Exception):
@@ -34,18 +38,50 @@ def _read(path: Path) -> DeployEvent:
     return DeployEvent.from_json(path.read_bytes())
 
 
-def read_events(folder: Path, run_id: str | None = None) -> dict[str, DeployEvent]:
+def _foreign(event: DeployEvent, ci: CiContext, job: CiRun) -> str | None:
+    if event.repo != job.repo:
+        return f"its repo {event.repo!r} is not {job.repo!r}"
+    if event.run_url and event.run_url.partition(f"/{event.repo}/")[0] != job.server_url:
+        return f"its run_url is not on {job.server_url}"
+    pull_request = ci.is_pull_request(event.event_name)
+    if event.from_pull_request is not None and event.from_pull_request != pull_request:
+        return (
+            f"its from_pull_request {event.from_pull_request} disagrees with "
+            f"event_name {event.event_name!r}"
+        )
+    return ci.trigger_problem(event.event_name, event.ref)
+
+
+def _problem(
+    event: DeployEvent, run_id: str | None, ci: CiContext, job: CiRun, now: datetime
+) -> str | None:
+    if event.time > now + MAX_CLOCK_SKEW:
+        return f"its time {event.time:%Y-%m-%dT%H:%M:%SZ} is later than now"
+    if run_id is not None and event.run_id != run_id:
+        return f"its run_id {event.run_id!r} is not run {run_id}"
+    return _foreign(event, ci, job) if ci.is_ci else None
+
+
+def read_events(
+    folder: Path,
+    run_id: str | None = None,
+    *,
+    ci: CiContext = NO_CI_CONTEXT,
+    now: datetime | None = None,
+) -> dict[str, DeployEvent]:
     events: dict[str, DeployEvent] = {}
     sources: dict[str, Path] = {}
     problems: list[str] = []
+    job = ci.run()
+    now = now or datetime.now(UTC)
     for path in sorted(folder.iterdir()):
         try:
             event = _read(path)
         except ValueError as exc:
             problems.append(f"Refused {path}: {exc}")
             continue
-        if run_id is not None and event.run_id != run_id:
-            problems.append(f"Refused {path}: its run_id {event.run_id!r} is not run {run_id}")
+        if problem := _problem(event, run_id, ci, job, now):
+            problems.append(f"Refused {path}: {problem}")
             continue
         stored = storage_path(event)
         if stored in events and events[stored] != event:
@@ -64,13 +100,18 @@ def record_events(
     branch: str,
     *,
     run_id: str | None = None,
-    identity: CommitIdentity = DEFAULT_IDENTITY,
+    ci: CiContext = NO_CI_CONTEXT,
 ) -> tuple[int, str | None]:
+    if run_id is not None:
+        try:
+            check_number(run_id)
+        except ValueError:
+            raise RefusedEventsError([f"Refused --run-id {run_id!r}: not a valid number"]) from None
     if folder.is_symlink():
         raise RefusedEventsError([f"Refused {folder}: it is a symlink"])
     if not folder.is_dir():
         return 0, None
-    events = read_events(folder, run_id)
+    events = read_events(folder, run_id, ci=ci)
     if not events:
         return 0, None
     with tempfile.TemporaryDirectory(prefix="bake-deploy-events-") as scratch:
@@ -80,11 +121,20 @@ def record_events(
             local = Path(scratch) / f"{number}.json"
             local.write_text(event.to_json(), encoding="utf-8", newline="\n")
             add[path] = local
-        commit = write_data_branch(
-            ctx,
-            branch,
-            message=f"chore(deploy-events): record {len(add)} deploy events",
-            add=add,
-            identity=identity,
-        )
+        try:
+            commit = write_data_branch(
+                ctx,
+                branch,
+                message=f"chore(deploy-events): record {len(add)} deploy events",
+                add=add,
+                identity=ci.committer,
+                overwrite=False,
+            )
+        except ExistingPathsError as held:
+            raise RefusedEventsError(
+                [
+                    f"Refused {path}: {branch} already holds another event at it"
+                    for path in held.paths
+                ]
+            ) from None
     return len(add), commit

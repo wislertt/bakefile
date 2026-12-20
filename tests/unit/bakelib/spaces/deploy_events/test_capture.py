@@ -26,11 +26,12 @@ from bakelib import (
     RustLibSpace,
 )
 from bakelib.spaces.base import BaseSpace
+from bakelib.spaces.base.ci_context import NO_CI_CONTEXT, CiContext, CiRun
 from bakelib.spaces.base.deployable import DEPLOY_PHASES
 from bakelib.spaces.deploy_events import space as space_module
 from bakelib.spaces.deploy_events.changes import ShippedChanges
-from bakelib.spaces.deploy_events.ci import CiContext, CiRun
 from bakelib.spaces.deploy_events.event import Change, DeployEvent
+from bakelib.spaces.github_actions.ci_context import GitHubActionsContext
 from bakelib.spaces.lib.publisher import Publisher
 from bakelib.spaces.lib.space import BaseLibSpace
 from tests.utils.stepped import commands_ran, echo, invoke, plain_text
@@ -89,6 +90,12 @@ def github(
     _ = log_console
     monkeypatch.chdir(tmp_path)
     monkeypatch.setattr(bake_settings, "github_actions", True)
+    # as GitHubActionsSpace does, which these Spaces leave out
+    monkeypatch.setattr(
+        DeployEventsSpace,
+        "_get_ci_context",
+        lambda _: GitHubActionsContext() if bake_settings.github_actions else NO_CI_CONTEXT,
+    )
     for name, value in GITHUB_ENV.items():
         monkeypatch.setenv(name, value)
     with (
@@ -174,7 +181,7 @@ class LeadTimed(PlainFirst):
         event: DeployEvent,
         ci: CiContext,  # noqa: ARG002
     ) -> tuple[DeployEvent, tuple[str, ...]]:
-        raise AssertionError(f"no lead time without a readable {event.ref!r}")
+        raise AssertionError(f"no lead time without a readable sha {event.sha!r}")
 
 
 class PlainLast(Plain, DeployEventsSpace): ...
@@ -329,6 +336,7 @@ class TestDeployed:
             "sha": SHA,
             "ref": "refs/heads/main",
             "event_name": "push",
+            "from_pull_request": False,
             "kind": "deployed",
             "run_id": "4242",
             "run_attempt": "2",
@@ -644,16 +652,32 @@ class TestRecordFailures:
     ) -> None:
         monkeypatch.setenv("GITHUB_REF", "refs/heads/caf\u00e9@x")
 
-        result = invoke(LeadTimed(), ["deploy"], real_ctx)
+        result = invoke(PlainFirst(), ["deploy"], real_ctx)
 
         assert result.exit_code == 0, result.output
         (event,) = _events()
-        assert (event["ref"], event["repo"], event["lead_time_source"]) == (
-            "",
-            "octo/widgets",
-            "none",
-        )
+        assert (event["ref"], event["repo"]) == ("", "octo/widgets")
         assert "The deployed event has an empty ref: not a valid git ref" in _summary(real_ctx)
+
+    @pytest.mark.parametrize("variable", ["GITHUB_SERVER_URL", "GITHUB_REF", "GITHUB_EVENT_NAME"])
+    def test_a_field_lead_time_does_not_read_keeps_the_lead_time(
+        self, real_ctx: Context, monkeypatch: pytest.MonkeyPatch, variable: str
+    ) -> None:
+        monkeypatch.delenv(variable)
+
+        result = invoke(PlainFirst(), ["deploy"], real_ctx)
+
+        assert result.exit_code == 0, result.output
+        assert [event["lead_time_source"] for event in _events()] == ["git"]
+        assert "no lead time" not in _summary(real_ctx)
+
+    def test_an_unreadable_sha_drops_the_lead_time(self, real_ctx: Context) -> None:
+        failure = subprocess.CalledProcessError(128, ["git", "rev-parse", "HEAD"])
+        with patch.object(space_module, "_checked_out_sha", side_effect=failure):
+            result = invoke(LeadTimed(), ["deploy"], real_ctx)
+
+        assert result.exit_code == 0, result.output
+        assert [event["lead_time_source"] for event in _events()] == ["none"]
         assert "no lead time" not in _summary(real_ctx)
 
     def test_a_missing_run_id_empties_the_run_id_and_run_url(
@@ -732,9 +756,12 @@ class PipelineContext(CiContext):
             run_url="https://gitlab.example.com/group/sub/widgets/-/pipelines/77",
         )
 
+    def is_pull_request(self, event_name: str) -> bool:
+        return event_name == "merge_request_event"
+
 
 class OtherCi(PlainFirst):
-    def _get_ci_context(self) -> CiContext | None:
+    def _get_ci_context(self) -> CiContext:
         return PipelineContext()
 
 
@@ -748,10 +775,12 @@ class TestOtherCi:
 
         assert result.exit_code == 0, result.output
         (event,) = _events()
-        assert {key: event[key] for key in ("repo", "ref", "event_name", "run_id", "run_url")} == {
+        keys = ("repo", "ref", "event_name", "from_pull_request", "run_id", "run_url")
+        assert {key: event[key] for key in keys} == {
             "repo": "group/sub/widgets",
             "ref": "refs/merge-requests/7/head",
             "event_name": "merge_request_event",
+            "from_pull_request": True,
             "run_id": "77",
             "run_url": "https://gitlab.example.com/group/sub/widgets/-/pipelines/77",
         }
@@ -764,7 +793,7 @@ class TestOtherCi:
                 return dataclasses.replace(super().run(), run_url="ftp://x/group/sub/widgets/77")
 
         class BadUrlCi(PlainFirst):
-            def _get_ci_context(self) -> CiContext | None:
+            def _get_ci_context(self) -> CiContext:
                 return BadUrl()
 
         result = invoke(BadUrlCi(), ["deploy"], real_ctx)

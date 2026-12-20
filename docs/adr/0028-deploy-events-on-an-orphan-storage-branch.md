@@ -6,6 +6,7 @@ An opted-in repo keeps its deploy events in plain git, on a storage branch (`bak
 
 - No job holds both a publish token and push rights, so a compromised deploy step cannot write to the repo, and `record-deploy-events` holds no publish token.
 - No pull request's code runs with the write token, since `workflow_run` runs the default branch's code and reads the run's artifacts as data. GitHub starts it only once its file is on the default branch, so a repo's deploys before that record nothing.
+- The record command takes only events that name the recorded run, this repo, the CI's server, the run's event and branch, and a time no later than now, and never rewrites an event the branch holds, so a same-repo pull request run cannot pass its events off as a push to `main`.
 - A run cancelled after a deploy job uploaded its event is still recorded, since `workflow_run` fires on every conclusion.
 - The branch never merges with `main`, so a pull request never shows it and `main`'s history stays code only. `security.yml` keeps no exclusion for it: a push made with `GITHUB_TOKEN` starts no workflow run.
 - Every write is a non-force push, a compare-and-swap that retries from the new tip, so racing writers lose no file.

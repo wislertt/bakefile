@@ -8,8 +8,8 @@ import pytest
 from bake import Context
 from bake.cli.common.context import context
 from bakelib.spaces.deploy_events.changes import ShippedChanges, shipped_changes
-from bakelib.spaces.deploy_events.ci import GitHubActionsContext
 from bakelib.spaces.deploy_events.event import Change, DeployEvent
+from bakelib.spaces.github_actions.ci_context import GitHubActionsContext
 
 HEAD = "1" * 40
 PARENT = "2" * 40

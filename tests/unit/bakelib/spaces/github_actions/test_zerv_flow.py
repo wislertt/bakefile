@@ -6,6 +6,7 @@ import shlex
 import tomllib
 from importlib import resources
 from pathlib import Path
+from types import SimpleNamespace
 from typing import ClassVar, Literal
 from unittest.mock import patch
 
@@ -3091,6 +3092,21 @@ UPLOAD_EVENT = {
 RECORD_DEPLOY_EVENTS_WORKFLOW = ".github/workflows/record-deploy-events.yml"
 
 
+def _namespace(value: object) -> object:
+    if isinstance(value, dict):
+        return SimpleNamespace(**{key: _namespace(item) for key, item in value.items()})
+    return value
+
+
+# evaluates an if: of ==, !=, &&, || and string literals, the subset the record gate uses
+def _passes(condition: str, workflow_run: dict) -> bool:
+    body = condition.removeprefix("${{").removesuffix("}}")
+    assert set(re.findall(r"[!=&|]+", body)) <= {"==", "!=", "&&", "||"}, body
+    python = body.replace("&&", " and ").replace("||", " or ")
+    github = _namespace({"repository": "octo/widgets", "event": {"workflow_run": workflow_run}})
+    return bool(eval(python, {"__builtins__": {}}, {"github": github}))
+
+
 def _deploy_jobs_of(workflow: dict) -> dict[str, dict]:
     return {name: job for name, job in workflow["jobs"].items() if name.startswith("deploy-")}
 
@@ -3152,9 +3168,42 @@ class TestDeployEvents:
         }
         assert _step(job, "record-deploy-events") == {
             "name": "record-deploy-events",
-            "env": {"RUN_ID": "${{ github.event.workflow_run.id }}"},
+            "env": {
+                "RUN_ID": "${{ github.event.workflow_run.id }}",
+                "WORKFLOW_RUN_EVENT": "${{ github.event.workflow_run.event }}",
+                "WORKFLOW_RUN_HEAD_BRANCH": "${{ github.event.workflow_run.head_branch }}",
+            },
             "run": 'bake record-deploy-events --run-id "$RUN_ID"',
         }
+
+    @pytest.mark.parametrize(
+        ("event", "actor", "head_repository", "records"),
+        [
+            ("push", "User", "octo/widgets", True),
+            ("workflow_dispatch", "User", "octo/widgets", True),
+            ("push", "Bot", "octo/widgets", True),
+            ("workflow_dispatch", "Bot", "octo/widgets", True),
+            ("pull_request", "User", "octo/widgets", True),
+            ("pull_request", "Bot", "octo/widgets", False),
+            ("pull_request", "User", "fork/widgets", False),
+            ("push", "User", "fork/widgets", False),
+        ],
+    )
+    def test_the_record_job_s_gate_skips_forks_and_only_bot_pull_requests(
+        self, tmp_path: Path, event: str, actor: str, head_repository: str, *, records: bool
+    ) -> None:
+        workflow = yaml.safe_load(
+            _sync(RecordsBakefileDeploys, tmp_path)[RECORD_DEPLOY_EVENTS_WORKFLOW]
+        )
+        run = {
+            "event": event,
+            "head_branch": "main",
+            "head_repository": {"full_name": head_repository},
+            "actor": {"type": actor},
+            "triggering_actor": {"type": actor},
+        }
+
+        assert _passes(workflow["jobs"]["record-deploy-events"]["if"], run) is records
 
     @pytest.mark.parametrize("path", [CI, CD])
     def test_ci_and_cd_hold_no_record_job(self, tmp_path: Path, path: str) -> None:

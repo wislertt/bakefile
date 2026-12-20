@@ -34,7 +34,7 @@ hash = "sha256:2e5f6cbf112e7982c4a53a89515dd16b5d8eb9c227abcc5565245e24c7449704"
 
 [managed-content.".github/workflows/record-deploy-events.yml"]
 template = "bakelib.spaces.github_actions:record-deploy-events.yml"
-hash = "sha256:124a44023f425d48bdc2c9eaeb5a4a61dcf7553311925a512c06b9640faf83ba"
+hash = "sha256:4e9ed23e62ac1689449d91ffcab91d8c96c3320cdbe2b127590574478a08cc2f"
 
 [managed-content.".github/workflows/regressed-in.yml"]
 template = "bakelib.spaces.github_actions:regressed-in.yml"

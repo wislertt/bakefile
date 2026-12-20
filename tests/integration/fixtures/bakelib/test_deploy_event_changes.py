@@ -7,8 +7,8 @@ import pytest
 
 from bake import context
 from bakelib.spaces.deploy_events.changes import ShippedChanges, shipped_changes
-from bakelib.spaces.deploy_events.ci import GitHubActionsContext
 from bakelib.spaces.deploy_events.event import Change, DeployEvent
+from bakelib.spaces.github_actions.ci_context import GitHubActionsContext
 
 BRANCH = "bake-data"
 CO_AUTHORS = "\n\n---------\n\nCo-authored-by: A <a@example.com>\nCo-authored-by: B <b@example.com>"

@@ -12,17 +12,16 @@ import typer
 from bake import Skip, Step, StepOutcome, Steps, Warn, command, console
 from bake.steps.steps import StepFunction
 from bake.ui.run.step import exit_code_of
-from bake.utils.settings import bake_settings
+from bakelib.spaces.base.ci_context import CiContext
 from bakelib.spaces.base.deployable import (
     NO_CHECKS_STEP,
     SETTLE_PHASE,
     DeployCommand,
     _DeployableSpace,
 )
-from bakelib.utils.data_branch import DEFAULT_IDENTITY, CommitIdentity, write_data_branch
+from bakelib.utils.data_branch import write_data_branch
 
 from .changes import shipped_changes
-from .ci import CiContext, GitHubActionsContext
 from .event import (
     GIT_LEAD_TIME,
     DeployEvent,
@@ -42,6 +41,8 @@ from .report import month_period, old_event_paths, read_events, render_report
 DEPLOY_EVENTS_DIR = Path("deploy-events")
 RECORD_STEP = "record-event"
 PR_BODY_ENV = "PR_BODY"
+# the event fields shipped_changes reads
+LEAD_TIME_FIELDS = frozenset({"sha"})
 
 
 def _checked_out_sha() -> str:
@@ -78,7 +79,7 @@ class _Recorder:
 
     def record(self, kind: EventKind) -> StepOutcome | None:
         ci = self.space._get_ci_context()
-        if ci is None:
+        if not ci.is_ci:
             return Skip("events are recorded only in CI")
         if self.space.ctx.dry_run or self.dry_run:
             return Skip("a dry run records no event")
@@ -87,7 +88,7 @@ class _Recorder:
         except Exception as exc:
             return Warn(f"Recorded no {kind} event: {exc}")
         warnings = [f"The {kind} event has an empty {f}: {why}" for f, why in unreadable.items()]
-        if not unreadable:
+        if not LEAD_TIME_FIELDS & unreadable.keys():
             try:
                 event, notes = self.space._with_lead_time(event, ci)
             except Exception as exc:
@@ -135,10 +136,6 @@ def _publish(report: str, summary: Path | None, *, dry_run: bool) -> None:
         file.write(report)
 
 
-def _committer(ci: CiContext | None) -> CommitIdentity:
-    return ci.committer if ci else DEFAULT_IDENTITY
-
-
 def _record_phase(steps: Steps[Step]) -> str | None:
     phases = steps.phases
     if SETTLE_PHASE in phases[1:]:
@@ -153,9 +150,6 @@ class DeployEventsSpace(_DeployableSpace):
 
     def _records_deploy_events(self) -> bool:
         return True
-
-    def _get_ci_context(self) -> CiContext | None:
-        return GitHubActionsContext() if bake_settings.github_actions else None
 
     @command(
         help="Check the Regressed-in trailers of a pull request body. Regressed-in: vX.Y.Z "
@@ -184,14 +178,13 @@ class DeployEventsSpace(_DeployableSpace):
             typer.Option(help="Refuse every event whose run_id is not this CI run's id"),
         ] = None,
     ) -> None:
-        ci = self._get_ci_context()
         try:
             count, commit = record_events(
                 self.ctx,
                 DEPLOY_EVENTS_DIR,
                 self.bake_data_branch,
                 run_id=run_id,
-                identity=_committer(ci),
+                ci=self._get_ci_context(),
             )
         except RefusedEventsError as refused:
             for problem in refused.problems:
@@ -229,7 +222,7 @@ class DeployEventsSpace(_DeployableSpace):
         ci = self._get_ci_context()
         _publish(
             render_report(stored.events.values(), period, fix_window),
-            ci.summary_file() if ci else None,
+            ci.summary_file(),
             dry_run=self.ctx.dry_run,
         )
         if stored.tip is None:
@@ -246,7 +239,7 @@ class DeployEventsSpace(_DeployableSpace):
             self.bake_data_branch,
             message=f"chore(deploy-events): delete events older than {cutoff:%Y-%m-%d}",
             delete=old.__contains__,
-            identity=_committer(ci),
+            identity=ci.committer,
         )
         console.success(f"Deleted {len(old)} events older than {cutoff:%Y-%m-%d}")
 
@@ -318,6 +311,7 @@ class DeployEventsSpace(_DeployableSpace):
 
         repo = given("repo", check_repo)
         run_id = given("run_id", check_number)
+        event_name = given("event_name", check_event_name)
         # a URL naming a repo or run the event lacks would fail the event's own check
         named_run = run.run_url and repo and run_id
         event = DeployEvent(
@@ -326,7 +320,8 @@ class DeployEventsSpace(_DeployableSpace):
             version=version,
             sha=read("sha", _checked_out_sha, check_sha),
             ref=given("ref", check_ref),
-            event_name=given("event_name", check_event_name),
+            event_name=event_name,
+            from_pull_request=ci.is_pull_request(event_name) if event_name else None,
             kind=kind,
             time=datetime.now(UTC).replace(microsecond=0),
             run_id=run_id,

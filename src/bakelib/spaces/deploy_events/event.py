@@ -91,6 +91,8 @@ class DeployEvent(BaseModel):
     sha: Annotated[str, _empty_or(check_sha)]
     ref: Annotated[str, _empty_or(check_ref)]
     event_name: Annotated[str, _empty_or(check_event_name)]
+    # set by the CI context from event_name; None in events recorded before it existed
+    from_pull_request: bool | None = None
     kind: EventKind
     time: UtcTime
     run_id: Annotated[str, _empty_or(check_number)]

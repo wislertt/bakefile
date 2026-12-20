@@ -15,8 +15,8 @@ from .event import NO_LEAD_TIME, DeployEvent
 
 _MONTH = re.compile(r"(\d{4})-(0[1-9]|1[0-2])", re.ASCII)
 _SEMVER = re.compile(r"(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?(?:\+[0-9A-Za-z.-]+)?", re.ASCII)
-# a CI context gives event_name in GitHub's words, so a merge request pipeline is pull_request too
-_PR_EVENT_PREFIX = "pull_request"
+# an event recorded before from_pull_request existed came from GitHub Actions
+_LEGACY_PR_EVENT_PREFIX = "pull_request"
 
 
 class DeployKey(NamedTuple):
@@ -275,13 +275,19 @@ def dora_metrics(
     )
 
 
+def _from_pull_request(event: DeployEvent) -> bool:
+    if event.from_pull_request is not None:
+        return event.from_pull_request
+    return event.event_name.startswith(_LEGACY_PR_EVENT_PREFIX)
+
+
 def deploys_per_env(events: Iterable[DeployEvent], period: Period) -> dict[str, EnvDeploys]:
     table: dict[str, EnvDeploys] = {}
     for deploy in first_deploys(events):
         if not period.holds(deploy.time):
             continue
         row = table.get(deploy.env, EnvDeploys())
-        if deploy.event_name.startswith(_PR_EVENT_PREFIX):
+        if _from_pull_request(deploy):
             row = EnvDeploys(row.from_main, row.from_prs + 1)
         else:
             row = EnvDeploys(row.from_main + 1, row.from_prs)
