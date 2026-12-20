@@ -37,7 +37,6 @@ RENDERED = {
     "v1.2.2": "1.2.2",
     "1.0.0a1": "1.0.0-alpha.1",
     "1.0.0.post1": "1.0.0-post.1",
-    "1.0": "1.0",
 }
 
 
@@ -527,8 +526,8 @@ class TestRework:
             "1.1.0",
         ]
 
-    @pytest.mark.parametrize("version", ["release-1", "1.0"])
-    def test_a_version_zerv_cannot_render_as_semver_is_noted(self, version: str) -> None:
+    def test_a_version_zerv_cannot_render_as_semver_is_noted(self) -> None:
+        version = "release-1"
         events = [_deployed("2.0.0", 2, run_id="11"), _deployed(version, 3, run_id="12")]
 
         report = render_report(events, DECEMBER, WINDOW)
@@ -538,6 +537,15 @@ class TestRework:
             f"- Left out of the rollback rule: {version}, which zerv cannot render as SemVer.\n"
             in report
         )
+
+    def test_a_render_that_is_not_semver_is_noted(self, zerv_render: MagicMock) -> None:
+        zerv_render.side_effect = None
+        zerv_render.return_value = "not-semver"
+        events = [_deployed("1.1.0", 2, run_id="11"), _deployed("1.0.0", 3, run_id="12")]
+
+        report = render_report(events, DECEMBER, WINDOW)
+
+        assert "- Left out of the rollback rule: 1.1.0, 1.0.0, which zerv" in report
 
     def test_a_failing_zerv_finds_no_rollback(self, zerv_render: MagicMock) -> None:
         zerv_render.side_effect = zerv.BinaryNotFoundError("no zerv binary", "zerv")
