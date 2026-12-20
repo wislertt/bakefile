@@ -14,12 +14,22 @@ from tests.utils.startup_e2e import build_bakefile
 print(build_bakefile(Path(sys.argv[1])).wheel)
 ' "$run/built") >"$run/wheel.txt"
 wheel=$(cat "$run/wheel.txt")
-mkdir -p "$run/home" "$run/evidence"
+mkdir -p "$run/home" "$run/evidence" "$run/bin"
+# the caller's mise tools leave PATH, so uv comes back as a fallback after them
+mise_data="${MISE_DATA_DIR:-${XDG_DATA_HOME:-$HOME/.local/share}/mise}"
+uv_bin=$(command -v uv)
+case $uv_bin in */shims/*) uv_bin=$(mise which uv) ;; esac
+ln -sf "$uv_bin" "$run/bin/uv"
 cat >"$run/env.sh" <<ENV
 export HOME="$run/home"
-export PATH="$run/built/built/bin:\$PATH"
+export XDG_CONFIG_HOME="$run/home/.config" XDG_DATA_HOME="$run/home/.local/share"
+export XDG_CACHE_HOME="$run/home/.cache" XDG_STATE_HOME="$run/home/.local/state"
+for v in \$(env | sed -n 's/^\(_*MISE_[A-Za-z0-9_]*\)=.*/\1/p'); do unset "\$v"; done
+PATH=\$(printf '%s\n' "\$PATH" | tr ':' '\n' | grep -vF "$mise_data/" | paste -sd: -)
+export PATH="$run/built/built/bin:$run/home/.local/share/mise/shims:\$PATH:$run/bin"
+if [ -z "\${GITHUB_TOKEN:-}" ] && [ -n "\${GH_TOKEN:-}" ]; then export GITHUB_TOKEN="\$GH_TOKEN"; fi
 export BROWSER=/usr/bin/false
-export MISE_TRUSTED_CONFIG_PATHS="$run/leetcode-py"
+export MISE_TRUSTED_CONFIG_PATHS="$run/leetcode-py" MISE_CEILING_PATHS="$run"
 export NO_COLOR=1
 unset VIRTUAL_ENV
 ENV
