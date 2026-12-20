@@ -940,7 +940,8 @@ class TestDeployUnit:
         checked = invoke(space(), ["check-deploy"], real_ctx)
 
         assert deployed.exit_code == checked.exit_code == 0, deployed.output + checked.output
-        assert [(e["kind"], e["unit"]) for e in _events()] == [
+        # names sort by second, then kind: the two may straddle a second
+        assert sorted((e["kind"], e["unit"]) for e in _events()) == [
             ("check-passed", unit),
             ("deployed", unit),
         ]
