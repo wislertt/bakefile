@@ -338,7 +338,7 @@ repository_ids = { repository = "1078762196" }
 [[tools.node]]
 version = "26.15.1"
 backend = "core:node"
-specifiers = ["latest"]
+specifiers = ["lts"]
 
 [tools.node."platforms.linux-arm64"]
 checksum = "sha256:445cbe20f8dd106dabd470c81bcb0f7758684dac81dc2b68dffcb8af6de927b5"
