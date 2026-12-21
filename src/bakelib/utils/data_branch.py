@@ -18,8 +18,9 @@ MAX_ATTEMPTS = 32
 BACKOFF_BASE_SECONDS = 0.1
 BACKOFF_CAP_SECONDS = 4.0
 OBJECT_WRITE_ATTEMPTS = 5
-# Git for Windows fails its rename of a new object onto one a writer sharing the clone just stored
+# each stores a loose object, whose rename Git for Windows can lose to a writer sharing the clone
 _OBJECT_WRITERS = frozenset({"hash-object", "write-tree", "commit-tree"})
+_OBJECT_WRITE_RACE = re.compile(r"unable to write file .*: Permission denied")
 
 # an inherited value of any of these would redirect the write or run a program with the token
 _SCRUBBED_ENV = (
@@ -222,15 +223,17 @@ class _Git:
         stored_paths: bool = False,
     ) -> str:
         attempts = OBJECT_WRITE_ATTEMPTS if args[0] in _OBJECT_WRITERS else 1
-        for attempt in range(1, attempts + 1):
+        attempt = 1
+        result = self.run(*args, index=index, stdin=stdin, paths=paths, stored_paths=stored_paths)
+        while result.returncode != 0 and attempt < attempts and _lost_object_write(result):
+            _backoff(attempt)
+            attempt += 1
             result = self.run(
                 *args, index=index, stdin=stdin, paths=paths, stored_paths=stored_paths
             )
-            if result.returncode == 0:
-                return result.stdout.strip()
-            if attempt < attempts:
-                _backoff(attempt)
-        raise DataBranchError(self.branch, f"git {args[0]} failed: {result.stderr.strip()}")
+        if result.returncode != 0:
+            raise DataBranchError(self.branch, f"git {args[0]} failed: {result.stderr.strip()}")
+        return result.stdout.strip()
 
     def stdin_file(self, name: str, items: list[str], end: str = "\0") -> Path:
         path = self.scratch / name
@@ -415,6 +418,10 @@ def _remote_tip(git: _Git, remote: str) -> str | None:
         raise DataBranchError(
             git.branch, f"git ls-remote failed: {listed.stderr.strip()}"
         ) from None
+
+
+def _lost_object_write(result: subprocess.CompletedProcess[str]) -> bool:
+    return _OBJECT_WRITE_RACE.search(result.stderr) is not None
 
 
 def _backoff(attempt: int) -> None:
