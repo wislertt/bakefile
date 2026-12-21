@@ -6,6 +6,7 @@ from bake import Context
 from bake.ui.logger import strip_ansi
 from bakelib import BunSpace, NpmSpace, PythonSpace, RustSpace
 from bakelib.spaces.base import BaseSpace
+from tests.utils.misc import write_pyproject
 
 UV_SYNC = "uv sync --all-extras --all-groups --frozen"
 BUN_INSTALL = "bun install --frozen-lockfile"
@@ -36,6 +37,7 @@ class GivenInstallNpmSpace(GivenInstallSpace, NpmSpace): ...
 @pytest.fixture(autouse=True)
 def project(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     monkeypatch.chdir(tmp_path)
+    write_pyproject(tmp_path)
     return tmp_path
 
 

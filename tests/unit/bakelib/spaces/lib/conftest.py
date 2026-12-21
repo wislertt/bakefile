@@ -7,6 +7,7 @@ import pytest
 from bake import Context
 from bakelib.spaces.lib import registry
 from bakelib.spaces.lib.registry import RegistryRelease
+from tests.utils.misc import write_pyproject
 
 
 class FakeRegistry:
@@ -49,4 +50,5 @@ def fake_registry(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> FakeRegist
 
     monkeypatch.setattr(Context, "run", run)
     monkeypatch.chdir(tmp_path)
+    write_pyproject(tmp_path)
     return fake

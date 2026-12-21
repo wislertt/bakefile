@@ -77,6 +77,7 @@ class FakeGit:
         ref_format: tuple[int, str] | None = None,
         fails: str | None = None,
         fetch_failures: int = 0,
+        write_failures: dict[str, int] | None = None,
         listed: str = "",
         dropped: tuple[str, ...] = (),
         clobbered: tuple[str, ...] = (),
@@ -87,7 +88,11 @@ class FakeGit:
         urls: tuple[str, str] = (URL, URL),
         sha_fetch_refused: bool = False,
         tip_gone: bool = False,
+        settings: dict[str, str] | None = None,
+        sign_error: str | None = None,
     ) -> None:
+        self.settings = settings or {}
+        self.sign_error = sign_error
         self.sha_fetch_refused = sha_fetch_refused
         self.tip_gone = tip_gone
         self.tips = tips if tips is not None else [TIP]
@@ -99,6 +104,7 @@ class FakeGit:
         self.ref_format = ref_format
         self.fails = fails
         self.fetch_failures = fetch_failures
+        self.write_failures = dict(write_failures or {})
         self.listed = listed
         self.dropped = dropped
         self.clobbered = clobbered
@@ -137,6 +143,12 @@ class FakeGit:
             return done(
                 128, stderr="error: unable to write file .git/objects/65/65d8: Permission denied"
             )
+        if self.write_failures.get(args[0]):
+            self.write_failures[args[0]] -= 1
+            # Git for Windows renames onto the object a racing writer sharing the clone just wrote
+            return done(
+                128, stderr="error: unable to write file .git/objects/69/a88e: Permission denied"
+            )
         return self._answer(args, stdin or "")
 
     def _answer(self, args: list[str], stdin: str) -> subprocess.CompletedProcess[str]:
@@ -144,8 +156,14 @@ class FakeGit:
             case "check-ref-format":
                 code, out = self.ref_format or (0, args[-1])
                 return done(code, out + "\n")
-            case "config":
+            case "config" if args[-1] == "remote.origin.url":
                 return done(0, self.url + "\n")
+            case "config" if args[-1] in self.settings and "--type=bool" in args:
+                return self._bool(args[-1])
+            case "config" if args[-1] in self.settings:
+                return done(0, self.settings[args[-1]] + "\n")
+            case "config":
+                return done(1)
             case "remote":
                 return done(0, self.urls["--push" in args] + "\n")
             case "symbolic-ref":
@@ -178,12 +196,22 @@ class FakeGit:
                 return done(0, self.tree + "\n")
             case "rev-parse":
                 return done(0, self.tip_tree + "\n")
+            case "commit-tree" if "-S" in args and self.sign_error is not None:
+                return done(1, stderr=self.sign_error)
             case "commit-tree":
                 return done(0, f"commit{len(self.commands('commit-tree'))}\n")
             case "push":
                 return self._push()
             case _:
                 return done()
+
+    def _bool(self, key: str) -> subprocess.CompletedProcess[str]:
+        value = self.settings[key]
+        if value in {"true", "yes", "on", "1"}:
+            return done(0, "true\n")
+        if value in {"false", "no", "off", "0"}:
+            return done(0, "false\n")
+        return done(128, stderr=f"fatal: bad boolean config value '{value}' for '{key}'\n")
 
     def _tip(self) -> subprocess.CompletedProcess[str]:
         tip = self.tips.pop(0) if len(self.tips) > 1 else self.tips[0]
@@ -426,6 +454,93 @@ def test_the_commit_carries_the_given_identity(
 
     (commit,) = [kwargs["env"] for args, kwargs, _ in fake.calls if args[0] == "commit-tree"]
     assert (commit["GIT_AUTHOR_NAME"], commit["GIT_COMMITTER_EMAIL"]) == identity
+
+
+SIGNER = {"commit.gpgsign": "true"}
+
+
+def test_a_checkout_that_signs_commits_signs_with_git_s_own_identity(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, source: Path
+) -> None:
+    fake = FakeGit(settings=SIGNER)
+
+    write(tmp_path, fake, monkeypatch, add={"deploys/a.json": source})
+
+    assert fake.commands("commit-tree") == [
+        ["commit-tree", "-S", "new-tree", "-p", TIP, "-m", "record"]
+    ]
+    (commit,) = [kwargs["env"] for args, kwargs, _ in fake.calls if args[0] == "commit-tree"]
+    assert (
+        not {
+            "GIT_AUTHOR_NAME",
+            "GIT_AUTHOR_EMAIL",
+            "GIT_COMMITTER_NAME",
+            "GIT_COMMITTER_EMAIL",
+        }
+        & commit.keys()
+    )
+
+
+@pytest.mark.parametrize("settings", [{"commit.gpgsign": "false"}, {}])
+def test_a_checkout_that_does_not_sign_commits_writes_unsigned_as_bake(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, source: Path, settings: dict[str, str]
+) -> None:
+    fake = FakeGit(settings=settings)
+
+    write(tmp_path, fake, monkeypatch, add={"deploys/a.json": source})
+
+    assert fake.commands("commit-tree") == [["commit-tree", "new-tree", "-p", TIP, "-m", "record"]]
+    (commit,) = [kwargs["env"] for args, kwargs, _ in fake.calls if args[0] == "commit-tree"]
+    assert commit["GIT_COMMITTER_EMAIL"] == "bake@localhost"
+
+
+@pytest.mark.parametrize("value", ["ture", "maybe"])
+def test_a_bad_commit_gpgsign_value_is_refused_before_any_push(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, source: Path, value: str
+) -> None:
+    fake = FakeGit(settings={"commit.gpgsign": value})
+
+    with pytest.raises(DataBranchError) as raised:
+        write(tmp_path, fake, monkeypatch, add={"deploys/a.json": source})
+
+    assert str(raised.value) == (
+        f"Could not write to branch '{BRANCH}': "
+        f"fatal: bad boolean config value '{value}' for 'commit.gpgsign'"
+    )
+    assert fake.commands("commit-tree") == []
+    assert fake.commands("push") == []
+
+
+def test_a_failed_signature_is_one_line_naming_the_signer_s_cause(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, source: Path
+) -> None:
+    fake = FakeGit(
+        settings=SIGNER,
+        sign_error="error: gpg failed to sign the data:\ngpg: signing failed: No pinentry\n\n",
+    )
+
+    with pytest.raises(DataBranchError) as raised:
+        write(tmp_path, fake, monkeypatch, add={"deploys/a.json": source})
+
+    assert str(raised.value) == (
+        f"Could not write to branch '{BRANCH}': git could not sign the commit "
+        "(commit.gpgsign is true): error: gpg failed to sign the data; "
+        "gpg: signing failed: No pinentry"
+    )
+    assert fake.commands("push") == []
+
+
+def test_a_failed_signature_with_no_output_says_so(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, source: Path
+) -> None:
+    fake = FakeGit(settings=SIGNER, sign_error="")
+
+    with pytest.raises(DataBranchError) as raised:
+        write(tmp_path, fake, monkeypatch, add={"deploys/a.json": source})
+
+    assert str(raised.value).endswith(
+        "git could not sign the commit (commit.gpgsign is true): no output from the signer"
+    )
 
 
 def test_later_write_builds_on_the_fetched_tip(
@@ -864,12 +979,29 @@ def test_unreachable_remote_stops_with_git_message(
 
 
 def test_failed_plumbing_command_stops_with_git_message(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, source: Path
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, source: Path, sleeps: list[float]
 ) -> None:
     fake = FakeGit(fails="commit-tree")
 
     with pytest.raises(DataBranchError, match="git commit-tree failed: fatal: commit-tree broke"):
         write(tmp_path, fake, monkeypatch, add={"deploys/a.json": source})
+
+    assert len(fake.commands("commit-tree")) == 1
+    assert sleeps == []
+    assert fake.commands("push") == []
+
+
+@pytest.mark.parametrize("command", ["hash-object", "write-tree"])
+def test_an_object_writer_failing_for_another_reason_runs_once(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, source: Path, sleeps: list[float], command: str
+) -> None:
+    fake = FakeGit(fails=command)
+
+    with pytest.raises(DataBranchError, match=f"git {command} failed: fatal: {command} broke"):
+        write(tmp_path, fake, monkeypatch, add={"deploys/a.json": source})
+
+    assert len(fake.commands(command)) == 1
+    assert sleeps == []
 
 
 def test_failed_fetch_is_retried_after_a_backoff_and_lands(
@@ -882,6 +1014,31 @@ def test_failed_fetch_is_retried_after_a_backoff_and_lands(
     assert len(sleeps) == 2
     assert 0 <= sleeps[0] <= 0.1
     assert 0 <= sleeps[1] <= 0.2
+
+
+@pytest.mark.parametrize("command", ["hash-object", "write-tree", "commit-tree"])
+def test_an_object_write_lost_to_a_writer_sharing_the_clone_is_retried_and_lands(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, source: Path, sleeps: list[float], command: str
+) -> None:
+    fake = FakeGit(write_failures={command: 1})
+
+    assert write(tmp_path, fake, monkeypatch, add={"deploys/a.json": source}) is not None
+    first, retry = fake.stdin_of(command)
+    assert retry == first
+    assert len(fake.commands("push")) == 1
+    assert len(sleeps) == 1
+
+
+def test_an_object_write_lost_on_every_try_stops_with_git_message(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, source: Path, sleeps: list[float]
+) -> None:
+    fake = FakeGit(write_failures={"hash-object": 5})
+
+    with pytest.raises(DataBranchError, match=r"git hash-object failed: .*Permission denied"):
+        write(tmp_path, fake, monkeypatch, add={"deploys/a.json": source})
+
+    assert fake.stdin_of("hash-object") == [f"{source}\n"] * 5
+    assert len(sleeps) == 4
 
 
 def test_fetch_failing_every_try_stops_with_git_message(

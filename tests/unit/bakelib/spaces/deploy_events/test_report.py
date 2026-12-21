@@ -35,7 +35,7 @@ from bakelib.spaces.github_actions import ZERV_FLOW_PYTHON_LIB, ZervFlowGitHubAc
 from bakelib.spaces.github_actions.ci_context import GitHubActionsContext
 from bakelib.spaces.github_actions.zerv_flow import DEPLOY_REPORT
 from bakelib.spaces.python import PythonLibSpace
-from bakelib.utils.data_branch import DataBranchWrite, TreeEntry
+from bakelib.utils.data_branch import DataBranchError, DataBranchWrite, TreeEntry
 from tests.utils.git import without_git_options
 
 WINDOW = timedelta(days=14)
@@ -1598,6 +1598,22 @@ def test_prune_says_so_when_the_branch_no_longer_held_the_files(
     assert out.endswith(
         "Nothing to delete: the branch no longer held these files.\n" + PRETTY_PRUNED
     )
+
+
+def test_a_prune_the_branch_refuses_fails_with_one_error_after_the_report(
+    stored: MagicMock, write: MagicMock, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _ = stored
+    write.side_effect = DataBranchError("bake-data", "git could not sign the commit", hint=False)
+
+    with pytest.raises(typer.Exit) as exited:
+        _report(prune=True)
+
+    out, err = capsys.readouterr()
+    assert exited.value.exit_code == 1
+    assert out.startswith("## Deploy report for 2026-12: Early figures\n")
+    assert "Pruned" not in out
+    assert "Could not write to branch 'bake-data': git could not sign the commit" in strip_ansi(err)
 
 
 @pytest.mark.parametrize("prune", [False, True])

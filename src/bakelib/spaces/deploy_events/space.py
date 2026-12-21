@@ -7,7 +7,7 @@ import typer
 
 from bake import Step, Steps, command, console
 from bakelib.spaces.base.deployable import _DeployUnitSpace
-from bakelib.utils.data_branch import write_data_branch
+from bakelib.utils.data_branch import DataBranchError, write_data_branch
 from bakelib.utils.deploy_units import SubDeployUnitsHook, require_valid_deploy_units
 
 from .capture import StorageBranchSetting
@@ -167,14 +167,19 @@ class RootDeployEventsSpace(_DeployUnitSpace, StorageBranchSetting, SubDeployUni
                 dry_run=True,
             )
             return
-        written = write_data_branch(
-            self.ctx,
-            branch,
-            folder=STORAGE_FOLDER,
-            message=f"chore(deploy-events): prune {file_count(len(doomed))} from {STORAGE_FOLDER}/",
-            delete={stored.entries[path] for path in doomed}.__contains__,
-            identity=ci.committer,
-        )
+        message = f"chore(deploy-events): prune {file_count(len(doomed))} from {STORAGE_FOLDER}/"
+        try:
+            written = write_data_branch(
+                self.ctx,
+                branch,
+                folder=STORAGE_FOLDER,
+                message=message,
+                delete={stored.entries[path] for path in doomed}.__contains__,
+                identity=ci.committer,
+            )
+        except DataBranchError as exc:
+            console.error(str(exc), markup=False)
+            raise typer.Exit(1) from None
         _publish(
             render_pruned(branch, doomed, written.commit, done=True),
             lambda: print_pruned(branch, doomed, written.commit, done=True),
