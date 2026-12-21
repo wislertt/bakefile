@@ -84,10 +84,10 @@ _AnyEntry = GitHubLabel | GitHubRepositorySetting | GitHubRuleset
 
 
 def entry_key(entry: _AnyEntry) -> str:
-    # GitHub keeps one label per name regardless of case
-    if isinstance(entry, GitHubLabel):
+    # names compare regardless of case, as GitHub does for labels
+    if isinstance(entry, GitHubLabel | GitHubRuleset):
         return entry.name.casefold()
-    return entry.name if isinstance(entry, GitHubRuleset) else entry.key
+    return entry.key
 
 
 def describe_entry(entry: _AnyEntry) -> str:
@@ -95,7 +95,10 @@ def describe_entry(entry: _AnyEntry) -> str:
         return f"{entry.name!r} (colour {entry.color!r}, description {entry.description!r})"
     if isinstance(entry, GitHubRuleset):
         excluded = f" except {list(entry.exclude)}" if entry.exclude else ""
-        return f"{entry.target} {list(entry.include)}{excluded} with rules {list(entry.rules)}"
+        return (
+            f"{entry.name!r} on {entry.target} {list(entry.include)}{excluded} with rules "
+            f"{list(entry.rules)}"
+        )
     return repr(entry.value)
 
 

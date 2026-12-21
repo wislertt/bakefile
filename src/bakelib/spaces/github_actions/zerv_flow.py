@@ -373,7 +373,7 @@ def _show(block: str, dropped: str, declared: Mapping[str, str]) -> str:
 
 
 def _check_block_jobs(
-    workflow_name: str, declared: Mapping[str, str], blocks: Mapping[str, str]
+    workflow_name: str, declared: Mapping[str, str], blocks: Mapping[str, str], _text: str
 ) -> None:
     seen: dict[str, str] = {}
     # only the section blocks hold jobs; the others are pins

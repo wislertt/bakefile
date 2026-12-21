@@ -1,5 +1,6 @@
 import contextlib
 import fnmatch
+from dataclasses import replace
 from pathlib import Path
 from typing import Any, ClassVar
 
@@ -16,11 +17,13 @@ from bakelib import (
     RootDeployEventsSpace,
     SquashMergeGitHubSettingsSpace,
 )
-from bakelib.spaces.github_settings.space import RELEASE_TAGS_RULESET
+from bakelib.managed_content import ManagedContentError
+from bakelib.spaces.github_settings.space import RELEASE_TAGS_RULESET, _check_file
 from tests.utils.cli import exit_code
 from tests.utils.sync import sync_error
 
 SETTINGS = ".github/settings.yml"
+DELETE_BRANCH = {"delete_branch_on_merge": True}
 
 
 class ManagedSpace(GitHubSettingsSpace):
@@ -43,11 +46,52 @@ def _settings(project: Path) -> Any:
 
 
 class TestBareSpace:
-    def test_writes_null_repository_and_labels(self, ctx: Context, project: Path) -> None:
+    def test_writes_delete_branch_on_merge_and_null_labels_and_rulesets(
+        self, ctx: Context, project: Path
+    ) -> None:
         with ctx:
             ManagedSpace().managed_content_sync()
 
-        assert _settings(project) == {"repository": None, "labels": None}
+        # the app skips a null section; an empty list would delete every label or ruleset
+        assert _settings(project) == {"repository": DELETE_BRANCH, "labels": None, "rulesets": None}
+
+    @pytest.mark.parametrize("value", ["true", "false"])
+    def test_delete_branch_on_merge_written_in_the_repository_block_says_how_to_keep_it(
+        self, ctx: Context, project: Path, capsys: pytest.CaptureFixture, value: str
+    ) -> None:
+        with ctx:
+            ManagedSpace().managed_content_sync()
+            _write_in_block(
+                project,
+                "    # your own repository settings go below\n",
+                f"    delete_branch_on_merge: {value}\n",
+            )
+        err = sync_error(ManagedSpace, project, capsys, records_edits=True)
+
+        assert "declared true by GitHubSettingsSpace; for true, delete the written line" in err
+        assert "for false, keep it and override `_get_github_repository_settings()`" in err
+
+    def test_following_the_delete_branch_on_merge_hint_keeps_false(
+        self, ctx: Context, project: Path, capsys: pytest.CaptureFixture
+    ) -> None:
+        class KeepBranches(ManagedSpace):
+            def _get_github_repository_settings(self) -> list[GitHubRepositorySetting]:
+                declared = super()._get_github_repository_settings()
+                return [s for s in declared if s.key != "delete_branch_on_merge"]
+
+        with ctx:
+            ManagedSpace().managed_content_sync()
+            _write_in_block(
+                project,
+                "    # your own repository settings go below\n",
+                "    delete_branch_on_merge: false\n",
+            )
+        sync_error(ManagedSpace, project, capsys, records_edits=True)
+
+        with context(chdir=project, dry_run=False):
+            KeepBranches().managed_content_sync()
+
+        assert _settings(project)["repository"] == {"delete_branch_on_merge": False}
 
 
 class ManagedSquashMergeSpace(SquashMergeGitHubSettingsSpace):
@@ -55,9 +99,7 @@ class ManagedSquashMergeSpace(SquashMergeGitHubSettingsSpace):
 
 
 class TestSquashMergeSpace:
-    def test_writes_the_five_squash_merge_settings_sorted(
-        self, ctx: Context, project: Path
-    ) -> None:
+    def test_writes_the_squash_merge_settings_sorted(self, ctx: Context, project: Path) -> None:
         with ctx:
             ManagedSquashMergeSpace().managed_content_sync()
 
@@ -67,10 +109,12 @@ class TestSquashMergeSpace:
                 "allow_merge_commit": False,
                 "allow_rebase_merge": False,
                 "allow_squash_merge": True,
+                "delete_branch_on_merge": True,
                 "squash_merge_commit_message": "COMMIT_MESSAGES",
                 "squash_merge_commit_title": "PR_TITLE",
             },
             "labels": None,
+            "rulesets": None,
         }
         assert list(settings["repository"]) == sorted(settings["repository"])
 
@@ -129,11 +173,16 @@ class TestDeclared:
             DeployThenBug().managed_content_sync()
 
         assert _settings(project) == {
-            "repository": {"allow_squash_merge": True, "squash_merge_commit_title": "PR_TITLE"},
+            "repository": {
+                "allow_squash_merge": True,
+                **DELETE_BRANCH,
+                "squash_merge_commit_title": "PR_TITLE",
+            },
             "labels": [
                 {"name": "bug", "color": "d73a4a", "description": BUG.description},
                 {"name": "deploy", "color": "0e8a16", "description": DEPLOY.description},
             ],
+            "rulesets": None,
         }
 
     def test_the_file_does_not_depend_on_base_order(
@@ -180,6 +229,7 @@ class TestValuesYamlWouldMisread:
                 {"name": "@team", "color": "ffffff", "description": "# not a comment"},
                 {"name": "on", "color": "000000", "description": "true"},
             ],
+            "rulesets": None,
         }
 
     def test_text_is_always_quoted_and_other_values_never(
@@ -238,7 +288,11 @@ class TestSameDeclarationsTwice:
 
         settings = _settings(project)
         assert [label["name"].casefold() for label in settings["labels"]] == ["bug", "deploy"]
-        assert list(settings["repository"]) == ["allow_squash_merge", "squash_merge_commit_title"]
+        assert list(settings["repository"]) == [
+            "allow_squash_merge",
+            "delete_branch_on_merge",
+            "squash_merge_commit_title",
+        ]
 
 
 class TestDropAndReplace:
@@ -251,7 +305,7 @@ class TestDropAndReplace:
 
         settings = _settings(project)
         assert [label["name"] for label in settings["labels"]] == ["bug"]
-        assert settings["repository"] == {"allow_squash_merge": True}
+        assert settings["repository"] == {"allow_squash_merge": True, **DELETE_BRANCH}
 
     def test_a_bakebook_replaces_a_declared_label(self, ctx: Context, project: Path) -> None:
         with ctx:
@@ -270,7 +324,7 @@ class TestRepoEdits:
             text = path.read_text()
             text = text.replace(
                 "    # your own repository settings go below\n",
-                "    # your own repository settings go below\n    delete_branch_on_merge: true\n",
+                "    # your own repository settings go below\n    has_wiki: false\n",
             )
             text = text.replace(
                 "    # your own labels go below\n",
@@ -285,7 +339,7 @@ class TestRepoEdits:
 
         assert path.read_text() == text
         settings = _settings(project)
-        assert settings["repository"]["delete_branch_on_merge"] is True
+        assert settings["repository"]["has_wiki"] is False
         assert [label["name"] for label in settings["labels"]] == ["deploy", "good first issue"]
         assert settings["branches"] == [{"name": "main", "protection": None}]
 
@@ -340,6 +394,7 @@ class TestDeclarationClash:
 
         assert _settings(project)["repository"] == {
             "SQUASH_MERGE_COMMIT_TITLE": "COMMIT_OR_PR_TITLE",
+            **DELETE_BRANCH,
             "squash_merge_commit_title": "PR_TITLE",
         }
 
@@ -408,25 +463,60 @@ class TestBlockClash:
         assert "DeploySpace" in err
         assert "_get_github_repository_settings()" in err
 
-    def test_the_repo_block_is_not_read(self, ctx: Context, project: Path) -> None:
-        path = project / SETTINGS
+    def test_a_top_level_key_written_twice_fails_naming_both_lines(
+        self, ctx: Context, project: Path, capsys: pytest.CaptureFixture
+    ) -> None:
         with ctx:
             DeploySpace().managed_content_sync()
-            text = path.read_text() + "labels:\n    - name: deploy\n"
-            path.write_text(text)
-            DeploySpace().managed_content_sync()
+            (project / SETTINGS).write_text(
+                (project / SETTINGS).read_text() + "labels:\n    - name: deploy\n"
+            )
+        err = sync_error(DeploySpace, project, capsys, records_edits=True)
 
-        assert path.read_text() == text
+        assert "the top-level key 'labels' would be in the file twice (lines 7 and 17)" in err
 
-    def test_a_block_yaml_cannot_read_is_kept_as_written(self, ctx: Context, project: Path) -> None:
-        path = project / SETTINGS
+    def test_a_column_0_rulesets_key_in_the_labels_block_fails(
+        self, ctx: Context, project: Path, capsys: pytest.CaptureFixture
+    ) -> None:
         with ctx:
             DeploySpace().managed_content_sync()
-            _write_in_block(project, "    # your own labels go below\n", "    - name: [deploy\n")
-            text = path.read_text()
-            DeploySpace().managed_content_sync()
+            _write_in_block(
+                project, "    # your own labels go below\n", "rulesets:\n" + OWN_RULESET
+            )
+        err = sync_error(DeploySpace, project, capsys, records_edits=True)
 
-        assert path.read_text() == text
+        assert "the top-level key 'rulesets' would be in the file twice" in err
+
+    @pytest.mark.parametrize(
+        ("marker", "lines"),
+        [
+            pytest.param("    # your own labels go below\n", "    - name: [deploy\n", id="labels"),
+            pytest.param(
+                "# your own settings go below, such as branches:\n",
+                "rulesets:\n    - name: [docs\n",
+                id="repo",
+            ),
+        ],
+    )
+    def test_a_block_that_breaks_the_yaml_fails(
+        self,
+        ctx: Context,
+        project: Path,
+        capsys: pytest.CaptureFixture,
+        marker: str,
+        lines: str,
+    ) -> None:
+        with ctx:
+            DeploySpace().managed_content_sync()
+            _write_in_block(project, marker, lines)
+        err = sync_error(DeploySpace, project, capsys, records_edits=True)
+
+        assert "the file would not be valid YAML (" in err
+        assert " at line " in err
+
+    def test_a_yaml_error_without_a_line_is_still_reported(self) -> None:
+        with pytest.raises(ManagedContentError, match=r"valid YAML \(unacceptable character"):
+            _check_file("\x00")
 
 
 OWN_DEPLOY = '    - name: Deploy\n      color: "ffffff"\n      description: Mine\n'
@@ -529,6 +619,17 @@ class TestUpgradeDeclaresAWrittenEntry:
 class RecordingSpace(RootDeployEventsSpace, ManagedSpace): ...
 
 
+OWN_RULESET = (
+    "    - name: docs\n"
+    "      target: branch\n"
+    "      enforcement: active\n"
+    "      conditions:\n"
+    "          ref_name:\n"
+    "              include: [refs/heads/docs]\n"
+    "              exclude: []\n"
+    "      rules:\n"
+    "          - type: deletion\n"
+)
 ADMIN_BYPASS = [{"actor_id": 5, "actor_type": "RepositoryRole", "bypass_mode": "always"}]
 
 
@@ -584,13 +685,15 @@ class TestRulesets:
 
         assert (matches(ruleset.include) and not matches(ruleset.exclude)) is protected
 
-    def test_a_bakebook_recording_nothing_writes_no_rulesets(
+    def test_a_bakebook_recording_nothing_writes_null_rulesets(
         self, ctx: Context, project: Path
     ) -> None:
         with ctx:
             ManagedSquashMergeSpace().managed_content_sync()
 
-        assert "rulesets" not in _settings(project)
+        text = (project / SETTINGS).read_text()
+        assert "rulesets:\n    # your own rulesets go below\n" in text
+        assert _settings(project)["rulesets"] is None
 
     def test_a_ruleset_the_bakebook_declares_is_written_beside_bake_s(
         self, ctx: Context, project: Path
@@ -606,20 +709,92 @@ class TestRulesets:
         names = [ruleset["name"] for ruleset in _settings(project)["rulesets"]]
         assert names == ["bake-default-branch", "bake-release-tags", "docs"]
 
-    def test_rulesets_written_in_the_repo_block_beside_declared_ones_fail(
+    @pytest.mark.parametrize("space", [ManagedSpace, RecordingSpace], ids=["none", "bake-s"])
+    def test_a_ruleset_written_in_the_rulesets_block_survives_a_sync(
+        self, ctx: Context, project: Path, space: type[ManagedSpace]
+    ) -> None:
+        path = project / SETTINGS
+        with ctx:
+            space().managed_content_sync()
+            _write_in_block(project, "    # your own rulesets go below\n", OWN_RULESET)
+            text = path.read_text()
+            space().managed_content_sync()
+
+        assert path.read_text() == text
+        names = [ruleset["name"] for ruleset in _settings(project)["rulesets"]]
+        bakes = ["bake-default-branch", "bake-release-tags"] if space is RecordingSpace else []
+        assert names == [*bakes, "docs"]
+
+    @pytest.mark.parametrize("space", [ManagedSpace, RecordingSpace], ids=["none", "bake-s"])
+    def test_a_rulesets_key_written_in_the_repo_block_fails(
+        self,
+        ctx: Context,
+        project: Path,
+        capsys: pytest.CaptureFixture,
+        space: type[ManagedSpace],
+    ) -> None:
+        with ctx:
+            space().managed_content_sync()
+            _write_in_block(
+                project,
+                "# your own settings go below, such as branches:\n",
+                "rulesets:\n" + OWN_RULESET,
+            )
+        err = sync_error(space, project, capsys, records_edits=True)
+
+        assert "`rulesets` is written in the editable block 'repo'" in err
+        assert "cut the `rulesets:` line and its entries" in err
+
+    @pytest.mark.parametrize("space", [ManagedSpace, RecordingSpace], ids=["none", "bake-s"])
+    def test_following_the_repo_block_error_keeps_the_rulesets(
+        self,
+        ctx: Context,
+        project: Path,
+        capsys: pytest.CaptureFixture,
+        space: type[ManagedSpace],
+    ) -> None:
+        path = project / SETTINGS
+        written = "rulesets:\n" + OWN_RULESET.replace("\n    ", "\n")[4:]
+        with ctx:
+            space().managed_content_sync()
+            path.write_text(path.read_text() + written)
+        sync_error(space, project, capsys, records_edits=True)
+
+        path.write_text(path.read_text().replace(written, ""))
+        with context(chdir=project, dry_run=False):
+            space().managed_content_sync()
+            _write_in_block(project, "    # your own rulesets go below\n", OWN_RULESET)
+            space().managed_content_sync()
+
+        assert _settings(project)["rulesets"][-1]["name"] == "docs"
+
+    @pytest.mark.parametrize("empty", ["    []\n", "    # none\n    []\n"])
+    def test_an_empty_list_in_the_rulesets_block_fails(
+        self, ctx: Context, project: Path, capsys: pytest.CaptureFixture, empty: str
+    ) -> None:
+        with ctx:
+            ManagedSpace().managed_content_sync()
+            _write_in_block(project, "    # your own rulesets go below\n", empty)
+        err = sync_error(ManagedSpace, project, capsys, records_edits=True)
+
+        assert "`rulesets: []`" in err
+        assert "delete every ruleset on the repo" in err
+        assert "an empty editable block 'rulesets', which the file writes as null, leaves" in err
+
+    def test_a_declared_ruleset_written_in_the_rulesets_block_fails(
         self, ctx: Context, project: Path, capsys: pytest.CaptureFixture
     ) -> None:
         with ctx:
             RecordingSpace().managed_content_sync()
             _write_in_block(
                 project,
-                "# your own settings go below, such as branches:\n",
-                "rulesets:\n    - name: mine\n",
+                "    # your own rulesets go below\n",
+                '    - name: "bake-release-tags"\n      target: tag\n',
             )
         err = sync_error(RecordingSpace, project, capsys, records_edits=True)
 
-        assert "`rulesets` is written in the editable block 'repo'" in err
-        assert "GitHubSettingsSpace declares rulesets" in err
+        assert "ruleset 'bake-release-tags' is written in the editable block 'rulesets'" in err
+        assert "declared by GitHubSettingsSpace" in err
         assert "_get_github_rulesets()" in err
 
     def test_two_spaces_declaring_one_ruleset_name_differently_fail(
@@ -633,6 +808,34 @@ class TestRulesets:
         err = sync_error(Loose, project, capsys)
 
         assert "ruleset 'bake-release-tags' is declared by both" in err
+
+    def test_two_ruleset_names_differing_only_by_case_fail(
+        self, project: Path, capsys: pytest.CaptureFixture
+    ) -> None:
+        class Upper(RecordingSpace):
+            def _get_github_rulesets(self) -> list[GitHubRuleset]:
+                upper = replace(RELEASE_TAGS_RULESET, name="Bake-Release-Tags")
+                return [*super()._get_github_rulesets(), upper]
+
+        err = sync_error(Upper, project, capsys)
+
+        assert "ruleset 'bake-release-tags' is declared by both" in err
+        assert "as 'bake-release-tags' on tag" in err
+        assert "as 'Bake-Release-Tags' on tag" in err
+
+    def test_a_declared_ruleset_written_in_another_case_fails(
+        self, ctx: Context, project: Path, capsys: pytest.CaptureFixture
+    ) -> None:
+        with ctx:
+            RecordingSpace().managed_content_sync()
+            _write_in_block(
+                project,
+                "    # your own rulesets go below\n",
+                '    - name: "Bake-Release-Tags"\n      target: tag\n',
+            )
+        err = sync_error(RecordingSpace, project, capsys, records_edits=True)
+
+        assert "ruleset 'Bake-Release-Tags' is written in the editable block 'rulesets'" in err
 
     @pytest.mark.parametrize(
         ("args", "match"),

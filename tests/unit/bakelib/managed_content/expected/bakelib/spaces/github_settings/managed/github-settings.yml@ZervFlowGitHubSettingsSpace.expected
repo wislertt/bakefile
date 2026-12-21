@@ -1,6 +1,7 @@
 # managed by bakefile; run `bake mc view <path>` to see what you may edit
 repository:
     allow_squash_merge: true
+    delete_branch_on_merge: true
     # your own repository settings go below
 
 labels:
@@ -14,5 +15,8 @@ labels:
       color: "ededed"
       description: "Added by semantic-release to each issue and pull request in a release"
     # your own labels go below
+
+rulesets:
+    # your own rulesets go below
 
 # your own settings go below, such as branches:

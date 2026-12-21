@@ -40,6 +40,7 @@ _PULL_REQUEST_PARAMETERS = (
     "require_last_push_approval",
     "required_review_thread_resolution",
 )
+_DELETE_BRANCH = GitHubRepositorySetting("delete_branch_on_merge", True)
 # with deploy events a deploy job's token can write: it may push the storage branch, nothing else
 DEFAULT_BRANCH_RULESET = GitHubRuleset(
     "bake-default-branch",
@@ -174,8 +175,58 @@ def _block_yaml(blocks: Mapping[str, str], block: str) -> Any:
     try:
         return yaml.safe_load(textwrap.dedent(blocks.get(block, "")))
     except yaml.YAMLError:
-        # the app reports a broken file; this check only looks for clashes
+        # _check_file refuses the file this block breaks
         return None
+
+
+def _written_names(blocks: Mapping[str, str], block: str) -> list[str]:
+    written = _block_yaml(blocks, block)
+    entries = written if isinstance(written, list) else []
+    names = [entry.get("name") for entry in entries if isinstance(entry, dict)]
+    return [name for name in names if isinstance(name, str)]
+
+
+def _block_clash(kind: str, written: str, block: str, declarer: type, method: str) -> Exception:
+    return ManagedContentError(
+        f"GitHub settings: {kind} {written!r} is written in the editable block {block!r} and "
+        f"declared by {declarer.__name__}; a {kind} appears once (drop the declared one in "
+        f"`{method}()` in your bakebook to keep the written one)"
+    )
+
+
+def _check_file(text: str) -> None:
+    # pre-3.15-lazy
+    import yaml
+
+    try:
+        root = yaml.compose(text, Loader=yaml.SafeLoader)
+    except yaml.YAMLError as e:
+        problem = str(e).splitlines()[0]
+        if isinstance(e, yaml.MarkedYAMLError) and e.problem and e.problem_mark:
+            problem = f"{e.problem} at line {e.problem_mark.line + 1}"
+        raise ManagedContentError(
+            f"GitHub settings: the file would not be valid YAML ({problem}), and the "
+            "Settings app would apply none of it; fix the editable block that holds that line"
+        ) from e
+    first: dict[str, int] = {}
+    values: dict[str, Any] = {}
+    pairs = root.value if isinstance(root, yaml.MappingNode) else []
+    for key, value in [(key, value) for key, value in pairs if isinstance(key, yaml.ScalarNode)]:
+        line = key.start_mark.line + 1
+        if (seen := first.setdefault(key.value, line)) != line:
+            raise ManagedContentError(
+                f"GitHub settings: the top-level key {key.value!r} would be in the file twice "
+                f"(lines {seen} and {line}), and YAML readers keep only one of them; write it "
+                "once, with labels, rulesets and repository settings in their own editable blocks"
+            )
+        values[key.value] = value
+    rulesets = values.get("rulesets")
+    if isinstance(rulesets, yaml.SequenceNode) and not rulesets.value:
+        raise ManagedContentError(
+            "GitHub settings: the file would say `rulesets: []`, which makes the Settings app "
+            "delete every ruleset on the repo; an empty editable block 'rulesets', which the file "
+            "writes as null, leaves the repo's rulesets alone"
+        )
 
 
 def _check_blocks(
@@ -183,34 +234,46 @@ def _check_blocks(
     settings: Mapping[str, type],
     rulesets: Mapping[str, type],
     blocks: Mapping[str, str],
+    text: str,
 ) -> None:
-    written = _block_yaml(blocks, "repo")
-    if rulesets and isinstance(written, dict) and "rulesets" in written:
-        declarers = sorted({cls.__name__ for cls in rulesets.values()})
+    repo = _block_yaml(blocks, "repo")
+    if isinstance(repo, dict) and "rulesets" in repo:
+        # a file from before the `rulesets:` section has no 'rulesets' block to move them into yet
         raise ManagedContentError(
-            f"GitHub settings: `rulesets` is written in the editable block 'repo' and "
-            f"{', '.join(declarers)} declares rulesets {sorted(rulesets)}; the file holds one "
-            f"`rulesets` list (move yours to `_get_github_rulesets()` in your bakebook)"
+            "GitHub settings: `rulesets` is written in the editable block 'repo', which would put "
+            "the key in the file twice. To move it: cut the `rulesets:` line and its entries from "
+            "the end of the file and keep them, run `bake mc sync`, which writes the file's "
+            "`rulesets:` section, then paste the entries below the line `# your own rulesets go "
+            "below`, indented four spaces like that line, and sync again"
         )
-    written = _block_yaml(blocks, "labels")
-    for entry in written if isinstance(written, list) else []:
-        name = entry.get("name") if isinstance(entry, dict) else None
-        if isinstance(name, str) and name.casefold() in labels:
-            raise ManagedContentError(
-                f"GitHub settings: label {name!r} is written in the editable block 'labels' "
-                f"and declared by {labels[name.casefold()].__name__}; a label appears once "
-                f"(drop the declared one in `_get_github_labels()` in your bakebook to keep "
-                f"the written one)"
+    for name in _written_names(blocks, "labels"):
+        if name.casefold() in labels:
+            raise _block_clash(
+                "label", name, "labels", labels[name.casefold()], "_get_github_labels"
+            )
+    for name in _written_names(blocks, "rulesets"):
+        if name.casefold() in rulesets:
+            raise _block_clash(
+                "ruleset", name, "rulesets", rulesets[name.casefold()], "_get_github_rulesets"
             )
     written = _block_yaml(blocks, "repository")
     for key in written if isinstance(written, dict) else {}:
-        if key in settings:
+        if key == _DELETE_BRANCH.key and settings.get(key) is GitHubSettingsSpace:
             raise ManagedContentError(
                 f"GitHub settings: repository setting {key!r} is written in the editable block "
-                f"'repository' and declared by {settings[key].__name__}; a setting appears once "
-                f"(drop the declared one in `_get_github_repository_settings()` in your bakebook "
-                f"to keep the written one)"
+                "'repository' and declared true by GitHubSettingsSpace; for true, delete the "
+                "written line; for false, keep it and override `_get_github_repository_settings()` "
+                f"in your bakebook to drop the setting keyed {key!r} from what `super()` returns"
             )
+        if key in settings:
+            raise _block_clash(
+                "repository setting",
+                key,
+                "repository",
+                settings[key],
+                "_get_github_repository_settings",
+            )
+    _check_file(text)
 
 
 def _unique(entries: Iterable[_Entry]) -> list[_Entry]:
@@ -237,12 +300,15 @@ class GitHubSettingsSpace(_GitHubDeclarationsSpace):
             settings = settings.insert("github_repository_settings", _setting_text(setting))
         for label in _unique(declared_labels):
             settings = settings.insert("github_labels", _label_text(label))
-        rulesets = _unique(sorted(self._get_github_rulesets(), key=entry_key))
-        if rulesets:
-            # the app deletes every ruleset a listed `rulesets` leaves out, so none is written empty
-            text = "".join(textwrap.indent(_ruleset_text(r), "    ") for r in rulesets)
-            settings = settings.insert("github_rulesets", f"rulesets:\n{text}\n")
+        for ruleset in _unique(sorted(self._get_github_rulesets(), key=entry_key)):
+            settings = settings.insert("github_rulesets", _ruleset_text(ruleset))
         return settings
+
+    def _get_github_repository_settings(self) -> list[GitHubRepositorySetting]:
+        return [
+            *super()._get_github_repository_settings(),
+            _DELETE_BRANCH,
+        ]
 
     def _get_github_rulesets(self) -> list[GitHubRuleset]:
         bakes = (

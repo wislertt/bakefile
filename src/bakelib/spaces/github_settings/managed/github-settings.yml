@@ -10,7 +10,12 @@ labels:
 {% editable labels %}
 {% endeditable %}
 
-{% hook github_rulesets %}
+rulesets:
+    {% hook github_rulesets %}
+    # your own rulesets go below
+{% editable rulesets %}
+{% endeditable %}
+
 # your own settings go below, such as branches:
 {% editable repo %}
 {% endeditable %}
