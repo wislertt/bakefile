@@ -7,6 +7,7 @@ import pytest
 
 from bake import Context
 from bake.cli.common.context import context
+from bakelib.spaces.base.ci_context import PullRequestLookupError
 from bakelib.spaces.deploy_events.changes import (
     Git,
     ShippedChanges,
@@ -14,7 +15,6 @@ from bakelib.spaces.deploy_events.changes import (
     shipped_changes,
 )
 from bakelib.spaces.deploy_events.event import Change, DeployEvent
-from bakelib.spaces.deploy_events.pull_requests import PullRequestLookupError
 from bakelib.spaces.github_actions.ci_context import GitHubActionsContext
 from bakelib.utils.data_branch import UPLOAD_PACK
 from tests.utils.git import without_git_options
@@ -639,15 +639,16 @@ def test_a_merge_commit_takes_its_first_commit_from_the_second_parent(
 @pytest.mark.parametrize(
     "subject", ["Merge branch 'topic'", "Merge pull request #1\u0662 from o/t"]
 )
-def test_a_merge_commit_not_from_a_pull_request_has_no_number(
-    tmp_path: Path, git: FakeGit, subject: str
+@pytest.mark.parametrize("links", [None, {COMMIT: None}], ids=["no-lookup", "lookup-found-none"])
+def test_a_merge_commit_not_from_a_pull_request_is_unlinked(
+    tmp_path: Path, git: FakeGit, subject: str, links: dict[str, int | None] | None
 ) -> None:
     _one_change(git, subject, parents=f"{PARENT} {SECOND}")
-    git.on("log", "--format=%at", f"{PARENT}..{SECOND}", out=f"{DEC_1}\n")
+    lookup = None if links is None else FakePullRequests(links)
 
-    (change,) = _shipped(tmp_path).changes
+    (change,) = _shipped(tmp_path, pull_requests=lookup).changes
 
-    assert change == Change(pr=None, first_commit_time=_at(DEC_1), source="merge")
+    assert change == Change(pr=None, first_commit_time=_at(DEC_1 + 30 * DAY), source="unlinked")
 
 
 def test_a_squash_commit_takes_its_first_commit_from_the_pull_request_head(
@@ -819,7 +820,7 @@ def test_the_lookup_wins_over_a_number_in_the_subject(tmp_path: Path, git: FakeG
 def test_a_commit_the_lookup_finds_no_pull_request_for_is_a_direct_push(
     tmp_path: Path, git: FakeGit
 ) -> None:
-    _one_change(git, "fix: parser (#7)")
+    _one_change(git, "fix: parser")
 
     (change,) = _shipped(tmp_path, pull_requests=FakePullRequests({COMMIT: None})).changes
 
@@ -882,11 +883,51 @@ def test_an_unavailable_lookup_falls_back_to_the_subject_with_one_warning(
     )
 
 
-def test_a_lookup_that_fails_midway_keeps_the_links_it_found(tmp_path: Path, git: FakeGit) -> None:
+def test_a_lookup_that_fails_midway_links_the_whole_range_by_subject(
+    tmp_path: Path, git: FakeGit
+) -> None:
     commits = _range_of(git, "feat: linked", "docs: after the failure")
-    _pull_request(git, 5, PR_TIP, PARENT, f"{DEC_1 - DAY}\0{PARENT}\0feat: start")
     lookup = FakePullRequests({commits[0]: 5}, unavailable_at=commits[1])
 
     shipped = _shipped(tmp_path, pull_requests=lookup)
 
-    assert [change.source for change in shipped.changes] == ["pull-request", "unlinked"]
+    assert [change.source for change in shipped.changes] == ["unlinked", "unlinked"]
+    assert len(shipped.warnings) == 1
+
+
+def test_a_subject_number_links_a_commit_the_lookup_found_nothing_for(
+    tmp_path: Path, git: FakeGit
+) -> None:
+    _one_change(git, "fix: parser (#7)")
+    _pull_request(git, 7, PR_TIP, PARENT, f"{DEC_1}\0{PARENT}\0fix: first try")
+
+    (change,) = _shipped(tmp_path, pull_requests=FakePullRequests({COMMIT: None})).changes
+
+    assert change == Change(pr=7, first_commit_time=_at(DEC_1), source="pull-request")
+
+
+def test_interleaved_commits_of_rebase_merges_are_one_change_each(
+    tmp_path: Path, git: FakeGit
+) -> None:
+    commits = _range_of(git, "feat: a1", "feat: b1", "feat: a2")
+    _pull_request(git, 1, PR_TIP, PARENT, f"{DEC_1 - 2 * DAY}\0{PARENT}\0feat: a1")
+    _pull_request(git, 2, SUB_TIP, PARENT, f"{DEC_1 - DAY}\0{PARENT}\0feat: b1")
+    links: dict[str, int | None] = {commits[0]: 1, commits[1]: 2, commits[2]: 1}
+
+    shipped = _shipped(tmp_path, pull_requests=FakePullRequests(links))
+
+    assert shipped.changes == (
+        Change(pr=1, first_commit_time=_at(DEC_1 - 2 * DAY), source="pull-request"),
+        Change(pr=2, first_commit_time=_at(DEC_1 - DAY), source="pull-request"),
+    )
+
+
+def test_with_no_ref_from_the_ci_a_failed_lookup_fetches_no_pull_request(
+    tmp_path: Path, git: FakeGit
+) -> None:
+    _one_change(git, "fix: parser (#7)")
+    lookup = FakePullRequests({}, unavailable_at=COMMIT)
+
+    (change,) = _shipped(tmp_path, pull_request_ref=None, pull_requests=lookup).changes
+
+    assert change == Change(pr=7, first_commit_time=None, source="pull-request")

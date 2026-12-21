@@ -8,12 +8,9 @@ import pytest
 
 from bake import Context
 from bake.cli.common.context import context
-from bakelib.spaces.deploy_events import pull_requests
-from bakelib.spaces.deploy_events.pull_requests import (
-    GitHubPullRequests,
-    PullRequestLookupError,
-    github_pull_requests,
-)
+from bakelib.spaces.base.ci_context import PullRequestLookupError
+from bakelib.spaces.github_actions import pull_requests
+from bakelib.spaces.github_actions.pull_requests import GitHubPullRequests, github_pull_requests
 
 SHA = "1" * 40
 OTHER = "2" * 40
@@ -32,7 +29,7 @@ def _pull(number: int, *, merged: bool = True, base: str = "main", merge: str = 
 class FakeGh:
     def __init__(self, monkeypatch: pytest.MonkeyPatch, *, on_path: bool = True) -> None:
         self.calls: list[list[str]] = []
-        self.reply: tuple[int, str, str] = (0, "[]", "")
+        self.reply: tuple[int, str, str] | BaseException = (0, "[]", "")
         self.origin = ""
         monkeypatch.setattr(pull_requests.shutil, "which", lambda _: GH if on_path else None)
         monkeypatch.setattr(Context, "run", self.run)
@@ -43,6 +40,9 @@ class FakeGh:
             return subprocess.CompletedProcess(cmd, code, stdout=self.origin, stderr="")
         self.calls.append(cmd)
         assert kwargs["echo"] is False
+        assert kwargs["timeout"] == 30
+        if isinstance(self.reply, BaseException):
+            raise self.reply
         code, out, err = self.reply
         return subprocess.CompletedProcess(cmd, code, stdout=out, stderr=err)
 
@@ -55,7 +55,7 @@ def gh(monkeypatch: pytest.MonkeyPatch) -> FakeGh:
     return FakeGh(monkeypatch)
 
 
-def _lookup(tmp_path: Path, branch: str | None = "main", host: str = "github.com") -> Any:
+def _lookup(tmp_path: Path, branch: str = "main", host: str = "github.com") -> Any:
     return GitHubPullRequests(context(chdir=tmp_path), "octo/widgets", host, branch)
 
 
@@ -65,7 +65,9 @@ def test_a_squash_commit_is_linked_to_the_pull_request_it_merged(
     gh.pulls(_pull(3, merge=OTHER), _pull(259, merge=SHA))
 
     assert _lookup(tmp_path).pull_request_of(SHA) == 259
-    assert gh.calls == [[GH, "api", f"repos/octo/widgets/commits/{SHA}/pulls"]]
+    assert gh.calls == [
+        [GH, "api", "--hostname", "github.com", f"repos/octo/widgets/commits/{SHA}/pulls"]
+    ]
 
 
 @pytest.mark.parametrize(
@@ -75,8 +77,9 @@ def test_a_squash_commit_is_linked_to_the_pull_request_it_merged(
         ([_pull(5, merged=False), _pull(6, base="develop")], None),
         ([], None),
         ([{"number": "7", "merged_at": "x"}, "junk"], None),
+        ([{"number": 8, "merged_at": "x", "base": "main"}], None),
     ],
-    ids=["rebased-commit", "open-or-other-branch", "direct-push", "malformed"],
+    ids=["rebased-commit", "open-or-other-branch", "direct-push", "malformed", "base-not-a-dict"],
 )
 def test_only_a_merged_pull_request_into_the_branch_counts(
     tmp_path: Path, gh: FakeGh, pulls: list[Any], found: int | None
@@ -84,14 +87,6 @@ def test_only_a_merged_pull_request_into_the_branch_counts(
     gh.reply = (0, json.dumps(pulls), "")
 
     assert _lookup(tmp_path).pull_request_of(SHA) == found
-
-
-def test_with_no_branch_a_merged_pull_request_into_any_branch_counts(
-    tmp_path: Path, gh: FakeGh
-) -> None:
-    gh.pulls(_pull(6, base="develop"))
-
-    assert _lookup(tmp_path, branch=None).pull_request_of(SHA) == 6
 
 
 def test_another_host_is_named_to_gh(tmp_path: Path, gh: FakeGh) -> None:
@@ -115,11 +110,22 @@ def test_another_host_is_named_to_gh(tmp_path: Path, gh: FakeGh) -> None:
         ((1, "", ""), "gh api exited 1"),
         ((0, "<html>", ""), "gh api gave no JSON"),
         ((0, "{}", ""), "gh api gave no list of pull requests"),
+        (subprocess.TimeoutExpired([GH], 30), "gh api took over 30s"),
+        (PermissionError("denied"), "gh could not run: denied"),
     ],
-    ids=["logged-out", "no-permission", "api-error", "silent", "not-json", "not-a-list"],
+    ids=[
+        "logged-out",
+        "no-permission",
+        "api-error",
+        "silent",
+        "not-json",
+        "not-a-list",
+        "timeout",
+        "not-runnable",
+    ],
 )
 def test_a_failed_lookup_says_why(
-    tmp_path: Path, gh: FakeGh, reply: tuple[int, str, str], why: str
+    tmp_path: Path, gh: FakeGh, reply: tuple[int, str, str] | BaseException, why: str
 ) -> None:
     gh.reply = reply
 
@@ -159,26 +165,44 @@ def test_elsewhere_the_origin_remote_names_the_host(
     gh.origin = origin
 
     lookup = github_pull_requests(
-        context(chdir=tmp_path), repo="octo/widgets", ref="refs/tags/v1.0.0", server_url=""
+        context(chdir=tmp_path), repo="octo/widgets", ref="refs/heads/main", server_url=""
     )
 
-    assert (lookup.host, lookup.branch) == (host, None)
+    assert lookup.host == host
+
+
+@pytest.mark.usefixtures("gh")
+def test_a_tag_deploy_looks_for_pull_requests_into_the_default_branch(tmp_path: Path) -> None:
+    lookup = github_pull_requests(
+        context(chdir=tmp_path),
+        repo="octo/widgets",
+        ref="refs/tags/v1.0.0",
+        server_url="https://github.com",
+        default_branch="trunk",
+    )
+
+    assert lookup.branch == "trunk"
 
 
 @pytest.mark.parametrize(
-    ("repo", "origin", "why"),
+    ("repo", "origin", "ref", "why"),
     [
-        ("", "git@github.com:o/r.git", "the deploy event names no repo"),
-        ("tmp/origin", "/tmp/origin.git", "the origin remote names no host"),
+        ("", "git@github.com:o/r.git", "refs/heads/main", "the deploy event names no repo"),
+        ("tmp/origin", "/tmp/origin.git", "refs/heads/main", "the origin remote names no host"),
+        (
+            "o/r",
+            "git@github.com:o/r.git",
+            "refs/tags/v1.0.0",
+            "refs/tags/v1.0.0 names no branch and the default branch is unknown",
+        ),
     ],
+    ids=["no-repo", "no-host", "no-branch"],
 )
-def test_a_lookup_with_no_repo_or_host_is_unavailable(
-    tmp_path: Path, gh: FakeGh, repo: str, origin: str, why: str
+def test_a_lookup_with_no_repo_host_or_branch_is_unavailable(
+    tmp_path: Path, gh: FakeGh, repo: str, origin: str, ref: str, why: str
 ) -> None:
     gh.origin = origin
-    lookup = github_pull_requests(
-        context(chdir=tmp_path), repo=repo, ref="refs/heads/main", server_url=""
-    )
+    lookup = github_pull_requests(context(chdir=tmp_path), repo=repo, ref=ref, server_url="")
 
     with pytest.raises(PullRequestLookupError, match=why):
         lookup.pull_request_of(SHA)

@@ -40,7 +40,6 @@ from .event import (
     check_sha,
     is_pre_release,
 )
-from .pull_requests import github_pull_requests
 from .record import push_event
 from .source import has_tracked_changes, pending_folder, recording_context
 
@@ -378,6 +377,10 @@ class UnitDeployEventsSpace(_DeployableSpace, StorageBranchSetting):
         # a pull request's changes are counted when main deploys them
         if event.kind != "deployed" or event.from_pull_request:
             return event, ()
+        lookup = None
+        # one API call per shipped commit, so only a release pays for it
+        if event.production:
+            lookup = ci.pull_request_lookup(self.ctx, repo=event.repo, ref=event.ref)
         shipped = shipped_changes(
             self.ctx,
             head=event.sha,
@@ -386,12 +389,7 @@ class UnitDeployEventsSpace(_DeployableSpace, StorageBranchSetting):
             branch=self.bake_data_branch,
             pull_request_ref=ci.pull_request_ref,
             production=event.production,
-            # one API call per shipped commit, so only a release pays for it
-            pull_requests=github_pull_requests(
-                self.ctx, repo=event.repo, ref=event.ref, server_url=ci.run().server_url
-            )
-            if event.production
-            else None,
+            pull_requests=lookup,
         )
         return DeployEvent.model_validate(
             event.model_dump()

@@ -8,11 +8,12 @@ from pathlib import Path
 import pytest
 
 from bake import context
+from bakelib.spaces.base.ci_context import PullRequestLookup
 from bakelib.spaces.deploy_events.changes import ShippedChanges, shipped_changes
 from bakelib.spaces.deploy_events.event import Change, DeployEvent
-from bakelib.spaces.deploy_events.pull_requests import GitHubPullRequests, PullRequestLookup
 from bakelib.spaces.deploy_events.regressed_in import check_body
 from bakelib.spaces.github_actions.ci_context import GitHubActionsContext
+from bakelib.spaces.github_actions.pull_requests import GitHubPullRequests
 
 BRANCH = "bake-data"
 CO_AUTHORS = "\n\n---------\n\nCo-authored-by: A <a@example.com>\nCo-authored-by: B <b@example.com>"

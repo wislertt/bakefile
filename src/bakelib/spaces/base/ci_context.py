@@ -2,9 +2,12 @@ from abc import ABC, abstractmethod
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import ClassVar
+from typing import TYPE_CHECKING, ClassVar, Protocol
 
 from bakelib.utils.data_branch import DEFAULT_IDENTITY, CommitIdentity
+
+if TYPE_CHECKING:
+    from bake import Context
 
 
 @dataclass(frozen=True)
@@ -19,6 +22,19 @@ class CiRun:
     server_url: str = ""
     # a field's name to why the CI gave no value for it
     unreadable: Mapping[str, str] = field(default_factory=dict)
+
+
+class PullRequestLookupError(Exception):
+    pass
+
+
+class PullRequestLookup(Protocol):
+    # where a pull request's head is fetched from, with {number} for its number
+    @property
+    def pull_request_ref(self) -> str: ...
+
+    # the merged pull request that brought the commit, None for a direct push
+    def pull_request_of(self, sha: str) -> int | None: ...
 
 
 class CiContext(ABC):
@@ -39,6 +55,13 @@ class CiContext(ABC):
 
     # the commit a pull request run deployed under its version, when it is not the checkout's
     def pull_request_head_sha(self) -> str | None:
+        return None
+
+    # links a shipped commit to its pull request for lead time; None leaves only its subject
+    def pull_request_lookup(
+        self, ctx: "Context", *, repo: str, ref: str
+    ) -> PullRequestLookup | None:
+        _ = ctx, repo, ref
         return None
 
     # None when the CI gave no event name to tell

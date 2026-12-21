@@ -4,6 +4,7 @@ from pathlib import Path, PurePath
 from bake import Context
 from bake.utils.settings import bake_settings
 from bakelib.spaces.base.ci_context import CiContext, CiRun
+from bakelib.spaces.github_actions.pull_requests import GitHubPullRequests, github_pull_requests
 from bakelib.utils.data_branch import remote_location, run_git
 
 from .event import EventSource
@@ -62,6 +63,10 @@ class GitRunContext(CiContext):
     def from_pull_request(self, event_name: str) -> bool | None:
         _ = event_name
         return False
+
+    # gh reads the user's login, and the origin remote names the host
+    def pull_request_lookup(self, ctx: Context, *, repo: str, ref: str) -> GitHubPullRequests:
+        return github_pull_requests(ctx, repo=repo, ref=ref, server_url="")
 
 
 def recording_context(ctx: Context, ci: CiContext) -> tuple[EventSource, CiContext]:

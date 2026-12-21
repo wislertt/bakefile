@@ -42,10 +42,10 @@ from bakelib.spaces.deploy_events import root_checks as root_checks_module
 from bakelib.spaces.deploy_events import source as source_module
 from bakelib.spaces.deploy_events.changes import Git, ShippedChanges
 from bakelib.spaces.deploy_events.event import Change, DeployEvent
-from bakelib.spaces.deploy_events.pull_requests import GitHubPullRequests
 from bakelib.spaces.deploy_events.record import STAMP_FORMAT, storage_path
 from bakelib.spaces.deploy_events.root_checks import RootCheckStep
 from bakelib.spaces.github_actions.ci_context import GITHUB_ACTIONS_BOT, GitHubActionsContext
+from bakelib.spaces.github_actions.pull_requests import GitHubPullRequests
 from bakelib.spaces.lib.publisher import Publisher
 from bakelib.spaces.lib.space import BaseLibSpace
 from bakelib.utils.data_branch import DEFAULT_IDENTITY
@@ -1270,6 +1270,8 @@ class TestOtherCi:
 
         assert result.exit_code == 0, result.output
         assert github.call_args.kwargs["pull_request_ref"] is None
+        assert github.call_args.kwargs["production"] is True
+        assert github.call_args.kwargs["pull_requests"] is None
 
     @pytest.mark.usefixtures("plain_ci")
     def test_a_bad_run_url_writes_the_event_with_it_empty(self, real_ctx: Context) -> None:
@@ -1328,6 +1330,8 @@ def test_an_inherited_git_dir_does_not_change_the_repo_sha_or_ref(
 
     assert capture_module._checked_out_sha(ctx) == real
     assert (run.repo, run.ref) == ("octo/widgets", "refs/heads/main")
+    lookup = source_module.GitRunContext(ctx).pull_request_lookup(ctx, repo=run.repo, ref=run.ref)
+    assert (lookup.host, lookup.branch) == ("github.com", "main")
     assert source_module.has_tracked_changes(ctx) is False
 
 
