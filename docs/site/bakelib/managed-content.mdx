@@ -233,11 +233,13 @@ Each section is a ruler banner with its title, its declared jobs as fixed text i
 
 - The label checks (`check-pre-release`, `check-deploy-label`, `check-deploy-env-labels`) read no labels, as there is no pull request, so every job gated on a label is skipped.
 - `tag-pre-release` and every ci deploy job but a `dry_run` one also carry `github.event_name != 'workflow_dispatch'`, so they are skipped whatever the branch. That includes a `local-npm` Rehearsal.
-- The coverage and SonarQube uploads are skipped.
+- The coverage and SonarQube uploads run, as on a push.
 - Only a `dry_run` deploy job runs, and a dry run writes no event, so a manual run records no deploy event.
 - A second manual run on a branch cancels the first. It does not cancel the run of a pull request, whose concurrency group is its number.
 
 A job you write in a section's block, or declare yourself, gets no such condition. Give one that deploys on every ci run `if: ${{ github.event_name != 'workflow_dispatch' }}`. A repo that edited its `workflow_keys` block keeps its own triggers, so add `workflow_dispatch:` there by hand.
+
+**A fork's pull request writes nothing.** A pull request from a fork runs only the checks, which write nothing. Every generated job that runs `bake deploy` or holds a `write` permission other than `id-token` carries the own-repo gate in its `if:`: `tag-pre-release`, `semantic-release`, `create-version-prefix-tags`, every deploy job (a reusable deploy workflow's job too) and `deploy-report`. The gate is `OWN_REPO` in `bakelib.spaces.base.steps`, fed to the templates as the bakefile value `own_repo`: it passes every run with no pull request (a push, a manual run, a scheduled run) and a pull request whose head is in the repo. The coverage and SonarQube steps carry the same gate. The flow never uses `pull_request_target`. A job you write in a block, or declare yourself, that deploys or writes needs the gate too: add the expression to its `if:`.
 
 **Squash merge.** The flow expects pull requests merged by squash, with the pull request title as the commit title, for correct versioning: `semantic-pull-request.yml` checks only the pull request title, and semantic-release reads the commit header on the release branch, so only that merge makes the checked title the released one. bakelib sets no merge method for you; see item 6 of [GitHub settings](#github-settings) for how to set it.
 

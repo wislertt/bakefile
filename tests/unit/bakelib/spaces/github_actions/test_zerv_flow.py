@@ -27,7 +27,7 @@ from bakelib.spaces.base import (
     RegistryJob,
     TokenPermission,
 )
-from bakelib.spaces.base.steps import CiHook
+from bakelib.spaces.base.steps import OWN_REPO, CiHook
 from bakelib.spaces.deploy_events import DeployEventsSpace
 from bakelib.spaces.github_actions import (
     ZERV_CD_VERSIONING,
@@ -73,6 +73,7 @@ OLD_PRE_COMMIT_TEXT = "name: pre-commit\non:\n    workflow_call:\n"
 SEMANTIC_PR_WORKFLOW = ".github/workflows/semantic-pull-request.yml"
 RULE = "    # ====================================================\n"
 MORE_JOBS = "    # additional jobs\n"
+OWN_REPO_IF = f"        if: ${{{{ {OWN_REPO} }}}}\n"
 
 
 def _zerv_pin() -> str:
@@ -706,7 +707,8 @@ class TestVersioning:
             "    create-version-prefix-tags:\n"
             "        name: create-version-prefix-tags\n"
             "        needs: [semantic-release, zerv-versioning]\n"
-            "        if: ${{ needs.semantic-release.outputs.new_release_published == 'true' }}\n"
+            "        if: ${{ needs.semantic-release.outputs.new_release_published == 'true' "
+            f"&& {OWN_REPO} }}}}\n"
         ) in block
 
     def test_every_cd_versioning_job_has_a_name(self, tmp_path: Path) -> None:
@@ -1763,10 +1765,11 @@ ALIASED = "steps: *deploy-steps"
 
 
 DEPLOY_NEEDS = "        needs: [build, zerv-versioning]\n"
+DEPLOY_HEAD = f"{DEPLOY_NEEDS}{OWN_REPO_IF}"
 PEP440_VERSION = "${{ fromJson(needs.zerv-versioning.outputs.versions).pep440 }}"
 
 
-def _rendered_deploy(registry: str, head: str = DEPLOY_NEEDS, *, steps_key: str) -> str:
+def _rendered_deploy(registry: str, head: str = DEPLOY_HEAD, *, steps_key: str) -> str:
     steps = f"        {steps_key}\n" + ("" if steps_key == ALIASED else DEPLOY_STEPS)
     return (
         f"    deploy-{registry}:\n"
@@ -1939,31 +1942,31 @@ class TestShippedPythonKinds:
 
 
 NOT_BY_HAND = "github.event_name != 'workflow_dispatch'"
-DRY_RUN_LABEL = "${{ needs.check-pre-release.outputs.has_label == 'true' }}"
+DRY_RUN_LABEL = f"${{{{ needs.check-pre-release.outputs.has_label == 'true' && {OWN_REPO} }}}}"
 PRE_RELEASE_LABEL = (
-    f"${{{{ {NOT_BY_HAND} && needs.check-pre-release.outputs.has_label == 'true' }}}}"
+    f"${{{{ {NOT_BY_HAND} && needs.check-pre-release.outputs.has_label == 'true' && {OWN_REPO} }}}}"
 )
 RELEASE_CANDIDATE = (
-    f"${{{{ {NOT_BY_HAND} && needs.check-pre-release.outputs.is_valid == 'true' }}}}"
+    f"${{{{ {NOT_BY_HAND} && needs.check-pre-release.outputs.is_valid == 'true' && {OWN_REPO} }}}}"
 )
 ALLOW_FAIL = (
     "        # allow_fail: a failed upload shows red without failing the workflow\n"
     "        # arbitre ignore=continue-on-error\n"
     "        continue-on-error: true\n"
 )
-CD_TEST_PYPI_HEAD = f"{DEPLOY_NEEDS}{ALLOW_FAIL}"
+CD_TEST_PYPI_HEAD = f"{DEPLOY_HEAD}{ALLOW_FAIL}"
 WHEN_NEEDS = "        needs: [build, zerv-versioning, check-pre-release]\n"
 OLD_PUBLISH_TEXT = "name: publish-python-package\non:\n    workflow_call:\n"
-CRATES_CALLER = """\
+CRATES_CALLER = f"""\
     deploy-crates:
         name: deploy-crates
         needs: zerv-versioning
-        permissions:
+{OWN_REPO_IF}        permissions:
             contents: read
             id-token: write # upload by trusted publishing
         uses: $/.github/workflows/deploy-crates.yml
         with:
-            version: ${{ fromJson(needs.zerv-versioning.outputs.versions).semver }}
+            version: ${{{{ fromJson(needs.zerv-versioning.outputs.versions).semver }}}}
 """
 CRATES_ACTION_PIN = _shipped_pin("rust-lang/crates-io-auth-action", CRATES_AUTH)
 CRATES_DEPLOY_RUN = (
@@ -1999,6 +2002,7 @@ defaults:
 jobs:
     deploy-crates:
         name: deploy-crates
+        if: ${{{{ {OWN_REPO} }}}}
         runs-on: ubuntu-26.04
         timeout-minutes: 15
         env:
@@ -2384,6 +2388,7 @@ defaults:
 jobs:
     deploy-npm:
         name: deploy-npm
+        if: ${{{{ {OWN_REPO} }}}}
         runs-on: ubuntu-26.04
         timeout-minutes: 15
         env:
@@ -2428,8 +2433,8 @@ class TestDeployJobs:
 
         assert files[CD].endswith(
             f"\n{DEPLOY_BANNER}{SHIPPED_BUILD}\n"
-            f"{_local_npm_deploy(DEPLOY_NEEDS)}\n"
-            f"{_npm_caller(DEPLOY_NEEDS)}\n{MORE_JOBS}"
+            f"{_local_npm_deploy(DEPLOY_HEAD)}\n"
+            f"{_npm_caller(DEPLOY_HEAD)}\n{MORE_JOBS}"
         )
         assert files[DEPLOY_NPM_WORKFLOW] == DEPLOY_NPM
 
@@ -2437,7 +2442,7 @@ class TestDeployJobs:
         self, tmp_path: Path
     ) -> None:
         files = _sync(DeploysToNpmRegistries, tmp_path)
-        local_npm_head = f"{DEPLOY_NEEDS}        if: ${{{{ {NOT_BY_HAND} }}}}\n"
+        local_npm_head = f"{DEPLOY_NEEDS}        if: ${{{{ {NOT_BY_HAND} && {OWN_REPO} }}}}\n"
         npm_head = f"{WHEN_NEEDS}        if: {RELEASE_CANDIDATE}\n"
 
         assert files[CI].endswith(
@@ -2614,6 +2619,7 @@ class TestDeployJobs:
             "    deploy-npm:\n"
             "        name: deploy-npm\n"
             "        needs: [build, zerv-versioning]\n"
+            f"{OWN_REPO_IF}"
             "        runs-on: ubuntu-26.04\n"
             "        timeout-minutes: 15\n"
             "        permissions:\n"
@@ -2649,6 +2655,7 @@ class TestDeployJobs:
 
         assert (
             "        needs: zerv-versioning\n"
+            f"{OWN_REPO_IF}"
             "        runs-on: ubuntu-26.04\n"
             "        timeout-minutes: 15\n"
             "        permissions:\n"
@@ -2799,7 +2806,9 @@ class TestDeployJobs:
         text = _sync(BuildsOnEveryCiRunAndDeploysToCrates, tmp_path)[CI]
 
         needs = "        needs: zerv-versioning\n"
-        caller = CRATES_CALLER.replace(needs, f"{needs}        if: ${{{{ {NOT_BY_HAND} }}}}\n")
+        caller = CRATES_CALLER.replace(
+            f"{needs}{OWN_REPO_IF}", f"{needs}        if: ${{{{ {NOT_BY_HAND} && {OWN_REPO} }}}}\n"
+        )
         assert f"\n{DEPLOY_BANNER}{SHIPPED_BUILD}\n{caller}" in text
 
     def test_each_distinct_step_list_gets_its_own_anchor_steps_block_and_pins(
@@ -3326,7 +3335,7 @@ class TestDeployEvents:
         report = yaml.safe_load(_sync(RecordsFromDevelop, tmp_path)[DEPLOY_REPORT_WORKFLOW])
 
         assert report["jobs"]["deploy-report"]["if"] == (
-            f"${{{{ {NOT_BY_HAND} || github.ref == 'refs/heads/develop' }}}}"
+            f"${{{{ ({NOT_BY_HAND} || github.ref == 'refs/heads/develop') && {OWN_REPO} }}}}"
         )
 
     def test_the_report_runs_monthly_and_a_manual_run_takes_its_month_from_env(

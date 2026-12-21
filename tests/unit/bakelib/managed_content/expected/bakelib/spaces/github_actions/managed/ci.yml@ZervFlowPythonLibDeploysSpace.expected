@@ -43,7 +43,7 @@ jobs:
     tag-pre-release:
         name: tag-pre-release
         needs: [zerv-versioning, check-pre-release]
-        if: ${{ github.event_name != 'workflow_dispatch' && needs.check-pre-release.outputs.is_valid == 'true' }}
+        if: ${{ github.event_name != 'workflow_dispatch' && needs.check-pre-release.outputs.is_valid == 'true' && (!github.event.pull_request || github.event.pull_request.head.repo.full_name == github.repository) }}
         permissions:
             contents: write # push the pre-release tag
         uses: wislertt/zerv/.github/workflows/shared-create-tags.yml@5a6eb131d14e07ba8b2ee838789aeace687e3815 # v0.8.60
@@ -79,7 +79,7 @@ jobs:
     deploy-test-pypi:
         name: deploy-test-pypi
         needs: [build, zerv-versioning, check-pre-release]
-        if: ${{ github.event_name != 'workflow_dispatch' && needs.check-pre-release.outputs.has_label == 'true' }}
+        if: ${{ github.event_name != 'workflow_dispatch' && needs.check-pre-release.outputs.has_label == 'true' && (!github.event.pull_request || github.event.pull_request.head.repo.full_name == github.repository) }}
         # allow_fail: a failed upload shows red without failing the workflow
         # arbitre ignore=continue-on-error
         continue-on-error: true
@@ -125,7 +125,7 @@ jobs:
     deploy-pypi:
         name: deploy-pypi
         needs: [build, zerv-versioning, check-pre-release]
-        if: ${{ github.event_name != 'workflow_dispatch' && needs.check-pre-release.outputs.is_valid == 'true' }}
+        if: ${{ github.event_name != 'workflow_dispatch' && needs.check-pre-release.outputs.is_valid == 'true' && (!github.event.pull_request || github.event.pull_request.head.repo.full_name == github.repository) }}
         runs-on: ubuntu-26.04
         timeout-minutes: 15
         permissions:

@@ -27,7 +27,7 @@ jobs:
     deploy-report:
         name: deploy-report
         # the job runs the checked-out code with a write token, so a manual run only from the release branch
-        if: ${{ github.event_name != 'workflow_dispatch' || github.ref == 'refs/heads/{{ bakefile.release_branch }}' }}
+        if: ${{ (github.event_name != 'workflow_dispatch' || github.ref == 'refs/heads/{{ bakefile.release_branch }}') && {{ bakefile.own_repo }} }}
         permissions:
             contents: write # delete old events from the storage branch
         runs-on: {% editable deploy_report_runs_on %}ubuntu-26.04{% endeditable %}

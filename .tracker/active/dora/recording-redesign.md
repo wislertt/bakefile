@@ -133,7 +133,7 @@ Each line names the part of `spec.md` this spec replaces; the rest of `spec.md` 
 ### The fork rule (ticket 19)
 
 - The test walks every generated workflow (each `.expected` snapshot the zerv flow renders) and fails naming the job when a job that runs `bake deploy`, or holds any `write` permission, carries no own-repo gate.
-- `OWN_REPO` lives in `src/bakelib/spaces/python/space.py` and today guards only the coverage and Sonar steps. As written it is false on `workflow_dispatch` and `schedule`, so applying it as is would stop cd's manual runs and the scheduled report; the gate the test asks for must pass every event that is not a pull request, and the ticket moves it where every flow reads it.
+- `OWN_REPO` lives in `src/bakelib/spaces/base/steps.py` and today guards only the coverage and Sonar steps. As written it is false on `workflow_dispatch` and `schedule`, so applying it as is would stop cd's manual runs and the scheduled report; the gate the test asks for must pass every event that is not a pull request, and the ticket moves it where every flow reads it.
 
 ## Threat model
 

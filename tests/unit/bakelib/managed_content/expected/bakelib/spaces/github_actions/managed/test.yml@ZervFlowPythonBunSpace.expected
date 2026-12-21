@@ -88,7 +88,7 @@ jobs:
               run: bake test
 
             - name: upload-coverage-reports-to-codecov
-              if: ${{ inputs.upload_coverage && (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository) }}
+              if: ${{ inputs.upload_coverage && (!github.event.pull_request || github.event.pull_request.head.repo.full_name == github.repository) }}
               uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
               with:
                   fail_ci_if_error: true
@@ -97,11 +97,11 @@ jobs:
 
             - name: sonarqube-auth
               id: sonarqube-auth
-              if: ${{ runner.os == 'Linux' && matrix.python-version == inputs.target_python_version && (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository) }}
+              if: ${{ runner.os == 'Linux' && matrix.python-version == inputs.target_python_version && (!github.event.pull_request || github.event.pull_request.head.repo.full_name == github.repository) }}
               uses: SonarSource/sonarqube-auth-action@b372e2c2930aadfcc4f4399446da1e12772709ad # v1.2.0
 
             - name: sonarqube-scan
-              if: ${{ runner.os == 'Linux' && matrix.python-version == inputs.target_python_version && (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository) }}
+              if: ${{ runner.os == 'Linux' && matrix.python-version == inputs.target_python_version && (!github.event.pull_request || github.event.pull_request.head.repo.full_name == github.repository) }}
               uses: SonarSource/sonarqube-scan-action@df8fcbf68e4d0aa897a60b23717c13dec6bfe079 # v9.0.0
               with:
                   args: >-

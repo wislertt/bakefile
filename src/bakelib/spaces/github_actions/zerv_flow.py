@@ -17,7 +17,7 @@ from bakelib.managed_content import (
     exit_on_error,
 )
 from bakelib.spaces.base.deployable import DEFAULT_UNIT, _DeployableSpace, deploy_unit
-from bakelib.spaces.base.steps import BuildTarget, CiWorkflow, DeployJob
+from bakelib.spaces.base.steps import OWN_REPO, BuildTarget, CiWorkflow, DeployJob
 from bakelib.spaces.github_settings import GitHubLabel
 from bakelib.spaces.github_settings._declarations import (
     _GitHubDeclarationsSpace,
@@ -552,6 +552,7 @@ class ZervFlowGitHubActionsSpace(GitHubActionsSpace, _GitHubDeclarationsSpace):
         return {
             **super()._get_managed_values(fetch),
             "release_branch": self.release_branch,
+            "own_repo": OWN_REPO,
             **(
                 {"deploy_event_workflows": self._deploy_event_workflows()}
                 if self._records_deploy_events()

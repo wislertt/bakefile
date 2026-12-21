@@ -6,6 +6,7 @@ from bakelib.managed_content import ManagedContentError, ManagedFile
 from bakelib.spaces.base.deployable import NAME_SEPARATOR, deploy_unit_in_name
 from bakelib.spaces.base.steps import (
     DIST_DOWNLOAD_DIRS,
+    OWN_REPO,
     DeployJob,
     DeployWhen,
     DeployWorkflow,
@@ -98,6 +99,7 @@ defaults:
 jobs:
     {job}:
         name: {job}
+        if: ${{{{ {own_repo} }}}}
         runs-on: {{% editable {block}_runs_on %}}ubuntu-26.04{{% endeditable %}}
         timeout-minutes: {{% editable {block}_timeout %}}15{{% endeditable %}}
         env:
@@ -322,7 +324,7 @@ def _gates(deploy: DeployJob, registry_job: RegistryJob) -> str:
     gates = _needs(needs) if needs else ""
     conditions = [NOT_A_MANUAL_RUN] if deploy.workflow == "ci" and not deploy.dry_run else []
     conditions += [WHEN_CONDITIONS[deploy.when]] if deploy.when else []
-    gates += f"if: ${{{{ {' && '.join(conditions)} }}}}\n" if conditions else ""
+    gates += f"if: ${{{{ {' && '.join([*conditions, OWN_REPO])} }}}}\n"
     return gates + (ALLOW_FAIL if deploy.allow_fail else "")
 
 
@@ -392,6 +394,7 @@ def deploy_workflow(
         WORKFLOW_HEAD.format(
             job=job,
             block=block,
+            own_repo=OWN_REPO,
             inputs=indent(indent(indent(inputs))),
             env=indent(indent(indent(_env_lines(env)))),
         )
