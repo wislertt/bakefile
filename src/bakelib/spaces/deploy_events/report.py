@@ -541,7 +541,7 @@ class MetricsTable:
     production: bool
     metrics: tuple[Metric, ...]
     notes: tuple[Note, ...] = ()
-    # why a table is not production: "not a production env" or "pre-releases only"
+    # why not production: "not a production env", "pre-releases only" or "no release recorded"
     label: str = "production"
 
 
