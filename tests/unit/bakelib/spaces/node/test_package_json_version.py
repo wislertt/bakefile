@@ -8,6 +8,7 @@ from bake.ui.logger import strip_ansi
 from bakelib.spaces.node import BunSpace, NpmSpace
 from bakelib.spaces.python import PythonSpace
 from bakelib.spaces.rust import RustSpace
+from tests.utils.misc import write_pyproject
 
 _PACKAGE_JSON = """\
 {
@@ -117,6 +118,7 @@ class TestMixedBakebook:
         crate = package.parent / "rust"
         crate.mkdir()
         (crate / "Cargo.toml").write_text('[package]\nname = "pkg"\nversion = "1.2.3"\n')
+        write_pyproject(package.parent)
         return crate
 
     def test_agrees_when_every_source_has_the_version(self, crate: Path) -> None:

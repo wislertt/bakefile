@@ -16,6 +16,7 @@ from bakelib.spaces.lib import registry
 from bakelib.spaces.lib.registry import RegistryRelease
 from bakelib.spaces.rust.crates import CratesRegistry
 from bakelib.spaces.rust.lib import RustLibSpace
+from tests.utils.misc import write_pyproject
 from tests.utils.stepped import invoke
 
 FLOW_VERSION = "1.3.0-alpha.2"
@@ -167,6 +168,7 @@ def cargo(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Cargo:
     monkeypatch.setattr(Context, "run", lambda self, cmd, **kwargs: fake.run(self, cmd, **kwargs))
     monkeypatch.setattr(registry, "lookup_release", fake.lookup)
     monkeypatch.chdir(tmp_path)
+    write_pyproject(tmp_path)
     Path("Cargo.toml").write_text(_CARGO_TOML_CONTENT)
     return fake
 

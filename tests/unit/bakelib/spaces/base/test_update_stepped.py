@@ -34,6 +34,7 @@ from bakelib import (
     UpdateSteps,
 )
 from bakelib.utils._mise import NODE, _strip_mise_options
+from tests.utils.misc import write_pyproject
 from tests.utils.post_update import PostUpdateProcess
 from tests.utils.stepped import (
     BOTH_ORDERS,
@@ -57,6 +58,7 @@ from tests.utils.stepped import (
 @pytest.fixture(autouse=True)
 def project(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     monkeypatch.chdir(tmp_path)
+    write_pyproject(tmp_path)
     return tmp_path
 
 
@@ -930,7 +932,7 @@ def test_update_locks_managed_content_before_any_upgrade_and_refreshes_it_in_pos
     err = strip_ansi(capsys.readouterr().err)
     assert "would write oxfmt.config.ts" in err
     assert "pre-commit autoupdate" not in err
-    assert list(project.iterdir()) == []
+    assert [path.name for path in project.iterdir()] == ["pyproject.toml"]
 
 
 @pytest.mark.parametrize("standalone", [True, False])

@@ -7,6 +7,7 @@ import pytest
 from bake import Context, context
 from bake.manage.tool_pins import TOOL_PINS
 from bakelib.spaces.python import PythonSpace
+from tests.utils.misc import write_pyproject
 from tests.utils.runs import Run
 
 _PYPROJECT = """\
@@ -159,6 +160,7 @@ class TestDefaultProjectFolder:
     ) -> None:
         (tmp_path / "tests" / "unit").mkdir(parents=True)
         monkeypatch.chdir(tmp_path)
+        write_pyproject(tmp_path)
 
         with context(chdir=tmp_path, dry_run=True):
             space = PythonSpace()

@@ -1,0 +1,3 @@
+- **Repeated work**: `context()` in `src/bake/cli/common/context.py` builds a `BakefileObject` with no `bakefile_path`, so a unit test of PEP 723 behaviour writes a `bakefile.py` with a `# /// script` header and sets `get_current_context().obj.bakefile_path` inside `in_project` (`test_only_a_project_level_bakebook_installs_the_project_before_bake_runs` in `tests/unit/bakelib/spaces/github_actions/test_zerv_flow.py`).
+- **Navigation**: the repo keeps no changelog or release notes; a breaking change shows only in the docs and the `!` marker of the squash commit.
+- **Read**: `AGENTS.md`, `CODING_STANDARDS.md`, `docs/agents/debrief.md`

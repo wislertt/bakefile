@@ -6,6 +6,7 @@ import typer
 from bake import context
 from bake.ui.logger import strip_ansi
 from bakelib.spaces.python.space import PythonSpace
+from tests.utils.misc import write_pyproject
 
 COMMENTED_OUT_CODE = "value = 1\n# value = compute(2)\n"
 PLAIN_COMMENT = "value = 1\n# two would overflow the buffer\n"
@@ -13,6 +14,7 @@ PLAIN_COMMENT = "value = 1\n# two would overflow the buffer\n"
 
 def ruff_check(folder: Path, source: str, monkeypatch: pytest.MonkeyPatch) -> int:
     (folder / "module.py").write_text(source, encoding="utf-8")
+    write_pyproject(folder)
     # bakelib reads the project from the process cwd, which context(chdir=) does not change
     monkeypatch.chdir(folder)
     try:

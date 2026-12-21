@@ -29,6 +29,7 @@ from bakelib import (
 )
 from bakelib.spaces.base._lint import _LintSpace
 from bakelib.spaces.base._tools import _ToolsSpace
+from tests.utils.misc import write_pyproject
 from tests.utils.stepped import ConfiguredDvcSpace, commands_ran, echo, invoke, plan_rows
 
 VersionOption = Annotated[str, typer.Option(help="Version to release")]
@@ -209,6 +210,7 @@ def test_every_shipped_lint_builder_relays_an_option_it_does_not_know(
             return super()._get_lint_steps(probe="relayed", **options)
 
     monkeypatch.chdir(tmp_path)
+    write_pyproject(tmp_path)
     capsys.readouterr()
     with context(chdir=tmp_path):
         Book().lint(plan=True)
@@ -261,6 +263,7 @@ def test_every_shipped_setup_dev_and_update_builder_relays_an_option_it_does_not
             return super()._get_update_steps(probe="relayed", **options)
 
     monkeypatch.chdir(tmp_path)
+    write_pyproject(tmp_path)
     capsys.readouterr()
     with context(chdir=tmp_path):
         getattr(Book(), command)(plan=True)

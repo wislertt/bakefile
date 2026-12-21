@@ -29,7 +29,7 @@ console.echo("Processing data")
 console.echo({"key": "value"})  # prints dict
 ```
 
-The marks come from `MARKS` in `bake/ui/look.py` (see Shared look below), so a helper and a batch result look the same. No emoji and no built-in words (`SUCCESS`, `INFO`, ...). In GitHub Actions, `warning` and `error` print the `::warning::` / `::error::` annotations instead.
+The marks come from `MARKS` in `bake/ui/look.py` (see Shared look below), so a helper and a batch result look the same. No emoji and no built-in words (`SUCCESS`, `INFO`, ...). In GitHub Actions, `warning` and `error` print the `::warning::` / `::error::` annotations instead, unhighlighted, since GitHub shows an ANSI code in an annotation as text.
 
 **Rich Markup in Messages:**
 
@@ -68,7 +68,7 @@ This keeps `bake my-task | grep value` clean: data on stdout, progress noise on 
 - A block of work that runs commands is a `step` (see Steps below): it always ends with a pass or fail result line
 - `block()` frames output that is not a step, and prints its closing line in `finally`
 - A heading over a list of lines is `info()`
-- Rules only in the frame helpers: `block()` frames its body in `=====` / `-----` rules with an `END title` closer, and its frame options (`line_style`, `title_mode`, `start_label`, `end_label`, `end_title`, `outer_line_char`, `inner_line_char`) apply. `line()` draws a bold `=` rule and `thin_line()` a dim `-` rule. No other helper prints a rule
+- Rules only in the frame helpers: `block()` frames its body in `=====` / `-----` rules with an `END title` closer, and its frame options (`line_style`, `title_mode`, `start_label`, `end_label`, `end_title`, `outer_line_char`, `inner_line_char`) apply. `line()` draws a bold `=` rule and `thin_line()` a dim `-` rule; their title may be a styled `Text`, printed plain without colour. No other helper prints a rule
 
 ```python
 with console.block("Running tests"):
