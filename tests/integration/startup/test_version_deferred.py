@@ -2,7 +2,11 @@ from pathlib import Path
 
 import pytest
 
+from tests.utils.misc import write_pyproject
 from tests.utils.startup_trace import EAGER_IMPORTS, installed_command, run_traced
+
+# below the bakefile, so the bakefile still has no project root
+PYTHON_PROJECT_DIR = "python"
 
 PLAIN_BAKEFILE = """\
 from bake import Bakebook, console
@@ -21,6 +25,8 @@ from bakelib import PythonLibSpace
 
 
 class MyBakebook(PythonLibSpace):
+    python_project_dir = "python"
+
     @command()
     def hello(self) -> None:
         console.echo("hello")
@@ -39,6 +45,7 @@ DIST_METADATA = "email.parser"
 def project(request: pytest.FixtureRequest, tmp_path_factory: pytest.TempPathFactory) -> Path:
     project = tmp_path_factory.mktemp(f"version_{request.param}")
     (project / "bakefile.py").write_text(BAKEFILES[request.param])
+    write_pyproject(project / PYTHON_PROJECT_DIR)
     return project
 
 

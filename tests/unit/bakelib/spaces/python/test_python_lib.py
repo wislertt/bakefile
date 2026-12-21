@@ -13,6 +13,7 @@ from bake.utils.settings import bake_settings
 from bakelib import PythonLibSpace, params
 from bakelib.spaces.lib import registry
 from bakelib.spaces.lib.registry import RegistryRelease
+from tests.utils.misc import write_pyproject
 from tests.utils.stepped import invoke
 
 FLOW_VERSION = "1.3.0a2"
@@ -63,6 +64,7 @@ def uv(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Uv:
     monkeypatch.setattr(Context, "run", lambda self, cmd, **kwargs: fake.run(self, cmd, **kwargs))
     monkeypatch.setattr(registry, "lookup_release", fake.lookup)
     monkeypatch.chdir(tmp_path)
+    write_pyproject(tmp_path)
     return fake
 
 

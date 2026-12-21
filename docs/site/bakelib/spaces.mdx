@@ -90,6 +90,8 @@ from bakelib import PythonSpace
 bakebook = PythonSpace()
 ```
 
+`PythonSpace` works on the uv project in `python_project_dir`, so a bakebook that lists it fails at load when that folder has no `pyproject.toml`. This is a breaking change: earlier versions loaded such a bakebook. Add a `pyproject.toml`, or drop `PythonSpace` when the bakebook's dependencies live only in its PEP 723 header.
+
 Available commands:
 
 - `bake lint` - Run oxfmt, toml-sort, ruff format, ruff check, ty, deptry

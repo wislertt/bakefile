@@ -134,3 +134,11 @@ def skip_if_no_keyring(func):
         return func(*args, **kwargs)
 
     return wrapper
+
+
+def write_pyproject(folder: Path) -> None:
+    # PythonSpace refuses to load in a folder without one
+    pyproject = folder / "pyproject.toml"
+    folder.mkdir(parents=True, exist_ok=True)
+    if not pyproject.exists():
+        pyproject.write_text('[project]\nname = "project"\nversion = "0.1.0"\n')
