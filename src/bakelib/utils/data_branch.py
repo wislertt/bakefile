@@ -47,7 +47,6 @@ _SCRUBBED_ENV = (
     "GIT_REPLACE_REF_BASE",
 )
 _SCRUBBED_ENV_PREFIXES = ("GIT_CONFIG_KEY_", "GIT_CONFIG_VALUE_")
-_IDENT = re.compile(r"(?P<name>.+) <(?P<email>[^<>]+)> \d+ [+-]\d{4}")
 # set whatever the config says: git reads the real objects and runs no transport program
 _FIXED_ENV = {
     "GIT_NO_REPLACE_OBJECTS": "1",
@@ -158,15 +157,6 @@ class OutsideStorageFolderError(ValueError):
         self.paths = paths
 
 
-def _identity_env(identity: CommitIdentity) -> dict[str, str]:
-    return {
-        "GIT_AUTHOR_NAME": identity.name,
-        "GIT_AUTHOR_EMAIL": identity.email,
-        "GIT_COMMITTER_NAME": identity.name,
-        "GIT_COMMITTER_EMAIL": identity.email,
-    }
-
-
 class _Git:
     def __init__(
         self, ctx: Context, cwd: Path, scratch: Path, branch: str, identity: CommitIdentity
@@ -174,16 +164,17 @@ class _Git:
         self.ctx = ctx
         self.cwd = cwd
         self.branch = branch
-        self.identity = _identity_env(identity)
+        self.identity = {
+            "GIT_AUTHOR_NAME": identity.name,
+            "GIT_AUTHOR_EMAIL": identity.email,
+            "GIT_COMMITTER_NAME": identity.name,
+            "GIT_COMMITTER_EMAIL": identity.email,
+        }
         self.signs = False
         self.index = scratch / "index"
         self.hooks = scratch / "hooks"
         self.hooks.mkdir()
         self.scratch = scratch
-
-    def sign_as(self, identity: CommitIdentity) -> None:
-        self.signs = True
-        self.identity = _identity_env(identity)
 
     def run(
         self,
@@ -390,24 +381,13 @@ def _refuse_rewritten_remote(git: _Git, remote: str) -> None:
 
 
 def _sign_if_configured(git: _Git) -> None:
-    # commit-tree ignores commit.gpgsign, and with no user.signingkey git signs as the committer
+    # commit-tree ignores commit.gpgsign, so bake reads it and passes -S itself
     gpgsign = git.run("config", "--type=bool", "--get", "commit.gpgsign")
     if gpgsign.returncode == 1:
         return
     if gpgsign.returncode != 0:
         raise DataBranchError(git.branch, _last_line(gpgsign.stderr), hint=False)
-    if gpgsign.stdout.strip() != "true":
-        return
-    ident = git.run("var", "GIT_COMMITTER_IDENT", as_user=True)
-    parsed = _IDENT.fullmatch(ident.stdout.strip()) if ident.returncode == 0 else None
-    if parsed is None:
-        cause = _last_line(ident.stderr)
-        raise DataBranchError(
-            git.branch,
-            f"commit.gpgsign is true but git has no committer identity: {cause}",
-            hint=False,
-        )
-    git.sign_as(CommitIdentity(name=parsed["name"], email=parsed["email"]))
+    git.signs = gpgsign.stdout.strip() == "true"
 
 
 def _last_line(stderr: str) -> str:
@@ -495,7 +475,8 @@ def _commit(
     text = message if isinstance(message, str) else message(added)
     if not git.signs:
         return DataBranchWrite(git.out("commit-tree", tree, *parent, "-m", text), added)
-    signed = git.run("commit-tree", "-S", tree, *parent, "-m", text)
+    # no identity of bake's own: git picks the identity and key as `git commit -S` would
+    signed = git.run("commit-tree", "-S", tree, *parent, "-m", text, as_user=True)
     if signed.returncode != 0:
         lines = (line.strip().rstrip(":") for line in signed.stderr.splitlines() if line.strip())
         cause = "; ".join(lines) or "no output from the signer"

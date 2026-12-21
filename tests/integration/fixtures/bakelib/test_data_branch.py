@@ -29,6 +29,14 @@ def isolate_git_config(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv("XDG_CONFIG_HOME", raising=False)
     monkeypatch.delenv("GIT_CONFIG_GLOBAL", raising=False)
     monkeypatch.setenv("GIT_CONFIG_NOSYSTEM", "1")
+    for name in (
+        "GIT_AUTHOR_NAME",
+        "GIT_AUTHOR_EMAIL",
+        "GIT_COMMITTER_NAME",
+        "GIT_COMMITTER_EMAIL",
+    ):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.delenv("EMAIL", raising=False)
 
 
 def make_remote(tmp_path: Path) -> Path:
@@ -657,7 +665,7 @@ def test_a_checkout_that_signs_commits_pushes_a_signed_commit_as_its_user(
     ]
 
 
-def test_a_signed_commit_carries_the_identity_git_would_commit_as(
+def test_a_signed_commit_takes_the_committer_from_git_s_environment(
     tmp_path: Path, remote: Path, checkout: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     signer = sign_with(tmp_path, checkout)
@@ -667,7 +675,7 @@ def test_a_signed_commit_carries_the_identity_git_would_commit_as(
     write(checkout, add={"deploys/pypi/a.json": event(tmp_path, "a.json")})
 
     assert git(remote, "log", "-1", "--format=%an <%ae>|%cn <%ce>", BRANCH) == (
-        "Grace <grace@example.com>|Grace <grace@example.com>"
+        "Ada <ada@example.com>|Grace <grace@example.com>"
     )
     assert signer.with_name("fake-gpg.args").read_text(encoding="utf-8").split()[-2:] == [
         "Grace",

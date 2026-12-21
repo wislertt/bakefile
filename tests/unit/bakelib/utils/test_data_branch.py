@@ -64,12 +64,6 @@ GH013 = (
 )
 
 
-UNKNOWN_IDENT = (
-    "Committer identity unknown\n\n*** Please tell me who you are.\n\n"
-    "fatal: no email was given and auto-detection is disabled\n"
-)
-
-
 class FakeGit:
     def __init__(
         self,
@@ -95,11 +89,9 @@ class FakeGit:
         tip_gone: bool = False,
         settings: dict[str, str] | None = None,
         sign_error: str | None = None,
-        ident: str | None = "Ada <ada@example.com> 1797850461 +0700",
     ) -> None:
         self.settings = settings or {}
         self.sign_error = sign_error
-        self.ident = ident
         self.sha_fetch_refused = sha_fetch_refused
         self.tip_gone = tip_gone
         self.tips = tips if tips is not None else [TIP]
@@ -196,10 +188,6 @@ class FakeGit:
                 return done(0, self.tree + "\n")
             case "rev-parse":
                 return done(0, self.tip_tree + "\n")
-            case "var":
-                return (
-                    done(128, stderr=UNKNOWN_IDENT) if self.ident is None else done(0, self.ident)
-                )
             case "commit-tree" if "-S" in args and self.sign_error is not None:
                 return done(1, stderr=self.sign_error)
             case "commit-tree":
@@ -463,7 +451,7 @@ def test_the_commit_carries_the_given_identity(
 SIGNER = {"commit.gpgsign": "true"}
 
 
-def test_a_checkout_that_signs_commits_signs_the_commit_as_its_user(
+def test_a_checkout_that_signs_commits_signs_with_git_s_own_identity(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, source: Path
 ) -> None:
     fake = FakeGit(settings=SIGNER)
@@ -474,23 +462,15 @@ def test_a_checkout_that_signs_commits_signs_the_commit_as_its_user(
         ["commit-tree", "-S", "new-tree", "-p", TIP, "-m", "record"]
     ]
     (commit,) = [kwargs["env"] for args, kwargs, _ in fake.calls if args[0] == "commit-tree"]
-    assert (commit["GIT_AUTHOR_NAME"], commit["GIT_AUTHOR_EMAIL"]) == ("Ada", "ada@example.com")
-    assert (commit["GIT_COMMITTER_NAME"], commit["GIT_COMMITTER_EMAIL"]) == (
-        "Ada",
-        "ada@example.com",
+    assert (
+        not {
+            "GIT_AUTHOR_NAME",
+            "GIT_AUTHOR_EMAIL",
+            "GIT_COMMITTER_NAME",
+            "GIT_COMMITTER_EMAIL",
+        }
+        & commit.keys()
     )
-
-
-def test_the_signing_identity_is_read_without_bake_s_own_identity(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, source: Path
-) -> None:
-    fake = FakeGit(settings=SIGNER)
-
-    write(tmp_path, fake, monkeypatch, add={"deploys/a.json": source})
-
-    (var,) = [(args, kwargs["env"]) for args, kwargs, _ in fake.calls if args[0] == "var"]
-    assert var[0] == ["var", "GIT_COMMITTER_IDENT"]
-    assert not {"GIT_AUTHOR_NAME", "GIT_COMMITTER_NAME", "GIT_COMMITTER_EMAIL"} & var[1].keys()
 
 
 @pytest.mark.parametrize("settings", [{"commit.gpgsign": "false"}, {}])
@@ -502,7 +482,6 @@ def test_a_checkout_that_does_not_sign_commits_writes_unsigned_as_bake(
     write(tmp_path, fake, monkeypatch, add={"deploys/a.json": source})
 
     assert fake.commands("commit-tree") == [["commit-tree", "new-tree", "-p", TIP, "-m", "record"]]
-    assert fake.commands("var") == []
     (commit,) = [kwargs["env"] for args, kwargs, _ in fake.calls if args[0] == "commit-tree"]
     assert commit["GIT_COMMITTER_EMAIL"] == "bake@localhost"
 
@@ -519,28 +498,6 @@ def test_a_bad_commit_gpgsign_value_is_refused_before_any_push(
     assert str(raised.value) == (
         f"Could not write to branch '{BRANCH}': "
         f"fatal: bad boolean config value '{value}' for 'commit.gpgsign'"
-    )
-    assert fake.commands("commit-tree") == []
-    assert fake.commands("push") == []
-
-
-@pytest.mark.parametrize("ident", [None, "not an ident line"])
-def test_signing_without_a_committer_identity_is_refused_before_any_push(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, source: Path, ident: str | None
-) -> None:
-    fake = FakeGit(settings=SIGNER, ident=ident)
-
-    with pytest.raises(DataBranchError) as raised:
-        write(tmp_path, fake, monkeypatch, add={"deploys/a.json": source})
-
-    cause = (
-        "fatal: no email was given and auto-detection is disabled"
-        if ident is None
-        else "no output from git"
-    )
-    assert str(raised.value) == (
-        f"Could not write to branch '{BRANCH}': "
-        f"commit.gpgsign is true but git has no committer identity: {cause}"
     )
     assert fake.commands("commit-tree") == []
     assert fake.commands("push") == []
