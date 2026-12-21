@@ -8,6 +8,7 @@ from unittest import mock
 
 import pytest
 from rich.console import Console as RichConsole
+from rich.text import Text
 
 from bake.ui import console
 from bake.ui.logger.capsys import strip_ansi
@@ -239,6 +240,15 @@ class TestGitHubActions:
         assert captured.err == ""
 
     @pytest.mark.parametrize("func_name", ["error", "warning"])
+    def test_annotation_leaves_numbers_in_a_path_uncoloured(
+        self, local_run: BakeSettings, colour_err: io.StringIO, func_name: str
+    ) -> None:
+        local_run.github_actions = True
+        path = "deploys/default/pypi/20261220T025748Z-0.0.131b2-deployed-1.json"
+        getattr(console, func_name)(f"skipped {path}", markup=False)
+        assert colour_err.getvalue() == f"::{func_name}::skipped {path}\n"
+
+    @pytest.mark.parametrize("func_name", ["error", "warning"])
     def test_nested_bake_prints_no_annotation(
         self, local_run: BakeSettings, capsys: pytest.CaptureFixture[str], func_name: str
     ) -> None:
@@ -445,6 +455,17 @@ class TestLines:
     def test_thin_line_is_a_dash_rule(self, capsys: pytest.CaptureFixture[str]) -> None:
         console.thin_line("stdout", no_color=True)
         _rule(capsys.readouterr().err.rstrip("\n"), "-", 70, "stdout")
+
+    def test_line_keeps_the_styles_of_a_styled_title(self, colour_err: io.StringIO) -> None:
+        console.line(Text.assemble(("Report", "bold"), " ", ("early", "yellow")))
+        assert "\x1b[1mReport\x1b[0m" in colour_err.getvalue()
+        assert "\x1b[33mearly\x1b[0m" in colour_err.getvalue()
+
+    def test_line_drops_the_styles_of_a_styled_title_without_colour(
+        self, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        console.thin_line(Text("Report", style="bold"), no_color=True)
+        _rule(capsys.readouterr().err.rstrip("\n"), "-", 70, "Report")
 
 
 class TestNoColor:

@@ -30,6 +30,7 @@ from bakelib.spaces.deploy_events.report import (
     read_stored_events,
     render_report,
 )
+from bakelib.spaces.deploy_events.space import ReportFormat
 from bakelib.spaces.github_actions import ZERV_FLOW_PYTHON_LIB, ZervFlowGitHubActionsSpace
 from bakelib.spaces.github_actions.ci_context import GitHubActionsContext
 from bakelib.spaces.github_actions.zerv_flow import DEPLOY_REPORT
@@ -972,7 +973,7 @@ def test_report_with_two_units_shows_a_total_then_each_pair() -> None:
     report = render_report(_two_units(), DECEMBER, WINDOW, NOW)
 
     assert report == (
-        "## Deploy report for 2026-12: Early figures\n"
+        "## Deploy report for 2026-12: Early figures (can change until 2027-01-15)\n"
         "\n"
         "A fix counts against its release only when deployed within 14 days of it.\n"
         "\n"
@@ -1020,7 +1021,7 @@ def test_report_with_two_units_shows_a_total_then_each_pair() -> None:
         "\n"
         "</details>\n"
         "\n"
-        "### Deploys per Env\n"
+        "### Deploy breakdown\n"
         "\n"
         "| Deploy unit | Env | From default branch | From PRs |\n"
         "| --- | --- | --- | --- |\n"
@@ -1028,13 +1029,9 @@ def test_report_with_two_units_shows_a_total_then_each_pair() -> None:
         "| api | staging | 1 | 1 |\n"
         "| web | prod | 2 | 0 |\n"
         "\n"
-        "### Deploys by source\n"
-        "\n"
         "| Source | Deploys |\n"
         "| --- | --- |\n"
         "| github-actions | 7 |\n"
-        "| ci | 0 |\n"
-        "| local | 0 |\n"
     )
 
 
@@ -1091,7 +1088,7 @@ def test_report_renders_every_metric_and_note() -> None:
     report = render_report(events, DECEMBER, WINDOW, NOW)
 
     assert report == (
-        "## Deploy report for 2026-12: Early figures\n"
+        "## Deploy report for 2026-12: Early figures (can change until 2027-01-15)\n"
         "\n"
         "A fix counts against its release only when deployed within 14 days of it.\n"
         "\n"
@@ -1123,20 +1120,16 @@ def test_report_renders_every_metric_and_note() -> None:
         "\n"
         "</details>\n"
         "\n"
-        "### Deploys per Env\n"
+        "### Deploy breakdown\n"
         "\n"
         "| Env | From default branch | From PRs |\n"
         "| --- | --- | --- |\n"
         "| pypi | 3 | 0 |\n"
         "| test-pypi | 0 | 1 |\n"
         "\n"
-        "### Deploys by source\n"
-        "\n"
         "| Source | Deploys |\n"
         "| --- | --- |\n"
         "| github-actions | 4 |\n"
-        "| ci | 0 |\n"
-        "| local | 0 |\n"
     )
 
 
@@ -1177,7 +1170,7 @@ def test_a_non_production_table_shows_lead_time_of_its_deploys_from_the_default_
     )
 
 
-def test_report_counts_deploys_by_source() -> None:
+def test_report_counts_deploys_by_source_and_lists_only_sources_seen() -> None:
     events = [
         # recorded before source existed, when only GitHub Actions recorded
         _deployed("1.0.0", 2, run_id="1"),
@@ -1191,12 +1184,11 @@ def test_report_counts_deploys_by_source() -> None:
     report = render_report(events, DECEMBER, WINDOW, NOW)
 
     assert report.endswith(
-        "### Deploys by source\n"
+        "| staging | 1 | 0 |\n"
         "\n"
         "| Source | Deploys |\n"
         "| --- | --- |\n"
         "| github-actions | 2 |\n"
-        "| ci | 0 |\n"
         "| local | 2 |\n"
     )
 
@@ -1204,17 +1196,25 @@ def test_report_counts_deploys_by_source() -> None:
 def test_report_with_no_events_says_so() -> None:
     report = render_report([], DECEMBER, WINDOW, NOW)
 
-    assert report == "## Deploy report for 2026-12: Early figures\n\nNo deploys in this month.\n"
+    assert report == (
+        "## Deploy report for 2026-12: Early figures (can change until 2027-01-15)\n"
+        "\n"
+        "No deploys in this month.\n"
+    )
 
 
 @pytest.mark.parametrize(
     ("now", "window_days", "expected"),
     [
-        (datetime(2026, 12, 1, 6, tzinfo=UTC), 14, "Early figures"),
-        (datetime(2026, 12, 14, 23, 59, tzinfo=UTC), 14, "Early figures"),
+        (datetime(2026, 12, 1, 6, tzinfo=UTC), 14, "Early figures (can change until 2026-12-15)"),
+        (
+            datetime(2026, 12, 14, 23, 59, tzinfo=UTC),
+            14,
+            "Early figures (can change until 2026-12-15)",
+        ),
         (datetime(2026, 12, 15, tzinfo=UTC), 14, "Final figures"),
         (datetime(2026, 12, 15, 6, tzinfo=UTC), 14, "Final figures"),
-        (datetime(2026, 12, 15, 6, tzinfo=UTC), 20, "Early figures"),
+        (datetime(2026, 12, 15, 6, tzinfo=UTC), 20, "Early figures (can change until 2026-12-21)"),
         (datetime(2026, 12, 21, tzinfo=UTC), 20, "Final figures"),
         (datetime(2027, 6, 1, tzinfo=UTC), 14, "Final figures"),
     ],
@@ -1413,9 +1413,24 @@ def write() -> Generator[MagicMock]:
         yield write
 
 
-def _report(*, dry_run: bool = False, month: str | None = None, prune: bool = False) -> None:
+def _report(
+    *,
+    dry_run: bool = False,
+    month: str | None = None,
+    prune: bool = False,
+    output_format: ReportFormat = "pretty",
+) -> None:
     with context(dry_run=dry_run):
-        RootDeployEventsSpace().deploy_report(month=month, prune=prune)
+        RootDeployEventsSpace().deploy_report(month=month, prune=prune, output_format=output_format)
+
+
+PRETTY_TITLE = "= Deploy report 2026-12: Early figures (can change until 2027-01-15) =\n"
+PRETTY_PRUNED = (
+    f"  {OLD:<{len(OLD)}}  older than 2026-07-06\n"
+    f"  {BAD:<{len(OLD)}}  not a readable deploy event\n"
+    f"  {LEGACY:<{len(OLD)}}  not at the path its content gives\n"
+    f"{'=' * 70}\n"
+)
 
 
 PRUNED = (
@@ -1432,8 +1447,8 @@ def test_command_without_prune_reports_and_writes_nothing(
 
     out, err = capsys.readouterr()
     write.assert_not_called()
-    assert out.startswith("## Deploy report for 2026-12: Early figures\n")
-    assert "| Deployment frequency | 1 deploy |" in out
+    assert out.startswith(PRETTY_TITLE)
+    assert "  Deployment frequency                      1 deploy\n" in out
     assert "Pruned" not in out
     assert "skipped the unreadable deploy event x" in strip_ansi(err)
     assert stored.call_args.args[1] == "bake-data"
@@ -1454,8 +1469,8 @@ def test_prune_deletes_the_cleanup_set_in_one_write_and_lists_each_path(
     assert not delete(ENTRIES[OLD]._replace(object_id="another blob at the same path"))
     assert kwargs["message"] == "chore(deploy-events): prune 3 files from deploys/"
     assert out.endswith(
-        "\n### Pruned from `bake-data`\n\n"
-        f"Deleted 3 files under `deploys/` in cccccccccccc:\n\n{PRUNED}"
+        "======================= Pruned from bake-data ========================\n"
+        f"Deleted 3 files under deploys/ in cccccccccccc:\n{PRETTY_PRUNED}"
     )
     assert "Deleted 3 files under deploys/ from bake-data" in strip_ansi(err)
 
@@ -1479,7 +1494,9 @@ def test_prune_writes_its_list_to_the_step_summary_when_set(
     text = summary.read_text()
     assert text.startswith("earlier\n## Deploy report for 2026-11: Final figures\n")
     assert text.endswith(PRUNED)
-    assert capsys.readouterr().out == ""
+    out = capsys.readouterr().out
+    assert "Deploy report 2026-11: Final figures" in out
+    assert out.endswith(PRETTY_PRUNED)
 
 
 def test_a_dry_run_prune_lists_what_it_would_delete_and_deletes_nothing(
@@ -1497,11 +1514,26 @@ def test_a_dry_run_prune_lists_what_it_would_delete_and_deletes_nothing(
 
     write.assert_not_called()
     out = capsys.readouterr().out
-    assert out.startswith("## Deploy report for 2026-12: Early figures\n")
-    assert out.endswith(
-        f"\n### Pruned from `bake-data`\n\nWould delete 3 files under `deploys/`:\n\n{PRUNED}"
-    )
+    assert out.startswith(PRETTY_TITLE)
+    assert out.endswith(f"Would delete 3 files under deploys/:\n{PRETTY_PRUNED}")
     assert not summary.exists()
+
+
+@pytest.mark.parametrize("dry_run", [False, True])
+def test_markdown_format_prints_the_report_and_pruned_list_as_markdown(
+    stored: MagicMock, write: MagicMock, capsys: pytest.CaptureFixture[str], dry_run: bool
+) -> None:
+    _ = stored, write
+
+    _report(dry_run=dry_run, prune=True, output_format="markdown")
+
+    out = capsys.readouterr().out
+    title = "## Deploy report for 2026-12: Early figures (can change until 2027-01-15)\n"
+    assert out.startswith(title)
+    assert "| Deployment frequency | 1 deploy |" in out
+    head = "Would delete 3 files under `deploys/`:" if dry_run else "Deleted 3 files"
+    assert f"\n### Pruned from `bake-data`\n\n{head}" in out
+    assert out.endswith(PRUNED)
 
 
 def test_prune_with_nothing_to_delete_pushes_nothing(stored: MagicMock, write: MagicMock) -> None:
@@ -1522,8 +1554,7 @@ def test_prune_says_so_when_the_branch_no_longer_held_the_files(
 
     out = capsys.readouterr().out
     assert out.endswith(
-        "\n### Pruned from `bake-data`\n\n"
-        "Nothing to delete: the branch no longer held these files.\n\n" + PRUNED
+        "Nothing to delete: the branch no longer held these files.\n" + PRETTY_PRUNED
     )
 
 
