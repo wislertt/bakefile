@@ -183,17 +183,16 @@ class RootDeployEventsSpace(_DeployUnitSpace, StorageBranchSetting, SubDeployUni
         except DataBranchError as exc:
             console.error(str(exc), markup=False)
             raise typer.Exit(1) from None
-        if written.commit is not None:
-            # another session may have rewritten a doomed file since the scan, so the write decides
-            doomed = {path: why for path, why in doomed.items() if path in written.removed}
+        # another session may have rewritten a doomed file since the scan, so the write decides
+        removed = {path: doomed[path] for path in written.removed if written.commit is not None}
         _publish(
-            render_pruned(branch, doomed, written.commit, done=True),
-            lambda: print_pruned(branch, doomed, written.commit, done=True),
+            render_pruned(branch, removed, written.commit, done=True),
+            lambda: print_pruned(branch, removed, written.commit, done=True),
             summary,
             output_format=output_format,
             dry_run=False,
         )
         if written.commit is not None:
             console.success(
-                f"Deleted {file_count(len(doomed))} under {STORAGE_FOLDER}/ from {branch}"
+                f"Deleted {file_count(len(removed))} under {STORAGE_FOLDER}/ from {branch}"
             )

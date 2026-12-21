@@ -1643,10 +1643,12 @@ def test_prune_says_so_when_the_branch_no_longer_held_the_files(
 
     _report(prune=True)
 
-    out = capsys.readouterr().out
+    out, err = capsys.readouterr()
     assert out.endswith(
-        "Nothing to delete: the branch no longer held these files.\n" + PRETTY_PRUNED
+        " Pruned from bake-data ========================\n"
+        f"Nothing to delete: the branch no longer held these files.\n{'=' * 70}\n"
     )
+    assert "Deleted" not in strip_ansi(err)
 
 
 def test_a_prune_the_branch_refuses_fails_with_one_error_after_the_report(
