@@ -33,8 +33,8 @@ jobs:
         strategy:
             fail-fast: false
             matrix:
-                os: ${{ fromJson((github.base_ref && github.base_ref != 'main') && '["ubuntu-26.04"]' || '["ubuntu-26.04", "windows-2025", "macos-26"]') }}
-                python-version: ${{ fromJson((github.base_ref && github.base_ref != 'main') && format('["{0}"]', inputs.target_python_version) || inputs.python_versions) }}
+                os: [ubuntu-26.04, windows-2025, macos-26]
+                python-version: ${{ fromJson(inputs.python_versions) }}
         runs-on: ${{ matrix.os }}
         timeout-minutes: 30
 
@@ -110,8 +110,8 @@ jobs:
         strategy:
             fail-fast: false
             matrix:
-                os: ${{ fromJson((github.base_ref && github.base_ref != 'main') && '["ubuntu-26.04"]' || '["ubuntu-26.04", "windows-2025", "macos-26"]') }}
-                python-version: ${{ fromJson((github.base_ref && github.base_ref != 'main') && format('["{0}"]', inputs.target_python_version) || inputs.python_versions) }}
+                os: [ubuntu-26.04, windows-2025, macos-26]
+                python-version: ${{ fromJson(inputs.python_versions) }}
         runs-on: ${{ matrix.os }}
         timeout-minutes: 30
 
@@ -163,8 +163,8 @@ jobs:
         strategy:
             fail-fast: false
             matrix:
-                os: ${{ fromJson((github.base_ref && github.base_ref != 'main') && '["ubuntu-26.04"]' || '["ubuntu-26.04", "windows-2025", "macos-26"]') }}
-                python-version: ${{ fromJson((github.base_ref && github.base_ref != 'main') && format('["{0}"]', inputs.target_python_version) || inputs.python_versions) }}
+                os: [ubuntu-26.04, windows-2025, macos-26]
+                python-version: ${{ fromJson(inputs.python_versions) }}
         runs-on: ${{ matrix.os }}
         timeout-minutes: 30
 

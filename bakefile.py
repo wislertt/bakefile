@@ -133,15 +133,6 @@ class MyBakebook(
         # bakefile is the product here, so its own words are shared domain terms
         return [BAKEFILE_TOPIC.with_terms(FACTORY, FACTORY_SLOT, *FACTORY_TERMS)]
 
-    def _get_ci_test_matrix(self) -> dict[str, str]:
-        # speed first on a PR into an integration branch; main's gate keeps every version
-        light = "(github.base_ref && github.base_ref != 'main')"
-        target = "format('[\"{0}\"]', inputs.target_python_version)"
-        return {
-            **super()._get_ci_test_matrix(),
-            "python-version": f"${{{{ fromJson({light} && {target} || inputs.python_versions) }}}}",
-        }
-
     def _get_deploy_jobs(self) -> list[DeployJob]:
         return [
             DeployJob("cd", "pypi"),

@@ -1,7 +1,7 @@
 python_versions
 target_python_version
 workflow_keys
-test_os_axis
+test_os
 test_runs_on
 test_timeout
 pin_test_actions_checkout
