@@ -115,7 +115,7 @@ def tree_entries(listed: str) -> dict[str, TreeEntry]:
 
 def shown_path(path: str) -> str:
     shown = path.encode(errors=_PATH_DECODING).decode(errors="backslashreplace")
-    # a raw escape or newline in a stored name could restyle a terminal or inject a CI command
+    # a raw escape, newline or bidi control in a stored name could restyle, reorder or inject output
     return _CONTROL_CHARS.sub(lambda char: char[0].encode("unicode_escape").decode(), shown)
 
 
@@ -136,7 +136,7 @@ _STALE_TIP_REASONS = ("[rejected] (non-fast-forward)", "[rejected] (fetch first)
 # a missing ref makes `git ls-remote --exit-code` exit 2
 _NO_MATCHING_REF = 2
 _UNSAFE_NAME_CHARS = re.compile(r"[\\\x00-\x1f\x7f]")
-_CONTROL_CHARS = re.compile(r"[\x00-\x1f\x7f-\x9f]")
+_CONTROL_CHARS = re.compile(r"[\x00-\x1f\x7f-\x9f\u061c\u200e\u200f\u2028-\u202e\u2066-\u2069]")
 _SCP_LIKE = re.compile(r"(?:[^@/]+@)?(?P<host>[^:/]+):(?P<path>.*)")
 
 

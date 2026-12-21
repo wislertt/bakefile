@@ -707,6 +707,24 @@ def test_a_stored_name_shows_each_control_character_as_a_visible_escape(
     assert shown_path(stored) == shown
 
 
+_REORDERING = [
+    *range(0x202A, 0x202F),
+    *range(0x2066, 0x206A),
+    0x200E,
+    0x200F,
+    0x2028,
+    0x2029,
+    0x061C,
+]
+
+
+@pytest.mark.parametrize("code", _REORDERING, ids=[f"U+{code:04X}" for code in _REORDERING])
+def test_a_stored_name_shows_each_bidi_control_and_line_separator_as_a_visible_escape(
+    code: int,
+) -> None:
+    assert shown_path(f"deploys/a{chr(code)}b.json") == f"deploys/a\\u{code:04x}b.json"
+
+
 def test_a_stored_name_outside_the_folder_is_named_with_visible_escapes(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
