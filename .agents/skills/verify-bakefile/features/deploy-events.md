@@ -1,10 +1,10 @@
 # Deploy events (DORA)
 
-A bakebook that lists `DeployEventsSpace` writes a JSON event per deploy and check in CI, `bake record-deploy-events` commits them to the `bake-data` branch on `origin`, and `bake deploy-report` turns a month of them into DORA tables. `bake mc sync` wires the zerv flow's workflows for it, and `bake check-regressed-in` checks a fix's `Regressed-in:` trailer. A verify run fakes the CI and points `origin` at a local bare repo, so nothing reaches GitHub or PyPI.
+A bakebook that lists `RootDeployEventsSpace` and `UnitDeployEventsSpace` writes a JSON event per deploy and check in CI, `bake record-deploy-events` commits them to the `bake-data` branch on `origin`, and `bake deploy-report` turns a month of them into DORA tables. `bake mc sync` wires the zerv flow's workflows for it, and `bake check-regressed-in` checks a fix's `Regressed-in:` trailer. A verify run fakes the CI and points `origin` at a local bare repo, so nothing reaches GitHub or PyPI.
 
 ## Sub-features
 
-- `de-adopt` puts `DeployEventsSpace` in leetcode-py's bases. Then `bake mc sync` writes `record-deploy-events.yml`, `deploy-report.yml` and `regressed-in.yml` and adds the `upload-deploy-event` step to the deploy jobs of `ci.yml` and `cd.yml`, and `bake lint` passes after it.
+- `de-adopt` puts `RootDeployEventsSpace` and `UnitDeployEventsSpace` in leetcode-py's bases. Then `bake mc sync` writes `record-deploy-events.yml`, `deploy-report.yml` and `regressed-in.yml` and adds the `upload-deploy-event` step to the deploy jobs of `ci.yml` and `cd.yml`, and `bake lint` passes after it.
 - `de-capture` makes `bake deploy` write a `deployed` event and `bake check-deploy` a `check-failed` or `check-passed` one, only under a CI context. Outside CI, under `-n` and under `--dry-run`, nothing is written.
 - `de-record` covers `bake record-deploy-events [--run-id]`, which commits `deploy-events/` to `bake-data` on origin in one commit and refuses a bad file or a foreign run.
 - `de-report` covers `bake deploy-report [--month YYYY-MM]`, which reports known events, a failed-then-fixed release included.
@@ -13,7 +13,7 @@ A bakebook that lists `DeployEventsSpace` writes a JSON event per deploy and che
 
 ## How to get to it (user POV)
 
-- `class MyBakebook(DeployEventsSpace, ...)` in `bakefile.py`, then `bake mc sync`.
+- `class MyBakebook(RootDeployEventsSpace, UnitDeployEventsSpace, ...)` in `bakefile.py`, then `bake mc sync`.
 - `bake deploy`, `bake check-deploy`, `bake record-deploy-events --run-id <id>`, `bake deploy-report --month <YYYY-MM>`, `bake check-regressed-in` (`PR_TITLE`, `PR_NUMBER`, `PR_BODY`), `bake check-deploy-units`.
 
 ## Driving it with the sandbox shell
@@ -23,7 +23,7 @@ Preconditions:
 - The release sweep in `SKILL.md` passed in `$RUN/leetcode-py`. Its `prepare` moved the dev group from `bakefile[lib]>=0.0.113` to the wheel, and `setup-dev -f` and `update -f` did the upgrade. Commit that state in the clone (`git -C "$RUN/leetcode-py" commit -qam "chore: upgrade bakefile"`, with a local `user.name` and `user.email` set in the clone) so the DORA diff stands alone.
 - **Bare origin.** `git clone -q --bare "$RUN/leetcode-py" "$RUN/origin.git"`, then `git -C "$RUN/leetcode-py" remote set-url origin "$RUN/origin.git"`. Both `git remote get-url origin` and `git remote get-url --push origin` print `$RUN/origin.git`, and `git config --get-regexp 'pushurl|insteadof'` prints nothing. Move later commits and tags to it with `git -C "$RUN/origin.git" fetch -q "$RUN/leetcode-py" 'refs/heads/*:refs/heads/*' 'refs/tags/*:refs/tags/*'`, never `git push`.
 - **Guard.** Before every command that reads or writes origin, run `test "$(git remote get-url origin)" = "$RUN/origin.git"` and stop when it fails. These are `bake deploy` and `bake check-deploy` in every form, since under the fake CI a `deployed` event lists and fetches `bake-data` from origin. They are also `bake record-deploy-events`, `bake deploy-report`, and `bake check-regressed-in`, which lists origin's tags with `git ls-remote`.
-- **Upload stub.** Add `DeployEventsSpace` (from `bakelib`) to `MyBakebook`'s bases, add `Step` and `Steps` to its `from bake import` line, and add these overrides to the class. The `# noqa: ARG002` keeps leetcode-py's ruff from failing the unused arguments. The check-deploy stub passes only 9.0.1, so 9.0.0's check still asks pypi.org and fails. Keep `dist/` empty and never run `bake build` or `bake bd`. With no wheel, an unstubbed upload stops before `uv publish`.
+- **Upload stub.** Add `RootDeployEventsSpace` and `UnitDeployEventsSpace` (from `bakelib`) to `MyBakebook`'s bases, add `Step` and `Steps` to its `from bake import` line, and add these overrides to the class. The `# noqa: ARG002` keeps leetcode-py's ruff from failing the unused arguments. The check-deploy stub passes only 9.0.1, so 9.0.0's check still asks pypi.org and fails. Keep `dist/` empty and never run `bake build` or `bake bd`. With no wheel, an unstubbed upload stops before `uv publish`.
 
     ```python
     def _upload_dist(self, registry: str, token: str | None, *, check: bool) -> None:  # noqa: ARG002

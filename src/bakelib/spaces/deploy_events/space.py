@@ -1,4 +1,3 @@
-import os
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Annotated, ClassVar
@@ -7,15 +6,11 @@ import typer
 
 from bake import command, console
 from bake.utils.settings import bake_settings
-from bakelib.spaces.base.deployable import _DeployableSpace
+from bakelib.spaces.base.deployable import _DeployUnitSpace
 from bakelib.utils.data_branch import write_data_branch
-from bakelib.utils.deploy_units import (
-    ENV__BAKE_DECLARED_DEPLOY_UNITS,
-    SubDeployUnitsHook,
-    deploy_unit_problem,
-)
+from bakelib.utils.deploy_units import SubDeployUnitsHook, require_valid_deploy_units
 
-from .capture import DEPLOY_EVENTS_DIR, NO_CI_CONTEXT_HINT, _DeployEventCaptureSpace
+from .capture import DEPLOY_EVENTS_DIR, NO_CI_CONTEXT_HINT, StorageBranchSetting
 from .record import RefusedEventsError, count_phrase, record_events
 from .regressed_in import TRAILER, check_body, squash_message
 from .report import month_period, old_event_paths, read_stored_events, render_report
@@ -33,7 +28,7 @@ def _publish(report: str, summary: Path | None, *, dry_run: bool) -> None:
         file.write(report)
 
 
-class DeployEventsSpace(_DeployEventCaptureSpace, SubDeployUnitsHook):
+class RootDeployEventsSpace(_DeployUnitSpace, StorageBranchSetting, SubDeployUnitsHook):
     deploy_events_keep_days: ClassVar[int] = 183
     deploy_events_fix_window_days: ClassVar[int] = 14
 
@@ -43,53 +38,9 @@ class DeployEventsSpace(_DeployEventCaptureSpace, SubDeployUnitsHook):
     def _get_deploy_units(self) -> set[str]:
         flow_units = self._get_flow_deploy_units()
         sub_units = self._get_sub_deploy_units()
-        # a root that only runs its SubBakebooks deploys no unit of its own
-        deploys_itself = (
-            not sub_units
-            or bool(flow_units)
-            or bool(self.service_name)
-            or type(self)._get_deploy_unit is not _DeployableSpace._get_deploy_unit
-        )
-        own = self._get_own_deploy_units() if deploys_itself else set()
+        # a root that only runs its SubBakebooks deploys no unit of its own unless it names one
+        own = self._get_own_deploy_units(named_only=bool(sub_units) and not flow_units)
         return own | flow_units | sub_units
-
-    def _valid_deploy_units(self) -> set[str]:
-        units = self._get_deploy_units()
-        problems = [p for unit in sorted(units) if (p := deploy_unit_problem(unit)) is not None]
-        for problem in problems:
-            console.error(problem, markup=False)
-        if problems:
-            raise typer.Exit(1)
-        return units
-
-    @command(
-        help="Check that the root MetaBakebook declares this bakebook's Deploy units, "
-        "so its check-regressed-in knows them; run it with bake foreach check-deploy-units"
-    )
-    def check_deploy_units(self) -> None:
-        declared = os.environ.get(ENV__BAKE_DECLARED_DEPLOY_UNITS)
-        if declared is None:
-            console.error(
-                "No root MetaBakebook started this bakebook, so nothing is declared for it: "
-                "run it from the root bakebook: bake foreach check-deploy-units",
-                markup=False,
-            )
-            raise typer.Exit(1)
-        named = [unit for unit in declared.split(",") if unit]
-        own = sorted(self._valid_deploy_units())
-        missing = [unit for unit in own if unit not in named]
-        for unit in missing:
-            console.error(
-                f"Deploy unit {unit!r} is not declared by the root bakebook, "
-                f"which check-regressed-in reads (it declares: {', '.join(named) or 'none'}): "
-                "add it to deploy_units= of this bakebook's SubBakebook entry",
-                markup=False,
-            )
-        if missing:
-            raise typer.Exit(1)
-        console.success(
-            f"The root bakebook declares this bakebook's Deploy units: {', '.join(own)}"
-        )
 
     @command(
         help="Check the Regressed-in trailers of a pull request body. Regressed-in: vX.Y.Z "
@@ -117,7 +68,9 @@ class DeployEventsSpace(_DeployEventCaptureSpace, SubDeployUnitsHook):
         ] = None,
     ) -> None:
         message = squash_message(title, body, number=number)
-        checked = check_body(self.ctx, message, units=self._valid_deploy_units())
+        checked = check_body(
+            self.ctx, message, units=require_valid_deploy_units(self._get_deploy_units())
+        )
         for problem in checked.problems:
             console.error(problem, markup=False)
         if checked.problems:

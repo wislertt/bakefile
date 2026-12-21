@@ -2,28 +2,42 @@ from pathlib import Path
 
 import pytest
 import typer
+from typer.main import get_command_name
 
-from bake import Context
+from bake import Bakebook, Context
 from bake.cli.common.context import context
 from bake.ui.logger import strip_ansi
 from bakelib import BaseDeployableSpace, MetaBakebook, SubBakebook
-from bakelib.spaces.deploy_events import DeployEventsSpace
+from bakelib.spaces.deploy_events import RootDeployEventsSpace, UnitDeployEventsSpace
 from bakelib.utils.deploy_units import ENV__BAKE_DECLARED_DEPLOY_UNITS
 from tests.unit.bakelib.spaces.deploy_events.test_regressed_in import FakeGit
 from tests.utils.stepped import invoke
 
 
-class Service(DeployEventsSpace, BaseDeployableSpace): ...
+class Service(UnitDeployEventsSpace, BaseDeployableSpace): ...
 
 
 class NamedService(Service):
     service_name: str | None = "api"
 
 
-class Root(DeployEventsSpace, BaseDeployableSpace, MetaBakebook): ...
+class Standalone(RootDeployEventsSpace, UnitDeployEventsSpace, BaseDeployableSpace): ...
 
 
-class MetaFirstRoot(MetaBakebook, DeployEventsSpace, BaseDeployableSpace): ...
+class Root(RootDeployEventsSpace, BaseDeployableSpace, MetaBakebook): ...
+
+
+class MetaFirstRoot(MetaBakebook, RootDeployEventsSpace, BaseDeployableSpace): ...
+
+
+class ReportRoot(RootDeployEventsSpace, MetaBakebook): ...
+
+
+class MetaFirstReportRoot(MetaBakebook, RootDeployEventsSpace): ...
+
+
+class NamedReportRoot(ReportRoot):
+    service_name: str | None = "gateway"
 
 
 class NamedRoot(Root):
@@ -52,8 +66,10 @@ def repo(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
 
 @pytest.mark.usefixtures("repo")
 class TestRootUnits:
-    @pytest.mark.parametrize("root", [Root, MetaFirstRoot])
-    def test_a_root_meta_bakebook_knows_each_sub_bakebook_s_folder(self, root: type[Root]) -> None:
+    @pytest.mark.parametrize("root", [Root, MetaFirstRoot, ReportRoot, MetaFirstReportRoot])
+    def test_a_root_meta_bakebook_knows_each_sub_bakebook_s_folder(
+        self, root: type[RootDeployEventsSpace]
+    ) -> None:
         units = root(sub_bakebooks=["services/*", "jobs/nightly"])._get_deploy_units()
 
         assert units == {"services/api", "services/web", "jobs/nightly"}
@@ -65,17 +81,25 @@ class TestRootUnits:
 
     @pytest.mark.parametrize(
         ("root", "own"),
-        [(NamedRoot, {"gateway"}), (OwnUnitRoot, {"site"}), (FlowRoot, {"default", "env"})],
+        [
+            (NamedRoot, {"gateway"}),
+            (OwnUnitRoot, {"site"}),
+            (FlowRoot, {"default", "env"}),
+            (NamedReportRoot, {"gateway"}),
+        ],
     )
     def test_a_root_that_deploys_itself_keeps_its_own_unit(
-        self, root: type[Root], own: set[str]
+        self, root: type[RootDeployEventsSpace], own: set[str]
     ) -> None:
         units = root(sub_bakebooks=["services/api"])._get_deploy_units()
 
         assert units == {*own, "services/api"}
 
-    def test_a_bakebook_without_meta_bakebook_has_its_own_units(self) -> None:
-        assert Service()._get_deploy_units() == {"default"}
+    @pytest.mark.parametrize("root", [Standalone, RootDeployEventsSpace])
+    def test_a_bakebook_without_meta_bakebook_has_its_own_units(
+        self, root: type[RootDeployEventsSpace]
+    ) -> None:
+        assert root()._get_deploy_units() == {"default"}
 
 
 class TestOneServiceMonorepo:
@@ -121,7 +145,7 @@ def test_check_regressed_in_fails_on_a_sub_bakebook_folder_that_is_no_valid_unit
     assert "'apps/my app' is not a valid Deploy unit" in error
 
 
-def _check(folder: Path, space: DeployEventsSpace) -> tuple[int, str]:
+def _check(folder: Path, space: UnitDeployEventsSpace) -> tuple[int, str]:
     result = invoke(space, ["check-deploy-units"], context(chdir=folder, dry_run=False))
     return result.exit_code, strip_ansi(" ".join(result.output.split()))
 
@@ -140,7 +164,7 @@ class TestCheckDeployUnits:
         self,
         api: Path,
         monkeypatch: pytest.MonkeyPatch,
-        space: type[DeployEventsSpace],
+        space: type[UnitDeployEventsSpace],
         declared: str,
         unit: str,
     ) -> None:
@@ -189,3 +213,51 @@ class TestCheckDeployUnits:
 
         assert code == 1
         assert "run it from the root bakebook: bake foreach check-deploy-units" in output
+
+    def test_a_sub_bakebook_checks_only_its_own_units_not_its_flow_s(
+        self, api: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        # a zerv flow refuses a non-root bakebook, so its units are stubbed here
+        class FlowService(Service):
+            def _get_flow_deploy_units(self) -> set[str]:
+                return {"env"}
+
+        monkeypatch.setenv(ENV__BAKE_DECLARED_DEPLOY_UNITS, "services/api")
+
+        assert _check(api, FlowService()) == (
+            0,
+            "✓ The root bakebook declares this bakebook's Deploy units: services/api",
+        )
+
+
+def _commands(bakebook: Bakebook) -> set[str]:
+    return {
+        command.name or get_command_name(getattr(command.callback, "__name__", ""))
+        for command in bakebook._app.registered_commands
+    }
+
+
+ROOT_COMMANDS = {"deploy-report", "check-regressed-in", "record-deploy-events"}
+UNIT_COMMANDS = {"deploy", "bd", "check-deploy", "destroy", "build", "check-deploy-units"}
+
+
+class TestCommands:
+    @pytest.mark.parametrize("root", [RootDeployEventsSpace, ReportRoot, MetaFirstReportRoot])
+    def test_a_root_listing_only_the_root_space_reports_and_deploys_nothing(
+        self, root: type[RootDeployEventsSpace]
+    ) -> None:
+        commands = _commands(root())
+
+        assert commands >= ROOT_COMMANDS
+        assert not UNIT_COMMANDS & commands
+
+    def test_a_sub_bakebook_listing_only_the_unit_space_deploys_and_reports_nothing(
+        self,
+    ) -> None:
+        commands = _commands(Service())
+
+        assert commands >= UNIT_COMMANDS
+        assert not ROOT_COMMANDS & commands
+
+    def test_a_standalone_bakebook_listing_both_has_every_command(self) -> None:
+        assert _commands(Standalone()) >= ROOT_COMMANDS | UNIT_COMMANDS

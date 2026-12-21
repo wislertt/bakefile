@@ -9,7 +9,7 @@ from bake import context
 from bake.ui.logger import strip_ansi
 from bake.utils.settings import bake_settings
 from bakelib.spaces.base.ci_context import CiContext, CiRun
-from bakelib.spaces.deploy_events import DeployEventsSpace, record
+from bakelib.spaces.deploy_events import RootDeployEventsSpace, record
 from bakelib.spaces.deploy_events.capture import NO_CI_CONTEXT_HINT
 from bakelib.spaces.deploy_events.event import MAX_EVENT_BYTES, DeployEvent
 from bakelib.spaces.github_actions.ci_context import (
@@ -57,7 +57,7 @@ class RecordingJob(CiContext):
 
 @pytest.fixture
 def in_ci(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(DeployEventsSpace, "_get_ci_context", lambda _: RecordingJob())
+    monkeypatch.setattr(RootDeployEventsSpace, "_get_ci_context", lambda _: RecordingJob())
 
 
 class FakeHelper:
@@ -103,7 +103,7 @@ def _write(tmp_path: Path, name: str, text: str) -> Path:
 
 def _record(tmp_path: Path, *, dry_run: bool = False, run_id: str | None = None) -> None:
     with context(chdir=tmp_path, dry_run=dry_run):
-        DeployEventsSpace().record_deploy_events(run_id=run_id)
+        RootDeployEventsSpace().record_deploy_events(run_id=run_id)
 
 
 def _refused(tmp_path: Path, capsys: pytest.CaptureFixture, *, run_id: str | None = None) -> str:
@@ -223,7 +223,7 @@ def test_an_event_of_another_run_is_refused_and_nothing_is_recorded(
 def test_the_github_actions_bot_commits_on_github_actions(
     tmp_path: Path, helper: FakeHelper, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(DeployEventsSpace, "_get_ci_context", lambda _: GitHubActionsContext())
+    monkeypatch.setattr(RootDeployEventsSpace, "_get_ci_context", lambda _: GitHubActionsContext())
     for name, value in {
         "GITHUB_REPOSITORY": "octo/widgets",
         "GITHUB_SERVER_URL": "https://github.com",
@@ -244,7 +244,7 @@ def test_a_pull_request_run_s_event_claiming_a_push_to_main_is_refused_on_github
     capsys: pytest.CaptureFixture,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setattr(DeployEventsSpace, "_get_ci_context", lambda _: GitHubActionsContext())
+    monkeypatch.setattr(RootDeployEventsSpace, "_get_ci_context", lambda _: GitHubActionsContext())
     for name, value in {
         "GITHUB_REPOSITORY": "octo/widgets",
         "GITHUB_SERVER_URL": "https://github.com",

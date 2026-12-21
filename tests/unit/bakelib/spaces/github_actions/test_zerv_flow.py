@@ -28,7 +28,7 @@ from bakelib.spaces.base import (
     TokenPermission,
 )
 from bakelib.spaces.base.steps import OWN_REPO, CiHook
-from bakelib.spaces.deploy_events import DeployEventsSpace
+from bakelib.spaces.deploy_events import RootDeployEventsSpace, UnitDeployEventsSpace
 from bakelib.spaces.github_actions import (
     ZERV_CD_VERSIONING,
     ZERV_CHECK_DEPLOY_ENV_LABELS,
@@ -3063,23 +3063,31 @@ class StepEndingOnItsPinAfterInstall(StepEndingOnItsPin):
     hook: ClassVar[CiHook] = "after_install"
 
 
-class RecordsBakefileDeploys(DeployEventsSpace, BakefileDeploys): ...
+class RecordsBakefileDeploys(RootDeployEventsSpace, BakefileDeploys): ...
 
 
-class RecordsCratesDeploys(DeployEventsSpace, DeploysToCrates): ...
+class RecordsCratesDeploys(RootDeployEventsSpace, DeploysToCrates): ...
 
 
-class RecordsCratesDryRun(DeployEventsSpace, DryRunsCratesOnLabel): ...
+class RecordsBakefileDeploysAsUnit(
+    RootDeployEventsSpace, UnitDeployEventsSpace, BakefileDeploys
+): ...
+
+
+class UnitOfBakefileDeploys(UnitDeployEventsSpace, BakefileDeploys): ...
+
+
+class RecordsCratesDryRun(RootDeployEventsSpace, DryRunsCratesOnLabel): ...
 
 
 class RecordsFromDevelop(RecordsBakefileDeploys):
     release_branch = "develop"
 
 
-class RecordsNoDeploys(DeployEventsSpace, NoDeploys): ...
+class RecordsNoDeploys(RootDeployEventsSpace, NoDeploys): ...
 
 
-class RecordsWithSecurity(DeployEventsSpace, SecurityGitHubActionsSpace, BakefileDeploys): ...
+class RecordsWithSecurity(RootDeployEventsSpace, SecurityGitHubActionsSpace, BakefileDeploys): ...
 
 
 class SecurityWithDeploys(SecurityGitHubActionsSpace, BakefileDeploys): ...
@@ -3098,14 +3106,14 @@ class RecordsInvalidServiceDeploys(RecordsBakefileDeploys):
     service_name: str | None = "my api"
 
 
-class RecordsEverywhere(DeployEventsSpace, DeploysEverywhere): ...
+class RecordsEverywhere(RootDeployEventsSpace, DeploysEverywhere): ...
 
 
 class RecordsServiceEverywhere(RecordsEverywhere):
     service_name: str | None = "api"
 
 
-class RecordsShownCiDeploy(DeployEventsSpace, ShowsCiDeploy): ...
+class RecordsShownCiDeploy(RootDeployEventsSpace, ShowsCiDeploy): ...
 
 
 class FlowRecordsWithoutDeploying(FlowOnly):
@@ -3211,7 +3219,7 @@ class TestDeployEvents:
         ],
     )
     def test_the_units_are_the_deploy_sections_the_flow_shows(
-        self, space: type[DeployEventsSpace], units: set[str]
+        self, space: type[RootDeployEventsSpace], units: set[str]
     ) -> None:
         assert space()._get_deploy_units() == units
 
@@ -3381,7 +3389,11 @@ class TestDeployEvents:
 
     @pytest.mark.parametrize(
         ("opted_in", "not_opted_in"),
-        [(RecordsBakefileDeploys, BakefileDeploys), (RecordsCratesDeploys, DeploysToCrates)],
+        [
+            (RecordsBakefileDeploys, BakefileDeploys),
+            (RecordsCratesDeploys, DeploysToCrates),
+            (RecordsBakefileDeploys, UnitOfBakefileDeploys),
+        ],
     )
     def test_not_opted_in_renders_no_event_wiring(
         self, tmp_path: Path, opted_in: type[BaseSpace], not_opted_in: type[BaseSpace]
@@ -3397,6 +3409,14 @@ class TestDeployEvents:
         for path in _workflows(files):
             assert "deploy-event" not in files[path]
             assert "blob:none" not in files[path]
+
+    # the flow reads its opt-in from the repo side, so listing the unit side too changes nothing
+    def test_a_bakebook_listing_both_spaces_renders_as_the_root_space_alone(
+        self, tmp_path: Path
+    ) -> None:
+        both = _sync(RecordsBakefileDeploysAsUnit, tmp_path / "both")
+
+        assert both == _sync(RecordsBakefileDeploys, tmp_path / "root")
 
     def test_security_scans_every_branch_the_storage_branch_included(self, tmp_path: Path) -> None:
         recorded = _sync(RecordsWithSecurity, tmp_path / "in")[SECURITY_WORKFLOW]

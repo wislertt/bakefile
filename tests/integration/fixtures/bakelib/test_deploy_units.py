@@ -18,10 +18,10 @@ bakebook = MetaBakebook(
 
 SUB_BAKEFILE = """
 from bakelib import BaseDeployableSpace
-from bakelib.spaces.deploy_events import DeployEventsSpace
+from bakelib.spaces.deploy_events import UnitDeployEventsSpace
 
 
-class Service(DeployEventsSpace, BaseDeployableSpace):
+class Service(UnitDeployEventsSpace, BaseDeployableSpace):
     bake_manage_content: bool = False
     service_name: str | None = {service_name!r}
 

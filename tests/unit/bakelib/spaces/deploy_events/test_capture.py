@@ -20,12 +20,13 @@ from bakelib import (
     BaseDeployableSpace,
     BaseEnv,
     BaseVersionedDeployableSpace,
-    DeployEventsSpace,
     EnvBakebook,
     NodeLibSpace,
     ProdEnvBakebook,
     PythonLibSpace,
+    RootDeployEventsSpace,
     RustLibSpace,
+    UnitDeployEventsSpace,
 )
 from bakelib.bakebooks.environ.base import BaseSubEnv
 from bakelib.spaces.base import BaseSpace
@@ -96,7 +97,7 @@ def github(
     monkeypatch.setattr(bake_settings, "github_actions", True)
     # as GitHubActionsSpace does, which these Spaces leave out
     monkeypatch.setattr(
-        DeployEventsSpace,
+        UnitDeployEventsSpace,
         "_get_ci_context",
         lambda _: GitHubActionsContext() if bake_settings.github_actions else NO_CI_CONTEXT,
     )
@@ -176,7 +177,7 @@ class Lib(BaseLibSpace):
         return steps.add({"on-registry": Step(echo(self, "on-registry"))})
 
 
-class PlainFirst(DeployEventsSpace, Plain): ...
+class PlainFirst(UnitDeployEventsSpace, Plain): ...
 
 
 class LeadTimed(PlainFirst):
@@ -188,27 +189,30 @@ class LeadTimed(PlainFirst):
         raise AssertionError(f"no lead time without a readable sha {event.sha!r}")
 
 
-class PlainLast(Plain, DeployEventsSpace): ...
+class PlainLast(Plain, UnitDeployEventsSpace): ...
 
 
-class CheckedFirst(DeployEventsSpace, Plain):
+class CheckedFirst(UnitDeployEventsSpace, Plain):
     checks: dict[str, Step] = Field(default_factory=lambda: {"healthy": Step(lambda: None)})
 
 
-class CheckedLast(Plain, DeployEventsSpace):
+class StandaloneChecked(RootDeployEventsSpace, CheckedFirst): ...
+
+
+class CheckedLast(Plain, UnitDeployEventsSpace):
     checks: dict[str, Step] = Field(default_factory=lambda: {"healthy": Step(lambda: None)})
 
 
-class VersionedFirst(DeployEventsSpace, Versioned): ...
+class VersionedFirst(UnitDeployEventsSpace, Versioned): ...
 
 
-class VersionedLast(Versioned, DeployEventsSpace): ...
+class VersionedLast(Versioned, UnitDeployEventsSpace): ...
 
 
-class LibFirst(DeployEventsSpace, Lib): ...
+class LibFirst(UnitDeployEventsSpace, Lib): ...
 
 
-class LibLast(Lib, DeployEventsSpace): ...
+class LibLast(Lib, UnitDeployEventsSpace): ...
 
 
 LIB_ARGS = ["--registry", "pypi", "--version", "1.2.3"]
@@ -300,6 +304,16 @@ class TestDeployed:
         assert result.exit_code == 1
         assert not EVENTS.exists()
 
+    @pytest.mark.parametrize("space", [CheckedFirst, StandaloneChecked])
+    def test_a_unit_alone_or_beside_the_root_space_records_deploy_and_check(
+        self, real_ctx: Context, space: type[UnitDeployEventsSpace]
+    ) -> None:
+        deployed = invoke(space(), ["deploy"], real_ctx)
+        checked = invoke(space(), ["check-deploy"], real_ctx)
+
+        assert deployed.exit_code == checked.exit_code == 0
+        assert sorted(_kinds()) == ["check-passed", "deployed"]
+
     def test_no_settle_and_no_checks_still_writes_deployed(self, real_ctx: Context) -> None:
         deployed = invoke(PlainFirst(), ["deploy"], real_ctx)
         checked = invoke(PlainFirst(), ["check-deploy"], real_ctx)
@@ -308,7 +322,7 @@ class TestDeployed:
         assert _kinds() == ["deployed"]
 
     def test_a_deploy_with_no_steps_still_writes_deployed(self, real_ctx: Context) -> None:
-        class Empty(DeployEventsSpace, BaseDeployableSpace): ...
+        class Empty(UnitDeployEventsSpace, BaseDeployableSpace): ...
 
         result = invoke(Empty(), ["deploy"], real_ctx)
 
@@ -316,7 +330,7 @@ class TestDeployed:
         assert _kinds() == ["deployed"]
 
     def test_a_deploy_with_only_settle_steps_writes_deployed_first(self, real_ctx: Context) -> None:
-        class SettleOnly(DeployEventsSpace, BaseDeployableSpace):
+        class SettleOnly(UnitDeployEventsSpace, BaseDeployableSpace):
             def _get_deploy_steps(self, **options: object) -> Steps[Step]:
                 wait = Step(_sees_deployed(seen), at="settle")
                 return super()._get_deploy_steps(**options).add({"wait": wait})
@@ -381,6 +395,18 @@ class TestLeadTime:
             bake_data_branch = "data/bake"
 
         invoke(OwnBranch(), ["deploy"], real_ctx)
+
+        assert github.call_args.kwargs["branch"] == "data/bake"
+
+    def test_a_branch_set_on_the_root_space_reaches_a_unit_space_listed_first(
+        self, real_ctx: Context, github: MagicMock
+    ) -> None:
+        class OwnBranchRoot(RootDeployEventsSpace):
+            bake_data_branch = "data/bake"
+
+        class UnitFirst(PlainFirst, OwnBranchRoot): ...
+
+        invoke(UnitFirst(), ["deploy"], real_ctx)
 
         assert github.call_args.kwargs["branch"] == "data/bake"
 
@@ -881,13 +907,36 @@ def test_the_sha_is_the_checked_out_head() -> None:
     assert run.call_args.kwargs["dry_run"] is False
 
 
+class RootPlainFirst(RootDeployEventsSpace, PlainFirst): ...
+
+
+class RootLibLast(LibLast, RootDeployEventsSpace): ...
+
+
+# the flow and the squash settings read the repo side, so a unit alone opts nothing in
 @pytest.mark.parametrize(
-    ("space", "records"), [(Plain, False), (PlainFirst, True), (LibLast, True)]
+    ("space", "records"),
+    [(Plain, False), (PlainFirst, False), (RootPlainFirst, True), (RootLibLast, True)],
 )
 def test_the_opt_in_hook_says_whether_events_are_recorded(
     space: type[BaseSpace], records: bool
 ) -> None:
     assert space()._records_deploy_events() is records
+
+
+class RootPlain(RootDeployEventsSpace, Plain): ...
+
+
+@pytest.mark.usefixtures("github")
+@pytest.mark.parametrize("command", ["deploy", "check-deploy"])
+def test_a_root_with_a_deployable_space_but_no_unit_space_records_nothing(
+    real_ctx: Context, command: str
+) -> None:
+    result = invoke(RootPlain(checks={"healthy": Step(lambda: None)}), [command], real_ctx)
+
+    assert result.exit_code == 0, result.output
+    assert "record-event" not in strip_ansi(result.output)
+    assert not EVENTS.exists()
 
 
 @pytest.mark.usefixtures("github")
@@ -905,6 +954,9 @@ def test_a_builder_without_the_two_phases_still_records(real_ctx: Context) -> No
 
 class ServiceFirst(CheckedFirst):
     service_name: str | None = "api"
+
+
+class StandaloneService(RootDeployEventsSpace, ServiceFirst): ...
 
 
 class ServiceLast(CheckedLast):
@@ -934,6 +986,9 @@ class NoEnvOrEnv(BaseEnv):
 # deploy-no-env runs an Env bakebook at Env "default", the Env a deploy with no Env records
 class DefaultEnvCheckedPlain(EnvBakebook[NoEnvOrEnv], CheckedFirst):
     env: NoEnvOrEnv = NoEnvOrEnv("default")
+
+
+class StandaloneDefaultEnv(RootDeployEventsSpace, DefaultEnvCheckedPlain): ...
 
 
 class ProdOfNoEnvOrEnvCheckedPlain(EnvBakebook[NoEnvOrEnv], CheckedFirst):
@@ -1026,8 +1081,8 @@ class TestDeployUnit:
         assert name(first) != name(second)
 
     def test_the_units_are_the_bakebook_s_own_by_default(self) -> None:
-        assert ServiceFirst()._get_deploy_units() == {"api"}
-        assert PlainFirst()._get_deploy_units() == {"default"}
+        assert StandaloneService()._get_deploy_units() == {"api"}
+        assert RootPlainFirst()._get_deploy_units() == {"default"}
 
     # check-regressed-in runs at whichever Env the CLI picks, so the units come from the Env type
     @pytest.mark.parametrize(
@@ -1041,9 +1096,12 @@ class TestDeployUnit:
         ],
     )
     def test_the_own_units_cover_every_env_of_the_env_type(
-        self, space: type[DeployEventsSpace], units: set[str]
+        self, space: type[UnitDeployEventsSpace], units: set[str]
     ) -> None:
-        assert space()._get_deploy_units() == units
+        assert space()._get_own_deploy_units() == units
+
+    def test_the_repo_side_lists_the_own_units_of_every_env(self) -> None:
+        assert StandaloneDefaultEnv()._get_deploy_units() == {"default", "env"}
 
     @pytest.mark.parametrize(
         ("space", "unit"),

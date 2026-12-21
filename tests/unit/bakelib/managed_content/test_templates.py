@@ -26,7 +26,7 @@ from bakelib.spaces.base import (
     DeployJob,
     TokenPermission,
 )
-from bakelib.spaces.deploy_events import DeployEventsSpace
+from bakelib.spaces.deploy_events import RootDeployEventsSpace, UnitDeployEventsSpace
 from bakelib.spaces.dvc import DvcSpace
 from bakelib.spaces.git_hooks import PreCommitSpace
 from bakelib.spaces.github_actions import (
@@ -95,17 +95,19 @@ class ZervFlowPythonLibDeploysSpace(ZervFlowPythonLibSpace):
         ]
 
 
-class ZervFlowPythonLibDeployEventsSpace(DeployEventsSpace, ZervFlowPythonLibDeploysSpace): ...
+class ZervFlowPythonLibBothDeployEventsSpaces(
+    RootDeployEventsSpace, UnitDeployEventsSpace, ZervFlowPythonLibDeploysSpace
+): ...
 
 
-class ZervFlowDeployReportSpace(DeployEventsSpace, ZervFlowPythonLibSpace):
+class ZervFlowDeployReportSpace(RootDeployEventsSpace, ZervFlowPythonLibSpace):
     def _get_managed_files(self) -> dict[str, ManagedFile]:
         files = super()._get_managed_files()
         # oxfmt checks the workflow with the project's own config
         return {path: files[path] for path in (DEPLOY_REPORT, OXFMT_CONFIG)}
 
 
-class SquashMergeDeployEventsSpace(DeployEventsSpace, SquashMergeGitHubSettingsSpace):
+class SquashMergeRootDeployEventsSpace(RootDeployEventsSpace, SquashMergeGitHubSettingsSpace):
     bake_manage_content = True
 
 
@@ -318,9 +320,9 @@ SUITE = TemplateSuite(
         ZervFlowPythonSpace,
         ZervFlowPythonLibSpace,
         ZervFlowPythonLibDeploysSpace,
-        ZervFlowPythonLibDeployEventsSpace,
+        ZervFlowPythonLibBothDeployEventsSpaces,
         ZervFlowDeployReportSpace,
-        SquashMergeDeployEventsSpace,
+        SquashMergeRootDeployEventsSpace,
         ZervFlowBunSpace,
         ZervFlowNpmSpace,
         ZervFlowRustSpace,

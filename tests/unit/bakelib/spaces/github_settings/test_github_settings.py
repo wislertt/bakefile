@@ -8,10 +8,10 @@ import yaml
 from bake import Context
 from bake.cli.common.context import context
 from bakelib import (
-    DeployEventsSpace,
     GitHubLabel,
     GitHubRepositorySetting,
     GitHubSettingsSpace,
+    RootDeployEventsSpace,
     SquashMergeGitHubSettingsSpace,
 )
 from tests.utils.cli import exit_code
@@ -74,8 +74,8 @@ class TestSquashMergeSpace:
     @pytest.mark.parametrize(
         "bases",
         [
-            (SquashMergeGitHubSettingsSpace, DeployEventsSpace),
-            (DeployEventsSpace, SquashMergeGitHubSettingsSpace),
+            (SquashMergeGitHubSettingsSpace, RootDeployEventsSpace),
+            (RootDeployEventsSpace, SquashMergeGitHubSettingsSpace),
         ],
         ids=["squash-first", "deploy-events-first"],
     )

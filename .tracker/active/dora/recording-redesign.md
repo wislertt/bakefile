@@ -102,6 +102,7 @@ Each line names the part of `spec.md` this spec replaces; the rest of `spec.md` 
 - `UnitDeployEventsSpace` is today's capture Space (`_DeployEventCaptureSpace`) plus `check-deploy-units` and `deploy_failure_reaches_users`. It checks its own units (`_get_own_deploy_units()` or its `_get_deploy_unit()` override), not the repo's.
 - `RootDeployEventsSpace` holds `_get_deploy_units()`, the stepped root `check-deploy` from ticket 17, `check-regressed-in`, `deploy-report`, `deploy_events_keep_days`, `deploy_events_fix_window_days` and `_records_deploy_events()`, and keeps `SubDeployUnitsHook` among its bases so `MetaBakebook`'s override still wins. It reads `service_name` and `_get_flow_deploy_units()` without listing the deployable base.
 - Both sides read `bake_data_branch`, the unit to push and the root to report.
+- Root and Unit share the private base `_DeployUnitSpace`, which holds `service_name` and the own-units hook `_get_own_deploy_units()`.
 
 ### Recording (ticket 16)
 
@@ -163,3 +164,14 @@ The deploy job now pushes, so this replaces the threat model of `spec.md` for th
 
 - **Q-E (the maintainer decides).** Should bake check, at `deploy` or `mc sync`, that rulesets protect `main` and the tags, or leave it to the repo?
 - **Field names.** `checks` and `failed_checks` (decision 18) are the writer's names, open to review.
+
+## Further Notes
+
+- Ticket 15 as built: `RootDeployEventsSpace` (in `space.py`) builds on `BaseSpace` and `SubDeployUnitsHook`; `UnitDeployEventsSpace` (in `capture.py`) is the former `_DeployEventCaptureSpace` plus `check-deploy-units`. `record-deploy-events` sits on the root side until ticket 16 removes it. `deploy_failure_reaches_users` is left to ticket 16, since this ticket changes no recording.
+- `_get_deploy_units()` on a root with no deployable base, which has no `_get_own_deploy_units()`, takes `service_name` as its own unit, else `default` (the unit the zerv flow gives such a root's Registry jobs), and only when the root deploys itself by the rule that stands (no SubBakebook units, a flow deploy section, or a `service_name`).
+- `check-deploy-units` checks `_get_own_deploy_units()`, so a SubBakebook's zerv flow deploy sections no longer count toward it: they did before the split, through `_get_deploy_units()`.
+- `_records_deploy_events()` is `True` on the root side only, so a bakebook listing only `UnitDeployEventsSpace` renders no deploy-events wiring and keeps `COMMIT_MESSAGES` as its squash message.
+- Decision 25 (Q-K), does a stray `bake deploy` at a root with no deploy steps write a `deployed` event in CI today? Before the split, it depended on the root's bases (checked on 2026-12-21 at 23358446 by invoking `deploy` under a faked GitHub Actions env):
+    - Yes, when the root also lists a stepped deployable Space (`BaseDeployableSpace`, or a stack Space such as `PythonLibSpace`): `record-event` was the only step of `deploy`, and it wrote a `deployed` event for the root's own unit (`default`, or its `service_name`) with no version, which the report counts as a deploy.
+    - No, when `DeployEventsSpace` was the root's only deployable base, as in `class Root(GitHubActionsSpace, DeployEventsSpace, MetaBakebook)`: `deploy` came from the private deployable base, which adds no record step, so it printed "Nothing to run" and wrote nothing.
+    - After the split, a root listing only `RootDeployEventsSpace` has no `deploy`, and a root that adds a stepped deployable Space without `UnitDeployEventsSpace` gets no record step, so a stray root deploy writes nothing. A bakebook listing both still records an empty deploy, as `test_a_deploy_with_no_steps_still_writes_deployed` pins.

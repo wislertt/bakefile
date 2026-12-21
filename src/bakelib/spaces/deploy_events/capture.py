@@ -1,4 +1,5 @@
 import dataclasses
+import os
 import subprocess
 import threading
 from collections.abc import Callable
@@ -7,7 +8,9 @@ from functools import partial
 from pathlib import Path
 from typing import Any, ClassVar
 
-from bake import Context, Skip, Step, StepOutcome, Steps, Warn, console
+import typer
+
+from bake import Context, Skip, Step, StepOutcome, Steps, Warn, command, console
 from bake.steps.steps import StepFunction
 from bake.ui.run.step import exit_code_of
 from bake.utils.settings import bake_settings
@@ -21,6 +24,7 @@ from bakelib.spaces.base.deployable import (
     _DeployableSpace,
     deploy_unit_in_name,
 )
+from bakelib.utils.deploy_units import ENV__BAKE_DECLARED_DEPLOY_UNITS, require_valid_deploy_units
 
 from .changes import shipped_changes
 from .event import (
@@ -38,6 +42,7 @@ from .event import (
 from .record import STAMP_FORMAT
 
 DEPLOY_EVENTS_DIR = Path("deploy-events")
+DATA_BRANCH = "bake-data"
 RECORD_STEP = "record-event"
 # the event fields shipped_changes reads
 LEAD_TIME_FIELDS = frozenset({"sha"})
@@ -77,7 +82,7 @@ def _noting_failure(run: StepFunction, on_failure: Callable[[], None]) -> StepFu
 
 @dataclasses.dataclass
 class _Recorder:
-    space: "_DeployEventCaptureSpace"
+    space: "UnitDeployEventsSpace"
     env: str
     version: str | None
     dry_run: bool
@@ -152,8 +157,40 @@ def _record_phase(steps: Steps[Step]) -> str | None:
     return phases[-1] if phases else None
 
 
-class _DeployEventCaptureSpace(_DeployableSpace):
-    bake_data_branch: ClassVar[str] = "bake-data"
+# one declaration, so an override on either Space reaches both in any base order
+class StorageBranchSetting:
+    bake_data_branch: ClassVar[str] = DATA_BRANCH
+
+
+class UnitDeployEventsSpace(_DeployableSpace, StorageBranchSetting):
+    @command(
+        help="Check that the root MetaBakebook declares this bakebook's Deploy units, "
+        "so its check-regressed-in knows them; run it with bake foreach check-deploy-units"
+    )
+    def check_deploy_units(self) -> None:
+        declared = os.environ.get(ENV__BAKE_DECLARED_DEPLOY_UNITS)
+        if declared is None:
+            console.error(
+                "No root MetaBakebook started this bakebook, so nothing is declared for it: "
+                "run it from the root bakebook: bake foreach check-deploy-units",
+                markup=False,
+            )
+            raise typer.Exit(1)
+        named = [unit for unit in declared.split(",") if unit]
+        own = sorted(require_valid_deploy_units(self._get_own_deploy_units()))
+        missing = [unit for unit in own if unit not in named]
+        for unit in missing:
+            console.error(
+                f"Deploy unit {unit!r} is not declared by the root bakebook, "
+                f"which check-regressed-in reads (it declares: {', '.join(named) or 'none'}): "
+                "add it to deploy_units= of this bakebook's SubBakebook entry",
+                markup=False,
+            )
+        if missing:
+            raise typer.Exit(1)
+        console.success(
+            f"The root bakebook declares this bakebook's Deploy units: {', '.join(own)}"
+        )
 
     def _with_deploy_event(
         self,

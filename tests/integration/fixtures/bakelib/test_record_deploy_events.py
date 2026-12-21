@@ -8,7 +8,7 @@ import typer
 from bake import context
 from bake.ui.logger import strip_ansi
 from bake.utils.settings import bake_settings
-from bakelib.spaces.deploy_events import DeployEventsSpace
+from bakelib.spaces.deploy_events import RootDeployEventsSpace
 from bakelib.spaces.deploy_events.event import DeployEvent, EventKind
 
 BRANCH = "bake-data"
@@ -78,7 +78,7 @@ def _events(checkout: Path, *events: tuple[str, EventKind]) -> None:
 
 def _record(checkout: Path, run_id: str | None = None) -> None:
     with context(chdir=checkout):
-        DeployEventsSpace().record_deploy_events(run_id=run_id)
+        RootDeployEventsSpace().record_deploy_events(run_id=run_id)
 
 
 def test_records_every_event_in_one_commit_and_a_rerun_commits_nothing(

@@ -6,7 +6,7 @@ from pathlib import Path
 import pytest
 
 from bake import context
-from bakelib.spaces.deploy_events import DeployEventsSpace
+from bakelib.spaces.deploy_events import RootDeployEventsSpace
 from bakelib.spaces.deploy_events.event import DeployEvent
 from bakelib.spaces.deploy_events.record import STAMP_FORMAT
 from bakelib.spaces.deploy_events.report import month_period
@@ -86,7 +86,7 @@ def _storage_branch(tmp_path: Path, origin: Path, files: dict[str, str]) -> None
     _git(data, "push", "--quiet", str(origin), BRANCH)
 
 
-class PyPiEvents(DeployEventsSpace):
+class PyPiEvents(RootDeployEventsSpace):
     def _get_production_envs(self) -> set[str]:
         return {"pypi"}
 

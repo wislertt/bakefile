@@ -11,7 +11,7 @@ import zerv
 
 from bake.cli.common.context import context
 from bake.ui.logger import strip_ansi
-from bakelib.spaces.deploy_events import DeployEventsSpace
+from bakelib.spaces.deploy_events import RootDeployEventsSpace
 from bakelib.spaces.deploy_events import space as space_module
 from bakelib.spaces.deploy_events.event import Change, DeployEvent
 from bakelib.spaces.deploy_events.report import (
@@ -1098,7 +1098,7 @@ def stored(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Generator[MagicMo
 
 def _report(*, dry_run: bool = False, month: str | None = None) -> None:
     with context(dry_run=dry_run):
-        DeployEventsSpace().deploy_report(month=month)
+        RootDeployEventsSpace().deploy_report(month=month)
 
 
 def test_command_writes_the_report_to_stdout_then_deletes_old_events(
@@ -1130,7 +1130,7 @@ def test_command_writes_to_the_step_summary_when_set(
     summary = tmp_path / "summary.md"
     summary.write_text("earlier\n")
     monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(summary))
-    monkeypatch.setattr(DeployEventsSpace, "_get_ci_context", lambda _: GitHubActionsContext())
+    monkeypatch.setattr(RootDeployEventsSpace, "_get_ci_context", lambda _: GitHubActionsContext())
 
     with patch.object(space_module, "write_data_branch") as write:
         _report(month="2026-11")
@@ -1192,7 +1192,7 @@ class Flow(ZervFlowGitHubActionsSpace, PythonLibSpace):
     zerv_flow = ZERV_FLOW_PYTHON_LIB
 
 
-class OptedInFlow(DeployEventsSpace, Flow): ...
+class OptedInFlow(RootDeployEventsSpace, Flow): ...
 
 
 @pytest.mark.parametrize(("space", "rendered"), [(Flow, False), (OptedInFlow, True)])

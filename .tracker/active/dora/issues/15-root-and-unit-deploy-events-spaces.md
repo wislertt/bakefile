@@ -1,6 +1,6 @@
 # 15: Split into RootDeployEventsSpace and UnitDeployEventsSpace
 
-Status: ready-for-agent
+Status: resolved
 
 **Blocked by:** None (can start immediately). Blocks 16, 17 and 18.
 
@@ -12,11 +12,11 @@ Answer comment 2's open point (decision 25) in the spec's Further Notes: does a 
 
 ## Acceptance criteria
 
-- [ ] A bakebook listing only `RootDeployEventsSpace` has `deploy-report` and `check-regressed-in`, and no `deploy`, `check-deploy` (ticket 17 adds a stepped one), `destroy`, build command or `check-deploy-units`.
-- [ ] A SubBakebook listing only `UnitDeployEventsSpace` records `deployed` and check events as today, and `bake foreach check-deploy-units` from a `MetaBakebook` root passes and fails as today.
-- [ ] A standalone bakebook listing both has every command and records as today; the zerv flow renders the same workflows as with `DeployEventsSpace` (snapshots unchanged apart from names).
-- [ ] `_get_deploy_units()` on a `MetaBakebook` root listing `RootDeployEventsSpace` still includes each SubBakebook's units, whatever the base order.
-- [ ] `docs/site/bakelib/spaces.mdx`, `docs/site/bakelib/meta-bakebook.mdx` and `docs/site/bakelib/managed-content.mdx` name the two Spaces and no longer `DeployEventsSpace`; the stray-deploy question is answered in the spec's Further Notes.
+- [x] A bakebook listing only `RootDeployEventsSpace` has `deploy-report` and `check-regressed-in`, and no `deploy`, `check-deploy` (ticket 17 adds a stepped one), `destroy`, build command or `check-deploy-units`.
+- [x] A SubBakebook listing only `UnitDeployEventsSpace` records `deployed` and check events as today, and `bake foreach check-deploy-units` from a `MetaBakebook` root passes and fails as today.
+- [x] A standalone bakebook listing both has every command and records as today; the zerv flow renders the same workflows as with `DeployEventsSpace` (snapshots unchanged apart from names).
+- [x] `_get_deploy_units()` on a `MetaBakebook` root listing `RootDeployEventsSpace` still includes each SubBakebook's units, whatever the base order.
+- [x] `docs/site/bakelib/spaces.mdx`, `docs/site/bakelib/meta-bakebook.mdx` and `docs/site/bakelib/managed-content.mdx` name the two Spaces and no longer `DeployEventsSpace`; the stray-deploy question is answered in the spec's Further Notes.
 
 ## Tests
 
@@ -24,3 +24,5 @@ Answer comment 2's open point (decision 25) in the spec's Further Notes: does a 
 - Unit, `test_zerv_flow.py`: the opt-in hook read from `RootDeployEventsSpace`.
 
 ## Comments
+
+- 2026-12-21, implement run: built as specified. `check-deploy-units` checks the bakebook's own units only, a root with no deployable base takes `service_name` or `default` as its own unit, `deploy_failure_reaches_users` waits for ticket 16, and the stray-deploy answer (yes with a stepped deployable base, no otherwise) is in the spec's Further Notes.

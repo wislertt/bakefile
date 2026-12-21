@@ -7,7 +7,7 @@ import typer
 
 from bake import Context, context
 from bake.ui.logger import strip_ansi
-from bakelib.spaces.deploy_events import DeployEventsSpace
+from bakelib.spaces.deploy_events import RootDeployEventsSpace
 from bakelib.spaces.deploy_events.regressed_in import squash_message, unit_and_tag
 from tests.utils.stepped import invoke
 
@@ -44,7 +44,7 @@ def git(monkeypatch: pytest.MonkeyPatch) -> FakeGit:
 
 def _check(tmp_path: Path, body: str) -> None:
     with context(chdir=tmp_path):
-        DeployEventsSpace().check_regressed_in(body=body)
+        RootDeployEventsSpace().check_regressed_in(body=body)
 
 
 def _fails(tmp_path: Path, body: str, capsys: pytest.CaptureFixture) -> str:
@@ -171,13 +171,13 @@ def test_body_is_read_from_the_pr_body_variable(
 
     ctx = context(chdir=tmp_path)
     with ctx:
-        result = invoke(DeployEventsSpace(), ["check-regressed-in"], ctx)
+        result = invoke(RootDeployEventsSpace(), ["check-regressed-in"], ctx)
 
     assert result.exit_code == 1
     assert git.commands[0][1] == "interpret-trailers"
 
 
-class TwoUnits(DeployEventsSpace):
+class TwoUnits(RootDeployEventsSpace):
     def _get_deploy_units(self) -> set[str]:
         return {"web", "api", "services/db"}
 
@@ -310,7 +310,7 @@ def test_a_trailer_in_the_title_is_checked_as_the_squash_message_carries_it(
 
     ctx = context(chdir=tmp_path)
     with ctx:
-        result = invoke(DeployEventsSpace(), ["check-regressed-in"], ctx)
+        result = invoke(RootDeployEventsSpace(), ["check-regressed-in"], ctx)
 
     assert result.exit_code == 1
     assert git.parsed == ["fix: x\n\nRegressed-in: v1.0.0\nCo-authored-by: x (#12)\n"]

@@ -1,3 +1,4 @@
-from .space import DeployEventsSpace
+from .capture import UnitDeployEventsSpace
+from .space import RootDeployEventsSpace
 
-__all__ = ["DeployEventsSpace"]
+__all__ = ["RootDeployEventsSpace", "UnitDeployEventsSpace"]
