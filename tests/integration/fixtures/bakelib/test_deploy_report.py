@@ -377,6 +377,33 @@ def test_prune_reports_only_what_it_deleted_when_a_file_is_rewritten_after_its_r
     assert subject == "chore(deploy-events): prune 1 file from deploys/"
 
 
+def test_a_stray_name_s_control_characters_reach_the_log_as_visible_escapes(
+    tmp_path: Path,
+    repo: Path,
+    origin: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    deploy = _event("1.0.0", datetime.now(UTC).replace(microsecond=0))
+    _storage_branch(tmp_path, origin, {_canonical(deploy): deploy})
+    data = tmp_path / "data"
+    blob = _git(data, "rev-parse", f"HEAD:{_canonical(deploy)}")
+    name = "x\x1b[2J\n::stop-commands::t\n.json"
+    deploys = _mktree(data, [*_tree_lines(data, "HEAD:deploys"), f"100644 blob {blob}\t{name}"])
+    tree = _mktree(data, [f"040000 tree {deploys}\tdeploys"])
+    commit = _git(data, "commit-tree", tree, "-p", "HEAD", "-m", "control characters")
+    _git(data, "push", "--quiet", str(origin), f"{commit}:refs/heads/{BRANCH}")
+    monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(tmp_path / "summary.md"))
+
+    for output_format in ("pretty", "markdown"):
+        _report(repo, dry_run=True, prune=True, output_format=output_format)
+
+    out, err = capsys.readouterr()
+    assert out.count("deploys/x\\x1b[2J\\n::stop-commands::t\\n.json") == 2
+    assert "\x1b[2J" not in out + err
+    assert "\n::stop-commands::" not in out + err
+
+
 def test_a_rollback_compares_versions_rendered_by_zerv(
     tmp_path: Path, repo: Path, origin: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:

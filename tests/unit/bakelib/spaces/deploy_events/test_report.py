@@ -1662,7 +1662,12 @@ def test_a_prune_the_branch_refuses_fails_with_one_error_after_the_report(
     assert exited.value.exit_code == 1
     assert out.startswith(PRETTY_TITLE)
     assert "Pruned" not in out
-    assert "Could not write to branch 'bake-data': git could not sign the commit" in strip_ansi(err)
+    assert (
+        strip_ansi(err).count(
+            "Could not write to branch 'bake-data': git could not sign the commit"
+        )
+        == 1
+    )
 
 
 @pytest.mark.parametrize("prune", [False, True])
