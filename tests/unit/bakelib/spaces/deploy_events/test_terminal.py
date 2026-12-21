@@ -5,6 +5,7 @@ from datetime import UTC, datetime
 import pytest
 
 from bake.ui import console
+from bakelib.spaces.deploy_events.event import DeployEvent
 from bakelib.spaces.deploy_events.report import Note, build_report
 from bakelib.spaces.deploy_events.terminal import print_pruned, print_report
 from tests.unit.bakelib.spaces.deploy_events.test_report import (
@@ -114,6 +115,28 @@ def test_the_report_is_coloured_on_a_terminal(monkeypatch: pytest.MonkeyPatch) -
     assert "\x1b[33mEarly figures\x1b[0m\x1b[2m (can change until 2027-01-15)\x1b[0m" in out
     assert "\x1b[1;36m25%\x1b[0m\x1b[2m (1 of 4)\x1b[0m" in out
     assert "\x1b[1;34mapi / prod\x1b[0m\x1b[35m  production\x1b[0m" in out
+
+
+@pytest.mark.parametrize(
+    ("events", "label"),
+    [
+        ([_deployed("1.0.0", 2, env="staging", production=False)], "not a production env"),
+        (
+            [_deployed("1.0.0", 2, month=11), _deployed("1.1.0-rc.1", 2, production=False)],
+            "pre-releases only",
+        ),
+        ([_deployed("1.1.0-rc.1", 2, production=False)], "no release recorded"),
+    ],
+)
+def test_each_non_production_label_is_dim_on_a_terminal(
+    monkeypatch: pytest.MonkeyPatch, events: list[DeployEvent], label: str
+) -> None:
+    buf = _terminal(monkeypatch, no_color=False)
+
+    print_report(build_report(events, DECEMBER, WINDOW, NOW))
+
+    env = events[-1].env
+    assert f"\x1b[1;34mdefault / {env}\x1b[0m\x1b[2m  {label}\x1b[0m" in buf.getvalue()
 
 
 def test_the_report_has_no_colour_under_no_color_on_a_terminal(

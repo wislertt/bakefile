@@ -735,9 +735,12 @@ class TestRework:
     def test_a_production_env_with_only_pre_release_deploys_shows_as_non_production(
         self,
     ) -> None:
-        pre_release = _deployed("1.1.0-rc.1", 2, event_name="pull_request", production=False)
+        events = [
+            _deployed("1.0.0", 2, month=11),
+            _deployed("1.1.0-rc.1", 2, event_name="pull_request", production=False),
+        ]
 
-        report = render_report([pre_release], DECEMBER, WINDOW, NOW)
+        report = render_report(events, DECEMBER, WINDOW, NOW)
 
         assert "(production)" not in report
         assert "<summary>Non-production envs (1)</summary>" in report
@@ -748,6 +751,7 @@ class TestRework:
     def test_a_pre_release_only_production_pair_does_not_make_a_repo_total(self) -> None:
         events = [
             _deployed("1.0.0", 2, unit="web"),
+            _deployed("1.0.0", 2, month=11, unit="api"),
             _deployed("1.1.0-rc.1", 3, unit="api", event_name="pull_request", production=False),
         ]
 
@@ -764,6 +768,14 @@ class TestRework:
         report = render_report([release], DECEMBER, WINDOW, NOW)
 
         assert "### default / test-pypi (not a production env)" in report
+
+    def test_an_env_with_no_release_ever_has_no_release_recorded(self) -> None:
+        pre_release = _deployed("1.1.0-rc.1", 2, event_name="pull_request", production=False)
+
+        report = render_report([pre_release], DECEMBER, WINDOW, NOW)
+
+        assert "### default / pypi (no release recorded)" in report
+        assert "pre-releases only" not in report
 
     def test_pre_releases_after_a_production_release_are_pre_releases_only(self) -> None:
         events = [
@@ -1138,7 +1150,7 @@ def test_report_renders_every_metric_and_note() -> None:
         "\n"
         "<details><summary>Non-production envs (1)</summary>\n"
         "\n"
-        "### default / test-pypi (pre-releases only)\n"
+        "### default / test-pypi (no release recorded)\n"
         "\n"
         "| Metric | Value |\n"
         "| --- | --- |\n"

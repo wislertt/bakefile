@@ -654,7 +654,9 @@ def _non_production_label(events: Iterable[DeployEvent], pair: Pair, period: Per
         and event.time < period.end
         and not is_pre_release(event.version)
     ]
-    if releases and not max(releases, key=lambda event: event.time).production:
+    if not releases:
+        return "no release recorded"
+    if not max(releases, key=lambda event: event.time).production:
         return "not a production env"
     return "pre-releases only"
 
