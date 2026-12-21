@@ -177,6 +177,20 @@ def test_the_pruned_list_names_each_path_with_why(
     ]
 
 
+def test_a_pruned_name_prints_its_control_characters_as_visible_escapes(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    doomed = {"deploys/x\x1b[2J\n::error::y.json": "misplaced"}
+
+    print_pruned("bake-data", doomed, None, done=False)
+
+    assert capsys.readouterr().out.splitlines()[1:] == [
+        "Would delete 1 file under deploys/:",
+        "  deploys/x\\x1b[2J\\n::error::y.json  misplaced",
+        "=" * 70,
+    ]
+
+
 def test_a_long_note_wraps_under_its_first_word(capsys: pytest.CaptureFixture[str]) -> None:
     report = build_report(_two_units(), DECEMBER, WINDOW, NOW)
     long = "Late regressions, in neither change fail rate nor rework: 1.0.0 fixed by #12, 20 days."

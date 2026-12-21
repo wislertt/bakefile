@@ -28,6 +28,7 @@ from bakelib.spaces.deploy_events.report import (
     month_period,
     prune_paths,
     read_stored_events,
+    render_pruned,
     render_report,
 )
 from bakelib.spaces.deploy_events.space import ReportFormat
@@ -1597,6 +1598,14 @@ def test_markdown_format_prints_the_report_and_pruned_list_as_markdown(
     head = "Would delete 3 files under `deploys/`:" if dry_run else "Deleted 3 files"
     assert f"\n### Pruned from `bake-data`\n\n{head}" in out
     assert out.endswith(PRUNED)
+
+
+def test_a_pruned_name_renders_its_control_characters_as_visible_escapes() -> None:
+    doomed = {"deploys/x\x1b[2J\n::stop-commands::t\n.json": "misplaced"}
+
+    rendered = render_pruned("bake-data", doomed, None, done=False)
+
+    assert rendered.endswith("- `deploys/x\\x1b[2J\\n::stop-commands::t\\n.json`: misplaced\n")
 
 
 def test_prune_with_nothing_to_delete_pushes_nothing(stored: MagicMock, write: MagicMock) -> None:

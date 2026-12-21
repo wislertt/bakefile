@@ -114,7 +114,9 @@ def tree_entries(listed: str) -> dict[str, TreeEntry]:
 
 
 def shown_path(path: str) -> str:
-    return path.encode(errors=_PATH_DECODING).decode(errors="backslashreplace")
+    shown = path.encode(errors=_PATH_DECODING).decode(errors="backslashreplace")
+    # a raw escape or newline in a stored name could restyle a terminal or inject a CI command
+    return _CONTROL_CHARS.sub(lambda char: char[0].encode("unicode_escape").decode(), shown)
 
 
 class CommitIdentity(NamedTuple):
@@ -133,6 +135,7 @@ _STALE_TIP_REASONS = ("[rejected] (non-fast-forward)", "[rejected] (fetch first)
 # a missing ref makes `git ls-remote --exit-code` exit 2
 _NO_MATCHING_REF = 2
 _UNSAFE_NAME_CHARS = re.compile(r"[\\\x00-\x1f\x7f]")
+_CONTROL_CHARS = re.compile(r"[\x00-\x1f\x7f-\x9f]")
 _SCP_LIKE = re.compile(r"(?:[^@/]+@)?(?P<host>[^:/]+):(?P<path>.*)")
 
 
@@ -156,7 +159,7 @@ class OutsideStorageFolderError(ValueError):
     def __init__(self, branch: str, folder: str, paths: list[str]) -> None:
         super().__init__(
             f"Refused to write to branch '{branch}' outside its folder '{folder}/': "
-            + ", ".join(paths)
+            + ", ".join(map(shown_path, paths))
         )
         self.paths = paths
 
@@ -576,11 +579,11 @@ def _refuse_unasked_changes(
     actual = _tree_paths(git, tree)
     problems = []
     if invalid := [path for path in blobs if path not in actual]:
-        problems.append(f"not a valid path in a git tree: {', '.join(invalid)}")
+        problems.append(f"not a valid path in a git tree: {', '.join(map(shown_path, invalid))}")
     if removed := sorted(expected - actual - set(blobs)):
-        problems.append(f"git removed paths not asked for: {', '.join(removed)}")
+        problems.append(f"git removed paths not asked for: {', '.join(map(shown_path, removed))}")
     if extra := sorted(actual - expected):
-        problems.append(f"git added paths not asked for: {', '.join(extra)}")
+        problems.append(f"git added paths not asked for: {', '.join(map(shown_path, extra))}")
     if problems:
         raise DataBranchError(git.branch, "; ".join(problems))
 

@@ -20,6 +20,7 @@ from bakelib.utils.data_branch import (
     TreeEntry,
     branch_tip,
     run_git,
+    shown_path,
     write_data_branch,
 )
 
@@ -687,6 +688,36 @@ def test_delete_takes_any_name_git_stores_under_the_folder(
     write(tmp_path, fake, monkeypatch, delete=lambda _: True)
 
     assert fake.removed == sorted(stored)
+
+
+@pytest.mark.parametrize(
+    ("stored", "shown"),
+    [
+        ("deploys/a.json", "deploys/a.json"),
+        ("deploys/x\x1b[2J.json", "deploys/x\\x1b[2J.json"),
+        ("deploys/x\n::stop-commands::t\n.json", "deploys/x\\n::stop-commands::t\\n.json"),
+        ("deploys/\r\t\x00\x07\x7f\x85.json", "deploys/\\r\\t\\x00\\x07\\x7f\\x85.json"),
+        (b"deploys/\xff.json".decode(errors="surrogateescape"), "deploys/\\xff.json"),
+    ],
+    ids=["plain", "escape", "newline", "controls", "undecodable"],
+)
+def test_a_stored_name_shows_each_control_character_as_a_visible_escape(
+    stored: str, shown: str
+) -> None:
+    assert shown_path(stored) == shown
+
+
+def test_a_stored_name_outside_the_folder_is_named_with_visible_escapes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    stored = "x\x1b[2J\n::error::y"
+    fake = FakeGit(listed=f"deploys/old.json\0{stored}\0")
+
+    with pytest.raises(OutsideStorageFolderError) as refused:
+        write(tmp_path, fake, monkeypatch, delete=lambda _: True)
+
+    assert refused.value.paths == [stored]
+    assert str(refused.value).endswith(": x\\x1b[2J\\n::error::y")
 
 
 def test_tip_path_git_drops_from_the_tree_fails_before_any_push(
