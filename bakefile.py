@@ -29,13 +29,13 @@ from bakelib import (
     RenovateSpace,
     RootDeployEventsSpace,
     SecurityGitHubActionsSpace,
-    SquashMergeGitHubSettingsSpace,
     TestStep,
     TestTier,
     UnitDeployEventsSpace,
     UpdateStep,
     UpdateSteps,
     ZervFlowFactory,
+    ZervFlowGitHubSettingsSpace,
     params,
 )
 from bakelib.factories import (
@@ -73,7 +73,7 @@ def hello_args(
 
 class MyBakebook(
     ZervFlowFactory,
-    SquashMergeGitHubSettingsSpace,
+    ZervFlowGitHubSettingsSpace,
     SecurityGitHubActionsSpace,
     RenovateSpace,
     RootDeployEventsSpace,

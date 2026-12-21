@@ -11,7 +11,7 @@ from bakelib import (
     GitHubRepositorySetting,
     GitHubSettingsSpace,
     PythonLibSpace,
-    SquashMergeGitHubSettingsSpace,
+    ZervFlowGitHubSettingsSpace,
 )
 from bakelib.managed_content import ManagedContentError
 from bakelib.spaces.base import BaseSpace, CiStep, TokenPermission
@@ -389,10 +389,10 @@ SQUASH_SETTINGS = {
 }
 BASE_ORDERS = [
     *permutations((GitHubSettingsSpace, ZervFlowGitHubActionsSpace)),
-    *permutations((SquashMergeGitHubSettingsSpace, ZervFlowGitHubActionsSpace)),
+    *permutations((ZervFlowGitHubSettingsSpace, ZervFlowGitHubActionsSpace)),
     *permutations((TriageSpace, ZervFlowGitHubActionsSpace, PythonLibSpace)),
     *permutations(
-        (TriageSpace, SquashMergeGitHubSettingsSpace, ZervFlowGitHubActionsSpace, PythonLibSpace)
+        (TriageSpace, ZervFlowGitHubSettingsSpace, ZervFlowGitHubActionsSpace, PythonLibSpace)
     ),
 ]
 
@@ -409,7 +409,7 @@ class TestBaseOrder:
         settings = _settings(bakebook, tmp_path)
 
         triage = TriageSpace in bases
-        squash = SquashMergeGitHubSettingsSpace in bases
+        squash = ZervFlowGitHubSettingsSpace in bases
         assert [label["name"] for label in settings["labels"]] == (
             ["blocked", "pre-release", "released"] if triage else ["pre-release", "released"]
         )

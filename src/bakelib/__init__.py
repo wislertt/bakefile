@@ -75,7 +75,7 @@ if TYPE_CHECKING:
         GitHubRepositorySetting,
         GitHubRuleset,
         GitHubSettingsSpace,
-        SquashMergeGitHubSettingsSpace,
+        ZervFlowGitHubSettingsSpace,
     )
     from bakelib.spaces.lib import BaseLibSpace
     from bakelib.spaces.misc import (
@@ -160,7 +160,6 @@ __all__ = [
     "SecurityGitHubActionsSpace",
     "SetupDevStep",
     "SetupDevSteps",
-    "SquashMergeGitHubSettingsSpace",
     "StagingEnvBakebook",
     "SubBakebook",
     "SubmodulesSpace",
@@ -174,6 +173,7 @@ __all__ = [
     "UpdateSteps",
     "ZervFlowFactory",
     "ZervFlowGitHubActionsSpace",
+    "ZervFlowGitHubSettingsSpace",
     "__version__",
     "get_bakebook",
     "params",
@@ -254,7 +254,7 @@ _EXPORTS_BY_MODULE = {  # pre-3.15-lazy
         "GitHubRepositorySetting",
         "GitHubRuleset",
         "GitHubSettingsSpace",
-        "SquashMergeGitHubSettingsSpace",
+        "ZervFlowGitHubSettingsSpace",
     ),
     "bakelib.spaces.lib": ("BaseLibSpace",),
     "bakelib.spaces.base.deployable": ("BaseDeployableSpace", "BaseVersionedDeployableSpace"),

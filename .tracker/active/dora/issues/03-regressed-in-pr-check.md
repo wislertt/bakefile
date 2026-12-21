@@ -6,7 +6,7 @@ Status: resolved
 
 ## What to build
 
-A fix PR's `Regressed-in: vX.Y.Z` line is validated before merge and reaches `main` as a trailer of the squash commit, as the spec's Decisions (3) and "The `Regressed-in` PR check" say. `bake check-regressed-in` reads the PR body and fails on a malformed value, a tag missing on the remote, or a `Regressed-in:` line outside the trailer block. `SquashMergeGitHubSettingsSpace` declares `squash_merge_commit_message: PR_BODY` for every repo.
+A fix PR's `Regressed-in: vX.Y.Z` line is validated before merge and reaches `main` as a trailer of the squash commit, as the spec's Decisions (3) and "The `Regressed-in` PR check" say. `bake check-regressed-in` reads the PR body and fails on a malformed value, a tag missing on the remote, or a `Regressed-in:` line outside the trailer block. `ZervFlowGitHubSettingsSpace` declares `squash_merge_commit_message: PR_BODY` for every repo.
 
 The command is a method of `DeployEventsSpace`. Ticket 02 creates that class; if this ticket starts first, it creates the class with only this command in the module ticket 02 names, and the second of the two to merge into `integration/dora` keeps both class bodies. Ticket 05 renders `regressed-in.yml`.
 
@@ -21,7 +21,7 @@ The command is a method of `DeployEventsSpace`. Ticket 02 creates that class; if
 
 ## Acceptance criteria
 
-- [x] `SquashMergeGitHubSettingsSpace` declares `PR_TITLE` and `PR_BODY`; bakefile's rendered `.github/settings.yml` is unchanged by dropping its override.
+- [x] `ZervFlowGitHubSettingsSpace` declares `PR_TITLE` and `PR_BODY`; bakefile's rendered `.github/settings.yml` is unchanged by dropping its override.
 - [x] A body with no trailer passes.
 - [x] A body ending in its own paragraph `Regressed-in: v1.2.3`, with the tag on the remote, passes.
 - [x] A missing tag fails, naming the tag.

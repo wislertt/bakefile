@@ -15,7 +15,7 @@ from bakelib import (
     GitHubRuleset,
     GitHubSettingsSpace,
     RootDeployEventsSpace,
-    SquashMergeGitHubSettingsSpace,
+    ZervFlowGitHubSettingsSpace,
 )
 from bakelib.managed_content import ManagedContentError
 from bakelib.spaces.github_settings.space import RELEASE_TAGS_RULESET, _check_file
@@ -94,14 +94,14 @@ class TestBareSpace:
         assert _settings(project)["repository"] == {"delete_branch_on_merge": False}
 
 
-class ManagedSquashMergeSpace(SquashMergeGitHubSettingsSpace):
+class ManagedZervFlowSettingsSpace(ZervFlowGitHubSettingsSpace):
     bake_manage_content = True
 
 
-class TestSquashMergeSpace:
+class TestZervFlowSettingsSpace:
     def test_writes_the_squash_merge_settings_sorted(self, ctx: Context, project: Path) -> None:
         with ctx:
-            ManagedSquashMergeSpace().managed_content_sync()
+            ManagedZervFlowSettingsSpace().managed_content_sync()
 
         settings = _settings(project)
         assert settings == {
@@ -121,8 +121,8 @@ class TestSquashMergeSpace:
     @pytest.mark.parametrize(
         "bases",
         [
-            (SquashMergeGitHubSettingsSpace, RootDeployEventsSpace),
-            (RootDeployEventsSpace, SquashMergeGitHubSettingsSpace),
+            (ZervFlowGitHubSettingsSpace, RootDeployEventsSpace),
+            (RootDeployEventsSpace, ZervFlowGitHubSettingsSpace),
         ],
         ids=["squash-first", "deploy-events-first"],
     )
@@ -689,7 +689,7 @@ class TestRulesets:
         self, ctx: Context, project: Path
     ) -> None:
         with ctx:
-            ManagedSquashMergeSpace().managed_content_sync()
+            ManagedZervFlowSettingsSpace().managed_content_sync()
 
         text = (project / SETTINGS).read_text()
         assert "rulesets:\n    # your own rulesets go below\n" in text

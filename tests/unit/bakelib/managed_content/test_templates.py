@@ -48,7 +48,7 @@ from bakelib.spaces.github_actions.zerv_flow import DEPLOY_REPORT
 from bakelib.spaces.github_settings import (
     GitHubRepositorySetting,
     GitHubSettingsSpace,
-    SquashMergeGitHubSettingsSpace,
+    ZervFlowGitHubSettingsSpace,
 )
 from bakelib.spaces.node import BunSpace, NpmSpace
 from bakelib.spaces.python import PythonLibSpace, PythonSpace
@@ -107,7 +107,7 @@ class ZervFlowDeployReportSpace(RootDeployEventsSpace, ZervFlowPythonLibSpace):
         return {path: files[path] for path in (DEPLOY_REPORT, OXFMT_CONFIG)}
 
 
-class SquashMergeRootDeployEventsSpace(RootDeployEventsSpace, SquashMergeGitHubSettingsSpace):
+class ZervFlowRootDeployEventsSpace(RootDeployEventsSpace, ZervFlowGitHubSettingsSpace):
     bake_manage_content = True
 
 
@@ -207,7 +207,7 @@ class ZervFlowGatesSpace(ManagedFlow):
     )
 
 
-class ZervFlowGitHubSettingsSpace(GitHubSettingsSpace, ZervFlowGatesSpace):
+class ZervFlowGatesGitHubSettingsSpace(GitHubSettingsSpace, ZervFlowGatesSpace):
     def _get_github_repository_settings(self) -> list[GitHubRepositorySetting]:
         return [
             *super()._get_github_repository_settings(),
@@ -322,7 +322,7 @@ SUITE = TemplateSuite(
         ZervFlowPythonLibDeploysSpace,
         ZervFlowPythonLibBothDeployEventsSpaces,
         ZervFlowDeployReportSpace,
-        SquashMergeRootDeployEventsSpace,
+        ZervFlowRootDeployEventsSpace,
         ZervFlowBunSpace,
         ZervFlowNpmSpace,
         ZervFlowRustSpace,
@@ -335,7 +335,7 @@ SUITE = TemplateSuite(
         ZervFlowOidcStepDroppedSpace,
         ZervFlowMinimalSpace,
         ZervFlowGatesSpace,
-        ZervFlowGitHubSettingsSpace,
+        ZervFlowGatesGitHubSettingsSpace,
         ZervFlowStepsSpace,
         ZervFlowPinLastJobSpace,
         CompanySecuritySpace,

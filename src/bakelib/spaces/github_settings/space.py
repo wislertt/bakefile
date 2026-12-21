@@ -392,7 +392,7 @@ class GitHubSettingsSpace(_GitHubDeclarationsSpace):
         return Warn("\n".join(findings)) if findings else None
 
 
-class SquashMergeGitHubSettingsSpace(GitHubSettingsSpace):
+class ZervFlowGitHubSettingsSpace(GitHubSettingsSpace):
     def _get_github_repository_settings(self) -> list[GitHubRepositorySetting]:
         # deploy events read the Regressed-in trailer the PR body carries to the default branch
         message = "PR_BODY" if self._records_deploy_events() else "COMMIT_MESSAGES"
