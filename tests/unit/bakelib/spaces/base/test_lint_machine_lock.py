@@ -20,7 +20,6 @@ from bake.steps.machine_lock import machine_lock
 from bake.ui.logger import strip_ansi
 from bake.ui.look import MARKS
 from bakelib import BaseSpace, LintStep, LintSteps
-from tests.utils.misc import flaky_on_windows_ci
 from tests.utils.stepped import lint_steps
 
 
@@ -121,23 +120,30 @@ def test_a_failed_step_releases_its_machine_lock(real_ctx: Context) -> None:
     assert not _is_held("brew")
 
 
-# a Windows sharing violation on the holder file now and then hides the pid; each try holds anew
-@flaky_on_windows_ci()
 def test_a_step_waits_for_its_machine_lock_and_names_the_holder(
-    tmp_path: Path, log_console: None, _holder_details: None, capsys: pytest.CaptureFixture
+    tmp_path: Path,
+    log_console: None,
+    _holder_details: None,
+    capsys: pytest.CaptureFixture,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     _ = log_console, _holder_details
     # read in a log: on a terminal the waiting line is in the step's window and goes with a pass
     held: dict[str, bool] = {}
     capsys.readouterr()
+    describe = machine_lock_module._describe_holder
 
     with _held_by_another_thread() as release:
-        threading.Timer(0.3, release.set).start()
-        t0 = time.monotonic()
+        # a timer could free the lock before a slow runner reaches the step, so the waiter frees it
+        def describe_then_release(path: Path) -> str:
+            text = describe(path)
+            release.set()
+            return text
+
+        monkeypatch.setattr(machine_lock_module, "_describe_holder", describe_then_release)
         with context(chdir=tmp_path, dry_run=False):
             _lock_space(held).lint()
 
-    assert time.monotonic() - t0 >= 0.3
     err = strip_ansi(capsys.readouterr().err)
     # on Windows the temp folder is under the home folder, so it is shown from ~
     folder = machine_lock_module._home_relative(Path.cwd())

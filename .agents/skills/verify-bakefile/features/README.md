@@ -57,3 +57,15 @@ Each feature file starts with an H1 title and one paragraph on the user-visible 
 | [Clean](./clean.md)                     | `clean`, `clean-all` | e2e (`bakelib/test_clean.py`)                                            |
 | [Deploy](./deploy.md)                   | `deploy-auth`        | e2e (`registry/test_publish_auth.py`)                                    |
 |                                         | `deploy-plan`        | drive                                                                    |
+| [Deploy events](./deploy-events.md)     | `de-adopt`           | drive                                                                    |
+|                                         | `de-capture`         | drive                                                                    |
+|                                         | `de-record`          | drive                                                                    |
+|                                         | `de-report`          | drive                                                                    |
+|                                         | `de-regressed-in`    | drive                                                                    |
+|                                         | `de-units`           | drive                                                                    |
+| [Monorepo](./monorepo.md)               | `mono-foreach`       | drive                                                                    |
+|                                         | `mono-failure`       | drive                                                                    |
+|                                         | `mono-discovery`     | drive                                                                    |
+|                                         | `mono-mc`            | drive                                                                    |
+|                                         | `mono-units`         | drive                                                                    |
+|                                         | `mono-events`        | drive                                                                    |

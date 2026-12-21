@@ -41,7 +41,7 @@ Pass only when every path is under `$RUN/built/built/bin/` and `bake --version` 
 
 ## E2E first
 
-- In the checkout, run `uv run pytest tests/e2e --ignore tests/e2e/examples -n auto`. It builds the wheel, installs it with `uv tool install` and runs the startup, bakelib and registry areas against it.
+- In the checkout, run `uv run pytest tests/e2e --ignore tests/e2e/examples -n auto`. It builds the wheel, installs it with `uv tool install` and runs the startup, bakelib and registry areas against it. Off Ubuntu the run is partial: on macOS 24 of 59 tests skip, since the full startup matrix runs only on Ubuntu (or with `STARTUP_E2E_FULL=1`) and one registry test needs cargo. The PR's CI `test-e2e` job on Ubuntu is the full check, so take the skipped areas' result from there.
 - The examples area runs in the PR's CI `test-e2e` job (`bake test-e2e`, every area); take its result from there. It runs `bake setup-dev` bare, which upgrades the machine's brew formulas, so run it locally only on a machine you may change.
 - Then read the coverage marks in `features/README.md` and drive only the sub-features marked `drive`.
 - When a check you drove proves stable, move it into the e2e tests and mark it `e2e` in the map. There is no separate verify command.
@@ -58,6 +58,8 @@ bake test
 ```
 
 Then `git status --short` and `git diff --stat` in the clone: `update -f` may rewrite `uv.lock`, `bake.lock`, managed files and action pins, and `lint` must leave the tree as `update -f` left it. Drive the `bakefile` and `bf` recipes in `features/bakefile-cli.md` from the clone too.
+
+After the release sweep, drive `features/deploy-events.md` in the same clone, whose first precondition commits the sweep's state. Drive `features/monorepo.md` in its own `$RUN/mono`. Both pages fake GitHub Actions and point `origin` at a local bare repo, so follow their safety preconditions to the letter.
 
 ## Evidence
 

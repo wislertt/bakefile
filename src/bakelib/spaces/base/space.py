@@ -2,10 +2,10 @@ from pathlib import Path
 from typing import Any, ClassVar
 
 from bake.utils.exceptions import BakebookError
+from bakelib.utils.repo_root import find_git_root, is_non_root_bakebook_dir
 
 from ._git_hooks import _GitHooksSpace, check_one_hook_tool
 from ._managed_content import TURN_ON_MANAGED_CONTENT
-from ._repo_root import find_git_root, is_non_root_bakebook_dir
 
 FILES_ONLY = "files_only"
 REPO_ROOT_ONLY = "repo_root_only"

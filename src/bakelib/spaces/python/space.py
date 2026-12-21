@@ -27,7 +27,7 @@ from bakelib.spaces.base import (
     UpdateStep,
     UpdateSteps,
 )
-from bakelib.spaces.base.steps import CiWorkflow
+from bakelib.spaces.base.steps import OWN_REPO, CiWorkflow
 from bakelib.utils.project_dir import folder_and_parents, in_project_dir, project_cwd
 
 if TYPE_CHECKING:
@@ -39,11 +39,6 @@ UV_SYNC = "uv sync --all-extras --all-groups"
 VENV = ".venv"
 WORKSPACE = "${{ github.workspace }}"
 TEST_ONLY: frozenset[CiWorkflow] = frozenset({"test"})
-# a fork's pull request gets no secrets or OIDC token, so the uploads skip it
-OWN_REPO = (
-    "(github.event_name == 'push' "
-    "|| github.event.pull_request.head.repo.full_name == github.repository)"
-)
 ON_TARGET = "runner.os == 'Linux' && matrix.python-version == inputs.target_python_version"
 ID_TOKEN_FOR_CODECOV = TokenPermission("write", "upload coverage to Codecov by OIDC")
 SET_PYTHON_VERSION = """\
@@ -78,7 +73,7 @@ SONARQUBE_SCAN = f"""\
 
 - name: sonarqube-scan
   if: ${{{{ {ON_TARGET} && {OWN_REPO} }}}}
-  uses: SonarSource/sonarqube-scan-action@70bad232163b09d998ea0707ee80c0ec80798c16 # v8.5.1
+  uses: SonarSource/sonarqube-scan-action@df8fcbf68e4d0aa897a60b23717c13dec6bfe079 # v9.0.0
   with:
       args: >-
           -Dsonar.organization=${{{{ steps.sonarqube-auth.outputs.organization }}}}

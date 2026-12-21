@@ -16,7 +16,8 @@ from bakelib.managed_content import (
     ManagedFile,
     exit_on_error,
 )
-from bakelib.spaces.base.steps import BuildTarget, CiWorkflow
+from bakelib.spaces.base.deployable import DEFAULT_UNIT, _DeployableSpace, deploy_unit
+from bakelib.spaces.base.steps import OWN_REPO, BuildTarget, CiWorkflow, DeployJob
 from bakelib.spaces.github_settings import GitHubLabel
 from bakelib.spaces.github_settings._declarations import (
     _GitHubDeclarationsSpace,
@@ -24,6 +25,7 @@ from bakelib.spaces.github_settings._declarations import (
     find_clash,
 )
 from bakelib.utils import Fetch
+from bakelib.utils.deploy_units import deploy_unit_problem
 
 from ._deploy_jobs import by_workflow, deploy_jobs, deploy_workflow, workflow_path
 from ._job_text import JOB_BODY_INDENT, as_lines, indent, pin_blocks
@@ -34,13 +36,16 @@ from .shared_ci import (
     HookToolRun,
     StackCi,
     fill_shared_workflows,
+    install_step,
     permissions_key,
 )
 from .space import GitHubActionsSpace
 
 CI = ".github/workflows/ci.yml"
 CD = ".github/workflows/cd.yml"
+DEPLOY_REPORT = ".github/workflows/deploy-report.yml"
 WORKFLOW_PATHS = {"ci": CI, "cd": CD}
+REGRESSED_IN = ".github/workflows/regressed-in.yml"
 SECTIONS_HOOK = "zerv_flow_sections"
 RULE = "# ===================================================="
 JOB_NAME = r"[A-Za-z_][A-Za-z0-9_-]*"
@@ -54,6 +59,8 @@ JOBS_DIR = files("bakelib.spaces.github_actions") / "zerv_flow_jobs"
 # fixed text above each block for a repo's own jobs, so a job ending on its pin never touches it
 ADDITIONAL_JOBS = "# additional jobs"
 ONCE_PER_WORKFLOW = "a job name appears once per workflow, remove one of the two"
+# each deploy section and whether its deploys have an Env
+DEPLOY_SECTIONS = {"deploy_with_env": True, "deploy_without_env": False}
 SECTION_TITLES = {
     "versioning": "Versioning",
     "checks": "Checks",
@@ -366,7 +373,7 @@ def _show(block: str, dropped: str, declared: Mapping[str, str]) -> str:
 
 
 def _check_block_jobs(
-    workflow_name: str, declared: Mapping[str, str], blocks: Mapping[str, str]
+    workflow_name: str, declared: Mapping[str, str], blocks: Mapping[str, str], _text: str
 ) -> None:
     seen: dict[str, str] = {}
     # only the section blocks hold jobs; the others are pins
@@ -440,14 +447,8 @@ class ZervFlowGitHubActionsSpace(GitHubActionsSpace, _GitHubDeclarationsSpace):
                 f"picked zerv_flow has no {BUILD.path}; pick a kind with it, such as "
                 f"ZERV_FLOW_PYTHON_LIB, or drop ci_build"
             )
-        deploys = self._get_deploy_jobs()
-        if not has_build_workflow:
-            # a kind without build.yml skips the deploys that download what it builds
-            deploys = [
-                deploy
-                for deploy in deploys
-                if deploy.registry not in registry_jobs or not registry_jobs[deploy.registry].dist
-            ]
+        deploys = self._rendered_deploy_jobs(has_build_workflow=has_build_workflow)
+        event_unit = self._deploy_job_unit()
         for name, workflow_deploys in by_workflow(deploys).items():
             workflow: ZervFlowWorkflow = getattr(jobs, name)
             declared = {job.name for section in _sections_of(workflow) for job in section.jobs}
@@ -460,14 +461,49 @@ class ZervFlowGitHubActionsSpace(GitHubActionsSpace, _GitHubDeclarationsSpace):
                     install_commands,
                     registry_jobs,
                     build_always=name == "ci" and self.ci_build == "always",
+                    event_unit=event_unit,
                 )
             ]
             for deploy in workflow_deploys:
                 registry_job = registry_jobs[deploy.registry]
                 if registry_job.reusable:
                     jobs.workflows[workflow_path(deploy.registry)] = deploy_workflow(
-                        deploy.registry, registry_job, install_commands
+                        deploy.registry,
+                        registry_job,
+                        install_commands,
+                        event_unit=event_unit,
                     )
+
+    def _deploy_job_unit(self) -> str | None:
+        if not self._records_deploy_events():
+            return None
+        # a Registry job deploys with no Env, under the Root bakebook's own unit
+        unit = self._get_deploy_unit() if isinstance(self, _DeployableSpace) else DEFAULT_UNIT
+        if (problem := deploy_unit_problem(unit)) is not None:
+            raise ManagedContentError(problem)
+        return unit
+
+    def _get_flow_deploy_units(self) -> set[str]:
+        jobs = self._flow().jobs
+        service_name = getattr(self, "service_name", None)
+        return {
+            deploy_unit(service_name, has_env=has_env)
+            for workflow in (jobs.ci, jobs.cd)
+            for name, has_env in DEPLOY_SECTIONS.items()
+            if (section := getattr(workflow, name)).jobs or section.shown
+        }
+
+    def _rendered_deploy_jobs(self, *, has_build_workflow: bool) -> list[DeployJob]:
+        deploys = self._get_deploy_jobs()
+        if has_build_workflow:
+            return deploys
+        registry_jobs = self._get_registry_jobs()
+        # a kind without build.yml skips the deploys that download what it builds
+        return [
+            deploy
+            for deploy in deploys
+            if deploy.registry not in registry_jobs or not registry_jobs[deploy.registry].dist
+        ]
 
     def _fill_shared_workflows(self, jobs: ZervFlowJobs) -> None:
         command = self._get_hook_tool_ci_command()
@@ -508,6 +544,7 @@ class ZervFlowGitHubActionsSpace(GitHubActionsSpace, _GitHubDeclarationsSpace):
         return {
             **super()._get_managed_values(fetch),
             "release_branch": self.release_branch,
+            "own_repo": OWN_REPO,
             # an empty pattern keeps hashFiles() well formed for a project with no lockfile
             "ci_cache_key_files": ", ".join(f"'{name}'" for name in key_files) or "''",
             # one part per axis: an expression cannot join the matrix
@@ -539,13 +576,27 @@ class ZervFlowGitHubActionsSpace(GitHubActionsSpace, _GitHubDeclarationsSpace):
                 __package__, "semantic-pull-request.yml"
             ),
         }
+        if self._records_deploy_events():
+            files[REGRESSED_IN] = self._regressed_in_workflow()
         for path, managed_file in flow_jobs.workflows.items():
             if path in files or path in WORKFLOW_PATHS.values():
                 raise _already_managed(path)
             files[path] = managed_file
         for name, path in WORKFLOW_PATHS.items():
             files[path] = ManagedFile(__package__, f"{name}.yml")
+        if self._records_deploy_events():
+            managed_file = ManagedFile(__package__, "deploy-report.yml")
+            install = install_step(self._get_ci_install_commands())
+            files[DEPLOY_REPORT] = (
+                managed_file.insert("install", install) if install else managed_file
+            )
         return files
+
+    def _regressed_in_workflow(self) -> ManagedFile:
+        managed_file = ManagedFile(__package__, "regressed-in.yml")
+        if install := install_step(self._get_ci_install_commands()):
+            managed_file = managed_file.insert("install", install)
+        return managed_file
 
     def _assembled_managed_files(self) -> dict[str, ManagedFile]:
         # after the hook, so a template a bakebook replaced there still gets the sections

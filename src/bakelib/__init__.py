@@ -58,6 +58,11 @@ if TYPE_CHECKING:
         UpdateSteps,
     )
     from bakelib.spaces.base.deployable import BaseDeployableSpace, BaseVersionedDeployableSpace
+    from bakelib.spaces.deploy_events import (
+        RootCheckStep,
+        RootDeployEventsSpace,
+        UnitDeployEventsSpace,
+    )
     from bakelib.spaces.dvc import DvcSpace, MediaDvcSpace
     from bakelib.spaces.git_hooks import PreCommitSpace
     from bakelib.spaces.github_actions import (
@@ -68,8 +73,9 @@ if TYPE_CHECKING:
     from bakelib.spaces.github_settings import (
         GitHubLabel,
         GitHubRepositorySetting,
+        GitHubRuleset,
         GitHubSettingsSpace,
-        SquashMergeGitHubSettingsSpace,
+        ZervFlowGitHubSettingsSpace,
     )
     from bakelib.spaces.lib import BaseLibSpace
     from bakelib.spaces.misc import (
@@ -127,6 +133,7 @@ __all__ = [
     "GitHubActionsSpace",
     "GitHubLabel",
     "GitHubRepositorySetting",
+    "GitHubRuleset",
     "GitHubSettingsSpace",
     "LintStep",
     "LintSteps",
@@ -145,13 +152,14 @@ __all__ = [
     "PythonSpace",
     "RegistryJob",
     "RenovateSpace",
+    "RootCheckStep",
+    "RootDeployEventsSpace",
     "RustLibSpace",
     "RustSpace",
     "SecretUtils",
     "SecurityGitHubActionsSpace",
     "SetupDevStep",
     "SetupDevSteps",
-    "SquashMergeGitHubSettingsSpace",
     "StagingEnvBakebook",
     "SubBakebook",
     "SubmodulesSpace",
@@ -160,10 +168,12 @@ __all__ = [
     "TestTier",
     "TokenPermission",
     "TrivySpace",
+    "UnitDeployEventsSpace",
     "UpdateStep",
     "UpdateSteps",
     "ZervFlowFactory",
     "ZervFlowGitHubActionsSpace",
+    "ZervFlowGitHubSettingsSpace",
     "__version__",
     "get_bakebook",
     "params",
@@ -242,11 +252,17 @@ _EXPORTS_BY_MODULE = {  # pre-3.15-lazy
     "bakelib.spaces.github_settings": (
         "GitHubLabel",
         "GitHubRepositorySetting",
+        "GitHubRuleset",
         "GitHubSettingsSpace",
-        "SquashMergeGitHubSettingsSpace",
+        "ZervFlowGitHubSettingsSpace",
     ),
     "bakelib.spaces.lib": ("BaseLibSpace",),
     "bakelib.spaces.base.deployable": ("BaseDeployableSpace", "BaseVersionedDeployableSpace"),
+    "bakelib.spaces.deploy_events": (
+        "RootCheckStep",
+        "RootDeployEventsSpace",
+        "UnitDeployEventsSpace",
+    ),
     "bakelib.spaces.misc": (
         "FnoxSpace",
         "MintlifySpace",

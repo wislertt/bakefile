@@ -43,7 +43,7 @@ jobs:
     tag-pre-release:
         name: tag-pre-release
         needs: [zerv-versioning, check-pre-release]
-        if: ${{ github.event_name != 'workflow_dispatch' && needs.check-pre-release.outputs.is_valid == 'true' }}
+        if: ${{ github.event_name != 'workflow_dispatch' && needs.check-pre-release.outputs.is_valid == 'true' && (!github.event.pull_request || github.event.pull_request.head.repo.full_name == github.repository) }}
         permissions:
             contents: write # push the pre-release tag
         uses: wislertt/zerv/.github/workflows/shared-create-tags.yml@5a6eb131d14e07ba8b2ee838789aeace687e3815 # v0.8.60
@@ -81,14 +81,14 @@ jobs:
     deploy-test-pypi:
         name: deploy-test-pypi
         needs: [build, zerv-versioning, check-pre-release]
-        if: ${{ github.event_name != 'workflow_dispatch' && needs.check-pre-release.outputs.has_label == 'true' }}
+        if: ${{ github.event_name != 'workflow_dispatch' && needs.check-pre-release.outputs.has_label == 'true' && (!github.event.pull_request || github.event.pull_request.head.repo.full_name == github.repository) }}
         # allow_fail: a failed upload shows red without failing the workflow
         # arbitre ignore=continue-on-error
         continue-on-error: true
         runs-on: ubuntu-26.04
         timeout-minutes: 15
         permissions:
-            contents: read
+            contents: write # deploy and check-deploy push their deploy events to the storage branch
             id-token: write # upload by trusted publishing
         env:
             REGISTRY: test-pypi
@@ -99,6 +99,9 @@ jobs:
         steps: &deploy-steps
             - name: checkout
               uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+              with:
+                  fetch-depth: 0
+                  filter: blob:none
 
             - name: setup-mise
               uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
@@ -119,7 +122,7 @@ jobs:
                   merge-multiple: true
 
             - name: deploy
-              run: bake deploy --registry "$REGISTRY"
+              run: bake deploy --registry "$REGISTRY" --version "$VERSION"
 
             - name: check-deploy
               run: bake check-deploy --registry "$REGISTRY" --version "$VERSION"
@@ -127,11 +130,11 @@ jobs:
     deploy-pypi:
         name: deploy-pypi
         needs: [build, zerv-versioning, check-pre-release]
-        if: ${{ github.event_name != 'workflow_dispatch' && needs.check-pre-release.outputs.is_valid == 'true' }}
+        if: ${{ github.event_name != 'workflow_dispatch' && needs.check-pre-release.outputs.is_valid == 'true' && (!github.event.pull_request || github.event.pull_request.head.repo.full_name == github.repository) }}
         runs-on: ubuntu-26.04
         timeout-minutes: 15
         permissions:
-            contents: read
+            contents: write # deploy and check-deploy push their deploy events to the storage branch
             id-token: write # upload by trusted publishing
         env:
             REGISTRY: pypi

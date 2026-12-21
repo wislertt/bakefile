@@ -178,12 +178,30 @@ import time
 from pathlib import Path
 
 from bake import Bakebook, Step, Steps, command
+from bake.steps import machine_lock
 from bake.steps.runner import run_stepped
+
+# machine_lock exposes no hook a fixture can inject, so this patches its private wait
+_wait = machine_lock._wait
+
+
+def _marked_wait(*args, **kwargs) -> None:
+    Path("waited").touch()
+    _wait(*args, **kwargs)
+
+
+# the lock holder keeps the lock until the other one waits, so the wait never depends on timing
+machine_lock._wait = _marked_wait
 
 
 def fill() -> None:
     start = time.time()
-    time.sleep(1)
+    other = Path("..", "b" if Path.cwd().name == "a" else "a", "waited")
+    deadline = time.monotonic() + 120
+    while not Path("waited").exists() and not other.exists():
+        if time.monotonic() > deadline:
+            raise TimeoutError("the other sub-bakebook never waited for the lock")
+        time.sleep(0.05)
     Path("fill.json").write_text(json.dumps({"start": start, "end": time.time()}))
 
 

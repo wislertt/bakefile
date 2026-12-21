@@ -2851,15 +2851,26 @@ class TestWaitInSlices:
             proc.kill()
             proc.wait()
 
-    def test_join_waits_in_slices_until_the_thread_ends(self) -> None:
+    def test_join_waits_in_slices_until_the_thread_ends(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
         release = threading.Event()
         thread = threading.Thread(target=release.wait, args=(5,))
         thread.start()
-        threading.Timer(0.25, release.set).start()
+        slices: list[float | None] = []
+        join = thread.join
+
+        # a timer could free the thread before _join starts waiting, so the first slice frees it
+        def join_then_release(timeout: float | None = None) -> None:
+            slices.append(timeout)
+            release.set()
+            join(timeout)
+
+        monkeypatch.setattr(thread, "join", join_then_release)
 
         main._join(thread)
 
-        assert release.is_set()
+        assert slices[0] == main._WAIT_SLICE
         assert not thread.is_alive()
 
     def testwait_interruptibly_retries_until_the_wait_ends(self) -> None:

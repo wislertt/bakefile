@@ -1,0 +1,263 @@
+from datetime import UTC, datetime, timedelta, timezone
+from typing import Any
+
+import pytest
+from pydantic import ValidationError
+
+from bakelib.spaces.deploy_events.event import MAX_EVENT_BYTES, DeployEvent, is_pre_release
+
+SHA = "a" * 40
+
+
+def _fields(**changes: Any) -> dict[str, Any]:
+    return {
+        "repo": "octo/widgets",
+        "env": "pypi",
+        "version": "1.2.3",
+        "sha": SHA,
+        "ref": "refs/heads/main",
+        "event_name": "push",
+        "kind": "deployed",
+        "time": datetime(2026, 12, 19, 10, 30, tzinfo=UTC),
+        "run_id": "123456",
+        "run_attempt": "1",
+        "run_url": "https://github.com/octo/widgets/actions/runs/123456",
+        "production": True,
+        **changes,
+    }
+
+
+def test_json_round_trip() -> None:
+    event = DeployEvent(**_fields())
+
+    assert DeployEvent.from_json(event.to_json()) == event
+
+
+def test_json_form_has_every_field_with_empty_lead_time() -> None:
+    data = DeployEvent(**_fields()).model_dump(mode="json")
+
+    assert data == {
+        "schema": 1,
+        "repo": "octo/widgets",
+        "unit": "default",
+        "env": "pypi",
+        "version": "1.2.3",
+        "sha": SHA,
+        "ref": "refs/heads/main",
+        "event_name": "push",
+        "from_pull_request": None,
+        "kind": "deployed",
+        "time": "2026-12-19T10:30:00Z",
+        "run_id": "123456",
+        "run_attempt": "1",
+        "run_url": "https://github.com/octo/widgets/actions/runs/123456",
+        "production": True,
+        "range_start": None,
+        "fixes": [],
+        "changes": [],
+        "lead_time_source": "none",
+        "source": None,
+        "dirty": False,
+        "checks": [],
+        "failed_checks": [],
+    }
+
+
+def test_an_event_stored_before_the_check_names_reads_with_none() -> None:
+    event = DeployEvent(**_fields(kind="check-failed")).model_dump(mode="json", by_alias=True)
+    del event["checks"], event["failed_checks"]
+
+    read = DeployEvent.model_validate(event)
+
+    assert (read.checks, read.failed_checks) == ((), ())
+
+
+def test_json_round_trip_keeps_the_check_names() -> None:
+    event = DeployEvent(**_fields(kind="check-failed", checks=("a", "b"), failed_checks=("b",)))
+
+    assert DeployEvent.from_json(event.to_json()) == event
+
+
+@pytest.mark.parametrize("unit", ["api", "services/api", "a/b.c/d-e"])
+def test_json_round_trip_keeps_the_unit(unit: str) -> None:
+    event = DeployEvent(**_fields(unit=unit))
+
+    assert DeployEvent.from_json(event.to_json()).unit == unit
+
+
+def test_an_event_stored_before_the_unit_reads_as_unit_default() -> None:
+    event = DeployEvent(**_fields()).model_dump(mode="json", by_alias=True)
+    del event["unit"]
+
+    assert DeployEvent.model_validate(event).unit == "default"
+
+
+@pytest.mark.parametrize("source", ["github-actions", "ci", "local"])
+def test_json_round_trip_keeps_the_source_and_dirty(source: str) -> None:
+    event = DeployEvent(**_fields(source=source, dirty=True))
+
+    read = DeployEvent.from_json(event.to_json())
+
+    assert (read.source, read.dirty) == (source, True)
+
+
+def test_an_event_stored_before_source_and_dirty_reads_with_neither() -> None:
+    event = DeployEvent(**_fields()).model_dump(mode="json", by_alias=True)
+    del event["source"], event["dirty"]
+
+    read = DeployEvent.model_validate(event)
+
+    assert (read.source, read.dirty) == (None, False)
+
+
+def test_a_local_run_id_is_a_uuid() -> None:
+    run_id = "3f2b8c1e-4d5a-4b6c-8d7e-9f0a1b2c3d4e"
+
+    event = DeployEvent(**_fields(run_id=run_id, run_url="", run_attempt=""))
+
+    assert DeployEvent.from_json(event.to_json()).run_id == run_id
+
+
+@pytest.mark.parametrize("run_id", ["3F2B8C1E-4D5A-4B6C-8D7E-9F0A1B2C3D4E", "3f2b8c1e4d5a", "1-2"])
+def test_refuses_a_run_id_that_is_neither_a_number_nor_a_uuid(run_id: str) -> None:
+    with pytest.raises(ValidationError, match="run id"):
+        DeployEvent(**_fields(run_id=run_id, run_url=""))
+
+
+def test_refuses_an_unknown_source() -> None:
+    with pytest.raises(ValidationError, match="source"):
+        DeployEvent(**_fields(source="gitlab"))
+
+
+def test_a_version_may_be_absent() -> None:
+    assert DeployEvent(**_fields(version=None)).version is None
+
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        ("env", "../prod"),
+        ("env", "a/b"),
+        ("env", ""),
+        ("env", "a..b"),
+        ("unit", "api@v1"),
+        ("unit", "a..b"),
+        ("unit", ""),
+        ("unit", "/a"),
+        ("unit", "a/"),
+        ("unit", "a//b"),
+        ("unit", "a/../b"),
+        ("unit", "a/.b"),
+        ("unit", "a~b"),
+        ("unit", "a\\b"),
+        ("version", "1.2/3"),
+        ("version", "1..2"),
+        ("version", ""),
+        ("kind", "exploded"),
+        ("kind", ""),
+        ("sha", "xyz"),
+        ("sha", "A" * 40),
+        ("repo", "octo"),
+        ("repo", "octo/../x"),
+        ("ref", "refs/heads/main\nx"),
+        ("ref", "main"),
+        ("event_name", "Push Event"),
+        ("run_id", "12a"),
+        ("run_attempt", "\u0663"),
+        ("run_attempt", "-1"),
+        ("run_url", "javascript:alert(1)"),
+        ("run_url", "https://github.com/octo/widgets/actions/runs/9"),
+        ("run_url", "https://github.com:44\u0663/octo/widgets/actions/runs/123456"),
+        ("run_url", "https://github.com/octo/widgets/actions/../runs/123456"),
+        ("run_url", "https://github.com/other/repo/actions/runs/123456"),
+        ("run_url", "https://github.com/octo/widgets/actions/runs/123456?x=1"),
+        ("time", datetime(2026, 12, 19, 10, 30)),
+        ("time", datetime(2026, 12, 19, 10, 30, tzinfo=timezone(timedelta(hours=7)))),
+        ("range_start", "nope"),
+        ("fixes", ["1.2.3"]),
+        ("fixes", ["v1.2.\u0663"]),
+        ("fixes", ["api@1.2.3"]),
+        ("fixes", ["a@b@v1.2.3"]),
+        ("fixes", ["a..b@v1.2.3"]),
+        ("fixes", ["/api@v1.2.3"]),
+        ("fixes", ["a//b@v1.2.3"]),
+        ("lead_time_source", "Bad Source"),
+        ("schema", 2),
+    ],
+)
+def test_refuses_a_bad_field(field: str, value: object) -> None:
+    with pytest.raises(ValidationError):
+        DeployEvent(**_fields(**{field: value}))
+
+
+@pytest.mark.parametrize("field", ["repo", "sha", "ref", "event_name", "run_id", "run_attempt"])
+def test_an_unreadable_body_field_may_be_empty(field: str) -> None:
+    event = DeployEvent(**_fields(**{field: "", "run_url": ""}))
+
+    assert getattr(event, field) == ""
+
+
+def test_takes_another_ci_s_repo_ref_and_run_url() -> None:
+    event = DeployEvent(
+        **_fields(
+            repo="group/sub/widgets",
+            ref="refs/merge-requests/7/head",
+            event_name="merge_request_event",
+            run_url="https://gitlab.example.com:8443/group/sub/widgets/-/pipelines/123456",
+        )
+    )
+
+    assert event.repo == "group/sub/widgets"
+
+
+def test_fixes_keep_a_bare_tag_and_a_unit_s_tag_as_written() -> None:
+    event = DeployEvent(**_fields(fixes=["v1.2.3", "api@v1.2.3", "services/api@v1.2.3"]))
+
+    assert event.fixes == ("v1.2.3", "api@v1.2.3", "services/api@v1.2.3")
+
+
+def test_refuses_an_unknown_field() -> None:
+    with pytest.raises(ValidationError):
+        DeployEvent(**_fields(extra="x"))
+
+
+def test_refuses_json_over_the_size_cap() -> None:
+    text = DeployEvent(**_fields()).to_json() + " " * MAX_EVENT_BYTES
+
+    with pytest.raises(ValueError, match="bytes"):
+        DeployEvent.from_json(text)
+
+
+def test_refuses_json_that_is_not_an_event_naming_each_field_on_one_line() -> None:
+    with pytest.raises(ValueError, match=r"^repo: Field required; env: Field required; ") as error:
+        DeployEvent.from_json('{"schema": 1}')
+
+    assert "\n" not in str(error.value)
+
+
+def test_refuses_a_run_url_of_another_repo_naming_the_repo() -> None:
+    text = DeployEvent(**_fields()).to_json().replace('octo/widgets"', 'other/x"', 1)
+
+    with pytest.raises(ValueError) as error:
+        DeployEvent.from_json(text)
+
+    assert str(error.value) == (
+        "run_url https://github.com/octo/widgets/actions/runs/123456 is not a run of repo 'other/x'"
+    )
+
+
+@pytest.mark.parametrize(
+    ("version", "expected"),
+    [
+        ("1.2.3", False),
+        ("1.2.3+local.1", False),
+        ("1.2.3-beta.2.post.3", True),
+        ("0.0.131-beta.2.post.19", True),
+        ("1.2.3-rc.1", True),
+        ("1.2.3-alpha.1+build.5", True),
+        ("1.2.3+build-5", False),
+        (None, False),
+    ],
+)
+def test_is_pre_release(version: str | None, expected: bool) -> None:
+    assert is_pre_release(version) is expected

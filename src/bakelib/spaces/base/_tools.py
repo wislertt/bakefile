@@ -43,6 +43,7 @@ from bakelib.utils._mise import (
 )
 
 from ._lint import _LintSpace
+from .ci_context import NO_CI_CONTEXT, CiContext
 from .steps import (
     BREW_MACHINE_LOCK,
     PLATFORM_PHASE,
@@ -79,14 +80,12 @@ def orjson_default(obj):
 
 
 def _global_keyring_env() -> dict[str, str]:
-    # Prepend the global `keyring` dir so uv's subprocess provider resolves it
-    # instead of the backend-less copy in a project/dev venv (via bakefile[lib]).
+    # the global keyring first, since a venv's copy (via bakefile[lib]) has no backend
     path = os.environ.get("PATH", "")
     for entry in path.split(os.pathsep):
         if not entry:
             continue
-        # Skip any directory inside a `.venv` (.venv/bin on POSIX,
-        # .venv/Scripts on Windows) so we don't pick the venv-local keyring.
+        # .venv/bin or .venv/Scripts holds the venv's keyring
         if any(part == ".venv" for part in Path(entry).parts):
             continue
         if (Path(entry) / "keyring").exists():
@@ -242,6 +241,15 @@ class _ToolsSpace(_LintSpace):
 
     def _get_registry_jobs(self) -> dict[str, RegistryJob]:
         return {}
+
+    def _records_deploy_events(self) -> bool:
+        return False
+
+    def _get_flow_deploy_units(self) -> set[str]:
+        return set()
+
+    def _get_ci_context(self) -> CiContext:
+        return NO_CI_CONTEXT
 
     def _brew_steps(self, step: Callable[..., StepT]) -> dict[str, StepT]:
         return {

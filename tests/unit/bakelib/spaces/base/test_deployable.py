@@ -9,7 +9,7 @@ import typer
 from bake import Context, Step, SteppedOptions, Steps
 from bake.ui.logger import strip_ansi
 from bakelib import BaseDeployableSpace, BaseVersionedDeployableSpace, PythonSpace
-from bakelib.spaces.base.deployable import _DeployableSpace
+from bakelib.spaces.base.deployable import _DeployableSpace, _DeployUnitSpace
 from tests.utils.stepped import commands_ran, echo, invoke, plan_every_stepped_command
 
 
@@ -106,7 +106,7 @@ class TestUnversioned:
         assert result.exit_code == 0, result.output
         out = strip_ansi(result.output)
         assert re.search(r"^build\s+tf-plan\b", out, re.MULTILINE)
-        assert re.search(r"^deploy\s+tf-apply\b", out, re.MULTILINE)
+        assert re.search(r"^deploy:deploy\s+tf-apply\b", out, re.MULTILINE)
         assert commands_ran(result.output) == []
 
     def test_bd_selects_steps_by_name(self, real_ctx: Context) -> None:
@@ -177,7 +177,7 @@ class TestVersioned:
         assert result.exit_code == 0, result.output
         out = strip_ansi(result.output)
         assert re.search(r"^build\s+image-build\b", out, re.MULTILINE)
-        assert re.search(r"^deploy\s+image-deploy\b", out, re.MULTILINE)
+        assert re.search(r"^deploy:deploy\s+image-deploy\b", out, re.MULTILINE)
 
     @pytest.mark.usefixtures("zerv_flow")
     def test_build_without_version_resolves_it(self, real_ctx: Context) -> None:
@@ -316,3 +316,12 @@ def test_every_stepped_command_plans(
         "bd": 0,
         "check-deploy": 0,
     }
+
+
+def test_a_deploy_unit_space_check_deploy_with_no_checks_passes_and_says_so(
+    real_ctx: Context,
+) -> None:
+    result = invoke(_DeployUnitSpace(), ["check-deploy"], real_ctx)
+
+    assert result.exit_code == 0, result.output
+    assert "No checks for this project." in strip_ansi(result.output)

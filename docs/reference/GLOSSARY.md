@@ -148,6 +148,10 @@ _Avoid_: checkpoint, stage, priority, hook, fixed-point step
 Something a stepped command holds open across the steps of one or more phases and closes afterwards, such as a cloud impersonation or a version written into a file. The object bake passes to a command is written `ctx`, never "context".
 _Avoid_: scope, wrapper, fixture
 
+**Companion step**:
+A step selected whenever a step it waits for is selected, whatever the tiers and `--include` pick, and still run after a `--fail-fast` stop, such as `check-deploy`'s `record-event` step.
+_Avoid_: hook, follower
+
 **CI step**:
 A named step a stack Space adds to the shared test or lint workflow.
 _Avoid_: job (a CI step is one step inside a job)
@@ -198,6 +202,10 @@ _Avoid_: managed label, required label, bake label
 A GitHub repository setting, such as a merge method, that a Space declares for every repo listing it.
 _Avoid_: managed setting, repo option, default setting
 
+**Declared ruleset**:
+A GitHub repository ruleset that a Space declares through `_get_github_rulesets()`, such as the rulesets that keep a deploy job's write token off the default branch and the release tags.
+_Avoid_: branch protection (GitHub's older feature), managed ruleset
+
 ## Environments and releases
 
 **Bakefile-level**:
@@ -222,6 +230,36 @@ _Avoid_: RC (in prose), release branch
 **Version source**:
 A manifest from which a stack Space reads and into which it writes the project's version, such as `Cargo.toml`, `pyproject.toml` or `package.json`.
 _Avoid_: version file
+
+## Deploy events
+
+**Deploy event**:
+One JSON record of a `deploy` or `check-deploy` run, in GitHub Actions, in another CI or locally, of kind `deployed`, `check-passed` or `check-failed`, which the command pushes to the Storage branch and from which `bake deploy-report` computes the DORA metrics.
+_Avoid_: deployment (a GitHub Deployment), release, deploy record
+
+**Deploy unit**:
+One thing a repo deploys and DORA measures on its own, such as a service, a package, a site or a stack, stored as an event's `unit` field and given by `_get_deploy_unit()`; it never holds the Env, so deploys are counted per (unit, Env). A Non-root bakebook's is its folder from the git root, such as `services/api`, unless it sets `service_name`.
+_Avoid_: bare "unit" in prose (it also names the unit test tier), component, app
+
+**Storage branch**:
+The orphan branch, `bake-data` by default (`bake_data_branch`), that holds only data such as deploy events under `deploys/`, written by the storage helper and never merged.
+_Avoid_: events branch
+
+**CI context**:
+What bake reads from the CI that runs it to record and report deploy events: the run's identity and URL, the CI's server URL, whether a run's event name is a pull request's, the summary file, the committer and the pull request ref, given by `_get_ci_context()`.
+_Avoid_: CI provider, CI adapter
+
+**Event source**:
+Where a Deploy event's run happened, detected from the environment and stored as `source`: `github-actions`, `ci` (another CI) or `local`.
+_Avoid_: origin (a git remote), provider
+
+**Root check**:
+A check step of the root's `check-deploy`, from `_get_root_check_deploy_steps()`, that checks every Deploy unit or, as a `RootCheckStep` with `units=`, only those it names; its run records one event per covered unit.
+_Avoid_: repo check, global check
+
+**Pending event**:
+A Deploy event whose local push failed, kept in `.git/bake/deploy-events/` under the clone's common git dir until the next record step in that clone pushes it.
+_Avoid_: queued event, unsent event
 
 ## Secrets
 

@@ -12,6 +12,8 @@ from bake import Context, Step, SteppedOptions, Steps
 from bake.ui.logger import strip_ansi
 from bake.utils.settings import bake_settings
 from bakelib import PythonLibSpace, RustSpace, params
+from bakelib.spaces.lib import registry
+from bakelib.spaces.lib.registry import RegistryRelease
 from bakelib.spaces.rust.crates import CratesRegistry
 from bakelib.spaces.rust.lib import RustLibSpace
 from tests.utils.stepped import invoke
@@ -136,6 +138,11 @@ class Cargo:
         self.versions_at_publish: list[str] = []
         self.stderr = ""
         self.returncode = 0
+        self.looked_up: list[tuple[str, str, str]] = []
+
+    def lookup(self, registry_name: str, package: str, version: str) -> RegistryRelease:
+        self.looked_up.append((registry_name, package, version))
+        return RegistryRelease(files=None)
 
     def run(self, ctx: Context, cmd: Any, **kwargs: Any) -> subprocess.CompletedProcess[str]:
         if ctx.obj.dry_run:
@@ -158,6 +165,7 @@ def cargo_version() -> str:
 def cargo(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Cargo:
     fake = Cargo()
     monkeypatch.setattr(Context, "run", lambda self, cmd, **kwargs: fake.run(self, cmd, **kwargs))
+    monkeypatch.setattr(registry, "lookup_release", fake.lookup)
     monkeypatch.chdir(tmp_path)
     Path("Cargo.toml").write_text(_CARGO_TOML_CONTENT)
     return fake
@@ -194,6 +202,7 @@ def test_deploy_without_a_version_uploads_at_the_zerv_flow_version(
 
     assert result.exit_code == 0, result.output
     assert cargo.versions_at_publish == [FLOW_VERSION]
+    assert [version for _, _, version in cargo.looked_up] == [FLOW_VERSION]
 
 
 @pytest.mark.parametrize("args", [["--version", "1.2.3"], []], ids=["version", "zerv-flow"])

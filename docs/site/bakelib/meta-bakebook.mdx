@@ -35,8 +35,9 @@ bake foreach --no-fail-fast lint        # start the remaining SubBakebooks after
 - A path to a `.py` file runs that file (`bake -C <folder> -f <file>`).
 - `SubBakebook(path, env_vars={...})` sets environment variables for that SubBakebook's process (every match, for a glob). The SubBakebook's own [Env Bakebooks](/bakelib/environments) resolve them, so `SubBakebook("infra", env_vars={"ENV": "dev"})` runs the dev Bakebook of `infra/bakefile.py`.
 - `SubBakebook(path, envs=[...])` declares the Envs that SubBakebook offers, so a run for another Env skips it (see [One Env for every SubBakebook](#one-env-for-every-subbakebook)). An entry without `envs` runs for every Env.
+- `SubBakebook(path, deploy_units=[...])` declares the [Deploy units](#deploy-units) that SubBakebook deploys, in place of its folder.
 - An entry that matches no `bakefile.py` fails the run.
-- Two entries that reach the same SubBakebook (overlapping globs such as `services/*` and `services/billing`) run it once when their `env_vars` and `envs` are the same. When either differs, the run fails before any SubBakebook starts, naming the SubBakebook and both entries.
+- Two entries that reach the same SubBakebook (overlapping globs such as `services/*` and `services/billing`) run it once when their `env_vars`, `envs` and `deploy_units` are the same. When either differs, the run fails before any SubBakebook starts, naming the SubBakebook and both entries.
 
 A SubBakebook can be a `MetaBakebook` itself, so `bake foreach` nests.
 
@@ -284,6 +285,21 @@ bakebook = LayersBakebook(sub_bakebooks=["network", "cluster", "apps"])
 - An empty table shows `Foreach commands: none declared`, and no Commands panel.
 - A SubBakebook entry that matches no bakefile does not fail the help: it shows as `services/* (matches nothing)`, while a run still fails on it.
 - Without rich installed, the same help is plain text, with `Commands:` and `SubBakebooks:` sections.
+
+## Deploy units
+
+When the root also lists [RootDeployEventsSpace](/bakelib/spaces#deploy-events), and each SubBakebook `UnitDeployEventsSpace`, the root's `check-regressed-in` must know every SubBakebook's Deploy unit without running them. Each SubBakebook declares its folder from the git root (`services/api`), the unit a SubBakebook with no `service_name` records; `SubBakebook("services/api", deploy_units=["api"])` declares other names. A SubBakebook at the git root, or outside a git repo, declares none unless it lists them. The root adds its own unit only when it deploys itself (a zerv flow deploy section, a `service_name` or a `_get_deploy_unit()` override), so a root that only runs one service's SubBakebook is a single-unit repo.
+
+To catch a SubBakebook whose units drift from what the root declares, declare `check-deploy-units` as a foreach command and run it in CI:
+
+```python
+bakebook = MetaBakebook(
+    sub_bakebooks=["services/*"],
+    foreach_commands={"check-deploy-units": ForeachCommand()},
+)
+```
+
+`bake foreach check-deploy-units`, a command of `UnitDeployEventsSpace`, fails a SubBakebook that records a unit the root does not declare, naming the unit and the fix. Run on its own, `bake check-deploy-units` fails and points at `bake foreach`.
 
 ## The concurrency budget
 

@@ -19,7 +19,6 @@ from bakelib import (
     BaseFactory,
     DeployJob,
     ForeachCommand,
-    GitHubRepositorySetting,
     LintStep,
     LintSteps,
     LocalMarkdownTrackerFactory,
@@ -28,13 +27,15 @@ from bakelib import (
     PreCommitSpace,
     PythonLibSpace,
     RenovateSpace,
+    RootDeployEventsSpace,
     SecurityGitHubActionsSpace,
-    SquashMergeGitHubSettingsSpace,
     TestStep,
     TestTier,
+    UnitDeployEventsSpace,
     UpdateStep,
     UpdateSteps,
     ZervFlowFactory,
+    ZervFlowGitHubSettingsSpace,
     params,
 )
 from bakelib.factories import (
@@ -72,9 +73,11 @@ def hello_args(
 
 class MyBakebook(
     ZervFlowFactory,
-    SquashMergeGitHubSettingsSpace,
+    ZervFlowGitHubSettingsSpace,
     SecurityGitHubActionsSpace,
     RenovateSpace,
+    RootDeployEventsSpace,
+    UnitDeployEventsSpace,
     PythonLibSpace,
     MintlifySpace,
     DemoBakebook,
@@ -131,14 +134,6 @@ class MyBakebook(
     def _get_glossary_topics(self) -> list[GlossaryTopic]:
         # bakefile is the product here, so its own words are shared domain terms
         return [BAKEFILE_TOPIC.with_terms(FACTORY, FACTORY_SLOT, *FACTORY_TERMS)]
-
-    def _get_github_repository_settings(self) -> list[GitHubRepositorySetting]:
-        commit_message_setting = GitHubRepositorySetting("squash_merge_commit_message", "PR_BODY")
-        inherited = super()._get_github_repository_settings()
-        return [
-            *(setting for setting in inherited if setting.key != commit_message_setting.key),
-            commit_message_setting,
-        ]
 
     def _get_deploy_jobs(self) -> list[DeployJob]:
         return [

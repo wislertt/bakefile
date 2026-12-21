@@ -1037,7 +1037,7 @@ class Plan:
         return sorted([*self.writes, *self.deletes])
 
 
-BlockCheck = Callable[[Mapping[str, str]], None]
+BlockCheck = Callable[[Mapping[str, str], str], None]
 
 
 def plan_sync(
@@ -1060,14 +1060,14 @@ def plan_sync(
             continue
         contents, carry_notes = _carry_over(template, found)
         plan.notes += [f"{path}: {note}" for note in [*notes, *carry_notes]]
+        text = template.render(contents)
         if (check := (checks or {}).get(path)) is not None:
             try:
-                check({**template.defaults, **contents})
+                check({**template.defaults, **contents}, text)
             except ManagedContentError as e:
                 plan.errors.append(f"{path}: {e}")
                 plan.relocked = dict(lock)
                 continue
-        text = template.render(contents)
         plan.lock[path] = _lock_entry(template, text, contents)
         if current != text:
             plan.writes[path] = text
