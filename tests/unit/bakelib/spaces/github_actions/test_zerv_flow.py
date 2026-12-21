@@ -7,13 +7,13 @@ import tomllib
 from importlib import resources
 from pathlib import Path
 from typing import ClassVar, Literal
-from unittest.mock import PropertyMock, patch
+from unittest.mock import patch
 
 import pytest
 import yaml
 
+from bake._typer_compat import get_current_context
 from bake.cli.common.context import context
-from bake.cli.common.obj import BakefileObject
 from bake.ui.logger import strip_ansi
 from bakelib.managed_content import ManagedContentError, ManagedFile
 from bakelib.spaces import github_actions
@@ -3255,11 +3255,13 @@ class TestDeployEvents:
     def test_only_a_project_level_bakebook_installs_the_project_before_bake_runs(
         self, tmp_path: Path, path: str, standalone: bool, installs: bool
     ) -> None:
-        with patch.object(
-            BakefileObject, "is_standalone_bakefile", new_callable=PropertyMock
-        ) as is_standalone:
-            is_standalone.return_value = standalone
-            files = _sync(RecordsBakefileDeploys, tmp_path)
+        header = '# /// script\n# dependencies = ["bakefile"]\n# ///\n' if standalone else ""
+        bakefile = tmp_path / "bakefile.py"
+        bakefile.write_text(f"{header}from bakelib import PythonSpace\n")
+        with in_project(tmp_path):
+            get_current_context().obj.bakefile_path = bakefile
+            RecordsBakefileDeploys().managed_content_sync()
+        files = files_of(tmp_path)
 
         (job,) = yaml.safe_load(files[path])["jobs"].values()
         steps = [step["name"] for step in job["steps"]]

@@ -578,7 +578,7 @@ class ZervFlowGitHubActionsSpace(GitHubActionsSpace, _GitHubDeclarationsSpace):
             ),
         }
         if self._records_deploy_events():
-            files[REGRESSED_IN] = self._regressed_in_workflow()
+            files[REGRESSED_IN] = self._bake_only_workflow("regressed-in.yml")
         for path, managed_file in flow_jobs.workflows.items():
             if path in files or path in WORKFLOW_PATHS.values():
                 raise _already_managed(path)
@@ -589,19 +589,16 @@ class ZervFlowGitHubActionsSpace(GitHubActionsSpace, _GitHubDeclarationsSpace):
             files[DEPLOY_REPORT] = self._bake_only_workflow("deploy-report.yml")
         return files
 
-    def _regressed_in_workflow(self) -> ManagedFile:
-        return self._bake_only_workflow("regressed-in.yml")
-
     def _bake_only_workflow(self, template: str) -> ManagedFile:
         managed_file = ManagedFile(__package__, template)
         # a PEP 723 bakebook syncs its own environment from bakefile.py.lock when bake starts
-        if self._is_standalone_bakebook():
+        if self._is_standalone_bakefile():
             return managed_file
         if install := install_step(self._get_ci_install_commands()):
             managed_file = managed_file.insert("install", install)
         return managed_file
 
-    def _is_standalone_bakebook(self) -> bool:
+    def _is_standalone_bakefile(self) -> bool:
         try:
             return self.ctx.obj.is_standalone_bakefile
         except ContextNotAvailableError:
