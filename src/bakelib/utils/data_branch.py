@@ -7,7 +7,7 @@ import tempfile
 import time
 from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path, PurePath, PurePosixPath, PureWindowsPath
-from typing import NamedTuple
+from typing import NamedTuple, NoReturn
 from urllib.parse import unquote, urlsplit
 
 from bake import Context
@@ -216,6 +216,34 @@ class _Git:
                 decode_errors=_PATH_DECODING if paths else "replace",
             )
 
+    def retried(
+        self,
+        *args: str,
+        index: bool = False,
+        stdin: Path | None = None,
+        paths: bool = False,
+        stored_paths: bool = False,
+        as_user: bool = False,
+    ) -> subprocess.CompletedProcess[str]:
+        options = {
+            "index": index,
+            "stdin": stdin,
+            "paths": paths,
+            "stored_paths": stored_paths,
+            "as_user": as_user,
+        }
+        attempts = OBJECT_WRITE_ATTEMPTS if args[0] in _OBJECT_WRITERS else 1
+        attempt = 1
+        result = self.run(*args, **options)
+        while result.returncode != 0 and attempt < attempts and _lost_object_write(result):
+            _backoff(attempt)
+            attempt += 1
+            result = self.run(*args, **options)
+        return result
+
+    def failed(self, command: str, result: subprocess.CompletedProcess[str]) -> NoReturn:
+        raise DataBranchError(self.branch, f"git {command} failed: {result.stderr.strip()}")
+
     def out(
         self,
         *args: str,
@@ -224,17 +252,11 @@ class _Git:
         paths: bool = False,
         stored_paths: bool = False,
     ) -> str:
-        attempts = OBJECT_WRITE_ATTEMPTS if args[0] in _OBJECT_WRITERS else 1
-        attempt = 1
-        result = self.run(*args, index=index, stdin=stdin, paths=paths, stored_paths=stored_paths)
-        while result.returncode != 0 and attempt < attempts and _lost_object_write(result):
-            _backoff(attempt)
-            attempt += 1
-            result = self.run(
-                *args, index=index, stdin=stdin, paths=paths, stored_paths=stored_paths
-            )
+        result = self.retried(
+            *args, index=index, stdin=stdin, paths=paths, stored_paths=stored_paths
+        )
         if result.returncode != 0:
-            raise DataBranchError(self.branch, f"git {args[0]} failed: {result.stderr.strip()}")
+            self.failed(args[0], result)
         return result.stdout.strip()
 
     def stdin_file(self, name: str, items: list[str], end: str = "\0") -> Path:
@@ -492,7 +514,9 @@ def _commit(
     if not git.signs:
         return DataBranchWrite(git.out("commit-tree", tree, *parent, "-m", text), added)
     # no identity of bake's own: git picks the identity and key as `git commit -S` would
-    signed = git.run("commit-tree", "-S", tree, *parent, "-m", text, as_user=True)
+    signed = git.retried("commit-tree", "-S", tree, *parent, "-m", text, as_user=True)
+    if signed.returncode != 0 and _lost_object_write(signed):
+        git.failed("commit-tree", signed)
     if signed.returncode != 0:
         lines = (line.strip().rstrip(":") for line in signed.stderr.splitlines() if line.strip())
         cause = "; ".join(lines) or "no output from the signer"

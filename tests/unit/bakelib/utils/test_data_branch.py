@@ -1016,6 +1016,36 @@ def test_failed_fetch_is_retried_after_a_backoff_and_lands(
     assert 0 <= sleeps[1] <= 0.2
 
 
+def test_a_signed_object_write_lost_to_a_writer_sharing_the_clone_is_retried_and_lands(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, source: Path, sleeps: list[float]
+) -> None:
+    fake = FakeGit(settings=SIGNER, write_failures={"commit-tree": 1})
+
+    assert write(tmp_path, fake, monkeypatch, add={"deploys/a.json": source}) == "commit2"
+    assert (
+        fake.commands("commit-tree")
+        == [["commit-tree", "-S", "new-tree", "-p", TIP, "-m", "record"]] * 2
+    )
+    assert len(sleeps) == 1
+
+
+def test_a_signed_object_write_lost_on_every_try_is_not_blamed_on_the_signer(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, source: Path, sleeps: list[float]
+) -> None:
+    fake = FakeGit(settings=SIGNER, write_failures={"commit-tree": 5})
+
+    with pytest.raises(DataBranchError) as raised:
+        write(tmp_path, fake, monkeypatch, add={"deploys/a.json": source})
+
+    assert str(raised.value).startswith(
+        f"Could not write to branch '{BRANCH}': git commit-tree failed: "
+        "error: unable to write file .git/objects/69/a88e: Permission denied"
+    )
+    assert len(fake.commands("commit-tree")) == 5
+    assert len(sleeps) == 4
+    assert fake.commands("push") == []
+
+
 @pytest.mark.parametrize("command", ["hash-object", "write-tree", "commit-tree"])
 def test_an_object_write_lost_to_a_writer_sharing_the_clone_is_retried_and_lands(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, source: Path, sleeps: list[float], command: str
