@@ -376,7 +376,7 @@ def test_lookalike_ref_on_the_remote_is_not_taken_for_the_branch(
     assert git(remote, "rev-list", "--max-parents=0", BRANCH) == first
 
 
-@pytest.mark.parametrize("path", ["deploys/.git/x", "deploys/a/.git"])
+@pytest.mark.parametrize("path", ["deploys/.git/x", "deploys/a/.git", "deploys/GIT~1/x"])
 def test_path_git_cannot_store_fails_before_any_push(
     tmp_path: Path, remote: Path, checkout: Path, path: str
 ) -> None:

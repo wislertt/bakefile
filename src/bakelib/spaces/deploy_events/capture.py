@@ -91,8 +91,6 @@ def new_deploy_event(
     unreadable: dict[str, str] = dict(run.unreadable)
 
     def read(field: str, value: Callable[[], str], check: Callable[[str], str]) -> str:
-        if field in unreadable:
-            return ""
         try:
             return check(value())
         except Exception as exc:
@@ -100,7 +98,9 @@ def new_deploy_event(
             return ""
 
     def given(field: str, check: Callable[[str], str]) -> str:
-        return read(field, lambda: getattr(run, field), check)
+        value: str = getattr(run, field)
+        # an empty value is one the CI does not give; a context that should give it says so
+        return read(field, lambda: value, check) if value else ""
 
     repo = given("repo", check_repo)
     run_id = given("run_id", check_run_id)

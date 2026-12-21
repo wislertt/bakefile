@@ -853,6 +853,20 @@ class TestSource:
         assert pushed.calls[0]["pending"] == Path("/repo/.git/bake/deploy-events")
         assert pushed.calls[0]["identity"] == DEFAULT_IDENTITY
 
+    def test_local_gives_no_empty_field_warning_for_run_facts_git_lacks(
+        self, real_ctx: Context, github: None, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        _ = github
+        bake_settings.github_actions = False
+        monkeypatch.setattr(source_module, "_git", _fake_git(ORIGIN_URL, "refs/heads/main"))
+
+        result = invoke(PlainFirst(), ["deploy"], real_ctx)
+
+        assert result.exit_code == 0, result.output
+        (event,) = _events()
+        assert (event["event_name"], event["run_attempt"], event["run_url"]) == ("", "", "")
+        assert "has an empty" not in _summary(real_ctx)
+
     def test_local_on_a_detached_head_empties_the_ref(
         self, real_ctx: Context, github: None, monkeypatch: pytest.MonkeyPatch
     ) -> None:
@@ -1722,7 +1736,9 @@ class FakeStorageGit:
         self.listed.append(args)
         kinds = {"040000": "tree", "160000": "commit"}
         return "".join(
-            f"{mode} {kinds.get(mode, 'blob')} {'0' * 40}\t{path}\0" for mode, path in self.entries
+            f"{mode} {kinds.get(mode, 'blob')} {'0' * 40}\t{path}\0"
+            for mode, path in self.entries
+            if path.startswith(args[-1])
         )
 
     def run(self, *args: str, check: bool = False) -> subprocess.CompletedProcess[str]:
@@ -1755,6 +1771,49 @@ def test_the_latest_deploy_skips_entries_that_are_no_readable_event_file() -> No
         f"Skipped the unreadable deploy event {later[3]}: fatal: {later[3]} is no blob"
     ]
     assert "--full-tree" in git.listed[0]
+
+
+def test_the_latest_deploy_skips_an_event_that_is_no_deploy_at_its_own_path() -> None:
+    misplaced = _deployed("a", "1.0.0")
+    folder = "deploys/a/prod"
+    path = f"{folder}/30000101T000000Z-1.0.0-deployed-1.json"
+    check = _deployed("a", "1.0.1").model_copy(update={"kind": "check-passed"})
+    named_deployed = storage_path(check).replace("check-passed", "deployed")
+    git = FakeStorageGit(
+        [("100644", path), ("100644", named_deployed)],
+        {path: misplaced.to_json(), named_deployed: check.to_json()},
+    )
+
+    assert root_checks_module._latest_deploy(cast(Git, git), "tip", "a", "prod") == (None, [])
+
+
+def _storage(monkeypatch: pytest.MonkeyPatch, tip: str | None, git: FakeStorageGit) -> None:
+    monkeypatch.setattr(root_checks_module, "Git", lambda _ctx: git)
+    monkeypatch.setattr(root_checks_module, "fetch_storage_tip", lambda _git, _branch: tip)
+
+
+def test_latest_deploys_finds_none_on_a_missing_storage_branch(
+    real_ctx: Context, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _storage(monkeypatch, None, FakeStorageGit([], {}))
+
+    assert root_checks_module.latest_deploys(real_ctx, "bake-data", {"a"}, "prod") == ({}, [])
+
+
+def test_latest_deploys_maps_each_deployed_unit_and_collects_the_skips(
+    real_ctx: Context, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    good = _deployed("a", "1.0.0")
+    broken = "deploys/b/prod/30000101T000000Z-1.0.0-deployed-1.json"
+    git = FakeStorageGit(
+        [("100644", storage_path(good)), ("100644", broken)], {storage_path(good): good.to_json()}
+    )
+    _storage(monkeypatch, "tip", git)
+
+    found, warnings = root_checks_module.latest_deploys(real_ctx, "bake-data", {"b", "a"}, "prod")
+
+    assert found == {"a": good}
+    assert warnings == [f"Skipped the unreadable deploy event {broken}: fatal: {broken} is no blob"]
 
 
 class TieredRoot(Root):
@@ -1965,3 +2024,43 @@ class TestRootCheckDeploy:
         assert result.exit_code == 0, result.output
         assert _kinds() == ["check-passed"]
         assert root_pushed.batches == []
+
+    def test_an_unread_tree_records_dirty_and_warns(
+        self, real_ctx: Context, root_pushed: FakePushes, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr(capture_module, "has_tracked_changes", lambda _: None)
+        space = Root()
+        space.root_checks = {"smoke": RootCheckStep(lambda: None, units={"a"})}
+
+        result = invoke(space, ["check-deploy"], real_ctx)
+
+        assert result.exit_code == 0, result.output
+        (batch,) = root_pushed.batches
+        assert [e.dirty for e in batch] == [True]
+        assert "The check events record dirty: git status failed" in _summary(real_ctx)
+
+    def test_a_failed_read_of_the_deploys_only_warns(
+        self, real_ctx: Context, root_pushed: FakePushes, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr(root_checks_module, "latest_deploys", _no_write)
+        space = Root()
+        space.root_checks = {"smoke": RootCheckStep(lambda: None)}
+
+        result = invoke(space, ["check-deploy"], real_ctx)
+
+        assert result.exit_code == 0, result.output
+        assert root_pushed.batches == []
+        assert "Recorded no check event: disk gone" in _summary(real_ctx)
+
+    def test_a_failed_push_only_warns(
+        self, real_ctx: Context, root_pushed: FakePushes, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        _ = root_pushed
+        monkeypatch.setattr(root_checks_module, "push_events", _no_write)
+        space = Root()
+        space.root_checks = {"smoke": RootCheckStep(lambda: None)}
+
+        result = invoke(space, ["check-deploy"], real_ctx)
+
+        assert result.exit_code == 0, result.output
+        assert "Recorded no check event: disk gone" in _summary(real_ctx)

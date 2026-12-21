@@ -49,6 +49,23 @@ def _add_entry(data: Path, entry: bytes) -> None:
     )
 
 
+def _tree_lines(data: Path, tree: str) -> list[str]:
+    return _git(data, "ls-tree", tree).splitlines()
+
+
+def _mktree(data: Path, lines: list[str]) -> str:
+    done = subprocess.run(
+        ["git", "mktree"],
+        cwd=data,
+        env=os.environ | GIT_ENV,
+        input="".join(f"{line}\n" for line in lines),
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+    return done.stdout.strip()
+
+
 @pytest.fixture(autouse=True)
 def isolated_git(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("GIT_CONFIG_GLOBAL", os.devnull)
@@ -274,8 +291,19 @@ def test_prune_deletes_a_stray_whose_name_holds_a_backslash(
     _storage_branch(tmp_path, origin, {_canonical(deploy): deploy})
     data = tmp_path / "data"
     blob = _git(data, "rev-parse", f"HEAD:{_canonical(deploy)}")
-    _add_entry(data, f"100644 {blob}\tdeploys/a\\b.json".encode())
-    _push_data(tmp_path, origin, "backslash")
+    # by plumbing: Git for Windows refuses a backslash path in an index
+    deploys = _mktree(data, [*_tree_lines(data, "HEAD:deploys"), f"100644 blob {blob}\ta\\b.json"])
+    root = [line for line in _tree_lines(data, "HEAD") if not line.endswith("\tdeploys")]
+    commit = _git(
+        data,
+        "commit-tree",
+        _mktree(data, [*root, f"040000 tree {deploys}\tdeploys"]),
+        "-p",
+        "HEAD",
+        "-m",
+        "backslash",
+    )
+    _git(data, "push", "--quiet", str(origin), f"{commit}:refs/heads/{BRANCH}")
 
     _report(repo, prune=True)
 

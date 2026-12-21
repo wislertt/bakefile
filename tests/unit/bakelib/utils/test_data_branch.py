@@ -597,6 +597,25 @@ def test_path_git_adds_to_the_tree_unasked_fails_before_any_push(
     assert fake.commands("push") == []
 
 
+def test_only_reading_and_removing_stored_paths_drop_the_ntfs_guard(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, source: Path
+) -> None:
+    fake = FakeGit(listed="deploys/old/a.json\0deploys/keep/b.json\0")
+
+    write(
+        tmp_path,
+        fake,
+        monkeypatch,
+        add={"deploys/new.json": source},
+        delete=lambda e: e.path.startswith("deploys/old/"),
+    )
+
+    unguarded = [
+        args[:2] for args, kwargs, _ in fake.calls if "core.protectNTFS=false" in kwargs["cmd"]
+    ]
+    assert unguarded == [["read-tree", TIP], ["update-index", "-z"]]
+
+
 def test_add_and_delete_together_pass_the_tree_check(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, source: Path
 ) -> None:

@@ -9,7 +9,7 @@ import typer
 from bake import Context, Step, SteppedOptions, Steps
 from bake.ui.logger import strip_ansi
 from bakelib import BaseDeployableSpace, BaseVersionedDeployableSpace, PythonSpace
-from bakelib.spaces.base.deployable import _DeployableSpace
+from bakelib.spaces.base.deployable import _DeployableSpace, _DeployUnitSpace
 from tests.utils.stepped import commands_ran, echo, invoke, plan_every_stepped_command
 
 
@@ -316,3 +316,12 @@ def test_every_stepped_command_plans(
         "bd": 0,
         "check-deploy": 0,
     }
+
+
+def test_a_deploy_unit_space_check_deploy_with_no_checks_passes_and_says_so(
+    real_ctx: Context,
+) -> None:
+    result = invoke(_DeployUnitSpace(), ["check-deploy"], real_ctx)
+
+    assert result.exit_code == 0, result.output
+    assert "No checks for this project." in strip_ansi(result.output)

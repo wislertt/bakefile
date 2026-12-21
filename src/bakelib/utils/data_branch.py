@@ -176,12 +176,26 @@ class _Git:
         self.scratch = scratch
 
     def run(
-        self, *args: str, index: bool = False, stdin: Path | None = None, paths: bool = False
+        self,
+        *args: str,
+        index: bool = False,
+        stdin: Path | None = None,
+        paths: bool = False,
+        stored_paths: bool = False,
     ) -> subprocess.CompletedProcess[str]:
         env = _scrubbed_git_env() | self.identity
         if index:
             env["GIT_INDEX_FILE"] = str(self.index)
-        command = ["git", "-c", f"core.hooksPath={self.hooks}", *_SAFE_CONFIG, *args]
+        # Git for Windows' NTFS guard drops a stored backslash path; an add keeps the guard
+        unguarded = ("-c", "core.protectNTFS=false") if stored_paths else ()
+        command = [
+            "git",
+            "-c",
+            f"core.hooksPath={self.hooks}",
+            *_SAFE_CONFIG,
+            *unguarded,
+            *args,
+        ]
         with contextlib.ExitStack() as stack:
             handle = stack.enter_context(stdin.open("rb")) if stdin is not None else None
             return self.ctx.run(
@@ -197,9 +211,14 @@ class _Git:
             )
 
     def out(
-        self, *args: str, index: bool = False, stdin: Path | None = None, paths: bool = False
+        self,
+        *args: str,
+        index: bool = False,
+        stdin: Path | None = None,
+        paths: bool = False,
+        stored_paths: bool = False,
     ) -> str:
-        result = self.run(*args, index=index, stdin=stdin, paths=paths)
+        result = self.run(*args, index=index, stdin=stdin, paths=paths, stored_paths=stored_paths)
         if result.returncode != 0:
             raise DataBranchError(self.branch, f"git {args[0]} failed: {result.stderr.strip()}")
         return result.stdout.strip()
@@ -446,7 +465,7 @@ def _build_tree(
     delete: Callable[[TreeEntry], bool] | None,
 ) -> tuple[str, tuple[str, ...]]:
     git.index.unlink(missing_ok=True)
-    git.out("read-tree", tip if tip is not None else "--empty", index=True)
+    git.out("read-tree", tip if tip is not None else "--empty", index=True, stored_paths=True)
     held = _tree_entries(git, tip) if tip is not None else {}
     kept = set(held)
     removals = sorted(p for p, entry in held.items() if delete(entry)) if delete is not None else []
@@ -455,7 +474,7 @@ def _build_tree(
         stdin = git.stdin_file(
             "removals", [f"0 {held[path].object_id}\t{path}" for path in removals]
         )
-        git.out("update-index", "-z", "--index-info", index=True, stdin=stdin)
+        git.out("update-index", "-z", "--index-info", index=True, stdin=stdin, stored_paths=True)
     if blobs:
         entries = [f"100644 {sha}\t{path}" for path, sha in blobs.items()]
         stdin = git.stdin_file("additions", entries)
