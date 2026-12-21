@@ -44,4 +44,5 @@ Steps, from `$RUN/mono`:
 
 - `bake foreach` runs only declared commands. An undeclared one exits `2` before any SubBakebook starts.
 - A SubBakebook with no inline header runs on the root's `.venv` through uv's project search; a `.venv` in a SubBakebook folder changes which environment it uses.
+- Under the fake CI, each SubBakebook's `record-event` warns that it has no pull request lookup, as in `deploy-events.md`, and `bake foreach deploy` still exits `0`.
 - Outside the run folder's cache, every SubBakebook prints uv's "bakefile-* script environments" warning. It comes from the caller's uv cache, not a failure.
