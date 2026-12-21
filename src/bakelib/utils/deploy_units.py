@@ -1,4 +1,9 @@
+import os
 import re
+
+import typer
+
+from bake import console
 
 # the Deploy units the root declares for a SubBakebook run, comma-joined
 ENV__BAKE_DECLARED_DEPLOY_UNITS = "_BAKE_DECLARED_DEPLOY_UNITS"
@@ -22,7 +27,20 @@ def deploy_unit_problem(unit: str) -> str | None:
     )
 
 
-# a base of both DeployEventsSpace and MetaBakebook, so MetaBakebook's override wins in any order
+def require_valid_deploy_units(units: set[str]) -> set[str]:
+    problems = [p for unit in sorted(units) if (p := deploy_unit_problem(unit)) is not None]
+    for problem in problems:
+        console.error(problem, markup=False)
+    if problems:
+        raise typer.Exit(1)
+    return units
+
+
+# a base of RootDeployEventsSpace and MetaBakebook, so MetaBakebook's override wins in any order
 class SubDeployUnitsHook:
     def _get_sub_deploy_units(self) -> set[str]:
         return set()
+
+    # the Env a root command runs at; MetaBakebook reads its env_var_name instead of ENV
+    def _selected_env(self) -> str:
+        return os.environ.get("ENV", "")

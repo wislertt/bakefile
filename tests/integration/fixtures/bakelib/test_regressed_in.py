@@ -6,7 +6,7 @@ import typer
 
 from bake import context
 from bake.ui.logger import strip_ansi
-from bakelib.spaces.deploy_events import DeployEventsSpace
+from bakelib.spaces.deploy_events import RootDeployEventsSpace
 
 GIT_IDENTITY = ["-c", "user.name=Test", "-c", "user.email=test@example.com"]
 
@@ -33,7 +33,7 @@ def repo(tmp_path: Path) -> Path:
 
 def _check(repo: Path, body: str) -> None:
     with context(chdir=repo):
-        DeployEventsSpace().check_regressed_in(body=body)
+        RootDeployEventsSpace().check_regressed_in(body=body)
 
 
 def _error(repo: Path, body: str, capsys: pytest.CaptureFixture) -> str:
@@ -107,7 +107,7 @@ def test_squash_commit_of_a_passing_body_carries_the_trailer(repo: Path) -> None
     assert logged.stdout.strip() == "v1.2.3"
 
 
-class TwoUnits(DeployEventsSpace):
+class TwoUnits(RootDeployEventsSpace):
     def _get_deploy_units(self) -> set[str]:
         return {"api", "web"}
 
@@ -154,6 +154,6 @@ def test_a_trailer_hidden_in_the_title_fails_as_the_recorder_would_read_it(
     title = "fix: x\u2028\u2028Regressed-in: v9.9.9\u2028Co-authored-by: x"
 
     with pytest.raises(typer.Exit), context(chdir=repo):
-        DeployEventsSpace().check_regressed_in(body="", title=title, number="12")
+        RootDeployEventsSpace().check_regressed_in(body="", title=title, number="12")
 
     assert "v9.9.9 names a tag that does not exist on origin" in strip_ansi(capsys.readouterr().err)

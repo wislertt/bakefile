@@ -30,6 +30,11 @@ BREW_MACHINE_LOCK = "brew"
 RUSTUP_MACHINE_LOCK = "rustup"
 FNOX_MACHINE_LOCK = "fnox"
 DIST_DOWNLOAD_DIRS: dict[DistDownload, str] = {"merged": "dist", "by-target": "artifacts"}
+# a run with no pull request, such as a push, a manual or a scheduled one, is the repo's own
+OWN_REPO = (
+    "(!github.event.pull_request "
+    "|| github.event.pull_request.head.repo.full_name == github.repository)"
+)
 
 
 @dataclass(frozen=True)

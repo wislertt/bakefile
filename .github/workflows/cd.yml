@@ -20,6 +20,7 @@ jobs:
     # ====================================================
     semantic-release:
         name: semantic-release
+        if: ${{ (!github.event.pull_request || github.event.pull_request.head.repo.full_name == github.repository) }}
         permissions:
             contents: write # push the release tag and the GitHub release
             issues: write # comment on the issues a release resolves
@@ -38,7 +39,7 @@ jobs:
     create-version-prefix-tags:
         name: create-version-prefix-tags
         needs: [semantic-release, zerv-versioning]
-        if: ${{ needs.semantic-release.outputs.new_release_published == 'true' }}
+        if: ${{ needs.semantic-release.outputs.new_release_published == 'true' && (!github.event.pull_request || github.event.pull_request.head.repo.full_name == github.repository) }}
         permissions:
             contents: write # push the version prefix tags
         uses: wislertt/zerv/.github/workflows/shared-create-tags.yml@5a6eb131d14e07ba8b2ee838789aeace687e3815 # v0.8.60
@@ -79,10 +80,11 @@ jobs:
     deploy-pypi:
         name: deploy-pypi
         needs: [build, zerv-versioning]
+        if: ${{ (!github.event.pull_request || github.event.pull_request.head.repo.full_name == github.repository) }}
         runs-on: ubuntu-26.04
         timeout-minutes: 15
         permissions:
-            contents: read
+            contents: write # deploy and check-deploy push their deploy events to the storage branch
             id-token: write # upload by trusted publishing
         env:
             REGISTRY: pypi
@@ -121,25 +123,17 @@ jobs:
             - name: check-deploy
               run: bake check-deploy --registry "$REGISTRY" --version "$VERSION"
 
-            - name: upload-deploy-event
-              if: ${{ !cancelled() }}
-              uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-              with:
-                  name: deploy-event-default~${{ env.REGISTRY }}~${{ github.run_attempt }}
-                  path: deploy-events/
-                  if-no-files-found: ignore
-                  retention-days: 7 # record-deploy-events reads it when the run completes
-
     deploy-test-pypi:
         name: deploy-test-pypi
         needs: [build, zerv-versioning]
+        if: ${{ (!github.event.pull_request || github.event.pull_request.head.repo.full_name == github.repository) }}
         # allow_fail: a failed upload shows red without failing the workflow
         # arbitre ignore=continue-on-error
         continue-on-error: true
         runs-on: ubuntu-26.04
         timeout-minutes: 15
         permissions:
-            contents: read
+            contents: write # deploy and check-deploy push their deploy events to the storage branch
             id-token: write # upload by trusted publishing
         env:
             REGISTRY: test-pypi

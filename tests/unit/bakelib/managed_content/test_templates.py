@@ -26,7 +26,7 @@ from bakelib.spaces.base import (
     DeployJob,
     TokenPermission,
 )
-from bakelib.spaces.deploy_events import DeployEventsSpace
+from bakelib.spaces.deploy_events import RootDeployEventsSpace, UnitDeployEventsSpace
 from bakelib.spaces.dvc import DvcSpace
 from bakelib.spaces.git_hooks import PreCommitSpace
 from bakelib.spaces.github_actions import (
@@ -48,7 +48,7 @@ from bakelib.spaces.github_actions.zerv_flow import DEPLOY_REPORT
 from bakelib.spaces.github_settings import (
     GitHubRepositorySetting,
     GitHubSettingsSpace,
-    SquashMergeGitHubSettingsSpace,
+    ZervFlowGitHubSettingsSpace,
 )
 from bakelib.spaces.node import BunSpace, NpmSpace
 from bakelib.spaces.python import PythonLibSpace, PythonSpace
@@ -95,17 +95,19 @@ class ZervFlowPythonLibDeploysSpace(ZervFlowPythonLibSpace):
         ]
 
 
-class ZervFlowPythonLibDeployEventsSpace(DeployEventsSpace, ZervFlowPythonLibDeploysSpace): ...
+class ZervFlowPythonLibBothDeployEventsSpaces(
+    RootDeployEventsSpace, UnitDeployEventsSpace, ZervFlowPythonLibDeploysSpace
+): ...
 
 
-class ZervFlowDeployReportSpace(DeployEventsSpace, ZervFlowPythonLibSpace):
+class ZervFlowDeployReportSpace(RootDeployEventsSpace, ZervFlowPythonLibSpace):
     def _get_managed_files(self) -> dict[str, ManagedFile]:
         files = super()._get_managed_files()
         # oxfmt checks the workflow with the project's own config
         return {path: files[path] for path in (DEPLOY_REPORT, OXFMT_CONFIG)}
 
 
-class SquashMergeDeployEventsSpace(DeployEventsSpace, SquashMergeGitHubSettingsSpace):
+class ZervFlowRootDeployEventsSpace(RootDeployEventsSpace, ZervFlowGitHubSettingsSpace):
     bake_manage_content = True
 
 
@@ -205,7 +207,7 @@ class ZervFlowGatesSpace(ManagedFlow):
     )
 
 
-class ZervFlowGitHubSettingsSpace(GitHubSettingsSpace, ZervFlowGatesSpace):
+class ZervFlowGatesGitHubSettingsSpace(GitHubSettingsSpace, ZervFlowGatesSpace):
     def _get_github_repository_settings(self) -> list[GitHubRepositorySetting]:
         return [
             *super()._get_github_repository_settings(),
@@ -318,9 +320,9 @@ SUITE = TemplateSuite(
         ZervFlowPythonSpace,
         ZervFlowPythonLibSpace,
         ZervFlowPythonLibDeploysSpace,
-        ZervFlowPythonLibDeployEventsSpace,
+        ZervFlowPythonLibBothDeployEventsSpaces,
         ZervFlowDeployReportSpace,
-        SquashMergeDeployEventsSpace,
+        ZervFlowRootDeployEventsSpace,
         ZervFlowBunSpace,
         ZervFlowNpmSpace,
         ZervFlowRustSpace,
@@ -333,7 +335,7 @@ SUITE = TemplateSuite(
         ZervFlowOidcStepDroppedSpace,
         ZervFlowMinimalSpace,
         ZervFlowGatesSpace,
-        ZervFlowGitHubSettingsSpace,
+        ZervFlowGatesGitHubSettingsSpace,
         ZervFlowStepsSpace,
         ZervFlowPinLastJobSpace,
         CompanySecuritySpace,
@@ -389,7 +391,6 @@ def test_every_workflow_template_has_a_pedantic_case() -> None:
         "deploy-crates.yml",
         "deploy-report.yml",
         "lint.yml",
-        "record-deploy-events.yml",
         "regressed-in.yml",
         "security.yml",
         "semantic-pull-request.yml",

@@ -11,7 +11,7 @@ from bakelib import (
     GitHubRepositorySetting,
     GitHubSettingsSpace,
     PythonLibSpace,
-    SquashMergeGitHubSettingsSpace,
+    ZervFlowGitHubSettingsSpace,
 )
 from bakelib.managed_content import ManagedContentError
 from bakelib.spaces.base import BaseSpace, CiStep, TokenPermission
@@ -185,17 +185,16 @@ class TestWithLabel:
 
 
 class TestFlowLabels:
-    def test_the_default_flow_writes_pre_release_and_released_and_no_repository_setting(
-        self, tmp_path: Path
-    ) -> None:
+    def test_the_default_flow_writes_pre_release_and_released(self, tmp_path: Path) -> None:
         assert _settings(FlowWithSettings, tmp_path) == {
-            "repository": None,
+            "repository": {"delete_branch_on_merge": True},
             "labels": [PRE_RELEASE, RELEASED],
+            "rulesets": None,
         }
 
     def test_the_gate_and_a_ci_deploy_job_write_their_labels(self, tmp_path: Path) -> None:
         assert _settings(CompanyService, tmp_path) == {
-            "repository": None,
+            "repository": {"delete_branch_on_merge": True},
             "labels": [
                 {
                     "name": "deploy",
@@ -210,6 +209,7 @@ class TestFlowLabels:
                 PRE_RELEASE,
                 RELEASED,
             ],
+            "rulesets": None,
         }
 
     def test_minimal_versioning_drops_pre_release(self, tmp_path: Path) -> None:
@@ -389,10 +389,10 @@ SQUASH_SETTINGS = {
 }
 BASE_ORDERS = [
     *permutations((GitHubSettingsSpace, ZervFlowGitHubActionsSpace)),
-    *permutations((SquashMergeGitHubSettingsSpace, ZervFlowGitHubActionsSpace)),
+    *permutations((ZervFlowGitHubSettingsSpace, ZervFlowGitHubActionsSpace)),
     *permutations((TriageSpace, ZervFlowGitHubActionsSpace, PythonLibSpace)),
     *permutations(
-        (TriageSpace, SquashMergeGitHubSettingsSpace, ZervFlowGitHubActionsSpace, PythonLibSpace)
+        (TriageSpace, ZervFlowGitHubSettingsSpace, ZervFlowGitHubActionsSpace, PythonLibSpace)
     ),
 ]
 
@@ -409,11 +409,12 @@ class TestBaseOrder:
         settings = _settings(bakebook, tmp_path)
 
         triage = TriageSpace in bases
-        squash = SquashMergeGitHubSettingsSpace in bases
+        squash = ZervFlowGitHubSettingsSpace in bases
         assert [label["name"] for label in settings["labels"]] == (
             ["blocked", "pre-release", "released"] if triage else ["pre-release", "released"]
         )
-        assert (settings["repository"] or {}) == {
+        assert settings["repository"] == {
+            "delete_branch_on_merge": True,
             **(SQUASH_SETTINGS if squash else {}),
             **({"has_wiki": False} if triage else {}),
         }

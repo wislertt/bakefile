@@ -23,6 +23,7 @@ LintStep(
     fold=True,  # closes to one row on a pass
     nested_rows=(),  # rows it prints under its own
     help=None,  # one line --plan shows
+    companion=False,  # selected whenever a step it waits for is
 )
 ```
 
@@ -38,6 +39,7 @@ LintStep(
 | `fold`         | `True`                                     | `False` keeps the step's output on a pass, as an open block or, beside parallel steps, under its row. Unlike `interactive`, it may be `parallel`                         |
 | `nested_rows`  | `()`                                       | The names of the rows the step prints under its own, such as a `foreach`'s. Every row of the run is padded to fit them, so the times line up from the first row          |
 | `help`         | `None`                                     | One plain line saying what the step is for ([Help texts](#help-texts))                                                                                                   |
+| `companion`    | `False`                                    | Select the step whenever a step it waits for is selected, whatever the tiers and `--include` pick ([Selecting steps](#selecting-steps))                                  |
 
 Steps do not pass values to each other ([Conventions](#conventions)). [Step size and names](/bakelib/spaces#step-size-and-names) says how large a step should be and what to call it.
 
@@ -444,6 +446,7 @@ The tiers pick a base, `--include` adds steps to it whatever their tier, `--excl
 - `-n` after the command is `--no-tiers`; before it, the dry run. bake reads its own options only up to the command, as with `-v`, `-f` and `-c`, so `bake -n lint -n --include clippy` is a dry run of `clippy` alone, and a mistyped `bake lint -n` stops at the error above, which says where the dry run flag goes.
 - An `--include` or `--exclude` name or glob that matches no step ends the command with one error line that lists the step names and exit code 2, so a typo never runs the step you meant to skip.
 - A step the builder leaves out of this run (one leg of a matrix only, or not in CI) does not exist in it, so `--include` on it gives the same "matches no step" error.
+- A step built with `companion=True` is selected whenever a step it waits for (`after=`) is, whatever the tiers and `--include` pick, and `--exclude` still drops it. `check-deploy`'s `record-event` step is one, so `bake check-deploy -n --include smoke` runs `smoke` and records its result. A companion needs no `tier` on a tiered command, and still runs after a `--fail-fast` stop, so the record step records the failure. An init step cannot be a companion.
 - `--plan` shows the selection: under `--no-tiers` every tier is `○` and only the included steps say `yes`. The tally counts as "not run" the steps the tiers left out and `--include` did not add back ([Rows and tally](#rows-and-tally)).
 
 ### The plan

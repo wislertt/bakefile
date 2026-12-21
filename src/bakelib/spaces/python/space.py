@@ -27,7 +27,7 @@ from bakelib.spaces.base import (
     UpdateStep,
     UpdateSteps,
 )
-from bakelib.spaces.base.steps import CiWorkflow
+from bakelib.spaces.base.steps import OWN_REPO, CiWorkflow
 from bakelib.utils.project_dir import folder_and_parents, in_project_dir, project_cwd
 
 if TYPE_CHECKING:
@@ -39,11 +39,6 @@ UV_SYNC = "uv sync --all-extras --all-groups"
 VENV = ".venv"
 WORKSPACE = "${{ github.workspace }}"
 TEST_ONLY: frozenset[CiWorkflow] = frozenset({"test"})
-# a fork's pull request gets no secrets or OIDC token, so the uploads skip it
-OWN_REPO = (
-    "(github.event_name == 'push' "
-    "|| github.event.pull_request.head.repo.full_name == github.repository)"
-)
 ON_TARGET = "runner.os == 'Linux' && matrix.python-version == inputs.target_python_version"
 ID_TOKEN_FOR_CODECOV = TokenPermission("write", "upload coverage to Codecov by OIDC")
 SET_PYTHON_VERSION = """\

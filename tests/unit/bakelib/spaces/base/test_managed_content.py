@@ -3115,22 +3115,6 @@ class TestWorkflows:
         assert "name: dist-${{ matrix.target || 'default' }}\n" in written
         assert not [line for line in written.splitlines() if "run:" in line and "inputs." in line]
 
-    def test_test_workflow_keeps_an_expression_written_as_its_os_axis(
-        self, ctx: Context, project: Path
-    ) -> None:
-        workflow = project / TEST_PATH
-        axis = "os: ${{ fromJson(github.base_ref && '[\"ubuntu-26.04\"]' || '[\"macos-26\"]') }}\n"
-        with ctx:
-            RepoWorkflowsSpace().managed_content_sync()
-            written = workflow.read_text()
-            assert "                os: [ubuntu-26.04, windows-2025, macos-26]\n" in written
-            workflow.write_text(
-                written.replace("os: [ubuntu-26.04, windows-2025, macos-26]\n", axis)
-            )
-            RepoWorkflowsSpace().managed_content_sync()
-
-        assert f"                {axis}" in workflow.read_text()
-
     @pytest.mark.parametrize("space", [ManagedPythonSpace, ManagedPythonLibSpace])
     def test_python_spaces_write_no_github_workflow(
         self, ctx: Context, project: Path, space: type[BaseSpace]

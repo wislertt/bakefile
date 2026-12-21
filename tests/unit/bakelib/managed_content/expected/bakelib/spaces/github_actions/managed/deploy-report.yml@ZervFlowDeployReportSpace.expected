@@ -26,9 +26,9 @@ jobs:
     deploy-report:
         name: deploy-report
         # the job runs the checked-out code with a write token, so a manual run only from the release branch
-        if: ${{ github.event_name != 'workflow_dispatch' || github.ref == 'refs/heads/main' }}
+        if: ${{ (github.event_name != 'workflow_dispatch' || github.ref == 'refs/heads/main') && (!github.event.pull_request || github.event.pull_request.head.repo.full_name == github.repository) }}
         permissions:
-            contents: write # delete old events from the storage branch
+            contents: write # --prune deletes from deploys/ on the storage branch
         runs-on: ubuntu-26.04
         timeout-minutes: 15
         steps:
@@ -49,6 +49,6 @@ jobs:
             - name: deploy-report
               env:
                   MONTH: ${{ inputs.month }}
-              run: bake deploy-report ${MONTH:+--month "$MONTH"}
+              run: bake deploy-report --prune ${MONTH:+--month "$MONTH"}
 
     # additional jobs

@@ -8,6 +8,8 @@ Amended on 2026-12-20 for repos with several Deploy units, from research on two 
 
 Amended again on 2026-12-20 for a monorepo of services with one bakefile per service, and for lead time outside production, with the maintainer's decisions 20 to 23. Tickets 12 and 13 build them.
 
+Amended on 2026-12-21: [`recording-redesign.md`](recording-redesign.md) redesigns how events are recorded (tickets 14 to 19); each section it supersedes points there.
+
 ## Problem Statement
 
 A maintainer of a zerv-flow repo cannot measure three of the five DORA metrics. Deployment frequency and lead time can be rebuilt from tags, releases and job times, but nothing records which release failed or when it was fixed, so change fail rate, failed deployment recovery time and rework rate are unknown in every repo that uses the flow. Rebuilding even the first two from GitHub data each month is slow, and it loses what only the deploy job knows: which Env it deployed to, whether that was production, and whether the change went live and stayed healthy.
@@ -17,6 +19,8 @@ A deploy also has two parts that today's `deploy` command does not tell apart: s
 A repo may also deploy several things per release: ten services that share one version, a package and a docs site, or five Terraform stacks applied on every merge. DORA applies its metrics to one application or service at a time (dora.dev, "DORA's software delivery performance metrics"). Keyed on Env, version and run alone, the events merge such deploys or double-count them: ten services deployed to one Env in one run count as one deploy, and one service's failed check fails all ten; a package to `pypi` and a site to `default`, both production, count one release twice; a fix for one service fails every service's deploy of that version; and lead time's range start is the last deploy of any service.
 
 ## Solution
+
+Superseded in part on 2026-12-21: recording, the record workflow and the prune, see [`recording-redesign.md`](recording-redesign.md).
 
 A repo opts in by adding one Space, `DeployEventsSpace`, to its Root bakebook. From then on:
 
@@ -29,6 +33,8 @@ A repo opts in by adding one Space, `DeployEventsSpace`, to its Root bakebook. F
 Nothing changes for a repo that does not add the Space (see Decisions, 3).
 
 ## User Stories
+
+Stories 7, 23 and 29 are superseded on 2026-12-21, see [`recording-redesign.md`](recording-redesign.md).
 
 1. As a maintainer, I want to opt in by adding one Space to my bakebook, so that I do not wire workflows by hand.
 2. As a maintainer, I want the opt-in to work wherever the Space sits among my bakebook's bases, so that I do not learn an MRO rule.
@@ -77,8 +83,8 @@ Nothing changes for a repo that does not add the Space (see Decisions, 3).
 
 1. **The opt-in is a child class of the deployable Space.** `DeployEventsSpace` subclasses the private base that declares `deploy` and `check-deploy`, and the recording is part of those two commands, not a separate emit command. A repo opts in by listing the class.
 2. **Pre-releases are not production deploys.** The decision lives in the Python class the repo uses, a seam with a stack default, never in workflow YAML.
-3. **Squash commits take the PR title and body.** `SquashMergeGitHubSettingsSpace` declares `squash_merge_commit_title: PR_TITLE` and `squash_merge_commit_message: PR_BODY`, for every repo listing it. bakefile's own bakebook drops its override, which becomes redundant. Amended in the final review of 2026-12-20: `PR_BODY` only when the bakebook also lists `DeployEventsSpace`, else `COMMIT_MESSAGES` as before.
-4. **The storage branch is an orphan branch holding only data.** It shares no history or file with `main`, and the first write creates it empty. `security.yml` keeps no exclusion for it: pushes made with `GITHUB_TOKEN` start no workflow run.
+3. **Squash commits take the PR title and body.** `ZervFlowGitHubSettingsSpace` declares `squash_merge_commit_title: PR_TITLE` and `squash_merge_commit_message: PR_BODY`, for every repo listing it. bakefile's own bakebook drops its override, which becomes redundant. Amended in the final review of 2026-12-20: `PR_BODY` only when the bakebook also lists `DeployEventsSpace`, else `COMMIT_MESSAGES` as before.
+4. **The storage branch is an orphan branch holding only data.** It shares no history or file with `main`, and the first write creates it empty. `security.yml` keeps no exclusion for it: it holds no workflow file, and GitHub runs a push's workflows from the pushed commit, so its pushes start no workflow run.
 5. **`deploy` has two phases.** The `deploy` phase sends the change out; then `DeployEventsSpace` records `deployed`; then a named phase, `settle`, waits until the change is live. `check-deploy` checks health only, with no waiting. A repo adds wait steps to `settle`. Lead time ends at the `deployed` event.
 6. **A failed `settle` step records `check-failed`.** It is a change failure; recovery ends at the next production deploy whose check passes.
 7. **`deployed` is always recorded** once the `deploy` phase passes, checks or no checks; only the check events are absent when a deploy has no checks.
@@ -141,12 +147,16 @@ Decided by the writer the same day, open to the maintainer's review:
 
 ### Opt-in
 
+Superseded on 2026-12-21: two Spaces replace `DeployEventsSpace`, see [`recording-redesign.md`](recording-redesign.md).
+
 - `DeployEventsSpace` overrides a private hook that the private deployable base defines as a no-op, `_with_deploy_event(steps, kind, env, version)`. The three builders of `deploy` and `check-deploy` (the plain, the versioned and the Library deployable Spaces) pass their steps through it. No builder overrides the hook, so `DeployEventsSpace`'s override wins in any base order.
 - A second private hook with a `False` default on `BaseSpace`, beside `_get_deploy_jobs()`, returns `True` in `DeployEventsSpace`. The zerv flow Space reads it to render every workflow part below. One opt-in drives everything; stack Spaces stay neutral of GitHub (ADR 0011).
 - The Space's settings are prefixed ClassVars, the pattern of `dvc_keep_days`: `bake_data_branch`, `deploy_events_keep_days`, `deploy_events_fix_window_days`.
 - The Deploy unit comes from `_get_deploy_unit()`, beside `_get_production_envs()` on `_DeployableSpace`: the `service_name` when set, else a Non-root bakebook's folder relative to the git root (decision 20), else `default` when the deploy has no Env (`_deploy_event_env()` falls back to `default`), else `env` (Q7). `_with_deploy_event()` keeps its signature and reads the unit from `self`. A Sub-bakebook sets its `service_name`, or overrides the hook. `_get_deploy_units()` on `DeployEventsSpace` lists the repo's units for the PR check, from config only (Q8, above).
 
 ### Event capture
+
+Superseded in part on 2026-12-21: the record step pushes its own event everywhere, see [`recording-redesign.md`](recording-redesign.md).
 
 - `deploy` gains a last phase, `settle`, in every deployable Space whether or not a repo opts in; it is empty by default, and `--plan` shows it once it has a step. The `deploy` phase comes before it.
 - `deployed` is a step that runs after every step of the `deploy` phase and before `settle`. `deploy` is `fail_fast`, so the step runs only when the `deploy` phase passed, and the event is written whether or not `settle` has steps.
@@ -191,6 +201,8 @@ Decided by the writer the same day, open to the maintainer's review:
 
 ### Workflow wiring
 
+Superseded in part on 2026-12-21: no upload step or record workflow, and the report passes `--prune`, see [`recording-redesign.md`](recording-redesign.md).
+
 - Each opted-in deploy job, inline or in a reusable deploy workflow, ends with an `upload-artifact` step: name `deploy-event-<unit>~<registry>~<run attempt>`, `/` in the unit written as `~` (`-` before the review fix of 2026-12-20; no reader parses the name, so old artifacts still match `deploy-event-*`), the unit rendered from the Root bakebook's `_get_deploy_unit()` when the flow renders the job (a Library job has no Env, so `default`), path `deploy-events/`, `if-no-files-found: ignore`, `retention-days: 7`, `if: ${{ !cancelled() }}`.
 - `record-deploy-events.yml` runs on `workflow_run` of the workflows with a `DeployJob` (ci and cd when there is none), `types: [completed]`, so on every conclusion. Its one job skips a run whose `head_repository` is not this repo, and a `pull_request` run whose `actor` or `triggering_actor` is a bot; it holds `actions: read` and `contents: write`, and runs: checkout of the default branch, setup, `download-artifact` with `pattern: deploy-event-*`, `merge-multiple: true` and `run-id: ${{ github.event.workflow_run.id }}`, then `bake record-deploy-events --run-id` with that id, passed through `env:` with the run's `event` and `head_branch` as `WORKFLOW_RUN_EVENT` and `WORKFLOW_RUN_HEAD_BRANCH`. That command exists only because the deploy jobs hold publish tokens and no push rights: it validates each event file, refuses every file when one names another run, another repo, another CI server, another event or branch, or a time more than 5 minutes after now, or would change an event the branch already holds, and hands them to the storage helper in one commit, and does nothing else. With no file it exits 0 without fetching or pushing.
 - GitHub starts a `workflow_run` workflow only once its file is on the default branch, so in a repo that opts in, or in this repo before the release that ships the workflow, a pull request's deploys record nothing until then.
@@ -198,6 +210,8 @@ Decided by the writer the same day, open to the maintainer's review:
 - `deploy-report.yml` runs `bake deploy-report` on `schedule` with `cron: "0 6 1,15 * *"` and on `workflow_dispatch`, with `contents: write` for the prune. Its job skips a manual run from any branch but the release branch, since it runs the checked-out code with a write token. A manual run takes an optional `month` input as YYYY-MM. The input reaches the command through `env:`, and the job passes `--month` only when the input is set, so an empty input reports the default month. The input was added after the end-to-end test of 2026-12-20.
 
 ### Report
+
+Superseded in part on 2026-12-21: read-only without `--prune`, the cleanup, and pairing by version, unit and Env, see [`recording-redesign.md`](recording-redesign.md).
 
 - `bake deploy-report` reads every event from the fetched branch tip without a checkout, reports the previous calendar month (UTC) by default, writes Markdown to the CI context's summary file (`$GITHUB_STEP_SUMMARY` on GitHub Actions) when there is one and to stdout otherwise, then deletes events older than `deploy_events_keep_days` through the storage helper.
 - DORA, production events only (five metrics): deployment frequency counts the first `deployed` event per deploy, identified by its Env, version and workflow run (Q29); lead time is the median of the `deployed` event's time minus first-commit time over the changes of those deploys; a release is failed when a production `check-failed` (from `settle` or `check-deploy`) follows its `deployed` event, or when a production deploy within `deploy_events_fix_window_days` of it carries a fix naming its tag; such a delayed fix marks only the first deploy of that version per Env, never a later redeploy of it, while a `check-failed` marks the deploy of its own workflow run; recovery runs from the failed release's production deploy to the later of its last fix's production deploy and the next production deploy whose `check-deploy` passed. Rework rate is rework deploys over production deploys in the month, where a rework deploy carries a fix that is not late (below; a fix naming a release with no production deploy in the Env counts), or is the first production deploy after a release with a production `check-failed` (decision 11), or is a rollback: a production deploy whose version is older than the version of the previous production deploy in the same Env (Q31, maintainer, 2026-12-20). A rollback after a failure found later by a `Regressed-in` fix carries no fix, so only this rule counts it. Versions compare by SemVer 2.0.0 precedence (Q37, maintainer, 2026-12-20): `zerv render <version> --output-format semver` normalizes each distinct version once per report (`v1.2.3` is `1.2.3`, `1.2` is `1.2.0`, `1.0.0a1` is `1.0.0-alpha.1`), and the report's own comparator orders the result by SemVer section 11, with no added dependency: the numeric core first, a pre-release below its release, pre-release identifiers dot by dot (numeric ones numerically, a numeric one below an alphanumeric one, the longer list higher when one is a prefix of the other), and build metadata ignored, so `1.0.0+build.6` then `1.0.0+build.5` is no rollback. An unversioned deploy, or a version zerv cannot render as SemVer (zerv missing or failing included), is never a rollback, and the report lists each such version it compared in a "Left out of the rollback rule" note. A known gap: zerv renders a PEP 440 post-release such as `1.0.0.post1` as `1.0.0-post.1`, a SemVer pre-release, so it ranks below `1.0.0` and a rollback across it is read the wrong way round. A future `zerv compare` command may replace the comparator. A deploy that matches several rules counts once. No production deploys in the month means no rate.
@@ -210,6 +224,8 @@ Decided by the writer the same day, open to the maintainer's review:
 - Non-DORA table: "Deploys per Env", every deploy as deployment frequency identifies it (a deploy whose check failed included), split by `from_pull_request` into from PRs and from `main`. With several units in the month it gains a first column, "Deploy unit", one row per unit and Env.
 
 ## Threat model
+
+Superseded on 2026-12-21 for the writer: the deploy job pushes, see [`recording-redesign.md`](recording-redesign.md); the storage helper's rules below stand.
 
 The code pushes, so this section bounds what it defends.
 
@@ -240,6 +256,8 @@ The code pushes, so this section bounds what it defends.
 **Not verified in the grilling.** A real `git push` rejection, the credentials from `actions/checkout`, and GitHub's ruleset error text (`GH013`) were not run: the grilling's guard blocked `git push`, so the publish step was modelled as a compare-and-swap `update-ref` on a bare repo. The storage helper's own tests must push to a local bare remote: a racing writer for the non-fast-forward rejection, and a `pre-receive` hook printing GitHub's ruleset message for the ruleset error.
 
 ## Accepted names (maintainer, 2026-12-19)
+
+Amended on 2026-12-21: `RootDeployEventsSpace` and `UnitDeployEventsSpace`, and no record command, workflow or artifact, see [`recording-redesign.md`](recording-redesign.md).
 
 - Space: `DeployEventsSpace`.
 - Phase of `deploy`: `settle`.
@@ -291,6 +309,7 @@ The code pushes, so this section bounds what it defends.
 - Ticket 06 as built: `bake deploy-report --month YYYY-MM` (default: the previous calendar month, UTC) reads every file under `deploys/` at the fetched tip with `git ls-tree -z` and one `git cat-file blob` per file, skipping a file that does not parse or that `git cat-file` fails to read with a warning; such a file is still pruned by the stamp in its name. A month with no following month (`9999-12`) is a usage error. A fix, a failed check and the rework rule match deploys of the same Env only. A fix naming a tag fails only the first deploy of that version in the Env, so a rollback redeploy of the version is not failed a second time. The first deploy is found in the retained history only, which leaves two accepted edges: once a version's first deploy is pruned after `deploy_events_keep_days`, a later rollback redeploy of it becomes its first deploy, which a fix within `deploy_events_fix_window_days` can fail; and a fault seen only in an old version's rollback redeploy never counts as a change failure. A deploy is identified by its Env, its version (none for an unversioned deploy) and its workflow run (`run_id`), so a re-run attempt of the same run counts once and a new run, even of the same `sha` or version, counts again: a rollback redeploy of an earlier version is a deploy, and its passing check ends a recovery (Q29, maintainer, 2026-12-20; versioned deploys were keyed on Env and version alone before). A deploy matches only checks from the same workflow run: the shipped templates run `check-deploy` in the deploy's job, so they always match, while a `check-deploy` in a separate run does not. A versioned deploy and an unversioned check, or the reverse, never match. An event with no `run_id` is counted on its own and matched to no check, and the report warns about each one. A deploy is rework after a failed release only when that release's `check-failed` came before it. A window edge counts: a fix deployed exactly `deploy_events_fix_window_days` after its release fails it. A release a check failed recovers only at a later production deploy whose check passed, and shows as "not recovered yet" until then; a release failed only by fixes, with no later passing deploy, recovers at its last fix's deploy. Change fail rate, recovery time and rework rate count the production deploys made in the month, so a fix in a later month can still mark an earlier month's release failed. The per-Env table counts the first `deployed` event per deploy, identified as above, from PRs when `from_pull_request` is true (an event recorded before that field counts as from PRs when `event_name` starts with `pull_request`), else from the default branch (the column "From default branch"). `bake -n` prints the report to stdout even when `GITHUB_STEP_SUMMARY` is set. Prune deletes `deploys/` files whose file-name stamp is older than `deploy_events_keep_days` (a name with no stamp is kept), in one commit, and only when there is one to delete. `deploy-report.yml` grants `contents: write` on its job, with `permissions: {}` at the workflow level, as arbitre's pedantic profile requires.
 - Ticket 06 follow-up (2026-12-20): the rollback rework rule (Q31) and the late-fix rule (Q33) are in the "Report" section.
 - Follow-up of 2026-12-20 (workflow_run and CI context), superseding ticket 05's `record-event`:
+    - Superseded on 2026-12-21 by [`recording-redesign.md`](recording-redesign.md): the command pushes its own event.
     - ci and cd hold no record job and no gate for one. `record-deploy-events.yml` records each completed run, as "Workflow wiring" says. Ci's manual-run and cd's release-branch gates are gone, since the record job runs the default branch's code; on a manual ci run only a `dry_run` deploy job runs, and it writes no event.
     - Re-runs: an event's `run_id` is its ci or cd run's id, which a re-run keeps. `--run-id` therefore takes each attempt's events, and the report counts the deploy once. Each attempt's completion starts its own `workflow_run`. A download by run id gets only the latest attempt's artifacts, as the example-zerv-flow end-to-end test saw on 2026-12-20. Each attempt's events are therefore recorded by the record run its own completion started. Files the branch already holds commit nothing. A file at a stored path with other content is refused. A known gap, inferred from the download behaviour and not tested: an attempt's events are lost when its record run fails and the ci or cd run is re-run before that record run is.
     - The bot gate reads `actor.type` and `triggering_actor.type`; the payload has no pull request author, so a human's pull request a bot pushed to is skipped only when the bot started the run.

@@ -18,6 +18,8 @@ from bakelib.utils.deploy_units import DEPLOY_UNIT
 
 EventKind = Literal["deployed", "check-passed", "check-failed"]
 LeadTimeSource = Literal["none", "git"]
+# where the command that recorded the event ran
+EventSource = Literal["github-actions", "ci", "local"]
 MAX_EVENT_BYTES = 64 * 1024
 NO_LEAD_TIME: LeadTimeSource = "none"
 GIT_LEAD_TIME: LeadTimeSource = "git"
@@ -31,6 +33,10 @@ _REPO = re.compile(r"[A-Za-z0-9._-]{1,100}(?:/[A-Za-z0-9._-]{1,100}){1,20}")
 _REF = re.compile(r"refs/[a-z-]{1,50}/[A-Za-z0-9._/+-]{1,200}")
 _EVENT_NAME = re.compile(r"[a-z_]{1,50}")
 _NUMBER = re.compile(r"\d{1,20}", re.ASCII)
+# a run with no CI run id, such as a local one, takes a generated UUID
+_RUN_ID = re.compile(
+    rf"{_NUMBER.pattern}|[0-9a-f]{{8}}(?:-[0-9a-f]{{4}}){{3}}-[0-9a-f]{{12}}", re.ASCII
+)
 _SERVER = re.compile(r"https://[A-Za-z0-9.-]{1,253}(?::\d{1,5})?", re.ASCII)
 _URL_PATH = re.compile(r"[A-Za-z0-9._~-]{1,100}(?:/[A-Za-z0-9._~-]{1,100}){0,30}", re.ASCII)
 _RUN_URL = re.compile(rf"{_SERVER.pattern}/{_URL_PATH.pattern}", re.ASCII)
@@ -63,6 +69,7 @@ check_repo = _matching(_REPO, "repository")
 check_ref = _matching(_REF, "git ref")
 check_event_name = _matching(_EVENT_NAME, "CI event name")
 check_number = _matching(_NUMBER, "number")
+check_run_id = _matching(_RUN_ID, "run id")
 check_run_url = _matching(_RUN_URL, "CI run URL")
 check_fix = _matching(_FIX, "release tag")
 check_unit = _matching(_UNIT, "Deploy unit")
@@ -104,7 +111,7 @@ class DeployEvent(BaseModel):
     from_pull_request: bool | None = None
     kind: EventKind
     time: UtcTime
-    run_id: Annotated[str, _empty_or(check_number)]
+    run_id: Annotated[str, _empty_or(check_run_id)]
     run_attempt: Annotated[str, _empty_or(check_number)]
     run_url: str
     production: bool
@@ -112,6 +119,13 @@ class DeployEvent(BaseModel):
     fixes: tuple[Annotated[str, AfterValidator(check_fix)], ...] = ()
     changes: tuple[Change, ...] = ()
     lead_time_source: LeadTimeSource = NO_LEAD_TIME
+    # None and False in events recorded before they existed
+    source: EventSource | None = None
+    # its sha is the base commit of a tree with uncommitted changes to tracked files
+    dirty: bool = False
+    # the check steps a check event's run ran and those that failed; empty in older events
+    checks: tuple[Name, ...] = ()
+    failed_checks: tuple[Name, ...] = ()
 
     @model_validator(mode="after")
     def _run_url_names_the_run(self) -> Self:

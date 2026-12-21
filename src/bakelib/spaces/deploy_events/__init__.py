@@ -1,3 +1,5 @@
-from .space import DeployEventsSpace
+from .capture import UnitDeployEventsSpace
+from .root_checks import RootCheckStep
+from .space import RootDeployEventsSpace
 
-__all__ = ["DeployEventsSpace"]
+__all__ = ["RootCheckStep", "RootDeployEventsSpace", "UnitDeployEventsSpace"]

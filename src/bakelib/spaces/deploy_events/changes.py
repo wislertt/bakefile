@@ -4,14 +4,13 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 
 from bake import Context
-from bakelib.spaces.base.deployable import DEFAULT_UNIT
 from bakelib.spaces.github_actions.ci_context import is_github_pull_request
-from bakelib.utils.data_branch import branch_tip
+from bakelib.utils.data_branch import UPLOAD_PACK, branch_tip, run_git
 
-from .event import Change, DeployEvent, is_fix
+from .event import Change, DeployEvent, check_run_id, is_fix
+from .record import STORAGE_FOLDER
 from .regressed_in import TAG_FORM, TRAILER, trailer_values
 
-STORAGE_FOLDER = "deploys"
 MERGE_SOURCE = "merge"
 PULL_REQUEST_SOURCE = "pull-request"
 AUTHOR_DATE_SOURCE = "author-date"
@@ -19,9 +18,7 @@ AUTHOR_DATE_SOURCE = "author-date"
 _SQUASH_PR = re.compile(r"\(#(\d+)\)$", re.ASCII)
 _MERGE_PR = re.compile(r"^Merge pull request #(\d+) ", re.ASCII)
 _DEPLOYED = "-deployed-"
-_RUN_ID_FILE = re.compile(r"\d{1,20}\.json", re.ASCII)
-# a replace ref in the clone could show the reader other events than the branch holds
-_REAL_OBJECTS_ENV = {"GIT_NO_REPLACE_OBJECTS": "1", "GIT_REPLACE_REF_BASE": None}
+_FETCH = ("fetch", "--quiet", "--no-tags", UPLOAD_PACK, "origin")
 
 
 @dataclass(frozen=True)
@@ -53,16 +50,8 @@ class Git:
         self.warnings: list[str] = []
 
     def run(self, *args: str, check: bool = True) -> subprocess.CompletedProcess[str]:
-        return self.ctx.run(
-            ["git", *args],
-            capture_output=True,
-            check=check,
-            stream=False,
-            echo=False,
-            color=False,
-            dry_run=False,
-            env=_REAL_OBJECTS_ENV,
-        )
+        # scrubbed, so a replace ref shows no other events and no inherited setting runs a program
+        return run_git(self.ctx, *args, check=check)
 
     def out(self, *args: str) -> str:
         return (self.run(*args).stdout or "").strip()
@@ -123,14 +112,14 @@ def _is_fix(git: Git, tag: str) -> bool:
 
 def fetch_storage_tip(git: Git, branch: str) -> str | None:
     ref = f"refs/heads/{branch}"
-    listed = git.run("ls-remote", "--exit-code", "--heads", "origin", ref, check=False)
+    listed = git.run("ls-remote", "--exit-code", "--heads", UPLOAD_PACK, "origin", ref, check=False)
     tip = branch_tip(listed, branch)
     if tip is None:
         return None
-    if git.run("fetch", "--quiet", "--no-tags", "origin", tip, check=False).returncode == 0:
+    if git.run(*_FETCH, tip, check=False).returncode == 0:
         return tip
     # a server may refuse a sha it no longer advertises, as when a writer moved the branch since
-    git.run("fetch", "--quiet", "--no-tags", "origin", ref)
+    git.run(*_FETCH, ref)
     return git.out("rev-parse", "FETCH_HEAD")
 
 
@@ -141,8 +130,17 @@ def _is_deployed_file(name: str) -> bool:
         bool(found)
         and "\n" not in stem
         and "-" in stem[1:-1]
-        and _RUN_ID_FILE.fullmatch(run_file) is not None
+        and run_file.endswith(".json")
+        and _is_run_id(run_file.removesuffix(".json"))
     )
+
+
+def _is_run_id(value: str) -> bool:
+    try:
+        check_run_id(value)
+    except ValueError:
+        return False
+    return True
 
 
 def is_from_pull_request(event: DeployEvent) -> bool:
@@ -158,11 +156,8 @@ def _last_deploy(
     tip = fetch_storage_tip(git, branch)
     if tip is None:
         return None
-    folders = [f"{STORAGE_FOLDER}/{unit}/{env}/"]
-    if unit == DEFAULT_UNIT:
-        # events stored before the unit sit at deploys/<env>/ and read as unit default
-        folders.append(f"{STORAGE_FOLDER}/{env}/")
-    listed = git.out("ls-tree", "-r", "-z", "--name-only", tip, "--", *folders)
+    folder = f"{STORAGE_FOLDER}/{unit}/{env}/"
+    listed = git.out("ls-tree", "-r", "-z", "--full-tree", "--name-only", tip, "--", folder)
     paths = set(filter(None, listed.split("\0")))
     # names start with the UTC time, and a blob:none checkout fetches each file it reads
     for path in sorted(paths, key=lambda path: path.rpartition("/")[2], reverse=True):
@@ -173,7 +168,6 @@ def _last_deploy(
         except ValueError as exc:
             git.warnings.append(f"skipped the unreadable deploy event {path}: {exc}")
             continue
-        # deploys/<env>/ also holds the folders of a unit named <env>
         mine = (event.unit, event.env, event.production) == (unit, env, production)
         # a pull request's head is not on main, and main ships its changes again
         shipped = (
@@ -238,9 +232,7 @@ def _change(git: Git, commit: _Commit) -> Change:
 def _pull_request_times(
     git: Git, ref: str, number: str, base: list[str], *, follow_sub_prs: bool
 ) -> list[datetime]:
-    fetched = git.run(
-        "fetch", "--quiet", "--no-tags", "origin", ref.format(number=number), check=False
-    )
+    fetched = git.run(*_FETCH, ref.format(number=number), check=False)
     if fetched.returncode:
         raise _PullRequestFetchError(number)
     rows = git.lines("log", "--format=%at%x00%P%x00%s", "FETCH_HEAD", *(f"^{p}" for p in base[:1]))

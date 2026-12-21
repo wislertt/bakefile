@@ -11,6 +11,7 @@ from bakelib._params import (
     DeployVersionOption,
 )
 from bakelib.spaces.base._build import _BuildSpace
+from bakelib.spaces.base.space import BaseSpace
 from bakelib.utils.repo_root import folder_in_repo
 
 NO_CHECKS = "No checks for this project."
@@ -59,10 +60,39 @@ def deploy_unit_in_name(unit: str) -> str:
     return unit.replace("/", NAME_SEPARATOR)
 
 
-# the two kinds share commands but not builder signatures, so neither subclasses the other
-class _DeployableSpace(_BuildSpace):
+# a base of RootDeployEventsSpace and _DeployableSpace, so the deployable override wins in any order
+class _DeployUnitSpace(BaseSpace):
     service_name: str | None = None
 
+    # named_only: a root that only runs its SubBakebooks keeps just a unit it names
+    def _get_own_deploy_units(self, *, named_only: bool = False) -> set[str]:
+        if named_only and not self.service_name:
+            return set()
+        return {deploy_unit(self.service_name, has_env=False)}
+
+    # here, not on the root's Space, so a deployable's check-deploy wins in any base order
+    @stepped_command(help="Check that the deployed units are healthy")
+    def check_deploy(self, **_: Unpack[SteppedOptions]) -> Steps[Step]:
+        return self._root_check_deploy()
+
+    def _root_check_deploy(self) -> Steps[Step]:
+        return self._or_no_checks(Steps())
+
+    def _or_no_checks(self, steps: Steps[Step]) -> Steps[Step]:
+        # a step, not a print in the body: the body also runs at --plan and inside a join
+        if steps:
+            return steps
+        return steps.add(
+            {
+                NO_CHECKS_STEP: Step(
+                    lambda: console.echo(NO_CHECKS), help="Stands in while there are no checks"
+                )
+            }
+        )
+
+
+# the two kinds share commands but not builder signatures, so neither subclasses the other
+class _DeployableSpace(_BuildSpace, _DeployUnitSpace):
     @stepped_command(help="Deploy the project", fail_fast=True)
     def deploy(self, **_: Unpack[SteppedOptions]) -> Steps[Step]:
         return _deploy_steps()
@@ -100,9 +130,11 @@ class _DeployableSpace(_BuildSpace):
         # bake runs from the bakefile's folder
         return deploy_unit(self.service_name, has_env=has_env, folder=folder_in_repo(Path.cwd()))
 
-    def _get_own_deploy_units(self) -> set[str]:
+    def _get_own_deploy_units(self, *, named_only: bool = False) -> set[str]:
         if type(self)._get_deploy_unit is not _DeployableSpace._get_deploy_unit:
             return {self._get_deploy_unit()}
+        if named_only and not self.service_name:
+            return set()
         folder = folder_in_repo(Path.cwd())
         return {
             deploy_unit(self.service_name, has_env=has_env, folder=folder)
@@ -122,18 +154,6 @@ class _DeployableSpace(_BuildSpace):
     def _deploy_event_env(self) -> str:
         env = getattr(self, "env", None)
         return DEFAULT_ENV if env is None else str(env)
-
-    def _or_no_checks(self, steps: Steps[Step]) -> Steps[Step]:
-        # a step, not a print in the body: the body also runs at --plan and inside a join
-        if steps:
-            return steps
-        return steps.add(
-            {
-                NO_CHECKS_STEP: Step(
-                    lambda: console.echo(NO_CHECKS), help="Stands in while there are no checks"
-                )
-            }
-        )
 
 
 class BaseDeployableSpace(_DeployableSpace):

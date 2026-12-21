@@ -20,9 +20,14 @@ def git(cwd: Path, *args: str) -> str:
 
 @pytest.fixture(autouse=True)
 def isolate_git_config(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    config = tmp_path / "gitconfig"
+    # the helper unsets GIT_CONFIG_GLOBAL, so the global config it reads is the one under HOME
+    home = tmp_path / "home"
+    home.mkdir()
+    config = home / ".gitconfig"
     config.write_text("[user]\n\tname = Test\n\temail = test@example.com\n", encoding="utf-8")
-    monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(config))
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.delenv("XDG_CONFIG_HOME", raising=False)
+    monkeypatch.delenv("GIT_CONFIG_GLOBAL", raising=False)
     monkeypatch.setenv("GIT_CONFIG_NOSYSTEM", "1")
 
 
@@ -63,7 +68,7 @@ def event(tmp_path: Path, name: str, text: str = "{}\n") -> Path:
 
 def write(checkout: Path, **kwargs) -> str | None:
     return write_data_branch(
-        context(chdir=checkout), BRANCH, message="record", cwd=checkout, **kwargs
+        context(chdir=checkout), BRANCH, folder="deploys", message="record", cwd=checkout, **kwargs
     ).commit
 
 
@@ -97,11 +102,29 @@ def test_later_write_keeps_existing_files_and_deletes_only_matched_paths(
     write(
         checkout,
         add={"deploys/pypi/new.json": event(tmp_path, "new.json")},
-        delete=lambda path: path.endswith("old.json"),
+        delete=lambda entry: entry.path.endswith("old.json"),
     )
 
     assert files_on_branch(remote) == ["deploys/pypi/keep.json", "deploys/pypi/new.json"]
     assert len(git(remote, "rev-list", BRANCH).splitlines()) == 2
+
+
+def test_a_delete_from_a_folder_below_the_git_root_lands(
+    tmp_path: Path, remote: Path, checkout: Path
+) -> None:
+    write(
+        checkout,
+        add={
+            "deploys/pypi/old.json": event(tmp_path, "old.json"),
+            "deploys/pypi/keep.json": event(tmp_path, "keep.json"),
+        },
+    )
+    below = checkout / "below"
+    below.mkdir()
+
+    write(below, delete=lambda entry: entry.path.endswith("old.json"))
+
+    assert files_on_branch(remote) == ["deploys/pypi/keep.json"]
 
 
 def test_write_that_changes_nothing_creates_no_commit(
@@ -120,6 +143,18 @@ def test_write_with_nothing_to_add_leaves_an_absent_branch_absent(
 ) -> None:
     assert write(checkout, delete=lambda _: True) is None
     assert git(remote, "branch", "--list", BRANCH) == ""
+
+
+def test_a_write_from_a_folder_below_the_git_root_lands(
+    tmp_path: Path, remote: Path, checkout: Path
+) -> None:
+    write(checkout, add={"deploys/keep.json": event(tmp_path, "k.json")})
+    below = checkout / "below"
+    below.mkdir()
+
+    write(below, add={"deploys/pypi/a.json": event(tmp_path, "a.json")}, overwrite=False)
+
+    assert files_on_branch(remote) == ["deploys/keep.json", "deploys/pypi/a.json"]
 
 
 def test_write_leaves_the_checkout_untouched(tmp_path: Path, checkout: Path) -> None:
@@ -145,10 +180,14 @@ def test_inherited_git_variables_change_nothing(
     with monkeypatch.context() as env:
         env.setenv("GIT_DIR", str(decoy / ".git"))
         env.setenv("GIT_WORK_TREE", str(decoy))
+        env.setenv("GIT_COMMON_DIR", str(decoy / ".git"))
         env.setenv("GIT_INDEX_FILE", str(tmp_path / "decoy-index"))
         env.setenv("GIT_OBJECT_DIRECTORY", str(tmp_path / "decoy-objects"))
         env.setenv("GIT_ALTERNATE_OBJECT_DIRECTORIES", str(tmp_path / "decoy-alternates"))
         env.setenv("GIT_NAMESPACE", "decoy")
+        env.setenv("GIT_CEILING_DIRECTORIES", str(checkout.parent))
+        env.setenv("GIT_DISCOVERY_ACROSS_FILESYSTEM", "0")
+        env.setenv("GIT_ICASE_PATHSPECS", "1")
         write(checkout, add={"deploys/pypi/a.json": source})
 
     assert files_on_branch(remote) == ["deploys/pypi/a.json"]
@@ -337,7 +376,7 @@ def test_lookalike_ref_on_the_remote_is_not_taken_for_the_branch(
     assert git(remote, "rev-list", "--max-parents=0", BRANCH) == first
 
 
-@pytest.mark.parametrize("path", ["../x", "/abs", ".git/x", "a//b", "deploys/"])
+@pytest.mark.parametrize("path", ["deploys/.git/x", "deploys/a/.git", "deploys/GIT~1/x"])
 def test_path_git_cannot_store_fails_before_any_push(
     tmp_path: Path, remote: Path, checkout: Path, path: str
 ) -> None:
@@ -350,12 +389,16 @@ def test_path_git_cannot_store_fails_before_any_push(
 
 
 @pytest.mark.parametrize(
-    ("stored", "added"), [("deploys", "deploys/x.json"), ("deploys/x.json", "deploys")]
+    ("stored", "added"),
+    [("deploys/pypi", "deploys/pypi/x.json"), ("deploys/pypi/x.json", "deploys/pypi")],
 )
 def test_add_that_clashes_with_a_stored_file_or_folder_fails_before_any_push(
     tmp_path: Path, remote: Path, checkout: Path, stored: str, added: str
 ) -> None:
-    write(checkout, add={stored: event(tmp_path, "a.json"), "keep.json": event(tmp_path, "k.json")})
+    write(
+        checkout,
+        add={stored: event(tmp_path, "a.json"), "deploys/keep.json": event(tmp_path, "k.json")},
+    )
     before = git(remote, "rev-parse", BRANCH)
 
     with pytest.raises(DataBranchError, match=f"git removed paths not asked for: {stored}"):
@@ -367,13 +410,15 @@ def test_add_that_clashes_with_a_stored_file_or_folder_fails_before_any_push(
 def test_add_replacing_a_deleted_file_with_a_folder_lands(
     tmp_path: Path, remote: Path, checkout: Path
 ) -> None:
-    write(checkout, add={"deploys": event(tmp_path, "a.json")})
+    write(checkout, add={"deploys/pypi": event(tmp_path, "a.json")})
 
     write(
-        checkout, add={"deploys/x.json": event(tmp_path, "b.json")}, delete=lambda p: p == "deploys"
+        checkout,
+        add={"deploys/pypi/x.json": event(tmp_path, "b.json")},
+        delete=lambda e: e.path == "deploys/pypi",
     )
 
-    assert files_on_branch(remote) == ["deploys/x.json"]
+    assert files_on_branch(remote) == ["deploys/pypi/x.json"]
 
 
 @pytest.mark.parametrize("name", ["bad..name", "-leading-dash", "@{-1}", "HEAD"])
@@ -384,8 +429,9 @@ def test_refuses_a_name_git_rejects_as_a_branch(
         write_data_branch(
             context(chdir=checkout),
             name,
+            folder="deploys",
             message="record",
-            add={"a.json": event(tmp_path, "a.json")},
+            add={"deploys/a.json": event(tmp_path, "a.json")},
             cwd=checkout,
         )
 
@@ -396,12 +442,17 @@ def test_refuses_the_checked_out_branch_and_the_default_branch(
     tmp_path: Path, remote: Path, checkout: Path
 ) -> None:
     git(checkout, "switch", "--quiet", "-c", "work")
-    source = {"a.json": event(tmp_path, "a.json")}
+    source = {"deploys/a.json": event(tmp_path, "a.json")}
 
     for name, reason in (("work", "checked out"), ("main", "default branch")):
         with pytest.raises(DataBranchError, match=reason):
             write_data_branch(
-                context(chdir=checkout), name, message="record", add=source, cwd=checkout
+                context(chdir=checkout),
+                name,
+                folder="deploys",
+                message="record",
+                add=source,
+                cwd=checkout,
             )
 
     assert git(remote, "for-each-ref", "--format=%(refname)") == "refs/heads/main"
@@ -426,7 +477,7 @@ def test_ruleset_rejection_stops_at_once_with_the_named_error(
     hook.chmod(0o755)
 
     with pytest.raises(DataBranchError) as raised:
-        write(checkout, add={"a.json": event(tmp_path, "a.json")})
+        write(checkout, add={"deploys/a.json": event(tmp_path, "a.json")})
 
     message = str(raised.value)
     assert "GH013: Repository rule violations found" in message
@@ -465,9 +516,10 @@ def test_rejected_push_rebuilds_from_the_new_tip_and_lands(
     write_data_branch(
         raced,
         BRANCH,
+        folder="deploys",
         message="prune",
         add={"deploys/pypi/mine.json": event(tmp_path, "mine.json")},
-        delete=lambda path: path.endswith("old.json"),
+        delete=lambda entry: entry.path.endswith("old.json"),
         cwd=checkout,
     )
 
@@ -494,19 +546,21 @@ def test_racing_writers_from_two_clones_all_land(tmp_path: Path, remote: Path) -
 def test_prune_racing_writers_keeps_every_new_file(
     tmp_path: Path, remote: Path, checkout: Path
 ) -> None:
-    write(checkout, add={f"old/{n}.json": event(tmp_path, f"old{n}.json") for n in range(3)})
+    write(
+        checkout, add={f"deploys/old/{n}.json": event(tmp_path, f"old{n}.json") for n in range(3)}
+    )
     clones = [clone(tmp_path, remote, "w1"), clone(tmp_path, remote, "w2")]
 
     def job(number: int) -> str | None:
         if number == 0:
-            return write(checkout, delete=lambda path: path.startswith("old/"))
-        name = f"new/{number}.json"
+            return write(checkout, delete=lambda entry: entry.path.startswith("deploys/old/"))
+        name = f"deploys/new/{number}.json"
         return write(clones[number % 2], add={name: event(tmp_path, f"new{number}.json")})
 
     with ThreadPoolExecutor(max_workers=5) as pool:
         list(pool.map(job, range(5)))
 
-    assert files_on_branch(remote) == [f"new/{n}.json" for n in range(1, 5)]
+    assert files_on_branch(remote) == [f"deploys/new/{n}.json" for n in range(1, 5)]
 
 
 def test_a_tip_moved_after_listing_is_fetched_by_branch_name_over_protocol_v0(

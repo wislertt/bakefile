@@ -41,10 +41,9 @@ class CiContext(ABC):
     def pull_request_head_sha(self) -> str | None:
         return None
 
-    # why a recorded event's event_name or ref is not the run's that the recording job reads
-    def trigger_problem(self, event_name: str, ref: str) -> str | None:
-        _ = event_name, ref
-        return None
+    # None when the CI gave no event name to tell
+    def from_pull_request(self, event_name: str) -> bool | None:
+        return self.is_pull_request(event_name) if event_name else None
 
 
 class NoCiContext(CiContext):

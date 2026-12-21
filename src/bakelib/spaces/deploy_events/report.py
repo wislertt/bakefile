@@ -1,20 +1,28 @@
+import json
 import re
 import statistics
-import subprocess
 from collections import defaultdict
 from collections.abc import Iterable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
-from typing import NamedTuple
+from decimal import Decimal
+from typing import NamedTuple, get_args
 
 from bake import Context
 from bakelib.spaces.base._versioning import semver_normalize
+from bakelib.utils.data_branch import TreeEntry, run_git, shown_path, tree_entries
 
-from .changes import STORAGE_FOLDER, Git, fetch_storage_tip, is_from_pull_request
-from .event import NO_LEAD_TIME, DeployEvent
-from .record import STAMP_FORMAT
+from .changes import Git, fetch_storage_tip, is_from_pull_request
+from .event import NO_LEAD_TIME, DeployEvent, EventSource
+from .record import STORAGE_FOLDER, storage_path
 from .regressed_in import unit_and_tag
 
+_GITHUB_ACTIONS: EventSource = "github-actions"
+_KNOWN_SCHEMA: int = DeployEvent.model_fields["schema_"].default
+_DECLARED_SCHEMA = re.compile(r'"schema"\s*:\s*(\d+)', re.ASCII)
+_BLOB = "blob"
+UNREADABLE = "not a readable deploy event"
+MISPLACED = "not at the path its content gives"
 _MONTH = re.compile(r"(\d{4})-(0[1-9]|1[0-2])", re.ASCII)
 _SEMVER = re.compile(r"(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?(?:\+[0-9A-Za-z.-]+)?", re.ASCII)
 
@@ -36,7 +44,8 @@ class StoredEvents:
     tip: str | None
     events: Mapping[str, DeployEvent]
     warnings: tuple[str, ...] = ()
-    paths: tuple[str, ...] = ()
+    strays: Mapping[str, str] = field(default_factory=dict)
+    entries: Mapping[str, TreeEntry] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -71,6 +80,7 @@ class DoraMetrics:
     rework: int
     late_regressions: tuple[LateRegression, ...]
     unreadable_versions: tuple[str, ...] = ()
+    dirty_deploys: int = 0
 
 
 @dataclass(frozen=True)
@@ -79,27 +89,95 @@ class EnvDeploys:
     from_prs: int = 0
 
 
+# Decimal, as an int past 4300 digits fails to parse; a BOM or broken JSON still declares one
+def _newer_schema(text: str) -> Decimal | None:
+    text = text.removeprefix("\ufeff")
+    try:
+        held = json.loads(text, parse_int=Decimal)
+    except (ValueError, RecursionError):
+        declared = _DECLARED_SCHEMA.search(text)
+        schema = Decimal(declared[1]) if declared else None
+    else:
+        schema = held.get("schema") if isinstance(held, dict) else None
+    if isinstance(schema, Decimal) and schema > _KNOWN_SCHEMA:
+        return schema
+    return None
+
+
 def read_stored_events(ctx: Context, branch: str) -> StoredEvents:
     git = Git(ctx)
     tip = fetch_storage_tip(git, branch)
     if tip is None:
         return StoredEvents(tip=None, events={})
-    listed = git.out("ls-tree", "-r", "-z", "--name-only", tip, "--", f"{STORAGE_FOLDER}/")
-    paths = tuple(filter(None, listed.split("\0")))
+    listed = run_git(
+        ctx,
+        "ls-tree",
+        "-r",
+        "-z",
+        "--full-tree",
+        tip,
+        "--",
+        f"{STORAGE_FOLDER}/",
+        check=True,
+        paths=True,
+    )
+    entries = tree_entries(listed.stdout or "")
     events: dict[str, DeployEvent] = {}
+    strays: dict[str, str] = {}
     warnings: list[str] = []
-    for path in paths:
-        try:
-            events[path] = DeployEvent.from_json(git.out("cat-file", "blob", f"{tip}:{path}"))
-        except (ValueError, subprocess.CalledProcessError) as exc:
-            warnings.append(f"skipped the unreadable deploy event {path}: {exc}")
+    for path, entry in entries.items():
+        shown = shown_path(path)
+        if entry.object_type != _BLOB:
+            strays[path] = UNREADABLE
+            warnings.append(f"skipped {shown}, a {entry.object_type} entry, not a deploy event")
             continue
-        if deploy_key(events[path]) is None:
+        text = git.out("cat-file", "blob", entry.object_id)
+        if (schema := _newer_schema(text)) is not None:
             warnings.append(
-                f"the event {path} has no run_id, so it is counted on its own"
-                " and matched to no other event"
+                f"skipped {shown}, of schema {schema}, newer than the {_KNOWN_SCHEMA} this bake "
+                "reads: a newer bake reads it, and --prune leaves it"
             )
-    return StoredEvents(tip=tip, events=events, warnings=tuple(warnings), paths=paths)
+            continue
+        try:
+            event = DeployEvent.from_json(text)
+        except ValueError as exc:
+            strays[path] = UNREADABLE
+            warnings.append(f"skipped the unreadable deploy event {shown}: {exc}")
+            continue
+        if path != storage_path(event):
+            strays[path] = MISPLACED
+            warnings.append(f"skipped {shown}: its content belongs at {storage_path(event)}")
+            continue
+        events[path] = event
+        if event.kind == "deployed" and deploy_key(event) is None:
+            warnings.append(f"the deploy {shown} has no run_id, so it is counted on its own")
+    return StoredEvents(
+        tip=tip, events=events, warnings=tuple(warnings), strays=strays, entries=entries
+    )
+
+
+def prune_paths(stored: StoredEvents, cutoff: datetime) -> dict[str, str]:
+    doomed = dict(stored.strays)
+    for path, event in stored.events.items():
+        if event.time < cutoff:
+            doomed[path] = f"older than {cutoff:%Y-%m-%d}"
+    return dict(sorted(doomed.items()))
+
+
+def file_count(count: int) -> str:
+    return _plural(count, "file", "files")
+
+
+def render_pruned(branch: str, doomed: Mapping[str, str], commit: str | None, *, done: bool) -> str:
+    files = file_count(len(doomed))
+    if not done:
+        head = f"Would delete {files} under `{STORAGE_FOLDER}/`:"
+    elif commit is None:
+        head = "Nothing to delete: the branch no longer held these files."
+    else:
+        head = f"Deleted {files} under `{STORAGE_FOLDER}/` in {commit[:12]}:"
+    listed = [f"- `{shown_path(path)}`: {why}" for path, why in doomed.items()]
+    return "\n".join(["", f"### Pruned from `{branch}`", "", head, "", *listed]) + "\n"
 
 
 def month_period(month: str | None, now: datetime) -> Period:
@@ -140,12 +218,62 @@ def first_deploys(events: Iterable[DeployEvent]) -> list[DeployEvent]:
     return first
 
 
-def _check_times(events: Iterable[DeployEvent]) -> dict[tuple[DeployKey, str], list[datetime]]:
-    times: dict[tuple[DeployKey, str], list[datetime]] = defaultdict(list)
-    for event in events:
-        if event.kind != "deployed" and (key := deploy_key(event)) is not None:
-            times[(key, event.kind)].append(event.time)
-    return times
+class _Release(NamedTuple):
+    unit: str
+    env: str
+    version: str | None
+
+
+def _release(event: DeployEvent) -> _Release:
+    return _Release(event.unit, event.env, event.version)
+
+
+def pair_checks(
+    deploys: Iterable[DeployEvent], events: Iterable[DeployEvent]
+) -> dict[DeployEvent, list[DeployEvent]]:
+    by_release: dict[_Release, list[DeployEvent]] = defaultdict(list)
+    for deploy in sorted(deploys, key=lambda deploy: deploy.time):
+        by_release[_release(deploy)].append(deploy)
+    paired: dict[DeployEvent, list[DeployEvent]] = defaultdict(list)
+    for check in sorted(events, key=lambda event: event.time):
+        if check.kind == "deployed":
+            continue
+        earlier = [d for d in by_release.get(_release(check), []) if d.time <= check.time]
+        if earlier:
+            paired[earlier[-1]].append(check)
+    return paired
+
+
+# absent in events recorded before check runs named their checks, which then ran them all
+def _check_names(event: DeployEvent, field: str) -> frozenset[str] | None:
+    names = getattr(event, field, None)
+    return frozenset(names) if names else None
+
+
+def _covers(run: DeployEvent, failing: frozenset[str] | None) -> bool:
+    ran = _check_names(run, "checks")
+    return ran is None or (failing is not None and failing <= ran)
+
+
+class _CheckOutcome(NamedTuple):
+    failed: bool
+    recovered_at: datetime | None
+
+
+def _check_outcome(runs: Iterable[DeployEvent]) -> _CheckOutcome:
+    outcome = _CheckOutcome(failed=False, recovered_at=None)
+    failing: frozenset[str] | None = frozenset()
+    # a failure first at equal times, so runs of the same second give one answer in any order
+    for run in sorted(runs, key=lambda run: (run.time, run.kind != "check-failed")):
+        if run.kind == "check-failed":
+            names = _check_names(run, "failed_checks")
+            if outcome.recovered_at is not None:
+                failing = frozenset()
+            failing = None if names is None or failing is None else failing | names
+            outcome = _CheckOutcome(failed=True, recovered_at=None)
+        elif outcome.failed and outcome.recovered_at is None and _covers(run, failing):
+            outcome = _CheckOutcome(failed=True, recovered_at=run.time)
+    return outcome
 
 
 class _Precedence(NamedTuple):
@@ -205,16 +333,14 @@ class _History:
     ) -> None:
         events = list(events)
         self.deploys = first_deploys(events)
-        self.checks = _check_times(events)
+        self.runs = pair_checks(self.deploys, events)
         self.fix_window = fix_window
         self.versions = versions
         self.count_fixes = count_fixes
         self.unreadable: dict[str, None] = {}
 
-    def _checked(self, deploy: DeployEvent, kind: str, before: datetime | None = None) -> bool:
-        key = deploy_key(deploy)
-        times = self.checks.get((key, kind), []) if key is not None else []
-        return any(deploy.time <= time and (before is None or time < before) for time in times)
+    def _failed_before(self, deploy: DeployEvent, time: datetime) -> bool:
+        return any(r.kind == "check-failed" and r.time < time for r in self.runs.get(deploy, []))
 
     def _same_pair(self, deploy: DeployEvent) -> list[DeployEvent]:
         return [d for d in self.deploys if pair_of(d) == pair_of(deploy)]
@@ -233,9 +359,6 @@ class _History:
                 tags.append(tag)
         return list(dict.fromkeys(tags))
 
-    def check_failed(self, deploy: DeployEvent) -> bool:
-        return self._checked(deploy, "check-failed")
-
     def _first_of_version(self, deploy: DeployEvent) -> bool:
         same = (d for d in self._same_pair(deploy) if d.version == deploy.version)
         return deploy.version is not None and next(same) is deploy
@@ -249,13 +372,17 @@ class _History:
             for d in later
             if first and tag in self._fixes(d) and d.time - deploy.time <= self.fix_window
         ]
-        check_failed = self.check_failed(deploy)
-        if not check_failed and not fixes:
+        checks = _check_outcome(self.runs.get(deploy, []))
+        if not checks.failed and not fixes:
             return None
-        passed = next((d for d in later if self._checked(d, "check-passed")), None)
-        if passed is None and check_failed:
-            return Failure(deploy, recovered_at=None)
-        ends = [d.time for d in (*fixes, passed) if d is not None]
+        ends = [d.time for d in fixes]
+        if checks.failed:
+            # the next deploy of the unit and Env ends a failed check's recovery at the latest
+            next_deploy = later[0].time if later else None
+            check_end = min(filter(None, (checks.recovered_at, next_deploy)), default=None)
+            if check_end is None:
+                return Failure(deploy, recovered_at=None)
+            ends.append(check_end)
         return Failure(deploy, recovered_at=max(ends))
 
     def late_regressions(self, deploy: DeployEvent) -> list[LateRegression]:
@@ -287,9 +414,7 @@ class _History:
         if not earlier:
             return False
         previous = earlier[-1]
-        return self._checked(previous, "check-failed", before=deploy.time) or self._is_rollback(
-            previous, deploy
-        )
+        return self._failed_before(previous, deploy.time) or self._is_rollback(previous, deploy)
 
 
 # production counts release deploys and Regressed-in fixes; otherwise every deploy, checks only
@@ -308,10 +433,13 @@ def dora_metrics(
     history = _History(events, fix_window, versions, count_fixes=production)
     deploys = [deploy for deploy in history.deploys if period.holds(deploy.time)]
     lead_times: list[timedelta] = []
-    without_lead_time = without_time = 0
+    without_lead_time = without_time = dirty = 0
     for deploy in deploys:
         # a pull request's deploy records no changes: main's deploy of them counts them
         if is_from_pull_request(deploy):
+            continue
+        if deploy.dirty:
+            dirty += 1
             continue
         if deploy.lead_time_source == NO_LEAD_TIME:
             without_lead_time += 1
@@ -333,6 +461,7 @@ def dora_metrics(
         rework=rework,
         late_regressions=tuple(item for late in lates for item in late),
         unreadable_versions=tuple(history.unreadable),
+        dirty_deploys=dirty,
     )
 
 
@@ -350,17 +479,13 @@ def deploys_per_env(events: Iterable[DeployEvent], period: Period) -> dict[Pair,
     return dict(sorted(table.items()))
 
 
-def _stamp_of(path: str) -> datetime | None:
-    try:
-        stamp = datetime.strptime(path.rpartition("/")[2].partition("-")[0], STAMP_FORMAT)
-    except ValueError:
-        return None
-    return stamp.replace(tzinfo=UTC)
-
-
-# by the stamp in the file name, so an event that no longer parses is pruned too
-def old_event_paths(paths: Iterable[str], cutoff: datetime) -> set[str]:
-    return {path for path in paths if (stamp := _stamp_of(path)) is not None and stamp < cutoff}
+def deploys_by_source(events: Iterable[DeployEvent], period: Period) -> dict[str, int]:
+    counts = dict.fromkeys(get_args(EventSource), 0)
+    for deploy in first_deploys(events):
+        if period.holds(deploy.time):
+            # an event recorded before source existed came from GitHub Actions
+            counts[deploy.source or _GITHUB_ACTIONS] += 1
+    return counts
 
 
 def _duration(value: timedelta) -> str:
@@ -417,6 +542,9 @@ def _notes(metrics: DoraMetrics) -> list[str]:
     if metrics.changes_without_time:
         changes = _plural(metrics.changes_without_time, "change", "changes")
         notes.append(f"Left out of lead time: {changes} with no first-commit time.")
+    if metrics.dirty_deploys:
+        deploys = _plural(metrics.dirty_deploys, "dirty deploy", "dirty deploys")
+        notes.append(f"Left out of lead time: {deploys}, from a tree with uncommitted changes.")
     if unrecovered := [f.deploy for f in metrics.failures if f.recovered_at is None]:
         notes.append(f"Not recovered yet: {', '.join(str(d.version) for d in unrecovered)}.")
     if metrics.late_regressions:
@@ -520,5 +648,9 @@ def render_report(
         for pair in others:
             lines += pair_table(pair, production=False)
         lines += ["</details>", ""]
-    lines += ["### Deploys per Env", "", *_deploys_table(table)]
+    lines += ["### Deploys per Env", "", *_deploys_table(table), ""]
+    lines += ["### Deploys by source", "", "| Source | Deploys |", "| --- | --- |"]
+    lines += [
+        f"| {source} | {count} |" for source, count in deploys_by_source(events, period).items()
+    ]
     return "\n".join(lines) + "\n"

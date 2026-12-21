@@ -3,9 +3,9 @@ from collections.abc import Collection, Mapping
 from typing import TYPE_CHECKING, NamedTuple
 
 from bakelib.managed_content import ManagedContentError, ManagedFile
-from bakelib.spaces.base.deployable import NAME_SEPARATOR, deploy_unit_in_name
 from bakelib.spaces.base.steps import (
     DIST_DOWNLOAD_DIRS,
+    OWN_REPO,
     DeployJob,
     DeployWhen,
     DeployWorkflow,
@@ -29,6 +29,8 @@ WHEN_CONDITIONS: dict[DeployWhen, str] = {
     "pre-release-label": f"needs.{PRE_RELEASE_JOB}.outputs.has_label == 'true'",
     "release-candidate": f"needs.{PRE_RELEASE_JOB}.outputs.is_valid == 'true'",
 }
+# the rulesets bake declares keep this token off the default branch and the release tags
+EVENTS_WHY = "deploy and check-deploy push their deploy events to the storage branch"
 NOT_A_MANUAL_RUN = "github.event_name != 'workflow_dispatch'"
 DEPLOY_HEAD = """\
 name: deploy-{registry}
@@ -66,16 +68,6 @@ DOWNLOAD_DIST = """\
       path: {path}/
 {merge}
 """
-UPLOAD_EVENT = """
-- name: upload-deploy-event
-  if: ${{{{ !cancelled() }}}}
-  uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-  with:
-      name: deploy-event-{unit}{sep}${{{{ env.REGISTRY }}}}{sep}${{{{ github.run_attempt }}}}
-      path: deploy-events/
-      if-no-files-found: ignore
-      retention-days: 7 # record-deploy-events reads it when the run completes
-"""
 DOWNLOADS: dict[DistDownload, str] = {
     "merged": DOWNLOAD_DIST.format(
         path=DIST_DOWNLOAD_DIRS["merged"], merge="      merge-multiple: true\n"
@@ -98,6 +90,7 @@ defaults:
 jobs:
     {job}:
         name: {job}
+        if: ${{{{ {own_repo} }}}}
         runs-on: {{% editable {block}_runs_on %}}ubuntu-26.04{{% endeditable %}}
         timeout-minutes: {{% editable {block}_timeout %}}15{{% endeditable %}}
         env:
@@ -302,11 +295,6 @@ def deploy_steps(registry_job: RegistryJob, install: str, config: DeployStepsCon
         + _run_step("deploy", deploy_env, deploy_run + config.dry_run_option)
         + (f"\n{check}" if check else "")
         + f"{{% editable {config.steps_block} %}}\n{{% endeditable %}}\n"
-        + (
-            UPLOAD_EVENT.format(unit=deploy_unit_in_name(config.event_unit), sep=NAME_SEPARATOR)
-            if records_events
-            else ""
-        )
     )
 
 
@@ -322,36 +310,40 @@ def _gates(deploy: DeployJob, registry_job: RegistryJob) -> str:
     gates = _needs(needs) if needs else ""
     conditions = [NOT_A_MANUAL_RUN] if deploy.workflow == "ci" and not deploy.dry_run else []
     conditions += [WHEN_CONDITIONS[deploy.when]] if deploy.when else []
-    gates += f"if: ${{{{ {' && '.join(conditions)} }}}}\n" if conditions else ""
+    gates += f"if: ${{{{ {' && '.join([*conditions, OWN_REPO])} }}}}\n"
     return gates + (ALLOW_FAIL if deploy.allow_fail else "")
 
 
-def _permissions(deploy: DeployJob, registry_job: RegistryJob) -> str:
+def _permissions(deploy: DeployJob, registry_job: RegistryJob, event_unit: str | None) -> str:
     grants = {
         scope: Grant(permission.access, (permission.why,))
         for scope, permission in registry_job.permissions.items()
         if not (deploy.dry_run and permission.access == "write")
     }
+    if event_unit is not None and not deploy.dry_run:
+        held = grants.pop("contents", None)
+        reasons = (*(held.reasons if held else ()), EVENTS_WHY)
+        grants = {"contents": Grant("write", reasons), **grants}
     return permissions_key(grants) or "permissions:\n    contents: read\n"
 
 
-def _head(deploy: DeployJob, registry_job: RegistryJob) -> str:
+def _head(deploy: DeployJob, registry_job: RegistryJob, event_unit: str | None) -> str:
     version = _job_version(deploy, registry_job)
     env = {"REGISTRY": deploy.registry} | ({"VERSION": version} if version else {})
     return DEPLOY_HEAD.format(
         registry=deploy.registry,
         gates=_gates(deploy, registry_job),
         block=_job_names(deploy.registry)[1],
-        permissions=_permissions(deploy, registry_job),
+        permissions=_permissions(deploy, registry_job, event_unit),
         env=_env_lines(env, "    "),
     )
 
 
-def _caller(deploy: DeployJob, registry_job: RegistryJob) -> str:
+def _caller(deploy: DeployJob, registry_job: RegistryJob, event_unit: str | None) -> str:
     version = _job_version(deploy, registry_job)
     return (
         f"name: {_job_names(deploy.registry)[0]}\n"
-        f"{_gates(deploy, registry_job)}{_permissions(deploy, registry_job)}"
+        f"{_gates(deploy, registry_job)}{_permissions(deploy, registry_job, event_unit)}"
         f"uses: $/{workflow_path(deploy.registry)}\n"
         + ("with:\n" if version or deploy.dry_run else "")
         + (f"    version: {version}\n" if version else "")
@@ -392,6 +384,7 @@ def deploy_workflow(
         WORKFLOW_HEAD.format(
             job=job,
             block=block,
+            own_repo=OWN_REPO,
             inputs=indent(indent(indent(inputs))),
             env=indent(indent(indent(_env_lines(env)))),
         )
@@ -477,9 +470,9 @@ def deploy_jobs(
     for deploy in deploys:
         registry_job = registry_jobs[deploy.registry]
         text = (
-            _caller(deploy, registry_job)
+            _caller(deploy, registry_job, event_unit)
             if registry_job.reusable
-            else _head(deploy, registry_job) + steps[deploy.registry]
+            else _head(deploy, registry_job, event_unit) + steps[deploy.registry]
         )
         jobs.append((_job_names(deploy.registry)[0], text))
     return jobs

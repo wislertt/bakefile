@@ -7,8 +7,6 @@ from bakelib.spaces.base.ci_context import CiRun
 from bakelib.spaces.github_actions.ci_context import (
     EVENT_PATH_ENV,
     GITHUB_ACTIONS_BOT,
-    TRIGGER_BRANCH_ENV,
-    TRIGGER_EVENT_ENV,
     GitHubActionsContext,
 )
 
@@ -89,56 +87,6 @@ def test_a_pull_request_run_is_one_of_github_s_pull_request_events(
     event_name: str, *, expected: bool
 ) -> None:
     assert GitHubActionsContext().is_pull_request(event_name) is expected
-
-
-@pytest.mark.parametrize(
-    ("trigger", "branch", "event_name", "ref"),
-    [
-        ("push", "main", "push", "refs/heads/main"),
-        ("workflow_dispatch", "feature", "workflow_dispatch", "refs/heads/feature"),
-        ("workflow_dispatch", "v1.2.3", "workflow_dispatch", "refs/tags/v1.2.3"),
-        ("pull_request", "feature", "pull_request", "refs/pull/7/merge"),
-        ("pull_request_target", "main", "pull_request_target", "refs/heads/main"),
-    ],
-)
-def test_an_event_of_the_recorded_run_has_no_trigger_problem(
-    monkeypatch: pytest.MonkeyPatch, trigger: str, branch: str, event_name: str, ref: str
-) -> None:
-    monkeypatch.setenv(TRIGGER_EVENT_ENV, trigger)
-    monkeypatch.setenv(TRIGGER_BRANCH_ENV, branch)
-
-    assert GitHubActionsContext().trigger_problem(event_name, ref) is None
-
-
-@pytest.mark.parametrize(
-    ("trigger", "event_name", "ref", "problem"),
-    [
-        ("pull_request", "push", "refs/heads/main", "its event_name 'push' is not the run's"),
-        ("push", "push", "refs/heads/feature", "is not the run's branch 'main'"),
-        ("pull_request", "pull_request", "refs/heads/main", "is not a pull request's"),
-        ("pull_request_target", "pull_request_target", "refs/pull/7/merge", "is not the run's"),
-    ],
-)
-def test_an_event_another_run_claims_has_a_trigger_problem(
-    monkeypatch: pytest.MonkeyPatch, trigger: str, event_name: str, ref: str, problem: str
-) -> None:
-    monkeypatch.setenv(TRIGGER_EVENT_ENV, trigger)
-    monkeypatch.setenv(TRIGGER_BRANCH_ENV, "main")
-
-    assert problem in (GitHubActionsContext().trigger_problem(event_name, ref) or "")
-
-
-@pytest.mark.parametrize("unset", [TRIGGER_EVENT_ENV, TRIGGER_BRANCH_ENV])
-def test_without_the_recorded_run_s_trigger_every_event_has_a_problem(
-    monkeypatch: pytest.MonkeyPatch, unset: str
-) -> None:
-    monkeypatch.setenv(TRIGGER_EVENT_ENV, "push")
-    monkeypatch.setenv(TRIGGER_BRANCH_ENV, "main")
-    monkeypatch.delenv(unset)
-
-    problem = GitHubActionsContext().trigger_problem("push", "refs/heads/main")
-
-    assert problem == f"{TRIGGER_EVENT_ENV} and {TRIGGER_BRANCH_ENV} must name the recorded run"
 
 
 HEAD_SHA = "f" * 40

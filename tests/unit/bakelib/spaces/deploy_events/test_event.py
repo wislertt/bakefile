@@ -56,7 +56,26 @@ def test_json_form_has_every_field_with_empty_lead_time() -> None:
         "fixes": [],
         "changes": [],
         "lead_time_source": "none",
+        "source": None,
+        "dirty": False,
+        "checks": [],
+        "failed_checks": [],
     }
+
+
+def test_an_event_stored_before_the_check_names_reads_with_none() -> None:
+    event = DeployEvent(**_fields(kind="check-failed")).model_dump(mode="json", by_alias=True)
+    del event["checks"], event["failed_checks"]
+
+    read = DeployEvent.model_validate(event)
+
+    assert (read.checks, read.failed_checks) == ((), ())
+
+
+def test_json_round_trip_keeps_the_check_names() -> None:
+    event = DeployEvent(**_fields(kind="check-failed", checks=("a", "b"), failed_checks=("b",)))
+
+    assert DeployEvent.from_json(event.to_json()) == event
 
 
 @pytest.mark.parametrize("unit", ["api", "services/api", "a/b.c/d-e"])
@@ -71,6 +90,43 @@ def test_an_event_stored_before_the_unit_reads_as_unit_default() -> None:
     del event["unit"]
 
     assert DeployEvent.model_validate(event).unit == "default"
+
+
+@pytest.mark.parametrize("source", ["github-actions", "ci", "local"])
+def test_json_round_trip_keeps_the_source_and_dirty(source: str) -> None:
+    event = DeployEvent(**_fields(source=source, dirty=True))
+
+    read = DeployEvent.from_json(event.to_json())
+
+    assert (read.source, read.dirty) == (source, True)
+
+
+def test_an_event_stored_before_source_and_dirty_reads_with_neither() -> None:
+    event = DeployEvent(**_fields()).model_dump(mode="json", by_alias=True)
+    del event["source"], event["dirty"]
+
+    read = DeployEvent.model_validate(event)
+
+    assert (read.source, read.dirty) == (None, False)
+
+
+def test_a_local_run_id_is_a_uuid() -> None:
+    run_id = "3f2b8c1e-4d5a-4b6c-8d7e-9f0a1b2c3d4e"
+
+    event = DeployEvent(**_fields(run_id=run_id, run_url="", run_attempt=""))
+
+    assert DeployEvent.from_json(event.to_json()).run_id == run_id
+
+
+@pytest.mark.parametrize("run_id", ["3F2B8C1E-4D5A-4B6C-8D7E-9F0A1B2C3D4E", "3f2b8c1e4d5a", "1-2"])
+def test_refuses_a_run_id_that_is_neither_a_number_nor_a_uuid(run_id: str) -> None:
+    with pytest.raises(ValidationError, match="run id"):
+        DeployEvent(**_fields(run_id=run_id, run_url=""))
+
+
+def test_refuses_an_unknown_source() -> None:
+    with pytest.raises(ValidationError, match="source"):
+        DeployEvent(**_fields(source="gitlab"))
 
 
 def test_a_version_may_be_absent() -> None:
