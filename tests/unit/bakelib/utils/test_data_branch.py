@@ -16,6 +16,7 @@ from bakelib.utils.data_branch import (
     DataBranchError,
     DataBranchWrite,
     ExistingPathsError,
+    OutsideStorageFolderError,
     TreeEntry,
     branch_tip,
     run_git,
@@ -231,7 +232,14 @@ def write(
     ctx = context(chdir=tmp_path)
     monkeypatch.setattr(ctx, "run", fake)
     return write_data_branch(
-        ctx, branch, message="record", add=add, delete=delete, cwd=tmp_path, overwrite=overwrite
+        ctx,
+        branch,
+        folder="deploys",
+        message="record",
+        add=add,
+        delete=delete,
+        cwd=tmp_path,
+        overwrite=overwrite,
     ).commit
 
 
@@ -240,7 +248,9 @@ def test_dry_run_runs_no_git(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, so
     ctx = context(chdir=tmp_path, dry_run=True)
     monkeypatch.setattr(ctx, "run", fake)
 
-    written = write_data_branch(ctx, BRANCH, message="record", add={"a.json": source})
+    written = write_data_branch(
+        ctx, BRANCH, folder="deploys", message="record", add={"deploys/a.json": source}
+    )
 
     assert written == DataBranchWrite(None, ())
     assert fake.calls == []
@@ -260,7 +270,7 @@ def test_unsafe_branch_is_refused_before_any_push(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, source: Path, fake: FakeGit, reason: str
 ) -> None:
     with pytest.raises(DataBranchError, match=reason):
-        write(tmp_path, fake, monkeypatch, add={"a.json": source})
+        write(tmp_path, fake, monkeypatch, add={"deploys/a.json": source})
 
     assert fake.commands("push") == []
 
@@ -294,7 +304,7 @@ def test_blobs_are_hashed_without_filters(
 ) -> None:
     fake = FakeGit()
 
-    write(tmp_path, fake, monkeypatch, add={"a.json": source})
+    write(tmp_path, fake, monkeypatch, add={"deploys/a.json": source})
 
     assert fake.commands("hash-object") == [["hash-object", "-w", "--no-filters", "--stdin-paths"]]
     assert fake.stdin_of("hash-object") == [f"{source}\n"]
@@ -331,7 +341,7 @@ def test_every_git_call_runs_with_a_scrubbed_environment_and_no_hooks(
     monkeypatch.setenv("GIT_CONFIG_KEY_0", "remote.origin.pushurl")
     monkeypatch.setenv("GIT_CONFIG_VALUE_0", "/elsewhere")
 
-    write(tmp_path, fake, monkeypatch, add={"a.json": source})
+    write(tmp_path, fake, monkeypatch, add={"deploys/a.json": source})
 
     for args, kwargs, _ in fake.calls:
         env = kwargs["env"]
@@ -365,7 +375,7 @@ def test_rewritten_remote_url_fails_before_any_push(
     fake = FakeGit(urls=urls)
 
     with pytest.raises(DataBranchError, match=f"not its url {URL}"):
-        write(tmp_path, fake, monkeypatch, add={"a.json": source})
+        write(tmp_path, fake, monkeypatch, add={"deploys/a.json": source})
 
     assert fake.commands("push") == []
     assert fake.commands("ls-remote") == []
@@ -378,7 +388,7 @@ def test_a_rewritten_remote_s_error_names_no_credentials(
     fake = FakeGit(url=secret, urls=("https://token@evil.example/x", secret))
 
     with pytest.raises(DataBranchError) as raised:
-        write(tmp_path, fake, monkeypatch, add={"a.json": source})
+        write(tmp_path, fake, monkeypatch, add={"deploys/a.json": source})
 
     assert "hunter2" not in str(raised.value)
     assert "token@" not in str(raised.value)
@@ -391,7 +401,7 @@ def test_remote_with_two_urls_fails_before_any_push(
     fake = FakeGit(urls=(f"{URL}\n{URL}", URL))
 
     with pytest.raises(DataBranchError, match="not its url"):
-        write(tmp_path, fake, monkeypatch, add={"a.json": source})
+        write(tmp_path, fake, monkeypatch, add={"deploys/a.json": source})
 
     assert fake.commands("push") == []
 
@@ -405,7 +415,13 @@ def test_the_commit_carries_the_given_identity(
     identity = CommitIdentity("ci-bot", "ci-bot@example.com")
 
     write_data_branch(
-        ctx, BRANCH, message="record", add={"a.json": source}, cwd=tmp_path, identity=identity
+        ctx,
+        BRANCH,
+        folder="deploys",
+        message="record",
+        add={"deploys/a.json": source},
+        cwd=tmp_path,
+        identity=identity,
     )
 
     (commit,) = [kwargs["env"] for args, kwargs, _ in fake.calls if args[0] == "commit-tree"]
@@ -417,7 +433,7 @@ def test_later_write_builds_on_the_fetched_tip(
 ) -> None:
     fake = FakeGit()
 
-    write(tmp_path, fake, monkeypatch, add={"a.json": source})
+    write(tmp_path, fake, monkeypatch, add={"deploys/a.json": source})
 
     assert fake.commands("fetch") == [
         [
@@ -439,7 +455,7 @@ def test_only_the_exact_branch_ref_is_taken_as_the_tip(
 ) -> None:
     fake = FakeGit(lookalike=True)
 
-    write(tmp_path, fake, monkeypatch, add={"a.json": source})
+    write(tmp_path, fake, monkeypatch, add={"deploys/a.json": source})
 
     assert fake.commands("read-tree") == [["read-tree", TIP]]
 
@@ -449,7 +465,7 @@ def test_lookalike_ref_alone_counts_as_an_absent_branch(
 ) -> None:
     fake = FakeGit(tips=[None], lookalike=True)
 
-    write(tmp_path, fake, monkeypatch, add={"a.json": source})
+    write(tmp_path, fake, monkeypatch, add={"deploys/a.json": source})
 
     assert fake.commands("fetch") == []
     assert fake.commands("read-tree") == [["read-tree", "--empty"]]
@@ -458,13 +474,104 @@ def test_lookalike_ref_alone_counts_as_an_absent_branch(
 def test_path_git_drops_from_the_tree_fails_before_any_push(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, source: Path
 ) -> None:
-    fake = FakeGit(dropped=("../x",))
+    fake = FakeGit(dropped=("deploys/.git/x",))
 
-    with pytest.raises(DataBranchError, match=r"not a valid path in a git tree: \.\./x"):
-        write(tmp_path, fake, monkeypatch, add={"a.json": source, "../x": source})
+    with pytest.raises(DataBranchError, match=r"not a valid path in a git tree: deploys/\.git/x"):
+        write(tmp_path, fake, monkeypatch, add={"deploys/a.json": source, "deploys/.git/x": source})
 
     assert fake.commands("commit-tree") == []
     assert fake.commands("push") == []
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "a.json",
+        "deploys",
+        "deploys/",
+        "/deploys/a.json",
+        "../deploys/a.json",
+        "deploys/../a.json",
+        "deploys/./a.json",
+        "deploys//a.json",
+        "deploys\\..\\a.json",
+        "C:/deploys/a.json",
+        ".github/workflows/ci.yml",
+        "other/a.json",
+        "deploys/a\0b.json",
+        "deploys/a.json\0100644 0000000000000000000000000000000000000000\t.github/x",
+        "deploys/a\nb.json",
+        "deploys/a\rb.json",
+        "deploys/a\tb.json",
+    ],
+)
+def test_add_outside_the_folder_is_refused_before_any_git(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, source: Path, path: str
+) -> None:
+    fake = FakeGit()
+
+    with pytest.raises(OutsideStorageFolderError) as refused:
+        write(tmp_path, fake, monkeypatch, add={"deploys/a.json": source, path: source})
+
+    assert refused.value.paths == [path]
+    assert fake.calls == []
+
+
+def test_a_dry_run_with_an_add_outside_the_folder_is_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, source: Path
+) -> None:
+    fake = FakeGit()
+    ctx = context(chdir=tmp_path, dry_run=True)
+    monkeypatch.setattr(ctx, "run", fake)
+
+    with pytest.raises(OutsideStorageFolderError):
+        write_data_branch(ctx, BRANCH, folder="deploys", message="record", add={"a.json": source})
+
+    assert fake.calls == []
+
+
+@pytest.mark.parametrize("folder", ["", ".", "..", "a/b", "/abs"])
+def test_a_folder_that_is_not_one_plain_name_is_refused_before_any_git(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, source: Path, folder: str
+) -> None:
+    fake = FakeGit()
+    ctx = context(chdir=tmp_path)
+    monkeypatch.setattr(ctx, "run", fake)
+
+    with pytest.raises(OutsideStorageFolderError):
+        write_data_branch(
+            ctx, BRANCH, folder=folder, message="record", add={f"{folder}/a.json": source}
+        )
+
+    assert fake.calls == []
+
+
+@pytest.mark.parametrize(
+    "stored", [".github/workflows/ci.yml", "deploys/../x", "deploys//x", "deploys", "./deploys/x"]
+)
+def test_delete_matching_a_path_outside_the_folder_is_refused_before_any_push(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, stored: str
+) -> None:
+    fake = FakeGit(listed=f"deploys/old.json\0{stored}\0")
+
+    with pytest.raises(OutsideStorageFolderError) as refused:
+        write(tmp_path, fake, monkeypatch, delete=lambda _: True)
+
+    assert refused.value.paths == [stored]
+
+    assert fake.commands("update-index") == []
+    assert fake.commands("push") == []
+
+
+def test_delete_takes_any_name_git_stores_under_the_folder(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    stored = ["deploys/a\\b.json", "deploys/x:y", "deploys/a\nb.json", "deploys/a\rb.json"]
+    fake = FakeGit(listed="".join(f"{path}\0" for path in stored))
+
+    write(tmp_path, fake, monkeypatch, delete=lambda _: True)
+
+    assert fake.stdin_of("update-index") == ["".join(f"{path}\0" for path in sorted(stored))]
 
 
 def test_tip_path_git_drops_from_the_tree_fails_before_any_push(
@@ -485,7 +592,7 @@ def test_path_git_adds_to_the_tree_unasked_fails_before_any_push(
     fake = FakeGit(extra=("stray",))
 
     with pytest.raises(DataBranchError, match=r"git added paths not asked for: stray\n"):
-        write(tmp_path, fake, monkeypatch, add={"a.json": source})
+        write(tmp_path, fake, monkeypatch, add={"deploys/a.json": source})
 
     assert fake.commands("push") == []
 
@@ -493,14 +600,14 @@ def test_path_git_adds_to_the_tree_unasked_fails_before_any_push(
 def test_add_and_delete_together_pass_the_tree_check(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, source: Path
 ) -> None:
-    fake = FakeGit(listed="old/a.json\0keep/b.json\0")
+    fake = FakeGit(listed="deploys/old/a.json\0deploys/keep/b.json\0")
 
     commit = write(
         tmp_path,
         fake,
         monkeypatch,
-        add={"new.json": source},
-        delete=lambda e: e.path.startswith("old/"),
+        add={"deploys/new.json": source},
+        delete=lambda e: e.path.startswith("deploys/old/"),
     )
 
     assert commit == "commit1"
@@ -517,6 +624,7 @@ def test_a_write_names_only_the_paths_new_to_the_branch(
     written = write_data_branch(
         ctx,
         BRANCH,
+        folder="deploys",
         message=lambda added: f"record {', '.join(added)}",
         add={"deploys/held.json": source, "deploys/new.json": source},
         cwd=tmp_path,
@@ -531,26 +639,26 @@ def test_a_write_names_only_the_paths_new_to_the_branch(
 def test_delete_predicate_removes_only_matched_paths_of_the_tip(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    fake = FakeGit(listed="old/a.json\0keep/b.json\0old/c.json\0")
+    fake = FakeGit(listed="deploys/old/a.json\0deploys/keep/b.json\0deploys/old/c.json\0")
 
-    write(tmp_path, fake, monkeypatch, delete=lambda entry: entry.path.startswith("old/"))
+    write(tmp_path, fake, monkeypatch, delete=lambda entry: entry.path.startswith("deploys/old/"))
 
     assert fake.commands("update-index") == [["update-index", "--force-remove", "-z", "--stdin"]]
-    assert fake.stdin_of("update-index") == ["old/a.json\0old/c.json\0"]
+    assert fake.stdin_of("update-index") == ["deploys/old/a.json\0deploys/old/c.json\0"]
 
 
 def test_delete_predicate_sees_each_entry_s_type_and_object_of_the_tip(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     fake = FakeGit(
-        listed="old/a.json\0old/sub\0",
-        held="100644 blob new\told/a.json\x00160000 commit c1\told/sub\0",
+        listed="deploys/a.json\0deploys/sub\0",
+        held="100644 blob new\tdeploys/a.json\x00160000 commit c1\tdeploys/sub\0",
     )
-    read = {TreeEntry("old/a.json", "blob", "old"), TreeEntry("old/sub", "commit", "c1")}
+    read = {TreeEntry("deploys/a.json", "blob", "old"), TreeEntry("deploys/sub", "commit", "c1")}
 
     write(tmp_path, fake, monkeypatch, delete=read.__contains__)
 
-    assert fake.stdin_of("update-index") == ["old/sub\0"]
+    assert fake.stdin_of("update-index") == ["deploys/sub\0"]
 
 
 def test_delete_predicate_matching_nothing_updates_no_index(
@@ -567,7 +675,7 @@ def test_unchanged_tree_creates_no_commit(
 ) -> None:
     fake = FakeGit(tree="same", tip_tree="same")
 
-    assert write(tmp_path, fake, monkeypatch, add={"a.json": source}) is None
+    assert write(tmp_path, fake, monkeypatch, add={"deploys/a.json": source}) is None
     assert fake.commands("commit-tree") == []
     assert fake.commands("push") == []
 
@@ -625,7 +733,7 @@ def test_stale_tip_rejection_rebuilds_from_the_new_tip_after_a_backoff(
 ) -> None:
     fake = FakeGit(tips=[TIP, MOVED], pushes=[FETCH_FIRST, "ok"])
 
-    assert write(tmp_path, fake, monkeypatch, add={"a.json": source}) == "commit2"
+    assert write(tmp_path, fake, monkeypatch, add={"deploys/a.json": source}) == "commit2"
     assert [args[1] for args in fake.commands("read-tree")] == [TIP, MOVED]
     assert len(sleeps) == 1
     assert 0 <= sleeps[0] <= 0.1
@@ -638,7 +746,7 @@ def test_backoff_is_drawn_from_a_window_that_doubles_up_to_a_cap(
     monkeypatch.setattr(data_branch.random, "uniform", lambda a, b: bounds.append((a, b)) or b)
     fake = FakeGit(pushes=[*["!\tc\t[rejected] (non-fast-forward)"] * 8, "ok"])
 
-    write(tmp_path, fake, monkeypatch, add={"a.json": source})
+    write(tmp_path, fake, monkeypatch, add={"deploys/a.json": source})
 
     assert bounds == [(0, pytest.approx(0.1 * 2**n)) for n in range(6)] + [(0, 4.0)] * 2
     assert sleeps == [bound for _, bound in bounds]
@@ -652,7 +760,7 @@ def test_gives_up_after_thirty_two_attempts(
     with pytest.raises(
         DataBranchError, match="still rejected after 32 tries as the branch tip kept moving"
     ):
-        write(tmp_path, fake, monkeypatch, add={"a.json": source})
+        write(tmp_path, fake, monkeypatch, add={"deploys/a.json": source})
 
     assert len(fake.commands("push")) == 32
     assert len(sleeps) == 31
@@ -665,7 +773,7 @@ def test_remote_rejection_after_the_tip_moved_is_retried(
     lost = f"!\tc:refs/heads/{BRANCH}\t[remote rejected] (incorrect old value provided)"
     fake = FakeGit(tips=[TIP, MOVED], pushes=[lost, "ok"])
 
-    assert write(tmp_path, fake, monkeypatch, add={"a.json": source}) == "commit2"
+    assert write(tmp_path, fake, monkeypatch, add={"deploys/a.json": source}) == "commit2"
     assert len(fake.commands("push")) == 2
 
 
@@ -687,6 +795,7 @@ def test_a_lost_race_rebuilds_the_message_from_the_paths_still_new(
     written = write_data_branch(
         ctx,
         BRANCH,
+        folder="deploys",
         message=lambda added: f"record {', '.join(added)}",
         add={"deploys/a.json": source, "deploys/b.json": source},
         cwd=tmp_path,
@@ -705,7 +814,7 @@ def test_ruleset_rejection_stops_at_once_naming_branch_and_setting(
     fake = FakeGit(pushes=[GH013])
 
     with pytest.raises(DataBranchError) as raised:
-        write(tmp_path, fake, monkeypatch, add={"a.json": source})
+        write(tmp_path, fake, monkeypatch, add={"deploys/a.json": source})
 
     message = str(raised.value)
     assert f"branch '{BRANCH}'" in message
@@ -723,7 +832,7 @@ def test_unreachable_remote_stops_with_git_message(
     fake = FakeGit(tips=[128])
 
     with pytest.raises(DataBranchError, match="could not read from remote"):
-        write(tmp_path, fake, monkeypatch, add={"a.json": source})
+        write(tmp_path, fake, monkeypatch, add={"deploys/a.json": source})
 
 
 def test_failed_plumbing_command_stops_with_git_message(
@@ -732,7 +841,7 @@ def test_failed_plumbing_command_stops_with_git_message(
     fake = FakeGit(fails="commit-tree")
 
     with pytest.raises(DataBranchError, match="git commit-tree failed: fatal: commit-tree broke"):
-        write(tmp_path, fake, monkeypatch, add={"a.json": source})
+        write(tmp_path, fake, monkeypatch, add={"deploys/a.json": source})
 
 
 def test_failed_fetch_is_retried_after_a_backoff_and_lands(
@@ -740,7 +849,7 @@ def test_failed_fetch_is_retried_after_a_backoff_and_lands(
 ) -> None:
     fake = FakeGit(fetch_failures=4)
 
-    assert write(tmp_path, fake, monkeypatch, add={"a.json": source}) == "commit1"
+    assert write(tmp_path, fake, monkeypatch, add={"deploys/a.json": source}) == "commit1"
     assert len(fake.commands("fetch")) == 5
     assert len(sleeps) == 2
     assert 0 <= sleeps[0] <= 0.1
@@ -753,7 +862,7 @@ def test_fetch_failing_every_try_stops_with_git_message(
     fake = FakeGit(fails="fetch")
 
     with pytest.raises(DataBranchError, match="git fetch failed: fatal: fetch broke"):
-        write(tmp_path, fake, monkeypatch, add={"a.json": source})
+        write(tmp_path, fake, monkeypatch, add={"deploys/a.json": source})
 
     assert len(fake.commands("fetch")) == 64
     assert len(sleeps) == 31
@@ -862,7 +971,12 @@ def test_thirty_two_concurrent_writers_all_land(
         source = tmp_path / f"{number}.json"
         source.write_text("{}\n", encoding="utf-8")
         return write_data_branch(
-            ctx, BRANCH, message="record", add={f"deploys/{number}.json": source}, cwd=tmp_path
+            ctx,
+            BRANCH,
+            folder="deploys",
+            message="record",
+            add={f"deploys/{number}.json": source},
+            cwd=tmp_path,
         ).commit
 
     with ThreadPoolExecutor(max_workers=32) as pool:
@@ -889,7 +1003,7 @@ def test_a_rewrite_to_the_same_host_and_repo_path_is_allowed(
 ) -> None:
     fake = FakeGit(urls=(URL, rewritten) if push else (rewritten, rewritten))
 
-    assert write(tmp_path, fake, monkeypatch, add={"a.json": source}) == "commit1"
+    assert write(tmp_path, fake, monkeypatch, add={"deploys/a.json": source}) == "commit1"
 
 
 @pytest.mark.parametrize(
@@ -902,7 +1016,7 @@ def test_a_rewrite_to_another_host_or_repo_path_fails_naming_insteadof(
     fake = FakeGit(urls=(rewritten, rewritten))
 
     with pytest.raises(DataBranchError, match=r"insteadOf"):
-        write(tmp_path, fake, monkeypatch, add={"a.json": source})
+        write(tmp_path, fake, monkeypatch, add={"deploys/a.json": source})
 
     assert fake.commands("push") == []
 
@@ -925,7 +1039,7 @@ def test_a_file_url_to_the_same_windows_path_is_allowed(
 ) -> None:
     fake = FakeGit(url=WINDOWS_URL, urls=(rewritten, rewritten))
 
-    assert write(tmp_path, fake, monkeypatch, add={"a.json": source}) == "commit1"
+    assert write(tmp_path, fake, monkeypatch, add={"deploys/a.json": source}) == "commit1"
 
 
 @pytest.mark.parametrize(
@@ -944,7 +1058,7 @@ def test_a_rewrite_to_another_windows_path_or_host_fails_naming_insteadof(
     fake = FakeGit(url=WINDOWS_URL, urls=(rewritten, rewritten))
 
     with pytest.raises(DataBranchError, match=r"insteadOf"):
-        write(tmp_path, fake, monkeypatch, add={"a.json": source})
+        write(tmp_path, fake, monkeypatch, add={"deploys/a.json": source})
 
     assert fake.commands("push") == []
 
@@ -955,7 +1069,7 @@ def test_a_file_url_to_the_same_posix_path_is_allowed(
     rewritten = "file:///srv/my%20repo.git"
     fake = FakeGit(url="/srv/my repo.git", urls=(rewritten, rewritten))
 
-    assert write(tmp_path, fake, monkeypatch, add={"a.json": source}) == "commit1"
+    assert write(tmp_path, fake, monkeypatch, add={"deploys/a.json": source}) == "commit1"
 
 
 def test_a_remote_that_is_no_configured_remote_name_fails_saying_so(
@@ -964,7 +1078,7 @@ def test_a_remote_that_is_no_configured_remote_name_fails_saying_so(
     fake = FakeGit(fails="config")
 
     with pytest.raises(DataBranchError, match="remote must be a configured remote name"):
-        write(tmp_path, fake, monkeypatch, add={"a.json": source})
+        write(tmp_path, fake, monkeypatch, add={"deploys/a.json": source})
 
     assert fake.commands("push") == []
 
@@ -974,7 +1088,7 @@ def test_a_server_refusing_the_tip_sha_is_fetched_by_branch_name(
 ) -> None:
     fake = FakeGit(sha_fetch_refused=True)
 
-    assert write(tmp_path, fake, monkeypatch, add={"a.json": source}) == "commit1"
+    assert write(tmp_path, fake, monkeypatch, add={"deploys/a.json": source}) == "commit1"
     assert [args[-1] for args in fake.commands("fetch")] == [TIP, f"refs/heads/{BRANCH}"]
     assert fake.commands("cat-file") == [["cat-file", "-e", f"{TIP}^{{commit}}"]]
     assert fake.commands("commit-tree") == [["commit-tree", "new-tree", "-p", TIP, "-m", "record"]]
@@ -986,7 +1100,7 @@ def test_a_tip_the_branch_no_longer_holds_fails_with_the_sha_fetch_error(
     fake = FakeGit(sha_fetch_refused=True, tip_gone=True)
 
     with pytest.raises(DataBranchError, match="unadvertised object"):
-        write(tmp_path, fake, monkeypatch, add={"a.json": source})
+        write(tmp_path, fake, monkeypatch, add={"deploys/a.json": source})
 
     assert len(sleeps) == 31
     assert fake.commands("push") == []

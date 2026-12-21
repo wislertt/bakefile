@@ -128,6 +128,7 @@ NO_WRITE = DataBranchWrite(None, ())
 _STALE_TIP_REASONS = ("[rejected] (non-fast-forward)", "[rejected] (fetch first)")
 # a missing ref makes `git ls-remote --exit-code` exit 2
 _NO_MATCHING_REF = 2
+_UNSAFE_NAME_CHARS = re.compile(r"[\\\x00-\x1f\x7f]")
 _SCP_LIKE = re.compile(r"(?:[^@/]+@)?(?P<host>[^:/]+):(?P<path>.*)")
 
 
@@ -144,6 +145,15 @@ class DataBranchError(Exception):
 class ExistingPathsError(Exception):
     def __init__(self, branch: str, paths: list[str]) -> None:
         super().__init__(f"Branch '{branch}' already holds other content at {', '.join(paths)}")
+        self.paths = paths
+
+
+class OutsideStorageFolderError(ValueError):
+    def __init__(self, branch: str, folder: str, paths: list[str]) -> None:
+        super().__init__(
+            f"Refused to write to branch '{branch}' outside its folder '{folder}/': "
+            + ", ".join(paths)
+        )
         self.paths = paths
 
 
@@ -204,6 +214,7 @@ def write_data_branch(
     ctx: Context,
     branch: str,
     *,
+    folder: str,
     message: str | Callable[[Sequence[str]], str],
     add: Mapping[str, Path] | None = None,
     delete: Callable[[TreeEntry], bool] | None = None,
@@ -212,6 +223,7 @@ def write_data_branch(
     identity: CommitIdentity = DEFAULT_IDENTITY,
     overwrite: bool = True,
 ) -> DataBranchWrite:
+    _refuse_outside(branch, folder, add)
     if ctx.dry_run:
         return NO_WRITE
     with tempfile.TemporaryDirectory(prefix="bake-data-branch-") as scratch:
@@ -222,7 +234,7 @@ def write_data_branch(
             tip = _fetch_tip(git, remote)
             if not overwrite and tip is not None:
                 _refuse_changed_paths(git, tip, blobs)
-            written = _commit(git, tip, blobs, delete, message)
+            written = _commit(git, tip, blobs, _inside_only(git, folder, delete), message)
             if written.commit is None:
                 return written
             rejection = _push(git, remote, written.commit)
@@ -236,6 +248,44 @@ def write_data_branch(
             branch,
             f"the push was still rejected after {MAX_ATTEMPTS} tries as the branch tip kept moving",
         )
+
+
+def _is_stored_inside(folder: str, path: str) -> bool:
+    parts = path.split("/")
+    return (
+        len(parts) > 1
+        and parts[0] == folder
+        and "\0" not in path
+        and all(part not in ("", ".", "..") for part in parts)
+    )
+
+
+def _is_inside(folder: str, path: str) -> bool:
+    # stricter than a stored name: no backslash, and no control character to break a record
+    return _is_stored_inside(folder, path) and not _UNSAFE_NAME_CHARS.search(path)
+
+
+def _refuse_outside(branch: str, folder: str, add: Mapping[str, Path] | None) -> None:
+    if not _is_inside(folder, f"{folder}/x"):
+        raise OutsideStorageFolderError(branch, folder, [folder])
+    if outside := sorted(path for path in add or {} if not _is_inside(folder, path)):
+        raise OutsideStorageFolderError(branch, folder, outside)
+
+
+def _inside_only(
+    git: _Git, folder: str, delete: Callable[[TreeEntry], bool] | None
+) -> Callable[[TreeEntry], bool] | None:
+    if delete is None:
+        return None
+
+    def checked(entry: TreeEntry) -> bool:
+        matched = delete(entry)
+        # a stored name may hold any character git allows, or prune would fail on it forever
+        if matched and not _is_stored_inside(folder, entry.path):
+            raise OutsideStorageFolderError(git.branch, folder, [entry.path])
+        return matched
+
+    return checked
 
 
 def _refuse_unsafe_branch(git: _Git, remote: str) -> None:

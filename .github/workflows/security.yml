@@ -2,8 +2,6 @@
 name: security
 on:
     push:
-        branches-ignore:
-            - bake-data
     workflow_dispatch:
     schedule:
         - cron: "0 4 * * *"

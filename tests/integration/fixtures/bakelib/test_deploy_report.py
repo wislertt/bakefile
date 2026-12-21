@@ -249,6 +249,22 @@ def test_an_entry_git_cannot_read_by_its_name_is_left_out_and_pruned(
     assert len(_stored(origin)) == (1 if prune else 2)
 
 
+def test_prune_deletes_a_stray_whose_name_holds_a_backslash(
+    tmp_path: Path, repo: Path, origin: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    deploy = _event("1.0.0", datetime.now(UTC).replace(microsecond=0))
+    _storage_branch(tmp_path, origin, {_canonical(deploy): deploy})
+    data = tmp_path / "data"
+    blob = _git(data, "rev-parse", f"HEAD:{_canonical(deploy)}")
+    _add_entry(data, f"100644 {blob}\tdeploys/a\\b.json".encode())
+    _push_data(tmp_path, origin, "backslash")
+
+    _report(repo, prune=True)
+
+    assert "- `deploys/a\\b.json`: " in capsys.readouterr().out
+    assert _stored(origin) == [_canonical(deploy)]
+
+
 def test_prune_leaves_a_file_rewritten_after_its_read(
     tmp_path: Path,
     repo: Path,

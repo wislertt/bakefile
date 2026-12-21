@@ -128,6 +128,7 @@ class RootDeployEventsSpace(_DeployUnitSpace, StorageBranchSetting, SubDeployUni
         written = write_data_branch(
             self.ctx,
             branch,
+            folder=STORAGE_FOLDER,
             message=f"chore(deploy-events): prune {file_count(len(doomed))} from {STORAGE_FOLDER}/",
             delete={stored.entries[path] for path in doomed}.__contains__,
             identity=ci.committer,

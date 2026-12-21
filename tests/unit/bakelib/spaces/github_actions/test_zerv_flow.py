@@ -3297,20 +3297,12 @@ class TestDeployEvents:
 
         assert both == _sync(RecordsBakefileDeploys, tmp_path / "root")
 
-    def test_security_scans_every_branch_but_the_storage_branch(self, tmp_path: Path) -> None:
+    # the orphan storage branch holds no workflow file, so a push to it starts no workflow
+    def test_security_scans_every_branch_the_storage_branch_included(self, tmp_path: Path) -> None:
         recorded = _sync(RecordsWithSecurity, tmp_path / "in")[SECURITY_WORKFLOW]
-        plain = _sync(SecurityWithDeploys, tmp_path / "out")[SECURITY_WORKFLOW]
 
-        assert yaml.safe_load(recorded)[True]["push"] == {"branches-ignore": ["bake-data"]}
-        assert yaml.safe_load(plain)[True]["push"] is None
-
-    def test_security_ignores_the_storage_branch_the_bakebook_names(self, tmp_path: Path) -> None:
-        class OwnBranch(RecordsWithSecurity):
-            bake_data_branch = "dora-data"
-
-        recorded = _sync(OwnBranch, tmp_path)[SECURITY_WORKFLOW]
-
-        assert yaml.safe_load(recorded)[True]["push"] == {"branches-ignore": ["dora-data"]}
+        assert recorded == _sync(SecurityWithDeploys, tmp_path / "out")[SECURITY_WORKFLOW]
+        assert yaml.safe_load(recorded)[True]["push"] is None
 
 
 class TestSharedWorkflows:

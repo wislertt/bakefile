@@ -87,7 +87,7 @@ Each line names the part of `spec.md` this spec replaces; the rest of `spec.md` 
 18. **Q-C: one event per `check-deploy` run**, naming the checks that ran and those that failed; it is `check-failed` when any failed. Recovery from a failed check ends at the next passing check run that covers the failed checks, or at the next deploy of that unit and Env.
 19. **Q-D: the root gets a stepped `check-deploy`.** Each step declares `units: set[str] | None` (`None` is every unit). The Env comes from `ENV`, as for units. A run records one event per covered unit, paired to that unit's latest deploy to that Env.
 20. **Q-F: the report shows deploy counts by source.** The branch does not matter: a local deploy counts like any other, marked local.
-21. **Q-G: `security.yml`'s `push` trigger ignores the storage branch.**
+21. **Q-G: `security.yml`'s `push` trigger ignores the storage branch.** Reversed on 2026-12-21: the storage branch is an orphan holding no workflow file, and GitHub runs a push's workflows from the pushed commit, so no workflow runs on its pushes and the filter is gone.
 22. **Q-H: a local event's fields**: `repo` from the `origin` remote's URL (owner/name), `ref` the current branch's ref, `from_pull_request` false, `run_id` a generated UUID; the `run_id` check accepts a UUID.
 23. **Q-J: both stay removed**: the `test_os_axis` block and the lighter-matrix recipe, since the lighter matrix was a principle mismatch. Done in ticket 14.
 24. **Q-I: a check pairs with the latest deploy** of its version, unit and Env at or before the check's time.
@@ -115,7 +115,7 @@ Each line names the part of `spec.md` this spec replaces; the rest of `spec.md` 
 - A push that fails locally moves the event to `.git/bake/deploy-events/` under the clone's common git dir, so every worktree of a clone shares it. The next record step in that clone pushes the pending events with its own and removes them once pushed. In CI the event is not kept: the step warns. Either way the deploy's exit code is unchanged.
 - `deploy_failure_reaches_users`, on the unit side: when `True`, a failed `deploy` phase records `deployed`, then `check-failed`, for the version it tried, and the command still fails. When `False` (default), a failed `deploy` phase records nothing, as today.
 - The new fields (`source`, `dirty`, and the check names from ticket 17) are optional, so events written before them still read. The schema stays 1 (decision 17); a later field that ships after the cleanup must raise it.
-- `security.yml`'s `push` trigger ignores the storage branch (decision 21), so a push with the user's credentials starts no scan there.
+- The storage branch is an orphan holding only `deploys/` files and no workflow, so no workflow runs on its pushes, with the user's credentials or `GITHUB_TOKEN`; `security.yml` keeps no filter for it (decision 21).
 - Removed: `bake record-deploy-events`, `record.py`'s refusals that exist only for it, `record-deploy-events.yml`, the `deploy-event-*` upload step and its artifact naming and the `deploy-events/` workspace folder. Each generated deploy job of an opted-in repo holds `contents: write` and keeps `fetch-depth: 0`.
 
 ### Check events (ticket 17)
@@ -146,7 +146,7 @@ The deploy job now pushes, so this replaces the threat model of `spec.md` for th
 - **Rulesets on `main` and the tags** stop that token from moving `main` or a release tag. `GitHubSettingsSpace` declares them for a repo that records deploy events (decision 27), and the Settings app applies them once `.github/settings.yml` reaches the default branch. A repo without the app, or without `GitHubSettingsSpace`, gives every deploy job the power to push `main`. The app deletes every ruleset the file does not list, so a repo's own rulesets are declared through `_get_github_rulesets()`.
 - **Fork pull requests never deploy.** Every deploying or writing job carries the own-repo gate, and a test enforces it (ticket 19); a fork's run gets no write token anyway, and `pull_request_target` is never used.
 - **A compromised dependency** in a deploy job, or a same-repo pull request's own code in a pre-release deploy job, can write anything to the storage branch: forge, rewrite or delete events, since a direct push replaces the record command's validation. The data is advisory and the branch's history keeps every version. It can also push any branch or tag no ruleset protects.
-- **Local runs push with the user's git credentials**, so a local event is as trusted as the user. A push to the storage branch made with the user's credentials, unlike one made with `GITHUB_TOKEN`, starts every workflow whose `push` trigger matches it, so `security.yml`'s `push` trigger ignores the storage branch (decision 21).
+- **Local runs push with the user's git credentials**, so a local event is as trusted as the user. A push to the storage branch starts no workflow, as the orphan branch holds no workflow file (decision 21).
 
 ## Testing Decisions
 
@@ -183,7 +183,6 @@ The deploy job now pushes, so this replaces the threat model of `spec.md` for th
     - `repo` from `origin`'s URL is the whole path on a URL with a host (`group/sub/name` on GitLab), the last two parts on a local path. A detached `HEAD` or an `origin` with no URL records the event with `ref` or `repo` empty and warns. A UUID `run_id` must be lowercase.
     - `dirty` is read once, when the steps are built, with `core.fsmonitor` and every configured clean filter off, and not on a dry run. A failed `git status` records `dirty: true` and warns.
     - A `dry_run` deploy job holds no `contents: write`, since it records nothing. A reusable deploy workflow gets the grant from its caller.
-    - `security.yml`'s ignore is the bakefile value `security_push_filter` inside the `workflow_keys` block, rendered only when the bakebook records deploy events. A repo that edited that block keeps its own text and must add the two lines.
     - The rulesets of decision 27 are `bake-default-branch` (`~DEFAULT_BRANCH`: deletion, non_fast_forward, pull_request with no review) and `bake-release-tags` (`refs/tags/v*.*.*` and `refs/tags/*@v*.*.*`, excluding the pre-release tags `refs/tags/v*.*.*-*` and `refs/tags/*@v*.*.*-*`: deletion, update; creation stays open for semantic-release, and a re-run pre-release job may force-push its tag). Both bypass the repo admin role. Not checked against the real Settings app.
     - `CiContext.trigger_problem()` and the `WORKFLOW_RUN_*` reading are gone with the record command; `from_pull_request(event_name)` gives the field, empty when the CI gave no event name.
     - `deploy-report` still prunes on every run until ticket 18.

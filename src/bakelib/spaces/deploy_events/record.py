@@ -113,7 +113,13 @@ def _write(ctx: Context, branch: str, batch: _Batch, identity: CommitIdentity) -
             local.write_text(event.to_json(), encoding="utf-8", newline="\n")
             add[path] = local
         write_data_branch(
-            ctx, branch, message=_commit_message, add=add, identity=identity, overwrite=False
+            ctx,
+            branch,
+            folder=STORAGE_FOLDER,
+            message=_commit_message,
+            add=add,
+            identity=identity,
+            overwrite=False,
         )
 
 

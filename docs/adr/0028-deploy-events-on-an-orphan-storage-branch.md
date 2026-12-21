@@ -9,7 +9,7 @@ An opted-in repo keeps its deploy events in plain git, on a storage branch (`bak
 - No workflow runs on `workflow_run` and no artifact carries events, so a deploy records as soon as the record step runs, before its file reaches the default branch.
 - A push that fails locally leaves the event in `.git/bake/deploy-events/` under the clone's common git dir, and the next record step in that clone pushes it. In CI it warns and the event is lost.
 - A fork's pull request writes nothing: every deploying or writing job carries the own-repo gate, and a test enforces it.
-- The branch never merges with `main`, so a pull request never shows it and `main`'s history stays code only. A push with the user's credentials starts workflows, unlike one with `GITHUB_TOKEN`, so `security.yml`'s `push` trigger ignores the storage branch.
+- The branch never merges with `main`, so a pull request never shows it and `main`'s history stays code only. GitHub runs a push's workflows from the pushed commit, and the branch holds no workflow file, so no push to it starts a workflow and no trigger needs to ignore it.
 - Every write is a non-force push, a compare-and-swap that retries from the new tip, so racing writers lose no file.
 - An org ruleset that enforces branch names needs the branch renamed through `bake_data_branch`; the setting has no `deploy_events_` prefix because later features may store other data on the same branch.
 

@@ -2,7 +2,6 @@ name: security
 {% editable workflow_keys %}
 on:
     push:
-        {{ bakefile.security_push_filter }}
     workflow_dispatch:
     schedule:
         - cron: "0 4 * * *"

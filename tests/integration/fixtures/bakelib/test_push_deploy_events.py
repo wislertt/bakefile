@@ -133,6 +133,27 @@ def test_github_actions_and_plain_ci_push_with_their_source(
     assert not (checkout / PENDING).exists()
 
 
+# GitHub runs a push's workflows from the pushed commit, so a branch holding none starts none
+def test_the_storage_branch_is_an_orphan_holding_only_events(remote: Path, checkout: Path) -> None:
+    workflow = checkout / ".github" / "workflows" / "security.yml"
+    workflow.parent.mkdir(parents=True)
+    workflow.write_text("on: push\n", encoding="utf-8")
+    git(checkout, "add", ".github")
+    git(checkout, "commit", "--quiet", "-m", "workflows")
+    git(checkout, "push", "--quiet", "origin", "HEAD:main")
+
+    assert deploy(checkout) == 0
+    first = git(remote, "rev-parse", BRANCH)
+    assert deploy(checkout, "check-deploy") == 0
+
+    assert git(remote, "rev-list", "--max-parents=0", BRANCH).splitlines() == [first]
+    assert git(remote, "rev-list", "--count", BRANCH) == "2"
+    for commit in git(remote, "rev-list", BRANCH).splitlines():
+        paths = git(remote, "ls-tree", "-r", "--name-only", commit).splitlines()
+        assert paths
+        assert all(path.startswith("deploys/") for path in paths), paths
+
+
 def test_a_refused_local_push_waits_for_the_next_run(remote: Path, checkout: Path) -> None:
     hook = refuse_pushes(remote)
 
