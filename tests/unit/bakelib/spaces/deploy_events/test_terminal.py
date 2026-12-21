@@ -1,10 +1,11 @@
 import io
+from dataclasses import replace
 from datetime import UTC, datetime
 
 import pytest
 
 from bake.ui import console
-from bakelib.spaces.deploy_events.report import build_report
+from bakelib.spaces.deploy_events.report import Note, build_report
 from bakelib.spaces.deploy_events.terminal import print_pruned, print_report
 from tests.unit.bakelib.spaces.deploy_events.test_report import (
     DECEMBER,
@@ -76,7 +77,7 @@ def test_the_report_lists_notes_and_only_the_sources_seen(
     assert out.startswith(
         "================ Deploy report 2026-12: Final figures ================\n"
     )
-    assert "  - Left out of lead time: 1 deploy with `lead_time_source: none`.\n" in out
+    assert "  - Left out of lead time: 1 deploy with lead_time_source: none.\n" in out
     assert (
         "  Env     From default branch    From PRs\n  pypi                      2           0\n"
         in out
@@ -149,3 +150,16 @@ def test_the_pruned_list_names_each_path_with_why(
         "  deploys/x                      misplaced",
         "=" * 70,
     ]
+
+
+def test_a_long_note_wraps_under_its_first_word(capsys: pytest.CaptureFixture[str]) -> None:
+    report = build_report(_two_units(), DECEMBER, WINDOW, NOW)
+    long = "Late regressions, in neither change fail rate nor rework: 1.0.0 fixed by #12, 20 days."
+    table = replace(report.tables[0], notes=(Note((long,)),))
+
+    print_report(replace(report, tables=(table,)))
+
+    assert (
+        "  - Late regressions, in neither change fail rate nor rework: 1.0.0 fixed by\n"
+        "    #12, 20 days.\n"
+    ) in capsys.readouterr().out

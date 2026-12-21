@@ -14,6 +14,7 @@ from .report import Metric, MetricsTable, Report, pruned_head
 
 _FIGURE = "bold cyan"
 _INDENT = (0, 0, 0, 2)
+_BULLET = "  - "
 
 
 def _separator() -> str:
@@ -55,7 +56,14 @@ def _metrics(table: MetricsTable) -> None:
     for metric in table.metrics:
         _echo(Text.assemble(f"  {metric.name:<{width}}  ", _value(metric)))
     for note in table.notes:
-        _echo(Text(f"  - {note}"))
+        _note(note.plain)
+
+
+def _note(note: str) -> None:
+    lines = Text(note).wrap(console.out, max(console.out.width - len(_BULLET), 1))
+    for index, line in enumerate(lines):
+        line.rstrip()
+        _echo(Text.assemble(" " * len(_BULLET) if index else _BULLET, line))
 
 
 def _breakdown(report: Report) -> None:

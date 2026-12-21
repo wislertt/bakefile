@@ -22,9 +22,9 @@ from bakelib.spaces.deploy_events.report import (
     Pair,
     Period,
     StoredEvents,
+    build_report,
     deploys_per_env,
     dora_metrics,
-    figures,
     month_period,
     prune_paths,
     read_stored_events,
@@ -1224,7 +1224,7 @@ def test_figures_are_final_once_the_fix_window_after_the_month_has_passed(
 ) -> None:
     november = month_period("2026-11", now)
 
-    assert figures(november, now, timedelta(days=window_days)) == expected
+    assert build_report([], november, timedelta(days=window_days), now).figures == expected
     assert render_report([], november, timedelta(days=window_days), now).startswith(
         f"## Deploy report for 2026-11: {expected}\n"
     )

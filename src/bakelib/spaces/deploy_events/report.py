@@ -518,12 +518,29 @@ class Metric(NamedTuple):
         return self.figure + self.detail
 
 
+class Code(NamedTuple):
+    text: str
+
+
+@dataclass(frozen=True)
+class Note:
+    parts: tuple[str | Code, ...]
+
+    @property
+    def plain(self) -> str:
+        return "".join(part.text if isinstance(part, Code) else part for part in self.parts)
+
+    @property
+    def markdown(self) -> str:
+        return "".join(f"`{part.text}`" if isinstance(part, Code) else part for part in self.parts)
+
+
 @dataclass(frozen=True)
 class MetricsTable:
     heading: str
     production: bool
     metrics: tuple[Metric, ...]
-    notes: tuple[str, ...] = ()
+    notes: tuple[Note, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -554,27 +571,25 @@ class Report:
         return len({pair.unit for pair in self.per_env}) > 1
 
 
-def _rate(part: int, whole: int) -> Metric:
-    return (
-        Metric("", f"{part / whole:.0%}", f" ({part} of {whole})") if whole else Metric("", "n/a")
-    )
+def _rate(part: int, whole: int) -> tuple[str, str]:
+    return (f"{part / whole:.0%}", f" ({part} of {whole})") if whole else ("n/a", "")
 
 
 def _plural(count: int, one: str, many: str) -> str:
     return f"{count} {one if count == 1 else many}"
 
 
-def _over(values: list[timedelta], one: str, many: str) -> Metric:
+def _over(values: list[timedelta], one: str, many: str) -> tuple[str, str]:
     if not values:
-        return Metric("", "n/a")
-    return Metric("", _duration(_median(values)), f" over {_plural(len(values), one, many)}")
+        return "n/a", ""
+    return _duration(_median(values)), f" over {_plural(len(values), one, many)}"
 
 
 def _metrics(metrics: DoraMetrics) -> tuple[Metric, ...]:
     recovered = [f.recovered_at - f.deploy.time for f in metrics.failures if f.recovered_at]
     deploys = "deploy" if metrics.deploys == 1 else "deploys"
     values = [
-        ("Deployment frequency", Metric("", str(metrics.deploys), f" {deploys}")),
+        ("Deployment frequency", (str(metrics.deploys), f" {deploys}")),
         ("Lead time for changes (median)", _over(list(metrics.lead_times), "change", "changes")),
         ("Change fail rate", _rate(len(metrics.failures), metrics.deploys)),
         (
@@ -583,29 +598,38 @@ def _metrics(metrics: DoraMetrics) -> tuple[Metric, ...]:
         ),
         ("Rework rate", _rate(metrics.rework, metrics.deploys)),
     ]
-    return tuple(metric._replace(name=name) for name, metric in values)
+    return tuple(Metric(name, *value) for name, value in values)
 
 
-def _notes(metrics: DoraMetrics) -> list[str]:
+def _note(*parts: str | Code) -> Note:
+    return Note(parts)
+
+
+def _notes(metrics: DoraMetrics) -> list[Note]:
     notes = []
     if metrics.deploys_without_lead_time:
         deploys = _plural(metrics.deploys_without_lead_time, "deploy", "deploys")
-        notes.append(f"Left out of lead time: {deploys} with `lead_time_source: none`.")
+        notes.append(
+            _note(f"Left out of lead time: {deploys} with ", Code("lead_time_source: none"), ".")
+        )
     if metrics.changes_without_time:
         changes = _plural(metrics.changes_without_time, "change", "changes")
-        notes.append(f"Left out of lead time: {changes} with no first-commit time.")
+        notes.append(_note(f"Left out of lead time: {changes} with no first-commit time."))
     if metrics.dirty_deploys:
         deploys = _plural(metrics.dirty_deploys, "dirty deploy", "dirty deploys")
-        notes.append(f"Left out of lead time: {deploys}, from a tree with uncommitted changes.")
+        notes.append(
+            _note(f"Left out of lead time: {deploys}, from a tree with uncommitted changes.")
+        )
     if unrecovered := [f.deploy for f in metrics.failures if f.recovered_at is None]:
-        notes.append(f"Not recovered yet: {', '.join(str(d.version) for d in unrecovered)}.")
+        versions = ", ".join(str(d.version) for d in unrecovered)
+        notes.append(_note(f"Not recovered yet: {versions}."))
     if metrics.late_regressions:
         listed = "; ".join(_late_regression(late) for late in metrics.late_regressions)
-        notes.append(f"Late regressions, in neither change fail rate nor rework: {listed}.")
+        notes.append(_note(f"Late regressions, in neither change fail rate nor rework: {listed}."))
     if metrics.unreadable_versions:
         listed = ", ".join(metrics.unreadable_versions)
         notes.append(
-            f"Left out of the rollback rule: {listed}, which zerv cannot render as SemVer."
+            _note(f"Left out of the rollback rule: {listed}, which zerv cannot render as SemVer.")
         )
     return notes
 
@@ -616,10 +640,6 @@ def _late_regression(late: LateRegression) -> str:
     # rounded up, so a late gap never reads as inside the window
     days = -(-(late.fix.time - late.release.time) // timedelta(days=1))
     return f"{late.release.version} fixed by {fix}, {_plural(days, 'day', 'days')} after its deploy"
-
-
-def figures(period: Period, now: datetime, fix_window: timedelta) -> str:
-    return _skeleton(period, now, fix_window).figures
 
 
 def _skeleton(period: Period, now: datetime, fix_window: timedelta) -> Report:
@@ -679,7 +699,7 @@ def _markdown_table(table: MetricsTable) -> list[str]:
         "| --- | --- |",
         *(f"| {metric.name} | {metric.value} |" for metric in table.metrics),
         "",
-        *(f"- {note}" for note in table.notes),
+        *(f"- {note.markdown}" for note in table.notes),
         *[""] * bool(table.notes),
     ]
 
