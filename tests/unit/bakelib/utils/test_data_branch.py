@@ -16,6 +16,7 @@ from bakelib.utils.data_branch import (
     DataBranchError,
     DataBranchWrite,
     ExistingPathsError,
+    TreeEntry,
     branch_tip,
     run_git,
     write_data_branch,
@@ -27,9 +28,16 @@ MOVED = "b" * 40
 SCRUBBED = (
     "GIT_DIR",
     "GIT_WORK_TREE",
+    "GIT_COMMON_DIR",
     "GIT_OBJECT_DIRECTORY",
     "GIT_ALTERNATE_OBJECT_DIRECTORIES",
     "GIT_NAMESPACE",
+    "GIT_CEILING_DIRECTORIES",
+    "GIT_DISCOVERY_ACROSS_FILESYSTEM",
+    "GIT_ICASE_PATHSPECS",
+    "GIT_GLOB_PATHSPECS",
+    "GIT_NOGLOB_PATHSPECS",
+    "GIT_LITERAL_PATHSPECS",
     "GIT_CONFIG_PARAMETERS",
     "GIT_CONFIG_COUNT",
     "GIT_CONFIG_GLOBAL",
@@ -163,9 +171,8 @@ class FakeGit:
                     ),
                 )
             case "ls-tree" if "--name-only" not in args:
-                return done(0, self.held)
-            case "ls-tree":
-                return done(0, self.listed)
+                listed = (f"100644 blob x\t{path}\0" for path in self.listed.split("\0") if path)
+                return done(0, self.held or "".join(listed))
             case "write-tree":
                 return done(0, self.tree + "\n")
             case "rev-parse":
@@ -218,7 +225,7 @@ def write(
     *,
     branch: str = BRANCH,
     add: dict[str, Path] | None = None,
-    delete: Callable[[str], bool] | None = None,
+    delete: Callable[[TreeEntry], bool] | None = None,
     overwrite: bool = True,
 ) -> str | None:
     ctx = context(chdir=tmp_path)
@@ -489,7 +496,11 @@ def test_add_and_delete_together_pass_the_tree_check(
     fake = FakeGit(listed="old/a.json\0keep/b.json\0")
 
     commit = write(
-        tmp_path, fake, monkeypatch, add={"new.json": source}, delete=lambda p: p.startswith("old/")
+        tmp_path,
+        fake,
+        monkeypatch,
+        add={"new.json": source},
+        delete=lambda e: e.path.startswith("old/"),
     )
 
     assert commit == "commit1"
@@ -522,10 +533,24 @@ def test_delete_predicate_removes_only_matched_paths_of_the_tip(
 ) -> None:
     fake = FakeGit(listed="old/a.json\0keep/b.json\0old/c.json\0")
 
-    write(tmp_path, fake, monkeypatch, delete=lambda path: path.startswith("old/"))
+    write(tmp_path, fake, monkeypatch, delete=lambda entry: entry.path.startswith("old/"))
 
     assert fake.commands("update-index") == [["update-index", "--force-remove", "-z", "--stdin"]]
     assert fake.stdin_of("update-index") == ["old/a.json\0old/c.json\0"]
+
+
+def test_delete_predicate_sees_each_entry_s_type_and_object_of_the_tip(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fake = FakeGit(
+        listed="old/a.json\0old/sub\0",
+        held="100644 blob new\told/a.json\x00160000 commit c1\told/sub\0",
+    )
+    read = {TreeEntry("old/a.json", "blob", "old"), TreeEntry("old/sub", "commit", "c1")}
+
+    write(tmp_path, fake, monkeypatch, delete=read.__contains__)
+
+    assert fake.stdin_of("update-index") == ["old/sub\0"]
 
 
 def test_delete_predicate_matching_nothing_updates_no_index(
@@ -577,13 +602,12 @@ def test_without_overwrite_a_first_write_lists_no_tip(
     assert fake.commands("ls-tree") == [["ls-tree", "-r", "-z", "--name-only", "new-tree"]]
 
 
-def test_overwrite_by_default_lists_no_held_content(
+def test_overwrite_by_default_writes_over_held_content(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, source: Path
 ) -> None:
     fake = FakeGit(held="100644 blob other\tdeploys/a.json\0")
 
     assert write(tmp_path, fake, monkeypatch, add={"deploys/a.json": source})
-    assert ["ls-tree", "-r", "-z", TIP] not in fake.commands("ls-tree")
 
 
 def test_absent_branch_with_nothing_to_add_runs_no_write(
@@ -647,8 +671,8 @@ def test_remote_rejection_after_the_tip_moved_is_retried(
 
 class RacedGit(FakeGit):
     def _answer(self, args: list[str], stdin: str) -> subprocess.CompletedProcess[str]:
-        if args[:4] == ["ls-tree", "-r", "-z", "--name-only"] and args[-1] == MOVED:
-            return done(0, "deploys/b.json\0")
+        if args[0] == "ls-tree" and args[-1] == MOVED:
+            return done(0, "100644 blob x\tdeploys/b.json\0")
         return super()._answer(args, stdin)
 
 
@@ -805,7 +829,8 @@ class SharedRemote:
                 self.paths[tree] = frozenset(self.index[index])
                 return done(0, tree + "\n")
             case "ls-tree":
-                return done(0, "".join(f"{path}\0" for path in sorted(self.paths[args[-1]])))
+                entry = "{}\0" if "--name-only" in args else "100644 blob x\t{}\0"
+                return done(0, "".join(map(entry.format, sorted(self.paths[args[-1]]))))
             case "rev-parse":
                 return done(0, self.tree_of[args[1].removesuffix("^{tree}")] + "\n")
             case "commit-tree":

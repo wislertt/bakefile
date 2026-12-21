@@ -4,14 +4,13 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 
 from bake import Context
-from bakelib.spaces.base.deployable import DEFAULT_UNIT
 from bakelib.spaces.github_actions.ci_context import is_github_pull_request
 from bakelib.utils.data_branch import UPLOAD_PACK, branch_tip, run_git
 
-from .event import Change, DeployEvent, is_fix
+from .event import Change, DeployEvent, check_run_id, is_fix
+from .record import STORAGE_FOLDER
 from .regressed_in import TAG_FORM, TRAILER, trailer_values
 
-STORAGE_FOLDER = "deploys"
 MERGE_SOURCE = "merge"
 PULL_REQUEST_SOURCE = "pull-request"
 AUTHOR_DATE_SOURCE = "author-date"
@@ -19,7 +18,6 @@ AUTHOR_DATE_SOURCE = "author-date"
 _SQUASH_PR = re.compile(r"\(#(\d+)\)$", re.ASCII)
 _MERGE_PR = re.compile(r"^Merge pull request #(\d+) ", re.ASCII)
 _DEPLOYED = "-deployed-"
-_RUN_ID_FILE = re.compile(r"\d{1,20}\.json", re.ASCII)
 _FETCH = ("fetch", "--quiet", "--no-tags", UPLOAD_PACK, "origin")
 
 
@@ -132,8 +130,17 @@ def _is_deployed_file(name: str) -> bool:
         bool(found)
         and "\n" not in stem
         and "-" in stem[1:-1]
-        and _RUN_ID_FILE.fullmatch(run_file) is not None
+        and run_file.endswith(".json")
+        and _is_run_id(run_file.removesuffix(".json"))
     )
+
+
+def _is_run_id(value: str) -> bool:
+    try:
+        check_run_id(value)
+    except ValueError:
+        return False
+    return True
 
 
 def is_from_pull_request(event: DeployEvent) -> bool:
@@ -149,11 +156,8 @@ def _last_deploy(
     tip = fetch_storage_tip(git, branch)
     if tip is None:
         return None
-    folders = [f"{STORAGE_FOLDER}/{unit}/{env}/"]
-    if unit == DEFAULT_UNIT:
-        # events stored before the unit sit at deploys/<env>/ and read as unit default
-        folders.append(f"{STORAGE_FOLDER}/{env}/")
-    listed = git.out("ls-tree", "-r", "-z", "--name-only", tip, "--", *folders)
+    folder = f"{STORAGE_FOLDER}/{unit}/{env}/"
+    listed = git.out("ls-tree", "-r", "-z", "--name-only", tip, "--", folder)
     paths = set(filter(None, listed.split("\0")))
     # names start with the UTC time, and a blob:none checkout fetches each file it reads
     for path in sorted(paths, key=lambda path: path.rpartition("/")[2], reverse=True):
@@ -164,7 +168,6 @@ def _last_deploy(
         except ValueError as exc:
             git.warnings.append(f"skipped the unreadable deploy event {path}: {exc}")
             continue
-        # deploys/<env>/ also holds the folders of a unit named <env>
         mine = (event.unit, event.env, event.production) == (unit, env, production)
         # a pull request's head is not on main, and main ships its changes again
         shipped = (

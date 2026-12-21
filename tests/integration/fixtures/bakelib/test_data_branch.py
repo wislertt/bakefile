@@ -102,7 +102,7 @@ def test_later_write_keeps_existing_files_and_deletes_only_matched_paths(
     write(
         checkout,
         add={"deploys/pypi/new.json": event(tmp_path, "new.json")},
-        delete=lambda path: path.endswith("old.json"),
+        delete=lambda entry: entry.path.endswith("old.json"),
     )
 
     assert files_on_branch(remote) == ["deploys/pypi/keep.json", "deploys/pypi/new.json"]
@@ -150,10 +150,14 @@ def test_inherited_git_variables_change_nothing(
     with monkeypatch.context() as env:
         env.setenv("GIT_DIR", str(decoy / ".git"))
         env.setenv("GIT_WORK_TREE", str(decoy))
+        env.setenv("GIT_COMMON_DIR", str(decoy / ".git"))
         env.setenv("GIT_INDEX_FILE", str(tmp_path / "decoy-index"))
         env.setenv("GIT_OBJECT_DIRECTORY", str(tmp_path / "decoy-objects"))
         env.setenv("GIT_ALTERNATE_OBJECT_DIRECTORIES", str(tmp_path / "decoy-alternates"))
         env.setenv("GIT_NAMESPACE", "decoy")
+        env.setenv("GIT_CEILING_DIRECTORIES", str(checkout.parent))
+        env.setenv("GIT_DISCOVERY_ACROSS_FILESYSTEM", "0")
+        env.setenv("GIT_ICASE_PATHSPECS", "1")
         write(checkout, add={"deploys/pypi/a.json": source})
 
     assert files_on_branch(remote) == ["deploys/pypi/a.json"]
@@ -375,7 +379,9 @@ def test_add_replacing_a_deleted_file_with_a_folder_lands(
     write(checkout, add={"deploys": event(tmp_path, "a.json")})
 
     write(
-        checkout, add={"deploys/x.json": event(tmp_path, "b.json")}, delete=lambda p: p == "deploys"
+        checkout,
+        add={"deploys/x.json": event(tmp_path, "b.json")},
+        delete=lambda e: e.path == "deploys",
     )
 
     assert files_on_branch(remote) == ["deploys/x.json"]
@@ -472,7 +478,7 @@ def test_rejected_push_rebuilds_from_the_new_tip_and_lands(
         BRANCH,
         message="prune",
         add={"deploys/pypi/mine.json": event(tmp_path, "mine.json")},
-        delete=lambda path: path.endswith("old.json"),
+        delete=lambda entry: entry.path.endswith("old.json"),
         cwd=checkout,
     )
 
@@ -504,7 +510,7 @@ def test_prune_racing_writers_keeps_every_new_file(
 
     def job(number: int) -> str | None:
         if number == 0:
-            return write(checkout, delete=lambda path: path.startswith("old/"))
+            return write(checkout, delete=lambda entry: entry.path.startswith("old/"))
         name = f"new/{number}.json"
         return write(clones[number % 2], add={name: event(tmp_path, f"new{number}.json")})
 

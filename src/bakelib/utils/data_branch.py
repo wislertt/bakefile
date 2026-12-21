@@ -22,10 +22,17 @@ BACKOFF_CAP_SECONDS = 4.0
 _SCRUBBED_ENV = (
     "GIT_DIR",
     "GIT_WORK_TREE",
+    "GIT_COMMON_DIR",
     "GIT_INDEX_FILE",
     "GIT_OBJECT_DIRECTORY",
     "GIT_ALTERNATE_OBJECT_DIRECTORIES",
     "GIT_NAMESPACE",
+    "GIT_CEILING_DIRECTORIES",
+    "GIT_DISCOVERY_ACROSS_FILESYSTEM",
+    "GIT_ICASE_PATHSPECS",
+    "GIT_GLOB_PATHSPECS",
+    "GIT_NOGLOB_PATHSPECS",
+    "GIT_LITERAL_PATHSPECS",
     "GIT_CONFIG_PARAMETERS",
     "GIT_CONFIG_COUNT",
     # unset, not emptied: the user's own global and system config hold the credential helper
@@ -51,6 +58,8 @@ _FIXED_ENV = {
 # a config value of these is a program git runs, so the options name the default one
 UPLOAD_PACK = "--upload-pack=git-upload-pack"
 _RECEIVE_PACK = "--receive-pack=git-receive-pack"
+# a tree path is bytes, so a name that is not UTF-8 survives the round trip back to git
+_PATH_DECODING = "surrogateescape"
 _SAFE_CONFIG = (
     "-c",
     "core.fsmonitor=false",
@@ -66,7 +75,9 @@ def _scrubbed_git_env() -> dict[str, str | None]:
     return dict.fromkeys([*_SCRUBBED_ENV, *inherited]) | _FIXED_ENV
 
 
-def run_git(ctx: Context, *args: str, check: bool = False) -> subprocess.CompletedProcess[str]:
+def run_git(
+    ctx: Context, *args: str, check: bool = False, paths: bool = False
+) -> subprocess.CompletedProcess[str]:
     # hooksPath on no folder, so a git call that writes the index runs no hook
     return ctx.run(
         ["git", "-c", f"core.hooksPath={os.devnull}", *_SAFE_CONFIG, *args],
@@ -77,9 +88,29 @@ def run_git(ctx: Context, *args: str, check: bool = False) -> subprocess.Complet
         color=False,
         dry_run=False,
         env=_scrubbed_git_env(),
+        decode_errors=_PATH_DECODING if paths else "replace",
         # the fixed hardening flags would crowd the failing git subcommand out of the error line
         echo_cmd=" ".join(["git", *map(_without_credentials, args)]),
     )
+
+
+class TreeEntry(NamedTuple):
+    path: str
+    object_type: str
+    object_id: str
+
+
+def tree_entries(listed: str) -> dict[str, TreeEntry]:
+    entries = {}
+    for line in filter(None, listed.split("\0")):
+        info, _, path = line.partition("\t")
+        _, object_type, object_id = info.split()
+        entries[path] = TreeEntry(path, object_type, object_id)
+    return entries
+
+
+def shown_path(path: str) -> str:
+    return path.encode(errors=_PATH_DECODING).decode(errors="backslashreplace")
 
 
 class CommitIdentity(NamedTuple):
@@ -135,7 +166,7 @@ class _Git:
         self.scratch = scratch
 
     def run(
-        self, *args: str, index: bool = False, stdin: Path | None = None
+        self, *args: str, index: bool = False, stdin: Path | None = None, paths: bool = False
     ) -> subprocess.CompletedProcess[str]:
         env = _scrubbed_git_env() | self.identity
         if index:
@@ -152,17 +183,20 @@ class _Git:
                 cwd=self.cwd,
                 env=env,
                 stdin=handle,
+                decode_errors=_PATH_DECODING if paths else "replace",
             )
 
-    def out(self, *args: str, index: bool = False, stdin: Path | None = None) -> str:
-        result = self.run(*args, index=index, stdin=stdin)
+    def out(
+        self, *args: str, index: bool = False, stdin: Path | None = None, paths: bool = False
+    ) -> str:
+        result = self.run(*args, index=index, stdin=stdin, paths=paths)
         if result.returncode != 0:
             raise DataBranchError(self.branch, f"git {args[0]} failed: {result.stderr.strip()}")
         return result.stdout.strip()
 
     def stdin_file(self, name: str, items: list[str], end: str = "\0") -> Path:
         path = self.scratch / name
-        path.write_bytes("".join(f"{item}{end}" for item in items).encode())
+        path.write_bytes("".join(f"{item}{end}" for item in items).encode(errors=_PATH_DECODING))
         return path
 
 
@@ -172,7 +206,7 @@ def write_data_branch(
     *,
     message: str | Callable[[Sequence[str]], str],
     add: Mapping[str, Path] | None = None,
-    delete: Callable[[str], bool] | None = None,
+    delete: Callable[[TreeEntry], bool] | None = None,
     remote: str = "origin",
     cwd: Path | None = None,
     identity: CommitIdentity = DEFAULT_IDENTITY,
@@ -342,7 +376,7 @@ def _commit(
     git: _Git,
     tip: str | None,
     blobs: Mapping[str, str],
-    delete: Callable[[str], bool] | None,
+    delete: Callable[[TreeEntry], bool] | None,
     message: str | Callable[[Sequence[str]], str],
 ) -> DataBranchWrite:
     if tip is None and not blobs:
@@ -356,12 +390,16 @@ def _commit(
 
 
 def _build_tree(
-    git: _Git, tip: str | None, blobs: Mapping[str, str], delete: Callable[[str], bool] | None
+    git: _Git,
+    tip: str | None,
+    blobs: Mapping[str, str],
+    delete: Callable[[TreeEntry], bool] | None,
 ) -> tuple[str, tuple[str, ...]]:
     git.index.unlink(missing_ok=True)
     git.out("read-tree", tip if tip is not None else "--empty", index=True)
-    kept = _tree_paths(git, tip) if tip is not None else set()
-    removals = sorted(path for path in kept if delete(path)) if delete is not None else []
+    held = _tree_entries(git, tip) if tip is not None else {}
+    kept = set(held)
+    removals = sorted(p for p, entry in held.items() if delete(entry)) if delete is not None else []
     if removals:
         stdin = git.stdin_file("removals", removals)
         git.out("update-index", "--force-remove", "-z", "--stdin", index=True, stdin=stdin)
@@ -375,18 +413,18 @@ def _build_tree(
 
 
 def _refuse_changed_paths(git: _Git, tip: str, blobs: Mapping[str, str]) -> None:
-    held: dict[str, str] = {}
-    for entry in filter(None, git.out("ls-tree", "-r", "-z", tip).split("\0")):
-        info, _, path = entry.partition("\t")
-        held[path] = info.split()[-1]
+    held = {path: entry.object_id for path, entry in _tree_entries(git, tip).items()}
     if changed := sorted(path for path, sha in blobs.items() if held.get(path, sha) != sha):
         raise ExistingPathsError(git.branch, changed)
 
 
+def _tree_entries(git: _Git, tree: str) -> dict[str, TreeEntry]:
+    return tree_entries(git.out("ls-tree", "-r", "-z", tree, paths=True))
+
+
 def _tree_paths(git: _Git, tree: str) -> set[str]:
-    return {
-        path for path in git.out("ls-tree", "-r", "-z", "--name-only", tree).split("\0") if path
-    }
+    listed = git.out("ls-tree", "-r", "-z", "--name-only", tree, paths=True)
+    return {path for path in listed.split("\0") if path}
 
 
 def _refuse_unasked_changes(

@@ -3241,7 +3241,7 @@ class TestDeployEvents:
         assert _step(report["jobs"]["deploy-report"], "deploy-report") == {
             "name": "deploy-report",
             "env": {"MONTH": "${{ inputs.month }}"},
-            "run": 'bake deploy-report ${MONTH:+--month "$MONTH"}',
+            "run": 'bake deploy-report --prune ${MONTH:+--month "$MONTH"}',
         }
 
     def test_a_dry_run_deploy_job_records_nothing_so_holds_no_write(self, tmp_path: Path) -> None:

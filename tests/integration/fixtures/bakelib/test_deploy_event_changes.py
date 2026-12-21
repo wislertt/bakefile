@@ -191,12 +191,16 @@ def test_the_range_starts_at_the_newest_production_deploy_under_head(
         tmp_path,
         origin,
         {
-            "deploys/pypi/20261203T000000Z-1.0.1-deployed-1.json": _event(history["squash"], 3),
-            "deploys/pypi/20261205T000000Z-1.1.0-deployed-2.json": _event(history["merge"], 5),
-            "deploys/pypi/20261208T000000Z-1.2.0rc1-deployed-3.json": _event(
+            "deploys/default/pypi/20261203T000000Z-1.0.1-deployed-1.json": _event(
+                history["squash"], 3
+            ),
+            "deploys/default/pypi/20261205T000000Z-1.1.0-deployed-2.json": _event(
+                history["merge"], 5
+            ),
+            "deploys/default/pypi/20261208T000000Z-1.2.0rc1-deployed-3.json": _event(
                 history["integration"], 8, version="1.2.0rc1", production=False
             ),
-            "deploys/pypi/20261209T000000Z-1.1.1-deployed-4.json": _event(rewritten, 9),
+            "deploys/default/pypi/20261209T000000Z-1.1.1-deployed-4.json": _event(rewritten, 9),
             "deploys/npm/20261209T000000Z-1.1.1-deployed-5.json": _event(
                 history["integration"], 9, env="npm"
             ),
@@ -214,7 +218,7 @@ def test_the_range_starts_at_the_newest_production_deploy_under_head(
 def test_the_range_starts_at_a_deploy_whose_file_name_git_quotes(
     tmp_path: Path, origin: Path, history: dict[str, str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    name = "deploys/pypi/20261205T000000Z-1.1.0-\u00e9-deployed-2.json"
+    name = "deploys/default/pypi/20261205T000000Z-1.1.0-\u00e9-deployed-2.json"
     _storage_branch(tmp_path, origin, {name: _event(history["merge"], 5)})
 
     shipped = _shipped(_clone(tmp_path, origin), monkeypatch)

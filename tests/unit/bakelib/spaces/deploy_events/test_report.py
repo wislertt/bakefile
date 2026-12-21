@@ -1,3 +1,4 @@
+import json
 import subprocess
 from collections.abc import Generator
 from datetime import UTC, datetime, timedelta
@@ -14,7 +15,10 @@ from bake.ui.logger import strip_ansi
 from bakelib.spaces.deploy_events import RootDeployEventsSpace
 from bakelib.spaces.deploy_events import space as space_module
 from bakelib.spaces.deploy_events.event import Change, DeployEvent
+from bakelib.spaces.deploy_events.record import storage_path
 from bakelib.spaces.deploy_events.report import (
+    MISPLACED,
+    UNREADABLE,
     Pair,
     Period,
     StoredEvents,
@@ -22,7 +26,7 @@ from bakelib.spaces.deploy_events.report import (
     dora_metrics,
     figures,
     month_period,
-    old_event_paths,
+    prune_paths,
     read_stored_events,
     render_report,
 )
@@ -30,6 +34,7 @@ from bakelib.spaces.github_actions import ZERV_FLOW_PYTHON_LIB, ZervFlowGitHubAc
 from bakelib.spaces.github_actions.ci_context import GitHubActionsContext
 from bakelib.spaces.github_actions.zerv_flow import DEPLOY_REPORT
 from bakelib.spaces.python import PythonLibSpace
+from bakelib.utils.data_branch import DataBranchWrite, TreeEntry
 from tests.utils.git import without_git_options
 
 WINDOW = timedelta(days=14)
@@ -90,6 +95,27 @@ def _event(
 
 def _deployed(version: str | None, day: int, month: int = 12, **fields: Any) -> DeployEvent:
     return _event("deployed", version, day, month, **fields)
+
+
+class _NamedChecks(DeployEvent):
+    checks: tuple[str, ...] = ()
+    failed_checks: tuple[str, ...] = ()
+
+
+# a check run that names its checks, as check-deploy records them
+def _named(
+    kind: str,
+    version: str,
+    day: int,
+    *,
+    ran: tuple[str, ...],
+    failed: tuple[str, ...] = (),
+    **fields: Any,
+) -> DeployEvent:
+    event = _event(kind, version, day, **fields)
+    return _NamedChecks.model_validate(
+        event.model_dump(by_alias=True) | {"checks": ran, "failed_checks": failed}
+    )
 
 
 def _change(day: int, month: int = 12) -> Change:
@@ -186,6 +212,24 @@ class TestLeadTime:
         assert metrics.deploys_without_lead_time == 2
         assert metrics.changes_without_time == 1
 
+    def test_a_dirty_deploy_counts_in_frequency_and_failures_but_not_lead_time(self) -> None:
+        events = [
+            _deployed("1.0.0", 10, changes=(_change(9),)),
+            _deployed("1.1.0", 11, run_id="2", dirty=True, lead_time_source="none", source="local"),
+            _event("check-failed", "1.1.0", 11, hour=1, run_id="2"),
+        ]
+
+        metrics = dora_metrics(events, DECEMBER, WINDOW)
+        report = render_report(events, DECEMBER, WINDOW, NOW)
+
+        assert (metrics.deploys, len(metrics.failures)) == (2, 1)
+        assert metrics.lead_times == (timedelta(days=1),)
+        assert (metrics.dirty_deploys, metrics.deploys_without_lead_time) == (1, 0)
+        assert (
+            "- Left out of lead time: 1 dirty deploy, from a tree with uncommitted changes.\n"
+            in report
+        )
+
 
 def _failures(events: list[DeployEvent]) -> dict[str | None, datetime | None]:
     failures = dora_metrics(events, DECEMBER, WINDOW).failures
@@ -247,26 +291,96 @@ class TestChangeFailures:
         assert _failures(events) == {"1.0.0": _at(5)}
         assert metrics.deploys == 3
 
-    def test_recovery_ends_at_a_later_passing_deploy_after_the_fix(self) -> None:
+    def test_the_next_deploy_ends_a_failed_check_s_recovery_even_when_it_fails(self) -> None:
         events = [
             _deployed("1.0.0", 2),
             _event("check-failed", "1.0.0", 2),
-            _deployed("1.0.1", 3, fixes=("v1.0.0",)),
+            _deployed("1.0.1", 3),
             _event("check-failed", "1.0.1", 3),
             _deployed("1.0.2", 6),
             _event("check-passed", "1.0.2", 6),
         ]
 
-        assert _failures(events)["1.0.0"] == _at(6)
+        assert _failures(events) == {"1.0.0": _at(3), "1.0.1": _at(6)}
 
-    def test_a_failed_check_with_no_passing_deploy_after_it_has_not_recovered(self) -> None:
+    def test_a_failed_check_with_no_later_run_or_deploy_has_not_recovered(self) -> None:
+        events = [_deployed("1.0.0", 2), _event("check-failed", "1.0.0", 2)]
+
+        assert _failures(events) == {"1.0.0": None}
+
+    def test_a_later_passing_run_of_the_same_deploy_ends_the_recovery(self) -> None:
+        events = [
+            _deployed("1.0.0", 2, run_id="11"),
+            _event("check-failed", "1.0.0", 2, hour=1, run_id="11"),
+            _event("check-passed", "1.0.0", 2, hour=5, run_id="12"),
+            _deployed("1.0.1", 4, run_id="13"),
+        ]
+
+        assert _failures(events) == {"1.0.0": _at(2, hour=5)}
+
+    def test_a_passing_run_before_the_failed_one_ends_no_recovery(self) -> None:
         events = [
             _deployed("1.0.0", 2),
-            _event("check-failed", "1.0.0", 2),
-            _deployed("1.0.1", 3, fixes=("v1.0.0",)),
+            _event("check-passed", "1.0.0", 2, hour=1, run_id="12"),
+            _event("check-failed", "1.0.0", 2, hour=2, run_id="13"),
         ]
 
         assert _failures(events) == {"1.0.0": None}
+
+    @pytest.mark.parametrize(
+        ("ran", "recovered"),
+        [(("smoke",), None), (("smoke", "health"), _at(2, hour=5)), ((), _at(2, hour=5))],
+    )
+    def test_recovery_ends_at_a_passing_run_that_covers_the_failed_checks(
+        self, ran: tuple[str, ...], recovered: datetime | None
+    ) -> None:
+        events = [
+            _deployed("1.0.0", 2, run_id="11"),
+            _named(
+                "check-failed",
+                "1.0.0",
+                2,
+                hour=1,
+                run_id="11",
+                ran=("smoke", "health"),
+                failed=("health",),
+            ),
+            _named("check-passed", "1.0.0", 2, hour=5, run_id="12", ran=ran),
+        ]
+
+        assert _failures(events) == {"1.0.0": recovered}
+
+    def test_a_run_naming_no_failed_check_is_covered_only_by_a_run_naming_none(self) -> None:
+        events = [
+            _deployed("1.0.0", 2, run_id="11"),
+            _event("check-failed", "1.0.0", 2, hour=1, run_id="11"),
+            _named("check-passed", "1.0.0", 2, hour=3, run_id="12", ran=("smoke", "health")),
+            _event("check-passed", "1.0.0", 2, hour=5, run_id="13"),
+        ]
+
+        assert _failures(events) == {"1.0.0": _at(2, hour=5)}
+
+    def test_a_failure_after_a_recovery_starts_a_new_one(self) -> None:
+        events = [
+            _deployed("1.0.0", 2, run_id="11"),
+            _named("check-failed", "1.0.0", 2, hour=1, ran=("a", "b"), failed=("a",)),
+            _named("check-passed", "1.0.0", 2, hour=2, ran=("a",)),
+            _named("check-failed", "1.0.0", 2, hour=3, ran=("b",), failed=("b",)),
+            _named("check-passed", "1.0.0", 2, hour=4, ran=("b",)),
+        ]
+
+        assert _failures(events) == {"1.0.0": _at(2, hour=4)}
+
+    def test_a_passing_run_must_cover_every_check_failed_since_the_last_recovery(self) -> None:
+        events = [
+            _deployed("1.0.0", 2, run_id="11"),
+            _named("check-failed", "1.0.0", 2, hour=1, ran=("a",), failed=("a",)),
+            _named("check-failed", "1.0.0", 2, hour=2, ran=("b",), failed=("b",)),
+            _named("check-passed", "1.0.0", 2, hour=3, ran=("b",)),
+            _named("check-passed", "1.0.0", 2, hour=4, ran=("a", "b")),
+        ]
+
+        assert _failures(events) == {"1.0.0": _at(2, hour=4)}
 
     def test_a_release_failed_only_by_a_fix_recovers_at_the_fix_with_no_checks(self) -> None:
         events = [_deployed("1.0.0", 2), _deployed("1.0.1", 4, fixes=("v1.0.0",))]
@@ -315,22 +429,76 @@ class TestChangeFailures:
 
         assert [(f.deploy.time, f.recovered_at) for f in failures] == [(_at(2), _at(5))]
 
-    def test_a_check_from_another_run_matches_no_versioned_deploy(self) -> None:
+    def test_a_check_from_another_run_of_the_version_fails_the_deploy(self) -> None:
         events = [
             _deployed("1.0.0", 2, run_id="11"),
-            _event("check-failed", "1.0.0", 3, run_id="12"),
+            _event("check-failed", "1.0.0", 3, run_id="12", source="local"),
+        ]
+
+        assert _failures(events) == {"1.0.0": None}
+
+    @pytest.mark.parametrize("other", [{"unit": "api"}, {"env": "npm"}, {"version": "1.0.1"}])
+    def test_a_check_of_another_unit_env_or_version_fails_nothing(
+        self, other: dict[str, Any]
+    ) -> None:
+        events = [
+            _deployed("1.0.0", 2, run_id="11"),
+            _event("check-failed", "1.0.0", 3, run_id="12").model_copy(update=other),
         ]
 
         assert _failures(events) == {}
 
     @pytest.mark.parametrize("version", [None, "1.0.0"])
-    def test_a_check_with_no_run_matches_no_deploy(self, version: str | None) -> None:
+    def test_a_check_with_no_run_pairs_by_version(self, version: str | None) -> None:
         events = [
             _deployed(version, 2, run_id=""),
             _event("check-failed", version, 2, hour=1, run_id=""),
         ]
 
-        assert _failures(events) == {}
+        assert _failures(events) == {version: None}
+
+    def test_a_deploy_with_a_passing_and_a_failing_check_run_is_failed(self) -> None:
+        events = [
+            _deployed("1.0.0", 2, run_id="11"),
+            _event("check-passed", "1.0.0", 2, hour=1, run_id="11"),
+            _event("check-failed", "1.0.0", 2, hour=2, run_id="12"),
+        ]
+
+        assert _failures(events) == {"1.0.0": None}
+
+    @pytest.mark.parametrize("order", [(1, 2), (2, 1)])
+    def test_runs_of_the_same_second_read_the_failure_first_in_any_order(
+        self, order: tuple[int, int]
+    ) -> None:
+        runs = {
+            1: _event("check-failed", "1.0.0", 2, hour=1, run_id="12"),
+            2: _event("check-passed", "1.0.0", 2, hour=1, run_id="13"),
+        }
+        events = [_deployed("1.0.0", 2, run_id="11"), *(runs[n] for n in order)]
+
+        assert _failures(events) == {"1.0.0": _at(2, hour=1)}
+
+    def test_a_check_pairs_with_the_latest_deploy_of_its_version_at_or_before_it(self) -> None:
+        events = [
+            _deployed("1.0.0", 2, run_id="11"),
+            _deployed("1.0.0", 4, run_id="12"),
+            _event("check-failed", "1.0.0", 4, run_id="13"),
+        ]
+
+        failures = dora_metrics(events, DECEMBER, WINDOW).failures
+
+        assert [(f.deploy.run_id, f.recovered_at) for f in failures] == [("12", None)]
+
+    def test_a_check_between_two_deploys_of_its_version_pairs_with_the_earlier(self) -> None:
+        events = [
+            _deployed("1.0.0", 2, run_id="11"),
+            _event("check-failed", "1.0.0", 3, run_id="13"),
+            _deployed("1.0.0", 4, run_id="12"),
+        ]
+
+        failures = dora_metrics(events, DECEMBER, WINDOW).failures
+
+        assert [(f.deploy.run_id, f.recovered_at) for f in failures] == [("11", _at(4))]
 
     def test_a_check_failed_before_the_deploy_does_not_count(self) -> None:
         events = [_event("check-failed", "1.0.0", 1), _deployed("1.0.0", 2)]
@@ -847,10 +1015,8 @@ def test_report_with_two_units_shows_a_total_then_each_pair() -> None:
         "| Deployment frequency | 2 deploys |\n"
         "| Lead time for changes (median) | n/a |\n"
         "| Change fail rate | 50% (1 of 2) |\n"
-        "| Failed deployment recovery time (median) | n/a |\n"
+        "| Failed deployment recovery time (median) | 1d over 1 recovered release |\n"
         "| Rework rate | 50% (1 of 2) |\n"
-        "\n"
-        "- Not recovered yet: 1.3.0-alpha.1.\n"
         "\n"
         "</details>\n"
         "\n"
@@ -861,6 +1027,14 @@ def test_report_with_two_units_shows_a_total_then_each_pair() -> None:
         "| api | prod | 2 | 1 |\n"
         "| api | staging | 1 | 1 |\n"
         "| web | prod | 2 | 0 |\n"
+        "\n"
+        "### Deploys by source\n"
+        "\n"
+        "| Source | Deploys |\n"
+        "| --- | --- |\n"
+        "| github-actions | 7 |\n"
+        "| ci | 0 |\n"
+        "| local | 0 |\n"
     )
 
 
@@ -871,16 +1045,34 @@ def test_the_report_never_shows_an_event_s_run_url() -> None:
     assert "actions/runs" not in render_report(events, DECEMBER, WINDOW, NOW)
 
 
-def test_old_event_paths_are_the_files_stamped_before_the_cutoff() -> None:
-    paths = [
-        "deploys/pypi/default/20261201T000000Z-1.0.0-deployed-1.json",
-        "deploys/pypi/default/20261203T000000Z-1.1.0-deployed-2.json",
-        "deploys/pypi/default/not-a-stamp.json",
-    ]
+class TestPrunePaths:
+    def test_keeps_an_event_at_its_own_path_kept_long_enough(self) -> None:
+        event = _deployed("1.0.0", 3)
 
-    assert old_event_paths(paths, _at(2)) == {
-        "deploys/pypi/default/20261201T000000Z-1.0.0-deployed-1.json"
-    }
+        assert prune_paths(_stored_events({storage_path(event): event}), _at(2)) == {}
+
+    def test_deletes_an_event_older_than_the_cutoff(self) -> None:
+        event = _deployed("1.0.0", 1)
+        path = storage_path(event)
+
+        assert prune_paths(_stored_events({path: event}), _at(2)) == {path: "older than 2026-12-02"}
+
+    def test_deletes_a_file_the_read_left_out(self) -> None:
+        bad, misplaced = "deploys/default/pypi/bad.json", "deploys/pypi/a.json"
+        stored = _stored_events({}, strays={misplaced: MISPLACED, bad: UNREADABLE})
+
+        assert prune_paths(stored, _at(2)) == {bad: UNREADABLE, misplaced: MISPLACED}
+
+
+def _entries(*paths: str) -> dict[str, TreeEntry]:
+    return {path: TreeEntry(path, "blob", f"id-{path}") for path in paths}
+
+
+def _stored_events(
+    events: dict[str, DeployEvent], strays: dict[str, str] | None = None
+) -> StoredEvents:
+    strays = strays or {}
+    return StoredEvents(TIP, events, strays=strays, entries=_entries(*events, *strays))
 
 
 def test_report_renders_every_metric_and_note() -> None:
@@ -937,6 +1129,14 @@ def test_report_renders_every_metric_and_note() -> None:
         "| --- | --- | --- |\n"
         "| pypi | 3 | 0 |\n"
         "| test-pypi | 0 | 1 |\n"
+        "\n"
+        "### Deploys by source\n"
+        "\n"
+        "| Source | Deploys |\n"
+        "| --- | --- |\n"
+        "| github-actions | 4 |\n"
+        "| ci | 0 |\n"
+        "| local | 0 |\n"
     )
 
 
@@ -977,6 +1177,30 @@ def test_a_non_production_table_shows_lead_time_of_its_deploys_from_the_default_
     )
 
 
+def test_report_counts_deploys_by_source() -> None:
+    events = [
+        # recorded before source existed, when only GitHub Actions recorded
+        _deployed("1.0.0", 2, run_id="1"),
+        _deployed("1.0.1", 3, run_id="2", source="github-actions"),
+        _deployed("1.0.2", 4, run_id="3", source="local", env="staging", production=False),
+        _deployed("1.0.2", 5, run_id="4", source="local"),
+        _event("check-passed", "1.0.2", 5, run_id="5", source="ci"),
+        _deployed("0.9.0", 2, month=11, run_id="6", source="ci"),
+    ]
+
+    report = render_report(events, DECEMBER, WINDOW, NOW)
+
+    assert report.endswith(
+        "### Deploys by source\n"
+        "\n"
+        "| Source | Deploys |\n"
+        "| --- | --- |\n"
+        "| github-actions | 2 |\n"
+        "| ci | 0 |\n"
+        "| local | 2 |\n"
+    )
+
+
 def test_report_with_no_events_says_so() -> None:
     report = render_report([], DECEMBER, WINDOW, NOW)
 
@@ -1007,9 +1231,12 @@ def test_figures_are_final_once_the_fix_window_after_the_month_has_passed(
 
 
 class FakeGit:
-    def __init__(self, files: dict[str, str] | None, unreadable: tuple[str, ...] = ()) -> None:
+    def __init__(
+        self, files: dict[str, str] | None, gitlinks: tuple[str, ...] = (), lost: str | None = None
+    ) -> None:
         self.files = files
-        self.unreadable = unreadable
+        self.gitlinks = gitlinks
+        self.lost = lost
         self.commands: list[tuple[str, ...]] = []
 
     def run(self, cmd: list[str], **kwargs: Any) -> subprocess.CompletedProcess[str]:
@@ -1021,19 +1248,21 @@ class FakeGit:
         elif args[0] == "rev-parse":
             out = TIP
         elif args[0] == "ls-tree":
-            out = "".join(f"{path}\0" for path in [*(self.files or {}), *self.unreadable])
+            blobs = [f"100644 blob id-{path}\t{path}\0" for path in self.files or {}]
+            links = [f"160000 commit {'c' * 40}\t{path}\0" for path in self.gitlinks]
+            out = "".join([*blobs, *links])
         elif args[0] == "cat-file":
-            path = args[-1].removeprefix(f"{TIP}:")
-            out, code = ((self.files or {})[path], 0) if path not in self.unreadable else ("", 128)
+            path = args[-1].removeprefix("id-")
+            out, code = ((self.files or {})[path], 0) if path != self.lost else ("", 128)
         if code and kwargs.get("check", True):
             raise subprocess.CalledProcessError(code, cmd)
         return subprocess.CompletedProcess(cmd, code, stdout=out, stderr="")
 
 
 def _read(
-    files: dict[str, str] | None, unreadable: tuple[str, ...] = ()
+    files: dict[str, str] | None, gitlinks: tuple[str, ...] = (), lost: str | None = None
 ) -> tuple[StoredEvents, FakeGit]:
-    git = FakeGit(files, unreadable)
+    git = FakeGit(files, gitlinks, lost)
     ctx = context()
     with patch.object(type(ctx), "run", lambda _self, cmd, **kw: git.run(cmd, **kw)):
         return read_stored_events(ctx, BRANCH), git
@@ -1041,31 +1270,104 @@ def _read(
 
 def test_read_stored_events_reads_every_file_under_deploys() -> None:
     event = _deployed("1.0.0", 2)
-    stored, git = _read({"deploys/pypi/a.json": event.to_json(), "deploys/pypi/b.json": "{"})
+    path = storage_path(event)
+    stored, git = _read({path: event.to_json(), "deploys/pypi/b.json": "{"})
 
     assert stored.tip == TIP
-    assert stored.events == {"deploys/pypi/a.json": event}
-    assert stored.paths == ("deploys/pypi/a.json", "deploys/pypi/b.json")
+    assert stored.events == {path: event}
+    assert stored.strays == {"deploys/pypi/b.json": UNREADABLE}
+    assert stored.entries[path] == TreeEntry(path, "blob", f"id-{path}")
     assert stored.warnings[0].startswith("skipped the unreadable deploy event deploys/pypi/b.json")
-    assert ("ls-tree", "-r", "-z", "--name-only", TIP, "--", "deploys/") in git.commands
+    assert ("ls-tree", "-r", "-z", TIP, "--", "deploys/") in git.commands
+    assert ("cat-file", "blob", f"id-{path}") in git.commands
 
 
-def test_read_stored_events_skips_a_file_git_cannot_read() -> None:
+@pytest.mark.parametrize(
+    "path",
+    [
+        "deploys/pypi/20261203T000000Z-1.0.0-deployed-1.json",
+        "deploys/api/pypi/20261203T000000Z-1.0.0-deployed-1.json",
+        "deploys/default/npm/20261203T000000Z-1.0.0-deployed-1.json",
+        "deploys/default/pypi/20261203T000000Z-1.0.1-deployed-1.json",
+        "deploys/default/pypi/event.json",
+    ],
+)
+def test_read_stored_events_leaves_out_an_event_not_at_its_canonical_path(path: str) -> None:
+    event = _deployed("1.0.0", 3)
+
+    stored, _ = _read({path: event.to_json()})
+
+    assert (stored.events, stored.strays) == ({}, {path: MISPLACED})
+    assert stored.warnings == (f"skipped {path}: its content belongs at {storage_path(event)}",)
+
+
+def test_read_stored_events_leaves_out_an_entry_that_is_not_a_file() -> None:
     event = _deployed("1.0.0", 2)
-    stored, _ = _read({"deploys/pypi/a.json": event.to_json()}, unreadable=("deploys/pypi/b.json",))
+    stored, git = _read({storage_path(event): event.to_json()}, gitlinks=("deploys/sub",))
 
-    assert stored.events == {"deploys/pypi/a.json": event}
-    assert stored.warnings[0].startswith("skipped the unreadable deploy event deploys/pypi/b.json")
+    assert stored.events == {storage_path(event): event}
+    assert stored.strays == {"deploys/sub": UNREADABLE}
+    assert stored.warnings == ("skipped deploys/sub, a commit entry, not a deploy event",)
+    assert not [args for args in git.commands if args[-1] == "c" * 40]
 
 
-def test_read_stored_events_warns_about_an_event_with_no_run() -> None:
-    event = _deployed(None, 2, run_id="")
-    stored, _ = _read({"deploys/pypi/a.json": event.to_json()})
+def test_read_stored_events_stops_when_git_cannot_read_a_blob() -> None:
+    event = _deployed("1.0.0", 2)
 
-    assert stored.events == {"deploys/pypi/a.json": event}
+    with pytest.raises(subprocess.CalledProcessError):
+        _read({storage_path(event): event.to_json()}, lost=storage_path(event))
+
+
+@pytest.mark.parametrize(
+    "fields",
+    [
+        {"schema": 1, "env": 3},
+        {"schema": True},
+        {"schema": "2"},
+        {"schema": 2.5},
+    ],
+)
+def test_read_stored_events_reads_a_bad_file_of_no_newer_schema_as_unreadable(
+    fields: dict[str, Any],
+) -> None:
+    stored, _ = _read({"deploys/pypi/a.json": json.dumps(fields)})
+
+    assert (stored.events, stored.strays) == ({}, {"deploys/pypi/a.json": UNREADABLE})
+
+
+@pytest.mark.parametrize(
+    "newer",
+    [
+        json.dumps({"schema": 99, "pad": "x" * 70_000}),
+        "\ufeff" + json.dumps({"schema": 99}),
+        '{"schema": 99, "n": ' + "1" * 5000 + "}",
+        '{"schema": 99, "kind": ',
+    ],
+    ids=["large", "bom", "long-int", "broken"],
+)
+@pytest.mark.parametrize(
+    "text", ["[]", "[" * 100_000, json.dumps({"schema": 99, "pad": "x" * 70_000})]
+)
+def test_read_stored_events_skips_a_newer_schema_whatever_it_holds(newer: str, text: str) -> None:
+    stored, _ = _read({"deploys/pypi/new.json": newer, "deploys/pypi/other.json": text})
+
+    assert "deploys/pypi/new.json" not in (*stored.events, *stored.strays)
+    assert stored.warnings[0] == (
+        "skipped deploys/pypi/new.json, of schema 99, newer than the 1 this bake reads: "
+        "a newer bake reads it, and --prune leaves it"
+    )
+
+
+def test_read_stored_events_warns_about_a_deploy_with_no_run() -> None:
+    deploy = _deployed(None, 2, run_id="")
+    check = _event("check-passed", None, 2, run_id="")
+    stored, _ = _read(
+        {storage_path(deploy): deploy.to_json(), storage_path(check): check.to_json()}
+    )
+
+    assert stored.events == {storage_path(deploy): deploy, storage_path(check): check}
     assert stored.warnings == (
-        "the event deploys/pypi/a.json has no run_id,"
-        " so it is counted on its own and matched to no other event",
+        f"the deploy {storage_path(deploy)} has no run_id, so it is counted on its own",
     )
 
 
@@ -1076,18 +1378,25 @@ def test_read_stored_events_without_the_branch_reads_nothing() -> None:
     assert [args[0] for args in git.commands] == ["ls-remote"]
 
 
-OLD = "deploys/pypi/default/20260101T000000Z-0.9.0-deployed-1.json"
-NEW = "deploys/pypi/default/20261202T000000Z-1.0.0-deployed-2.json"
-UNREADABLE_OLD = "deploys/pypi/default/20260102T000000Z-0.9.1-deployed-3.json"
+OLD_EVENT = _deployed("0.9.0", 1, month=1)
+NEW_EVENT = _deployed("1.0.0", 2)
+OLD = storage_path(OLD_EVENT)
+NEW = storage_path(NEW_EVENT)
+LEGACY = "deploys/pypi/20261202T000000Z-1.0.0-deployed-1.json"
+BAD = "deploys/default/pypi/bad.json"
+ENTRIES = _entries(OLD, NEW, LEGACY, BAD)
 
 
 @pytest.fixture
 def stored(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Generator[MagicMock]:
     monkeypatch.chdir(tmp_path)
     monkeypatch.delenv("GITHUB_STEP_SUMMARY", raising=False)
-    events = {OLD: _deployed("0.9.0", 1, month=1), NEW: _deployed("1.0.0", 2)}
     stored = StoredEvents(
-        TIP, events, ("skipped the unreadable deploy event x",), (OLD, NEW, UNREADABLE_OLD)
+        TIP,
+        {OLD: OLD_EVENT, NEW: NEW_EVENT},
+        ("skipped the unreadable deploy event x",),
+        strays={BAD: UNREADABLE, LEGACY: MISPLACED},
+        entries=ENTRIES,
     )
     with (
         patch.object(space_module, "read_stored_events", return_value=stored) as read,
@@ -1097,32 +1406,63 @@ def stored(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Generator[MagicMo
         yield read
 
 
-def _report(*, dry_run: bool = False, month: str | None = None) -> None:
-    with context(dry_run=dry_run):
-        RootDeployEventsSpace().deploy_report(month=month)
-
-
-def test_command_writes_the_report_to_stdout_then_deletes_old_events(
-    stored: MagicMock, capsys: pytest.CaptureFixture[str]
-) -> None:
+@pytest.fixture
+def write() -> Generator[MagicMock]:
     with patch.object(space_module, "write_data_branch") as write:
-        _report()
+        write.return_value = DataBranchWrite("c" * 40, ())
+        yield write
+
+
+def _report(*, dry_run: bool = False, month: str | None = None, prune: bool = False) -> None:
+    with context(dry_run=dry_run):
+        RootDeployEventsSpace().deploy_report(month=month, prune=prune)
+
+
+PRUNED = (
+    f"- `{OLD}`: older than 2026-07-06\n"
+    f"- `{BAD}`: not a readable deploy event\n"
+    f"- `{LEGACY}`: not at the path its content gives\n"
+)
+
+
+def test_command_without_prune_reports_and_writes_nothing(
+    stored: MagicMock, write: MagicMock, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _report()
 
     out, err = capsys.readouterr()
+    write.assert_not_called()
     assert out.startswith("## Deploy report for 2026-12: Early figures\n")
     assert "| Deployment frequency | 1 deploy |" in out
+    assert "Pruned" not in out
     assert "skipped the unreadable deploy event x" in strip_ansi(err)
-    assert "Deleted 2 events older than 2026-07-06" in strip_ansi(err)
     assert stored.call_args.args[1] == "bake-data"
+
+
+def test_prune_deletes_the_cleanup_set_in_one_write_and_lists_each_path(
+    stored: MagicMock, write: MagicMock, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _ = stored
+
+    _report(prune=True)
+
+    out, err = capsys.readouterr()
+    write.assert_called_once()
     kwargs = write.call_args.kwargs
-    assert kwargs["delete"](OLD)
-    assert kwargs["delete"](UNREADABLE_OLD)
-    assert not kwargs["delete"](NEW)
-    assert kwargs["message"] == "chore(deploy-events): delete events older than 2026-07-06"
+    delete = kwargs["delete"]
+    assert [path for path, entry in ENTRIES.items() if delete(entry)] == [OLD, LEGACY, BAD]
+    assert not delete(ENTRIES[OLD]._replace(object_id="another blob at the same path"))
+    assert kwargs["message"] == "chore(deploy-events): prune 3 files from deploys/"
+    assert out.endswith(
+        "\n### Pruned from `bake-data`\n\n"
+        f"Deleted 3 files under `deploys/` in cccccccccccc:\n\n{PRUNED}"
+    )
+    assert "Deleted 3 files under deploys/ from bake-data" in strip_ansi(err)
 
 
-def test_command_writes_to_the_step_summary_when_set(
+def test_prune_writes_its_list_to_the_step_summary_when_set(
     stored: MagicMock,
+    write: MagicMock,
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
     capsys: pytest.CaptureFixture[str],
@@ -1133,17 +1473,18 @@ def test_command_writes_to_the_step_summary_when_set(
     monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(summary))
     monkeypatch.setattr(RootDeployEventsSpace, "_get_ci_context", lambda _: GitHubActionsContext())
 
-    with patch.object(space_module, "write_data_branch") as write:
-        _report(month="2026-11")
+    _report(month="2026-11", prune=True)
 
     assert write.call_args.kwargs["identity"].name == "github-actions[bot]"
-
-    assert summary.read_text().startswith("earlier\n## Deploy report for 2026-11: Final figures\n")
+    text = summary.read_text()
+    assert text.startswith("earlier\n## Deploy report for 2026-11: Final figures\n")
+    assert text.endswith(PRUNED)
     assert capsys.readouterr().out == ""
 
 
-def test_a_dry_run_deletes_nothing(
+def test_a_dry_run_prune_lists_what_it_would_delete_and_deletes_nothing(
     stored: MagicMock,
+    write: MagicMock,
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
     capsys: pytest.CaptureFixture[str],
@@ -1151,32 +1492,48 @@ def test_a_dry_run_deletes_nothing(
     _ = stored
     summary = tmp_path / "summary.md"
     monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(summary))
-    with patch.object(space_module, "write_data_branch") as write:
-        _report(dry_run=True)
+
+    _report(dry_run=True, prune=True)
 
     write.assert_not_called()
-    out, err = capsys.readouterr()
+    out = capsys.readouterr().out
     assert out.startswith("## Deploy report for 2026-12: Early figures\n")
+    assert out.endswith(
+        f"\n### Pruned from `bake-data`\n\nWould delete 3 files under `deploys/`:\n\n{PRUNED}"
+    )
     assert not summary.exists()
-    assert "Would delete 2 events older than 2026-07-06" in strip_ansi(err)
 
 
-def test_no_old_events_pushes_nothing(stored: MagicMock) -> None:
-    stored.return_value = StoredEvents(TIP, {NEW: _deployed("1.0.0", 2)}, paths=(NEW,))
+def test_prune_with_nothing_to_delete_pushes_nothing(stored: MagicMock, write: MagicMock) -> None:
+    stored.return_value = StoredEvents(TIP, {NEW: NEW_EVENT})
 
-    with patch.object(space_module, "write_data_branch") as write:
-        _report()
+    _report(prune=True)
 
     write.assert_not_called()
 
 
+def test_prune_says_so_when_the_branch_no_longer_held_the_files(
+    stored: MagicMock, write: MagicMock, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _ = stored
+    write.return_value = DataBranchWrite(None, ())
+
+    _report(prune=True)
+
+    out = capsys.readouterr().out
+    assert out.endswith(
+        "\n### Pruned from `bake-data`\n\n"
+        "Nothing to delete: the branch no longer held these files.\n\n" + PRUNED
+    )
+
+
+@pytest.mark.parametrize("prune", [False, True])
 def test_an_absent_branch_reports_no_deploys_and_pushes_nothing(
-    stored: MagicMock, capsys: pytest.CaptureFixture[str]
+    stored: MagicMock, write: MagicMock, capsys: pytest.CaptureFixture[str], prune: bool
 ) -> None:
     stored.return_value = StoredEvents(None, {})
 
-    with patch.object(space_module, "write_data_branch") as write:
-        _report()
+    _report(prune=prune)
 
     write.assert_not_called()
     assert "No deploys in this month." in capsys.readouterr().out

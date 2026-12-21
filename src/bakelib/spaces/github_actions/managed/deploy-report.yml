@@ -29,7 +29,7 @@ jobs:
         # the job runs the checked-out code with a write token, so a manual run only from the release branch
         if: ${{ (github.event_name != 'workflow_dispatch' || github.ref == 'refs/heads/{{ bakefile.release_branch }}') && {{ bakefile.own_repo }} }}
         permissions:
-            contents: write # delete old events from the storage branch
+            contents: write # --prune deletes from deploys/ on the storage branch
         runs-on: {% editable deploy_report_runs_on %}ubuntu-26.04{% endeditable %}
         timeout-minutes: {% editable deploy_report_timeout %}15{% endeditable %}
         steps:
@@ -48,7 +48,7 @@ jobs:
             - name: deploy-report
               env:
                   MONTH: ${{ inputs.month }}
-              run: bake deploy-report ${MONTH:+--month "$MONTH"}
+              run: bake deploy-report --prune ${MONTH:+--month "$MONTH"}
 {% editable deploy_report_steps %}
 {% endeditable %}
 

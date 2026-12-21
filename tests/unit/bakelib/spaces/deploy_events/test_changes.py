@@ -26,8 +26,7 @@ DEPLOYED = "5" * 40
 OLDER = "6" * 40
 TIP = "7" * 40
 BRANCH = "bake-data"
-# unit default reads its own folder and the one events sat in before the unit
-LEGACY_FOLDERS = ("deploys/default/pypi/", "deploys/pypi/")
+FOLDERS = ("deploys/default/pypi/",)
 # 2026-12-01T00:00:00Z
 DEC_1 = 1796083200
 
@@ -112,7 +111,7 @@ def _event(sha: str, day: int, **fields: Any) -> str:
 
 
 def _storage_branch(
-    git: "FakeGit", files: dict[str, str], folders: tuple[str, ...] = LEGACY_FOLDERS
+    git: "FakeGit", files: dict[str, str], folders: tuple[str, ...] = FOLDERS
 ) -> None:
     git.on(
         "ls-remote",
@@ -220,12 +219,12 @@ def test_the_range_starts_at_the_newest_production_deploy_of_the_env_under_head(
     _storage_branch(
         git,
         {
-            "deploys/pypi/20261205T000000Z-1.3.0-deployed-1.json": _event(OLDER, 5),
-            "deploys/pypi/20261210T000000Z-1.4.0-deployed-2.json": _event(DEPLOYED, 10),
-            "deploys/pypi/20261211T000000Z-1.4.0-check-passed-2.json": _event(
+            "deploys/default/pypi/20261205T000000Z-1.3.0-deployed-1.json": _event(OLDER, 5),
+            "deploys/default/pypi/20261210T000000Z-1.4.0-deployed-2.json": _event(DEPLOYED, 10),
+            "deploys/default/pypi/20261211T000000Z-1.4.0-check-passed-2.json": _event(
                 TAG, 11, kind="check-passed"
             ),
-            "deploys/pypi/20261212T000000Z-1.5.0b1-deployed-3.json": _event(
+            "deploys/default/pypi/20261212T000000Z-1.5.0b1-deployed-3.json": _event(
                 TAG, 12, version="1.5.0b1", production=False
             ),
         },
@@ -265,12 +264,17 @@ def test_the_range_starts_at_the_newest_deploy_of_the_same_unit_and_env(
     assert _shipped(tmp_path, unit="api").range_start == OLDER
 
 
-def test_unit_default_finds_an_event_stored_before_the_unit(tmp_path: Path, git: FakeGit) -> None:
+def test_a_local_deploy_named_by_its_uuid_run_starts_the_range(
+    tmp_path: Path, git: FakeGit
+) -> None:
+    run = "0f1e2d3c-4b5a-4968-8776-a5b4c3d2e1f0"
     _storage_branch(
         git,
         {
             "deploys/default/pypi/20261205T000000Z-1.3.0-deployed-1.json": _event(OLDER, 5),
-            "deploys/pypi/20261210T000000Z-1.4.0-deployed-2.json": _event(DEPLOYED, 10),
+            f"deploys/default/pypi/20261210T000000Z-1.4.0-deployed-{run}.json": _event(
+                DEPLOYED, 10, run_id=run, source="local"
+            ),
         },
     )
     _ancestors(git, yes=(DEPLOYED, OLDER))
@@ -279,34 +283,16 @@ def test_unit_default_finds_an_event_stored_before_the_unit(tmp_path: Path, git:
     assert _shipped(tmp_path).range_start == DEPLOYED
 
 
-def test_a_legacy_folder_holding_a_unit_of_its_name_reads_only_unit_default(
-    tmp_path: Path, git: FakeGit
-) -> None:
-    _storage_branch(
-        git,
-        {
-            "deploys/pypi/20261205T000000Z-1.3.0-deployed-1.json": _event(OLDER, 5),
-            "deploys/pypi/pypi/20261210T000000Z-1.4.0-deployed-2.json": _event(
-                DEPLOYED, 10, unit="pypi"
-            ),
-        },
-    )
-    _ancestors(git, yes=(OLDER,))
-    git.first_parents(OLDER)
-
-    assert _shipped(tmp_path).range_start == OLDER
-
-
 def test_a_non_production_range_starts_at_the_newest_non_production_deploy(
     tmp_path: Path, git: FakeGit
 ) -> None:
     _storage_branch(
         git,
         {
-            "deploys/pypi/20261205T000000Z-1.4.0-rc.1-deployed-1.json": _event(
+            "deploys/default/pypi/20261205T000000Z-1.4.0-rc.1-deployed-1.json": _event(
                 OLDER, 5, version="1.4.0-rc.1", production=False
             ),
-            "deploys/pypi/20261210T000000Z-1.4.0-deployed-2.json": _event(DEPLOYED, 10),
+            "deploys/default/pypi/20261210T000000Z-1.4.0-deployed-2.json": _event(DEPLOYED, 10),
         },
     )
     _ancestors(git, yes=(OLDER,))
@@ -329,8 +315,10 @@ def test_a_pull_request_s_deploy_never_starts_the_range(
     _storage_branch(
         git,
         {
-            "deploys/pypi/20261205T000000Z-1.3.0-deployed-1.json": _event(OLDER, 5),
-            "deploys/pypi/20261210T000000Z-1.4.0-deployed-2.json": _event(DEPLOYED, 10, **fields),
+            "deploys/default/pypi/20261205T000000Z-1.3.0-deployed-1.json": _event(OLDER, 5),
+            "deploys/default/pypi/20261210T000000Z-1.4.0-deployed-2.json": _event(
+                DEPLOYED, 10, **fields
+            ),
         },
     )
     _ancestors(git, yes=(OLDER,))
@@ -343,8 +331,8 @@ def test_a_deploy_not_under_head_is_passed_over(tmp_path: Path, git: FakeGit) ->
     _storage_branch(
         git,
         {
-            "deploys/pypi/20261205T000000Z-1.3.0-deployed-1.json": _event(OLDER, 5),
-            "deploys/pypi/20261210T000000Z-1.4.0-deployed-2.json": _event(DEPLOYED, 10),
+            "deploys/default/pypi/20261205T000000Z-1.3.0-deployed-1.json": _event(OLDER, 5),
+            "deploys/default/pypi/20261210T000000Z-1.4.0-deployed-2.json": _event(DEPLOYED, 10),
         },
     )
     _ancestors(git, yes=(OLDER,), no=(DEPLOYED,))
@@ -354,7 +342,7 @@ def test_a_deploy_not_under_head_is_passed_over(tmp_path: Path, git: FakeGit) ->
 
 
 def test_a_deploy_of_a_commit_the_clone_lacks_is_passed_over(tmp_path: Path, git: FakeGit) -> None:
-    _storage_branch(git, {"deploys/pypi/a-1.4.0-deployed-2.json": _event(DEPLOYED, 10)})
+    _storage_branch(git, {"deploys/default/pypi/a-1.4.0-deployed-2.json": _event(DEPLOYED, 10)})
     git.on("cat-file", "-e", f"{DEPLOYED}^{{commit}}", code=128)
     git.tag_before_head()
     git.first_parents(TAG)
@@ -363,7 +351,7 @@ def test_a_deploy_of_a_commit_the_clone_lacks_is_passed_over(tmp_path: Path, git
 
 
 def test_a_deploy_with_an_empty_sha_is_passed_over(tmp_path: Path, git: FakeGit) -> None:
-    _storage_branch(git, {"deploys/pypi/a-1.4.0-deployed-2.json": _event("", 10)})
+    _storage_branch(git, {"deploys/default/pypi/a-1.4.0-deployed-2.json": _event("", 10)})
     git.tag_before_head()
     git.first_parents(TAG)
 
@@ -371,11 +359,11 @@ def test_a_deploy_with_an_empty_sha_is_passed_over(tmp_path: Path, git: FakeGit)
 
 
 def test_an_unreadable_event_file_is_skipped_with_a_warning(tmp_path: Path, git: FakeGit) -> None:
-    broken = "deploys/pypi/20261210T000000Z-1.4.0-deployed-2.json"
+    broken = "deploys/default/pypi/20261210T000000Z-1.4.0-deployed-2.json"
     _storage_branch(
         git,
         {
-            "deploys/pypi/20261205T000000Z-1.3.0-deployed-1.json": _event(OLDER, 5),
+            "deploys/default/pypi/20261205T000000Z-1.3.0-deployed-1.json": _event(OLDER, 5),
             broken: "{not json",
         },
     )
@@ -401,7 +389,7 @@ def test_an_unreadable_event_file_is_skipped_with_a_warning(tmp_path: Path, git:
     ],
 )
 def test_only_a_deployed_file_name_is_read(tmp_path: Path, git: FakeGit, name: str) -> None:
-    _storage_branch(git, {f"deploys/pypi/{name}": _event(DEPLOYED, 10)})
+    _storage_branch(git, {f"deploys/default/pypi/{name}": _event(DEPLOYED, 10)})
     git.tag_before_head()
     git.first_parents(TAG)
 
@@ -410,7 +398,7 @@ def test_only_a_deployed_file_name_is_read(tmp_path: Path, git: FakeGit, name: s
 
 
 def test_a_version_holding_deployed_is_still_read(tmp_path: Path, git: FakeGit) -> None:
-    path = "deploys/pypi/20261210T000000Z-1.4.0-deployed-1-deployed-2.json"
+    path = "deploys/default/pypi/20261210T000000Z-1.4.0-deployed-1-deployed-2.json"
     _storage_branch(git, {path: _event(DEPLOYED, 10)})
     git.on("cat-file", "-e", f"{DEPLOYED}^{{commit}}", code=128)
     git.tag_before_head()
@@ -422,7 +410,7 @@ def test_a_version_holding_deployed_is_still_read(tmp_path: Path, git: FakeGit) 
 
 
 def test_a_failed_ancestry_check_raises(tmp_path: Path, git: FakeGit) -> None:
-    _storage_branch(git, {"deploys/pypi/a-1.4.0-deployed-2.json": _event(DEPLOYED, 10)})
+    _storage_branch(git, {"deploys/default/pypi/a-1.4.0-deployed-2.json": _event(DEPLOYED, 10)})
     git.on("cat-file", "-e", f"{DEPLOYED}^{{commit}}")
     git.on("merge-base", "--is-ancestor", DEPLOYED, HEAD, code=128)
 

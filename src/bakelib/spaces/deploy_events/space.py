@@ -10,8 +10,16 @@ from bakelib.utils.data_branch import write_data_branch
 from bakelib.utils.deploy_units import SubDeployUnitsHook, require_valid_deploy_units
 
 from .capture import StorageBranchSetting
+from .record import STORAGE_FOLDER
 from .regressed_in import TRAILER, check_body, squash_message
-from .report import month_period, old_event_paths, read_stored_events, render_report
+from .report import (
+    file_count,
+    month_period,
+    prune_paths,
+    read_stored_events,
+    render_pruned,
+    render_report,
+)
 
 PR_BODY_ENV = "PR_BODY"
 PR_TITLE_ENV = "PR_TITLE"
@@ -76,13 +84,21 @@ class RootDeployEventsSpace(_DeployUnitSpace, StorageBranchSetting, SubDeployUni
         if checked.tags:
             console.success(f"{TRAILER} names tags on origin: {', '.join(checked.tags)}")
 
-    @command(help="Report a month of DORA metrics from the deploy events, then delete old events")
+    @command(help="Report a month of DORA metrics from the deploy events")
     def deploy_report(
         self,
         month: Annotated[
             str | None,
             typer.Option(help="The month to report, as YYYY-MM [default: the previous month, UTC]"),
         ] = None,
+        prune: Annotated[
+            bool,
+            typer.Option(
+                help="Then delete from deploys/ on the storage branch, in one commit, events "
+                "older than deploy_events_keep_days, files not at the path their content gives "
+                "and files that are not a deploy event, leaving a newer schema's files"
+            ),
+        ] = False,
     ) -> None:
         now = datetime.now(UTC)
         try:
@@ -94,25 +110,30 @@ class RootDeployEventsSpace(_DeployUnitSpace, StorageBranchSetting, SubDeployUni
             console.warning(warning, markup=False)
         fix_window = timedelta(days=self.deploy_events_fix_window_days)
         ci = self._get_ci_context()
+        summary = ci.summary_file()
         _publish(
             render_report(stored.events.values(), period, fix_window, now),
-            ci.summary_file(),
+            summary,
             dry_run=self.ctx.dry_run,
         )
-        if stored.tip is None:
+        if not prune or stored.tip is None:
             return
-        cutoff = now - timedelta(days=self.deploy_events_keep_days)
-        old = old_event_paths(stored.paths, cutoff)
-        if not old:
+        doomed = prune_paths(stored, now - timedelta(days=self.deploy_events_keep_days))
+        if not doomed:
             return
+        branch = self.bake_data_branch
         if self.ctx.dry_run:
-            console.info(f"Would delete {len(old)} events older than {cutoff:%Y-%m-%d}")
+            _publish(render_pruned(branch, doomed, None, done=False), summary, dry_run=True)
             return
-        write_data_branch(
+        written = write_data_branch(
             self.ctx,
-            self.bake_data_branch,
-            message=f"chore(deploy-events): delete events older than {cutoff:%Y-%m-%d}",
-            delete=old.__contains__,
+            branch,
+            message=f"chore(deploy-events): prune {file_count(len(doomed))} from {STORAGE_FOLDER}/",
+            delete={stored.entries[path] for path in doomed}.__contains__,
             identity=ci.committer,
         )
-        console.success(f"Deleted {len(old)} events older than {cutoff:%Y-%m-%d}")
+        _publish(render_pruned(branch, doomed, written.commit, done=True), summary, dry_run=False)
+        if written.commit is not None:
+            console.success(
+                f"Deleted {file_count(len(doomed))} under {STORAGE_FOLDER}/ from {branch}"
+            )
