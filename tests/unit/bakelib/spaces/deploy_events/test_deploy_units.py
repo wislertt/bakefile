@@ -237,7 +237,7 @@ def _commands(bakebook: Bakebook) -> set[str]:
     }
 
 
-ROOT_COMMANDS = {"deploy-report", "check-regressed-in", "record-deploy-events"}
+ROOT_COMMANDS = {"deploy-report", "check-regressed-in"}
 UNIT_COMMANDS = {"deploy", "bd", "check-deploy", "destroy", "build", "check-deploy-units"}
 
 
@@ -261,3 +261,6 @@ class TestCommands:
 
     def test_a_standalone_bakebook_listing_both_has_every_command(self) -> None:
         assert _commands(Standalone()) >= ROOT_COMMANDS | UNIT_COMMANDS
+
+    def test_deploy_pushes_its_own_events_so_no_command_records_them(self) -> None:
+        assert "record-deploy-events" not in _commands(Standalone())

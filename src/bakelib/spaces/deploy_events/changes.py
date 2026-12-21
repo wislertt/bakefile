@@ -6,7 +6,7 @@ from datetime import UTC, datetime
 from bake import Context
 from bakelib.spaces.base.deployable import DEFAULT_UNIT
 from bakelib.spaces.github_actions.ci_context import is_github_pull_request
-from bakelib.utils.data_branch import branch_tip
+from bakelib.utils.data_branch import UPLOAD_PACK, branch_tip, run_git
 
 from .event import Change, DeployEvent, is_fix
 from .regressed_in import TAG_FORM, TRAILER, trailer_values
@@ -20,8 +20,7 @@ _SQUASH_PR = re.compile(r"\(#(\d+)\)$", re.ASCII)
 _MERGE_PR = re.compile(r"^Merge pull request #(\d+) ", re.ASCII)
 _DEPLOYED = "-deployed-"
 _RUN_ID_FILE = re.compile(r"\d{1,20}\.json", re.ASCII)
-# a replace ref in the clone could show the reader other events than the branch holds
-_REAL_OBJECTS_ENV = {"GIT_NO_REPLACE_OBJECTS": "1", "GIT_REPLACE_REF_BASE": None}
+_FETCH = ("fetch", "--quiet", "--no-tags", UPLOAD_PACK, "origin")
 
 
 @dataclass(frozen=True)
@@ -53,16 +52,8 @@ class Git:
         self.warnings: list[str] = []
 
     def run(self, *args: str, check: bool = True) -> subprocess.CompletedProcess[str]:
-        return self.ctx.run(
-            ["git", *args],
-            capture_output=True,
-            check=check,
-            stream=False,
-            echo=False,
-            color=False,
-            dry_run=False,
-            env=_REAL_OBJECTS_ENV,
-        )
+        # scrubbed, so a replace ref shows no other events and no inherited setting runs a program
+        return run_git(self.ctx, *args, check=check)
 
     def out(self, *args: str) -> str:
         return (self.run(*args).stdout or "").strip()
@@ -123,14 +114,14 @@ def _is_fix(git: Git, tag: str) -> bool:
 
 def fetch_storage_tip(git: Git, branch: str) -> str | None:
     ref = f"refs/heads/{branch}"
-    listed = git.run("ls-remote", "--exit-code", "--heads", "origin", ref, check=False)
+    listed = git.run("ls-remote", "--exit-code", "--heads", UPLOAD_PACK, "origin", ref, check=False)
     tip = branch_tip(listed, branch)
     if tip is None:
         return None
-    if git.run("fetch", "--quiet", "--no-tags", "origin", tip, check=False).returncode == 0:
+    if git.run(*_FETCH, tip, check=False).returncode == 0:
         return tip
     # a server may refuse a sha it no longer advertises, as when a writer moved the branch since
-    git.run("fetch", "--quiet", "--no-tags", "origin", ref)
+    git.run(*_FETCH, ref)
     return git.out("rev-parse", "FETCH_HEAD")
 
 
@@ -238,9 +229,7 @@ def _change(git: Git, commit: _Commit) -> Change:
 def _pull_request_times(
     git: Git, ref: str, number: str, base: list[str], *, follow_sub_prs: bool
 ) -> list[datetime]:
-    fetched = git.run(
-        "fetch", "--quiet", "--no-tags", "origin", ref.format(number=number), check=False
-    )
+    fetched = git.run(*_FETCH, ref.format(number=number), check=False)
     if fetched.returncode:
         raise _PullRequestFetchError(number)
     rows = git.lines("log", "--format=%at%x00%P%x00%s", "FETCH_HEAD", *(f"^{p}" for p in base[:1]))

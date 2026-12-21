@@ -184,7 +184,6 @@ class TestForkRule:
             "deploy-test-pypi",
             "deploy-crates",
             "deploy-report",
-            "record-deploy-events",
         } <= jobs
         assert "test" not in jobs
 

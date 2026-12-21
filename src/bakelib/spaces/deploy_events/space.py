@@ -5,13 +5,11 @@ from typing import Annotated, ClassVar
 import typer
 
 from bake import command, console
-from bake.utils.settings import bake_settings
 from bakelib.spaces.base.deployable import _DeployUnitSpace
 from bakelib.utils.data_branch import write_data_branch
 from bakelib.utils.deploy_units import SubDeployUnitsHook, require_valid_deploy_units
 
-from .capture import DEPLOY_EVENTS_DIR, NO_CI_CONTEXT_HINT, StorageBranchSetting
-from .record import RefusedEventsError, count_phrase, record_events
+from .capture import StorageBranchSetting
 from .regressed_in import TRAILER, check_body, squash_message
 from .report import month_period, old_event_paths, read_stored_events, render_report
 
@@ -77,42 +75,6 @@ class RootDeployEventsSpace(_DeployUnitSpace, StorageBranchSetting, SubDeployUni
             raise typer.Exit(1)
         if checked.tags:
             console.success(f"{TRAILER} names tags on origin: {', '.join(checked.tags)}")
-
-    @command(help="Commit the deploy events in deploy-events/ to the storage branch")
-    def record_deploy_events(
-        self,
-        run_id: Annotated[
-            str | None,
-            typer.Option(help="Refuse every event whose run_id is not this CI run's id"),
-        ] = None,
-    ) -> None:
-        ci = self._get_ci_context()
-        try:
-            if bake_settings.ci and not ci.is_ci:
-                raise RefusedEventsError([NO_CI_CONTEXT_HINT])
-            staged, written = record_events(
-                self.ctx, DEPLOY_EVENTS_DIR, self.bake_data_branch, run_id=run_id, ci=ci
-            )
-        except RefusedEventsError as refused:
-            for problem in refused.problems:
-                console.error(problem, markup=False)
-            console.error("Recorded none of the deploy events.", markup=False)
-            raise typer.Exit(1) from None
-        branch = self.bake_data_branch
-        if staged == 0:
-            message = f"No deploy event in {DEPLOY_EVENTS_DIR}/ to record."
-        elif self.ctx.dry_run:
-            message = f"Would record {count_phrase(staged)} on {branch}."
-        elif written.commit is None:
-            message = f"{branch} already holds the {count_phrase(staged)}."
-        elif held := staged - len(written.added):
-            message = (
-                f"Recorded {count_phrase(len(written.added))} on {branch}; "
-                f"it already held the other {held}."
-            )
-        else:
-            message = f"Recorded {count_phrase(staged)} on {branch}."
-        console.success(message, markup=False)
 
     @command(help="Report a month of DORA metrics from the deploy events, then delete old events")
     def deploy_report(

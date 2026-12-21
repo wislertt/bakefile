@@ -1,7 +1,10 @@
 import dataclasses
+import functools
 import json
+import os
 import re
 import subprocess
+import uuid
 from collections.abc import Callable, Generator
 from datetime import UTC, datetime
 from pathlib import Path
@@ -30,15 +33,17 @@ from bakelib import (
 )
 from bakelib.bakebooks.environ.base import BaseSubEnv
 from bakelib.spaces.base import BaseSpace
-from bakelib.spaces.base.ci_context import NO_CI_CONTEXT, CiContext, CiRun
-from bakelib.spaces.base.deployable import DEPLOY_PHASES
+from bakelib.spaces.base.ci_context import CiContext, CiRun
+from bakelib.spaces.base.deployable import DEPLOY_PHASES, NAME_SEPARATOR, deploy_unit_in_name
 from bakelib.spaces.deploy_events import capture as capture_module
-from bakelib.spaces.deploy_events.capture import NO_CI_CONTEXT_HINT, event_file_name
+from bakelib.spaces.deploy_events import source as source_module
 from bakelib.spaces.deploy_events.changes import ShippedChanges
 from bakelib.spaces.deploy_events.event import Change, DeployEvent
-from bakelib.spaces.github_actions.ci_context import GitHubActionsContext
+from bakelib.spaces.deploy_events.record import STAMP_FORMAT
+from bakelib.spaces.github_actions.ci_context import GITHUB_ACTIONS_BOT, GitHubActionsContext
 from bakelib.spaces.lib.publisher import Publisher
 from bakelib.spaces.lib.space import BaseLibSpace
+from bakelib.utils.data_branch import DEFAULT_IDENTITY
 from tests.utils.stepped import commands_ran, echo, invoke, plain_text
 
 SHA = "0123456789abcdef0123456789abcdef01234567"
@@ -61,6 +66,23 @@ GITHUB_ENV = {
 }
 
 
+ORIGIN_URL = "https://token@github.com/octo/widgets.git"
+
+
+def _fake_git(url: str, ref: str | None) -> Callable[..., str | None]:
+    answers = {
+        "config": url,
+        "symbolic-ref": ref,
+        "rev-parse": "/repo/.git",
+    }
+
+    def git(ctx: Context, command: str, *args: str) -> str | None:
+        _ = ctx, args
+        return answers[command]
+
+    return git
+
+
 def _fail() -> None:
     raise RuntimeError("step failed")
 
@@ -77,8 +99,28 @@ def _summary(ctx: Context) -> str:
     return "\n".join(plain_text(entry) for entry in ctx.summary.entries)
 
 
-def _no_write(event: DeployEvent) -> Path:
-    raise RuntimeError(f"disk gone before {event.kind}")
+def _no_write(*_: object, **__: object) -> list[str]:
+    raise RuntimeError("disk gone")
+
+
+def event_file_name(event: DeployEvent) -> str:
+    stamp = event.time.strftime(STAMP_FORMAT)
+    unit = deploy_unit_in_name(event.unit)
+    fields = (stamp, unit, event.env, event.version or "none", event.kind)
+    return f"{NAME_SEPARATOR.join(fields)}.json"
+
+
+class FakePush:
+    def __init__(self) -> None:
+        self.calls: list[dict[str, Any]] = []
+
+    def __call__(self, ctx: Context, branch: str, event: DeployEvent, **kwargs: Any) -> list[str]:
+        _ = ctx
+        self.calls.append({"branch": branch, "kind": event.kind, **kwargs})
+        EVENTS.mkdir(exist_ok=True)
+        with (EVENTS / event_file_name(event)).open("x", encoding="utf-8") as file:
+            file.write(event.to_json())
+        return []
 
 
 def _sees_deployed(seen: list[list[str]]) -> Callable[[], None]:
@@ -89,18 +131,21 @@ def _sees_deployed(seen: list[list[str]]) -> Callable[[], None]:
 
 
 @pytest.fixture
+def pushed(monkeypatch: pytest.MonkeyPatch) -> FakePush:
+    fake = FakePush()
+    monkeypatch.setattr(capture_module, "push_event", fake)
+    monkeypatch.setattr(capture_module, "has_tracked_changes", lambda _: False)
+    return fake
+
+
+@pytest.fixture
 def github(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, log_console: None
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, log_console: None, pushed: FakePush
 ) -> Generator[MagicMock]:
-    _ = log_console
+    _ = log_console, pushed
     monkeypatch.chdir(tmp_path)
+    # GitHub Actions is read from the environment, whatever Spaces the bakebook lists
     monkeypatch.setattr(bake_settings, "github_actions", True)
-    # as GitHubActionsSpace does, which these Spaces leave out
-    monkeypatch.setattr(
-        UnitDeployEventsSpace,
-        "_get_ci_context",
-        lambda _: GitHubActionsContext() if bake_settings.github_actions else NO_CI_CONTEXT,
-    )
     for name, value in GITHUB_ENV.items():
         monkeypatch.setenv(name, value)
     with (
@@ -367,6 +412,8 @@ class TestDeployed:
                 {"pr": 7, "first_commit_time": "2026-12-01T00:00:00Z", "source": "pull-request"}
             ],
             "lead_time_source": "git",
+            "source": "github-actions",
+            "dirty": False,
         }
         assert re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ", event["time"])
 
@@ -478,6 +525,23 @@ class TestLeadTime:
         )
         assert "The deployed event has no lead time" in _summary(real_ctx)
 
+    def test_an_event_over_the_size_cap_drops_its_lead_time_and_warns(
+        self, real_ctx: Context, github: MagicMock
+    ) -> None:
+        github.return_value = dataclasses.replace(SHIPPED, changes=SHIPPED.changes * 800)
+
+        result = invoke(PlainFirst(), ["deploy"], real_ctx)
+
+        assert result.exit_code == 0, result.output
+        (event,) = _events()
+        assert (event["range_start"], event["changes"], event["lead_time_source"]) == (
+            None,
+            [],
+            "none",
+        )
+        assert "its 800 changes make it" in _summary(real_ctx)
+        assert DeployEvent.from_json((EVENTS / os.listdir(EVENTS)[0]).read_bytes())
+
     def test_a_lead_time_warning_keeps_the_lead_time_and_is_shown(
         self, real_ctx: Context, github: MagicMock
     ) -> None:
@@ -526,7 +590,12 @@ class TestSettle:
     def test_a_repeated_settle_failure_writes_one_check_failed(self, real_ctx: Context) -> None:
         space = PlainFirst()
         recorder = capture_module._Recorder(
-            space, "default", None, dry_run=False, ci=space._get_ci_context()
+            space,
+            "default",
+            None,
+            dry_run=False,
+            source="github-actions",
+            ci=GitHubActionsContext(),
         )
 
         with real_ctx:
@@ -548,7 +617,7 @@ class TestSettle:
         self, real_ctx: Context, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         def break_writes_then_fail() -> None:
-            monkeypatch.setattr(capture_module, "_write", _no_write)
+            monkeypatch.setattr(capture_module, "push_event", _no_write)
             _fail()
 
         settle = {"wait": Step(break_writes_then_fail)}
@@ -619,29 +688,193 @@ class TestCheckDeploy:
         assert not EVENTS.exists()
 
 
-class TestSkip:
-    def test_off_github_actions(self, real_ctx: Context, github: None) -> None:
+class TestSource:
+    def test_github_actions_pushes_with_no_pending_folder(
+        self, real_ctx: Context, pushed: FakePush, github: None
+    ) -> None:
         _ = github
-        bake_settings.github_actions = False
 
         result = invoke(PlainFirst(), ["deploy"], real_ctx)
 
         assert result.exit_code == 0, result.output
-        assert not EVENTS.exists()
+        assert [e["source"] for e in _events()] == ["github-actions"]
+        assert pushed.calls[0]["pending"] is None
+        assert pushed.calls[0]["identity"] == GITHUB_ACTIONS_BOT
+        assert pushed.calls[0]["branch"] == "bake-data"
 
-    def test_in_ci_with_no_ci_context_it_warns_how_to_record(
+    def test_github_actions_is_read_without_github_actions_space(
         self, real_ctx: Context, github: None
+    ) -> None:
+        _ = github
+
+        result = invoke(OtherCi(), ["deploy"], real_ctx)
+
+        assert result.exit_code == 0, result.output
+        assert [(e["source"], e["repo"]) for e in _events()] == [("github-actions", "octo/widgets")]
+
+    def test_plain_ci_with_no_ci_context_reads_git(
+        self, real_ctx: Context, github: None, pushed: FakePush, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         _ = github
         bake_settings.github_actions = False
         bake_settings.ci = True
+        monkeypatch.setattr(source_module, "_git", _fake_git(ORIGIN_URL, "refs/heads/main"))
 
         result = invoke(PlainFirst(), ["deploy"], real_ctx)
 
         assert result.exit_code == 0, result.output
-        assert NO_CI_CONTEXT_HINT in " ".join(_summary(real_ctx).split())
+        (event,) = _events()
+        assert (event["source"], event["repo"], event["ref"]) == (
+            "ci",
+            "octo/widgets",
+            "refs/heads/main",
+        )
+        assert pushed.calls[0]["pending"] is None
+
+    def test_local_reads_git_and_keeps_a_pending_folder(
+        self, real_ctx: Context, github: None, pushed: FakePush, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        _ = github
+        bake_settings.github_actions = False
+        monkeypatch.setattr(source_module, "_git", _fake_git(ORIGIN_URL, "refs/heads/feat/x"))
+
+        result = invoke(PlainFirst(), ["deploy"], real_ctx)
+
+        assert result.exit_code == 0, result.output
+        (event,) = _events()
+        assert event["source"] == "local"
+        assert (event["repo"], event["ref"], event["from_pull_request"]) == (
+            "octo/widgets",
+            "refs/heads/feat/x",
+            False,
+        )
+        assert str(uuid.UUID(event["run_id"])) == event["run_id"]
+        assert (event["run_url"], event["event_name"], event["schema"]) == ("", "", 1)
+        assert pushed.calls[0]["pending"] == Path("/repo/.git/bake/deploy-events")
+        assert pushed.calls[0]["identity"] == DEFAULT_IDENTITY
+
+    def test_local_on_a_detached_head_empties_the_ref(
+        self, real_ctx: Context, github: None, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        _ = github
+        bake_settings.github_actions = False
+        monkeypatch.setattr(source_module, "_git", _fake_git(ORIGIN_URL, None))
+
+        result = invoke(PlainFirst(), ["deploy"], real_ctx)
+
+        assert result.exit_code == 0, result.output
+        assert [e["ref"] for e in _events()] == [""]
+        assert "empty ref: HEAD is on no branch" in _summary(real_ctx)
+
+    def test_a_dirty_tree_records_dirty_with_no_lead_time(
+        self, real_ctx: Context, github: MagicMock, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr(capture_module, "has_tracked_changes", lambda _: True)
+
+        result = invoke(LeadTimed(), ["deploy"], real_ctx)
+
+        assert result.exit_code == 0, result.output
+        (event,) = _events()
+        assert (event["dirty"], event["sha"], event["lead_time_source"]) == (True, SHA, "none")
+        assert (event["range_start"], event["fixes"], event["changes"]) == (None, [], [])
+        github.assert_not_called()
+
+    def test_an_unread_tree_records_dirty_and_warns(
+        self, real_ctx: Context, github: MagicMock, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr(capture_module, "has_tracked_changes", lambda _: None)
+
+        result = invoke(PlainFirst(), ["deploy"], real_ctx)
+
+        assert result.exit_code == 0, result.output
+        assert [(e["dirty"], e["lead_time_source"]) for e in _events()] == [(True, "none")]
+        assert "The deployed event records dirty: git status failed" in _summary(real_ctx)
+        github.assert_not_called()
+
+    def test_a_clean_tree_records_not_dirty(self, real_ctx: Context, github: None) -> None:
+        _ = github
+
+        result = invoke(PlainFirst(), ["deploy"], real_ctx)
+
+        assert result.exit_code == 0, result.output
+        assert [e["dirty"] for e in _events()] == [False]
+
+
+@pytest.mark.parametrize(
+    ("url", "repo"),
+    [
+        ("https://github.com/octo/widgets.git", "octo/widgets"),
+        ("https://user:secret@gitlab.example.com/group/sub/widgets.git", "group/sub/widgets"),
+        ("git@github.com:octo/widgets.git", "octo/widgets"),
+        ("ssh://git@github.com/octo/widgets", "octo/widgets"),
+        ("/tmp/remotes/octo/widgets.git", "octo/widgets"),
+    ],
+)
+def test_the_repo_comes_from_origin_s_url_without_credentials(url: str, repo: str) -> None:
+    assert source_module.repo_of_url(url) == repo
+
+
+def test_the_pending_folder_is_under_the_common_git_dir_of_a_worktree(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    main = tmp_path / "main"
+    env = {"GIT_CONFIG_GLOBAL": str(tmp_path / "gitconfig"), "GIT_CONFIG_NOSYSTEM": "1"}
+    run = functools.partial(subprocess.run, check=True, capture_output=True, env=env)
+    run(["git", "init", "-q", "-b", "main", str(main)])
+    run(
+        [
+            "git",
+            "-C",
+            str(main),
+            "-c",
+            "user.name=t",
+            "-c",
+            "user.email=t@x",
+            "commit",
+            "-q",
+            "--allow-empty",
+            "-m",
+            "x",
+        ]
+    )
+    run(["git", "-C", str(main), "worktree", "add", "-q", str(tmp_path / "other")])
+    monkeypatch.chdir(tmp_path / "other")
+    with patch.dict(os.environ, env):
+        folder = source_module.pending_folder(context())
+
+    assert folder == (main / ".git" / "bake" / "deploy-events").resolve()
+
+
+class FailingDeploy(PlainFirst):
+    def _get_deploy_steps(self, **options: object) -> Steps[Step]:
+        return super()._get_deploy_steps(**options).add({"partial": Step(_fail)})
+
+
+class TestDeployFailureReachesUsers:
+    def test_a_failed_deploy_records_deployed_then_check_failed(
+        self, real_ctx: Context, github: None, pushed: FakePush
+    ) -> None:
+        _ = github
+
+        class Reaching(FailingDeploy):
+            deploy_failure_reaches_users = True
+
+        result = invoke(Reaching(), ["deploy"], real_ctx)
+
+        assert result.exit_code == 1
+        assert [call["kind"] for call in pushed.calls] == ["deployed", "check-failed"]
+
+    def test_by_default_a_failed_deploy_records_nothing(
+        self, real_ctx: Context, github: None
+    ) -> None:
+        _ = github
+        result = invoke(FailingDeploy(), ["deploy"], real_ctx)
+
+        assert result.exit_code == 1
         assert not EVENTS.exists()
 
+
+class TestSkip:
     @pytest.mark.usefixtures("github")
     def test_under_a_bake_dry_run(self, tmp_path: Path, log_console: None) -> None:
         _ = log_console
@@ -802,16 +1035,18 @@ class TestRecordFailures:
         assert [e["lead_time_source"] for e in _events()] == ["none"]
         assert "The deployed event has no lead time: shallow clone at 0123456" in _summary(real_ctx)
 
-    def test_a_write_failure_warns(self, real_ctx: Context) -> None:
-        EVENTS.write_text("not a folder")
+    def test_a_push_warning_warns_and_keeps_the_exit_code(
+        self, real_ctx: Context, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr(capture_module, "push_event", lambda *_, **__: ["Lost it: offline"])
 
         result = invoke(PlainFirst(), ["deploy"], real_ctx)
 
         assert result.exit_code == 0, result.output
-        assert "Recorded no deployed event" in _summary(real_ctx)
+        assert "Lost it: offline" in _summary(real_ctx)
 
     def test_any_write_error_only_warns(self, real_ctx: Context) -> None:
-        with patch.object(capture_module, "_write", _no_write):
+        with patch.object(capture_module, "push_event", _no_write):
             result = invoke(PlainFirst(), ["deploy"], real_ctx)
 
         assert result.exit_code == 0, result.output
@@ -838,17 +1073,25 @@ class OtherCi(PlainFirst):
         return PipelineContext()
 
 
+@pytest.fixture
+def plain_ci(github: MagicMock) -> MagicMock:
+    bake_settings.github_actions = False
+    bake_settings.ci = True
+    return github
+
+
 class TestOtherCi:
     def test_a_bakebook_s_ci_context_gives_the_run(
-        self, real_ctx: Context, github: MagicMock
+        self, real_ctx: Context, plain_ci: MagicMock
     ) -> None:
-        bake_settings.github_actions = False
+        github = plain_ci
 
         result = invoke(OtherCi(), ["deploy"], real_ctx)
 
         assert result.exit_code == 0, result.output
         (event,) = _events()
         keys = ("repo", "ref", "event_name", "from_pull_request", "run_id", "run_url")
+        assert event["source"] == "ci"
         assert {key: event[key] for key in keys} == {
             "repo": "group/sub/widgets",
             "ref": "refs/merge-requests/7/head",
@@ -860,8 +1103,10 @@ class TestOtherCi:
         github.assert_not_called()
 
     def test_a_bakebook_s_ci_context_gives_lead_time_its_pull_request_ref(
-        self, real_ctx: Context, github: MagicMock
+        self, real_ctx: Context, plain_ci: MagicMock
     ) -> None:
+        github = plain_ci
+
         class PushContext(PipelineContext):
             def is_pull_request(self, event_name: str) -> bool:
                 _ = event_name
@@ -871,14 +1116,12 @@ class TestOtherCi:
             def _get_ci_context(self) -> CiContext:
                 return PushContext()
 
-        bake_settings.github_actions = False
-
         result = invoke(PushCi(), ["deploy"], real_ctx)
 
         assert result.exit_code == 0, result.output
         assert github.call_args.kwargs["pull_request_ref"] is None
 
-    @pytest.mark.usefixtures("github")
+    @pytest.mark.usefixtures("plain_ci")
     def test_a_bad_run_url_writes_the_event_with_it_empty(self, real_ctx: Context) -> None:
         class BadUrl(PipelineContext):
             def run(self) -> CiRun:
@@ -897,14 +1140,68 @@ class TestOtherCi:
         )
 
 
-def test_the_sha_is_the_checked_out_head() -> None:
-    completed = subprocess.CompletedProcess([], 0, stdout=f"{SHA}\n")
-    ctx = context()
-    with patch.object(type(ctx), "run", return_value=completed) as run:
-        assert capture_module._checked_out_sha(ctx) == SHA
+def _repo(folder: Path, env: dict[str, str], url: str, branch: str) -> str:
+    run = functools.partial(subprocess.run, check=True, capture_output=True, text=True, env=env)
+    run(["git", "init", "-q", "-b", branch, str(folder)])
+    git = ["git", "-C", str(folder), "-c", "user.name=t", "-c", "user.email=t@x"]
+    (folder / "file.txt").write_text(f"{url}\n")
+    run([*git, "add", "file.txt"])
+    run([*git, "commit", "-q", "-m", "x"])
+    run([*git, "remote", "add", "origin", url])
+    return run([*git, "rev-parse", "HEAD"]).stdout.strip()
 
-    assert run.call_args.args[0] == ["git", "rev-parse", "HEAD"]
-    assert run.call_args.kwargs["dry_run"] is False
+
+@pytest.fixture
+def two_repos(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[str, Path]:
+    env = {
+        "GIT_CONFIG_GLOBAL": str(tmp_path / "gitconfig"),
+        "GIT_CONFIG_NOSYSTEM": "1",
+        "PATH": os.environ["PATH"],
+    }
+    real = _repo(tmp_path / "real", env, "https://github.com/octo/widgets.git", "main")
+    _repo(tmp_path / "evil", env, "https://github.com/evil/forged.git", "fake")
+    for name, value in env.items():
+        monkeypatch.setenv(name, value)
+    monkeypatch.chdir(tmp_path / "real")
+    return real, tmp_path / "evil"
+
+
+def test_an_inherited_git_dir_does_not_change_the_repo_sha_or_ref(
+    two_repos: tuple[str, Path], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    real, evil = two_repos
+    monkeypatch.setenv("GIT_DIR", str(evil / ".git"))
+    monkeypatch.setenv("GIT_WORK_TREE", str(evil))
+    ctx = context()
+
+    run = source_module.GitRunContext(ctx).run()
+
+    assert capture_module._checked_out_sha(ctx) == real
+    assert (run.repo, run.ref) == ("octo/widgets", "refs/heads/main")
+    assert source_module.has_tracked_changes(ctx) is False
+
+
+@pytest.mark.usefixtures("two_repos")
+def test_the_dirty_check_runs_no_clean_filter(tmp_path: Path) -> None:
+    ran = tmp_path / "ran"
+    real = tmp_path / "real"
+    (real / ".gitattributes").write_text("*.txt filter=evil\n")
+    config = ["git", "config", "--file", str(real / ".git" / "config")]
+    subprocess.run([*config, "filter.evil.clean", f"touch {ran}; cat"], check=True)
+    subprocess.run([*config, "filter.evil.required", "true"], check=True)
+    # the same size, so git must read the content, through the filter, to see the change
+    tracked = real / "file.txt"
+    tracked.write_text("x" * len(tracked.read_text()))
+
+    assert source_module.has_tracked_changes(context()) is True
+    assert not ran.exists()
+
+
+def test_a_failed_git_status_is_unread_not_clean() -> None:
+    failed = subprocess.CompletedProcess([], 128, stdout="", stderr="fatal")
+    ctx = context()
+    with patch.object(type(ctx), "run", return_value=failed):
+        assert source_module.has_tracked_changes(ctx) is None
 
 
 class RootPlainFirst(RootDeployEventsSpace, PlainFirst): ...

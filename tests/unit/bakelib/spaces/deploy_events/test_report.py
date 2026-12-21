@@ -30,6 +30,7 @@ from bakelib.spaces.github_actions import ZERV_FLOW_PYTHON_LIB, ZervFlowGitHubAc
 from bakelib.spaces.github_actions.ci_context import GitHubActionsContext
 from bakelib.spaces.github_actions.zerv_flow import DEPLOY_REPORT
 from bakelib.spaces.python import PythonLibSpace
+from tests.utils.git import without_git_options
 
 WINDOW = timedelta(days=14)
 NOW = datetime(2027, 1, 5, tzinfo=UTC)
@@ -1012,7 +1013,7 @@ class FakeGit:
         self.commands: list[tuple[str, ...]] = []
 
     def run(self, cmd: list[str], **kwargs: Any) -> subprocess.CompletedProcess[str]:
-        args = tuple(cmd[1:])
+        args = tuple(without_git_options(cmd)[1:])
         self.commands.append(args)
         out, code = "", 0
         if args[0] == "ls-remote":

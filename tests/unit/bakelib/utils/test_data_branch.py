@@ -31,6 +31,9 @@ SCRUBBED = (
     "GIT_NAMESPACE",
     "GIT_CONFIG_PARAMETERS",
     "GIT_CONFIG_COUNT",
+    "GIT_CONFIG_GLOBAL",
+    "GIT_CONFIG_SYSTEM",
+    "GIT_CONFIG_NOSYSTEM",
     "GIT_CONFIG_KEY_0",
     "GIT_CONFIG_VALUE_0",
     "GIT_SSH",
@@ -334,6 +337,20 @@ def test_rewritten_remote_url_fails_before_any_push(
 
     assert fake.commands("push") == []
     assert fake.commands("ls-remote") == []
+
+
+def test_a_rewritten_remote_s_error_names_no_credentials(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, source: Path
+) -> None:
+    secret = "https://user:hunter2@github.com/octo/widgets"
+    fake = FakeGit(url=secret, urls=("https://token@evil.example/x", secret))
+
+    with pytest.raises(DataBranchError) as raised:
+        write(tmp_path, fake, monkeypatch, add={"a.json": source})
+
+    assert "hunter2" not in str(raised.value)
+    assert "token@" not in str(raised.value)
+    assert f"not its url {URL}" in str(raised.value)
 
 
 def test_remote_with_two_urls_fails_before_any_push(

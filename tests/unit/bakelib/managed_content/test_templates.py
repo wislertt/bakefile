@@ -391,7 +391,6 @@ def test_every_workflow_template_has_a_pedantic_case() -> None:
         "deploy-crates.yml",
         "deploy-report.yml",
         "lint.yml",
-        "record-deploy-events.yml",
         "regressed-in.yml",
         "security.yml",
         "semantic-pull-request.yml",

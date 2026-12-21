@@ -20,9 +20,14 @@ def git(cwd: Path, *args: str) -> str:
 
 @pytest.fixture(autouse=True)
 def isolate_git_config(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    config = tmp_path / "gitconfig"
+    # the helper unsets GIT_CONFIG_GLOBAL, so the global config it reads is the one under HOME
+    home = tmp_path / "home"
+    home.mkdir()
+    config = home / ".gitconfig"
     config.write_text("[user]\n\tname = Test\n\temail = test@example.com\n", encoding="utf-8")
-    monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(config))
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.delenv("XDG_CONFIG_HOME", raising=False)
+    monkeypatch.delenv("GIT_CONFIG_GLOBAL", raising=False)
     monkeypatch.setenv("GIT_CONFIG_NOSYSTEM", "1")
 
 

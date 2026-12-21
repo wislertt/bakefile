@@ -5,6 +5,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from bake import Context
+from bakelib.utils.data_branch import UPLOAD_PACK, run_git
 
 TRAILER = "Regressed-in"
 TAG_FORM = "vX.Y.Z"
@@ -25,16 +26,7 @@ class RegressedIn:
 
 
 def _git(ctx: Context, *args: str) -> str:
-    result = ctx.run(
-        ["git", *args],
-        capture_output=True,
-        check=True,
-        stream=False,
-        echo=False,
-        color=False,
-        dry_run=False,
-    )
-    return result.stdout or ""
+    return run_git(ctx, *args, check=True).stdout or ""
 
 
 def is_release_tag(value: str) -> bool:
@@ -80,7 +72,9 @@ def _trailer_values(ctx: Context, message: str) -> list[str]:
 
 
 def _tags_on_origin(ctx: Context, tags: list[str]) -> set[str]:
-    listed = _git(ctx, "ls-remote", "--tags", "origin", *(f"refs/tags/{tag}" for tag in tags))
+    listed = _git(
+        ctx, "ls-remote", "--tags", UPLOAD_PACK, "origin", *(f"refs/tags/{tag}" for tag in tags)
+    )
     refs = (line.partition("\t")[2] for line in listed.splitlines())
     return {ref.removeprefix("refs/tags/").removesuffix("^{}") for ref in refs}
 

@@ -28,6 +28,10 @@ _SCRUBBED_ENV = (
     "GIT_NAMESPACE",
     "GIT_CONFIG_PARAMETERS",
     "GIT_CONFIG_COUNT",
+    # unset, not emptied: the user's own global and system config hold the credential helper
+    "GIT_CONFIG_GLOBAL",
+    "GIT_CONFIG_SYSTEM",
+    "GIT_CONFIG_NOSYSTEM",
     "GIT_SSH",
     "GIT_SSH_COMMAND",
     "GIT_PROXY_COMMAND",
@@ -45,8 +49,35 @@ _FIXED_ENV = {
     "GIT_ASKPASS": "",
 }
 # a config value of these is a program git runs, so the options name the default one
-_UPLOAD_PACK = "--upload-pack=git-upload-pack"
+UPLOAD_PACK = "--upload-pack=git-upload-pack"
 _RECEIVE_PACK = "--receive-pack=git-receive-pack"
+_SAFE_CONFIG = (
+    "-c",
+    "core.fsmonitor=false",
+    "-c",
+    "core.sshCommand=ssh",
+    "-c",
+    "advice.graftFileDeprecated=false",
+)
+
+
+def _scrubbed_git_env() -> dict[str, str | None]:
+    inherited = [name for name in os.environ if name.startswith(_SCRUBBED_ENV_PREFIXES)]
+    return dict.fromkeys([*_SCRUBBED_ENV, *inherited]) | _FIXED_ENV
+
+
+def run_git(ctx: Context, *args: str, check: bool = False) -> subprocess.CompletedProcess[str]:
+    # hooksPath on no folder, so a git call that writes the index runs no hook
+    return ctx.run(
+        ["git", "-c", f"core.hooksPath={os.devnull}", *_SAFE_CONFIG, *args],
+        capture_output=True,
+        check=check,
+        stream=False,
+        echo=False,
+        color=False,
+        dry_run=False,
+        env=_scrubbed_git_env(),
+    )
 
 
 class CommitIdentity(NamedTuple):
@@ -104,24 +135,10 @@ class _Git:
     def run(
         self, *args: str, index: bool = False, stdin: Path | None = None
     ) -> subprocess.CompletedProcess[str]:
-        inherited = [name for name in os.environ if name.startswith(_SCRUBBED_ENV_PREFIXES)]
-        env: dict[str, str | None] = (
-            dict.fromkeys([*_SCRUBBED_ENV, *inherited]) | _FIXED_ENV | self.identity
-        )
+        env = _scrubbed_git_env() | self.identity
         if index:
             env["GIT_INDEX_FILE"] = str(self.index)
-        command = [
-            "git",
-            "-c",
-            f"core.hooksPath={self.hooks}",
-            "-c",
-            "core.fsmonitor=false",
-            "-c",
-            "core.sshCommand=ssh",
-            "-c",
-            "advice.graftFileDeprecated=false",
-            *args,
-        ]
+        command = ["git", "-c", f"core.hooksPath={self.hooks}", *_SAFE_CONFIG, *args]
         with contextlib.ExitStack() as stack:
             handle = stack.enter_context(stdin.open("rb")) if stdin is not None else None
             return self.ctx.run(
@@ -194,7 +211,7 @@ def _refuse_unsafe_branch(git: _Git, remote: str) -> None:
     if head.returncode == 0 and head.stdout.strip() == branch:
         raise DataBranchError(branch, "it is the branch this checkout has checked out")
     _refuse_rewritten_remote(git, remote)
-    symref = git.out("ls-remote", "--symref", _UPLOAD_PACK, remote, "HEAD")
+    symref = git.out("ls-remote", "--symref", UPLOAD_PACK, remote, "HEAD")
     if f"ref: refs/heads/{branch}\tHEAD" in symref.splitlines():
         raise DataBranchError(branch, f"it is the default branch of {remote}")
 
@@ -219,6 +236,19 @@ def _location(url: str) -> tuple[str, PurePath]:
     return host.lower(), PurePosixPath(path.strip("/").removesuffix(".git"))
 
 
+# the lowercased host, empty for a path on disk, and the repo's path without .git
+def remote_location(url: str) -> tuple[str, str]:
+    host, path = _location(url)
+    return host, path.as_posix()
+
+
+def _without_credentials(url: str) -> str:
+    if "://" not in url:
+        return url
+    parts = urlsplit(url)
+    return parts._replace(netloc=parts.netloc.rpartition("@")[2]).geturl()
+
+
 def _refuse_rewritten_remote(git: _Git, remote: str) -> None:
     listed = git.run("config", "--get-all", f"remote.{remote}.url")
     if listed.returncode != 0:
@@ -232,10 +262,12 @@ def _refuse_rewritten_remote(git: _Git, remote: str) -> None:
         if len(configured) != 1 or [_location(url) for url in resolved] != [
             _location(configured[0])
         ]:
+            shown = ", ".join(map(_without_credentials, resolved))
+            held = ", ".join(map(_without_credentials, configured))
             raise DataBranchError(
                 git.branch,
-                f"git would {'push to' if flags else 'fetch from'} {', '.join(resolved)}, "
-                f"not its url {', '.join(configured)}: a pushurl, url.<base>.insteadOf "
+                f"git would {'push to' if flags else 'fetch from'} {shown}, "
+                f"not its url {held}: a pushurl, url.<base>.insteadOf "
                 f"or url.<base>.pushInsteadOf setting rewrites {remote}",
             )
 
@@ -262,7 +294,7 @@ def branch_tip(listed: subprocess.CompletedProcess[str], branch: str) -> str | N
 
 
 def _remote_tip(git: _Git, remote: str) -> str | None:
-    listed = git.run("ls-remote", "--exit-code", _UPLOAD_PACK, remote, f"refs/heads/{git.branch}")
+    listed = git.run("ls-remote", "--exit-code", UPLOAD_PACK, remote, f"refs/heads/{git.branch}")
     try:
         return branch_tip(listed, git.branch)
     except subprocess.CalledProcessError:
@@ -278,7 +310,7 @@ def _backoff(attempt: int) -> None:
 
 def _fetch(git: _Git, remote: str, tip: str) -> subprocess.CompletedProcess[str]:
     # fetched into no ref, so writers sharing a clone never race on a tracking ref
-    fetch = ("fetch", "--quiet", "--no-tags", "--no-write-fetch-head", _UPLOAD_PACK, remote)
+    fetch = ("fetch", "--quiet", "--no-tags", "--no-write-fetch-head", UPLOAD_PACK, remote)
     fetched = git.run(*fetch, tip)
     if fetched.returncode == 0:
         return fetched

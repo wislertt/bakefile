@@ -1,4 +1,5 @@
 import contextlib
+import fnmatch
 from pathlib import Path
 from typing import Any, ClassVar
 
@@ -10,10 +11,12 @@ from bake.cli.common.context import context
 from bakelib import (
     GitHubLabel,
     GitHubRepositorySetting,
+    GitHubRuleset,
     GitHubSettingsSpace,
     RootDeployEventsSpace,
     SquashMergeGitHubSettingsSpace,
 )
+from bakelib.spaces.github_settings.space import RELEASE_TAGS_RULESET
 from tests.utils.cli import exit_code
 from tests.utils.sync import sync_error
 
@@ -521,3 +524,126 @@ class TestUpgradeDeclaresAWrittenEntry:
         assert settings["repository"]["squash_merge_commit_title"] == "PR_TITLE"
         assert lines not in path.read_text()
         assert lines.strip() not in (project / "bake.lock").read_text()
+
+
+class RecordingSpace(RootDeployEventsSpace, ManagedSpace): ...
+
+
+ADMIN_BYPASS = [{"actor_id": 5, "actor_type": "RepositoryRole", "bypass_mode": "always"}]
+
+
+class TestRulesets:
+    def test_a_bakebook_recording_deploy_events_protects_main_and_release_tags(
+        self, ctx: Context, project: Path
+    ) -> None:
+        with ctx:
+            RecordingSpace().managed_content_sync()
+
+        branch, tags = _settings(project)["rulesets"]
+        assert branch["name"] == "bake-default-branch"
+        assert (branch["target"], branch["enforcement"]) == ("branch", "active")
+        assert branch["bypass_actors"] == ADMIN_BYPASS
+        assert branch["conditions"] == {"ref_name": {"include": ["~DEFAULT_BRANCH"], "exclude": []}}
+        assert [rule["type"] for rule in branch["rules"]] == [
+            "deletion",
+            "non_fast_forward",
+            "pull_request",
+        ]
+        assert branch["rules"][2]["parameters"]["required_approving_review_count"] == 0
+        assert tags["name"] == "bake-release-tags"
+        assert (tags["target"], tags["bypass_actors"]) == ("tag", ADMIN_BYPASS)
+        assert tags["conditions"]["ref_name"]["include"] == [
+            "refs/tags/v*.*.*",
+            "refs/tags/*@v*.*.*",
+        ]
+        assert tags["conditions"]["ref_name"]["exclude"] == [
+            "refs/tags/v*.*.*-*",
+            "refs/tags/*@v*.*.*-*",
+        ]
+        assert [rule["type"] for rule in tags["rules"]] == ["deletion", "update"]
+
+    @pytest.mark.parametrize(
+        ("tag", "protected"),
+        [
+            ("v1.2.3", True),
+            ("api@v1.2.3", True),
+            ("v1.2.3+build.5", True),
+            ("v1.2.3-beta.2", False),
+            ("v1.2.3-rc.1", False),
+            ("api@v1.2.3-rc.1", False),
+            ("v2", False),
+        ],
+    )
+    def test_only_a_final_release_tag_is_protected(self, tag: str, protected: bool) -> None:
+        ruleset = RELEASE_TAGS_RULESET
+        ref = f"refs/tags/{tag}"
+
+        def matches(patterns: tuple[str, ...]) -> bool:
+            # a tag holds no /, so fnmatch reads these patterns as GitHub does
+            return any(fnmatch.fnmatchcase(ref, pattern) for pattern in patterns)
+
+        assert (matches(ruleset.include) and not matches(ruleset.exclude)) is protected
+
+    def test_a_bakebook_recording_nothing_writes_no_rulesets(
+        self, ctx: Context, project: Path
+    ) -> None:
+        with ctx:
+            ManagedSquashMergeSpace().managed_content_sync()
+
+        assert "rulesets" not in _settings(project)
+
+    def test_a_ruleset_the_bakebook_declares_is_written_beside_bake_s(
+        self, ctx: Context, project: Path
+    ) -> None:
+        class Own(RecordingSpace):
+            def _get_github_rulesets(self) -> list[GitHubRuleset]:
+                own = GitHubRuleset("docs", "branch", ("refs/heads/docs",), ("deletion",))
+                return [*super()._get_github_rulesets(), own]
+
+        with ctx:
+            Own().managed_content_sync()
+
+        names = [ruleset["name"] for ruleset in _settings(project)["rulesets"]]
+        assert names == ["bake-default-branch", "bake-release-tags", "docs"]
+
+    def test_rulesets_written_in_the_repo_block_beside_declared_ones_fail(
+        self, ctx: Context, project: Path, capsys: pytest.CaptureFixture
+    ) -> None:
+        with ctx:
+            RecordingSpace().managed_content_sync()
+            _write_in_block(
+                project,
+                "# your own settings go below, such as branches:\n",
+                "rulesets:\n    - name: mine\n",
+            )
+        err = sync_error(RecordingSpace, project, capsys, records_edits=True)
+
+        assert "`rulesets` is written in the editable block 'repo'" in err
+        assert "GitHubSettingsSpace declares rulesets" in err
+        assert "_get_github_rulesets()" in err
+
+    def test_two_spaces_declaring_one_ruleset_name_differently_fail(
+        self, project: Path, capsys: pytest.CaptureFixture
+    ) -> None:
+        class Loose(RecordingSpace):
+            def _get_github_rulesets(self) -> list[GitHubRuleset]:
+                loose = GitHubRuleset("bake-release-tags", "tag", ("refs/tags/*",), ("deletion",))
+                return [*super()._get_github_rulesets(), loose]
+
+        err = sync_error(Loose, project, capsys)
+
+        assert "ruleset 'bake-release-tags' is declared by both" in err
+
+    @pytest.mark.parametrize(
+        ("args", "match"),
+        [
+            (("", "branch", ("refs/heads/x",), ("deletion",)), "give it a name"),
+            (("x", "repo", ("refs/heads/x",), ("deletion",)), "is not branch or tag"),
+            (("x", "branch", (), ("deletion",)), "a ref pattern"),
+            (("x", "branch", ("refs/heads/x",), ("required_signatures",)), "unknown rules"),
+            (("x", "branch", ("refs/heads/x",), ()), "give it a rule"),
+        ],
+    )
+    def test_a_bad_ruleset_raises_where_it_is_declared(self, args: tuple, match: str) -> None:
+        with pytest.raises(ValueError, match=match):
+            GitHubRuleset(*args)

@@ -5,7 +5,6 @@ import threading
 from collections.abc import Callable
 from datetime import UTC, datetime
 from functools import partial
-from pathlib import Path
 from typing import Any, ClassVar
 
 import typer
@@ -13,55 +12,44 @@ import typer
 from bake import Context, Skip, Step, StepOutcome, Steps, Warn, command, console
 from bake.steps.steps import StepFunction
 from bake.ui.run.step import exit_code_of
-from bake.utils.settings import bake_settings
 from bakelib.spaces.base._versioning import semver_normalize
 from bakelib.spaces.base.ci_context import CiContext
 from bakelib.spaces.base.deployable import (
-    NAME_SEPARATOR,
     NO_CHECKS_STEP,
     SETTLE_PHASE,
     DeployCommand,
     _DeployableSpace,
-    deploy_unit_in_name,
 )
+from bakelib.utils.data_branch import run_git
 from bakelib.utils.deploy_units import ENV__BAKE_DECLARED_DEPLOY_UNITS, require_valid_deploy_units
 
 from .changes import shipped_changes
 from .event import (
     GIT_LEAD_TIME,
+    MAX_EVENT_BYTES,
     DeployEvent,
     EventKind,
+    EventSource,
     check_event_name,
     check_number,
     check_ref,
     check_repo,
+    check_run_id,
     check_run_url,
     check_sha,
     is_pre_release,
 )
-from .record import STAMP_FORMAT
+from .record import push_event
+from .source import has_tracked_changes, pending_folder, recording_context
 
-DEPLOY_EVENTS_DIR = Path("deploy-events")
 DATA_BRANCH = "bake-data"
 RECORD_STEP = "record-event"
 # the event fields shipped_changes reads
 LEAD_TIME_FIELDS = frozenset({"sha"})
-NO_CI_CONTEXT_HINT = (
-    "CI is set but the bakebook has no CI context: add GitHubActionsSpace to it, "
-    "or override _get_ci_context() with your CI's CiContext"
-)
 
 
 def _checked_out_sha(ctx: Context) -> str:
-    result = ctx.run(
-        ["git", "rev-parse", "HEAD"],
-        capture_output=True,
-        stream=False,
-        echo=False,
-        color=False,
-        dry_run=False,
-    )
-    return (result.stdout or "").strip()
+    return (run_git(ctx, "rev-parse", "HEAD", check=True).stdout or "").strip()
 
 
 def _failed(exc: BaseException) -> bool:
@@ -86,40 +74,66 @@ class _Recorder:
     env: str
     version: str | None
     dry_run: bool
+    source: EventSource
     ci: CiContext
+    dirty: bool = False
+    status_unread: bool = False
     lock: threading.Lock = dataclasses.field(default_factory=threading.Lock)
     failed: set[str] = dataclasses.field(default_factory=set)
     settle_recorded: bool = False
+    deploy_failure_recorded: bool = False
 
     def record(self, kind: EventKind) -> StepOutcome | None:
-        ci = self.ci
-        if not ci.is_ci:
-            if bake_settings.ci:
-                return Warn(f"Recorded no {kind} event: {NO_CI_CONTEXT_HINT}")
-            return Skip("events are recorded only in CI")
         if self.space.ctx.dry_run or self.dry_run:
             return Skip("a dry run records no event")
+        ci = self.ci
         try:
             event, unreadable = self.space._new_deploy_event(kind, self.env, self.version, ci)
         except Exception as exc:
             return Warn(f"Recorded no {kind} event: {exc}")
+        event = event.model_copy(update={"source": self.source, "dirty": self.dirty})
         warnings = [f"The {kind} event has an empty {f}: {why}" for f, why in unreadable.items()]
-        if not LEAD_TIME_FIELDS & unreadable.keys():
-            try:
-                event, notes = self.space._with_lead_time(event, ci)
-            except Exception as exc:
-                warnings.append(f"The {kind} event has no lead time: {exc}")
-            else:
-                warnings += [f"The {kind} event's lead time: {note}" for note in notes]
+        if self.status_unread:
+            warnings.append(f"The {kind} event records dirty: git status failed")
+        # a dirty tree's changes are not in its base commit, so it has no lead time
+        if not self.dirty and not LEAD_TIME_FIELDS & unreadable.keys():
+            event = self._with_lead_time(event, warnings)
         try:
-            _write(event)
+            warnings += push_event(
+                self.space.ctx,
+                self.space.bake_data_branch,
+                event,
+                pending=pending_folder(self.space.ctx) if self.source == "local" else None,
+                identity=ci.committer,
+            )
         except Exception as exc:
             return Warn(f"Recorded no {kind} event: {exc}")
         return Warn("; ".join(warnings)) if warnings else None
 
+    def _with_lead_time(self, event: DeployEvent, warnings: list[str]) -> DeployEvent:
+        try:
+            timed, notes = self.space._with_lead_time(event, self.ci)
+        except Exception as exc:
+            warnings.append(f"The {event.kind} event has no lead time: {exc}")
+            return event
+        size = len(timed.to_json().encode())
+        if size > MAX_EVENT_BYTES:
+            warnings.append(
+                f"The {event.kind} event has no lead time: its {len(timed.changes)} changes "
+                f"make it {size} bytes, over the {MAX_EVENT_BYTES} a reader accepts"
+            )
+            return event
+        warnings += [f"The {event.kind} event's lead time: {note}" for note in notes]
+        return timed
+
     def note_check_failed(self, name: str) -> None:
         with self.lock:
             self.failed.add(name)
+
+    def _warn_on(self, kind: EventKind) -> None:
+        outcome = self.record(kind)
+        if isinstance(outcome, Warn):
+            console.warning(outcome.message, markup=False)
 
     def settle_failed(self) -> None:
         # parallel settle steps may fail together: the release failed once
@@ -127,27 +141,19 @@ class _Recorder:
             if self.settle_recorded:
                 return
             self.settle_recorded = True
-        outcome = self.record("check-failed")
-        if isinstance(outcome, Warn):
-            console.warning(outcome.message, markup=False)
+        self._warn_on("check-failed")
+
+    def deploy_failed(self) -> None:
+        # a failed deploy that still reached users counts as a release that failed
+        with self.lock:
+            if self.deploy_failure_recorded:
+                return
+            self.deploy_failure_recorded = True
+        self._warn_on("deployed")
+        self._warn_on("check-failed")
 
     def check_result(self) -> StepOutcome | None:
         return self.record("check-failed" if self.failed else "check-passed")
-
-
-def event_file_name(event: DeployEvent) -> str:
-    stamp = event.time.strftime(STAMP_FORMAT)
-    unit = deploy_unit_in_name(event.unit)
-    fields = (stamp, unit, event.env, event.version or "none", event.kind)
-    return f"{NAME_SEPARATOR.join(fields)}.json"
-
-
-def _write(event: DeployEvent) -> Path:
-    DEPLOY_EVENTS_DIR.mkdir(exist_ok=True)
-    path = DEPLOY_EVENTS_DIR / event_file_name(event)
-    with path.open("x", encoding="utf-8") as file:
-        file.write(event.to_json())
-    return path
 
 
 def _record_phase(steps: Steps[Step]) -> str | None:
@@ -163,6 +169,9 @@ class StorageBranchSetting:
 
 
 class UnitDeployEventsSpace(_DeployableSpace, StorageBranchSetting):
+    # a failed deploy phase can still change what users see, as a partial apply does
+    deploy_failure_reaches_users: ClassVar[bool] = False
+
     @command(
         help="Check that the root MetaBakebook declares this bakebook's Deploy units, "
         "so its check-regressed-in knows them; run it with bake foreach check-deploy-units"
@@ -201,7 +210,14 @@ class UnitDeployEventsSpace(_DeployableSpace, StorageBranchSetting):
         *,
         dry_run: bool = False,
     ) -> Steps[Step]:
-        recorder = _Recorder(self, env, version, dry_run, self._get_ci_context())
+        source, ci = recording_context(self.ctx, self._get_ci_context())
+        recorder = _Recorder(self, env, version, dry_run, source, ci)
+        if not (self.ctx.dry_run or dry_run):
+            # before any step runs, so a deploy step that writes a tracked file does not count
+            dirty = has_tracked_changes(self.ctx)
+            # an unread tree counts as dirty, so it never claims a lead time its sha may not hold
+            recorder.dirty = dirty is not False
+            recorder.status_unread = dirty is None
         if command == "deploy":
             return self._with_deployed_event(steps, recorder)
         return self._with_check_event(steps, recorder)
@@ -211,13 +227,15 @@ class UnitDeployEventsSpace(_DeployableSpace, StorageBranchSetting):
         for name, step in steps.items():
             if step.at == SETTLE_PHASE:
                 steps.replace(name, run=_noting_failure(step.run, recorder.settle_failed))
+            elif self.deploy_failure_reaches_users:
+                steps.replace(name, run=_noting_failure(step.run, recorder.deploy_failed))
         return steps.add(
             {
                 RECORD_STEP: Step(
                     lambda: recorder.record("deployed"),
                     at=_record_phase(steps),
                     after=part_one,
-                    help="Record the deployed event in deploy-events/ (in CI only)",
+                    help="Push the deployed event to the storage branch",
                 )
             }
         )
@@ -235,7 +253,7 @@ class UnitDeployEventsSpace(_DeployableSpace, StorageBranchSetting):
                     recorder.check_result,
                     at=steps.phases[-1] if steps.phases else None,
                     after=checks,
-                    help="Record the check result in deploy-events/ (in CI only)",
+                    help="Push the check result to the storage branch",
                 )
             }
         )
@@ -259,7 +277,7 @@ class UnitDeployEventsSpace(_DeployableSpace, StorageBranchSetting):
             return read(field, lambda: getattr(run, field), check)
 
         repo = given("repo", check_repo)
-        run_id = given("run_id", check_number)
+        run_id = given("run_id", check_run_id)
         event_name = given("event_name", check_event_name)
         # a URL naming a repo or run the event lacks would fail the event's own check
         named_run = run.run_url and repo and run_id
@@ -275,7 +293,7 @@ class UnitDeployEventsSpace(_DeployableSpace, StorageBranchSetting):
             ),
             ref=given("ref", check_ref),
             event_name=event_name,
-            from_pull_request=ci.is_pull_request(event_name) if event_name else None,
+            from_pull_request=ci.from_pull_request(event_name),
             kind=kind,
             time=datetime.now(UTC).replace(microsecond=0),
             run_id=run_id,

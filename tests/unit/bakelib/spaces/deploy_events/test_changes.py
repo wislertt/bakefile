@@ -15,6 +15,8 @@ from bakelib.spaces.deploy_events.changes import (
 )
 from bakelib.spaces.deploy_events.event import Change, DeployEvent
 from bakelib.spaces.github_actions.ci_context import GitHubActionsContext
+from bakelib.utils.data_branch import UPLOAD_PACK
+from tests.utils.git import without_git_options
 
 HEAD = "1" * 40
 PARENT = "2" * 40
@@ -48,6 +50,7 @@ class FakeGit:
         self.fetched[args] = fetches
 
     def run(self, cmd: list[str], **kwargs: Any) -> subprocess.CompletedProcess[str]:
+        cmd = without_git_options(cmd)
         args = tuple(self.fetch_head if arg == "FETCH_HEAD" else arg for arg in cmd[1:])
         self.commands.append(args)
         self.fetch_head = self.fetched.get(args) or self.fetch_head
@@ -64,7 +67,15 @@ class FakeGit:
         self.on("rev-parse", "--is-shallow-repository", out="false\n")
 
     def no_storage_branch(self) -> None:
-        self.on("ls-remote", "--exit-code", "--heads", "origin", f"refs/heads/{BRANCH}", code=2)
+        self.on(
+            "ls-remote",
+            "--exit-code",
+            "--heads",
+            UPLOAD_PACK,
+            "origin",
+            f"refs/heads/{BRANCH}",
+            code=2,
+        )
 
     def tag_before_head(self, tag: str = "v1.4.0", sha: str = TAG) -> None:
         self.on("log", "-1", "--format=%P", HEAD, out=f"{PARENT}\n")
@@ -107,11 +118,12 @@ def _storage_branch(
         "ls-remote",
         "--exit-code",
         "--heads",
+        UPLOAD_PACK,
         "origin",
         f"refs/heads/{BRANCH}",
         out=f"{TIP}\trefs/heads/{BRANCH}\n",
     )
-    git.on("fetch", "--quiet", "--no-tags", "origin", TIP)
+    git.on("fetch", "--quiet", "--no-tags", UPLOAD_PACK, "origin", TIP)
     listed = "".join(f"{path}\0" for path in files)
     git.on("ls-tree", "-r", "-z", "--name-only", TIP, "--", *folders, out=listed)
     for path, text in files.items():
@@ -420,7 +432,15 @@ def test_a_failed_ancestry_check_raises(tmp_path: Path, git: FakeGit) -> None:
 
 def test_a_lookalike_ref_alone_counts_as_no_storage_branch(tmp_path: Path, git: FakeGit) -> None:
     lookalike = f"{DEPLOYED}\trefs/heads/a/refs/heads/{BRANCH}\n"
-    git.on("ls-remote", "--exit-code", "--heads", "origin", f"refs/heads/{BRANCH}", out=lookalike)
+    git.on(
+        "ls-remote",
+        "--exit-code",
+        "--heads",
+        UPLOAD_PACK,
+        "origin",
+        f"refs/heads/{BRANCH}",
+        out=lookalike,
+    )
     git.tag_before_head()
     git.first_parents(TAG, COMMIT)
     git.commit(COMMIT, "fix: pushed straight to main", at=DEC_1)
@@ -431,33 +451,48 @@ def test_a_lookalike_ref_alone_counts_as_no_storage_branch(tmp_path: Path, git: 
     assert not [args for args in git.commands if args[0] == "fetch"]
 
 
-def test_every_git_call_reads_the_real_objects(
+def test_every_git_call_reads_the_real_objects_and_runs_no_inherited_program(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    envs: list[object] = []
+    calls: list[tuple[list[str], dict[str, str | None]]] = []
     fake = FakeGit()
     fake.deep_clone()
     fake.no_storage_branch()
     fake.tag_before_head()
     fake.first_parents(TAG, COMMIT)
     fake.commit(COMMIT, "fix: pushed straight to main", at=DEC_1)
+    monkeypatch.setenv("GIT_SSH_COMMAND", "touch /tmp/pwned")
+    monkeypatch.setenv("GIT_DIR", "/elsewhere/.git")
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", "/elsewhere/gitconfig")
 
     def run(_self: Context, cmd: list[str], **kwargs: Any) -> subprocess.CompletedProcess[str]:
-        # interpret-trailers reads a file, not an object
-        if cmd[1] != "interpret-trailers":
-            envs.append(kwargs.get("env"))
+        calls.append((cmd, kwargs["env"]))
         return fake.run(cmd, **kwargs)
 
     monkeypatch.setattr(Context, "run", run)
 
     _shipped(tmp_path)
 
-    assert envs
-    assert all(env == {"GIT_NO_REPLACE_OBJECTS": "1", "GIT_REPLACE_REF_BASE": None} for env in envs)
+    assert calls
+    for cmd, env in calls:
+        assert all(
+            env[name] is None
+            for name in ("GIT_SSH_COMMAND", "GIT_DIR", "GIT_REPLACE_REF_BASE", "GIT_CONFIG_GLOBAL")
+        )
+        assert env["GIT_NO_REPLACE_OBJECTS"] == "1"
+        assert "core.sshCommand=ssh" in cmd
 
 
 def test_a_failed_branch_lookup_raises(tmp_path: Path, git: FakeGit) -> None:
-    git.on("ls-remote", "--exit-code", "--heads", "origin", f"refs/heads/{BRANCH}", code=128)
+    git.on(
+        "ls-remote",
+        "--exit-code",
+        "--heads",
+        UPLOAD_PACK,
+        "origin",
+        f"refs/heads/{BRANCH}",
+        code=128,
+    )
 
     with pytest.raises(subprocess.CalledProcessError):
         _shipped(tmp_path)
@@ -571,7 +606,15 @@ def _one_change(git: FakeGit, message: str, parents: str = PARENT) -> None:
 
 
 def _pull_request(git: FakeGit, number: int, tip: str, base: str, *rows: str) -> None:
-    git.on("fetch", "--quiet", "--no-tags", "origin", f"refs/pull/{number}/head", fetches=tip)
+    git.on(
+        "fetch",
+        "--quiet",
+        "--no-tags",
+        UPLOAD_PACK,
+        "origin",
+        f"refs/pull/{number}/head",
+        fetches=tip,
+    )
     listed = "".join(f"{row}\n" for row in rows)
     git.on("log", "--format=%at%x00%P%x00%s", tip, f"^{base}", out=listed)
 
@@ -647,7 +690,14 @@ def test_a_sub_pull_request_of_an_integration_branch_is_followed_one_level(
     (change,) = _shipped(tmp_path).changes
 
     assert change == Change(pr=20, first_commit_time=_at(DEC_1 + DAY), source="pull-request")
-    assert ("fetch", "--quiet", "--no-tags", "origin", "refs/pull/30/head") not in git.commands
+    assert (
+        "fetch",
+        "--quiet",
+        "--no-tags",
+        UPLOAD_PACK,
+        "origin",
+        "refs/pull/30/head",
+    ) not in git.commands
 
 
 def test_a_pull_request_with_no_commits_of_its_own_has_no_time(
@@ -667,7 +717,7 @@ def test_a_failed_pull_request_fetch_leaves_only_that_change_without_a_time(
     fixed = "fix: parser (#7)\n\nRegressed-in: v1.2.0"
     commits = _range_of(git, fixed, "feat: direct push")
     git.trailers = {f"{fixed}\n": "Regressed-in: v1.2.0\n"}
-    git.on("fetch", "--quiet", "--no-tags", "origin", "refs/pull/7/head", code=128)
+    git.on("fetch", "--quiet", "--no-tags", UPLOAD_PACK, "origin", "refs/pull/7/head", code=128)
 
     shipped = _shipped(tmp_path)
 
@@ -686,7 +736,7 @@ def test_a_failed_sub_pull_request_fetch_leaves_the_change_without_a_time(
 ) -> None:
     _one_change(git, "feat: big thing (#20)")
     _pull_request(git, 20, PR_TIP, PARENT, f"{DEC_1 + 4 * DAY}\0{PARENT}\0feat: part one (#21)")
-    git.on("fetch", "--quiet", "--no-tags", "origin", "refs/pull/21/head", code=128)
+    git.on("fetch", "--quiet", "--no-tags", UPLOAD_PACK, "origin", "refs/pull/21/head", code=128)
 
     shipped = _shipped(tmp_path)
 
@@ -698,7 +748,9 @@ def test_a_failed_sub_pull_request_fetch_leaves_the_change_without_a_time(
 
 def test_a_failed_git_log_of_a_pull_request_still_raises(tmp_path: Path, git: FakeGit) -> None:
     _one_change(git, "fix: parser (#7)")
-    git.on("fetch", "--quiet", "--no-tags", "origin", "refs/pull/7/head", fetches=PR_TIP)
+    git.on(
+        "fetch", "--quiet", "--no-tags", UPLOAD_PACK, "origin", "refs/pull/7/head", fetches=PR_TIP
+    )
     git.on("log", "--format=%at%x00%P%x00%s", PR_TIP, f"^{PARENT}", code=128)
 
     with pytest.raises(subprocess.CalledProcessError):
@@ -725,9 +777,9 @@ def test_a_regressed_in_value_that_is_not_a_release_tag_is_dropped_with_a_warnin
 def test_a_server_refusing_the_tip_sha_is_read_by_branch_name(tmp_path: Path, git: FakeGit) -> None:
     moved = "8" * 40
     ref = f"refs/heads/{BRANCH}"
-    git.on("ls-remote", "--exit-code", "--heads", "origin", ref, out=f"{TIP}\t{ref}\n")
-    git.on("fetch", "--quiet", "--no-tags", "origin", TIP, code=128)
-    git.on("fetch", "--quiet", "--no-tags", "origin", ref, fetches=moved)
+    git.on("ls-remote", "--exit-code", "--heads", UPLOAD_PACK, "origin", ref, out=f"{TIP}\t{ref}\n")
+    git.on("fetch", "--quiet", "--no-tags", UPLOAD_PACK, "origin", TIP, code=128)
+    git.on("fetch", "--quiet", "--no-tags", UPLOAD_PACK, "origin", ref, fetches=moved)
     git.on("rev-parse", moved, out=f"{moved}\n")
 
     assert fetch_storage_tip(Git(context(chdir=tmp_path)), BRANCH) == moved

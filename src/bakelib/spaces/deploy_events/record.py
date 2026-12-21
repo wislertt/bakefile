@@ -1,30 +1,30 @@
+import contextlib
+import os
 import tempfile
+import time
+import uuid
 from collections.abc import Sequence
-from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 from bake import Context
-from bakelib.spaces.base.ci_context import NO_CI_CONTEXT, CiContext, CiRun
 from bakelib.utils.data_branch import (
-    NO_WRITE,
-    DataBranchWrite,
+    DEFAULT_IDENTITY,
+    CommitIdentity,
     ExistingPathsError,
     write_data_branch,
 )
 
-from .event import MAX_EVENT_BYTES, DeployEvent, check_number
+from .event import MAX_EVENT_BYTES, DeployEvent
 
 STORAGE_FOLDER = "deploys"
 STAMP_FORMAT = "%Y%m%dT%H%M%SZ"
 NO_VALUE = "none"
-# a runner's clock may run ahead of the recording job's
-MAX_CLOCK_SKEW = timedelta(minutes=5)
-
-
-class RefusedEventsError(Exception):
-    def __init__(self, problems: list[str]) -> None:
-        super().__init__("\n".join(problems))
-        self.problems = problems
+# under the clone's common git dir, so every worktree of a clone shares it and git never tracks it
+PENDING_FOLDER = Path("bake", "deploy-events")
+PENDING_SUFFIX = ".json"
+PARTIAL_SUFFIX = ".tmp"
+# a writer renames its partial file within a second, so an hour old one was left by a crash
+STALE_PARTIAL_SECONDS = 3600
 
 
 def count_phrase(count: int) -> str:
@@ -54,103 +54,108 @@ def _read(path: Path) -> DeployEvent:
     return DeployEvent.from_json(path.read_bytes())
 
 
-def _foreign(event: DeployEvent, ci: CiContext, job: CiRun) -> str | None:
-    if event.repo != job.repo:
-        return f"its repo {event.repo!r} is not {job.repo!r}"
-    if event.run_url and event.run_url.partition(f"/{event.repo}/")[0] != job.server_url:
-        return f"its run_url is not on {job.server_url}"
-    pull_request = ci.is_pull_request(event.event_name)
-    if event.from_pull_request is not None and event.from_pull_request != pull_request:
-        return (
-            f"its from_pull_request {event.from_pull_request} disagrees with "
-            f"event_name {event.event_name!r}"
-        )
-    return ci.trigger_problem(event.event_name, event.ref)
+def _save(folder: Path, event: DeployEvent) -> Path:
+    if folder.is_symlink() or folder.parent.is_symlink():
+        raise OSError(f"{folder} or a folder above it is a symlink")
+    folder.mkdir(parents=True, exist_ok=True)
+    name = f"{event.time.strftime(STAMP_FORMAT)}-{uuid.uuid4().hex}"
+    partial = folder / f".{name}{PARTIAL_SUFFIX}"
+    with partial.open("x", encoding="utf-8", newline="\n") as file:
+        file.write(event.to_json())
+    # renamed in place, so a writer in another worktree never reads half a file
+    path = folder / f"{name}{PENDING_SUFFIX}"
+    os.replace(partial, path)
+    return path
 
 
-def _problem(
-    event: DeployEvent, run_id: str | None, ci: CiContext, job: CiRun, now: datetime
-) -> str | None:
-    if event.time > now + MAX_CLOCK_SKEW:
-        return f"its time {event.time:%Y-%m-%dT%H:%M:%SZ} is later than now"
-    if run_id is not None and event.run_id != run_id:
-        return f"its run_id {event.run_id!r} is not run {run_id}"
-    return _foreign(event, ci, job) if ci.is_ci else None
+class _Batch:
+    def __init__(self) -> None:
+        self.events: dict[str, DeployEvent] = {}
+        self.files: dict[str, list[Path]] = {}
+        self.warnings: list[str] = []
 
-
-def read_staged_events(
-    folder: Path,
-    run_id: str | None = None,
-    *,
-    ci: CiContext = NO_CI_CONTEXT,
-    now: datetime | None = None,
-) -> dict[str, DeployEvent]:
-    events: dict[str, DeployEvent] = {}
-    sources: dict[str, Path] = {}
-    problems: list[str] = []
-    job = ci.run()
-    now = now or datetime.now(UTC)
-    for path in sorted(folder.iterdir()):
-        try:
-            event = _read(path)
-        except ValueError as exc:
-            problems.append(f"Refused {path}: {exc}")
-            continue
-        if problem := _problem(event, run_id, ci, job, now):
-            problems.append(f"Refused {path}: {problem}")
-            continue
+    def add(self, event: DeployEvent, path: Path | None) -> None:
         stored = storage_path(event)
-        if stored in events and events[stored] != event:
-            problems.append(f"Refused {path}: {sources[stored]} is another event at {stored}")
-            continue
-        events[stored] = event
-        sources[stored] = path
-    if problems:
-        raise RefusedEventsError(problems)
-    return events
+        held = self.events.setdefault(stored, event)
+        if held != event:
+            self.warnings.append(f"Kept {path}: another event goes to {stored}")
+            return
+        self.files.setdefault(stored, []).extend([path] if path is not None else [])
+
+    def read_pending(self, folder: Path) -> None:
+        stale = time.time() - STALE_PARTIAL_SECONDS
+        for partial in folder.glob(f".*{PARTIAL_SUFFIX}"):
+            with contextlib.suppress(OSError):
+                if partial.lstat().st_mtime < stale:
+                    partial.unlink()
+        for path in sorted(folder.glob(f"*{PENDING_SUFFIX}")):
+            try:
+                event = _read(path)
+            except (OSError, ValueError) as exc:
+                self.warnings.append(f"Kept {path}, which is not a deploy event: {exc}")
+                continue
+            self.add(event, path)
+
+    def drop(self, paths: Sequence[str]) -> None:
+        for path in paths:
+            del self.events[path]
+            files = self.files.pop(path, [])
+            what = f"Kept {', '.join(map(str, files))}" if files else "Lost an event"
+            self.warnings.append(f"{what}: the branch holds another event at {path}")
 
 
-def record_events(
-    ctx: Context,
-    folder: Path,
-    branch: str,
-    *,
-    run_id: str | None = None,
-    ci: CiContext = NO_CI_CONTEXT,
-) -> tuple[int, DataBranchWrite]:
-    if run_id is not None:
-        try:
-            check_number(run_id)
-        except ValueError:
-            raise RefusedEventsError([f"Refused --run-id {run_id!r}: not a valid number"]) from None
-    if folder.is_symlink():
-        raise RefusedEventsError([f"Refused {folder}: it is a symlink"])
-    if not folder.is_dir():
-        return 0, NO_WRITE
-    events = read_staged_events(folder, run_id, ci=ci)
-    if not events:
-        return 0, NO_WRITE
+def _write(ctx: Context, branch: str, batch: _Batch, identity: CommitIdentity) -> None:
     with tempfile.TemporaryDirectory(prefix="bake-deploy-events-") as scratch:
         add: dict[str, Path] = {}
-        for number, (path, event) in enumerate(sorted(events.items())):
+        for number, (path, event) in enumerate(sorted(batch.events.items())):
             # the validated event, so the branch holds only what the schema reads
             local = Path(scratch) / f"{number}.json"
             local.write_text(event.to_json(), encoding="utf-8", newline="\n")
             add[path] = local
+        write_data_branch(
+            ctx, branch, message=_commit_message, add=add, identity=identity, overwrite=False
+        )
+
+
+def push_event(
+    ctx: Context,
+    branch: str,
+    event: DeployEvent,
+    *,
+    pending: Path | None = None,
+    identity: CommitIdentity = DEFAULT_IDENTITY,
+) -> list[str]:
+    batch = _Batch()
+    own: Path | None = None
+    if pending is not None:
         try:
-            written = write_data_branch(
-                ctx,
-                branch,
-                message=_commit_message,
-                add=add,
-                identity=ci.committer,
-                overwrite=False,
-            )
+            own = _save(pending, event)
+        except OSError as exc:
+            batch.warnings.append(f"Kept no copy of the {event.kind} event: {exc}")
+        else:
+            batch.read_pending(pending)
+    if own is None:
+        batch.add(event, None)
+    try:
+        try:
+            _write(ctx, branch, batch, identity)
         except ExistingPathsError as held:
-            raise RefusedEventsError(
-                [
-                    f"Refused {path}: {branch} already holds another event at it"
-                    for path in held.paths
-                ]
-            ) from None
-    return len(add), written
+            batch.drop(held.paths)
+            if batch.events:
+                _write(ctx, branch, batch, identity)
+    except Exception as exc:
+        kept = [file for files in batch.files.values() for file in files]
+        if kept:
+            batch.warnings.append(
+                f"Kept {count_phrase(len(kept))} in {pending} for the next deploy or "
+                f"check-deploy in this clone to push: {exc}"
+            )
+        else:
+            batch.warnings.append(
+                f"Lost the {event.kind} event, as it did not reach {branch}: {exc}"
+            )
+        return batch.warnings
+    for files in batch.files.values():
+        for file in files:
+            file.unlink(missing_ok=True)
+    return batch.warnings

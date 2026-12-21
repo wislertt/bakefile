@@ -1,6 +1,5 @@
 import json
 import os
-import re
 from pathlib import Path
 
 from bakelib.spaces.base.ci_context import CiContext, CiRun
@@ -18,13 +17,9 @@ GITHUB_FIELDS = {
 }
 STEP_SUMMARY_ENV = "GITHUB_STEP_SUMMARY"
 EVENT_PATH_ENV = "GITHUB_EVENT_PATH"
-# record-deploy-events.yml sets these from the workflow_run payload of the run it records
-TRIGGER_EVENT_ENV = "WORKFLOW_RUN_EVENT"
-TRIGGER_BRANCH_ENV = "WORKFLOW_RUN_HEAD_BRANCH"
 PULL_REQUEST_EVENT_PREFIX = "pull_request"
 # runs the base branch's code on its ref, so a deploy from it is not from the pull request
 BASE_BRANCH_PULL_REQUEST_EVENT = "pull_request_target"
-_PULL_REQUEST_REF = re.compile(r"refs/pull/\d{1,20}/(?:merge|head)", re.ASCII)
 
 
 def is_github_pull_request(event_name: str) -> bool:
@@ -73,18 +68,3 @@ class GitHubActionsContext(CiContext):
         except (OSError, ValueError, KeyError, TypeError):
             return None
         return sha if isinstance(sha, str) else None
-
-    def trigger_problem(self, event_name: str, ref: str) -> str | None:
-        trigger = os.environ.get(TRIGGER_EVENT_ENV)
-        branch = os.environ.get(TRIGGER_BRANCH_ENV)
-        if not trigger or not branch:
-            return f"{TRIGGER_EVENT_ENV} and {TRIGGER_BRANCH_ENV} must name the recorded run"
-        if event_name != trigger:
-            return f"its event_name {event_name!r} is not the run's {trigger!r}"
-        if self.is_pull_request(trigger):
-            if _PULL_REQUEST_REF.fullmatch(ref):
-                return None
-            return f"its ref {ref!r} is not a pull request's"
-        if ref in (f"refs/heads/{branch}", f"refs/tags/{branch}"):
-            return None
-        return f"its ref {ref!r} is not the run's branch {branch!r}"

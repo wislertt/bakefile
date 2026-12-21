@@ -48,6 +48,7 @@ EXPORTS = {
     "GitHook",
     "GitHubLabel",
     "GitHubRepositorySetting",
+    "GitHubRuleset",
     "GitHubActionsSpace",
     "LintStep",
     "LintSteps",

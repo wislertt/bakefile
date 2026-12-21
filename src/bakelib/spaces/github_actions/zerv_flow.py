@@ -44,7 +44,6 @@ from .space import GitHubActionsSpace
 CI = ".github/workflows/ci.yml"
 CD = ".github/workflows/cd.yml"
 DEPLOY_REPORT = ".github/workflows/deploy-report.yml"
-RECORD_DEPLOY_EVENTS = ".github/workflows/record-deploy-events.yml"
 WORKFLOW_PATHS = {"ci": CI, "cd": CD}
 REGRESSED_IN = ".github/workflows/regressed-in.yml"
 SECTIONS_HOOK = "zerv_flow_sections"
@@ -506,13 +505,6 @@ class ZervFlowGitHubActionsSpace(GitHubActionsSpace, _GitHubDeclarationsSpace):
             if deploy.registry not in registry_jobs or not registry_jobs[deploy.registry].dist
         ]
 
-    def _deploy_event_workflows(self) -> str:
-        has_build_workflow = BUILD.path in self._flow().jobs.workflows
-        grouped = by_workflow(self._rendered_deploy_jobs(has_build_workflow=has_build_workflow))
-        # with no DeployJob the repo's hand-written deploy jobs may run in either workflow
-        names = [name for name, deploys in grouped.items() if deploys] or list(grouped)
-        return f"[{', '.join(names)}]"
-
     def _fill_shared_workflows(self, jobs: ZervFlowJobs) -> None:
         command = self._get_hook_tool_ci_command()
         stack = StackCi(
@@ -553,11 +545,6 @@ class ZervFlowGitHubActionsSpace(GitHubActionsSpace, _GitHubDeclarationsSpace):
             **super()._get_managed_values(fetch),
             "release_branch": self.release_branch,
             "own_repo": OWN_REPO,
-            **(
-                {"deploy_event_workflows": self._deploy_event_workflows()}
-                if self._records_deploy_events()
-                else {}
-            ),
             # an empty pattern keeps hashFiles() well formed for a project with no lockfile
             "ci_cache_key_files": ", ".join(f"'{name}'" for name in key_files) or "''",
             # one part per axis: an expression cannot join the matrix
@@ -598,13 +585,11 @@ class ZervFlowGitHubActionsSpace(GitHubActionsSpace, _GitHubDeclarationsSpace):
         for name, path in WORKFLOW_PATHS.items():
             files[path] = ManagedFile(__package__, f"{name}.yml")
         if self._records_deploy_events():
+            managed_file = ManagedFile(__package__, "deploy-report.yml")
             install = install_step(self._get_ci_install_commands())
-            for path, name in (
-                (DEPLOY_REPORT, "deploy-report.yml"),
-                (RECORD_DEPLOY_EVENTS, "record-deploy-events.yml"),
-            ):
-                managed_file = ManagedFile(__package__, name)
-                files[path] = managed_file.insert("install", install) if install else managed_file
+            files[DEPLOY_REPORT] = (
+                managed_file.insert("install", install) if install else managed_file
+            )
         return files
 
     def _regressed_in_workflow(self) -> ManagedFile:

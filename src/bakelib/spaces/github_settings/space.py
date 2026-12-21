@@ -21,6 +21,7 @@ from bakelib.utils import Fetch
 from ._declarations import (
     GitHubLabel,
     GitHubRepositorySetting,
+    GitHubRuleset,
     _GitHubDeclarationsSpace,
     describe_entry,
     entry_key,
@@ -30,7 +31,31 @@ from ._declarations import (
 _SETTINGS = ".github/settings.yml"
 _APP_INSTALL = "https://github.com/apps/settings"
 
-_Entry = TypeVar("_Entry", GitHubLabel, GitHubRepositorySetting)
+_Entry = TypeVar("_Entry", GitHubLabel, GitHubRepositorySetting, GitHubRuleset)
+# GitHub's id for the repository admin role, the one actor that may bypass bake's rulesets
+_ADMIN_ROLE = 5
+_PULL_REQUEST_PARAMETERS = (
+    "dismiss_stale_reviews_on_push",
+    "require_code_owner_review",
+    "require_last_push_approval",
+    "required_review_thread_resolution",
+)
+# with deploy events a deploy job's token can write: it may push the storage branch, nothing else
+DEFAULT_BRANCH_RULESET = GitHubRuleset(
+    "bake-default-branch",
+    "branch",
+    ("~DEFAULT_BRANCH",),
+    ("deletion", "non_fast_forward", "pull_request"),
+)
+# creation stays open for semantic-release, and a pre-release tag may move, as a re-run pre-release
+# job force-pushes it
+RELEASE_TAGS_RULESET = GitHubRuleset(
+    "bake-release-tags",
+    "tag",
+    ("refs/tags/v*.*.*", "refs/tags/*@v*.*.*"),
+    ("deletion", "update"),
+    exclude=("refs/tags/v*.*.*-*", "refs/tags/*@v*.*.*-*"),
+)
 
 
 def _scalar(text: str) -> str:
@@ -56,6 +81,41 @@ def _label_text(label: GitHubLabel) -> str:
 
 def _setting_text(setting: GitHubRepositorySetting) -> str:
     return f"{setting.key}: {_value(setting.value)}\n"
+
+
+def _rule_text(rule: str) -> str:
+    if rule != "pull_request":
+        return f"- type: {rule}\n"
+    parameters = [f"{name}: false" for name in _PULL_REQUEST_PARAMETERS]
+    parameters.append("required_approving_review_count: 0")
+    return "- type: pull_request\n  parameters:\n" + "".join(
+        f"      {line}\n" for line in sorted(parameters)
+    )
+
+
+def _patterns_text(key: str, patterns: tuple[str, ...]) -> str:
+    if not patterns:
+        return f"          {key}: []\n"
+    return f"          {key}:\n" + "".join(f"              - {_scalar(p)}\n" for p in patterns)
+
+
+def _ruleset_text(ruleset: GitHubRuleset) -> str:
+    rules = "".join(textwrap.indent(_rule_text(rule), "      ") for rule in ruleset.rules)
+    return (
+        f"- name: {_scalar(ruleset.name)}\n"
+        f"  target: {ruleset.target}\n"
+        "  enforcement: active\n"
+        "  bypass_actors:\n"
+        f"      - actor_id: {_ADMIN_ROLE}\n"
+        "        actor_type: RepositoryRole\n"
+        "        bypass_mode: always\n"
+        "  conditions:\n"
+        "      ref_name:\n"
+        f"{_patterns_text('include', ruleset.include)}"
+        f"{_patterns_text('exclude', ruleset.exclude)}"
+        "  rules:\n"
+        f"{rules}"
+    )
 
 
 def _listed_label_names() -> set[str] | Skip | None:
@@ -119,8 +179,19 @@ def _block_yaml(blocks: Mapping[str, str], block: str) -> Any:
 
 
 def _check_blocks(
-    labels: Mapping[str, type], settings: Mapping[str, type], blocks: Mapping[str, str]
+    labels: Mapping[str, type],
+    settings: Mapping[str, type],
+    rulesets: Mapping[str, type],
+    blocks: Mapping[str, str],
 ) -> None:
+    written = _block_yaml(blocks, "repo")
+    if rulesets and isinstance(written, dict) and "rulesets" in written:
+        declarers = sorted({cls.__name__ for cls in rulesets.values()})
+        raise ManagedContentError(
+            f"GitHub settings: `rulesets` is written in the editable block 'repo' and "
+            f"{', '.join(declarers)} declares rulesets {sorted(rulesets)}; the file holds one "
+            f"`rulesets` list (move yours to `_get_github_rulesets()` in your bakebook)"
+        )
     written = _block_yaml(blocks, "labels")
     for entry in written if isinstance(written, list) else []:
         name = entry.get("name") if isinstance(entry, dict) else None
@@ -166,12 +237,24 @@ class GitHubSettingsSpace(_GitHubDeclarationsSpace):
             settings = settings.insert("github_repository_settings", _setting_text(setting))
         for label in _unique(declared_labels):
             settings = settings.insert("github_labels", _label_text(label))
+        rulesets = _unique(sorted(self._get_github_rulesets(), key=entry_key))
+        if rulesets:
+            # the app deletes every ruleset a listed `rulesets` leaves out, so none is written empty
+            text = "".join(textwrap.indent(_ruleset_text(r), "    ") for r in rulesets)
+            settings = settings.insert("github_rulesets", f"rulesets:\n{text}\n")
         return settings
+
+    def _get_github_rulesets(self) -> list[GitHubRuleset]:
+        bakes = (
+            [DEFAULT_BRANCH_RULESET, RELEASE_TAGS_RULESET] if self._records_deploy_events() else []
+        )
+        return [*super()._get_github_rulesets(), *bakes]
 
     def _check_github_declarations(self) -> None:
         super()._check_github_declarations()
         _check_clashes(self, "label", "_get_github_labels")
         _check_clashes(self, "repository setting", "_get_github_repository_settings")
+        _check_clashes(self, "ruleset", "_get_github_rulesets")
 
     def _managed_content(self, fetch: Fetch) -> ManagedContent:
         # not while the files are assembled: the migration steps do that too, and would fail first
@@ -182,6 +265,7 @@ class GitHubSettingsSpace(_GitHubDeclarationsSpace):
             _check_blocks,
             _class_by_key(self, "_get_github_labels"),
             _class_by_key(self, "_get_github_repository_settings"),
+            _class_by_key(self, "_get_github_rulesets"),
         )
         return replace(content, checks={**content.checks, _SETTINGS: check})
 

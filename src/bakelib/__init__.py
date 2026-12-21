@@ -69,6 +69,7 @@ if TYPE_CHECKING:
     from bakelib.spaces.github_settings import (
         GitHubLabel,
         GitHubRepositorySetting,
+        GitHubRuleset,
         GitHubSettingsSpace,
         SquashMergeGitHubSettingsSpace,
     )
@@ -128,6 +129,7 @@ __all__ = [
     "GitHubActionsSpace",
     "GitHubLabel",
     "GitHubRepositorySetting",
+    "GitHubRuleset",
     "GitHubSettingsSpace",
     "LintStep",
     "LintSteps",
@@ -245,6 +247,7 @@ _EXPORTS_BY_MODULE = {  # pre-3.15-lazy
     "bakelib.spaces.github_settings": (
         "GitHubLabel",
         "GitHubRepositorySetting",
+        "GitHubRuleset",
         "GitHubSettingsSpace",
         "SquashMergeGitHubSettingsSpace",
     ),

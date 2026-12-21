@@ -86,7 +86,7 @@ jobs:
         runs-on: ubuntu-26.04
         timeout-minutes: 15
         permissions:
-            contents: read
+            contents: write # deploy and check-deploy push their deploy events to the storage branch
             id-token: write # upload by trusted publishing
         env:
             REGISTRY: test-pypi
@@ -125,15 +125,6 @@ jobs:
             - name: check-deploy
               run: bake check-deploy --registry "$REGISTRY" --version "$VERSION"
 
-            - name: upload-deploy-event
-              if: ${{ !cancelled() }}
-              uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-              with:
-                  name: deploy-event-default~${{ env.REGISTRY }}~${{ github.run_attempt }}
-                  path: deploy-events/
-                  if-no-files-found: ignore
-                  retention-days: 7 # record-deploy-events reads it when the run completes
-
     deploy-pypi:
         name: deploy-pypi
         needs: [build, zerv-versioning, check-pre-release]
@@ -141,7 +132,7 @@ jobs:
         runs-on: ubuntu-26.04
         timeout-minutes: 15
         permissions:
-            contents: read
+            contents: write # deploy and check-deploy push their deploy events to the storage branch
             id-token: write # upload by trusted publishing
         env:
             REGISTRY: pypi

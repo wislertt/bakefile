@@ -9,6 +9,8 @@ from bake import Context, context
 from bake.ui.logger import strip_ansi
 from bakelib.spaces.deploy_events import RootDeployEventsSpace
 from bakelib.spaces.deploy_events.regressed_in import squash_message, unit_and_tag
+from bakelib.utils.data_branch import UPLOAD_PACK
+from tests.utils.git import without_git_options
 from tests.utils.stepped import invoke
 
 
@@ -21,6 +23,7 @@ class FakeGit:
 
     def run(self, cmd: list[str], **kwargs: Any) -> subprocess.CompletedProcess:
         _ = kwargs
+        cmd = without_git_options(cmd)
         self.commands.append(cmd)
         if "interpret-trailers" in cmd:
             self.parsed.append(Path(cmd[-1]).read_text(encoding="utf-8"))
@@ -81,7 +84,7 @@ def test_trailers_are_read_by_git_as_a_commit_message_reads_them(
 
     parse, ls_remote = git.commands
     assert parse[:4] == ["git", "interpret-trailers", "--parse", "--no-divider"]
-    assert ls_remote == ["git", "ls-remote", "--tags", "origin", "refs/tags/v1.2.3"]
+    assert ls_remote == ["git", "ls-remote", "--tags", UPLOAD_PACK, "origin", "refs/tags/v1.2.3"]
 
 
 def test_missing_tag_fails_naming_it(
@@ -244,7 +247,14 @@ def test_several_units_take_one_line_per_unit_on_origin(
     _check_units(tmp_path, f"Fix.\n\n{lines}")
 
     assert "api@v1.2.3, services/db@v1.2.3" in strip_ansi(capsys.readouterr().err)
-    assert git.commands[-1] == ["git", "ls-remote", "--tags", "origin", "refs/tags/v1.2.3"]
+    assert git.commands[-1] == [
+        "git",
+        "ls-remote",
+        "--tags",
+        UPLOAD_PACK,
+        "origin",
+        "refs/tags/v1.2.3",
+    ]
 
 
 def test_a_unit_tag_missing_on_origin_fails_naming_the_value(
