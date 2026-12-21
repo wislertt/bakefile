@@ -87,7 +87,11 @@ class FakeGit:
         urls: tuple[str, str] = (URL, URL),
         sha_fetch_refused: bool = False,
         tip_gone: bool = False,
+        settings: dict[str, str] | None = None,
+        sign_error: str | None = None,
     ) -> None:
+        self.settings = settings or {}
+        self.sign_error = sign_error
         self.sha_fetch_refused = sha_fetch_refused
         self.tip_gone = tip_gone
         self.tips = tips if tips is not None else [TIP]
@@ -144,8 +148,12 @@ class FakeGit:
             case "check-ref-format":
                 code, out = self.ref_format or (0, args[-1])
                 return done(code, out + "\n")
-            case "config":
+            case "config" if args[-1] == "remote.origin.url":
                 return done(0, self.url + "\n")
+            case "config" if args[-1] in self.settings:
+                return done(0, self.settings[args[-1]] + "\n")
+            case "config":
+                return done(1)
             case "remote":
                 return done(0, self.urls["--push" in args] + "\n")
             case "symbolic-ref":
@@ -178,6 +186,8 @@ class FakeGit:
                 return done(0, self.tree + "\n")
             case "rev-parse":
                 return done(0, self.tip_tree + "\n")
+            case "commit-tree" if "-S" in args and self.sign_error is not None:
+                return done(1, stderr=self.sign_error)
             case "commit-tree":
                 return done(0, f"commit{len(self.commands('commit-tree'))}\n")
             case "push":
@@ -426,6 +436,73 @@ def test_the_commit_carries_the_given_identity(
 
     (commit,) = [kwargs["env"] for args, kwargs, _ in fake.calls if args[0] == "commit-tree"]
     assert (commit["GIT_AUTHOR_NAME"], commit["GIT_COMMITTER_EMAIL"]) == identity
+
+
+SIGNER = {"commit.gpgsign": "true", "user.name": "Ada", "user.email": "ada@example.com"}
+
+
+def test_a_checkout_that_signs_commits_signs_the_commit_as_its_user(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, source: Path
+) -> None:
+    fake = FakeGit(settings=SIGNER)
+
+    write(tmp_path, fake, monkeypatch, add={"deploys/a.json": source})
+
+    assert fake.commands("commit-tree") == [
+        ["commit-tree", "-S", "new-tree", "-p", TIP, "-m", "record"]
+    ]
+    (commit,) = [kwargs["env"] for args, kwargs, _ in fake.calls if args[0] == "commit-tree"]
+    assert (commit["GIT_AUTHOR_NAME"], commit["GIT_AUTHOR_EMAIL"]) == ("Ada", "ada@example.com")
+    assert (commit["GIT_COMMITTER_NAME"], commit["GIT_COMMITTER_EMAIL"]) == (
+        "Ada",
+        "ada@example.com",
+    )
+
+
+@pytest.mark.parametrize("value", ["false", "maybe"])
+def test_a_checkout_that_does_not_sign_commits_writes_unsigned_as_bake(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, source: Path, value: str
+) -> None:
+    fake = FakeGit(settings={**SIGNER, "commit.gpgsign": value})
+
+    write(tmp_path, fake, monkeypatch, add={"deploys/a.json": source})
+
+    assert fake.commands("commit-tree") == [["commit-tree", "new-tree", "-p", TIP, "-m", "record"]]
+    (commit,) = [kwargs["env"] for args, kwargs, _ in fake.calls if args[0] == "commit-tree"]
+    assert commit["GIT_COMMITTER_EMAIL"] == "bake@localhost"
+
+
+@pytest.mark.parametrize("unset", ["user.name", "user.email"])
+def test_signing_without_a_configured_user_is_refused_before_any_push(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, source: Path, unset: str
+) -> None:
+    settings = {key: value for key, value in SIGNER.items() if key != unset}
+    fake = FakeGit(settings=settings)
+
+    with pytest.raises(DataBranchError, match=f"commit.gpgsign is true but {unset} is not set"):
+        write(tmp_path, fake, monkeypatch, add={"deploys/a.json": source})
+
+    assert fake.commands("commit-tree") == []
+    assert fake.commands("push") == []
+
+
+def test_a_failed_signature_is_one_line_naming_the_signer_s_cause(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, source: Path
+) -> None:
+    fake = FakeGit(
+        settings=SIGNER,
+        sign_error="error: gpg failed to sign the data:\ngpg: signing failed: No pinentry\n\n",
+    )
+
+    with pytest.raises(DataBranchError) as raised:
+        write(tmp_path, fake, monkeypatch, add={"deploys/a.json": source})
+
+    assert str(raised.value) == (
+        f"Could not write to branch '{BRANCH}': git could not sign the commit "
+        "(commit.gpgsign is true): error: gpg failed to sign the data; "
+        "gpg: signing failed: No pinentry"
+    )
+    assert fake.commands("push") == []
 
 
 def test_later_write_builds_on_the_fetched_tip(

@@ -133,12 +133,12 @@ _SCP_LIKE = re.compile(r"(?:[^@/]+@)?(?P<host>[^:/]+):(?P<path>.*)")
 
 
 class DataBranchError(Exception):
-    def __init__(self, branch: str, detail: str) -> None:
-        super().__init__(
-            f"Could not write to branch '{branch}': {detail}\n"
-            f"If a ruleset or branch protection blocks it, set `{BRANCH_SETTING}` "
+    def __init__(self, branch: str, detail: str, *, hint: bool = True) -> None:
+        advice = (
+            f"\nIf a ruleset or branch protection blocks it, set `{BRANCH_SETTING}` "
             "to a branch name they allow."
         )
+        super().__init__(f"Could not write to branch '{branch}': {detail}{advice if hint else ''}")
         self.branch = branch
 
 
@@ -157,6 +157,15 @@ class OutsideStorageFolderError(ValueError):
         self.paths = paths
 
 
+def _identity_env(identity: CommitIdentity) -> dict[str, str]:
+    return {
+        "GIT_AUTHOR_NAME": identity.name,
+        "GIT_AUTHOR_EMAIL": identity.email,
+        "GIT_COMMITTER_NAME": identity.name,
+        "GIT_COMMITTER_EMAIL": identity.email,
+    }
+
+
 class _Git:
     def __init__(
         self, ctx: Context, cwd: Path, scratch: Path, branch: str, identity: CommitIdentity
@@ -164,16 +173,16 @@ class _Git:
         self.ctx = ctx
         self.cwd = cwd
         self.branch = branch
-        self.identity = {
-            "GIT_AUTHOR_NAME": identity.name,
-            "GIT_AUTHOR_EMAIL": identity.email,
-            "GIT_COMMITTER_NAME": identity.name,
-            "GIT_COMMITTER_EMAIL": identity.email,
-        }
+        self.identity = _identity_env(identity)
+        self.signs = False
         self.index = scratch / "index"
         self.hooks = scratch / "hooks"
         self.hooks.mkdir()
         self.scratch = scratch
+
+    def sign_as(self, identity: CommitIdentity) -> None:
+        self.signs = True
+        self.identity = _identity_env(identity)
 
     def run(
         self,
@@ -248,6 +257,7 @@ def write_data_branch(
     with tempfile.TemporaryDirectory(prefix="bake-data-branch-") as scratch:
         git = _Git(ctx, cwd or Path.cwd(), Path(scratch), branch, identity)
         _refuse_unsafe_branch(git, remote)
+        _sign_if_configured(git)
         blobs = _hash_blobs(git, add or {})
         for attempt in range(1, MAX_ATTEMPTS + 1):
             tip = _fetch_tip(git, remote)
@@ -377,6 +387,20 @@ def _refuse_rewritten_remote(git: _Git, remote: str) -> None:
             )
 
 
+def _sign_if_configured(git: _Git) -> None:
+    # commit-tree ignores commit.gpgsign, and with no user.signingkey git signs as the committer
+    if git.run("config", "--type=bool", "--get", "commit.gpgsign").stdout.strip() != "true":
+        return
+    user = []
+    for key in ("user.name", "user.email"):
+        user.append(git.run("config", "--get", key).stdout.strip())
+        if not user[-1]:
+            raise DataBranchError(
+                git.branch, f"commit.gpgsign is true but {key} is not set", hint=False
+            )
+    git.sign_as(CommitIdentity(*user))
+
+
 def _hash_blobs(git: _Git, add: Mapping[str, Path]) -> dict[str, str]:
     if not add:
         return {}
@@ -455,7 +479,19 @@ def _commit(
         return NO_WRITE
     parent = ["-p", tip] if tip is not None else []
     text = message if isinstance(message, str) else message(added)
-    return DataBranchWrite(git.out("commit-tree", tree, *parent, "-m", text), added)
+    if not git.signs:
+        return DataBranchWrite(git.out("commit-tree", tree, *parent, "-m", text), added)
+    signed = git.run("commit-tree", "-S", tree, *parent, "-m", text)
+    if signed.returncode != 0:
+        cause = "; ".join(
+            line.strip().rstrip(":") for line in signed.stderr.splitlines() if line.strip()
+        )
+        raise DataBranchError(
+            git.branch,
+            f"git could not sign the commit (commit.gpgsign is true): {cause}",
+            hint=False,
+        )
+    return DataBranchWrite(signed.stdout.strip(), added)
 
 
 def _build_tree(

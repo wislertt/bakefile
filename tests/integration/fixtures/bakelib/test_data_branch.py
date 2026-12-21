@@ -602,3 +602,70 @@ def test_a_remote_given_as_a_path_fails_naming_the_fix(
 ) -> None:
     with pytest.raises(DataBranchError, match="remote must be a configured remote name"):
         write(checkout, add={"deploys/pypi/a.json": event(tmp_path, "a.json")}, remote=str(remote))
+
+
+def sign_with(tmp_path: Path, checkout: Path, *, fails: bool = False) -> Path:
+    signer = tmp_path / ("broken-gpg" if fails else "fake-gpg")
+    body = (
+        "echo 'gpg: signing failed: No pinentry' >&2\nexit 2\n"
+        if fails
+        else 'echo "$*" > "$0.args"\necho \'[GNUPG:] SIG_CREATED D 1 8 00 0 X\' >&2\n'
+        "printf -- '-----BEGIN PGP SIGNATURE-----\\nfake\\n-----END PGP SIGNATURE-----\\n'\n"
+    )
+    signer.write_text(f"#!/bin/sh\ncat > /dev/null\n{body}", encoding="utf-8")
+    signer.chmod(0o755)
+    git(checkout, "config", "commit.gpgsign", "true")
+    git(checkout, "config", "gpg.program", str(signer))
+    git(checkout, "config", "user.name", "Ada")
+    git(checkout, "config", "user.email", "ada@example.com")
+    return signer
+
+
+def require_signed_pushes(tmp_path: Path, checkout: Path) -> None:
+    # a config-defined hook, which bake's core.hooksPath does not turn off
+    hook = tmp_path / "require-signed.sh"
+    hook.write_text(
+        "#!/bin/sh\n"
+        "while read -r _ sha _ _; do\n"
+        '  git cat-file commit "$sha" | grep -q "^gpgsig " || exit 1\n'
+        "done\n",
+        encoding="utf-8",
+    )
+    hook.chmod(0o755)
+    git(checkout, "config", "hook.signed.event", "pre-push")
+    git(checkout, "config", "hook.signed.command", str(hook))
+
+
+def test_a_checkout_that_signs_commits_pushes_a_signed_commit_as_its_user(
+    tmp_path: Path, remote: Path, checkout: Path
+) -> None:
+    signer = sign_with(tmp_path, checkout)
+    require_signed_pushes(tmp_path, checkout)
+
+    commit = write(checkout, add={"deploys/pypi/a.json": event(tmp_path, "a.json")})
+
+    assert commit == git(remote, "rev-parse", BRANCH)
+    assert "gpgsig -----BEGIN PGP SIGNATURE-----" in git(remote, "cat-file", "commit", BRANCH)
+    assert git(remote, "log", "-1", "--format=%an <%ae>|%cn <%ce>", BRANCH) == (
+        "Ada <ada@example.com>|Ada <ada@example.com>"
+    )
+    assert signer.with_name("fake-gpg.args").read_text(encoding="utf-8").split() == [
+        "--status-fd=2",
+        "-bsau",
+        "Ada",
+        "<ada@example.com>",
+    ]
+
+
+def test_a_failed_signature_pushes_nothing_and_names_the_signer_s_cause(
+    tmp_path: Path, remote: Path, checkout: Path
+) -> None:
+    sign_with(tmp_path, checkout, fails=True)
+
+    with pytest.raises(DataBranchError) as raised:
+        write(checkout, add={"deploys/pypi/a.json": event(tmp_path, "a.json")})
+
+    message = str(raised.value)
+    assert "\n" not in message
+    assert message.endswith("gpg: signing failed: No pinentry")
+    assert git(remote, "branch", "--list", BRANCH) == ""
