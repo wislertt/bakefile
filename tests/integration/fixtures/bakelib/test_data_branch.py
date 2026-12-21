@@ -706,3 +706,17 @@ def test_a_failed_signature_pushes_nothing_and_names_the_signer_s_cause(
     assert "\n" not in message
     assert message.endswith("gpg: signing failed: No pinentry")
     assert git(remote, "branch", "--list", BRANCH) == ""
+
+
+def test_a_failed_signature_with_no_user_identity_pushes_nothing(
+    tmp_path: Path, remote: Path, checkout: Path
+) -> None:
+    sign_with(tmp_path, checkout, fails=True)
+    git(checkout, "config", "--unset", "user.name")
+    git(checkout, "config", "--unset", "user.email")
+    (tmp_path / "home" / ".gitconfig").write_text("", encoding="utf-8")
+
+    with pytest.raises(DataBranchError, match="git could not sign the commit"):
+        write(checkout, add={"deploys/pypi/a.json": event(tmp_path, "a.json")})
+
+    assert git(remote, "branch", "--list", BRANCH) == ""
