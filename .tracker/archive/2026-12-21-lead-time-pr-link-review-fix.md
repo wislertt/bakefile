@@ -1,0 +1,2 @@
+- **Navigation**: moving the GitHub lookup behind a `CiContext` seam hit an import cycle (`deploy_events/changes.py` imports `github_actions/ci_context.py`), so `GitHubPullRequests` now lives in `src/bakelib/spaces/github_actions/pull_requests.py` and `PullRequestLookup` with `PullRequestLookupError` in `src/bakelib/spaces/base/ci_context.py`.
+- **Read**: `CODING_STANDARDS.md`, `AGENTS.md`, `docs/agents/debrief.md`, `CONTRIBUTING.md`

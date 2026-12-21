@@ -3151,6 +3151,17 @@ class TestDeployEvents:
         assert f"contents: write # {EVENTS_WHY}" in text
         assert "deploy-event" not in text
 
+    @pytest.mark.parametrize("path", [CI, CD])
+    def test_each_deploy_step_may_look_up_pull_requests_through_gh(
+        self, tmp_path: Path, path: str
+    ) -> None:
+        workflow = yaml.safe_load(_sync(RecordsBakefileDeploys, tmp_path)[path])
+
+        for job in _deploy_jobs_of(workflow).values():
+            assert job["permissions"]["pull-requests"] == "read"
+            assert _step(job, "deploy")["env"]["GH_TOKEN"] == "${{ github.token }}"
+            assert "GH_TOKEN" not in _step(job, "check-deploy").get("env", {})
+
     def test_an_invalid_unit_fails_the_sync_naming_the_fix(
         self, tmp_path: Path, capsys: pytest.CaptureFixture[str]
     ) -> None:
@@ -3219,6 +3230,8 @@ class TestDeployEvents:
         (job,) = workflow["jobs"].values()
         assert "permissions" not in job
         assert cd["jobs"]["deploy-crates"]["permissions"]["contents"] == "write"
+        assert cd["jobs"]["deploy-crates"]["permissions"]["pull-requests"] == "read"
+        assert _step(job, "deploy")["env"]["GH_TOKEN"] == "${{ github.token }}"
         assert _step(job, "checkout")["with"] == {"fetch-depth": 0, "filter": "blob:none"}
         assert "record-event" not in cd["jobs"]
 
@@ -3248,7 +3261,9 @@ class TestDeployEvents:
     def test_a_dry_run_deploy_job_records_nothing_so_holds_no_write(self, tmp_path: Path) -> None:
         ci = yaml.safe_load(_sync(RecordsCratesDryRun, tmp_path)[CI])
 
-        assert ci["jobs"]["deploy-crates"]["permissions"].get("contents", "read") == "read"
+        job = ci["jobs"]["deploy-crates"]
+        assert job["permissions"].get("contents", "read") == "read"
+        assert "pull-requests" not in job["permissions"]
 
     @pytest.mark.parametrize("path", [REGRESSED_IN_WORKFLOW, DEPLOY_REPORT_WORKFLOW])
     @pytest.mark.parametrize(("standalone", "installs"), [(False, True), (True, False)])

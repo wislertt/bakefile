@@ -84,6 +84,7 @@ jobs:
         permissions:
             contents: write # deploy and check-deploy push their deploy events to the storage branch
             id-token: write # upload by trusted publishing
+            pull-requests: read # deploy links each shipped commit to its pull request for lead time
         env:
             REGISTRY: pypi
             VERSION: ${{ fromJson(needs.zerv-versioning.outputs.versions).pep440 }}
@@ -116,6 +117,8 @@ jobs:
                   merge-multiple: true
 
             - name: deploy
+              env:
+                  GH_TOKEN: ${{ github.token }}
               run: bake deploy --registry "$REGISTRY" --version "$VERSION"
 
             - name: check-deploy
@@ -133,6 +136,7 @@ jobs:
         permissions:
             contents: write # deploy and check-deploy push their deploy events to the storage branch
             id-token: write # upload by trusted publishing
+            pull-requests: read # deploy links each shipped commit to its pull request for lead time
         env:
             REGISTRY: test-pypi
             VERSION: ${{ fromJson(needs.zerv-versioning.outputs.versions).pep440 }}

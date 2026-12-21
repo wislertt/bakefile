@@ -12,7 +12,7 @@ from bake import Context
 from bakelib.spaces.base._versioning import semver_normalize
 from bakelib.utils.data_branch import TreeEntry, run_git, shown_path, tree_entries
 
-from .changes import Git, fetch_storage_tip, is_from_pull_request
+from .changes import UNLINKED_SOURCE, Git, fetch_storage_tip, is_from_pull_request
 from .event import NO_LEAD_TIME, DeployEvent, EventSource, is_pre_release
 from .record import STORAGE_FOLDER, storage_path
 from .regressed_in import unit_and_tag
@@ -81,6 +81,7 @@ class DoraMetrics:
     late_regressions: tuple[LateRegression, ...]
     unreadable_versions: tuple[str, ...] = ()
     dirty_deploys: int = 0
+    unlinked_changes: int = 0
 
 
 @dataclass(frozen=True)
@@ -435,37 +436,56 @@ def dora_metrics(
         events = [event for event in events if event.production]
     history = _History(events, fix_window, versions, count_fixes=production)
     deploys = [deploy for deploy in history.deploys if period.holds(deploy.time)]
-    lead_times: list[timedelta] = []
-    without_lead_time = without_time = dirty = 0
-    for deploy in deploys:
-        # a pull request's deploy records no changes: main's deploy of them counts them
-        if is_from_pull_request(deploy):
-            continue
-        if deploy.dirty:
-            dirty += 1
-            continue
-        if deploy.lead_time_source == NO_LEAD_TIME:
-            without_lead_time += 1
-            continue
-        for change in deploy.changes:
-            if change.first_commit_time is None:
-                without_time += 1
-            else:
-                lead_times.append(deploy.time - change.first_commit_time)
+    lead = _lead_times(deploys)
     failures = tuple(f for deploy in deploys if (f := history.failure(deploy)) is not None)
     lates = [history.late_regressions(deploy) for deploy in deploys]
     rework = sum(history.is_rework(d, late) for d, late in zip(deploys, lates, strict=True))
     return DoraMetrics(
         deploys=len(deploys),
-        lead_times=tuple(lead_times),
-        deploys_without_lead_time=without_lead_time,
-        changes_without_time=without_time,
+        lead_times=tuple(lead.times),
+        deploys_without_lead_time=lead.without_lead_time,
+        changes_without_time=lead.without_time,
         failures=failures,
         rework=rework,
         late_regressions=tuple(item for late in lates for item in late),
         unreadable_versions=tuple(history.unreadable),
-        dirty_deploys=dirty,
+        dirty_deploys=lead.dirty,
+        unlinked_changes=lead.unlinked,
     )
+
+
+@dataclass
+class _LeadTimes:
+    times: list[timedelta] = field(default_factory=list)
+    without_lead_time: int = 0
+    without_time: int = 0
+    dirty: int = 0
+    unlinked: int = 0
+
+    def add_changes(self, deploy: DeployEvent) -> None:
+        for change in deploy.changes:
+            # its commit date may be a squash's merge time, so it would pass as a first commit
+            if change.source == UNLINKED_SOURCE:
+                self.unlinked += 1
+            elif change.first_commit_time is None:
+                self.without_time += 1
+            else:
+                self.times.append(deploy.time - change.first_commit_time)
+
+
+def _lead_times(deploys: Iterable[DeployEvent]) -> _LeadTimes:
+    lead = _LeadTimes()
+    for deploy in deploys:
+        # a pull request's deploy records no changes: main's deploy of them counts them
+        if is_from_pull_request(deploy):
+            continue
+        if deploy.dirty:
+            lead.dirty += 1
+        elif deploy.lead_time_source == NO_LEAD_TIME:
+            lead.without_lead_time += 1
+        else:
+            lead.add_changes(deploy)
+    return lead
 
 
 def deploys_per_env(events: Iterable[DeployEvent], period: Period) -> dict[Pair, EnvDeploys]:
@@ -617,6 +637,14 @@ def _notes(metrics: DoraMetrics) -> list[Note]:
     if metrics.changes_without_time:
         changes = _plural(metrics.changes_without_time, "change", "changes")
         notes.append(_note(f"Left out of lead time: {changes} with no first-commit time."))
+    if metrics.unlinked_changes:
+        counted = len(metrics.lead_times) + metrics.changes_without_time + metrics.unlinked_changes
+        notes.append(
+            _note(
+                f"Left out of lead time: {metrics.unlinked_changes} of "
+                f"{_plural(counted, 'change', 'changes')} not linked to a pull request."
+            )
+        )
     if metrics.dirty_deploys:
         deploys = _plural(metrics.dirty_deploys, "dirty deploy", "dirty deploys")
         notes.append(

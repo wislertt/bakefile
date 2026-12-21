@@ -31,6 +31,9 @@ WHEN_CONDITIONS: dict[DeployWhen, str] = {
 }
 # the rulesets bake declares keep this token off the default branch and the release tags
 EVENTS_WHY = "deploy and check-deploy push their deploy events to the storage branch"
+PULL_REQUESTS_WHY = "deploy links each shipped commit to its pull request for lead time"
+# gh reads it, so bake deploy looks up pull requests without ever reading a token itself
+GH_TOKEN = "${{ github.token }}"
 NOT_A_MANUAL_RUN = "github.event_name != 'workflow_dispatch'"
 DEPLOY_HEAD = """\
 name: deploy-{registry}
@@ -280,6 +283,8 @@ def deploy_steps(registry_job: RegistryJob, install: str, config: DeployStepsCon
     # a deploy that records its event names the version; a dry run records none
     records_events = config.event_unit is not None
     records_version = records_events and config.real_deploy_steps
+    if records_version:
+        deploy_env["GH_TOKEN"] = GH_TOKEN
     passes_version = _deploy_passes_version(registry_job) or (
         records_version and _version_format(registry_job) is not None
     )
@@ -324,6 +329,8 @@ def _permissions(deploy: DeployJob, registry_job: RegistryJob, event_unit: str |
         held = grants.pop("contents", None)
         reasons = (*(held.reasons if held else ()), EVENTS_WHY)
         grants = {"contents": Grant("write", reasons), **grants}
+        if "pull-requests" not in grants:
+            grants["pull-requests"] = Grant("read", (PULL_REQUESTS_WHY,))
     return permissions_key(grants) or "permissions:\n    contents: read\n"
 
 

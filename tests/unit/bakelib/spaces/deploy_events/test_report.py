@@ -214,6 +214,27 @@ class TestLeadTime:
         assert metrics.deploys_without_lead_time == 2
         assert metrics.changes_without_time == 1
 
+    def test_an_unlinked_change_is_left_out_and_counted_in_a_note(self) -> None:
+        unlinked = Change(pr=None, first_commit_time=_at(10), source="unlinked")
+        old_author_date = Change(pr=None, first_commit_time=_at(8), source="author-date")
+        events = [_deployed("1.0.0", 10, changes=(_change(9), old_author_date, unlinked))]
+
+        metrics = dora_metrics(events, DECEMBER, WINDOW)
+        report = render_report(events, DECEMBER, WINDOW, NOW)
+
+        assert metrics.lead_times == (timedelta(days=1), timedelta(days=2))
+        assert metrics.unlinked_changes == 1
+        assert "- Left out of lead time: 1 of 3 changes not linked to a pull request.\n" in report
+
+    def test_a_month_of_only_unlinked_changes_shows_no_lead_time(self) -> None:
+        unlinked = Change(pr=None, first_commit_time=_at(10), source="unlinked")
+        events = [_deployed("1.0.0", 10, changes=(unlinked,))]
+
+        report = render_report(events, DECEMBER, WINDOW, NOW)
+
+        assert "| Lead time for changes (median) | n/a |\n" in report
+        assert "- Left out of lead time: 1 of 1 change not linked to a pull request.\n" in report
+
     def test_a_dirty_deploy_counts_in_frequency_and_failures_but_not_lead_time(self) -> None:
         events = [
             _deployed("1.0.0", 10, changes=(_change(9),)),

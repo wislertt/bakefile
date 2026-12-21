@@ -4,6 +4,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 
 from bake import Context
+from bakelib.spaces.base.ci_context import PullRequestLookup, PullRequestLookupError
 from bakelib.spaces.github_actions.ci_context import is_github_pull_request
 from bakelib.utils.data_branch import UPLOAD_PACK, branch_tip, run_git
 
@@ -14,6 +15,8 @@ from .regressed_in import TAG_FORM, TRAILER, trailer_values
 MERGE_SOURCE = "merge"
 PULL_REQUEST_SOURCE = "pull-request"
 AUTHOR_DATE_SOURCE = "author-date"
+# a commit no pull request lookup or subject tied to a pull request, left out of lead time
+UNLINKED_SOURCE = "unlinked"
 
 _SQUASH_PR = re.compile(r"\(#(\d+)\)$", re.ASCII)
 _MERGE_PR = re.compile(r"^Merge pull request #(\d+) ", re.ASCII)
@@ -77,6 +80,7 @@ def shipped_changes(
     branch: str,
     pull_request_ref: str | None = None,
     production: bool = True,
+    pull_requests: PullRequestLookup | None = None,
 ) -> ShippedChanges:
     git = Git(ctx, pull_request_ref)
     if git.out("rev-parse", "--is-shallow-repository") == "true":
@@ -94,10 +98,52 @@ def shipped_changes(
         for tag in trailer_values(git.ctx, commit.message)
         if _is_fix(git, tag)
     )
-    changes = tuple(_change(git, commit) for commit in shipped)
+    links = _pull_request_links(git, shipped, pull_requests)
+    if pull_requests is None or links is None:
+        changes = tuple(_change(git, commit, None, looked_up=False) for commit in shipped)
+    else:
+        # a CI with no ref of its own takes the ref of the lookup that answered for the range
+        git.pull_request_ref = git.pull_request_ref or pull_requests.pull_request_ref
+        changes = tuple(
+            _change(git, commit, link, looked_up=pull_requests.finds_direct_pushes)
+            for commit, link in _rebases_collapsed(shipped, links)
+        )
     return ShippedChanges(
         range_start=start, fixes=fixes, changes=changes, warnings=tuple(git.warnings)
     )
+
+
+# None with no lookup or when it failed for any commit, so the whole range is linked one way
+def _pull_request_links(
+    git: Git, shipped: list[_Commit], pull_requests: PullRequestLookup | None
+) -> list[int | None] | None:
+    if pull_requests is None:
+        return None
+    try:
+        return [pull_requests.pull_request_of(commit.sha) for commit in shipped]
+    except PullRequestLookupError as unavailable:
+        git.warnings.append(
+            f"no pull request lookup ({unavailable}), so a change is linked only by "
+            "a (#N) or merge commit subject"
+        )
+        return None
+
+
+# a rebase merge puts each commit of its pull request on the branch, and its time is the
+# pull request's, so the earliest commit stands for all, wherever the others land
+def _rebases_collapsed(
+    shipped: list[_Commit], links: list[int | None]
+) -> list[tuple[_Commit, int | None]]:
+    seen: set[int] = set()
+    kept = []
+    for commit, link in zip(shipped, links, strict=True):
+        rebased = link is not None and len(commit.parents) == 1
+        if rebased and link in seen:
+            continue
+        if rebased:
+            seen.add(link)
+        kept.append((commit, link))
+    return kept
 
 
 def _is_fix(git: Git, tag: str) -> bool:
@@ -199,34 +245,39 @@ def _previous_tag(git: Git, head: str) -> str | None:
     return git.out("rev-parse", f"{tag}^{{commit}}")
 
 
-def _change(git: Git, commit: _Commit) -> Change:
+def _change(git: Git, commit: _Commit, link: int | None, *, looked_up: bool) -> Change:
     subject = commit.message.partition("\n")[0]
-    if len(commit.parents) > 1:
-        merged = _MERGE_PR.match(subject)
+    merge = len(commit.parents) > 1
+    if link is None:
+        named = _MERGE_PR.match(subject) if merge else _SQUASH_PR.search(subject)
+        link = int(named[1]) if named else None
+    if link is None:
+        # with the lookup's answer, a commit no pull request merged is a direct push
+        source = AUTHOR_DATE_SOURCE if looked_up and not merge else UNLINKED_SOURCE
+        return Change(pr=None, first_commit_time=commit.time, source=source)
+    if merge:
         first, second = commit.parents[:2]
         times = [_time(at) for at in git.lines("log", "--format=%at", f"{first}..{second}")]
-        return Change(
-            pr=int(merged[1]) if merged else None,
-            first_commit_time=min(times, default=None),
-            source=MERGE_SOURCE,
+        return Change(pr=link, first_commit_time=min(times, default=None), source=MERGE_SOURCE)
+    return Change(
+        pr=link, first_commit_time=_first_commit_time(git, commit, link), source=PULL_REQUEST_SOURCE
+    )
+
+
+def _first_commit_time(git: Git, commit: _Commit, number: int) -> datetime | None:
+    if not git.pull_request_ref:
+        return None
+    try:
+        times = _pull_request_times(
+            git, git.pull_request_ref, str(number), commit.parents, follow_sub_prs=True
         )
-    squashed = _SQUASH_PR.search(subject)
-    ref = git.pull_request_ref
-    if squashed and ref:
-        try:
-            times = _pull_request_times(git, ref, squashed[1], commit.parents, follow_sub_prs=True)
-        except _PullRequestFetchError as missing:
-            git.warnings.append(
-                f"pull request #{missing.number} of {commit.sha[:7]} could not be fetched, "
-                "so its change has no time"
-            )
-            times = []
-        return Change(
-            pr=int(squashed[1]),
-            first_commit_time=min(times, default=None),
-            source=PULL_REQUEST_SOURCE,
+    except _PullRequestFetchError as missing:
+        git.warnings.append(
+            f"pull request #{missing.number} of {commit.sha[:7]} could not be fetched, "
+            "so its change has no time"
         )
-    return Change(pr=None, first_commit_time=commit.time, source=AUTHOR_DATE_SOURCE)
+        return None
+    return min(times, default=None)
 
 
 def _pull_request_times(
