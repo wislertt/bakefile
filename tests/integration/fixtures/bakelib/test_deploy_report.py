@@ -56,16 +56,15 @@ def _tree_lines(data: Path, tree: str) -> list[str]:
 
 def _mktree(data: Path, lines: list[str]) -> str:
     done = subprocess.run(
-        # -z: text-mode stdin on Windows ends each line in CRLF, and mktree keeps the CR in the name
+        # -z and bytes: text-mode stdin on Windows turns every LF, even one inside a name, into CRLF
         ["git", "mktree", "-z"],
         cwd=data,
         env=os.environ | GIT_ENV,
-        input="".join(f"{line}\0" for line in lines),
+        input="".join(f"{line}\0" for line in lines).encode(),
         check=True,
         capture_output=True,
-        text=True,
     )
-    return done.stdout.strip()
+    return done.stdout.decode().strip()
 
 
 @pytest.fixture(autouse=True)
