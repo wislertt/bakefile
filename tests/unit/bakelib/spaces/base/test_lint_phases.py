@@ -14,6 +14,7 @@ from bakelib import (
     PythonSpace,
     RustSpace,
 )
+from tests.utils.misc import write_pyproject
 from tests.utils.stepped import (
     BOTH_ORDERS,
     ConfiguredDvcSpace,
@@ -100,6 +101,7 @@ def test_lint_checks_managed_content_drift_before_any_formatter(
     capsys: pytest.CaptureFixture,
 ) -> None:
     monkeypatch.chdir(tmp_path)
+    write_pyproject(tmp_path)
     with mock_ctx, pytest.raises(typer.Exit) as exc_info:
         ManagedPythonSpace().lint()
 

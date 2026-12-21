@@ -361,18 +361,19 @@ def _block_width(console: Console) -> int:
 
 
 def line(
-    text: str = "",
+    text: str | Text = "",
     *,
     char: str = "=",
     style: str = BOLD_GREEN,
     stderr: bool = True,
     no_color: bool = False,
 ) -> None:
-    _rule(Text(text), char=char, style=style, stderr=stderr, no_color=no_color)
+    title = text if isinstance(text, Text) else Text(text)
+    _rule(title, char=char, style=style, stderr=stderr, no_color=no_color)
 
 
 def thin_line(
-    text: str = "",
+    text: str | Text = "",
     *,
     char: str = "-",
     style: str = "dim",
@@ -461,6 +462,14 @@ def script_block(
         console.print(script_text, **print_kwargs)
 
 
+def _annotation(
+    kind: str, message: str, *, stderr: bool, no_color: bool, **kwargs: Unpack[PrintKwargs]
+) -> None:
+    # The highlighter would colour numbers inside a path, and GitHub shows the codes raw.
+    kwargs.setdefault("highlight", False)
+    _get_console(stderr, no_color=no_color).print(f"::{kind}::{message}", **kwargs)
+
+
 def warning(
     message: str,
     *,
@@ -469,8 +478,7 @@ def warning(
     **kwargs: Unpack[PrintKwargs],
 ) -> None:
     if bake_settings.github_actions_workflow_commands():
-        console = _get_console(stderr, no_color=no_color)
-        console.print(f"::warning::{message}", **kwargs)
+        _annotation("warning", message, stderr=stderr, no_color=no_color, **kwargs)
         return
     _marked(
         message,
@@ -492,8 +500,7 @@ def error(
     **kwargs: Unpack[PrintKwargs],
 ) -> None:
     if bake_settings.github_actions_workflow_commands():
-        console = _get_console(stderr, no_color=no_color)
-        console.print(f"::error::{message}", **kwargs)
+        _annotation("error", message, stderr=stderr, no_color=no_color, **kwargs)
         return
     _marked(
         message,

@@ -9,6 +9,7 @@ from typer.testing import CliRunner, Result
 from bake.ui.logger import strip_ansi
 from bakelib import BaseLibSpace, BaseSpace, PythonSpace, RustSpace
 from bakelib.spaces.lib.publisher import Publisher
+from tests.utils.misc import write_pyproject
 
 runner = CliRunner()
 
@@ -105,6 +106,7 @@ def _invoke_version(space: BaseSpace, *, pyproject: str | None = None) -> Result
 @pytest.fixture
 def in_tmp(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     monkeypatch.chdir(tmp_path)
+    write_pyproject(tmp_path)
     return tmp_path
 
 

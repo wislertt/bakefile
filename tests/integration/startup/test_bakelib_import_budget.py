@@ -3,7 +3,11 @@ from pathlib import Path
 
 import pytest
 
+from tests.utils.misc import write_pyproject
 from tests.utils.startup_trace import EAGER_IMPORTS, TracedRun, installed_command, run_traced
+
+# below the bakefile, so the bakefile still has no project root
+PYTHON_PROJECT_DIR = "python"
 
 # loaded only by the tasks that need them (secrets, clean, locked or retried steps, gitignore)
 BAKELIB_BLOCKLIST = [
@@ -40,6 +44,8 @@ from bakelib import (
 
 
 class MyBakebook(PythonLibSpace, GitHubActionsSpace, PreCommitSpace):
+    python_project_dir = "python"
+
     @command()
     def hello(self) -> None:
         console.echo("hello")
@@ -53,6 +59,7 @@ bakebook = MyBakebook()
 def bakelib_help(tmp_path_factory: pytest.TempPathFactory) -> TracedRun:
     project = tmp_path_factory.mktemp("bakelib_project")
     (project / "bakefile.py").write_text(COMMON_SPACES_BAKEFILE)
+    write_pyproject(project / PYTHON_PROJECT_DIR)
     # with no project root there is no project Python, so bake runs the bakefile in its own process
     run = run_traced([str(installed_command("bake")), "--help"], cwd=project, env=EAGER_IMPORTS)
     assert run.result.returncode == 0, run.result.stderr

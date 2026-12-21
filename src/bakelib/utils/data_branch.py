@@ -137,12 +137,12 @@ _SCP_LIKE = re.compile(r"(?:[^@/]+@)?(?P<host>[^:/]+):(?P<path>.*)")
 
 
 class DataBranchError(Exception):
-    def __init__(self, branch: str, detail: str) -> None:
-        super().__init__(
-            f"Could not write to branch '{branch}': {detail}\n"
-            f"If a ruleset or branch protection blocks it, set `{BRANCH_SETTING}` "
+    def __init__(self, branch: str, detail: str, *, hint: bool = True) -> None:
+        advice = (
+            f"\nIf a ruleset or branch protection blocks it, set `{BRANCH_SETTING}` "
             "to a branch name they allow."
         )
+        super().__init__(f"Could not write to branch '{branch}': {detail}{advice if hint else ''}")
         self.branch = branch
 
 
@@ -174,6 +174,7 @@ class _Git:
             "GIT_COMMITTER_NAME": identity.name,
             "GIT_COMMITTER_EMAIL": identity.email,
         }
+        self.signs = False
         self.index = scratch / "index"
         self.hooks = scratch / "hooks"
         self.hooks.mkdir()
@@ -186,8 +187,9 @@ class _Git:
         stdin: Path | None = None,
         paths: bool = False,
         stored_paths: bool = False,
+        as_user: bool = False,
     ) -> subprocess.CompletedProcess[str]:
-        env = _scrubbed_git_env() | self.identity
+        env = _scrubbed_git_env() | ({} if as_user else self.identity)
         if index:
             env["GIT_INDEX_FILE"] = str(self.index)
         # Git for Windows' NTFS guard drops a stored backslash path; an add keeps the guard
@@ -260,6 +262,7 @@ def write_data_branch(
     with tempfile.TemporaryDirectory(prefix="bake-data-branch-") as scratch:
         git = _Git(ctx, cwd or Path.cwd(), Path(scratch), branch, identity)
         _refuse_unsafe_branch(git, remote)
+        _sign_if_configured(git)
         blobs = _hash_blobs(git, add or {})
         for attempt in range(1, MAX_ATTEMPTS + 1):
             tip = _fetch_tip(git, remote)
@@ -389,6 +392,21 @@ def _refuse_rewritten_remote(git: _Git, remote: str) -> None:
             )
 
 
+def _sign_if_configured(git: _Git) -> None:
+    # commit-tree ignores commit.gpgsign, so bake reads it and passes -S itself
+    gpgsign = git.run("config", "--type=bool", "--get", "commit.gpgsign")
+    if gpgsign.returncode == 1:
+        return
+    if gpgsign.returncode != 0:
+        raise DataBranchError(git.branch, _last_line(gpgsign.stderr), hint=False)
+    git.signs = gpgsign.stdout.strip() == "true"
+
+
+def _last_line(stderr: str) -> str:
+    lines = stderr.strip().splitlines()
+    return lines[-1].strip() if lines else "no output from git"
+
+
 def _hash_blobs(git: _Git, add: Mapping[str, Path]) -> dict[str, str]:
     if not add:
         return {}
@@ -471,7 +489,19 @@ def _commit(
         return NO_WRITE
     parent = ["-p", tip] if tip is not None else []
     text = message if isinstance(message, str) else message(added)
-    return DataBranchWrite(git.out("commit-tree", tree, *parent, "-m", text), added)
+    if not git.signs:
+        return DataBranchWrite(git.out("commit-tree", tree, *parent, "-m", text), added)
+    # no identity of bake's own: git picks the identity and key as `git commit -S` would
+    signed = git.run("commit-tree", "-S", tree, *parent, "-m", text, as_user=True)
+    if signed.returncode != 0:
+        lines = (line.strip().rstrip(":") for line in signed.stderr.splitlines() if line.strip())
+        cause = "; ".join(lines) or "no output from the signer"
+        raise DataBranchError(
+            git.branch,
+            f"git could not sign the commit (commit.gpgsign is true): {cause}",
+            hint=False,
+        )
+    return DataBranchWrite(signed.stdout.strip(), added)
 
 
 def _build_tree(

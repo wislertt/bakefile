@@ -6,6 +6,7 @@ import pytest
 from bake import Context, context
 from bake.ui.logger import strip_ansi
 from bakelib import PythonSpace, TestTier
+from tests.utils.misc import write_pyproject
 from tests.utils.runs import Run
 from tests.utils.stepped import invoke
 
@@ -15,6 +16,7 @@ COVERAGE = "--cov=src --cov-report=html --cov-report=term-missing --cov-report=x
 @pytest.fixture
 def project(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     monkeypatch.chdir(tmp_path)
+    write_pyproject(tmp_path)
     return tmp_path
 
 

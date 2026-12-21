@@ -12,6 +12,7 @@ from typing import TYPE_CHECKING, Any, ClassVar
 from bake import CmdType, StrOrNoneCompletedProcess, console
 from bake.manage.tool_pins import tool_run_args
 from bake.ui.logger import strip_ansi
+from bake.utils.exceptions import BakebookError
 from bake.utils.settings import bake_settings
 from bakelib.spaces.base import (
     BaseSpace,
@@ -114,6 +115,17 @@ def _escape_glob_char(match: re.Match[str]) -> str:
 class PythonSpace(BaseSpace):
     ruff_extend_select: ClassVar[tuple[str, ...]] = ("ERA001",)
     python_project_dir: ClassVar[str] = "."
+
+    def _check_bakebook(self) -> None:
+        super()._check_bakebook()
+        pyproject = self._python_path(PYPROJECT_TOML)
+        if not pyproject.exists():
+            raise BakebookError(
+                f"{type(self).__qualname__}: no {PYPROJECT_TOML} in {pyproject.parent.as_posix()}, "
+                f"and `PythonSpace` installs, lints and tests the uv project there: add a "
+                f"{PYPROJECT_TOML}, or remove `PythonSpace` when the bakebook's dependencies live "
+                f"only in its PEP 723 header"
+            )
 
     def _python_run(self, cmd: CmdType, **kwargs: Any) -> StrOrNoneCompletedProcess:
         return self.ctx.run(cmd, cwd=project_cwd(self.python_project_dir), **kwargs)

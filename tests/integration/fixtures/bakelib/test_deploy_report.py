@@ -13,6 +13,7 @@ from bakelib.spaces.deploy_events import space as space_module
 from bakelib.spaces.deploy_events.event import DeployEvent
 from bakelib.spaces.deploy_events.record import storage_path
 from bakelib.spaces.deploy_events.report import month_period
+from bakelib.spaces.deploy_events.space import ReportFormat
 
 BRANCH = "bake-data"
 
@@ -128,9 +129,16 @@ class PyPiEvents(RootDeployEventsSpace):
         return {"pypi"}
 
 
-def _report(repo: Path, *, dry_run: bool = False, prune: bool = False) -> None:
+# Markdown keeps a metric and its value on one line to match; test_terminal.py covers the look
+def _report(
+    repo: Path,
+    *,
+    dry_run: bool = False,
+    prune: bool = False,
+    output_format: ReportFormat = "markdown",
+) -> None:
     with context(chdir=repo, dry_run=dry_run):
-        PyPiEvents().deploy_report(prune=prune)
+        PyPiEvents().deploy_report(prune=prune, output_format=output_format)
 
 
 def _stored(origin: Path) -> list[str]:
@@ -188,9 +196,9 @@ def test_without_prune_the_report_pushes_nothing(
 ) -> None:
     before = _git(origin, "rev-parse", BRANCH)
 
-    _report(repo)
+    _report(repo, output_format="pretty")
 
-    assert "| Deployment frequency | 2 deploys |" in capsys.readouterr().out
+    assert f"  {'Deployment frequency':<40}  2 deploys\n" in capsys.readouterr().out
     assert _git(origin, "rev-parse", BRANCH) == before
     assert len(_stored(origin)) == len(events)
 

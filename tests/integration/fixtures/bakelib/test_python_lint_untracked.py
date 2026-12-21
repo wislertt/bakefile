@@ -7,6 +7,7 @@ import pytest
 from bake import context
 from bake.utils.settings import bake_settings
 from bakelib.spaces.python.space import PythonSpace
+from tests.utils.misc import write_pyproject
 
 
 def test_pre_commit_lists_untracked_files_and_folders_only(
@@ -18,7 +19,10 @@ def test_pre_commit_lists_untracked_files_and_folders_only(
     for name in ("pkg/tracked.py", "pkg/new.py", "ignored.py", "new dir/a.py"):
         (tmp_path / name).parent.mkdir(exist_ok=True)
         (tmp_path / name).write_text("", encoding="utf-8")
-    subprocess.run(["git", "add", ".gitignore", "pkg/tracked.py"], cwd=tmp_path, check=True)
+    write_pyproject(tmp_path)
+    subprocess.run(
+        ["git", "add", ".gitignore", "pkg/tracked.py", "pyproject.toml"], cwd=tmp_path, check=True
+    )
     monkeypatch.chdir(tmp_path)
     monkeypatch.setattr(bake_settings, "pre_commit", True)
 

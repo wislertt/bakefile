@@ -10,6 +10,7 @@ from importlib.resources.abc import Traversable
 from pathlib import Path
 from typing import ClassVar, Literal
 
+from bake.utils.exceptions import ContextNotAvailableError
 from bakelib.managed_content import (
     ManagedContent,
     ManagedContentError,
@@ -577,7 +578,7 @@ class ZervFlowGitHubActionsSpace(GitHubActionsSpace, _GitHubDeclarationsSpace):
             ),
         }
         if self._records_deploy_events():
-            files[REGRESSED_IN] = self._regressed_in_workflow()
+            files[REGRESSED_IN] = self._bake_only_workflow("regressed-in.yml")
         for path, managed_file in flow_jobs.workflows.items():
             if path in files or path in WORKFLOW_PATHS.values():
                 raise _already_managed(path)
@@ -585,18 +586,24 @@ class ZervFlowGitHubActionsSpace(GitHubActionsSpace, _GitHubDeclarationsSpace):
         for name, path in WORKFLOW_PATHS.items():
             files[path] = ManagedFile(__package__, f"{name}.yml")
         if self._records_deploy_events():
-            managed_file = ManagedFile(__package__, "deploy-report.yml")
-            install = install_step(self._get_ci_install_commands())
-            files[DEPLOY_REPORT] = (
-                managed_file.insert("install", install) if install else managed_file
-            )
+            files[DEPLOY_REPORT] = self._bake_only_workflow("deploy-report.yml")
         return files
 
-    def _regressed_in_workflow(self) -> ManagedFile:
-        managed_file = ManagedFile(__package__, "regressed-in.yml")
+    def _bake_only_workflow(self, template: str) -> ManagedFile:
+        managed_file = ManagedFile(__package__, template)
+        # a PEP 723 bakebook syncs its own environment from bakefile.py.lock when bake starts
+        if self._is_standalone_bakefile():
+            return managed_file
         if install := install_step(self._get_ci_install_commands()):
             managed_file = managed_file.insert("install", install)
         return managed_file
+
+    def _is_standalone_bakefile(self) -> bool:
+        try:
+            return self.ctx.obj.is_standalone_bakefile
+        except ContextNotAvailableError:
+            # the managed-content TemplateSuite renders a Space outside any bake command
+            return False
 
     def _assembled_managed_files(self) -> dict[str, ManagedFile]:
         # after the hook, so a template a bakebook replaced there still gets the sections

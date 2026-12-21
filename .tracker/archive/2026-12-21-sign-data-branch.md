@@ -1,0 +1,3 @@
+- **Automated checks**: `bake test` already runs `nice -n 19` with `-n auto --maxprocesses 2` locally (`src/bakelib/spaces/python/space.py:292`), but nothing stops it starting beside another worktree's pytest run on the same machine.
+- **Repeated work**: checking that the signed-push integration test in `tests/integration/fixtures/bakelib/test_data_branch.py` fails without the fix meant editing `src/bakelib/utils/data_branch.py` by hand and restoring it.
+- **Read**: `AGENTS.md`, `CONTRIBUTING.md`, `CODING_STANDARDS.md`, `tests/README.md`, `docs/agents/debrief.md`
