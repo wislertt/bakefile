@@ -186,7 +186,9 @@ def _written_names(blocks: Mapping[str, str], block: str) -> list[str]:
     return [name for name in names if isinstance(name, str)]
 
 
-def _block_clash(kind: str, written: str, block: str, declarer: type, method: str) -> Exception:
+def _block_clash(
+    kind: str, written: str, block: str, declarer: type, method: str
+) -> ManagedContentError:
     return ManagedContentError(
         f"GitHub settings: {kind} {written!r} is written in the editable block {block!r} and "
         f"declared by {declarer.__name__}; a {kind} appears once (drop the declared one in "

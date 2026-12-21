@@ -12,7 +12,7 @@ from bakelib import RootDeployEventsSpace
 from bakelib.spaces.deploy_events.event import DeployEvent
 from bakelib.spaces.deploy_events.record import push_events
 from bakelib.spaces.deploy_events.root_checks import RootCheckStep
-from tests.utils.stepped import invoke
+from tests.utils.stepped import invoke, plain_text
 
 BRANCH = "bake-data"
 
@@ -163,3 +163,18 @@ def test_a_root_check_from_a_folder_below_the_git_root_finds_the_deploys(
         "a": ("check-passed", "prod", "1.1.0", ["smoke"], []),
         "b": ("check-passed", "prod", "2.0.0", ["smoke"], []),
     }
+
+
+def test_a_root_check_on_a_detached_head_warns_of_the_empty_ref(remote: Path) -> None:
+    git(Path.cwd(), "checkout", "--quiet", "--detach")
+    space = Root()
+    space.root_checks = {"smoke": RootCheckStep(lambda: None, units={"a"})}
+
+    ctx = context(dry_run=False)
+
+    result = invoke(space, ["check-deploy"], ctx)
+
+    assert result.exit_code == 0, result.output
+    assert _checks(remote) == {"a": ("check-passed", "prod", "1.1.0", ["smoke"], [])}
+    summary = "\n".join(plain_text(entry) for entry in ctx.summary.entries)
+    assert "The a check-passed event has an empty ref: HEAD is on no branch" in summary

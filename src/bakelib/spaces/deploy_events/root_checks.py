@@ -138,10 +138,10 @@ class _RootRecorder(EventRecorder["RootDeployEventsSpace"]):
             version=deploy.version,
             production=deploy.production,
         )
-        warnings += [
+        warnings.extend(
             f"The {deploy.unit} {kind} event has an empty {field}: {why}"
             for field, why in unreadable.items()
-        ]
+        )
         return DeployEvent.model_validate(
             event.model_dump()
             | {
