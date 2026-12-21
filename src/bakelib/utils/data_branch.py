@@ -47,6 +47,7 @@ _SCRUBBED_ENV = (
     "GIT_REPLACE_REF_BASE",
 )
 _SCRUBBED_ENV_PREFIXES = ("GIT_CONFIG_KEY_", "GIT_CONFIG_VALUE_")
+_IDENT = re.compile(r"(?P<name>.+) <(?P<email>[^<>]+)> \d+ [+-]\d{4}")
 # set whatever the config says: git reads the real objects and runs no transport program
 _FIXED_ENV = {
     "GIT_NO_REPLACE_OBJECTS": "1",
@@ -191,8 +192,9 @@ class _Git:
         stdin: Path | None = None,
         paths: bool = False,
         stored_paths: bool = False,
+        as_user: bool = False,
     ) -> subprocess.CompletedProcess[str]:
-        env = _scrubbed_git_env() | self.identity
+        env = _scrubbed_git_env() | ({} if as_user else self.identity)
         if index:
             env["GIT_INDEX_FILE"] = str(self.index)
         # Git for Windows' NTFS guard drops a stored backslash path; an add keeps the guard
@@ -389,16 +391,28 @@ def _refuse_rewritten_remote(git: _Git, remote: str) -> None:
 
 def _sign_if_configured(git: _Git) -> None:
     # commit-tree ignores commit.gpgsign, and with no user.signingkey git signs as the committer
-    if git.run("config", "--type=bool", "--get", "commit.gpgsign").stdout.strip() != "true":
+    gpgsign = git.run("config", "--type=bool", "--get", "commit.gpgsign")
+    if gpgsign.returncode == 1:
         return
-    user = []
-    for key in ("user.name", "user.email"):
-        user.append(git.run("config", "--get", key).stdout.strip())
-        if not user[-1]:
-            raise DataBranchError(
-                git.branch, f"commit.gpgsign is true but {key} is not set", hint=False
-            )
-    git.sign_as(CommitIdentity(*user))
+    if gpgsign.returncode != 0:
+        raise DataBranchError(git.branch, _last_line(gpgsign.stderr), hint=False)
+    if gpgsign.stdout.strip() != "true":
+        return
+    ident = git.run("var", "GIT_COMMITTER_IDENT", as_user=True)
+    parsed = _IDENT.fullmatch(ident.stdout.strip()) if ident.returncode == 0 else None
+    if parsed is None:
+        cause = _last_line(ident.stderr)
+        raise DataBranchError(
+            git.branch,
+            f"commit.gpgsign is true but git has no committer identity: {cause}",
+            hint=False,
+        )
+    git.sign_as(CommitIdentity(name=parsed["name"], email=parsed["email"]))
+
+
+def _last_line(stderr: str) -> str:
+    lines = stderr.strip().splitlines()
+    return lines[-1].strip() if lines else "no output from git"
 
 
 def _hash_blobs(git: _Git, add: Mapping[str, Path]) -> dict[str, str]:
@@ -483,9 +497,8 @@ def _commit(
         return DataBranchWrite(git.out("commit-tree", tree, *parent, "-m", text), added)
     signed = git.run("commit-tree", "-S", tree, *parent, "-m", text)
     if signed.returncode != 0:
-        cause = "; ".join(
-            line.strip().rstrip(":") for line in signed.stderr.splitlines() if line.strip()
-        )
+        lines = (line.strip().rstrip(":") for line in signed.stderr.splitlines() if line.strip())
+        cause = "; ".join(lines) or "no output from the signer"
         raise DataBranchError(
             git.branch,
             f"git could not sign the commit (commit.gpgsign is true): {cause}",

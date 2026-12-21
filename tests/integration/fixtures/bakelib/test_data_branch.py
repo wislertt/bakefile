@@ -657,6 +657,35 @@ def test_a_checkout_that_signs_commits_pushes_a_signed_commit_as_its_user(
     ]
 
 
+def test_a_signed_commit_carries_the_identity_git_would_commit_as(
+    tmp_path: Path, remote: Path, checkout: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    signer = sign_with(tmp_path, checkout)
+    monkeypatch.setenv("GIT_COMMITTER_NAME", "Grace")
+    monkeypatch.setenv("GIT_COMMITTER_EMAIL", "grace@example.com")
+
+    write(checkout, add={"deploys/pypi/a.json": event(tmp_path, "a.json")})
+
+    assert git(remote, "log", "-1", "--format=%an <%ae>|%cn <%ce>", BRANCH) == (
+        "Grace <grace@example.com>|Grace <grace@example.com>"
+    )
+    assert signer.with_name("fake-gpg.args").read_text(encoding="utf-8").split()[-2:] == [
+        "Grace",
+        "<grace@example.com>",
+    ]
+
+
+def test_a_bad_commit_gpgsign_value_pushes_nothing(
+    tmp_path: Path, remote: Path, checkout: Path
+) -> None:
+    git(checkout, "config", "commit.gpgsign", "ture")
+
+    with pytest.raises(DataBranchError, match="bad boolean config value 'ture'"):
+        write(checkout, add={"deploys/pypi/a.json": event(tmp_path, "a.json")})
+
+    assert git(remote, "branch", "--list", BRANCH) == ""
+
+
 def test_a_failed_signature_pushes_nothing_and_names_the_signer_s_cause(
     tmp_path: Path, remote: Path, checkout: Path
 ) -> None:
