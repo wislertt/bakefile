@@ -49,6 +49,7 @@ RENDERED = {
     "1.0.0a1": "1.0.0-alpha.1",
     "1.0.0.post1": "1.0.0-post.1",
     "1.2.3rc1": "1.2.3-rc.1",
+    "2.0.0b1": "2.0.0-beta.1",
 }
 
 
@@ -739,8 +740,8 @@ class TestRework:
         report = render_report([pre_release], DECEMBER, WINDOW, NOW)
 
         assert "(production)" not in report
-        assert "<summary>Envs without a release this month (1)</summary>" in report
-        assert "### default / pypi (non-production)" in report
+        assert "<summary>Non-production envs (1)</summary>" in report
+        assert "### default / pypi (pre-releases only)" in report
         assert "| Deployment frequency | 1 deploy |" in report
         assert "| pypi | 0 | 1 |" in report
 
@@ -755,7 +756,36 @@ class TestRework:
         assert "Repo total" not in report
         assert "### web / pypi (production)" in report
         assert "### api / pypi (production)" not in report
-        assert "### api / pypi (non-production)" in report
+        assert "### api / pypi (pre-releases only)" in report
+
+    def test_an_env_whose_release_was_not_production_is_not_a_production_env(self) -> None:
+        release = _deployed("1.0.0", 2, env="test-pypi", production=False)
+
+        report = render_report([release], DECEMBER, WINDOW, NOW)
+
+        assert "### default / test-pypi (not a production env)" in report
+
+    def test_pre_releases_after_a_production_release_are_pre_releases_only(self) -> None:
+        events = [
+            _deployed("1.0.0", 2, month=11),
+            _deployed("1.1.0-rc.1", 2, production=False),
+        ]
+
+        report = render_report(events, DECEMBER, WINDOW, NOW)
+
+        assert "### default / pypi (pre-releases only)" in report
+
+    def test_pre_releases_after_a_non_production_release_are_not_a_production_env(
+        self,
+    ) -> None:
+        events = [
+            _deployed("1.0.0", 2, month=11, env="test-pypi", production=False),
+            _deployed("1.1.0-rc.1", 2, env="test-pypi", production=False),
+        ]
+
+        report = render_report(events, DECEMBER, WINDOW, NOW)
+
+        assert "### default / test-pypi (not a production env)" in report
 
 
 class TestDeploysPerEnv:
@@ -1007,9 +1037,9 @@ def test_report_with_two_units_shows_a_total_then_each_pair() -> None:
         "| Failed deployment recovery time (median) | n/a |\n"
         "| Rework rate | 0% (0 of 2) |\n"
         "\n"
-        "<details><summary>Envs without a release this month (1)</summary>\n"
+        "<details><summary>Non-production envs (1)</summary>\n"
         "\n"
-        "### api / staging (non-production)\n"
+        "### api / staging (not a production env)\n"
         "\n"
         "| Metric | Value |\n"
         "| --- | --- |\n"
@@ -1106,9 +1136,9 @@ def test_report_renders_every_metric_and_note() -> None:
         "- Left out of lead time: 1 change with no first-commit time.\n"
         "- Not recovered yet: 1.0.2.\n"
         "\n"
-        "<details><summary>Envs without a release this month (1)</summary>\n"
+        "<details><summary>Non-production envs (1)</summary>\n"
         "\n"
-        "### default / test-pypi (non-production)\n"
+        "### default / test-pypi (pre-releases only)\n"
         "\n"
         "| Metric | Value |\n"
         "| --- | --- |\n"
@@ -1153,9 +1183,9 @@ def test_a_non_production_table_shows_lead_time_of_its_deploys_from_the_default_
     report = render_report(events, DECEMBER, WINDOW, NOW)
 
     assert report.split("<details>", 1)[1].split("</details>", 1)[0] == (
-        "<summary>Envs without a release this month (1)</summary>\n"
+        "<summary>Non-production envs (1)</summary>\n"
         "\n"
-        "### default / staging (non-production)\n"
+        "### default / staging (not a production env)\n"
         "\n"
         "| Metric | Value |\n"
         "| --- | --- |\n"

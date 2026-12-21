@@ -13,7 +13,7 @@ from bakelib.spaces.base._versioning import semver_normalize
 from bakelib.utils.data_branch import TreeEntry, run_git, shown_path, tree_entries
 
 from .changes import Git, fetch_storage_tip, is_from_pull_request
-from .event import NO_LEAD_TIME, DeployEvent, EventSource
+from .event import NO_LEAD_TIME, DeployEvent, EventSource, is_pre_release
 from .record import STORAGE_FOLDER, storage_path
 from .regressed_in import unit_and_tag
 
@@ -541,6 +541,8 @@ class MetricsTable:
     production: bool
     metrics: tuple[Metric, ...]
     notes: tuple[Note, ...] = ()
+    # why a table is not production: "not a production env" or "pre-releases only"
+    label: str = "production"
 
 
 @dataclass(frozen=True)
@@ -642,6 +644,21 @@ def _late_regression(late: LateRegression) -> str:
     return f"{late.release.version} fixed by {fix}, {_plural(days, 'day', 'days')} after its deploy"
 
 
+# capture marks a release production only in a production env, so its latest release says which
+def _non_production_label(events: Iterable[DeployEvent], pair: Pair, period: Period) -> str:
+    releases = [
+        event
+        for event in events
+        if event.kind == "deployed"
+        and pair_of(event) == pair
+        and event.time < period.end
+        and not is_pre_release(event.version)
+    ]
+    if releases and not max(releases, key=lambda event: event.time).production:
+        return "not a production env"
+    return "pre-releases only"
+
+
 def _skeleton(period: Period, now: datetime, fix_window: timedelta) -> Report:
     final_on = period.end + fix_window
     return Report(period=period, fix_window=fix_window, final_on=final_on, early=now < final_on)
@@ -664,7 +681,8 @@ def build_report(
         held = [event for event in events if pair_of(event) == pair]
         metrics = dora_metrics(held, period, fix_window, production=production, versions=versions)
         heading = f"{pair.unit} / {pair.env}"
-        return MetricsTable(heading, production, _metrics(metrics), tuple(_notes(metrics)))
+        label = "production" if production else _non_production_label(events, pair, period)
+        return MetricsTable(heading, production, _metrics(metrics), tuple(_notes(metrics)), label)
 
     released = {
         pair_of(event)
@@ -691,9 +709,8 @@ def build_report(
 
 
 def _markdown_table(table: MetricsTable) -> list[str]:
-    label = "production" if table.production else "non-production"
     return [
-        f"### {table.heading} ({label})",
+        f"### {table.heading} ({table.label})",
         "",
         "| Metric | Value |",
         "| --- | --- |",
@@ -734,7 +751,7 @@ def markdown_report(report: Report) -> str:
             lines += _markdown_table(table)
     if others := [table for table in report.tables if not table.production]:
         lines += [
-            f"<details><summary>Envs without a release this month ({len(others)})</summary>",
+            f"<details><summary>Non-production envs ({len(others)})</summary>",
             "",
         ]
         for table in others:

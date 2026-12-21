@@ -45,8 +45,7 @@ def _value(metric: Metric) -> Text:
 def _heading(table: MetricsTable) -> Text:
     if table.production:
         return Text.assemble((table.heading, BOLD_BLUE), ("  production", "magenta"))
-    label = f"  non-production{_separator()}no release this month"
-    return Text.assemble((table.heading, BOLD_BLUE), (label, "dim"))
+    return Text.assemble((table.heading, BOLD_BLUE), (f"  {table.label}", "dim"))
 
 
 def _metrics(table: MetricsTable) -> None:

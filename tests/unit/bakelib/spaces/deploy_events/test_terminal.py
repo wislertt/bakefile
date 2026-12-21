@@ -45,7 +45,7 @@ def test_the_report_prints_as_plain_text_when_piped(capsys: pytest.CaptureFixtur
         "  Failed deployment recovery time (median)  n/a\n"
         "  Rework rate                               0% (0 of 2)\n"
         "\n"
-        "api / staging  non-production · no release this month\n"
+        "api / staging  not a production env\n"
         "  Deployment frequency                      2 deploys\n"
         "  Lead time for changes (median)            n/a\n"
         "  Change fail rate                          50% (1 of 2)\n"
