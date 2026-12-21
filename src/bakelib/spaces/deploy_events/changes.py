@@ -8,12 +8,15 @@ from bakelib.spaces.github_actions.ci_context import is_github_pull_request
 from bakelib.utils.data_branch import UPLOAD_PACK, branch_tip, run_git
 
 from .event import Change, DeployEvent, check_run_id, is_fix
+from .pull_requests import PullRequestLookup, PullRequestLookupError
 from .record import STORAGE_FOLDER
 from .regressed_in import TAG_FORM, TRAILER, trailer_values
 
 MERGE_SOURCE = "merge"
 PULL_REQUEST_SOURCE = "pull-request"
 AUTHOR_DATE_SOURCE = "author-date"
+# a commit no pull request lookup or subject tied to a pull request, left out of lead time
+UNLINKED_SOURCE = "unlinked"
 
 _SQUASH_PR = re.compile(r"\(#(\d+)\)$", re.ASCII)
 _MERGE_PR = re.compile(r"^Merge pull request #(\d+) ", re.ASCII)
@@ -27,6 +30,10 @@ class ShippedChanges:
     fixes: tuple[str, ...]
     changes: tuple[Change, ...]
     warnings: tuple[str, ...] = ()
+
+
+# the lookup was unavailable, so only the commit's subject can name its pull request
+_UNKNOWN = -1
 
 
 class _PullRequestFetchError(Exception):
@@ -77,7 +84,10 @@ def shipped_changes(
     branch: str,
     pull_request_ref: str | None = None,
     production: bool = True,
+    pull_requests: PullRequestLookup | None = None,
 ) -> ShippedChanges:
+    if pull_requests is not None:
+        pull_request_ref = pull_request_ref or pull_requests.pull_request_ref
     git = Git(ctx, pull_request_ref)
     if git.out("rev-parse", "--is-shallow-repository") == "true":
         raise ValueError("the clone is shallow: check out with fetch-depth: 0")
@@ -94,9 +104,46 @@ def shipped_changes(
         for tag in trailer_values(git.ctx, commit.message)
         if _is_fix(git, tag)
     )
-    changes = tuple(_change(git, commit) for commit in shipped)
+    links = _pull_request_links(git, shipped, pull_requests)
+    changes = tuple(
+        _change(git, commit, link)
+        for index, (commit, link) in enumerate(zip(shipped, links, strict=True))
+        if not _rebased_after(shipped, links, index)
+    )
     return ShippedChanges(
         range_start=start, fixes=fixes, changes=changes, warnings=tuple(git.warnings)
+    )
+
+
+def _pull_request_links(
+    git: Git, shipped: list[_Commit], pull_requests: PullRequestLookup | None
+) -> list[int | None]:
+    links: list[int | None] = []
+    for commit in shipped:
+        if pull_requests is None:
+            links.append(_UNKNOWN)
+            continue
+        try:
+            links.append(pull_requests.pull_request_of(commit.sha))
+        except PullRequestLookupError as unavailable:
+            git.warnings.append(
+                f"no pull request lookup ({unavailable}), so a change is linked only by "
+                "a (#N) or merge commit subject"
+            )
+            pull_requests = None
+            links.append(_UNKNOWN)
+    return links
+
+
+# a rebase merge puts each commit of its pull request on the branch: the first stands for all
+def _rebased_after(shipped: list[_Commit], links: list[int | None], index: int) -> bool:
+    link = links[index]
+    return (
+        index > 0
+        and link not in (None, _UNKNOWN)
+        and links[index - 1] == link
+        and len(shipped[index].parents) == 1
+        and len(shipped[index - 1].parents) == 1
     )
 
 
@@ -199,34 +246,45 @@ def _previous_tag(git: Git, head: str) -> str | None:
     return git.out("rev-parse", f"{tag}^{{commit}}")
 
 
-def _change(git: Git, commit: _Commit) -> Change:
+def _change(git: Git, commit: _Commit, link: int | None) -> Change:
     subject = commit.message.partition("\n")[0]
     if len(commit.parents) > 1:
         merged = _MERGE_PR.match(subject)
         first, second = commit.parents[:2]
         times = [_time(at) for at in git.lines("log", "--format=%at", f"{first}..{second}")]
+        named = int(merged[1]) if merged else None
         return Change(
-            pr=int(merged[1]) if merged else None,
+            pr=named if link in (None, _UNKNOWN) else link,
             first_commit_time=min(times, default=None),
             source=MERGE_SOURCE,
         )
-    squashed = _SQUASH_PR.search(subject)
-    ref = git.pull_request_ref
-    if squashed and ref:
-        try:
-            times = _pull_request_times(git, ref, squashed[1], commit.parents, follow_sub_prs=True)
-        except _PullRequestFetchError as missing:
-            git.warnings.append(
-                f"pull request #{missing.number} of {commit.sha[:7]} could not be fetched, "
-                "so its change has no time"
-            )
-            times = []
-        return Change(
-            pr=int(squashed[1]),
-            first_commit_time=min(times, default=None),
-            source=PULL_REQUEST_SOURCE,
+    if link is None:
+        # the lookup found no pull request: a direct push, whose author date is its first commit
+        return Change(pr=None, first_commit_time=commit.time, source=AUTHOR_DATE_SOURCE)
+    if link == _UNKNOWN:
+        squashed = _SQUASH_PR.search(subject)
+        if not squashed:
+            return Change(pr=None, first_commit_time=commit.time, source=UNLINKED_SOURCE)
+        link = int(squashed[1])
+    return Change(
+        pr=link, first_commit_time=_first_commit_time(git, commit, link), source=PULL_REQUEST_SOURCE
+    )
+
+
+def _first_commit_time(git: Git, commit: _Commit, number: int) -> datetime | None:
+    if not git.pull_request_ref:
+        return None
+    try:
+        times = _pull_request_times(
+            git, git.pull_request_ref, str(number), commit.parents, follow_sub_prs=True
         )
-    return Change(pr=None, first_commit_time=commit.time, source=AUTHOR_DATE_SOURCE)
+    except _PullRequestFetchError as missing:
+        git.warnings.append(
+            f"pull request #{missing.number} of {commit.sha[:7]} could not be fetched, "
+            "so its change has no time"
+        )
+        return None
+    return min(times, default=None)
 
 
 def _pull_request_times(

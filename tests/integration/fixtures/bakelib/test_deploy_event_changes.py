@@ -1,5 +1,7 @@
+import json
 import os
 import subprocess
+import sys
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -8,6 +10,7 @@ import pytest
 from bake import context
 from bakelib.spaces.deploy_events.changes import ShippedChanges, shipped_changes
 from bakelib.spaces.deploy_events.event import Change, DeployEvent
+from bakelib.spaces.deploy_events.pull_requests import GitHubPullRequests, PullRequestLookup
 from bakelib.spaces.deploy_events.regressed_in import check_body
 from bakelib.spaces.github_actions.ci_context import GitHubActionsContext
 
@@ -78,7 +81,9 @@ def _clone(tmp_path: Path, origin: Path, name: str = "deploy", *options: str) ->
     return tmp_path / name
 
 
-def _shipped(repo: Path, monkeypatch: pytest.MonkeyPatch) -> ShippedChanges:
+def _shipped(
+    repo: Path, monkeypatch: pytest.MonkeyPatch, pull_requests: PullRequestLookup | None = None
+) -> ShippedChanges:
     monkeypatch.chdir(repo)
     head = _git(repo, "rev-parse", "HEAD")
     return shipped_changes(
@@ -88,7 +93,37 @@ def _shipped(repo: Path, monkeypatch: pytest.MonkeyPatch) -> ShippedChanges:
         env="pypi",
         branch=BRANCH,
         pull_request_ref=GitHubActionsContext.pull_request_ref,
+        pull_requests=pull_requests,
     )
+
+
+FAKE_GH = """\
+import json, os, sys
+
+sha = sys.argv[-1].split("/")[-2]
+with open(os.environ["FAKE_GH_PULLS"]) as replies:
+    print(json.dumps(json.load(replies).get(sha, [])))
+"""
+
+
+def _fake_gh(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, pulls: dict[str, int]) -> None:
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    script = bin_dir / "fake_gh.py"
+    script.write_text(FAKE_GH)
+    gh = bin_dir / "gh"
+    gh.write_text(f"#!{sys.executable}\n{FAKE_GH}")
+    gh.chmod(0o755)
+    (bin_dir / "gh.cmd").write_text(f'@"{sys.executable}" "{script}" %*\n')
+    replies = {
+        sha: [
+            {"number": number, "merged_at": "x", "merge_commit_sha": sha, "base": {"ref": "main"}}
+        ]
+        for sha, number in pulls.items()
+    }
+    (tmp_path / "pulls.json").write_text(json.dumps(replies))
+    monkeypatch.setenv("FAKE_GH_PULLS", str(tmp_path / "pulls.json"))
+    monkeypatch.setenv("PATH", f"{bin_dir}{os.pathsep}{os.environ['PATH']}")
 
 
 @pytest.fixture
@@ -173,7 +208,7 @@ def test_with_no_storage_branch_every_change_since_the_tag_is_read(
             Change(pr=7, first_commit_time=_at(1), source="pull-request"),
             Change(pr=12, first_commit_time=_at(4), source="merge"),
             Change(pr=20, first_commit_time=_at(5), source="pull-request"),
-            Change(pr=None, first_commit_time=_at(9), source="author-date"),
+            Change(pr=None, first_commit_time=_at(9), source="unlinked"),
         ),
     )
 
@@ -268,7 +303,7 @@ def test_with_no_tag_the_range_is_head_alone(
     shipped = _shipped(_clone(tmp_path, origin), monkeypatch)
 
     assert shipped.range_start == head
-    assert shipped.changes == (Change(pr=None, first_commit_time=_at(2), source="author-date"),)
+    assert shipped.changes == (Change(pr=None, first_commit_time=_at(2), source="unlinked"),)
 
 
 @pytest.mark.parametrize(
@@ -327,7 +362,7 @@ def test_a_pull_request_origin_lacks_leaves_only_its_change_without_a_time(
         ("v1.0.0",),
         (
             Change(pr=99, first_commit_time=None, source="pull-request"),
-            Change(pr=None, first_commit_time=_at(3), source="author-date"),
+            Change(pr=None, first_commit_time=_at(3), source="unlinked"),
         ),
     )
     assert shipped.warnings == (
@@ -349,3 +384,32 @@ def test_a_body_the_check_passes_yields_its_fixes_once_github_appends_its_traile
 
     assert checked.problems == []
     assert _shipped(_clone(tmp_path, origin), monkeypatch).fixes == tuple(checked.tags)
+
+
+def test_gh_links_a_squash_a_rebase_and_a_direct_push_to_their_pull_requests(
+    tmp_path: Path, origin: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    dev = _dev(tmp_path, origin)
+    _git(dev, "checkout", "--quiet", "-b", "topic")
+    _commit(dev, "fix: first try", day=1)
+    _commit(dev, "fix: second try", day=2)
+    _git(dev, "push", "--quiet", "origin", "topic:refs/pull/31/head")
+    squash = _squash(dev, "topic", "main", "fix: parser", 3)
+    _git(dev, "checkout", "--quiet", "-b", "rebased")
+    picked = [_commit(dev, "feat: one", day=4), _commit(dev, "feat: two", day=5)]
+    _git(dev, "push", "--quiet", "origin", "rebased:refs/pull/32/head")
+    _git(dev, "checkout", "--quiet", "main")
+    _git(dev, "merge", "--quiet", "--ff-only", "rebased")
+    _commit(dev, "docs: typo", day=6)
+    _git(dev, "push", "--quiet", "--follow-tags", "origin", "main")
+    _fake_gh(tmp_path, monkeypatch, {squash: 31, picked[0]: 32, picked[1]: 32})
+    lookup = GitHubPullRequests(context(), "octo/widgets", "github.com", "main")
+
+    shipped = _shipped(_clone(tmp_path, origin), monkeypatch, lookup)
+
+    assert shipped.changes == (
+        Change(pr=31, first_commit_time=_at(1), source="pull-request"),
+        Change(pr=32, first_commit_time=_at(4), source="pull-request"),
+        Change(pr=None, first_commit_time=_at(6), source="author-date"),
+    )
+    assert shipped.warnings == ()

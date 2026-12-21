@@ -14,6 +14,7 @@ from bakelib.spaces.deploy_events.changes import (
     shipped_changes,
 )
 from bakelib.spaces.deploy_events.event import Change, DeployEvent
+from bakelib.spaces.deploy_events.pull_requests import PullRequestLookupError
 from bakelib.spaces.github_actions.ci_context import GitHubActionsContext
 from bakelib.utils.data_branch import UPLOAD_PACK
 from tests.utils.git import without_git_options
@@ -90,6 +91,21 @@ class FakeGit:
         self.on("log", "-1", "--format=%at%n%P%n%B", sha, out=f"{at}\n{parents}\n{message}\n")
 
 
+class FakePullRequests:
+    pull_request_ref = "refs/pull/{number}/head"
+
+    def __init__(self, links: dict[str, int | None], unavailable_at: str | None = None) -> None:
+        self.links = links
+        self.unavailable_at = unavailable_at
+        self.asked: list[str] = []
+
+    def pull_request_of(self, sha: str) -> int | None:
+        self.asked.append(sha)
+        if sha == self.unavailable_at:
+            raise PullRequestLookupError("the token lacks the pull-requests: read permission")
+        return self.links.get(sha)
+
+
 def _event(sha: str, day: int, **fields: Any) -> str:
     return DeployEvent.model_validate(
         {
@@ -149,6 +165,7 @@ def _shipped(
     pull_request_ref: str | None = GitHubActionsContext.pull_request_ref,
     unit: str = "default",
     production: bool = True,
+    pull_requests: FakePullRequests | None = None,
 ) -> ShippedChanges:
     return shipped_changes(
         context(chdir=tmp_path),
@@ -158,6 +175,7 @@ def _shipped(
         branch=BRANCH,
         pull_request_ref=pull_request_ref,
         production=production,
+        pull_requests=pull_requests,
     )
 
 
@@ -169,7 +187,7 @@ def test_with_no_storage_branch_the_range_starts_at_the_previous_tag(
     git.first_parents(TAG, COMMIT)
     git.commit(COMMIT, "fix: pushed straight to main", at=DEC_1)
 
-    shipped = _shipped(tmp_path)
+    shipped = _shipped(tmp_path, pull_requests=FakePullRequests({COMMIT: None}))
 
     assert shipped == ShippedChanges(
         range_start=TAG,
@@ -188,7 +206,7 @@ def test_a_squash_title_with_a_non_ascii_digit_names_no_pull_request(
 
     (change,) = _shipped(tmp_path).changes
 
-    assert change == Change(pr=None, first_commit_time=_at(DEC_1), source="author-date")
+    assert change == Change(pr=None, first_commit_time=_at(DEC_1), source="unlinked")
 
 
 def test_with_no_tag_the_range_is_head_alone(tmp_path: Path, git: FakeGit) -> None:
@@ -200,7 +218,7 @@ def test_with_no_tag_the_range_is_head_alone(tmp_path: Path, git: FakeGit) -> No
     shipped = _shipped(tmp_path)
 
     assert shipped.range_start == HEAD
-    assert shipped.changes == (Change(pr=None, first_commit_time=_at(DEC_1), source="author-date"),)
+    assert shipped.changes == (Change(pr=None, first_commit_time=_at(DEC_1), source="unlinked"),)
 
 
 def test_a_root_head_is_the_range_alone(tmp_path: Path, git: FakeGit) -> None:
@@ -650,14 +668,14 @@ def test_a_squash_commit_takes_its_first_commit_from_the_pull_request_head(
     assert change == Change(pr=7, first_commit_time=_at(DEC_1), source="pull-request")
 
 
-def test_with_no_pull_request_ref_a_squash_commit_takes_its_author_date(
+def test_with_no_pull_request_ref_a_squash_commit_has_its_number_and_no_time(
     tmp_path: Path, git: FakeGit
 ) -> None:
     _one_change(git, "fix: parser (#7)")
 
     (change,) = _shipped(tmp_path, pull_request_ref=None).changes
 
-    assert change == Change(pr=None, first_commit_time=_at(DEC_1 + 30 * DAY), source="author-date")
+    assert change == Change(pr=7, first_commit_time=None, source="pull-request")
 
 
 def test_a_sub_pull_request_of_an_integration_branch_is_followed_one_level(
@@ -712,7 +730,7 @@ def test_a_failed_pull_request_fetch_leaves_only_that_change_without_a_time(
     assert shipped.fixes == ("v1.2.0",)
     assert shipped.changes == (
         Change(pr=7, first_commit_time=None, source="pull-request"),
-        Change(pr=None, first_commit_time=_at(DEC_1), source="author-date"),
+        Change(pr=None, first_commit_time=_at(DEC_1), source="unlinked"),
     )
     assert shipped.warnings == (
         f"pull request #7 of {commits[0][:7]} could not be fetched, so its change has no time",
@@ -771,3 +789,104 @@ def test_a_server_refusing_the_tip_sha_is_read_by_branch_name(tmp_path: Path, gi
     git.on("rev-parse", moved, out=f"{moved}\n")
 
     assert fetch_storage_tip(Git(context(chdir=tmp_path)), BRANCH) == moved
+
+
+def test_a_squash_commit_without_a_number_is_linked_by_the_lookup(
+    tmp_path: Path, git: FakeGit
+) -> None:
+    _one_change(git, "feat(deploy-events)!: record deploy events")
+    _pull_request(
+        git, 259, PR_TIP, PARENT, f"{DEC_1 + DAY}\0{SECOND}\0feat: b", f"{DEC_1}\0{PARENT}\0feat: a"
+    )
+
+    shipped = _shipped(
+        tmp_path, pull_request_ref=None, pull_requests=FakePullRequests({COMMIT: 259})
+    )
+
+    assert shipped.changes == (Change(pr=259, first_commit_time=_at(DEC_1), source="pull-request"),)
+    assert shipped.warnings == ()
+
+
+def test_the_lookup_wins_over_a_number_in_the_subject(tmp_path: Path, git: FakeGit) -> None:
+    _one_change(git, "fix: parser (#7)")
+    _pull_request(git, 8, PR_TIP, PARENT, f"{DEC_1}\0{PARENT}\0fix: first try")
+
+    (change,) = _shipped(tmp_path, pull_requests=FakePullRequests({COMMIT: 8})).changes
+
+    assert change == Change(pr=8, first_commit_time=_at(DEC_1), source="pull-request")
+
+
+def test_a_commit_the_lookup_finds_no_pull_request_for_is_a_direct_push(
+    tmp_path: Path, git: FakeGit
+) -> None:
+    _one_change(git, "fix: parser (#7)")
+
+    (change,) = _shipped(tmp_path, pull_requests=FakePullRequests({COMMIT: None})).changes
+
+    assert change == Change(pr=None, first_commit_time=_at(DEC_1 + 30 * DAY), source="author-date")
+
+
+def test_consecutive_commits_of_a_rebase_merge_are_one_change(tmp_path: Path, git: FakeGit) -> None:
+    commits = _range_of(git, "feat: a", "feat: b", "feat: c", "docs: typo")
+    _pull_request(git, 31, PR_TIP, PARENT, f"{DEC_1 - DAY}\0{PARENT}\0feat: a")
+    links = {commits[0]: 31, commits[1]: 31, commits[2]: 31, commits[3]: None}
+
+    shipped = _shipped(tmp_path, pull_requests=FakePullRequests(links))
+
+    assert shipped.changes == (
+        Change(pr=31, first_commit_time=_at(DEC_1 - DAY), source="pull-request"),
+        Change(pr=None, first_commit_time=_at(DEC_1), source="author-date"),
+    )
+
+
+def test_a_merge_commit_takes_its_number_from_the_lookup(tmp_path: Path, git: FakeGit) -> None:
+    _one_change(git, "Merge branch 'topic'", parents=f"{PARENT} {SECOND}")
+    git.on("log", "--format=%at", f"{PARENT}..{SECOND}", out=f"{DEC_1}\n")
+
+    (change,) = _shipped(tmp_path, pull_requests=FakePullRequests({COMMIT: 12})).changes
+
+    assert change == Change(pr=12, first_commit_time=_at(DEC_1), source="merge")
+
+
+def test_two_merge_commits_of_one_pull_request_stay_two_changes(
+    tmp_path: Path, git: FakeGit
+) -> None:
+    commits = _range_of(git, "Merge pull request #12 from o/t", "Merge pull request #12 from o/t")
+    for sha in commits:
+        git.commit(sha, "Merge pull request #12 from o/t", parents=f"{PARENT} {SECOND}")
+    git.on("log", "--format=%at", f"{PARENT}..{SECOND}", out=f"{DEC_1}\n")
+
+    shipped = _shipped(tmp_path, pull_requests=FakePullRequests(dict.fromkeys(commits, 12)))
+
+    assert len(shipped.changes) == 2
+
+
+def test_an_unavailable_lookup_falls_back_to_the_subject_with_one_warning(
+    tmp_path: Path, git: FakeGit
+) -> None:
+    commits = _range_of(git, "fix: parser (#7)", "feat: squash with its number dropped", "docs: x")
+    _pull_request(git, 7, PR_TIP, PARENT, f"{DEC_1 - DAY}\0{PARENT}\0fix: first try")
+    lookup = FakePullRequests({}, unavailable_at=commits[0])
+
+    shipped = _shipped(tmp_path, pull_requests=lookup)
+
+    assert shipped.changes == (
+        Change(pr=7, first_commit_time=_at(DEC_1 - DAY), source="pull-request"),
+        Change(pr=None, first_commit_time=_at(DEC_1), source="unlinked"),
+        Change(pr=None, first_commit_time=_at(DEC_1), source="unlinked"),
+    )
+    assert lookup.asked == [commits[0]]
+    assert shipped.warnings == (
+        "no pull request lookup (the token lacks the pull-requests: read permission), "
+        "so a change is linked only by a (#N) or merge commit subject",
+    )
+
+
+def test_a_lookup_that_fails_midway_keeps_the_links_it_found(tmp_path: Path, git: FakeGit) -> None:
+    commits = _range_of(git, "feat: linked", "docs: after the failure")
+    _pull_request(git, 5, PR_TIP, PARENT, f"{DEC_1 - DAY}\0{PARENT}\0feat: start")
+    lookup = FakePullRequests({commits[0]: 5}, unavailable_at=commits[1])
+
+    shipped = _shipped(tmp_path, pull_requests=lookup)
+
+    assert [change.source for change in shipped.changes] == ["pull-request", "unlinked"]
