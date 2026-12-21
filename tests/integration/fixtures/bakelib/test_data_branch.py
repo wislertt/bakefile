@@ -641,7 +641,7 @@ def require_signed_pushes(tmp_path: Path, checkout: Path) -> None:
     )
     hook.chmod(0o755)
     git(checkout, "config", "hook.signed.event", "pre-push")
-    git(checkout, "config", "hook.signed.command", str(hook))
+    git(checkout, "config", "hook.signed.command", hook.as_posix())
 
 
 def test_a_checkout_that_signs_commits_pushes_a_signed_commit_as_its_user(
