@@ -55,10 +55,11 @@ def _tree_lines(data: Path, tree: str) -> list[str]:
 
 def _mktree(data: Path, lines: list[str]) -> str:
     done = subprocess.run(
-        ["git", "mktree"],
+        # -z: text-mode stdin on Windows ends each line in CRLF, and mktree keeps the CR in the name
+        ["git", "mktree", "-z"],
         cwd=data,
         env=os.environ | GIT_ENV,
-        input="".join(f"{line}\n" for line in lines),
+        input="".join(f"{line}\0" for line in lines),
         check=True,
         capture_output=True,
         text=True,
