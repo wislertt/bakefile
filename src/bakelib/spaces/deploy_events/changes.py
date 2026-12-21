@@ -129,8 +129,7 @@ def _pull_request_links(
         return None
 
 
-# a rebase merge puts each commit of its pull request on the branch, and its time is the
-# pull request's, so the earliest commit stands for all, wherever the others land
+# a rebase merge lands each commit of its pull request, so the earliest stands for all
 def _rebases_collapsed(
     shipped: list[_Commit], links: list[int | None]
 ) -> list[tuple[_Commit, int | None]]:

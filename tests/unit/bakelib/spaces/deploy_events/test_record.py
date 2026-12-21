@@ -53,7 +53,7 @@ class FakeHelper:
         self.calls.append(
             {
                 "branch": branch,
-                "message": kwargs["message"](tuple(files)),
+                "message": kwargs["message"](tuple(files), ()),
                 "files": files,
                 "identity": kwargs["identity"],
                 "overwrite": kwargs["overwrite"],

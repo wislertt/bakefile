@@ -20,6 +20,7 @@ from bakelib.utils.data_branch import (
     TreeEntry,
     branch_tip,
     run_git,
+    shown_path,
     write_data_branch,
 )
 
@@ -689,6 +690,54 @@ def test_delete_takes_any_name_git_stores_under_the_folder(
     assert fake.removed == sorted(stored)
 
 
+@pytest.mark.parametrize(
+    ("stored", "shown"),
+    [
+        ("deploys/a.json", "deploys/a.json"),
+        ("deploys/x\x1b[2J.json", "deploys/x\\x1b[2J.json"),
+        ("deploys/x\n::stop-commands::t\n.json", "deploys/x\\n::stop-commands::t\\n.json"),
+        ("deploys/\r\t\x00\x07\x7f\x85.json", "deploys/\\r\\t\\x00\\x07\\x7f\\x85.json"),
+        (b"deploys/\xff.json".decode(errors="surrogateescape"), "deploys/\\xff.json"),
+    ],
+    ids=["plain", "escape", "newline", "controls", "undecodable"],
+)
+def test_a_stored_name_shows_each_control_character_as_a_visible_escape(
+    stored: str, shown: str
+) -> None:
+    assert shown_path(stored) == shown
+
+
+_REORDERING = [
+    *range(0x202A, 0x202F),
+    *range(0x2066, 0x206A),
+    0x200E,
+    0x200F,
+    0x2028,
+    0x2029,
+    0x061C,
+]
+
+
+@pytest.mark.parametrize("code", _REORDERING, ids=[f"U+{code:04X}" for code in _REORDERING])
+def test_a_stored_name_shows_each_bidi_control_and_line_separator_as_a_visible_escape(
+    code: int,
+) -> None:
+    assert shown_path(f"deploys/a{chr(code)}b.json") == f"deploys/a\\u{code:04x}b.json"
+
+
+def test_a_stored_name_outside_the_folder_is_named_with_visible_escapes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    stored = "x\x1b[2J\n::error::y"
+    fake = FakeGit(listed=f"deploys/old.json\0{stored}\0")
+
+    with pytest.raises(OutsideStorageFolderError) as refused:
+        write(tmp_path, fake, monkeypatch, delete=lambda _: True)
+
+    assert refused.value.paths == [stored]
+    assert str(refused.value).endswith(": x\\x1b[2J\\n::error::y")
+
+
 def test_tip_path_git_drops_from_the_tree_fails_before_any_push(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, source: Path
 ) -> None:
@@ -766,7 +815,7 @@ def test_a_write_names_only_the_paths_new_to_the_branch(
         ctx,
         BRANCH,
         folder="deploys",
-        message=lambda added: f"record {', '.join(added)}",
+        message=lambda added, _: f"record {', '.join(added)}",
         add={"deploys/held.json": source, "deploys/new.json": source},
         cwd=tmp_path,
     )
@@ -786,6 +835,28 @@ def test_delete_predicate_removes_only_matched_paths_of_the_tip(
 
     assert fake.commands("update-index") == [["update-index", "-z", "--index-info"]]
     assert fake.removed == ["deploys/old/a.json", "deploys/old/c.json"]
+
+
+def test_a_write_names_the_paths_it_removed_and_builds_the_message_from_them(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fake = FakeGit(listed="deploys/old/a.json\0deploys/keep/b.json\0deploys/old/c.json\0")
+    ctx = context(chdir=tmp_path)
+    monkeypatch.setattr(ctx, "run", fake)
+
+    written = write_data_branch(
+        ctx,
+        BRANCH,
+        folder="deploys",
+        message=lambda added, removed: f"prune {', '.join(removed)}{', '.join(added)}",
+        delete=lambda entry: entry.path.startswith("deploys/old/"),
+        cwd=tmp_path,
+    )
+
+    assert written == DataBranchWrite("commit1", (), ("deploys/old/a.json", "deploys/old/c.json"))
+    assert fake.commands("commit-tree") == [
+        ["commit-tree", "new-tree", "-p", TIP, "-m", "prune deploys/old/a.json, deploys/old/c.json"]
+    ]
 
 
 def test_delete_predicate_sees_each_entry_s_type_and_object_of_the_tip(
@@ -939,7 +1010,7 @@ def test_a_lost_race_rebuilds_the_message_from_the_paths_still_new(
         ctx,
         BRANCH,
         folder="deploys",
-        message=lambda added: f"record {', '.join(added)}",
+        message=lambda added, _: f"record {', '.join(added)}",
         add={"deploys/a.json": source, "deploys/b.json": source},
         cwd=tmp_path,
     )
@@ -1014,6 +1085,36 @@ def test_failed_fetch_is_retried_after_a_backoff_and_lands(
     assert len(sleeps) == 2
     assert 0 <= sleeps[0] <= 0.1
     assert 0 <= sleeps[1] <= 0.2
+
+
+def test_a_signed_object_write_lost_to_a_writer_sharing_the_clone_is_retried_and_lands(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, source: Path, sleeps: list[float]
+) -> None:
+    fake = FakeGit(settings=SIGNER, write_failures={"commit-tree": 1})
+
+    assert write(tmp_path, fake, monkeypatch, add={"deploys/a.json": source}) == "commit2"
+    assert (
+        fake.commands("commit-tree")
+        == [["commit-tree", "-S", "new-tree", "-p", TIP, "-m", "record"]] * 2
+    )
+    assert len(sleeps) == 1
+
+
+def test_a_signed_object_write_lost_on_every_try_is_not_blamed_on_the_signer(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, source: Path, sleeps: list[float]
+) -> None:
+    fake = FakeGit(settings=SIGNER, write_failures={"commit-tree": 5})
+
+    with pytest.raises(DataBranchError) as raised:
+        write(tmp_path, fake, monkeypatch, add={"deploys/a.json": source})
+
+    assert str(raised.value).startswith(
+        f"Could not write to branch '{BRANCH}': git commit-tree failed: "
+        "error: unable to write file .git/objects/69/a88e: Permission denied"
+    )
+    assert len(fake.commands("commit-tree")) == 5
+    assert len(sleeps) == 4
+    assert fake.commands("push") == []
 
 
 @pytest.mark.parametrize("command", ["hash-object", "write-tree", "commit-tree"])

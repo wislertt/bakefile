@@ -1,4 +1,4 @@
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Annotated, ClassVar, Literal
@@ -31,6 +31,10 @@ PR_NUMBER_ENV = "PR_NUMBER"
 
 
 ReportFormat = Literal["pretty", "markdown"]
+
+
+def _prune_message(_added: Sequence[str], removed: Sequence[str]) -> str:
+    return f"chore(deploy-events): prune {file_count(len(removed))} from {STORAGE_FOLDER}/"
 
 
 # the job summary renders Markdown, and the log shows the chosen format
@@ -167,27 +171,28 @@ class RootDeployEventsSpace(_DeployUnitSpace, StorageBranchSetting, SubDeployUni
                 dry_run=True,
             )
             return
-        message = f"chore(deploy-events): prune {file_count(len(doomed))} from {STORAGE_FOLDER}/"
         try:
             written = write_data_branch(
                 self.ctx,
                 branch,
                 folder=STORAGE_FOLDER,
-                message=message,
+                message=_prune_message,
                 delete={stored.entries[path] for path in doomed}.__contains__,
                 identity=ci.committer,
             )
         except DataBranchError as exc:
             console.error(str(exc), markup=False)
             raise typer.Exit(1) from None
+        # another session may have rewritten a doomed file since the scan, so the write decides
+        removed = {path: doomed[path] for path in written.removed if written.commit is not None}
         _publish(
-            render_pruned(branch, doomed, written.commit, done=True),
-            lambda: print_pruned(branch, doomed, written.commit, done=True),
+            render_pruned(branch, removed, written.commit, done=True),
+            lambda: print_pruned(branch, removed, written.commit, done=True),
             summary,
             output_format=output_format,
             dry_run=False,
         )
         if written.commit is not None:
             console.success(
-                f"Deleted {file_count(len(doomed))} under {STORAGE_FOLDER}/ from {branch}"
+                f"Deleted {file_count(len(removed))} under {STORAGE_FOLDER}/ from {branch}"
             )

@@ -28,6 +28,7 @@ from bakelib.spaces.deploy_events.report import (
     month_period,
     prune_paths,
     read_stored_events,
+    render_pruned,
     render_report,
 )
 from bakelib.spaces.deploy_events.space import ReportFormat
@@ -1472,7 +1473,7 @@ def stored(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Generator[MagicMo
 @pytest.fixture
 def write() -> Generator[MagicMock]:
     with patch.object(space_module, "write_data_branch") as write:
-        write.return_value = DataBranchWrite("c" * 40, ())
+        write.return_value = DataBranchWrite("c" * 40, (), (OLD, BAD, LEGACY))
         yield write
 
 
@@ -1530,7 +1531,7 @@ def test_prune_deletes_the_cleanup_set_in_one_write_and_lists_each_path(
     delete = kwargs["delete"]
     assert [path for path, entry in ENTRIES.items() if delete(entry)] == [OLD, LEGACY, BAD]
     assert not delete(ENTRIES[OLD]._replace(object_id="another blob at the same path"))
-    assert kwargs["message"] == "chore(deploy-events): prune 3 files from deploys/"
+    assert kwargs["message"]((), [OLD, BAD]) == "chore(deploy-events): prune 2 files from deploys/"
     assert out.endswith(
         "======================= Pruned from bake-data ========================\n"
         f"Deleted 3 files under deploys/ in cccccccccccc:\n{PRETTY_PRUNED}"
@@ -1599,12 +1600,39 @@ def test_markdown_format_prints_the_report_and_pruned_list_as_markdown(
     assert out.endswith(PRUNED)
 
 
+def test_a_pruned_name_renders_its_control_characters_as_visible_escapes() -> None:
+    doomed = {"deploys/x\x1b[2J\n::stop-commands::t\n.json": "misplaced"}
+
+    rendered = render_pruned("bake-data", doomed, None, done=False)
+
+    assert rendered.endswith("- `deploys/x\\x1b[2J\\n::stop-commands::t\\n.json`: misplaced\n")
+
+
 def test_prune_with_nothing_to_delete_pushes_nothing(stored: MagicMock, write: MagicMock) -> None:
     stored.return_value = StoredEvents(TIP, {NEW: NEW_EVENT})
 
     _report(prune=True)
 
     write.assert_not_called()
+
+
+def test_prune_lists_only_the_files_its_write_removed(
+    stored: MagicMock, write: MagicMock, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _ = stored
+    # another session rewrote OLD into a valid event between the scan and the write
+    write.return_value = DataBranchWrite("c" * 40, (), (BAD, LEGACY))
+
+    _report(prune=True)
+
+    out, err = capsys.readouterr()
+    assert out.endswith(
+        "Deleted 2 files under deploys/ in cccccccccccc:\n"
+        f"  {BAD:<{len(LEGACY)}}  not a readable deploy event\n"
+        f"  {LEGACY:<{len(LEGACY)}}  not at the path its content gives\n"
+        f"{'=' * 70}\n"
+    )
+    assert "Deleted 2 files under deploys/ from bake-data" in strip_ansi(err)
 
 
 def test_prune_says_so_when_the_branch_no_longer_held_the_files(
@@ -1615,10 +1643,12 @@ def test_prune_says_so_when_the_branch_no_longer_held_the_files(
 
     _report(prune=True)
 
-    out = capsys.readouterr().out
+    out, err = capsys.readouterr()
     assert out.endswith(
-        "Nothing to delete: the branch no longer held these files.\n" + PRETTY_PRUNED
+        " Pruned from bake-data ========================\n"
+        f"Nothing to delete: the branch no longer held these files.\n{'=' * 70}\n"
     )
+    assert "Deleted" not in strip_ansi(err)
 
 
 def test_a_prune_the_branch_refuses_fails_with_one_error_after_the_report(
@@ -1634,7 +1664,12 @@ def test_a_prune_the_branch_refuses_fails_with_one_error_after_the_report(
     assert exited.value.exit_code == 1
     assert out.startswith(PRETTY_TITLE)
     assert "Pruned" not in out
-    assert "Could not write to branch 'bake-data': git could not sign the commit" in strip_ansi(err)
+    assert (
+        strip_ansi(err).count(
+            "Could not write to branch 'bake-data': git could not sign the commit"
+        )
+        == 1
+    )
 
 
 @pytest.mark.parametrize("prune", [False, True])
