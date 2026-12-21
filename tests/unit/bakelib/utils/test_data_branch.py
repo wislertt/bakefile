@@ -77,6 +77,7 @@ class FakeGit:
         ref_format: tuple[int, str] | None = None,
         fails: str | None = None,
         fetch_failures: int = 0,
+        write_failures: dict[str, int] | None = None,
         listed: str = "",
         dropped: tuple[str, ...] = (),
         clobbered: tuple[str, ...] = (),
@@ -103,6 +104,7 @@ class FakeGit:
         self.ref_format = ref_format
         self.fails = fails
         self.fetch_failures = fetch_failures
+        self.write_failures = dict(write_failures or {})
         self.listed = listed
         self.dropped = dropped
         self.clobbered = clobbered
@@ -140,6 +142,12 @@ class FakeGit:
             self.fetch_failures -= 1
             return done(
                 128, stderr="error: unable to write file .git/objects/65/65d8: Permission denied"
+            )
+        if self.write_failures.get(args[0]):
+            self.write_failures[args[0]] -= 1
+            # Git for Windows renames onto the object a racing writer sharing the clone just wrote
+            return done(
+                128, stderr="error: unable to write file .git/objects/69/a88e: Permission denied"
             )
         return self._answer(args, stdin or "")
 
@@ -971,12 +979,29 @@ def test_unreachable_remote_stops_with_git_message(
 
 
 def test_failed_plumbing_command_stops_with_git_message(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, source: Path
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, source: Path, sleeps: list[float]
 ) -> None:
     fake = FakeGit(fails="commit-tree")
 
     with pytest.raises(DataBranchError, match="git commit-tree failed: fatal: commit-tree broke"):
         write(tmp_path, fake, monkeypatch, add={"deploys/a.json": source})
+
+    assert len(fake.commands("commit-tree")) == 1
+    assert sleeps == []
+    assert fake.commands("push") == []
+
+
+@pytest.mark.parametrize("command", ["hash-object", "write-tree"])
+def test_an_object_writer_failing_for_another_reason_runs_once(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, source: Path, sleeps: list[float], command: str
+) -> None:
+    fake = FakeGit(fails=command)
+
+    with pytest.raises(DataBranchError, match=f"git {command} failed: fatal: {command} broke"):
+        write(tmp_path, fake, monkeypatch, add={"deploys/a.json": source})
+
+    assert len(fake.commands(command)) == 1
+    assert sleeps == []
 
 
 def test_failed_fetch_is_retried_after_a_backoff_and_lands(
@@ -989,6 +1014,31 @@ def test_failed_fetch_is_retried_after_a_backoff_and_lands(
     assert len(sleeps) == 2
     assert 0 <= sleeps[0] <= 0.1
     assert 0 <= sleeps[1] <= 0.2
+
+
+@pytest.mark.parametrize("command", ["hash-object", "write-tree", "commit-tree"])
+def test_an_object_write_lost_to_a_writer_sharing_the_clone_is_retried_and_lands(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, source: Path, sleeps: list[float], command: str
+) -> None:
+    fake = FakeGit(write_failures={command: 1})
+
+    assert write(tmp_path, fake, monkeypatch, add={"deploys/a.json": source}) is not None
+    first, retry = fake.stdin_of(command)
+    assert retry == first
+    assert len(fake.commands("push")) == 1
+    assert len(sleeps) == 1
+
+
+def test_an_object_write_lost_on_every_try_stops_with_git_message(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, source: Path, sleeps: list[float]
+) -> None:
+    fake = FakeGit(write_failures={"hash-object": 5})
+
+    with pytest.raises(DataBranchError, match=r"git hash-object failed: .*Permission denied"):
+        write(tmp_path, fake, monkeypatch, add={"deploys/a.json": source})
+
+    assert fake.stdin_of("hash-object") == [f"{source}\n"] * 5
+    assert len(sleeps) == 4
 
 
 def test_fetch_failing_every_try_stops_with_git_message(
