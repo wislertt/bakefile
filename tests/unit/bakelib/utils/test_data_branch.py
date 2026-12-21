@@ -797,7 +797,7 @@ def test_a_write_names_only_the_paths_new_to_the_branch(
         ctx,
         BRANCH,
         folder="deploys",
-        message=lambda added: f"record {', '.join(added)}",
+        message=lambda added, _: f"record {', '.join(added)}",
         add={"deploys/held.json": source, "deploys/new.json": source},
         cwd=tmp_path,
     )
@@ -817,6 +817,28 @@ def test_delete_predicate_removes_only_matched_paths_of_the_tip(
 
     assert fake.commands("update-index") == [["update-index", "-z", "--index-info"]]
     assert fake.removed == ["deploys/old/a.json", "deploys/old/c.json"]
+
+
+def test_a_write_names_the_paths_it_removed_and_builds_the_message_from_them(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fake = FakeGit(listed="deploys/old/a.json\0deploys/keep/b.json\0deploys/old/c.json\0")
+    ctx = context(chdir=tmp_path)
+    monkeypatch.setattr(ctx, "run", fake)
+
+    written = write_data_branch(
+        ctx,
+        BRANCH,
+        folder="deploys",
+        message=lambda added, removed: f"prune {', '.join(removed)}{', '.join(added)}",
+        delete=lambda entry: entry.path.startswith("deploys/old/"),
+        cwd=tmp_path,
+    )
+
+    assert written == DataBranchWrite("commit1", (), ("deploys/old/a.json", "deploys/old/c.json"))
+    assert fake.commands("commit-tree") == [
+        ["commit-tree", "new-tree", "-p", TIP, "-m", "prune deploys/old/a.json, deploys/old/c.json"]
+    ]
 
 
 def test_delete_predicate_sees_each_entry_s_type_and_object_of_the_tip(
@@ -970,7 +992,7 @@ def test_a_lost_race_rebuilds_the_message_from_the_paths_still_new(
         ctx,
         BRANCH,
         folder="deploys",
-        message=lambda added: f"record {', '.join(added)}",
+        message=lambda added, _: f"record {', '.join(added)}",
         add={"deploys/a.json": source, "deploys/b.json": source},
         cwd=tmp_path,
     )

@@ -1473,7 +1473,7 @@ def stored(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Generator[MagicMo
 @pytest.fixture
 def write() -> Generator[MagicMock]:
     with patch.object(space_module, "write_data_branch") as write:
-        write.return_value = DataBranchWrite("c" * 40, ())
+        write.return_value = DataBranchWrite("c" * 40, (), (OLD, BAD, LEGACY))
         yield write
 
 
@@ -1531,7 +1531,7 @@ def test_prune_deletes_the_cleanup_set_in_one_write_and_lists_each_path(
     delete = kwargs["delete"]
     assert [path for path, entry in ENTRIES.items() if delete(entry)] == [OLD, LEGACY, BAD]
     assert not delete(ENTRIES[OLD]._replace(object_id="another blob at the same path"))
-    assert kwargs["message"] == "chore(deploy-events): prune 3 files from deploys/"
+    assert kwargs["message"]((), [OLD, BAD]) == "chore(deploy-events): prune 2 files from deploys/"
     assert out.endswith(
         "======================= Pruned from bake-data ========================\n"
         f"Deleted 3 files under deploys/ in cccccccccccc:\n{PRETTY_PRUNED}"
@@ -1614,6 +1614,25 @@ def test_prune_with_nothing_to_delete_pushes_nothing(stored: MagicMock, write: M
     _report(prune=True)
 
     write.assert_not_called()
+
+
+def test_prune_lists_only_the_files_its_write_removed(
+    stored: MagicMock, write: MagicMock, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _ = stored
+    # another session rewrote OLD into a valid event between the scan and the write
+    write.return_value = DataBranchWrite("c" * 40, (), (BAD, LEGACY))
+
+    _report(prune=True)
+
+    out, err = capsys.readouterr()
+    assert out.endswith(
+        "Deleted 2 files under deploys/ in cccccccccccc:\n"
+        f"  {BAD:<{len(LEGACY)}}  not a readable deploy event\n"
+        f"  {LEGACY:<{len(LEGACY)}}  not at the path its content gives\n"
+        f"{'=' * 70}\n"
+    )
+    assert "Deleted 2 files under deploys/ from bake-data" in strip_ansi(err)
 
 
 def test_prune_says_so_when_the_branch_no_longer_held_the_files(

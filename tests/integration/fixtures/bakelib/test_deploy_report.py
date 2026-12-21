@@ -345,6 +345,38 @@ def test_prune_leaves_a_file_rewritten_after_its_read(
     assert _git(origin, "show", f"{BRANCH}:{path}") == deploy.strip()
 
 
+def test_prune_reports_only_what_it_deleted_when_a_file_is_rewritten_after_its_read(
+    tmp_path: Path,
+    repo: Path,
+    origin: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    deploy = _event("1.0.0", datetime.now(UTC).replace(microsecond=0))
+    path = _canonical(deploy)
+    stray = "deploys/default/pypi/stray.json"
+    _storage_branch(tmp_path, origin, {path: "{", stray: "{"})
+    real_write = space_module.write_data_branch
+
+    def rewritten_first(*args: Any, **kwargs: Any) -> Any:
+        (tmp_path / "data" / path).write_text(deploy)
+        _git(tmp_path / "data", "add", path)
+        _push_data(tmp_path, origin, "a deploy writes its event")
+        return real_write(*args, **kwargs)
+
+    monkeypatch.setattr(space_module, "write_data_branch", rewritten_first)
+
+    _report(repo, prune=True)
+
+    pruned = capsys.readouterr().out.split("### Pruned")[1]
+    assert "Deleted 1 file under `deploys/`" in pruned
+    assert f"`{stray}`" in pruned
+    assert f"`{path}`" not in pruned
+    assert _stored(origin) == [path]
+    subject = _git(origin, "log", "-1", "--format=%s", BRANCH)
+    assert subject == "chore(deploy-events): prune 1 file from deploys/"
+
+
 def test_a_rollback_compares_versions_rendered_by_zerv(
     tmp_path: Path, repo: Path, origin: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:

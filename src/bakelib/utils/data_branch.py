@@ -127,6 +127,7 @@ class CommitIdentity(NamedTuple):
 class DataBranchWrite(NamedTuple):
     commit: str | None
     added: tuple[str, ...]
+    removed: tuple[str, ...] = ()
 
 
 DEFAULT_IDENTITY = CommitIdentity("bake", "bake@localhost")
@@ -273,7 +274,7 @@ def write_data_branch(
     branch: str,
     *,
     folder: str,
-    message: str | Callable[[Sequence[str]], str],
+    message: str | Callable[[Sequence[str], Sequence[str]], str],
     add: Mapping[str, Path] | None = None,
     delete: Callable[[TreeEntry], bool] | None = None,
     remote: str = "origin",
@@ -505,17 +506,17 @@ def _commit(
     tip: str | None,
     blobs: Mapping[str, str],
     delete: Callable[[TreeEntry], bool] | None,
-    message: str | Callable[[Sequence[str]], str],
+    message: str | Callable[[Sequence[str], Sequence[str]], str],
 ) -> DataBranchWrite:
     if tip is None and not blobs:
         return NO_WRITE
-    tree, added = _build_tree(git, tip, blobs, delete)
+    tree, added, removed = _build_tree(git, tip, blobs, delete)
     if tip is not None and tree == git.out("rev-parse", f"{tip}^{{tree}}"):
         return NO_WRITE
     parent = ["-p", tip] if tip is not None else []
-    text = message if isinstance(message, str) else message(added)
+    text = message if isinstance(message, str) else message(added, removed)
     if not git.signs:
-        return DataBranchWrite(git.out("commit-tree", tree, *parent, "-m", text), added)
+        return DataBranchWrite(git.out("commit-tree", tree, *parent, "-m", text), added, removed)
     # no identity of bake's own: git picks the identity and key as `git commit -S` would
     signed = git.retried("commit-tree", "-S", tree, *parent, "-m", text, as_user=True)
     if signed.returncode != 0 and _lost_object_write(signed):
@@ -528,7 +529,7 @@ def _commit(
             f"git could not sign the commit (commit.gpgsign is true): {cause}",
             hint=False,
         )
-    return DataBranchWrite(signed.stdout.strip(), added)
+    return DataBranchWrite(signed.stdout.strip(), added, removed)
 
 
 def _build_tree(
@@ -536,7 +537,7 @@ def _build_tree(
     tip: str | None,
     blobs: Mapping[str, str],
     delete: Callable[[TreeEntry], bool] | None,
-) -> tuple[str, tuple[str, ...]]:
+) -> tuple[str, tuple[str, ...], tuple[str, ...]]:
     git.index.unlink(missing_ok=True)
     git.out("read-tree", tip if tip is not None else "--empty", index=True, stored_paths=True)
     held = _tree_entries(git, tip) if tip is not None else {}
@@ -554,7 +555,7 @@ def _build_tree(
         git.out("update-index", "--add", "-z", "--index-info", index=True, stdin=stdin)
     tree = git.out("write-tree", index=True)
     _refuse_unasked_changes(git, tree, (kept - set(removals)) | set(blobs), blobs)
-    return tree, tuple(path for path in blobs if path not in kept)
+    return tree, tuple(path for path in blobs if path not in kept), tuple(removals)
 
 
 def _refuse_changed_paths(git: _Git, tip: str, blobs: Mapping[str, str]) -> None:
