@@ -77,6 +77,8 @@ def run_git(ctx: Context, *args: str, check: bool = False) -> subprocess.Complet
         color=False,
         dry_run=False,
         env=_scrubbed_git_env(),
+        # the fixed hardening flags would crowd the failing git subcommand out of the error line
+        echo_cmd=" ".join(["git", *map(_without_credentials, args)]),
     )
 
 

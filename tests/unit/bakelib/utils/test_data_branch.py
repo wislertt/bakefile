@@ -17,6 +17,7 @@ from bakelib.utils.data_branch import (
     DataBranchWrite,
     ExistingPathsError,
     branch_tip,
+    run_git,
     write_data_branch,
 )
 
@@ -290,6 +291,30 @@ def test_blobs_are_hashed_without_filters(
 
     assert fake.commands("hash-object") == [["hash-object", "-w", "--no-filters", "--stdin-paths"]]
     assert fake.stdin_of("hash-object") == [f"{source}\n"]
+
+
+@pytest.mark.parametrize(
+    ("args", "shown"),
+    [
+        (("rev-parse", "HEAD"), "git rev-parse HEAD"),
+        (
+            ("ls-remote", "https://bot:s3cret@github.com/octo/widgets.git"),
+            "git ls-remote https://github.com/octo/widgets.git",
+        ),
+    ],
+)
+def test_run_git_shows_the_asked_command_without_credentials(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, args: tuple[str, ...], shown: str
+) -> None:
+    fake = FakeGit()
+    ctx = context(chdir=tmp_path)
+    monkeypatch.setattr(ctx, "run", fake)
+
+    run_git(ctx, *args)
+
+    ((_, kwargs, _),) = fake.calls
+    assert kwargs["echo_cmd"] == shown
+    assert kwargs["cmd"][-len(args) :] == list(args)
 
 
 def test_every_git_call_runs_with_a_scrubbed_environment_and_no_hooks(

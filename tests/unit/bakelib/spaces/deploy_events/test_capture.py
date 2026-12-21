@@ -69,7 +69,7 @@ GITHUB_ENV = {
 ORIGIN_URL = "https://token@github.com/octo/widgets.git"
 
 
-def _fake_git(url: str, ref: str | None) -> Callable[..., str | None]:
+def _fake_git(url: str | None, ref: str | None) -> Callable[..., str | None]:
     answers = {
         "config": url,
         "symbolic-ref": ref,
@@ -766,6 +766,19 @@ class TestSource:
         assert [e["ref"] for e in _events()] == [""]
         assert "empty ref: HEAD is on no branch" in _summary(real_ctx)
 
+    def test_local_with_no_origin_url_empties_the_repo(
+        self, real_ctx: Context, github: None, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        _ = github
+        bake_settings.github_actions = False
+        monkeypatch.setattr(source_module, "_git", _fake_git(None, "refs/heads/main"))
+
+        result = invoke(PlainFirst(), ["deploy"], real_ctx)
+
+        assert result.exit_code == 0, result.output
+        assert [e["repo"] for e in _events()] == [""]
+        assert "empty repo: the origin remote has no url" in _summary(real_ctx)
+
     def test_a_dirty_tree_records_dirty_with_no_lead_time(
         self, real_ctx: Context, github: MagicMock, monkeypatch: pytest.MonkeyPatch
     ) -> None:
@@ -860,6 +873,23 @@ class TestDeployFailureReachesUsers:
             deploy_failure_reaches_users = True
 
         result = invoke(Reaching(), ["deploy"], real_ctx)
+
+        assert result.exit_code == 1
+        assert [call["kind"] for call in pushed.calls] == ["deployed", "check-failed"]
+
+    def test_two_failing_parallel_deploy_steps_record_each_event_once(
+        self, real_ctx: Context, github: None, pushed: FakePush
+    ) -> None:
+        _ = github
+
+        class TwoReaching(PlainFirst):
+            deploy_failure_reaches_users = True
+
+            def _get_deploy_steps(self, **options: object) -> Steps[Step]:
+                broken = {name: Step(_fail, parallel=True) for name in ("part-a", "part-b")}
+                return super()._get_deploy_steps(**options).add(broken)
+
+        result = invoke(TwoReaching(), ["deploy"], real_ctx)
 
         assert result.exit_code == 1
         assert [call["kind"] for call in pushed.calls] == ["deployed", "check-failed"]

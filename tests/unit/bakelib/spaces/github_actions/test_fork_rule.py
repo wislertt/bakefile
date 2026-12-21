@@ -111,7 +111,9 @@ def fork_rule_problems(workflows: dict[str, dict]) -> list[str]:
 
 
 def _load(paths: list[Path]) -> dict[str, dict]:
-    loaded = {str(path.relative_to(REPO_ROOT)): yaml.safe_load(path.read_text()) for path in paths}
+    loaded = {
+        path.relative_to(REPO_ROOT).as_posix(): yaml.safe_load(path.read_text()) for path in paths
+    }
     return {key: workflow for key, workflow in loaded.items() if "jobs" in workflow}
 
 
