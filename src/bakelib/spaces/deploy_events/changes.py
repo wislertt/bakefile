@@ -157,7 +157,7 @@ def _last_deploy(
     if tip is None:
         return None
     folder = f"{STORAGE_FOLDER}/{unit}/{env}/"
-    listed = git.out("ls-tree", "-r", "-z", "--name-only", tip, "--", folder)
+    listed = git.out("ls-tree", "-r", "-z", "--full-tree", "--name-only", tip, "--", folder)
     paths = set(filter(None, listed.split("\0")))
     # names start with the UTC time, and a blob:none checkout fetches each file it reads
     for path in sorted(paths, key=lambda path: path.rpartition("/")[2], reverse=True):

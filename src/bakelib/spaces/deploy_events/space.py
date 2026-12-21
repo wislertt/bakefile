@@ -4,7 +4,7 @@ from typing import Annotated, ClassVar
 
 import typer
 
-from bake import command, console
+from bake import Step, Steps, command, console
 from bakelib.spaces.base.deployable import _DeployUnitSpace
 from bakelib.utils.data_branch import write_data_branch
 from bakelib.utils.deploy_units import SubDeployUnitsHook, require_valid_deploy_units
@@ -20,6 +20,7 @@ from .report import (
     render_pruned,
     render_report,
 )
+from .root_checks import with_root_check_events
 
 PR_BODY_ENV = "PR_BODY"
 PR_TITLE_ENV = "PR_TITLE"
@@ -40,6 +41,14 @@ class RootDeployEventsSpace(_DeployUnitSpace, StorageBranchSetting, SubDeployUni
 
     def _records_deploy_events(self) -> bool:
         return True
+
+    # each step may be a RootCheckStep, whose units= names the Deploy units it checks
+    def _get_root_check_deploy_steps(self) -> Steps[Step]:
+        return Steps()
+
+    def _root_check_deploy(self) -> Steps[Step]:
+        steps = self._or_no_checks(self._get_root_check_deploy_steps())
+        return with_root_check_events(self, steps)
 
     def _get_deploy_units(self) -> set[str]:
         flow_units = self._get_flow_deploy_units()

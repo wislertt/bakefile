@@ -123,6 +123,54 @@ def _write(ctx: Context, branch: str, batch: _Batch, identity: CommitIdentity) -
         )
 
 
+def _named(events: Sequence[DeployEvent]) -> str:
+    return f"the {events[0].kind} event" if len(events) == 1 else count_phrase(len(events))
+
+
+def _save_pending(batch: _Batch, pending: Path, events: Sequence[DeployEvent]) -> list[DeployEvent]:
+    unsaved = list(events)
+    try:
+        for event in events:
+            _save(pending, event)
+            unsaved.remove(event)
+    except OSError as exc:
+        batch.warnings.append(f"Kept no copy of {_named(unsaved)}: {exc}")
+    if len(unsaved) < len(events):
+        batch.read_pending(pending)
+    return unsaved
+
+
+def _write_once_dropping_held(
+    ctx: Context, branch: str, batch: _Batch, identity: CommitIdentity
+) -> None:
+    try:
+        _write(ctx, branch, batch, identity)
+    except ExistingPathsError as held:
+        batch.drop(held.paths)
+        if batch.events:
+            _write(ctx, branch, batch, identity)
+
+
+def _not_pushed(
+    batch: _Batch,
+    pending: Path | None,
+    unsaved: Sequence[DeployEvent],
+    branch: str,
+    exc: Exception,
+) -> list[str]:
+    warnings: list[str] = []
+    kept = [file for files in batch.files.values() for file in files]
+    if kept:
+        warnings.append(
+            f"Kept {count_phrase(len(kept))} in {pending} for the next deploy or "
+            f"check-deploy in this clone to push: {exc}"
+        )
+    if unsaved:
+        they = "it" if len(unsaved) == 1 else "they"
+        warnings.append(f"Lost {_named(unsaved)}, as {they} did not reach {branch}: {exc}")
+    return warnings
+
+
 def push_event(
     ctx: Context,
     branch: str,
@@ -131,35 +179,25 @@ def push_event(
     pending: Path | None = None,
     identity: CommitIdentity = DEFAULT_IDENTITY,
 ) -> list[str]:
+    return push_events(ctx, branch, [event], pending=pending, identity=identity)
+
+
+def push_events(
+    ctx: Context,
+    branch: str,
+    events: Sequence[DeployEvent],
+    *,
+    pending: Path | None = None,
+    identity: CommitIdentity = DEFAULT_IDENTITY,
+) -> list[str]:
     batch = _Batch()
-    own: Path | None = None
-    if pending is not None:
-        try:
-            own = _save(pending, event)
-        except OSError as exc:
-            batch.warnings.append(f"Kept no copy of the {event.kind} event: {exc}")
-        else:
-            batch.read_pending(pending)
-    if own is None:
+    unsaved = list(events) if pending is None else _save_pending(batch, pending, events)
+    for event in unsaved:
         batch.add(event, None)
     try:
-        try:
-            _write(ctx, branch, batch, identity)
-        except ExistingPathsError as held:
-            batch.drop(held.paths)
-            if batch.events:
-                _write(ctx, branch, batch, identity)
+        _write_once_dropping_held(ctx, branch, batch, identity)
     except Exception as exc:
-        kept = [file for files in batch.files.values() for file in files]
-        if kept:
-            batch.warnings.append(
-                f"Kept {count_phrase(len(kept))} in {pending} for the next deploy or "
-                f"check-deploy in this clone to push: {exc}"
-            )
-        else:
-            batch.warnings.append(
-                f"Lost the {event.kind} event, as it did not reach {branch}: {exc}"
-            )
+        batch.warnings += _not_pushed(batch, pending, unsaved, branch, exc)
         return batch.warnings
     for files in batch.files.values():
         for file in files:

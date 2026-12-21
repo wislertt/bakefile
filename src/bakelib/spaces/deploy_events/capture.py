@@ -5,7 +5,7 @@ import threading
 from collections.abc import Callable
 from datetime import UTC, datetime
 from functools import partial
-from typing import Any, ClassVar
+from typing import Any, ClassVar, Generic, Self, TypeVar
 
 import typer
 
@@ -19,6 +19,7 @@ from bakelib.spaces.base.deployable import (
     SETTLE_PHASE,
     DeployCommand,
     _DeployableSpace,
+    _DeployUnitSpace,
 )
 from bakelib.utils.data_branch import run_git
 from bakelib.utils.deploy_units import ENV__BAKE_DECLARED_DEPLOY_UNITS, require_valid_deploy_units
@@ -44,6 +45,7 @@ from .source import has_tracked_changes, pending_folder, recording_context
 
 DATA_BRANCH = "bake-data"
 RECORD_STEP = "record-event"
+SpaceT = TypeVar("SpaceT", bound=_DeployUnitSpace)
 # the event fields shipped_changes reads
 LEAD_TIME_FIELDS = frozenset({"sha"})
 
@@ -52,46 +54,155 @@ def _checked_out_sha(ctx: Context) -> str:
     return (run_git(ctx, "rev-parse", "HEAD", check=True).stdout or "").strip()
 
 
-def _failed(exc: BaseException) -> bool:
-    return not isinstance(exc, KeyboardInterrupt) and exit_code_of(exc) != 0
-
-
-def _noting_failure(run: StepFunction, on_failure: Callable[[], None]) -> StepFunction:
+def noting_failure(
+    run: StepFunction,
+    on_failure: Callable[[], None],
+    on_run: Callable[[], None] = lambda: None,
+) -> StepFunction:
     def wrapped() -> StepOutcome | subprocess.CompletedProcess[Any] | None:
         try:
-            return run()
+            outcome = run()
         except BaseException as exc:
-            if _failed(exc):
-                on_failure()
+            if not isinstance(exc, KeyboardInterrupt):
+                on_run()
+                # typer.Exit(0) ends a step that passed
+                if exit_code_of(exc) != 0:
+                    on_failure()
             raise
+        # a skipped check checked nothing
+        if not isinstance(outcome, Skip):
+            on_run()
+        return outcome
 
     return wrapped
 
 
-@dataclasses.dataclass
-class _Recorder:
-    space: "UnitDeployEventsSpace"
-    env: str
-    version: str | None
-    dry_run: bool
+def new_deploy_event(
+    ctx: Context,
+    ci: CiContext,
+    kind: EventKind,
+    *,
+    unit: str,
+    env: str,
+    version: str | None,
+    production: bool,
+) -> tuple[DeployEvent, dict[str, str]]:
+    run = ci.run()
+    unreadable: dict[str, str] = dict(run.unreadable)
+
+    def read(field: str, value: Callable[[], str], check: Callable[[str], str]) -> str:
+        if field in unreadable:
+            return ""
+        try:
+            return check(value())
+        except Exception as exc:
+            unreadable[field] = str(exc)
+            return ""
+
+    def given(field: str, check: Callable[[str], str]) -> str:
+        return read(field, lambda: getattr(run, field), check)
+
+    repo = given("repo", check_repo)
+    run_id = given("run_id", check_run_id)
+    event_name = given("event_name", check_event_name)
+    # a URL naming a repo or run the event lacks would fail the event's own check
+    named_run = run.run_url and repo and run_id
+    event = DeployEvent(
+        repo=repo,
+        unit=unit,
+        env=env,
+        version=version,
+        sha=read("sha", lambda: ci.pull_request_head_sha() or _checked_out_sha(ctx), check_sha),
+        ref=given("ref", check_ref),
+        event_name=event_name,
+        from_pull_request=ci.from_pull_request(event_name),
+        kind=kind,
+        time=datetime.now(UTC).replace(microsecond=0),
+        run_id=run_id,
+        run_attempt=given("run_attempt", check_number),
+        run_url=given("run_url", check_run_url) if named_run else "",
+        production=production,
+    )
+    return event, unreadable
+
+
+# what the unit's and the root's record steps share
+@dataclasses.dataclass(kw_only=True)
+class EventRecorder(Generic[SpaceT]):
+    space: SpaceT
     source: EventSource
     ci: CiContext
+    dry_run: bool = False
     dirty: bool = False
     status_unread: bool = False
     lock: threading.Lock = dataclasses.field(default_factory=threading.Lock)
     failed: set[str] = dataclasses.field(default_factory=set)
+    ran: set[str] = dataclasses.field(default_factory=set)
+
+    def read_status(self) -> Self:
+        if self.space.ctx.dry_run or self.dry_run:
+            return self
+        # before any step runs, so a deploy step that writes a tracked file does not count
+        dirty = has_tracked_changes(self.space.ctx)
+        # an unread tree counts as dirty, so it never claims a lead time its sha may not hold
+        self.dirty = dirty is not False
+        self.status_unread = dirty is None
+        return self
+
+    def dry_run_skip(self) -> Skip | None:
+        if self.space.ctx.dry_run or self.dry_run:
+            return Skip("a dry run records no event")
+        return None
+
+    def check_skip(self) -> Skip | None:
+        if skip := self.dry_run_skip():
+            return skip
+        return None if self.ran else Skip("no check ran")
+
+    def _note(self, names: set[str], name: str) -> None:
+        with self.lock:
+            names.add(name)
+
+    def with_check_record(
+        self, steps: Steps[Step], record: StepFunction, *, help: str
+    ) -> Steps[Step]:
+        checks = tuple(steps)
+        for name in checks:
+            failed = partial(self._note, self.failed, name)
+            ran = partial(self._note, self.ran, name)
+            steps.replace(name, run=noting_failure(steps[name].run, failed, ran))
+        return steps.add(
+            {
+                RECORD_STEP: Step(
+                    record,
+                    at=steps.phases[-1] if steps.phases else None,
+                    after=checks,
+                    # kept when -n --include runs one check on its own
+                    companion=True,
+                    help=help,
+                )
+            }
+        )
+
+
+@dataclasses.dataclass(kw_only=True)
+class _Recorder(EventRecorder["UnitDeployEventsSpace"]):
+    env: str
+    version: str | None
     settle_recorded: bool = False
     deploy_failure_recorded: bool = False
 
-    def record(self, kind: EventKind) -> StepOutcome | None:
-        if self.space.ctx.dry_run or self.dry_run:
-            return Skip("a dry run records no event")
+    def record(self, kind: EventKind, **fields: object) -> StepOutcome | None:
+        if skip := self.dry_run_skip():
+            return skip
         ci = self.ci
         try:
             event, unreadable = self.space._new_deploy_event(kind, self.env, self.version, ci)
+            event = DeployEvent.model_validate(
+                event.model_dump() | {"source": self.source, "dirty": self.dirty} | fields
+            )
         except Exception as exc:
             return Warn(f"Recorded no {kind} event: {exc}")
-        event = event.model_copy(update={"source": self.source, "dirty": self.dirty})
         warnings = [f"The {kind} event has an empty {f}: {why}" for f, why in unreadable.items()]
         if self.status_unread:
             warnings.append(f"The {kind} event records dirty: git status failed")
@@ -126,10 +237,6 @@ class _Recorder:
         warnings += [f"The {event.kind} event's lead time: {note}" for note in notes]
         return timed
 
-    def note_check_failed(self, name: str) -> None:
-        with self.lock:
-            self.failed.add(name)
-
     def _warn_on(self, kind: EventKind) -> None:
         outcome = self.record(kind)
         if isinstance(outcome, Warn):
@@ -153,7 +260,13 @@ class _Recorder:
         self._warn_on("check-failed")
 
     def check_result(self) -> StepOutcome | None:
-        return self.record("check-failed" if self.failed else "check-passed")
+        if skip := self.check_skip():
+            return skip
+        return self.record(
+            "check-failed" if self.failed else "check-passed",
+            checks=sorted(self.ran),
+            failed_checks=sorted(self.failed),
+        )
 
 
 def _record_phase(steps: Steps[Step]) -> str | None:
@@ -211,13 +324,9 @@ class UnitDeployEventsSpace(_DeployableSpace, StorageBranchSetting):
         dry_run: bool = False,
     ) -> Steps[Step]:
         source, ci = recording_context(self.ctx, self._get_ci_context())
-        recorder = _Recorder(self, env, version, dry_run, source, ci)
-        if not (self.ctx.dry_run or dry_run):
-            # before any step runs, so a deploy step that writes a tracked file does not count
-            dirty = has_tracked_changes(self.ctx)
-            # an unread tree counts as dirty, so it never claims a lead time its sha may not hold
-            recorder.dirty = dirty is not False
-            recorder.status_unread = dirty is None
+        recorder = _Recorder(
+            space=self, source=source, ci=ci, dry_run=dry_run, env=env, version=version
+        ).read_status()
         if command == "deploy":
             return self._with_deployed_event(steps, recorder)
         return self._with_check_event(steps, recorder)
@@ -226,9 +335,9 @@ class UnitDeployEventsSpace(_DeployableSpace, StorageBranchSetting):
         part_one = tuple(name for name, step in steps.items() if step.at != SETTLE_PHASE)
         for name, step in steps.items():
             if step.at == SETTLE_PHASE:
-                steps.replace(name, run=_noting_failure(step.run, recorder.settle_failed))
+                steps.replace(name, run=noting_failure(step.run, recorder.settle_failed))
             elif self.deploy_failure_reaches_users:
-                steps.replace(name, run=_noting_failure(step.run, recorder.deploy_failed))
+                steps.replace(name, run=noting_failure(step.run, recorder.deploy_failed))
         return steps.add(
             {
                 RECORD_STEP: Step(
@@ -243,65 +352,24 @@ class UnitDeployEventsSpace(_DeployableSpace, StorageBranchSetting):
     def _with_check_event(self, steps: Steps[Step], recorder: _Recorder) -> Steps[Step]:
         if list(steps) == [NO_CHECKS_STEP]:
             return steps
-        checks = tuple(steps)
-        for name in checks:
-            noted = partial(recorder.note_check_failed, name)
-            steps.replace(name, run=_noting_failure(steps[name].run, noted))
-        return steps.add(
-            {
-                RECORD_STEP: Step(
-                    recorder.check_result,
-                    at=steps.phases[-1] if steps.phases else None,
-                    after=checks,
-                    help="Push the check result to the storage branch",
-                )
-            }
+        return recorder.with_check_record(
+            steps, recorder.check_result, help="Push the check result to the storage branch"
         )
 
     def _new_deploy_event(
         self, kind: EventKind, env: str, version: str | None, ci: CiContext
     ) -> tuple[DeployEvent, dict[str, str]]:
-        run = ci.run()
-        unreadable: dict[str, str] = dict(run.unreadable)
-
-        def read(field: str, value: Callable[[], str], check: Callable[[str], str]) -> str:
-            if field in unreadable:
-                return ""
-            try:
-                return check(value())
-            except Exception as exc:
-                unreadable[field] = str(exc)
-                return ""
-
-        def given(field: str, check: Callable[[str], str]) -> str:
-            return read(field, lambda: getattr(run, field), check)
-
-        repo = given("repo", check_repo)
-        run_id = given("run_id", check_run_id)
-        event_name = given("event_name", check_event_name)
-        # a URL naming a repo or run the event lacks would fail the event's own check
-        named_run = run.run_url and repo and run_id
         # stored as SemVer whatever the stack, so PyPI's 1.0b2 and npm's 1.0.0-beta.2 agree
         stored_version = None if version is None else semver_normalize(version)
-        event = DeployEvent(
-            repo=repo,
+        return new_deploy_event(
+            self.ctx,
+            ci,
+            kind,
             unit=self._get_deploy_unit(),
             env=env,
             version=stored_version,
-            sha=read(
-                "sha", lambda: ci.pull_request_head_sha() or _checked_out_sha(self.ctx), check_sha
-            ),
-            ref=given("ref", check_ref),
-            event_name=event_name,
-            from_pull_request=ci.from_pull_request(event_name),
-            kind=kind,
-            time=datetime.now(UTC).replace(microsecond=0),
-            run_id=run_id,
-            run_attempt=given("run_attempt", check_number),
-            run_url=given("run_url", check_run_url) if named_run else "",
             production=env in self._get_production_envs() and not is_pre_release(stored_version),
         )
-        return event, unreadable
 
     def _with_lead_time(
         self, event: DeployEvent, ci: CiContext

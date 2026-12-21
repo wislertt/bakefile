@@ -109,6 +109,24 @@ def test_later_write_keeps_existing_files_and_deletes_only_matched_paths(
     assert len(git(remote, "rev-list", BRANCH).splitlines()) == 2
 
 
+def test_a_delete_from_a_folder_below_the_git_root_lands(
+    tmp_path: Path, remote: Path, checkout: Path
+) -> None:
+    write(
+        checkout,
+        add={
+            "deploys/pypi/old.json": event(tmp_path, "old.json"),
+            "deploys/pypi/keep.json": event(tmp_path, "keep.json"),
+        },
+    )
+    below = checkout / "below"
+    below.mkdir()
+
+    write(below, delete=lambda entry: entry.path.endswith("old.json"))
+
+    assert files_on_branch(remote) == ["deploys/pypi/keep.json"]
+
+
 def test_write_that_changes_nothing_creates_no_commit(
     tmp_path: Path, remote: Path, checkout: Path
 ) -> None:
@@ -125,6 +143,18 @@ def test_write_with_nothing_to_add_leaves_an_absent_branch_absent(
 ) -> None:
     assert write(checkout, delete=lambda _: True) is None
     assert git(remote, "branch", "--list", BRANCH) == ""
+
+
+def test_a_write_from_a_folder_below_the_git_root_lands(
+    tmp_path: Path, remote: Path, checkout: Path
+) -> None:
+    write(checkout, add={"deploys/keep.json": event(tmp_path, "k.json")})
+    below = checkout / "below"
+    below.mkdir()
+
+    write(below, add={"deploys/pypi/a.json": event(tmp_path, "a.json")}, overwrite=False)
+
+    assert files_on_branch(remote) == ["deploys/keep.json", "deploys/pypi/a.json"]
 
 
 def test_write_leaves_the_checkout_untouched(tmp_path: Path, checkout: Path) -> None:

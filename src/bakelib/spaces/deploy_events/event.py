@@ -123,6 +123,9 @@ class DeployEvent(BaseModel):
     source: EventSource | None = None
     # its sha is the base commit of a tree with uncommitted changes to tracked files
     dirty: bool = False
+    # the check steps a check event's run ran and those that failed; empty in older events
+    checks: tuple[Name, ...] = ()
+    failed_checks: tuple[Name, ...] = ()
 
     @model_validator(mode="after")
     def _run_url_names_the_run(self) -> Self:

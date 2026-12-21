@@ -156,11 +156,11 @@ class FakeGit:
                 return self._tip()
             case "hash-object":
                 return done(0, "".join(f"blob{n}\n" for n in range(len(stdin.splitlines()))))
-            case "update-index" if "--index-info" in args:
-                self.added = [entry.split("\t")[1] for entry in stdin.split("\0") if entry]
+            case "update-index" if stdin.startswith("0 "):
+                self.removed = [entry.split("\t")[1] for entry in stdin.split("\0") if entry]
                 return done()
-            case "update-index" if "--force-remove" in args:
-                self.removed = [path for path in stdin.split("\0") if path]
+            case "update-index":
+                self.added = [entry.split("\t")[1] for entry in stdin.split("\0") if entry]
                 return done()
             case "ls-tree" if self.tree in args:
                 gone = {*self.removed, *self.dropped, *self.clobbered}
@@ -571,7 +571,7 @@ def test_delete_takes_any_name_git_stores_under_the_folder(
 
     write(tmp_path, fake, monkeypatch, delete=lambda _: True)
 
-    assert fake.stdin_of("update-index") == ["".join(f"{path}\0" for path in sorted(stored))]
+    assert fake.removed == sorted(stored)
 
 
 def test_tip_path_git_drops_from_the_tree_fails_before_any_push(
@@ -611,7 +611,14 @@ def test_add_and_delete_together_pass_the_tree_check(
     )
 
     assert commit == "commit1"
-    assert fake.commands("ls-tree")[-1] == ["ls-tree", "-r", "-z", "--name-only", "new-tree"]
+    assert fake.commands("ls-tree")[-1] == [
+        "ls-tree",
+        "-r",
+        "-z",
+        "--full-tree",
+        "--name-only",
+        "new-tree",
+    ]
 
 
 def test_a_write_names_only_the_paths_new_to_the_branch(
@@ -643,8 +650,8 @@ def test_delete_predicate_removes_only_matched_paths_of_the_tip(
 
     write(tmp_path, fake, monkeypatch, delete=lambda entry: entry.path.startswith("deploys/old/"))
 
-    assert fake.commands("update-index") == [["update-index", "--force-remove", "-z", "--stdin"]]
-    assert fake.stdin_of("update-index") == ["deploys/old/a.json\0deploys/old/c.json\0"]
+    assert fake.commands("update-index") == [["update-index", "-z", "--index-info"]]
+    assert fake.removed == ["deploys/old/a.json", "deploys/old/c.json"]
 
 
 def test_delete_predicate_sees_each_entry_s_type_and_object_of_the_tip(
@@ -658,7 +665,7 @@ def test_delete_predicate_sees_each_entry_s_type_and_object_of_the_tip(
 
     write(tmp_path, fake, monkeypatch, delete=read.__contains__)
 
-    assert fake.stdin_of("update-index") == ["deploys/sub\0"]
+    assert fake.stdin_of("update-index") == ["0 c1\tdeploys/sub\0"]
 
 
 def test_delete_predicate_matching_nothing_updates_no_index(
@@ -698,7 +705,7 @@ def test_without_overwrite_a_path_the_tip_holds_with_the_same_content_is_written
     fake = FakeGit(held="100644 blob blob0\tdeploys/a.json\0")
 
     assert write(tmp_path, fake, monkeypatch, add={"deploys/a.json": source}, overwrite=False)
-    assert ["ls-tree", "-r", "-z", TIP] in fake.commands("ls-tree")
+    assert ["ls-tree", "-r", "-z", "--full-tree", TIP] in fake.commands("ls-tree")
 
 
 def test_without_overwrite_a_first_write_lists_no_tip(
@@ -707,7 +714,9 @@ def test_without_overwrite_a_first_write_lists_no_tip(
     fake = FakeGit(tips=[None], head=None)
 
     assert write(tmp_path, fake, monkeypatch, add={"deploys/a.json": source}, overwrite=False)
-    assert fake.commands("ls-tree") == [["ls-tree", "-r", "-z", "--name-only", "new-tree"]]
+    assert fake.commands("ls-tree") == [
+        ["ls-tree", "-r", "-z", "--full-tree", "--name-only", "new-tree"]
+    ]
 
 
 def test_overwrite_by_default_writes_over_held_content(

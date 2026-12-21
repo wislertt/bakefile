@@ -85,7 +85,7 @@ Each line names the part of `spec.md` this spec replaces; the rest of `spec.md` 
 16. **Q-A: `DeployEventsSpace` goes**, with no alias: DORA is unreleased.
 17. **Q-B: the schema stays 1.** The cleanup ships in the same release as the new fields, and no released bake has the cleanup, so no bake can delete them. A dirty deploy's base commit is its `sha`; `dirty: true` marks it.
 18. **Q-C: one event per `check-deploy` run**, naming the checks that ran and those that failed; it is `check-failed` when any failed. Recovery from a failed check ends at the next passing check run that covers the failed checks, or at the next deploy of that unit and Env.
-19. **Q-D: the root gets a stepped `check-deploy`.** Each step declares `units: set[str] | None` (`None` is every unit). The Env comes from `ENV`, as for units. A run records one event per covered unit, paired to that unit's latest deploy to that Env.
+19. **Q-D: the root gets a stepped `check-deploy`.** Each step declares `units: set[str] | None` (`None` is every unit). The Env comes from `ENV`, as for units; on a MetaBakebook it comes from the variable its `env_var_name` names, `ENV` by default (`_selected_env`). A run records one event per covered unit, paired to that unit's latest deploy to that Env.
 20. **Q-F: the report shows deploy counts by source.** The branch does not matter: a local deploy counts like any other, marked local.
 21. **Q-G: `security.yml`'s `push` trigger ignores the storage branch.** Reversed on 2026-12-21: the storage branch is an orphan holding no workflow file, and GitHub runs a push's workflows from the pushed commit, so no workflow runs on its pushes and the filter is gone.
 22. **Q-H: a local event's fields**: `repo` from the `origin` remote's URL (owner/name), `ref` the current branch's ref, `from_pull_request` false, `run_id` a generated UUID; the `run_id` check accepts a UUID.
@@ -164,7 +164,7 @@ The deploy job now pushes, so this replaces the threat model of `spec.md` for th
 
 ## Open questions
 
-- **Field names.** `checks` and `failed_checks` (decision 18) are the writer's names, open to review.
+- **Field names.** `checks` and `failed_checks` (decision 18) are the writer's names, open to review. Ticket 17 built them under these names.
 
 ## Further Notes
 
@@ -186,6 +186,13 @@ The deploy job now pushes, so this replaces the threat model of `spec.md` for th
     - The rulesets of decision 27 are `bake-default-branch` (`~DEFAULT_BRANCH`: deletion, non_fast_forward, pull_request with no review) and `bake-release-tags` (`refs/tags/v*.*.*` and `refs/tags/*@v*.*.*`, excluding the pre-release tags `refs/tags/v*.*.*-*` and `refs/tags/*@v*.*.*-*`: deletion, update; creation stays open for semantic-release, and a re-run pre-release job may force-push its tag). Both bypass the repo admin role. Not checked against the real Settings app.
     - `CiContext.trigger_problem()` and the `WORKFLOW_RUN_*` reading are gone with the record command; `from_pull_request(event_name)` gives the field, empty when the CI gave no event name.
     - `deploy-report` still prunes on every run until ticket 18.
+- Ticket 17 as built, where it departs from "Check events" or is more specific:
+    - The record step stays under `-n --include` through a new core flag, `Step(companion=True)`: a companion step is selected whenever a step it waits for is, and `--exclude` still drops it. It needs no tier on a tiered command and still runs after a `--fail-fast` stop. An init step refuses it.
+    - `checks` and `failed_checks` are sorted tuples, empty by default, so older events read. A check that returns `Skip` is in neither, and a run where no check ran, every check excluded or skipped, records nothing.
+    - The root's steps come from `_get_root_check_deploy_steps()`; `RootCheckStep` (exported from `bakelib`) carries `units`, and a plain `Step` covers every unit. A unit not in `_get_deploy_units()`, or `units=set()`, fails the command with exit code 2 before any step runs. The record step waits for every covering step.
+    - `check-deploy` lives on `_DeployUnitSpace`, the shared deployable base, so a bakebook listing both Spaces keeps its deployable's `check-deploy` in any base order; only a root with no deployable base runs the root checks.
+    - The Env is `ENV` (a MetaBakebook's `env_var_name`), else `default`, as decision 19 says. Each root event takes `version` and `production` from the unit's latest `deployed` event in the Env (the newest by file name at the canonical path, `deploys/<unit>/<env>/` only, not the pre-unit `deploys/<env>/`), and `sha`, `ref` and the run facts from the checked-out commit and the run.
+    - All root events of a run, with the clone's pending events, go out in one commit through `push_events`; pending is kept only for `source` `local`.
 - Ticket 18 as built, where it departs from "Report" or is more specific:
     - The report reads only the events at their canonical path and warns about every other file under `deploys/`, which `--prune` deletes, as comment 3 says, so events of the old `deploys/<env>/` layout no longer count. It lists `deploys/` with object ids and reads each file by its object id, so a name that is not UTF-8 or a gitlink is a stray, not an abort; `--prune` deletes an entry only while it holds the object the report read. Lead time's range start reads only `deploys/<unit>/<env>/`, so events stored before the unit stop counting there. A local `deployed` event, named by its UUID run id, now starts the range too (the old file-name check took digits only).
     - Pairing reads `checks` and `failed_checks` (ticket 17) when an event has them. An event with none, or empty lists, ran every check: a failing run that names no checks is covered only by a passing run that names none either. A passing run covers the checks failed since the deploy's last recovery, so a failure after a recovery starts a new count. A release failed only by a `Regressed-in` fix recovers at its latest fix, without waiting for a passing check. Runs of the same second read a failure before a pass, whatever order they were stored in.

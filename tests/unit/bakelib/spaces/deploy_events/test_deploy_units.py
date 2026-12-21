@@ -238,7 +238,9 @@ def _commands(bakebook: Bakebook) -> set[str]:
 
 
 ROOT_COMMANDS = {"deploy-report", "check-regressed-in"}
-UNIT_COMMANDS = {"deploy", "bd", "check-deploy", "destroy", "build", "check-deploy-units"}
+UNIT_COMMANDS = {"deploy", "bd", "destroy", "build", "check-deploy-units"}
+# the root's checks cover its units; a unit's check its own deploy
+BOTH_COMMANDS = {"check-deploy"}
 
 
 class TestCommands:
@@ -248,7 +250,7 @@ class TestCommands:
     ) -> None:
         commands = _commands(root())
 
-        assert commands >= ROOT_COMMANDS
+        assert commands >= ROOT_COMMANDS | BOTH_COMMANDS
         assert not UNIT_COMMANDS & commands
 
     def test_a_sub_bakebook_listing_only_the_unit_space_deploys_and_reports_nothing(
@@ -256,7 +258,7 @@ class TestCommands:
     ) -> None:
         commands = _commands(Service())
 
-        assert commands >= UNIT_COMMANDS
+        assert commands >= UNIT_COMMANDS | BOTH_COMMANDS
         assert not ROOT_COMMANDS & commands
 
     def test_a_standalone_bakebook_listing_both_has_every_command(self) -> None:

@@ -58,7 +58,24 @@ def test_json_form_has_every_field_with_empty_lead_time() -> None:
         "lead_time_source": "none",
         "source": None,
         "dirty": False,
+        "checks": [],
+        "failed_checks": [],
     }
+
+
+def test_an_event_stored_before_the_check_names_reads_with_none() -> None:
+    event = DeployEvent(**_fields(kind="check-failed")).model_dump(mode="json", by_alias=True)
+    del event["checks"], event["failed_checks"]
+
+    read = DeployEvent.model_validate(event)
+
+    assert (read.checks, read.failed_checks) == ((), ())
+
+
+def test_json_round_trip_keeps_the_check_names() -> None:
+    event = DeployEvent(**_fields(kind="check-failed", checks=("a", "b"), failed_checks=("b",)))
+
+    assert DeployEvent.from_json(event.to_json()) == event
 
 
 @pytest.mark.parametrize("unit", ["api", "services/api", "a/b.c/d-e"])

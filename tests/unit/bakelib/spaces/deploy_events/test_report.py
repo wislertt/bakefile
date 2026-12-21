@@ -1278,7 +1278,7 @@ def test_read_stored_events_reads_every_file_under_deploys() -> None:
     assert stored.strays == {"deploys/pypi/b.json": UNREADABLE}
     assert stored.entries[path] == TreeEntry(path, "blob", f"id-{path}")
     assert stored.warnings[0].startswith("skipped the unreadable deploy event deploys/pypi/b.json")
-    assert ("ls-tree", "-r", "-z", TIP, "--", "deploys/") in git.commands
+    assert ("ls-tree", "-r", "-z", "--full-tree", TIP, "--", "deploys/") in git.commands
     assert ("cat-file", "blob", f"id-{path}") in git.commands
 
 

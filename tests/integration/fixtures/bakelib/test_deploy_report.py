@@ -201,6 +201,24 @@ def test_prune_deletes_only_under_deploys_in_one_commit_and_lists_each_path(
     assert "skipped deploys/default/pypi/newer.json, of schema 99" in " ".join(err.split())
 
 
+def test_a_prune_from_a_folder_below_the_git_root_reads_and_deletes_from_the_root(
+    repo: Path,
+    origin: Path,
+    events: dict[str, str],
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    new, fix = sorted(path for path in events if path.startswith("deploys/default/pypi/2"))[1:]
+    below = repo / "below"
+    below.mkdir()
+    monkeypatch.chdir(below)
+
+    _report(below, prune=True)
+
+    assert "| Change fail rate | 50% (1 of 2) |" in capsys.readouterr().out
+    assert sorted(_stored(origin)) == sorted([*KEPT, new, fix])
+
+
 def test_a_dry_run_prune_deletes_nothing(
     repo: Path, origin: Path, events: dict[str, str], capsys: pytest.CaptureFixture[str]
 ) -> None:

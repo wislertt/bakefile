@@ -1,3 +1,4 @@
+import os
 import re
 
 import typer
@@ -39,3 +40,7 @@ def require_valid_deploy_units(units: set[str]) -> set[str]:
 class SubDeployUnitsHook:
     def _get_sub_deploy_units(self) -> set[str]:
         return set()
+
+    # the Env a root command runs at; MetaBakebook reads its env_var_name instead of ENV
+    def _selected_env(self) -> str:
+        return os.environ.get("ENV", "")

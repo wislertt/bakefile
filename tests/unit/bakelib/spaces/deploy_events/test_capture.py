@@ -8,14 +8,14 @@ import uuid
 from collections.abc import Callable, Generator
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 from unittest.mock import MagicMock, patch
 
 import pytest
 import typer
 from pydantic import Field
 
-from bake import Context, Step, Steps
+from bake import Context, Skip, Step, Steps
 from bake.cli.common.context import context
 from bake.ui.logger import strip_ansi
 from bake.utils.settings import bake_settings
@@ -24,11 +24,13 @@ from bakelib import (
     BaseEnv,
     BaseVersionedDeployableSpace,
     EnvBakebook,
+    MetaBakebook,
     NodeLibSpace,
     ProdEnvBakebook,
     PythonLibSpace,
     RootDeployEventsSpace,
     RustLibSpace,
+    StagingEnvBakebook,
     UnitDeployEventsSpace,
 )
 from bakelib.bakebooks.environ.base import BaseSubEnv
@@ -36,15 +38,17 @@ from bakelib.spaces.base import BaseSpace
 from bakelib.spaces.base.ci_context import CiContext, CiRun
 from bakelib.spaces.base.deployable import DEPLOY_PHASES, NAME_SEPARATOR, deploy_unit_in_name
 from bakelib.spaces.deploy_events import capture as capture_module
+from bakelib.spaces.deploy_events import root_checks as root_checks_module
 from bakelib.spaces.deploy_events import source as source_module
-from bakelib.spaces.deploy_events.changes import ShippedChanges
+from bakelib.spaces.deploy_events.changes import Git, ShippedChanges
 from bakelib.spaces.deploy_events.event import Change, DeployEvent
-from bakelib.spaces.deploy_events.record import STAMP_FORMAT
+from bakelib.spaces.deploy_events.record import STAMP_FORMAT, storage_path
+from bakelib.spaces.deploy_events.root_checks import RootCheckStep
 from bakelib.spaces.github_actions.ci_context import GITHUB_ACTIONS_BOT, GitHubActionsContext
 from bakelib.spaces.lib.publisher import Publisher
 from bakelib.spaces.lib.space import BaseLibSpace
 from bakelib.utils.data_branch import DEFAULT_IDENTITY
-from tests.utils.stepped import commands_ran, echo, invoke, plain_text
+from tests.utils.stepped import commands_ran, echo, failing, invoke, plain_text
 
 SHA = "0123456789abcdef0123456789abcdef01234567"
 LAST_DEPLOY = "f" * 40
@@ -414,6 +418,8 @@ class TestDeployed:
             "lead_time_source": "git",
             "source": "github-actions",
             "dirty": False,
+            "checks": [],
+            "failed_checks": [],
         }
         assert re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ", event["time"])
 
@@ -590,10 +596,9 @@ class TestSettle:
     def test_a_repeated_settle_failure_writes_one_check_failed(self, real_ctx: Context) -> None:
         space = PlainFirst()
         recorder = capture_module._Recorder(
-            space,
-            "default",
-            None,
-            dry_run=False,
+            space=space,
+            env="default",
+            version=None,
             source="github-actions",
             ci=GitHubActionsContext(),
         )
@@ -647,6 +652,22 @@ class TestSettle:
         ]
 
 
+def _tiered_checks(space: BaseSpace) -> Steps[Step]:
+    return Steps(
+        {
+            "smoke": Step(echo(space, "smoke"), tier="fast"),
+            "load": Step(echo(space, "load"), tier="slow"),
+        },
+        tiers=("fast", "slow"),
+        default_tier="fast",
+    )
+
+
+class TieredChecks(PlainFirst):
+    def _get_check_deploy_steps(self, **_options: object) -> Steps[Step]:
+        return _tiered_checks(self)
+
+
 @pytest.mark.usefixtures("github")
 class TestCheckDeploy:
     def test_one_failing_parallel_check_writes_check_failed(self, real_ctx: Context) -> None:
@@ -678,6 +699,85 @@ class TestCheckDeploy:
         assert result.exit_code == 0, result.output
         assert _kinds() == ["check-passed"]
         assert _events()[0]["env"] == "pypi"
+
+    def test_one_included_check_runs_with_the_record_step(self, real_ctx: Context) -> None:
+        space = PlainFirst()
+        space.checks = {"smoke": Step(echo(space, "smoke")), "load": Step(echo(space, "load"))}
+
+        result = invoke(space, ["check-deploy", "-n", "--include", "smoke"], real_ctx)
+
+        assert result.exit_code == 0, result.output
+        assert commands_ran(result.output) == ["smoke"]
+        (event,) = _events()
+        assert (event["kind"], event["checks"], event["failed_checks"]) == (
+            "check-passed",
+            ["smoke"],
+            [],
+        )
+
+    def test_a_failed_check_names_every_check_and_the_failed_one(self, real_ctx: Context) -> None:
+        space = PlainFirst()
+        space.checks = {"broken": Step(_fail), "fine": Step(echo(space, "fine"))}
+
+        result = invoke(space, ["check-deploy"], real_ctx)
+
+        assert result.exit_code == 1
+        (event,) = _events()
+        assert (event["kind"], event["checks"], event["failed_checks"]) == (
+            "check-failed",
+            ["broken", "fine"],
+            ["broken"],
+        )
+
+    def test_every_check_excluded_records_nothing(self, real_ctx: Context) -> None:
+        space = PlainFirst()
+        space.checks = {"smoke": Step(echo(space, "smoke"))}
+
+        result = invoke(space, ["check-deploy", "--exclude", "smoke"], real_ctx)
+
+        assert result.exit_code == 0, result.output
+        assert not EVENTS.exists()
+
+    def test_a_skipped_check_is_not_named(self, real_ctx: Context) -> None:
+        space = PlainFirst()
+        space.checks = {"smoke": Step(echo(space, "smoke")), "idle": Step(lambda: Skip("off"))}
+
+        result = invoke(space, ["check-deploy"], real_ctx)
+
+        assert result.exit_code == 0, result.output
+        assert _events()[0]["checks"] == ["smoke"]
+
+    def test_a_check_that_exits_zero_counts_as_passed(self, real_ctx: Context) -> None:
+        space = PlainFirst()
+        space.checks = {"smoke": Step(failing(0))}
+
+        result = invoke(space, ["check-deploy"], real_ctx)
+
+        assert result.exit_code == 0, result.output
+        (event,) = _events()
+        assert (event["kind"], event["checks"]) == ("check-passed", ["smoke"])
+
+    def test_a_fail_fast_stop_still_records_check_failed(self, real_ctx: Context) -> None:
+        space = PlainFirst()
+        space.checks = {"broken": Step(_fail), "fine": Step(echo(space, "fine"))}
+
+        result = invoke(space, ["check-deploy", "--fail-fast"], real_ctx)
+
+        assert result.exit_code == 1
+        assert commands_ran(result.output) == []
+        (event,) = _events()
+        assert (event["kind"], event["checks"], event["failed_checks"]) == (
+            "check-failed",
+            ["broken"],
+            ["broken"],
+        )
+
+    def test_a_tiered_check_deploy_records_the_checks_of_its_tier(self, real_ctx: Context) -> None:
+        result = invoke(TieredChecks(), ["check-deploy"], real_ctx)
+
+        assert result.exit_code == 0, result.output
+        assert commands_ran(result.output) == ["smoke"]
+        assert _events()[0]["checks"] == ["smoke"]
 
     def test_no_checks_shows_the_stand_in_and_writes_nothing(self, real_ctx: Context) -> None:
         result = invoke(PlainFirst(), ["check-deploy"], real_ctx)
@@ -1568,3 +1668,300 @@ class TestPullRequestHead:
 
         assert result.exit_code == 0, result.output
         assert [e["sha"] for e in _events()] == [SHA]
+
+
+def _deployed(unit: str, version: str) -> DeployEvent:
+    return DeployEvent(
+        repo="octo/widgets",
+        unit=unit,
+        env="prod",
+        version=version,
+        sha=LAST_DEPLOY,
+        ref="refs/heads/main",
+        event_name="push",
+        kind="deployed",
+        time=datetime(2026, 12, 1, tzinfo=UTC),
+        run_id="1",
+        run_attempt="1",
+        run_url="",
+        production=True,
+    )
+
+
+DEPLOYED = {"a": _deployed("a", "1.0.0"), "b": _deployed("b", "1.0.1")}
+
+
+class FakePushes:
+    def __init__(self) -> None:
+        self.batches: list[list[DeployEvent]] = []
+
+    def __call__(
+        self, ctx: Context, branch: str, events: list[DeployEvent], **kwargs: Any
+    ) -> list[str]:
+        _ = ctx, branch, kwargs
+        self.batches.append(list(events))
+        return []
+
+
+class Root(RootDeployEventsSpace):
+    root_checks: dict[str, Step] = Field(default_factory=dict)
+
+    def _get_deploy_units(self) -> set[str]:
+        return {"a", "b", "c"}
+
+    def _get_root_check_deploy_steps(self) -> Steps[Step]:
+        return super()._get_root_check_deploy_steps().add(dict(self.root_checks))
+
+
+class FakeStorageGit:
+    def __init__(self, entries: list[tuple[str, str]], blobs: dict[str, str]) -> None:
+        self.entries, self.blobs = entries, blobs
+        self.listed: list[tuple[str, ...]] = []
+
+    def out(self, *args: str) -> str:
+        self.listed.append(args)
+        kinds = {"040000": "tree", "160000": "commit"}
+        return "".join(
+            f"{mode} {kinds.get(mode, 'blob')} {'0' * 40}\t{path}\0" for mode, path in self.entries
+        )
+
+    def run(self, *args: str, check: bool = False) -> subprocess.CompletedProcess[str]:
+        _ = check
+        path = args[-1].partition(":")[2]
+        if path not in self.blobs:
+            return subprocess.CompletedProcess(args, 128, "", f"fatal: {path} is no blob")
+        return subprocess.CompletedProcess(args, 0, self.blobs[path], "")
+
+
+def test_the_latest_deploy_skips_entries_that_are_no_readable_event_file() -> None:
+    good = _deployed("a", "1.0.0")
+    folder = "deploys/a/prod"
+    later = [f"{folder}/3000010{n}T000000Z-9.9.9-deployed-{n}.json" for n in range(1, 5)]
+    git = FakeStorageGit(
+        [
+            ("100644", storage_path(good)),
+            ("040000", later[0]),
+            ("120000", later[1]),
+            ("160000", later[2]),
+            ("100644", later[3]),
+        ],
+        {storage_path(good): good.to_json()},
+    )
+
+    event, skipped = root_checks_module._latest_deploy(cast(Git, git), "tip", "a", "prod")
+
+    assert event == good
+    assert skipped == [
+        f"Skipped the unreadable deploy event {later[3]}: fatal: {later[3]} is no blob"
+    ]
+    assert "--full-tree" in git.listed[0]
+
+
+class TieredRoot(Root):
+    def _get_root_check_deploy_steps(self) -> Steps[Step]:
+        return _tiered_checks(self)
+
+
+class StagingRoot(StagingEnvBakebook, Root): ...
+
+
+class MetaRoot(Root, MetaBakebook):
+    env_var_name: str = "STAGE"
+
+
+@pytest.fixture
+def root_pushed(
+    monkeypatch: pytest.MonkeyPatch, github: MagicMock, log_console: None
+) -> FakePushes:
+    _ = github, log_console
+    fake = FakePushes()
+    monkeypatch.setattr(root_checks_module, "push_events", fake)
+    monkeypatch.setattr(
+        root_checks_module,
+        "latest_deploys",
+        lambda _ctx, _branch, units, env: (
+            {u: v for u, v in DEPLOYED.items() if u in units and env == "prod"},
+            [],
+        ),
+    )
+    monkeypatch.setenv("ENV", "prod")
+    return fake
+
+
+def _by_unit(
+    pushed: FakePushes,
+) -> dict[str, tuple[str, str | None, tuple[str, ...], tuple[str, ...]]]:
+    (batch,) = pushed.batches
+    return {e.unit: (e.kind, e.version, e.checks, e.failed_checks) for e in batch}
+
+
+class TestRootCheckDeploy:
+    def test_a_failing_check_of_every_unit_fails_each_deployed_unit(
+        self, real_ctx: Context, root_pushed: FakePushes
+    ) -> None:
+        space = Root()
+        space.root_checks = {"smoke": RootCheckStep(_fail)}
+
+        result = invoke(space, ["check-deploy"], real_ctx)
+
+        assert result.exit_code == 1
+        assert _by_unit(root_pushed) == {
+            "a": ("check-failed", "1.0.0", ("smoke",), ("smoke",)),
+            "b": ("check-failed", "1.0.1", ("smoke",), ("smoke",)),
+        }
+        (batch,) = root_pushed.batches
+        assert {(e.env, e.production, e.source) for e in batch} == {
+            ("prod", True, "github-actions")
+        }
+
+    def test_a_unit_with_no_deploy_in_the_env_records_nothing_and_warns(
+        self, real_ctx: Context, root_pushed: FakePushes
+    ) -> None:
+        space = Root()
+        space.root_checks = {"smoke": RootCheckStep(lambda: None, units={"c", "a"})}
+
+        result = invoke(space, ["check-deploy"], real_ctx)
+
+        assert result.exit_code == 0, result.output
+        assert _by_unit(root_pushed) == {"a": ("check-passed", "1.0.0", ("smoke",), ())}
+        assert "unit 'c': it has no deployed event in Env prod" in _summary(real_ctx)
+
+    def test_each_unit_names_only_the_checks_that_cover_it(
+        self, real_ctx: Context, root_pushed: FakePushes
+    ) -> None:
+        space = Root()
+        space.root_checks = {
+            "api": RootCheckStep(_fail, units={"a"}),
+            "smoke": RootCheckStep(lambda: None),
+        }
+
+        result = invoke(space, ["check-deploy"], real_ctx)
+
+        assert result.exit_code == 1
+        assert _by_unit(root_pushed) == {
+            "a": ("check-failed", "1.0.0", ("api", "smoke"), ("api",)),
+            "b": ("check-passed", "1.0.1", ("smoke",), ()),
+        }
+
+    def test_one_included_check_records_only_its_units(
+        self, real_ctx: Context, root_pushed: FakePushes
+    ) -> None:
+        space = Root()
+        space.root_checks = {
+            "api": RootCheckStep(lambda: None, units={"b"}),
+            "smoke": RootCheckStep(_fail),
+        }
+
+        result = invoke(space, ["check-deploy", "-n", "--include", "api"], real_ctx)
+
+        assert result.exit_code == 0, result.output
+        assert _by_unit(root_pushed) == {"b": ("check-passed", "1.0.1", ("api",), ())}
+
+    def test_a_check_naming_a_unit_the_repo_lacks_stops_before_any_step(
+        self, real_ctx: Context, root_pushed: FakePushes
+    ) -> None:
+        space = Root()
+        space.root_checks = {"smoke": RootCheckStep(_fail, units={"nope"})}
+
+        result = invoke(space, ["check-deploy"], real_ctx)
+
+        assert result.exit_code == 2
+        assert "'nope'" in strip_ansi(result.output)
+        assert root_pushed.batches == []
+
+    def test_no_checks_shows_the_stand_in_and_records_nothing(
+        self, real_ctx: Context, root_pushed: FakePushes
+    ) -> None:
+        result = invoke(Root(), ["check-deploy"], real_ctx)
+
+        assert result.exit_code == 0, result.output
+        assert "No checks for this project." in strip_ansi(result.output)
+        assert root_pushed.batches == []
+
+    def test_a_check_that_exits_zero_counts_as_passed(
+        self, real_ctx: Context, root_pushed: FakePushes
+    ) -> None:
+        space = Root()
+        space.root_checks = {"smoke": RootCheckStep(failing(0), units={"a"})}
+
+        result = invoke(space, ["check-deploy"], real_ctx)
+
+        assert result.exit_code == 0, result.output
+        assert _by_unit(root_pushed) == {"a": ("check-passed", "1.0.0", ("smoke",), ())}
+
+    def test_a_fail_fast_stop_still_records_check_failed(
+        self, real_ctx: Context, root_pushed: FakePushes
+    ) -> None:
+        space = Root()
+        space.root_checks = {"smoke": RootCheckStep(_fail, units={"a"}), "load": Step(lambda: None)}
+
+        result = invoke(space, ["check-deploy", "--fail-fast"], real_ctx)
+
+        assert result.exit_code == 1
+        assert _by_unit(root_pushed) == {"a": ("check-failed", "1.0.0", ("smoke",), ("smoke",))}
+
+    def test_a_tiered_check_deploy_records_the_checks_of_its_tier(
+        self, real_ctx: Context, root_pushed: FakePushes
+    ) -> None:
+        result = invoke(TieredRoot(), ["check-deploy"], real_ctx)
+
+        assert result.exit_code == 0, result.output
+        assert commands_ran(result.output) == ["smoke"]
+        assert _by_unit(root_pushed) == {
+            "a": ("check-passed", "1.0.0", ("smoke",), ()),
+            "b": ("check-passed", "1.0.1", ("smoke",), ()),
+        }
+
+    def test_a_check_naming_no_unit_stops_before_any_step(
+        self, real_ctx: Context, root_pushed: FakePushes
+    ) -> None:
+        space = Root()
+        space.root_checks = {"smoke": RootCheckStep(_fail, units=set())}
+
+        result = invoke(space, ["check-deploy"], real_ctx)
+
+        assert result.exit_code == 2
+        assert "'smoke' names no Deploy unit" in strip_ansi(result.output)
+        assert root_pushed.batches == []
+
+    def test_the_env_comes_from_env_not_the_bakebook_s_env(
+        self, real_ctx: Context, root_pushed: FakePushes
+    ) -> None:
+        space = StagingRoot(env=BaseEnv("staging"))
+        space.root_checks = {"smoke": RootCheckStep(lambda: None, units={"a"})}
+
+        result = invoke(space, ["check-deploy"], real_ctx)
+
+        assert result.exit_code == 0, result.output
+        assert _by_unit(root_pushed) == {"a": ("check-passed", "1.0.0", ("smoke",), ())}
+
+    def test_a_meta_bakebook_reads_the_env_from_its_env_var_name(
+        self, real_ctx: Context, root_pushed: FakePushes, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setenv("ENV", "staging")
+        monkeypatch.setenv("STAGE", "prod")
+        space = MetaRoot()
+        space.root_checks = {"smoke": RootCheckStep(lambda: None, units={"a"})}
+
+        result = invoke(space, ["check-deploy"], real_ctx)
+
+        assert result.exit_code == 0, result.output
+        assert _by_unit(root_pushed) == {"a": ("check-passed", "1.0.0", ("smoke",), ())}
+
+    def test_a_dry_run_records_nothing(self, root_pushed: FakePushes) -> None:
+        space = Root()
+        space.root_checks = {"smoke": RootCheckStep(lambda: None)}
+
+        result = invoke(space, ["check-deploy"], context(dry_run=True))
+
+        assert result.exit_code == 0, result.output
+        assert root_pushed.batches == []
+
+    def test_a_standalone_bakebook_keeps_its_own_check_deploy(
+        self, real_ctx: Context, root_pushed: FakePushes
+    ) -> None:
+        result = invoke(StandaloneChecked(), ["check-deploy"], real_ctx)
+
+        assert result.exit_code == 0, result.output
+        assert _kinds() == ["check-passed"]
+        assert root_pushed.batches == []

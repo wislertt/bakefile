@@ -58,7 +58,11 @@ if TYPE_CHECKING:
         UpdateSteps,
     )
     from bakelib.spaces.base.deployable import BaseDeployableSpace, BaseVersionedDeployableSpace
-    from bakelib.spaces.deploy_events import RootDeployEventsSpace, UnitDeployEventsSpace
+    from bakelib.spaces.deploy_events import (
+        RootCheckStep,
+        RootDeployEventsSpace,
+        UnitDeployEventsSpace,
+    )
     from bakelib.spaces.dvc import DvcSpace, MediaDvcSpace
     from bakelib.spaces.git_hooks import PreCommitSpace
     from bakelib.spaces.github_actions import (
@@ -148,6 +152,7 @@ __all__ = [
     "PythonSpace",
     "RegistryJob",
     "RenovateSpace",
+    "RootCheckStep",
     "RootDeployEventsSpace",
     "RustLibSpace",
     "RustSpace",
@@ -253,7 +258,11 @@ _EXPORTS_BY_MODULE = {  # pre-3.15-lazy
     ),
     "bakelib.spaces.lib": ("BaseLibSpace",),
     "bakelib.spaces.base.deployable": ("BaseDeployableSpace", "BaseVersionedDeployableSpace"),
-    "bakelib.spaces.deploy_events": ("RootDeployEventsSpace", "UnitDeployEventsSpace"),
+    "bakelib.spaces.deploy_events": (
+        "RootCheckStep",
+        "RootDeployEventsSpace",
+        "UnitDeployEventsSpace",
+    ),
     "bakelib.spaces.misc": (
         "FnoxSpace",
         "MintlifySpace",

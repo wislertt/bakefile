@@ -148,6 +148,10 @@ _Avoid_: checkpoint, stage, priority, hook, fixed-point step
 Something a stepped command holds open across the steps of one or more phases and closes afterwards, such as a cloud impersonation or a version written into a file. The object bake passes to a command is written `ctx`, never "context".
 _Avoid_: scope, wrapper, fixture
 
+**Companion step**:
+A step selected whenever a step it waits for is selected, whatever the tiers and `--include` pick, and still run after a `--fail-fast` stop, such as `check-deploy`'s `record-event` step.
+_Avoid_: hook, follower
+
 **CI step**:
 A named step a stack Space adds to the shared test or lint workflow.
 _Avoid_: job (a CI step is one step inside a job)
@@ -248,6 +252,10 @@ _Avoid_: CI provider, CI adapter
 **Event source**:
 Where a Deploy event's run happened, detected from the environment and stored as `source`: `github-actions`, `ci` (another CI) or `local`.
 _Avoid_: origin (a git remote), provider
+
+**Root check**:
+A check step of the root's `check-deploy`, from `_get_root_check_deploy_steps()`, that checks every Deploy unit or, as a `RootCheckStep` with `units=`, only those it names; its run records one event per covered unit.
+_Avoid_: repo check, global check
 
 **Pending event**:
 A Deploy event whose local push failed, kept in `.git/bake/deploy-events/` under the clone's common git dir until the next record step in that clone pushes it.

@@ -451,8 +451,11 @@ def _build_tree(
     kept = set(held)
     removals = sorted(p for p, entry in held.items() if delete(entry)) if delete is not None else []
     if removals:
-        stdin = git.stdin_file("removals", removals)
-        git.out("update-index", "--force-remove", "-z", "--stdin", index=True, stdin=stdin)
+        # --stdin paths take the cwd's prefix below the git root; mode 0 --index-info paths do not
+        stdin = git.stdin_file(
+            "removals", [f"0 {held[path].object_id}\t{path}" for path in removals]
+        )
+        git.out("update-index", "-z", "--index-info", index=True, stdin=stdin)
     if blobs:
         entries = [f"100644 {sha}\t{path}" for path, sha in blobs.items()]
         stdin = git.stdin_file("additions", entries)
@@ -469,11 +472,11 @@ def _refuse_changed_paths(git: _Git, tip: str, blobs: Mapping[str, str]) -> None
 
 
 def _tree_entries(git: _Git, tree: str) -> dict[str, TreeEntry]:
-    return tree_entries(git.out("ls-tree", "-r", "-z", tree, paths=True))
+    return tree_entries(git.out("ls-tree", "-r", "-z", "--full-tree", tree, paths=True))
 
 
 def _tree_paths(git: _Git, tree: str) -> set[str]:
-    listed = git.out("ls-tree", "-r", "-z", "--name-only", tree, paths=True)
+    listed = git.out("ls-tree", "-r", "-z", "--full-tree", "--name-only", tree, paths=True)
     return {path for path in listed.split("\0") if path}
 
 

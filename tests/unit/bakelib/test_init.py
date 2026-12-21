@@ -76,6 +76,7 @@ EXPORTS = {
     "PythonSpace",
     "RegistryJob",
     "RenovateSpace",
+    "RootCheckStep",
     "RootDeployEventsSpace",
     "RustLibSpace",
     "RustSpace",

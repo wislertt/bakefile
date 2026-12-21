@@ -110,7 +110,16 @@ def read_stored_events(ctx: Context, branch: str) -> StoredEvents:
     if tip is None:
         return StoredEvents(tip=None, events={})
     listed = run_git(
-        ctx, "ls-tree", "-r", "-z", tip, "--", f"{STORAGE_FOLDER}/", check=True, paths=True
+        ctx,
+        "ls-tree",
+        "-r",
+        "-z",
+        "--full-tree",
+        tip,
+        "--",
+        f"{STORAGE_FOLDER}/",
+        check=True,
+        paths=True,
     )
     entries = tree_entries(listed.stdout or "")
     events: dict[str, DeployEvent] = {}

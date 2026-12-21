@@ -226,6 +226,26 @@ def test_the_range_starts_at_a_deploy_whose_file_name_git_quotes(
     assert shipped.range_start == history["merge"]
 
 
+def test_the_range_start_is_read_from_a_folder_below_the_git_root(
+    tmp_path: Path, origin: Path, history: dict[str, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _storage_branch(
+        tmp_path,
+        origin,
+        {
+            "deploys/default/pypi/20261205T000000Z-1.1.0-deployed-2.json": _event(
+                history["merge"], 5
+            ),
+        },
+    )
+    below = _clone(tmp_path, origin) / "below"
+    below.mkdir()
+
+    shipped = _shipped(below, monkeypatch)
+
+    assert shipped.range_start == history["merge"]
+
+
 def test_a_shallow_clone_gives_no_lead_time(
     tmp_path: Path, origin: Path, history: dict[str, str], monkeypatch: pytest.MonkeyPatch
 ) -> None:

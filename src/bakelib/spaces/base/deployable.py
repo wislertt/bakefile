@@ -70,6 +70,26 @@ class _DeployUnitSpace(BaseSpace):
             return set()
         return {deploy_unit(self.service_name, has_env=False)}
 
+    # here, not on the root's Space, so a deployable's check-deploy wins in any base order
+    @stepped_command(help="Check that the deployed units are healthy")
+    def check_deploy(self, **_: Unpack[SteppedOptions]) -> Steps[Step]:
+        return self._root_check_deploy()
+
+    def _root_check_deploy(self) -> Steps[Step]:
+        return self._or_no_checks(Steps())
+
+    def _or_no_checks(self, steps: Steps[Step]) -> Steps[Step]:
+        # a step, not a print in the body: the body also runs at --plan and inside a join
+        if steps:
+            return steps
+        return steps.add(
+            {
+                NO_CHECKS_STEP: Step(
+                    lambda: console.echo(NO_CHECKS), help="Stands in while there are no checks"
+                )
+            }
+        )
+
 
 # the two kinds share commands but not builder signatures, so neither subclasses the other
 class _DeployableSpace(_BuildSpace, _DeployUnitSpace):
@@ -134,18 +154,6 @@ class _DeployableSpace(_BuildSpace, _DeployUnitSpace):
     def _deploy_event_env(self) -> str:
         env = getattr(self, "env", None)
         return DEFAULT_ENV if env is None else str(env)
-
-    def _or_no_checks(self, steps: Steps[Step]) -> Steps[Step]:
-        # a step, not a print in the body: the body also runs at --plan and inside a join
-        if steps:
-            return steps
-        return steps.add(
-            {
-                NO_CHECKS_STEP: Step(
-                    lambda: console.echo(NO_CHECKS), help="Stands in while there are no checks"
-                )
-            }
-        )
 
 
 class BaseDeployableSpace(_DeployableSpace):

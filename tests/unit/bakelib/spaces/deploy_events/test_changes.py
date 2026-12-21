@@ -124,7 +124,7 @@ def _storage_branch(
     )
     git.on("fetch", "--quiet", "--no-tags", UPLOAD_PACK, "origin", TIP)
     listed = "".join(f"{path}\0" for path in files)
-    git.on("ls-tree", "-r", "-z", "--name-only", TIP, "--", *folders, out=listed)
+    git.on("ls-tree", "-r", "-z", "--full-tree", "--name-only", TIP, "--", *folders, out=listed)
     for path, text in files.items():
         git.on("show", f"{TIP}:{path}", out=text)
 

@@ -1,6 +1,6 @@
 # 17: Named checks, separate check runs and root checks
 
-Status: ready-for-agent
+Status: resolved
 
 **Blocked by:** 15, 16.
 
@@ -10,11 +10,11 @@ Status: ready-for-agent
 
 ## Acceptance criteria
 
-- [ ] `bake check-deploy -n --include smoke` runs only `smoke` and the record step, and pushes one event whose checks are `smoke`.
-- [ ] A run of two checks with one failing records one `check-failed` event naming both checks and the failed one, and the command fails.
-- [ ] At the root, `ENV=prod bake check-deploy` with a failing step of `units=None` records one `check-failed` per unit `_get_deploy_units()` lists, each at that unit's latest deployed version in `prod`; a step with `units={"a"}` covers only unit `a`; a pass records `check-passed` for each.
-- [ ] A covered unit with no `deployed` event in the Env records nothing and warns.
-- [ ] Events with no check names still read.
+- [x] `bake check-deploy -n --include smoke` runs only `smoke` and the record step, and pushes one event whose checks are `smoke`.
+- [x] A run of two checks with one failing records one `check-failed` event naming both checks and the failed one, and the command fails.
+- [x] At the root, `ENV=prod bake check-deploy` with a failing step of `units=None` records one `check-failed` per unit `_get_deploy_units()` lists, each at that unit's latest deployed version in `prod`; a step with `units={"a"}` covers only unit `a`; a pass records `check-passed` for each.
+- [x] A covered unit with no `deployed` event in the Env records nothing and warns.
+- [x] Events with no check names still read.
 
 ## Tests
 
@@ -22,3 +22,5 @@ Status: ready-for-agent
 - Integration, against a local bare remote with stored `deployed` events: a root check over all units and over a named set.
 
 ## Comments
+
+- 2026-12-21, implement: built on `wislertt/dora-t17-checks`. Departures and details are in the spec's Further Notes ("Ticket 17 as built"). The root's reader takes unit and Env names only from `_get_deploy_units()` and the bakebook, reads only `deploys/<unit>/<env>/` on the fetched storage tip through `run_git`, and trusts a `deployed` event only when it validates under the 64 KiB cap and sits at its own canonical path; any other file is skipped with a warning. It reads a blob whole before the cap, as the lead-time reader does.

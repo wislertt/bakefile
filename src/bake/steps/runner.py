@@ -172,6 +172,7 @@ def _plan_by_phase(
     include, exclude = include or [], exclude or []
     _check_patterns(list(steps), include, exclude)
     planned: list[PlannedStep] = []
+    selected: set[str] = set()
     for index, batch in enumerate(order):
         for name in batch:
             step = steps[name]
@@ -180,7 +181,10 @@ def _plan_by_phase(
                 tiers is None
                 or any(tier in tiers for tier in step.tiers)
                 or _matches(name, include)
+                or (step.companion and not selected.isdisjoint(steps.waits_for(name)))
             )
+            if kept and not _matches(name, exclude):
+                selected.add(name)
             planned.append(
                 PlannedStep(
                     name,
@@ -697,12 +701,12 @@ def _run_batch(
     phase_line: "_PhaseLine",
 ) -> None:
     workers = min(options.concurrency or auto_concurrency(), len(batch))
-    if options.fail_fast and result.failed:
-        result.skipped += [item.name for item in batch]
-    elif workers == 1 or ctx.dry_run:
+    stopped = options.fail_fast and bool(result.failed)
+    if workers == 1 or ctx.dry_run or stopped:
         # a dry run starts no command, and its lines print in plan order
         for item in batch:
-            if options.fail_fast and result.failed:
+            # a companion, such as a record step, still runs after a --fail-fast stop
+            if options.fail_fast and result.failed and not item.step.companion:
                 result.skipped.append(item.name)
             else:
                 phase_line.show()

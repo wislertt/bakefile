@@ -266,3 +266,29 @@ def test_a_missing_version_or_run_id_is_written_as_none() -> None:
         record.storage_path(event)
         == "deploys/default/pypi/20261219T103000Z-none-deployed-none.json"
     )
+
+
+def test_several_events_go_out_in_one_commit(
+    real_ctx: Context, helper: FakeHelper, pending: Path
+) -> None:
+    events = [_event(unit="a", kind="check-failed"), _event(unit="b", kind="check-failed")]
+
+    warnings = record.push_events(real_ctx, "bake-data", events, pending=pending)
+
+    assert warnings == []
+    (call,) = helper.calls
+    assert call["message"] == "chore(deploy-events): record 2 deploy events"
+    assert sorted(call["files"]) == [
+        "deploys/a/pypi/20261219T103000Z-1.2.3-check-failed-123456.json",
+        "deploys/b/pypi/20261219T103000Z-1.2.3-check-failed-123456.json",
+    ]
+    assert list(pending.iterdir()) == []
+
+
+def test_several_events_lost_in_ci_are_counted(real_ctx: Context, helper: FakeHelper) -> None:
+    helper.error = DataBranchError("bake-data", "remote refused")
+    events = [_event(unit="a", kind="check-failed"), _event(unit="b", kind="check-failed")]
+
+    (warning,) = record.push_events(real_ctx, "bake-data", events)
+
+    assert warning.startswith("Lost 2 deploy events, as they did not reach bake-data:")
