@@ -33,7 +33,11 @@ class PullRequestLookup(Protocol):
     @property
     def pull_request_ref(self) -> str: ...
 
-    # the merged pull request that brought the commit, None for a direct push
+    # whether a None from pull_request_of proves a direct push, not just no pull request found
+    @property
+    def finds_direct_pushes(self) -> bool: ...
+
+    # the merged pull request that brought the commit, None when it found none
     def pull_request_of(self, sha: str) -> int | None: ...
 
 

@@ -105,7 +105,7 @@ def shipped_changes(
         # a CI with no ref of its own takes the ref of the lookup that answered for the range
         git.pull_request_ref = git.pull_request_ref or pull_requests.pull_request_ref
         changes = tuple(
-            _change(git, commit, link, looked_up=True)
+            _change(git, commit, link, looked_up=pull_requests.finds_direct_pushes)
             for commit, link in _rebases_collapsed(shipped, links)
         )
     return ShippedChanges(

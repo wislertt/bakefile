@@ -152,6 +152,7 @@ def test_in_github_actions_the_run_names_the_repo_and_host(tmp_path: Path) -> No
     )
 
     assert (lookup.repo, lookup.host, lookup.branch) == ("octo/widgets", "github.com", "main")
+    assert lookup.finds_direct_pushes
 
 
 @pytest.mark.parametrize(
@@ -181,7 +182,7 @@ def test_a_tag_deploy_looks_for_pull_requests_into_the_default_branch(tmp_path: 
         default_branch="trunk",
     )
 
-    assert lookup.branch == "trunk"
+    assert (lookup.branch, lookup.finds_direct_pushes) == ("trunk", False)
 
 
 @pytest.mark.parametrize(

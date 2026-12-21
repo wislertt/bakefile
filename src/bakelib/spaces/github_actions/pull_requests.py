@@ -26,6 +26,8 @@ class GitHubPullRequests:
     branch: str
     unavailable: str | None = None
     pull_request_ref: str = GITHUB_PULL_REQUEST_REF
+    # a branch guessed for a tag may not be where its pull requests merged
+    finds_direct_pushes: bool = True
 
     def pull_request_of(self, sha: str) -> int | None:
         if self.unavailable:
@@ -101,4 +103,11 @@ def github_pull_requests(
         unavailable = "the origin remote names no host"
     elif not branch:
         unavailable = f"{ref or 'the deploy'} names no branch and the default branch is unknown"
-    return GitHubPullRequests(ctx, repo, host, branch or "", unavailable)
+    return GitHubPullRequests(
+        ctx,
+        repo,
+        host,
+        branch or "",
+        unavailable,
+        finds_direct_pushes=ref.startswith(_BRANCH_PREFIX),
+    )

@@ -11,6 +11,7 @@ from .event import EventSource
 from .record import PENDING_FOLDER
 
 ORIGIN = "origin"
+GITHUB_HOST = "github.com"
 # a path with no host, such as a bare repo on disk, names the repo by its last two folders
 _LOCAL_REPO_PARTS = 2
 
@@ -64,8 +65,13 @@ class GitRunContext(CiContext):
         _ = event_name
         return False
 
-    # gh reads the user's login, and the origin remote names the host
-    def pull_request_lookup(self, ctx: Context, *, repo: str, ref: str) -> GitHubPullRequests:
+    # gh reads the user's login; another forge's origin has no pull requests gh can find
+    def pull_request_lookup(
+        self, ctx: Context, *, repo: str, ref: str
+    ) -> GitHubPullRequests | None:
+        url = _git(ctx, "config", "--get", f"remote.{ORIGIN}.url")
+        if not url or remote_location(url)[0] != GITHUB_HOST:
+            return None
         return github_pull_requests(ctx, repo=repo, ref=ref, server_url="")
 
 

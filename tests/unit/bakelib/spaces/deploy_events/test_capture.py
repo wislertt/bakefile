@@ -1331,8 +1331,23 @@ def test_an_inherited_git_dir_does_not_change_the_repo_sha_or_ref(
     assert capture_module._checked_out_sha(ctx) == real
     assert (run.repo, run.ref) == ("octo/widgets", "refs/heads/main")
     lookup = source_module.GitRunContext(ctx).pull_request_lookup(ctx, repo=run.repo, ref=run.ref)
+    assert lookup is not None
     assert (lookup.host, lookup.branch) == ("github.com", "main")
     assert source_module.has_tracked_changes(ctx) is False
+
+
+@pytest.mark.parametrize("url", ["git@gitlab.com:group/widgets.git", None])
+def test_outside_github_a_local_deploy_has_no_pull_request_lookup(
+    monkeypatch: pytest.MonkeyPatch, url: str | None
+) -> None:
+    monkeypatch.setattr(source_module, "_git", _fake_git(url, "refs/heads/main"))
+    ctx = context()
+
+    lookup = source_module.GitRunContext(ctx).pull_request_lookup(
+        ctx, repo="group/widgets", ref="refs/heads/main"
+    )
+
+    assert lookup is None
 
 
 @pytest.mark.usefixtures("two_repos")

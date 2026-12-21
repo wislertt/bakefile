@@ -94,8 +94,15 @@ class FakeGit:
 class FakePullRequests:
     pull_request_ref = "refs/pull/{number}/head"
 
-    def __init__(self, links: dict[str, int | None], unavailable_at: str | None = None) -> None:
+    def __init__(
+        self,
+        links: dict[str, int | None],
+        unavailable_at: str | None = None,
+        *,
+        finds_direct_pushes: bool = True,
+    ) -> None:
         self.links = links
+        self.finds_direct_pushes = finds_direct_pushes
         self.unavailable_at = unavailable_at
         self.asked: list[str] = []
 
@@ -931,3 +938,18 @@ def test_with_no_ref_from_the_ci_a_failed_lookup_fetches_no_pull_request(
     (change,) = _shipped(tmp_path, pull_request_ref=None, pull_requests=lookup).changes
 
     assert change == Change(pr=7, first_commit_time=None, source="pull-request")
+
+
+def test_a_lookup_on_a_guessed_branch_finding_nothing_proves_no_direct_push(
+    tmp_path: Path, git: FakeGit
+) -> None:
+    commits = _range_of(git, "fix: parser (#7)", "feat: picked onto the release branch")
+    _pull_request(git, 7, PR_TIP, PARENT, f"{DEC_1 - DAY}\0{PARENT}\0fix: first try")
+    lookup = FakePullRequests(dict.fromkeys(commits), finds_direct_pushes=False)
+
+    shipped = _shipped(tmp_path, pull_requests=lookup)
+
+    assert shipped.changes == (
+        Change(pr=7, first_commit_time=_at(DEC_1 - DAY), source="pull-request"),
+        Change(pr=None, first_commit_time=_at(DEC_1), source="unlinked"),
+    )
