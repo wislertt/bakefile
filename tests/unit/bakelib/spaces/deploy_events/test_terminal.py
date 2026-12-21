@@ -119,10 +119,12 @@ def test_the_report_is_coloured_on_a_terminal(monkeypatch: pytest.MonkeyPatch) -
 def test_the_report_has_no_colour_under_no_color_on_a_terminal(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
+    piped = console.out
     buf = _terminal(monkeypatch, no_color=True)
 
     print_report(build_report(_two_units(), DECEMBER, WINDOW, NOW))
-    monkeypatch.undo()
+    # not monkeypatch.undo(): it would also undo isolate_github_actions, colouring console.out in CI
+    monkeypatch.setattr(console, "out", piped)
     print_report(build_report(_two_units(), DECEMBER, WINDOW, NOW))
 
     assert "\x1b" not in buf.getvalue()
