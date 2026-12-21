@@ -1611,7 +1611,7 @@ def test_a_prune_the_branch_refuses_fails_with_one_error_after_the_report(
 
     out, err = capsys.readouterr()
     assert exited.value.exit_code == 1
-    assert out.startswith("## Deploy report for 2026-12: Early figures\n")
+    assert out.startswith(PRETTY_TITLE)
     assert "Pruned" not in out
     assert "Could not write to branch 'bake-data': git could not sign the commit" in strip_ansi(err)
 
