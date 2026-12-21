@@ -9,6 +9,7 @@ from bake.ui.logger import strip_ansi
 from bakelib import PythonLibSpace
 from bakelib.spaces.node import BaseNodeSpace, BunSpace, NpmSpace
 from tests.utils.cli import exit_code
+from tests.utils.misc import write_pyproject
 from tests.utils.runs import Run
 from tests.utils.stepped import invoke
 
@@ -20,6 +21,7 @@ def _package_json(tmp_path: Path, scripts: dict[str, str]) -> None:
 @pytest.fixture
 def project(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     monkeypatch.chdir(tmp_path)
+    write_pyproject(tmp_path)
     return tmp_path
 
 

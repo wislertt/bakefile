@@ -1,0 +1,3 @@
+- **Repeated work**: `PythonSpace` now refuses to load without a `pyproject.toml` (`src/bakelib/spaces/python/space.py`), so about 20 unit and integration test fixtures that chdir into an empty `tmp_path` and list a Python Space call `write_pyproject` from `tests/utils/misc.py`; a new such fixture needs it too.
+- **Navigation**: `deploy-report.yml` and `regressed-in.yml` take the `install-dependencies` step only for a Project-level bakebook (`_bake_only_workflow` in `src/bakelib/spaces/github_actions/zerv_flow.py`); bakefile's own `bakefile.py` is Project-level, so its own workflows keep the step.
+- **Read**: `AGENTS.md`, `CONTRIBUTING.md`, `CODING_STANDARDS.md`, `tests/README.md`, `docs/agents/debrief.md`, `docs/reference/architecture.md`

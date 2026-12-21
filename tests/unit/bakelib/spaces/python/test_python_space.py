@@ -12,6 +12,7 @@ from bake.ui.logger import strip_ansi
 from bake.utils.settings import bake_settings
 from bakelib.spaces.base import BaseSpace
 from bakelib.spaces.python.space import PythonSpace
+from tests.utils.misc import write_pyproject
 
 
 def test_python_space_is_base_space() -> None:
@@ -38,6 +39,7 @@ class TestPythonSpace:
         monkeypatch: pytest.MonkeyPatch,
     ) -> None:
         monkeypatch.chdir(tmp_path)
+        write_pyproject(tmp_path)
         venv_bin = tmp_path / ".venv" / ("Scripts" if sys.platform == "win32" else "bin")
         venv_bin.mkdir(parents=True)
         for tool in ("ruff", "ty"):
@@ -62,6 +64,7 @@ class TestPythonSpace:
         monkeypatch: pytest.MonkeyPatch,
     ) -> None:
         monkeypatch.chdir(tmp_path)
+        write_pyproject(tmp_path)
         with mock_ctx:
             PythonSpace().lint()
 
@@ -202,6 +205,7 @@ class TestPythonSpace:
         python_version_file = tmp_path / ".python-version"
         python_version_file.write_text("3.14\n")
         monkeypatch.chdir(tmp_path)
+        write_pyproject(tmp_path)
 
         python_space = PythonSpace()
         tools = python_space._get_required_cli_tools()
@@ -213,6 +217,7 @@ class TestPythonSpace:
     ) -> None:
         # `bake -C <dir>` changes directory after bakelib is imported
         monkeypatch.chdir(tmp_path)
+        write_pyproject(tmp_path)
 
         tools = PythonSpace()._get_required_cli_tools()
 
