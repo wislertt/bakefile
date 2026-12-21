@@ -1,6 +1,7 @@
+from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import Annotated, ClassVar
+from typing import Annotated, ClassVar, Literal
 
 import typer
 
@@ -13,26 +14,41 @@ from .capture import StorageBranchSetting
 from .record import STORAGE_FOLDER
 from .regressed_in import TRAILER, check_body, squash_message
 from .report import (
+    build_report,
     file_count,
+    markdown_report,
     month_period,
     prune_paths,
     read_stored_events,
     render_pruned,
-    render_report,
 )
 from .root_checks import with_root_check_events
+from .terminal import print_pruned, print_report
 
 PR_BODY_ENV = "PR_BODY"
 PR_TITLE_ENV = "PR_TITLE"
 PR_NUMBER_ENV = "PR_NUMBER"
 
 
-def _publish(report: str, summary: Path | None, *, dry_run: bool) -> None:
-    if dry_run or summary is None:
-        console.echo(report, end="", soft_wrap=True, **console.VERBATIM)
-        return
-    with summary.open("a", encoding="utf-8") as file:
-        file.write(report)
+ReportFormat = Literal["pretty", "markdown"]
+
+
+# the job summary renders Markdown, and the log shows the chosen format
+def _publish(
+    markdown: str,
+    pretty: Callable[[], None],
+    summary: Path | None,
+    *,
+    output_format: ReportFormat,
+    dry_run: bool,
+) -> None:
+    if output_format == "markdown":
+        console.echo(markdown, end="", soft_wrap=True, **console.VERBATIM)
+    else:
+        pretty()
+    if summary is not None and not dry_run:
+        with summary.open("a", encoding="utf-8") as file:
+            file.write(markdown)
 
 
 class RootDeployEventsSpace(_DeployUnitSpace, StorageBranchSetting, SubDeployUnitsHook):
@@ -108,6 +124,14 @@ class RootDeployEventsSpace(_DeployUnitSpace, StorageBranchSetting, SubDeployUni
                 "and files that are not a deploy event, leaving a newer schema's files"
             ),
         ] = False,
+        output_format: Annotated[
+            ReportFormat,
+            typer.Option(
+                "--format",
+                help="pretty prints styled text, plain when piped or under NO_COLOR; "
+                "markdown prints what a CI job summary gets",
+            ),
+        ] = "pretty",
     ) -> None:
         now = datetime.now(UTC)
         try:
@@ -120,9 +144,12 @@ class RootDeployEventsSpace(_DeployUnitSpace, StorageBranchSetting, SubDeployUni
         fix_window = timedelta(days=self.deploy_events_fix_window_days)
         ci = self._get_ci_context()
         summary = ci.summary_file()
+        report = build_report(stored.events.values(), period, fix_window, now)
         _publish(
-            render_report(stored.events.values(), period, fix_window, now),
+            markdown_report(report),
+            lambda: print_report(report),
             summary,
+            output_format=output_format,
             dry_run=self.ctx.dry_run,
         )
         if not prune or stored.tip is None:
@@ -132,7 +159,13 @@ class RootDeployEventsSpace(_DeployUnitSpace, StorageBranchSetting, SubDeployUni
             return
         branch = self.bake_data_branch
         if self.ctx.dry_run:
-            _publish(render_pruned(branch, doomed, None, done=False), summary, dry_run=True)
+            _publish(
+                render_pruned(branch, doomed, None, done=False),
+                lambda: print_pruned(branch, doomed, None, done=False),
+                summary,
+                output_format=output_format,
+                dry_run=True,
+            )
             return
         message = f"chore(deploy-events): prune {file_count(len(doomed))} from {STORAGE_FOLDER}/"
         try:
@@ -147,7 +180,13 @@ class RootDeployEventsSpace(_DeployUnitSpace, StorageBranchSetting, SubDeployUni
         except DataBranchError as exc:
             console.error(str(exc), markup=False)
             raise typer.Exit(1) from None
-        _publish(render_pruned(branch, doomed, written.commit, done=True), summary, dry_run=False)
+        _publish(
+            render_pruned(branch, doomed, written.commit, done=True),
+            lambda: print_pruned(branch, doomed, written.commit, done=True),
+            summary,
+            output_format=output_format,
+            dry_run=False,
+        )
         if written.commit is not None:
             console.success(
                 f"Deleted {file_count(len(doomed))} under {STORAGE_FOLDER}/ from {branch}"
