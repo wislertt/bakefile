@@ -172,6 +172,27 @@ def test_a_refused_local_push_waits_for_the_next_run(remote: Path, checkout: Pat
     assert not waiting.exists()
 
 
+def test_a_local_event_whose_signature_fails_waits_for_the_next_run(
+    tmp_path: Path, remote: Path, checkout: Path
+) -> None:
+    signer = tmp_path / "broken-gpg"
+    signer.write_text("#!/bin/sh\necho 'gpg: signing failed: No pinentry' >&2\nexit 2\n")
+    signer.chmod(0o755)
+    git(checkout, "config", "commit.gpgsign", "true")
+    git(checkout, "config", "gpg.program", str(signer))
+
+    assert deploy(checkout) == 0
+
+    (waiting,) = (checkout / PENDING).glob("*.json")
+    assert git(remote, "branch", "--list", BRANCH) == ""
+
+    git(checkout, "config", "commit.gpgsign", "false")
+    assert deploy(checkout, "check-deploy") == 0
+
+    assert sorted(str(e["kind"]) for e in stored(remote)) == ["check-passed", "deployed"]
+    assert not waiting.exists()
+
+
 def test_a_refused_ci_push_keeps_nothing_and_the_exit_code(
     remote: Path, checkout: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
