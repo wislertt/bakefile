@@ -393,8 +393,8 @@ specifiers = ["latest"]
 repository = "github.com/azat-io/actions-up"
 
 [[tools."npm:mint"]]
-version = "4.3.200"
-aube = { path = ".mise/locks/npm-mint/4.3.200", digest = "sha256:25f81bc2d09e98c8477b0c0521b6b71282093105793f6ec610bcf524cedb3b06" }
+version = "4.3.203"
+aube = { path = ".mise/locks/npm-mint/4.3.203", digest = "sha256:2b86727673bfa8945920584ca589e6fc8ad1df3fcdacb5f0361103f7ddeeb01a" }
 backend = "npm:mint"
 specifiers = ["latest"]
 
@@ -420,10 +420,10 @@ specifiers = ["latest"]
 uv = { path = ".mise/locks/pipx-toml-sort/0.26.0", digest = "sha256:467cf3a75954d605a55a7665214512ee48bc378e0b76bfd0a3f065b607d77813" }
 
 [[tools."pipx:zerv-version"]]
-version = "0.8.60"
+version = "1.0.0"
 backend = "pipx:zerv-version"
 specifiers = ["latest"]
-uv = { path = ".mise/locks/pipx-zerv-version/0.8.60", digest = "sha256:9bbdc931b24b6494dfa7a14330f5607f3a86c84d5a6e103d1294aa2a5b76a1c0" }
+uv = { path = ".mise/locks/pipx-zerv-version/1.0.0", digest = "sha256:e66460405c895647fc9f8361a43b11fe0bdfd71aa90fa0c212dcf4b94a816aed" }
 
 [[tools.shellcheck]]
 version = "0.12.0"
