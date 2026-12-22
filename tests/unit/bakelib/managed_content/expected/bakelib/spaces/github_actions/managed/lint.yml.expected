@@ -37,6 +37,8 @@ jobs:
                       ${{ env.CACHE_KEY_PREFIX }}-
 
             - name: run-lint
+              env:
+                  GITHUB_TOKEN: ${{ github.token }}
               run: bake lint --all-tiers
 
     # additional jobs
