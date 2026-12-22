@@ -1,0 +1,2 @@
+- **Information access**: `tests/e2e/registry/test_publish_auth.py` now checks `cargo package --list` for `__pycache__` and `.pyc` before the crates upload. Without a compile first, the check would always pass: nothing has imported the probe's `bakefile.py` until `bake deploy` runs, so the test compiles it with `py_compile`.
+- **Read**: `AGENTS.md`, `CODING_STANDARDS.md`, `docs/agents/debrief.md`, `tests/README.md`

@@ -1,4 +1,5 @@
 import os
+import py_compile
 import re
 import secrets
 import shutil
@@ -103,6 +104,12 @@ def test_a_rejected_token_fails_a_crates_deploy_as_an_auth_failure(
     with (project / ".gitignore").open("a", encoding="utf-8") as gitignore:
         gitignore.write(".venv/\n__pycache__/\n")
     sandbox.run(["git", "add", "Cargo.toml"], cwd=project)
+    # the deploy compiles bakefile.py only after this check, so compile it now
+    py_compile.compile(str(project / "bakefile.py"), doraise=True)
+    crate = sandbox.run(["cargo", "package", "--list", "--allow-dirty"], cwd=project).stdout
+    assert "bakefile.py" in crate, crate
+    assert "__pycache__" not in crate, crate
+    assert ".pyc" not in crate, crate
     # crates.io rejects a malformed token before checking it; this one has the real format
     token = f"cio{secrets.token_hex(16)}"
 
