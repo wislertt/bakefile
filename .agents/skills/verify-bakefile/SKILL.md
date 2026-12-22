@@ -18,7 +18,7 @@ The unit is the `bakefile` wheel that a merge to `main` publishes to PyPI: the `
 .agents/skills/verify-bakefile/scripts/prepare "$RUN"
 ```
 
-It prints `$RUN/env.sh`. It accepts only a folder that is new, empty or prepared from this checkout: the marker it writes there, `.verify-bakefile-run`, names the run folder and the checkout. It refuses any other and deletes nothing. The e2e tests build the same wheel the same way (`build_bakefile` in `tests/utils/startup_e2e.py`).
+It prints `$RUN/env.sh`. It accepts only a folder outside the checkout that is new, empty or prepared from this checkout: the marker it writes there, `.verify-bakefile-run`, names the run folder and the checkout. It refuses any other and deletes nothing. The e2e tests build the same wheel the same way (`build_bakefile` in `tests/utils/startup_e2e.py`).
 
 ## Launch
 

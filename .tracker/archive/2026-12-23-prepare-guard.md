@@ -1,0 +1,4 @@
+- **Stale steering**: `.agents/skills/verify-bakefile/SKILL.md` said the run folder is outside the checkout, but `scripts/prepare` built into an empty or new folder inside it. `prepare` now refuses one before it creates anything, and the SKILL.md line on accepted folders says so.
+- **Automated checks**: no test covers `.agents/skills/verify-bakefile/scripts/prepare`, so nothing caught that a run folder named with `$(...)` or backticks ran as a command when `env.sh` was sourced.
+- **Repeated work**: this run checked `prepare` with scratch clones of the checkout and stubs for `uv`, `git clone` and `toml-sort`, all written by hand.
+- **Read**: `AGENTS.md`, `CODING_STANDARDS.md`, `docs/agents/debrief.md`, `docs/agents/steering.md`

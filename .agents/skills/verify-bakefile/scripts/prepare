@@ -2,8 +2,20 @@
 # usage: prepare <run-folder>, run from any folder of the checkout
 set -eu
 . "$(dirname "$0")/run-folder.sh"
-if [ -n "${1:-}" ] && [ ! -e "$1" ]; then mkdir -p -- "$1"; fi
-open_run_folder "${1:-}"
+existing=${1:-}
+while [ -n "$existing" ] && [ ! -e "$existing" ]; do
+    [ "$(basename -- "$existing")" != .. ] || refuse "$1 has .. after a missing folder"
+    existing=$(dirname -- "$existing")
+done
+open_run_folder "$existing"
+# -ef, since macOS lets the same folder be spelled in another case
+parent=$run
+while [ "$parent" != / ]; do
+    [ ! "$parent" -ef "$repo" ] || refuse "the run folder must be outside the checkout"
+    parent=$(dirname -- "$parent")
+done
+if [ ! -e "$1" ]; then mkdir -p -- "$1"; fi
+open_run_folder "$1"
 # -q prints a newline in a name as ?, which $() would drop
 contents=$(ls -Aq "$run") || refuse "cannot list $run"
 if [ -n "$contents" ]; then require_marker; fi
@@ -27,16 +39,17 @@ case $uv_bin in */shims/*) uv_bin=$(mise which uv) ;; esac
 ln -sf "$uv_bin" "$run/bin/uv"
 uvx_bin="$(dirname "$uv_bin")/uvx"
 if [ -x "$uvx_bin" ]; then ln -sf "$uvx_bin" "$run/bin/uvx"; fi
+run_quoted=$(printf '%s\n' "$run" | LC_ALL=C sed "s/'/'\\\\''/g; 1s/^/'/; \$s/\$/'/")
 cat >"$run/env.sh" <<ENV
-export HOME="$run/home"
-export XDG_CONFIG_HOME="$run/home/.config" XDG_DATA_HOME="$run/home/.local/share"
-export XDG_CACHE_HOME="$run/home/.cache" XDG_STATE_HOME="$run/home/.local/state"
+export HOME=$run_quoted/home
+export XDG_CONFIG_HOME=$run_quoted/home/.config XDG_DATA_HOME=$run_quoted/home/.local/share
+export XDG_CACHE_HOME=$run_quoted/home/.cache XDG_STATE_HOME=$run_quoted/home/.local/state
 for v in \$(env | sed -n 's/^\(_*MISE_[A-Za-z0-9_]*\)=.*/\1/p'); do unset "\$v"; done
 PATH=\$(printf '%s\n' "\$PATH" | tr ':' '\n' | grep -vF "$mise_data/" | paste -sd: -)
-export PATH="$run/built/built/bin:$run/home/.local/share/mise/shims:\$PATH:$run/bin"
+export PATH=$run_quoted/built/built/bin:$run_quoted/home/.local/share/mise/shims:"\$PATH":$run_quoted/bin
 if [ -z "\${GITHUB_TOKEN:-}" ] && [ -n "\${GH_TOKEN:-}" ]; then export GITHUB_TOKEN="\$GH_TOKEN"; fi
 export BROWSER=/usr/bin/false
-export MISE_TRUSTED_CONFIG_PATHS="$run/leetcode-py" MISE_CEILING_PATHS="$run"
+export MISE_TRUSTED_CONFIG_PATHS=$run_quoted/leetcode-py MISE_CEILING_PATHS=$run_quoted
 export NO_COLOR=1
 unset VIRTUAL_ENV
 ENV
