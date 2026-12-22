@@ -143,6 +143,7 @@ class MyBakebook(ZervFlowGitHubActionsSpace, PythonLibSpace):
 - `auth`: a step's YAML text at column 0, ending in a blank line, run before `bake deploy`.
 - `token`: an expression the deploy step passes as `BAKE_PUBLISH_TOKEN`, such as the auth step's output. The check-deploy step does not get it.
 - `env`: more env on the deploy and check-deploy steps.
+- `records_events`: `False` for a Registry whose uploads reach no user, as `NodeLibSpace` sets on `local-npm`. `bake deploy` and `bake check-deploy` then record no [deploy event](/bakelib/spaces#deploy-events) for it, and its job gets none of the permissions, history or token that recording needs. Defaults to `True`.
 
 A custom Registry needs only the hook:
 
@@ -170,6 +171,7 @@ class GitHubReleaseSpace(BaseSpace):
 
 **Deploy events.** List `RootDeployEventsSpace` in the Root bakebook, in any base order, and the flow wires its [deploy events](/bakelib/spaces#deploy-events) to the storage branch (ADR 0028 in `docs/adr/`). A repo that does not list it renders exactly as before.
 
+- A deploy job whose `RegistryJob` sets `records_events=False`, such as `local-npm`, renders as it does without deploy events. The next point covers every other deploy job.
 - Each deploy job, inline or in a reusable `deploy-<registry>.yml`, a `dry_run` one included, checks out with `fetch-depth: 0` and `filter: blob:none` (lead time and `fixes` read the history). Its `bake deploy` and `bake check-deploy` push their own events to the branch `bake_data_branch` names (`bake-data` by default) with the credentials `actions/checkout` persisted, so each job that is not a `dry_run` holds `contents: write`. Each such job also holds `pull-requests: read`, and its `deploy` step gets `GH_TOKEN: ${{ github.token }}`, so `gh` can link each shipped commit to its pull request for lead time. In a reusable workflow the caller grants both permissions. A deploy job that reads a version passes it to `bake deploy` too, so the `deployed` event names it. No workflow runs on `workflow_run` and no job uploads an event artifact.
 - That token can push any ref no ruleset protects, so list [`GitHubSettingsSpace`](#github-settings) too: it declares rulesets that keep it off the default branch and the release tags.
 - The `deploy-report` workflow (`deploy-report.yml`) runs `bake deploy-report --prune` on the 1st and the 15th of each month at 06:00 UTC, both for the previous month, and on a manual run from the release branch. The report's first line says "Early figures (can change until YYYY-MM-DD)" when it runs less than `deploy_events_fix_window_days` (14 by default) after the end of the reported month, since a fix deployed later can still mark a release failed, and "Final figures" otherwise. The job summary gets the report as Markdown and the log as styled text. A manual run takes an optional `month` input as YYYY-MM, which reaches the command through `env:`; left empty, it reports the previous month.
