@@ -158,7 +158,7 @@ class NodeLibSpace(BaseLibSpace):
                     lambda: check_registry_has_packages(
                         self.ctx,
                         NPM,
-                        self._npm_packages()[-1],
+                        [name for phase in self._npm_packages()[-1:] for name in phase],
                         version,
                         retry=upload.retry,
                     ),

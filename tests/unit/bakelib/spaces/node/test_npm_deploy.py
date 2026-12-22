@@ -864,6 +864,26 @@ def test_settle_reports_a_lookup_that_keeps_failing_with_its_error(
     assert f"Lookup failed {MAIN}@1.2.3: connection reset" in output
 
 
+def test_bake_n_passes_when_there_are_no_npm_packages(
+    npm: FakeNpm, tmp_path: Path, log_console: None
+) -> None:
+    _ = npm, log_console
+
+    class NoPackages(DemoNodeLibSpace):
+        def _npm_packages(self) -> list[list[str]]:
+            return []
+
+        def _npm_publish_phases(self, version: str) -> list[list[Path]]:
+            _ = version
+            return []
+
+    args = ["deploy", "--registry", "npm", "--version", "1.2.3"]
+    result = invoke(NoPackages(), args, context(chdir=tmp_path, dry_run=True))
+
+    assert result.exit_code == 0, result.output
+    assert "Would check npm" not in result.output
+
+
 def test_bake_n_prints_what_settle_would_check_and_asks_nothing(
     npm: FakeNpm, tmp_path: Path, log_console: None
 ) -> None:
