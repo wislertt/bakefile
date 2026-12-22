@@ -16,6 +16,7 @@ from .changes import UNLINKED_SOURCE, Git, fetch_storage_tip, is_from_pull_reque
 from .event import (
     KNOWN_SCHEMA,
     NO_LEAD_TIME,
+    OLDER_FORMAT,
     DeployEvent,
     EventSource,
     OlderFormatError,
@@ -31,7 +32,7 @@ _SHOWN_SCHEMA = 40
 _BLOB = "blob"
 UNREADABLE = "not a readable deploy event"
 MISPLACED = "not at the path its content gives"
-OLDER_FORMAT = "an event of an older format this bake no longer reads"
+OLDER_EVENT = f"an event {OLDER_FORMAT}"
 _MONTH = re.compile(r"(\d{4})-(0[1-9]|1[0-2])", re.ASCII)
 _SEMVER = re.compile(r"(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?(?:\+[0-9A-Za-z.-]+)?", re.ASCII)
 
@@ -257,14 +258,13 @@ def read_stored_events(ctx: Context, branch: str) -> StoredEvents:
     )
 
 
-# a stray goes by when it was added, never by a time it holds, so one of unknown age stays
 def prune_paths(stored: StoredEvents, cutoff: datetime) -> dict[str, str]:
     doomed = {
         path: why
         for path, why in stored.strays.items()
         if (time := stored.stray_times.get(path)) is not None and time < cutoff
     }
-    doomed |= dict.fromkeys(stored.older, OLDER_FORMAT)
+    doomed |= dict.fromkeys(stored.older, OLDER_EVENT)
     for path, event in stored.events.items():
         if event.time < cutoff:
             doomed[path] = f"older than {cutoff:%Y-%m-%d}"

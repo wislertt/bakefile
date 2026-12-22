@@ -23,6 +23,7 @@ EventSource = Literal["github-actions", "ci", "local"]
 MAX_EVENT_BYTES = 64 * 1024
 NO_LEAD_TIME: LeadTimeSource = "none"
 GIT_LEAD_TIME: LeadTimeSource = "git"
+OLDER_FORMAT = "of an older format this bake no longer reads"
 
 _NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,99}")
 _UNIT = DEPLOY_UNIT
@@ -102,7 +103,6 @@ class DeployEvent(BaseModel):
         extra="forbid", frozen=True, serialize_by_alias=True, validate_by_name=True
     )
 
-    # any change to an event's meaning or its path raises it; no reader guesses at an older format
     schema_: Literal[1] = Field(1, alias="schema")
     repo: Annotated[str, _empty_or(check_repo)]
     unit: Unit
@@ -157,10 +157,9 @@ class DeployEvent(BaseModel):
             return cls.model_validate_json(text)
         except ValidationError as exc:
             if cls._is_older_format(text):
-                raise OlderFormatError("of an older format this bake no longer reads") from None
+                raise OlderFormatError(OLDER_FORMAT) from None
             raise ValueError(_one_line(exc)) from None
 
-    # --prune deletes such a file at any age, so all but its schema and missing unit must validate
     @classmethod
     def _is_older_format(cls, text: str | bytes) -> bool:
         try:

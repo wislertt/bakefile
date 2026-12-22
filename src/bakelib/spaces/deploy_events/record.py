@@ -14,7 +14,7 @@ from bakelib.utils.data_branch import (
     write_data_branch,
 )
 
-from .event import MAX_EVENT_BYTES, DeployEvent
+from .event import MAX_EVENT_BYTES, OLDER_FORMAT, DeployEvent, OlderFormatError
 
 STORAGE_FOLDER = "deploys"
 STAMP_FORMAT = "%Y%m%dT%H%M%SZ"
@@ -34,7 +34,7 @@ def count_phrase(count: int) -> str:
 def older_format_notes(count: int) -> list[str]:
     if not count:
         return []
-    return [f"skipped {count_phrase(count)} of an older format this bake no longer reads"]
+    return [f"skipped {count_phrase(count)} {OLDER_FORMAT}"]
 
 
 def _commit_message(added: Sequence[str], _removed: Sequence[str]) -> str:
@@ -94,13 +94,19 @@ class _Batch:
             with contextlib.suppress(OSError):
                 if partial.lstat().st_mtime < stale:
                     partial.unlink()
+        older = 0
         for path in sorted(folder.glob(f"*{PENDING_SUFFIX}")):
             try:
                 event = _read(path)
+            except OlderFormatError:
+                older += 1
+                continue
             except (OSError, ValueError) as exc:
                 self.warnings.append(f"Kept {path}, which is not a deploy event: {exc}")
                 continue
             self.add(event, path)
+        if older:
+            self.warnings.append(f"Kept {count_phrase(older)} {OLDER_FORMAT} in {folder}")
 
     def drop(self, paths: Sequence[str]) -> None:
         for path in paths:

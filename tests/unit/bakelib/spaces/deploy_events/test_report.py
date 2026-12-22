@@ -18,7 +18,7 @@ from bakelib.spaces.deploy_events.event import Change, DeployEvent
 from bakelib.spaces.deploy_events.record import storage_path
 from bakelib.spaces.deploy_events.report import (
     MISPLACED,
-    OLDER_FORMAT,
+    OLDER_EVENT,
     UNREADABLE,
     Pair,
     Period,
@@ -38,6 +38,7 @@ from bakelib.spaces.github_actions.ci_context import GitHubActionsContext
 from bakelib.spaces.github_actions.zerv_flow import DEPLOY_REPORT
 from bakelib.spaces.python import PythonLibSpace
 from bakelib.utils.data_branch import DataBranchError, DataBranchWrite, TreeEntry
+from tests.utils.deploy_events import older_format
 from tests.utils.git import without_git_options
 
 WINDOW = timedelta(days=14)
@@ -1145,7 +1146,7 @@ class TestPrunePaths:
     def test_deletes_an_event_of_an_older_format_whatever_its_age(self) -> None:
         path = "deploys/pypi/a.json"
 
-        assert prune_paths(_stored_events({}, older=(path,)), _at(2)) == {path: OLDER_FORMAT}
+        assert prune_paths(_stored_events({}, older=(path,)), _at(2)) == {path: OLDER_EVENT}
 
 
 def _entries(*paths: str) -> dict[str, TreeEntry]:
@@ -1423,16 +1424,12 @@ def test_read_stored_events_leaves_out_an_event_not_at_its_canonical_path(path: 
 OLD_LAYOUT = "deploys/pypi/20261203T000000Z-1.0.0-deployed-1.json"
 
 
-def _older_format(event: DeployEvent, **fields: object) -> str:
-    return json.dumps(event.model_dump(mode="json", exclude={"unit"}) | fields)
-
-
 def test_read_stored_events_skips_events_of_an_older_format_in_one_warning() -> None:
     event = _deployed("1.0.0", 3)
     files = {
-        OLD_LAYOUT: _older_format(event),
-        "deploys/pypi/b.json": _older_format(event, schema=0),
-        "deploys/default/pypi/c.json": _older_format(event, schema=0, unit="default"),
+        OLD_LAYOUT: older_format(event.to_json()),
+        "deploys/pypi/b.json": older_format(event.to_json(), schema=0),
+        "deploys/default/pypi/c.json": older_format(event.to_json(), schema=0, unit="default"),
         storage_path(event): event.to_json(),
     }
 
@@ -1455,7 +1452,7 @@ def test_read_stored_events_leaves_out_an_event_with_a_unit_in_the_old_layout() 
 
 
 def test_read_stored_events_never_takes_a_truncated_file_for_an_older_event() -> None:
-    text = _older_format(_deployed("1.0.0", 3))
+    text = older_format(_deployed("1.0.0", 3).to_json())
 
     stored, _ = _read({OLD_LAYOUT: text[:-1]})
 

@@ -14,6 +14,7 @@ from bakelib.spaces.deploy_events.event import DeployEvent
 from bakelib.spaces.deploy_events.record import storage_path
 from bakelib.spaces.deploy_events.report import MISPLACED, UNREADABLE, month_period
 from bakelib.spaces.deploy_events.space import ReportFormat
+from tests.utils.deploy_events import older_format
 
 BRANCH = "bake-data"
 
@@ -117,10 +118,6 @@ def _event(version: str, time: datetime, **fields: object) -> str:
     ).to_json()
 
 
-def _older_format(event: str) -> str:
-    return json.dumps({key: value for key, value in json.loads(event).items() if key != "unit"})
-
-
 def _storage_branch(tmp_path: Path, origin: Path, files: dict[str, str]) -> None:
     data = tmp_path / "data"
     _git(tmp_path, "init", "--quiet", "-b", BRANCH, str(data))
@@ -175,7 +172,6 @@ def events(tmp_path: Path, origin: Path) -> dict[str, str]:
     old = _event("0.9.0", now - timedelta(days=200))
     new = _event("1.0.0", last_month)
     fix = _event("1.0.1", last_month + timedelta(days=1), run_id="2", fixes=["v1.0.0"])
-    # a release of last month, so it would count if the report read it
     unread = _event("1.0.2", last_month, run_id="4")
     missing_field = json.loads(_event("1.0.2", now - timedelta(days=200)))
     del missing_field["env"]
@@ -190,7 +186,7 @@ def events(tmp_path: Path, origin: Path) -> dict[str, str]:
         "deploys/default/pypi/renamed.json": old,
         # misplaced and added long ago, so it goes however young its content
         "deploys/default/pypi/young.json": new,
-        "deploys/pypi/" + _canonical(unread).rpartition("/")[2]: _older_format(unread),
+        "deploys/pypi/" + _canonical(unread).rpartition("/")[2]: older_format(unread),
         "deploys/default/pypi/newer.json": json.dumps({"schema": 99}),
         "notes/keep.txt": "other data on the branch",
         "notes/old.json": old,
@@ -429,7 +425,7 @@ def test_prune_ages_a_stray_a_merge_added_by_the_merge(
 
 
 NEW_STRAYS = {
-    "deploys/pypi/truncated.json": _older_format(_event("1.0.0", datetime.now(UTC)))[:-1],
+    "deploys/pypi/truncated.json": older_format(_event("1.0.0", datetime.now(UTC)))[:-1],
     "deploys/pypi/misplaced.json": _event("1.0.0", datetime.now(UTC)),
     "deploys/pypi/foreign.json": '{"schema": 1}',
     "deploys/pypi/newer.json": '{"schema": 2}',
@@ -440,7 +436,7 @@ def _mixed_folder(tmp_path: Path, origin: Path) -> tuple[str, list[str]]:
     now = datetime.now(UTC).replace(microsecond=0)
     deploy = _event("1.0.0", now)
     older = {
-        f"deploys/{folder}/older-{days}.json": _older_format(_event("0.9.0", now - timedelta(days)))
+        f"deploys/{folder}/older-{days}.json": older_format(_event("0.9.0", now - timedelta(days)))
         for folder in ("pypi", "default/pypi")
         for days in (0, 400)
     }

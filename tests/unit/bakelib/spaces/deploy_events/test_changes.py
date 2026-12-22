@@ -1,4 +1,3 @@
-import json
 import subprocess
 from datetime import UTC, datetime
 from pathlib import Path
@@ -18,6 +17,7 @@ from bakelib.spaces.deploy_events.changes import (
 from bakelib.spaces.deploy_events.event import Change, DeployEvent
 from bakelib.spaces.github_actions.ci_context import GitHubActionsContext
 from bakelib.utils.data_branch import UPLOAD_PACK
+from tests.utils.deploy_events import older_format
 from tests.utils.git import without_git_options
 
 HEAD = "1" * 40
@@ -291,10 +291,6 @@ def test_the_range_starts_at_the_newest_deploy_of_the_same_unit_and_env(
     assert _shipped(tmp_path, unit="api").range_start == OLDER
 
 
-def _older_format(event: str) -> str:
-    return json.dumps({k: v for k, v in json.loads(event).items() if k != "unit"})
-
-
 @pytest.mark.parametrize(
     ("readable", "start"), [(True, OLDER), (False, HEAD)], ids=["then-a-current-one", "only-older"]
 )
@@ -303,8 +299,8 @@ def test_the_range_skips_events_of_an_older_format_in_one_warning(
 ) -> None:
     folder = "deploys/default/pypi"
     files = {
-        f"{folder}/20261210T000000Z-1.4.0-deployed-2.json": _older_format(_event(DEPLOYED, 10)),
-        f"{folder}/20261211T000000Z-1.4.1-deployed-3.json": _older_format(_event(DEPLOYED, 11)),
+        f"{folder}/20261210T000000Z-1.4.0-deployed-2.json": older_format(_event(DEPLOYED, 10)),
+        f"{folder}/20261211T000000Z-1.4.1-deployed-3.json": older_format(_event(DEPLOYED, 11)),
     }
     if readable:
         files[f"{folder}/20261205T000000Z-1.3.0-deployed-1.json"] = _event(OLDER, 5)

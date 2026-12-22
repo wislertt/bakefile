@@ -50,7 +50,9 @@ def _read_event(git: Git, tip: str, path: str) -> DeployEvent:
     return DeployEvent.from_json((read.stdout or "").strip())
 
 
-def _latest_deploy(git: Git, tip: str, unit: str, env: str) -> tuple[DeployEvent | None, list[str]]:
+def _latest_deploy(
+    git: Git, tip: str, unit: str, env: str
+) -> tuple[DeployEvent | None, list[str], int]:
     skipped: list[str] = []
     latest: DeployEvent | None = None
     older = 0
@@ -67,7 +69,7 @@ def _latest_deploy(git: Git, tip: str, unit: str, env: str) -> tuple[DeployEvent
         if event.kind == "deployed" and storage_path(event) == path:
             latest = event
             break
-    return latest, [*skipped, *older_format_notes(older)]
+    return latest, skipped, older
 
 
 def latest_deploys(
@@ -79,12 +81,14 @@ def latest_deploys(
     warnings: list[str] = []
     if tip is None:
         return found, warnings
+    older = 0
     for unit in sorted(units):
-        event, skipped = _latest_deploy(git, tip, unit, env)
+        event, skipped, older_here = _latest_deploy(git, tip, unit, env)
         warnings += skipped
+        older += older_here
         if event is not None:
             found[unit] = event
-    return found, warnings
+    return found, [*warnings, *older_format_notes(older)]
 
 
 @dataclass(kw_only=True)
