@@ -14,6 +14,7 @@
 
 - Read `CODING_STANDARDS.md` before writing code or reviewing a diff.
 - Read `docs/agents/steering.md` before editing a Steering file.
+- Read "Gates" in `.agents/skills/verify-bakefile/SKILL.md` before changing a feature the skill has a page for: the same PR updates the page.
 - Read `docs/reference/architecture.md` before changing how bake finds, loads or runs a `bakefile.py`.
 - Read `docs/reference/ci-caching.md` before writing a GitHub Actions cache step.
 - Read "Rules for templates" in `docs/site/bakelib/managed-content.mdx` before writing or changing a managed-content template.
