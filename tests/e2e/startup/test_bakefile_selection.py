@@ -14,6 +14,18 @@ from tests.utils.startup_e2e import (
 )
 from tests.utils.startup_trace import TracedRun
 
+PYTHON_SPACE_BAKEFILE = """\
+from bake import console
+from bakelib.spaces.python import PythonSpace
+
+bakebook = PythonSpace()
+
+
+@bakebook.command()
+def hello():
+    console.echo("Hello world!")
+"""
+
 
 @pytest.fixture(scope="module")
 def project(sandbox: StartupSandbox) -> Path:
@@ -89,6 +101,21 @@ def test_global_flag_picks_the_global_bakefile(
     run = run_cell(["bake", "-g", "hello"], cwd=project)
 
     _ran(run, global_bakefile, script_env_of(sandbox, global_bakefile))
+    assert run.result.stdout.count("Hello world!") == 1
+
+
+def test_global_flag_loads_a_python_space_from_a_folder_without_pyproject(
+    sandbox: StartupSandbox, run_cell: RunCell
+) -> None:
+    global_project = build_project_level(
+        sandbox, "global-project", bakefile=PYTHON_SPACE_BAKEFILE, extras=("lib",)
+    )
+    empty = sandbox.root / "empty"
+    empty.mkdir()
+
+    run = run_cell(["bake", "-g", "hello"], cwd=empty, env={"BAKE_CONFIG_DIR": str(global_project)})
+
+    _ran(run, global_project / "bakefile.py", global_project / ".venv")
     assert run.result.stdout.count("Hello world!") == 1
 
 

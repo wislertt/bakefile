@@ -79,6 +79,7 @@ class TestTicketTrackerSlotIsFilledExactlyOnce:
     def test_one_tracker_variant_loads_in_any_base_order(
         self, run_cli: RunCli, tmp_path: Path, bases: str
     ) -> None:
+        (tmp_path / "pyproject.toml").write_text("[project]\nname = 'project'\n", encoding="utf-8")
         project = _bakefile(
             tmp_path,
             f"""\

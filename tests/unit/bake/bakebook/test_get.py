@@ -76,6 +76,17 @@ class TestLoadModule:
         assert hasattr(module, "value")
         assert module.value == 42
 
+    def test_load_module_accepts_a_relative_path(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        (tmp_path / "sub").mkdir()
+        (tmp_path / "sub" / DEFAULT_FILE_NAME).write_text("value = 42")
+        monkeypatch.chdir(tmp_path)
+
+        module = load_module(Path("sub") / DEFAULT_FILE_NAME)
+
+        assert module.value == 42
+
     def test_load_module_none_spec(self) -> None:
         with patch(
             "bake.bakebook.get.importlib.util.spec_from_file_location",

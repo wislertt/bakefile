@@ -3,7 +3,7 @@ import logging
 import sys
 import types
 from collections.abc import Generator
-from contextlib import contextmanager
+from contextlib import chdir, contextmanager
 from importlib.abc import Loader
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, TypeVar
@@ -122,10 +122,11 @@ def load_module(target_dir_path: Path) -> types.ModuleType:
         logger.debug(f"Directory not found: {target_dir_path}")
         raise BakefileNotFoundError(f"Directory not found: {target_dir_path}")
 
+    target_dir_path = target_dir_path.absolute()
     parent_dir = str(target_dir_path.parent)
     module_name = "bakefile"
 
-    with prepend_sys_path(parent_dir):
+    with chdir(parent_dir), prepend_sys_path(parent_dir):
         spec = importlib.util.spec_from_file_location(module_name, target_dir_path)
         if spec is None or spec.loader is None:
             logger.debug(f"Failed to load bakebook module from: {target_dir_path}")
