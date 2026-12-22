@@ -61,6 +61,7 @@ Each feature file starts with an H1 title and one paragraph on the user-visible 
 |                                         | `de-capture`         | drive                                                                    |
 |                                         | `de-pending`         | drive                                                                    |
 |                                         | `de-report`          | drive                                                                    |
+|                                         | `de-older-format`    | drive                                                                    |
 |                                         | `de-regressed-in`    | drive                                                                    |
 |                                         | `de-units`           | drive                                                                    |
 | [Monorepo](./monorepo.md)               | `mono-foreach`       | drive                                                                    |

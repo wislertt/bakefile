@@ -1528,6 +1528,7 @@ class TestDeployUnit:
                 DeployEvent.model_validate(
                     {
                         "repo": "octo/widgets",
+                        "unit": "default",
                         "env": "prod",
                         "version": "1.0.0",
                         "sha": SHA,
@@ -1812,21 +1813,31 @@ def test_the_latest_deploy_skips_an_event_that_is_no_deploy_at_its_own_path() ->
     assert root_checks_module._latest_deploy(cast(Git, git), "tip", "a", "prod") == (None, [])
 
 
-def test_the_latest_deploy_of_unit_default_reads_events_stored_before_the_unit() -> None:
-    older = _deployed("default", "1.0.0")
-    newer = _deployed("default", "1.0.1").model_copy(
-        update={"time": datetime(2026, 12, 2, tzinfo=UTC)}
-    )
-    old_layout = storage_path(newer).replace("deploys/default/", "deploys/", 1)
+def _older_format(event: DeployEvent) -> str:
+    return json.dumps(event.model_dump(mode="json", exclude={"unit"}))
+
+
+def test_the_latest_deploy_skips_events_of_an_older_format_in_one_warning() -> None:
+    good = _deployed("a", "1.0.0")
+    later = [f"deploys/a/prod/3000010{n}T000000Z-9.9.9-deployed-{n}.json" for n in range(1, 4)]
     git = FakeStorageGit(
-        [("100644", storage_path(older)), ("100644", old_layout)],
-        {storage_path(older): older.to_json(), old_layout: newer.to_json()},
+        [("100644", path) for path in (storage_path(good), *later)],
+        {storage_path(good): good.to_json()} | dict.fromkeys(later, _older_format(good)),
     )
 
-    assert root_checks_module._latest_deploy(cast(Git, git), "tip", "default", "prod") == (
-        newer,
-        [],
+    assert root_checks_module._latest_deploy(cast(Git, git), "tip", "a", "prod") == (
+        good,
+        ["skipped 3 deploy events of an older format this bake no longer reads"],
     )
+
+
+def test_the_latest_deploy_reads_nothing_above_the_unit_s_folder() -> None:
+    old = _deployed("default", "1.0.0")
+    path = storage_path(old).replace("deploys/default/", "deploys/", 1)
+    git = FakeStorageGit([("100644", path)], {path: _older_format(old)})
+
+    assert root_checks_module._latest_deploy(cast(Git, git), "tip", "default", "prod") == (None, [])
+    assert [args[-1] for args in git.listed] == ["deploys/default/prod/"]
 
 
 def _storage(monkeypatch: pytest.MonkeyPatch, tip: str | None, git: FakeStorageGit) -> None:

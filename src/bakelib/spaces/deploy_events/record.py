@@ -14,7 +14,7 @@ from bakelib.utils.data_branch import (
     write_data_branch,
 )
 
-from .event import DEFAULT_UNIT, MAX_EVENT_BYTES, DeployEvent
+from .event import MAX_EVENT_BYTES, DeployEvent
 
 STORAGE_FOLDER = "deploys"
 STAMP_FORMAT = "%Y%m%dT%H%M%SZ"
@@ -31,6 +31,12 @@ def count_phrase(count: int) -> str:
     return f"{count} deploy event{'' if count == 1 else 's'}"
 
 
+def older_format_notes(count: int) -> list[str]:
+    if not count:
+        return []
+    return [f"skipped {count_phrase(count)} of an older format this bake no longer reads"]
+
+
 def _commit_message(added: Sequence[str], _removed: Sequence[str]) -> str:
     return f"chore(deploy-events): record {count_phrase(len(added))}"
 
@@ -41,17 +47,6 @@ def storage_path(event: DeployEvent) -> str:
     run_id = event.run_id or NO_VALUE
     folder = f"{STORAGE_FOLDER}/{event.unit}/{event.env}"
     return f"{folder}/{stamp}-{version}-{event.kind}-{run_id}.json"
-
-
-def event_folders(unit: str, env: str) -> tuple[str, ...]:
-    folder = f"{STORAGE_FOLDER}/{unit}/{env}/"
-    # events stored before the unit sit at deploys/<env>/, and belong to unit default
-    return (folder, f"{STORAGE_FOLDER}/{env}/") if unit == DEFAULT_UNIT else (folder,)
-
-
-def is_stored_at(event: DeployEvent, path: str) -> bool:
-    name = storage_path(event).rpartition("/")[2]
-    return any(path == f"{folder}{name}" for folder in event_folders(event.unit, event.env))
 
 
 def _read(path: Path) -> DeployEvent:

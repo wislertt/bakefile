@@ -8,8 +8,8 @@ from bakelib.spaces.base.ci_context import PullRequestLookup, PullRequestLookupE
 from bakelib.spaces.github_actions.ci_context import is_github_pull_request
 from bakelib.utils.data_branch import UPLOAD_PACK, branch_tip, run_git
 
-from .event import Change, DeployEvent, check_run_id, is_fix
-from .record import event_folders
+from .event import Change, DeployEvent, OlderFormatError, check_run_id, is_fix
+from .record import STORAGE_FOLDER, older_format_notes
 from .regressed_in import TAG_FORM, TRAILER, trailer_values
 
 MERGE_SOURCE = "merge"
@@ -201,15 +201,20 @@ def _last_deploy(
     tip = fetch_storage_tip(git, branch)
     if tip is None:
         return None
-    folders = event_folders(unit, env)
-    listed = git.out("ls-tree", "-r", "-z", "--full-tree", "--name-only", tip, "--", *folders)
+    folder = f"{STORAGE_FOLDER}/{unit}/{env}/"
+    listed = git.out("ls-tree", "-r", "-z", "--full-tree", "--name-only", tip, "--", folder)
     paths = set(filter(None, listed.split("\0")))
+    start: str | None = None
+    older = 0
     # names start with the UTC time, and a blob:none checkout fetches each file it reads
     for path in sorted(paths, key=lambda path: path.rpartition("/")[2], reverse=True):
         if not _is_deployed_file(path.rpartition("/")[2]):
             continue
         try:
             event = DeployEvent.from_json(git.out("show", f"{tip}:{path}"))
+        except OlderFormatError:
+            older += 1
+            continue
         except ValueError as exc:
             git.warnings.append(f"skipped the unreadable deploy event {path}: {exc}")
             continue
@@ -219,8 +224,10 @@ def _last_deploy(
             mine and event.kind == "deployed" and event.sha and not is_from_pull_request(event)
         )
         if shipped and _is_ancestor(git, event.sha, head):
-            return event.sha
-    return None
+            start = event.sha
+            break
+    git.warnings += older_format_notes(older)
+    return start
 
 
 def _is_ancestor(git: Git, sha: str, head: str) -> bool:

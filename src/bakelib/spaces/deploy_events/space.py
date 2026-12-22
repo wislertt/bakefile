@@ -123,9 +123,10 @@ class RootDeployEventsSpace(_DeployUnitSpace, StorageBranchSetting, SubDeployUni
         prune: Annotated[
             bool,
             typer.Option(
-                help="Then delete from deploys/ on the storage branch, in one commit, files "
-                "older than deploy_events_keep_days: events, files not at the path their content "
-                "gives and files that are not a deploy event, leaving a newer schema's files"
+                help="Then delete from deploys/ on the storage branch, in one commit, events of "
+                "an older format at any age, and files older than deploy_events_keep_days: "
+                "events, files not at the path their content gives and files that are not a "
+                "deploy event, leaving a newer schema's files"
             ),
         ] = False,
         output_format: Annotated[

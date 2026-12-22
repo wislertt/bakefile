@@ -12,7 +12,7 @@ from bakelib.spaces.deploy_events import RootDeployEventsSpace
 from bakelib.spaces.deploy_events import space as space_module
 from bakelib.spaces.deploy_events.event import DeployEvent
 from bakelib.spaces.deploy_events.record import storage_path
-from bakelib.spaces.deploy_events.report import month_period
+from bakelib.spaces.deploy_events.report import MISPLACED, UNREADABLE, month_period
 from bakelib.spaces.deploy_events.space import ReportFormat
 
 BRANCH = "bake-data"
@@ -100,6 +100,7 @@ def _event(version: str, time: datetime, **fields: object) -> str:
     return DeployEvent.model_validate(
         {
             "repo": "octo/widgets",
+            "unit": "default",
             "env": "pypi",
             "version": version,
             "sha": "",
@@ -114,6 +115,10 @@ def _event(version: str, time: datetime, **fields: object) -> str:
         }
         | fields
     ).to_json()
+
+
+def _older_format(event: str) -> str:
+    return json.dumps({key: value for key, value in json.loads(event).items() if key != "unit"})
 
 
 def _storage_branch(tmp_path: Path, origin: Path, files: dict[str, str]) -> None:
@@ -170,9 +175,8 @@ def events(tmp_path: Path, origin: Path) -> dict[str, str]:
     old = _event("0.9.0", now - timedelta(days=200))
     new = _event("1.0.0", last_month)
     fix = _event("1.0.1", last_month + timedelta(days=1), run_id="2", fixes=["v1.0.0"])
-    # stored before the unit, so read as unit default and pruned only by age
-    old_layout = _event("0.8.0", now - timedelta(days=200), run_id="3")
-    young_layout = _event("0.8.1", last_month - timedelta(days=20), run_id="4")
+    # a release of last month, so it would count if the report read it
+    unread = _event("1.0.2", last_month, run_id="4")
     missing_field = json.loads(_event("1.0.2", now - timedelta(days=200)))
     del missing_field["env"]
     files = {
@@ -186,8 +190,7 @@ def events(tmp_path: Path, origin: Path) -> dict[str, str]:
         "deploys/default/pypi/renamed.json": old,
         # misplaced and added long ago, so it goes however young its content
         "deploys/default/pypi/young.json": new,
-        "deploys/pypi/" + _canonical(old_layout).rpartition("/")[2]: old_layout,
-        "deploys/pypi/" + _canonical(young_layout).rpartition("/")[2]: young_layout,
+        "deploys/pypi/" + _canonical(unread).rpartition("/")[2]: _older_format(unread),
         "deploys/default/pypi/newer.json": json.dumps({"schema": 99}),
         "notes/keep.txt": "other data on the branch",
         "notes/old.json": old,
@@ -223,23 +226,23 @@ def test_prune_deletes_only_under_deploys_in_one_commit_and_lists_each_path(
     before = _git(origin, "rev-parse", BRANCH)
     kept = {path: events[path] for path in KEPT}
     old, new, fix = sorted(path for path in events if path.startswith("deploys/default/pypi/2"))
-    old_layout, young_layout = sorted(path for path in events if path.startswith("deploys/pypi/"))
+    (older,) = (path for path in events if path.startswith("deploys/pypi/"))
 
     _report(repo, prune=True)
 
     out, err = capsys.readouterr()
     assert "| Change fail rate | 50% (1 of 2) |" in out
-    assert sorted(_stored(origin)) == sorted([*KEPT, new, fix, young_layout])
+    assert sorted(_stored(origin)) == sorted([*KEPT, new, fix])
     assert _git(origin, "rev-parse", f"{BRANCH}^") == before
     assert {path: _git(origin, "show", f"{BRANCH}:{path}") for path in KEPT} == {
         path: text.strip() for path, text in kept.items()
     }
-    deleted = sorted(set(events) - {*KEPT, new, fix, young_layout})
+    deleted = sorted(set(events) - {*KEPT, new, fix})
     assert len(deleted) == 8
     for path in deleted:
         assert f"- `{path}`: " in out
     assert f"- `{old}`: older than" in out
-    assert f"- `{old_layout}`: older than" in out
+    assert f"- `{older}`: an event of an older format this bake no longer reads" in out
     assert "skipped deploys/default/pypi/newer.json, of schema 99" in " ".join(err.split())
 
 
@@ -251,7 +254,6 @@ def test_a_prune_from_a_folder_below_the_git_root_reads_and_deletes_from_the_roo
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     new, fix = sorted(path for path in events if path.startswith("deploys/default/pypi/2"))[1:]
-    young_layout = max(path for path in events if path.startswith("deploys/pypi/"))
     below = repo / "below"
     below.mkdir()
     monkeypatch.chdir(below)
@@ -259,7 +261,7 @@ def test_a_prune_from_a_folder_below_the_git_root_reads_and_deletes_from_the_roo
     _report(below, prune=True)
 
     assert "| Change fail rate | 50% (1 of 2) |" in capsys.readouterr().out
-    assert sorted(_stored(origin)) == sorted([*KEPT, new, fix, young_layout])
+    assert sorted(_stored(origin)) == sorted([*KEPT, new, fix])
 
 
 def test_a_dry_run_prune_deletes_nothing(
@@ -424,6 +426,84 @@ def test_prune_ages_a_stray_a_merge_added_by_the_merge(
     _report(checkout, prune=True)
 
     assert (STRAY_1970 in _stored(origin)) is kept
+
+
+NEW_STRAYS = {
+    "deploys/pypi/truncated.json": _older_format(_event("1.0.0", datetime.now(UTC)))[:-1],
+    "deploys/pypi/misplaced.json": _event("1.0.0", datetime.now(UTC)),
+    "deploys/pypi/foreign.json": '{"schema": 1}',
+    "deploys/pypi/newer.json": '{"schema": 2}',
+}
+
+
+def _mixed_folder(tmp_path: Path, origin: Path) -> tuple[str, list[str]]:
+    now = datetime.now(UTC).replace(microsecond=0)
+    deploy = _event("1.0.0", now)
+    older = {
+        f"deploys/{folder}/older-{days}.json": _older_format(_event("0.9.0", now - timedelta(days)))
+        for folder in ("pypi", "default/pypi")
+        for days in (0, 400)
+    }
+    _storage_branch(tmp_path, origin, {_canonical(deploy): deploy})
+    data = tmp_path / "data"
+    for path, text in (NEW_STRAYS | older).items():
+        (data / path).parent.mkdir(parents=True, exist_ok=True)
+        (data / path).write_text(text)
+    _git(data, "add", ".")
+    return _canonical(deploy), sorted(older)
+
+
+def test_prune_deletes_events_of_an_older_format_at_any_age_and_keeps_young_strays(
+    tmp_path: Path, checkout: Path, origin: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    deploy, older = _mixed_folder(tmp_path, origin)
+    _push_data(tmp_path, origin, "a mixed folder", env=TODAY)
+
+    _report(checkout, dry_run=True, prune=True)
+
+    out, err = capsys.readouterr()
+    assert "Would delete 4 files under `deploys/`" in out
+    for path in older:
+        assert f"- `{path}`: an event of an older format this bake no longer reads" in out
+    assert " ".join(err.split()).count("of an older format this bake no longer reads") == 1
+    assert "skipped 4 deploy events of an older format" in " ".join(err.split())
+
+    _report(checkout, prune=True)
+
+    assert _stored(origin) == sorted([deploy, *NEW_STRAYS])
+
+
+def test_prune_gives_each_file_of_an_old_mixed_folder_its_own_reason(
+    tmp_path: Path, checkout: Path, origin: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    deploy, older = _mixed_folder(tmp_path, origin)
+    _push_data(tmp_path, origin, "a mixed folder")
+
+    _report(checkout, prune=True)
+
+    out = capsys.readouterr().out
+    reasons = dict.fromkeys(older, "an event of an older format this bake no longer reads") | {
+        "deploys/pypi/truncated.json": UNREADABLE,
+        "deploys/pypi/foreign.json": UNREADABLE,
+        "deploys/pypi/misplaced.json": MISPLACED,
+    }
+    listed = [line for line in out.splitlines() if line.startswith("- `deploys/")]
+    assert listed == [f"- `{path}`: {reason}" for path, reason in sorted(reasons.items())]
+    assert _stored(origin) == sorted([deploy, "deploys/pypi/newer.json"])
+
+
+def test_a_cut_storage_branch_history_still_lets_events_of_an_older_format_go(
+    tmp_path: Path, repo: Path, origin: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    deploy, _ = _mixed_folder(tmp_path, origin)
+    _push_data(tmp_path, origin, "a mixed folder")
+    clone = _depth_1_clone(tmp_path, repo, origin)
+    _git(clone, "fetch", "--quiet", "--depth", "1", "origin", BRANCH)
+    monkeypatch.chdir(clone)
+
+    _report(clone, prune=True)
+
+    assert _stored(origin) == sorted([deploy, *NEW_STRAYS])
 
 
 def test_prune_keeps_every_stray_when_the_storage_branch_s_own_history_is_cut(

@@ -26,6 +26,7 @@ BOT = CommitIdentity("bot", "bot@example.com")
 def _event(**changes: Any) -> DeployEvent:
     fields: dict[str, Any] = {
         "repo": "octo/widgets",
+        "unit": "default",
         "env": "pypi",
         "version": "1.2.3",
         "sha": SHA,

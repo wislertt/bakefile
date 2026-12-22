@@ -1,3 +1,4 @@
+import json
 import re
 from collections.abc import Callable
 from datetime import datetime, timedelta
@@ -13,7 +14,6 @@ from pydantic import (
     model_validator,
 )
 
-from bakelib.spaces.base.deployable import DEFAULT_UNIT
 from bakelib.utils.deploy_units import DEPLOY_UNIT
 
 EventKind = Literal["deployed", "check-passed", "check-failed"]
@@ -93,15 +93,19 @@ class Change(BaseModel):
     source: Name
 
 
+class OlderFormatError(ValueError):
+    pass
+
+
 class DeployEvent(BaseModel):
     model_config = ConfigDict(
         extra="forbid", frozen=True, serialize_by_alias=True, validate_by_name=True
     )
 
+    # any change to an event's meaning or its path raises it; no reader guesses at an older format
     schema_: Literal[1] = Field(1, alias="schema")
     repo: Annotated[str, _empty_or(check_repo)]
-    # absent in events recorded before it existed
-    unit: Unit = DEFAULT_UNIT
+    unit: Unit
     env: Name
     version: Version | None
     sha: Annotated[str, _empty_or(check_sha)]
@@ -152,10 +156,29 @@ class DeployEvent(BaseModel):
         try:
             return cls.model_validate_json(text)
         except ValidationError as exc:
+            if cls._is_older_format(text):
+                raise OlderFormatError("of an older format this bake no longer reads") from None
             raise ValueError(_one_line(exc)) from None
+
+    # --prune deletes such a file at any age, so all but its schema and missing unit must validate
+    @classmethod
+    def _is_older_format(cls, text: str | bytes) -> bool:
+        try:
+            held = json.loads(text)
+            if not isinstance(held, dict) or type(held.get("schema")) is not int:
+                return False
+            if held["schema"] > KNOWN_SCHEMA or (held["schema"] == KNOWN_SCHEMA and "unit" in held):
+                return False
+            cls.model_validate_json(json.dumps({"unit": "any"} | held | {"schema": KNOWN_SCHEMA}))
+        except (ValueError, RecursionError):
+            return False
+        return True
 
     def to_json(self) -> str:
         return self.model_dump_json(indent=2) + "\n"
+
+
+KNOWN_SCHEMA: int = DeployEvent.model_fields["schema_"].default
 
 
 def _one_line(error: ValidationError) -> str:
