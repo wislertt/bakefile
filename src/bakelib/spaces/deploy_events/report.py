@@ -133,7 +133,7 @@ def _newer_schema(text: str, held: object) -> str | None:
         return None if schema <= KNOWN_SCHEMA else str(schema)[:_SHOWN_SCHEMA]
     try:
         return json.dumps(schema, default=int)[:_SHOWN_SCHEMA]
-    except ValueError:
+    except (ValueError, RecursionError):
         return "?"
 
 

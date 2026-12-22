@@ -1517,6 +1517,16 @@ def test_read_stored_events_skips_a_schema_it_cannot_read_as_newer(text: str, sc
     )
 
 
+def test_read_stored_events_skips_a_deeply_nested_schema() -> None:
+    # at this depth Python 3.15 parses the file but cannot render its schema
+    nested = "[" * 60_000 + "]" * 60_000
+    stored, _ = _read({"deploys/pypi/deep.json": f'{{"schema": {nested}}}'})
+
+    assert (stored.events, stored.strays) == ({}, {})
+    assert len(stored.warnings) == 1
+    assert stored.warnings[0].startswith("skipped deploys/pypi/deep.json, of schema ")
+
+
 @pytest.mark.parametrize(
     "newer",
     [

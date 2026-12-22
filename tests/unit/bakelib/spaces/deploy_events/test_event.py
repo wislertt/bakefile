@@ -3,10 +3,12 @@ from datetime import UTC, datetime, timedelta, timezone
 from typing import Any
 
 import pytest
-from pydantic import ValidationError
+from pydantic import BaseModel, ValidationError
 
 from bakelib.spaces.deploy_events.event import (
+    KNOWN_SCHEMA,
     MAX_EVENT_BYTES,
+    Change,
     DeployEvent,
     OlderFormatError,
     is_pre_release,
@@ -68,6 +70,28 @@ def test_json_form_has_every_field_with_empty_lead_time() -> None:
         "checks": [],
         "failed_checks": [],
     }
+
+
+EVENT_FIELDS = """
+    schema repo unit env version sha ref event_name from_pull_request kind time run_id run_attempt
+    run_url production range_start fixes changes lead_time_source source dirty checks failed_checks
+"""
+CHANGE_FIELDS = "pr first_commit_time source"
+FIELDS_BY_SCHEMA = {1: (set(EVENT_FIELDS.split()), set(CHANGE_FIELDS.split()))}
+
+
+def _json_names(model: type[BaseModel]) -> set[str]:
+    return {field.alias or name for name, field in model.model_fields.items()}
+
+
+def test_a_change_to_the_event_fields_raises_the_schema() -> None:
+    fields = (_json_names(DeployEvent), _json_names(Change))
+
+    assert {KNOWN_SCHEMA: fields} == FIELDS_BY_SCHEMA, (
+        "The fields of DeployEvent or Change differ from those pinned for its schema. Raise "
+        "`schema` in event.py, then pin the new number and fields in FIELDS_BY_SCHEMA. Without a "
+        "new schema, an older bake reads the event as corrupt and `--prune` later deletes it."
+    )
 
 
 def test_an_event_stored_before_the_check_names_reads_with_none() -> None:
