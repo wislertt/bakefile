@@ -1,7 +1,7 @@
+import json
 import logging
 from pathlib import Path
 
-import orjson
 import pytest
 
 from bake.manage.run_uv import run_uv_add, run_uv_lock, run_uv_pip, run_uv_sync
@@ -129,7 +129,7 @@ class TestRunUvPip:
 
         assert isinstance(result.stdout, str)
 
-        packages = orjson.loads(result.stdout)
+        packages = json.loads(result.stdout)
         package_names = {package["name"] for package in packages}
         assert "bakefile" in package_names
         assert "pydantic" in package_names

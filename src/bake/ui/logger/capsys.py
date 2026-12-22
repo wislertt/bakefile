@@ -6,8 +6,6 @@ from contextlib import contextmanager
 from io import StringIO
 from typing import TYPE_CHECKING, Any
 
-import orjson
-
 from bake.ui.logger.keys import UNPARSABLE_LINE, LogKey, LogType
 
 if TYPE_CHECKING:
@@ -27,7 +25,7 @@ def strip_ansi(text: str) -> str:
 
 def _safe_parse_dict_str(dict_str: str, unparsed_key: str = "_unparsed") -> dict[str, Any]:
     try:
-        return orjson.loads(dict_str)
+        return json.loads(dict_str)
     except (TypeError, ValueError):
         # For malformed JSON, preserve original string for debugging
         return {unparsed_key: dict_str}

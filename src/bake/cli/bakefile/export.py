@@ -3,7 +3,6 @@ from collections.abc import Callable, Hashable
 from pathlib import Path
 from typing import Annotated, Any, Literal, cast
 
-import orjson
 import typer
 from pydantic import SecretBytes, SecretStr
 
@@ -11,6 +10,7 @@ from bake._typer_compat import BadParameter
 from bake.bakebook.bakebook import Bakebook
 from bake.cli.common.context import Context
 from bake.ui import console
+from bake.utils.json_text import to_json_text
 from bake.utils.unwrap import unwrap
 
 ExportFormat = Literal["sh", "dotenv", "json", "yaml"]
@@ -43,7 +43,7 @@ def _format_shell_value(value: JsonValue) -> str:
 
     if isinstance(value, (list, dict)):
         # Complex types: JSON string, then shell-quote it
-        return shlex.quote(orjson.dumps(value).decode())
+        return shlex.quote(to_json_text(value))
     elif isinstance(value, str):
         # Strings: shell-quote directly
         return shlex.quote(value)
@@ -85,7 +85,7 @@ def _format_dotenv_value(value: JsonValue) -> str:
     """
     if isinstance(value, (list, dict)):
         # Complex types: JSON string, then wrap in double quotes
-        json_str = orjson.dumps(value).decode()
+        json_str = to_json_text(value)
         return '"' + json_str.replace("\\", "\\\\").replace('"', '\\"') + '"'
     elif isinstance(value, str):
         # Strings: use smart quote selection
@@ -144,7 +144,7 @@ class DotEnvExportFormatter(ExportFormatter):
 
 class JsonExportFormatter(ExportFormatter):
     def __call__(self, data: dict[str, Any]) -> str:
-        return orjson.dumps(data, option=orjson.OPT_INDENT_2).decode()
+        return to_json_text(data, indent=2)
 
 
 class YamlExportFormatter(ExportFormatter):

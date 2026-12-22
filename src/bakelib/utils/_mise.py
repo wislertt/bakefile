@@ -1,9 +1,8 @@
+import json
 import re
 import shutil
 from collections.abc import Set as AbstractSet
 from pathlib import Path
-
-import orjson
 
 from bake import Context
 
@@ -64,7 +63,7 @@ def local_mise_tools(ctx: Context) -> set[str]:
     )
     if not result or not result.stdout:
         return set()
-    return {_strip_mise_options(tool) for tool in orjson.loads(result.stdout)}
+    return {_strip_mise_options(tool) for tool in json.loads(result.stdout)}
 
 
 def add_missing_mise_tools(ctx: Context, tools: AbstractSet[str]) -> None:

@@ -1,10 +1,10 @@
 import datetime
+import json
 import re
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
 from typing import Any, Generic, TypeVar
 
-import orjson
 from pydantic import (
     BaseModel,
     Field,
@@ -65,7 +65,7 @@ class OptionalStringParser(ValueParser[str | None]):
 
 class JsonParser(ValueParser[str]):
     def __call__(self, value: str) -> str:
-        return orjson.loads(value)
+        return json.loads(value)
 
 
 class NormalizedStringParser(ValueParser[str]):
@@ -81,7 +81,7 @@ class BaseModelParser(ValueParser[BaseModel]):
         self.model_type = model_type
 
     def __call__(self, value: str) -> BaseModel:
-        return self.model_type.model_validate(orjson.loads(value))
+        return self.model_type.model_validate(json.loads(value))
 
 
 MASKED_SECRET_STRING = "**********"
@@ -624,7 +624,7 @@ def _normalize_dotenv_values(
             parsed_normalized[key_lower] = False
         elif value.startswith(("[", "{")):
             # JSON-serialized list or dict
-            parsed_normalized[key_lower] = orjson.loads(value)
+            parsed_normalized[key_lower] = json.loads(value)
         elif isinstance(expected_value, (int, float)):
             # Convert back to number
             parsed_normalized[key_lower] = type(expected_value)(value)

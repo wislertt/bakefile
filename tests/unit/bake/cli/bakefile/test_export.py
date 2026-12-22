@@ -1,16 +1,18 @@
 import datetime
 import decimal
 import json
+import math
 import sys
 import uuid
 from pathlib import Path
+from textwrap import dedent
 from typing import Any, cast
 
 import pytest
 import yaml
 from dotenv import dotenv_values
 from pandas import Timedelta
-from pydantic import HttpUrl, PastDate, SecretBytes, SecretStr, create_model
+from pydantic import BaseModel, HttpUrl, PastDate, SecretBytes, SecretStr, create_model
 
 from bake.cli.bakefile.export import (
     ExportFormatter,
@@ -382,6 +384,66 @@ class TestExportFormatter:
 
         with pytest.raises(ValueError, match=r"called `unwrap\(\)` on a `None` value"):
             export(mock_ctx, format="json")
+
+
+class ExportedValues(BaseModel):
+    floats: Any = (1e-5, 1e-7, 0.1, math.nan, math.inf)
+    text: Any = "café 🌍"
+    keys: Any = {1: "a"}
+    when: Any = (datetime.datetime(2026, 1, 2, tzinfo=datetime.UTC),)
+    empty: Any = ([], {})
+
+
+class TestExportedJsonText:
+    def _export_text(self, tmp_path: Path, export_format: Any) -> str:
+        output = tmp_path / "out"
+        _export(
+            bakebook=cast(Any, ExportedValues()),
+            format=export_format,
+            output=output,
+        )
+        return output.read_text(encoding="utf-8")
+
+    def test_json(self, tmp_path: Path) -> None:
+        assert self._export_text(tmp_path, "json") == dedent("""\
+            {
+              "floats": [
+                0.00001,
+                1e-7,
+                0.1,
+                null,
+                null
+              ],
+              "text": "café 🌍",
+              "keys": {
+                "1": "a"
+              },
+              "when": [
+                "2026-01-02T00:00:00Z"
+              ],
+              "empty": [
+                [],
+                {}
+              ]
+            }""")
+
+    def test_sh(self, tmp_path: Path) -> None:
+        assert self._export_text(tmp_path, "sh").splitlines() == [
+            "export FLOATS='[0.00001,1e-7,0.1,null,null]'",
+            "export TEXT='café 🌍'",
+            """export KEYS='{"1":"a"}'""",
+            """export WHEN='["2026-01-02T00:00:00Z"]'""",
+            "export EMPTY='[[],{}]'",
+        ]
+
+    def test_dotenv(self, tmp_path: Path) -> None:
+        assert self._export_text(tmp_path, "dotenv").splitlines() == [
+            'FLOATS="[0.00001,1e-7,0.1,null,null]"',
+            'TEXT="café 🌍"',
+            r'KEYS="{\"1\":\"a\"}"',
+            r'WHEN="[\"2026-01-02T00:00:00Z\"]"',
+            'EMPTY="[[],{}]"',
+        ]
 
 
 class TestFilterData:
