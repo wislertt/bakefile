@@ -122,6 +122,7 @@ def load_module(target_dir_path: Path) -> types.ModuleType:
         logger.debug(f"Directory not found: {target_dir_path}")
         raise BakefileNotFoundError(f"Directory not found: {target_dir_path}")
 
+    target_dir_path = target_dir_path.absolute()
     parent_dir = str(target_dir_path.parent)
     module_name = "bakefile"
 
