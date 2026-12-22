@@ -1,0 +1,4 @@
+- **Automated checks**: a finished spec with no Automated review debrief still passes `tracker-layout`. The session that resolves the last ticket also moves the folder to `archive/` before the review runs, so a check in the fast tier of `bake lint` would refuse that commit in either folder.
+- **Navigation**: a module-scoped fixture runs before the root conftest's autouse `disable_script_env_warning`, so `run_traced` in `tests/utils/startup_trace.py` now sets `BAKE_SCRIPT_ENV_WARN_LIMIT=0` itself.
+- **Navigation**: an edit inside an Editable block of `AGENTS.md` changes `bake.lock` at the next `bake lint`, since the lock keeps the block's text; commit both together.
+- **Read**: `AGENTS.md`, `docs/agents/steering.md`, `docs/agents/debrief.md`, `docs/agents/issue-tracker.md`
