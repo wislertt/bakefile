@@ -1349,7 +1349,8 @@ def test_read_stored_events_reads_every_file_under_deploys() -> None:
 @pytest.mark.parametrize(
     "path",
     [
-        "deploys/pypi/20261203T000000Z-1.0.0-deployed-1.json",
+        "deploys/npm/20261203T000000Z-1.0.0-deployed-1.json",
+        "deploys/pypi/20261203T000000Z-1.0.1-deployed-1.json",
         "deploys/api/pypi/20261203T000000Z-1.0.0-deployed-1.json",
         "deploys/default/npm/20261203T000000Z-1.0.0-deployed-1.json",
         "deploys/default/pypi/20261203T000000Z-1.0.1-deployed-1.json",
@@ -1363,6 +1364,35 @@ def test_read_stored_events_leaves_out_an_event_not_at_its_canonical_path(path: 
 
     assert (stored.events, stored.strays) == ({}, {path: MISPLACED})
     assert stored.warnings == (f"skipped {path}: its content belongs at {storage_path(event)}",)
+
+
+OLD_LAYOUT = "deploys/pypi/20261203T000000Z-1.0.0-deployed-1.json"
+
+
+def test_read_stored_events_reads_an_event_stored_before_the_unit_as_unit_default() -> None:
+    event = _deployed("1.0.0", 3)
+
+    stored, _ = _read({OLD_LAYOUT: event.to_json()})
+
+    assert event.unit == "default"
+    assert (stored.events, stored.strays, stored.warnings) == ({OLD_LAYOUT: event}, {}, ())
+
+
+def test_read_stored_events_leaves_out_another_unit_s_event_in_the_old_layout() -> None:
+    event = _deployed("1.0.0", 3, unit="api")
+
+    stored, _ = _read({OLD_LAYOUT: event.to_json()})
+
+    assert (stored.events, stored.strays) == ({}, {OLD_LAYOUT: MISPLACED})
+
+
+def test_prune_deletes_an_event_stored_before_the_unit_only_by_its_age() -> None:
+    young = _deployed("1.0.0", 3)
+    old = _deployed("0.9.0", 1)
+    old_path = "deploys/pypi/20261201T000000Z-0.9.0-deployed-1.json"
+    stored, _ = _read({OLD_LAYOUT: young.to_json(), old_path: old.to_json()})
+
+    assert prune_paths(stored, _at(2)) == {old_path: "older than 2026-12-02"}
 
 
 def test_read_stored_events_leaves_out_an_entry_that_is_not_a_file() -> None:
@@ -1446,9 +1476,9 @@ OLD_EVENT = _deployed("0.9.0", 1, month=1)
 NEW_EVENT = _deployed("1.0.0", 2)
 OLD = storage_path(OLD_EVENT)
 NEW = storage_path(NEW_EVENT)
-LEGACY = "deploys/pypi/20261202T000000Z-1.0.0-deployed-1.json"
+MOVED = "deploys/default/pypi/event.json"
 BAD = "deploys/default/pypi/bad.json"
-ENTRIES = _entries(OLD, NEW, LEGACY, BAD)
+ENTRIES = _entries(OLD, NEW, MOVED, BAD)
 
 
 @pytest.fixture
@@ -1459,7 +1489,7 @@ def stored(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Generator[MagicMo
         TIP,
         {OLD: OLD_EVENT, NEW: NEW_EVENT},
         ("skipped the unreadable deploy event x",),
-        strays={BAD: UNREADABLE, LEGACY: MISPLACED},
+        strays={BAD: UNREADABLE, MOVED: MISPLACED},
         entries=ENTRIES,
     )
     with (
@@ -1473,7 +1503,7 @@ def stored(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Generator[MagicMo
 @pytest.fixture
 def write() -> Generator[MagicMock]:
     with patch.object(space_module, "write_data_branch") as write:
-        write.return_value = DataBranchWrite("c" * 40, (), (OLD, BAD, LEGACY))
+        write.return_value = DataBranchWrite("c" * 40, (), (OLD, BAD, MOVED))
         yield write
 
 
@@ -1492,7 +1522,7 @@ PRETTY_TITLE = "= Deploy report 2026-12: Early figures (can change until 2027-01
 PRETTY_PRUNED = (
     f"  {OLD:<{len(OLD)}}  older than 2026-07-06\n"
     f"  {BAD:<{len(OLD)}}  not a readable deploy event\n"
-    f"  {LEGACY:<{len(OLD)}}  not at the path its content gives\n"
+    f"  {MOVED:<{len(OLD)}}  not at the path its content gives\n"
     f"{'=' * 70}\n"
 )
 
@@ -1500,7 +1530,7 @@ PRETTY_PRUNED = (
 PRUNED = (
     f"- `{OLD}`: older than 2026-07-06\n"
     f"- `{BAD}`: not a readable deploy event\n"
-    f"- `{LEGACY}`: not at the path its content gives\n"
+    f"- `{MOVED}`: not at the path its content gives\n"
 )
 
 
@@ -1529,7 +1559,7 @@ def test_prune_deletes_the_cleanup_set_in_one_write_and_lists_each_path(
     write.assert_called_once()
     kwargs = write.call_args.kwargs
     delete = kwargs["delete"]
-    assert [path for path, entry in ENTRIES.items() if delete(entry)] == [OLD, LEGACY, BAD]
+    assert [path for path, entry in ENTRIES.items() if delete(entry)] == [OLD, MOVED, BAD]
     assert not delete(ENTRIES[OLD]._replace(object_id="another blob at the same path"))
     assert kwargs["message"]((), [OLD, BAD]) == "chore(deploy-events): prune 2 files from deploys/"
     assert out.endswith(
@@ -1621,15 +1651,15 @@ def test_prune_lists_only_the_files_its_write_removed(
 ) -> None:
     _ = stored
     # another session rewrote OLD into a valid event between the scan and the write
-    write.return_value = DataBranchWrite("c" * 40, (), (BAD, LEGACY))
+    write.return_value = DataBranchWrite("c" * 40, (), (BAD, MOVED))
 
     _report(prune=True)
 
     out, err = capsys.readouterr()
     assert out.endswith(
         "Deleted 2 files under deploys/ in cccccccccccc:\n"
-        f"  {BAD:<{len(LEGACY)}}  not a readable deploy event\n"
-        f"  {LEGACY:<{len(LEGACY)}}  not at the path its content gives\n"
+        f"  {BAD:<{len(MOVED)}}  not a readable deploy event\n"
+        f"  {MOVED:<{len(MOVED)}}  not at the path its content gives\n"
         f"{'=' * 70}\n"
     )
     assert "Deleted 2 files under deploys/ from bake-data" in strip_ansi(err)

@@ -161,6 +161,9 @@ def events(tmp_path: Path, origin: Path) -> dict[str, str]:
     old = _event("0.9.0", now - timedelta(days=200))
     new = _event("1.0.0", last_month)
     fix = _event("1.0.1", last_month + timedelta(days=1), run_id="2", fixes=["v1.0.0"])
+    # stored before the unit, so read as unit default and pruned only by age
+    old_layout = _event("0.8.0", now - timedelta(days=200), run_id="3")
+    young_layout = _event("0.8.1", last_month - timedelta(days=20), run_id="4")
     missing_field = json.loads(_event("1.0.2", last_month))
     del missing_field["env"]
     files = {
@@ -172,7 +175,8 @@ def events(tmp_path: Path, origin: Path) -> dict[str, str]:
         "deploys/api/pypi/" + _canonical(new).rpartition("/")[2]: new,
         "deploys/default/npm/" + _canonical(new).rpartition("/")[2]: new,
         "deploys/default/pypi/renamed.json": new,
-        "deploys/pypi/" + _canonical(new).rpartition("/")[2]: new,
+        "deploys/pypi/" + _canonical(old_layout).rpartition("/")[2]: old_layout,
+        "deploys/pypi/" + _canonical(young_layout).rpartition("/")[2]: young_layout,
         "deploys/default/pypi/newer.json": json.dumps({"schema": 99}),
         "notes/keep.txt": "other data on the branch",
         "notes/old.json": old,
@@ -208,21 +212,23 @@ def test_prune_deletes_only_under_deploys_in_one_commit_and_lists_each_path(
     before = _git(origin, "rev-parse", BRANCH)
     kept = {path: events[path] for path in KEPT}
     old, new, fix = sorted(path for path in events if path.startswith("deploys/default/pypi/2"))
+    old_layout, young_layout = sorted(path for path in events if path.startswith("deploys/pypi/"))
 
     _report(repo, prune=True)
 
     out, err = capsys.readouterr()
     assert "| Change fail rate | 50% (1 of 2) |" in out
-    assert sorted(_stored(origin)) == sorted([*KEPT, new, fix])
+    assert sorted(_stored(origin)) == sorted([*KEPT, new, fix, young_layout])
     assert _git(origin, "rev-parse", f"{BRANCH}^") == before
     assert {path: _git(origin, "show", f"{BRANCH}:{path}") for path in KEPT} == {
         path: text.strip() for path, text in kept.items()
     }
-    deleted = sorted(set(events) - {*KEPT, new, fix})
+    deleted = sorted(set(events) - {*KEPT, new, fix, young_layout})
     assert len(deleted) == 7
     for path in deleted:
         assert f"- `{path}`: " in out
-    assert old in deleted
+    assert f"- `{old}`: older than" in out
+    assert f"- `{old_layout}`: older than" in out
     assert "skipped deploys/default/pypi/newer.json, of schema 99" in " ".join(err.split())
 
 
@@ -234,6 +240,7 @@ def test_a_prune_from_a_folder_below_the_git_root_reads_and_deletes_from_the_roo
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     new, fix = sorted(path for path in events if path.startswith("deploys/default/pypi/2"))[1:]
+    young_layout = max(path for path in events if path.startswith("deploys/pypi/"))
     below = repo / "below"
     below.mkdir()
     monkeypatch.chdir(below)
@@ -241,7 +248,7 @@ def test_a_prune_from_a_folder_below_the_git_root_reads_and_deletes_from_the_roo
     _report(below, prune=True)
 
     assert "| Change fail rate | 50% (1 of 2) |" in capsys.readouterr().out
-    assert sorted(_stored(origin)) == sorted([*KEPT, new, fix])
+    assert sorted(_stored(origin)) == sorted([*KEPT, new, fix, young_layout])
 
 
 def test_a_dry_run_prune_deletes_nothing(

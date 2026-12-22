@@ -27,7 +27,7 @@ DEPLOYED = "5" * 40
 OLDER = "6" * 40
 TIP = "7" * 40
 BRANCH = "bake-data"
-FOLDERS = ("deploys/default/pypi/",)
+FOLDERS = ("deploys/default/pypi/", "deploys/pypi/")
 # 2026-12-01T00:00:00Z
 DEC_1 = 1796083200
 
@@ -287,6 +287,22 @@ def test_the_range_starts_at_the_newest_deploy_of_the_same_unit_and_env(
     git.first_parents(OLDER)
 
     assert _shipped(tmp_path, unit="api").range_start == OLDER
+
+
+def test_unit_default_s_range_starts_at_a_deploy_stored_before_the_unit(
+    tmp_path: Path, git: FakeGit
+) -> None:
+    _storage_branch(
+        git,
+        {
+            "deploys/default/pypi/20261205T000000Z-1.3.0-deployed-1.json": _event(OLDER, 5),
+            "deploys/pypi/20261210T000000Z-1.4.0-deployed-2.json": _event(DEPLOYED, 10),
+        },
+    )
+    _ancestors(git, yes=(DEPLOYED, OLDER))
+    git.first_parents(DEPLOYED)
+
+    assert _shipped(tmp_path).range_start == DEPLOYED
 
 
 def test_a_local_deploy_named_by_its_uuid_run_starts_the_range(

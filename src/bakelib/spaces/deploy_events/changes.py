@@ -9,7 +9,7 @@ from bakelib.spaces.github_actions.ci_context import is_github_pull_request
 from bakelib.utils.data_branch import UPLOAD_PACK, branch_tip, run_git
 
 from .event import Change, DeployEvent, check_run_id, is_fix
-from .record import STORAGE_FOLDER
+from .record import event_folders
 from .regressed_in import TAG_FORM, TRAILER, trailer_values
 
 MERGE_SOURCE = "merge"
@@ -201,8 +201,8 @@ def _last_deploy(
     tip = fetch_storage_tip(git, branch)
     if tip is None:
         return None
-    folder = f"{STORAGE_FOLDER}/{unit}/{env}/"
-    listed = git.out("ls-tree", "-r", "-z", "--full-tree", "--name-only", tip, "--", folder)
+    folders = event_folders(unit, env)
+    listed = git.out("ls-tree", "-r", "-z", "--full-tree", "--name-only", tip, "--", *folders)
     paths = set(filter(None, listed.split("\0")))
     # names start with the UTC time, and a blob:none checkout fetches each file it reads
     for path in sorted(paths, key=lambda path: path.rpartition("/")[2], reverse=True):

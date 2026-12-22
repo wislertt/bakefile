@@ -14,7 +14,7 @@ from bakelib.utils.data_branch import TreeEntry, run_git, shown_path, tree_entri
 
 from .changes import UNLINKED_SOURCE, Git, fetch_storage_tip, is_from_pull_request
 from .event import NO_LEAD_TIME, DeployEvent, EventSource, is_pre_release
-from .record import STORAGE_FOLDER, storage_path
+from .record import STORAGE_FOLDER, is_stored_at, storage_path
 from .regressed_in import unit_and_tag
 
 _GITHUB_ACTIONS: EventSource = "github-actions"
@@ -145,7 +145,7 @@ def read_stored_events(ctx: Context, branch: str) -> StoredEvents:
             strays[path] = UNREADABLE
             warnings.append(f"skipped the unreadable deploy event {shown}: {exc}")
             continue
-        if path != storage_path(event):
+        if not is_stored_at(event, path):
             strays[path] = MISPLACED
             warnings.append(f"skipped {shown}: its content belongs at {storage_path(event)}")
             continue
