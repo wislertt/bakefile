@@ -377,6 +377,10 @@ class UnitDeployEventsSpace(_DeployableSpace, StorageBranchSetting):
         # a pull request's changes are counted when main deploys them
         if event.kind != "deployed" or event.from_pull_request:
             return event, ()
+        lookup = None
+        # one API call per shipped commit, so only a release pays for it
+        if event.production:
+            lookup = ci.pull_request_lookup(self.ctx, repo=event.repo, ref=event.ref)
         shipped = shipped_changes(
             self.ctx,
             head=event.sha,
@@ -385,6 +389,7 @@ class UnitDeployEventsSpace(_DeployableSpace, StorageBranchSetting):
             branch=self.bake_data_branch,
             pull_request_ref=ci.pull_request_ref,
             production=event.production,
+            pull_requests=lookup,
         )
         return DeployEvent.model_validate(
             event.model_dump()

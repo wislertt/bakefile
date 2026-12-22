@@ -8,11 +8,13 @@ from bake.cli.common.context import context
 from bake.ui.logger import strip_ansi
 from bakelib.spaces.base import BaseSpace
 from tests.utils.cli import exit_code
+from tests.utils.misc import write_pyproject
 
 
 @contextlib.contextmanager
 def in_project(project: Path) -> Generator[None]:
     project.mkdir(parents=True, exist_ok=True)
+    write_pyproject(project)
     with context(chdir=project, dry_run=False), pytest.MonkeyPatch.context() as mp:
         mp.chdir(project)
         yield

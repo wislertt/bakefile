@@ -7,7 +7,7 @@ import tempfile
 import time
 from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path, PurePath, PurePosixPath, PureWindowsPath
-from typing import NamedTuple
+from typing import NamedTuple, NoReturn
 from urllib.parse import unquote, urlsplit
 
 from bake import Context
@@ -17,6 +17,10 @@ BRANCH_SETTING = "bake_data_branch"
 MAX_ATTEMPTS = 32
 BACKOFF_BASE_SECONDS = 0.1
 BACKOFF_CAP_SECONDS = 4.0
+OBJECT_WRITE_ATTEMPTS = 5
+# each stores a loose object, whose rename Git for Windows can lose to a writer sharing the clone
+_OBJECT_WRITERS = frozenset({"hash-object", "write-tree", "commit-tree"})
+_OBJECT_WRITE_RACE = re.compile(r"unable to write file .*: Permission denied")
 
 # an inherited value of any of these would redirect the write or run a program with the token
 _SCRUBBED_ENV = (
@@ -110,7 +114,9 @@ def tree_entries(listed: str) -> dict[str, TreeEntry]:
 
 
 def shown_path(path: str) -> str:
-    return path.encode(errors=_PATH_DECODING).decode(errors="backslashreplace")
+    shown = path.encode(errors=_PATH_DECODING).decode(errors="backslashreplace")
+    # a raw escape, newline or bidi control in a stored name could restyle, reorder or inject output
+    return _CONTROL_CHARS.sub(lambda char: char[0].encode("unicode_escape").decode(), shown)
 
 
 class CommitIdentity(NamedTuple):
@@ -121,6 +127,7 @@ class CommitIdentity(NamedTuple):
 class DataBranchWrite(NamedTuple):
     commit: str | None
     added: tuple[str, ...]
+    removed: tuple[str, ...] = ()
 
 
 DEFAULT_IDENTITY = CommitIdentity("bake", "bake@localhost")
@@ -129,16 +136,17 @@ _STALE_TIP_REASONS = ("[rejected] (non-fast-forward)", "[rejected] (fetch first)
 # a missing ref makes `git ls-remote --exit-code` exit 2
 _NO_MATCHING_REF = 2
 _UNSAFE_NAME_CHARS = re.compile(r"[\\\x00-\x1f\x7f]")
+_CONTROL_CHARS = re.compile(r"[\x00-\x1f\x7f-\x9f\u061c\u200e\u200f\u2028-\u202e\u2066-\u2069]")
 _SCP_LIKE = re.compile(r"(?:[^@/]+@)?(?P<host>[^:/]+):(?P<path>.*)")
 
 
 class DataBranchError(Exception):
-    def __init__(self, branch: str, detail: str) -> None:
-        super().__init__(
-            f"Could not write to branch '{branch}': {detail}\n"
-            f"If a ruleset or branch protection blocks it, set `{BRANCH_SETTING}` "
+    def __init__(self, branch: str, detail: str, *, hint: bool = True) -> None:
+        advice = (
+            f"\nIf a ruleset or branch protection blocks it, set `{BRANCH_SETTING}` "
             "to a branch name they allow."
         )
+        super().__init__(f"Could not write to branch '{branch}': {detail}{advice if hint else ''}")
         self.branch = branch
 
 
@@ -152,7 +160,7 @@ class OutsideStorageFolderError(ValueError):
     def __init__(self, branch: str, folder: str, paths: list[str]) -> None:
         super().__init__(
             f"Refused to write to branch '{branch}' outside its folder '{folder}/': "
-            + ", ".join(paths)
+            + ", ".join(map(shown_path, paths))
         )
         self.paths = paths
 
@@ -170,6 +178,7 @@ class _Git:
             "GIT_COMMITTER_NAME": identity.name,
             "GIT_COMMITTER_EMAIL": identity.email,
         }
+        self.signs = False
         self.index = scratch / "index"
         self.hooks = scratch / "hooks"
         self.hooks.mkdir()
@@ -182,8 +191,9 @@ class _Git:
         stdin: Path | None = None,
         paths: bool = False,
         stored_paths: bool = False,
+        as_user: bool = False,
     ) -> subprocess.CompletedProcess[str]:
-        env = _scrubbed_git_env() | self.identity
+        env = _scrubbed_git_env() | ({} if as_user else self.identity)
         if index:
             env["GIT_INDEX_FILE"] = str(self.index)
         # Git for Windows' NTFS guard drops a stored backslash path; an add keeps the guard
@@ -210,6 +220,34 @@ class _Git:
                 decode_errors=_PATH_DECODING if paths else "replace",
             )
 
+    def retried(
+        self,
+        *args: str,
+        index: bool = False,
+        stdin: Path | None = None,
+        paths: bool = False,
+        stored_paths: bool = False,
+        as_user: bool = False,
+    ) -> subprocess.CompletedProcess[str]:
+        options = {
+            "index": index,
+            "stdin": stdin,
+            "paths": paths,
+            "stored_paths": stored_paths,
+            "as_user": as_user,
+        }
+        attempts = OBJECT_WRITE_ATTEMPTS if args[0] in _OBJECT_WRITERS else 1
+        attempt = 1
+        result = self.run(*args, **options)
+        while result.returncode != 0 and attempt < attempts and _lost_object_write(result):
+            _backoff(attempt)
+            attempt += 1
+            result = self.run(*args, **options)
+        return result
+
+    def failed(self, command: str, result: subprocess.CompletedProcess[str]) -> NoReturn:
+        raise DataBranchError(self.branch, f"git {command} failed: {result.stderr.strip()}")
+
     def out(
         self,
         *args: str,
@@ -218,9 +256,11 @@ class _Git:
         paths: bool = False,
         stored_paths: bool = False,
     ) -> str:
-        result = self.run(*args, index=index, stdin=stdin, paths=paths, stored_paths=stored_paths)
+        result = self.retried(
+            *args, index=index, stdin=stdin, paths=paths, stored_paths=stored_paths
+        )
         if result.returncode != 0:
-            raise DataBranchError(self.branch, f"git {args[0]} failed: {result.stderr.strip()}")
+            self.failed(args[0], result)
         return result.stdout.strip()
 
     def stdin_file(self, name: str, items: list[str], end: str = "\0") -> Path:
@@ -234,7 +274,7 @@ def write_data_branch(
     branch: str,
     *,
     folder: str,
-    message: str | Callable[[Sequence[str]], str],
+    message: str | Callable[[Sequence[str], Sequence[str]], str],
     add: Mapping[str, Path] | None = None,
     delete: Callable[[TreeEntry], bool] | None = None,
     remote: str = "origin",
@@ -248,6 +288,7 @@ def write_data_branch(
     with tempfile.TemporaryDirectory(prefix="bake-data-branch-") as scratch:
         git = _Git(ctx, cwd or Path.cwd(), Path(scratch), branch, identity)
         _refuse_unsafe_branch(git, remote)
+        _sign_if_configured(git)
         blobs = _hash_blobs(git, add or {})
         for attempt in range(1, MAX_ATTEMPTS + 1):
             tip = _fetch_tip(git, remote)
@@ -377,6 +418,21 @@ def _refuse_rewritten_remote(git: _Git, remote: str) -> None:
             )
 
 
+def _sign_if_configured(git: _Git) -> None:
+    # commit-tree ignores commit.gpgsign, so bake reads it and passes -S itself
+    gpgsign = git.run("config", "--type=bool", "--get", "commit.gpgsign")
+    if gpgsign.returncode == 1:
+        return
+    if gpgsign.returncode != 0:
+        raise DataBranchError(git.branch, _last_line(gpgsign.stderr), hint=False)
+    git.signs = gpgsign.stdout.strip() == "true"
+
+
+def _last_line(stderr: str) -> str:
+    lines = stderr.strip().splitlines()
+    return lines[-1].strip() if lines else "no output from git"
+
+
 def _hash_blobs(git: _Git, add: Mapping[str, Path]) -> dict[str, str]:
     if not add:
         return {}
@@ -406,6 +462,10 @@ def _remote_tip(git: _Git, remote: str) -> str | None:
         raise DataBranchError(
             git.branch, f"git ls-remote failed: {listed.stderr.strip()}"
         ) from None
+
+
+def _lost_object_write(result: subprocess.CompletedProcess[str]) -> bool:
+    return _OBJECT_WRITE_RACE.search(result.stderr) is not None
 
 
 def _backoff(attempt: int) -> None:
@@ -446,16 +506,30 @@ def _commit(
     tip: str | None,
     blobs: Mapping[str, str],
     delete: Callable[[TreeEntry], bool] | None,
-    message: str | Callable[[Sequence[str]], str],
+    message: str | Callable[[Sequence[str], Sequence[str]], str],
 ) -> DataBranchWrite:
     if tip is None and not blobs:
         return NO_WRITE
-    tree, added = _build_tree(git, tip, blobs, delete)
+    tree, added, removed = _build_tree(git, tip, blobs, delete)
     if tip is not None and tree == git.out("rev-parse", f"{tip}^{{tree}}"):
         return NO_WRITE
     parent = ["-p", tip] if tip is not None else []
-    text = message if isinstance(message, str) else message(added)
-    return DataBranchWrite(git.out("commit-tree", tree, *parent, "-m", text), added)
+    text = message if isinstance(message, str) else message(added, removed)
+    if not git.signs:
+        return DataBranchWrite(git.out("commit-tree", tree, *parent, "-m", text), added, removed)
+    # no identity of bake's own: git picks the identity and key as `git commit -S` would
+    signed = git.retried("commit-tree", "-S", tree, *parent, "-m", text, as_user=True)
+    if signed.returncode != 0 and _lost_object_write(signed):
+        git.failed("commit-tree", signed)
+    if signed.returncode != 0:
+        lines = (line.strip().rstrip(":") for line in signed.stderr.splitlines() if line.strip())
+        cause = "; ".join(lines) or "no output from the signer"
+        raise DataBranchError(
+            git.branch,
+            f"git could not sign the commit (commit.gpgsign is true): {cause}",
+            hint=False,
+        )
+    return DataBranchWrite(signed.stdout.strip(), added, removed)
 
 
 def _build_tree(
@@ -463,7 +537,7 @@ def _build_tree(
     tip: str | None,
     blobs: Mapping[str, str],
     delete: Callable[[TreeEntry], bool] | None,
-) -> tuple[str, tuple[str, ...]]:
+) -> tuple[str, tuple[str, ...], tuple[str, ...]]:
     git.index.unlink(missing_ok=True)
     git.out("read-tree", tip if tip is not None else "--empty", index=True, stored_paths=True)
     held = _tree_entries(git, tip) if tip is not None else {}
@@ -481,7 +555,7 @@ def _build_tree(
         git.out("update-index", "--add", "-z", "--index-info", index=True, stdin=stdin)
     tree = git.out("write-tree", index=True)
     _refuse_unasked_changes(git, tree, (kept - set(removals)) | set(blobs), blobs)
-    return tree, tuple(path for path in blobs if path not in kept)
+    return tree, tuple(path for path in blobs if path not in kept), tuple(removals)
 
 
 def _refuse_changed_paths(git: _Git, tip: str, blobs: Mapping[str, str]) -> None:
@@ -506,11 +580,11 @@ def _refuse_unasked_changes(
     actual = _tree_paths(git, tree)
     problems = []
     if invalid := [path for path in blobs if path not in actual]:
-        problems.append(f"not a valid path in a git tree: {', '.join(invalid)}")
+        problems.append(f"not a valid path in a git tree: {', '.join(map(shown_path, invalid))}")
     if removed := sorted(expected - actual - set(blobs)):
-        problems.append(f"git removed paths not asked for: {', '.join(removed)}")
+        problems.append(f"git removed paths not asked for: {', '.join(map(shown_path, removed))}")
     if extra := sorted(actual - expected):
-        problems.append(f"git added paths not asked for: {', '.join(extra)}")
+        problems.append(f"git added paths not asked for: {', '.join(map(shown_path, extra))}")
     if problems:
         raise DataBranchError(git.branch, "; ".join(problems))
 

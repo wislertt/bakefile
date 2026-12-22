@@ -3,6 +3,7 @@ from pathlib import Path
 
 import pytest
 
+from bake.cli.common.context import context
 from bakelib.spaces.base.ci_context import CiRun
 from bakelib.spaces.github_actions.ci_context import (
     EVENT_PATH_ENV,
@@ -139,3 +140,43 @@ class TestPullRequestHeadSha:
             event_file.write_text(content)
 
         assert GitHubActionsContext().pull_request_head_sha() is None
+
+
+@pytest.mark.usefixtures("github_env")
+class TestPullRequestLookup:
+    def test_a_branch_deploy_looks_for_pull_requests_into_its_branch(self) -> None:
+        lookup = GitHubActionsContext().pull_request_lookup(
+            context(), repo="octo/widgets", ref="refs/heads/release"
+        )
+
+        assert (lookup.repo, lookup.host, lookup.branch) == (
+            "octo/widgets",
+            "github.com",
+            "release",
+        )
+
+    def test_a_tag_deploy_takes_the_default_branch_from_the_event_payload(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        path = tmp_path / "event.json"
+        path.write_text(json.dumps({"repository": {"default_branch": "trunk"}}))
+        monkeypatch.setenv(EVENT_PATH_ENV, str(path))
+
+        lookup = GitHubActionsContext().pull_request_lookup(
+            context(), repo="octo/widgets", ref="refs/tags/v1.0.0"
+        )
+
+        assert (lookup.branch, lookup.unavailable) == ("trunk", None)
+
+    def test_a_tag_deploy_with_no_payload_has_no_lookup(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.delenv(EVENT_PATH_ENV, raising=False)
+
+        lookup = GitHubActionsContext().pull_request_lookup(
+            context(), repo="octo/widgets", ref="refs/tags/v1.0.0"
+        )
+
+        assert lookup.unavailable == (
+            "refs/tags/v1.0.0 names no branch and the default branch is unknown"
+        )

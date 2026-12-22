@@ -1,5 +1,6 @@
 import pytest
 
+from bake.cli.common.context import context as bake_context
 from bake.utils.settings import bake_settings
 from bakelib.spaces.base import BaseSpace
 from bakelib.spaces.base.ci_context import NO_CI_CONTEXT, CiContext, CiRun
@@ -24,6 +25,7 @@ def test_another_ci_s_context_needs_only_its_run() -> None:
     assert context.from_pull_request("push") is False
     assert context.from_pull_request("") is None
     assert context.pull_request_head_sha() is None
+    assert context.pull_request_lookup(bake_context(), repo="g/w", ref="refs/heads/main") is None
 
 
 def test_outside_ci_the_context_is_empty() -> None:

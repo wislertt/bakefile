@@ -1,9 +1,18 @@
 import json
 import os
 from pathlib import Path
+from typing import TYPE_CHECKING, Any
 
 from bakelib.spaces.base.ci_context import CiContext, CiRun
+from bakelib.spaces.github_actions.pull_requests import (
+    GITHUB_PULL_REQUEST_REF,
+    GitHubPullRequests,
+    github_pull_requests,
+)
 from bakelib.utils.data_branch import CommitIdentity
+
+if TYPE_CHECKING:
+    from bake import Context
 
 GITHUB_ACTIONS_BOT = CommitIdentity(
     "github-actions[bot]", "41898282+github-actions[bot]@users.noreply.github.com"
@@ -31,7 +40,7 @@ def is_github_pull_request(event_name: str) -> bool:
 
 class GitHubActionsContext(CiContext):
     committer = GITHUB_ACTIONS_BOT
-    pull_request_ref = "refs/pull/{number}/head"
+    pull_request_ref = GITHUB_PULL_REQUEST_REF
 
     def run(self) -> CiRun:
         values: dict[str, str] = {}
@@ -59,12 +68,26 @@ class GitHubActionsContext(CiContext):
         # zerv versions a pull request run from its head, while it checks out the merge commit
         if not self.is_pull_request(os.environ.get("GITHUB_EVENT_NAME", "")):
             return None
-        path = os.environ.get(EVENT_PATH_ENV)
-        if not path:
-            return None
-        try:
-            payload = json.loads(Path(path).read_text(encoding="utf-8"))
-            sha = payload["pull_request"]["head"]["sha"]
-        except (OSError, ValueError, KeyError, TypeError):
-            return None
-        return sha if isinstance(sha, str) else None
+        return _event_field("pull_request", "head", "sha")
+
+    def pull_request_lookup(self, ctx: "Context", *, repo: str, ref: str) -> GitHubPullRequests:
+        return github_pull_requests(
+            ctx,
+            repo=repo,
+            ref=ref,
+            server_url=self.run().server_url,
+            default_branch=_event_field("repository", "default_branch"),
+        )
+
+
+def _event_field(*keys: str) -> str | None:
+    path = os.environ.get(EVENT_PATH_ENV)
+    if not path:
+        return None
+    try:
+        value: Any = json.loads(Path(path).read_text(encoding="utf-8"))
+        for key in keys:
+            value = value[key]
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+    return value if isinstance(value, str) else None

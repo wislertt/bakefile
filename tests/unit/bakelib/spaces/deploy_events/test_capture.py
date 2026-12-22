@@ -45,6 +45,7 @@ from bakelib.spaces.deploy_events.event import Change, DeployEvent
 from bakelib.spaces.deploy_events.record import STAMP_FORMAT, storage_path
 from bakelib.spaces.deploy_events.root_checks import RootCheckStep
 from bakelib.spaces.github_actions.ci_context import GITHUB_ACTIONS_BOT, GitHubActionsContext
+from bakelib.spaces.github_actions.pull_requests import GitHubPullRequests
 from bakelib.spaces.lib.publisher import Publisher
 from bakelib.spaces.lib.space import BaseLibSpace
 from bakelib.utils.data_branch import DEFAULT_IDENTITY
@@ -432,7 +433,9 @@ class TestLeadTime:
 
         assert result.exit_code == 0, result.output
         github.assert_called_once()
-        assert github.call_args.kwargs == {
+        kwargs = dict(github.call_args.kwargs)
+        lookup = kwargs.pop("pull_requests")
+        assert kwargs == {
             "head": SHA,
             "unit": "default",
             "env": "pypi",
@@ -440,6 +443,8 @@ class TestLeadTime:
             "pull_request_ref": "refs/pull/{number}/head",
             "production": True,
         }
+        assert isinstance(lookup, GitHubPullRequests)
+        assert (lookup.repo, lookup.host, lookup.branch) == ("octo/widgets", "github.com", "main")
 
     def test_the_branch_setting_names_where_deploys_are_read(
         self, real_ctx: Context, github: MagicMock
@@ -483,6 +488,7 @@ class TestLeadTime:
             "branch": "bake-data",
             "pull_request_ref": "refs/pull/{number}/head",
             "production": False,
+            "pull_requests": None,
         }
         ((event),) = _events()
         assert (event["production"], event["range_start"], event["lead_time_source"]) == (
@@ -1264,6 +1270,8 @@ class TestOtherCi:
 
         assert result.exit_code == 0, result.output
         assert github.call_args.kwargs["pull_request_ref"] is None
+        assert github.call_args.kwargs["production"] is True
+        assert github.call_args.kwargs["pull_requests"] is None
 
     @pytest.mark.usefixtures("plain_ci")
     def test_a_bad_run_url_writes_the_event_with_it_empty(self, real_ctx: Context) -> None:
@@ -1322,7 +1330,24 @@ def test_an_inherited_git_dir_does_not_change_the_repo_sha_or_ref(
 
     assert capture_module._checked_out_sha(ctx) == real
     assert (run.repo, run.ref) == ("octo/widgets", "refs/heads/main")
+    lookup = source_module.GitRunContext(ctx).pull_request_lookup(ctx, repo=run.repo, ref=run.ref)
+    assert lookup is not None
+    assert (lookup.host, lookup.branch) == ("github.com", "main")
     assert source_module.has_tracked_changes(ctx) is False
+
+
+@pytest.mark.parametrize("url", ["git@gitlab.com:group/widgets.git", None])
+def test_outside_github_a_local_deploy_has_no_pull_request_lookup(
+    monkeypatch: pytest.MonkeyPatch, url: str | None
+) -> None:
+    monkeypatch.setattr(source_module, "_git", _fake_git(url, "refs/heads/main"))
+    ctx = context()
+
+    lookup = source_module.GitRunContext(ctx).pull_request_lookup(
+        ctx, repo="group/widgets", ref="refs/heads/main"
+    )
+
+    assert lookup is None
 
 
 @pytest.mark.usefixtures("two_repos")

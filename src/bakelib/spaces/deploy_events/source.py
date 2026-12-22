@@ -4,12 +4,14 @@ from pathlib import Path, PurePath
 from bake import Context
 from bake.utils.settings import bake_settings
 from bakelib.spaces.base.ci_context import CiContext, CiRun
+from bakelib.spaces.github_actions.pull_requests import GitHubPullRequests, github_pull_requests
 from bakelib.utils.data_branch import remote_location, run_git
 
 from .event import EventSource
 from .record import PENDING_FOLDER
 
 ORIGIN = "origin"
+GITHUB_HOST = "github.com"
 # a path with no host, such as a bare repo on disk, names the repo by its last two folders
 _LOCAL_REPO_PARTS = 2
 
@@ -62,6 +64,15 @@ class GitRunContext(CiContext):
     def from_pull_request(self, event_name: str) -> bool | None:
         _ = event_name
         return False
+
+    # gh reads the user's login; another forge's origin has no pull requests gh can find
+    def pull_request_lookup(
+        self, ctx: Context, *, repo: str, ref: str
+    ) -> GitHubPullRequests | None:
+        url = _git(ctx, "config", "--get", f"remote.{ORIGIN}.url")
+        if not url or remote_location(url)[0] != GITHUB_HOST:
+            return None
+        return github_pull_requests(ctx, repo=repo, ref=ref, server_url="")
 
 
 def recording_context(ctx: Context, ci: CiContext) -> tuple[EventSource, CiContext]:

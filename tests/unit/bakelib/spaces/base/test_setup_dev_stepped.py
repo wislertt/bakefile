@@ -32,6 +32,7 @@ from bakelib import (
 )
 from bakelib.bakebooks.misc import clean
 from bakelib.spaces.base.steps import PLATFORM_PHASE, SetupDevTier
+from tests.utils.misc import write_pyproject
 from tests.utils.stepped import (
     ConfiguredDvcSpace,
     ManagedPythonSpace,
@@ -57,6 +58,7 @@ UV_SYNC = "uv sync --all-extras --all-groups --frozen"
 @pytest.fixture(autouse=True)
 def project(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     monkeypatch.chdir(tmp_path)
+    write_pyproject(tmp_path)
     return tmp_path
 
 
@@ -440,7 +442,7 @@ def test_setup_dev_syncs_managed_content_before_the_platform_and_tools_steps(
         < err.index("mise install")
         < err.index("clean -fdX")
     )
-    assert list(project.iterdir()) == []
+    assert [path.name for path in project.iterdir()] == ["pyproject.toml"]
 
 
 def test_setup_dev_runs_the_built_in_project_steps_in_order(

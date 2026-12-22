@@ -38,6 +38,7 @@ from bakelib.utils import Fetch
 from bakelib.utils.gitignore import TemplateNotFoundError, Upstream, read_section
 from tests.unit.bakelib.spaces.base import managed_fixtures
 from tests.utils.cli import exit_code
+from tests.utils.misc import write_pyproject
 from tests.utils.post_update import PostUpdateProcess
 
 HEADER = "managed by bakefile; run `bake mc view <path>` to see what you may edit"
@@ -2888,6 +2889,10 @@ STEPS_WORKFLOWS = [
 
 
 class TestWorkflows:
+    @pytest.fixture(autouse=True)
+    def python_project(self, project: Path) -> None:
+        write_pyproject(project)
+
     def test_security_workflow_scans_with_trivy_and_gitleaks(
         self, ctx: Context, project: Path
     ) -> None:

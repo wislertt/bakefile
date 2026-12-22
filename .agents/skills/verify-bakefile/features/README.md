@@ -59,7 +59,7 @@ Each feature file starts with an H1 title and one paragraph on the user-visible 
 |                                         | `deploy-plan`        | drive                                                                    |
 | [Deploy events](./deploy-events.md)     | `de-adopt`           | drive                                                                    |
 |                                         | `de-capture`         | drive                                                                    |
-|                                         | `de-record`          | drive                                                                    |
+|                                         | `de-pending`         | drive                                                                    |
 |                                         | `de-report`          | drive                                                                    |
 |                                         | `de-regressed-in`    | drive                                                                    |
 |                                         | `de-units`           | drive                                                                    |

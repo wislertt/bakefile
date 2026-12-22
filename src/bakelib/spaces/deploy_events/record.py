@@ -31,7 +31,7 @@ def count_phrase(count: int) -> str:
     return f"{count} deploy event{'' if count == 1 else 's'}"
 
 
-def _commit_message(added: Sequence[str]) -> str:
+def _commit_message(added: Sequence[str], _removed: Sequence[str]) -> str:
     return f"chore(deploy-events): record {count_phrase(len(added))}"
 
 

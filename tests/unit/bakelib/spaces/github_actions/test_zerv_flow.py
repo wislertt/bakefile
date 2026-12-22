@@ -12,6 +12,7 @@ from unittest.mock import patch
 import pytest
 import yaml
 
+from bake._typer_compat import get_current_context
 from bake.cli.common.context import context
 from bake.ui.logger import strip_ansi
 from bakelib.managed_content import ManagedContentError, ManagedFile
@@ -549,7 +550,7 @@ class TestDeclaringJobs:
 
         assert "'renamed'" in err
         assert "'checks'" in err
-        assert list(tmp_path.iterdir()) == []
+        assert [path.name for path in tmp_path.iterdir()] == ["pyproject.toml"]
 
     def test_a_job_twice_in_one_section_fails_naming_the_section_and_the_job(
         self, tmp_path: Path, capsys: pytest.CaptureFixture
@@ -558,7 +559,7 @@ class TestDeclaringJobs:
 
         assert "'test'" in err
         assert "twice in section 'checks'" in err
-        assert list(tmp_path.iterdir()) == []
+        assert [path.name for path in tmp_path.iterdir()] == ["pyproject.toml"]
 
     @pytest.mark.parametrize(
         ("space_cls", "path"), [(ClaimsFlowPath, CI), (ClaimsReleaserc, ".releaserc.mjs")]
@@ -644,7 +645,7 @@ class TestDeclaringJobs:
         assert "'test'" in err
         assert "checks" in err
         assert "extra" in err
-        assert list(tmp_path.iterdir()) == []
+        assert [path.name for path in tmp_path.iterdir()] == ["pyproject.toml"]
 
 
 def _versioning_jobs(text: str) -> str:
@@ -1410,7 +1411,7 @@ class TestOneOwnerPerJob:
         assert "'a-b'" in err
         assert "'a_b'" in err
         assert "'pin_a_b_company_lint_yml'" in err
-        assert list(tmp_path.iterdir()) == []
+        assert [path.name for path in tmp_path.iterdir()] == ["pyproject.toml"]
 
     def test_declared_jobs_in_two_sections_fail_before_the_lock_is_read(
         self, tmp_path: Path, capsys: pytest.CaptureFixture
@@ -3150,6 +3151,17 @@ class TestDeployEvents:
         assert f"contents: write # {EVENTS_WHY}" in text
         assert "deploy-event" not in text
 
+    @pytest.mark.parametrize("path", [CI, CD])
+    def test_each_deploy_step_may_look_up_pull_requests_through_gh(
+        self, tmp_path: Path, path: str
+    ) -> None:
+        workflow = yaml.safe_load(_sync(RecordsBakefileDeploys, tmp_path)[path])
+
+        for job in _deploy_jobs_of(workflow).values():
+            assert job["permissions"]["pull-requests"] == "read"
+            assert _step(job, "deploy")["env"]["GH_TOKEN"] == "${{ github.token }}"
+            assert "GH_TOKEN" not in _step(job, "check-deploy").get("env", {})
+
     def test_an_invalid_unit_fails_the_sync_naming_the_fix(
         self, tmp_path: Path, capsys: pytest.CaptureFixture[str]
     ) -> None:
@@ -3218,6 +3230,8 @@ class TestDeployEvents:
         (job,) = workflow["jobs"].values()
         assert "permissions" not in job
         assert cd["jobs"]["deploy-crates"]["permissions"]["contents"] == "write"
+        assert cd["jobs"]["deploy-crates"]["permissions"]["pull-requests"] == "read"
+        assert _step(job, "deploy")["env"]["GH_TOKEN"] == "${{ github.token }}"
         assert _step(job, "checkout")["with"] == {"fetch-depth": 0, "filter": "blob:none"}
         assert "record-event" not in cd["jobs"]
 
@@ -3247,7 +3261,28 @@ class TestDeployEvents:
     def test_a_dry_run_deploy_job_records_nothing_so_holds_no_write(self, tmp_path: Path) -> None:
         ci = yaml.safe_load(_sync(RecordsCratesDryRun, tmp_path)[CI])
 
-        assert ci["jobs"]["deploy-crates"]["permissions"].get("contents", "read") == "read"
+        job = ci["jobs"]["deploy-crates"]
+        assert job["permissions"].get("contents", "read") == "read"
+        assert "pull-requests" not in job["permissions"]
+
+    @pytest.mark.parametrize("path", [REGRESSED_IN_WORKFLOW, DEPLOY_REPORT_WORKFLOW])
+    @pytest.mark.parametrize(("standalone", "installs"), [(False, True), (True, False)])
+    def test_only_a_project_level_bakebook_installs_the_project_before_bake_runs(
+        self, tmp_path: Path, path: str, standalone: bool, installs: bool
+    ) -> None:
+        header = '# /// script\n# dependencies = ["bakefile"]\n# ///\n' if standalone else ""
+        bakefile = tmp_path / "bakefile.py"
+        bakefile.write_text(f"{header}from bakelib import PythonSpace\n")
+        with in_project(tmp_path):
+            get_current_context().obj.bakefile_path = bakefile
+            RecordsBakefileDeploys().managed_content_sync()
+        files = files_of(tmp_path)
+
+        (job,) = yaml.safe_load(files[path])["jobs"].values()
+        steps = [step["name"] for step in job["steps"]]
+        assert ("install-dependencies" in steps) is installs
+        assert "setup-mise" in steps
+        assert "uv sync --all-extras --all-groups --frozen" in files[TEST_WORKFLOW]
 
     def test_the_regressed_in_check_reads_the_pull_request_from_env(self, tmp_path: Path) -> None:
         workflow = yaml.safe_load(_sync(RecordsBakefileDeploys, tmp_path)[REGRESSED_IN_WORKFLOW])
