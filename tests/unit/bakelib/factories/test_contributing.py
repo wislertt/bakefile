@@ -104,6 +104,21 @@ class TestContributing:
         assert path.read_text(encoding="utf-8").endswith(f"{CONTRIBUTING_MORE}{edited}")
         assert _editable(project, CONTRIBUTING) == {"repo": edited}
 
+    def test_an_introduction_above_read_first_survives_a_resync(self, project: Path) -> None:
+        _bake(project, "mc", "sync")
+        path = project / CONTRIBUTING
+        intro = "Solutions are welcome in any language.\n\nOpen an issue first.\n\n"
+        introduced = path.read_text(encoding="utf-8").replace(
+            "# Contributing\n\n", f"# Contributing\n\n{intro}"
+        )
+        path.write_text(introduced, encoding="utf-8")
+
+        result = _bake(project, "mc", "sync")
+
+        assert result.exit_code == 0, result.output
+        assert path.read_text(encoding="utf-8") == introduced
+        assert _editable(project, CONTRIBUTING) == {"intro": intro}
+
     def test_a_tracker_variant_that_fills_no_seam_gets_no_tickets_part(self, project: Path) -> None:
         result = _bake(project, "mc", "sync", bakebook=SilentTrackerBakebook)
 
