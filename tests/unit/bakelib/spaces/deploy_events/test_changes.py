@@ -45,6 +45,7 @@ class FakeGit:
         self.commands: list[tuple[str, ...]] = []
         self.fetched: dict[tuple[str, ...], str] = {}
         self.fetch_head = ""
+        self.stalled: set[tuple[str, ...]] = set()
 
     def on(self, *args: str, out: str = "", code: int = 0, fetches: str = "") -> None:
         self.replies[args] = (code, out)
@@ -54,6 +55,8 @@ class FakeGit:
         cmd = without_git_options(cmd)
         args = tuple(self.fetch_head if arg == "FETCH_HEAD" else arg for arg in cmd[1:])
         self.commands.append(args)
+        if args in self.stalled:
+            raise subprocess.TimeoutExpired(cmd, 60)
         self.fetch_head = self.fetched.get(args) or self.fetch_head
         if args[0] == "interpret-trailers":
             body = Path(args[-1]).read_text(encoding="utf-8")
@@ -787,6 +790,39 @@ def test_a_failed_sub_pull_request_fetch_leaves_the_change_without_a_time(
     assert shipped.warnings == (
         f"pull request #21 of {COMMIT[:7]} could not be fetched, so its change has no time",
     )
+
+
+@pytest.mark.parametrize(
+    "stalled",
+    [
+        ("fetch", "--quiet", "--no-tags", UPLOAD_PACK, "origin", "refs/pull/7/head"),
+        ("log", "--format=%at%x00%P%x00%s", PR_TIP, f"^{PARENT}"),
+    ],
+    ids=["fetch", "log"],
+)
+def test_a_pull_request_that_times_out_keeps_the_fixes_and_skips_the_later_fetches(
+    tmp_path: Path, git: FakeGit, stalled: tuple[str, ...]
+) -> None:
+    fixed = "fix: parser (#8)\n\nRegressed-in: v1.2.0"
+    commits = _range_of(git, "feat: a (#7)", fixed)
+    git.trailers = {f"{fixed}\n": "Regressed-in: v1.2.0\n"}
+    _pull_request(git, 7, PR_TIP, PARENT)
+    git.stalled = {stalled}
+
+    shipped = _shipped(tmp_path)
+
+    assert shipped.fixes == ("v1.2.0",)
+    assert shipped.changes == (
+        Change(pr=7, first_commit_time=None, source="pull-request"),
+        Change(pr=8, first_commit_time=None, source="pull-request"),
+    )
+    assert shipped.warnings == (
+        f"pull request #7 of {commits[0][:7]} could not be fetched within 60 seconds, "
+        "so its change has no time",
+        f"pull request #8 of {commits[1][:7]} was not fetched after an earlier timeout, "
+        "so its change has no time",
+    )
+    assert [args[-1] for args in git.commands if args[0] == "fetch"] == ["refs/pull/7/head"]
 
 
 def test_a_failed_git_log_of_a_pull_request_still_raises(tmp_path: Path, git: FakeGit) -> None:

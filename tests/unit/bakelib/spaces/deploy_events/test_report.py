@@ -1201,6 +1201,8 @@ def test_report_renders_every_metric_and_note() -> None:
         "| Rework rate | 33% (1 of 3) |\n"
         "\n"
         "- Left out of lead time: 1 deploy with `lead_time_source: none`.\n"
+        "- Fixes unknown: 1 deploy with `lead_time_source: none`, "
+        "so the change fail rate may be too low.\n"
         "- Left out of lead time: 1 change with no first-commit time.\n"
         "- Not recovered yet: 1.0.2.\n"
         "\n"

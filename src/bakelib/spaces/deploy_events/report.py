@@ -733,13 +733,22 @@ def _note(*parts: str | Code) -> Note:
     return Note(parts)
 
 
-def _notes(metrics: DoraMetrics) -> list[Note]:
+def _notes(metrics: DoraMetrics, *, production: bool) -> list[Note]:
     notes = []
     if metrics.deploys_without_lead_time:
         deploys = _plural(metrics.deploys_without_lead_time, "deploy", "deploys")
         notes.append(
             _note(f"Left out of lead time: {deploys} with ", Code("lead_time_source: none"), ".")
         )
+        # a non-production table counts no fixes
+        if production:
+            notes.append(
+                _note(
+                    f"Fixes unknown: {deploys} with ",
+                    Code("lead_time_source: none"),
+                    ", so the change fail rate may be too low.",
+                )
+            )
     if metrics.changes_without_time:
         changes = _plural(metrics.changes_without_time, "change", "changes")
         notes.append(_note(f"Left out of lead time: {changes} with no first-commit time."))
@@ -818,7 +827,8 @@ def build_report(
         metrics = dora_metrics(held, period, fix_window, production=production, versions=versions)
         heading = f"{pair.unit} / {pair.env}"
         label = "production" if production else _non_production_label(events, pair, period)
-        return MetricsTable(heading, production, _metrics(metrics), tuple(_notes(metrics)), label)
+        notes = tuple(_notes(metrics, production=production))
+        return MetricsTable(heading, production, _metrics(metrics), notes, label)
 
     released = {
         pair_of(event)

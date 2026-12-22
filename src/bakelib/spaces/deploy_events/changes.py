@@ -33,9 +33,10 @@ class ShippedChanges:
 
 
 class _PullRequestFetchError(Exception):
-    def __init__(self, number: str) -> None:
-        super().__init__(number)
+    def __init__(self, number: str, problem: str = "could not be fetched") -> None:
+        super().__init__(number, problem)
         self.number = number
+        self.problem = problem
 
 
 @dataclass(frozen=True)
@@ -50,6 +51,7 @@ class Git:
     def __init__(self, ctx: Context, pull_request_ref: str | None = None) -> None:
         self.ctx = ctx
         self.pull_request_ref = pull_request_ref
+        self.pull_request_timed_out = False
         self.warnings: list[str] = []
 
     def run(self, *args: str, check: bool = True) -> subprocess.CompletedProcess[str]:
@@ -279,7 +281,7 @@ def _first_commit_time(git: Git, commit: _Commit, number: int) -> datetime | Non
         )
     except _PullRequestFetchError as missing:
         git.warnings.append(
-            f"pull request #{missing.number} of {commit.sha[:7]} could not be fetched, "
+            f"pull request #{missing.number} of {commit.sha[:7]} {missing.problem}, "
             "so its change has no time"
         )
         return None
@@ -289,10 +291,21 @@ def _first_commit_time(git: Git, commit: _Commit, number: int) -> datetime | Non
 def _pull_request_times(
     git: Git, ref: str, number: str, base: list[str], *, follow_sub_prs: bool
 ) -> list[datetime]:
-    fetched = git.run(*_FETCH, ref.format(number=number), check=False)
-    if fetched.returncode:
-        raise _PullRequestFetchError(number)
-    rows = git.lines("log", "--format=%at%x00%P%x00%s", "FETCH_HEAD", *(f"^{p}" for p in base[:1]))
+    # each fetch from a stalled remote waits the whole limit, so a few would outlast the job
+    if git.pull_request_timed_out:
+        raise _PullRequestFetchError(number, "was not fetched after an earlier timeout")
+    try:
+        fetched = git.run(*_FETCH, ref.format(number=number), check=False)
+        if fetched.returncode:
+            raise _PullRequestFetchError(number)
+        rows = git.lines(
+            "log", "--format=%at%x00%P%x00%s", "FETCH_HEAD", *(f"^{p}" for p in base[:1])
+        )
+    except subprocess.TimeoutExpired as exc:
+        git.pull_request_timed_out = True
+        raise _PullRequestFetchError(
+            number, f"could not be fetched within {exc.timeout:g} seconds"
+        ) from None
     times = []
     for row in rows:
         at, parents, subject = row.split("\0", 2)

@@ -79,6 +79,7 @@ def test_the_report_lists_notes_and_only_the_sources_seen(
         "================ Deploy report 2026-12: Final figures ================\n"
     )
     assert "  - Left out of lead time: 1 deploy with lead_time_source: none.\n" in out
+    assert "  - Fixes unknown: 1 deploy with lead_time_source: none" in out
     assert (
         "  Env     From default branch    From PRs\n  pypi                      2           0\n"
         in out
