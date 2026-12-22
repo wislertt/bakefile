@@ -4,7 +4,12 @@ const types = ["feat", "fix", "chore", "docs", "style", "refactor", "perf", "tes
 const types_glob = `{${types.join(",")}}`
 
 // the angular preset's own pattern has no "!", so a "feat(scope)!:" header would parse with no type and release nothing
-const parserOpts = { headerPattern: /^(\w*)(?:\((.*)\))?!?: (.*)$/ }
+// a "!" header lists under breaking changes; the parser semantic-release ships links any "#word", such as "#N", as an issue
+const parserOpts = {
+    headerPattern: /^(\w*)(?:\((.*)\))?!?: (.*)$/,
+    breakingHeaderPattern: /^(\w*)(?:\((.*)\))?!: (.*)$/,
+    issuePrefixes: [/#(?=\d)/],
+}
 
 export default {
     branches: ["main"],

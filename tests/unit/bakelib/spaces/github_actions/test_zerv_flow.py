@@ -3973,3 +3973,30 @@ class TestReleasercHeaderPattern:
 
         assert match is not None
         assert match.groups() == parts
+
+    @pytest.mark.parametrize(
+        ("header", "breaking"),
+        [
+            ("feat(bakelib)!: drop the old hooks", True),
+            ("feat!: drop the old hooks", True),
+            ("fix(ui): keep the live area", False),
+        ],
+    )
+    def test_only_a_header_with_a_bang_lists_as_a_breaking_change(
+        self, tmp_path: Path, header: str, breaking: bool
+    ) -> None:
+        text = _sync(FlowOnly, tmp_path)[".releaserc.mjs"]
+        found = re.search(r"breakingHeaderPattern: /([^\n]+?)/,", text)
+        assert found is not None
+
+        assert bool(re.match(found.group(1), header)) is breaking
+
+    @pytest.mark.parametrize(("mention", "issue"), [("#280", True), ("#N", False), ("#abc", False)])
+    def test_only_a_numbered_mention_links_as_an_issue(
+        self, tmp_path: Path, mention: str, issue: bool
+    ) -> None:
+        text = _sync(FlowOnly, tmp_path)[".releaserc.mjs"]
+        found = re.search(r"issuePrefixes: \[/([^\n]+?)/\]", text)
+        assert found is not None
+
+        assert bool(re.match(found.group(1), mention)) is issue
