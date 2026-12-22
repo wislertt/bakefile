@@ -828,6 +828,24 @@ def test_a_server_refusing_the_tip_sha_is_read_by_branch_name(tmp_path: Path, gi
     assert fetch_storage_tip(Git(context(chdir=tmp_path)), BRANCH) == moved
 
 
+def test_a_stalled_storage_read_stops_at_the_first_time_limit(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ctx = context(chdir=tmp_path)
+    limits: list[float | None] = []
+
+    def stalled(cmd: list[str], **kwargs: Any) -> subprocess.CompletedProcess[str]:
+        limits.append(kwargs.get("timeout"))
+        raise subprocess.TimeoutExpired(cmd, 60)
+
+    monkeypatch.setattr(ctx, "run", stalled)
+
+    with pytest.raises(subprocess.TimeoutExpired, match="git ls-remote"):
+        fetch_storage_tip(Git(ctx), BRANCH)
+
+    assert limits == [60]
+
+
 def test_a_squash_commit_without_a_number_is_linked_by_the_lookup(
     tmp_path: Path, git: FakeGit
 ) -> None:

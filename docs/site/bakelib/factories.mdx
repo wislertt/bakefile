@@ -47,7 +47,7 @@ The other files are written with default blocks, so review the diff. After a for
 | `CODING_STANDARDS.md`                 | The opening, **Comments**, **Prose**                                  | `body`                       |
 | `docs/agents/pstack/comment-sicko.md` | The comment rules a review applies, one comment at a time             |                              |
 | `docs/agents/pstack/unslop.md`        | The prose rules for docs, commit messages, PR bodies and tickets      |                              |
-| `CONTRIBUTING.md`                     | **Read first**, **Setup and checks**, **Workflow**, **Tickets**       | `repo`                       |
+| `CONTRIBUTING.md`                     | **Read first**, **Setup and checks**, **Workflow**, **Tickets**       | `intro`, `repo`              |
 | `docs/agents/steering.md`             | Steering rules, retro steps, **Steering map**                         | `repo`                       |
 | `docs/agents/debrief.md`              | The debrief format and labels, and where debriefs go                  |                              |
 | `docs/agents/domain.md`               | How agents read the glossaries and `docs/adr/`                        |                              |
@@ -66,12 +66,13 @@ The other files are written with default blocks, so review the diff. After a for
 
 It also fills the tracker lines of `AGENTS.md`, `CONTRIBUTING.md` and `docs/agents/steering.md`. Its two docs have no editable block: `bake lint` reports a hand edit as drift and `bake mc sync` restores the file.
 
-The editable blocks hold what only your repo knows. A fresh repo gets a short stub in each.
+The editable blocks hold what only your repo knows. A fresh repo gets a short stub in each, except the `intro` of `CONTRIBUTING.md`, which starts empty.
 
 - `AGENTS.md`, `intro`: what the repo is, in one to three sentences.
 - `AGENTS.md`, `pointers`, under **Read before**: your pointers ("Read `path` before case", one case per line).
 - `AGENTS.md`, `rules`, under bake's **Rules**: your rules, one line each, verb first, with the exact command where one exists. A section of your own (`##` heading) goes in a doc behind a pointer instead; inside `rules`, a `###` heading may group many rules.
 - `CODING_STANDARDS.md`, `body`: your own standards.
+- `CONTRIBUTING.md`, `intro`, above **Read first**: an opening for contributors, when your repo needs one.
 - `CONTRIBUTING.md`, `repo`, under **More to read**: links to your own docs, such as architecture, tests and maintainer procedures.
 - `docs/agents/steering.md`, `repo`: the Steering map rows of your own docs.
 - `GLOSSARY-MAP.md`, `repo`: your own glossaries, by default the root `GLOSSARY.md`.

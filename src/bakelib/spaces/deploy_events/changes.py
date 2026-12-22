@@ -6,7 +6,7 @@ from datetime import UTC, datetime
 from bake import Context
 from bakelib.spaces.base.ci_context import PullRequestLookup, PullRequestLookupError
 from bakelib.spaces.github_actions.ci_context import is_github_pull_request
-from bakelib.utils.data_branch import UPLOAD_PACK, branch_tip, run_git
+from bakelib.utils.data_branch import GIT_TIMEOUT_SECONDS, UPLOAD_PACK, branch_tip, run_git
 
 from .event import Change, DeployEvent, OlderFormatError, check_run_id, is_fix
 from .record import STORAGE_FOLDER, older_format_notes
@@ -54,7 +54,7 @@ class Git:
 
     def run(self, *args: str, check: bool = True) -> subprocess.CompletedProcess[str]:
         # scrubbed, so a replace ref shows no other events and no inherited setting runs a program
-        return run_git(self.ctx, *args, check=check)
+        return run_git(self.ctx, *args, check=check, timeout=GIT_TIMEOUT_SECONDS)
 
     def out(self, *args: str) -> str:
         return (self.run(*args).stdout or "").strip()

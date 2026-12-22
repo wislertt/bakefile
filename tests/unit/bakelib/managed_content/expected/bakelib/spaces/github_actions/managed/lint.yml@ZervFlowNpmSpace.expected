@@ -41,6 +41,8 @@ jobs:
               run: npm ci --ignore-scripts
 
             - name: run-lint
+              env:
+                  GITHUB_TOKEN: ${{ github.token }}
               run: bake lint --all-tiers
 
     # additional jobs

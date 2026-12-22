@@ -6,6 +6,7 @@ import time
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -1047,6 +1048,73 @@ def test_unreachable_remote_stops_with_git_message(
 
     with pytest.raises(DataBranchError, match="could not read from remote"):
         write(tmp_path, fake, monkeypatch, add={"deploys/a.json": source})
+
+
+class StalledGit(FakeGit):
+    def __init__(self, stalled: str, **options: Any) -> None:
+        super().__init__(**options)
+        self.stalled = stalled
+
+    def _answer(self, args: list[str], stdin: str) -> subprocess.CompletedProcess[str]:
+        _, options, _ = self.calls[-1]
+        if args[0] == self.stalled and (timeout := options.get("timeout")) is not None:
+            raise subprocess.TimeoutExpired(options["cmd"], timeout)
+        return super()._answer(args, stdin)
+
+
+@pytest.mark.parametrize("command", ["ls-remote", "fetch", "push"])
+def test_a_stalled_remote_stops_the_write_at_the_first_time_limit(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    source: Path,
+    sleeps: list[float],
+    command: str,
+) -> None:
+    fake = StalledGit(command)
+
+    with pytest.raises(DataBranchError, match=f"git {command} timed out after 60 seconds"):
+        write(tmp_path, fake, monkeypatch, add={"deploys/a.json": source})
+
+    assert len(fake.commands(command)) == 1
+    assert sleeps == []
+
+
+def test_a_signer_waiting_for_its_user_has_no_time_limit(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, source: Path
+) -> None:
+    fake = StalledGit("commit-tree", settings={"commit.gpgsign": "true"})
+
+    assert write(tmp_path, fake, monkeypatch, add={"deploys/a.json": source})
+
+
+@pytest.mark.parametrize(
+    "options", [{"fetch_failures": 99}, {"tips": [TIP, MOVED] * 40, "pushes": [FETCH_FIRST] * 40}]
+)
+def test_a_write_stops_retrying_after_five_minutes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, source: Path, options: dict[str, Any]
+) -> None:
+    clock = [0.0]
+    monkeypatch.setattr(data_branch.time, "monotonic", lambda: clock[0])
+    monkeypatch.setattr(data_branch.time, "sleep", lambda _: clock.__setitem__(0, clock[0] + 100.0))
+    fake = FakeGit(**options)
+
+    with pytest.raises(DataBranchError, match="gave up retrying after 300 seconds"):
+        write(tmp_path, fake, monkeypatch, add={"deploys/a.json": source})
+
+    tries = [args for args in fake.commands("ls-remote") if "--exit-code" in args]
+    assert len(tries) == 4
+
+
+def test_run_git_names_the_asked_command_at_its_time_limit(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ctx = context(chdir=tmp_path)
+    monkeypatch.setattr(ctx, "run", StalledGit("ls-remote"))
+
+    with pytest.raises(
+        subprocess.TimeoutExpired, match="'git ls-remote origin' timed out after 5 seconds"
+    ):
+        run_git(ctx, "ls-remote", "origin", timeout=5)
 
 
 def test_failed_plumbing_command_stops_with_git_message(

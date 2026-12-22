@@ -575,6 +575,9 @@ class Template:
     def _fixed_lines_before(self, block: str) -> set[str]:
         fixed: set[str] = set()
         for part in reversed(self.parts[: self._block_index(block)]):
+            # a block with no default text leaves the fixed text on its two sides reading as one
+            if isinstance(part, EditableBlock) and not part.default:
+                continue
             if not isinstance(part, str):
                 break
             fixed.update(line for line in _text_lines(part) if line != self.header)
