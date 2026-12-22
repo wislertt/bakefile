@@ -2,7 +2,7 @@
 # usage: cleanup <run-folder>, after copying its evidence out
 set -eu
 . "$(dirname "$0")/run-folder.sh"
-open_run_folder "${1:-}"
+resolve_run_folder "${1:-}"
 require_marker
 # mise and uv leave read-only files
 chmod -R u+w "$run"

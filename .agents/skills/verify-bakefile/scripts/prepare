@@ -2,20 +2,8 @@
 # usage: prepare <run-folder>, run from any folder of the checkout
 set -eu
 . "$(dirname "$0")/run-folder.sh"
-existing=${1:-}
-while [ -n "$existing" ] && [ ! -e "$existing" ]; do
-    [ "$(basename -- "$existing")" != .. ] || refuse "$1 has .. after a missing folder"
-    existing=$(dirname -- "$existing")
-done
-open_run_folder "$existing"
-# -ef, since macOS lets the same folder be spelled in another case
-parent=$run
-while [ "$parent" != / ]; do
-    [ ! "$parent" -ef "$repo" ] || refuse "the run folder must be outside the checkout"
-    parent=$(dirname -- "$parent")
-done
-if [ ! -e "$1" ]; then mkdir -p -- "$1"; fi
-open_run_folder "$1"
+resolve_run_folder "${1:-}"
+[ -d "$run" ] || mkdir "$run" || refuse "cannot create $run"
 # -q prints a newline in a name as ?, which $() would drop
 contents=$(ls -Aq "$run") || refuse "cannot list $run"
 if [ -n "$contents" ]; then require_marker; fi
@@ -24,12 +12,12 @@ printf '%s\n' "$owner" >"$run/$marker"
 chmod -R u+w "$run/built" "$run/leetcode-py" 2>/dev/null || true
 rm -rf "$run/built" "$run/leetcode-py"
 # built with the real HOME, so the checkout's own venv and uv cache are reused
-(cd "$repo" && uv run --frozen python -c '
+uv run --frozen python -c '
 import sys
 from pathlib import Path
 from tests.utils.startup_e2e import build_bakefile
 print(build_bakefile(Path(sys.argv[1])).wheel)
-' "$run/built") >"$run/wheel.txt"
+' "$run/built" >"$run/wheel.txt"
 wheel=$(cat "$run/wheel.txt")
 mkdir -p "$run/home" "$run/evidence" "$run/bin"
 # the caller's mise tools leave PATH, so uv comes back as a fallback after them

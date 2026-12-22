@@ -18,7 +18,7 @@ The unit is the `bakefile` wheel that a merge to `main` publishes to PyPI: the `
 .agents/skills/verify-bakefile/scripts/prepare "$RUN"
 ```
 
-It prints `$RUN/env.sh`. It accepts only a folder outside the checkout that is new, empty or prepared from this checkout: the marker it writes there, `.verify-bakefile-run`, names the run folder and the checkout. It refuses any other and deletes nothing. The e2e tests build the same wheel the same way (`build_bakefile` in `tests/utils/startup_e2e.py`).
+It prints `$RUN/env.sh`. It accepts only a folder outside the checkout that is new, empty or prepared from this checkout: the marker it writes there, `.verify-bakefile-run`, names the run folder and the checkout. A new folder needs an existing parent, and the path you give has no `..` and no newline. It refuses any other before it creates or changes anything. The e2e tests build the same wheel the same way (`build_bakefile` in `tests/utils/startup_e2e.py`).
 
 ## Launch
 
@@ -82,8 +82,8 @@ End the run with one bullet for the PR body's Evidence section, in this form and
 ## Helpers
 
 - `scripts/prepare <run-folder>`: builds and installs the wheel, writes `env.sh`, clones leetcode-py onto the wheel. Shown under Artifact.
-- `scripts/cleanup <run-folder>`: deletes the run folder. It deletes only a folder that holds this checkout's marker, so it refuses an empty or missing one too. Shown under Cleanup.
-- `scripts/run-folder.sh`: the marker check, sourced by both.
+- `scripts/cleanup <run-folder>`: deletes the run folder. It deletes only a folder that holds this checkout's marker, so it refuses an empty or missing one too, and takes the same paths as `prepare`. Shown under Cleanup.
+- `scripts/run-folder.sh`: the path and marker checks, sourced by both.
 
 ## Gates
 
