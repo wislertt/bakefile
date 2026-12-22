@@ -1,11 +1,15 @@
+import socket
 import subprocess
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import pytest
 
 from bake import Context, context
+from bakelib.spaces.deploy_events import changes
+from bakelib.spaces.deploy_events.changes import Git, fetch_storage_tip
+from bakelib.utils import data_branch
 from bakelib.utils.data_branch import DataBranchError, write_data_branch
 
 BRANCH = "bake-data"
@@ -720,3 +724,25 @@ def test_a_failed_signature_with_no_user_identity_pushes_nothing(
         write(checkout, add={"deploys/pypi/a.json": event(tmp_path, "a.json")})
 
     assert git(remote, "branch", "--list", BRANCH) == ""
+
+
+@pytest.fixture
+def stalled_url() -> Iterator[str]:
+    # the kernel accepts the connection and nothing ever answers the TLS handshake
+    with socket.create_server(("127.0.0.1", 0)) as server:
+        yield f"https://127.0.0.1:{server.getsockname()[1]}/octo/widgets.git"
+
+
+def test_a_remote_that_never_answers_fails_the_write_and_the_read(
+    tmp_path: Path, checkout: Path, stalled_url: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("NO_PROXY", "127.0.0.1")
+    monkeypatch.setattr(data_branch, "GIT_TIMEOUT_SECONDS", 3)
+    monkeypatch.setattr(changes, "GIT_TIMEOUT_SECONDS", 3)
+    git(checkout, "remote", "set-url", "origin", stalled_url)
+    monkeypatch.chdir(checkout)
+
+    with pytest.raises(DataBranchError, match="git ls-remote timed out after 3 seconds"):
+        write(checkout, add={"deploys/pypi/a.json": event(tmp_path, "a.json")})
+    with pytest.raises(subprocess.TimeoutExpired, match="git ls-remote"):
+        fetch_storage_tip(Git(context(chdir=checkout)), BRANCH)
