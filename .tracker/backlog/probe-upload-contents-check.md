@@ -10,7 +10,7 @@ The tests in `tests/e2e/registry/test_publish_auth.py` send a real package to Te
 
 ## Evidence
 
-Three sightings, all 2026-12-23, each a different leak, all fixed: the git name and email that `uv init --lib` copies into `authors`, the absolute wheel path in `pyproject.toml` and `uv.lock`, and `__pycache__/*.pyc`, which holds the absolute path of `bakefile.py`.
+Three different leaks, all seen on 2026-12-23 and all fixed: the git name and email that `uv init --lib` copies into `authors`, the absolute wheel path in `pyproject.toml` and `uv.lock`, and `__pycache__/*.pyc`, which holds the absolute path of `bakefile.py`.
 
 ## Proposal
 
