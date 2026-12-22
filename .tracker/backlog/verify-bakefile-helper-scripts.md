@@ -6,7 +6,7 @@ Raised by the 2026-12-22 retro.
 
 ## Problem
 
-The deploy-events and monorepo pages of `.agents/skills/verify-bakefile/features/` need a long setup by hand, and `scripts/` holds only `prepare`.
+The deploy-events and monorepo pages of `.agents/skills/verify-bakefile/features/` need a long setup by hand, and no script does it: `scripts/` holds `prepare` and `cleanup`, which make and delete the run folder, and `run-folder.sh`, the check both share.
 
 ## Evidence
 
