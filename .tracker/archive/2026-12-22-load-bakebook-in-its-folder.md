@@ -5,4 +5,5 @@
 - **Automated checks**: three tests of `tests/unit/bake/bakebook/test_lazy_setup_logging_cli.py` fail when `tests/unit/bake/cli` runs before them in one process (`uv run pytest tests/unit/bake/cli tests/unit/bake/bakebook`), with or without this fix; they pass alone and in `bake test`.
 - **Automated checks**: two tests in `tests/unit/bakelib/factories/test_slots.py` listed `PythonLibSpace` in a project with no `pyproject.toml` and passed only because the load check found this repo's own.
 - **Automated checks**: `test_load_module_none_spec` in `tests/unit/bake/bakebook/test_get.py` passes a missing `fake.py`, so `load_module` stops at its exists check and the test never reaches the no-spec branch it is named for.
+- **Automated checks**: the `-g` cells of `tests/e2e/startup/test_bakefile_selection.py` used a plain `Bakebook`, which needs no `pyproject.toml`, so they passed with the bug; `test_global_flag_loads_a_python_space_from_a_folder_without_pyproject` covers a `PythonSpace` through the re-invocation.
 - **Read**: `AGENTS.md`, `CONTRIBUTING.md`, `CODING_STANDARDS.md`, `tests/README.md`, `docs/reference/architecture.md`, `docs/agents/debrief.md`
