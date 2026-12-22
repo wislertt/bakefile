@@ -5,10 +5,9 @@ set -eu
 accept_run_folder "${1:-}"
 if [ -z "$run" ]; then
     mkdir -p -- "$1"
-    run=$(CDPATH='' cd -- "$1" && pwd -P)
+    accept_run_folder "$1"
 fi
-: >"$run/$marker"
-repo=$(git -C "$(dirname "$0")" rev-parse --show-toplevel)
+printf '%s\n' "$owner" >"$run/$marker"
 # a rerun starts over, since build_bakefile keeps an existing build and its wheel may be stale
 chmod -R u+w "$run/built" "$run/leetcode-py" 2>/dev/null || true
 rm -rf "$run/built" "$run/leetcode-py"

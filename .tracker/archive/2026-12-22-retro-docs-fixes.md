@@ -1,0 +1,3 @@
+- **Stale steering**: `.agents/skills/verify-bakefile/scripts/run-folder.sh` accepted a run folder another checkout had prepared, so two checkouts given one folder could delete each other's build. `.verify-bakefile-run` now names the run folder and the checkout. A folder prepared before this change has an empty marker, so `prepare` and `cleanup` refuse it, and it must be deleted by hand.
+- **Repeated work**: no test covers the scripts of `.agents/skills/verify-bakefile/scripts/`. This run checked them with two fake checkouts, a stub `uv` and a local clone source, all written by hand.
+- **Read**: `AGENTS.md`, `CODING_STANDARDS.md`, `docs/agents/debrief.md`, `docs/agents/issue-tracker.md`, `docs/agents/steering.md`, `docs/agents/pstack/unslop.md`
