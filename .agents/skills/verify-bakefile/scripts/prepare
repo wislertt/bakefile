@@ -1,7 +1,13 @@
 #!/bin/sh
 # usage: prepare <run-folder>, run from any folder of the checkout
 set -eu
-run=$(mkdir -p "$1" && cd "$1" && pwd)
+. "$(dirname "$0")/run-folder.sh"
+accept_run_folder "${1:-}"
+if [ -z "$run" ]; then
+    mkdir -p -- "$1"
+    run=$(CDPATH='' cd -- "$1" && pwd -P)
+fi
+: >"$run/$marker"
 repo=$(git -C "$(dirname "$0")" rev-parse --show-toplevel)
 # a rerun starts over, since build_bakefile keeps an existing build and its wheel may be stale
 chmod -R u+w "$run/built" "$run/leetcode-py" 2>/dev/null || true

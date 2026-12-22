@@ -18,7 +18,7 @@ The unit is the `bakefile` wheel that a merge to `main` publishes to PyPI: the `
 .agents/skills/verify-bakefile/scripts/prepare "$RUN"
 ```
 
-It prints `$RUN/env.sh`. The e2e tests build the same wheel the same way (`build_bakefile` in `tests/utils/startup_e2e.py`).
+It prints `$RUN/env.sh`. It accepts only a folder that is new, empty or holds `.verify-bakefile-run`, the marker it writes there; it refuses any other and deletes nothing. The e2e tests build the same wheel the same way (`build_bakefile` in `tests/utils/startup_e2e.py`).
 
 ## Launch
 
@@ -70,7 +70,7 @@ After the release sweep, drive `features/deploy-events.md` in the same clone, wh
 
 ## Cleanup
 
-- `chmod -R u+w "$RUN" && rm -rf "$RUN"`: mise and uv leave read-only files, and the run started nothing that outlives its commands.
+- From the checkout, run `.agents/skills/verify-bakefile/scripts/cleanup "$RUN"`, never `rm -rf` by hand. The run started nothing that outlives its commands, so deleting the folder is enough.
 - Then check the evidence copy still exists.
 
 ## PR evidence
@@ -82,6 +82,8 @@ End the run with one bullet for the PR body's Evidence section, in this form and
 ## Helpers
 
 - `scripts/prepare <run-folder>`: builds and installs the wheel, writes `env.sh`, clones leetcode-py onto the wheel. Shown under Artifact.
+- `scripts/cleanup <run-folder>`: deletes the run folder, by the same rule as `prepare`: it refuses a folder that is neither empty nor marked. Shown under Cleanup.
+- `scripts/run-folder.sh`: that rule, sourced by both.
 
 ## Gates
 
