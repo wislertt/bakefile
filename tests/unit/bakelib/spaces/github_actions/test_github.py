@@ -62,7 +62,7 @@ def _mise_tools_run(tools: list[str], calls: list[tuple[str, dict[str, object]]]
     def capture_run(cmd: str, **kwargs: object) -> object:
         calls.append((cmd, kwargs))
         result = MagicMock()
-        result.stdout = json.dumps({tool: {} for tool in tools}).encode()
+        result.stdout = json.dumps({tool: {} for tool in tools})
         return result
 
     return capture_run

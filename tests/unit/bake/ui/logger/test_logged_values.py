@@ -59,6 +59,30 @@ class SlottedJob:
     _token: str = "hidden"
 
 
+class Unslotted:
+    pass
+
+
+@dataclass(slots=True)
+class SlottedJobOnUnslottedBase(Unslotted):
+    name: str
+    _token: str = "hidden"
+
+
+@dataclass
+class Build:
+    name: str
+
+
+@dataclass(slots=True)
+class SlottedBuildOnDataclass(Build):
+    tag: str
+
+
+class UndecoratedBuild(Build):
+    pass
+
+
 class Point(NamedTuple):
     x: int
     y: int
@@ -111,6 +135,19 @@ LOGGED_VALUES = [
         id="dataclass-cached-property",
     ),
     pytest.param(SlottedJob("a"), '{"name":"a"}', id="slotted-dataclass"),
+    pytest.param(
+        SlottedJobOnUnslottedBase("a"), '{"name":"a"}', id="slotted-dataclass-on-unslotted-base"
+    ),
+    pytest.param(
+        SlottedBuildOnDataclass("a", "b"),
+        '{"name":"a","tag":"b"}',
+        id="slotted-dataclass-on-dataclass",
+    ),
+    pytest.param(
+        UndecoratedBuild("a"),
+        "\"UndecoratedBuild(name='a')\"",
+        id="undecorated-dataclass-subclass",
+    ),
     pytest.param(Job, f'"{Job}"', id="dataclass-type"),
 ]
 

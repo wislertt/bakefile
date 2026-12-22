@@ -914,7 +914,7 @@ class TestLocalMiseTools:
             assert local_mise_tools(mock_ctx) == set()
 
     def test_returns_tool_names_without_options(self, mock_ctx: Context) -> None:
-        result = MagicMock(stdout=json.dumps({"arbitre": {}, "pipx:poetry@1.7.0": {}}).encode())
+        result = MagicMock(stdout=json.dumps({"arbitre": {}, "pipx:poetry@1.7.0": {}}))
 
         with mock_ctx, patch.object(mock_ctx, "run", return_value=result):
             assert local_mise_tools(mock_ctx) == {"arbitre", "pipx:poetry"}
@@ -930,7 +930,7 @@ class TestAddMiseTools:
         base_space = MinimalTestSpace()
 
         mock_result = MagicMock()
-        mock_result.stdout = json.dumps({"bun": {}, "uv": {}}).encode()
+        mock_result.stdout = json.dumps({"bun": {}, "uv": {}})
         run_calls: list[str] = []
 
         def capture_run(cmd: str, **_: object) -> object:
@@ -949,7 +949,7 @@ class TestAddMiseTools:
 
         # mise reports "pipx:bakefile" even when installed with [extras=locked]
         mock_result = MagicMock()
-        mock_result.stdout = json.dumps({"bun": {}, "uv": {}, "pipx:bakefile": {}}).encode()
+        mock_result.stdout = json.dumps({"bun": {}, "uv": {}, "pipx:bakefile": {}})
         run_calls: list[str] = []
 
         def capture_run(cmd: str, **_: object) -> object:
@@ -969,7 +969,7 @@ class TestAddMiseTools:
         def capture_run(cmd: str, **kwargs: object) -> object:
             calls.append((cmd, kwargs))
             mock_result = MagicMock()
-            mock_result.stdout = json.dumps({"bun": {}, "uv": {}}).encode()
+            mock_result.stdout = json.dumps({"bun": {}, "uv": {}})
             return mock_result
 
         with mock_ctx, patch.object(mock_ctx, "run", side_effect=capture_run):
