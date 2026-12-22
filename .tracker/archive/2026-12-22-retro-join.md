@@ -1,3 +1,0 @@
-- **Automated checks**: no test covers the scripts of `.agents/skills/verify-bakefile/scripts/`; the refusal of a run folder that is neither empty nor marked (`run-folder.sh`) was checked by hand on a scratch folder.
-- **Navigation**: the zerv workflow pins live in four templates under `src/bakelib/spaces/github_actions/zerv_flow_jobs/`, while Renovate edits only the generated `.github/workflows/ci.yml` and `cd.yml`; a bump changes the templates, then `bake update-expected` rewrites the rest.
-- **Read**: `AGENTS.md`, `CONTRIBUTING.md`, `CODING_STANDARDS.md`, `docs/agents/issue-tracker.md`, `docs/agents/debrief.md`, `tests/README.md`

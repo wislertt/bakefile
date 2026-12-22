@@ -123,7 +123,7 @@ Four areas, all against the wheel the release would publish: the `built_bakefile
 - **`tests/e2e/startup/`** - The startup matrix, below
 - **`tests/e2e/bakelib/`** - bakelib commands that need a real environment, below
 - **`tests/e2e/examples/`** - `bake setup-dev`, `update` and `check-setup-dev` on a copy of `examples/python-package/` whose `bakefile[lib]` is the built wheel. They change machine-wide tools for real (brew, mise, uv Python), so on macOS CI the conftest pins the runner's brew formulas first
-- **`tests/e2e/registry/`** - `bake deploy` to test-pypi and crates.io with a rejected token, in a new project named `bake-auth-probe-<random>`. The registry refuses the upload, so nothing is published; the tests assert the registry's own auth error and bake's "Authentication failed", which shows the token reached the tool. Without a token, bake stops before the upload with "No token", so a dropped token fails them. The test-pypi test skips when the server answers with an empty 406, which says nothing about the token. They need the network and `cargo` (the crates test skips without it), and run with `bake test-e2e` on every OS, since bake runs the tools through a PTY on POSIX and without one on Windows
+- **`tests/e2e/registry/`** - `bake deploy` to test-pypi and crates.io with a rejected token, in a new project named `bake-auth-probe-<random>`. The registry refuses the upload, so nothing is published, but the package still leaves the machine: keep the git identity, absolute paths and compiled Python out of it. The tests assert the registry's own auth error and bake's "Authentication failed", which shows the token reached the tool. Without a token, bake stops before the upload with "No token", so a dropped token fails them. The test-pypi test skips when the server answers with an empty 406, which says nothing about the token. They need the network and `cargo` (the crates test skips without it), and run with `bake test-e2e` on every OS, since bake runs the tools through a PTY on POSIX and without one on Windows
 
 #### Startup matrix
 
@@ -200,7 +200,7 @@ Available in `tests/conftest.py`:
 - `pin_platform` (autouse, `tests/unit/conftest.py`) - Set `bake_settings.platform` to `"macos"`, the one supported platform, so setup-dev and update plans get no unsupported-platform rows on Linux or Windows hosts. A test of another platform patches `bake_settings.platform` itself
 - `real_ctx`, `log_console`, `terminal` (`tests/unit/conftest.py`), `platform_space` (`tests/unit/bakelib/spaces/base/conftest.py`) - For the stepped command tests: a context that is not dry, a console that is neither interactive nor in GitHub Actions (the log shape, which `real_ctx` and `terminal` build on), an interactive terminal captured in a buffer with no live redraw, and a fresh `PlatformSpace`
     - `context(chdir=...)`, which `real_ctx` and `mock_ctx` use, does not move the process: `ctx.run` and relative paths still start from the current folder. A test that runs git in a repo, or a Migration's `apply`, in `tmp_path` also calls `monkeypatch.chdir`
-    - `log_console` sets `bake_settings.github_actions` to False, so a fixture that sets it to True requests `log_console` to run after it
+    - `log_console` sets `bake_settings.github_actions` to False, so a fixture that sets it to True takes `log_console` as a parameter, which makes `log_console` run first
 - `no_real_platform_tools` (autouse, `tests/unit/conftest.py`) - Outside a dry run, refuse `setup_mise`, `install_mise_tools` and any `ctx.run` of a command that changes the machine or the project's dependencies (`brew`, `rustup`, `mise upgrade`, `uv sync`, `bake ... post-update` and the rest of its list), and fail the test at teardown if one was reached. Never weaken it: give the test Space its own steps, or use `mock_ctx`
 - `UV_EXCLUDE_NEWER=1 hour` (set in `pytest_configure`, `tests/conftest.py`) - uv skips files uploaded in the last hour, so a dependency mid-release with wheels for only some platforms cannot fail the suite. The cutoff applies per file, so `UV_NO_BUILD_PACKAGE=zerv-version` stops uv building zerv from an sdist whose wheel is still too new: it takes the previous release instead. Set before any fixture runs, so module and session scoped builds get it too. With it set, any uv command run in the repo rewrites the repo's `uv.lock`, so `pytest_sessionfinish` fails the run if `uv.lock` changed: run uv in a temp project, or keep a test Space's lint and setup-dev to the steps it checks
 
@@ -208,12 +208,10 @@ Available in `tests/conftest.py`:
 
 ### Writing New Tests
 
-1. **Default to unit tests** - They're fast and reliable
-2. **Use integration tests sparingly** - Only when real subprocess behavior is essential; see "Which suite a test belongs in"
-3. **Mock subprocess calls** - In unit tests, use `unittest.mock.patch` or fixture-based mocks. A fake of a wrapped tool returns what the real tool prints and raises (coloured or empty output, the exception the wrapper raises, the escaping its shell keeps), and one integration test runs the real tool on the same case
-4. **Use descriptive test names** - `test_<what>_<expected_outcome>` format
-5. **Keep tests focused** - One assertion per test when possible
-6. **Build expected paths from `Path`** - `f"Kept {Path('.github/a.yml')}"`, not a `/` literal: Windows prints `\`, and only CI runs Windows
+1. **Use integration tests sparingly** - Only when real subprocess behavior is essential; see "Which suite a test belongs in"
+2. **Mock subprocess calls** - In unit tests, use `unittest.mock.patch` or fixture-based mocks. A fake of a wrapped tool returns what the real tool prints and raises (coloured or empty output, the exception the wrapper raises, the escaping its shell keeps), and one integration test runs the real tool on the same case
+3. **Use descriptive test names** - `test_<what>_<expected_outcome>` format
+4. **Build expected paths from `Path`** - `f"Kept {Path('.github/a.yml')}"`, not a `/` literal: Windows prints `\`, and only CI runs Windows
 
 ### Test Organization
 
@@ -222,38 +220,6 @@ Available in `tests/conftest.py`:
 - Use shared fixtures from `tests/conftest.py` when available
 - For a real git test with a local bare `origin`, start from `make_remote`, `clone` and `isolate_git_config` in `tests/integration/fixtures/bakelib/test_data_branch.py`
 - Add new utilities to `tests/utils/` when they're needed by both unit and integration tests
-
-### Common Patterns
-
-**Unit test with mocks:**
-
-```python
-from unittest.mock import patch
-
-
-def test_my_function(monkeypatch):
-    # Mock external dependencies
-    monkeypatch.setattr("module.subprocess.run", fake_run)
-
-    # Test the function
-    result = my_function()
-    assert result == expected
-```
-
-**Integration test with real subprocess:**
-
-```python
-from bake.ui import run
-
-
-def test_real_command(uv_project_folder: Path):
-    # Run actual command
-    result = run(["bake", "command"], check=False, cwd=uv_project_folder)
-
-    # Verify real behavior
-    assert result.returncode == 0
-    assert "expected output" in result.stdout
-```
 
 ## Coverage Goals
 

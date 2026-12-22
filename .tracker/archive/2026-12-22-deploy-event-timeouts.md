@@ -1,4 +1,0 @@
-- **Navigation**: `_notes` in `src/bakelib/spaces/deploy_events/report.py` warns of unknown fixes only for deploys in the report's month with `lead_time_source: none`. A dirty deploy, and a deploy after the month but inside the fix window, also hold no fixes, and no note says the change fail rate may be too low for them.
-- **Stale steering**: `.agents/skills/verify-bakefile/features/deploy-events.md` has no step for the two outcomes this fix adds: the `Fixes unknown` note of `bake deploy-report`, and the `Unknown whether the deployed event reached` warning after a push that timed out.
-- **Tool economy**: six deploy event files under `tests/integration/fixtures/bakelib/` (88 tests) took 10 minutes with `-n 2` on a machine at load 28.
-- **Read**: `CODING_STANDARDS.md`, `tests/README.md`, `docs/agents/debrief.md`, `.agents/skills/verify-bakefile/SKILL.md`

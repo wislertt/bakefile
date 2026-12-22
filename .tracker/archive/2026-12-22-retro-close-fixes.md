@@ -1,2 +1,0 @@
-- **Stale steering**: `.agents/skills/verify-bakefile/SKILL.md` cited a rule on subagent tokens that `docs/agents/debrief.md` does not have. The line is deleted here; agent-home's `maintain-verification-skill` still carries it.
-- **Read**: `AGENTS.md`, `CODING_STANDARDS.md`, `docs/agents/steering.md`, `docs/agents/debrief.md`

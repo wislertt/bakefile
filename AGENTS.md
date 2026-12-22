@@ -14,7 +14,7 @@
 
 - Read `CODING_STANDARDS.md` before writing code or reviewing a diff.
 - Read `docs/agents/steering.md` before editing a Steering file.
-- Read "Gates" in `.agents/skills/verify-bakefile/SKILL.md` before changing a feature the skill has a page for: the same PR updates the page.
+- Read "Gates" in `.agents/skills/verify-bakefile/SKILL.md` before changing a feature that has a page in `.agents/skills/verify-bakefile/features/`: the same PR updates the page.
 - Read `docs/reference/architecture.md` before changing how bake finds, loads or runs a `bakefile.py`.
 - Read `docs/reference/ci-caching.md` before writing a GitHub Actions cache step.
 - Read "Rules for templates" in `docs/site/bakelib/managed-content.mdx` before writing or changing a managed-content template.
@@ -27,6 +27,7 @@
 ## Rules
 
 - During work, run only the targeted tests for what you changed: `uv run pytest <path>::<test> -v`.
+- Before opening a pull request, also run `bake test-integration`.
 - Write no docstrings, not even placeholders; the developer adds them where needed.
 - Do not commit automatically.
 - When working from a task list, do exactly the task named (e.g. "1.1") and stop for review.

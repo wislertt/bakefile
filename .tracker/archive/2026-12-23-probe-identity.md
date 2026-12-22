@@ -1,3 +1,0 @@
-- **Information access**: `uv init --lib` copies the git `user.name` and `user.email` into `authors`, and `uv build` writes them into the wheel's `METADATA` and the sdist's `PKG-INFO`. `tests/e2e/registry/test_publish_auth.py` passes `--author-from none`. `uv init --bare` and `cargo init` write no author.
-- **Information access**: both uploads in `tests/e2e/registry/test_publish_auth.py` still hold the absolute path of the built wheel, which `uv add "bakefile @ <path>"` writes into `pyproject.toml` (sdist and crate) and `uv.lock` (crate). A local run's temp path can hold the OS username.
-- **Read**: `AGENTS.md`, `CODING_STANDARDS.md`, `tests/README.md`, `docs/agents/debrief.md`

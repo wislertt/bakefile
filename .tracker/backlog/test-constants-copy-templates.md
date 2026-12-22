@@ -17,4 +17,4 @@ Three sightings from 2026-12-19 to 2026-12-21:
 
 ## Proposal
 
-Build `SPACE_LINES` from `_get_gitignore_lines`, and drop the literals in `test_zerv_flow.py` that a snapshot pins. Keep the literals that test a condition.
+Build `SPACE_LINES` from `_get_gitignore_lines`, and drop the literals in `test_zerv_flow.py` that a snapshot pins. Keep the literals that test a condition, and `DEPLOY_NPM`: the rendered `deploy-npm.yml` has no snapshot, so that literal is its only pin.
