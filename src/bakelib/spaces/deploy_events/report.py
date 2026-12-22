@@ -13,18 +13,26 @@ from bakelib.spaces.base._versioning import semver_normalize
 from bakelib.utils.data_branch import TreeEntry, run_git, shown_path, tree_entries
 
 from .changes import UNLINKED_SOURCE, Git, fetch_storage_tip, is_from_pull_request
-from .event import NO_LEAD_TIME, DeployEvent, EventSource, is_pre_release
-from .record import STORAGE_FOLDER, is_stored_at, storage_path
+from .event import (
+    KNOWN_SCHEMA,
+    NO_LEAD_TIME,
+    OLDER_FORMAT,
+    DeployEvent,
+    EventSource,
+    OlderFormatError,
+    is_pre_release,
+)
+from .record import STORAGE_FOLDER, older_format_notes, storage_path
 from .regressed_in import unit_and_tag
 
 _GITHUB_ACTIONS: EventSource = "github-actions"
-_KNOWN_SCHEMA: int = DeployEvent.model_fields["schema_"].default
 _DECLARED_SCHEMA = re.compile(r'"schema"\s*:\s*([^\s,}\]]{0,40})', re.ASCII)
 _INTEGER = re.compile(r"-?\d+", re.ASCII)
 _SHOWN_SCHEMA = 40
 _BLOB = "blob"
 UNREADABLE = "not a readable deploy event"
 MISPLACED = "not at the path its content gives"
+OLDER_EVENT = f"an event {OLDER_FORMAT}"
 _MONTH = re.compile(r"(\d{4})-(0[1-9]|1[0-2])", re.ASCII)
 _SEMVER = re.compile(r"(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?(?:\+[0-9A-Za-z.-]+)?", re.ASCII)
 
@@ -48,6 +56,7 @@ class StoredEvents:
     warnings: tuple[str, ...] = ()
     strays: Mapping[str, str] = field(default_factory=dict)
     stray_times: Mapping[str, datetime] = field(default_factory=dict)
+    older: tuple[str, ...] = ()
     entries: Mapping[str, TreeEntry] = field(default_factory=dict)
 
 
@@ -115,13 +124,13 @@ def _newer_schema(text: str, held: object) -> str | None:
         if declared is None:
             return None
         value = declared[1]
-        readable = _INTEGER.fullmatch(value) and Decimal(value) <= _KNOWN_SCHEMA
+        readable = _INTEGER.fullmatch(value) and Decimal(value) <= KNOWN_SCHEMA
         return None if readable else (value or "?")
     if not isinstance(held, dict) or "schema" not in held:
         return None
     schema = held["schema"]
     if isinstance(schema, Decimal):
-        return None if schema <= _KNOWN_SCHEMA else str(schema)[:_SHOWN_SCHEMA]
+        return None if schema <= KNOWN_SCHEMA else str(schema)[:_SHOWN_SCHEMA]
     try:
         return json.dumps(schema, default=int)[:_SHOWN_SCHEMA]
     except ValueError:
@@ -176,7 +185,7 @@ class _Reader:
         self.events: dict[str, DeployEvent] = {}
         self.strays: dict[str, str] = {}
         self.warnings: list[str] = []
-        self.at_key: dict[str, str] = {}
+        self.older: list[str] = []
 
     def stray(self, path: str, why: str, warning: str) -> None:
         self.strays[path] = why
@@ -192,33 +201,22 @@ class _Reader:
         held = _parsed(text)
         if (schema := _newer_schema(text, held)) is not None:
             self.warnings.append(
-                f"skipped {shown}, of schema {schema}, newer than the {_KNOWN_SCHEMA} this bake "
+                f"skipped {shown}, of schema {schema}, newer than the {KNOWN_SCHEMA} this bake "
                 "reads: a newer bake reads it, and --prune leaves it"
             )
             return
         try:
             event = DeployEvent.from_json(text)
+        except OlderFormatError:
+            self.older.append(path)
+            return
         except ValueError as exc:
             self.stray(path, UNREADABLE, f"skipped the unreadable deploy event {shown}: {exc}")
             return
         key = storage_path(event)
-        if not is_stored_at(event, path):
-            warning = f"skipped {shown}: its content belongs at {key}"
-            self.stray(path, MISPLACED, warning)
+        if key != path:
+            self.stray(path, MISPLACED, f"skipped {shown}: its content belongs at {key}")
             return
-        self.keep_once(path, key, event)
-
-    # an event stored in both layouts counts once, kept at its canonical path
-    def keep_once(self, path: str, key: str, event: DeployEvent) -> None:
-        held = self.at_key.get(key)
-        if held is not None and path == key:
-            del self.events[held]
-            path, held = held, path
-        if held is not None:
-            warning = f"skipped {shown_path(path)}: the same event is at {held}"
-            self.stray(path, f"the same event as {held}", warning)
-            path = held
-        self.at_key[key] = path
         self.events[path] = event
 
 
@@ -252,20 +250,21 @@ def read_stored_events(ctx: Context, branch: str) -> StoredEvents:
     return StoredEvents(
         tip=tip,
         events=reader.events,
-        warnings=tuple(reader.warnings),
+        warnings=(*reader.warnings, *older_format_notes(len(reader.older))),
         strays=reader.strays,
         stray_times={path: added[path] for path in reader.strays if path in added},
+        older=tuple(reader.older),
         entries=entries,
     )
 
 
-# a file the read left out goes by when it was added, never by a time it holds, so unknown stays
 def prune_paths(stored: StoredEvents, cutoff: datetime) -> dict[str, str]:
     doomed = {
         path: why
         for path, why in stored.strays.items()
         if (time := stored.stray_times.get(path)) is not None and time < cutoff
     }
+    doomed |= dict.fromkeys(stored.older, OLDER_EVENT)
     for path, event in stored.events.items():
         if event.time < cutoff:
             doomed[path] = f"older than {cutoff:%Y-%m-%d}"

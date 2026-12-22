@@ -49,6 +49,7 @@ from bakelib.spaces.github_actions.pull_requests import GitHubPullRequests
 from bakelib.spaces.lib.publisher import Publisher
 from bakelib.spaces.lib.space import BaseLibSpace
 from bakelib.utils.data_branch import DEFAULT_IDENTITY
+from tests.utils.deploy_events import older_format
 from tests.utils.stepped import commands_ran, echo, failing, invoke, plain_text
 
 SHA = "0123456789abcdef0123456789abcdef01234567"
@@ -1528,6 +1529,7 @@ class TestDeployUnit:
                 DeployEvent.model_validate(
                     {
                         "repo": "octo/widgets",
+                        "unit": "default",
                         "env": "prod",
                         "version": "1.0.0",
                         "sha": SHA,
@@ -1789,7 +1791,7 @@ def test_the_latest_deploy_skips_entries_that_are_no_readable_event_file() -> No
         {storage_path(good): good.to_json()},
     )
 
-    event, skipped = root_checks_module._latest_deploy(cast(Git, git), "tip", "a", "prod")
+    event, skipped, _ = root_checks_module._latest_deploy(cast(Git, git), "tip", "a", "prod")
 
     assert event == good
     assert skipped == [
@@ -1809,24 +1811,35 @@ def test_the_latest_deploy_skips_an_event_that_is_no_deploy_at_its_own_path() ->
         {path: misplaced.to_json(), named_deployed: check.to_json()},
     )
 
-    assert root_checks_module._latest_deploy(cast(Git, git), "tip", "a", "prod") == (None, [])
+    assert root_checks_module._latest_deploy(cast(Git, git), "tip", "a", "prod") == (None, [], 0)
 
 
-def test_the_latest_deploy_of_unit_default_reads_events_stored_before_the_unit() -> None:
-    older = _deployed("default", "1.0.0")
-    newer = _deployed("default", "1.0.1").model_copy(
-        update={"time": datetime(2026, 12, 2, tzinfo=UTC)}
-    )
-    old_layout = storage_path(newer).replace("deploys/default/", "deploys/", 1)
+def test_the_latest_deploy_skips_and_counts_events_of_an_older_format() -> None:
+    good = _deployed("a", "1.0.0")
+    later = [f"deploys/a/prod/3000010{n}T000000Z-9.9.9-deployed-{n}.json" for n in range(1, 4)]
     git = FakeStorageGit(
-        [("100644", storage_path(older)), ("100644", old_layout)],
-        {storage_path(older): older.to_json(), old_layout: newer.to_json()},
+        [("100644", path) for path in (storage_path(good), *later)],
+        {storage_path(good): good.to_json()} | dict.fromkeys(later, older_format(good.to_json())),
     )
+
+    assert root_checks_module._latest_deploy(cast(Git, git), "tip", "a", "prod") == (
+        good,
+        [],
+        3,
+    )
+
+
+def test_the_latest_deploy_reads_nothing_above_the_unit_s_folder() -> None:
+    old = _deployed("default", "1.0.0")
+    path = storage_path(old).replace("deploys/default/", "deploys/", 1)
+    git = FakeStorageGit([("100644", path)], {path: older_format(old.to_json())})
 
     assert root_checks_module._latest_deploy(cast(Git, git), "tip", "default", "prod") == (
-        newer,
+        None,
         [],
+        0,
     )
+    assert [args[-1] for args in git.listed] == ["deploys/default/prod/"]
 
 
 def _storage(monkeypatch: pytest.MonkeyPatch, tip: str | None, git: FakeStorageGit) -> None:
@@ -1856,6 +1869,24 @@ def test_latest_deploys_maps_each_deployed_unit_and_collects_the_skips(
 
     assert found == {"a": good}
     assert warnings == [f"Skipped the unreadable deploy event {broken}: fatal: {broken} is no blob"]
+
+
+def test_latest_deploys_counts_the_older_events_of_every_unit_in_one_warning(
+    real_ctx: Context, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    text = older_format(_deployed("a", "1.0.0").to_json())
+    older = [
+        f"deploys/{unit}/prod/30000101T000000Z-1.0.0-deployed-{n}.json"
+        for unit, count in (("a", 1), ("b", 2))
+        for n in range(count)
+    ]
+    git = FakeStorageGit([("100644", path) for path in older], dict.fromkeys(older, text))
+    _storage(monkeypatch, "tip", git)
+
+    assert root_checks_module.latest_deploys(real_ctx, "bake-data", {"a", "b"}, "prod") == (
+        {},
+        ["skipped 3 deploy events of an older format this bake no longer reads"],
+    )
 
 
 class TieredRoot(Root):

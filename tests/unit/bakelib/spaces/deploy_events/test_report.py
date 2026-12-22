@@ -18,6 +18,7 @@ from bakelib.spaces.deploy_events.event import Change, DeployEvent
 from bakelib.spaces.deploy_events.record import storage_path
 from bakelib.spaces.deploy_events.report import (
     MISPLACED,
+    OLDER_EVENT,
     UNREADABLE,
     Pair,
     Period,
@@ -37,6 +38,7 @@ from bakelib.spaces.github_actions.ci_context import GitHubActionsContext
 from bakelib.spaces.github_actions.zerv_flow import DEPLOY_REPORT
 from bakelib.spaces.python import PythonLibSpace
 from bakelib.utils.data_branch import DataBranchError, DataBranchWrite, TreeEntry
+from tests.utils.deploy_events import older_format
 from tests.utils.git import without_git_options
 
 WINDOW = timedelta(days=14)
@@ -79,6 +81,7 @@ def _event(
     return DeployEvent.model_validate(
         {
             "repo": "octo/widgets",
+            "unit": "default",
             "env": "pypi",
             "version": version,
             "sha": "",
@@ -963,10 +966,7 @@ class TestDeployUnits:
         assert (metrics.deploys, len(metrics.failures), metrics.rework) == (4, 2, 2)
 
     def test_a_pep440_event_and_a_semver_one_of_the_same_run_are_one_deploy(self) -> None:
-        legacy = _deployed("1.2.3rc1", 2)
-        event = legacy.model_dump(by_alias=True) | {"time": _at(2, hour=1)}
-        del event["unit"]
-        events = [legacy, DeployEvent.model_validate(event | {"version": "1.2.3-rc.1"})]
+        events = [_deployed("1.2.3rc1", 2), _deployed("1.2.3-rc.1", 2, hour=1)]
 
         assert dora_metrics(events, DECEMBER, WINDOW).deploys == 1
         assert list(deploys_per_env(events, DECEMBER)) == [Pair("default", "pypi")]
@@ -1143,6 +1143,11 @@ class TestPrunePaths:
 
         assert prune_paths(stored, _at(2)) == {}
 
+    def test_deletes_an_event_of_an_older_format_whatever_its_age(self) -> None:
+        path = "deploys/pypi/a.json"
+
+        assert prune_paths(_stored_events({}, older=(path,)), _at(2)) == {path: OLDER_EVENT}
+
 
 def _entries(*paths: str) -> dict[str, TreeEntry]:
     return {path: TreeEntry(path, "blob", f"id-{path}") for path in paths}
@@ -1152,6 +1157,7 @@ def _stored_events(
     events: dict[str, DeployEvent],
     strays: dict[str, str] | None = None,
     stray_times: dict[str, datetime] | None = None,
+    older: tuple[str, ...] = (),
 ) -> StoredEvents:
     strays = strays or {}
     return StoredEvents(
@@ -1159,7 +1165,8 @@ def _stored_events(
         events,
         strays=strays,
         stray_times=stray_times or {},
-        entries=_entries(*events, *strays),
+        older=older,
+        entries=_entries(*events, *strays, *older),
     )
 
 
@@ -1417,30 +1424,40 @@ def test_read_stored_events_leaves_out_an_event_not_at_its_canonical_path(path: 
 OLD_LAYOUT = "deploys/pypi/20261203T000000Z-1.0.0-deployed-1.json"
 
 
-def test_read_stored_events_reads_an_event_stored_before_the_unit_as_unit_default() -> None:
+def test_read_stored_events_skips_events_of_an_older_format_in_one_warning() -> None:
+    event = _deployed("1.0.0", 3)
+    files = {
+        OLD_LAYOUT: older_format(event.to_json()),
+        "deploys/pypi/b.json": older_format(event.to_json(), schema=0),
+        "deploys/default/pypi/c.json": older_format(event.to_json(), schema=0, unit="default"),
+        storage_path(event): event.to_json(),
+    }
+
+    stored, git = _read(files)
+
+    assert (stored.events, stored.strays) == ({storage_path(event): event}, {})
+    assert stored.older == tuple(files)[:3]
+    assert stored.warnings == (
+        "skipped 3 deploy events of an older format this bake no longer reads",
+    )
+    assert not [args for args in git.commands if args[0] == "log"]
+
+
+def test_read_stored_events_leaves_out_an_event_with_a_unit_in_the_old_layout() -> None:
     event = _deployed("1.0.0", 3)
 
     stored, _ = _read({OLD_LAYOUT: event.to_json()})
 
-    assert event.unit == "default"
-    assert (stored.events, stored.strays, stored.warnings) == ({OLD_LAYOUT: event}, {}, ())
+    assert (stored.events, stored.strays, stored.older) == ({}, {OLD_LAYOUT: MISPLACED}, ())
 
 
-def test_read_stored_events_leaves_out_another_unit_s_event_in_the_old_layout() -> None:
-    event = _deployed("1.0.0", 3, unit="api")
+def test_read_stored_events_never_takes_a_truncated_file_for_an_older_event() -> None:
+    text = older_format(_deployed("1.0.0", 3).to_json())
 
-    stored, _ = _read({OLD_LAYOUT: event.to_json()})
+    stored, _ = _read({OLD_LAYOUT: text[:-1]})
 
-    assert (stored.events, stored.strays) == ({}, {OLD_LAYOUT: MISPLACED})
-
-
-def test_prune_deletes_an_event_stored_before_the_unit_only_by_its_age() -> None:
-    young = _deployed("1.0.0", 3)
-    old = _deployed("0.9.0", 1)
-    old_path = "deploys/pypi/20261201T000000Z-0.9.0-deployed-1.json"
-    stored, _ = _read({OLD_LAYOUT: young.to_json(), old_path: old.to_json()})
-
-    assert prune_paths(stored, _at(2)) == {old_path: "older than 2026-12-02"}
+    assert (stored.strays, stored.older) == ({OLD_LAYOUT: UNREADABLE}, ())
+    assert prune_paths(stored, _at(9)) == {}
 
 
 def test_read_stored_events_leaves_out_an_entry_that_is_not_a_file() -> None:
@@ -1568,25 +1585,6 @@ class TestStrayTimes:
 
         assert stored.stray_times == {}
         assert not [args for args in git.commands if args[0] == "log"]
-
-
-@pytest.mark.parametrize("old_first", [True, False])
-def test_read_stored_events_counts_an_event_stored_in_both_layouts_once(old_first: bool) -> None:
-    deploy = _deployed(None, 3, run_id="")
-    path = storage_path(deploy)
-    old = f"deploys/pypi/{path.rpartition('/')[2]}"
-    files = dict.fromkeys([old, path] if old_first else [path, old], deploy.to_json())
-
-    stored, _ = _read(files, log=f"commit {int(_at(9).timestamp())}\0\n{old}\0{path}\0")
-
-    assert (stored.events, stored.strays) == ({path: deploy}, {old: f"the same event as {path}"})
-    assert stored.stray_times == {old: _at(9)}
-    assert stored.warnings == (
-        f"skipped {old}: the same event is at {path}",
-        f"the deploy {path} has no run_id, so it is counted on its own",
-    )
-    report = build_report(stored.events.values(), DECEMBER, WINDOW, NOW)
-    assert dict(report.by_source) == {"github-actions": 1}
 
 
 def test_read_stored_events_warns_about_a_deploy_with_no_run() -> None:

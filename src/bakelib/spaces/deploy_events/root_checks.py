@@ -8,8 +8,8 @@ from bakelib.spaces.base.deployable import DEFAULT_ENV, NO_CHECKS_STEP
 
 from .capture import EventRecorder, new_deploy_event
 from .changes import Git, fetch_storage_tip
-from .event import DeployEvent
-from .record import event_folders, is_stored_at, push_events
+from .event import DeployEvent, OlderFormatError
+from .record import STORAGE_FOLDER, older_format_notes, push_events, storage_path
 from .source import pending_folder, recording_context
 
 if TYPE_CHECKING:
@@ -50,19 +50,26 @@ def _read_event(git: Git, tip: str, path: str) -> DeployEvent:
     return DeployEvent.from_json((read.stdout or "").strip())
 
 
-def _latest_deploy(git: Git, tip: str, unit: str, env: str) -> tuple[DeployEvent | None, list[str]]:
+def _latest_deploy(
+    git: Git, tip: str, unit: str, env: str
+) -> tuple[DeployEvent | None, list[str], int]:
     skipped: list[str] = []
-    files = [path for folder in event_folders(unit, env) for path in _event_files(git, tip, folder)]
+    latest: DeployEvent | None = None
+    older = 0
     # each name starts with its UTC time, so the latest sorts last
-    for path in sorted(files, key=lambda path: path.rpartition("/")[2], reverse=True):
+    for path in sorted(_event_files(git, tip, f"{STORAGE_FOLDER}/{unit}/{env}/"), reverse=True):
         try:
             event = _read_event(git, tip, path)
+        except OlderFormatError:
+            older += 1
+            continue
         except ValueError as exc:
             skipped.append(f"Skipped the unreadable deploy event {path}: {exc}")
             continue
-        if event.kind == "deployed" and is_stored_at(event, path):
-            return event, skipped
-    return None, skipped
+        if event.kind == "deployed" and storage_path(event) == path:
+            latest = event
+            break
+    return latest, skipped, older
 
 
 def latest_deploys(
@@ -74,12 +81,14 @@ def latest_deploys(
     warnings: list[str] = []
     if tip is None:
         return found, warnings
+    older = 0
     for unit in sorted(units):
-        event, skipped = _latest_deploy(git, tip, unit, env)
+        event, skipped, older_here = _latest_deploy(git, tip, unit, env)
         warnings += skipped
+        older += older_here
         if event is not None:
             found[unit] = event
-    return found, warnings
+    return found, [*warnings, *older_format_notes(older)]
 
 
 @dataclass(kw_only=True)
