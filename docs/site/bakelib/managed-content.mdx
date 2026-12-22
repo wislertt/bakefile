@@ -144,6 +144,7 @@ class MyBakebook(ZervFlowGitHubActionsSpace, PythonLibSpace):
 - `token`: an expression the deploy step passes as `BAKE_PUBLISH_TOKEN`, such as the auth step's output. The check-deploy step does not get it.
 - `env`: more env on the deploy and check-deploy steps.
 - `records_events`: `False` for a Registry whose uploads reach no user, as `NodeLibSpace` sets on `local-npm`. `bake deploy` and `bake check-deploy` then record no [deploy event](/bakelib/spaces#deploy-events) for it, and its job gets none of the permissions, history or token that recording needs. Defaults to `True`.
+- `timeout_minutes`: the default of the job's `deploy_<registry>_timeout` block. Defaults to 15; `NodeLibSpace` sets 25 on `npm`, whose waits alone may take 10.
 
 A custom Registry needs only the hook:
 

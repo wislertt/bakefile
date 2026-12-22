@@ -38,7 +38,7 @@ NOT_A_MANUAL_RUN = "github.event_name != 'workflow_dispatch'"
 DEPLOY_HEAD = """\
 name: deploy-{registry}
 {gates}runs-on: {{% editable {block}_runs_on %}}ubuntu-26.04{{% endeditable %}}
-timeout-minutes: {{% editable {block}_timeout %}}15{{% endeditable %}}
+timeout-minutes: {{% editable {block}_timeout %}}{timeout}{{% endeditable %}}
 {permissions}env:
 {env}defaults:
     run:
@@ -95,7 +95,7 @@ jobs:
         name: {job}
         if: ${{{{ {own_repo} }}}}
         runs-on: {{% editable {block}_runs_on %}}ubuntu-26.04{{% endeditable %}}
-        timeout-minutes: {{% editable {block}_timeout %}}15{{% endeditable %}}
+        timeout-minutes: {{% editable {block}_timeout %}}{timeout}{{% endeditable %}}
         env:
 {env}        steps:
 """
@@ -341,6 +341,7 @@ def _head(deploy: DeployJob, registry_job: RegistryJob, event_unit: str | None) 
         registry=deploy.registry,
         gates=_gates(deploy, registry_job),
         block=_job_names(deploy.registry)[1],
+        timeout=registry_job.timeout_minutes,
         permissions=_permissions(deploy, registry_job, event_unit),
         env=_env_lines(env, "    "),
     )
@@ -391,6 +392,7 @@ def deploy_workflow(
         WORKFLOW_HEAD.format(
             job=job,
             block=block,
+            timeout=registry_job.timeout_minutes,
             own_repo=OWN_REPO,
             inputs=indent(indent(indent(inputs))),
             env=indent(indent(indent(_env_lines(env)))),

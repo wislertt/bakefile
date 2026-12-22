@@ -1,4 +1,5 @@
 import re
+import time
 from pathlib import Path
 from typing import Any
 
@@ -6,7 +7,8 @@ import pytest
 
 from bake import Bakebook, Context
 from bakelib import PythonLibSpace
-from bakelib.spaces.lib.registry import RegistryRelease
+from bakelib.spaces.lib import registry
+from bakelib.spaces.lib.registry import RegistryRelease, Retry
 from bakelib.spaces.rust.lib import RustLibSpace
 from tests.unit.bakelib.spaces.lib.conftest import FakeRegistry
 from tests.unit.bakelib.spaces.lib.test_check_deploy import SDIST, WHEEL, dist, output, sha256
@@ -79,6 +81,40 @@ def test_a_version_missing_on_the_registry_fails_the_deploy_after_three_minutes_
     assert "demo 1.2.3 is not on pypi." in output(result)
     assert fake_registry.slept == [15] * 12
     assert fake_registry.asked == [("pypi", "demo", "1.2.3")] * 13
+
+
+def test_slow_lookups_count_towards_the_three_minutes(
+    real_ctx: Context, fake_registry: FakeRegistry, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    now = 0.0
+
+    def pass_time(seconds: float) -> None:
+        nonlocal now
+        now += seconds
+
+    def slow_lookup(name: str, package: str, version: str) -> RegistryRelease | None:
+        pass_time(60)
+        return fake_registry.lookup(name, package, version)
+
+    monkeypatch.setattr(time, "monotonic", lambda: now)
+    monkeypatch.setattr(registry, "_sleep", pass_time)
+    monkeypatch.setattr(registry, "lookup_release", slow_lookup)
+    dist(**{WHEEL: "wheel"})
+
+    result = pypi_deploy(real_ctx, "--version", "1.2.3")
+
+    assert result.exit_code == 1
+    assert len(fake_registry.asked) == 3
+
+
+def test_a_retry_outside_waiting_counts_only_its_sleeps(monkeypatch: pytest.MonkeyPatch) -> None:
+    clock = iter(range(0, 10_000, 1_000))
+    monkeypatch.setattr(time, "monotonic", lambda: next(clock))
+    monkeypatch.setattr(registry, "_sleep", lambda _: None)
+    retry = Retry(10, 20)
+
+    assert [retry.again("not yet") for _ in range(3)] == [True, True, False]
+    assert retry.waited == 20
 
 
 def test_a_dist_file_the_registry_lists_late_passes_after_retries(
