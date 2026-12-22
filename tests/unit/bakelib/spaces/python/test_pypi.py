@@ -63,3 +63,18 @@ class TestIsAlreadyExistsError:
         stderr = "Published 1 file to https://upload.pypi.org/legacy/\n"
 
         assert publisher._is_already_exists_error(_result(0, stderr)) is False
+
+
+class TestIsAuthFailure:
+    def test_detects_a_rejected_token(self) -> None:
+        stderr = (
+            "  cause: Server returned status code 403 Forbidden. Server says: "
+            "403 Invalid or non-existent authentication information.\n"
+        )
+
+        assert PyPIPublisher("test-pypi")._is_auth_failure(_result(2, stderr)) is True
+
+    def test_ignores_an_empty_406(self) -> None:
+        stderr = "  cause: Server returned status code 406 Not Acceptable. Server says:\n"
+
+        assert PyPIPublisher("test-pypi")._is_auth_failure(_result(2, stderr)) is False
