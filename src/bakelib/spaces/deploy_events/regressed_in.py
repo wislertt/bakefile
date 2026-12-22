@@ -5,7 +5,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from bake import Context
-from bakelib.utils.data_branch import UPLOAD_PACK, run_git
+from bakelib.utils.data_branch import GIT_TIMEOUT_SECONDS, UPLOAD_PACK, run_git
 
 TRAILER = "Regressed-in"
 TAG_FORM = "vX.Y.Z"
@@ -26,7 +26,7 @@ class RegressedIn:
 
 
 def _git(ctx: Context, *args: str) -> str:
-    return run_git(ctx, *args, check=True).stdout or ""
+    return run_git(ctx, *args, check=True, timeout=GIT_TIMEOUT_SECONDS).stdout or ""
 
 
 def is_release_tag(value: str) -> bool:

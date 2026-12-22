@@ -20,14 +20,16 @@ class FakeGit:
         self.remote_tags = remote_tags
         self.commands: list[list[str]] = []
         self.parsed: list[str] = []
+        self.stalled = False
 
     def run(self, cmd: list[str], **kwargs: Any) -> subprocess.CompletedProcess:
-        _ = kwargs
         cmd = without_git_options(cmd)
         self.commands.append(cmd)
         if "interpret-trailers" in cmd:
             self.parsed.append(Path(cmd[-1]).read_text(encoding="utf-8"))
             stdout = self.trailers
+        elif self.stalled and (timeout := kwargs.get("timeout")) is not None:
+            raise subprocess.TimeoutExpired(cmd, timeout)
         else:
             asked = {arg for arg in cmd if arg.startswith("refs/tags/")}
             stdout = "".join(
@@ -96,6 +98,16 @@ def test_missing_tag_fails_naming_it(
 
     assert "v9.9.9" in err
     assert "does not exist on origin" in err
+
+
+def test_a_stalled_tag_lookup_stops_at_the_time_limit(tmp_path: Path, git: FakeGit) -> None:
+    git.trailers = "Regressed-in: v1.2.3\n"
+    git.stalled = True
+
+    with pytest.raises(
+        subprocess.TimeoutExpired, match=r"git ls-remote --tags .* timed out after 60 seconds"
+    ):
+        _check(tmp_path, "Fix.\n\nRegressed-in: v1.2.3\n")
 
 
 @pytest.mark.parametrize("value", ["1.2.3", "v1.2", "v1.2.3-rc1", "v1.2.\u0663"])
