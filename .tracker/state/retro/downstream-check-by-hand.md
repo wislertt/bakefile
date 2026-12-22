@@ -2,7 +2,7 @@
 
 Label: Repeated work
 Seen: 2026-12-15
-Seen: 2026-12-21 (`dora/debriefs/2026-12-21-16-follow-up.md`)
+Seen: 2026-12-21
 
 The zerv check copied zerv to `/tmp` with `rsync --exclude target --exclude node_modules --exclude .venv`, then pointed its `pyproject.toml` `[tool.uv.sources]` at this worktree and edited its mixin and test file by hand.
 

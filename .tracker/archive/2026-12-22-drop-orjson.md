@@ -1,3 +1,0 @@
-- **Navigation**: `src/bake/utils/json_text.py` writes JSON for `bakefile export` and `bake tools --json`, and `src/bake/ui/logger/log_json.py` turns any logged value into it. Plain `json.dumps` would change floats (`1e-05` for `0.00001`), non-finite numbers, dates, enums, dataclasses and namedtuples in log lines.
-- **Repeated work**: removing a dependency without upgrading the others took three hand-run commands: `uv lock`, `uv lock --project examples/python-package` and `uv lock --script examples/simple/bakefile.py`. `bake update` also upgrades.
-- **Read**: `CODING_STANDARDS.md`, `tests/README.md`, `docs/agents/debrief.md`, `src/bake/ui/logger/README.md`

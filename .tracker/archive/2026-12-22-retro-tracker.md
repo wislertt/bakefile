@@ -1,2 +1,0 @@
-- **Stale steering**: "Running a retro" in `docs/agents/steering.md` gives no place to record a finding declined at 3 or more sightings: its watch is deleted, and an ADR needs the three-part test. The declined SonarCloud finding (`sonar-only-on-pr`) is named only in the git log, so its next sighting starts a new watch.
-- **Read**: `AGENTS.md`, `docs/agents/issue-tracker.md`, `docs/agents/steering.md`, `docs/agents/debrief.md`

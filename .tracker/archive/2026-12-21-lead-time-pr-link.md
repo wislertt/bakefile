@@ -1,4 +1,0 @@
-- **Automated checks**: `bake update-expected` also rewrites `.github/workflows/ci.yml`, `cd.yml` and their `bake.lock` hashes, so a generator change in `src/bakelib/spaces/github_actions/_deploy_jobs.py` lands in three places at once.
-- **Automated checks**: `complexipy` failed `dora_metrics` in `src/bakelib/spaces/deploy_events/report.py` at one extra branch; the lead-time loop now lives in `_lead_times` and `_LeadTimes.add_changes`.
-- **Repeated work**: `tests/integration/fixtures/bakelib/test_deploy_event_changes.py` hand-writes a fake `gh` (POSIX shebang script plus `gh.cmd` for Windows); a shared fake-executable helper in `tests/utils` would serve the next CLI the code shells out to.
-- **Read**: `CODING_STANDARDS.md`, `CONTRIBUTING.md`, `docs/agents/debrief.md`

@@ -14,7 +14,7 @@ Four sightings from 2026-12-20 to 2026-12-22: 13 hand-written evidence captures 
 
 ## Proposal
 
-1. A script for the deploy-events setup: the stub edit to `bakefile.py`, a bare origin, a fake CI and a seeded `bake-data` branch.
+1. A script for the deploy-events setup: the stub edit to `bakefile.py`, a bare origin, a fake CI, a seeded `bake-data` branch, and the `git` wrapper that stalls a call for `de-timeouts`.
 2. Then `scripts/drive <name> <command>`, which writes a command, its output and its exit code to `$RUN/evidence/`.
 
 A `tests/e2e` fixture monorepo could cover the monorepo recipe, except the recording.
