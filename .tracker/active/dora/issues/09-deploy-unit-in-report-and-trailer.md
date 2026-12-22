@@ -23,7 +23,7 @@ Status: resolved
 - [x] One version that broke two units is two failed deploys in the repo total; the total's deployment frequency, change fail rate and rework rate are the sums over units.
 - [x] A month with one production pair prints its table and no "Repo total"; with two, "Repo total (production)" first, then a table per pair sorted by unit and Env; non-production pairs sit in one collapsed `<details>` block.
 - [x] A production table leaves out a PR pre-release deployed to its Env; a non-production table counts every deploy and fails a deploy only on `check-failed`.
-- [x] An older event with PEP 440 `1.2.3rc1` and a new one with `1.2.3-rc.1` of the same run are one deploy; old events without `unit` report as `default`.
+- [x] An older event with PEP 440 `1.2.3rc1` and a new one with `1.2.3-rc.1` of the same run are one deploy; old events without `unit` are of an older format and are not read.
 - [x] The per-Env table is headed "Deploys per Env" and counts a deploy whose check failed.
 - [x] The check, with one unit `default`: `v1.2.3` and `default@v1.2.3` pass, `api@v1.2.3` fails naming `default`. With units `api` and `web`: `v1.2.3` fails asking for a unit and listing `api, web`; `db@v1.2.3` fails listing them; `api@v1.2.3` passes when the tag is on origin; `api@1.2.3` fails as not a release tag.
 
