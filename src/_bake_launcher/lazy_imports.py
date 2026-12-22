@@ -23,7 +23,6 @@ PACKAGES = frozenset(
         "markdown_it",
         "mdurl",
         "more_itertools",
-        "orjson",
         "pathspec",
         "pydantic",
         "pydantic_core",

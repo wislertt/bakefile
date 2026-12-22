@@ -10,7 +10,6 @@ from functools import partial
 from pathlib import Path
 from typing import Annotated, Unpack, cast
 
-import orjson
 import typer
 
 from bake import SteppedOptions, command, console, stepped_command, stepped_options
@@ -29,6 +28,7 @@ from bake.steps.runner import (
 )
 from bake.steps.steps import ContextSpan, StepT
 from bake.ui.run.step import INTERRUPTED_EXIT_CODE
+from bake.utils.json_text import to_json_text
 from bake.utils.settings import (
     ENV__BAKE_CONCURRENCY_BUDGET,
     ENV__BAKE_ROW_WIDTH,
@@ -69,14 +69,6 @@ from .steps import (
 
 _FORCE_COLOR_VARIABLES = ("FORCE_COLOR", "CLICOLOR_FORCE")
 APPLY_MIGRATIONS_HELP = "Apply the pending Migrations"
-
-
-def orjson_default(obj):
-    if isinstance(obj, Path):
-        return str(obj)
-    if isinstance(obj, set):
-        return list(obj)
-    raise TypeError
 
 
 def _global_keyring_env() -> dict[str, str]:
@@ -428,9 +420,7 @@ class _ToolsSpace(_LintSpace):
     ) -> None:
         tools = self._get_required_cli_tools()
         if json:
-            console.echo(
-                orjson.dumps(tools, default=orjson_default, option=orjson.OPT_INDENT_2).decode()
-            )
+            console.echo(to_json_text(tools, indent=2))
         else:
             console.echo("\n".join(sorted(tools.keys())))
 

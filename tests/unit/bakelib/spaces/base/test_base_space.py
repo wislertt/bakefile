@@ -1,12 +1,13 @@
+import json
 import os
 import shutil
 import subprocess
 from contextlib import suppress
 from pathlib import Path
+from textwrap import dedent
 from typing import ClassVar
 from unittest.mock import MagicMock, PropertyMock, patch
 
-import orjson
 import pytest
 import typer
 import zerv
@@ -337,6 +338,24 @@ class TestToolsCommand:
         assert "bun" in output
         assert "zerv" in output
         assert "null" in output  # null for global tools
+
+    def test_tools_command_writes_paths_as_indented_json(
+        self, mock_ctx: Context, capsys: pytest.CaptureFixture
+    ) -> None:
+        base_space = MinimalTestSpace()
+        tools = {"bun": None, "café": {Path("bin")}, "uv": set()}
+        with mock_ctx, patch.object(base_space, "_get_required_cli_tools", return_value=tools):
+            base_space.tools(json=True)
+
+        assert strip_ansi(capsys.readouterr().out) == dedent("""\
+            {
+              "bun": null,
+              "café": [
+                "bin"
+              ],
+              "uv": []
+            }
+            """)
 
 
 class TestAssertWhichPath:
@@ -878,7 +897,7 @@ def test_strip_matches_real_mise_list_keys(tmp_path: Path) -> None:
         env={"MISE_TRUSTED_CONFIG_PATHS": str(tmp_path / "mise.toml")},
     )
     assert result.returncode == 0, result.stderr
-    reported_keys = set(orjson.loads(result.stdout))
+    reported_keys = set(json.loads(result.stdout))
 
     stripped_keys = {_strip_mise_options(tool) for tool in REAL_MISE_TOOLS}
     assert stripped_keys == reported_keys
@@ -895,7 +914,7 @@ class TestLocalMiseTools:
             assert local_mise_tools(mock_ctx) == set()
 
     def test_returns_tool_names_without_options(self, mock_ctx: Context) -> None:
-        result = MagicMock(stdout=orjson.dumps({"arbitre": {}, "pipx:poetry@1.7.0": {}}))
+        result = MagicMock(stdout=json.dumps({"arbitre": {}, "pipx:poetry@1.7.0": {}}).encode())
 
         with mock_ctx, patch.object(mock_ctx, "run", return_value=result):
             assert local_mise_tools(mock_ctx) == {"arbitre", "pipx:poetry"}
@@ -911,7 +930,7 @@ class TestAddMiseTools:
         base_space = MinimalTestSpace()
 
         mock_result = MagicMock()
-        mock_result.stdout = orjson.dumps({"bun": {}, "uv": {}})
+        mock_result.stdout = json.dumps({"bun": {}, "uv": {}}).encode()
         run_calls: list[str] = []
 
         def capture_run(cmd: str, **_: object) -> object:
@@ -930,7 +949,7 @@ class TestAddMiseTools:
 
         # mise reports "pipx:bakefile" even when installed with [extras=locked]
         mock_result = MagicMock()
-        mock_result.stdout = orjson.dumps({"bun": {}, "uv": {}, "pipx:bakefile": {}})
+        mock_result.stdout = json.dumps({"bun": {}, "uv": {}, "pipx:bakefile": {}}).encode()
         run_calls: list[str] = []
 
         def capture_run(cmd: str, **_: object) -> object:
@@ -950,7 +969,7 @@ class TestAddMiseTools:
         def capture_run(cmd: str, **kwargs: object) -> object:
             calls.append((cmd, kwargs))
             mock_result = MagicMock()
-            mock_result.stdout = orjson.dumps({"bun": {}, "uv": {}})
+            mock_result.stdout = json.dumps({"bun": {}, "uv": {}}).encode()
             return mock_result
 
         with mock_ctx, patch.object(mock_ctx, "run", side_effect=capture_run):
