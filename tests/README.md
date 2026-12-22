@@ -170,7 +170,7 @@ The modules of `tests/utils/` whose use the name does not show:
 - `design_doc.py` - `design_doc_differences`: the managed files, Editable blocks and Template hooks that differ between the parts tables of the Factory design doc (`src/bakelib/factories/README.md` and the files it points to) and a set of managed files. A row or a file heading marked "(planned)" is skipped. `list_under`: the items of the list below a heading, which the check of the "Which home for which content" list compares
 - `deploy_events.py` - `older_format`: a deploy event's JSON without its `unit`, the format bake no longer reads
 - `markdown.py` - `section`: the text of one `## ` section of a Markdown file
-- `misc.py` - `mock_ctx`, the `flaky_on_macos_ci` and `flaky_on_windows_ci` marks, and `xfail_on_local_failure`
+- `misc.py` - the `mock_ctx` fixture (a dry-run context), the `flaky_on_macos_ci` and `flaky_on_windows_ci` marks, and `xfail_on_local_failure`
 - `names.py` - `canonical_name`: a distribution name normalised as PEP 503 says
 - `runs.py` - `Run` and `record_runs`: patch `Context.run` to record each command with its `cwd`, which a dry run does not print; the `runs` fixture in `tests/unit/bakelib/spaces/conftest.py` wraps it for the Project folder tests
 - `post_update.py` - `PostUpdateProcess`, which stands in for the second bake process of `bake update` (see `tests/_docs/stepped-commands.md`)
@@ -198,7 +198,9 @@ Available in `tests/conftest.py`:
 - `no_rustup_temp_cleanup` (autouse, `tests/unit/conftest.py`) - Stub `_cleanup_rustup_temp_dirs`, so unit tests that reach `rustup update` never delete the real `~/.rustup/tmp` and `~/.rustup/downloads`
 - `isolate_machine_locks` (autouse, `tests/unit/conftest.py`) - Point `machine_locks_dir()` at a temp folder, so a step with a machine lock never waits on, or blocks, a real bake on this machine
 - `pin_platform` (autouse, `tests/unit/conftest.py`) - Set `bake_settings.platform` to `"macos"`, the one supported platform, so setup-dev and update plans get no unsupported-platform rows on Linux or Windows hosts. A test of another platform patches `bake_settings.platform` itself
-- `real_ctx`, `log_console`, `terminal` (`tests/unit/conftest.py`), `platform_space` (`tests/unit/bakelib/spaces/base/conftest.py`) - For the stepped command tests: a context that is not dry in `tmp_path`, a console that is neither interactive nor in GitHub Actions (the log shape, which `real_ctx` and `terminal` build on), an interactive terminal captured in a buffer with no live redraw, and a fresh `PlatformSpace`
+- `real_ctx`, `log_console`, `terminal` (`tests/unit/conftest.py`), `platform_space` (`tests/unit/bakelib/spaces/base/conftest.py`) - For the stepped command tests: a context that is not dry, a console that is neither interactive nor in GitHub Actions (the log shape, which `real_ctx` and `terminal` build on), an interactive terminal captured in a buffer with no live redraw, and a fresh `PlatformSpace`
+    - `context(chdir=...)`, which `real_ctx` and `mock_ctx` use, does not move the process: `ctx.run` and relative paths still start from the current folder. A test that runs git in a repo, or a Migration's `apply`, in `tmp_path` also calls `monkeypatch.chdir`
+    - `log_console` sets `bake_settings.github_actions` to False, so a fixture that sets it to True requests `log_console` to run after it
 - `no_real_platform_tools` (autouse, `tests/unit/conftest.py`) - Outside a dry run, refuse `setup_mise`, `install_mise_tools` and any `ctx.run` of a command that changes the machine or the project's dependencies (`brew`, `rustup`, `mise upgrade`, `uv sync`, `bake ... post-update` and the rest of its list), and fail the test at teardown if one was reached. Never weaken it: give the test Space its own steps, or use `mock_ctx`
 - `UV_EXCLUDE_NEWER=1 hour` (set in `pytest_configure`, `tests/conftest.py`) - uv skips files uploaded in the last hour, so a dependency mid-release with wheels for only some platforms cannot fail the suite. The cutoff applies per file, so `UV_NO_BUILD_PACKAGE=zerv-version` stops uv building zerv from an sdist whose wheel is still too new: it takes the previous release instead. Set before any fixture runs, so module and session scoped builds get it too. With it set, any uv command run in the repo rewrites the repo's `uv.lock`, so `pytest_sessionfinish` fails the run if `uv.lock` changed: run uv in a temp project, or keep a test Space's lint and setup-dev to the steps it checks
 
@@ -218,6 +220,7 @@ Available in `tests/conftest.py`:
 - Place tests in `tests/unit/` mirroring the `src/` structure
 - Place integration tests in `tests/integration/fixtures/` or `tests/integration/startup/`, and workflows on `@examples/` in `tests/e2e/examples/`
 - Use shared fixtures from `tests/conftest.py` when available
+- For a real git test with a local bare `origin`, start from `make_remote`, `clone` and `isolate_git_config` in `tests/integration/fixtures/bakelib/test_data_branch.py`
 - Add new utilities to `tests/utils/` when they're needed by both unit and integration tests
 
 ### Common Patterns
