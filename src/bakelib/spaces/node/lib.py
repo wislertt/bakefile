@@ -30,7 +30,8 @@ from .verdaccio import VERDACCIO_IMAGE, Verdaccio
 if TYPE_CHECKING:
     from bake.cli.common.context import Context
 
-LOCAL_NPM_JOB = RegistryJob({}, publisher=NpmPublisher, dist="by-target")
+# a Rehearsal reaches no user, so its job needs no write token to record it
+LOCAL_NPM_JOB = RegistryJob({}, publisher=NpmPublisher, dist="by-target", records_events=False)
 NPM_JOB = RegistryJob(
     {"id-token": TokenPermission("write", "upload by trusted publishing")},
     publisher=NpmPublisher,

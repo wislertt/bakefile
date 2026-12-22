@@ -93,6 +93,10 @@ class BaseLibSpace(BaseVersionedDeployableSpace):
             return None
         return self._determine_new_version(version, version_format=publisher.version_format)
 
+    def _records_registry_events(self, registry: str) -> bool:
+        job = self._get_registry_jobs().get(registry)
+        return job is None or job.records_events
+
     def deploy(
         self,
         version: DeployVersionOption = None,
@@ -107,6 +111,8 @@ class BaseLibSpace(BaseVersionedDeployableSpace):
         steps = self._get_deploy_steps(
             version=resolved, registry=registry, token=token, dry_run=dry_run
         )
+        if not self._records_registry_events(registry):
+            return steps
         return self._with_deploy_event(steps, "deploy", registry, resolved, dry_run=dry_run)
 
     def bd(
@@ -159,6 +165,8 @@ class BaseLibSpace(BaseVersionedDeployableSpace):
         version_format = self.get_publisher(registry).version_format
         resolved = self._determine_new_version(version, version_format=version_format)
         steps = self._or_no_checks(self._get_check_deploy_steps(resolved, registry=registry))
+        if not self._records_registry_events(registry):
+            return steps
         return self._with_deploy_event(steps, "check-deploy", registry, resolved)
 
     def _get_build_steps(

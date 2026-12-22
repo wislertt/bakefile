@@ -281,7 +281,7 @@ def deploy_steps(registry_job: RegistryJob, install: str, config: DeployStepsCon
         deploy_env["BAKE_PUBLISH_TOKEN"] = registry_job.token
     deploy_run = 'bake deploy --registry "$REGISTRY"'
     # a deploy that records its event names the version; a dry run records none
-    records_events = config.event_unit is not None
+    records_events = registry_job.records_events and config.event_unit is not None
     records_version = records_events and config.real_deploy_steps
     if records_version:
         deploy_env["GH_TOKEN"] = GH_TOKEN
@@ -325,7 +325,7 @@ def _permissions(deploy: DeployJob, registry_job: RegistryJob, event_unit: str |
         for scope, permission in registry_job.permissions.items()
         if not (deploy.dry_run and permission.access == "write")
     }
-    if event_unit is not None and not deploy.dry_run:
+    if registry_job.records_events and event_unit is not None and not deploy.dry_run:
         held = grants.pop("contents", None)
         reasons = (*(held.reasons if held else ()), EVENTS_WHY)
         grants = {"contents": Grant("write", reasons), **grants}
