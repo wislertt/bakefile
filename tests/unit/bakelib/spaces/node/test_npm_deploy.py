@@ -5,6 +5,7 @@ import subprocess
 import tarfile
 import tempfile
 import time
+from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
@@ -17,7 +18,7 @@ from bake.ui.look import MARKS
 from bake.utils.settings import bake_settings
 from bakelib import NodeLibSpace
 from bakelib.spaces.lib import registry
-from bakelib.spaces.lib.registry import RegistryRelease
+from bakelib.spaces.lib.registry import RegistryRelease, Retry
 from bakelib.spaces.node import NpmPublisher, Rehearsal
 from bakelib.spaces.node import verdaccio as verdaccio_module
 from tests.utils.stepped import invoke, step_rows
@@ -885,6 +886,56 @@ def test_slow_uploads_use_up_none_of_the_ten_minutes(
     assert code == 0, output
     assert npm.uploaded == [f"{name}@1.2.3" for name in [*PLATFORMS, MAIN]]
     assert clock.now == 3 * 600 + 2 * 10
+
+
+class OverridesTheWait(NpmPublisher):
+    def wait_until_served(  # ty: ignore[incompatible-method-override]
+        self, ctx: Context, names: Sequence[str], version: str, npm_args: Sequence[str]
+    ) -> None:
+        super().wait_until_served(ctx, names, version, npm_args)
+
+
+def test_a_wait_override_that_takes_no_retry_shares_the_limit_of_its_deploy(
+    npm: FakeNpm, clock: Clock, real_ctx: Context, tmp_path: Path
+) -> None:
+    _ = clock
+    npm.publish_lag = 1
+    phases = [[_tarball(tmp_path, name, "1.2.3")] for name in [*PLATFORMS, MAIN]]
+    retry = Retry(10, 600)
+
+    report = OverridesTheWait("npm").publish_phases(real_ctx, phases, "1.2.3", [], retry=retry)
+
+    assert len(report.uploaded) == 3
+    assert retry.waited == 20
+
+
+def test_publish_phases_without_a_retry_shares_ten_minutes_between_its_waits(
+    npm: FakeNpm, real_ctx: Context, tmp_path: Path
+) -> None:
+    npm.publish_lag = 41
+    phases = [[_tarball(tmp_path, name, "1.2.3")] for name in [*PLATFORMS, MAIN]]
+
+    with pytest.raises(typer.Exit):
+        NpmPublisher("npm").publish_phases(real_ctx, phases, "1.2.3", [])
+
+    assert len(npm.uploaded) == 2
+    assert sum(npm.sleeps) == 600
+
+
+def test_each_direct_wait_without_a_retry_has_its_own_ten_minutes(
+    npm: FakeNpm, real_ctx: Context, tmp_path: Path
+) -> None:
+    publisher = NpmPublisher("npm")
+    used_up = Retry(10, 0)
+    publisher.publish_phases(
+        real_ctx, [[_tarball(tmp_path, MAIN, "1.2.3")]], "1.2.3", [], retry=used_up
+    )
+
+    for _ in range(2):
+        npm.hidden[f"{MAIN}@1.2.3"] = 41
+        publisher.wait_until_served(real_ctx, [MAIN], "1.2.3", [])
+
+    assert npm.sleeps == [10] * 82
 
 
 @pytest.mark.usefixtures("in_github_actions")

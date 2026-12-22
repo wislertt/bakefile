@@ -1,0 +1,5 @@
+- **Navigation**: one npm deploy still shares one `Retry` (`_Upload.retry` in `src/bakelib/spaces/node/lib.py`), but its 600 seconds count only the time inside `Retry.waiting()` (`src/bakelib/spaces/lib/registry.py`), not uploads or `record-event`. This replaces the by-the-clock rule in `.tracker/archive/2026-12-22-deploy-job-fixes.md`.
+- **Navigation**: the default of a `deploy_<registry>_timeout` block is `timeout_minutes` on the Registry's `RegistryJob` (`src/bakelib/spaces/base/steps.py`): 25 for `npm`, 15 for the others.
+- **Navigation**: the rendered `deploy-npm.yml` has no `.expected` snapshot, so `bake update-expected` does not change with it; `DEPLOY_NPM` in `tests/unit/bakelib/spaces/github_actions/test_zerv_flow.py` holds its text.
+- **Navigation**: `NpmPublisher` has only unit tests with a fake npm; no file under `tests/integration/` or `tests/e2e/` runs an npm deploy.
+- **Read**: `AGENTS.md`, `CODING_STANDARDS.md`, `docs/agents/debrief.md`

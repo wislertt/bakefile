@@ -112,6 +112,7 @@ class NpmPublisher(Publisher):
     valid_registries: tuple[str, ...] = get_args(NpmRegistry)
     version_format: ClassVar["zerv.OutputFormat"] = "semver"
     needs_version: ClassVar[bool] = True
+    _phases_retry: Retry | None = None
 
     # required by Publisher, never called: NodeLibSpace uploads through publish_phases
     def _upload_command(self, *, token: bool, check: bool) -> str:  # pragma: no cover
@@ -162,17 +163,22 @@ class NpmPublisher(Publisher):
         version: str,
         npm_args: Sequence[str],
         *,
-        retry: Retry,
+        retry: Retry | None = None,
         dry_run: bool = False,
     ) -> PhaseReport:
         report = PhaseReport()
-        for index, phase in enumerate(phases):
-            names = [
-                self._publish_tarball(ctx, tarball, version, npm_args, report, dry_run=dry_run)
-                for tarball in phase
-            ]
-            if not dry_run and index < len(phases) - 1:
-                self.wait_until_served(ctx, names, version, npm_args, retry)
+        self._phases_retry = retry or npm_retry()
+        try:
+            for index, phase in enumerate(phases):
+                names = [
+                    self._publish_tarball(ctx, tarball, version, npm_args, report, dry_run=dry_run)
+                    for tarball in phase
+                ]
+                if not dry_run and index < len(phases) - 1:
+                    # no retry passed: an override of the wait may not take one
+                    self.wait_until_served(ctx, names, version, npm_args)
+        finally:
+            self._phases_retry = None
         return report
 
     def _publish_tarball(
@@ -218,8 +224,10 @@ class NpmPublisher(Publisher):
         names: Sequence[str],
         version: str,
         npm_args: Sequence[str],
-        retry: Retry,
+        *,
+        retry: Retry | None = None,
     ) -> None:
+        retry = retry or self._phases_retry or npm_retry()
         console.echo(
             f"Waiting for {len(names)} packages at {version} to show on {self.registry}",
             highlight=False,
