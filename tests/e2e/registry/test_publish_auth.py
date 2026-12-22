@@ -56,7 +56,10 @@ def test_a_rejected_token_fails_a_test_pypi_deploy_as_an_auth_failure(
     name = _probe_name()
     project = sandbox.root / name
     project.mkdir()
-    sandbox.run(["uv", "init", "--lib", "--no-workspace", "--name", name], cwd=project)
+    # uv init would copy the git user's name and email into the uploaded metadata
+    init = ["uv", "init", "--lib", "--no-workspace", "--author-from", "none", "--name", name]
+    sandbox.run(init, cwd=project)
+    assert "authors" not in (project / "pyproject.toml").read_text(encoding="utf-8")
     with (project / "pyproject.toml").open("a", encoding="utf-8") as pyproject:
         pyproject.write(TEST_PYPI_INDEX)
     (project / "bakefile.py").write_text(_bakefile("PythonLibSpace"), encoding="utf-8")
