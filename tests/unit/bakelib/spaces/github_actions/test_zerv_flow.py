@@ -4,6 +4,7 @@ import json
 import re
 import shlex
 import tomllib
+from dataclasses import replace
 from importlib import resources
 from pathlib import Path
 from typing import ClassVar, Literal
@@ -3077,6 +3078,15 @@ class RecordsBakefileDeploysAsUnit(
 class UnitOfBakefileDeploys(UnitDeployEventsSpace, BakefileDeploys): ...
 
 
+class RecordsNpmDeploys(RootDeployEventsSpace, DeploysToNpmRegistries): ...
+
+
+class RecordsNoCratesDeploys(RecordsCratesDeploys):
+    def _get_registry_jobs(self) -> dict[str, RegistryJob]:
+        jobs = super()._get_registry_jobs()
+        return {**jobs, "crates": replace(jobs["crates"], records_events=False)}
+
+
 class RecordsCratesDryRun(RootDeployEventsSpace, DryRunsCratesOnLabel): ...
 
 
@@ -3264,6 +3274,30 @@ class TestDeployEvents:
         job = ci["jobs"]["deploy-crates"]
         assert job["permissions"].get("contents", "read") == "read"
         assert "pull-requests" not in job["permissions"]
+
+    @pytest.mark.parametrize("path", [CI, CD])
+    def test_a_rehearsal_job_records_nothing_so_holds_no_write_and_no_token(
+        self, tmp_path: Path, path: str
+    ) -> None:
+        jobs = yaml.safe_load(_sync(RecordsNpmDeploys, tmp_path)[path])["jobs"]
+
+        rehearsal = jobs["deploy-local-npm"]
+        assert rehearsal["permissions"] == {"contents": "read"}
+        assert "github.token" not in str(rehearsal)
+        assert _step(rehearsal, "deploy")["run"] == (
+            'bake deploy --registry "$REGISTRY" --version "$VERSION"'
+        )
+        assert jobs["deploy-npm"]["permissions"]["contents"] == "write"
+
+    def test_a_repo_turns_recording_off_for_one_registry(self, tmp_path: Path) -> None:
+        files = _sync(RecordsNoCratesDeploys, tmp_path)
+
+        caller = yaml.safe_load(files[CD])["jobs"]["deploy-crates"]
+        (job,) = yaml.safe_load(files[DEPLOY_CRATES_WORKFLOW])["jobs"].values()
+        assert caller["permissions"]["contents"] == "read"
+        assert "pull-requests" not in caller["permissions"]
+        assert "GH_TOKEN" not in _step(job, "deploy")["env"]
+        assert DEPLOY_REPORT_WORKFLOW in files
 
     @pytest.mark.parametrize("path", [REGRESSED_IN_WORKFLOW, DEPLOY_REPORT_WORKFLOW])
     @pytest.mark.parametrize(("standalone", "installs"), [(False, True), (True, False)])

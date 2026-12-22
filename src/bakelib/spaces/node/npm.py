@@ -29,7 +29,7 @@ MIN_NPM_CLI_TEXT = ".".join(map(str, MIN_NPM_CLI))
 PULL_REQUEST_EVENT = "pull_request"
 # the npm error code of a package that has no such name: an answer, not a failed lookup
 NOT_FOUND = "E404"
-# npm serves a new version minutes after it accepts the upload
+# npm serves an upload minutes later; one deploy's waits share this, inside its 15-minute job
 NPM_RETRY_SECONDS = 10
 NPM_RETRY_LIMIT_SECONDS = 600
 
@@ -90,6 +90,10 @@ def tarball_spec(tarball: Path) -> tuple[str, str]:
 
 def _echo(notice: str) -> None:
     console.echo(notice, highlight=False)
+
+
+def npm_retry() -> Retry:
+    return Retry(NPM_RETRY_SECONDS, NPM_RETRY_LIMIT_SECONDS, say=_echo)
 
 
 @dataclass
@@ -158,6 +162,7 @@ class NpmPublisher(Publisher):
         version: str,
         npm_args: Sequence[str],
         *,
+        retry: Retry,
         dry_run: bool = False,
     ) -> PhaseReport:
         report = PhaseReport()
@@ -167,7 +172,7 @@ class NpmPublisher(Publisher):
                 for tarball in phase
             ]
             if not dry_run and index < len(phases) - 1:
-                self.wait_until_served(ctx, names, version, npm_args)
+                self.wait_until_served(ctx, names, version, npm_args, retry)
         return report
 
     def _publish_tarball(
@@ -208,13 +213,17 @@ class NpmPublisher(Publisher):
         return name
 
     def wait_until_served(
-        self, ctx: "Context", names: Sequence[str], version: str, npm_args: Sequence[str]
+        self,
+        ctx: "Context",
+        names: Sequence[str],
+        version: str,
+        npm_args: Sequence[str],
+        retry: Retry,
     ) -> None:
         console.echo(
             f"Waiting for {len(names)} packages at {version} to show on {self.registry}",
             highlight=False,
         )
-        retry = Retry(NPM_RETRY_SECONDS, NPM_RETRY_LIMIT_SECONDS, say=_echo)
         missing = self._unserved(ctx, names, version, npm_args)
         while missing and retry.again(
             f"{len(missing)} not served yet, checking again in {retry.seconds}s"
@@ -238,13 +247,12 @@ __all__ = [
     "LOCAL_NPM",
     "MIN_NPM_CLI_TEXT",
     "NPM",
-    "NPM_RETRY_LIMIT_SECONDS",
-    "NPM_RETRY_SECONDS",
     "PULL_REQUEST_EVENT",
     "NpmPublisher",
     "NpmRegistry",
     "PhaseReport",
     "dist_tag",
+    "npm_retry",
     "refuse_build_metadata",
     "refuse_release_on_pull_request",
     "require_npm_cli",

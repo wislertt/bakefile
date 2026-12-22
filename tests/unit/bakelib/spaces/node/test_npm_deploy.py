@@ -4,6 +4,7 @@ import re
 import subprocess
 import tarfile
 import tempfile
+import time
 from pathlib import Path
 from typing import Any
 
@@ -799,6 +800,46 @@ def test_settle_fails_after_ten_minutes_when_npm_never_serves_the_last_phase(
 
 
 @pytest.mark.usefixtures("in_github_actions")
+def test_the_waits_of_every_phase_and_settle_share_ten_minutes(
+    npm: FakeNpm, real_ctx: Context
+) -> None:
+    npm.publish_lag = 41
+    npm.api_lag[f"{MAIN}@1.2.3"] = 10_000
+
+    code, output = _deploy(real_ctx, "1.2.3", "npm")
+
+    assert code == 1
+    assert npm.uploaded[-1] == f"{MAIN}@1.2.3"
+    assert sum(npm.sleeps) == 600
+    assert f"Missing {MAIN}@1.2.3" in output
+
+
+@pytest.mark.usefixtures("in_github_actions")
+def test_slow_lookups_count_towards_the_ten_minutes(
+    npm: FakeNpm, real_ctx: Context, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    now = 0.0
+
+    def pass_time(seconds: float) -> None:
+        nonlocal now
+        now += seconds
+
+    def slow_lookup(registry_name: str, package: str, version: str) -> RegistryRelease | None:
+        pass_time(20)
+        return npm.lookup(registry_name, package, version)
+
+    monkeypatch.setattr(time, "monotonic", lambda: now)
+    monkeypatch.setattr(registry, "_sleep", pass_time)
+    monkeypatch.setattr(registry, "lookup_release", slow_lookup)
+    npm.api_lag[f"{MAIN}@1.2.3"] = 10_000
+
+    code, _ = _deploy(real_ctx, "1.2.3", "npm")
+
+    assert code == 1
+    assert now <= 630
+
+
+@pytest.mark.usefixtures("in_github_actions")
 def test_settle_retries_a_failed_lookup_like_a_missing_package(
     npm: FakeNpm, real_ctx: Context
 ) -> None:
@@ -821,6 +862,26 @@ def test_settle_reports_a_lookup_that_keeps_failing_with_its_error(
     assert code == 1
     assert sum(npm.sleeps) == 600
     assert f"Lookup failed {MAIN}@1.2.3: connection reset" in output
+
+
+def test_bake_n_passes_when_there_are_no_npm_packages(
+    npm: FakeNpm, tmp_path: Path, log_console: None
+) -> None:
+    _ = npm, log_console
+
+    class NoPackages(DemoNodeLibSpace):
+        def _npm_packages(self) -> list[list[str]]:
+            return []
+
+        def _npm_publish_phases(self, version: str) -> list[list[Path]]:
+            _ = version
+            return []
+
+    args = ["deploy", "--registry", "npm", "--version", "1.2.3"]
+    result = invoke(NoPackages(), args, context(chdir=tmp_path, dry_run=True))
+
+    assert result.exit_code == 0, result.output
+    assert "Would check npm" not in result.output
 
 
 def test_bake_n_prints_what_settle_would_check_and_asks_nothing(
