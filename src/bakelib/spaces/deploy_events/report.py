@@ -8,15 +8,13 @@ from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from typing import NamedTuple, get_args
 
-from pydantic import AwareDatetime, TypeAdapter, ValidationError
-
 from bake import Context
 from bakelib.spaces.base._versioning import semver_normalize
 from bakelib.utils.data_branch import TreeEntry, run_git, shown_path, tree_entries
 
 from .changes import UNLINKED_SOURCE, Git, fetch_storage_tip, is_from_pull_request
 from .event import NO_LEAD_TIME, DeployEvent, EventSource, is_pre_release
-from .record import STAMP_FORMAT, STORAGE_FOLDER, is_stored_at, storage_path
+from .record import STORAGE_FOLDER, is_stored_at, storage_path
 from .regressed_in import unit_and_tag
 
 _GITHUB_ACTIONS: EventSource = "github-actions"
@@ -24,8 +22,6 @@ _KNOWN_SCHEMA: int = DeployEvent.model_fields["schema_"].default
 _DECLARED_SCHEMA = re.compile(r'"schema"\s*:\s*([^\s,}\]]{0,40})', re.ASCII)
 _INTEGER = re.compile(r"-?\d+", re.ASCII)
 _SHOWN_SCHEMA = 40
-_STAMP = re.compile(r"\d{8}T\d{6}Z", re.ASCII)
-_AWARE_TIME: TypeAdapter[datetime] = TypeAdapter(AwareDatetime)
 _BLOB = "blob"
 UNREADABLE = "not a readable deploy event"
 MISPLACED = "not at the path its content gives"
@@ -132,33 +128,26 @@ def _newer_schema(text: str, held: object) -> str | None:
         return "?"
 
 
-def _content_time(held: object) -> datetime | None:
-    time = held.get("time") if isinstance(held, dict) else None
-    if not isinstance(time, str):
-        return None
-    try:
-        return _AWARE_TIME.validate_python(time)
-    except ValidationError:
-        return None
+# git shows a shallow clone's boundary commit as a root, but its stored object still names a parent
+def _is_history_cut(git: Git, tip: str) -> bool:
+    roots = git.lines("rev-list", "--max-parents=0", tip)
+    headers = (git.out("cat-file", "commit", root).partition("\n\n")[0] for root in roots)
+    return any("\nparent " in header for header in headers)
 
 
-def _name_time(path: str) -> datetime | None:
-    stamp = _STAMP.match(path.rpartition("/")[2])
-    try:
-        return datetime.strptime(stamp[0], STAMP_FORMAT).replace(tzinfo=UTC) if stamp else None
-    except ValueError:
-        return None
-
-
-# a shallow clone's boundary commit shows every file as added, so its time says nothing
+# a boundary commit shows every file as added, so its time says nothing
 def _added_times(ctx: Context, git: Git, tip: str) -> dict[str, datetime]:
-    if git.out("rev-parse", "--is-shallow-repository") == "true":
+    if _is_history_cut(git, tip):
         return {}
     listed = run_git(
         ctx,
         "log",
         "-z",
         "--root",
+        "--no-show-signature",
+        # a merge counts too, or a file it adds would take the time of an older add
+        "--full-history",
+        "--diff-merges=separate",
         "--no-renames",
         "--no-relative",
         "--diff-filter=A",
@@ -186,17 +175,12 @@ class _Reader:
         self.git = git
         self.events: dict[str, DeployEvent] = {}
         self.strays: dict[str, str] = {}
-        self.stray_times: dict[str, datetime] = {}
         self.warnings: list[str] = []
         self.at_key: dict[str, str] = {}
 
-    # the newest known time, so an old time in a file's content or name never ages a fresh file
-    def stray(self, path: str, why: str, warning: str, time: datetime | None = None) -> None:
+    def stray(self, path: str, why: str, warning: str) -> None:
         self.strays[path] = why
         self.warnings.append(warning)
-        known = [found for found in (time, _name_time(path)) if found is not None]
-        if known:
-            self.stray_times[path] = max(known)
 
     def read(self, path: str, entry: TreeEntry) -> None:
         shown = shown_path(path)
@@ -212,17 +196,15 @@ class _Reader:
                 "reads: a newer bake reads it, and --prune leaves it"
             )
             return
-        time = _content_time(held)
         try:
             event = DeployEvent.from_json(text)
         except ValueError as exc:
-            warning = f"skipped the unreadable deploy event {shown}: {exc}"
-            self.stray(path, UNREADABLE, warning, time)
+            self.stray(path, UNREADABLE, f"skipped the unreadable deploy event {shown}: {exc}")
             return
         key = storage_path(event)
         if not is_stored_at(event, path):
             warning = f"skipped {shown}: its content belongs at {key}"
-            self.stray(path, MISPLACED, warning, time)
+            self.stray(path, MISPLACED, warning)
             return
         self.keep_once(path, key, event)
 
@@ -234,7 +216,7 @@ class _Reader:
             path, held = held, path
         if held is not None:
             warning = f"skipped {shown_path(path)}: the same event is at {held}"
-            self.stray(path, f"the same event as {held}", warning, event.time)
+            self.stray(path, f"the same event as {held}", warning)
             path = held
         self.at_key[key] = path
         self.events[path] = event
@@ -261,10 +243,7 @@ def read_stored_events(ctx: Context, branch: str) -> StoredEvents:
     reader = _Reader(git)
     for path, entry in entries.items():
         reader.read(path, entry)
-    if reader.strays:
-        added = _added_times(ctx, git, tip)
-        for path in set(reader.strays).intersection(added):
-            reader.stray_times[path] = max(reader.stray_times.get(path, added[path]), added[path])
+    added = _added_times(ctx, git, tip) if reader.strays else {}
     for path, event in reader.events.items():
         if event.kind == "deployed" and deploy_key(event) is None:
             reader.warnings.append(
@@ -275,12 +254,12 @@ def read_stored_events(ctx: Context, branch: str) -> StoredEvents:
         events=reader.events,
         warnings=tuple(reader.warnings),
         strays=reader.strays,
-        stray_times=reader.stray_times,
+        stray_times={path: added[path] for path in reader.strays if path in added},
         entries=entries,
     )
 
 
-# a file the read left out goes only once its age is known and past the cutoff
+# a file the read left out goes by when it was added, never by a time it holds, so unknown stays
 def prune_paths(stored: StoredEvents, cutoff: datetime) -> dict[str, str]:
     doomed = {
         path: why

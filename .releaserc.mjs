@@ -4,11 +4,12 @@ const types = ["feat", "fix", "chore", "docs", "style", "refactor", "perf", "tes
 const types_glob = `{${types.join(",")}}`
 
 // the angular preset's own pattern has no "!", so a "feat(scope)!:" header would parse with no type and release nothing
-// a "!" header lists under breaking changes; issuePrefixes links only "#N", so "#12abc" or any other "#word" no longer links as an issue
+// a "!" header lists under breaking changes
 const parserOpts = {
     headerPattern: /^(\w*)(?:\((.*)\))?!?: (.*)$/,
     breakingHeaderPattern: /^(\w*)(?:\((.*)\))?!: (.*)$/,
-    issuePrefixes: [/#(?=\d+\b)/],
+    // Links only `#N`
+    issuePrefixes: [/#(?=\d+(?![\w-]))/],
 }
 
 export default {

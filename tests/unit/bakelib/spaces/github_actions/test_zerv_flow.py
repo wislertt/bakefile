@@ -3996,7 +3996,8 @@ class TestReleasercHeaderPattern:
         [
             ("#123", True),
             ("#123.", True),
-            ("#123-", True),
+            ("#123-", False),
+            ("#12-foo", False),
             ("#N", False),
             ("#abc", False),
             ("#12abc", False),

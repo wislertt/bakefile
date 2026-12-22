@@ -28,7 +28,7 @@ GIT_ENV = {
 }
 
 
-# a stray is never older than the commit that added it, so most stores are committed long ago
+# a stray's age is when it was added, so most stores are committed long ago
 LONG_AGO = {"GIT_COMMITTER_DATE": (datetime.now(UTC) - timedelta(days=400)).isoformat()}
 
 
@@ -184,7 +184,7 @@ def events(tmp_path: Path, origin: Path) -> dict[str, str]:
         "deploys/api/pypi/" + _canonical(old).rpartition("/")[2]: old,
         "deploys/default/npm/" + _canonical(old).rpartition("/")[2]: old,
         "deploys/default/pypi/renamed.json": old,
-        # misplaced, but younger than deploy_events_keep_days
+        # misplaced and added long ago, so it goes however young its content
         "deploys/default/pypi/young.json": new,
         "deploys/pypi/" + _canonical(old_layout).rpartition("/")[2]: old_layout,
         "deploys/pypi/" + _canonical(young_layout).rpartition("/")[2]: young_layout,
@@ -200,7 +200,6 @@ def events(tmp_path: Path, origin: Path) -> dict[str, str]:
 KEPT = [
     "deploys.json",
     "deploys/default/pypi/newer.json",
-    "deploys/default/pypi/young.json",
     "notes/keep.txt",
     "notes/old.json",
 ]
@@ -236,7 +235,7 @@ def test_prune_deletes_only_under_deploys_in_one_commit_and_lists_each_path(
         path: text.strip() for path, text in kept.items()
     }
     deleted = sorted(set(events) - {*KEPT, new, fix, young_layout})
-    assert len(deleted) == 7
+    assert len(deleted) == 8
     for path in deleted:
         assert f"- `{path}`: " in out
     assert f"- `{old}`: older than" in out
@@ -270,7 +269,7 @@ def test_a_dry_run_prune_deletes_nothing(
 
     _report(repo, dry_run=True, prune=True)
 
-    assert "Would delete 7 files under `deploys/`" in capsys.readouterr().out
+    assert "Would delete 8 files under `deploys/`" in capsys.readouterr().out
     assert _git(origin, "rev-parse", BRANCH) == before
     assert len(_stored(origin)) == len(events)
 
@@ -330,22 +329,117 @@ def test_prune_keeps_a_stray_added_within_deploy_events_keep_days(
     assert _git(origin, "rev-parse", BRANCH) == before
 
 
-def test_prune_keeps_a_stray_added_today_with_an_old_content_time_and_name_stamp(
-    tmp_path: Path, repo: Path, origin: Path, capsys: pytest.CaptureFixture[str]
+# as actions/checkout leaves it: main cut at its tip, the storage branch not fetched
+def _depth_1_clone(tmp_path: Path, repo: Path, origin: Path) -> Path:
+    _git(repo, "commit", "--quiet", "--allow-empty", "-m", "chore: second")
+    _git(repo, "push", "--quiet", "origin", "main")
+    clone = tmp_path / "ci"
+    _git(tmp_path, "clone", "--quiet", "--depth", "1", origin.as_uri(), str(clone))
+    assert _git(clone, "rev-parse", "--is-shallow-repository") == "true"
+    assert _git(clone, "rev-list", "--count", "HEAD") == "1"
+    return clone
+
+
+@pytest.fixture(params=["full", "depth-1"])
+def checkout(
+    request: pytest.FixtureRequest,
+    tmp_path: Path,
+    repo: Path,
+    origin: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> Path:
+    if request.param == "full":
+        return repo
+    clone = _depth_1_clone(tmp_path, repo, origin)
+    monkeypatch.chdir(clone)
+    return clone
+
+
+STRAY_1970 = "deploys/default/pypi/19700101T000000Z-moved.json"
+STRAY_2999 = "deploys/default/pypi/29990101T000000Z-moved.json"
+TODAY: dict[str, str] = {}
+
+
+def _write_stray(tmp_path: Path, path: str, year: int) -> None:
+    stray = tmp_path / "data" / path
+    stray.parent.mkdir(parents=True, exist_ok=True)
+    stray.write_text(_event("0.1.0", datetime(year, 1, 1, tzinfo=UTC)))
+    _git(tmp_path / "data", "add", ".")
+
+
+@pytest.mark.parametrize(
+    ("path", "year", "added", "kept"),
+    [
+        (STRAY_1970, 1970, TODAY, True),
+        (STRAY_1970, 1970, LONG_AGO, False),
+        (STRAY_2999, 2999, LONG_AGO, False),
+    ],
+    ids=["1970-added-today", "1970-added-long-ago", "2999-added-long-ago"],
+)
+def test_prune_ages_a_stray_only_by_when_it_was_added(
+    tmp_path: Path,
+    checkout: Path,
+    origin: Path,
+    path: str,
+    year: int,
+    added: dict[str, str],
+    kept: bool,
+) -> None:
+    deploy = _event("1.0.0", datetime.now(UTC).replace(microsecond=0))
+    _storage_branch(tmp_path, origin, {_canonical(deploy): deploy})
+    _write_stray(tmp_path, path, year)
+    _push_data(tmp_path, origin, "a stray", env=added)
+
+    _report(checkout, prune=True)
+
+    assert (path in _stored(origin)) is kept
+    assert _canonical(deploy) in _stored(origin)
+
+
+@pytest.mark.parametrize("how", ["from-a-side-branch", "by-the-merge-itself"])
+@pytest.mark.parametrize(("merged", "kept"), [(TODAY, True), (LONG_AGO, False)])
+def test_prune_ages_a_stray_a_merge_added_by_the_merge(
+    tmp_path: Path, checkout: Path, origin: Path, how: str, merged: dict[str, str], kept: bool
 ) -> None:
     deploy = _event("1.0.0", datetime.now(UTC).replace(microsecond=0))
     _storage_branch(tmp_path, origin, {_canonical(deploy): deploy})
     data = tmp_path / "data"
-    stray = data / "deploys" / "default" / "pypi" / "19700101T000000Z-moved.json"
-    stray.write_text(_event("0.1.0", datetime(1970, 1, 1, tzinfo=UTC)))
-    _git(data, "add", ".")
-    _push_data(tmp_path, origin, "a stray", env={})
-    before = _git(origin, "rev-parse", BRANCH)
+    if how == "by-the-merge-itself":
+        # an earlier life of the same path, long ago, must not age it
+        _write_stray(tmp_path, STRAY_1970, 1970)
+        _git(data, "commit", "--quiet", "-m", "a stray")
+        _git(data, "rm", "--quiet", STRAY_1970)
+        _git(data, "commit", "--quiet", "-m", "no stray")
+    _git(data, "checkout", "--quiet", "-b", "side")
+    if how == "from-a-side-branch":
+        _write_stray(tmp_path, STRAY_1970, 1970)
+    _git(data, "commit", "--quiet", "--allow-empty", "-m", "side")
+    _git(data, "checkout", "--quiet", BRANCH)
+    _git(data, "merge", "--quiet", "--no-ff", "--no-commit", "side")
+    if how == "by-the-merge-itself":
+        _write_stray(tmp_path, STRAY_1970, 1970)
+    _push_data(tmp_path, origin, "merge side", env=merged)
+    assert len(_git(data, "rev-list", "--parents", "-1", "HEAD").split()) == 3
 
-    _report(repo, prune=True)
+    _report(checkout, prune=True)
 
-    assert "### Pruned" not in capsys.readouterr().out
-    assert _git(origin, "rev-parse", BRANCH) == before
+    assert (STRAY_1970 in _stored(origin)) is kept
+
+
+def test_prune_keeps_every_stray_when_the_storage_branch_s_own_history_is_cut(
+    tmp_path: Path, repo: Path, origin: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    old = _event("0.9.0", datetime.now(UTC).replace(microsecond=0) - timedelta(days=400))
+    _storage_branch(tmp_path, origin, {_canonical(old): old})
+    _write_stray(tmp_path, STRAY_1970, 1970)
+    _push_data(tmp_path, origin, "a stray")
+    clone = _depth_1_clone(tmp_path, repo, origin)
+    _git(clone, "fetch", "--quiet", "--depth", "1", "origin", BRANCH)
+    monkeypatch.chdir(clone)
+
+    _report(clone, prune=True)
+
+    assert _stored(origin) == [STRAY_1970]
 
 
 def test_prune_deletes_a_stray_whose_name_holds_a_backslash(

@@ -1321,6 +1321,9 @@ def test_figures_are_final_once_the_fix_window_after_the_month_has_passed(
     )
 
 
+ROOT = "a" * 40
+
+
 class FakeGit:
     def __init__(
         self,
@@ -1328,13 +1331,13 @@ class FakeGit:
         gitlinks: tuple[str, ...] = (),
         lost: str | None = None,
         log: str = "",
-        shallow: bool = False,
+        cut: bool = False,
     ) -> None:
         self.files = files
         self.gitlinks = gitlinks
         self.lost = lost
         self.log = log
-        self.shallow = shallow
+        self.cut = cut
         self.commands: list[tuple[str, ...]] = []
 
     def run(self, cmd: list[str], **kwargs: Any) -> subprocess.CompletedProcess[str]:
@@ -1343,8 +1346,11 @@ class FakeGit:
         out, code = "", 0
         if args[0] == "ls-remote":
             out, code = (f"{TIP}\trefs/heads/{BRANCH}\n", 0) if self.files is not None else ("", 2)
-        elif args[:2] == ("rev-parse", "--is-shallow-repository"):
-            out = "true" if self.shallow else "false"
+        elif args[0] == "rev-list":
+            out = f"{ROOT}\n"
+        elif args == ("cat-file", "commit", ROOT):
+            parent = f"parent {TIP}\n" if self.cut else ""
+            out = f"tree {TIP}\n{parent}author a\n\nevents\n\nparent of all\n"
         elif args[0] == "rev-parse":
             out = TIP
         elif args[0] == "log":
@@ -1366,9 +1372,9 @@ def _read(
     gitlinks: tuple[str, ...] = (),
     lost: str | None = None,
     log: str = "",
-    shallow: bool = False,
+    cut: bool = False,
 ) -> tuple[StoredEvents, FakeGit]:
-    git = FakeGit(files, gitlinks, lost, log, shallow)
+    git = FakeGit(files, gitlinks, lost, log, cut)
     ctx = context()
     with patch.object(type(ctx), "run", lambda _self, cmd, **kw: git.run(cmd, **kw)):
         return read_stored_events(ctx, BRANCH), git
@@ -1481,6 +1487,7 @@ def test_read_stored_events_reads_a_bad_file_of_no_newer_schema_as_unreadable(te
         ('{"schema": [2]}', "[2]"),
         ('{"schema": "2", "kind": ', '"2"'),
         ('{"schema": ', "?"),
+        pytest.param('{"schema": [' + "1" * 5000 + "]}", "?", id="long-int-in-a-list"),
     ],
 )
 def test_read_stored_events_skips_a_schema_it_cannot_read_as_newer(text: str, schema: str) -> None:
@@ -1517,48 +1524,15 @@ def test_read_stored_events_skips_a_newer_schema_whatever_it_holds(newer: str, t
 
 
 class TestStrayTimes:
-    def test_come_from_the_content_time(self) -> None:
-        moved = "deploys/api/pypi/20261203T000000Z-1.0.0-deployed-1.json"
-        late = "deploys/pypi/20261203T000000Z-x.json"
-        files = {
-            moved: _deployed("1.0.0", 3).to_json(),
-            late: json.dumps({"time": "2026-12-20T07:00:00+07:00"}),
-        }
+    @pytest.mark.parametrize("year", [1970, 2999])
+    def test_ignore_the_content_time_and_the_name_s_stamp(self, year: int) -> None:
+        path = f"deploys/pypi/{year}0101T000000Z-x.json"
+        files = {path: json.dumps({"time": f"{year}-01-01T00:00:00Z"})}
 
-        stored, _ = _read(files)
+        known, _ = _read(files, log=f"commit {int(_at(9).timestamp())}\0\n{path}\0")
+        unknown, _ = _read(files)
 
-        assert stored.stray_times == {moved: _at(3), late: _at(20)}
-
-    @pytest.mark.parametrize(
-        ("content", "stamp", "added", "newest"),
-        [
-            (_at(1), "19700101T000000Z", _at(20), _at(20)),
-            (_at(20), "20261201T000000Z", _at(1), _at(20)),
-            (_at(1), "20261220T000000Z", _at(2), _at(20)),
-        ],
-        ids=["added", "content", "stamp"],
-    )
-    def test_take_the_newest_known_time(
-        self, content: datetime, stamp: str, added: datetime, newest: datetime
-    ) -> None:
-        path = f"deploys/pypi/{stamp}-x.json"
-        log = f"commit {int(added.timestamp())}\0\n{path}\0"
-
-        stored, _ = _read({path: json.dumps({"time": content.isoformat()})}, log=log)
-
-        assert stored.stray_times == {path: newest}
-
-    @pytest.mark.parametrize(
-        "text", ["{", "[]", '{"time": "garbage"}', '{"time": "2026-12-20T00:00:00"}', '{"time": 1}']
-    )
-    def test_come_from_the_name_s_stamp_when_the_content_time_does_not_parse(
-        self, text: str
-    ) -> None:
-        path = "deploys/pypi/20261203T040506Z-x.json"
-
-        stored, _ = _read({path: text})
-
-        assert stored.stray_times == {path: datetime(2026, 12, 3, 4, 5, 6, tzinfo=UTC)}
+        assert (known.stray_times, unknown.stray_times) == ({path: _at(9)}, {})
 
     def test_come_from_the_commit_that_added_the_file_last(self) -> None:
         bad, other = "deploys/pypi/20261399T000000Z-x.json", "deploys/pypi/other.json"
@@ -1574,6 +1548,9 @@ class TestStrayTimes:
             "log",
             "-z",
             "--root",
+            "--no-show-signature",
+            "--full-history",
+            "--diff-merges=separate",
             "--no-renames",
             "--no-relative",
             "--diff-filter=A",
@@ -1584,10 +1561,10 @@ class TestStrayTimes:
             ":(top,literal)deploys/",
         ) in git.commands
 
-    def test_are_unknown_in_a_shallow_clone(self) -> None:
+    def test_are_unknown_when_the_branch_s_own_history_is_cut(self) -> None:
         log = f"commit {int(_at(1).timestamp())}\0\ndeploys/pypi/a.json\0"
 
-        stored, git = _read({"deploys/pypi/a.json": "{"}, log=log, shallow=True)
+        stored, git = _read({"deploys/pypi/a.json": "{"}, log=log, cut=True)
 
         assert stored.stray_times == {}
         assert not [args for args in git.commands if args[0] == "log"]
@@ -1600,10 +1577,10 @@ def test_read_stored_events_counts_an_event_stored_in_both_layouts_once(old_firs
     old = f"deploys/pypi/{path.rpartition('/')[2]}"
     files = dict.fromkeys([old, path] if old_first else [path, old], deploy.to_json())
 
-    stored, _ = _read(files)
+    stored, _ = _read(files, log=f"commit {int(_at(9).timestamp())}\0\n{old}\0{path}\0")
 
     assert (stored.events, stored.strays) == ({path: deploy}, {old: f"the same event as {path}"})
-    assert stored.stray_times == {old: _at(3)}
+    assert stored.stray_times == {old: _at(9)}
     assert stored.warnings == (
         f"skipped {old}: the same event is at {path}",
         f"the deploy {path} has no run_id, so it is counted on its own",
