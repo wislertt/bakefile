@@ -28,7 +28,7 @@ GIT_ENV = {
 }
 
 
-# a stray's age falls back to the commit that added it, so most stores are committed long ago
+# a stray is never older than the commit that added it, so most stores are committed long ago
 LONG_AGO = {"GIT_COMMITTER_DATE": (datetime.now(UTC) - timedelta(days=400)).isoformat()}
 
 
@@ -321,6 +321,24 @@ def test_prune_keeps_a_stray_added_within_deploy_events_keep_days(
     data = tmp_path / "data"
     (data / "deploys" / "notes.txt").write_text("not an event")
     _git(data, "add", "deploys/notes.txt")
+    _push_data(tmp_path, origin, "a stray", env={})
+    before = _git(origin, "rev-parse", BRANCH)
+
+    _report(repo, prune=True)
+
+    assert "### Pruned" not in capsys.readouterr().out
+    assert _git(origin, "rev-parse", BRANCH) == before
+
+
+def test_prune_keeps_a_stray_added_today_with_an_old_content_time_and_name_stamp(
+    tmp_path: Path, repo: Path, origin: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    deploy = _event("1.0.0", datetime.now(UTC).replace(microsecond=0))
+    _storage_branch(tmp_path, origin, {_canonical(deploy): deploy})
+    data = tmp_path / "data"
+    stray = data / "deploys" / "default" / "pypi" / "19700101T000000Z-moved.json"
+    stray.write_text(_event("0.1.0", datetime(1970, 1, 1, tzinfo=UTC)))
+    _git(data, "add", ".")
     _push_data(tmp_path, origin, "a stray", env={})
     before = _git(origin, "rev-parse", BRANCH)
 

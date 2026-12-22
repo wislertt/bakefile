@@ -2,5 +2,6 @@
 - **Stale steering**: `_newer_schema` in `report.py` took only an integer `schema` above the known one as newer, so `2.0` or `"2"` read as unreadable and were pruned; any `schema` value but an integer up to the known one now counts as newer and is kept.
 - **Navigation**: the same event stored at both `deploys/<env>/` and `deploys/default/<env>/` was read twice; `read_stored_events` now keeps the canonical copy and lists the other as a stray, aged by its event time.
 - **Navigation**: `issuePrefixes` in `src/bakelib/spaces/github_actions/managed/releaserc.mjs` is now `/#(?=\d+\b)/`, so `#12abc` no longer links as issue 12; checked with Python `re` in `test_zerv_flow.py`, not against the parser semantic-release ships.
-- **Automated checks**: `tests/integration/fixtures/bakelib/test_deploy_report.py` commits its storage branches 400 days back (`LONG_AGO`), since a stray's age falls back to the commit that added it.
+- **Automated checks**: `tests/integration/fixtures/bakelib/test_deploy_report.py` commits its storage branches 400 days back (`LONG_AGO`), since a stray is never older than the commit that added it.
+- **Stale steering**: a stray's age in `report.py` took its content time first, so a stray added today with `time` 1970 was pruned at once; `_Reader.stray` and `read_stored_events` now take the newest of content time, name stamp and adding commit, and decision 3 of `.tracker/active/dora/recording-redesign.md` and `docs/site/bakelib/spaces.mdx` say so.
 - **Read**: `AGENTS.md`, `CODING_STANDARDS.md`, `docs/agents/debrief.md`, `tests/README.md`

@@ -61,7 +61,7 @@ editable.check_yaml_options = "            # managed-content templates hold tags
 
 [managed-content.".releaserc.mjs"]
 template = "bakelib.spaces.github_actions:releaserc.mjs"
-hash = "sha256:28af5db88bd6fcc708a0b6993532b99dc7a53e500efede2539fa3c491beb92da"
+hash = "sha256:1fb657e3bca0fa79dfc53c92c45a1c99cbc6a5f7e81e58820add1027607f9e8d"
 
 [managed-content.".tracker/active/.gitkeep"]
 template = "bakelib.factories:gitkeep"

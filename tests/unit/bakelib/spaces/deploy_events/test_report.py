@@ -1525,10 +1525,28 @@ class TestStrayTimes:
             late: json.dumps({"time": "2026-12-20T07:00:00+07:00"}),
         }
 
-        stored, git = _read(files)
+        stored, _ = _read(files)
 
         assert stored.stray_times == {moved: _at(3), late: _at(20)}
-        assert not [args for args in git.commands if args[0] == "log"]
+
+    @pytest.mark.parametrize(
+        ("content", "stamp", "added", "newest"),
+        [
+            (_at(1), "19700101T000000Z", _at(20), _at(20)),
+            (_at(20), "20261201T000000Z", _at(1), _at(20)),
+            (_at(1), "20261220T000000Z", _at(2), _at(20)),
+        ],
+        ids=["added", "content", "stamp"],
+    )
+    def test_take_the_newest_known_time(
+        self, content: datetime, stamp: str, added: datetime, newest: datetime
+    ) -> None:
+        path = f"deploys/pypi/{stamp}-x.json"
+        log = f"commit {int(added.timestamp())}\0\n{path}\0"
+
+        stored, _ = _read({path: json.dumps({"time": content.isoformat()})}, log=log)
+
+        assert stored.stray_times == {path: newest}
 
     @pytest.mark.parametrize(
         "text", ["{", "[]", '{"time": "garbage"}', '{"time": "2026-12-20T00:00:00"}', '{"time": 1}']

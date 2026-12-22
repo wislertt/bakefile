@@ -190,17 +190,19 @@ class _Reader:
         self.warnings: list[str] = []
         self.at_key: dict[str, str] = {}
 
-    def stray(self, path: str, why: str, warning: str, time: datetime | None) -> None:
+    # the newest known time, so an old time in a file's content or name never ages a fresh file
+    def stray(self, path: str, why: str, warning: str, time: datetime | None = None) -> None:
         self.strays[path] = why
         self.warnings.append(warning)
-        if time is not None:
-            self.stray_times[path] = time
+        known = [found for found in (time, _name_time(path)) if found is not None]
+        if known:
+            self.stray_times[path] = max(known)
 
     def read(self, path: str, entry: TreeEntry) -> None:
         shown = shown_path(path)
         if entry.object_type != _BLOB:
             warning = f"skipped {shown}, a {entry.object_type} entry, not a deploy event"
-            self.stray(path, UNREADABLE, warning, _name_time(path))
+            self.stray(path, UNREADABLE, warning)
             return
         text = self.git.out("cat-file", "blob", entry.object_id)
         held = _parsed(text)
@@ -210,7 +212,7 @@ class _Reader:
                 "reads: a newer bake reads it, and --prune leaves it"
             )
             return
-        time = _content_time(held) or _name_time(path)
+        time = _content_time(held)
         try:
             event = DeployEvent.from_json(text)
         except ValueError as exc:
@@ -259,10 +261,10 @@ def read_stored_events(ctx: Context, branch: str) -> StoredEvents:
     reader = _Reader(git)
     for path, entry in entries.items():
         reader.read(path, entry)
-    if set(reader.strays) - set(reader.stray_times):
+    if reader.strays:
         added = _added_times(ctx, git, tip)
-        for path in set(reader.strays).intersection(added) - set(reader.stray_times):
-            reader.stray_times[path] = added[path]
+        for path in set(reader.strays).intersection(added):
+            reader.stray_times[path] = max(reader.stray_times.get(path, added[path]), added[path])
     for path, event in reader.events.items():
         if event.kind == "deployed" and deploy_key(event) is None:
             reader.warnings.append(
